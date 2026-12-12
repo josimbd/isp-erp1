@@ -37,7 +37,9 @@ function binary(){
      const b=JSON.parse(body),family=deviceFormData.vendors.find(v=>v.key===b.vendorKey).family;
      states[family]={...b,id:1,family,canEdit:true,revision:1};return res.end(JSON.stringify({id:1}));
    }
-   const family=new URL(req.url,"http://localhost").searchParams.get("family");return res.end(JSON.stringify({...deviceFormData,devices:states[family]?[states[family]]:[]}));
+   const query=new URL(req.url,"http://localhost").searchParams;
+   if(query.has("studio_vendor"))return res.end(JSON.stringify({fields:[],values:{},schema:0,version:0}));
+   const family=query.get("family");return res.end(JSON.stringify({...deviceFormData,devices:states[family]?[states[family]]:[]}));
  }
  if(req.url==="/api/olt-switches"&&req.method==="POST"){
    const b=JSON.parse(body);assert.equal(b.snmp_port,18161);assert.ok(b.ro_credential);assert.equal(b.snmp_rw_enabled,false);assert.ok(!Object.hasOwn(b,"rw_credential"));assert.equal(b.vendor_profile_key,"CoreLink_EPON");
