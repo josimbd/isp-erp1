@@ -136,7 +136,8 @@ class ReviewedMigrationTests(unittest.TestCase):
               "2026-12-09-collector-host-control.sql")
     ADDITIONS=("2026-12-02-collector-automation.sql","2026-12-02-mikrotik-agent-operations.sql",
                "2026-12-03-vpn-node-registry.sql","2026-12-03-vpn-node-authorities.sql","2026-12-10-router-verification-clock.sql","2026-12-06-unified-configuration.sql",
-               "2026-12-12-commercial-licenses.sql")
+               "2026-12-12-commercial-licenses.sql",
+               "0102_zero_code_master_studio.sql","2026-12-13-zero-code-page-inspector.sql")
     TOOLS=("scripts/collector-release-plan.py","scripts/mikrotik/collector-vault.py",
            "scripts/oracle-deploy/migrate.py")
     DATABASE="11111111-1111-1111-1111-111111111111"
@@ -200,7 +201,7 @@ class ReviewedMigrationTests(unittest.TestCase):
 
     def apply(self,names):
         for name in names:
-            self.db.executescript((SCRIPTS.parent/"migrations"/name).read_text())
+            self.db.executescript((SCRIPTS.parent/"migrations"/name).read_text(encoding="utf-8"))
             self.db.execute("INSERT INTO d1_migrations(name) VALUES(?)",(name,))
 
     def request(self,path,sql=None):
@@ -252,6 +253,26 @@ class ReviewedMigrationTests(unittest.TestCase):
                         self.invoke(before=before)
                     self.config.write_text(original)
         self.assertFalse(self.reads)
+
+    def test_studio_postflight_requires_physical_objects_and_catalog(self):
+        self.apply(self.ADDITIONS)
+        self.invoke()
+        self.assertTrue(any("erp_page_table_columns" in sql for sql in self.reads))
+        for drift, expected in (
+            ("DROP TRIGGER studio_metadata_schema", "Studio revision, metadata or ordering guard missing"),
+            ("DELETE FROM studio_default WHERE kind='inspector_page' AND id='/billing'", "Studio default catalog incomplete"),
+            ("UPDATE studio_default SET spec='{}' WHERE kind='inspector_tool' AND id='/modules/sms'",
+             "Studio page, theme or native tool template differs"),
+        ):
+            with self.subTest(drift=drift):
+                self.db.execute("SAVEPOINT corrupt_fixture")
+                self.db.execute(drift)
+                try:
+                    with self.assertRaisesRegex(ValueError, expected):
+                        self.invoke()
+                finally:
+                    self.db.execute("ROLLBACK TO corrupt_fixture")
+                    self.db.execute("RELEASE corrupt_fixture")
 
     def test_license_ledger_requires_table(self):
         name="2026-12-12-commercial-licenses.sql"
