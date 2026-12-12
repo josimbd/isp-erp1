@@ -17,19 +17,22 @@ assert.equal(compiled.diagnostics?.length||0,0);
 
 const textOf=node=>Array.isArray(node)?node.map(textOf).join(""):node&&typeof node==="object"?textOf(node.props?.children):node==null||typeof node==="boolean"?"":String(node);
 const nodes=tree=>Array.isArray(tree)?tree.flatMap(nodes):tree&&typeof tree==="object"?[tree,...nodes(tree.props?.children)]:[];
-function preview(message,recipients){
+function preview(message,recipients,configuring=false){
  const exports={};
  const states=["Individual SMS","Khudebarta (v2.0)",message,recipients];
  let cursor=0;
  const jsx=(type,props)=>({type,props});
  vm.runInNewContext(compiled.outputText,{
   exports,
+  useLocalSettingsControls:()=>configuring,
   useState:initial=>[cursor<states.length?states[cursor++]:initial,()=>{}],
   require:name=>{assert.equal(name,"react/jsx-runtime");return{jsx,jsxs:jsx};},
   fetch:()=>{throw Error("SMS preview must never send a network request");},
  });
  const tree=exports.SmsServicePreview();
  const all=nodes(tree);
+ for(const label of ['SMS Gateway','SMS Template','SMS Group'])
+  assert.equal(all.some(node=>node.type==='button'&&textOf(node)===label),configuring);
  const stats=all.find(node=>node.type==="p"&&textOf(node).startsWith("Characters:"));
  const estimated=all.find(node=>node.type==="p"&&textOf(node).startsWith("Estimated SMS units:"));
  assert.ok(all.some(node=>node.type==="button"&&node.props.disabled===true&&textOf(node).includes("Sending disabled")),"Sending stays disabled");
@@ -37,7 +40,7 @@ function preview(message,recipients){
  return{stats:textOf(stats),estimated:textOf(estimated)};
 }
 
-let result=preview("Hello","01712345678 01912345678");
+let result=preview("Hello","01712345678 01912345678",true);
 assert.match(result.stats,/Unique valid recipients: 2 · Invalid entries: 0/);
 assert.match(result.estimated,/Estimated SMS units: 2\./);
 result=preview("Hello","01712345678\t01912345678\n+8801812345678;8801512345678,01712345678 invalid 01112345678");

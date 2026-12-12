@@ -57,6 +57,7 @@ const imports={
  "../lib/enterprise-controls.server":{featureEnabled:async()=>false},
  "../lib/export-guard.server":{authorizeExport:async()=>{if(!exportAllowed)throw new Response("Export denied",{status:403});return "fixture-document"},markCsv:value=>value},
  "react-router":{},react:{},"react/jsx-runtime":{},"../components/expired-portal.css":{},
+ "../components/StudioTable":{StudioTable:"table"},
 };
 const compiled=ts.transpileModule(readFileSync("app/routes/finance-journal.tsx","utf8"),{
  fileName:"finance-journal.tsx",reportDiagnostics:true,

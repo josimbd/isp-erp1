@@ -122,6 +122,7 @@ vm.runInNewContext(output, {
     };
     if (specifier.startsWith("../lib/hardware-permissions")) return loadLocalTypescript("app/lib/"+specifier.split("/").at(-1)+".ts");
     if (specifier === '../lib/mikrotik-workspace.server') return {tenantForWorkspace:async()=>"test-installation"};
+    if (specifier === '../components/StudioWorkspace') return loadLocalTypescript('app/components/StudioWorkspace.tsx');
     if (specifier === '../components/DeviceForm') return loadLocalTypescript('app/components/DeviceForm.tsx');
     if (specifier === '../components/MikrotikOneLineInstaller') return loadLocalTypescript('app/components/MikrotikOneLineInstaller.tsx');
     if (specifier === '../components/MikrotikWorkspace') return loadLocalTypescript('app/components/MikrotikWorkspace.tsx');
@@ -317,6 +318,7 @@ function installerLifecycleFixture(file,exportName,initialProps,options={}) {
     require(specifier){
       if(specifier==='react')return react;
       if(specifier==='react/jsx-runtime')return require(specifier);
+      if(specifier==='../components/StudioWorkspace')return {useLocalSettingsControls:()=>false};
       if(specifier==='react-router'&&file==='app/routes/network-devices.tsx')return {useRevalidator:()=>({state:'idle',revalidate:async()=>{}})};
       if(specifier==='../lib/use-ui-language')return {useUiLanguage:()=>({language:'en',t:value=>value})};
       if(file==='app/routes/module-placeholder.tsx')return routeRequire(specifier);

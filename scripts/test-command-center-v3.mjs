@@ -76,7 +76,19 @@ assert.match(topLayout,/id:"billingList",label:"Billing List",to:"\/billing\/lis
 assert.match(topLayout,/defaultTopMenu:TopMenuId\[\] = \["routers","newClient","receive","tickets"\]/);
 assert.ok(dashboard.includes("filter(id=>menuAccess[id])"),"Filter configured shortcuts by the user's permissions");
 assert.match(dashboard, /const activeSupportTickets = \(tickets as any\[\]\)\.filter\(\(ticket:any\)=>\["open","pending","in_progress"\]\.includes\(String\(ticket\.status\|\|""\)\.trim\(\)\.toLowerCase\(\)\)\)/, "Active Support Tickets excludes resolved and closed tickets");
-assert.match(dashboard, /Active Support Tickets"\)\}<\/h2>[\s\S]*?activeSupportTickets\.map/, "Active Support Tickets renders only the filtered active list");
+// The heading can be renamed in Studio. Check the actual rows rendered by the support table.
+const supportRowSources = [];
+visit(dashboardAst, node => {
+  if (!ts.isJsxElement(node) || node.openingElement.tagName.getText(dashboardAst) !== "table") return;
+  const label = node.openingElement.attributes.properties.find(attribute =>
+    ts.isJsxAttribute(attribute) && attribute.name.getText(dashboardAst) === "aria-label");
+  if (label?.initializer?.text !== "Active support tickets with priority, zone and assigned staff") return;
+  visit(node, child => {
+    if (ts.isCallExpression(child) && ts.isPropertyAccessExpression(child.expression) && child.expression.name.text === "map")
+      supportRowSources.push(child.expression.expression.getText(dashboardAst));
+  });
+});
+assert.deepEqual(supportRowSources, ["activeSupportTickets"], "Active Support Tickets renders only the filtered active list");
 assert.match(dashboard, /SELECT p\.id,\(p\.amount\+p\.advance_amount\) AS amount,p\.payment_date,p\.payment_method/, "Recent collections include recorded payment method");
 assert.ok(dashboard.includes("COALESCE(sr.name,se.name) AS collector_name"), "Collector only comes from recorded staff");
 assert.ok(dashboard.includes("Some existing production databases may not yet have entry_by"), "Legacy D1 query fallback remains available");
