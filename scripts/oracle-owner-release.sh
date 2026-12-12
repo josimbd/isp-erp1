@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Run as the Oracle checkout owner after verifying this script against the reviewed Git blob.
-# Usage: bash oracle-owner-release.sh MODE COMMIT DESIGN_SHA256 ARCHIVE_SHA256 ALLOWED_LIVE_SHA...
+# Usage: bash oracle-owner-release.sh MODE COMMIT DESIGN_SHA256 ARCHIVE_SHA256 [--approved-design PRIOR_COMMIT PRIOR_DESIGN_SHA256] ALLOWED_LIVE_SHA...
 set -euo pipefail
 export GIT_NO_REPLACE_OBJECTS=1 GIT_ALLOW_PROTOCOL=https:ssh
 if (( $# < 5 )); then
-  echo 'Usage: bash oracle-owner-release.sh --verify|APPROVE_AND_DEPLOY COMMIT DESIGN_SHA256 ARCHIVE_SHA256 ALLOWED_LIVE_SHA...' >&2
+  echo 'Usage: bash oracle-owner-release.sh --verify|APPROVE_AND_DEPLOY COMMIT DESIGN_SHA256 ARCHIVE_SHA256 [--approved-design PRIOR_COMMIT PRIOR_DESIGN_SHA256] ALLOWED_LIVE_SHA...' >&2
   exit 2
 fi
 mode=$1
@@ -12,6 +12,17 @@ commit=$2
 expected=$3
 archive=$4
 shift 4
+approved_commit=
+approved_design=
+if [[ $1 == --approved-design ]]; then
+  if (( $# < 4 )) || [[ ! $2 =~ ^[a-f0-9]{40}$ || ! $3 =~ ^[a-f0-9]{64}$ || $2 == "$commit" ]]; then
+    echo 'Expected a reviewed predecessor commit, its design SHA-256, and an allowed live commit.' >&2
+    exit 2
+  fi
+  approved_commit=$2
+  approved_design=$3
+  shift 3
+fi
 allowed_live=("$@")
 if [[ ( $mode != --verify && $mode != APPROVE_AND_DEPLOY ) || ! $commit =~ ^[a-f0-9]{40}$ ||
       ! $expected =~ ^[a-f0-9]{64}$ || ! $archive =~ ^[a-f0-9]{64}$ ]]; then
@@ -29,8 +40,11 @@ git fetch --no-tags --no-recurse-submodules origin refs/heads/main
 [[ $(git rev-parse --verify 'FETCH_HEAD^{commit}') == "$commit" ]] || {
   echo 'origin/main has moved. Stop and review the new release.' >&2; exit 1;
 }
-# Fetch enough history to validate the approved production baseline in a shallow checkout.
-for prior in "${allowed_live[@]}"; do
+# A previously approved design can be newer or older than the published Worker.
+# Check both histories without adding the approved design to the allowed live releases.
+predecessors=("${allowed_live[@]}")
+if [[ -n $approved_commit ]]; then predecessors+=("$approved_commit"); fi
+for prior in "${predecessors[@]}"; do
   if ! git merge-base --is-ancestor "$prior" "$commit" 2>/dev/null &&
      [[ $(git rev-parse --is-shallow-repository) == true ]]; then
     git fetch --no-tags --no-recurse-submodules --deepen=128 origin refs/heads/main
@@ -63,8 +77,14 @@ done
 if [[ $known_live != true ]]; then
   echo 'Production is on a different release. Review its approval before proceeding.' >&2; exit 1
 fi
-old=$(owner_design_fingerprint "$PWD" "$live")
+previous_design_commit=${approved_commit:-$live}
+old=$(owner_design_fingerprint "$PWD" "$previous_design_commit")
 [[ $old =~ ^[a-f0-9]{64}$ ]]
+if [[ -n $approved_commit && $old != "$approved_design" ]]; then
+  echo 'Prior design fingerprint does not match its reviewed commit.' >&2
+  exit 1
+fi
+printf 'Prior design %s at %s\n' "$old" "$previous_design_commit"
 printf 'Production %s\nCandidate  %s\nDesign     %s\n' "$live" "$commit" "$expected"
 [[ $mode == APPROVE_AND_DEPLOY ]] || { echo 'Verification complete.'; exit 0; }
 # Query the latest main push run of the required workflow for this exact SHA.
@@ -121,9 +141,9 @@ sudo /bin/bash -euc '
   trap '\''rm -f -- "$tmp"'\'' EXIT
   printf "%s\n" "$2" > "$tmp"
   chmod 0444 "$tmp"
-  logger -t jupiter-owner-design -- "Owner approved ERP Customizer for $3 from $1 to $2"
+  logger -t jupiter-owner-design -- "Owner approved ERP Customizer for $3 from $1 (design at $4) to $2"
   mv -fT -- "$tmp" "$a"
-' approve-studio "$old" "$expected" "$commit"
+' approve-studio "$old" "$expected" "$commit" "$previous_design_commit"
 [[ $(main_sha) == "$commit" ]]
 if ! launch --activate 2>&1 | tee "$activation_log"; then
   # A timer that already tried this SHA before approval can exit successfully without running QA.
