@@ -1,3 +1,4 @@
+import { StudioTable } from "../components/StudioTable";
 import { UnifiedSearchBar } from "../components/UnifiedSearchBar";
 import { useEffect, useState } from "react";
 import type { LoaderFunctionArgs } from "react-router";
@@ -98,28 +99,28 @@ export default function JosInventory() {
     </section>
     {loading ? <p role="status">{t("Loading inventory…")}</p> : error ? <p role="alert" className="rounded-lg border p-4 text-red-700">{t(error)}</p> :
       <section className="overflow-x-auto rounded-xl border bg-white">
-        <table className="w-full min-w-[640px] text-left text-sm">
+        <StudioTable tableId="t1" className="w-full min-w-[640px] text-left text-sm">
           <thead className="bg-slate-100"><tr><th className="p-3">{t("Product")}</th><th className="p-3">{t("SKU")}</th><th className="p-3">{t("Category")}</th><th className="p-3">{t("On hand")}</th><th className="p-3">{t("Reserved")}</th><th className="p-3">{t("Available")}</th></tr></thead>
           <tbody>{visibleItems.map(i => <tr key={i.id} className="border-t"><td className="p-3 font-medium">{i.name}</td><td className="p-3">{i.sku || "—"}</td><td className="p-3">{i.category}</td><td className="p-3">{i.quantity} {i.unit}</td><td className="p-3">{i.reserved_quantity}</td><td className="p-3">{i.quantity - i.reserved_quantity}</td></tr>)}</tbody>
-        </table>
+        </StudioTable>
         {visibleItems.length === 0 && <p className="p-4 text-slate-600">{t("No stock records for the selected branches.")}</p>}
       </section>}
     <section className="overflow-x-auto rounded-xl border bg-white">
       <h2 className="p-4 text-lg font-bold">{t("Category Summary")}</h2>
       {categoryError ? <p role="alert" className="p-4 text-red-700">{t(categoryError)}</p> :
-      <table className="w-full min-w-[520px] text-left text-sm">
+      <StudioTable tableId="t2" className="w-full min-w-[520px] text-left text-sm">
         <thead className="bg-slate-100"><tr><th className="p-3">{t("Category")}</th><th className="p-3">{t("Products")}</th><th className="p-3">{t("On hand")}</th><th className="p-3">{t("Reserved")}</th><th className="p-3">{t("Available")}</th></tr></thead>
         <tbody>{categories.filter(v => !search.trim() || v.name.toLowerCase().includes(search.trim().toLowerCase())).map(v => <tr key={v.name} className="border-t"><td className="p-3 font-medium">{v.name}</td><td className="p-3">{v.products}</td><td className="p-3">{v.on_hand}</td><td className="p-3">{v.reserved}</td><td className="p-3">{v.on_hand - v.reserved}</td></tr>)}</tbody>
-      </table>}
+      </StudioTable>}
       {!categoryError && !categories.length && <p className="p-4 text-slate-600">{t("No categories recorded for the selected branches.")}</p>}
     </section>
     <section className="overflow-x-auto rounded-xl border bg-white">
       <h2 className="p-4 text-lg font-bold">{t("Serial / MAC Device Registry")}</h2>
       {serialError ? <p role="alert" className="p-4 text-red-700">{t(serialError)}</p> :
-      <table className="w-full min-w-[640px] text-left text-sm">
+      <StudioTable tableId="t3" className="w-full min-w-[640px] text-left text-sm">
         <thead className="bg-slate-100"><tr><th className="p-3">{t("Device")}</th><th className="p-3">{t("Serial")}</th><th className="p-3">{t("MAC")}</th><th className="p-3">{t("Status")}</th><th className="p-3">{t("Warranty expires")}</th></tr></thead>
         <tbody>{serials.filter(u => !search.trim() || [u.product_name,u.serial_number,u.mac_address || ""].some(v => v.toLowerCase().includes(search.trim().toLowerCase()))).map(u => <tr key={u.id} className="border-t"><td className="p-3">{u.product_name}</td><td className="p-3">{u.serial_number}</td><td className="p-3">{u.mac_address || "—"}</td><td className="p-3">{t(u.status)}</td><td className="p-3">{u.warranty_expires_at || "—"}</td></tr>)}</tbody>
-      </table>}
+      </StudioTable>}
       {!serialError && !serials.length && <p className="p-4 text-slate-600">{t("No serial devices recorded.")}</p>}
     </section>
   </main>;

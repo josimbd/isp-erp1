@@ -1,3 +1,4 @@
+import {useLocalSettingsControls} from "../components/StudioWorkspace";
 import { loadPendingCollections } from "../lib/pending-collections.server";
 import {allowedLedgerNetwork,ledgerFieldOn} from "../lib/ledger-network";
 import {fillLedgerNetwork} from "../lib/ledger-network.server";
@@ -308,6 +309,7 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
 const money=(v:unknown)=>"৳"+Number(v||0).toLocaleString("en-BD",{maximumFractionDigits:2});
 const dateText=(v:unknown)=>v?String(v).slice(0,10):"—";
 export default function BillingListPage(){
+  const configuring=useLocalSettingsControls();
   const { t, language } = useUiLanguage();
 
   const localizedKnownStatus = (value: unknown) => {
@@ -436,7 +438,7 @@ export default function BillingListPage(){
           {exportItems.length>0&&<ListActionDisclosure className="list-menu roster-page-export" summary={t("Export")} summaryProps={{"data-menu-key":"billing-export"} as ComponentPropsWithoutRef<"summary">}><ListActions list="billing" mode="page" view={exportView} commands={pageCommands}/></ListActionDisclosure>}
           {(moreView.items.some(item=>item.place==="toolbar")||d.listView.canManage||selected.length>0)&&<ListActionDisclosure className="list-menu roster-page-more" summary="⋯" summaryProps={{"data-menu-key":"billing-tools","aria-label":t("Tools"),title:t("Tools")} as ComponentPropsWithoutRef<"summary">}>
             <ListActions list="billing" mode="page" view={moreView} selected={selected.length} commands={pageCommands}/>
-            {d.listView.canManage&&<><Link data-menu-key="billing-settings" to="/settings/list-layout/billing">{t("Customize list")}</Link><Link data-menu-key="billing-action-settings" to="/settings/list-layout/billing?tab=row-actions">{t("Customize actions")}</Link></>}
+            {configuring&&d.listView.canManage&&<><Link data-menu-key="billing-settings" to="/settings/list-layout/billing">{t("Customize list")}</Link><Link data-menu-key="billing-action-settings" to="/settings/list-layout/billing?tab=row-actions">{t("Customize actions")}</Link></>}
           </ListActionDisclosure>}
       </BillingReferenceActions>
     </div>

@@ -1,3 +1,5 @@
+import {studioWritesFor, studioFieldsFor} from "../lib/ui-fields.server";
+import {DynamicCustomFields} from "../components/DynamicCustomFields";
 import { EmployeeChoice } from "../components/EmployeeChoice";
 import {configuredProtocols,choicesSql,configurationChoices,invalidConfiguration} from "../lib/configuration-options";
 import {networkPolicy,networkInventory} from "../lib/package-network.server";
@@ -48,7 +50,7 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
   const layout=await readEntryLayout(env.DB);
   const used=canManageFields ? (await env.DB.prepare("SELECT DISTINCT v.key FROM "+await entryValueTable(env.DB)+" c,json_each(c.custom_form_data) v WHERE c.custom_form_data <> '{}'").all<{key:string}>()).results.map(r=>r.key) : [];
   const policy=configuredProtocols(await networkPolicy(env.DB),configRows.results);
-  return { policy,inventory:policy?await networkInventory(env.DB,session):null,publishedSections:await formSections(env.DB,"customer"),layout,used,canManageFields,billingMonth,joiningDate,suggestedCode,suggestedUsername,canEditMonthlyBill:hasPermission(session,"customers.update"),staff, packages:pkg.results, zones:zoneRows.results, subZones:subZoneRows.results, boxes:boxRows.results, configOptions:configRows.results, canManageLocations };
+  return { studio:await studioFieldsFor(env,"customer"),policy,inventory:policy?await networkInventory(env.DB,session):null,publishedSections:await formSections(env.DB,"customer"),layout,used,canManageFields,billingMonth,joiningDate,suggestedCode,suggestedUsername,canEditMonthlyBill:hasPermission(session,"customers.update"),staff, packages:pkg.results, zones:zoneRows.results, subZones:subZoneRows.results, boxes:boxRows.results, configOptions:configRows.results, canManageLocations };
 }
 
 export async function action({ context, request }: ActionFunctionArgs) {
@@ -121,7 +123,7 @@ export async function action({ context, request }: ActionFunctionArgs) {
   if (!session || !hasPermission(session, "customers.create")) return { error: "Customer create permission required." };
   const layout=await readEntryLayout(env.DB);
   if(form.has("entry_revision") && Number(form.get("entry_revision"))!==layout.revision) return {error:"The form settings changed. Review the updated fields and save again."};
-  let extensionValues;try{extensionValues=await captureFields(env.DB,"customer",fieldInput(form));}catch(e){return {error:(e as Error).message};}
+  let extensionValues,studioWrites;try{studioWrites=await studioWritesFor(env,"customer",session.staffId,form,{sql:"SELECT last_insert_rowid() WHERE changes()=1",args:[]});extensionValues=await captureFields(env.DB,"customer",fieldInput(form));}catch(e){return {error:(e as Error).message};}
   const basePolicy=await networkPolicy(env.DB,{form,packageId:Number(input.package_id)});
   const policy=basePolicy?configuredProtocols(basePolicy,(await env.DB.prepare(choicesSql).all<{category:string;name:string;code:string;status:string}>()).results):null;let binding:AppliedNetwork|undefined;
   if(policy){try{binding=resolvePackageNetwork(policy,await networkInventory(env.DB,session),Number(input.package_id),networkFormInput(form));}catch(e){return {error:(e as Error).message};}}
@@ -317,7 +319,7 @@ export async function action({ context, request }: ActionFunctionArgs) {
       uploaded.push(onboardingSignatureKey);
     }
     customerCreateAttempted = true;
-    const created = await createCustomer(env.DB, input, env.PPPOE_ENCRYPTION_KEY, env.NID_ENCRYPTION_KEY, monthlyBillOverride,customValues,layout.revision,fieldWrites(env.DB,"customer",session.staffId,extensionValues),binding,nameBn);
+    const created = await createCustomer(env.DB, input, env.PPPOE_ENCRYPTION_KEY, env.NID_ENCRYPTION_KEY, monthlyBillOverride,customValues,layout.revision,fieldWrites(env.DB,"customer",session.staffId,extensionValues),binding,nameBn,studioWrites);
     const customerId = Number(created.meta?.last_row_id || 0);
     if (!Number.isSafeInteger(customerId) || customerId < 1) throw new Error("The customer save did not return a valid customer ID.");
     customerCreated = true;
@@ -578,7 +580,7 @@ function CustomerMapPicker({label}:{label:string}) {
 
 export default function NewCustomerPage() {
   const { t } = useUiLanguage();
-  const { policy,inventory,publishedSections,layout,used,canManageFields,billingMonth,joiningDate,suggestedCode,suggestedUsername,canEditMonthlyBill,staff,packages,zones,subZones,boxes,configOptions,canManageLocations } = useLoaderData<typeof loader>();
+  const { studio,policy,inventory,publishedSections,layout,used,canManageFields,billingMonth,joiningDate,suggestedCode,suggestedUsername,canEditMonthlyBill,staff,packages,zones,subZones,boxes,configOptions,canManageLocations } = useLoaderData<typeof loader>();
   const choices=(category:string)=>configurationChoices(configOptions||[],category);
   const result = useActionData<typeof action>();
   const locationFetcher = useFetcher();
@@ -731,7 +733,7 @@ export default function NewCustomerPage() {
       <input type="hidden" name="client_profile" value="Home"/>
       {layout.sections.map(({id:section,label:title})=>
         <Section key={section} title={t(title)} tone={section}>{renderFields(section)}</Section>)}
-      <PublishedFields sections={publishedSections}/>
+      <PublishedFields sections={publishedSections}/>{studio&&<DynamicCustomFields view={studio}/>}
       <div className="new-customer-action-bar" style={{display:"flex",justifyContent:"flex-end",alignItems:"center",gap:12,flexWrap:"wrap",padding:"14px 16px",background:"#fff",border:"1px solid #dce4f0",borderRadius:10,boxShadow:"0 1px 3px rgba(15,35,55,.06)",position:"sticky",bottom:8,zIndex:20}}><div style={{display:"flex",gap:10,alignItems:"center"}}>
         <Link to="/customers" style={{padding:"10px 20px",border:"1px solid #cbd5e1",borderRadius:7,color:"#334155",fontSize:13,fontWeight:700}}>Go to Client List</Link>
         <button type="submit" disabled={kycBusy} style={{padding:"11px 24px",border:0,borderRadius:7,background:"#0759ed",color:"#fff",fontWeight:700,fontSize:13,opacity:kycBusy?.5:1}}>{kycBusy?"Processing KYC…":"Save & Exit"}</button>

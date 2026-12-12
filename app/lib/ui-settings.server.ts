@@ -1,3 +1,4 @@
+import type {Item as StudioItem} from "../services/zeroCodeEngine.server";
 import {networkMenu,menuAliases,menuNodes,type MenuAliases} from "./sidebar-menu";
 import {sidebarTenant,menuState,readMenu,draftMenuWrite,revisionMenuWrite,revisionNavigation} from "./sidebar-store.server";
 import type {PaymentPolicyEnv} from "./payment-tenant-policy.server";
@@ -42,7 +43,7 @@ export async function requireUi(env:UiEnv,request:Request,permission:string){
  if(request.method!=="GET"&&(!isSameOrigin(request)||request.method!=="POST"))throw new Response("Invalid request",{status:403});
  return staff;
 }
-export async function staffProjection(db:D1Database,staff:StaffSession,{revision,config,aliases={}}:Snapshot,permissionFor?:((path:string,method:string)=>string|null),controls:Record<string,string>={},hiddenRoutes:ReadonlySet<string>=new Set()):Promise<StaffUi>{
+export async function staffProjection(db:D1Database,staff:StaffSession,{revision,config,aliases={}}:Snapshot,permissionFor?:((path:string,method:string)=>string|null),controls:Record<string,string>={},hiddenRoutes:ReadonlySet<string>=new Set(), studioItems?:StudioItem[]):Promise<StaffUi>{
  const entries=await db.prepare("SELECT p.permission_key FROM erp_ui_capabilities c JOIN permissions p ON p.id=c.permission_id").all<{permission_key:string}>().then(r=>r.results).catch(error=>{
    if(!revision && String(error).includes("no such table: erp_ui_capabilities"))return [];
    throw error;
@@ -54,6 +55,7 @@ export async function staffProjection(db:D1Database,staff:StaffSession,{revision
    const path=destinations[key]?.path;
    if(!path||hiddenRoutes.has(path))return false;
    if(path===clientMonitoringLink.to&&!canVisitClientMonitoring(staff.role,staff.permissions))return false;
+   if(path==="/settings/nocode-studio")return true;
    if(path==="/network/collector/ubuntu")return staff.role==="super_admin";
    if(path==="/network/vpn-nodes")return staff.role==="admin"||staff.role==="super_admin";
    if(staff.role==="admin"||staff.role==="super_admin")return true;
@@ -121,7 +123,16 @@ export async function staffProjection(db:D1Database,staff:StaffSession,{revision
    });
  }
  const configuredMenu=config.navigation.items.length?(groupedNetwork?config.navigation.items:legacyRouterMenu(config.navigation.items)):defaultMenu();
- const navigation={...config.navigation,items:menu(networkMenu(configuredMenu,defaultMenu()))};
+ const native=networkMenu(configuredMenu,defaultMenu());
+ const project=studioItems?(await import("../services/zeroCodeEngine.server")).studioMenu:null;
+ const base=studioItems&&project?project(studioItems,native,false):native;
+ const approved=menu(base);
+ const allowedRoutes=new Set(menuNodes(approved).map(n=>n.routeKey));
+ const custom=new Set(studioItems?.filter(n=>n.kind==="menu"&&!n.spec.original).map(n=>n.id));
+ function restrict(nodes:UiNavItem[]):UiNavItem[]{
+   return nodes.map(n=>({...n,routeKey:custom.has(n.key)&&!allowedRoutes.has(n.routeKey)?null:n.routeKey,children:restrict(n.children)}));
+ }
+ const navigation={...config.navigation,items:studioItems&&project?menu(restrict(project(studioItems,native))):approved};
  return {revision,billReceiveDesign:safeBillReceiveDesign(config.billReceiveDesign),customNav:config.navigation.items.length>0,branding:config.branding,theme:config.theme,navigation,actions:config.actions.filter(a=>a.visible&&allowed("action",a.key)&&mayVisit(a.commandKey)),
  widgets:config.widgets.map(w=>({...w,visible:w.visible&&allowed("widget",w.key)&&(w.renderer!=="shortcut"||mayVisit(w.sourceKey))})),tables:config.tables.map(t=>({...t,columns:t.columns.filter(c=>allowed("column",t.key+"."+c.key))})),
  helpLocations:config.helpLocations,appearanceOverrides:config.appearanceOverrides};

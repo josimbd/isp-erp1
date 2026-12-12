@@ -1,3 +1,4 @@
+import { StudioTable } from "../components/StudioTable";
 import { useEffect, useState } from "react";
 import { publishCustomerUpdate } from "../lib/customer-updates";
 import { useUiLanguage } from "../lib/use-ui-language";
@@ -68,22 +69,22 @@ export default function PaymentApprovalsPage(){
   {paymentAccess&&<section style={panel}>
    <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:12}}><h2 style={{fontSize:17,margin:0}}>{t("Pending customer payments")}</h2><strong>{payments.length}</strong></div>
    {loading?<p style={{color:"#64748b"}}>Loading…</p>:payments.length===0?<p style={{color:"#64748b"}}>{t("No pending customer payments.")}</p>:
-    <div style={{overflowX:"auto"}}><table style={{width:"100%",borderCollapse:"collapse",fontSize:12,minWidth:760}}><thead><tr>{["Date","Invoice","Customer","Method / Reference","Amount","Decision"].map(x=><th key={x} style={{textAlign:"left",padding:10,background:"#f8fafc",borderBottom:"1px solid #e2e8f0"}}>{x}</th>)}</tr></thead><tbody>{payments.map(p=><tr key={p.id}>
+    <div style={{overflowX:"auto"}}><StudioTable tableId="t1" style={{width:"100%",borderCollapse:"collapse",fontSize:12,minWidth:760}}><thead><tr>{["Date","Invoice","Customer","Method / Reference","Amount","Decision"].map(x=><th key={x} style={{textAlign:"left",padding:10,background:"#f8fafc",borderBottom:"1px solid #e2e8f0"}}>{x}</th>)}</tr></thead><tbody>{payments.map(p=><tr key={p.id}>
      <td style={{padding:10,borderBottom:"1px solid #f1f5f9"}}>{String(p.payment_date||"").slice(0,16)}</td>
      <td style={{padding:10,borderBottom:"1px solid #f1f5f9"}}>{p.invoice_number||("Invoice #"+p.invoice_id)}</td>
      <td style={{padding:10,borderBottom:"1px solid #f1f5f9"}}>{p.customer_name||("Customer #"+p.customer_id)}</td>
      <td style={{padding:10,borderBottom:"1px solid #f1f5f9"}}>{p.payment_method}<div style={{color:"#64748b"}}>{p.reference||p.transaction_id||"—"}</div></td>
      <td style={{padding:10,borderBottom:"1px solid #f1f5f9",fontWeight:700}}>{money(p.amount)}</td>
      <td style={{padding:10,borderBottom:"1px solid #f1f5f9",whiteSpace:"nowrap"}}>{!p.can_review?<small>{language==="bn"?"অন্য অনুমোদনকারীর অপেক্ষায়":"Needs another approver"}</small>:<><button disabled={!!busy} onClick={()=>void decide("payment",p.id,"approve")} style={btn("#15803d")}>{busy==="payment:"+p.id?"…":"Approve"}</button> {p.can_reject&&<button disabled={!!busy} onClick={()=>void decide("payment",p.id,"reject")} style={btn("#b91c1c")}>{t("Reject")}</button>}</>}</td>
-    </tr>)}</tbody></table></div>}
+    </tr>)}</tbody></StudioTable></div>}
   </section>}
   {transferAccess&&<section style={panel}>
    <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:12}}><h2 style={{fontSize:17,margin:0}}>{t("Pending account transfers")}</h2><strong>{transfers.length}</strong></div>
    {loading?<p style={{color:"#64748b"}}>Loading…</p>:transfers.length===0?<p style={{color:"#64748b"}}>{t("No pending transfer requests.")}</p>:
-    <div style={{overflowX:"auto"}}><table style={{width:"100%",borderCollapse:"collapse",fontSize:12,minWidth:760}}><thead><tr>{["Request","From → To","Reason / Reference","Requested","Amount","Decision"].map(x=><th key={x} style={{textAlign:"left",padding:10,background:"#f8fafc",borderBottom:"1px solid #e2e8f0"}}>{x}</th>)}</tr></thead><tbody>{transfers.map(transfer=><tr key={transfer.id}>
+    <div style={{overflowX:"auto"}}><StudioTable tableId="t2" style={{width:"100%",borderCollapse:"collapse",fontSize:12,minWidth:760}}><thead><tr>{["Request","From → To","Reason / Reference","Requested","Amount","Decision"].map(x=><th key={x} style={{textAlign:"left",padding:10,background:"#f8fafc",borderBottom:"1px solid #e2e8f0"}}>{x}</th>)}</tr></thead><tbody>{transfers.map(transfer=><tr key={transfer.id}>
      <td style={{padding:10,borderBottom:"1px solid #f1f5f9"}}>{transfer.request_number}</td><td style={{padding:10,borderBottom:"1px solid #f1f5f9"}}>{transfer.from_account} → {transfer.to_account}</td><td style={{padding:10,borderBottom:"1px solid #f1f5f9"}}>{transfer.reason}<div style={{color:"#64748b"}}>{transfer.reference||"—"}</div></td><td style={{padding:10,borderBottom:"1px solid #f1f5f9"}}>{String(transfer.created_at||"").slice(0,16)}</td><td style={{padding:10,borderBottom:"1px solid #f1f5f9",fontWeight:700}}>{money(transfer.amount)}</td>
      <td style={{padding:10,borderBottom:"1px solid #f1f5f9",whiteSpace:"nowrap"}}><button disabled={!!busy} onClick={()=>void decide("transfer",transfer.id,"approve")} style={btn("#15803d")}>{busy==="transfer:"+transfer.id?"…":"Approve"}</button> <button disabled={!!busy} onClick={()=>void decide("transfer",transfer.id,"reject")} style={btn("#b91c1c")}>{t("Reject")}</button></td>
-    </tr>)}</tbody></table></div>}
+    </tr>)}</tbody></StudioTable></div>}
   </section>}
   {!paymentAccess&&!transferAccess&&<p style={{color:"#64748b"}}>{t("Your account does not have approval permissions.")}</p>}
  </main>;

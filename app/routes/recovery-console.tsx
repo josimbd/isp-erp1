@@ -1,3 +1,4 @@
+import { StudioTable } from "../components/StudioTable";
 import {Form,useLoaderData,useActionData} from "react-router";
 import type {LoaderFunctionArgs,ActionFunctionArgs} from "react-router";
 import {isSameOrigin} from "../lib/auth.server";
@@ -28,5 +29,5 @@ export default function Recovery(){
  return <main className="support-workspace"><h1>Disaster recovery</h1><p>Agent · {p?.last_seen?d.now-p.last_seen<120000?"Online":"Stale":"Awaiting heartbeat"}{p?.free_bytes!=null?" · Archive disk free "+(p.free_bytes/2**30).toFixed(1)+" GiB":""}</p><p>Recovery slot · {p?.active_archive||"Empty"}</p>{out&&<p role="status">{out.message}</p>}
  {d.manage&&<><Form method="post"><input type="hidden" name="kind" value="schedule"/><label>Backup interval in hours (0 = OFF) <input name="hours" type="number" min="0" max="720" defaultValue={p?.interval_hours||0} required/></label><button>Save schedule</button></Form>{submit("backup","Create encrypted backup")}</>}
  {d.restore&&p?.previous_archive&&submit("rollback","Roll back isolated recovery slot")}
- <table><caption>Backup and recovery history</caption><thead><tr>{["Requested","Operation","Result","Verification","Recovery"].map(h=><th key={h}>{h}</th>)}</tr></thead><tbody>{d.jobs.map(j=><tr key={j.id}><td>{new Date(j.created_ms).toISOString()}</td><td>{j.kind}</td><td>{j.state}</td><td>{j.detail}</td><td>{d.restore&&j.kind==="backup"&&j.state==="verified"&&submit("restore","Restore to isolated slot",j.id)}</td></tr>)}</tbody></table></main>
+ <StudioTable tableId="t1"><caption>Backup and recovery history</caption><thead><tr>{["Requested","Operation","Result","Verification","Recovery"].map(h=><th key={h}>{h}</th>)}</tr></thead><tbody>{d.jobs.map(j=><tr key={j.id}><td>{new Date(j.created_ms).toISOString()}</td><td>{j.kind}</td><td>{j.state}</td><td>{j.detail}</td><td>{d.restore&&j.kind==="backup"&&j.state==="verified"&&submit("restore","Restore to isolated slot",j.id)}</td></tr>)}</tbody></StudioTable></main>
 }

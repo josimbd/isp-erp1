@@ -1,3 +1,5 @@
+import {useLocalSettingsControls} from "../components/StudioWorkspace";
+import { StudioTable } from "../components/StudioTable";
 import {PackageAdministration} from "../components/PackageAdministration";
 import {packageAdministration,savePackageAdministration} from "../lib/package-tariff.server";
 import {useState} from "react";
@@ -189,7 +191,7 @@ export async function action({context,params,request}:ActionFunctionArgs){
 }
 
 function PopSelect({pops,t}:{pops:any[];t:(value:string)=>string}){return <select name="pop_id" required style={input} defaultValue=""><option value="">{t("Select POP")}</option>{pops.map(p=><option key={p.id} value={p.id}>{p.pop_code} — {p.name}</option>)}</select>}
-function Table({headers,rows,t}:{headers:string[];rows:any[];t?:(value:string)=>string}){return <div style={{overflowX:"auto"}}><table style={{width:"100%",borderCollapse:"collapse",minWidth:650}}><thead><tr>{headers.map(h=><th key={h} style={th}>{t?.(h)||h}</th>)}</tr></thead><tbody>{rows.length?rows.map((r,i)=><tr key={r.id||i}>{Object.entries(r).filter(([k])=>k!=="id").map(([k,v]:any,j)=><td key={j} style={td}>{v??"—"}</td>)}</tr>):<tr><td colSpan={headers.length} style={{...td,textAlign:"center",padding:25}}>{t?.("No records yet.")||"No records yet."}</td></tr>}</tbody></table></div>}
+function Table({headers,rows,t}:{headers:string[];rows:any[];t?:(value:string)=>string}){return <div style={{overflowX:"auto"}}><StudioTable tableId="t1" columnKeys={headers} style={{width:"100%",borderCollapse:"collapse",minWidth:650}}><thead><tr>{headers.map(h=><th key={h} style={th}>{t?.(h)||h}</th>)}</tr></thead><tbody>{rows.length?rows.map((r,i)=><tr key={r.id||i}>{Object.entries(r).filter(([k])=>k!=="id").map(([k,v]:any,j)=><td key={j} style={td}>{v??"—"}</td>)}</tr>):<tr><td colSpan={headers.length} style={{...td,textAlign:"center",padding:25}}>{t?.("No records yet.")||"No records yet."}</td></tr>}</tbody></StudioTable></div>}
 export default function PopPage(){
  const data=useLoaderData<typeof loader>();
  const result=useActionData() as {error?:string;message?:string}|undefined;
@@ -198,12 +200,13 @@ export default function PopPage(){
 }
 function PopRegister({data}:{data:Extract<Awaited<ReturnType<typeof loader>>,{tariffs:null}>}){
  const {t}=useUiLanguage();
+ const configuring=useLocalSettingsControls();
  const [expense,setExpense]=useState(false);
  const {extensionSections,section,meta,pops,packages,zones,subzones,boxes,rows}=data;
  const fields=(labels:string[])=>labels.map(x=><label key={x} style={{display:"grid",gap:5,fontSize:12,color:"#475569",textTransform:"capitalize"}}>{x.replaceAll("_"," ")}<input name={x} style={input}/></label>);
  return <div style={{maxWidth:1200}}>
  <div style={{marginBottom:18}}><div style={{fontSize:12,color:"#718096"}}>JupiterBD ERP / POP</div><h1 style={{fontSize:25,margin:"7px 0"}}>{meta.title}</h1><p style={{color:"#64748b"}}>{meta.description}</p></div>
- <nav style={{display:"flex",gap:7,flexWrap:"wrap",marginBottom:18}}>{Object.entries(sections).map(([key,v])=><Link key={key} to={"/pop/"+key} style={{padding:"8px 11px",borderRadius:8,background:section===key?"#941b81":"#e8eef8",color:section===key?"white":"#334155",fontSize:12,fontWeight:700}}>{v.title}</Link>)}</nav>
+ <nav style={{display:"flex",gap:7,flexWrap:"wrap",marginBottom:18}}>{Object.entries(sections).filter(([key])=>configuring||key!=="tariff-config").map(([key,v])=><Link key={key} to={"/pop/"+key} style={{padding:"8px 11px",borderRadius:8,background:section===key?"#941b81":"#e8eef8",color:section===key?"white":"#334155",fontSize:12,fontWeight:700}}>{v.title}</Link>)}</nav>
  <section style={{background:"#fff",border:"1px solid #e2e8f0",borderRadius:12,padding:18,marginBottom:18}}>
  {section==="add"&&<Form method="post" style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(180px,1fr))",gap:10}}>{fields(["pop_code","name","address","contact_person","phone"])}<label>{t("POP mode")}<select name="pop_mode" style={input}>{Object.entries(popModes).map(([key,label])=><option key={key} value={key}>{t(label)}</option>)}</select></label><label style={{display:"grid",gap:5}}>{t("Zone")}<select name="zone_id" style={input}><option value="">{t("Select Zone")}</option>{zones.map((z:any)=><option value={z.id} key={z.id}>{z.name}</option>)}</select></label><label style={{display:"grid",gap:5}}>{t("Sub Zone")}<select name="sub_zone_id" style={input}><option value="">{t("Select Sub Zone")}</option>{subzones.map((z:any)=><option value={z.id} key={z.id}>{z.name}</option>)}</select></label><label style={{display:"grid",gap:5}}>{t("Box")}<select name="box_id" style={input}><option value="">{t("Select Box")}</option>{boxes.map((z:any)=><option value={z.id} key={z.id}>{z.name}</option>)}</select></label><label style={{display:"grid",gap:5}}>{t("Status")}<select name="status" style={input}><option>active</option><option>inactive</option><option>maintenance</option></select></label><label style={{display:"grid",gap:5}}>{t("Notes")}<input name="notes" style={input}/></label><button style={btn}>{t("Save POP")}</button></Form>}
  {section==="tariff-config"&&<><Form method="post" style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(180px,1fr))",gap:10}}><PopSelect pops={pops} t={t}/>{fields(["name","monthly_charge","effective_from","effective_to","notes"])}<label>{t("Status")}<select name="status" style={input}><option>active</option><option>inactive</option></select></label><button style={btn}>{t("Add Tariff")}</button></Form><div style={{marginTop:18}}><Table headers={["POP","Tariff","Monthly charge","From","To","Status","Notes"]} rows={rows.map((r:any)=>({id:r.id,POP:r.pop_name,Tariff:r.name,Charge:"৳"+r.monthly_charge,From:r.effective_from,To:r.effective_to,Status:r.status,Notes:r.notes}))} t={t}/></div></>}

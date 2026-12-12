@@ -30,3 +30,7 @@ export function translateText(sourceText: string, language: UiLanguage): string 
   const bengaliKey = keyByBengali.get(sourceText);
   return bengaliKey ? t(bengaliKey, language) : sourceText;
 }
+
+export function messageKey(value:string):string {
+  return Object.hasOwn(en,value)?value:keyByEnglish.get(value)??keyByBengali.get(value)??value;
+}

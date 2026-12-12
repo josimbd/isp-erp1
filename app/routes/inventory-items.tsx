@@ -1,3 +1,5 @@
+import {studioWritesFor, studioFieldsFor, pageColumnsFor} from "../lib/ui-fields.server";
+import {DynamicCustomFields} from "../components/DynamicCustomFields";
 import { useMemo, useState } from "react";
 import { Form, Link, useActionData, useLoaderData } from "react-router";
 import { useUiLanguage } from "../lib/use-ui-language";
@@ -11,7 +13,8 @@ export async function loader({context,request}:LoaderFunctionArgs){
  if(!staff)throw new Response("Authentication required",{status:401});
  if(!authorized(staff)&&!hasPermission(staff,"inventory.view"))throw new Response("Inventory permission required",{status:403});
  const items=await env.DB.prepare("SELECT id,name,category,sku,unit,quantity,min_quantity,unit_price,warehouse_location,supplier FROM inventory_items ORDER BY id DESC LIMIT 200").all();
- return {items:items.results||[],canManage:authorized(staff)};
+ 
+ return {hiddenCols:await pageColumnsFor(env,"/inventory/items"),studio:await studioFieldsFor(env,"inventory"),items:items.results||[],canManage:authorized(staff)};
 }
 export async function action({context,request}:ActionFunctionArgs){
  const env=context.cloudflare.env as AuthEnv;
@@ -25,16 +28,19 @@ export async function action({context,request}:ActionFunctionArgs){
  const quantity=Number(f.get("quantity")),price=Number(f.get("price"));
  if(!name||!category||!Number.isSafeInteger(quantity)||quantity<0||quantity>100000000||!Number.isFinite(price)||price<0||price>100000000)return {error:"Valid name, category, quantity and price are required."};
  try{
-  const inserted=await env.DB.prepare("INSERT INTO inventory_items(name,category,sku,unit,quantity,unit_price,total_value,warehouse_location,supplier) VALUES(?,?,?,?,?,?,?,?,?)").bind(name,category,sku,unit,quantity,price,quantity*price,location||null,supplier||null).run();
-  if(quantity>0)await env.DB.prepare("INSERT INTO inventory_transactions(item_id,type,quantity,unit_price,reference,staff_id,notes) VALUES(?,'in',?,?,?,?,'Initial inventory entry')").bind(inserted.meta.last_row_id,quantity,price,"initial-stock",staff.staffId).run();
+  const studio=await studioWritesFor(env,"inventory",staff.staffId,f,{sql:"SELECT last_insert_rowid() WHERE changes()=1",args:[]});
+  const insert=env.DB.prepare("INSERT INTO inventory_items(name,category,sku,unit,quantity,unit_price,total_value,warehouse_location,supplier) VALUES(?,?,?,?,?,?,?,?,?)").bind(name,category,sku,unit,quantity,price,quantity*price,location||null,supplier||null);
+  const transaction=env.DB.prepare("INSERT INTO inventory_transactions(item_id,type,quantity,unit_price,reference,staff_id,notes) SELECT last_insert_rowid(),'in',?,?,?,?,'Initial inventory entry' WHERE changes()=1").bind(quantity,price,"initial-stock",staff.staffId);
+  await env.DB.batch([insert,...studio,...(quantity>0?[transaction]:[])]);
   return {success:"Inventory item created."};
  }catch(e){console.error("Inventory item creation failed",e);return {error:"Could not create item. Check SKU uniqueness and inventory tables."};}
 }
 
 export default function InventoryItems(){
  const {t}=useUiLanguage();
- const {items,canManage}=useLoaderData<typeof loader>();
+ const {studio,items,canManage,hiddenCols}=useLoaderData<typeof loader>();
  const result=useActionData<typeof action>();
+ const show=(id:string)=>!hiddenCols?.includes(id);
  const [query,setQuery]=useState("");
  const [categoryFilter,setCategoryFilter]=useState("all");
  const [stockFilter,setStockFilter]=useState("all");
@@ -174,7 +180,7 @@ export default function InventoryItems(){
       </div>
       <div style={{display:"flex",justifyContent:"flex-end",gap:8,marginTop:10}}>
        <button type="button" className="bl-btn" onClick={()=>setShowCreate(false)}>{t("Cancel")}</button>
-       <button type="submit" className="bl-btn bl-blue">{t("Add Inventory Item")}</button>
+       {studio&&<DynamicCustomFields view={studio}/>}<button type="submit" className="bl-btn bl-blue">{t("Add Inventory Item")}</button>
       </div>
      </Form>
     </section>
@@ -217,7 +223,7 @@ export default function InventoryItems(){
      <table className="bl-table">
       <thead>
        <tr>
-        {[t("Item"),t("Category"),t("SKU"),t("Unit"),t("Stock"),t("Price"),t("Warehouse"),t("Supplier")].map((h)=><th key={h}>{h}</th>)}
+        {[["name","Item"],["category","Category"],["sku","SKU"],["unit","Unit"],["quantity","Stock"],["unit_price","Price"],["warehouse_location","Warehouse"],["supplier","Supplier"]].filter(([id])=>show(id)).map(([id,label])=><th key={id}>{t(label)}</th>)}
        </tr>
       </thead>
       <tbody>
@@ -226,14 +232,14 @@ export default function InventoryItems(){
         const pillClass=qty<=0?"bl-pill bl-due":(min>0&&qty<=min)?"bl-pill bl-warn":"bl-pill bl-paid";
         return (
          <tr key={x.id}>
-          <td><strong>{x.name??"—"}</strong></td>
-          <td>{x.category??"—"}</td>
-          <td>{x.sku??"—"}</td>
-          <td>{x.unit??"—"}</td>
-          <td><span className={pillClass}>{qty}</span></td>
-          <td>{x.unit_price??"—"}</td>
-          <td>{x.warehouse_location??"—"}</td>
-          <td>{x.supplier??"—"}</td>
+          {show("name")&&<td><strong>{x.name??"—"}</strong></td>}
+          {show("category")&&<td>{x.category??"—"}</td>}
+          {show("sku")&&<td>{x.sku??"—"}</td>}
+          {show("unit")&&<td>{x.unit??"—"}</td>}
+          {show("quantity")&&<td><span className={pillClass}>{qty}</span></td>}
+          {show("unit_price")&&<td>{x.unit_price??"—"}</td>}
+          {show("warehouse_location")&&<td>{x.warehouse_location??"—"}</td>}
+          {show("supplier")&&<td>{x.supplier??"—"}</td>}
          </tr>
         );
        })}
@@ -249,13 +255,13 @@ export default function InventoryItems(){
       return (
        <article key={x.id} className="bl-mcard">
         <div className="bl-mcard-top">
-         <div><strong>{x.name??"—"}</strong><div className="bl-muted">{x.category??"—"} · {x.sku||"No SKU"}</div></div>
-         <span className={pillClass}>{qty} {x.unit||""}</span>
+         <div><strong>{show("name")&&x.name}</strong><div className="bl-muted">{[show("category")&&x.category,show("sku")&&x.sku].filter(Boolean).join(" · ")}</div></div>
+         {(show("quantity")||show("unit"))&&<span className={pillClass}>{show("quantity")&&qty} {show("unit")&&x.unit}</span>}
         </div>
         <div className="bl-mcard-grid">
-         <div><span className="bl-muted">{t("Price")}:</span> <b>{x.unit_price??"—"}</b></div>
-         <div><span className="bl-muted">{t("Warehouse")}:</span> <b>{x.warehouse_location??"—"}</b></div>
-         <div><span className="bl-muted">{t("Supplier")}:</span> <b>{x.supplier??"—"}</b></div>
+         {show("unit_price")&&<div><span className="bl-muted">{t("Price")}:</span> <b>{x.unit_price??"—"}</b></div>}
+         {show("warehouse_location")&&<div><span className="bl-muted">{t("Warehouse")}:</span> <b>{x.warehouse_location??"—"}</b></div>}
+         {show("supplier")&&<div><span className="bl-muted">{t("Supplier")}:</span> <b>{x.supplier??"—"}</b></div>}
         </div>
        </article>
       );

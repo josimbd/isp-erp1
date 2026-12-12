@@ -96,3 +96,29 @@ export async function captureCustomerEditFields(db:D1Database,id:number,data:For
  }
  return rows;
 }
+
+// During a rolling web/D1 upgrade, old installations continue using their
+// published forms. A failed identity/permission check on a migrated DB is fatal.
+import type {PaymentPolicyEnv} from "./payment-tenant-policy.server";
+import type {Entity as StudioEntity,FieldView} from "../services/zeroCodeEngine.server";
+export async function hasStudioTables(db:D1Database, inspector=false){
+  const name=inspector?"erp_page_table_columns":"studio_tenant";
+  return Boolean(await db.prepare("SELECT 1 AS ready FROM sqlite_master WHERE type='table' AND name=?").bind(name).first());
+}
+export async function studioFieldsFor(env:PaymentPolicyEnv,entity:StudioEntity,record?:number):Promise<FieldView>{
+  if(!await hasStudioTables(env.DB))return {fields:[],values:{},version:0,schema:0};
+  const engine=await import("../services/zeroCodeEngine.server");
+  return engine.readFields(await engine.openStudio(env),entity,record);
+}
+export async function studioWritesFor(env:PaymentPolicyEnv,entity:StudioEntity,actor:number,input:unknown,
+  owner:{sql:string;args:(string|number)[]},record?:number):Promise<D1PreparedStatement[]>{
+  if(!await hasStudioTables(env.DB))return [];
+  const engine=await import("../services/zeroCodeEngine.server");
+  const values=input instanceof FormData?engine.studioFormData(input):input;
+  return engine.metadataWrite(await engine.openStudio(env),entity,actor,values,owner,record);
+}
+export async function pageColumnsFor(env:PaymentPolicyEnv,page:string){
+  if(!await hasStudioTables(env.DB,true))return [];
+  const engine=await import("../services/zeroCodeEngine.server");
+  return engine.pageColumns(await engine.openStudio(env),page);
+}

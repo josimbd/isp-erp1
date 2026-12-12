@@ -1,3 +1,4 @@
+import { StudioTable } from "../components/StudioTable";
 import { useUiLanguage } from "../lib/use-ui-language";
 import {useEffect,useState} from "react";
 type EventItem={id:number;staff_id:number;staff_name:string;occurred_at:string;punch_type:string;source:string;processing_status:string;latitude:number|null;longitude:number|null;accuracy_m:number|null;device_name:string|null;device_uid:string|null;branch_name:string|null;location_name:string|null;attendance_site:string|null;external_employee_id:string|null;selfie_url:string|null;location_verification?:string|null;gps_review_reason?:string|null};
@@ -70,7 +71,7 @@ export default function HrmAttendanceHistory({embedded=false,reportMonth}:{embed
     {!data?.records?.length?<p>{tr("No records for selected month/source.")}</p>:null}
    </div>
    <div className="hrm-history-desktop" style={{overflowX:"auto",maxWidth:"100%"}}>
-   <table style={{borderCollapse:"collapse",width:"100%",minWidth:1050,fontSize:12}}><thead><tr style={{background:"#edf4f9",textAlign:"left"}}>{["Employee","Bangladesh Time","Punch","Source / Method","Location / Branch","Coordinates / Accuracy","Selfie Evidence","Device ID","Review"].map(n=><th key={n} style={{padding:10}}>{n}</th>)}</tr></thead>
+   <StudioTable tableId="t1" style={{borderCollapse:"collapse",width:"100%",minWidth:1050,fontSize:12}}><thead><tr style={{background:"#edf4f9",textAlign:"left"}}>{["Employee","Bangladesh Time","Punch","Source / Method","Location / Branch","Coordinates / Accuracy","Selfie Evidence","Device ID","Review"].map(n=><th key={n} style={{padding:10}}>{n}</th>)}</tr></thead>
    <tbody>{(data?.records||[]).map(e=><tr key={e.id} style={{borderBottom:"1px solid #e6edf3"}}>
     <td style={{padding:10,fontWeight:700}}>{e.staff_name}<div style={{fontSize:11,color:"#64748b"}}>Staff #{e.staff_id}</div></td>
     <td style={{padding:10}}>{e.occurred_at.replace("T"," ").replace("+06:00","")} <small>{tr("BDT")}</small></td>
@@ -80,7 +81,7 @@ export default function HrmAttendanceHistory({embedded=false,reportMonth}:{embed
     <td style={{padding:10}}>{e.latitude!==null&&e.longitude!==null?<>{Number(e.latitude).toFixed(5)}, {Number(e.longitude).toFixed(5)}<div style={{fontSize:11,color:"#64748b"}}>±{e.accuracy_m}m · {tr(e.location_verification||"unknown")}</div>{mapLink(e)?<a href={mapLink(e)!} target="_blank" rel="noopener noreferrer" style={{color:"#087443",fontWeight:700}}>{tr("Open GPS Map")}</a>:null}</>:<span>{tr("Device registered location only")}</span>}</td>
     <td style={{padding:10}}>{e.selfie_url?<a href={e.selfie_url} target="_blank" rel="noopener noreferrer" style={{color:"#195c97",fontWeight:700}}>{tr("View Selfie")}</a>:e.source==="Mobile GPS"?"No legacy photo":"Not applicable"}</td><td style={{padding:10}}>{e.device_uid||"—"}<div style={{fontSize:11,color:"#64748b"}}>{e.external_employee_id?"Employee ID: "+e.external_employee_id:""}</div></td>
     <td style={{padding:10,color:e.processing_status==="processed"?"#087443":"#ad6500",fontWeight:700}}>{tr(e.processing_status)}{data?.canReview&&e.processing_status==="pending"?<div style={{display:"flex",gap:6,flexWrap:"wrap",marginTop:7}}><button type="button" disabled={reviewing!==null} onClick={()=>void reviewPunch(e,"approve")} style={{...control,padding:"6px 8px",background:"#e9f8ef",color:"#087443",fontWeight:800}}>{reviewing===e.id?tr("Saving…"):tr("Approve")}</button><button type="button" disabled={reviewing!==null} onClick={()=>void reviewPunch(e,"reject")} style={{...control,padding:"6px 8px",background:"#fff1f1",color:"#ad2727",fontWeight:800}}>{tr("Reject")}</button></div>:null}</td>
-   </tr>)}{!data?.records.length?<tr><td colSpan={9} style={{padding:17,color:"#64748b"}}>{tr("No recorded punches for this selection. No demo attendance is shown.")}</td></tr>:null}</tbody></table>
+   </tr>)}{!data?.records.length?<tr><td colSpan={9} style={{padding:17,color:"#64748b"}}>{tr("No recorded punches for this selection. No demo attendance is shown.")}</td></tr>:null}</tbody></StudioTable>
    <p style={{fontSize:11,color:"#64748b",marginBottom:0}}>{data?.note}</p>
    </div>
   </section>

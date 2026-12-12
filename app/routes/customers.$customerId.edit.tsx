@@ -1,3 +1,5 @@
+import {studioWritesFor, studioFieldsFor} from "../lib/ui-fields.server";
+import {DynamicCustomFields} from "../components/DynamicCustomFields";
 import { EmployeeChoice } from "../components/EmployeeChoice";
 import {configuredProtocols,choicesSql,optionValue,invalidConfiguration} from "../lib/configuration-options";
 import {customerPackageQuote} from "../lib/customer-package-price.server";
@@ -138,7 +140,7 @@ export async function loader({ context, params, request }: LoaderFunctionArgs) {
   // A blank Edit input is not proof that the saved identity number is absent.
   delete customer.nid_number;
   delete customer.nid_number_ciphertext;
-  return { hasSavedNid,proposedBilling:new URL(request.url).searchParams.get("billing_status"),policy,inventory:policy?await networkInventory(db,session):null,publishedSections:editFieldSections(published.sections,published.values),publishedValues:published.values,publishedRevision:published.revision,entryLayout,canManageLocations,canManageFields,used, extraFields:entryLayout.fields.filter(f=>f.kind!=="standard" && !f.hidden),customer, packages: packages.results, boxes: boxes.results, zones: zones.results, subZones: subZones.results, staff: staff.results, configOptions:configRows.results.map(r=>({...r,value:optionValue(r)})), routerOptions:routerOptions.results||[], selectedZoneId, selectedSubZoneId, hasPppoeSecret, kycDocuments, onboardingConsents, canViewKyc, nidBackAvailable, nidBackUnavailable, canViewSensitiveDocuments: Boolean(session && hasPermission(session,"customers.nid.view")), canToggle: Boolean(session && (session.role === "admin" || session.role === "super_admin" || hasPermission(session,"customers.update"))), canInternet };
+  return { studio:await studioFieldsFor(context.cloudflare.env,"customer",id),hasSavedNid,proposedBilling:new URL(request.url).searchParams.get("billing_status"),policy,inventory:policy?await networkInventory(db,session):null,publishedSections:editFieldSections(published.sections,published.values),publishedValues:published.values,publishedRevision:published.revision,entryLayout,canManageLocations,canManageFields,used, extraFields:entryLayout.fields.filter(f=>f.kind!=="standard" && !f.hidden),customer, packages: packages.results, boxes: boxes.results, zones: zones.results, subZones: subZones.results, staff: staff.results, configOptions:configRows.results.map(r=>({...r,value:optionValue(r)})), routerOptions:routerOptions.results||[], selectedZoneId, selectedSubZoneId, hasPppoeSecret, kycDocuments, onboardingConsents, canViewKyc, nidBackAvailable, nidBackUnavailable, canViewSensitiveDocuments: Boolean(session && hasPermission(session,"customers.nid.view")), canToggle: Boolean(session && (session.role === "admin" || session.role === "super_admin" || hasPermission(session,"customers.update"))), canInternet };
 }
 
 export async function action({ context, params, request }: ActionFunctionArgs) {
@@ -428,9 +430,10 @@ export async function action({ context, params, request }: ActionFunctionArgs) {
       if(!visible(key)&&value instanceof File&&value.size>0)return {error:"A hidden document field cannot be updated."};
     }
   }
+  let studioWrites:D1PreparedStatement[]=[];
   let publishedChanges:Awaited<ReturnType<typeof captureCustomerEditFields>>=[];
   if(parity){
-    try{publishedChanges=await captureCustomerEditFields(db,id,form);}
+    try{studioWrites=await studioWritesFor(env,"customer",editorSession.staffId,form,{sql:"SELECT ?",args:[id]},id);publishedChanges=await captureCustomerEditFields(db,id,form);}
     catch(error){return {error:error instanceof Error?error.message:"Published fields could not be validated."};}
   }
   const bucket = env.CUSTOMER_DOCUMENTS;
@@ -570,6 +573,7 @@ export async function action({ context, params, request }: ActionFunctionArgs) {
     ...(customTable==="customer_entry_values"?[db.prepare("INSERT INTO customer_entry_values(id,custom_form_data) VALUES(?,json_patch('{}',?)) ON CONFLICT(id) DO UPDATE SET custom_form_data=json_patch(COALESCE(customer_entry_values.custom_form_data,'{}'),?)").bind(id,JSON.stringify(customPatch),JSON.stringify(customPatch))]:customTable==="customers"?[db.prepare("UPDATE customers SET custom_form_data=json_patch(COALESCE(custom_form_data,'{}'),?) WHERE id=?").bind(JSON.stringify(customPatch),id)]:[]),
     ...(nameBnUpdate!==undefined?[writeCustomerBanglaName(db,id,nameBnUpdate)]:[]),
     ...fieldWrites(db,"customer",editorSession.staffId,publishedChanges,id),
+    ...studioWrites,
     db.prepare("INSERT INTO customer_audit_logs (customer_id,action,changes_json) VALUES (?,'profile_updated',?)")
       .bind(id,JSON.stringify(changes)),
 // BEGIN owner-freeze: customer-zone-commit
@@ -793,7 +797,7 @@ function SelectField({label,name,value,children}:any) {
 
 export default function EditCustomerPage() {
   const {t}=useUiLanguage();
-  const {hasSavedNid,proposedBilling,policy,inventory,publishedSections,publishedValues,publishedRevision,entryLayout:layout,canManageLocations,canManageFields,used,customer:c,packages,boxes,zones,subZones,staff,configOptions,routerOptions,selectedZoneId,selectedSubZoneId,hasPppoeSecret,canViewSensitiveDocuments,canViewKyc,kycDocuments,onboardingConsents,nidBackAvailable,nidBackUnavailable,canToggle,canInternet}=useLoaderData<typeof loader>();
+  const {studio,hasSavedNid,proposedBilling,policy,inventory,publishedSections,publishedValues,publishedRevision,entryLayout:layout,canManageLocations,canManageFields,used,customer:c,packages,boxes,zones,subZones,staff,configOptions,routerOptions,selectedZoneId,selectedSubZoneId,hasPppoeSecret,canViewSensitiveDocuments,canViewKyc,kycDocuments,onboardingConsents,nidBackAvailable,nidBackUnavailable,canToggle,canInternet}=useLoaderData<typeof loader>();
   const result=useActionData<typeof action>();
   const locationFetcher=useFetcher<{saved?:boolean;error?:string}>();
   const [quickTarget,setQuickTarget]=useState("");
@@ -950,7 +954,7 @@ export default function EditCustomerPage() {
       <input type="hidden" name="client_profile" value={c.client_profile??""}/>
       <input type="hidden" name="server_name" value={c.server_name??""}/>
       {layout.sections.map(({id:section,label:title})=><Section key={section} title={t(title)} tone={section}>{renderFields(section)}</Section>)}
-      <PublishedFields sections={publishedSections} values={publishedValues}/>
+      <PublishedFields sections={publishedSections} values={publishedValues}/>{studio&&<DynamicCustomFields key={String(c.id)+"."+studio.version} view={studio}/>}
       <details className="client-consent-details"><summary>{t("Existing client controls")}</summary><Section title={t("Existing client controls")} tone="service">
         <Link to={"/customers/"+c.id}>{t("Back to Profile")}</Link>
         <SelectField label={t("Customer Status")} name="status" value={c.status}>{!["active","inactive","left","blocked"].includes(String(c.status??""))&&<option value={String(c.status??"")}>{t("Current status")}</option>}<option value="active">{t("Active")}</option><option value="inactive">{t("Inactive")}</option><option value="left">{t("Left")}</option><option value="blocked">{t("Blocked")}</option></SelectField>

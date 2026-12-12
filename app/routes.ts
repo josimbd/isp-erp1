@@ -27,6 +27,7 @@ export default [
   route("billing", "routes/billing.tsx"),
   route("billing/run", "routes/billing-run.tsx"),
   route("billing/daily-operations", "routes/billing-daily-operations.tsx"),
+  route("settings/nocode-studio","routes/settings.nocode-studio.tsx"),
   route("settings", "routes/settings.master.tsx"),
   route("settings/master", "routes/settings.master.tsx", {id:"settings-master"}),
   route("settings/automatic-activity", "routes/automatic-activity.tsx"),

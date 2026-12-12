@@ -1,3 +1,4 @@
+import { StudioTable } from "../components/StudioTable";
 import {useEffect,useMemo,useState} from "react";
 import {useUiLanguage} from "../lib/use-ui-language";
 type Item={id:number;title:string;event_type:string;start_date:string;end_date:string;branch_id:number|null;branch_name:string|null;paid_holiday:number;description:string|null;is_active:number};
@@ -53,9 +54,9 @@ export default function HrmCalendar(){
     <label style={{gridColumn:"1 / -1",fontSize:12,fontWeight:700}}>{t("Description")}<textarea style={input} rows={2} maxLength={2000} value={form.description} onChange={e=>setForm(v=>({...v,description:e.target.value}))}/></label>
     <div style={{display:"flex",gap:8}}><button style={button} disabled={busy}>{t(busy?"Saving…":editId?"Save Changes":"Add Event")}</button>{editId?<button type="button" style={{...button,background:"#e8eef4",color:"#123b59"}} onClick={()=>{setEditId(null);setForm(blank());}}>{t("Cancel Edit")}</button>:null}</div>
    </form><p style={{fontSize:11,color:"#64748b",marginBottom:0}}>{t(data.note)}</p></section>:null}
-  <section style={card}><h2 style={{fontSize:17,margin:"0 0 12px"}}>{t("Month Events / Holiday List")}</h2><div style={{overflowX:"auto"}}><table style={{width:"100%",borderCollapse:"collapse",minWidth:790,fontSize:12}}><thead><tr style={{background:"#f0f5fa",textAlign:"left"}}>{["Date","Title","Type","Branch","Paid","Status","Actions"].map(x=><th key={x} style={{padding:10}}>{t(x)}</th>)}</tr></thead><tbody>
+  <section style={card}><h2 style={{fontSize:17,margin:"0 0 12px"}}>{t("Month Events / Holiday List")}</h2><div style={{overflowX:"auto"}}><StudioTable tableId="t1" style={{width:"100%",borderCollapse:"collapse",minWidth:790,fontSize:12}}><thead><tr style={{background:"#f0f5fa",textAlign:"left"}}>{["Date","Title","Type","Branch","Paid","Status","Actions"].map(x=><th key={x} style={{padding:10}}>{t(x)}</th>)}</tr></thead><tbody>
    {events.map(e=><tr key={e.id} style={{borderBottom:"1px solid #ecf1f5"}}><td style={{padding:10}}>{e.start_date}{e.end_date!==e.start_date?" → "+e.end_date:""}</td><td style={{padding:10,fontWeight:700}}>{e.title}<div style={{fontWeight:400,color:"#64748b",maxWidth:310,overflowWrap:"anywhere"}}>{e.description||""}</div></td><td style={{padding:10}}>{t(({holiday:"Holiday",company_event:"Company Event",training:"Training",notice:"HR Notice"} as Record<string,string>)[e.event_type]||e.event_type.replace("_"," "))}</td><td style={{padding:10}}>{e.branch_name||t("All Branches")}</td><td style={{padding:10}}>{t(e.paid_holiday?"Yes":"No")}</td><td style={{padding:10}}>{t(e.is_active?"Active":"Inactive")}</td><td style={{padding:10}}>{data?.canManage?<div style={{display:"flex",gap:7}}><button disabled={busy} style={{...button,padding:7}} onClick={()=>edit(e)}>{t("Edit")}</button><button disabled={busy} style={{...button,padding:7,background:"#64748b"}} onClick={()=>void action({operation:e.is_active?"deactivate":"activate",id:e.id})}>{t(e.is_active?"Disable":"Enable")}</button></div>:null}</td></tr>)}
    {!events.length?<tr><td colSpan={7} style={{padding:20,color:"#64748b"}}>{t("No Holiday/Event records for this month. No fabricated holiday records are shown.")}</td></tr>:null}
-  </tbody></table></div></section>
+  </tbody></StudioTable></div></section>
  </main>;
 }

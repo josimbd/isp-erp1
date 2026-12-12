@@ -1,3 +1,6 @@
+import {DynamicCustomFields} from "./DynamicCustomFields";
+import {useUiLanguage} from "../lib/use-ui-language";
+import type {FieldView} from "../services/zeroCodeEngine.server";
 import {useEffect,useState} from "react";
 import {NetworkLocationFields} from "./NetworkLocationFields";
 import {MikrotikRouterForm,routerJson} from "./MikrotikRouterForm";
@@ -13,6 +16,18 @@ export function DeviceForm({data,device,family,details,close,saved}:{data:Invent
   const choices=data.vendors.filter(v=>(!family||v.family===family)&&(device?v.family===device.family:data.canAdd.includes(v.family)));
   const [key,vendor]=useState(device?.vendorKey??choices.find(v=>details?.vendor&&v.label.toLowerCase().startsWith(details.vendor.toLowerCase()))?.key??choices[0]?.key??"");
   const v=choices.find(v=>v.key===key);
+  const {t}=useUiLanguage();
+  const [studio,setStudio]=useState<{url:string;view:FieldView|null}|null>(null);
+  const studioUrl=v&&v.family!=="mikrotik"?"/api/network/devices?studio_vendor="+encodeURIComponent(key)+(device?"&id="+device.id:""):"";
+  useEffect(()=>{
+    if(!studioUrl)return;
+    const controller=new AbortController();
+    routerJson<FieldView>(studioUrl,{signal:controller.signal,cache:"no-store"})
+      .then(view=>{if(!controller.signal.aborted)setStudio({url:studioUrl,view});})
+      .catch(()=>{if(!controller.signal.aborted)setStudio({url:studioUrl,view:null});});
+    return ()=>controller.abort();
+  },[studioUrl]);
+  const fields=studio?.url===studioUrl?studio.view:null;
   const shared=v?.family==="olt"||v?.family==="switch";
   const [collection,setCollection]=useState(device?.collection??collectionPreset(true));
   const [modes,setModes]=useState<Mode[]>(device?.modes.filter(x=>x.enabled)??[]),[busy,pending]=useState(false),[error,fail]=useState("");
@@ -36,9 +51,9 @@ export function DeviceForm({data,device,family,details,close,saved}:{data:Invent
   }
   return <><fieldset disabled={busy}><legend>Device vendor / type</legend><select aria-label="Device vendor" value={key} onChange={e=>{vendor(e.target.value);setModes([])}}>{choices.map(v=><option key={v.key} value={v.key}>{v.label}</option>)}</select></fieldset>
   {v?.family==="mikrotik"?<MikrotikRouterForm id={device?.id??null} branches={data.branches} pops={data.pops} close={close} saved={saved} visibleModes={v.modes}/>:
-  v&&<form onSubmit={async e=>{e.preventDefault();if(busy)return;const form=new FormData(e.currentTarget);pending(true);fail("");
+  v&&<form onSubmit={async e=>{e.preventDefault();if(busy||!fields)return;const form=new FormData(e.currentTarget);pending(true);fail("");
     const inspect=(e.nativeEvent as SubmitEvent).submitter?.getAttribute("value")==="snmp";
-    try{const result=await routerJson<{id:number}>("/api/network/devices",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({op:"save",id:device?.id,vendorKey:key,requestId,
+    try{const result=await routerJson<{id:number}>("/api/network/devices",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({op:"save",studio_fields:Object.fromEntries(Array.from(form).filter(([k])=>k.startsWith("studio.")).map(([k,v])=>[k.slice(7),String(v)])),id:device?.id,vendorKey:key,requestId,
       revision:device?.revision??0,name:form.get("name"),role:form.get("role"),branch_id:Number(form.get("branch_id"))||null,pop_id:Number(form.get("pop_id"))||null,
       direction:form.get("direction"),interval:Number(form.get("interval")),retries:Number(form.get("retries")),modes:shown,
       ...(shared?{layout:"common",collection,timeout:form.get("timeout")?Number(form.get("timeout")):null}:{}),
@@ -75,7 +90,9 @@ export function DeviceForm({data,device,family,details,close,saved}:{data:Invent
     <label>Polling interval (seconds)<input name="interval" type="number" min="1" required defaultValue={device?.interval??(details?60:"")}/></label>
     {shared&&<label>Connection timeout (seconds)<input name="timeout" type="number" min="1" max="300" defaultValue={device?.timeout??""}/></label>}
     <label>Retry limit<input name="retries" type="number" min="0" required defaultValue={device?.retries??(details?0:"")}/></label></fieldset>
-    {shared&&device&&<a href={"/network/olt-switch?edit=snmp&device=inventory%3A"+device.id}>SNMP polling settings &amp; live test</a>}{error&&<p role="alert">{error}</p>}<footer><button type="button" disabled={busy} onClick={close}>Cancel</button><button disabled={busy||(!details&&!shown.length&&!device?.modes.some(m=>shared&&!connectionMode(m.key)))}>Save Device</button>{shared&&!device&&<button type="submit" value="snmp" disabled={busy}>Save and configure SNMP polling</button>}</footer></form>}</>;
+    {shared&&device&&<a href={"/network/olt-switch?edit=snmp&device=inventory%3A"+device.id}>SNMP polling settings &amp; live test</a>}{fields&&<DynamicCustomFields key={studioUrl} view={fields}/>}
+    {studio?.url===studioUrl&&!fields&&<p role="alert">{t("studio.loadError")}</p>}
+    {error&&<p role="alert">{t(error)}</p>}<footer><button type="button" disabled={busy} onClick={close}>Cancel</button><button disabled={busy||!fields||(!details&&!shown.length&&!device?.modes.some(m=>shared&&!connectionMode(m.key)))}>Save Device</button>{shared&&!device&&<button type="submit" value="snmp" disabled={busy||!fields}>Save and configure SNMP polling</button>}</footer></form>}</>;
 }
 
 

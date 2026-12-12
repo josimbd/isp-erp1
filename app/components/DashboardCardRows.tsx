@@ -1,10 +1,11 @@
-import { Children, Fragment, isValidElement, type ReactElement, type ReactNode } from "react";
+import { cloneElement, Children, Fragment, isValidElement, type ReactElement, type ReactNode } from "react";
 import {useRouteLoaderData} from "react-router";
+import type {Item} from "../services/zeroCodeEngine.server";
 import type {StaffUi} from "../lib/ui-catalog";
 import { byDashboardOrder } from "../lib/dashboard-layout";
 
 type RowProps = {className:string; label?:string; heading?:ReactNode; children:ReactNode};
-type CardProps = {"data-dash-card":string; hidden?:boolean};
+type CardProps = {"data-dash-card":string; hidden?:boolean; style?:React.CSSProperties; "data-studio-width"?:string};
 
 export function CardRow({className,label,children,heading}:RowProps) {
   const grid=<div className={className} aria-label={label}>{children}</div>;
@@ -13,10 +14,13 @@ export function CardRow({className,label,children,heading}:RowProps) {
 
 // Keep matching neighbours in the same responsive grid, including after a move between sections.
 export function DashboardCardRows({children,order}:{children:ReactNode;order:string[]}) {
-  const shell=useRouteLoaderData("root") as {ui?:StaffUi|null}|undefined;
+  const shell=useRouteLoaderData("root") as {ui?:StaffUi|null;studioCards?:Item[]}|undefined;
   const widgets=shell?.ui?.widgets.filter(w=>w.page==="dashboard"&&w.renderer!=="shortcut")||[];
   const hidden=new Set(widgets.filter(w=>!w.visible).map(w=>w.key));
-  const effectiveOrder=[...new Set([...widgets.map(w=>w.key),...order])];
+  const configured=new Map((shell?.studioCards??[]).map(card=>[card.id,card]));
+  for(const card of configured.values())if(!card.enabled||card.archived)hidden.add(card.id);
+  const studioOrder=Array.from(configured.values()).some(c=>c.revision)?Array.from(configured.keys()):[];
+  const effectiveOrder=[...new Set([...studioOrder,...widgets.map(w=>w.key),...order])];
   const entries=Children.toArray(children).flatMap(row=>{
     if(!isValidElement<RowProps>(row)) return [];
     return Children.toArray(row.props.children).flatMap(card=>
@@ -33,7 +37,7 @@ export function DashboardCardRows({children,order}:{children:ReactNode;order:str
     const heading=headings.has(row.className)?undefined:row.heading;
     headings.add(row.className);
     return <CardRow key={cards[0].props["data-dash-card"]} {...row} heading={heading}>
-      {cards.map(card=><Fragment key={card.props["data-dash-card"]}>{card}</Fragment>)}
+      {cards.map(card=><Fragment key={card.props["data-dash-card"]}>{configured.has(card.props["data-dash-card"])?cloneElement(card,{"data-studio-width":configured.get(card.props["data-dash-card"])?.spec.width}):card}</Fragment>)}
     </CardRow>;
   })}</>;
 }

@@ -1,3 +1,4 @@
+import {pageColumnsFor} from "./ui-fields.server";
 import { validConnectionButtonDesign } from "./erp-appearance";
 import {entryValueTable} from "./customer-entry-storage";
 import { hasPermission, type StaffSession } from "./auth.server";
@@ -66,7 +67,8 @@ export async function listForStaff(db:D1Database, actor:StaffSession, list:ListN
   const permitted=(key:string)=>!key||hasPermission(actor,key);
   const networkFieldsReadable=layout.items.filter(item=>item.place==="column"&&["Server","M.Status / Last Seen"].includes(columnNames[list][Number(item.id.slice(1))]))
     .every(item=>permitted(item.permission)&&permitted(item.resourcePermission||""));
-  const items=layout.items.filter(i=>i.enabled&&permitted(i.resourcePermission||"")&&permitted(i.permission)&&permitted(i.id.startsWith("bulk-")?"customers.update":actionRights[i.id]||"")&&
+  const hidden=env?new Set(await pageColumnsFor(env,list==="clients"?"/customers":"/billing/list")):new Set<string>();
+  const items=layout.items.filter(i=>(i.place!=="column"||!hidden.has(i.id))&&i.enabled&&permitted(i.resourcePermission||"")&&permitted(i.permission)&&permitted(i.id.startsWith("bulk-")?"customers.update":actionRights[i.id]||"")&&
     (i.id!=="grace-date" || graceVisible) &&
     (i.id!=="bulk-extend-expiry" || permitted("customers.expiry.extend")) &&
     (i.id!=="receive" || permitted("payments.view")) &&
