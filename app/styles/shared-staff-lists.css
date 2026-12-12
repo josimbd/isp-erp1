@@ -607,3 +607,24 @@ unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U
   margin:1px 0 0;padding:1px 0;min-height:0;min-width:0;max-width:100%;white-space:normal
  }
 }
+
+@media screen and (min-width:1000px){
+ .j-shell.appearance-shell[data-jupiter-brand] .j-content :is(#monitoring-list-table,#billing-list-table)[data-flat-ledger=true][data-personal-grid=true]{
+  /* All visible cells share the same row edge, including the status controls. */
+  & > :is(thead,tbody) > tr:not([data-ref-expanded=true]) > [data-staff-col]{
+   align-self:stretch!important;
+   margin:0;
+   border-block-end:1px solid var(--roster-rule,var(--ref-line,#e2e8f0))!important;
+  }
+  & > tbody > tr:not([data-ref-expanded=true]) > td[data-staff-col]{
+   height:auto!important;
+   min-height:48px;
+  }
+  /* Use regular striping on the first row too. */
+  & > tbody > tr[data-ref-expanded=false]:first-child > td:not([data-list-paper]){
+   --staff-paper:var(--ref-white,#fff);
+   box-shadow:none;
+   font-weight:inherit;
+  }
+ }
+}
