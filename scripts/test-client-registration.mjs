@@ -11,7 +11,9 @@ db.exec(readFileSync("migrations/0007_customer_operations.sql","utf8").split("CR
 db.exec("INSERT INTO customers VALUES(1,'DEMO','+880 1712-345678',NULL,NULL,'active',3),(2,'ARCHIVED','01712345678',NULL,'2026-01-01','active',3)");
 const kv=new Map();
 const env={CACHE:{get:async k=>kv.get(k)??null,put:async(k,v)=>kv.set(k,v)},DB:{prepare(sql){const statement=(values=[])=>({bind:(...v)=>statement(v),first:async()=>/erp_ui_publication|FROM settings/.test(sql)?null:db.prepare(sql).get(...values),run:async()=>({meta:db.prepare(sql).run(...values)}),all:async()=>({results:db.prepare(sql).all(...values)})});return statement();}}};
-const origin="https://erp.test";
+// An in-process master request with synthetic bindings. No network is used.
+const origin=JSON.parse(readFileSync("app/config/license-authority.json","utf8")).authority;
+Object.assign(env,{MASTER_INSTALLATION:"true",STAFF_WEBAUTHN_ORIGIN:origin});
 const submit=(code,phone,source=origin)=>worker.fetch(new Request(origin+"/client/register.data",{method:"POST",headers:{Origin:source,"Content-Type":"application/x-www-form-urlencoded"},body:new URLSearchParams({code,mobile:phone})}),env,{waitUntil(){}});
 const count=()=>db.prepare("SELECT COUNT(*) n FROM customer_change_requests").get().n;
 assert.ok([400,403].includes((await submit("DEMO","01712345678","https://another.test")).status));

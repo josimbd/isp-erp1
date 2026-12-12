@@ -102,6 +102,35 @@ class MigrationTest(unittest.TestCase):
             self.run_release()
         self.assertEqual(self.db.batches, 0)
 
+    def test_license_upgrade_is_additive_replayable_and_backed_up(self):
+        name="2026-12-12-commercial-licenses.sql"
+        self.assertEqual(release.planner.RELEASE[-1],name)
+        with patch.object(release.planner,"RELEASE",release.planner.RELEASE[:-1]):
+            self.run_release()
+        self.backup.reset_mock()
+        previous=self.db.execute("SELECT * FROM customers").fetchall()
+        plan=release.planner.plan_statements(self.db)
+        self.assertEqual(len(plan),2)
+        self.assertTrue(plan[0].startswith("CREATE TABLE IF NOT EXISTS commercial_licenses ("))
+        self.assertIn("INSERT INTO d1_migrations",plan[1])
+        self.run_release()
+        self.backup.assert_called_once_with(self.db,self.state,self.state,sha,plan)
+        self.db.execute("INSERT INTO commercial_licenses(domain,id,customer_name,key_hash,expiry_date,status,revision) "
+                        "VALUES(?,?,?,?,?,?,?)",("fixture.invalid","a"*36,"Example","b"*64,"2030-01-31","suspended","c"*36))
+        self.db.cx.commit()
+        self.run_release()
+        self.assertEqual(self.db.execute("SELECT domain,status FROM commercial_licenses").fetchall(),[("fixture.invalid","suspended")])
+        self.assertEqual(self.db.execute("SELECT * FROM customers").fetchall(),previous)
+        self.assertEqual(self.db.batches,2)
+        self.assertEqual(self.backup.call_count,1)
+
+    def test_license_definition_conflict_stops_before_any_write(self):
+        self.db.execute("CREATE TABLE commercial_licenses(id TEXT)")
+        with self.assertRaisesRegex(ValueError,"Existing object differs: commercial_licenses"):
+            self.run_release()
+        self.backup.assert_not_called()
+        self.assertEqual(self.db.batches,0)
+
     def test_moved_main(self):
         self.revision.side_effect = [None, ValueError("main moved")]
         with self.assertRaises(ValueError):
@@ -322,6 +351,7 @@ class MigrationTest(unittest.TestCase):
             "2026-12-03-vpn-node-registry.sql":"1509b201cfc7f3c143859916328a73829a0e2a0e1ec14c75f4751dcaaf6dd53a",
             "2026-12-03-vpn-node-authorities.sql":"1e7654fa6130a887a6b93b89402fa19451825e44b921ea2229dc7705252f9c1c",
             "2026-12-10-router-verification-clock.sql":"4d9961ddc31c370938d5794ac635b8a16be60272352bd0896fdb4358b96ab025",
+            "2026-12-12-commercial-licenses.sql":"619358acdd4cd8c4ca77fd7420d7b3d5ea480ef4a2bf2f54f91b5f44effa9017",
         }
         self.assertEqual(release.planner.REVIEWED_SHA256,expected)
         for name,digest in expected.items():

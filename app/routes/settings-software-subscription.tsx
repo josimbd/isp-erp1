@@ -1,4 +1,6 @@
 import { useState } from "react";
+import {LicenseManager} from "../components/LicenseManager";
+import {canManageLicenses} from "../lib/commercial-license-registry.server";
 import {SupportConsentPanel} from "../components/SupportConsentPanel";
 import {supportConsentAvailable,type SupportConsentEnv} from "../lib/tenant-support-consent.server";
 import { Form, useActionData, useLoaderData, useNavigation, type LoaderFunctionArgs, type ActionFunctionArgs } from "react-router";
@@ -16,9 +18,13 @@ async function requireManager(env: AuthEnv, request: Request) {
 
 export async function loader({ context, request }: LoaderFunctionArgs) {
   const env = context.cloudflare.env as AuthEnv;
-  const actor=await requireManager(env, request);
-  const settings=await readSoftwareSubscription(env.DB);
-  return {...settings,supportConsent:await supportConsentAvailable(env as SupportConsentEnv,request,actor)};
+  const actor=await getStaffSession(env,request);
+  if(!actor)throw new Response("Staff login required",{status:401});
+  const licenses=actor.role==="super_admin"&&await canManageLicenses(env,request,actor).catch(()=>false);
+  const subscription=hasPermission(actor,"settings.subscription.manage");
+  if(!licenses&&!subscription)throw new Response("Software subscription management permission required",{status:403});
+  const settings=subscription?await readSoftwareSubscription(env.DB):null;
+  return {settings,licenses,supportConsent:subscription&&await supportConsentAvailable(env as SupportConsentEnv,request,actor)};
 }
 export async function action({ context, request }: ActionFunctionArgs) {
   if (request.method !== "POST" || !isSameOrigin(request)) throw new Response("Invalid request", { status: 403 });
@@ -38,13 +44,15 @@ export async function action({ context, request }: ActionFunctionArgs) {
 }
 
 export default function SoftwareSubscriptionSettings() {
-  const settings = useLoaderData<typeof loader>();
+  const {settings,licenses,supportConsent} = useLoaderData<typeof loader>();
   const result = useActionData<typeof action>();
   const navigation = useNavigation();
-  const [enabled, setEnabled] = useState(settings.enabled);
+  const [enabled, setEnabled] = useState(settings?.enabled??false);
   const { t } = useUiLanguage();
-  return <main className="subscription-settings">
-    <h1>{t("Software Subscription")}</h1>
+  return <main className={licenses?"license-workspace":undefined}>
+    {licenses&&<LicenseManager/>}
+    {settings&&<section className="subscription-settings">
+    {licenses?<h2>{t("Software Subscription")}</h2>:<h1>{t("Software Subscription")}</h1>}
     <p>{t("Open the provider’s CRM to sign in and view your software invoices, balance and account details.")}</p>
     <Form method="post">
       <label className="subscription-switch"><input type="checkbox" name="enabled" checked={enabled} onChange={e => setEnabled(e.target.checked)} />{t("Show monthly software subscription in the header")}</label>
@@ -59,6 +67,7 @@ export default function SoftwareSubscriptionSettings() {
       <button type="submit" disabled={navigation.state !== "idle"}>{t("Save")}</button>
       {result?.saved && navigation.state === "idle" && <output>{t("Subscription settings saved.")}</output>}
     </Form>
-    {settings.supportConsent&&<SupportConsentPanel/>}
+    {supportConsent&&<SupportConsentPanel/>}
+    </section>}
   </main>;
 }

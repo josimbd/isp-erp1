@@ -41,7 +41,8 @@ async function main(){
  // their own API/PKI/signature tests.
  const workerFile=path.join(ROOT,'workers/app.ts'),workerText=fs.readFileSync(workerFile,'utf8'),workerImports={};let dispatched=0;
  for(const item of ts.createSourceFile(workerFile,workerText,ts.ScriptTarget.Latest,true).statements){if(ts.isImportDeclaration(item)){const name=item.moduleSpecifier.text;workerImports[name]=new Proxy({},{get(_target,key){return()=>{throw Error('Unexpected Worker dependency '+name+':'+String(key));};}});}}
- workerImports['../app/lib/installation-guard.server']={installationGate:async()=>null};
+ workerImports['../app/lib/commercial-license.server']={commercialGate:async()=>null};
+workerImports['../app/lib/installation-guard.server']={installationGate:async()=>null};
  workerImports['../app/lib/auth.server']={getStaffSession:async()=>null,beginStaffVerification(){},shareStaffVerification(){},SessionReadUnavailable:class extends Error{}};
  workerImports['../app/lib/hardware-permissions']=compile('hardware-permissions.ts',fs.readFileSync(path.join(ROOT,'app/lib/hardware-permissions.ts'),'utf8'),()=>{throw Error('Unexpected hardware import');});
  workerImports['react-router']={createRequestHandler:()=>async()=>{dispatched++;return new Response('independently authenticated route dispatcher',{status:218});}};

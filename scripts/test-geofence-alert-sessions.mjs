@@ -33,6 +33,7 @@ for(const statement of ts.createSourceFile('workers/app.ts',workerSource,ts.Scri
  }
 }
 workerImports['../app/lib/hardware-permissions']=loadTs('app/lib/hardware-permissions.ts');
+workerImports['../app/lib/commercial-license.server']={commercialGate:async()=>null};
 workerImports['../app/lib/installation-guard.server']={installationGate:async()=>null};
 workerImports['../app/lib/auth.server']=auth;
 workerImports['../app/lib/session-continuity.server']=continuity;

@@ -135,7 +135,8 @@ class ReviewedMigrationTests(unittest.TestCase):
     ORIGINAL=("2026-11-29-staff-session-d1-authority.sql","2026-11-29-staff-passkey-recovery.sql",
               "2026-12-09-collector-host-control.sql")
     ADDITIONS=("2026-12-02-collector-automation.sql","2026-12-02-mikrotik-agent-operations.sql",
-               "2026-12-03-vpn-node-registry.sql","2026-12-03-vpn-node-authorities.sql","2026-12-10-router-verification-clock.sql","2026-12-06-unified-configuration.sql")
+               "2026-12-03-vpn-node-registry.sql","2026-12-03-vpn-node-authorities.sql","2026-12-10-router-verification-clock.sql","2026-12-06-unified-configuration.sql",
+               "2026-12-12-commercial-licenses.sql")
     TOOLS=("scripts/collector-release-plan.py","scripts/mikrotik/collector-vault.py",
            "scripts/oracle-deploy/migrate.py")
     DATABASE="11111111-1111-1111-1111-111111111111"
@@ -185,6 +186,7 @@ class ReviewedMigrationTests(unittest.TestCase):
             self.db.execute("CREATE TABLE "+table+"(router_id INTEGER,received_at TEXT)")
         self.apply(self.ORIGINAL)
         self.reads=[]
+        self.secrets={"MASTER_INSTALLATION":"secret_text","LICENSE_SIGNING_SECRET":"secret_text"}
 
     def git(self,*args):
         return subprocess.check_output(["git","-c","core.hooksPath="+str(self.root/"no-hooks"),
@@ -204,7 +206,8 @@ class ReviewedMigrationTests(unittest.TestCase):
     def request(self,path,sql=None):
         if sql is None:
             self.assertEqual(path,"/workers/scripts/isp-erp/settings")
-            return {"bindings":[{"name":"DB","id":self.DATABASE}]}
+            return {"bindings":[{"name":"DB","id":self.DATABASE}]+[
+                {"name":key,"type":kind} for key,kind in self.secrets.items()]}
         self.assertEqual(path,"/d1/database/"+self.DATABASE+"/query")
         self.assertTrue(sql.startswith("SELECT "),"Preflight must remain read-only")
         self.reads.append(sql)
@@ -226,7 +229,36 @@ class ReviewedMigrationTests(unittest.TestCase):
         self.invoke()
         self.assertTrue(any("mikrotik_agent_command_metadata" in sql for sql in self.reads))
         self.assertTrue(any("vpn_node_host_reports" in sql for sql in self.reads))
+        self.assertTrue(any("commercial_licenses LIMIT 0" in sql for sql in self.reads))
         self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(),[])
+
+    def test_master_secrets_required_before_migration_and_publish(self):
+        self.apply(self.ADDITIONS)
+        original=self.config.read_text()
+        for key in list(self.secrets):
+            for before in (True,False):
+                with self.subTest(secret=key,before=before):
+                    del self.secrets[key]
+                    with self.assertRaisesRegex(ValueError,"production Worker secret: "+key):
+                        self.invoke(before=before)
+                    self.secrets[key]="plain_text"
+                    with self.assertRaisesRegex(ValueError,"production Worker secret: "+key):
+                        self.invoke(before=before)
+                    self.secrets[key]="secret_text"
+                    cfg=json.loads(original)
+                    cfg["vars"][key]="forbidden"
+                    self.config.write_text(json.dumps(cfg))
+                    with self.assertRaisesRegex(ValueError,"production Worker secret: "+key):
+                        self.invoke(before=before)
+                    self.config.write_text(original)
+        self.assertFalse(self.reads)
+
+    def test_license_ledger_requires_table(self):
+        name="2026-12-12-commercial-licenses.sql"
+        self.apply([n for n in self.ADDITIONS if n!=name])
+        self.db.execute("INSERT INTO d1_migrations(name) VALUES(?)",(name,))
+        with self.assertRaisesRegex(sqlite3.OperationalError,"no such table: commercial_licenses"):
+            self.invoke()
 
     def test_unreviewed_pending_sql_is_not_admitted(self):
         (self.repo/"migrations/2099-01-01-unreviewed.sql").write_text("CREATE TABLE outside_review(id INTEGER);\n")

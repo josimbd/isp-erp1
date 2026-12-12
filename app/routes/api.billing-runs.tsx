@@ -1,3 +1,4 @@
+import { requireLicensedAction } from "../lib/commercial-license.server";
 import type { ActionFunctionArgs } from "react-router";
 import { getStaffSession, hasPermission, isSameOrigin, type AuthEnv } from "../lib/auth.server";
 import { generateMonthlyInvoices } from "../lib/monthly-billing.server";
@@ -16,6 +17,8 @@ function validDate(value: unknown): value is string {
 }
 
 export async function action({ context, request }: ActionFunctionArgs) {
+  const licenseBlock = await requireLicensedAction(context.cloudflare.env,request);
+  if (licenseBlock) return licenseBlock;
   if (request.method !== "POST") return Response.json({ success: false, error: "Method not allowed" }, { status: 405 });
   if (!isSameOrigin(request)) return Response.json({ success: false, error: "Invalid request origin" }, { status: 403 });
   if (!(request.headers.get("Content-Type") || "").toLowerCase().includes("application/json")) {

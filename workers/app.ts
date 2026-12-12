@@ -1,6 +1,7 @@
 import {storeRouterTelemetry,type CollectorTelemetryEnv} from "../app/lib/collector-telemetry.server";
 import {routerConfigStamp} from "../app/lib/router-connection-evidence.server";
 import {noteOverviewFailure} from "../app/lib/overview-failures.server";
+import {commercialGate,requireLicensedAction} from "../app/lib/commercial-license.server";
 import {installationGate} from "../app/lib/installation-guard.server";
 import {hardwareAccess,ensureScopeSchema} from "../app/lib/hardware-permissions.server";
 import {hardwareAllowed,deviceRight,hardwareRouteRights} from "../app/lib/hardware-permissions";
@@ -1171,6 +1172,7 @@ function runDueDiscovery(env:Env,onlyRouter:number|null=null){
 }
 
 async function handleMikrotikSelectedClientSync(request:Request,env:Env,session:StaffSession):Promise<Response>{
+ const blocked=await requireLicensedAction(env,request);if(blocked)return blocked;
  if(request.method!=="POST")return Response.json({success:false,error:"Method not allowed."},{status:405});
  if(!isSameOrigin(request))return Response.json({success:false,error:"Cross-origin request blocked."},{status:403});
  if(!(request.headers.get("Content-Type")||"").toLowerCase().includes("application/json"))return Response.json({success:false,error:"JSON request body required."},{status:415});
@@ -1495,7 +1497,7 @@ function securityHeaders(response: Response): Response {
   const headers = new Headers(response.headers);
   headers.set("X-Content-Type-Options", "nosniff");
   headers.set("X-Frame-Options", "DENY");
-  headers.set("Referrer-Policy", "strict-origin-when-cross-origin");
+  if (!headers.has("Referrer-Policy")) headers.set("Referrer-Policy", "strict-origin-when-cross-origin");
   headers.set("Permissions-Policy", "camera=(self), microphone=(), geolocation=(self)");
   headers.set("Cache-Control", "no-store");
   // Release evidence: immutable GitHub commit on the custom domain; never expose tokens.
@@ -1713,6 +1715,8 @@ export default {
     const url = new URL(request.url);
     const path = url.pathname;
     try{
+    const licenseResponse=await commercialGate(env,request,ctx);
+    if(licenseResponse)return securityHeaders(licenseResponse);
     const gate=await installationGate(env,url.origin);
     if(gate)return securityHeaders(gate);
     const page = documentPath(path);
@@ -1959,6 +1963,7 @@ export default {
   },
 
   async scheduled(event: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
+    if(await commercialGate(env,undefined,ctx))return;
     if(event.cron==="5 18 * * *")await syncTenantPackage(env).catch(()=>console.warn("Tenant package refresh unavailable"));
     if(await installationGate(env))return;
     const collectorAutomation=()=>import("../app/lib/collector-automation.server")
@@ -2034,6 +2039,7 @@ export default {
           error instanceof Error ? error.message : String(error));
       }
       try {
+        if(await requireLicensedAction(env))return;
         await runScheduledMonthlyBilling(env.DB, new Date(event.scheduledTime));
       } catch (error) {
         ctx.waitUntil(noteOverviewFailure(env,"monthly-billing"));

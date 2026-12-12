@@ -64,6 +64,7 @@ vm.runInNewContext(workerCode, {
       return handler({ request, context, params: {} });
     } };
     if (id.endsWith('/hardware-permissions')) return createRequire(import.meta.url)('../app/lib/hardware-permissions.ts');
+    if (id.endsWith('/commercial-license.server')) return {commercialGate:async()=>null};
     if (id.endsWith('/installation-guard.server')) return {installationGate:async()=>null};
     return new Proxy({}, { get: () => () => { throw Error('Unexpected Worker dependency: ' + id); } });
   },

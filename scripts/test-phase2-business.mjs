@@ -170,6 +170,7 @@ console.log("PASS tenant Android release, missing artifact visibility, legacy AP
 
 // Old installations can render the base settings cards before optional scope migrations.
 const masterSettings=load("app/routes/settings.master.tsx",{
+ "../lib/commercial-license-registry.server":{canManageLicenses:async()=>{throw Error("Restricted staff must not load the registry")}},
  "../lib/login-location.server":{loginLocationRequired:async()=>{throw Error("Do not read global settings for restricted staff")}},
  "react":{},"react/jsx-runtime":{},"react-router":{},
  "../lib/payment-settings-access.server":{settingsTabAccess:async()=>({payments:false,mfs:false,roles:false,settlements:false})},
@@ -182,7 +183,7 @@ const oldDb=new DatabaseSync(":memory:");
 try {
  const result=await masterSettings.loader({request,context:{cloudflare:{env:{DB:wrap(oldDb)}}}});
  assert.equal(result.sections.length,8);assert.equal(result.canPostJournal,false);
- assert.equal(result.loginLocationRequired,null);
+ assert.equal(result.loginLocationRequired,null);assert.equal(result.canManageLicenses,false);
  assert.equal(result.sections.find(x=>x.to==="/settings/customizer").show,false);
  assert.equal(result.sections.find(x=>x.to==="/modules/settings").show,true);
 } finally {oldDb.close();}

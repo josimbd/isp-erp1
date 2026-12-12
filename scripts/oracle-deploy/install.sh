@@ -45,6 +45,7 @@ f03b7d3ed99e8f86b9e56be8c62513e7a723a928d2e253626b0e292a0caaefea 2026-12-02-coll
 1e7654fa6130a887a6b93b89402fa19451825e44b921ea2229dc7705252f9c1c 2026-12-03-vpn-node-authorities.sql
 4d9961ddc31c370938d5794ac635b8a16be60272352bd0896fdb4358b96ab025 2026-12-10-router-verification-clock.sql
 73183a55097fe53a1e9d6e5d8565700fae0f1004d208950d7e737b5e7215fe0a 2026-12-06-unified-configuration.sql
+619358acdd4cd8c4ca77fd7420d7b3d5ea480ef4a2bf2f54f91b5f44effa9017 2026-12-12-commercial-licenses.sql
 REVIEWED_SQL
 }
 stage="verifying reviewed migration digests"
@@ -128,7 +129,8 @@ bundle="$lib/schema"
 for file in scripts/collector-release-plan.py scripts/mikrotik/collector-vault.py scripts/oracle-deploy/migrate.py \
   migrations/2026-11-29-staff-session-d1-authority.sql migrations/2026-11-29-staff-passkey-recovery.sql migrations/2026-12-09-collector-host-control.sql \
   migrations/2026-12-02-collector-automation.sql migrations/2026-12-02-mikrotik-agent-operations.sql \
-  migrations/2026-12-03-vpn-node-registry.sql migrations/2026-12-03-vpn-node-authorities.sql migrations/2026-12-10-router-verification-clock.sql migrations/2026-12-06-unified-configuration.sql; do
+  migrations/2026-12-03-vpn-node-registry.sql migrations/2026-12-03-vpn-node-authorities.sql migrations/2026-12-10-router-verification-clock.sql migrations/2026-12-06-unified-configuration.sql \
+  migrations/2026-12-12-commercial-licenses.sql; do
   install -d -m 0755 "$bundle" "$bundle/scripts" "$bundle/$(dirname "$file")"
   git -c safe.directory="$repo" -C "$repo" cat-file blob "$sha:$file" > "$bundle/$file.new"
   chmod 0644 "$bundle/$file.new"

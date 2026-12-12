@@ -58,3 +58,80 @@
 .login-location-actions [role="switch"]::before { content:""; width:22px; height:22px; border-radius:50%; background:currentColor; }
 .login-location-actions [role="switch"][aria-checked="true"] { flex-direction:row-reverse; }
 .login-location-actions [role="switch"][aria-checked="false"] { color:var(--erp-card,#fff); background:var(--erp-mutedText,#526781); }
+
+.master-settings-controls > details {
+  margin:0 0 14px; padding:14px; color:var(--erp-text,var(--jos-ink));
+  background:var(--erp-card,var(--jos-paper)); border:1px solid var(--erp-border,var(--jos-line)); border-radius:12px;
+}
+.master-settings-controls summary { cursor:pointer; font-weight:700; }
+.master-settings-controls details :is(form,label),.master-settings-shortcuts {
+  display:flex; align-items:center; flex-wrap:wrap; gap:8px 12px;
+}
+.master-settings-controls details form { padding-block-start:12px; }
+.master-settings-controls details form label { flex:1; min-width:min(14rem,100%); justify-content:space-between; }
+.master-settings-controls details :is(button,select),.master-settings-shortcuts a {
+  padding:8px 12px; min-height:36px; background:var(--erp-card,var(--jos-paper)); color:var(--erp-text,var(--jos-ink));
+  border:1px solid var(--erp-border,var(--jos-line)); border-radius:8px; font:inherit; font-size:.875rem; cursor:pointer;
+}
+.master-settings-shortcuts:not(:empty) { margin:0 0 16px; }
+.master-settings-shortcuts a:hover,.master-settings-controls details button:hover { border-color:var(--erp-primary,var(--jos-action)); }
+.master-settings .master-settings-grid { margin-top:16px; }
+.license-workspace {
+  width:100%; max-width:1120px; margin:auto; color:var(--erp-text,var(--jos-ink)); overflow-wrap:anywhere;
+  --lm-accent:var(--erp-button,var(--jos-action));
+  --lm-paper:var(--erp-card,var(--jos-paper));
+  --lm-muted:var(--erp-mutedText,var(--jos-muted));
+  --lm-border:var(--erp-border,var(--jos-line));
+}
+.license-workspace .subscription-settings { max-width:none; margin:28px 0 0; }
+.license-manager { scroll-margin-top:6rem; }
+.license-manager :is(nav,small,bdi) { color:var(--lm-muted); font-size:.83rem; }
+.license-manager nav a { color:var(--lm-accent); text-decoration:underline; text-underline-offset:3px; }
+.license-manager header,.license-actions,.license-tools { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
+.license-manager header { margin:12px 0 16px; justify-content:space-between; }
+.license-manager h1 { margin:0; font-size:clamp(1.3rem,3vw,1.75rem); }
+.license-manager h2 { margin:0; font-size:1.15rem; }
+.license-manager p { margin:12px 0; color:var(--lm-muted); font-size:.915rem; line-height:1.5; }
+.license-manager p[role="alert"] { color:var(--erp-danger,#ac3050); }
+.license-manager :is(button,select,input) {
+  box-sizing:border-box; min-width:0; min-height:40px; padding:8px 12px; font:inherit; font-size:.875rem;
+  border:1px solid var(--lm-border); border-radius:8px; color:inherit; background:var(--lm-paper);
+}
+.license-manager button { cursor:pointer; font-weight:650; }
+.license-manager button:disabled { opacity:.6; cursor:default; }
+.license-manager button.license-primary { color:var(--erp-buttonText,var(--jos-action-text)); background:var(--lm-accent); border-color:var(--lm-accent); }
+.license-manager button:hover:not(:disabled) { border-color:var(--lm-accent); filter:brightness(.95); }
+.license-manager :focus-visible { outline:2px solid var(--lm-accent); outline-offset:2px; }
+.license-tools .erp-search-bar { flex:1 1 18rem; width:100%; max-width:30rem; }
+.license-list { list-style:none; margin:16px 0 0; padding:0; border:1px solid var(--lm-border); border-radius:12px; background:var(--lm-paper); }
+.license-list li {
+  display:grid; align-items:center; gap:12px; padding:12px 16px;
+  grid-template-columns:minmax(0,1fr) minmax(7rem, .6fr) minmax(6rem,.5fr) auto;
+}
+.license-list li + li { border-top:1px solid var(--lm-border); }
+.license-list li > div:not(.license-actions) { display:grid; gap:3px; }
+.license-state { justify-self:start; padding:4px 10px; font-size:.8rem; font-weight:700; border-radius:2rem; color:#12613d; background:#d5f8e8; }
+.license-state[data-state="expired"] { color:#83440f; background:#ffefce; }
+.license-state[data-state="suspended"] { color:#93203c; background:#ffe4eb; }
+.license-manager dialog {
+  width:min(28rem,calc(100% - 24px)); max-width:none; max-height:90dvh; padding:clamp(14px,4vw,24px); box-sizing:border-box;
+  background:var(--lm-paper); color:inherit; border:1px solid var(--lm-border); border-radius:14px; margin:auto;
+}
+.license-manager dialog::backdrop { background:rgb(12 29 51 / .53); }
+.license-manager dialog :is(form,.license-receipt,label) { display:grid; grid-template-columns:minmax(0,1fr); gap:14px; }
+.license-manager dialog label { gap:5px; font-size:.9rem; font-weight:650; }
+.license-manager dialog :is(input,select) { width:100%; font-weight:400; }
+.license-manager dialog input[readonly][name="domain"] { color:var(--lm-muted); }
+.license-manager dialog p { margin:0; }
+.license-manager dialog .license-actions { justify-content:flex-end; }
+.license-receipt input { font-family:monospace; }
+.j-shell[data-theme="dark"] .license-manager dialog { color-scheme:dark; }
+.j-shell[data-theme="dark"] .license-manager p[role="alert"] { color:var(--erp-danger,#ff9aac); }
+@media (max-width:740px) {
+  .license-list li { grid-template-columns:minmax(0,1fr) auto; padding:12px; }
+  .license-state { grid-column:2; grid-row:1; justify-self:end; }
+  .license-list .license-actions { grid-column:1 / -1; }
+  .license-list li > div:nth-child(2) { grid-column:1 / -1; display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
+  .license-tools .erp-search-bar { max-width:none; }
+}
+@media print { .license-manager dialog { display:none; } }

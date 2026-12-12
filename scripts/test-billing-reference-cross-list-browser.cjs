@@ -287,8 +287,18 @@ async function checkRestoredClientColumns(browser,origin){
        if(view!=="left"&&innerWidth>=1000&&rows.length>1){
         const first=rows[0].querySelector("td[data-staff-first]"),others=[...rows[0].cells].filter(c=>c.matches("td[data-staff-col]")&&c.offsetWidth>0&&!c.classList.contains("roster-select"));
         const bg=cell=>getComputedStyle(cell).backgroundColor;
-        if(!first||first!==others.sort((a,b)=>rect(a).left-rect(b).left)[0]||
-          bg(first)===bg(others[1])||bg(others[1])===bg(rows[1].querySelector('td[data-staff-col="'+others[1].dataset.staffCol+'"]')))
+        if(!first||first!==others.sort((a,b)=>rect(a).left-rect(b).left)[0])
+         throw Error(view+" must keep the leading data cell first");
+        if(view==="monitoring"||view==="billing"){
+         if(bg(first)!==bg(others[1])||getComputedStyle(first).boxShadow!=="none")
+          throw Error(view+" must keep the first row free of a leading accent");
+         for(const row of rows){
+          const cells=[...row.cells].filter(c=>c.hasAttribute("data-staff-col")&&c.offsetWidth>0);
+          const bottom=rect(cells[0]).bottom;
+          if(cells.some(c=>Math.abs(rect(c).bottom-bottom)>1))
+           throw Error(view+" cell borders must align: "+JSON.stringify(cells.map(c=>[c.dataset.staffCol,rect(c).bottom-bottom])));
+         }
+        }else if(bg(first)===bg(others[1])||bg(others[1])===bg(rows[1].querySelector('td[data-staff-col="'+others[1].dataset.staffCol+'"]')))
          throw Error(view+" must distinguish the leading data cell and the first row");
        }
        const rowHeights=rows.map(el=>Math.round(rect(el).height*10)/10);

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
 import {freshQualificationIdentity,newQualificationDirectory,openQualification,qualificationConfig,projectRoot,storageKeys} from "../packages/portable-runtime/qualification.mjs";
 import {loadQualificationWorker,startLocalPreview} from "../server.js";
 const workspace=newQualificationDirectory(),a=freshQualificationIdentity(),b=freshQualificationIdentity();
@@ -36,7 +37,11 @@ try{
  assert.equal(await left.env.DB.prepare("SELECT value FROM qualification_probe WHERE id=1").first("value"),"tenant-a");
  assert.equal(await left.env.CACHE.get("fixture"),"tenant-a");
  assert.equal(await(await left.env.BACKUPS.get("fixture")).text(),"tenant-a-BACKUPS");
- const worker=await loadQualificationWorker(),origin="https://"+a.endpoint.host;
+ const worker=await loadQualificationWorker(),origin=JSON.parse(readFileSync("app/config/license-authority.json","utf8")).authority;
+ const locked=await worker.fetch(new Request("https://"+a.endpoint.host+"/login"),left.env,left.ctx);
+ assert.equal(locked.status,403);
+ assert.equal(locked.headers.get("X-ERP-License"),"locked");
+ Object.assign(left.env,{STAFF_WEBAUTHN_ORIGIN:origin,MASTER_INSTALLATION:"true"});
  const login=await worker.fetch(new Request(origin+"/login",{headers:{Accept:"text/html"}}),left.env,left.ctx);
  assert.equal(login.status,200);
  assert.match(await login.text(),/j-staff-login|Sign in|লগইন/);

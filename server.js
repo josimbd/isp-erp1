@@ -2,7 +2,7 @@
 // No credentials, provider sends, write requests, public listener, or cron.
 import {createServer} from "node:http";
 import {registerHooks} from "node:module";
-import {realpathSync,statSync,createReadStream} from "node:fs";
+import {readFileSync,realpathSync,statSync,createReadStream} from "node:fs";
 import {join,extname,resolve,sep} from "node:path";
 import {pathToFileURL} from "node:url";
 import {freshQualificationIdentity,newQualificationDirectory,openQualification,loopbackAddress,projectRoot} from "./packages/portable-runtime/qualification.mjs";
@@ -42,7 +42,11 @@ export async function startLocalPreview({port=0}={}){
     if(url.origin!==origin)return finish(403,"Invalid preview origin");
     if(url.pathname==="/"){res.writeHead(200,{"Content-Type":"text/html; charset=utf-8",...noStore});return res.end(req.method==="HEAD"?"":"<!doctype html><title>ERP qualification</title><main><h1>ERP local qualification</h1><p>Synthetic read-only preview. Do not enter real credentials. No customer data, login, payments, router commands or updates.</p><a href='/login'>View actual compiled sign-in page</a></main>");}
     if(["/login","/login.data"].includes(url.pathname)){
-     const response=await worker.fetch(new Request(url,{method:req.method,headers:{Accept:"text/html"}}),platform.env,platform.ctx);
+     // In-memory fixture for the two read-only sign-in views only. Never
+     // proxy requests, credentials or public listeners to the real site.
+     const previewOrigin=JSON.parse(readFileSync(join(projectRoot,"app/config/license-authority.json"),"utf8")).authority;
+     const previewBindings={...platform.env,STAFF_WEBAUTHN_ORIGIN:previewOrigin,MASTER_INSTALLATION:"true"};
+     const response=await worker.fetch(new Request(previewOrigin+url.pathname,{method:req.method,headers:{Accept:"text/html"}}),previewBindings,platform.ctx);
      res.writeHead(response.status,{"Content-Type":response.headers.get("Content-Type")||"text/html; charset=utf-8",...noStore});
      return res.end(req.method==="HEAD"?"":Buffer.from(await response.arrayBuffer()));
     }

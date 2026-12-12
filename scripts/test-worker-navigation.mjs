@@ -11,7 +11,7 @@ registerHooks({resolve(id, context, next) {
     : next(id, context);
 }});
 const { default: worker } = await import("../build/server/index.js");
-const origin = "https://erp.test";
+const origin = JSON.parse(readFileSync("app/config/license-authority.json","utf8")).authority;
 const token = randomBytes(32).toString("hex");
 let role = "staff";
 const scopes = new DatabaseSync(":memory:");
@@ -27,7 +27,7 @@ for (const name of ["2026-12-02-direct-pop-scopes.sql", "2026-12-02-hardware-per
 }
 let workspaceEnabled=true;
 const env = {
-  PAYMENT_POLICY_MODE:'owner_standalone',
+  PAYMENT_POLICY_MODE:'owner_standalone', MASTER_INSTALLATION:'true', STAFF_WEBAUTHN_ORIGIN:origin,
   CACHE: { get: async key => key === "auth:session:" + token ? JSON.stringify({staffId:1,createdAt:Date.now()}) : null },
   DB: { prepare(sql) {
     if (/\bFROM enterprise_staff_scopes sc\s+LEFT JOIN scope_hardware_permissions p\b/i.test(sql)) {
@@ -148,8 +148,11 @@ assert.equal((await monitor("/_root.data")).headers.get("X-Remix-Redirect"),"/ne
 for(const path of ["/billing/list","/billing/list.data","/client","/api/payments","/api/global-search"]){
   assert.equal((await monitor(path,{headers:{Authorization:"Bearer "+token}})).status,404,path);
 }
-assert.equal((await worker.fetch(new Request("https://other.test/network/nms"),isolated,{})).status,404);
+const otherHost=await worker.fetch(new Request("https://other.test/network/nms"),isolated,{});
+assert.equal(otherHost.status,403);
+assert.equal(otherHost.headers.get("X-ERP-License"),"locked");
 assert.equal((await monitor("/api/nms")).status,401);
 assert.equal((await monitor("/api/nms/ingest",{method:"POST"})).status,401);
 installation="other";assert.equal((await monitor("/api/nms")).status,503);
 console.log("PASS standalone monitoring origin and installation checks, product routes, agent and staff authentication.");
+await import("./fixtures/compiled-license-check.mjs").then(m=>m.checkLicense(worker));

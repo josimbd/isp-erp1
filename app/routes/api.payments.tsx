@@ -1,3 +1,4 @@
+import { requireLicensedAction } from "../lib/commercial-license.server";
 import { normalizeReferencedMonths } from "../lib/payment-referenced-months";
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 import { getStaffSession, hasPermission, isSameOrigin, type AuthEnv } from "../lib/auth.server";
@@ -74,6 +75,8 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
 }
 
 export async function action({ context, request }: ActionFunctionArgs) {
+  const licenseBlock = await requireLicensedAction(context.cloudflare.env,request);
+  if (licenseBlock) return licenseBlock;
   if (request.method !== "POST") return Response.json({ success:false,error:"Method not allowed" }, { status:405 });
   if (!isSameOrigin(request)) return Response.json({success:false,error:"Same-origin request required"},{status:403});
   if (!(request.headers.get("Content-Type") || "").toLowerCase().includes("application/json")) {

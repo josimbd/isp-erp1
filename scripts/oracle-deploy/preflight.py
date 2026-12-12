@@ -19,6 +19,7 @@ REVIEWED = (
     "2026-12-03-vpn-node-authorities.sql",
     "2026-12-10-router-verification-clock.sql",
     "2026-12-06-unified-configuration.sql",
+    "2026-12-12-commercial-licenses.sql",
 )
 REVIEWED_SHA256 = {
     "2026-12-06-unified-configuration.sql": "73183a55097fe53a1e9d6e5d8565700fae0f1004d208950d7e737b5e7215fe0a",
@@ -27,6 +28,7 @@ REVIEWED_SHA256 = {
     "2026-12-03-vpn-node-registry.sql": "1509b201cfc7f3c143859916328a73829a0e2a0e1ec14c75f4751dcaaf6dd53a",
     "2026-12-03-vpn-node-authorities.sql": "1e7654fa6130a887a6b93b89402fa19451825e44b921ea2229dc7705252f9c1c",
     "2026-12-10-router-verification-clock.sql": "4d9961ddc31c370938d5794ac635b8a16be60272352bd0896fdb4358b96ab025",
+    "2026-12-12-commercial-licenses.sql": "619358acdd4cd8c4ca77fd7420d7b3d5ea480ef4a2bf2f54f91b5f44effa9017",
 }
 
 def request(path, sql=None):
@@ -52,6 +54,10 @@ def main():
     db = next(x["database_id"] for x in cfg["d1_databases"] if x["binding"]=="DB")
     if db != bindings["DB"]["id"] or not re.fullmatch(r"[a-f0-9-]{36}",db):
         raise ValueError("D1 binding differs from the live installation")
+    # The API exposes secret binding metadata only. A build variable must never replace a secret.
+    for name in ("MASTER_INSTALLATION", "LICENSE_SIGNING_SECRET"):
+        if name in cfg.get("vars", {}) or bindings.get(name, {}).get("type") != "secret_text":
+            raise ValueError("Missing or shadowed production Worker secret: " + name)
     rows = request("/d1/database/"+db+"/query","SELECT name FROM d1_migrations")[0]
     reviewed = set(REVIEWED)
     required = set(reviewed)
@@ -91,6 +97,8 @@ def main():
         request("/d1/database/"+db+"/query","SELECT connection_config_at FROM erp_mikrotik_routers LIMIT 0")
 
         request("/d1/database/"+db+"/query","SELECT p.vat_percent,p.assignment_mode,h.version FROM package_configuration_details p,configuration_seed_history h LIMIT 0")
+        request("/d1/database/"+db+"/query",
+                "SELECT domain,id,customer_name,key_hash,expiry_date,status,revision,created_at,updated_at FROM commercial_licenses LIMIT 0")
 
 if __name__ == "__main__":
     subprocess.run(["/usr/bin/bash", "/usr/local/lib/jupiter-oracle-deploy/design-gate.sh", "publish", sys.argv[3]], check=True)

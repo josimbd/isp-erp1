@@ -90,7 +90,7 @@ const retired:Record<string,string[]>={
  "network-collector":["nav0.4.settings","nav0.4"],"network-collector-ubuntu":["nav0.4.settings","nav0.4"],
  "network-ip-management":["nav0.4.settings","nav0.4"],"settings-upstream-failover":["nav0.4.settings","nav0.4"],
  "settings-payments":["nav0.11.14","nav0.12"],"settings-customizer":["nav0.11.15"],
- "security-geofence":["nav0.11.16"],settings:["nav0.11.17"],"configuration-package":["nav0.11.18"],
+ "security-geofence":["nav0.11.16"],settings:["nav0.11.17"],"settings-master":["nav0.11.0","nav0.11.17"],"configuration-package":["nav0.11.18"],
  "modules-mikrotik":["nav0.11.19","nav0.13","nav0.4.4.0"],"settings-billing-grace":["nav0.11.20"],
  "modules-olts":["nav0.14","nav0.4.5.4"],"modules-switches":["nav0.4.6.0"],
  "network-olt-router-discovery":["nav0.4.5.6","nav0.4.6.1"],"modules-sms":["nav0.15"]

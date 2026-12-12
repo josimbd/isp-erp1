@@ -27,6 +27,16 @@ export function isRetiredSidebarRoute(route:string|null){
 // hidden ancestors or unrelated menus. New network entry points are additive.
 export function networkMenu(items:UiNavItem[],defaults:UiNavItem[]):UiNavItem[]{
   const source=canonicalMenu(items),seed=defaults.find(n=>n.key==="nav0.4");
+  // Adopt the new sibling only in layouts containing the former combined settings.
+  // A hidden, renamed or explicitly positioned item retains its original policy.
+  const present=menuNodes(source);
+  const master=menuNodes(defaults).find(n=>n.routeKey==="settings-master");
+  if(master&&!present.some(n=>n.routeKey===master.routeKey||n.key===master.key)){
+    const parent=present.find(n=>n.children.some(child=>child.routeKey==="settings"));
+    const siblings=parent?.children??source;
+    const index=siblings.findIndex(n=>n.routeKey==="settings");
+    if(index!==-1)siblings.splice(index+1,0,{...master,visible:siblings[index].visible&&master.visible,children:[]});
+  }
   if(!seed)return source;
   const sourceNodes=menuNodes(source);
   const oldRoot=sourceNodes.find(n=>n.key===seed.key)??sourceNodes.find(n=>n.routeKey==="network"&&n.children.length>0);

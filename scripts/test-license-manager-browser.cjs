@@ -1,0 +1,126 @@
+// Synthetic identities and license records. Real routes, sidebar and manager component.
+const fs=require("node:fs"),assert=require("node:assert/strict"),{build}=require("esbuild"),{chromium}=require("playwright");
+
+const fixture=`
+import {createRoot} from "react-dom/client";
+import {createBrowserRouter,RouterProvider,Outlet} from "react-router";
+import {defaultMenu} from "./app/lib/ui-catalog";
+import {networkMenu} from "./app/lib/sidebar-menu";
+import {PublishedMenu} from "./app/components/PublishedUi";
+import Settings from "./app/routes/settings.master";
+import Subscription,{loader} from "./app/routes/settings-software-subscription";
+const initial=defaultMenu();
+const old=structuredClone(initial);
+const folder=old.find(n=>n.routeKey==="modules-settings");
+folder.children=folder.children.filter(n=>n.routeKey!=="settings-master");
+const items=networkMenu(old,initial);
+const page=()=>({loginLocationRequired:true,sections:[{title:"General setup",description:"Fixture",to:"/modules/settings",show:true}],enterprise:[],canManageLicenses:window.fixture.owner&&window.fixture.role==="super_admin"});
+const router=createBrowserRouter([{id:"root",loader:()=>({}),HydrateFallback:()=>null,Component:()=><div className="j-shell" data-theme={window.fixture.mode}><nav className="j-nav"><PublishedMenu items={items} lang={window.fixture.lang}/></nav><main className="j-content"><Outlet/></main></div>,children:[
+ {path:"/settings",Component:Settings,loader:page},
+ {path:"/settings/master",Component:Settings,loader:page},
+ {path:"/settings/software-subscription",Component:Subscription,loader:({request})=>loader({request,context:{cloudflare:{env:{DB:{prepare:()=>({bind:()=>({first:async()=>null})})}}}}})}
+]}]);
+createRoot(document.getElementById("app")).render(<RouterProvider router={router}/>);
+`;
+
+async function run(){
+ const bundle=(await build({stdin:{contents:fixture,loader:"tsx",resolveDir:process.cwd()},write:false,bundle:true,
+  jsx:"automatic",platform:"browser",loader:{".css":"empty"},define:{"process.env.NODE_ENV":'"production"'},
+  plugins:[{name:"local-fixtures",setup(b){
+    b.onResolve({filter:/\.server$/},args=>({path:args.path,namespace:"stub",sideEffects:false}));
+    b.onLoad({filter:/.*/,namespace:"stub"},()=>({contents:`
+     module.exports={getStaffSession:async()=>({role:window.fixture.role}),hasPermission:()=>true,
+       canManageLicenses:async()=>window.fixture.owner,supportConsentAvailable:async()=>false};
+    `}));
+  }}]})).outputFiles[0].text;
+ const css=["theme-tokens","jupiter-brand","settings-workspace","unified-search"].map(x=>fs.readFileSync("app/styles/"+x+".css","utf8")).join("\n");
+ const browser=await chromium.launch({executablePath:process.env.BROWSER_BIN||process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH||undefined,headless:true});
+ try{
+  for(const [width,lang,mode,owner,role] of [[360,"bn","dark",true,"super_admin"],[1440,"en","light",true,"super_admin"],[390,"en","dark",true,"admin"],[412,"bn","light",false,"super_admin"]]){
+   const p=await browser.newPage({viewport:{width,height:820}});
+   const errors=[],posts=[],bn=lang==="bn",allowed=owner&&role==="super_admin";
+   const row={domain:"demo.example.test",customerName:"Demo",expiryDate:"2099-12-31",status:"active",revision:"x1"};
+   let loads=0,stale=false;
+   p.on("pageerror",e=>errors.push(e.message));
+   p.setDefaultTimeout(7000);
+   await p.route("**/*",async route=>{
+    const request=route.request(),url=new URL(request.url());
+    if(url.origin!=="https://fixture.invalid")return route.abort();
+    if(url.pathname==="/api/license/manage"){
+      if(request.method()==="GET"){
+        loads++;
+        return route.fulfill({json:{success:true,licenses:[row]}});
+      }
+      const data=request.postDataJSON();posts.push(data);
+      if(stale)return route.fulfill({status:409,json:{success:false}});
+      const license=data.action==="rotate"?{...row,status:"suspended"}:{...data};
+      return route.fulfill({json:{success:true,license:{...license,revision:"rev"+posts.length},licenseKey:data.action==="update"?undefined:"fixture-key-"+posts.length}});
+    }
+    if(request.resourceType()==="document")return route.fulfill({contentType:"text/html",body:'<meta name="viewport" content="width=device-width"><div id="app"></div>'});
+    return route.abort();
+   });
+   try {
+    await p.goto("https://fixture.invalid/settings#login-location");
+    await p.evaluate(f=>{window.fixture=f;localStorage.setItem("jupiter-ui-language",f.lang);},{lang,mode,role,owner});
+    await p.addStyleTag({content:"*{box-sizing:border-box}body{margin:0;font:15px system-ui,sans-serif}.j-content{padding:12px}.j-nav{display:none}"+css});
+    await p.addScriptTag({content:bundle});
+    const master=p.locator('.j-nav a[href="/settings/master"]');
+    await p.locator("#login-location").waitFor();
+    assert.equal(new URL(p.url()).pathname,"/settings/master");
+    assert.equal(await master.count(),1);
+    assert.ok((await master.textContent()).includes(bn?"মাস্টার সেটিংস":"Master Settings"));
+    assert.equal(await p.locator('.j-nav a[href="/settings"]').count(),1);
+    const nav=p.locator(".master-settings .settings-workspace-tabs").first();
+    await nav.locator('a[href="/settings"]').click();
+    await p.locator("#login-location").waitFor({state:"detached"});
+    assert.equal(await p.locator("#login-location").count(),0);
+    await nav.locator('a[href="/settings/master"]').click();
+    await p.locator("#login-location").waitFor();
+    assert.equal(await nav.locator('a[href*="#license-manager"]').count(),allowed?1:0);
+    if(allowed)await nav.locator('a[href*="#license-manager"]').click();
+    else await p.evaluate(()=>document.querySelector('.j-nav a[href="/settings/software-subscription"]').click());
+    await p.locator(".subscription-settings").waitFor();
+    assert.equal(await p.locator("#license-manager").count(),allowed?1:0);
+    if(!allowed){assert.equal(loads,0);assert.deepEqual(errors,[]);continue;}
+    const dialog=p.locator("#license-manager dialog[open]");
+    const manager=p.locator("#license-manager");
+    const fits=async()=>assert.equal(await manager.evaluate(el=>el.scrollWidth<=el.clientWidth+1&&[...el.querySelectorAll('dialog[open]')].every(d=>d.scrollWidth<=d.clientWidth+1&&d.getBoundingClientRect().right<=innerWidth)),true);
+    await manager.locator(".license-list li").waitFor();await fits();
+    await manager.locator("header button").click();await dialog.waitFor();await fits();
+    await dialog.locator('[name="domain"]').fill("NEW.EXAMPLE.TEST");
+    await dialog.locator('[name="customerName"]').fill("নতুন ISP");
+    await dialog.locator('[name="expiryDate"]').fill("2099-07-01");
+    await dialog.locator('button[type="submit"]').click();
+    const key=dialog.locator(".license-receipt input");
+    await key.waitFor();assert.equal(await key.inputValue(),"fixture-key-1");
+    assert.equal(await key.getAttribute("type"),"password");
+    assert.deepEqual(posts[0],{action:"create",domain:"new.example.test",customerName:"নতুন ISP",expiryDate:"2099-07-01",status:"active"});
+    await dialog.locator("button").first().click();assert.equal(await key.getAttribute("type"),"text");
+    await fits();await p.keyboard.press("Escape");await dialog.waitFor({state:"hidden"});
+    assert.ok(!await p.evaluate(()=>JSON.stringify([document.body.innerHTML,location.href,localStorage,sessionStorage]).includes("fixture-key")));
+    const search=manager.getByRole("searchbox");
+    await search.fill("নতুন ISP");assert.equal(await manager.locator("li").count(),1);
+    await manager.locator("li button").first().click();
+    assert.equal(await dialog.locator('[name="domain"]').isEditable(),false);
+    await dialog.locator("select").selectOption("suspended");
+    await dialog.locator('button[type="submit"]').click();
+    await manager.locator('[data-state="suspended"]').waitFor();
+    assert.equal(posts[1].status,"suspended");assert.equal(posts[1].revision,"rev1");
+    await search.fill("new.example.test");
+    await manager.locator("li button").last().click();
+    assert.equal(posts.length,2);
+    await dialog.locator('button[type="submit"]').click();await key.waitFor();
+    assert.deepEqual(posts[2],{action:"rotate",domain:"new.example.test",revision:"rev2"});
+    assert.equal(await key.inputValue(),"fixture-key-3");
+    await dialog.locator("button").last().click();stale=true;
+    await manager.locator("li button").first().click();
+    const refreshed=p.waitForResponse(res=>res.request().method()==="GET"&&res.url().endsWith("/api/license/manage"));
+    await dialog.locator('button[type="submit"]').click();
+    await Promise.all([dialog.getByRole("alert").waitFor(),refreshed]);assert.ok(loads>=2);
+    assert.deepEqual(errors,[]);
+   } finally {await p.close();}
+  }
+  console.log("PASS master and general navigation, old bookmarks, subscription access, owner-only license UI, create/edit/rotate and stale conflict across mobile/desktop and Bangla/English.");
+ }finally{await browser.close();}
+}
+run().catch(error=>{console.error(error);process.exitCode=1;});

@@ -58,6 +58,8 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
   const language=requestLanguage(request.headers.get("Cookie"));
   const pathname = new URL(request.url).pathname;
   const runtime = context.cloudflare.env as Env;
+  const watchLicense=(runtime as {MASTER_INSTALLATION?:string}).MASTER_INSTALLATION!=="true"||
+    !await import("./lib/commercial-license-config.server").then(m=>m.isLicenseAuthority(runtime as AuthEnv,request));
   // Published UI customization is presentation-only; its unavailable revision or
   // D1 read failure must not crash every ERP route or change staff authentication.
   const publicShell=publicShellPath(pathname) || pathname === "/api/login" || pathname === "/api/bootstrap-admin";
@@ -81,16 +83,16 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
     const studio = publicShellPath(pathname) ? (await readAppearance(runtime.DB))?.studio : null;
     // Public presentation shares only design tokens, never staff preferences or navigation grants.
     const portalStudio = studio ? {...studio, button_placements_json: DEFAULT_APPEARANCE_CONFIG.button_placements_json} : null;
-    return { language,ui:null,brand,portalStudio,appearance:null as Appearance|null, stats: null, subscription: null, sessionRole: null, assignedRoleNames:[] as string[], staffPhotoId:null, staffName:"", staffEmail:"", sessionPermissions: [] as string[] };
+    return { watchLicense,language,ui:null,brand,portalStudio,appearance:null as Appearance|null, stats: null, subscription: null, sessionRole: null, assignedRoleNames:[] as string[], staffPhotoId:null, staffName:"", staffEmail:"", sessionPermissions: [] as string[] };
   }
   const env = context.cloudflare.env as Env;
   // Fail closed on session-store/DB outages without falsely declaring logout.
   // An actually missing or revoked session still returns null as before.
   const session = await getStaffSession(env as AuthEnv, request, false, {throwOnError:true})
     .catch((error) => { throw new Response("Session verification temporarily unavailable", {status:503,headers:{"X-Verify-Reason":sessionVerifyReason(error),"Retry-After":"10"}}); });
-  if (!session) return { language,ui:null,brand,portalStudio:null,appearance:null as Appearance|null, stats: null, subscription: null, sessionRole: null, assignedRoleNames:[] as string[], staffPhotoId:null, staffName:"", staffEmail:"", sessionPermissions: [] as string[] };
+  if (!session) return { watchLicense,language,ui:null,brand,portalStudio:null,appearance:null as Appearance|null, stats: null, subscription: null, sessionRole: null, assignedRoleNames:[] as string[], staffPhotoId:null, staffName:"", staffEmail:"", sessionPermissions: [] as string[] };
   if((runtime as {ISP_PRODUCT_MODE?:string}).ISP_PRODUCT_MODE==="monitoring")return {
-    monitoring:true,language,ui:null,brand,portalStudio:null,appearance:await readAppearance(env.DB),stats:null,subscription:null,
+    watchLicense,monitoring:true,language,ui:null,brand,portalStudio:null,appearance:await readAppearance(env.DB),stats:null,subscription:null,
     sessionRole:session.role,assignedRoleNames:[] as string[],staffPhotoId:null,staffName:session.name,staffEmail:session.email,sessionPermissions:session.permissions
   };
   const isAdmin=session.role==="admin"||session.role==="super_admin";
@@ -131,6 +133,7 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
   ];
   const hiddenEnterpriseRoutes=new Set(["/customers/turbo-boost","/customer-retention"].filter(p=>!enterpriseRoutes.includes(p)));
   if(!showNocDesk) hiddenEnterpriseRoutes.add("/support/noc");
+  if(!isAdmin) hiddenEnterpriseRoutes.add("/settings/master");
   const routePermission=(context as {routePermission?:(p:string,m:string)=>string|null}).routePermission;
   const menuSource=uiSnapshot||(snapshot?.revision===0?snapshot:null);
   const centralMenu=await centralControls(env).catch(()=>null);
@@ -154,7 +157,7 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
     ? await import("./lib/android-download.server").then(m=>m.androidDownloadLink(runtime,request)).catch(()=>null) : null;
   const collectorManager = session.role==="super_admin" && await import("./lib/collector-profiles.server").then(m=>m.canManageCollector(env as AuthEnv,session));
   const collectorOperator = session.role==="super_admin" && await import("./lib/collector-profiles.server").then(m=>m.canOperateCollector(env as AuthEnv,session));
-  return { collectorManager,collectorOperator,androidDownload,enterpriseRoutes,contextualMenu,hiddenMenuPaths,menuTokens,devicesVisible,showBackupShortcut:!!projection&&!menuNodes(menuSource?.config.navigation.items??[]).some(n=>n.routeKey===routeKey("/backup-settings")),
+  return { watchLicense,collectorManager,collectorOperator,androidDownload,enterpriseRoutes,contextualMenu,hiddenMenuPaths,menuTokens,devicesVisible,showBackupShortcut:!!projection&&!menuNodes(menuSource?.config.navigation.items??[]).some(n=>n.routeKey===routeKey("/backup-settings")),
     showMenuManager:!!projection&&hasPermission(session,"ui.customize")&&menuNodes(projection.navigation.items).some(n=>n.routeKey===routeKey("/settings/customizer")),hardware,showNocDesk,smsModuleEnabled:await isSmsModuleEnabled(env.DB),language,ui:uiSnapshot?projection:null,brand,portalStudio:null,appearance, stats:{openTickets:readSupport?stats?.openTickets??null:null,
     unpaidInvoices:readBilling?stats?.unpaidInvoices??null:null},
     subscription:subscription?.enabled ? subscription : null,sessionRole:session.role,assignedRoleNames:assignedRoles,staffPhotoId:photo?.id??null,staffName:session.name,staffEmail:session.email,sessionPermissions:session.permissions };
@@ -272,6 +275,28 @@ export default function App() {
   const { ui,brand,appearance,portalStudio, stats, subscription, sessionRole, sessionPermissions, assignedRoleNames, staffPhotoId, staffName } = rootData ?? { ui:null,brand:null,appearance:null,portalStudio:null, stats: null, subscription: null, sessionRole: null, assignedRoleNames:[] as string[], staffPhotoId:null, staffName:"", staffEmail:"", sessionPermissions: [] as string[] };
   const monitoring=Boolean(rootData&&"monitoring" in rootData&&rootData.monitoring);
   useCustomerUpdates(Boolean(sessionRole)&&!monitoring);
+  const watchLicense=rootData?.watchLicense===true;
+  useEffect(()=>{
+    if(!watchLicense)return;
+    let lastCheck=Date.now(),pending:AbortController|undefined;
+    const check=async()=>{
+      if(document.visibilityState!=="visible"||pending||Date.now()-lastCheck<30_000)return;
+      lastCheck=Date.now();
+      const controller=new AbortController();
+      pending=controller;
+      const timeout=window.setTimeout(()=>controller.abort(),10_000);
+      try{
+        const response=await fetch("/api/license/status",{cache:"no-store",credentials:"omit",mode:"same-origin",
+          referrerPolicy:"no-referrer",redirect:"error",signal:controller.signal});
+        if(!controller.signal.aborted&&response.status===403&&response.headers.get("X-ERP-License")==="locked")
+          window.location.replace("/license/activate");
+      }catch{/* The Worker enforces access. Network failures never trigger a redirect. */}
+      finally{window.clearTimeout(timeout);pending=undefined;}
+    };
+    const timer=window.setInterval(check,60_000);
+    document.addEventListener("visibilitychange",check);
+    return ()=>{window.clearInterval(timer);document.removeEventListener("visibilitychange",check);pending?.abort();};
+  },[watchLicense]);
   const location = useLocation();
   const [appliedAppearance, setAppliedAppearance] = useState<Appearance | null>(null);
   useEffect(() => { setAppliedAppearance(null); }, [appearance]);
@@ -482,7 +507,8 @@ export default function App() {
                       if(child.to==="/settings/customizer")return sessionPermissions.includes("*")||sessionPermissions.includes("ui.customize");
                       if(child.to==="/settings/invoice-brand")return sessionPermissions.includes("*")||sessionPermissions.includes("settings.invoice_brand.manage");
                       if(child.to==="/settings/billing-grace")return sessionPermissions.includes("*")||sessionPermissions.includes("settings.billing_grace.manage");
-                      if(child.to==="/settings/software-subscription")return sessionPermissions.includes("*")||sessionPermissions.includes("settings.subscription.manage");
+                      if(child.to==="/settings/master")return menuVisible(child.to)&&(sessionRole==="admin"||sessionRole==="super_admin");
+                      if(child.to==="/settings/software-subscription")return sessionRole==="super_admin"||sessionPermissions.includes("*")||sessionPermissions.includes("settings.subscription.manage");
                       if(item.label==="Settings"&&child.to==="/settings/payments")
                         return sessionRole==="admin"||sessionRole==="super_admin"||sessionPermissions.includes("payments.settlement.view");
                       if(item.label==="Billing"&&child.to==="/billing/payment-settlements")
@@ -510,7 +536,7 @@ export default function App() {
                       <summary data-menu-key={child.to}><span className="j-nav-icon">◦</span>{t(child.label)}<span style={{marginLeft:"auto"}}>⌄</span></summary>
                       <div className="j-subnav">{child.children.map((nested) => <NavLink key={nested.to} to={nested.to}><span className="j-nav-icon">◦</span>{t(nested.label)}</NavLink>)}</div>
                     </details>
-                  ) : <NavLink key={child.label} to={child.to} end={child.to==="/network"||(child.to==="/customers"&&/^\/customers\/left(?:\/|$)/.test(location.pathname))}><span className="j-nav-icon">◦</span>{t(child.label)}</NavLink>)}
+                  ) : <NavLink key={child.label} to={child.to} end={child.to==="/settings"||child.to==="/network"||(child.to==="/customers"&&/^\/customers\/left(?:\/|$)/.test(location.pathname))}><span className="j-nav-icon">◦</span>{uiLanguage==="bn"&&child.bn?child.bn:t(child.label)}</NavLink>)}
                     {item.to==="/support" && showNocLink &&
                       <NavLink data-menu-key="smart-noc" to="/support/noc">{t("Smart NOC & Live Chat")}</NavLink>}
                   </div>

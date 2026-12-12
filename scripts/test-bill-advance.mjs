@@ -45,7 +45,7 @@ const scopeSource=readFileSync("app/lib/customer-branch-scope.server.ts","utf8")
 const STAFF_CUSTOMER_SCOPE_SQL=vm.runInNewContext(stripTypeScriptTypes(scopeSource)+"\nSTAFF_CUSTOMER_SCOPE_SQL");
 function route(path){
   const source=readFileSync(path,"utf8").replace(/^import .*;\s*$/gm,"").replaceAll("export async function","async function");
-  const context=vm.createContext({Response,Request,crypto,Intl,Date,console,
+  const context=vm.createContext({Response,Request,crypto,Intl,Date,console,requireLicensedAction:async()=>null,
     normalizeReferencedMonths,STAFF_CUSTOMER_SCOPE_SQL,getStaffSession:()=>({role:actorRole,staffId}),isSameOrigin:()=>true,hasPermission:(_actor,permission)=>permission!==deniedPermission,getPaymentSettlementScope:(_db,customerId)=>({allowed:customerId!==deniedCustomer})});
   return vm.runInContext(stripTypeScriptTypes(source)+"\naction",context);
 }

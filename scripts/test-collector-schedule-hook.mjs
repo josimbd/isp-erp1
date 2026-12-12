@@ -21,6 +21,7 @@ let installationBlocked = false, monitoringAllowed = true;
 const automationCalls = [], imports = [], messages = [], routerTicks = [];
 const noOp = async () => ({});
 const bindings = {
+  commercialGate:async()=>null, requireLicensedAction:async()=>null,
   installationGate: async () => installationBlocked,
   monitoringInstallation: async () => monitoringAllowed,
   importFixture: async path => {

@@ -1,6 +1,7 @@
 import {settingsTabAccess} from "../lib/payment-settings-access.server";
 import {invoiceBrandPermission} from "../lib/invoice-presentation";
 import {exportPolicy,setExportPolicy} from "../lib/export-guard.server";
+import {canManageLicenses} from "../lib/commercial-license-registry.server";
 import {loginLocationRequired,saveLoginLocation} from "../lib/login-location.server";
 import {enterpriseFeatures,featureEnabled,canManageFeatures,saveFeature} from "../lib/enterprise-controls.server";
 import {isSameOrigin} from "../lib/auth.server";
@@ -10,7 +11,7 @@ import { useEffect, useState } from "react";
 import { UnifiedSearchBar } from "../components/UnifiedSearchBar";
 import { getStaffSession, hasPermission, type AuthEnv } from "../lib/auth.server";
 import type { LoaderFunctionArgs } from "react-router";
-import { Link, useLoaderData } from "react-router";
+import { Link, useLoaderData, useLocation, useNavigate } from "react-router";
 import { useSettingsMenu, useIspRolesLabel } from "../components/SettingsWorkspaceNav";
 
 export async function action({context,request}:ActionFunctionArgs){
@@ -43,10 +44,11 @@ export async function loader({context,request}:LoaderFunctionArgs) {
       throw new Response("Settings temporarily unavailable",{status:503,headers:{"Retry-After":"10"}});
     });
   const head=scope==="global" && await canManageFeatures(context.cloudflare.env,session);
+  const showLicenses=head && session.role==="super_admin" && await canManageLicenses(env,request,session).catch(()=>false);
   const [exportSettings,locationRequired]=head?await Promise.all([exportPolicy(env),loginLocationRequired(env)]):[null,null];
   const exportAlerts=exportSettings?.tenant?(await (context.cloudflare.env as AuthEnv).DB.prepare("SELECT actor_staff_id,created_at FROM erp_audit_logs WHERE action='export.owner_alert' AND entity_id=? ORDER BY id DESC LIMIT 10").bind(exportSettings.tenant).all<{actor_staff_id:number;created_at:string}>()).results:[];
   return {
-    loginLocationRequired:locationRequired,exportSettings,exportAlerts,canManageLists:hasPermission(session,"settings.list_layout.manage"),
+    canManageLicenses:showLicenses,loginLocationRequired:locationRequired,exportSettings,exportAlerts,canManageLists:hasPermission(session,"settings.list_layout.manage"),
     enterprise:head?(await enterpriseFeatures(context.cloudflare.env)).filter(f=>!f.locked):[],
     canUseTurbo:["customers.view","customers.update","network.mikrotik.manage"].every(p=>hasPermission(session,p))&&await featureEnabled(context.cloudflare.env,"night_boost"),
     canUseRetention:hasPermission(session,"customers.retention.manage")&&await featureEnabled(context.cloudflare.env,"churn_optical"),
@@ -104,12 +106,24 @@ function LoginLocationSetting({required}:{required:boolean}){
 export default function MasterSettings(){
   const data=useLoaderData<typeof loader>();
   const rolesLabel = useIspRolesLabel();
-  const {t} = useUiLanguage();
+  const {t,language} = useUiLanguage(),bn=language==="bn";
+  const {pathname,hash}=useLocation(),navigate=useNavigate();
+  const master=pathname.replace(/\/$/,"")==="/settings/master";
+  useEffect(()=>{
+    // Keep previously shared bookmarks on the same login setting after the split.
+    if(!master&&hash==="#login-location")void navigate("/settings/master#login-location",{replace:true});
+  },[master,hash,navigate]);
   const [query,setQuery] = useState("");
   const {visible:menuVisible,token} = useSettingsMenu();
   const sections = data.sections.filter(section => section.show && menuVisible(section.to) && [section.to === "/staff-permissions" ? rolesLabel : section.title,section.description].some(text => text.toLowerCase().includes(query.trim().toLowerCase())));
   return <main className="master-settings">
-    <header><p>Settings / Workspace</p><h1>Master Settings</h1></header>
+    <header><p>{t("Settings")}</p><h1>{master?(bn?"মাস্টার সেটিংস":"Master Settings"):t("General Settings")}</h1></header>
+    <nav className="settings-workspace-tabs" aria-label={t("Settings")}>
+      {menuVisible("/settings")&&<Link to="/settings" aria-current={!master?"page":undefined}>{t("General Settings")}</Link>}
+      {typeof data.loginLocationRequired==="boolean"&&menuVisible("/settings/master")&&<Link to="/settings/master" aria-current={master?"page":undefined}>{bn?"মাস্টার সেটিংস":"Master Settings"}</Link>}
+      {data.canManageLicenses&&menuVisible("/settings/software-subscription")&&<Link to="/settings/software-subscription#license-manager">{bn?"লাইসেন্স ম্যানেজার":"License Manager"}</Link>}
+    </nav>
+    {master&&<div className="master-settings-controls">
     {typeof data.loginLocationRequired==="boolean"&&<LoginLocationSetting required={data.loginLocationRequired}/>}
     {data.exportSettings&&<details><summary>Report export controls</summary><Form method="post"><input type="hidden" name="intent" value="export-policy"/>
     <label>Mass export lock <select name="mode" defaultValue={data.exportSettings.locked?"on":"off"}><option value="off">OFF</option><option value="on">ON</option></select></label>
@@ -118,6 +132,8 @@ export default function MasterSettings(){
     {data.enterprise.length>0&&<details><summary>Enterprise features / এন্টারপ্রাইজ ফিচার</summary>
       {data.enterprise.map(f=><Form key={f.id+String(f.enabled)} method="post"><input type="hidden" name="feature" value={f.id}/>
        <label>{f.label} · {f.enabled?"ON":"OFF"} <select name="mode" defaultValue="inherit"><option value="inherit">Use ISP default</option><option value="on">ON</option><option value="off">OFF</option></select></label> <button>Save</button></Form>)}</details>}
+    </div>}
+    <div className="master-settings-shortcuts">
     {data.canManageLists && menuVisible("/settings/list-layout/clients") && <Link to="/settings/list-layout/clients" data-menu-key={token("/settings/list-layout/clients")?.key}>{t("Client List Settings")}</Link>}
     {data.canManageLists && menuVisible("/settings/list-layout/billing") && <Link to="/settings/list-layout/billing" data-menu-key={token("/settings/list-layout/billing")?.key}>{t("Billing List Settings")}</Link>}
     {data.canPostJournal&&menuVisible("/finance/journal")&&<Link to="/finance/journal">Accounting &amp; VAT journal</Link>}
@@ -128,6 +144,7 @@ export default function MasterSettings(){
     {data.canConfigureWallets&&menuVisible("/finance/reseller-wallets")&&<Link to="/finance/reseller-wallets">POP &amp; reseller wallets</Link>}
     {data.canConfigureUpstream&&menuVisible("/settings/upstream-failover")&&<Link to="/settings/upstream-failover">Upstream traffic &amp; failover</Link>}
     {data.canConfigureMobile&&menuVisible("/settings/mobile-presentation")&&<Link to="/settings/mobile-presentation">Mobile app settings</Link>}
+    </div>
     {data.canConfigureConnectors&&menuVisible("/settings/network-connectors")&&<nav className="settings-workspace-tabs"><Link to="/settings/network-connectors">Network &amp; Connectors</Link></nav>}
     <UnifiedSearchBar value={query} onQuery={setQuery} placeholder={t("Search settings")}/>
     <section className="master-settings-grid">{sections.map(section=><Link key={section.title} to={section.to} className="master-settings-card" data-menu-key={token(section.to)?.key}><span><i aria-hidden="true">{token(section.to)?.icon}</i> {section.to === "/staff-permissions" ? rolesLabel : section.title}</span><p>{section.description}</p><b>Open section →</b></Link>)}</section>
