@@ -144,8 +144,8 @@
   .j-shell .left-clients .left-card-table th,
   .j-shell .left-clients .left-card-table td{padding:6px 7px!important;vertical-align:middle!important;white-space:nowrap;}
   .j-shell .left-clients .left-card-table thead th{
-    background:var(--billing-reference-header-bg,#21445e);
-    color:var(--billing-reference-header-ink,#fff)!important;
+    background:var(--erp-primary,var(--jos-action,#0088CC));
+    color:var(--erp-buttonText,#fff)!important;
     font-size:11px;font-weight:750;
   }
   .j-shell .left-clients .left-card-table tbody tr:nth-child(even){background:color-mix(in srgb,var(--jos-canvas,#f4f7fa) 60%,var(--jos-paper,#fff));}
