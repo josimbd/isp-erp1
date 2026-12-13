@@ -45,6 +45,7 @@ vm.runInNewContext(source,{exports,Request,Response,URL,URLSearchParams,Intl,Dat
    if(id==="react-router")return {Form:props=>React.createElement("form",props),Link:({to,children})=>React.createElement("a",{href:to},children),useLoaderData:()=>data,useNavigate:()=>()=>{},useRevalidator:()=>({})};
    if(id.endsWith("auth.server"))return {getStaffSession:async()=>staff,hasPermission:(session,permission)=>session.permissions.includes("*")||session.permissions.includes(permission)};
    if(id.endsWith("use-ui-language"))return {useUiLanguage:()=>({t:value=>value,word:()=>undefined,language:"en"})};
+   if(id==="../components/use-preference-menu")return {usePreferenceMenu:()=>({ref:{current:null},close(){}})};
    if(id==="../locales")return {translateText:value=>value};
    if(id==="../lib/payment-staff.server")return directoryExports;
    if(id.endsWith("ui-settings.server"))return {requirePrint:async()=>{}};
