@@ -43,10 +43,12 @@ const metadataSource=readFileSync("app/lib/payment-referenced-months.ts","utf8")
 const normalizeReferencedMonths=vm.runInNewContext(stripTypeScriptTypes(metadataSource)+"\nnormalizeReferencedMonths");
 const scopeSource=readFileSync("app/lib/customer-branch-scope.server.ts","utf8").replace("export const ","const ");
 const STAFF_CUSTOMER_SCOPE_SQL=vm.runInNewContext(stripTypeScriptTypes(scopeSource)+"\nSTAFF_CUSTOMER_SCOPE_SQL");
+const directorySource=readFileSync("app/lib/payment-staff.server.ts","utf8").replaceAll("export ","");
+const PAYMENT_STAFF_SCOPE_SQL=vm.runInNewContext(stripTypeScriptTypes(directorySource)+"\nPAYMENT_STAFF_SCOPE_SQL");
 function route(path){
   const source=readFileSync(path,"utf8").replace(/^import .*;\s*$/gm,"").replaceAll("export async function","async function");
   const context=vm.createContext({Response,Request,crypto,Intl,Date,console,requireLicensedAction:async()=>null,
-    normalizeReferencedMonths,STAFF_CUSTOMER_SCOPE_SQL,getStaffSession:()=>({role:actorRole,staffId}),isSameOrigin:()=>true,hasPermission:(_actor,permission)=>permission!==deniedPermission,getPaymentSettlementScope:(_db,customerId)=>({allowed:customerId!==deniedCustomer})});
+    normalizeReferencedMonths,STAFF_CUSTOMER_SCOPE_SQL,PAYMENT_STAFF_SCOPE_SQL,getStaffSession:()=>({role:actorRole,staffId}),isSameOrigin:()=>true,hasPermission:(_actor,permission)=>permission!==deniedPermission,getPaymentSettlementScope:(_db,customerId)=>({allowed:customerId!==deniedCustomer})});
   return vm.runInContext(stripTypeScriptTypes(source)+"\naction",context);
 }
 const receive=route("app/routes/api.payments.tsx"),approve=route("app/routes/api.payment-approvals.tsx");

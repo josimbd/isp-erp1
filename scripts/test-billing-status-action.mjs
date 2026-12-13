@@ -550,6 +550,7 @@ const sqlCalls=[];
 function statement(sql,args=[]) { return {bind(...values){return statement(sql,values);},async first(){sqlCalls.push(sql);return sqlite.prepare(sql).get(...args)??null;},async all(){sqlCalls.push(sql);return {results:sqlite.prepare(sql).all(...args)};},run(){throw new Error("Receipt/invoice reads must never write");}}; }
 let principal={staffId:19,role:"cashier",name:"Cashier",permissions:["payments.view","payments.create"]};
 const scopeExports={};vm.runInNewContext(ts.transpileModule(fs.readFileSync("app/lib/customer-branch-scope.server.ts","utf8"),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,{exports:scopeExports});
+const staffExports={};vm.runInNewContext(ts.transpileModule(fs.readFileSync("app/lib/payment-staff.server.ts","utf8"),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,{exports:staffExports});
 const metadataExports={};
 vm.runInNewContext(ts.transpileModule(fs.readFileSync("app/lib/payment-referenced-months.ts","utf8"),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,{exports:metadataExports});
 const routeExports={};
@@ -558,10 +559,11 @@ vm.runInNewContext(ts.transpileModule(fs.readFileSync("app/routes/daily-collecti
  require(name){
    if(name==="../lib/auth.server")return {getStaffSession:async()=>principal,hasPermission:(actor,key)=>actor?.permissions.includes("*")||actor?.permissions.includes(key)};
    if(name==="../lib/customer-branch-scope.server")return scopeExports;
+   if(name==="../lib/payment-staff.server")return staffExports;
    if(name==="../lib/payment-referenced-months")return metadataExports;
    if(name==="../lib/customer-updates")return {publishCustomerUpdate(){}};
    if(name==="../lib/ui-settings.server")return {requirePrint:async()=>{}};
-   if(["react","react-router","react/jsx-runtime","../components/BillingStatusAction","../components/BillReceiveButton","../lib/use-ui-language"].includes(name)||name.endsWith(".css"))return {};
+   if(["react","react-router","react/jsx-runtime","../components/BillingStatusAction","../components/BillReceiveButton","../lib/use-ui-language","../locales"].includes(name)||name.endsWith(".css"))return {};
    if(name.endsWith("/UnifiedSearchBar"))return sharedSearch;
       throw new Error("Unexpected collection import "+name);
  }
@@ -609,6 +611,53 @@ const ledger=await request("period=monthly&period_value=2026-11");
 assert.deepEqual(Array.from(ledger.payments.find(payment=>payment.id===716).referenced_months),["2026-10","2026-12"]);
 assert.equal(ledger.payments.find(payment=>payment.id===716).referenced_months_json,undefined);
 assert.equal(ledger.payments.some(payment=>payment.id===715),false,"Foreign customer's referenced months remain absent from scoped Daily Collection");
+for(const filter of ["received_by=Sam","approved_by=0","entry_by=1&entry_by=2","received_by=9007199254740992"]){
+  sqlCalls.length=0;
+  await assert.rejects(request(filter),error=>error.status===400);
+  assert.equal(sqlCalls.length,0,"An invalid staff filter cannot fall back to the unfiltered ledger");
+}
+sqlite.exec(`
+  INSERT INTO staff VALUES(20,'Sam',1),(21,'Sam',1),(22,'Inactive',0),(23,'Other branch',1);
+  INSERT INTO staff_branch_scopes VALUES(20,10,1),(22,10,1),(23,20,2);
+  INSERT INTO pops(id) VALUES(81);
+  INSERT INTO staff_direct_pop_scopes(staff_id,pop_id) VALUES(19,81),(21,81);
+  UPDATE payments SET received_by=20,entry_by=19,approved_by=21,payment_method='bkash' WHERE id IN (710,715);
+  UPDATE payments SET received_by=21,entry_by=20,approved_by=19,payment_method='bkash' WHERE id=716;
+  INSERT INTO payment_settlements(payment_id,invoice_id,customer_id,gateway,amount,settlement_mode,verification_source)
+    SELECT id,invoice_id,customer_id,'bkash',amount,'auto','provider-server-verify:inquiry' FROM payments WHERE id IN (710,715,716);
+`);
+const filterQuery="tab=paybill&from=2026-11-01&to=2026-11-30&received_by=20&approved_by=21&entry_by=19";
+const filtered=await request(filterQuery);
+assert.equal(filtered.collectionTab,"paybill");
+assert.deepEqual(Array.from(filtered.staff,member=>member.id),[19,20,21],"Active peers include direct POP and branch assignments");
+assert.deepEqual(Array.from(filtered.payments,p=>p.id),[710]);
+assert.deepEqual(Array.from(filtered.providerHistory,p=>p.id),[710],"Identical staff names are distinct; a matching receiver cannot bypass customer scope");
+assert.equal((await request(filterQuery+"&period=daily&period_value=2026-10-20")).providerHistory.length,0);
+sqlite.exec(`
+  WITH RECURSIVE n(i) AS (VALUES(1001) UNION ALL SELECT i+1 FROM n WHERE i<1201)
+    INSERT INTO payments(id,customer_id,invoice_id,amount,payment_method,payment_date,payment_status)
+    SELECT i,7,71,1,'rocket','2026-11-30','completed' FROM n;
+  INSERT INTO payment_settlements(payment_id,invoice_id,customer_id,gateway,amount,settlement_mode)
+    SELECT id,invoice_id,customer_id,'rocket',amount,'auto' FROM payments WHERE id BETWEEN 1001 AND 1201;
+`);
+const history=(await request("tab=paybill&from=2026-11-01&to=2026-11-30")).providerHistory;
+assert.equal(history.filter(p=>p.payment_method==="rocket").length,200);
+assert.deepEqual(Array.from(history.filter(p=>p.payment_method==="bkash"),p=>p.id),[716,710],"Newer webhook records cannot displace Paybill receipts");
+const unmatchedDdl=fs.readFileSync("migrations/0029_customer_payment_matching.sql","utf8");
+sqlite.exec(unmatchedDdl.slice(unmatchedDdl.indexOf("CREATE TABLE IF NOT EXISTS unmatched_payments ("),unmatchedDdl.indexOf("CREATE TABLE IF NOT EXISTS payment_reassignment_requests (")));
+sqlite.exec(`
+  INSERT INTO unmatched_payments(receipt_number,entered_customer_code,amount,payment_method,payment_date,created_by) VALUES
+    ('fixture-1','U1',40,'bkash','2026-11-20',19),('fixture-2','U2',40,'nagad','2026-11-21',NULL);
+  WITH RECURSIVE people(id) AS (VALUES(100) UNION ALL SELECT id+1 FROM people WHERE id<420)
+    INSERT INTO staff SELECT id,'Staff '||id,1 FROM people;
+`);
+principal={...cashier,role:"super_admin",permissions:["*"]};
+assert.equal((await request("period=custom")).staff.length,325,"Eligible staff after position 300 remain available");
+assert.equal((await request("tab=paybill&period=custom")).unmatchedHistory.length,2);
+assert.deepEqual(Array.from((await request("tab=paybill&period=custom&entry_by=19")).unmatchedHistory,p=>p.receipt_number),["fixture-1"]);
+for(const role of ["received_by","approved_by"])
+  assert.equal((await request("tab=paybill&period=custom&"+role+"=19")).unmatchedHistory.length,0,"Unmatched receipts have no "+role);
+principal=cashier;
 assert.equal(linked.invoices.find(invoice=>invoice.id===71).billing_period,"2026-11","legacy nullable billing_period uses actual issue month");
 assert.equal(linked.invoices.find(invoice=>invoice.id===72).billing_period,"2026-10");
 assert.equal(linked.invoices.find(invoice=>invoice.id===73).billing_period,null,"unknown issue month stays unknown");

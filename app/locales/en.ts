@@ -979,6 +979,8 @@ export const en = {
   "No collection records found.": "No collection records found.",
   "Webhook Payment History": "Webhook Payment History",
   "Paybill Payment History": "Paybill Payment History",
+  "collection.paybill.historyDescription": "Shows up to 200 Paybill settlements from ERP records for the selected dates. Authorized reviewers may also see up to 200 bKash or Nagad receipts originally recorded as unmatched.",
+  "collection.webhook.historyDescription": "Shows up to 200 settlements from the ERP’s webhook records for the selected dates.",
   "Gateway callback transactions from bKash, Nagad or SSLCommerz will appear here.": "Gateway callback transactions from bKash, Nagad or SSLCommerz will appear here.",
   "Customer-initiated Paybill transactions from connected payment gateways will appear here.": "Customer-initiated Paybill transactions from connected payment gateways will appear here.",
   "Provider integration pending.": "Provider integration pending.",

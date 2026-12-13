@@ -1094,6 +1094,33 @@ async function connectionStatusOnly(){
   console.log(`PASS connection-status-only: ${captures.length} route/viewport/theme cases`);
 }
 
+async function checkCollectionStaff(page,origin) {
+  await page.goto(origin+'/?page=daily&collection-staff=1');
+  const form=page.locator('form.filters');
+  for(const [label,tab] of [['Collected Bills','collected'],['Webhook Payments','webhook'],['Paybill Payments','paybill']]){
+    await page.getByRole('button',{name:label,exact:true}).click();
+    const receiver=form.locator('label:has(input[name="received_by"]) input[list]');
+    await receiver.fill('Sam');
+    assert.equal(await form.evaluate(el=>el.checkValidity()),false,'Duplicate names require an explicit staff choice');
+    await receiver.fill('Sam · #21');
+    assert.equal(await form.evaluate(el=>el.checkValidity()),true);
+    const values=await form.evaluate(el=>Object.fromEntries(new FormData(el)));
+    assert.equal(values.received_by,'21');assert.equal(values.tab,tab);
+    assert.equal(values.from,'2026-11-01');assert.equal(values.to,'2026-11-30');
+    await receiver.fill('রহিম');
+    assert.equal(await form.locator('[name="received_by"]').inputValue(),'320');
+  }
+  await page.getByRole('button',{name:'Collected Bills',exact:true}).click();
+  const edit=page.locator('td.entry-notes details');
+  await edit.locator('summary').click();
+  assert.equal(await edit.locator('input[list]').inputValue(),'Previous receiver · #9');
+  await edit.locator('[name="notes"]').fill('Fixture note only');
+  await edit.getByRole('button',{name:'Save'}).click();
+  const payload=await page.evaluate(()=>window.__fixtureRequests.find(r=>r.url==='/api/payments'&&r.method==='POST')?.body);
+  assert.equal(payload.notes,'Fixture note only');
+  assert.equal(Object.hasOwn(payload,'received_by'),false,'Remarks must preserve the historical receiver');
+}
+
 async function checkDailyReviewDialogs(page,origin,theme) {
   await page.goto(origin+'/?page=daily&collection-review=1&theme='+theme);
   const dialog=page.locator('dialog.entry-review');
@@ -1114,6 +1141,51 @@ async function checkDailyReviewDialogs(page,origin,theme) {
   await assertMenuBounds(page,dialog,'Reject payment');
   await page.keyboard.press('Escape');
   await dialog.waitFor({state:'hidden'});
+}
+
+async function checkProviderHistory(page,origin,width,theme) {
+  await page.setViewportSize({width,height:900});
+  await page.goto(origin+'/?page=daily&provider-history=1&theme='+theme);
+  await page.getByRole('button',{name:'Paybill Payments',exact:true}).click();
+  const table=page.getByRole('table',{name:'Paybill Payment History'});
+  assert.match(await page.locator('.provider-panel > p.muted').first().innerText(),/up to 200 Paybill settlements/);
+  assert.equal(await table.locator('tbody tr').count(),2);
+  const layout=await table.evaluate(table=>{
+    const region=table.parentElement;
+    return {
+      documentWidth:document.documentElement.scrollWidth,
+      regionWidth:region.clientWidth,
+      tableWidth:table.getBoundingClientRect().width,
+      regionScrollWidth:region.scrollWidth,
+      borders:[...table.querySelectorAll('th,td')].every(cell=>{
+        const style=getComputedStyle(cell);
+        return style.borderRightWidth==='1px'&&style.borderBottomWidth==='1px';
+      })
+    };
+  });
+  assert.equal(layout.borders,true,'Every provider history cell has a visible grid border');
+  assert.ok(layout.documentWidth<=width+1,'Only the table region may scroll horizontally');
+  if(width>=1000)assert.ok(Math.abs(layout.tableWidth-layout.regionWidth)<=1,'History table fills even an ultrawide card');
+  else assert.ok(layout.regionScrollWidth>layout.regionWidth,'All eight columns are reachable on a phone');
+  await table.scrollIntoViewIfNeeded();
+  await page.screenshot({path:path.join(output,'provider-history-'+width+'-'+theme+'.png')});
+  await table.getByRole('button',{name:'Transaction Details'}).first().click();
+  const dialog=page.getByRole('dialog',{name:'Transaction Details'});
+  assert.match(await dialog.innerText(),/FIXTURE-PAYBILL-001/);
+  await dialog.getByRole('button',{name:'Close'}).click();
+  await page.getByRole('button',{name:'Webhook Payments'}).click();
+  assert.equal(await page.locator('.provider-panel [role=status]').innerText(),'No collection records found.');
+  const empty=await page.locator('.history-empty').boundingBox();
+  assert.ok(empty && empty.x>=0 && empty.x+empty.width<=width+1,'Empty state stays inside the page');
+  if(width>=1000){
+    const bottomGap=await page.locator('.provider-panel').evaluate(panel=>
+      document.querySelector('.j-content').getBoundingClientRect().bottom-panel.getBoundingClientRect().bottom);
+    assert.ok(bottomGap<=32,'An empty panel fills the available page height');
+  }
+  await page.goto(origin+'/?page=daily&theme='+theme+'&language=bn&history-dictionary=1');
+  await page.locator('.collection .tabs button').last().click();
+  assert.equal(await page.locator('.provider-panel > p.muted').first().innerText(),'পরীক্ষার পেমেন্ট বিবরণ','Keep the stored description override');
+  assert.equal(await page.locator('.history-empty').innerText(),'কোনো আদায়ের রেকর্ড পাওয়া যায়নি।');
 }
 
 async function main() {
@@ -1655,6 +1727,8 @@ async function main() {
         await modal.locator('.quick-collect-close').click();
         assert.equal(await page.evaluate(()=>window.__fixtureRequests.some(r=>r.method==='POST'&&r.url==='/api/payments')),false);
         await checkDailyReviewDialogs(page,origin,'light');
+        await checkCollectionStaff(page,origin);
+        await checkProviderHistory(page,origin,width===390?360:2536,width===390?'dark':'light');
         all.push({name:'daily',width,theme:'light',errors:fixtureErrors,requests:await page.evaluate(()=>window.__fixtureRequests)});
         console.log('PASS '+label+' exact same-page shared receive modal from ledger row and standalone picker');
       }catch(error){reportBrowserCheck('failed',label);failures.push(label+': '+error.message+' '+fixtureErrors.join('; '));console.error('FAIL '+failures.at(-1));await page.screenshot({path:path.join(output,label+'-failure.png'),fullPage:false}).catch(()=>{});}

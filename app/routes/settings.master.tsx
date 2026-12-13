@@ -11,8 +11,8 @@ import { useEffect, useState } from "react";
 import { UnifiedSearchBar } from "../components/UnifiedSearchBar";
 import { getStaffSession, hasPermission, type AuthEnv } from "../lib/auth.server";
 import type { LoaderFunctionArgs } from "react-router";
-import { Link, useLoaderData, useLocation, useNavigate } from "react-router";
-import { useSettingsMenu, useIspRolesLabel } from "../components/SettingsWorkspaceNav";
+import { useLoaderData, useLocation, useNavigate } from "react-router";
+import { MasterPanelLink as Link, settingsPath, useMasterDirectory, useSettingsMenu, useIspRolesLabel } from "../components/SettingsWorkspaceNav";
 
 export async function action({context,request}:ActionFunctionArgs){
  const env=context.cloudflare.env as AuthEnv,actor=await getStaffSession(env,request);
@@ -115,14 +115,17 @@ export default function MasterSettings(){
   },[master,hash,navigate]);
   const [query,setQuery] = useState("");
   const {visible:menuVisible,token} = useSettingsMenu();
-  const sections = data.sections.filter(section => section.show && menuVisible(section.to) && [section.to === "/staff-permissions" ? rolesLabel : section.title,section.description].some(text => text.toLowerCase().includes(query.trim().toLowerCase())));
-  return <main className="master-settings">
-    <header><p>{t("Settings")}</p><h1>{master?(bn?"মাস্টার সেটিংস":"Master Settings"):t("General Settings")}</h1></header>
-    <nav className="settings-workspace-tabs" aria-label={t("Settings")}>
-      {menuVisible("/settings")&&<Link to="/settings" aria-current={!master?"page":undefined}>{t("General Settings")}</Link>}
-      {typeof data.loginLocationRequired==="boolean"&&menuVisible("/settings/master")&&<Link to="/settings/master" aria-current={master?"page":undefined}>{bn?"মাস্টার সেটিংস":"Master Settings"}</Link>}
+  const directory=useMasterDirectory();
+  const index=Boolean(master && directory);
+  const showShortcut=(to:string) => menuVisible(to) && !(index && directory?.has(settingsPath(to)) && !/[?#]/.test(to));
+  const sections = data.sections.filter(section => section.show && showShortcut(section.to) && (index || [section.to === "/staff-permissions" ? rolesLabel : section.title,section.description].some(text => text.toLowerCase().includes(query.trim().toLowerCase()))));
+  return <section className="master-settings">
+    {!index&&<header><h1>{master?(token("/settings/master")?.[language]??(bn?"মাস্টার সেটিংস":"Master Settings")):(token("/settings")?.[language]??t("General Settings"))}</h1></header>}
+    {(!directory||data.canManageLicenses&&menuVisible("/settings/software-subscription"))&&<nav className="settings-workspace-tabs" aria-label={t("Settings")}>
+      {!directory&&menuVisible("/settings")&&<Link to="/settings" aria-current={!master?"page":undefined}>{t("General Settings")}</Link>}
+      {!directory&&typeof data.loginLocationRequired==="boolean"&&menuVisible("/settings/master")&&<Link to="/settings/master" aria-current={master?"page":undefined}>{bn?"মাস্টার সেটিংস":"Master Settings"}</Link>}
       {data.canManageLicenses&&menuVisible("/settings/software-subscription")&&<Link to="/settings/software-subscription#license-manager">{bn?"লাইসেন্স ম্যানেজার":"License Manager"}</Link>}
-    </nav>
+    </nav>}
     {master&&<div className="master-settings-controls">
     {typeof data.loginLocationRequired==="boolean"&&<LoginLocationSetting required={data.loginLocationRequired}/>}
     {data.exportSettings&&<details><summary>Report export controls</summary><Form method="post"><input type="hidden" name="intent" value="export-policy"/>
@@ -134,20 +137,20 @@ export default function MasterSettings(){
        <label>{f.label} · {f.enabled?"ON":"OFF"} <select name="mode" defaultValue="inherit"><option value="inherit">Use ISP default</option><option value="on">ON</option><option value="off">OFF</option></select></label> <button>Save</button></Form>)}</details>}
     </div>}
     <div className="master-settings-shortcuts">
-    {data.canManageLists && menuVisible("/settings/list-layout/clients") && <Link to="/settings/list-layout/clients" data-menu-key={token("/settings/list-layout/clients")?.key}>{t("Client List Settings")}</Link>}
-    {data.canManageLists && menuVisible("/settings/list-layout/billing") && <Link to="/settings/list-layout/billing" data-menu-key={token("/settings/list-layout/billing")?.key}>{t("Billing List Settings")}</Link>}
-    {data.canPostJournal&&menuVisible("/finance/journal")&&<Link to="/finance/journal">Accounting &amp; VAT journal</Link>}
-    {data.canSetShifts&&menuVisible("/settings/attendance-shifts")&&<Link to="/settings/attendance-shifts">Attendance modes</Link>}
-    {data.canUseField&&menuVisible("/field/tasks")&&<Link to="/field/tasks">Field dispatch</Link>}
-    {data.canUseTurbo&&menuVisible("/customers/turbo-boost")&&<Link to="/customers/turbo-boost" data-menu-key="customers-turbo-boost">Turbo Boost</Link>}
-    {data.canUseRetention&&menuVisible("/customer-retention")&&<Link to="/customer-retention" data-menu-key="customer-retention">Customer Retention &amp; Win-Back</Link>}
-    {data.canConfigureWallets&&menuVisible("/finance/reseller-wallets")&&<Link to="/finance/reseller-wallets">POP &amp; reseller wallets</Link>}
-    {data.canConfigureUpstream&&menuVisible("/settings/upstream-failover")&&<Link to="/settings/upstream-failover">Upstream traffic &amp; failover</Link>}
-    {data.canConfigureMobile&&menuVisible("/settings/mobile-presentation")&&<Link to="/settings/mobile-presentation">Mobile app settings</Link>}
+    {data.canManageLists && showShortcut("/settings/list-layout/clients") && <Link to="/settings/list-layout/clients" data-menu-key={token("/settings/list-layout/clients")?.key}>{t("Client List Settings")}</Link>}
+    {data.canManageLists && showShortcut("/settings/list-layout/billing") && <Link to="/settings/list-layout/billing" data-menu-key={token("/settings/list-layout/billing")?.key}>{t("Billing List Settings")}</Link>}
+    {data.canPostJournal&&showShortcut("/finance/journal")&&<Link to="/finance/journal">Accounting &amp; VAT journal</Link>}
+    {data.canSetShifts&&showShortcut("/settings/attendance-shifts")&&<Link to="/settings/attendance-shifts">Attendance modes</Link>}
+    {data.canUseField&&showShortcut("/field/tasks")&&<Link to="/field/tasks">Field dispatch</Link>}
+    {data.canUseTurbo&&showShortcut("/customers/turbo-boost")&&<Link to="/customers/turbo-boost" data-menu-key="customers-turbo-boost">Turbo Boost</Link>}
+    {data.canUseRetention&&showShortcut("/customer-retention")&&<Link to="/customer-retention" data-menu-key="customer-retention">Customer Retention &amp; Win-Back</Link>}
+    {data.canConfigureWallets&&showShortcut("/finance/reseller-wallets")&&<Link to="/finance/reseller-wallets">POP &amp; reseller wallets</Link>}
+    {data.canConfigureUpstream&&showShortcut("/settings/upstream-failover")&&<Link to="/settings/upstream-failover">Upstream traffic &amp; failover</Link>}
+    {data.canConfigureMobile&&showShortcut("/settings/mobile-presentation")&&<Link to="/settings/mobile-presentation">Mobile app settings</Link>}
     </div>
-    {data.canConfigureConnectors&&menuVisible("/settings/network-connectors")&&<nav className="settings-workspace-tabs"><Link to="/settings/network-connectors">Network &amp; Connectors</Link></nav>}
-    <UnifiedSearchBar value={query} onQuery={setQuery} placeholder={t("Search settings")}/>
+    {data.canConfigureConnectors&&showShortcut("/settings/network-connectors")&&<nav className="settings-workspace-tabs"><Link to="/settings/network-connectors">Network &amp; Connectors</Link></nav>}
+    {!index&&<UnifiedSearchBar value={query} onQuery={setQuery} placeholder={t("Search settings")}/>}
     <section className="master-settings-grid">{sections.map(section=><Link key={section.title} to={section.to} className="master-settings-card" data-menu-key={token(section.to)?.key}><span><i aria-hidden="true">{token(section.to)?.icon}</i> {section.to === "/staff-permissions" ? rolesLabel : section.title}</span><p>{section.description}</p><b>Open section →</b></Link>)}</section>
-    {!sections.length && <p role="status">{t("No matching sections")}</p>}
-  </main>;
+    {!index && !sections.length && <p role="status">{t("No matching sections")}</p>}
+  </section>;
 }

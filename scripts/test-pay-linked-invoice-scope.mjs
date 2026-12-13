@@ -44,7 +44,8 @@ const staff={role:"admin",staffId:1,name:"Cashier", permissions:["payments.view"
 const scopeSource=readFileSync("app/lib/customer-branch-scope.server.ts","utf8").replace("export const ","const ");
 const routeSlice=s.match(/^const PAGE_SIZES = [^]*?(?=^const money=)/m)?.[0];
 assert.ok(routeSlice,"Extract the actual Daily Collection loader without its TSX view");
-const code=stripTypeScriptTypes(scopeSource+"\n"+routeSlice.replace("export async function loader","async function loader"));
+const directorySource=readFileSync("app/lib/payment-staff.server.ts","utf8").replaceAll("export ","");
+const code=stripTypeScriptTypes(scopeSource+"\n"+directorySource+"\n"+routeSlice.replace("export async function loader","async function loader"));
 const loader=vm.runInNewContext(code+"\nloader;",{Request,Response,URL,Intl,Date,console,
   getStaffSession:async()=>staff,hasPermission:(session,permission)=>session.permissions.includes(permission)});
 const ledger=query=>loader({request:new Request('https://erp.test/billing/collections?'+query),context:{cloudflare:{env:{DB:{prepare:statement}}}}});

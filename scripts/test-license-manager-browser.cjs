@@ -6,6 +6,8 @@ import {createRoot} from "react-dom/client";
 import {createBrowserRouter,RouterProvider,Outlet} from "react-router";
 import {defaultMenu} from "./app/lib/ui-catalog";
 import {networkMenu} from "./app/lib/sidebar-menu";
+import {masterSettingsNavigation} from "./app/lib/master-settings-menu";
+import {MasterSettingsWorkspace} from "./app/components/MasterSettingsWorkspace";
 import {PublishedMenu} from "./app/components/PublishedUi";
 import Settings from "./app/routes/settings.master";
 import Subscription,{loader} from "./app/routes/settings-software-subscription";
@@ -14,8 +16,9 @@ const old=structuredClone(initial);
 const folder=old.find(n=>n.routeKey==="modules-settings");
 folder.children=folder.children.filter(n=>n.routeKey!=="settings-master");
 const items=networkMenu(old,initial);
+const workspace=masterSettingsNavigation(items);
 const page=()=>({loginLocationRequired:true,sections:[{title:"General setup",description:"Fixture",to:"/modules/settings",show:true}],enterprise:[],canManageLicenses:window.fixture.owner&&window.fixture.role==="super_admin"});
-const router=createBrowserRouter([{id:"root",loader:()=>({}),HydrateFallback:()=>null,Component:()=><div className="j-shell" data-theme={window.fixture.mode}><nav className="j-nav"><PublishedMenu items={items} lang={window.fixture.lang}/></nav><main className="j-content"><Outlet/></main></div>,children:[
+const router=createBrowserRouter([{id:"root",loader:()=>({}),HydrateFallback:()=>null,Component:()=><div className="j-shell" data-theme={window.fixture.mode}><nav className="j-nav"><PublishedMenu items={workspace.sidebar} lang={window.fixture.lang}/></nav><main className="j-content"><MasterSettingsWorkspace menu={workspace.sections} enabled={!!workspace.master}><Outlet/></MasterSettingsWorkspace></main></div>,children:[
  {path:"/settings",Component:Settings,loader:page},
  {path:"/settings/master",Component:Settings,loader:page},
  {path:"/settings/software-subscription",Component:Subscription,loader:({request})=>loader({request,context:{cloudflare:{env:{DB:{prepare:()=>({bind:()=>({first:async()=>null})})}}}}})}
@@ -33,7 +36,7 @@ async function run(){
        canManageLicenses:async()=>window.fixture.owner,supportConsentAvailable:async()=>false};
     `}));
   }}]})).outputFiles[0].text;
- const css=["theme-tokens","jupiter-brand","settings-workspace","unified-search"].map(x=>fs.readFileSync("app/styles/"+x+".css","utf8")).join("\n");
+ const css=["theme-tokens","jupiter-brand","settings-workspace","master-settings-workspace","unified-search"].map(x=>fs.readFileSync("app/styles/"+x+".css","utf8")).join("\n");
  const browser=await chromium.launch({executablePath:process.env.BROWSER_BIN||process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH||undefined,headless:true});
  try{
   for(const [width,lang,mode,owner,role] of [[360,"bn","dark",true,"super_admin"],[1440,"en","light",true,"super_admin"],[390,"en","dark",true,"admin"],[412,"bn","light",false,"super_admin"]]){
@@ -69,17 +72,19 @@ async function run(){
     assert.equal(new URL(p.url()).pathname,"/settings/master");
     assert.equal(await master.count(),1);
     assert.ok((await master.textContent()).includes(bn?"মাস্টার সেটিংস":"Master Settings"));
-    assert.equal(await p.locator('.j-nav a[href="/settings"]').count(),1);
-    const nav=p.locator(".master-settings .settings-workspace-tabs").first();
-    await nav.locator('a[href="/settings"]').click();
+    assert.equal(await p.locator('.j-nav a[href="/settings"]').count(),0);
+    const directory=p.locator("#master-settings-menu");
+    const panel=p.locator("[data-master-settings-workspace]");
+    await directory.locator('a[href="/settings"]').click();
     await p.locator("#login-location").waitFor({state:"detached"});
-    assert.equal(await p.locator("#login-location").count(),0);
-    await nav.locator('a[href="/settings/master"]').click();
+    await panel.locator('[data-master-section="/settings"]').waitFor();
+    await panel.locator('.master-workspace-home').click();
     await p.locator("#login-location").waitFor();
-    assert.equal(await nav.locator('a[href*="#license-manager"]').count(),allowed?1:0);
-    if(allowed)await nav.locator('a[href*="#license-manager"]').click();
-    else await p.evaluate(()=>document.querySelector('.j-nav a[href="/settings/software-subscription"]').click());
-    await p.locator(".subscription-settings").waitFor();
+    const licenseLink=panel.locator('a[href$="#license-manager"]');
+    assert.equal(await licenseLink.count(),allowed?1:0);
+    if(allowed) await licenseLink.click();
+    else await directory.locator('a[href="/settings/software-subscription"]').click();
+    await panel.locator('[data-master-section="/settings/software-subscription"] .subscription-settings').waitFor();
     assert.equal(await p.locator("#license-manager").count(),allowed?1:0);
     if(!allowed){assert.equal(loads,0);assert.deepEqual(errors,[]);continue;}
     const dialog=p.locator("#license-manager dialog[open]");

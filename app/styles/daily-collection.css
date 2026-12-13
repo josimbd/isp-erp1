@@ -24,3 +24,67 @@
 }
 .collection .entry-review .modal-head h2 { margin:0; font-size:16px }
 .collection .entry-review textarea { box-sizing:border-box; width:100%; resize:vertical }
+
+@media screen {
+  .j-content:has(> .collection > .provider-panel),
+  .j-content > .collection:has(> .provider-panel),
+  .collection > .provider-panel {
+    display: flex;
+    flex-direction: column;
+  }
+  .j-content > .collection:has(> .provider-panel),
+  .collection > .provider-panel {
+    flex: 1 0 auto;
+    min-inline-size: 0;
+  }
+  .collection .tablewrap {
+    --collection-grid-line: color-mix(in srgb, var(--jos-ink) 16%, black);
+    --staff-column-rule: var(--collection-grid-line);
+    --staff-column-edge: var(--collection-grid-line);
+  }
+  .j-shell[data-theme="dark"] .collection .tablewrap {
+    --collection-grid-line: color-mix(in srgb, var(--jos-ink) 48%, var(--jos-paper));
+  }
+  .j-shell[data-theme="dark"] .collection .tablewrap thead {
+    --collection-grid-line: color-mix(in srgb, var(--jos-ink) 16%, black);
+    --staff-column-rule: var(--collection-grid-line);
+    --staff-column-edge: var(--collection-grid-line);
+  }
+  .collection .provider-panel > .tablewrap {
+    border: 0;
+    border-radius: 0;
+  }
+  .collection .tablewrap > table.collection-ledger,
+  .collection .tablewrap > table.provider-history {
+    width: 100%;
+  }
+  .collection .tablewrap > table.provider-history {
+    min-width: 48rem;
+    font-size: var(--erp-table-size, .8125rem);
+  }
+  .collection .tablewrap > :is(.collection-ledger,.provider-history) > :is(thead,tbody,tfoot) > tr > :is(th,td) {
+    --jos-line: var(--collection-grid-line);
+    border: 1px solid var(--collection-grid-line);
+  }
+  .collection .tablewrap > .provider-history :is(th,td) {
+    white-space: normal;
+  }
+  .collection .tablewrap > .provider-history td {
+    overflow-wrap: anywhere;
+  }
+  .collection .provider-panel .history-empty {
+    flex: 1;
+    min-block-size: 4rem;
+    display: grid;
+    place-items: center;
+    margin: 0;
+    padding: 1rem;
+    text-align: center;
+    color: var(--jos-muted);
+  }
+}
+@media screen and (min-width: 1200px) {
+  .collection .provider-panel > .filters {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+}

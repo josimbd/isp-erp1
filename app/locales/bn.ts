@@ -1010,6 +1010,8 @@ export const bn = {
   "No collection records found.": "কোনো আদায়ের রেকর্ড পাওয়া যায়নি।",
   "Webhook Payment History": "Webhook পেমেন্টের ইতিহাস",
   "Paybill Payment History": "Paybill পেমেন্টের ইতিহাস",
+  "collection.paybill.historyDescription": "নির্বাচিত তারিখের জন্য ইআরপিতে নথিভুক্ত সর্বোচ্চ ২০০টি Paybill নিষ্পত্তি দেখানো হয়। পর্যালোচনার অনুমতি থাকলে বিকাশ বা নগদের আরও সর্বোচ্চ ২০০টি রসিদ দেখা যেতে পারে, যেগুলো নথিভুক্ত করার সময় কোনো গ্রাহকের সঙ্গে মেলেনি।",
+  "collection.webhook.historyDescription": "নির্বাচিত তারিখের জন্য ইআরপির ওয়েবহুক রেকর্ড থেকে সর্বোচ্চ ২০০টি পেমেন্ট নিষ্পত্তি দেখানো হয়।",
   "Gateway callback transactions from bKash, Nagad or SSLCommerz will appear here.": "bKash, Nagad বা SSLCommerz-এর Gateway callback লেনদেন এখানে দেখা যাবে।",
   "Customer-initiated Paybill transactions from connected payment gateways will appear here.": "সংযুক্ত পেমেন্ট গেটওয়ের মাধ্যমে গ্রাহকের Paybill লেনদেন এখানে দেখা যাবে।",
   "Provider integration pending.": "সেবা প্রদানকারীর সংযোগ এখনো বাকি।",

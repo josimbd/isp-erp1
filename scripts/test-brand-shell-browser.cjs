@@ -131,6 +131,32 @@ async function checkLedgerSources(page,table,start,expected,view){
   const origin="http://127.0.0.1:"+server.address().port;
   browser=await chromium.launch({headless:true,executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH||process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE||process.env.BROWSER_BIN||undefined,args:["--no-sandbox","--disable-dev-shm-usage"]});
   const page=await browser.newPage();page.on("pageerror",err=>console.error("Preview error",page.url(),err.message));await page.route("**/*",req=>new URL(req.request().url()).origin===origin?req.continue():req.abort());
+  for (const [width, mode, language] of [[360,"dark","bn"],[1440,"light","en"]]) {
+   await page.setViewportSize({width,height:width===360?800:900});
+   await page.goto(origin+"/?page=master&menu=published&theme="+mode+"&language="+language);
+   const directory=page.locator("#master-settings-menu");
+   await directory.locator('a[href="/settings/nocode-studio"]').waitFor();
+   assert.equal(await page.locator('.j-sidebar a[href="/settings/master"]').count(),1);
+   assert.equal(await page.locator('.j-sidebar a[href="/settings/payments"]').count(),0);
+   assert.ok(await directory.locator('a[href="/settings/payments"]').isVisible());
+   const fits=await directory.evaluate(menu=>document.documentElement.scrollWidth<=innerWidth+1 &&
+     [...menu.querySelectorAll("a")].every(a=>a.getBoundingClientRect().right<=innerWidth+1));
+   assert.ok(fits,"Master directory fits the staff viewport at "+width);
+   if(process.env.JUPITER_MASTER_PREVIEW_DIR)await page.screenshot({path:path.join(process.env.JUPITER_MASTER_PREVIEW_DIR,"master-settings-"+width+".png")});
+   await directory.getByRole("searchbox").fill("Payment");
+   assert.ok(await directory.locator('a[href="/settings/payments"]').isVisible());
+   assert.equal(await directory.locator('a[href="/settings/invoice-brand"]').count(),0);
+  }
+  await page.goto(origin+"/?page=configuration&category=package&menu=published");
+  const packagePanel=page.locator('[data-master-section="/configuration/package"]');
+  await packagePanel.locator("table tbody tr").first().waitFor();
+  const sidebarToggle=page.locator('[aria-controls="staff-sidebar"]');
+  if(await sidebarToggle.getAttribute("aria-expanded")==="false")await sidebarToggle.click();
+  const selectedMaster=page.locator('.j-sidebar a[aria-current="page"][href="/settings/master"]');
+  await selectedMaster.scrollIntoViewIfNeeded();
+  assert.ok(await selectedMaster.isVisible());
+  assert.ok(await page.locator('.master-workspace-home[href="/settings/master"]').isVisible());
+  if(process.env.JUPITER_MASTER_PREVIEW_DIR)await page.screenshot({path:path.join(process.env.JUPITER_MASTER_PREVIEW_DIR,"master-settings-package-1440.png")});
   await page.route("**/api/customer-documents/*/photo",route=>route.request().url().endsWith("/2/photo")?route.fulfill({status:404,body:""}):route.fulfill({contentType:"image/svg+xml",body:'<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><circle cx="12" cy="12" r="12" fill="#247"/></svg>'}));
   await page.setViewportSize({width:1600,height:760});
   for(const view of ["billing","customers","monitoring"]){

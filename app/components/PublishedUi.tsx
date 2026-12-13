@@ -34,10 +34,10 @@ function clientSidebar(items:UiNavItem[]){
  }
  return place(items);
 }
-export function PublishedMenu({items,lang}:{items:UiNavItem[];lang:Lang}){
+export function PublishedMenu({items,lang,activeRouteKey}:{items:UiNavItem[];lang:Lang;activeRouteKey?:string}){
  const location=useLocation();
  const fragment=routeKey(location.pathname+location.hash);
- const current=canonicalRoute(destinations[fragment]?fragment:routeKey(location.pathname.replace(/\/$/,"")||"/"));
+ const current=activeRouteKey??canonicalRoute(destinations[fragment]?fragment:routeKey(location.pathname.replace(/\/$/,"")||"/"));
  function containsCurrent(node:UiNavItem):boolean {
    if(!node.visible)return false;
    if(node.routeKey==="modules-mikrotik"&&["modules-mikrotik-telemetry-setup","modules-mikrotik-telemetry-live"].includes(current))return true;

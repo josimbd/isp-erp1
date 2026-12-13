@@ -31,6 +31,9 @@ const studioImports = {
   './services/zeroCodeEngine.server': new Proxy({}, { get: () => unexpected }),
   './components/StudioTable': { StudioGridContext: React.createContext(null) },
   './components/StudioWorkspace': { StudioWorkspace: unexpected },
+  './components/MasterSettingsWorkspace': { MasterSettingsWorkspace: unexpected, isMasterSettingsLocation: unexpected },
+  './components/SettingsWorkspaceNav': { settingsPath: unexpected },
+  './lib/master-settings-menu': { masterSettingsNavigation: unexpected },
 };
 const isSmsFixtureImport = name => ['./lib/sms','../lib/sms','~/lib/sms'].includes(name);
 const output = ts.transpileModule(fs.readFileSync(path.resolve('app/root.tsx'), 'utf8'), {
@@ -172,7 +175,14 @@ assert.match(opticalWorkspace,/href="\/network\/olt-dashboard"/);
 assert.match(opticalWorkspace,/href="\/network\/olt-snmp-monitoring"/);
 assert.doesNotMatch(opticalWorkspace,/href="\/network\/(?:ftth-gis|nms)"/);
 const catalogModule={exports:{}};
-Function('module','exports','require',require('esbuild').buildSync({entryPoints:['app/lib/ui-catalog.ts'],bundle:true,platform:'node',format:'cjs',packages:'external',write:false}).outputFiles[0].text)(catalogModule,catalogModule.exports,require);
+const fixtureImports = `export * from "./app/lib/ui-catalog";
+  export { menuNodes } from "./app/lib/sidebar-menu";
+  export { masterSettingsNavigation } from "./app/lib/master-settings-menu";
+  export { MasterSettingsWorkspace, isMasterSettingsLocation } from "./app/components/MasterSettingsWorkspace";
+  export { settingsPath } from "./app/components/SettingsWorkspaceNav";`;
+const shellBundle = require('esbuild').buildSync({stdin:{contents:fixtureImports,resolveDir:process.cwd()},bundle:true,platform:'node',format:'cjs',jsx:'automatic',loader:{'.css':'empty'},packages:'external',write:false}).outputFiles[0].text;
+Function('module','exports','require',shellBundle)(catalogModule,catalogModule.exports,name=>name==='react-router'
+  ? {...require(name), useRouteLoaderData:()=>shellData} : require(name));
 const networkCatalog=catalogModule.exports;
 assert.equal(networkCatalog.destinations[networkCatalog.routeKey('/network#olt-topology-details')].path,'/network#olt-topology-details','Existing bookmarked fragment stays in the route catalog');
 assert.ok(sectionLinks('admin',['*']).includes('/network/devices'));
@@ -192,6 +202,7 @@ const shellNavigation={...navigation,navGroups:[]};
 vm.runInNewContext(output, {exports:shell,console,URL,Date,Response,Request,fetch:unexpected,
   require(name) {
     if(name==='./lib/hardware-permissions')return require('../app/lib/hardware-permissions.ts');
+    if(['./lib/ui-catalog','./lib/sidebar-menu','./lib/master-settings-menu','./components/MasterSettingsWorkspace','./components/SettingsWorkspaceNav'].includes(name))return networkCatalog;
     if (Object.hasOwn(studioImports,name)) return studioImports[name];
     if (isSmsFixtureImport(name)) return smsFixture;
     if(name==='react'||name==='react/jsx-runtime')return require(name);
@@ -202,7 +213,6 @@ vm.runInNewContext(output, {exports:shell,console,URL,Date,Response,Request,fetc
     if(name==='./lib/customer-updates')return customerUpdates;
     if(name==='./lib/use-ui-language')return {useUiLanguage:()=>({language:'en',t:value=>value,select:()=>{}})};
     if(name==='./lib/ui-navigation')return shellNavigation;
-    if(name==='./lib/ui-catalog')return {defaultUi:()=>JSON.parse(fs.readFileSync('docs/white-label/jupiter-defaults.json','utf8'))};
     if(name==='./components/PublishedUi')return {PublishedRules:()=>null,PageWidgets:()=>null,themeVariables:()=>({})};
     if(name==='./lib/ui-language-context')return {UiLanguageContext:React.createContext('en')};
     if(name==='./components/StaffAccountMenu')return {StaffAccountMenu:()=>null};
