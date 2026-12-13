@@ -114,11 +114,23 @@ export default function MasterSettings(){
     if(!master&&hash==="#login-location")void navigate("/settings/master#login-location",{replace:true});
   },[master,hash,navigate]);
   const [query,setQuery] = useState("");
-  const {visible:menuVisible,token} = useSettingsMenu();
+  const {visible:menuVisible,token,canManageSms,smsEnabled,smsTool,smsHref} = useSettingsMenu();
   const directory=useMasterDirectory();
   const index=Boolean(master && directory);
   const showShortcut=(to:string) => menuVisible(to) && !(index && directory?.has(settingsPath(to)) && !/[?#]/.test(to));
-  const sections = data.sections.filter(section => section.show && showShortcut(section.to) && (index || [section.to === "/staff-permissions" ? rolesLabel : section.title,section.description].some(text => text.toLowerCase().includes(query.trim().toLowerCase()))));
+  const smsSections = !master && canManageSms ? [
+    {title:`${t("SMS")} · ${t("ON / OFF")}`,description:`${t("Status")} · ${smsEnabled ? "ON" : "OFF"}`,to:"/modules/settings#master-sms",show:true},
+    {title:token("/modules/sms")?.[language] || smsTool?.[language] || t("SMS Service"),description:`${t("Gateway")} · ${t("Automatic SMS")}`,to:"/modules/sms",show:!!smsEnabled},
+  ] : [];
+  const needle = query.trim().toLocaleLowerCase();
+  const rows = [...data.sections];
+  const paymentIndex = rows.findIndex(section => section.to === "/settings/payments?tab=mfs");
+  rows.splice(paymentIndex < 0 ? rows.length : paymentIndex + 1, 0, ...smsSections);
+  const sections = rows.filter(section => section.show && showShortcut(section.to)).map(section => {
+    const saved = token(section.to);
+    const title = section.to === "/settings/payments" && saved ? saved[language] : t(section.title);
+    return {...section,name:section.to === "/staff-permissions" ? rolesLabel : title,aliases:[saved?.en,saved?.bn]};
+  }).filter(section => index || [section.name,section.title,section.to,section.description,...section.aliases].some(text => text?.toLocaleLowerCase().includes(needle)));
   return <section className="master-settings">
     {!index&&<header><h1>{master?(token("/settings/master")?.[language]??(bn?"মাস্টার সেটিংস":"Master Settings")):(token("/settings")?.[language]??t("General Settings"))}</h1></header>}
     {(!directory||data.canManageLicenses&&menuVisible("/settings/software-subscription"))&&<nav className="settings-workspace-tabs" aria-label={t("Settings")}>
@@ -150,7 +162,7 @@ export default function MasterSettings(){
     </div>
     {data.canConfigureConnectors&&showShortcut("/settings/network-connectors")&&<nav className="settings-workspace-tabs"><Link to="/settings/network-connectors">Network &amp; Connectors</Link></nav>}
     {!index&&<UnifiedSearchBar value={query} onQuery={setQuery} placeholder={t("Search settings")}/>}
-    <section className="master-settings-grid">{sections.map(section=><Link key={section.title} to={section.to} className="master-settings-card" data-menu-key={token(section.to)?.key}><span><i aria-hidden="true">{token(section.to)?.icon}</i> {section.to === "/staff-permissions" ? rolesLabel : section.title}</span><p>{section.description}</p><b>Open section →</b></Link>)}</section>
+    <section className="master-settings-grid">{sections.map(section=><Link key={section.to} to={section.to === "/modules/sms" ? smsHref : section.to} className="master-settings-card" data-menu-key={token(section.to)?.key}><span><i aria-hidden="true">{token(section.to)?.icon}</i> {section.name}</span><p>{section.description}</p><b>Open section →</b></Link>)}</section>
     {!index && !sections.length && <p role="status">{t("No matching sections")}</p>}
   </section>;
 }

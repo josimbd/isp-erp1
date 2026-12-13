@@ -9,6 +9,7 @@ const { outputFiles } = buildSync({
   stdin: {
     contents: `export { MasterSettingsWorkspace } from "./app/components/MasterSettingsWorkspace";
       export { MasterPanelLink } from "./app/components/SettingsWorkspaceNav";
+      export { default as GeneralSettings } from "./app/routes/settings.master";
       export { UiLanguageContext } from "./app/lib/ui-language-context";`,
     resolveDir: process.cwd(),
   },
@@ -22,7 +23,7 @@ const { outputFiles } = buildSync({
 });
 const compiled = { exports: {} };
 new Function("module", "exports", "require", outputFiles[0].text)(compiled, compiled.exports, createRequire(import.meta.url));
-const { MasterSettingsWorkspace, MasterPanelLink, UiLanguageContext } = compiled.exports;
+const { MasterSettingsWorkspace, MasterPanelLink, GeneralSettings, UiLanguageContext } = compiled.exports;
 const h = React.createElement;
 
 function node(key, routeKey, en, bn, children = [], visible = true) {
@@ -37,6 +38,8 @@ const menu = [
     node("hidden-child", "staff-permissions", "Hidden child", "বন্ধ অপশন"),
   ], false),
   node("backup", "backup-settings", "Customer backup", "গ্রাহক ব্যাকআপ"),
+  node("general", "settings", "Ordinary ERP settings", "সাধারণ ইআরপি সেটিংস"),
+  node("sms", "modules-sms", "Tenant SMS", "প্রতিষ্ঠানের মেসেজ"),
 ];
 const masterName = { key: "master", en: "Our control room", bn: "আমাদের নিয়ন্ত্রণ কক্ষ" };
 const rootData = {
@@ -44,17 +47,21 @@ const rootData = {
   studioTools: [{ href: "/customers", preview: true }],
 };
 
-function page(path, { enabled = true, language = "en" } = {}) {
+function page(path, { enabled = true, language = "en", shell = rootData, general = false } = {}) {
+  const data = { enterprise: [], sections: [
+    {title:"Payment Gateways",description:"Payment configuration",to:"/settings/payments",show:true},
+    {title:"MFS SMS",description:"Incoming payments",to:"/settings/payments?tab=mfs",show:true},
+  ] };
   const router = createMemoryRouter([{
-    id: "root", path: "/", loader: () => rootData,
+    id: "root", path: "/", loader: () => shell,
     element: h(UiLanguageContext.Provider, { value: language },
       h(MasterSettingsWorkspace, { menu, enabled }, h(Outlet))),
     children: [{
-      path: "*",
-      element: h("article", { "data-native-page": true },
+      id: "page", path: "*", loader: () => data,
+      element: general ? h(GeneralSettings) : h("article", { "data-native-page": true },
         h(MasterPanelLink, { to: "/field/tasks?view=mine#today" }, "Field work")),
     }],
-  }], { initialEntries: [path], hydrationData: { loaderData: { root: rootData } } });
+  }], { initialEntries: [path], hydrationData: { loaderData: { root: shell, page:data } } });
   try {
     return renderToStaticMarkup(h(RouterProvider, { router }));
   } finally {
@@ -92,3 +99,31 @@ for (const html of [page("/field/tasks"), page("/customers?surface=%2Fcustomers"
   assert.match(html, /href="\/field\/tasks\?view=mine#today"/);
 }
 console.log("PASS Master directory uses the visible tenant menu, keeps native tools inside the workspace, and preserves standalone operational and delegated access");
+
+const smsTool = { href:"/modules/sms", preview:true, en:"SMS service & providers", bn:"এসএমএস সেবা ও প্রোভাইডার" };
+const owner = {...rootData, canManageSms:true, smsModuleEnabled:true, studioTools:[smsTool], menuTokens:{
+  ...rootData.menuTokens, "/modules/sms":menu[4].label, "/settings/payments":menu[0].children[0].label,
+}};
+const general = shell => page("/settings", {shell, general:true, language:"bn"});
+const providers = /href="\/modules\/sms\?surface=%2Fmodules%2Fsms&amp;studio=configure(?:&amp;workspace=master)?"/;
+const smsSwitch = /href="\/modules\/settings(?:\?workspace=master)?#master-sms"/;
+const ownerOverview = general(owner);
+assert.match(ownerOverview, providers);
+assert.match(ownerOverview, smsSwitch);
+assert.match(ownerOverview, /প্রতিষ্ঠানের মেসেজ/);
+assert.match(ownerOverview, /আদায় নিয়ন্ত্রণ/);
+assert.match(ownerOverview, /href="\/settings\/payments\?tab=mfs"/);
+assert.match(page("/settings/master", {shell:owner}), providers);
+const disabled = {...owner,smsModuleEnabled:false,hiddenMenuPaths:["/modules/sms"]};
+assert.match(general(disabled), smsSwitch);
+assert.match(general(disabled), /OFF/);
+assert.doesNotMatch(general(disabled), providers);
+assert.doesNotMatch(page("/settings/master", {shell:disabled}), providers);
+const restricted = {...owner,canManageSms:false,hiddenMenuPaths:["/modules/sms"]};
+assert.doesNotMatch(general(restricted), smsSwitch);
+assert.doesNotMatch(general(restricted), providers);
+const hidden = {...owner,hiddenMenuPaths:["/modules/sms","/modules/settings","/settings/payments"]};
+assert.doesNotMatch(general(hidden), /href="\/(?:modules\/(?:sms|settings)|settings\/payments)/);
+assert.doesNotMatch(general({...owner,studioTools:[]}), providers);
+assert.match(general({...owner,studioTools:undefined}), /href="\/modules\/sms"/);
+console.log("PASS General Settings retains payment/MFS navigation, SMS switch access, scoped provider configuration, published labels and legacy menus");

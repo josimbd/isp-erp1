@@ -164,6 +164,9 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
   const hiddenMenuPaths = projectedItems ? [...new Set(menuNodes(configuredItems).flatMap(item =>
     item.routeKey && !visibleKeys.has(canonicalRoute(item.routeKey)) && destinations[item.routeKey]
       ? [destinations[item.routeKey].path] : []))] : [];
+  const smsModuleEnabled = await isSmsModuleEnabled(env.DB);
+  const canManageSms = isAdmin && hasPermission(session, "roles.manage");
+  if ((!smsModuleEnabled || !canManageSms) && !hiddenMenuPaths.includes("/modules/sms")) hiddenMenuPaths.push("/modules/sms");
   const androidDownload = runtime.MOBILE_APP_DOWNLOADS || "PAYMENT_POLICY_MODE" in runtime
     ? await import("./lib/android-download.server").then(m=>m.androidDownloadLink(runtime,request)).catch(()=>null) : null;
   const collectorManager = session.role==="super_admin" && await import("./lib/collector-profiles.server").then(m=>m.canManageCollector(env as AuthEnv,session));
@@ -172,7 +175,7 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
   const studioPages=studio?(await env.DB.prepare("SELECT id,en,bn FROM studio_default WHERE kind='inspector_page' ORDER BY en,id").all<{id:string;en:string;bn:string}>()).results
     .filter(page=>isAdmin||approvedPages.has(page.id)):[];
   return { grid,studioPages,studioTools:studio?(await nativeTools(env.DB)).filter(tool=>!tool.permission||hasPermission(session,tool.permission)):undefined,studioWords:studio?dictionary(studio.items):undefined,studioTheme:studio?.items.find(i=>i.kind==="theme"),studioCards:studio?.items.filter(i=>i.kind==="card"),watchLicense,collectorManager,collectorOperator,androidDownload,enterpriseRoutes,contextualMenu,hiddenMenuPaths,menuTokens,devicesVisible,showBackupShortcut:!!projection&&!menuNodes(menuSource?.config.navigation.items??[]).some(n=>n.routeKey===routeKey("/backup-settings")),
-    showMenuManager:!!projection&&hasPermission(session,"ui.customize")&&menuNodes(projection.navigation.items).some(n=>n.routeKey===routeKey("/settings/customizer")),hardware,showNocDesk,smsModuleEnabled:await isSmsModuleEnabled(env.DB),language,ui:uiSnapshot?projection:null,brand,portalStudio:null,appearance, stats:{openTickets:readSupport?stats?.openTickets??null:null,
+    showMenuManager:!!projection&&hasPermission(session,"ui.customize")&&menuNodes(projection.navigation.items).some(n=>n.routeKey===routeKey("/settings/customizer")),hardware,showNocDesk,smsModuleEnabled,canManageSms,language,ui:uiSnapshot?projection:null,brand,portalStudio:null,appearance, stats:{openTickets:readSupport?stats?.openTickets??null:null,
     unpaidInvoices:readBilling?stats?.unpaidInvoices??null:null},
     subscription:subscription?.enabled ? subscription : null,sessionRole:session.role,assignedRoleNames:assignedRoles,staffPhotoId:photo?.id??null,staffName:session.name,staffEmail:session.email,sessionPermissions:session.permissions };
 }

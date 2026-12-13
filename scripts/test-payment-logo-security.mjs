@@ -17,6 +17,7 @@ const compile=(p,imports={})=>{
 let tenantBrand, hiddenMenuPaths=[];
 const {SettingsWorkspaceNav} = compile('app/components/SettingsWorkspaceNav.tsx', {
   react: React,
+  './StudioWorkspace': compile('app/components/StudioWorkspace.tsx', {react:React,'react-router':{},'../lib/use-ui-language':{}}),
   'react-router': {
     useRouteLoaderData: () => ({brand: tenantBrand,hiddenMenuPaths}),
     useLocation: () => ({pathname: '/settings/payments', search: '?tab=permissions'}),

@@ -1,6 +1,7 @@
 import type { loader as rootLoader } from "../root";
 import { createContext, useContext } from "react";
 import { Link, useLocation, useRouteLoaderData, type LinkProps } from "react-router";
+import { nativeToolLink } from "./StudioWorkspace";
 
 export const MasterDirectoryContext = createContext<ReadonlySet<string> | null>(null);
 export function useMasterDirectory() {
@@ -43,9 +44,16 @@ export function useSettingsMenu() {
   const root = useRouteLoaderData<typeof rootLoader>("root");
   const hidden = root && "hiddenMenuPaths" in root ? root.hiddenMenuPaths : undefined;
   const tokens = root && "menuTokens" in root ? root.menuTokens : undefined;
+  const tools = root && "studioTools" in root ? root.studioTools : undefined;
+  const smsTool = tools?.find(tool => tool.href === "/modules/sms" && tool.preview);
   return {
-    visible: (to:string) => !hidden?.includes(to) && !hidden?.includes(to.split(/[?#]/)[0]),
-    token: (to:string) => tokens?.[to] ?? tokens?.[to.split(/[?#]/)[0]]
+    visible: (to:string) => !hidden?.includes(to) && !hidden?.includes(settingsPath(to)) &&
+      (settingsPath(to) !== "/modules/sms" || !tools || !!smsTool),
+    token: (to:string) => tokens?.[to] ?? tokens?.[to.split(/[?#]/)[0]],
+    canManageSms: root && "canManageSms" in root && root.canManageSms === true,
+    smsEnabled: root && "smsModuleEnabled" in root && root.smsModuleEnabled === true,
+    smsTool,
+    smsHref: smsTool ? nativeToolLink(smsTool, smsTool.href) : "/modules/sms",
   };
 }
 

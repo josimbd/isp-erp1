@@ -46,7 +46,7 @@ export function MasterSettingsWorkspace({ menu, enabled, children }: {
   if (!enabled) return <>{children}</>;
 
   const path = settingsPath(location.pathname);
-  const rows = directorySections(menu, language);
+  const rows = directorySections(menu, language).filter(row => settings.visible(row.href));
   const directory = new Set(rows.map(row => settingsPath(row.href)));
   if (!isMasterSettingsLocation(path, location.search, directory, shell?.studioTools)) {
     return <>{children}</>;
@@ -77,7 +77,7 @@ export function MasterSettingsWorkspace({ menu, enabled, children }: {
         <UnifiedSearchBar value={query} onQuery={setQuery} placeholder={t("Search settings")}/>
         <ul className="master-workspace-menu">
           {matches.map(({item, href, parents}) => <li key={item.key}>
-            <Link data-menu-key={item.key} to={href} aria-current={settingsPath(href) === path ? "page" : undefined}
+            <Link data-menu-key={item.key} to={href === "/modules/sms" ? settings.smsHref : href} aria-current={settingsPath(href) === path ? "page" : undefined}
               onClick={() => setOpen(false)}>
               {parents && <small>{parents}</small>}{item.label[language] || item.label.en}
             </Link>

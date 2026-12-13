@@ -529,14 +529,15 @@ export default function NoCodeStudio() {
   const { language, t } = useUiLanguage();
   const [personalParams] = useSearchParams();
   const root = useRouteLoaderData("root") as
-    { contextualMenu?: UiNavItem[] } | undefined;
+    { contextualMenu?: UiNavItem[]; hiddenMenuPaths?: string[] } | undefined;
+  const visibleTools = data.tools.filter(tool => !root?.hiddenMenuPaths?.includes(tool.href));
   if ("personal" in data)
     return (
       <section>
         <h1>{t("studio.inspect.return")}</h1>
         <ul>
           {(root?.contextualMenu ? menuNodes(root.contextualMenu) : [])
-            .filter((n) => n.routeKey && destinations[n.routeKey])
+            .filter((n) => n.routeKey && destinations[n.routeKey] && !root?.hiddenMenuPaths?.includes(destinations[n.routeKey].path))
             .map((n) => (
               <li key={n.key}>
                 <Link
@@ -551,7 +552,7 @@ export default function NoCodeStudio() {
             ))}
         </ul>
         <ul>
-          {data.tools.map((tool) => (
+          {visibleTools.map((tool) => (
             <li key={tool.id}>
               <Link
                 to={nativeToolLink(
@@ -566,7 +567,7 @@ export default function NoCodeStudio() {
         </ul>
       </section>
     );
-  return <MasterStudio data={data} />;
+  return <MasterStudio data={{...data, tools:visibleTools}} />;
 }
 function MasterStudio({ data }: { data: Data }) {
   const { language: lang } = useUiLanguage();
