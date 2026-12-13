@@ -1,5 +1,5 @@
 // Synthetic visual-test data and router/network boundaries; no production access.
-const search=new URLSearchParams(location.search),requestedPage=window.__previewPage||search.get('page'),compactNetwork=requestedPage==='network-control',page=compactNetwork?'monitoring':['billing','monitoring','left','scheduler','daily','print','router-settings',...(brandPagesFixture?['configuration','analyzer','vpn','network','collector','dashboard']:[])].includes(requestedPage)?requestedPage:'customers',mode=search.get('theme')==='dark'?'dark':'light';
+const search=new URLSearchParams(location.search),requestedPage=window.__previewPage||search.get('page'),compactNetwork=requestedPage==='network-control',page=compactNetwork?'monitoring':['billing','monitoring','left','scheduler','daily','print','router-settings',...(brandPagesFixture?['master','configuration','analyzer','vpn','network','collector','dashboard']:[])].includes(requestedPage)?requestedPage:'customers',mode=search.get('theme')==='dark'?'dark':'light';
 const connectionStatusScenario=search.get('scenario')==='connection-status'||window.__previewScenario==='connection-status';
 const videoScenario=search.get('scenario')==='video',language=videoScenario||search.get('language')==='bn'?'bn':'en';
 const billingParityScenario=page==='billing'&&search.get('layout')==='billing-stamped',expandedRosterScenario=videoScenario||billingParityScenario;
@@ -8,7 +8,7 @@ const hiddenBillingMonitoring=page==='monitoring'&&search.get('permissions')==='
 const savedState=__savedRosterStates[page==='billing'?'billing':'clients']?.[videoScenario?'video':search.get('layout')]?.[search.get('permissions')==='fields-denied'?'denied':'authorized'];
 try{localStorage.setItem('jupiter-dashboard-theme',mode);localStorage.setItem('jupiter-ui-language',language);document.cookie=`jupiter-language=${language}; Path=/`;}catch{}
 const configType=search.get('category')==='package'?'package':'billing-status';
-const routePath=page==='network'?'/network/devices':page==='collector'?'/network/collector/ubuntu':page==='configuration'?'/configuration/'+configType:page==='vpn'?'/network/vpn-nodes':page==='analyzer'||page==='dashboard'?'/':page==='router-settings'?'/modules/mikrotik':page==='scheduler'?'/customers/scheduler':page==='billing'?'/billing/list':page==='left'?'/customers/left':page==='monitoring'?'/network/online-clients':page==='daily'?'/billing/collections':page==='print'?'/billing/invoices/print':'/customers';
+const routePath=page==='master'?'/settings/master':page==='network'?'/network/devices':page==='collector'?'/network/collector/ubuntu':page==='configuration'?'/configuration/'+configType:page==='vpn'?'/network/vpn-nodes':page==='analyzer'||page==='dashboard'?'/':page==='router-settings'?'/modules/mikrotik':page==='scheduler'?'/customers/scheduler':page==='billing'?'/billing/list':page==='left'?'/customers/left':page==='monitoring'?'/network/online-clients':page==='daily'?'/billing/collections':page==='print'?'/billing/invoices/print':'/customers';
 const DataContext=React.createContext(null);
 // Model same-route React Router transitions in offline previews without reloading the document.
 let tableQuery=location.search;const tableListeners=new Set();
@@ -404,10 +404,26 @@ if(search.get('collection-parity')==='1'){
    customer_phone:row.phone,invoice_id:102,amount:0,applied_amount:0,advance_amount:0,discount_amount:0,
    monthly_bill:row.monthly_bill,balance_due:row.period_amount,payment_status:'pending',approved_at:null}];
 }
+if(search.get('collection-staff')==='1'){
+ daily.staff=[{id:20,name:'Sam'},{id:21,name:'Sam'},{id:320,name:'রহিম'}];
+ daily.receivedBy='320';daily.approvedBy='';daily.entryBy='';daily.canEditRemarks=true;
+ daily.payments[0].received_by=9;daily.payments[0].received_by_name='Previous receiver';
+}
 if(search.get('collection-review')==='1'){
  daily.canApprove=true;
  daily.staffId=1;
  daily.payments=[{...daily.payments[0],payment_status:'pending',approved_at:null,entry_by:2,received_by:2}];
+}
+if(search.get('provider-history')==='1'){
+ daily.canReviewUnmatched=true;
+ daily.providerHistory=[{id:111,payment_date:'2026-11-20',payment_method:'bkash',reference:'FIXTURE-PAYBILL-001',
+   verification_source:'provider-server-verify:inquiry',settlement_status:'auto_settled',client_code:'F-01',customer_name:'Fixture Customer',amount:500}];
+ daily.unmatchedHistory=[{id:112,payment_date:'2026-11-20',payment_method:'nagad',transaction_reference:'FIXTURE-UNMATCHED',
+   entered_customer_code:'F-02',amount:200,status:'unmatched'}];
+}
+if(search.get('history-dictionary')==='1'){
+ rootData.studioWords={'Customer-initiated Paybill transactions from connected payment gateways will appear here.':
+   {en:'Fixture history description',bn:'পরীক্ষার পেমেন্ট বিবরণ'}};
 }
 const printInvoiceId=Number(search.get('invoice_id')||101);
 const printRow=rows.find(row=>row.id===printInvoiceId-100);
@@ -438,7 +454,8 @@ const leftRows=[
  {history_id:8103,customer_id:913,client_code:'LEFT-RECOVERED-913',username:'left-recovered',name:'Recovered Former Client',phone:'01700000913',zone_name:'Sadhona',sub_zone_name:'North',box_name:'Box-05',connection_type:'PPPoE',client_type:'Regular',protocol_type:'pppoe',package_name:'10 Mbps',speed_mbps:10,monthly_bill:500,balance:0,server_name:'JOS-R5',billing_status:'Inactive',customer_status:'left',left_at:'2026-10-04T10:00:00Z',recovery_status:'recovered',assigned_name:'Fixture Staff',recovered_by_name:'Fixture Manager'}
 ];
 const left={rows:leftRows,total:leftRows.length,page:1,totalPages:1,filters:{billing:'',q:'',zone:'',connection:'',clientType:'',packageId:'',protocol:'',from:'',to:'',assigned:'',recovery:'',recoveredBy:''},zones:[{id:1,name:'Sadhona'}],billings:[{value:'left',label:'Left'}],connections:[{name:'PPPoE',value:'PPPoE'}],clientTypes:[{name:'Regular',value:'Regular'},{name:'VIP',value:'VIP'}],packages:[{id:1,name:'20 Mbps'}],protocols:[{name:'PPPoE',value:'pppoe'}],staff:[{id:1,name:'Fixture Staff',is_active:1},{id:2,name:'Fixture Manager',is_active:1}],canManage:search.get('permissions')!=='fields-denied',canExport:search.get('permissions')!=='fields-denied'};
-const routeData=page==='left'?left:page==='dashboard'?dashboardPreview:page==='configuration'?configPreview:page==='router-settings'?routerSettings:page==='scheduler'?scheduler:page==='billing'?billing:page==='monitoring'?monitoring:page==='daily'?daily:page==='print'?printData:clients;
+const masterSettings={loginLocationRequired:true,canManageLicenses:true,sections:[],enterprise:[],exportAlerts:[]};
+const routeData=page==='master'?masterSettings:page==='left'?left:page==='dashboard'?dashboardPreview:page==='configuration'?configPreview:page==='router-settings'?routerSettings:page==='scheduler'?scheduler:page==='billing'?billing:page==='monitoring'?monitoring:page==='daily'?daily:page==='print'?printData:clients;
 window.__fixtureUpdates=[];
 window.__fixtureCustomerUpdates=__r('app/lib/customer-updates.ts');
 window.__fixtureCustomerUpdates.subscribeCustomerUpdates(update=>window.__fixtureUpdates.push(update));

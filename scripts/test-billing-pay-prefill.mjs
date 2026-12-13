@@ -33,6 +33,8 @@ const source=ts.transpileModule(sqlSource,{compilerOptions:{target:ts.ScriptTarg
 const metadataSource=readFileSync("app/lib/payment-referenced-months.ts","utf8");
 const metadataExports={};
 vm.runInNewContext(ts.transpileModule(metadataSource,{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,{exports:metadataExports});
+const directoryExports={};
+vm.runInNewContext(ts.transpileModule(readFileSync("app/lib/payment-staff.server.ts","utf8"),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,{exports:directoryExports});
 let data;
 const exports={};
 const staff={role:"admin",staffId:1,name:"Cashier",permissions:["*"]};
@@ -42,7 +44,9 @@ vm.runInNewContext(source,{exports,Request,Response,URL,URLSearchParams,Intl,Dat
    if(id==="react"||id==="react/jsx-runtime")return require(id);
    if(id==="react-router")return {Form:props=>React.createElement("form",props),Link:({to,children})=>React.createElement("a",{href:to},children),useLoaderData:()=>data,useNavigate:()=>()=>{},useRevalidator:()=>({})};
    if(id.endsWith("auth.server"))return {getStaffSession:async()=>staff,hasPermission:(session,permission)=>session.permissions.includes("*")||session.permissions.includes(permission)};
-   if(id.endsWith("use-ui-language"))return {useUiLanguage:()=>({t:value=>value,language:"en"})};
+   if(id.endsWith("use-ui-language"))return {useUiLanguage:()=>({t:value=>value,word:()=>undefined,language:"en"})};
+   if(id==="../locales")return {translateText:value=>value};
+   if(id==="../lib/payment-staff.server")return directoryExports;
    if(id.endsWith("ui-settings.server"))return {requirePrint:async()=>{}};
    if(id.endsWith("customer-updates"))return {publishCustomerUpdate(){}};
    if(id.endsWith("payment-referenced-months"))return metadataExports;

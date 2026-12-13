@@ -16,6 +16,7 @@ const compile=(p,imports={})=>{
 // Render the shared tab with successive root-loader values to cover tenant changes and fallback.
 let tenantBrand, hiddenMenuPaths=[];
 const {SettingsWorkspaceNav} = compile('app/components/SettingsWorkspaceNav.tsx', {
+  react: React,
   'react-router': {
     useRouteLoaderData: () => ({brand: tenantBrand,hiddenMenuPaths}),
     useLocation: () => ({pathname: '/settings/payments', search: '?tab=permissions'}),

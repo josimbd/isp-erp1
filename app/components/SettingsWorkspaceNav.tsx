@@ -1,5 +1,29 @@
 import type { loader as rootLoader } from "../root";
-import { Link, useLocation, useRouteLoaderData } from "react-router";
+import { createContext, useContext } from "react";
+import { Link, useLocation, useRouteLoaderData, type LinkProps } from "react-router";
+
+export const MasterDirectoryContext = createContext<ReadonlySet<string> | null>(null);
+export function useMasterDirectory() {
+  return useContext(MasterDirectoryContext);
+}
+export function settingsPath(to: string) {
+  return to.split(/[?#]/, 1)[0].replace(/\/$/, "") || "/";
+}
+export function nativeSettingsPath(path: string) {
+  return path === "/settings" || path.startsWith("/settings/") || path.startsWith("/configuration/");
+}
+
+// Master also offers some operational tools. A bookmark from here restores
+// the workspace, while the normal operational menu continues to open its own page.
+export function MasterPanelLink({to, ...props}: Omit<LinkProps, "to"> & {to: string}) {
+  const directory = useMasterDirectory();
+  const path = settingsPath(to);
+  if (directory && !directory.has(path) && !nativeSettingsPath(path)) {
+    const [target, hash] = to.split("#", 2);
+    to = target + (target.includes("?") ? "&" : "?") + "workspace=master" + (hash ? "#" + hash : "");
+  }
+  return <Link {...props} to={to}/>;
+}
 
 export type SettingsTabVisibility = { payments?: boolean; mfs?: boolean; roles?: boolean; settlements?: boolean };
 const tabs = [
@@ -38,8 +62,8 @@ export function SettingsWorkspaceNav({ visible, paymentView = false }: { visible
       const [targetPath, query] = destination.split("?");
       const selected = targetPath === pathname &&
         (pathname !== "/settings/payments" || currentTab === new URLSearchParams(query).get("tab"));
-      return <Link key={tab.key} to={destination} data-menu-key={menu.token(tab.to)?.key ?? `settings-${tab.key}`}
-        aria-current={selected ? "page" : undefined}><span aria-hidden="true">{menu.token(tab.to)?.icon}</span>{tab.key === "roles" ? rolesLabel : tab.label}</Link>;
+      return <MasterPanelLink key={tab.key} to={destination} data-menu-key={menu.token(tab.to)?.key ?? `settings-${tab.key}`}
+        aria-current={selected ? "page" : undefined}><span aria-hidden="true">{menu.token(tab.to)?.icon}</span>{tab.key === "roles" ? rolesLabel : tab.label}</MasterPanelLink>;
     })}
   </nav>;
 }

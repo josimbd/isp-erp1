@@ -362,6 +362,23 @@ assert.equal((await customerApi.action(args('/api/customers','POST',{name:'Wrong
 assert.equal((await ticketUpdate.action(args('/api/tickets-update','POST',{ticket_id:1,status:'closed'}))).status,403);
 assert.equal((await ticketCreate.action(args('/api/tickets-new','POST',{customer_id:1,subject:'test',description:'test'}))).status,403);
 assert.equal(writes,before,'Denied requests must not write');assert.equal(notificationCalls,0);
+// A direct-POP receiver must pass both the directory and write checks even
+// when viewing a customer through a separate branch assignment.
+principal=actor(100,'manager',[...permissions,'payments.assign_receiver']);
+sqlite.exec(`INSERT INTO staff(id,name,role) VALUES(320,'Direct POP colleague','staff');
+  INSERT INTO staff_direct_pop_scopes(staff_id,pop_id) VALUES(100,3),(320,3);`);
+assert.ok((await (await paymentApi.loader(args('/api/payments'))).json()).staff.some(member=>member.id===320));
+const editPayment=fields=>paymentApi.action(args('/api/payments','POST',{intent:'update',payment_id:1,...fields}));
+assert.equal((await editPayment({received_by:'320'})).status,200);
+sqlite.exec("UPDATE staff SET is_active=0 WHERE id=320");
+assert.equal((await editPayment({notes:'Keep original receiver'})).status,200);
+for(const malformed of [false,[],{},'5e1',' 320 '])
+  assert.equal((await editPayment({received_by:malformed})).status,400);
+assert.equal(sqlite.prepare('SELECT received_by FROM payments WHERE id=1').get().received_by,320);
+assert.equal(sqlite.prepare("SELECT COUNT(*) n FROM payment_change_history WHERE payment_id=1 AND field_name='received_by'").get().n,1);
+assert.equal((await editPayment({received_by:''})).status,200,'A permitted explicit clear remains available');
+sqlite.exec('DELETE FROM staff_direct_pop_scopes WHERE staff_id IN (100,320)');
+principal=actor();
 principal=actor(1,'admin',['*']);
 for(const report of ['__proto__','constructor','toString','unknown'])assert.equal((await reportApi.loader(args('/api/reports?report='+report))).status,400,'Unknown report keys must fail closed');
 assert.equal((await (await customerApi.loader(args('/api/customers?limit=50'))).json()).data.length,8,'Admin directory preserved');

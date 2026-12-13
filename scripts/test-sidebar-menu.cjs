@@ -82,6 +82,21 @@ function unique(items) {
 }
 const defaults = defaultMenu();
 unique(defaults);
+const {masterSettingsNavigation} = app("lib/master-settings-menu.ts");
+{
+  const home = item("renamed-owner-settings", "settings-master");
+  const customSettings = [group([item("first","settings-payments"),home,
+    item("saved-group",null,[item("second","settings-customizer")]),
+    item("disabled-folder",null,[item("unlisted","settings-invoice-brand")],false)]),
+    item("operations","customers",[item("moved","settings-automatic-activity")])];
+  const workspace = masterSettingsNavigation(customSettings);
+  assert.deepEqual(menuNodes(workspace.sidebar).map(n=>n.key),[home.key,"operations"]);
+  assert.deepEqual(menuNodes(workspace.sections).map(n=>n.key),["Settings","first","saved-group","second","moved"]);
+  assert.equal(customSettings[0].children.length,4);
+  const off = masterSettingsNavigation([group([one,{...home,visible:false}])]);
+  assert.equal(off.master,undefined);
+  assert.deepEqual(menuNodes(off.sidebar).map(n=>n.key),["Settings","one"]);
+}
 const networkAliases = [
   ["modules-network", "network-olt-router-discovery"],
   ["modules-network-router-topology", "network-router-topology"],

@@ -1,0 +1,94 @@
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { createMemoryRouter, Outlet, RouterProvider } from "react-router";
+import { buildSync } from "esbuild";
+
+const { outputFiles } = buildSync({
+  stdin: {
+    contents: `export { MasterSettingsWorkspace } from "./app/components/MasterSettingsWorkspace";
+      export { MasterPanelLink } from "./app/components/SettingsWorkspaceNav";
+      export { UiLanguageContext } from "./app/lib/ui-language-context";`,
+    resolveDir: process.cwd(),
+  },
+  bundle: true,
+  platform: "node",
+  format: "cjs",
+  jsx: "automatic",
+  loader: { ".css": "empty" },
+  external: ["react", "react/*", "react-router"],
+  write: false,
+});
+const compiled = { exports: {} };
+new Function("module", "exports", "require", outputFiles[0].text)(compiled, compiled.exports, createRequire(import.meta.url));
+const { MasterSettingsWorkspace, MasterPanelLink, UiLanguageContext } = compiled.exports;
+const h = React.createElement;
+
+function node(key, routeKey, en, bn, children = [], visible = true) {
+  return { key, routeKey, label: { en, bn }, children, visible, icon: "link" };
+}
+const menu = [
+  node("group", null, "Finance Team", "আর্থিক বিভাগ", [
+    node("payments", "settings-payments", "Payment controls", "আদায় নিয়ন্ত্রণ"),
+    node("menu-editor", "settings-customizer", "My menu editor", "আমার মেনু"),
+  ]),
+  node("hidden-parent", null, "Hidden folder", "বন্ধ", [
+    node("hidden-child", "staff-permissions", "Hidden child", "বন্ধ অপশন"),
+  ], false),
+  node("backup", "backup-settings", "Customer backup", "গ্রাহক ব্যাকআপ"),
+];
+const masterName = { key: "master", en: "Our control room", bn: "আমাদের নিয়ন্ত্রণ কক্ষ" };
+const rootData = {
+  menuTokens: { "/settings/master": masterName },
+  studioTools: [{ href: "/customers", preview: true }],
+};
+
+function page(path, { enabled = true, language = "en" } = {}) {
+  const router = createMemoryRouter([{
+    id: "root", path: "/", loader: () => rootData,
+    element: h(UiLanguageContext.Provider, { value: language },
+      h(MasterSettingsWorkspace, { menu, enabled }, h(Outlet))),
+    children: [{
+      path: "*",
+      element: h("article", { "data-native-page": true },
+        h(MasterPanelLink, { to: "/field/tasks?view=mine#today" }, "Field work")),
+    }],
+  }], { initialEntries: [path], hydrationData: { loaderData: { root: rootData } } });
+  try {
+    return renderToStaticMarkup(h(RouterProvider, { router }));
+  } finally {
+    router.dispose();
+  }
+}
+
+const home = page("/settings/master", { language: "bn" });
+assert.match(home, /<h1>আমাদের নিয়ন্ত্রণ কক্ষ<\/h1>/);
+assert.match(home, /aria-expanded="true"/);
+assert.match(home, /আর্থিক বিভাগ/);
+assert.match(home, /আদায় নিয়ন্ত্রণ/);
+assert.match(home, /href="\/settings\/customizer\?tab=menu"/);
+assert.match(home, /href="\/backup-settings"/);
+assert.doesNotMatch(home, /hidden-child|বন্ধ অপশন|Hidden child/);
+assert.match(home, /<article data-native-page="true">/);
+assert.match(home, /href="\/field\/tasks\?view=mine&amp;workspace=master#today"/);
+
+for (const url of [
+  "/settings/payments?tab=mfs",
+  "/configuration/package",
+  "/backup-settings",
+  "/field/tasks?view=mine&workspace=master#today",
+  "/customers?surface=%2Fcustomers&studio=configure",
+]) {
+  const section = page(url);
+  assert.match(section, /data-master-settings-workspace/, url);
+  assert.match(section, /aria-expanded="false"/, url);
+  assert.match(section, /href="\/settings\/master"/, url);
+  assert.match(section, /data-native-page="true"/, url);
+}
+for (const html of [page("/field/tasks"), page("/customers?surface=%2Fcustomers"),
+  page("/settings/payments?workspace=master", { enabled: false })]) {
+  assert.doesNotMatch(html, /data-master-settings-workspace/);
+  assert.match(html, /href="\/field\/tasks\?view=mine#today"/);
+}
+console.log("PASS Master directory uses the visible tenant menu, keeps native tools inside the workspace, and preserves standalone operational and delegated access");

@@ -4,6 +4,7 @@ import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 import { getStaffSession, hasPermission, isSameOrigin, type AuthEnv } from "../lib/auth.server";
 
 import { STAFF_CUSTOMER_SCOPE_SQL } from "../lib/customer-branch-scope.server";
+import { paymentStaffDirectorySql, PAYMENT_STAFF_SCOPE_SQL } from "../lib/payment-staff.server";
 
 const PAGE_SIZE = 25;
 const METHODS = new Set(["cash", "bank", "bank_transfer", "bkash", "nagad", "rocket", "sslcommerz", "manual_send_money", "other"]);
@@ -63,13 +64,7 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
     WHERE i.archived_at IS NULL AND c.archived_at IS NULL AND i.status IN ('unpaid','partial','overdue') ${scopeSql}
     ORDER BY i.due_date ASC,i.id DESC LIMIT 500
   `).bind(...scopeArgs).all();
-  const staffStatement = db.prepare(adminScope
-    ? "SELECT id,name FROM staff WHERE is_active=1 ORDER BY name LIMIT 300"
-    : `SELECT s.id,s.name FROM staff s WHERE s.is_active=1 AND EXISTS(
-        SELECT 1 FROM staff_branch_scopes viewer JOIN staff_branch_scopes member
-          ON member.branch_id=viewer.branch_id AND (viewer.pop_id IS NULL OR viewer.pop_id=member.pop_id)
-        WHERE viewer.staff_id=? AND member.staff_id=s.id
-      ) ORDER BY s.name LIMIT 300`);
+  const staffStatement = db.prepare(paymentStaffDirectorySql(adminScope));
   const {results:staff} = await staffStatement.bind(...scopeArgs).all();
   return Response.json({ payments: results, invoices, staff, summary, total, page: current, pages, from, to, method, q }, {headers:{"Cache-Control":"no-store"}});
 }
@@ -93,11 +88,7 @@ export async function action({ context, request }: ActionFunctionArgs) {
   const scopeSql = adminScope ? "" : " AND " + STAFF_CUSTOMER_SCOPE_SQL;
   const scopeArgs = adminScope ? [] : [session.staffId];
   const receiverAllowed = async (staffId: number) => Boolean(await env.DB.prepare(`
-    SELECT s.id FROM staff s WHERE s.id=? AND s.is_active=1 ${adminScope ? "" : `AND EXISTS(
-      SELECT 1 FROM staff_branch_scopes viewer JOIN staff_branch_scopes member
-        ON member.branch_id=viewer.branch_id AND (viewer.pop_id IS NULL OR viewer.pop_id=member.pop_id)
-      WHERE viewer.staff_id=? AND member.staff_id=s.id
-    )`}
+    SELECT s.id FROM staff s WHERE s.id=? AND s.is_active=1 ${adminScope ? "" : "AND "+PAYMENT_STAFF_SCOPE_SQL}
   `).bind(staffId, ...scopeArgs).first());
   if(input.intent==="update"){
     const paymentId=Number(input.payment_id);
@@ -106,7 +97,17 @@ export async function action({ context, request }: ActionFunctionArgs) {
     if(!old)return Response.json({success:false,error:"Payment not found"},{status:404});
     const updates:Array<[string,unknown,unknown]>=[];
     if(typeof input.notes==="string"&&input.notes.trim().slice(0,500)!==(old.notes||"")){if(!hasPermission(session,"payments.remarks.edit"))return Response.json({success:false,error:"Remarks edit permission required"},{status:403});updates.push(["notes",old.notes||null,input.notes.trim().slice(0,500)||null]);}
-    if(input.received_by!==undefined){const next=input.received_by===""||input.received_by===null?null:Number(input.received_by);if(!hasPermission(session,"payments.assign_receiver"))return Response.json({success:false,error:"Receiver edit permission required"},{status:403});if(next!==null&&(!Number.isSafeInteger(next)||next<=0))return Response.json({success:false,error:"Invalid receiver"},{status:400});if(next!==null&&!await receiverAllowed(next))return Response.json({success:false,error:"Receiving staff member not found in assigned scope"},{status:404});if(next!==Number(old.received_by))updates.push(["received_by",old.received_by,next]);}
+    if(input.received_by!==undefined){
+      if(!hasPermission(session,"payments.assign_receiver"))return Response.json({success:false,error:"Receiver edit permission required"},{status:403});
+      const raw=input.received_by;
+      const next=raw===""||raw===null?null:Number(raw);
+      if(next!==null&&((typeof raw!=="number"&&typeof raw!=="string")||!/^[1-9]\d*$/.test(String(raw))||!Number.isSafeInteger(next)))
+        return Response.json({success:false,error:"Invalid receiver"},{status:400});
+      if(next!==old.received_by){
+        if(next!==null&&!await receiverAllowed(next))return Response.json({success:false,error:"Receiving staff member not found in assigned scope"},{status:404});
+        updates.push(["received_by",old.received_by,next]);
+      }
+    }
     for(const key of ["amount","discount_amount","payment_method","reference","payment_date"] as const){if(input[key]===undefined)continue;if(old.payment_status!=="pending"&&!(["reference"] as string[]).includes(key))return Response.json({success:false,error:"Only pending payments can have financial details edited"},{status:409});if(!hasPermission(session,"payments.entry.edit"))return Response.json({success:false,error:"Payment edit permission required"},{status:403});let next:unknown=input[key];if(key==="amount"||key==="discount_amount"){next=Number(next);if(!Number.isFinite(next)||Number(next)<0||(key==="amount"&&Number(next)===0))return Response.json({success:false,error:"Invalid payment amount or discount"},{status:400});if(key==="discount_amount"&&Number(next)>0&&!hasPermission(session,"payments.discount.apply"))return Response.json({success:false,error:"Discount permission required"},{status:403});}if(key==="payment_method"){next=String(next).toLowerCase();if(!METHODS.has(String(next)))return Response.json({success:false,error:"Invalid payment method"},{status:400});}if(key==="reference")next=String(next||"").trim().slice(0,100)||null;if(key==="payment_date"){next=String(next);if(!/^\d{4}-\d{2}-\d{2}$/.test(String(next))||Number.isNaN(Date.parse(String(next)+"T00:00:00Z")))return Response.json({success:false,error:"Invalid payment date"},{status:400});const today=new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Dhaka"}).format(new Date());if(String(next)<today&&!hasPermission(session,"payments.date.backdate"))return Response.json({success:false,error:"Backdated payments require special permission"},{status:403});}if(String(next??"")!==String(old[key]??""))updates.push([key,old[key]??null,next]);}
     if(!updates.length)return Response.json({success:true,message:"No changes to save"});
     const nextAmount=Number(updates.find(([k])=>k==="amount")?.[2]??old.amount),nextDiscount=Number(updates.find(([k])=>k==="discount_amount")?.[2]??old.discount_amount);

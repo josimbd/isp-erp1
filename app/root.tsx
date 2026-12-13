@@ -1,5 +1,8 @@
 import {hasStudioTables} from "./lib/ui-fields.server";
 import {StudioWorkspace} from "./components/StudioWorkspace";
+import {MasterSettingsWorkspace,isMasterSettingsLocation} from "./components/MasterSettingsWorkspace";
+import {settingsPath} from "./components/SettingsWorkspaceNav";
+import {masterSettingsNavigation} from "./lib/master-settings-menu";
 import {openStudio,studioState,dictionary,nativeTools,pageGrid} from "./services/zeroCodeEngine.server";
 import {StudioGridContext} from "./components/StudioTable";
 import {StudioDictionaryContext} from "./lib/ui-language-context";
@@ -12,11 +15,11 @@ import {useUiLanguage} from "./lib/use-ui-language";
 import {requestLanguage} from "./lib/language-preference";
 import {published,sidebarPublication,staffProjection} from "./lib/ui-settings.server";
 import {validateUi} from "./lib/ui-contract";
-import {imageUrl,routeKey,loginIdentity,defaultUi,defaultMenu,destinations,iconText} from "./lib/ui-catalog";
+import {imageUrl,routeKey,loginIdentity,defaultUi,defaultMenu,destinations,iconText,label} from "./lib/ui-catalog";
 import {hardwareRouteRights,hardwareRights,hardwareAllowed,type HardwareRight} from "./lib/hardware-permissions";
 import {PageWidgets,PublishedMenu,PublishedRules,themeVariables} from "./components/PublishedUi";
 import "./styles/ui-customizer.css";
-import {canVisitClientMonitoring,clientMonitoringLink,navGroups} from "./lib/ui-navigation";
+import {canVisitClientMonitoring,clientMonitoringLink,navGroups,type NavItem} from "./lib/ui-navigation";
 import { NetworkManagementNav, NetworkWorkspaceNav, isNetworkManagementPath } from "./components/NetworkManagementNav";
 import { AppearanceShortcut, UnifiedAppShell } from "./components/ThemeAppearanceProvider";
 import "./styles/theme-tokens.css";
@@ -456,6 +459,50 @@ export default function App() {
     <button type="button" onClick={async()=>{const response=await fetch("/api/logout",{method:"POST",credentials:"same-origin"});if(response.ok)window.location.assign("/login");}}>Sign out</button></header><Outlet context={{stats:null}}/>
   </UnifiedAppShell>;
   if (publicShellPath(location.pathname)) return <UnifiedAppShell className="erp-public" appearance={portalStudio ?? undefined} mode={erpTheme} data-theme={erpTheme} style={brand?.publicTheme?themeVariables(brand.publicTheme,erpTheme):undefined}><Outlet context={{ stats }} />{["/client","/client/usage"].includes(location.pathname)&&<SupportLauncher company={brand?.companyName}/>}</UnifiedAppShell>;
+  const configuredMenu = (rootData && "contextualMenu" in rootData ? rootData.contextualMenu : undefined)
+    ?? (ui?.customNav ? ui.navigation.items : undefined);
+  const publishedMenu = configuredMenu && visibleMenu(configuredMenu);
+  const canUseMaster = sessionRole === "admin" || sessionRole === "super_admin";
+  // The legacy sidebar predates published navigation. Use only its existing Settings
+  // entries and permission checks when no publication is available.
+  const legacySettingsGroup = !publishedMenu && canUseMaster
+    ? navGroups.flatMap(group => group.items).find(item => item.to === "/modules/settings")
+    : undefined;
+  const legacyPaths = new Set<string>(legacySettingsGroup ? [legacySettingsGroup.to] : []);
+  function includeLegacy(children: NavItem[]) {
+    for (const child of children) {
+      if (!hardwareVisible(child.to) || (child.to === "/modules/sms" && !smsEnabled)) continue;
+      const permission = child.to.startsWith("/settings/list-layout/") ? "settings.list_layout.manage"
+        : ({"/settings/customizer":"ui.customize","/settings/invoice-brand":"settings.invoice_brand.manage",
+            "/settings/billing-grace":"settings.billing_grace.manage"} as Record<string,string>)[child.to];
+      if (permission && !sessionPermissions.includes("*") && !sessionPermissions.includes(permission)) continue;
+      if (child.to === "/settings/software-subscription" && sessionRole !== "super_admin" &&
+          !sessionPermissions.includes("*") && !sessionPermissions.includes("settings.subscription.manage")) continue;
+      legacyPaths.add(child.to);
+      if (child.children) includeLegacy(child.children);
+    }
+  }
+  if (legacySettingsGroup?.children) includeLegacy(legacySettingsGroup.children);
+  function legacyMenu(items: UiNavItem[]): UiNavItem[] {
+    return items.flatMap(item => {
+      const children = legacyMenu(item.children);
+      const path = item.routeKey && destinations[item.routeKey]?.path;
+      const allowed = path && legacyPaths.has(path);
+      return allowed || children.length ? [{...item,routeKey:allowed ? item.routeKey : null,children}] : [];
+    });
+  }
+  const workspace = masterSettingsNavigation(publishedMenu ?? (legacySettingsGroup ? legacyMenu(defaultMenu()) : []));
+  const showBackup = Boolean(rootData && "showBackupShortcut" in rootData && rootData.showBackupShortcut &&
+    menuVisible("/backup-settings") && (canUseMaster || sessionPermissions.includes("backup.view")));
+  const masterSections = showBackup && workspace.master && !menuNodes(workspace.sections).some(n => n.routeKey === "backup-settings")
+    ? [...workspace.sections, {key:"backup-settings",routeKey:"backup-settings",icon:"settings",label:label("Backup & Recovery"),visible:true,children:[]}]
+    : workspace.sections;
+  const directoryPaths = new Set(menuNodes(masterSections).flatMap(item => {
+    const path = item.routeKey && destinations[item.routeKey]?.path;
+    return path ? [settingsPath(path)] : [];
+  }));
+  const masterActive = Boolean(workspace.master && isMasterSettingsLocation(settingsPath(location.pathname), location.search,
+    directoryPaths, rootData && "studioTools" in rootData ? rootData.studioTools : undefined));
   const studioTheme=rootData&&"studioTheme" in rootData?rootData.studioTheme:undefined;
   const s=studioTheme?.spec;
   const radius=s?.radius==="sharp"?"0":s?.radius==="pill"?"999px":"0.75rem";
@@ -483,13 +530,14 @@ export default function App() {
           <div className="j-brand-identity"><div className="j-brand-name">{brand?.companyName||"JupiterBD ERP"}</div><div className="j-brand-sub">{brand?(brand.tagline[uiLanguage]||brand.tagline.en):"Jupiter Online Services"}</div></div>
         </a>
         <nav className="j-nav" onClick={(event) => { if ((event.target as HTMLElement).closest("a")) setDrawerOpen(false); }}>
-          {rootData&&"contextualMenu" in rootData&&rootData.contextualMenu?<PublishedMenu items={visibleMenu(rootData.contextualMenu)} lang={uiLanguage}/>:ui?.customNav?<PublishedMenu items={visibleMenu(ui.navigation.items)} lang={uiLanguage}/>:navGroups.map((group) => (
+          {publishedMenu?<PublishedMenu items={workspace.sidebar} lang={uiLanguage} activeRouteKey={masterActive?"settings-master":undefined}/>:navGroups.map((group) => (
             <section className="j-nav-group" key={group.title}>
               <div className="j-nav-label">{t(group.title)}</div>
               {group.items.filter(item=>(item.to==="/network"||hardwareVisible(item.to)||(item.to==="/support"&&showNocLink))&&(item.to!=="/modules/sms"||smsEnabled)&&(item.to!=="/settings/payments"||sessionPermissions.includes("*")||sessionPermissions.includes("payments.settlement.view"))).filter(item=>item.label!=="HR & Payroll"
                       ||sessionRole==="admin"||sessionRole==="super_admin"
                       ||sessionPermissions.includes("hrm.view")
-                      ||sessionPermissions.includes("hrm.attendance.self")).map((item) => item.label === "Report" ? (
+                      ||sessionPermissions.includes("hrm.attendance.self")).map((item) => item.to === "/modules/settings" && workspace.master
+                        ? <PublishedMenu key={item.to} items={[workspace.master]} lang={uiLanguage} activeRouteKey={masterActive?"settings-master":undefined}/> : item.label === "Report" ? (
                 <details key={item.to} className="j-nav-parent" open={location.pathname.startsWith("/modules/reports") || location.pathname.startsWith("/reports/btrc") || location.pathname.startsWith("/network/accounting") || location.pathname.startsWith("/btrc/settings")}>
                   <summary data-menu-key={item.label}><span className="j-nav-icon">{item.icon}</span>{t("Report")}<span style={{marginLeft:"auto"}}>⌄</span></summary>
                   <div className="j-subnav">
@@ -581,7 +629,7 @@ export default function App() {
               ))}
             </section>
           ))}
-          {rootData && "showBackupShortcut" in rootData && rootData.showBackupShortcut && menuVisible("/backup-settings") && (sessionRole === "admin" || sessionRole === "super_admin" || sessionPermissions.includes("backup.view")) && <section className="j-nav-group">
+          {showBackup && !workspace.master && <section className="j-nav-group">
             <div className="j-nav-label">SYSTEM</div>
             <NavLink to="/backup-settings"><span className="j-nav-icon">▣</span>{t("Backup & Recovery")}</NavLink>
           </section>}
@@ -623,14 +671,16 @@ export default function App() {
           : <NavLink className="j-account-button" to="/login">{t("Sign in")} →</NavLink>}</div>
         </header>
         <main className="j-content" data-network-page={networkWorkspaceActive||undefined}><UiLanguageContext.Provider value={uiLanguage}>
+          <MasterSettingsWorkspace menu={masterSections} enabled={masterActive}>
           {networkWorkspaceActive&&sessionRole&&<NetworkWorkspaceNav allowed={hardwareVisible} role={sessionRole} permissions={sessionPermissions} lang={uiLanguage}
-            items={rootData&&"contextualMenu" in rootData&&rootData.contextualMenu?visibleMenu(rootData.contextualMenu):ui?.customNav?visibleMenu(ui.navigation.items):undefined}/>}
+            items={publishedMenu}/>}
           {location.pathname === "/modules/settings" && canEditAppearance && <section id="appearance-display" className="appearance-settings-entry">
             {!centralized&&<AppearanceShortcut label={appearanceLabel} description={appearanceHint}/>}
           </section>}
           {rootData&&"studioTools" in rootData&&rootData.studioTools?.length?<StudioWorkspace tools={rootData.studioTools||[]} canAppearance={canEditAppearance}>
             <Outlet context={{ stats, dashboardTitle, roleLabel, showMenuManager:rootData.showMenuManager }}/>
-          </StudioWorkspace>:<Outlet context={{ stats, dashboardTitle, roleLabel, showMenuManager:rootData&&"showMenuManager" in rootData&&rootData.showMenuManager }}/>}{ui&&<PageWidgets ui={ui} path={location.pathname} lang={uiLanguage}/>}</UiLanguageContext.Provider></main>
+          </StudioWorkspace>:<Outlet context={{ stats, dashboardTitle, roleLabel, showMenuManager:rootData&&"showMenuManager" in rootData&&rootData.showMenuManager }}/>}{ui&&<PageWidgets ui={ui} path={location.pathname} lang={uiLanguage}/>}
+          </MasterSettingsWorkspace></UiLanguageContext.Provider></main>
       </section>
       {sessionRole && <ErpAppearance saved={appearance||null} mode={erpTheme} path={location.pathname} canEdit={canEditAppearance} t={t} onAppliedChange={setAppliedAppearance}/>}
       {!centralized&&<AppearanceShortcut placement="pin_floating_drawer" label={appearanceLabel}/>}
