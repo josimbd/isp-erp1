@@ -4342,6 +4342,32 @@ for(const value of [null,17,"++8801700000000","01700000000\n","123","+0170000000
     assert.equal(ageOf(id),null);
   }
   console.log("PASS: receipt-bearing held/queued rows denied at review and atomic admission/reservation; no dispatch.");
+  // A held/queued row with an existing reservation is inconsistent. Do not
+  // decrypt for a review callback or attempt another claim. Recheck after
+  // authorization and retain the existing atomic NULL-reservation fence.
+  for(const [n,from,phase] of [[350,"held","initial"],[351,"queued","initial"],[352,"held","review"],[353,"queued","review"],[354,"held","write"],[355,"queued","write"]]){
+    const id=from==="held"?await seedDue(n):await prepareQueued(n);
+    const age=Date.now()-1000;
+    const markReservation=()=>setAge(id,age);
+    let reviewed=0;
+    if(phase==="initial")markReservation();
+    if(phase==="write")beforeRun=markReservation;
+    const priorWrites=writes;
+    try{
+      const change=from==="held"?queue:reserve;
+      assert.equal(await change(id,env,async()=>{
+        reviewed++;
+        if(phase==="review")markReservation();
+        return true;
+      }),"not_eligible");
+    }finally{beforeRun=()=>{};}
+    assert.equal(reviewed,phase==="initial"?0:1);
+    assert.equal(writes-priorWrites,phase==="write"?1:0);
+    assert.equal(state(id),from);
+    assert.equal(ageOf(id),age);
+    assert.equal(fingerprintOf(id),null);
+  }
+  console.log("PASS: inconsistent held/queued reservations denied before review, after authorization and at atomic transition; no dispatch.");
   console.log("PASS: dormant bounded stale reservation quarantine, OFF recovery, legacy undated protection, tenant isolation, late receipt and ambiguous result; no dispatch.");
   fixture.close();
   console.log("PASS: candidate held scheduled SMS storage, encrypted metadata binding, OFF/revocation/contact races, one-shot receipts and quota; no dispatch.");

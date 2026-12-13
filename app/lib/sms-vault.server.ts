@@ -516,7 +516,7 @@ async function readDueHeldCustomSms(env:HeldSmsEnv,requestId:string,stillAuthori
       WHERE q.tenant_id=? AND q.request_id=? AND q.status=? AND q.due_at_ms<=?
       -- Receipt evidence is terminal for admission as well as dispatch.
       AND q.provider_receipt_fingerprint IS NULL
-      ${expectedReservation?"AND q.reserved_at_ms=?":""}
+      ${expectedReservation?"AND q.reserved_at_ms=?":"AND q.reserved_at_ms IS NULL"}
       ${gatewayFence?"AND EXISTS(SELECT 1 FROM settings gateway WHERE gateway.key=? AND gateway.value=?)":""}
       -- Legacy/imported case aliases must not authorize a second reservation.
       AND NOT EXISTS(SELECT 1 FROM scheduled_custom_sms other WHERE other.tenant_id=q.tenant_id AND other.request_id=q.request_id COLLATE NOCASE AND other.request_id<>q.request_id)
