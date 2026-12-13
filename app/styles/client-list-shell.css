@@ -85,3 +85,27 @@
     white-space:normal!important;overflow-wrap:anywhere;line-height:1.1;
   }
 }
+
+/* Owner-approved 2026-12-13: text-only observed connection timer.
+ * Keep the protected ON/OFF switch, live clock, state dot, state colours,
+ * DD.HH.MM.SS formatting, and all underlying router operations intact.
+ * This common, additive presentation rule applies on customer list views. */
+.j-shell[data-list-page] .connection-status-badge.connection-status-line{
+  width:max-content;
+  min-width:var(--connection-pill-width,88px);
+  max-width:100%;
+  padding:0;
+  border:0;
+  border-radius:0;
+  background:transparent;
+  box-shadow:none;
+  font-size:12px;
+  font-weight:800;
+  letter-spacing:-.15px;
+  gap:2px;
+}
+@media(max-width:760px){
+  .j-shell[data-list-page] .connection-status-badge.connection-status-line{
+    font-size:13px;
+  }
+}
