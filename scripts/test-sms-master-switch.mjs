@@ -3230,6 +3230,7 @@ for(const value of [null,17,"++8801700000000","01700000000\n","123","+0170000000
     if(name==="./sms")return shared;
     if(name==="./payment-merchant-vault.server")return merchant;
     if(name==="./auth.server")return load("app/lib/auth.server.ts");
+    if(name==="./list-layout")return load("app/lib/list-layout.ts");
     if(name==="./list-layout.server")return load("app/lib/list-layout.server.ts",{require(dep){
       if(dep==="./auth.server")return load("app/lib/auth.server.ts");
       if(dep==="./list-layout")return load("app/lib/list-layout.ts");
@@ -4245,14 +4246,15 @@ for(const value of [null,17,"++8801700000000","01700000000\n","123","+0170000000
   assert.equal(dispatchCalls,1);
   assert.equal(await dispatch(removedClaim.claim),"not_eligible");
   console.log("PASS: scheduled dispatcher requires explicit endpoint ownership before review and through final authorization; synthetic fetch only.");
-  // Published individual-message permissions are not implied by the two
-  // base grants or by an affirmative caller callback. Exercise both lists,
-  // and an override revoked during the final authorization callback.
+  // Published individual-message and mobile-field permissions are not
+  // implied by the two base grants or an affirmative caller callback.
+  // Exercise both lists and current permission revocation.
   fixture.exec("UPDATE staff SET role='staff' WHERE id=7; INSERT INTO permissions VALUES(4,'fixture.message.send')");
   const listModel=load("app/lib/list-layout.ts");
-  for(const [list,id] of [["clients",297],["billing",298]]){
+  for(const [list,id,target] of [["clients",297,"message"],["billing",298,"message"],["clients",9001,"mobile"],["billing",9002,"mobile"]]){
     const key="staff_list_layout_v1:"+list;
-    const items=listModel.initialItems(list).map(item=>item.id==="message"?{...item,permission:"fixture.message.send"}:item);
+    const protectedId=target==="message"?"message":"c"+listModel.columnNames[list].indexOf("Mobile Number");
+    const items=listModel.initialItems(list).map(item=>item.id===protectedId?{...item,permission:"fixture.message.send"}:item);
     assert.ok(listModel.validListItems(list,items,new Set()));
     // Reserve before publication changes so the existing final-dispatch
     // regression still exercises a previously valid in-flight claim.
@@ -4275,6 +4277,19 @@ for(const value of [null,17,"++8801700000000","01700000000\n","123","+0170000000
     assert.equal(state(deniedQueued),"queued");
     assert.equal(await dispatch(denied.claim,async()=>{calls++;return true;}),"unknown_recorded");
     assert.equal(calls,0);assert.equal(state(denied.id),"unknown");assert.equal(dispatchCalls,1);
+    if(target==="mobile"){
+      // Revoking a contact-field grant after review must also deny the
+      // atomic SQL transition, not merely the initial layout check.
+      fixture.exec("INSERT INTO role_permissions VALUES(81,4,1)");
+      assert.ok(await inspect(env,async()=>true,deniedDue));
+      for(const [request,transition,expected] of [[deniedDue,queue,"held"],[deniedQueued,reserve,"queued"]]){
+        beforeRun=()=>fixture.exec("INSERT INTO hrm_staff_permission_overrides VALUES(7,4,0)");
+        assert.equal(await transition(request),"not_eligible");
+        assert.equal(state(request),expected);
+        beforeRun=()=>{};fixture.exec("DELETE FROM hrm_staff_permission_overrides WHERE permission_id=4");
+      }
+      fixture.exec("DELETE FROM role_permissions WHERE role_id=81 AND permission_id=4");
+    }
     fixture.prepare("DELETE FROM settings WHERE key=?").run(key);
   }
   const listKey="staff_list_layout_v1:billing";

@@ -497,16 +497,20 @@ function matchesHeldSmsSnapshot(row:HeldSmsRow,expected:HeldSmsRow):boolean{
 // supplied grants: these keys are read from the current published layouts.
 async function currentScheduledSmsListGrants(db:D1Database,row:Pick<HeldSmsRow,"staff_id"|"staff_role">):Promise<string[]|null>{
   const {currentStaffPermissions,hasPermission}=await import("./auth.server");
-  const {readListLayout,listActionGranted}=await import("./list-layout.server");
+  const {readListLayout,listActionGranted,listFieldsGranted}=await import("./list-layout.server");
+  const {columnNames}=await import("./list-layout");
   const {mergeTable,tableSettings}=await import("./ui-table.server");
   const actor={staffId:row.staff_id,role:row.staff_role,name:"",email:"",permissions:await currentStaffPermissions(db,row.staff_id,row.staff_role)};
   if(!hasPermission(actor,"customers.view")||!hasPermission(actor,"billing.create_invoice"))return null;
   const keys=new Set<string>();
   for(const list of ["clients","billing"] as const){
     const layout=await mergeTable(db,list,await readListLayout(db,list),await tableSettings(db,list));
-    if(!listActionGranted(actor,layout,"message"))return null;
-    const item=layout.items.find(item=>item.id==="message");
-    for(const key of [item?.permission,item?.resourcePermission]){
+    if(!listActionGranted(actor,layout,"message")||!listFieldsGranted(actor,list,layout,["Mobile Number"]))return null;
+    // The interactive composer masks unreadable contacts via listForStaff.
+    // Carry the same published field grants into every scheduled SQL fence.
+    const items=layout.items.filter(item=>item.id==="message"||
+      (item.place==="column"&&columnNames[list][Number(item.id.slice(1))]==="Mobile Number"));
+    for(const item of items)for(const key of [item.permission,item.resourcePermission]){
       if(key===undefined||key==="")continue;
       if(typeof key!=="string"||!/^[a-zA-Z0-9._-]{1,100}$/.test(key)||key.length>100)return null;
       keys.add(key);
