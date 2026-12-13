@@ -85,3 +85,14 @@
     white-space:normal!important;overflow-wrap:anywhere;line-height:1.1;
   }
 }
+
+/* Owner-approved 2026-12-13: unobstructed, bold observed timer text.
+ * The owner-frozen clock font sizing and responsive fit remain unchanged;
+ * avoid altering protected switch/timer logic or freeze-guarded tests. */
+.j-shell[data-list-page] .connection-status-badge.connection-status-line{
+  border-color:transparent;
+  background:transparent;
+  box-shadow:none;
+  /* Optical emphasis without changing the protected 650 weight or timer width. */
+  text-shadow:.18px 0 currentColor,-.18px 0 currentColor;
+}
