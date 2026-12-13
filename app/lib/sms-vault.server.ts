@@ -925,6 +925,55 @@ export async function discoverDueCustomSms(env:HeldSmsEnv,status:"held"|"queued"
   return (await discoverDueCustomSmsPage(env,status,limit,null))?.ids??null;
 }
 
+/** Dormant bounded queued-delivery pass. Reuse the existing discovery,
+ * reservation, canonical gateway and one-shot receipt contracts. A caller
+ * must provide trusted execution-time authorization and a current vault
+ * context. No HTTP or cron caller is connected. Stop on any uncertain
+ * reservation or delivery; never advance a cursor for a partial pass.
+ */
+export async function dispatchDueCustomSmsBatch(
+  env:HeldSmsEnv,ctx:SmsVaultContext,limit:number,stillAuthorized:(review:HeldSmsReview)=>Promise<boolean>,after:DueSmsCursor|null=null
+):Promise<{status:"complete"|"unavailable"|"unknown";accepted:number;unknownRecorded:number;notEligible:number;nextCursor:DueSmsCursor|null}>{
+  const db=env.DB,root=env.SMS_VAULT_ROOT_KEY;
+  let accepted=0,unknownRecorded=0,notEligible=0;
+  const result=(status:"complete"|"unavailable"|"unknown",nextCursor:DueSmsCursor|null=null)=>({status,accepted,unknownRecorded,notEligible,nextCursor});
+  const current=()=>env.SMS_VAULT_LIVE_ENABLED==="1"&&heldSmsBindingCurrent(env,db,root)&&ctx.db===db&&ctx.tenantId==="owner_standalone"&&ctx.rootSecret===root;
+  // Match the existing small interactive batch bound. Discovery alone grants
+  // nothing, and missing/unsupported gateways remain queued for review.
+  if(!current()||typeof stillAuthorized!=="function"||!Number.isSafeInteger(limit)||limit<1||limit>5)return result("unavailable");
+  const page=await discoverDueCustomSmsPage(env,"queued",limit,after);
+  if(!page||!current())return result("unavailable");
+  const authorize=async(review:HeldSmsReview)=>current()&&(await stillAuthorized(review))===true&&current();
+  for(const id of page.ids){
+    if(!current()||!await isSmsModuleEnabled(db)||!current())return result("unavailable");
+    try{
+      const reservation=await reserveQueuedCustomSmsForWorker(env,id,async review=>{
+        const provider=review.provider;
+        return provider!==undefined&&provider!=="telegram_bot"&&provider!=="viber"&&
+          await authorize(review)&&await smsGatewayConfigured(ctx,provider)&&current();
+      });
+      if(reservation.status!=="reserved"){
+        if(reservation.status==="unknown")return result("unknown");
+        notEligible++;
+        if(!current())return result("unavailable");
+        continue;
+      }
+      // A confirmed reservation without a completed receipt is not a retry.
+      // If policy drifts here, leave it for the existing quarantine path.
+      if(!current())return result("unknown");
+      const outcome=await dispatchReservedCustomSmsForWorker(env,reservation.claim,ctx,authorize);
+      if(outcome==="accepted")accepted++;
+      else{
+        if(outcome==="unknown_recorded")unknownRecorded++;
+        return result("unknown");
+      }
+      if(!current())return result("unavailable");
+    }catch{return result("unknown");}
+  }
+  if(!current()||!await isSmsModuleEnabled(db)||!current())return result("unavailable");
+  return result("complete",page.nextCursor);
+}
+
 /** Dormant bounded held-to-queued admission pass. A future worker must supply
  * a trusted current list/actor authorization resolver; discovery alone grants
  * nothing. This pass never reserves a sending row or calls a provider. Stop

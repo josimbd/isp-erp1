@@ -4601,3 +4601,57 @@ for(const value of [null,17,"++8801700000000","01700000000\n","123","+0170000000
   }
   console.log("PASS: SMS presence and local readiness reject context drift and changed complete saved revision; no provider I/O.");
 }
+
+// Exercise the actual dormant queued-delivery orchestration with synthetic
+// dependencies. The existing SQLite/crypto fixtures cover the underlying
+// discovery, reservation, authorization, dispatcher and receipt primitives.
+{
+  const source=read("app/lib/sms-vault.server.ts");
+  const start=source.indexOf("export async function dispatchDueCustomSmsBatch(");
+  const end=source.indexOf("/** Dormant bounded held-to-queued admission pass.",start);
+  assert.ok(start>=0&&end>start);
+  const compiled=ts.transpileModule(source.slice(start,end),{reportDiagnostics:true,compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}});
+  assert.deepEqual(compiled.diagnostics,[]);
+  for(const [mode,expected,accepted,unknownRecorded,notEligible,discovered,reserved,dispatched] of [
+    ["stable","complete",3,0,0,1,3,3],["denied-first","complete",2,0,1,1,3,2],
+    ["missing-vault","complete",0,0,3,1,3,0],["unknown-reservation","unknown",1,0,0,1,2,1],
+    ["unknown-recorded","unknown",1,1,0,1,2,2],["unknown-receipt","unknown",1,0,0,1,2,2],
+    ["ineligible-dispatch","unknown",1,0,0,1,2,2],["off-after-reservation","unknown",1,0,0,1,2,1],
+    ["off-before-discovery","unavailable",0,0,0,0,0,0],["wrong-tenant","unavailable",0,0,0,0,0,0],
+    ["invalid-limit","unavailable",0,0,0,0,0,0],["binding-drift","unknown",1,0,0,1,2,1],
+    ["missing-provider","complete",0,0,3,1,3,0]
+  ]){
+    const db={},root="a".repeat(64),env={DB:db,SMS_VAULT_ROOT_KEY:root,SMS_VAULT_LIVE_ENABLED:mode==="off-before-discovery"?"0":"1"};
+    const ctx={db,tenantId:mode==="wrong-tenant"?"other":"owner_standalone",rootSecret:root};
+    const after={dueAtMs:1,requestId:"previous"},next={dueAtMs:2,requestId:"three"};
+    let scans=0,claims=0,sends=0;
+    const exports={};
+    runInNewContext(compiled.outputText,{exports,
+      heldSmsBindingCurrent:(e,d,r)=>e.DB===d&&e.SMS_VAULT_ROOT_KEY===r,
+      isSmsModuleEnabled:async()=>true,
+      discoverDueCustomSmsPage:async(e,status,limit,cursor)=>{scans++;assert.equal(e,env);assert.equal(status,"queued");assert.equal(limit,3);assert.equal(cursor,after);return {ids:["one","two","three"],nextCursor:next};},
+      smsGatewayConfigured:async(c,p)=>{assert.equal(c,ctx);assert.equal(p,"android_sim_gateway");return mode!=="missing-vault";},
+      reserveQueuedCustomSmsForWorker:async(e,id,authorize)=>{
+        claims++;assert.equal(e,env);
+        if(!await authorize({requestId:id,provider:mode==="missing-provider"?undefined:"android_sim_gateway"}))return {status:"not_eligible"};
+        if(id==="two"&&mode==="unknown-reservation")return {status:"unknown"};
+        if(id==="two"&&mode==="off-after-reservation")env.SMS_VAULT_LIVE_ENABLED="0";
+        if(id==="two"&&mode==="binding-drift")ctx.db={};
+        return {status:"reserved",claim:{requestId:id}};
+      },
+      dispatchReservedCustomSmsForWorker:async(e,claim,c,authorize)=>{
+        sends++;assert.equal(e,env);assert.equal(c,ctx);assert.equal(await authorize({requestId:claim.requestId}),true);
+        if(claim.requestId==="two"){
+          if(mode==="unknown-recorded")return "unknown_recorded";
+          if(mode==="unknown-receipt")return "unknown";
+          if(mode==="ineligible-dispatch")return "not_eligible";
+        }
+        return "accepted";
+      }
+    });
+    const result=await exports.dispatchDueCustomSmsBatch(env,ctx,mode==="invalid-limit"?6:3,async r=>mode!=="denied-first"||r.requestId!=="one",after);
+    assert.equal(result.status,expected,mode);assert.equal(result.accepted,accepted,mode);assert.equal(result.unknownRecorded,unknownRecorded,mode);assert.equal(result.notEligible,notEligible,mode);
+    assert.equal(result.nextCursor,expected==="complete"?next:null,mode);assert.equal(scans,discovered,mode);assert.equal(claims,reserved,mode);assert.equal(sends,dispatched,mode);
+  }
+  console.log("PASS: dormant bounded queued SMS delivery pass, trusted authorization, cursor only on complete, stop on uncertainty/binding drift, synthetic dependencies only.");
+}
