@@ -3478,6 +3478,33 @@ for(const value of [null,17,"++8801700000000","01700000000\n","123","+0170000000
   assert.deepEqual([...queuedDiscovery],[make(131)]);
   const batch=await discover("held",25);
   assert.ok(batch.length<=25&&!batch.includes(make(127))&&!batch.includes(make(132))&&!batch.includes(make(133))&&!batch.includes(make(134)));
+  // A bounded scan must not repeatedly select rows already carrying receipt
+  // or reservation evidence. Preserve those rows for review without writes.
+  for(const [offset,status] of [[5000,"held"],[5100,"queued"]]){
+    const blocked=[];
+    for(let i=0;i<25;i++){
+      const id=make(offset+i);
+      const fingerprint=i%2===0?(offset+i).toString(16).padStart(64,"0"):null;
+      const age=i%2===1?100:null;
+      insertDiscovery("owner_standalone",id,900+i,status);
+      fixture.prepare("UPDATE scheduled_custom_sms SET provider_receipt_fingerprint=?,reserved_at_ms=? WHERE tenant_id=? AND request_id=?").run(fingerprint,age,"owner_standalone",id);
+      blocked.push({id,fingerprint,age});
+    }
+    const candidates=await discover(status,25);
+    assert.ok(Array.isArray(candidates));
+    assert.equal(candidates[0],make(status==="held"?129:131));
+    assert.ok(blocked.every(({id})=>!candidates.includes(id)));
+    for(const {id,fingerprint,age} of blocked){
+      const row=fixture.prepare("SELECT status,provider_receipt_fingerprint,reserved_at_ms FROM scheduled_custom_sms WHERE tenant_id=? AND request_id=?").get("owner_standalone",id);
+      assert.equal(row.status,status);
+      assert.equal(row.provider_receipt_fingerprint,fingerprint);
+      assert.equal(row.reserved_at_ms,age);
+      // Remove only this synthetic fixture row, never a production row.
+      fixture.prepare("DELETE FROM scheduled_custom_sms WHERE tenant_id=? AND request_id=?").run("owner_standalone",id);
+    }
+  }
+  assert.equal(writes,discoveryWrites);
+  console.log("PASS: bounded held/queued discovery excludes receipt/reservation evidence without starving valid rows or mutating the queue; no dispatch.");
   for(const limit of [0,26,1.5,NaN])assert.equal(await discover("held",limit),null);
   assert.equal(await discover("sending"),null);
   assert.equal(await discover("held",2,{...env,PAYMENT_POLICY_TENANT_ID:"other"}),null);

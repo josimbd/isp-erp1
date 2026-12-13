@@ -883,6 +883,9 @@ async function discoverDueCustomSmsPage(env:HeldSmsEnv,status:"held"|"queued",li
     if(!await isSmsModuleEnabled(db)||!heldSmsBindingCurrent(env,db,root))return null;
     const receipt=await db.prepare(`SELECT request_id,due_at_ms FROM scheduled_custom_sms
       WHERE tenant_id=? AND status=? AND due_at_ms<=?
+      -- Inconsistent receipt/reservation rows require review, not queue admission.
+      -- Exclude them before LIMIT so they cannot starve otherwise eligible work.
+      AND provider_receipt_fingerprint IS NULL AND reserved_at_ms IS NULL
       AND EXISTS(SELECT 1 FROM settings WHERE key='sms_module_enabled' AND value='1')
       ${boundary?"AND (due_at_ms,request_id)>(?,?)":""}
       ORDER BY due_at_ms,request_id LIMIT ?`).bind(tenant,status,now,...(boundary?[boundary.dueAtMs,boundary.requestId]:[]),limit).all<{request_id:string;due_at_ms:number}>();
