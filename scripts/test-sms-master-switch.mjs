@@ -4170,6 +4170,29 @@ for(const value of [null,17,"++8801700000000","01700000000\n","123","+0170000000
   assert.equal(await dispatch(sent.claim),"accepted");
   assert.equal(state(sent.id),"accepted");assert.equal(dispatchCalls,1);
   assert.equal(await dispatch(sent.claim),"not_eligible");
+  // The scheduled path must not turn an inherited endpoint into an
+  // approved own property, including removal during final authorization.
+  const inheritedEndpoint=Object.create({[dispatchProvider]:dispatchCtx.approvedEndpoints[dispatchProvider]});
+  const inheritedClaim=await own(356);
+  let inheritedReviews=0;
+  assert.equal(await dispatch(inheritedClaim.claim,async()=>{inheritedReviews++;return true;},{...dispatchCtx,approvedEndpoints:inheritedEndpoint}),"unknown_recorded");
+  assert.equal(inheritedReviews,0);
+  assert.equal(state(inheritedClaim.id),"unknown");
+  assert.equal(fingerprintOf(inheritedClaim.id),null);
+  assert.equal(dispatchCalls,1);
+  const removedEndpoint=Object.assign(Object.create({[dispatchProvider]:dispatchCtx.approvedEndpoints[dispatchProvider]}),dispatchCtx.approvedEndpoints);
+  const removedClaim=await own(357);
+  let endpointReviews=0;
+  assert.equal(await dispatch(removedClaim.claim,async()=>{
+    if(++endpointReviews===2)delete removedEndpoint[dispatchProvider];
+    return true;
+  },{...dispatchCtx,approvedEndpoints:removedEndpoint}),"unknown_recorded");
+  assert.equal(endpointReviews,2);
+  assert.equal(state(removedClaim.id),"unknown");
+  assert.equal(fingerprintOf(removedClaim.id),null);
+  assert.equal(dispatchCalls,1);
+  assert.equal(await dispatch(removedClaim.claim),"not_eligible");
+  console.log("PASS: scheduled dispatcher requires explicit endpoint ownership before review and through final authorization; synthetic fetch only.");
   // Published individual-message permissions are not implied by the two
   // base grants or by an affirmative caller callback. Exercise both lists,
   // and an override revoked during the final authorization callback.

@@ -710,13 +710,18 @@ export async function dispatchReservedCustomSmsForWorker(env:HeldSmsEnv,claim:Re
   try{
     const provider=owned.provider;
     if(provider!==undefined&&provider!=="telegram_bot"&&provider!=="viber"&&isCurrentSmsReservation(owned.reservedAtMs)){
-      const endpoint=ctx.approvedEndpoints?.[provider];
-      const pinned:SmsVaultContext={db:owned.db,tenantId:owned.row.tenant_id,rootSecret:ctx.rootSecret,approvedEndpoints:Object.freeze({[provider]:endpoint})};
+      // Match the canonical interactive adapter: an inherited property is
+      // not an explicitly approved endpoint. Pin both ownership and value.
+      const endpoints=ctx.approvedEndpoints;
+      const hasEndpoint=Boolean(endpoints&&Object.prototype.hasOwnProperty.call(endpoints,provider));
+      const endpoint=hasEndpoint?endpoints![provider]:undefined;
+      const pinned:SmsVaultContext={db:owned.db,tenantId:owned.row.tenant_id,rootSecret:ctx.rootSecret,approvedEndpoints:Object.freeze(hasEndpoint?{[provider]:endpoint}:{})};
       const localFence=()=>env.SMS_VAULT_LIVE_ENABLED==="1"&&reservedSmsClaims.get(claim)===owned&&heldSmsBindingCurrent(env,owned.db,owned.root)&&
-        ctx.db===pinned.db&&ctx.tenantId===pinned.tenantId&&ctx.rootSecret===pinned.rootSecret&&
+        ctx.db===pinned.db&&ctx.tenantId===pinned.tenantId&&ctx.rootSecret===pinned.rootSecret&&hasEndpoint&&
+        Boolean(ctx.approvedEndpoints&&Object.prototype.hasOwnProperty.call(ctx.approvedEndpoints,provider))&&
         ctx.approvedEndpoints?.[provider]===endpoint&&isCurrentSmsReservation(owned.reservedAtMs);
       const authorize=async(review:HeldSmsReview)=>localFence()&&review.provider===provider&&(await stillAuthorized(review))===true&&localFence();
-      const candidate=await readDueHeldCustomSms(env,owned.row.request_id,authorize,"sending",owned);
+      const candidate=localFence()?await readDueHeldCustomSms(env,owned.row.request_id,authorize,"sending",owned):null;
       if(candidate&&localFence()){
         const value=await readSmsVaultValue(pinned,provider);
         if(value!==null&&localFence()){
