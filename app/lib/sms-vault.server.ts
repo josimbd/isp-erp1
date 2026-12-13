@@ -15,6 +15,26 @@ export type SmsVaultContext={
   /** Exact HTTPS endpoint, independently provisioned per provider. */
   approvedEndpoints:Readonly<Partial<Record<SmsGatewayProvider,string>>>;
 };
+type SmsVaultBindingEnv=Parameters<typeof allowsLegacySmsInstallation>[0]&{DB:D1Database;SMS_VAULT_ROOT_KEY?:string;SMS_APPROVED_ENDPOINTS_JSON?:string};
+/** One trusted binding parser for interactive and future scheduled callers.
+ * This validates configuration shape only, never provider acceptance or send permission.
+ */
+export function resolveSmsVaultContext(env:SmsVaultBindingEnv):
+  {status:"ready";ctx:SmsVaultContext}|{status:"isolated_required"|"vault_unavailable"|"configuration_unavailable"}{
+  if(!allowsLegacySmsInstallation(env))return {status:"isolated_required"};
+  const db=env.DB,root=env.SMS_VAULT_ROOT_KEY,raw=env.SMS_APPROVED_ENDPOINTS_JSON;
+  if(typeof root!=="string"||root.length!==64||!/^[a-f0-9]{64}$/i.test(root))return {status:"vault_unavailable"};
+  let parsed:unknown;
+  try{parsed=JSON.parse(raw||"{}");}catch{return {status:"configuration_unavailable"};}
+  if(!parsed||typeof parsed!=="object"||Array.isArray(parsed))return {status:"configuration_unavailable"};
+  const approvedEndpoints:Partial<Record<SmsGatewayProvider,string>>={};
+  for(const key of Object.keys(SMS_GATEWAY_PRESETS) as SmsGatewayProvider[]){
+    if(!Object.prototype.hasOwnProperty.call(parsed,key))continue;
+    const value=(parsed as Record<string,unknown>)[key];
+    if(typeof value==="string")approvedEndpoints[key]=value;
+  }
+  return {status:"ready",ctx:{db,tenantId:"owner_standalone",rootSecret:root,approvedEndpoints:Object.freeze(approvedEndpoints)}};
+}
 export type SmsGatewayCredentials=Record<string,string>;
 type SmsVaultEnvelope={encrypted_credentials:string;encryption_iv:string};
 const smsProvider=(p:unknown):p is SmsGatewayProvider=>typeof p==="string"&&Object.prototype.hasOwnProperty.call(SMS_GATEWAY_PRESETS,p);
@@ -1162,4 +1182,26 @@ export async function runDormantScheduledSmsPass(env:HeldSmsEnv,ctx:SmsVaultCont
     accepted=delivery.accepted;unknownRecorded=delivery.unknownRecorded;
     return result(current()?delivery.status:"unknown");
   }catch{return result("unknown");}
+}
+
+/** Candidate-only trusted scheduled entry. Separate scheduler opt-in is
+ * intentionally unset; no Worker/Cron or HTTP caller is registered yet.
+ * A trusted current actor/list authorization resolver remains mandatory.
+ */
+export async function runConfiguredScheduledSmsPass(env:HeldSmsEnv&SmsVaultBindingEnv&{SMS_SCHEDULED_DISPATCH_ENABLED?:string},stillAuthorized:(review:HeldSmsReview)=>Promise<boolean>){
+  const unavailable={status:"unavailable" as const,quarantined:0,queued:0,accepted:0,unknownRecorded:0};
+  if(env.SMS_SCHEDULED_DISPATCH_ENABLED!=="1"||env.SMS_VAULT_LIVE_ENABLED!=="1"||typeof stillAuthorized!=="function")return unavailable;
+  const raw=env.SMS_APPROVED_ENDPOINTS_JSON;
+  const selected=resolveSmsVaultContext(env);
+  if(selected.status!=="ready")return unavailable;
+  const ctx=selected.ctx;
+  const current=()=>env.SMS_SCHEDULED_DISPATCH_ENABLED==="1"&&env.SMS_VAULT_LIVE_ENABLED==="1"&&
+    heldSmsBindingCurrent(env,ctx.db,ctx.rootSecret)&&env.SMS_APPROVED_ENDPOINTS_JSON===raw;
+  if(!current()||!Object.keys(ctx.approvedEndpoints).length)return unavailable;
+  const result=await runDormantScheduledSmsPass(env,ctx,async review=>{
+    if(!current()||review.provider===undefined||review.provider==="telegram_bot"||review.provider==="viber")return false;
+    try{approvedSmsEndpoint(ctx,review.provider);}catch{return false;}
+    return (await stillAuthorized(review))===true&&current();
+  });
+  return current()?result:{...result,status:"unknown" as const};
 }

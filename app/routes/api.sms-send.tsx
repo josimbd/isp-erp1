@@ -4,7 +4,7 @@ import { STAFF_CUSTOMER_SCOPE_SQL } from "../lib/customer-branch-scope.server";
 import { listActionGranted, listForStaff, readListLayout } from "../lib/list-layout.server";
 import { mergeTable, tableSettings, readListPolicyGuard } from "../lib/ui-table.server";
 import { allowsLegacySmsInstallation, getSmsConfig, isSmsModuleEnabled, normalizeSmsBangladeshMobile, sendSms, resolveCustomerSmsMessage, SMS_GATEWAY_PRESETS, type SmsGatewayProvider } from "../lib/sms";
-import { SCHEDULED_SMS_ACTOR_PERMISSION_SQL, readSmsGatewayRevision, replaceSmsGatewayCredentials, revealSmsGatewayCredentials, saveSmsGatewayCredentials, sendSmsViaVault, smsGatewayConfigured, type SmsVaultContext, type SmsGatewayCredentials } from "../lib/sms-vault.server";
+import { resolveSmsVaultContext, SCHEDULED_SMS_ACTOR_PERMISSION_SQL, readSmsGatewayRevision, replaceSmsGatewayCredentials, revealSmsGatewayCredentials, saveSmsGatewayCredentials, sendSmsViaVault, smsGatewayConfigured, type SmsVaultContext, type SmsGatewayCredentials } from "../lib/sms-vault.server";
 import {retentionAccess,retentionPreview} from "../lib/customer-retention.server";
 
 const json=(body:unknown,status=200)=>Response.json(body,{status,headers:{"Cache-Control":"no-store"}});
@@ -76,17 +76,11 @@ function providerSelection(env:SmsSuiteEnv,raw:unknown):SelectedVault{
     throw json({success:false,error:"Isolated installation required."},403);
   if(typeof raw!=="string"||!Object.prototype.hasOwnProperty.call(SMS_GATEWAY_PRESETS,raw))
     throw json({success:false,error:"Select a valid gateway."},400);
-  if(!/^[a-f0-9]{64}$/i.test(env.SMS_VAULT_ROOT_KEY||""))
-    throw json({success:false,error:"SMS vault unavailable."},503);
-  let parsed:unknown;
-  try{parsed=JSON.parse(env.SMS_APPROVED_ENDPOINTS_JSON||"{}");}catch{throw json({success:false,error:"Gateway configuration unavailable."},503);}
-  if(!parsed||typeof parsed!=="object"||Array.isArray(parsed))throw json({success:false,error:"Gateway configuration unavailable."},503);
-  const approvedEndpoints:Partial<Record<SmsGatewayProvider,string>>={};
-  for(const key of Object.keys(SMS_GATEWAY_PRESETS) as SmsGatewayProvider[]){
-    const value=(parsed as Record<string,unknown>)[key];
-    if(typeof value==="string")approvedEndpoints[key]=value;
-  }
-  return {ctx:{db:env.DB,tenantId:"owner_standalone",rootSecret:env.SMS_VAULT_ROOT_KEY!,approvedEndpoints},provider:raw as SmsGatewayProvider};
+  const selected=resolveSmsVaultContext(env);
+  if(selected.status==="isolated_required")throw json({success:false,error:"Isolated installation required."},403);
+  if(selected.status==="vault_unavailable")throw json({success:false,error:"SMS vault unavailable."},503);
+  if(selected.status!=="ready")throw json({success:false,error:"Gateway configuration unavailable."},503);
+  return {ctx:selected.ctx,provider:raw as SmsGatewayProvider};
 }
 
 async function bulkChildRequestId(batchId:string,id:number):Promise<string>{

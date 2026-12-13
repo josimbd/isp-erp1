@@ -4781,3 +4781,45 @@ for(const value of [null,17,"++8801700000000","01700000000\n","123","+0170000000
   }
   console.log("PASS: dormant scheduled SMS recovery/admission/delivery orchestration, bounded passes and stop on uncertainty or OFF; synthetic dependencies only.");
 }
+
+
+// Shared trusted binding context and candidate-only scheduled entry.
+// No real provider, database, credentials, or registered cron.
+{
+  const source=read("app/lib/sms-vault.server.ts");
+  const a=source.indexOf("type SmsVaultBindingEnv=");
+  const b=source.indexOf("export type SmsGatewayCredentials=",a);
+  const c=source.indexOf("/** Candidate-only trusted scheduled entry.");
+  assert.ok(a>=0&&b>a&&c>b);
+  const compiled=ts.transpileModule(source.slice(a,b)+"\n"+source.slice(c),{reportDiagnostics:true,compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}});
+  assert.deepEqual(compiled.diagnostics,[]);
+  const exports={},root="a".repeat(64),db={};
+  let calls=0,review={provider:"twilio"},mode="stable";
+  const valid=()=>({DB:db,PAYMENT_POLICY_MODE:"owner_standalone",SMS_VAULT_ROOT_KEY:root,SMS_APPROVED_ENDPOINTS_JSON:JSON.stringify({twilio:"https://example.com/messages",unrecognized:"https://example.com",viber:"https://example.com"}),SMS_VAULT_LIVE_ENABLED:"1",SMS_SCHEDULED_DISPATCH_ENABLED:"1"});
+  const isolated=e=>e.PAYMENT_POLICY_MODE==="owner_standalone"&&!e.PAYMENT_POLICY_TENANT_ID;
+  runInNewContext(compiled.outputText,{exports,SMS_GATEWAY_PRESETS:{twilio:"twilio",viber:"viber",telegram_bot:"telegram"},allowsLegacySmsInstallation:isolated,
+    heldSmsBindingCurrent:(e,d,r)=>isolated(e)&&e.DB===d&&e.SMS_VAULT_ROOT_KEY===r,
+    approvedSmsEndpoint:(ctx,p)=>{if(!Object.hasOwn(ctx.approvedEndpoints,p)||!ctx.approvedEndpoints[p].startsWith("https://"))throw Error("fixture rejected");},
+    runDormantScheduledSmsPass:async(e,c,a)=>{
+      calls++;assert.equal(c.db,db);assert.equal(c.tenantId,"owner_standalone");assert.equal(Object.isFrozen(c.approvedEndpoints),true);
+      if(mode==="drift")e.SMS_APPROVED_ENDPOINTS_JSON="{}";
+      const ok=await a(review);return {status:"complete",quarantined:0,queued:Number(ok),accepted:0,unknownRecorded:0};
+    }});
+  for(const [over,status] of [[{},"ready"],[{PAYMENT_POLICY_TENANT_ID:"other"},"isolated_required"],[{SMS_VAULT_ROOT_KEY:root+"\n"},"vault_unavailable"],[{SMS_VAULT_ROOT_KEY:undefined},"vault_unavailable"],[{SMS_APPROVED_ENDPOINTS_JSON:"{"},"configuration_unavailable"],[{SMS_APPROVED_ENDPOINTS_JSON:"[]"},"configuration_unavailable"],[{SMS_APPROVED_ENDPOINTS_JSON:"null"},"configuration_unavailable"],[{SMS_APPROVED_ENDPOINTS_JSON:undefined},"ready"]]){
+    const r=exports.resolveSmsVaultContext({...valid(),...over});
+    assert.equal(r.status,status);
+    if(r.status==="ready"){assert.equal(r.ctx.db,db);assert.equal(Object.hasOwn(r.ctx.approvedEndpoints,"unrecognized"),false);assert.ok(Object.isFrozen(r.ctx.approvedEndpoints));}
+  }
+  for(const over of [{SMS_SCHEDULED_DISPATCH_ENABLED:undefined},{SMS_SCHEDULED_DISPATCH_ENABLED:"true"},{SMS_VAULT_LIVE_ENABLED:"0"},{PAYMENT_POLICY_TENANT_ID:"foreign"},{SMS_APPROVED_ENDPOINTS_JSON:"{}"}]){
+    const before=calls;assert.equal((await exports.runConfiguredScheduledSmsPass({...valid(),...over},async()=>true)).status,"unavailable");assert.equal(calls,before);
+  }
+  for(const [p,expected] of [["twilio",1],["viber",0],["telegram_bot",0],["unknown",0],[undefined,0]]){
+    review={provider:p};const r=await exports.runConfiguredScheduledSmsPass(valid(),async()=>true);assert.equal(r.queued,expected);
+  }
+  review={provider:"twilio"};mode="drift";
+  assert.equal((await exports.runConfiguredScheduledSmsPass(valid(),async()=>{throw Error("unexpected auth")})).status,"unknown");
+  mode="stable";assert.equal((await exports.runConfiguredScheduledSmsPass(valid(),async()=>false)).queued,0);
+  const e=valid();assert.equal((await exports.runConfiguredScheduledSmsPass(e,async()=>{e.SMS_SCHEDULED_DISPATCH_ENABLED="0";return true})).status,"unknown");
+  assert.match(read("app/routes/api.sms-send.tsx"),/const selected=resolveSmsVaultContext\(env\)/);
+  console.log("PASS: shared SMS binding parser and dormant scheduled entry; explicit opt-in, endpoint/tenant drift and authorization; synthetic dependencies only.");
+}
