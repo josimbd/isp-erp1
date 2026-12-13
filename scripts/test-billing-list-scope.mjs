@@ -521,7 +521,7 @@ vm.runInNewContext(ts.transpileModule(fs.readFileSync('app/components/BillingRef
  exports:billingReferenceComponents,
  require(name){if(name.endsWith('/erp-appearance'))return appearanceTokens;if(name==='react'||name==='react/jsx-runtime')return require(name);if(name==='react-router')return {Link:({to,children,...props})=>React.createElement('a',{...props,href:to},children)};throw Error('Unexpected Billing frame dependency: '+name);}
 });
-assert.match(renderToStaticMarkup(React.createElement(billingReferenceComponents.BillingReferenceAddClient,{allowed:true,label:'Add Client'})),/href="\\/customers\\/new"/,'Authorized customer creation link retains the genuine customer route');
+assert.ok(renderToStaticMarkup(React.createElement(billingReferenceComponents.BillingReferenceAddClient,{allowed:true,label:'Add Client'})).includes('href="/customers/new"'),'Authorized customer creation link retains the genuine customer route');
 assert.equal(renderToStaticMarkup(React.createElement(billingReferenceComponents.BillingReferenceAddClient,{allowed:false,label:'Add Client'})),'','Unauthorized staff never sees Add Client action');
 vm.runInNewContext(ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}}).outputText,{
   exports:pageExports,URLSearchParams,Date,Intl,console,
