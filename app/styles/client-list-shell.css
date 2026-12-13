@@ -93,5 +93,6 @@
   border-color:transparent;
   background:transparent;
   box-shadow:none;
-  font-weight:800;
+  /* Optical emphasis without changing the protected 650 weight or timer width. */
+  text-shadow:.18px 0 currentColor,-.18px 0 currentColor;
 }
