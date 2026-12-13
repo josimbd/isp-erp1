@@ -1,4 +1,5 @@
 import type { CSSProperties, ReactNode } from "react";
+import { Link } from "react-router";
 import { connectionButtonTokens, type ConnectionButtonDesign } from "../lib/erp-appearance";
 
 // Omit overrides entirely when this list follows the shared appearance.
@@ -12,6 +13,13 @@ export type BillingReferenceWorkspace = "billing" | "clients" | "monitoring" | "
 // filtering, permissions and status semantics; Left keeps its history route.
 export function billingReferenceWorkspaceAttrs(workspace:BillingReferenceWorkspace,enabled=true,billingStatus?:string|null){
  return enabled?{"data-billing-reference-workspace":workspace,"data-billing-reference-master":"billing" as const,"data-billing-reference-status":workspace==="left"?"left":billingStatus?.trim().toLowerCase()||"all"}:{};
+}
+
+
+/** The existing customer-create destination, consistently placed on customer lists.
+ * Permissions are determined in each route's authenticated loader. */
+export function BillingReferenceAddClient({allowed,label}:{allowed:boolean;label:string}){
+ return allowed?<Link to="/customers/new" className="billing-reference-add-client" data-menu-key="shared-add-client" aria-label={label}>＋ {label}</Link>:null;
 }
 
 /**
