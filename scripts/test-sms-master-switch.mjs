@@ -4676,15 +4676,17 @@ for(const value of [null,17,"++8801700000000","01700000000\n","123","+0170000000
   sqlite.prepare("INSERT INTO scheduled_custom_sms_admission_cursor VALUES(?,?)").run("owner_standalone",admission);
   sqlite.prepare("INSERT INTO scheduled_custom_sms_admission_cursor VALUES(?,?)").run("other",admission);
   sqlite.exec(read("migrations/2026-12-13-scheduled-sms-delivery-cursor.sql"));
+  sqlite.exec(read("migrations/2026-12-13-scheduled-sms-delivery-rate.sql"));
   const get=(tenant="owner_standalone")=>sqlite.prepare("SELECT * FROM scheduled_custom_sms_admission_cursor WHERE tenant_id=?").get(tenant);
-  let beforeWrite=()=>{},ambiguous=false,mode="normal",calls=0,seen=[];
-  const db={prepare(sql){return {bind(...args){return {async all(){return {success:true,results:sqlite.prepare(sql).all(...args)}},async run(){beforeWrite();const r=sqlite.prepare(sql).run(...args);return {success:!ambiguous,meta:{changes:r.changes}}}}}}}};
+  let beforeWrite=()=>{},beforeRate=()=>{},ambiguous=false,ambiguousRate=false,mode="normal",calls=0,seen=[],now=180000;
+  const db={prepare(sql){return {bind(...args){return {async all(){return {success:true,results:sqlite.prepare(sql).all(...args)}},async run(){const rate=sql.includes("delivery_last_pass_at_ms");(rate?beforeRate:beforeWrite)();const r=sqlite.prepare(sql).run(...args);return {success:!(rate?ambiguousRate:ambiguous),meta:{changes:r.changes}}}}}}}};
   const env={DB:db,SMS_VAULT_ROOT_KEY:"a".repeat(64),SMS_VAULT_LIVE_ENABLED:"1"};
   const ctx={db,rootSecret:env.SMS_VAULT_ROOT_KEY,tenantId:"owner_standalone"};
   const exports={};
   const pass=async(after,empty)=>{calls++;seen.push(after);return {...empty,status:mode==="unknown"?"unknown":"complete",nextCursor:mode==="end"?null:cursor}};
-  runInNewContext(compiled.outputText,{exports,crypto,heldSmsBindingCurrent:(e,d,r)=>e.DB===d&&e.SMS_VAULT_ROOT_KEY===r&&e.PAYMENT_POLICY_TENANT_ID!=="other",isSmsModuleEnabled:async()=>sqlite.prepare("SELECT value FROM settings WHERE key='sms_module_enabled'").get().value==="1",validDueSmsCursor:(c,now)=>!!c&&Number.isSafeInteger(c.dueAtMs)&&c.dueAtMs>0&&c.dueAtMs<=now&&/^[0-9a-f-]{36}$/.test(c.requestId),admitDueCustomSmsBatch:async(e,l,a,after)=>pass(after,{queued:0,notEligible:2}),dispatchDueCustomSmsBatch:async(e,c,l,a,after)=>pass(after,{accepted:0,unknownRecorded:0,notEligible:2})});
-  const delivery=(c=ctx,l=2,e=env)=>exports.dispatchDueCustomSmsPersisted(e,c,l,async()=>false);
+  runInNewContext(compiled.outputText,{exports,crypto,Date:{now:()=>now},heldSmsBindingCurrent:(e,d,r)=>e.DB===d&&e.SMS_VAULT_ROOT_KEY===r&&e.PAYMENT_POLICY_TENANT_ID!=="other",isSmsModuleEnabled:async()=>sqlite.prepare("SELECT value FROM settings WHERE key='sms_module_enabled'").get().value==="1",validDueSmsCursor:(c,now)=>!!c&&Number.isSafeInteger(c.dueAtMs)&&c.dueAtMs>0&&c.dueAtMs<=now&&/^[0-9a-f-]{36}$/.test(c.requestId),admitDueCustomSmsBatch:async(e,l,a,after)=>pass(after,{queued:0,notEligible:2}),dispatchDueCustomSmsBatch:async(e,c,l,a,after)=>pass(after,{accepted:0,unknownRecorded:0,notEligible:2})});
+  const sameMinute=(c=ctx,l=2,e=env)=>exports.dispatchDueCustomSmsPersisted(e,c,l,async()=>false);
+  const delivery=(c=ctx,l=2,e=env)=>{now+=60000;return sameMinute(c,l,e);};
   assert.equal(get().state_json,admission);assert.equal(get().delivery_state_json,null);
   assert.equal((await delivery()).status,"complete");assert.equal(get().state_json,admission);assert.equal(JSON.parse(get().delivery_state_json).cursor.requestId,cursor.requestId);assert.equal(seen.at(-1),null);
   mode="end";assert.equal((await delivery()).status,"complete");assert.equal(seen.at(-1).requestId,cursor.requestId);assert.equal(JSON.parse(get().delivery_state_json).cursor,null);
@@ -4697,6 +4699,24 @@ for(const value of [null,17,"++8801700000000","01700000000\n","123","+0170000000
   assert.equal((await exports.admitDueCustomSmsPersisted(env,2,async()=>false)).status,"complete");assert.equal(get().delivery_state_json,"bad");assert.equal(get("other").state_json,admission);assert.equal(get("other").delivery_state_json,null);
   sqlite.exec("DELETE FROM scheduled_custom_sms_admission_cursor WHERE tenant_id='owner_standalone'");assert.equal((await delivery()).status,"complete");assert.equal(JSON.parse(get().state_json).cursor,null);assert.equal(JSON.parse(get().delivery_state_json).cursor.requestId,cursor.requestId);
   ambiguous=true;assert.equal((await delivery()).status,"unknown");ambiguous=false;
+  // Across workers and restarts, the admission budget is one pass per
+  // tenant per rolling minute. The other cursor and other tenant stay intact.
+  const beforeLimit=calls,rateState=get().delivery_last_pass_at_ms;
+  assert.equal((await sameMinute()).status,"rate_limited");
+  now+=59999;assert.equal((await sameMinute()).status,"rate_limited");assert.equal(calls,beforeLimit);
+  now++;
+  const concurrentRate=await Promise.all([sameMinute(),sameMinute()]);
+  assert.deepEqual(concurrentRate.map(r=>r.status).sort(),["complete","rate_limited"]);
+  assert.equal(calls,beforeLimit+1);assert.equal(get().delivery_last_pass_at_ms,rateState+60000);
+  now-=1000;assert.equal((await sameMinute()).status,"rate_limited");now+=61000;
+  const beforeOff=get().delivery_last_pass_at_ms,offCalls=calls;
+  beforeRate=()=>sqlite.exec("UPDATE settings SET value='0'");
+  assert.equal((await sameMinute()).status,"rate_limited");assert.equal(calls,offCalls);assert.equal(get().delivery_last_pass_at_ms,beforeOff);
+  beforeRate=()=>{};sqlite.exec("UPDATE settings SET value='1'");
+  ambiguousRate=true;assert.equal((await sameMinute()).status,"unknown");ambiguousRate=false;
+  assert.equal(calls,offCalls);assert.equal((await sameMinute()).status,"rate_limited");
+  assert.equal(get("other").state_json,admission);assert.equal(get("other").delivery_last_pass_at_ms,null);
   sqlite.close();
   console.log("PASS: dormant independent persisted queued-delivery cursor, SQLite migration, CAS, restart, switch and ambiguous receipt; no dispatch.");
+  console.log("PASS: rolling tenant delivery-pass admission, contention, clock rollback, OFF race and uncertain rate receipt; synthetic passes only.");
 }

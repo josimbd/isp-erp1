@@ -1066,17 +1066,42 @@ export async function admitDueCustomSmsPersisted(
   return persistDueSmsCursor(env,"state_json",current,empty,after=>admitDueCustomSmsBatch(env,limit,stillAuthorized,after));
 }
 
+// A persisted tenant-wide admission budget, not a provider delivery receipt.
+// At most one bounded five-item delivery pass starts in a rolling minute.
+// Consume the slot before discovery; uncertain claims are never retried.
+const SCHEDULED_SMS_DELIVERY_PASS_INTERVAL_MS=60_000;
+async function claimScheduledSmsDeliveryPass(env:HeldSmsEnv,current:()=>boolean):Promise<"claimed"|"rate_limited"|"unavailable"|"unknown">{
+  const db=env.DB,tenant="owner_standalone",now=Date.now();
+  try{
+    if(!current()||!Number.isSafeInteger(now)||now<SCHEDULED_SMS_DELIVERY_PASS_INTERVAL_MS||!await isSmsModuleEnabled(db)||!current())return "unavailable";
+  }catch{return "unavailable";}
+  try{
+    const saved=await db.prepare(`INSERT INTO scheduled_custom_sms_admission_cursor(tenant_id,state_json,delivery_last_pass_at_ms)
+      SELECT ?,?,? WHERE EXISTS(SELECT 1 FROM settings WHERE key='sms_module_enabled' AND value='1')
+      ON CONFLICT(tenant_id) DO UPDATE SET delivery_last_pass_at_ms=excluded.delivery_last_pass_at_ms
+      WHERE scheduled_custom_sms_admission_cursor.delivery_last_pass_at_ms IS NULL
+      OR (typeof(scheduled_custom_sms_admission_cursor.delivery_last_pass_at_ms)='integer'
+        AND scheduled_custom_sms_admission_cursor.delivery_last_pass_at_ms>0
+        AND scheduled_custom_sms_admission_cursor.delivery_last_pass_at_ms<=?)`)
+      .bind(tenant,JSON.stringify({revision:crypto.randomUUID(),cursor:null}),now,now-SCHEDULED_SMS_DELIVERY_PASS_INTERVAL_MS).run();
+    if(!current()||saved?.success!==true||!Number.isInteger(saved.meta?.changes)||![0,1].includes(saved.meta.changes))return "unknown";
+    return saved.meta.changes===1?"claimed":"rate_limited";
+  }catch{return "unknown";}
+}
+
 /** Dormant delivery sweep continuation. No HTTP/cron caller is connected.
  * A denied first page cannot indefinitely hide later queued items. A partial
  * or uncertain pass never advances its cursor, and never authorizes replay.
  */
 export async function dispatchDueCustomSmsPersisted(
   env:HeldSmsEnv,ctx:SmsVaultContext,limit:number,stillAuthorized:(review:HeldSmsReview)=>Promise<boolean>
-):Promise<{status:"complete"|"unavailable"|"unknown"|"contended";accepted:number;unknownRecorded:number;notEligible:number}>{
+):Promise<{status:"complete"|"unavailable"|"unknown"|"contended"|"rate_limited";accepted:number;unknownRecorded:number;notEligible:number}>{
   const db=env.DB,root=env.SMS_VAULT_ROOT_KEY,empty={accepted:0,unknownRecorded:0,notEligible:0};
   const current=()=>env.SMS_VAULT_LIVE_ENABLED==="1"&&heldSmsBindingCurrent(env,db,root)&&ctx.db===db&&ctx.tenantId==="owner_standalone"&&ctx.rootSecret===root;
   if(!current()||typeof root!=="string"||root.length!==64||!/^[a-f0-9]{64}$/i.test(root)||
     !Number.isSafeInteger(limit)||limit<1||limit>5||typeof stillAuthorized!=="function")return {...empty,status:"unavailable"};
+  const slot=await claimScheduledSmsDeliveryPass(env,current);
+  if(slot!=="claimed")return {...empty,status:slot};
   return persistDueSmsCursor(env,"delivery_state_json",current,empty,after=>dispatchDueCustomSmsBatch(env,ctx,limit,stillAuthorized,after));
 }
 
