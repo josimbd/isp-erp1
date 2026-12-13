@@ -1095,22 +1095,58 @@ async function connectionStatusOnly(){
 }
 
 async function checkCollectionStaff(page,origin) {
-  await page.goto(origin+'/?page=daily&collection-staff=1');
+  await page.goto(origin+'/?page=daily&collection-staff=1&received_by=320');
   const form=page.locator('form.filters');
-  for(const [label,tab] of [['Collected Bills','collected'],['Webhook Payments','webhook'],['Paybill Payments','paybill']]){
+  const picker=key=>form.locator('details[data-staff-filter="'+key+'"]');
+  const receiver=picker('received_by'),approver=picker('approved_by'),entry=picker('entry_by');
+  const values=(container,key)=>container.evaluate((el,k)=>new FormData(el).getAll(k).sort(),key);
+  const receivedIds=['20','21','320'];
+  const tabs=[['Collected Bills','collected'],['Webhook Payments','webhook'],['Paybill Payments','paybill']];
+  assert.deepEqual(await values(form,'received_by'),['320'],'Legacy single-ID bookmark');
+  await receiver.locator('summary').focus();
+  await page.keyboard.press('Enter');
+  await receiver.getByRole('searchbox').fill('Sam');
+  for(const id of [20,21])await receiver.getByRole('checkbox',{name:'Sam · #'+id,exact:true}).check();
+  assert.deepEqual(await values(form,'received_by'),receivedIds,'Search retains already-selected Bengali employee');
+  await page.keyboard.press('Escape');
+  assert.equal(await receiver.evaluate(el=>el.open),false);
+  for(const [control,name] of [[approver,'Sam · #21'],[entry,'রহিম · #320']]){
+    await control.locator('summary').click();
+    await control.getByRole('checkbox',{name,exact:true}).check();
+    await control.getByRole('button',{name:'Done',exact:true}).click();
+  }
+  for(const [label,tab] of tabs){
     await page.getByRole('button',{name:label,exact:true}).click();
-    const receiver=form.locator('label:has(input[name="received_by"]) input[list]');
-    await receiver.fill('Sam');
-    assert.equal(await form.evaluate(el=>el.checkValidity()),false,'Duplicate names require an explicit staff choice');
-    await receiver.fill('Sam · #21');
-    assert.equal(await form.evaluate(el=>el.checkValidity()),true);
-    const values=await form.evaluate(el=>Object.fromEntries(new FormData(el)));
-    assert.equal(values.received_by,'21');assert.equal(values.tab,tab);
-    assert.equal(values.from,'2026-11-01');assert.equal(values.to,'2026-11-30');
-    await receiver.fill('রহিম');
-    assert.equal(await form.locator('[name="received_by"]').inputValue(),'320');
+    assert.deepEqual(await values(form,'received_by'),receivedIds);
+    assert.deepEqual(await values(form,'approved_by'),['21']);
+    assert.deepEqual(await values(form,'entry_by'),['320']);
+    await form.getByRole('button',{name:'Apply Filters'}).click();
+    await page.waitForURL(url=>url.searchParams.get('tab')===tab);
+    const query=new URL(page.url()).searchParams;
+    assert.deepEqual(query.getAll('received_by').sort(),receivedIds);
+    assert.equal(query.get('from'),'2026-11-01');assert.equal(query.get('to'),'2026-11-30');
+    await page.reload();
+    assert.deepEqual(await values(form,'received_by'),receivedIds,'Copied GET URL restores every staff ID');
   }
   await page.getByRole('button',{name:'Collected Bills',exact:true}).click();
+  const search=page.locator('.list-search');
+  const pageSize=page.locator('form').filter({has:page.locator('select[name="limit"]')});
+  for(const otherForm of [search,pageSize]){
+    assert.deepEqual(await values(otherForm,'received_by'),receivedIds);
+    assert.deepEqual(await values(otherForm,'approved_by'),['21']);
+    assert.deepEqual(await values(otherForm,'entry_by'),['320']);
+  }
+  const next=new URL(await page.locator('.pages a').last().getAttribute('href'),origin);
+  assert.equal(next.searchParams.get('page'),'2');
+  assert.deepEqual(next.searchParams.getAll('received_by').sort(),receivedIds);
+  assert.deepEqual(next.searchParams.getAll('approved_by'),['21']);
+  assert.deepEqual(next.searchParams.getAll('entry_by'),['320']);
+  await receiver.locator('summary').click();
+  await receiver.getByRole('button',{name:'Clear',exact:true}).click();
+  assert.deepEqual(await values(form,'received_by'),[]);
+  assert.deepEqual(await values(form,'approved_by'),['21'],'Clearing receivers leaves the other role filters intact');
+  await form.getByRole('button',{name:'Apply Filters'}).click();
+  await page.waitForURL(url=>url.searchParams.get('tab')==='collected'&&!url.searchParams.has('received_by'));
   const edit=page.locator('td.entry-notes details');
   await edit.locator('summary').click();
   assert.equal(await edit.locator('input[list]').inputValue(),'Previous receiver · #9');

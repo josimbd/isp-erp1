@@ -1,4 +1,5 @@
 import { UnifiedSearchBar } from "../components/UnifiedSearchBar";
+import { usePreferenceMenu } from "../components/use-preference-menu";
 import "../styles/bill-receive.css";
 import "../styles/daily-collection.css";
 import { publishCustomerUpdate } from "../lib/customer-updates";
@@ -53,10 +54,10 @@ export async function loader({context,request}:LoaderFunctionArgs){
  const collectionTab=tab==="webhook"||tab==="paybill"?tab:"collected";
  function staffFilter(key:string){
    const values=url.searchParams.getAll(key);
-   const value=values[0]??"";
-   if(values.length>1||(value!==""&&(!/^[1-9]\d*$/.test(value)||!Number.isSafeInteger(Number(value)))))
+   if(values.length===1&&values[0]==="")return [];
+   if(values.some(value=>!/^[1-9]\d*$/.test(value)||!Number.isSafeInteger(Number(value))))
      throw new Response("Invalid staff filter",{status:400});
-   return value;
+   return [...new Set(values)];
  }
  const receivedBy=staffFilter("received_by"),approvedBy=staffFilter("approved_by"),entryBy=staffFilter("entry_by");
  const username=(url.searchParams.get("username")||"").trim().slice(0,80);
@@ -87,10 +88,16 @@ export async function loader({context,request}:LoaderFunctionArgs){
  if(METHODS.includes(method)){where.push("lower(p.payment_method)=?");args.push(method);}
  if(["completed","pending","failed","refunded","rejected","reversed"].includes(status)){where.push("lower(p.payment_status)=?");args.push(status);}
  if(/^\d+$/.test(zone)){where.push("z.id=?");args.push(Number(zone));}
- const staffConditions:string[]=[],staffArgs:number[]=[];
- if(receivedBy){staffConditions.push("p.received_by=?");staffArgs.push(Number(receivedBy));}
- if(approvedBy){staffConditions.push("p.approved_by=?");staffArgs.push(Number(approvedBy));}
- if(entryBy){staffConditions.push("p.entry_by=?");staffArgs.push(Number(entryBy));}
+ // One binding per selected role keeps the query within D1's parameter limit.
+ const staffMembership=" IN (SELECT value FROM json_each(?))";
+ const staffBinding=(ids:string[])=>JSON.stringify(ids.map(Number));
+ const staffConditions:string[]=[],staffArgs:string[]=[];
+ for(const [column,ids] of [["p.received_by",receivedBy],["p.approved_by",approvedBy],["p.entry_by",entryBy]] as const){
+   if(ids.length){
+     staffConditions.push(column+staffMembership);
+     staffArgs.push(staffBinding(ids));
+   }
+ }
  where.push(...staffConditions);
  args.push(...staffArgs);
  if(username){where.push("(c.username LIKE ? OR c.client_code LIKE ?)");args.push("%"+username+"%","%"+username+"%");}
@@ -213,18 +220,70 @@ export async function loader({context,request}:LoaderFunctionArgs){
   const [webhookHistory,paybillHistory]=await Promise.all([readProviderHistory(0),readProviderHistory(1)]);
   const providerHistory=[...webhookHistory.results,...paybillHistory.results];
   const canReviewUnmatched=!invoiceFilter&&session.role==="super_admin"&&hasPermission(session,"payments.unmatched.view");
-  const unmatchedHistory=canReviewUnmatched&&!receivedBy&&!approvedBy?(await db.prepare(`SELECT id,receipt_number,entered_customer_code,payer_phone,amount,payment_method,
+  const unmatchedHistory=canReviewUnmatched&&!receivedBy.length&&!approvedBy.length?(await db.prepare(`SELECT id,receipt_number,entered_customer_code,payer_phone,amount,payment_method,
     transaction_reference,payment_date,status,assigned_customer_id,assigned_invoice_id
     FROM unmatched_payments WHERE status IN ('unmatched','assigned_pending','resolved') AND payment_method IN ('bkash','nagad')
     AND (?='' OR date(payment_date)>=date(?)) AND (?='' OR date(payment_date)<=date(?))
-    ${entryBy?"AND created_by=?":""}
-    ORDER BY payment_date DESC,id DESC LIMIT 200`).bind(from,from,to,to,...(entryBy?[Number(entryBy)]:[])).all()).results:[];
+    ${entryBy.length?"AND created_by"+staffMembership:""}
+    ORDER BY payment_date DESC,id DESC LIMIT 200`).bind(from,from,to,to,...(entryBy.length?[staffBinding(entryBy)]:[])).all()).results:[];
   return {collectionTab,filterCustomerId,month,paymentId,canSelfApprove:canApprove&&adminScope,providerHistory,unmatchedHistory,canReviewUnmatched,canAssignUnmatched:canReviewUnmatched&&hasPermission(session,"payments.unmatched.assign"),payments:payments.map(({referenced_months_json,...p}:any)=>({...p,referenced_months:readReferencedMonths(referenced_months_json)})),referencedMonthsAvailable,invoices,staff,zones,summary,methodTotals,due,total,page:current,pages,limit,showAll,from,to,period,periodValue,method,status,receivedBy,approvedBy,entryBy,username,q,zone,canApprove,canCreate,canAssignReceiver,canBackdate,canDiscount,canEditRemarks,entryByName:session.name,staffId:session.staffId,initialCustomer};
 }
 const money=(v:unknown)=>"৳"+Number(v||0).toLocaleString("en-BD",{minimumFractionDigits:2,maximumFractionDigits:2});
 const csvCell=(v:unknown)=>'"'+String(v??"").replace(/"/g,'""')+'"';
 type StaffOption={id:number;name:string};
 const staffLabel=(staff:StaffOption)=>staff.name+" · #"+staff.id;
+
+type StaffFilterName = "received_by" | "approved_by" | "entry_by";
+type StaffFilters = Record<StaffFilterName, string[]>;
+function staffIds(value: string[] | string | undefined): string[] {
+  return Array.isArray(value) ? value : value ? [value] : [];
+}
+
+function StaffFilter({staff, name, label, placeholder, selected, onChange}: {
+  staff: StaffOption[]; name: StaffFilterName; label: string; placeholder: string;
+  selected: string[]; onChange: (ids: string[]) => void;
+}) {
+  const {t} = useUiLanguage();
+  const menu = usePreferenceMenu();
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const names = new Map(staff.map(member => [String(member.id), staffLabel(member)]));
+  // A previously applied filter may refer to a staff member no longer in the directory.
+  for (const id of selected) if (!names.has(id)) names.set(id, "#" + id);
+  const selection = selected.map(id => names.get(id)).join(", ");
+  const term = query.trim().toLocaleLowerCase();
+  const matches = open ? [...names].filter(([, text]) => text.toLocaleLowerCase().includes(term)) : [];
+  return <fieldset className="filter-field collection-staff-filter" data-menu-key={"collection-filter-" + name}>
+    <legend>{label}</legend>
+    {selected.map(id => <input key={id} type="hidden" name={name} value={id}/>)}
+    <details ref={menu.ref} data-staff-filter={name} onToggle={event => {
+      setOpen(event.currentTarget.open);
+      if (!event.currentTarget.open) setQuery("");
+    }}>
+      <summary aria-label={label + ": " + (selection || placeholder)} title={selection || placeholder}>
+        <span className="collection-staff-selection">{selection || placeholder}</span>
+        {selected.length > 1 && <b aria-hidden="true">{selected.length}</b>}
+      </summary>
+      {open && <div className="collection-staff-panel">
+        <input type="search" aria-label={t("Search staff")} placeholder={t("Search staff")} value={query}
+          onChange={event => setQuery(event.currentTarget.value)}
+          onKeyDown={event => { if (event.key === "Enter") event.preventDefault(); }}/>
+        <div className="collection-staff-options">
+          {matches.map(([id, text]) => <label key={id} className="collection-staff-option">
+            <input type="checkbox" value={id} checked={selected.includes(id)} onChange={event =>
+              onChange(event.currentTarget.checked ? [...selected, id] : selected.filter(value => value !== id))}/>
+            {text}
+          </label>)}
+          {!matches.length && <small role="status">{t("No available employees")}</small>}
+        </div>
+        <div className="collection-staff-actions">
+          <button type="button" disabled={!selected.length} onClick={() => onChange([])}>{t("Clear")}</button>
+          <button type="button" onClick={() => menu.close(true)}>{t("Done")}</button>
+        </div>
+      </div>}
+    </details>
+  </fieldset>;
+}
 
 function StaffPicker({staff,name,initial="",label,placeholder,originalName}:{
  staff:StaffOption[];name:string;initial:string;label:string;placeholder:string;originalName?:string;
@@ -254,6 +313,14 @@ export default function DailyCollection(){
 function CollectionView({data}:{data:any}){
  const {t,language,word}=useUiLanguage(),bn=language==="bn";
  const linked=data.initialCustomer;
+ const appliedStaff: StaffFilters = {
+   received_by: staffIds(data.receivedBy), approved_by: staffIds(data.approvedBy), entry_by: staffIds(data.entryBy),
+ };
+ const [staffDraft, setStaffDraft] = useState(appliedStaff);
+ const staffDirty = (Object.keys(appliedStaff) as StaffFilterName[]).some(name =>
+   appliedStaff[name].length !== staffDraft[name].length || staffDraft[name].some(id => !appliedStaff[name].includes(id)));
+ const appliedStaffPairs = Object.entries(appliedStaff).flatMap(([name, ids]) => ids.map(id => [name, id]));
+ const appliedStaffInputs = appliedStaffPairs.map(([name, id]) => <input key={name + ":" + id} type="hidden" name={name} value={id}/>);
  const pageTotals=(data.payments||[]).reduce((totals:any,p:any)=>{
    const completed=p.payment_status==="completed",pending=p.payment_status==="pending";
    if(completed)totals.monthlyBill+=Number(p.monthly_bill||0);
@@ -355,7 +422,7 @@ function CollectionView({data}:{data:any}){
  // Keep the visible ledger current without replacing a selection, a draft,
  // or an open review while another member of staff submits an entry.
  useEffect(()=>{
-   if(linked||collectionTab!=="collected"||customerModal||collect||review||bulkBusy||selection.length||
+   if(linked||staffDirty||collectionTab!=="collected"||customerModal||collect||review||bulkBusy||selection.length||
       settlementRow||providerDetail||settlementBusy||revalidator.state==="loading")return;
    const timer=window.setInterval(()=>{
      if(document.visibilityState!=="visible"||reviewLock.current||
@@ -370,7 +437,7 @@ function CollectionView({data}:{data:any}){
      void revalidator.revalidate();
    },30_000);
    return ()=>window.clearInterval(timer);
- },[linked,collectionTab,customerModal,collect,review,bulkBusy,selection.length,settlementRow,providerDetail,settlementBusy,revalidator]);
+ },[linked,staffDirty,collectionTab,customerModal,collect,review,bulkBusy,selection.length,settlementRow,providerDetail,settlementBusy,revalidator]);
  const isOwn=(p:any)=>p.entry_by===data.staffId||p.received_by===data.staffId;
  const canReview=(p:any)=>data.canApprove&&p.payment_status==="pending"&&
    (!isOwn(p)||(data.canSelfApprove&&!p.settlement_status&&p.entry_by===data.staffId&&p.received_by===data.staffId));
@@ -412,7 +479,7 @@ function CollectionView({data}:{data:any}){
  useEffect(()=>{if(!customerModal)return;const term=customerQuery.trim();if(term.length<2){setCustomerResults([]);setCustomerLoading(false);return;}const controller=new AbortController();setCustomerLoading(true);const timer=setTimeout(async()=>{try{const response=await fetch("/api/customers?q="+encodeURIComponent(term)+"&page=1&limit=12",{credentials:"same-origin",cache:"no-store",signal:controller.signal});const json=await response.json() as {success?:boolean;data?:any[]};setCustomerResults(response.ok&&json.success?json.data||[]:[]);}catch(e){if(!(e instanceof DOMException&&e.name==="AbortError"))setCustomerResults([]);}finally{if(!controller.signal.aborted)setCustomerLoading(false);}},250);return()=>{clearTimeout(timer);controller.abort();};},[customerModal,customerQuery]);
 
  const updatePayment=async(paymentId:number,values:Record<string,unknown>)=>{const response=await fetch("/api/payments",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({intent:"update",payment_id:paymentId,...values})});const result=await response.json() as {success?:boolean;message?:string;error?:string};setBulkNotice(result.message||result.error||"Update complete");if(response.ok&&result.success)revalidator.revalidate();};
-   const pageUrl=(p:number)=>{const params=new URLSearchParams();params.set("page",String(p));params.set("limit",data.showAll?"all":String(data.limit));if(data.initialCustomer?.id)params.set("customer_id",String(data.initialCustomer.id));for(const [k,v] of [["payment_id",data.paymentId],["filter_customer_id",data.filterCustomerId],["month",data.month],["from",data.from],["to",data.to],["period",data.period],["period_value",data.periodValue],["method",data.method],["status",data.status],["received_by",data.receivedBy],["approved_by",data.approvedBy],["entry_by",data.entryBy],["username",data.username],["q",data.q],["zone",data.zone]])if(v)params.set(k,v);return "/billing/collections?"+params.toString();};
+ const pageUrl=(p:number)=>{const params=new URLSearchParams(appliedStaffPairs);params.set("page",String(p));params.set("limit",data.showAll?"all":String(data.limit));if(data.initialCustomer?.id)params.set("customer_id",String(data.initialCustomer.id));for(const [k,v] of [["payment_id",data.paymentId],["filter_customer_id",data.filterCustomerId],["month",data.month],["from",data.from],["to",data.to],["period",data.period],["period_value",data.periodValue],["method",data.method],["status",data.status],["username",data.username],["q",data.q],["zone",data.zone]])if(v)params.set(k,v);return "/billing/collections?"+params.toString();};
   const pageItems=(()=>{if(data.pages<=7)return Array.from({length:data.pages},(_,i)=>i+1);const items=[1];const start=Math.max(2,data.page-1);const end=Math.min(data.pages-1,data.page+1);if(start>2)items.push(0);for(let page=start;page<=end;page++)items.push(page);if(end<data.pages-1)items.push(0);items.push(data.pages);return items;})();
  const exportCsv=()=>{const rows=[["Date","Customer Code","PPPoE Username","Customer Name","Mobile","Remarks","Monthly Bill","Received","Discount","Balance Due","Payment Method","Created By","Received By","Reviewed By","Status","Invoice Month","Transaction ID","Reference","Reversed receipt","Reversed discount"],...data.payments.map((p:any)=>[p.payment_date,p.client_code,p.username,p.customer_name,p.customer_phone,p.notes,p.monthly_bill,p.payment_status==="reversed"?0:p.amount,p.payment_status==="reversed"?0:p.discount_amount,p.balance_due,p.payment_method,p.entry_by_name,p.received_by_name,p.approved_by_name,p.payment_status,p.billing_period,p.transaction_id,p.reference,p.payment_status==="reversed"?p.amount:"",p.payment_status==="reversed"?p.discount_amount:""])];const csv="\uFEFF"+rows.map((row:any[])=>row.map(csvCell).join(",")).join("\r\n");const url=URL.createObjectURL(new Blob([csv],{type:"text/csv;charset=utf-8;"}));const a=document.createElement("a");a.href=url;a.download="jupiterbd-daily-bill-collection.csv";a.click();URL.revokeObjectURL(url);};
  const collectionFilters=(<Form method="get" action="/billing/collections" className="filters">{exactFilters}<input type="hidden" name="tab" value={collectionTab}/>
@@ -420,9 +487,9 @@ function CollectionView({data}:{data:any}){
     {collectionTab==="collected"?<label className="filter-field"><span>{t("USERNAME")}</span><input name="username" defaultValue={data.username} placeholder={t("All User / Customer Code / PPPoE")}/></label>:<input type="hidden" name="username" value={data.username}/>}
     <label className="filter-field"><span>{t("FROM DATE")}</span><input type="date" name="from" defaultValue={data.from}/></label>
     <label className="filter-field"><span>{t("TO DATE")}</span><input type="date" name="to" defaultValue={data.to}/></label>
-    <StaffPicker staff={data.staff} name="received_by" initial={data.receivedBy} label={t("RECEIVED BY")} placeholder={t("All Received By")}/>
-    <StaffPicker staff={data.staff} name="approved_by" initial={data.approvedBy} label={t("APPROVED BY")} placeholder={t("All Approved By")}/>
-    <StaffPicker staff={data.staff} name="entry_by" initial={data.entryBy} label={t("ENTRY BY")} placeholder={t("All Entry By")}/>
+    {([["received_by","RECEIVED BY","All Received By"],["approved_by","APPROVED BY","All Approved By"],["entry_by","ENTRY BY","All Entry By"]] as const).map(([name, label, placeholder]) =>
+      <StaffFilter key={name} name={name} staff={data.staff} label={t(label)} placeholder={t(placeholder)} selected={staffDraft[name]}
+        onChange={ids => setStaffDraft(current => ({...current, [name]: ids}))}/>)}
     {collectionTab==="collected"?<>
     <label className="filter-field"><span>{t("TRANS. STATUS")}</span><select name="status" defaultValue={data.status}><option value="">{t("All Status")}</option><option value="completed">{t("Completed")}</option><option value="pending">{t("Pending")}</option><option value="failed">{t("Failed")}</option><option value="refunded">{t("Refunded")}</option><option value="rejected">{t("Rejected")}</option><option value="reversed">{bn?"আদায় বাতিল":"Reversed"}</option></select></label>
     <label className="filter-field"><span>{t("PAYMENT METHOD")}</span><select name="method" defaultValue={data.method}><option value="">{t("All Payment Methods")}</option><option value="cash">{t("Cash")}</option><option value="bank">{t("Bank")}</option><option value="bank_transfer">{t("Bank Transfer")}</option><option value="bkash">{t("bKash")}</option><option value="nagad">{t("Nagad")}</option><option value="rocket">{t("Rocket")}</option><option value="sslcommerz">{t("SSLCommerz")}</option><option value="manual_send_money">{t("Manual Send Money")}</option><option value="other">{t("Other")}</option></select></label>
@@ -482,8 +549,8 @@ function CollectionView({data}:{data:any}){
   {bulkNotice&&!review&&<p className="notice" role="status">{bulkNotice}</p>}
   {selected.length>100&&<p role="alert">{bn?"একবারে সর্বোচ্চ ১০০টি এন্ট্রি বাছুন।":"Select up to 100 entries at a time."}</p>}
   <div className="table-toolbar">
-    <Form method="get" action="/billing/collections">{exactFilters}<input type="hidden" name="period" value={data.period}/><input type="hidden" name="period_value" value={data.periodValue}/><input type="hidden" name="zone" value={data.zone}/><input type="hidden" name="from" value={data.from}/><input type="hidden" name="to" value={data.to}/><input type="hidden" name="received_by" value={data.receivedBy}/><input type="hidden" name="approved_by" value={data.approvedBy}/><input type="hidden" name="entry_by" value={data.entryBy}/><input type="hidden" name="username" value={data.username}/><input type="hidden" name="status" value={data.status}/><input type="hidden" name="method" value={data.method}/><input type="hidden" name="q" value={data.q}/>{data.initialCustomer?.id&&<input type="hidden" name="customer_id" value={data.initialCustomer.id}/>}<label>{t("Show entries")} <select name="limit" defaultValue={data.showAll?"all":String(data.limit)} onChange={e=>e.currentTarget.form?.requestSubmit()}>{PAGE_SIZES.map(size=><option key={size} value={size}>{size.toLocaleString("en-BD")}</option>)}<option value="all">{t("All")}</option></select></label></Form>
-    <Form method="get" action="/billing/collections" className="list-search" role="search" aria-label={t("Daily Bill Collection")} data-erp-style="item:collection-list-search">{exactFilters}<input type="hidden" name="period" value={data.period}/><input type="hidden" name="period_value" value={data.periodValue}/><input type="hidden" name="zone" value={data.zone}/><input type="hidden" name="from" value={data.from}/><input type="hidden" name="to" value={data.to}/><input type="hidden" name="received_by" value={data.receivedBy}/><input type="hidden" name="approved_by" value={data.approvedBy}/><input type="hidden" name="entry_by" value={data.entryBy}/><input type="hidden" name="username" value={data.username}/><input type="hidden" name="status" value={data.status}/><input type="hidden" name="method" value={data.method}/><input type="hidden" name="limit" value={data.showAll?"all":data.limit}/>{data.initialCustomer?.id&&<input type="hidden" name="customer_id" value={data.initialCustomer.id}/>}<UnifiedSearchBar name="q" aria-label={t("Search")} defaultValue={data.q} placeholder={t("Search...")} /></Form>
+    <Form method="get" action="/billing/collections">{exactFilters}<input type="hidden" name="period" value={data.period}/><input type="hidden" name="period_value" value={data.periodValue}/><input type="hidden" name="zone" value={data.zone}/><input type="hidden" name="from" value={data.from}/><input type="hidden" name="to" value={data.to}/>{appliedStaffInputs}<input type="hidden" name="username" value={data.username}/><input type="hidden" name="status" value={data.status}/><input type="hidden" name="method" value={data.method}/><input type="hidden" name="q" value={data.q}/>{data.initialCustomer?.id&&<input type="hidden" name="customer_id" value={data.initialCustomer.id}/>}<label>{t("Show entries")} <select name="limit" defaultValue={data.showAll?"all":String(data.limit)} onChange={e=>e.currentTarget.form?.requestSubmit()}>{PAGE_SIZES.map(size=><option key={size} value={size}>{size.toLocaleString("en-BD")}</option>)}<option value="all">{t("All")}</option></select></label></Form>
+    <Form method="get" action="/billing/collections" className="list-search" role="search" aria-label={t("Daily Bill Collection")} data-erp-style="item:collection-list-search">{exactFilters}<input type="hidden" name="period" value={data.period}/><input type="hidden" name="period_value" value={data.periodValue}/><input type="hidden" name="zone" value={data.zone}/><input type="hidden" name="from" value={data.from}/><input type="hidden" name="to" value={data.to}/>{appliedStaffInputs}<input type="hidden" name="username" value={data.username}/><input type="hidden" name="status" value={data.status}/><input type="hidden" name="method" value={data.method}/><input type="hidden" name="limit" value={data.showAll?"all":data.limit}/>{data.initialCustomer?.id&&<input type="hidden" name="customer_id" value={data.initialCustomer.id}/>}<UnifiedSearchBar name="q" aria-label={t("Search")} defaultValue={data.q} placeholder={t("Search...")} /></Form>
   </div>
   <div className="tablewrap"><table className="collection-ledger"><thead><tr><th><input type="checkbox" aria-label={t("Select all pending on this page")} checked={allPendingSelected}
       disabled={!pendingPageIds.length||bulkBusy} onChange={e=>setSelection(e.target.checked?pendingPageIds:[])}/></th><th>{t("Date")}</th><th>{t("C.Code")}</th><th>{t("UserName")}</th><th>{t("Cus. Name")}</th><th>{t("Mobile No.")}</th><th>{t("Note / Remarks")}</th><th>{t("M. Bill")}</th><th>{bn?"মোট আদায়":"Total received"}</th><th>{t("VAT")}</th><th>{t("Discount")}</th><th>{bn?"বাকি (অনুমোদিত)":"Due after approvals"}</th><th>{t("Payment Method")}</th><th>{t("Received By")}</th><th>{t("Approved By")}</th><th>{t("Entry By")}</th><th>{t("Action")}</th></tr></thead><tbody>{data.payments?.map((p:any)=>{

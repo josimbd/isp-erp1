@@ -7,6 +7,45 @@
 .collection .entry-pending span {font-size:15px;line-height:1}
 .collection .entry-pending:hover {text-decoration:underline}
 .collection .filter-clear {display:inline-flex;align-items:center;font-size:12px;font-weight:650}
+.collection .filters .collection-staff-filter {
+  min-inline-size:0; margin:0; padding:0; border:0;
+}
+.collection .collection-staff-filter legend {margin:0 0 4px; padding:0}
+.collection .collection-staff-filter details {position:relative}
+.collection .collection-staff-filter summary {
+  display:flex; align-items:center; gap:.4rem; min-height:35px; box-sizing:border-box; padding:6px 8px;
+  border:1px solid var(--jos-line,#d7ddeb); border-radius:4px; background:var(--jos-paper,#fff);
+  color:var(--jos-ink,#1e293b); font-size:var(--erp-input-size, .8125rem); font-weight:500; cursor:pointer;
+}
+.collection .collection-staff-filter summary::-webkit-details-marker {display:none}
+.collection .collection-staff-filter summary::after {
+  content:""; width:.4rem; height:.4rem; margin-inline-start:auto; flex:none;
+  border:solid currentColor; border-width:0 1.5px 1.5px 0; transform:translateY(-1px) rotate(45deg);
+}
+.collection .collection-staff-filter details[open] > summary::after {transform:rotate(225deg)}
+.collection .collection-staff-filter summary:focus-visible {outline:2px solid var(--jos-action); outline-offset:1px}
+.collection .filters .collection-staff-selection {min-width:0; margin:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis}
+.collection .collection-staff-filter summary b {font-size:.73rem; color:var(--jos-action)}
+.collection .collection-staff-panel {
+  position:absolute; z-index:5; inset-inline:0; inset-block-start:calc(100% + 3px); display:grid; gap:6px;
+  padding:8px; box-sizing:border-box; background:var(--jos-paper,#fff); color:var(--jos-ink,#1e293b);
+  border:1px solid var(--jos-line,#d7ddeb); border-radius:var(--radius-card,8px); box-shadow:var(--shadow-sm,0 4px 12px #0002);
+}
+.collection .filters .collection-staff-panel input[type=search] {width:100%; min-width:0; box-sizing:border-box}
+.collection .collection-staff-options {max-height:min(14rem,40vh); overflow-y:auto; overscroll-behavior:contain}
+.collection .filters .collection-staff-option {
+  display:flex; align-items:center; gap:.55rem; min-height:32px; margin:0; padding:0 .25rem;
+  color:inherit; font-size:.8125rem; font-weight:500; overflow-wrap:anywhere; cursor:pointer;
+}
+.collection .filters .collection-staff-option input[type=checkbox] {
+  width:1rem; min-width:1rem; height:1rem; min-height:1rem; margin:0; padding:0; accent-color:var(--jos-action);
+}
+.collection .collection-staff-actions {display:flex; justify-content:space-between; gap:4px}
+.collection .filters .collection-staff-actions button {padding:.3rem .65rem; font-size:.8rem}
+@media (max-width:600px) {
+  .collection .collection-staff-filter summary,.collection .filters .collection-staff-option {min-height:42px}
+  .collection .filters .collection-staff-panel input[type=search] {font-size:16px}
+}
 .collection dialog.entry-review {
   box-sizing:border-box;width:min(460px,94vw);max-height:calc(100dvh - 24px);overflow:auto;
   border:1px solid var(--jos-line,#e2e8f0);border-radius:var(--radius-card,12px);font-size:14px;overflow-wrap:anywhere;

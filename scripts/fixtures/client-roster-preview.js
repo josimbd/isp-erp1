@@ -18,6 +18,11 @@ function useTableQuery(){return React.useSyncExternalStore(listenTable,()=>table
 function setTableQuery(params){const next=new URLSearchParams(params);if(!window.__previewPage&&requestedPage)next.set('page',requestedPage);tableQuery='?'+next.toString();try{history.replaceState(history.state,'',tableQuery)}catch{}for(const cb of tableListeners)cb()}
 function fixturePresence(row){const age=Date.now()-Date.parse(row.last_checked_at);return age>=0&&age<=300000&&["online","offline"].includes(row.connection_status)?row.connection_status:"unknown"}
 function fixtureRouteData(data,query){
+ if(page==='daily'&&search.has('collection-staff')){
+  const params=new URLSearchParams(query);
+  return {...data,collectionTab:params.get('tab')||'collected',q:params.get('q')||'',
+   receivedBy:params.getAll('received_by'),approvedBy:params.getAll('approved_by'),entryBy:params.getAll('entry_by')};
+ }
  if(operationalColumns){
   // Simulate two Inspector visibility updates followed by a new published layout revision.
   const size=new URLSearchParams(query).get('limit');
@@ -301,7 +306,14 @@ const revalidate=()=>{
 };
 const useFixtureRevalidator=()=>{const snapshot=React.useSyncExternalStore(React.useCallback(listener=>{revalidationListeners.add(listener);return()=>revalidationListeners.delete(listener)},[]),()=>revalidationSnapshot,()=>revalidationSnapshot);return React.useMemo(()=>({...snapshot,revalidate}),[snapshot]);};
 const Router={
- Link:link,NavLink:navLink,Form:({children,navigate,reloadDocument,...props})=>React.createElement('form',{...props,onSubmit:event=>event.preventDefault()},children),
+ Link:link,NavLink:navLink,Form:({children,navigate,reloadDocument,...props})=>React.createElement('form',{...props,onSubmit:event=>{
+  event.preventDefault();
+  if(page==='daily'&&search.has('collection-staff')&&props.method==='get'){
+   const params=new URLSearchParams(new FormData(event.currentTarget));
+   params.set('collection-staff','1');
+   setTableQuery(params);
+  }
+ }},children),
  useLoaderData:()=>React.useContext(DataContext),useParams:()=>page==='router-settings'?{module:'mikrotik'}:{},useOutletContext:()=>({dashboardTitle:"Dashboard",roleLabel:"Administrator"}),useActionData:()=>undefined,useRouteLoaderData:()=>rootData,useLocation:()=>routeLocation,useSearchParams:()=>[new URLSearchParams(useTableQuery()),setTableQuery],useNavigate:()=>()=>{},useNavigation:()=>({state:'idle'}),useRevalidator:useFixtureRevalidator,useRouteError:()=>null,isRouteErrorResponse:()=>false,
  Outlet:()=>{const q=useTableQuery(),{revision}=useFixtureRevalidator();const data=React.useMemo(()=>fixtureRouteData(routeData,q),[q,revision]);return React.createElement(DataContext.Provider,{value:data},React.createElement(Route))},
  Meta:()=>React.createElement('title',null,'JupiterBD — local UI fixture'),Links:()=>React.createElement('style',{'data-fixture-styles':true},styleText),Scripts:()=>null,ScrollRestoration:()=>null,
@@ -420,7 +432,7 @@ if(search.get('collection-parity')==='1'){
 }
 if(search.get('collection-staff')==='1'){
  daily.staff=[{id:20,name:'Sam'},{id:21,name:'Sam'},{id:320,name:'রহিম'}];
- daily.receivedBy='320';daily.approvedBy='';daily.entryBy='';daily.canEditRemarks=true;
+ daily.canEditRemarks=true;daily.pages=2;daily.total=26;
  daily.payments[0].received_by=9;daily.payments[0].received_by_name='Previous receiver';
 }
 if(search.get('collection-review')==='1'){
