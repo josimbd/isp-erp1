@@ -164,7 +164,6 @@ export function QuickCollectDialog(props: BillingStatusActionProps & { onClose: 
   const [referencedMonths,setReferencedMonths]=useState<string[]>([]);
   const [previewNextDate,setPreviewNextDate]=useState(false);
   const [assignedReceiver, setAssignedReceiver] = useState("");
-  const [receiverSearch,setReceiverSearch]=useState("");
   const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Dhaka" }).format(new Date());
   const [paymentDate, setPaymentDate] = useState(today);
   const [saving, setSaving] = useState(false);
@@ -185,9 +184,6 @@ export function QuickCollectDialog(props: BillingStatusActionProps & { onClose: 
   const currentStaffId = data?.staffId ? String(data.staffId) : "";
   const scopedReceivers = (data?.staff || []).filter(member => Number.isSafeInteger(member.id) && member.id > 0 && String(member.id) !== currentStaffId);
   const receiver = data?.canAssignReceiver && scopedReceivers.some(member => String(member.id) === assignedReceiver) ? assignedReceiver : currentStaffId;
-  const searchTerm=receiverSearch.trim().toLocaleLowerCase();
-  const visibleReceivers=scopedReceivers.filter(member=>String(member.id)===receiver
-    || (member.name+" · #"+member.id).toLocaleLowerCase().includes(searchTerm));
   const referencedMonthsUnavailable=referencedMonths.length>0&&!data?.referencedMonthsAvailable;
   const selected = invoices.find(invoice => String(invoice.id) === invoiceId);
   const invoiceDue = selected ? invoiceBalance(selected) : 0;
@@ -337,14 +333,12 @@ export function QuickCollectDialog(props: BillingStatusActionProps & { onClose: 
                   onChange={event=>setPayer(event.target.value)}/>)}
                 {fact(copy("monthlyBill",bn?"মাসিক বিল":"Monthly Bill"),matchedCustomer?.monthly_bill!=null?money(Number(matchedCustomer.monthly_bill)):"—")}
                 {fact(copy("dueAmount",bn?"বকেয়া":"Due Amount"),selected?money(invoiceDue):"—")}
-                {fact(copy("receivedBy",bn?"যিনি টাকা নিয়েছেন":"Received By"),data.canAssignReceiver?<>
-                  <input type="search" aria-label={t("Search staff")} placeholder={t("Search staff")} value={receiverSearch}
-                    onChange={event=>setReceiverSearch(event.target.value)} onKeyDown={event=>{if(event.key==="Enter")event.preventDefault();}}/>
+                {fact(copy("receivedBy",bn?"যিনি টাকা নিয়েছেন":"Received By"),data.canAssignReceiver?
                   <select aria-label={copy("receivedBy",t("Received By"))} data-collection-receiver="" value={receiver} onChange={event=>setAssignedReceiver(event.target.value)}>
                     <option value={currentStaffId}>{data.entryByName || (bn?"বর্তমান ব্যবহারকারী":"Signed-in staff")} · #{currentStaffId}</option>
-                    {visibleReceivers.map(member=><option key={member.id} value={member.id}>{member.name} · #{member.id}</option>)}
+                    {scopedReceivers.map(member=><option key={member.id} value={member.id}>{member.name} · #{member.id}</option>)}
                   </select>
-                </>:<input aria-label={copy("receivedBy",t("Received By"))} readOnly value={data.entryByName || (bn?"বর্তমান ব্যবহারকারী":"Signed-in staff")} />)}
+                :<input aria-label={copy("receivedBy",t("Received By"))} readOnly value={data.entryByName || (bn?"বর্তমান ব্যবহারকারী":"Signed-in staff")} />)}
               <label className="quick-collect-method">
                 <span>{copy("method",t("Payment Method"))}</span>
                 <select data-collection-method="" value={method} onChange={event=>setMethod(event.target.value)}>{[

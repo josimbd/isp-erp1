@@ -3,6 +3,7 @@ const search=new URLSearchParams(location.search),requestedPage=window.__preview
 const connectionStatusScenario=search.get('scenario')==='connection-status'||window.__previewScenario==='connection-status';
 const videoScenario=search.get('scenario')==='video',language=videoScenario||search.get('language')==='bn'?'bn':'en';
 const billingParityScenario=page==='billing'&&search.get('layout')==='billing-stamped',expandedRosterScenario=videoScenario||billingParityScenario;
+const operationalColumns=page==='billing'&&search.get('scenario')==='operational-columns';
 const readOnlyMonitoring=page==='monitoring'&&search.get('permissions')==='read-only';
 const hiddenBillingMonitoring=page==='monitoring'&&search.get('permissions')==='billing-hidden';
 const savedState=__savedRosterStates[page==='billing'?'billing':'clients']?.[videoScenario?'video':search.get('layout')]?.[search.get('permissions')==='fields-denied'?'denied':'authorized'];
@@ -17,6 +18,12 @@ function useTableQuery(){return React.useSyncExternalStore(listenTable,()=>table
 function setTableQuery(params){const next=new URLSearchParams(params);if(!window.__previewPage&&requestedPage)next.set('page',requestedPage);tableQuery='?'+next.toString();try{history.replaceState(history.state,'',tableQuery)}catch{}for(const cb of tableListeners)cb()}
 function fixturePresence(row){const age=Date.now()-Date.parse(row.last_checked_at);return age>=0&&age<=300000&&["online","offline"].includes(row.connection_status)?row.connection_status:"unknown"}
 function fixtureRouteData(data,query){
+ if(operationalColumns){
+  // Simulate two Inspector visibility updates followed by a new published layout revision.
+  const size=new URLSearchParams(query).get('limit');
+  data={...data,total:data.rows.length,listView:{...data.listView,revision:size==='100'?11:10,
+   items:data.listView.items.filter(item=>size!=='25'||item.id!=='c0')}};
+ }
  if(page==='left'){
   const p=new URLSearchParams(query),recovery=p.get('recovery')||'',q=(p.get('q')||'').toLowerCase();
   const rows=data.rows.filter(r=>(!recovery||(recovery==='recovered'?r.recovery_status==='recovered':r.recovery_status!=='recovered'))&&(!q||[r.name,r.phone,r.client_code,r.username].some(v=>String(v||'').toLowerCase().includes(q))));
@@ -44,8 +51,11 @@ function fixtureRouteData(data,query){
  return {...data,...statusData,...savedButton,ledgerNetwork,[rowsKey]:projected.map(r=>({...r,ledgerNetworkValues:r.id===1?Object.fromEntries(ledgerNetwork.filter(k=>wanted.has(k)).map(k=>[k,fixtureValues[k]])):undefined})),...(page==='billing'?{f:{...data.f,payment,live,...(statusFixture?{billing:selectedBillingStatus}:{})},...(payment||live?{total:projected.length}:{})}:{}),...(statusFixture?{total:projected.length}:{}),...(size?{pageSize:Number(size)||100,limit:page==='customers'?size:Number(size)||100,showAll:size==='all'}:{})};
 }
 
-const routeLocation={pathname:routePath,search:compactNetwork?'?view=network':'',hash:'',key:'fixture'};
+const routeLocation={pathname:routePath,search:operationalColumns?location.search:compactNetwork?'?view=network':'',hash:'',key:'fixture'};
 const rootData={language,ui:null,brand:null,appearance:null,stats:{openTickets:3,unpaidInvoices:2},subscription:null,sessionRole:'super_admin',sessionPermissions:['*'],assignedRoleNames:['Super Admin'],staffPhotoId:null,staffName:'Admin'};
+if(operationalColumns)rootData.studioTools=[{id:'billing-columns',href:'/billing/list',en:'Billing List',bn:'বিলিং তালিকা',groups:['/billing/list'],preview:true,permission:null}];
+if(operationalColumns&&search.get('permissions')==='billing-only')Object.assign(rootData,{sessionRole:'staff',sessionPermissions:['billing.view'],assignedRoleNames:['Staff']});
+if(operationalColumns&&search.get('permissions')==='no-studio-tools')rootData.studioTools=[];
 if(readOnlyMonitoring)Object.assign(rootData,{sessionRole:'staff',sessionPermissions:['customers.view'],assignedRoleNames:['Monitoring'],staffName:'Observer'});
 if(hiddenBillingMonitoring)Object.assign(rootData,{sessionRole:'staff',sessionPermissions:['customers.view','customers.update','network.mikrotik.manage','network.nms.view','network.olt.view','btrc.accounting.view','billing.view','payments.view','payments.create'],assignedRoleNames:['Staff'],staffName:'Staff'});
 if(savedState)Object.assign(rootData,{sessionRole:savedState.actor.role,sessionPermissions:savedState.actor.permissions});
@@ -103,6 +113,10 @@ function createVideoRosterRows(){
 }
 // End shared fixture row seed.
 const rows=savedState?.rows||(search.get("scenario")==="all-columns"?createVideoRosterRows():createRosterRows());
+if(operationalColumns){
+ rows.push(...createVideoRosterRows().slice(5,8));
+ Object.assign(rows[7],{name:'Synthetic Enterprise Accounts Department',username:'enterprise-accounts-fixture',billing_status:'pending',server_name:'',period_last_payment:null});
+}
 if(search.get("scenario")==="all-columns")rows[0].live_traffic=createRosterRows()[0].live_traffic;
 if(search.get("long_label")==="1"&&rows[0])rows[0].address="Synthetic address · "+"Building-Avenue-South-".repeat(16);
 // Deterministic connection evidence cases for the actual-route compact display.

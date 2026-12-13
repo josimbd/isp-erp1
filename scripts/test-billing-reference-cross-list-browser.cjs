@@ -2,8 +2,84 @@
 // This geometry suite does not replace visual acceptance against owner's screenshots.
 const {chromium}=require("playwright");
 const {buildPreview}=require("./client-roster-preview.cjs");
+const checkMasterBillingCards=require("./fixtures/check-master-billing-cards.cjs");
 const fs=require("node:fs"),os=require("node:os"),path=require("node:path"),http=require("node:http");
 const assert=require("node:assert/strict");
+
+async function checkOperationalBillingColumns(browser,origin){
+ const order=["select","ledger-code","ledger-username","ledger-name","ledger-phone","ledger-zone",
+  "ledger-package","ledger-expire","ledger-monthly","ledger-received","ledger-due","ledger-paymentDate","ledger-server",
+  "control","status","actions","ledger-clientType","ledger-connectionType","ledger-speed","ledger-vat","ledger-advance"];
+ const page=await browser.newPage({viewport:{width:1896,height:980}});
+ try{
+  await page.route("**/*",route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());
+  await page.addInitScript(order=>{
+   localStorage.setItem("jupiter-list-columns:v4:billing:10",JSON.stringify(["c7"]));
+   localStorage.setItem("jupiter-list-columns:v4:billing:11",JSON.stringify(["c7","c11"]));
+   const key="jupiter.staff-grid.v1."+location.host+"."+encodeURIComponent("fixture:admin")+".billing";
+   localStorage.setItem(key,JSON.stringify({order,widths:{"ledger-name":150},hidden:[]}));
+  },order);
+  await page.goto(origin+"/?page=billing&scenario=operational-columns");
+  const table=page.locator("#billing-list-table[data-personal-grid=true]");
+  await table.waitFor();
+  assert.equal(await page.locator(".list-columns,.staff-col-settings,.staff-card-editor").count(),0,"Operational page keeps settings in the Customizer");
+  const check=async(stage,omitted)=>{
+   const geometry=await table.evaluate(async table=>{
+    await document.fonts.ready;
+    await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+    const visible=row=>Array.from(row.cells).filter(cell=>cell.getBoundingClientRect().width>0)
+     .sort((a,b)=>a.getBoundingClientRect().left-b.getBoundingClientRect().left);
+    const head=table.tHead.rows[0],headers=visible(head),bounds=cell=>cell.getBoundingClientRect();
+    const keys=headers.map(cell=>cell.dataset.staffCol||"unassigned");
+    const issues=[],rows=Array.from(table.tBodies[0].rows);
+    for(const key of ["expire","received"]){
+     const header=head.querySelector('[data-ledger-key="'+key+'"]'),range=document.createRange();
+     range.selectNodeContents(header.firstChild);
+     const box=range.getBoundingClientRect(),sort=header.querySelector(".staff-sort");
+     if(range.getClientRects().length!==1||box.right>bounds(sort).left)issues.push(["wrapped or overlapping heading",key]);
+    }
+    for(const row of rows){
+     const cells=visible(row);
+     if(cells.length!==headers.length)issues.push([row.dataset.clientId,"cell count",cells.length]);
+     cells.forEach((cell,i)=>{
+      const header=headers[i];
+      if(!header||cell.dataset.staffCol!==keys[i]||Math.abs(bounds(cell).left-bounds(header).left)>=1||
+       Math.abs(bounds(cell).right-bounds(header).right)>=1)issues.push([row.dataset.clientId,keys[i],cell.dataset.staffCol]);
+     });
+    }
+    return {
+     tracks:getComputedStyle(head).gridTemplateColumns.split(" ").length,keys,
+     slots:headers.map(h=>Number(h.style.getPropertyValue("--staff-slot"))),
+     width:Math.round(bounds(headers.find(h=>h.dataset.ledgerKey==="name")).width),rowCount:rows.length,issues
+    };
+   });
+   assert.deepEqual(geometry.keys,order.filter(key=>key!==omitted),stage+" exact visible order, including five columns after Action");
+   assert.deepEqual(geometry.slots,geometry.keys.map((_,i)=>i+1),stage+" no gaps or overlaps");
+   assert.equal(geometry.tracks,geometry.keys.length,stage+" one grid track per visible header");
+   assert.equal(geometry.width,150,stage+" saved width");
+   assert.equal(geometry.rowCount,8,stage+" mixed billing records");
+   assert.deepEqual(geometry.issues,[],stage+" every cell has the same left and right edges as its header");
+  };
+  await check("Initial saved visibility");
+  await page.reload();
+  await table.waitFor();
+  await check("Saved billing columns after reload");
+  const size=page.getByLabel("Show entries",{exact:true});
+  await size.selectOption("25");
+  await table.locator("th[data-ledger-key=code]").waitFor({state:"detached"});
+  await check("Inspector hides Customer Code","ledger-code");
+  await size.selectOption("50");
+  await table.locator("th[data-ledger-key=code]").waitFor({state:"attached"});
+  await check("Inspector restores Customer Code");
+  await page.setViewportSize({width:1366,height:900});
+  await check("Laptop after revalidation");
+  await size.selectOption("100");
+  await table.locator("th[data-ledger-key=monthly]").waitFor({state:"hidden"});
+  await check("Next saved visibility revision","ledger-monthly");
+  await checkMasterBillingCards(page,origin);
+  console.log("PASS operational Billing List column restoration, saved order, widths and row alignment");
+ }finally{await page.close()}
+}
 
 // A saved grid can put Actions in the middle of the row. Re-enable the six
 // columns to its right through the real visibility menu after a cold reload.
@@ -129,6 +205,7 @@ async function checkRestoredClientColumns(browser,origin){
   await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));
   const origin="http://127.0.0.1:"+server.address().port;
   browser=await chromium.launch({headless:true,executablePath:process.env.BROWSER_BIN||process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH||undefined,args:["--no-sandbox","--disable-dev-shm-usage"]});
+  await checkOperationalBillingColumns(browser,origin);
   await checkRestoredClientColumns(browser,origin);
   let completed=0;
   // The old test compared only the four list routes, all of which inherited

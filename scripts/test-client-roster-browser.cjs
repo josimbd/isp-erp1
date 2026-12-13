@@ -1750,6 +1750,14 @@ async function main() {
             await trigger.click();
             const dialog=page.locator('dialog[open].quick-collect-dialog');
             await page.waitForFunction(()=>document.querySelector('dialog[open] [data-collection-invoice]')?.value==="102");
+            const picker=dialog.locator('.quick-collect-fact').filter({has:page.locator('[data-collection-receiver]')});
+            assert.equal(await picker.locator('input,select').count(),1,'Each entry point opens the same one-step Received By picker');
+            const receiver=picker.getByRole('combobox');
+            const payer=dialog.locator('[data-collection-payer]');
+            const payerBefore=await payer.inputValue();
+            await receiver.selectOption('20');
+            assert.equal(await receiver.inputValue(),'20');
+            assert.equal(await payer.inputValue(),payerBefore,'Choosing a receiver preserves Receive From');
             assert.equal(await dialog.evaluate(node=>node.parentElement.matches('.j-shell')),true,'Native modal stays in the themed shell, outside all route and parent-table styles');
             const measure=await dialog.evaluate(el=>{
               const v=el.ownerDocument.defaultView, style=n=>v.getComputedStyle(n);

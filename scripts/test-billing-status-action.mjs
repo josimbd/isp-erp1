@@ -274,13 +274,20 @@ assert.equal(nodes(f.tree).some(node => node.type === "a" && /payment-receipt/.t
 
 const readOnlyCollector=fixture().mount();await readOnlyCollector.flush();
 assert.equal(find(readOnlyCollector.tree,n=>n.type==="input"&&n.props.readOnly)?.props.value,"Fixture Cashier");
-const assign=fixture({collectionData:{canAssignReceiver:true}}).mount();await assign.flush();
-const receiveSelect=()=>find(assign.tree,n=>n.type==="select"&&nodes(n).some(option=>option.type==="option"&&option.props.value===20));
+const assign=fixture({collectionData:{canAssignReceiver:true,staff:[{id:19,name:"Fixture Cashier"},{id:20,name:"রহিম"},{id:21,name:"রহিম"}]}}).mount();await assign.flush();
+const receiveSelect=()=>find(assign.tree,n=>n.props?.["data-collection-receiver"]!==undefined);
+const staffField=find(assign.tree,n=>n.props?.className==="quick-collect-fact"&&nodes(n).includes(receiveSelect()));
+assert.deepEqual(nodes(staffField).filter(n=>n.type==="select"||n.type==="input").map(n=>n.type),["select"],"Received By has one native picker");
+const staffChoices=nodes(receiveSelect()).filter(n=>n.type==="option");
+assert.deepEqual(staffChoices.map(n=>String(n.props.value)),["19","20","21"],"The signed-in employee appears once and both same-name peers are available");
+assert.notEqual(text(staffChoices[1]),text(staffChoices[2]));
 assert.equal(receiveSelect().props.value,"19");
 receiveSelect().props.onChange({target:{value:"999"}});await assign.flush();assert.equal(receiveSelect().props.value,"19","Unscoped staff cannot be selected");
+find(assign.tree,n=>n.props?.["data-collection-payer"]!==undefined).props.onChange({target:{value:"Fixture Family Member"}});
 receiveSelect().props.onChange({target:{value:"20"}});await assign.flush();assert.equal(receiveSelect().props.value,"20");
 setNote(assign,"Fixture receiver test");await assign.flush();const assigned=assign.submit();const assignedPayload=JSON.parse(assign.calls[0].options.body);
 assert.equal(assignedPayload.received_by,20);assert.equal(assignedPayload.entry_by,undefined,"Authenticated entry attribution cannot be overridden");
+assert.equal(assignedPayload.payer_name,"Fixture Family Member","Changing the receiver leaves the payer name intact");
 assert.equal(assignedPayload.vat,undefined);assert.equal(assignedPayload.send_sms,undefined);assign.respond();await assigned;
 const noDiscount=fixture({canDiscount:false}).mount();await noDiscount.flush();
 assert.equal(find(noDiscount.tree,n=>n.type==="input"&&n.props.type==="number"&&n.props.min==="0"),undefined);

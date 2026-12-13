@@ -54,7 +54,7 @@ export function StaffListTools({list,tableId,owner,limit=100,title,allowedSort,s
    // on wide Billing ledgers, especially when connection status revalidates.
    // The visibility menu changes the set of source headers, independently of
    // personal widths/order. Re-measure on that change, never on a row refresh.
-   const visibility=section.querySelector<HTMLElement>(".list-columns")?.dataset.columnVisibility||"";
+   const visibility=section.querySelector<HTMLElement>("[data-column-visibility]")?.dataset.columnVisibility||"";
    const existingGrid=table.dataset.measuredVisibility===visibility&&media.matches&&table.dataset.personalGrid==="true"&&heads.current.size>0&&Array.from(heads.current.values()).every(th=>table.contains(th));
    if(!existingGrid){
     table.dataset.measuredVisibility=visibility;

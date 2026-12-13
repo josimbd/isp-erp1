@@ -96,6 +96,8 @@ export function ListColumns({list,view,scope}:{list:ListName;view:ListView;scope
   function update(next:string[]){setHidden(next);try{localStorage.setItem(key,JSON.stringify(next));}catch{}}
   const fields=view.items.filter(i=>i.place==="column");
   const hiddenFields=fields.filter(i=>hidden.includes(i.id));
+  // A revalidation can restore an Inspector column without replacing any of the old headers.
+  const visibility=JSON.stringify([view.rosterOrder,fields.map(i=>hidden.includes(i.id)?"-"+i.id:i.id)]);
   const hiddenSelector=hiddenFields.map(i=>`[data-list-col="${i.id}"]`).join(",");
   const visibleGroups=fields.filter(i=>!hidden.includes(i.id)).map(i=>`[data-roster-fields~="${i.id}"]`).join(",");
   const groupScope=`.client-roster-table [data-roster-list="${displayScope}"][data-roster-fields]`;
@@ -105,8 +107,8 @@ export function ListColumns({list,view,scope}:{list:ListName;view:ListView;scope
     hiddenSelector?`.client-roster-table .roster-extra:not(:has(.roster-field:not(:is(${hiddenSelector})))){display:none}`:"",
     `${groupScope}${visibleGroups?`:not(:is(${visibleGroups}))`:""}{display:none!important}`,
   ].filter(Boolean).join("\n");
-  if(!configuring)return <span data-column-visibility={hidden.join(" ")}><style>{visibilityCss}</style></span>;
-  return <details className="list-menu list-columns" data-column-visibility={hidden.join(" ")}><summary data-menu-key={displayScope+"-columns"}>{t("Column Visibility")}</summary>
+  if(!configuring)return <span data-column-visibility={visibility}><style>{visibilityCss}</style></span>;
+  return <details className="list-menu list-columns" data-column-visibility={visibility}><summary data-menu-key={displayScope+"-columns"}>{t("Column Visibility")}</summary>
     <div className="list-column-options">{fields.map(i=><label key={i.id}><input type="checkbox" checked={!hidden.includes(i.id)} onChange={e=>update(e.target.checked?hidden.filter(k=>k!==i.id):[...hidden,i.id])}/>{t(i.label)}</label>)}<button type="button" disabled={!hidden.length} onClick={()=>update([])}>{t("Show all columns")}</button><button type="button" onClick={()=>update(base)}>{t("Reset")}</button></div>
     <style>{visibilityCss}</style>
   </details>;
