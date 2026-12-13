@@ -4655,3 +4655,48 @@ for(const value of [null,17,"++8801700000000","01700000000\n","123","+0170000000
   }
   console.log("PASS: dormant bounded queued SMS delivery pass, trusted authorization, cursor only on complete, stop on uncertainty/binding drift, synthetic dependencies only.");
 }
+
+
+ // Actual persisted cursor implementation with SQLite and synthetic passes:
+ // retain old admission state, keep sweeps independent, and never advance
+ // after uncertainty, switch disablement, malformed state or CAS contention.
+{
+  const source=read("app/lib/sms-vault.server.ts");
+  const start=source.indexOf("/** Shared persisted scan continuation.");
+  const end=source.indexOf("/** Dormant trusted-worker recovery primitive",start);
+  assert.ok(start>=0&&end>start);
+  const compiled=ts.transpileModule(source.slice(start,end),{reportDiagnostics:true,compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}});
+  assert.deepEqual(compiled.diagnostics,[]);
+  const sqlite=new DatabaseSync(":memory:");
+  sqlite.exec("CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT); INSERT INTO settings VALUES('sms_module_enabled','1');");
+  sqlite.exec(read("migrations/2026-12-10-scheduled-sms-admission-cursor.sql"));
+  const state=(revision,cursor)=>JSON.stringify({revision,cursor});
+  const cursor={dueAtMs:1,requestId:"00000000-0000-0000-0000-000000000001"};
+  const admission=state("00000000-0000-0000-0000-000000000002",cursor);
+  sqlite.prepare("INSERT INTO scheduled_custom_sms_admission_cursor VALUES(?,?)").run("owner_standalone",admission);
+  sqlite.prepare("INSERT INTO scheduled_custom_sms_admission_cursor VALUES(?,?)").run("other",admission);
+  sqlite.exec(read("migrations/2026-12-13-scheduled-sms-delivery-cursor.sql"));
+  const get=(tenant="owner_standalone")=>sqlite.prepare("SELECT * FROM scheduled_custom_sms_admission_cursor WHERE tenant_id=?").get(tenant);
+  let beforeWrite=()=>{},ambiguous=false,mode="normal",calls=0,seen=[];
+  const db={prepare(sql){return {bind(...args){return {async all(){return {success:true,results:sqlite.prepare(sql).all(...args)}},async run(){beforeWrite();const r=sqlite.prepare(sql).run(...args);return {success:!ambiguous,meta:{changes:r.changes}}}}}}}};
+  const env={DB:db,SMS_VAULT_ROOT_KEY:"a".repeat(64),SMS_VAULT_LIVE_ENABLED:"1"};
+  const ctx={db,rootSecret:env.SMS_VAULT_ROOT_KEY,tenantId:"owner_standalone"};
+  const exports={};
+  const pass=async(after,empty)=>{calls++;seen.push(after);return {...empty,status:mode==="unknown"?"unknown":"complete",nextCursor:mode==="end"?null:cursor}};
+  runInNewContext(compiled.outputText,{exports,crypto,heldSmsBindingCurrent:(e,d,r)=>e.DB===d&&e.SMS_VAULT_ROOT_KEY===r&&e.PAYMENT_POLICY_TENANT_ID!=="other",isSmsModuleEnabled:async()=>sqlite.prepare("SELECT value FROM settings WHERE key='sms_module_enabled'").get().value==="1",validDueSmsCursor:(c,now)=>!!c&&Number.isSafeInteger(c.dueAtMs)&&c.dueAtMs>0&&c.dueAtMs<=now&&/^[0-9a-f-]{36}$/.test(c.requestId),admitDueCustomSmsBatch:async(e,l,a,after)=>pass(after,{queued:0,notEligible:2}),dispatchDueCustomSmsBatch:async(e,c,l,a,after)=>pass(after,{accepted:0,unknownRecorded:0,notEligible:2})});
+  const delivery=(c=ctx,l=2,e=env)=>exports.dispatchDueCustomSmsPersisted(e,c,l,async()=>false);
+  assert.equal(get().state_json,admission);assert.equal(get().delivery_state_json,null);
+  assert.equal((await delivery()).status,"complete");assert.equal(get().state_json,admission);assert.equal(JSON.parse(get().delivery_state_json).cursor.requestId,cursor.requestId);assert.equal(seen.at(-1),null);
+  mode="end";assert.equal((await delivery()).status,"complete");assert.equal(seen.at(-1).requestId,cursor.requestId);assert.equal(JSON.parse(get().delivery_state_json).cursor,null);
+  const prior=get().delivery_state_json;mode="unknown";assert.equal((await delivery()).status,"unknown");assert.equal(get().delivery_state_json,prior);
+  mode="normal";sqlite.exec("UPDATE settings SET value='0'");assert.equal((await delivery()).status,"unavailable");assert.equal(get().delivery_state_json,prior);sqlite.exec("UPDATE settings SET value='1'");
+  const n=calls;assert.equal((await delivery({...ctx,tenantId:"other"})).status,"unavailable");assert.equal((await delivery(ctx,6)).status,"unavailable");assert.equal((await delivery(ctx,2,{...env,SMS_VAULT_LIVE_ENABLED:"0"})).status,"unavailable");assert.equal(calls,n);
+  const competitor=state("00000000-0000-0000-0000-000000000003",null);
+  beforeWrite=()=>sqlite.prepare("UPDATE scheduled_custom_sms_admission_cursor SET delivery_state_json=? WHERE tenant_id='owner_standalone'").run(competitor);assert.equal((await delivery()).status,"contended");assert.equal(get().delivery_state_json,competitor);beforeWrite=()=>{};
+  sqlite.exec("UPDATE scheduled_custom_sms_admission_cursor SET delivery_state_json='bad' WHERE tenant_id='owner_standalone'");assert.equal((await delivery()).status,"unavailable");assert.equal(get().delivery_state_json,"bad");
+  assert.equal((await exports.admitDueCustomSmsPersisted(env,2,async()=>false)).status,"complete");assert.equal(get().delivery_state_json,"bad");assert.equal(get("other").state_json,admission);assert.equal(get("other").delivery_state_json,null);
+  sqlite.exec("DELETE FROM scheduled_custom_sms_admission_cursor WHERE tenant_id='owner_standalone'");assert.equal((await delivery()).status,"complete");assert.equal(JSON.parse(get().state_json).cursor,null);assert.equal(JSON.parse(get().delivery_state_json).cursor.requestId,cursor.requestId);
+  ambiguous=true;assert.equal((await delivery()).status,"unknown");ambiguous=false;
+  sqlite.close();
+  console.log("PASS: dormant independent persisted queued-delivery cursor, SQLite migration, CAS, restart, switch and ambiguous receipt; no dispatch.");
+}

@@ -1005,54 +1005,79 @@ export async function admitDueCustomSmsBatch(
   return result("complete",page.nextCursor);
 }
 
-/** Dormant persisted continuation for held admission, NOT a dispatcher.
- * The cursor only controls scan order; all per-item authorization and CAS
- * still run. An unconfirmed batch must never advance the cursor. Concurrent
- * workers may review the same page, but cannot overwrite a newer continuation
- * or queue a held row twice. A revision prevents ABA on sweep restart.
- * The trusted caller must not automatically retry an unknown outcome.
- * No HTTP/cron caller is connected; no provider I/O or sending reservation.
+/** Shared persisted scan continuation. The two fixed columns isolate admission
+ * and delivery sweep order; neither cursor is authorization or a send receipt.
+ * Never advance after an uncertain pass or overwrite a competing revision.
  */
-export async function admitDueCustomSmsPersisted(
-  env:HeldSmsEnv,limit:number,stillAuthorized:(review:HeldSmsReview)=>Promise<boolean>
-):Promise<{status:"complete"|"unavailable"|"unknown"|"contended";queued:number;notEligible:number}>{
-  const tenant="owner_standalone",db=env.DB,root=env.SMS_VAULT_ROOT_KEY;
-  let queued=0,notEligible=0;
-  const result=(status:"complete"|"unavailable"|"unknown"|"contended")=>({status,queued,notEligible});
-  if(!heldSmsBindingCurrent(env,db,root)||typeof root!=="string"||root.length!==64||!/^[a-f0-9]{64}$/i.test(root)||
-    !Number.isSafeInteger(limit)||limit<1||limit>25||typeof stillAuthorized!=="function")return result("unavailable");
-  let writeStarted=false;
+async function persistDueSmsCursor<T extends object>(
+  env:HeldSmsEnv,column:"state_json"|"delivery_state_json",current:()=>boolean,empty:T,
+  runPass:(after:DueSmsCursor|null)=>Promise<T&{status:"complete"|"unavailable"|"unknown";nextCursor:DueSmsCursor|null}>
+):Promise<T&{status:"complete"|"unavailable"|"unknown"|"contended"}>{
+  const db=env.DB,tenant="owner_standalone";
+  let counts=empty,passStarted=false;
+  const result=(status:"complete"|"unavailable"|"unknown"|"contended")=>({...counts,status});
   try{
-    if(!await isSmsModuleEnabled(db)||!heldSmsBindingCurrent(env,db,root))return result("unavailable");
-    const receipt=await db.prepare("SELECT state_json FROM scheduled_custom_sms_admission_cursor WHERE tenant_id=?").bind(tenant).all<{state_json:string}>();
-    if(!heldSmsBindingCurrent(env,db,root)||receipt?.success!==true||!Array.isArray(receipt.results)||receipt.results.length>1)return result("unavailable");
+    if(!current()||!await isSmsModuleEnabled(db)||!current())return result("unavailable");
+    const receipt=await db.prepare(`SELECT ${column} AS state_json FROM scheduled_custom_sms_admission_cursor WHERE tenant_id=?`).bind(tenant).all<{state_json:string|null}>();
+    if(!current()||receipt?.success!==true||!Array.isArray(receipt.results)||receipt.results.length>1)return result("unavailable");
     let previous:string|null=null,after:DueSmsCursor|null=null;
     if(receipt.results.length===1){
       const raw=receipt.results[0]?.state_json;
-      if(typeof raw!=="string"||raw.length>256)return result("unavailable");
-      const parsed=JSON.parse(raw);
-      if(!parsed||typeof parsed!=="object"||Object.keys(parsed).length!==2||
-        typeof parsed.revision!=="string"||parsed.revision.length!==36||
-        !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(parsed.revision)||
-        (parsed.cursor!==null&&!validDueSmsCursor(parsed.cursor,Date.now())))return result("unavailable");
-      previous=raw;
-      after=parsed.cursor===null?null:{dueAtMs:parsed.cursor.dueAtMs,requestId:parsed.cursor.requestId};
+      if(raw!==null||column==="state_json"){
+        if(typeof raw!=="string"||raw.length>256)return result("unavailable");
+        const parsed=JSON.parse(raw);
+        if(!parsed||typeof parsed!=="object"||Object.keys(parsed).length!==2||
+          typeof parsed.revision!=="string"||parsed.revision.length!==36||
+          !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(parsed.revision)||
+          (parsed.cursor!==null&&!validDueSmsCursor(parsed.cursor,Date.now())))return result("unavailable");
+        previous=raw;
+        after=parsed.cursor===null?null:{dueAtMs:parsed.cursor.dueAtMs,requestId:parsed.cursor.requestId};
+      }
     }
-    const pass=await admitDueCustomSmsBatch(env,limit,stillAuthorized,after);
-    queued=pass.queued;notEligible=pass.notEligible;
-    if(pass.status!=="complete")return result(pass.status);
-    if(!heldSmsBindingCurrent(env,db,root)||!await isSmsModuleEnabled(db)||!heldSmsBindingCurrent(env,db,root))return result("unavailable");
-    // Empty/end-to-end sweeps need no cursor write if already at the start.
-    if(after===null&&pass.nextCursor===null)return result("complete");
-    const next=JSON.stringify({revision:crypto.randomUUID(),cursor:pass.nextCursor});
-    const statement=previous===null?
-      db.prepare("INSERT INTO scheduled_custom_sms_admission_cursor(tenant_id,state_json) SELECT ?,? WHERE EXISTS(SELECT 1 FROM settings WHERE key='sms_module_enabled' AND value='1') ON CONFLICT(tenant_id) DO NOTHING").bind(tenant,next):
-      db.prepare("UPDATE scheduled_custom_sms_admission_cursor SET state_json=? WHERE tenant_id=? AND state_json=? AND EXISTS(SELECT 1 FROM settings WHERE key='sms_module_enabled' AND value='1')").bind(next,tenant,previous);
-    writeStarted=true;
+    if(!current())return result("unavailable");
+    passStarted=true;
+    const {status,nextCursor,...observed}=await runPass(after);
+    counts=observed as unknown as T;
+    if(status!=="complete")return result(status);
+    if(!current()||!await isSmsModuleEnabled(db)||!current())return result("unavailable");
+    if(after===null&&nextCursor===null)return result("complete");
+    if(nextCursor!==null&&!validDueSmsCursor(nextCursor,Date.now()))return result("unknown");
+    const next=JSON.stringify({revision:crypto.randomUUID(),cursor:nextCursor});
+    const enabled="EXISTS(SELECT 1 FROM settings WHERE key='sms_module_enabled' AND value='1')";
+    const statement=previous!==null?
+      db.prepare(`UPDATE scheduled_custom_sms_admission_cursor SET ${column}=? WHERE tenant_id=? AND ${column}=? AND ${enabled}`).bind(next,tenant,previous):
+      column==="state_json"?
+        db.prepare(`INSERT INTO scheduled_custom_sms_admission_cursor(tenant_id,state_json) SELECT ?,? WHERE ${enabled} ON CONFLICT(tenant_id) DO NOTHING`).bind(tenant,next):
+        db.prepare(`INSERT INTO scheduled_custom_sms_admission_cursor(tenant_id,state_json,delivery_state_json) SELECT ?,?,? WHERE ${enabled} ON CONFLICT(tenant_id) DO UPDATE SET delivery_state_json=excluded.delivery_state_json WHERE scheduled_custom_sms_admission_cursor.delivery_state_json IS NULL`).bind(tenant,JSON.stringify({revision:crypto.randomUUID(),cursor:null}),next);
     const saved=await statement.run();
-    if(!heldSmsBindingCurrent(env,db,root)||saved?.success!==true||!Number.isInteger(saved.meta?.changes)||![0,1].includes(saved.meta.changes))return result("unknown");
+    if(!current()||saved?.success!==true||!Number.isInteger(saved.meta?.changes)||![0,1].includes(saved.meta.changes))return result("unknown");
     return result(saved.meta.changes===1?"complete":"contended");
-  }catch{return result(writeStarted?"unknown":"unavailable");}
+  }catch{return result(passStarted?"unknown":"unavailable");}
+}
+
+/** Dormant persisted continuation for held admission, NOT a dispatcher. */
+export async function admitDueCustomSmsPersisted(
+  env:HeldSmsEnv,limit:number,stillAuthorized:(review:HeldSmsReview)=>Promise<boolean>
+):Promise<{status:"complete"|"unavailable"|"unknown"|"contended";queued:number;notEligible:number}>{
+  const db=env.DB,root=env.SMS_VAULT_ROOT_KEY,empty={queued:0,notEligible:0};
+  const current=()=>heldSmsBindingCurrent(env,db,root);
+  if(!current()||typeof root!=="string"||root.length!==64||!/^[a-f0-9]{64}$/i.test(root)||
+    !Number.isSafeInteger(limit)||limit<1||limit>25||typeof stillAuthorized!=="function")return {...empty,status:"unavailable"};
+  return persistDueSmsCursor(env,"state_json",current,empty,after=>admitDueCustomSmsBatch(env,limit,stillAuthorized,after));
+}
+
+/** Dormant delivery sweep continuation. No HTTP/cron caller is connected.
+ * A denied first page cannot indefinitely hide later queued items. A partial
+ * or uncertain pass never advances its cursor, and never authorizes replay.
+ */
+export async function dispatchDueCustomSmsPersisted(
+  env:HeldSmsEnv,ctx:SmsVaultContext,limit:number,stillAuthorized:(review:HeldSmsReview)=>Promise<boolean>
+):Promise<{status:"complete"|"unavailable"|"unknown"|"contended";accepted:number;unknownRecorded:number;notEligible:number}>{
+  const db=env.DB,root=env.SMS_VAULT_ROOT_KEY,empty={accepted:0,unknownRecorded:0,notEligible:0};
+  const current=()=>env.SMS_VAULT_LIVE_ENABLED==="1"&&heldSmsBindingCurrent(env,db,root)&&ctx.db===db&&ctx.tenantId==="owner_standalone"&&ctx.rootSecret===root;
+  if(!current()||typeof root!=="string"||root.length!==64||!/^[a-f0-9]{64}$/i.test(root)||
+    !Number.isSafeInteger(limit)||limit<1||limit>5||typeof stillAuthorized!=="function")return {...empty,status:"unavailable"};
+  return persistDueSmsCursor(env,"delivery_state_json",current,empty,after=>dispatchDueCustomSmsBatch(env,ctx,limit,stillAuthorized,after));
 }
 
 /** Dormant trusted-worker recovery primitive for a known uncertain reservation.
