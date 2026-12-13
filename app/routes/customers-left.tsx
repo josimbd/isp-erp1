@@ -1,14 +1,15 @@
 import {STAFF_CUSTOMER_SCOPE_SQL} from "../lib/customer-branch-scope.server";
 import {billingChoicesSql} from "../lib/configuration-options";
 import { UnifiedSearchBar } from "../components/UnifiedSearchBar";
-import { BillingReferenceActions, BillingReferenceQuickFilters, BillingReferenceFilterControls, billingReferenceWorkspaceAttrs } from "../components/BillingReferenceListFrame";
+import { BillingReferenceActions, BillingReferenceAddClient, BillingReferenceQuickFilters, BillingReferenceFilterControls, billingReferenceWorkspaceAttrs } from "../components/BillingReferenceListFrame";
 import { useUiLanguage } from "../lib/use-ui-language";
-import { Form, Link, useActionData, useLoaderData, useNavigation } from "react-router";
+import { Form, Link, useActionData, useLoaderData, useNavigate, useNavigation } from "react-router";
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 import { useState } from "react";
 import { getStaffSession, hasPermission, isSameOrigin, type AuthEnv } from "../lib/auth.server";
 
-const PAGE_SIZE=50;
+const PAGE_SIZES=[10,25,50,100,250,500,1000] as const;
+const DEFAULT_PAGE_SIZE=100;
 type FilterState={billing:string;q:string;zone:string;connection:string;clientType:string;packageId:string;protocol:string;from:string;to:string;assigned:string;recovery:string;recoveredBy:string};
 function safeDate(value:string){return /^\d{4}-\d{2}-\d{2}$/.test(value)?value:"";}
 function csvCell(value:unknown){let text=String(value??"");if(/^[\s\u0000-\u001f]*[=+@-]/.test(text))text="'"+text;return '"'+text.replaceAll('"','""')+'"';}
@@ -40,6 +41,8 @@ export async function loader({context,request}:LoaderFunctionArgs){
  const exportCsv=url.searchParams.get("format")==="csv";
  if(exportCsv&&!hasPermission(session,"customers.export"))throw new Response("Export permission required",{status:403});
  const page=Math.max(1,Math.floor(Number(url.searchParams.get("page"))||1));
+ const requestedPageSize=Number(url.searchParams.get("limit")||DEFAULT_PAGE_SIZE);
+ const pageSize=PAGE_SIZES.some(size=>size===requestedPageSize)?requestedPageSize:DEFAULT_PAGE_SIZE;
  const isHead=session.role==="admin"||session.role==="super_admin";
  if(!isHead)params.push(session.staffId);
  const accessWhere=where+(isHead?"":" AND "+STAFF_CUSTOMER_SCOPE_SQL);
@@ -53,9 +56,9 @@ export async function loader({context,request}:LoaderFunctionArgs){
   return new Response("\uFEFF"+lines.join("\r\n"),{headers:{"Content-Type":"text/csv; charset=utf-8","Content-Disposition":"attachment; filename=left-clients.csv","Cache-Control":"no-store"}});
  }
  const count=await db.prepare("SELECT COUNT(*) AS total "+base).bind(...params).first<any>();
- const total=Number(count?.total||0),totalPages=Math.max(1,Math.ceil(total/PAGE_SIZE)),currentPage=Math.min(page,totalPages);
+ const total=Number(count?.total||0),totalPages=Math.max(1,Math.ceil(total/pageSize)),currentPage=Math.min(page,totalPages);
  const [rows,zones,connections,clientTypes,protocols,packages,staff,billings]=await Promise.all([
-  db.prepare(select+" ORDER BY h.left_at DESC,h.id DESC LIMIT ? OFFSET ?").bind(...params,PAGE_SIZE,(currentPage-1)*PAGE_SIZE).all<any>(),
+  db.prepare(select+" ORDER BY h.left_at DESC,h.id DESC LIMIT ? OFFSET ?").bind(...params,pageSize,(currentPage-1)*pageSize).all<any>(),
   db.prepare("SELECT id,name FROM config_options WHERE category='zone' AND status='active' ORDER BY name").all(),
   db.prepare("SELECT name,name AS value FROM config_options WHERE category='connection-type' AND status='active' ORDER BY name").all(),
   db.prepare("SELECT name,name AS value FROM config_options WHERE category='client-type' AND status='active' ORDER BY name").all(),
@@ -64,7 +67,7 @@ export async function loader({context,request}:LoaderFunctionArgs){
   db.prepare("SELECT id,name,is_active FROM staff ORDER BY is_active DESC,name").all(),db.prepare(billingChoicesSql).all()
  ]);
  const canManage=session.role==="admin"||session.role==="super_admin"||hasPermission(session,"customers.update");
- return {billings:billings.results,rows:rows.results||[],filters,total,page:currentPage,totalPages,zones:zones.results||[],connections:connections.results||[],clientTypes:clientTypes.results||[],protocols:protocols.results||[],packages:packages.results||[],staff:staff.results||[],canManage,canExport:hasPermission(session,"customers.export")};
+ return {billings:billings.results,rows:rows.results||[],filters,total,page:currentPage,pageSize,totalPages,canCreateClient:hasPermission(session,"customers.create"),zones:zones.results||[],connections:connections.results||[],clientTypes:clientTypes.results||[],protocols:protocols.results||[],packages:packages.results||[],staff:staff.results||[],canManage,canExport:hasPermission(session,"customers.export")};
 }
 
 export async function action({context,request}:ActionFunctionArgs){
@@ -114,15 +117,15 @@ export default function CustomersLeftPage(){
  const {t}=useUiLanguage();
  const d=useLoaderData<typeof loader>();
  const actionData=useActionData<typeof action>() as {error?:string}|undefined;
- const navigation=useNavigation();
+ const navigation=useNavigation(),navigate=useNavigate();
  const [expandedCards,setExpandedCards]=useState<string[]>([]);
  const field:React.CSSProperties={padding:"8px 9px",border:"1px solid #cbd5e1",borderRadius:7,minWidth:0,width:"100%",background:"#fff"};
- const buildUrl=(extra:Record<string,string>)=>{const p=new URLSearchParams();for(const [k,v] of Object.entries({q:d.filters.q,zone:d.filters.zone,connection:d.filters.connection,client_type:d.filters.clientType,package:d.filters.packageId,protocol:d.filters.protocol,from:d.filters.from,to:d.filters.to,assigned:d.filters.assigned,recovery:d.filters.recovery,recovered_by:d.filters.recoveredBy,...extra}))if(v)p.set(k,v);return "/customers/left?"+p.toString();};
+ const buildUrl=(extra:Record<string,string>)=>{const p=new URLSearchParams();for(const [k,v] of Object.entries({q:d.filters.q,limit:String(d.pageSize),billing_status:d.filters.billing,zone:d.filters.zone,connection:d.filters.connection,client_type:d.filters.clientType,package:d.filters.packageId,protocol:d.filters.protocol,from:d.filters.from,to:d.filters.to,assigned:d.filters.assigned,recovery:d.filters.recovery,recovered_by:d.filters.recoveredBy,...extra}))if(v)p.set(k,v);return "/customers/left?"+p.toString();};
  const csvUrl=buildUrl({format:"csv"});
  const pageUrl=(n:number)=>buildUrl({page:String(n)});
  return <main data-billing-reference-list="left" {...billingReferenceWorkspaceAttrs("left")} className="left-clients" style={{maxWidth:1300,margin:"0 auto",color:"#173448"}}>
   <style>{`@media print{.left-no-print{display:none!important}.left-clients{max-width:none!important}.left-clients table{min-width:0!important;font-size:9px!important}.left-clients th,.left-clients td{padding:4px!important}}`}</style>
-  <header data-left-list-header style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:10,flexWrap:"wrap",marginBottom:14}}><div><div style={{fontSize:11,color:"#718096"}}>{t("JupiterBD ERP / Clients")}</div><h1 style={{fontSize:21,margin:"4px 0"}}>{t("Left Clients")}</h1><p style={{fontSize:12,color:"#64748b",margin:0}}>{d.total.toLocaleString("en-BD")} {t("records · recovery history is retained")}</p></div><BillingReferenceActions className="left-no-print">{d.canExport&&<a href={csvUrl} style={actionButton}>{t("Excel / CSV")}</a>}<button type="button" onClick={()=>window.print()} style={actionButton}>{t("PDF / Print")}</button><Link to="/customers" style={actionButton}>{t("Client List")}</Link></BillingReferenceActions></header>
+  <header data-left-list-header style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:10,flexWrap:"wrap",marginBottom:14}}><div><div style={{fontSize:11,color:"#718096"}}>{t("JupiterBD ERP / Clients")}</div><h1 style={{fontSize:21,margin:"4px 0"}}>{t("Left Clients")}</h1><p style={{fontSize:12,color:"#64748b",margin:0}}>{d.total.toLocaleString("en-BD")} {t("records · recovery history is retained")}</p></div><BillingReferenceActions className="left-no-print"><BillingReferenceAddClient allowed={d.canCreateClient} label={t("Add Client")}/>{d.canManage&&<a href="#left-assign-form" className="left-assign-jump">{t("Assign To Employee")}</a>}{d.canExport&&<a href={csvUrl} style={actionButton}>{t("Excel / CSV")}</a>}<button type="button" onClick={()=>window.print()} style={actionButton}>{t("PDF / Print")}</button></BillingReferenceActions></header>
   {actionData?.error&&<div role="alert" style={{padding:9,background:"#fff1f0",color:"#a33b35",borderRadius:7,marginBottom:10}}>{actionData.error}</div>}
   <section data-left-list-filters className="left-no-print billing-reference-left-filters" style={card}><BillingReferenceQuickFilters label={t("Left client quick filters")} className="left-reference-pills"><Link to={buildUrl({recovery:""})} aria-current={!d.filters.recovery?"page":undefined}>{t("All")}</Link><Link to={buildUrl({recovery:"nonrecovered"})} aria-current={d.filters.recovery==="nonrecovered"?"page":undefined}>{t("Not Recovered")}</Link><Link to={buildUrl({recovery:"recovered"})} aria-current={d.filters.recovery==="recovered"?"page":undefined}>{t("Recovered")}</Link></BillingReferenceQuickFilters><BillingReferenceFilterControls className="left-reference-filterbar"><Form method="get" style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(150px,1fr))",gap:8,alignItems:"end"}}>
    <label style={label}>{t("Search")}<UnifiedSearchBar name="q" defaultValue={d.filters.q} placeholder={t("Name, phone, code or PPPoE")} /></label>
@@ -144,7 +147,7 @@ export default function CustomersLeftPage(){
     {d.canManage&&<td style={td} data-left-field="select"><input form="left-assign-form" type="checkbox" disabled={!r.history_id} name="history_ids" aria-label={`Select left client ${r.customer_id}`} value={r.history_id}/></td>}
     <td style={td} data-left-field="code">{r.client_code||"—"}</td><td style={td} data-left-field="username" data-left-detail="true" data-left-label={t("ID / PPPoE")}>{r.username||"—"}<small style={{display:"block",color:"#64748b"}}>#{r.customer_id}</small></td><td style={td} data-left-field="name"><span className="left-card-avatar" aria-hidden="true">{String(r.name||"?").trim().split(/\s+/u).slice(0,2).map((word:string)=>Array.from(word)[0]).join("")}</span><Link to={`/customers/${r.customer_id}`}>{r.name}</Link></td><td style={td} data-left-field="phone" data-left-detail="true" data-left-label={t("Mobile")}>{r.phone||"—"}</td><td style={td} data-left-field="zone" data-left-detail="true" data-left-label={t("Zone / Sub Zone")}>{[r.zone_name,r.sub_zone_name,r.box_name].filter(Boolean).join(" / ")||"—"}</td><td style={td} data-left-field="connection" data-left-detail="true" data-left-label={t("Connection")}>{r.connection_type||"—"}</td><td style={td} data-left-field="clientType" data-left-detail="true" data-left-label={t("Client Type")}>{r.client_type||"—"}</td><td style={td} data-left-field="package">{r.package_name||"—"}{r.speed_mbps?` / ${r.speed_mbps} Mbps`:""}</td><td style={td} data-left-field="monthly" data-left-detail="true" data-left-label={t("M. Bill")}>৳{Number(r.monthly_bill||0).toLocaleString("en-BD")}</td><td style={td} data-left-field="balance">৳{Number(r.balance||0).toLocaleString("en-BD")}</td><td style={td} data-left-field="server" data-left-detail="true" data-left-label={t("Server")}>{r.server_name||"—"}</td><td style={td} data-left-field="billing">{r.billing_status||"—"}</td><td style={td} data-left-field="date">{String(r.left_at||"").slice(0,10)}</td><td style={td} data-left-field="recovery" data-left-detail="true" data-left-label={t("Recovery")}>{!r.history_id?"—":r.recovery_status==="recovered"?"Recovered":"Not Recovered"}</td><td style={td} data-left-field="assigned" data-left-detail="true" data-left-label={t("Assigned")}>{r.assigned_name||"—"}</td><td style={td} data-left-field="recovered" data-left-detail="true" data-left-label={t("Recovered By")}>{r.recovered_by_name||"—"}</td><td style={td} data-left-field="action"><button type="button" className="left-card-toggle" aria-label={t("Details")+" · "+r.name} aria-expanded={expandedCards.includes(String(r.history_id??("billing-"+r.customer_id)))} onClick={()=>{const key=String(r.history_id??("billing-"+r.customer_id));setExpandedCards(ids=>ids.includes(key)?ids.filter(id=>id!==key):[...ids,key]);}}>⋯</button>{r.recovery_status==="nonrecovered"&&d.canManage?<Form method="post" onSubmit={e=>{if(!window.confirm(t("Mark this customer recovered and return it to Active status?")))e.preventDefault();}}><input type="hidden" name="intent" value="recover"/><input type="hidden" name="history_id" value={r.history_id}/><button style={actionButton}>{t("Recover")}</button></Form>:"—"}</td>
    </tr>)}{!d.rows.length&&<tr><td style={{...td,textAlign:"center",padding:24}} colSpan={d.canManage?18:17}>{t("No left-client records match these filters.")}</td></tr>}</tbody></table></div>
-   <footer className="left-no-print" style={{padding:12,display:"flex",justifyContent:"space-between",gap:8,alignItems:"center",flexWrap:"wrap",fontSize:12,color:"#64748b"}}><span>{t("Showing")} {d.total?((d.page-1)*PAGE_SIZE+1):0}–{Math.min(d.page*PAGE_SIZE,d.total)} {t("of")} {d.total}</span><span style={{display:"flex",gap:8}}><Link aria-disabled={d.page<=1} to={pageUrl(Math.max(1,d.page-1))} style={actionButton}>{t("Previous")}</Link><span style={{padding:8}}>{d.page} / {d.totalPages}</span><Link aria-disabled={d.page>=d.totalPages} to={pageUrl(Math.min(d.totalPages,d.page+1))} style={actionButton}>{t("Next")}</Link></span></footer>
+   <footer className="left-no-print" style={{padding:12,display:"flex",justifyContent:"space-between",gap:8,alignItems:"center",flexWrap:"wrap",fontSize:12,color:"#64748b"}}><span>{t("Showing")} {d.total?((d.page-1)*d.pageSize+1):0}–{Math.min(d.page*d.pageSize,d.total)} {t("of")} {d.total}</span><span style={{display:"flex",gap:8}}><Link aria-disabled={d.page<=1} to={pageUrl(Math.max(1,d.page-1))} style={actionButton}>{t("Previous")}</Link><span style={{padding:8}}>{d.page} / {d.totalPages}</span><Link aria-disabled={d.page>=d.totalPages} to={pageUrl(Math.min(d.totalPages,d.page+1))} style={actionButton}>{t("Next")}</Link></span></footer>
   </section>
  </main>;
 }
