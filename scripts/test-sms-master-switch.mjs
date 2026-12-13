@@ -261,6 +261,7 @@ console.log("PASS: vault rejects malformed recipient/message before credential r
 }
 
 // A vault rotation/removal while preparing a request must fail closed.
+const vaultDispatchFenceQuery="SELECT value FROM settings WHERE key=? AND EXISTS(SELECT 1 FROM settings WHERE key=? AND value='1')";
 {
   vaultEnabled=true;
   const original={encrypted_credentials:"synthetic",encryption_iv:"synthetic"};
@@ -268,14 +269,14 @@ console.log("PASS: vault rejects malformed recipient/message before credential r
     let reads=0;
     const previous=vaultRequests.length;
     const ctx={...vaultCtx,db:{prepare(query){
-      assert.equal(query,"SELECT value FROM settings WHERE key=?");
-      return {bind(key){assert.equal(key,"sms_vault:fixture:android_sim_gateway");return this;},
+      assert.equal(query,reads===0?"SELECT value FROM settings WHERE key=?":vaultDispatchFenceQuery);
+      return {bind(...keys){assert.deepEqual(keys,reads===0?["sms_vault:fixture:android_sim_gateway"]:["sms_vault:fixture:android_sim_gateway","sms_module_enabled"]);return this;},
         async first(){
           if(++reads===1)return {value:JSON.stringify(original)};
           if(mode==="removed")return null;
           if(mode==="invalid")return {value:"malformed"};
           if(mode==="read-error")throw Error("Synthetic read failure");
-          if(mode==="off")vaultEnabled=false;
+          if(mode==="off"){vaultEnabled=false;return null;}
           return {value:JSON.stringify({...original,...(mode==="ciphertext"?{encrypted_credentials:"changed"}:mode==="iv"?{encryption_iv:"changed"}:{})})};
         }};
     }}};
@@ -290,6 +291,57 @@ console.log("PASS: vault rejects malformed recipient/message before credential r
 }
 
 
+// The final switch read used to follow the vault comparison. Rotate/remove
+// the exact vault row during that read, and revoke the switch immediately
+// before the last credential query. Real SQLite enforces the combined fence.
+{
+  const provider="android_sim_gateway",vaultKey="sms_vault:fixture:"+provider;
+  for(const mode of ["unchanged","rotate","same-cipher-new-save","remove","wrong-tenant","off-before-final","missing-switch"]){
+    const fixture=new DatabaseSync(":memory:");
+    fixture.exec("CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT)");
+    const set=(k,v)=>fixture.prepare("INSERT OR REPLACE INTO settings VALUES(?,?)").run(k,v);
+    const original={encrypted_credentials:"fixture",encryption_iv:"fixture",save_id:"first"};
+    set("sms_module_enabled","1");set(vaultKey,JSON.stringify(original));
+    let checks=0,reads=0,requests=0;
+    const localDb={prepare(query){
+      const stmt=fixture.prepare(query);let args=[];
+      return {bind(...values){args=values;return this;},async first(){
+        if(args[0]===vaultKey&&++reads===2){
+          if(mode==="off-before-final")set("sms_module_enabled","0");
+          if(mode==="missing-switch")fixture.prepare("DELETE FROM settings WHERE key=?").run("sms_module_enabled");
+        }
+        return stmt.get(...args)??null;
+      }};
+    }};
+    const adapter=load("app/lib/sms-vault.server.ts",{
+      require(name){
+        if(name==="./sms")return {...shared,isSmsModuleEnabled:async(d)=>{
+          const enabled=await shared.isSmsModuleEnabled(d);
+          if(++checks===2){
+            if(mode==="rotate")set(vaultKey,JSON.stringify({...original,encrypted_credentials:"rotated",save_id:"second"}));
+            if(mode==="same-cipher-new-save")set(vaultKey,JSON.stringify({...original,save_id:"second"}));
+            if(mode==="remove"||mode==="wrong-tenant")fixture.prepare("DELETE FROM settings WHERE key=?").run(vaultKey);
+            if(mode==="wrong-tenant")set("sms_vault:other:"+provider,JSON.stringify(original));
+          }
+          return enabled;
+        }};
+        if(name==="./payment-merchant-vault.server")return {decryptMerchant:async()=>({apiKey:"synthetic-key",senderId:"FIXTURE"})};
+        throw Error("Unexpected module "+name);
+      },
+      Headers,URLSearchParams,btoa,
+      fetch:async()=>{requests++;return {ok:true,json:async()=>({accepted:true,message_id:"fixture"})};}
+    });
+    const ctx={...vaultCtx,db:localDb};
+    const result=await adapter.sendSmsViaVault(ctx,provider,"01700000000","fixture","final-fence");
+    assert.equal(result.success,mode==="unchanged",mode);
+    assert.equal(requests,mode==="unchanged"?1:0,mode);
+    assert.equal(reads,2,mode);
+    if(mode==="off-before-final"||mode==="missing-switch")assert.equal(result.skipped,true,mode);
+    fixture.close();
+  }
+  console.log("PASS: exact tenant vault row and persisted SMS switch checked together before immediate dispatch; no stale credential, synthetic fetch only.");
+}
+
 // Immediate vault dispatch must retain the same trusted installation and
 // endpoint throughout preparation. No provider I/O after a changed context.
 {
@@ -301,8 +353,8 @@ console.log("PASS: vault rejects malformed recipient/message before credential r
   for(const [phase,change] of scenarios){
     let reads=0,checks=0,requests=0;
     const originalDb={prepare(query){
-      assert.equal(query,"SELECT value FROM settings WHERE key=?");
-      return {bind(key){assert.equal(key,"sms_vault:fixture:android_sim_gateway");return this;},
+      assert.equal(query,reads===0?"SELECT value FROM settings WHERE key=?":vaultDispatchFenceQuery);
+      return {bind(...keys){assert.deepEqual(keys,reads===0?["sms_vault:fixture:android_sim_gateway"]:["sms_vault:fixture:android_sim_gateway","sms_module_enabled"]);return this;},
         async first(){mutate(++reads===1?"first":"second");
           return {value:JSON.stringify({encrypted_credentials:"synthetic",encryption_iv:"synthetic"})};}};
     }};

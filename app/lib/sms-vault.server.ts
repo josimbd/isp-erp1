@@ -38,8 +38,12 @@ function parseSmsVaultEnvelope(value:string):SmsVaultEnvelope{
     typeof envelope.encrypted_credentials!=="string"||typeof envelope.encryption_iv!=="string")throw new Error("Invalid SMS vault envelope");
   return {encrypted_credentials:envelope.encrypted_credentials,encryption_iv:envelope.encryption_iv};
 }
-async function readSmsVaultValue(ctx:SmsVaultContext,provider:SmsGatewayProvider):Promise<string|null>{
-  const row=await ctx.db.prepare("SELECT value FROM settings WHERE key=?").bind(smsVaultKey(ctx,provider)).first<{value:string}>();
+async function readSmsVaultValue(ctx:SmsVaultContext,provider:SmsGatewayProvider,requireEnabled=false):Promise<string|null>{
+  const key=smsVaultKey(ctx,provider);
+  const statement=requireEnabled
+    ?ctx.db.prepare("SELECT value FROM settings WHERE key=? AND EXISTS(SELECT 1 FROM settings WHERE key=? AND value='1')").bind(key,SMS_MODULE_SETTING)
+    :ctx.db.prepare("SELECT value FROM settings WHERE key=?").bind(key);
+  const row=await statement.first<{value:string}>();
   if(row===null)return null;
   if(!row||typeof row.value!=="string")throw new Error("SMS vault read unavailable");
   return row.value;
@@ -311,23 +315,30 @@ export async function sendSmsViaVault(ctx:SmsVaultContext,provider:SmsGatewayPro
   if(/^01[3-9]\d{8}$/.test(to))to="88"+to;
   try{
     if(provider==="telegram_bot"||provider==="viber")return {success:false,error:"Verified recipient mapping required"};
-    const envelope=await readSmsVaultEnvelope(pinned,provider);
+    const value=await readSmsVaultValue(pinned,provider);
     if(!contextCurrent())return contextChanged;
-    if(!envelope)throw new Error("SMS gateway not configured");
-    const credentials=await openSmsGatewayCredentials(pinned,provider,envelope);
+    if(value===null)throw new Error("SMS gateway not configured");
+    const credentials=await openSmsGatewayCredentials(pinned,provider,parseSmsVaultEnvelope(value));
     if(!contextCurrent())return contextChanged;
     const request=makeSmsGatewayRequest(pinned,provider,credentials,to,message);
     if(notificationId!==undefined && (provider==="android_sim_gateway"||provider==="whatsapp_qr_api")){
       request.init.headers.set("Idempotency-Key",notificationId);
     }
-    // Do not submit using credentials that were rotated or removed during
-    // decryption/request preparation. This cannot recall an in-flight request.
-    const current=await readSmsVaultEnvelope(pinned,provider);
-    if(!contextCurrent())return contextChanged;
-    if(!current||current.encrypted_credentials!==envelope.encrypted_credentials||current.encryption_iv!==envelope.encryption_iv)
-      return {success:false,error:"SMS gateway credentials changed"};
+    // The final database snapshot must fence BOTH the persisted switch and
+    // the entire original vault row (including its save receipt). Otherwise
+    // rotation/removal during a subsequent switch read can use retired data.
+    // No await after a successful final fence until provider I/O begins.
     if(!await isSmsModuleEnabled(pinned.db))return SMS_DISABLED_RESULT;
     if(!contextCurrent())return contextChanged;
+    const current=await readSmsVaultValue(pinned,provider,true);
+    if(!contextCurrent())return contextChanged;
+    if(current===null){
+      // Classify an OFF denial only. This branch never reaches fetch.
+      const enabled=await isSmsModuleEnabled(pinned.db);
+      if(!contextCurrent())return contextChanged;
+      if(!enabled)return SMS_DISABLED_RESULT;
+    }
+    if(current!==value)return {success:false,error:"SMS gateway credentials changed"};
     const response=await fetch(request.url.href,request.init);
     if(!response.ok)return {success:false,error:"Gateway HTTP "+response.status};
     const data:unknown=await response.json();
