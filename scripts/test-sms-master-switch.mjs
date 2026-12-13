@@ -3285,6 +3285,17 @@ for(const value of [null,17,"++8801700000000","01700000000\n","123","+0170000000
   assert.equal(await admit({requestId:make(32)}),"conflict");
   assert.equal(fixture.prepare("SELECT COUNT(*) AS n FROM scheduled_custom_sms WHERE status<>'held'").get().n,0);
   assert.match(read("app/routes/api.sms-send.tsx"),/Scheduled custom SMS requires the durable background dispatcher/);
+  // Apply the additive receipt migration to existing rows before review
+  // so admission, reservation and recovery all require absent receipt evidence.
+  const beforeReceiptMigration=fixture.prepare("SELECT * FROM scheduled_custom_sms ORDER BY tenant_id,request_id").all();
+  fixture.exec(read("migrations/2026-12-11-scheduled-sms-receipt-fingerprint.sql"));
+  const afterReceiptMigration=fixture.prepare("SELECT * FROM scheduled_custom_sms ORDER BY tenant_id,request_id").all();
+  assert.equal(afterReceiptMigration.length,beforeReceiptMigration.length);
+  for(const [i,row] of afterReceiptMigration.entries()){
+    const {provider_receipt_fingerprint,...previous}=row;
+    assert.equal(provider_receipt_fingerprint,null);
+    assert.deepEqual(previous,{...beforeReceiptMigration[i]});
+  }
   // Worker-side due review never claims, sends or exposes a payload through HTTP.
   const due=make(90), dueAt=Date.now()-1000, authorizedAt=dueAt-120000;
   const sealed=await merchant.encryptMerchant({phone:input.phone,message:input.message,provider:""},
@@ -3483,17 +3494,6 @@ for(const value of [null,17,"++8801700000000","01700000000\n","123","+0170000000
   insertDiscovery("owner_standalone","malformed",999,"held");
   assert.equal(await discover(),null);
   assert.equal(writes,discoveryWrites);
-  // Apply the additive receipt migration to existing rows before recovery
-  // so both recovery paths can require the absence of receipt evidence.
-  const beforeReceiptMigration=fixture.prepare("SELECT * FROM scheduled_custom_sms ORDER BY tenant_id,request_id").all();
-  fixture.exec(read("migrations/2026-12-11-scheduled-sms-receipt-fingerprint.sql"));
-  const afterReceiptMigration=fixture.prepare("SELECT * FROM scheduled_custom_sms ORDER BY tenant_id,request_id").all();
-  assert.equal(afterReceiptMigration.length,beforeReceiptMigration.length);
-  for(const [i,row] of afterReceiptMigration.entries()){
-    const {provider_receipt_fingerprint,...previous}=row;
-    assert.equal(provider_receipt_fingerprint,null);
-    assert.deepEqual(previous,{...beforeReceiptMigration[i]});
-  }
   // Quarantine a known uncertain reservation even if the master switch is off.
   // No acceptance, requeue, provider call, or cross-tenant change is possible.
   const quarantine=(id,policy=env)=>vault.quarantineReservedCustomSms(policy,id);
@@ -3929,7 +3929,7 @@ for(const value of [null,17,"++8801700000000","01700000000\n","123","+0170000000
   console.log("PASS: dormant durable held admission cursor, restart, CAS contention, malformed state, switch and uncertain item receipt; no dispatch.");
   // Synthetic response reconciliation: no provider calls, and no acceptance
   // from an unowned, ambiguous or replayed reservation. The additive receipt
-  // migration was exercised earlier against existing rows.
+  // migration was exercised earlier against existing rows before due review.
   assert.equal(state(durableA),"queued");
   assert.equal(fixture.prepare("SELECT count(*) AS n FROM scheduled_custom_sms WHERE provider_receipt_fingerprint IS NOT NULL").get().n,0);
   fixture.exec("DELETE FROM scheduled_custom_sms");
@@ -4322,6 +4322,26 @@ for(const value of [null,17,"++8801700000000","01700000000\n","123","+0170000000
   assert.equal(state(knownRecovery.id,"other"),"sending");
   assert.equal(await quarantine(knownRecovery.id),"not_eligible");
   fixture.exec("UPDATE settings SET value='1'");
+  // Imported/inconsistent receipt-bearing held or queued rows must not
+  // expose plaintext to the review callback or progress to a sending claim.
+  // Recheck the same receipt fence in the write, not only at preflight.
+  for(const [n,from,late] of [[301,"held",false],[302,"queued",false],[303,"held",true],[304,"queued",true]]){
+    const id=from==="held"?await seedDue(n):await prepareQueued(n);
+    const fingerprint=n.toString(16).padStart(64,"0");
+    const markReceipt=()=>fixture.prepare("UPDATE scheduled_custom_sms SET provider_receipt_fingerprint=? WHERE tenant_id='owner_standalone' AND request_id=?").run(fingerprint,id);
+    let reviewed=0;
+    if(late)beforeRun=markReceipt;
+    else markReceipt();
+    try{
+      const change=from==="held"?queue:reserve;
+      assert.equal(await change(id,env,async()=>{reviewed++;return true;}),"not_eligible");
+    }finally{beforeRun=()=>{};}
+    assert.equal(reviewed,late?1:0);
+    assert.equal(state(id),from);
+    assert.equal(fingerprintOf(id),fingerprint);
+    assert.equal(ageOf(id),null);
+  }
+  console.log("PASS: receipt-bearing held/queued rows denied at review and atomic admission/reservation; no dispatch.");
   console.log("PASS: dormant bounded stale reservation quarantine, OFF recovery, legacy undated protection, tenant isolation, late receipt and ambiguous result; no dispatch.");
   fixture.close();
   console.log("PASS: candidate held scheduled SMS storage, encrypted metadata binding, OFF/revocation/contact races, one-shot receipts and quota; no dispatch.");

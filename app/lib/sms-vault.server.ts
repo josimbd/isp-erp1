@@ -514,7 +514,9 @@ async function readDueHeldCustomSms(env:HeldSmsEnv,requestId:string,stillAuthori
       FROM scheduled_custom_sms q JOIN customers c ON c.id=q.customer_id JOIN staff s ON s.id=q.staff_id
       LEFT JOIN hrm_staff_account_controls a ON a.staff_id=s.id
       WHERE q.tenant_id=? AND q.request_id=? AND q.status=? AND q.due_at_ms<=?
-      ${expectedReservation?"AND q.reserved_at_ms=? AND q.provider_receipt_fingerprint IS NULL":""}
+      -- Receipt evidence is terminal for admission as well as dispatch.
+      AND q.provider_receipt_fingerprint IS NULL
+      ${expectedReservation?"AND q.reserved_at_ms=?":""}
       ${gatewayFence?"AND EXISTS(SELECT 1 FROM settings gateway WHERE gateway.key=? AND gateway.value=?)":""}
       -- Legacy/imported case aliases must not authorize a second reservation.
       AND NOT EXISTS(SELECT 1 FROM scheduled_custom_sms other WHERE other.tenant_id=q.tenant_id AND other.request_id=q.request_id COLLATE NOCASE AND other.request_id<>q.request_id)
@@ -593,6 +595,7 @@ async function transitionDueCustomSms(env:HeldSmsEnv,requestId:string,stillAutho
     const reservedAtMs=from==="queued"?Date.now():null;
     const result=await db.prepare(`UPDATE scheduled_custom_sms SET status=?,reserved_at_ms=?
       WHERE tenant_id=? AND request_id=? AND status=? AND reserved_at_ms IS NULL
+      AND provider_receipt_fingerprint IS NULL
       AND NOT EXISTS(SELECT 1 FROM scheduled_custom_sms other WHERE other.tenant_id=scheduled_custom_sms.tenant_id AND other.request_id=scheduled_custom_sms.request_id COLLATE NOCASE AND other.request_id<>scheduled_custom_sms.request_id)
       AND customer_id=? AND staff_id=? AND due_at_ms=? AND authorized_at_ms=?
       AND encrypted_credentials=? AND encryption_iv=? AND due_at_ms<=?
