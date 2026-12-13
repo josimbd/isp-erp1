@@ -1,12 +1,24 @@
 import assert from "node:assert/strict";
-import {defaultStorageRoutingDraft,parseStorageRoutingRules,destinationAllowed} from "../app/lib/storage-routing-draft.server.ts";
+import {readFileSync} from "node:fs";
+import {runInNewContext} from "node:vm";
+import {DatabaseSync} from "node:sqlite";
+import ts from "typescript";
+const exports={};
+const compiled=ts.transpileModule(readFileSync("app/lib/storage-routing-draft.server.ts","utf8"),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022},reportDiagnostics:true});
+assert.deepEqual(compiled.diagnostics.filter(d=>d.category===ts.DiagnosticCategory.Error),[]);
+runInNewContext(compiled.outputText,{exports,require:id=>{
+ if(id==="./installation-identity.server")return {installationTenant:async env=>env.tenant};
+ throw Error("Unexpected dependency: "+id);
+},crypto,Request,TextDecoder,TextEncoder});
+const {defaultStorageRoutingDraft,parseStorageRoutingRules,destinationAllowed,loadStorageRoutingDraft,saveStorageRoutingDraft,parseStorageRoutingRequest}=exports;
+const json=v=>JSON.parse(JSON.stringify(v));
 const catalog=[{id:"cf:d1",label:"D1",kind:"cloudflare",online:null},{id:"cf:r2",label:"R2",kind:"cloudflare",online:null},{id:"collector:node-1",label:"Node",kind:"collector",online:true},{id:"log:node-2",label:"Log",kind:"log",online:false}];
 const fresh=()=>defaultStorageRoutingDraft().rules;
-let r=fresh();assert.deepEqual(parseStorageRoutingRules(r,catalog),r);
+let r=fresh();assert.deepEqual(json(parseStorageRoutingRules(r,catalog)),json(r));
 r.ping={enabled:true,mode:"failover",destinations:["collector:node-1","cf:d1"]};
 r.graph={enabled:true,mode:"mirror",destinations:["cf:r2","collector:node-1"]};
 r.btrc={enabled:true,mode:"mirror",destinations:["log:node-2"]};
-assert.deepEqual(parseStorageRoutingRules(r,catalog),r);
+assert.deepEqual(json(parseStorageRoutingRules(r,catalog)),json(r));
 assert.equal(destinationAllowed("ping",catalog[3]),false);
 for(const bad of [
  {...fresh(),ping:{enabled:true,mode:"failover",destinations:[]}},
@@ -19,3 +31,31 @@ for(const bad of [
  {...fresh(),billing:{enabled:false,mode:"mirror",destinations:[]}},
 ])assert.throws(()=>parseStorageRoutingRules(bad,catalog));
 console.log("Storage routing draft validation PASS");
+
+const sql=new DatabaseSync(":memory:");
+sql.exec(`CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT,updated_at TEXT);
+CREATE TABLE collector_hosts(tenant_id TEXT,id TEXT,name TEXT,enabled INTEGER,token_hash TEXT,last_seen_at TEXT);
+CREATE TABLE tenant_log_servers(tenant_id TEXT,id TEXT,server_name TEXT,pairing_token_digest TEXT,status TEXT,last_heartbeat_at TEXT);
+CREATE TABLE erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,after_json);
+INSERT INTO collector_hosts VALUES('isp-a','node-a','Node A',1,'fixture',CURRENT_TIMESTAMP),('isp-b','node-b','Node B',1,'fixture',CURRENT_TIMESTAMP);
+INSERT INTO tenant_log_servers VALUES('isp-a','log-a','Log A','fixture','online',CURRENT_TIMESTAMP);
+`);
+const db={prepare(query){const statement=sql.prepare(query);let args=[];return{bind(...values){args=values;return this;},async first(){return statement.get(...args)??null;},async all(){return {results:statement.all(...args)};},async run(){const result=statement.run(...args);return {success:true,meta:{changes:Number(result.changes)}};}};},async batch(items){sql.exec("BEGIN");try{const results=[];for(const item of items)results.push(await item.run());sql.exec("COMMIT");return results;}catch(error){sql.exec("ROLLBACK");throw error;}}};
+const env={DB:db,tenant:"isp-a"};
+const initial=await loadStorageRoutingDraft(env);
+assert.equal(initial.applied,false);assert.equal(initial.draft.revision,null);
+assert.ok(initial.destinations.some(d=>d.id==="collector:node-a"));assert.ok(!initial.destinations.some(d=>d.id==="collector:node-b"));
+const rules=fresh();rules.ping={enabled:true,mode:"failover",destinations:["collector:node-a","cf:d1"]};
+const saved=await saveStorageRoutingDraft(env,9,{revision:null,rules});
+assert.equal(saved.success,true);assert.equal(saved.applied,false);
+assert.deepEqual(json((await loadStorageRoutingDraft(env)).draft),json(saved.draft));
+assert.equal(sql.prepare("SELECT count(*) AS n FROM erp_audit_logs").get().n,1);
+assert.equal((await saveStorageRoutingDraft(env,9,{revision:null,rules})).conflict,true);
+const denied=fresh();denied.ping={enabled:true,mode:"mirror",destinations:["collector:node-b"]};
+await assert.rejects(()=>saveStorageRoutingDraft(env,9,{revision:saved.draft.revision,rules:denied}));
+assert.equal((await loadStorageRoutingDraft({...env,tenant:"isp-b"})).draft.revision,null);
+assert.equal(sql.prepare("SELECT count(*) AS n FROM erp_audit_logs").get().n,1);
+const request=new Request("https://erp.invalid/storage-governance",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({revision:null,rules})});
+assert.deepEqual(json(await parseStorageRoutingRequest(request)),json({revision:null,rules}));
+await assert.rejects(()=>parseStorageRoutingRequest(new Request("https://erp.invalid/storage-governance",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({revision:null,rules,tenant:"isp-b"})})));
+console.log("PASS persisted draft, isolated destination catalog, atomic audit, stale revision and bounded request checks; no live writer activation.");
