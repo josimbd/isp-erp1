@@ -1,5 +1,6 @@
 """Apply only the installed, reviewed migrations for the qualified Oracle release."""
 from contextlib import closing
+from itertools import zip_longest
 import datetime
 import hashlib
 import http.client
@@ -59,7 +60,10 @@ class D1:
     def call(self, method, endpoint, body=None):
         path = "/client/v4/accounts/" + self.cfg["account"] + "/d1/database/" + database + endpoint
         with closing(http.client.HTTPSConnection("api.cloudflare.com", timeout=90)) as conn:
-            conn.request(method, path, json.dumps(body) if body is not None else None,
+            # UTF-8 keeps the bilingual seed batch compact; the same reviewed
+            # statements and their ledger writes still form one transaction.
+            payload=json.dumps(body,ensure_ascii=False,separators=(",",":")).encode("utf-8") if body is not None else None
+            conn.request(method, path, payload,
                          {"Authorization": "Bearer " + self.cfg["d1_token"], "Content-Type": "application/json"})
             response = conn.getresponse()
             if response.status in (401, 403):
@@ -72,7 +76,7 @@ class D1:
             return data["result"]
 
     def execute(self, sql, params=()):
-        # The release planner only reads SQLite metadata and the migration ledger.
+        # Read the schema, ledger and immutable installation-template checks.
         reply = self.call("POST", "/raw", {"sql": sql, "params": list(params)})[0]
         if not reply["success"]:
             raise RuntimeError("D1 schema read failed")
@@ -100,6 +104,28 @@ def record(path, data):
             os.fsync(fd)
         finally:
             os.close(fd)
+
+
+def verify_studio_records(original, migrated):
+    """Stream original tenant and record data through the offline rehearsal gate."""
+    keys = {
+        "studio_tenant": "tenant_id",
+        "studio_item": "tenant_id,kind,id",
+        "studio_change": "tenant_id,revision",
+        "studio_metadata": "tenant_id,entity,record_id",
+        "erp_page_table_columns": "tenant_id,page_key,column_key",
+    }
+    with closing(sqlite3.connect(original.resolve().as_uri() + "?mode=ro", uri=True)) as prior:
+        for table, order in keys.items():
+            existed = prior.execute("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?", (table,)).fetchone()
+            if not existed:
+                created = migrated.execute("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?", (table,)).fetchone()
+                if created and migrated.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone():
+                    raise ValueError("Unexpected tenant data created in rehearsal: " + table)
+                continue
+            query = f"SELECT * FROM {table} ORDER BY {order}"
+            if any(before != after for before, after in zip_longest(prior.execute(query), migrated.execute(query))):
+                raise ValueError("Studio tenant data changed in rehearsal: " + table)
 
 
 def backup(db, state, credentials, sha, expected):
@@ -146,6 +172,7 @@ def backup(db, state, credentials, sha, expected):
                         cx.execute(stmt)
             if planner.plan(cx) or cx.execute("PRAGMA integrity_check").fetchall() != [("ok",)] or cx.execute("PRAGMA foreign_key_check").fetchone():
                 raise ValueError("Migration rehearsal failed postflight")
+            verify_studio_records(original, cx)
         receipt = {"release": sha, "database": database, "export_bookmark": bookmark, "sql_sha256": digest,
                    "ciphertext_sha256": vault.hash_file(encrypted), "restore": proof,
                    "plan_sha256": hashlib.sha256("\n".join(expected).encode()).hexdigest()}
@@ -183,7 +210,8 @@ def migrate(db, state, credentials, sha):
     if not isinstance(bookmark, str) or not bookmark.strip():
         raise ValueError("Missing pre-DDL Time Travel bookmark")
     check_revision(sha)
-    intent = {"release": sha, "database": database, "snapshot": snapshot, "pre_ddl_bookmark": bookmark}
+    intent = {"release": sha, "database": database, "snapshot": snapshot, "pre_ddl_bookmark": bookmark,
+              "plan_sha256": hashlib.sha256("\n".join(remaining).encode()).hexdigest()}
     record(pending, intent)
     try:
         result = db.call("POST", "/query", {"batch": [{"sql": s} for s in remaining]})

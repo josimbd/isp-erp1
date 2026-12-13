@@ -1,3 +1,4 @@
+import { StudioTable } from "../components/StudioTable";
 import {cidrRange} from "../lib/ipam-prefix";
 import { UnifiedSearchBar } from "../components/UnifiedSearchBar";
 import IpamLiveMap from "../components/IpamLiveMap";
@@ -48,12 +49,12 @@ return <main className="ipam-page">
       <div className="ipam-panel-head"><h2>{t("Saved Networks")}</h2>
         <UnifiedSearchBar name="ipam-network-search" aria-label={t("Search network / CIDR")} placeholder={t("Search network / CIDR")} value={query} onQuery={value => setQuery(value)} /></div>
       {loading?<p className="ipam-empty-compact">{t("Loading...")}</p>:!filtered.length?<p className="ipam-empty-compact">{t(query?"No matching networks":"No saved networks yet.")}</p>:
-        <div className="ipam-table-wrap" role="region" tabIndex={0} aria-label={t("Saved Networks")}><table className="ipam-table"><thead><tr>
+        <div className="ipam-table-wrap" role="region" tabIndex={0} aria-label={t("Saved Networks")}><StudioTable tableId="t1" className="ipam-table"><thead><tr>
         {["Name / CIDR","Type","Gateway / Pool","Location","Status","Allocation","Action"].map(key=><th scope="col" key={key}>{t(key)}</th>)}</tr></thead>
         <tbody>{filtered.map(n=><tr key={n.id}><td><strong>{n.name}</strong><small className="ipam-mono">{n.network_cidr}</small>{n.vlan_id&&<small>VLAN {n.vlan_id}</small>}</td>
           <td>{n.network_type.toUpperCase()}</td><td>{n.gateway_ip||"—"}<small>{n.pool_start||"—"} – {n.pool_end||"—"}</small></td>
           <td>{[n.zone_name,n.sub_zone_name,n.box_name].filter(Boolean).join(" / ")||"—"}</td><td>{t(n.status)}<small>{t("Manual record")}</small></td><td>{n.allocated_count}{visualPools&&<small>{n.network_cidr.includes(":")?"IPv6":"IPv4"} · {String((cidrRange(n.network_cidr)?.end??0n)-(cidrRange(n.network_cidr)?.start??0n)+1n)} addresses</small>}</td>
-          <td>{canManage&&<button className="ipam-danger" type="button" onClick={()=>remove(n.id)}>{t("Delete")}</button>}</td></tr>)}</tbody></table></div>}
+          <td>{canManage&&<button className="ipam-danger" type="button" onClick={()=>remove(n.id)}>{t("Delete")}</button>}</td></tr>)}</tbody></StudioTable></div>}
     </section>
     {canManage&&<details className="ipam-panel ipam-create" data-menu-key="ipam-add-network"><summary>{t("Add IP Network / Subnet")}</summary>
       <form className="ipam-form" onSubmit={save}>
@@ -86,9 +87,9 @@ return <main className="ipam-page">
           <div className="ipam-form-actions"><button name="ipam-allocate" className="ipam-primary" disabled={allocBusy}>{t(allocBusy?"Saving...":"Allocate IP")}</button></div>
         </form>}
       </div>
-      {selectedNetwork?<div className="ipam-table-wrap" role="region" tabIndex={0} aria-label={t("IP Allocation / Customer Mapping")}><table className="ipam-table"><thead><tr>{["IP Address","Customer","Type","Status","Action"].map(k=><th scope="col" key={k}>{t(k)}</th>)}</tr></thead>
+      {selectedNetwork?<div className="ipam-table-wrap" role="region" tabIndex={0} aria-label={t("IP Allocation / Customer Mapping")}><StudioTable tableId="t2" className="ipam-table"><thead><tr>{["IP Address","Customer","Type","Status","Action"].map(k=><th scope="col" key={k}>{t(k)}</th>)}</tr></thead>
         <tbody>{allocations.map(a=><tr key={a.id}><td className="ipam-address">{a.ip_address}</td><td>{a.customer_name||a.customer_id||a.label||"—"}</td><td>{t(a.allocation_type)}</td><td>{t(a.status)}</td>
-          <td>{canManage&&a.status!=="released"?<button className="ipam-danger" onClick={()=>releaseAllocation(a.id)}>{t("Release")}</button>:"—"}</td></tr>)}{!allocations.length&&<tr><td colSpan={5}>{t("No allocation records yet.")}</td></tr>}</tbody></table></div>:
+          <td>{canManage&&a.status!=="released"?<button className="ipam-danger" onClick={()=>releaseAllocation(a.id)}>{t("Release")}</button>:"—"}</td></tr>)}{!allocations.length&&<tr><td colSpan={5}>{t("No allocation records yet.")}</td></tr>}</tbody></StudioTable></div>:
       <p className="ipam-registry-note">{t("Select an active subnet to view its allocations.")}</p>}
     </section>
   </div>

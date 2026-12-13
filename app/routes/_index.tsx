@@ -1,3 +1,6 @@
+import {useLocalSettingsControls} from "../components/StudioWorkspace";
+import {useRouteLoaderData} from "react-router";
+import type {Item} from "../services/zeroCodeEngine.server";
 import {readCentralOverview} from "../lib/central-overview.server";
 import {CentralOverview} from "../components/CentralOverview";
 import { AppearanceShortcut, useAppearanceShortcutVisible } from "../components/ThemeAppearanceProvider";
@@ -411,7 +414,10 @@ function DashboardIcon({name}:{name:keyof typeof dashboardIcons}){
 }
 
 export default function DashboardPage() {
-  const {language:lang}=useUiLanguage();
+  const {language:lang,word,t}=useUiLanguage();
+  const studioCards=(useRouteLoaderData("root") as {studioCards?:Item[]}|undefined)?.studioCards??[];
+  const cardTitles=new Map(studioCards.map(c=>[c.id,c[lang]]));
+  const configuring=useLocalSettingsControls();
   const showAppearanceWidget = useAppearanceShortcutVisible("pin_dashboard_widget");
   const dashboardData = useLoaderData<typeof loader>();
   const [liveTelemetry, setLiveTelemetry] = useState<any>(null);
@@ -422,7 +428,7 @@ export default function DashboardPage() {
     void refresh();const timer=window.setInterval(refresh,30000);return()=>{active=false;window.clearInterval(timer);};
   }, []);
   const countLabel=(v:unknown)=>v==null?translateText("Unavailable",lang):Number(v).toLocaleString(lang==="bn"?"bn-BD":"en-BD");
-  const tr=(value:string)=>lang==="bn"?(dashboardBn[value]||translateText(value,lang)):translateText(value,lang);
+  const tr=(value:string)=>word(value)??(lang==="bn"?dashboardBn[value]:undefined)??translateText(value,lang);
   const {stats,tickets,unpaidClientCount,monthly,finance,billingCounts,statuses,statusesAvailable,network,operations,optical,popExpenses,readPopExpenses,cardPermissions,canPunchAttendance,presence,expiringClients,billingHistory,zoneSummary,recentCollections,monthlyAvailable,todayCollection}=dashboardData ?? ({} as NonNullable<typeof dashboardData>);
   const customerStatusCount=(status:string)=>Number(statuses.find((item:any)=>String(item.status||"").toLowerCase()===status)?.total||0);
   const dashboardExpiredThrough=addUtcCalendarDays(dhakaCalendarDate(new Date()),-1);
@@ -635,7 +641,7 @@ export default function DashboardPage() {
     {id:"modules",label:"Additional Dashboard Modules",allowed:isSuperUser || canViewModule("settings")},
     {id:"collections",label:"Recent Bill Collections",allowed:showBilling},
     {id:"support",label:"Active Support Tickets",allowed:showSupport},
-  ].filter(card=>card.allowed);
+  ].filter(card=>card.allowed&&!studioCards.some(i=>i.id===card.id&&(!i.enabled||i.archived))).map(c=>({...c,label:cardTitles.get(c.id)??c.label}));
   const extraChoices = primaryCards.map(([label])=>({id:"extra:"+label,label:String(label),extra:true}));
   const shownExtras = primaryCards.filter(([label])=>!cardLayout.cardProps("extra:"+label,true).hidden);
 
@@ -1011,55 +1017,69 @@ export default function DashboardPage() {
         <h1 aria-label={roleDashboard}><DashboardIcon name="modules"/>{shell?.roleLabel && <b className="jbd-role-badge">{shell.roleLabel}</b>}{masterDashboard?roleDashboard:tr("Dashboard")}</h1>
       </div>
       <div className="jbd-command-actions">
-        <AppearanceShortcut placement="pin_dashboard_top_bar" label={lang==="bn"?"চেহারা ও ডিসপ্লে":"Appearance & Display"}/>
+        {configuring&&<AppearanceShortcut placement="pin_dashboard_top_bar" label={lang==="bn"?"চেহারা ও ডিসপ্লে":"Appearance & Display"}/>}
         {visibleMenu.map(id=>{
           const item=topMenuItems.find(option=>option.id===id)!;
           if(id==="routers") return <Link key={id} to={item.to} className="jbd-router-live" title={latestTraffic?undefined:tr("Traffic unavailable")}>● {dashboardRouterOnline} {tr(dashboardRouterOnline===1?"Router Online":"Routers Online")}{latestTraffic && " · "+formatRate(Number(latestTraffic.rx_bps||0)+Number(latestTraffic.tx_bps||0))}</Link>;
           return <Link key={id} to={item.to} className={id==="newClient"?"jbd-action-blue":"jbd-action-white"}>{id==="newClient"?"＋ ":id==="receive"?"৳ ":""}{tr(item.label)}</Link>;
         })}
-        <button type="button" className="jbd-settings-gear" onClick={()=>setSettingsTab("cards")} popoverTarget="dashboard-card-settings" aria-label={tr("Dashboard settings")} title={tr("Dashboard settings")}>⚙</button>
+        {configuring&&<button type="button" className="jbd-settings-gear" onClick={()=>setSettingsTab("cards")} popoverTarget="dashboard-card-settings" aria-label={tr("Dashboard settings")} title={tr("Dashboard settings")}>⚙</button>}
       </div>
     </header></div>
+    <style>{`@media(min-width:651px){.jbd-dashboard div:has(>[data-studio-width="one"],>[data-studio-width="two"],>[data-studio-width="full"]){display:grid;grid-template-columns:repeat(4,minmax(0,1fr))!important}
+      .jbd-dashboard [data-studio-width="one"]{grid-column:span 1!important}.jbd-dashboard [data-studio-width="two"]{grid-column:span 2!important}.jbd-dashboard [data-studio-width="full"]{grid-column:1/-1!important}}
+      @media(max-width:650px){.jbd-dashboard [data-studio-width]:not([data-studio-width="native"]){grid-column:1/-1!important}}`}</style>
     <DashboardCardRows order={sharedLayout.order}>
+    <CardRow className="jbd-executive-grid">{studioCards.filter(c=>c.enabled&&!c.archived&&c.spec.type!=="builtin").map(c=>{
+      const source=c.spec.source;
+      if(source==="active"?!showCustomers:!showBilling)return null;
+      const rows=billingHistory??[], key=source==="dues"?"due":"collected";
+      const metric=source==="active"?stats.activeCustomers:rows.find((r:BillingMonth)=>r.month===dhakaMonth)?.[key];
+      const max=Math.max(1,...rows.map((r:BillingMonth)=>r[key]));
+      return <section key={c.id} data-dash-card={c.id} className="jbd-panel">
+        <h2>{c[lang]}</h2>{c.spec.type==="graph"?rows.length?<figure aria-label={c[lang]}>{rows.map((r:BillingMonth)=>
+          <div key={r.month}>{r.month} <meter min={0} max={max} value={r[key]}/> {money(r[key])}</div>)}</figure>:<p>{t("studio.noData")}</p>
+          :<strong>{metric==null?t("studio.noData"):source==="active"?countLabel(metric):money(metric)}</strong>}</section>;
+    })}</CardRow>
     <CardRow className="jbd-attendance-row">
       {canPunchAttendance && <section className="jbd-attendance-strip" aria-labelledby="dashboard-attendance-heading" {...cardLayout.cardProps("attendance")}>
-        <h2 id="dashboard-attendance-heading" data-position={sharedLayout.attendanceTitlePosition ?? "left"}><Link to="/modules/hrm-my-attendance" className="jbd-attendance-history" data-erp-style="attendance-history"><DashboardIcon name="approval"/>{tr("Attendance / My History")}</Link></h2>
+        <h2 id="dashboard-attendance-heading" data-position={sharedLayout.attendanceTitlePosition ?? "left"}><Link to="/modules/hrm-my-attendance" className="jbd-attendance-history" data-erp-style="attendance-history"><DashboardIcon name="approval"/>{(cardTitles.get("attendance")??tr("Attendance / My History"))}</Link></h2>
         <StaffAttendancePunch compact/>
       </section>}
     </CardRow>
     <CardRow className="jbd-executive-grid" label="Executive KPI overview">
-      {showAppearanceWidget && <AppearanceShortcut data-dash-card="appearance-studio" placement="pin_dashboard_widget" label={lang==="bn"?"চেহারা ও ডিসপ্লে":"Appearance & Display"} description={lang==="bn"?"ফন্ট, রং ও টেবিলের ঘনত্ব":"Fonts, colors and table density"}/>}
-      {showCustomers&&<Link to="/customers?status=active" className="jbd-executive-card jbd-exec-purple" {...cardLayout.cardProps("clients")}><span className="jbd-exec-icon" aria-hidden="true"><DashboardIcon name="clients"/></span><span className="jbd-exec-label">{tr("Total Active Clients")}</span><strong>{countLabel(stats.activeCustomers)}</strong><small className="jbd-presence">{presence.available?<><span><i/>{countLabel(presence.online)} {tr("Online")}</span><span><i/>{countLabel(presence.offline)} {tr("Offline")}</span>{presence.unknown>0&&<span>{countLabel(presence.unknown)} {tr("Unverified")}</span>}<span>{tr("All connections")} ({countLabel(presence.total)})</span></>:tr("PPPoE presence not verified")}</small></Link>}
-      {showBilling&&<Link to="/billing/collections" className="jbd-executive-card jbd-exec-green" {...cardLayout.cardProps("today")}><span className="jbd-exec-icon" aria-hidden="true"><DashboardIcon name="coins"/></span><span className="jbd-exec-label">{tr("Today's Collection")}</span><strong>{money(todayCollection?.total)}</strong><small className="jbd-methods">{todayCollection?<><span>{tr("Cash")} <b>{money(todayCollection.cash)}</b></span><span>{tr("Digital")} <b>{money(todayCollection.digital)}</b></span>{Number(todayCollection.other)!==0 && <span>{tr("Other")} <b>{money(todayCollection.other)}</b></span>}</>:tr("Collection data unavailable")}</small></Link>}
+      {configuring && showAppearanceWidget && <AppearanceShortcut data-dash-card="appearance-studio" placement="pin_dashboard_widget" label={lang==="bn"?"চেহারা ও ডিসপ্লে":"Appearance & Display"} description={lang==="bn"?"ফন্ট, রং ও টেবিলের ঘনত্ব":"Fonts, colors and table density"}/>}
+      {showCustomers&&<Link to="/customers?status=active" className="jbd-executive-card jbd-exec-purple" {...cardLayout.cardProps("clients")}><span className="jbd-exec-icon" aria-hidden="true"><DashboardIcon name="clients"/></span><span className="jbd-exec-label">{(cardTitles.get("clients")??tr("Total Active Clients"))}</span><strong>{countLabel(stats.activeCustomers)}</strong><small className="jbd-presence">{presence.available?<><span><i/>{countLabel(presence.online)} {tr("Online")}</span><span><i/>{countLabel(presence.offline)} {tr("Offline")}</span>{presence.unknown>0&&<span>{countLabel(presence.unknown)} {tr("Unverified")}</span>}<span>{tr("All connections")} ({countLabel(presence.total)})</span></>:tr("PPPoE presence not verified")}</small></Link>}
+      {showBilling&&<Link to="/billing/collections" className="jbd-executive-card jbd-exec-green" {...cardLayout.cardProps("today")}><span className="jbd-exec-icon" aria-hidden="true"><DashboardIcon name="coins"/></span><span className="jbd-exec-label">{(cardTitles.get("today")??tr("Today's Collection"))}</span><strong>{money(todayCollection?.total)}</strong><small className="jbd-methods">{todayCollection?<><span>{tr("Cash")} <b>{money(todayCollection.cash)}</b></span><span>{tr("Digital")} <b>{money(todayCollection.digital)}</b></span>{Number(todayCollection.other)!==0 && <span>{tr("Other")} <b>{money(todayCollection.other)}</b></span>}</>:tr("Collection data unavailable")}</small></Link>}
       {showBilling && <Link to="/billing/collections" className="jbd-executive-card jbd-exec-blue" {...cardLayout.cardProps("month")}><span className="jbd-exec-icon" aria-hidden="true"><DashboardIcon name="chart"/></span>
-        <span className="jbd-exec-label">{tr("Monthly Collected")}</span><strong>{money(receipts)}</strong>
+        <span className="jbd-exec-label">{(cardTitles.get("month")??tr("Monthly Collected"))}</span><strong>{money(receipts)}</strong>
         {targetPercent !== null && <b className="jbd-goal-percent">{targetPercent}%</b>}
         <small>{tr("Monthly subscription target")} {money(target)}</small>
         {targetPercent !== null && <progress aria-label={tr("Monthly collection target")} value={Math.min(targetPercent,100)} max={100}/>}
       </Link>}
-      {showBilling&&<Link to="/billing/list?payment_status=due" className="jbd-executive-card jbd-exec-red" {...cardLayout.cardProps("due")}><span className="jbd-exec-icon" aria-hidden="true"><DashboardIcon name="alert"/></span><span className="jbd-exec-label">{tr("Total Outstanding Amount")}</span><strong>{money(finance.due)}</strong><small>{countLabel(unpaidClientCount)} {unpaidClientCount==null?null:tr(Number(unpaidClientCount)===1?"unpaid client":"unpaid clients")} <b className="jbd-collect-link">{tr("Collect due →")}</b></small></Link>}
+      {showBilling&&<Link to="/billing/list?payment_status=due" className="jbd-executive-card jbd-exec-red" {...cardLayout.cardProps("due")}><span className="jbd-exec-icon" aria-hidden="true"><DashboardIcon name="alert"/></span><span className="jbd-exec-label">{(cardTitles.get("due")??tr("Total Outstanding Amount"))}</span><strong>{money(finance.due)}</strong><small>{countLabel(unpaidClientCount)} {unpaidClientCount==null?null:tr(Number(unpaidClientCount)===1?"unpaid client":"unpaid clients")} <b className="jbd-collect-link">{tr("Collect due →")}</b></small></Link>}
     </CardRow>
     <CardRow className="jbd-command-mini" label="Quick operational indicators">
-      {showCustomers && <section className="jbd-mini-card jbd-client-status" {...cardLayout.cardProps("status")} aria-label={tr("Client status")}>
-        <h2>{tr("Client status")}</h2>
+      {showCustomers && <section className="jbd-mini-card jbd-client-status" {...cardLayout.cardProps("status")} aria-label={(cardTitles.get("status")??tr("Client status"))}>
+        <h2>{(cardTitles.get("status")??tr("Client status"))}</h2>
         <div className="jbd-client-status-grid">
           <div title={tr("Registered this month")}><span>{tr("New connection")} <small>({tr("This month")})</small></span><b>{monthlyAvailable ? countLabel(monthly.find((m:any)=>String(m.month)===dhakaMonth)?.total ?? 0) : "—"}</b></div>
           {(["active","inactive","left"] as const).map(status=><Link to={"/customers?status="+status} key={status} data-status={status}><span>{tr(status[0].toUpperCase()+status.slice(1))}</span><b>{statusesAvailable ? countLabel(customerStatusCount(status)) : "—"}</b></Link>)}
         </div>
       </section>}
-      {showBilling&&<Link to="/billing/daily-operations" className="jbd-mini-card" {...cardLayout.cardProps("expiry")} style={{"--mini-accent":"#dd982c"} as React.CSSProperties}><span>◷ {tr("Expiring in 3 Days")}</span><strong>{expiringClients===null?"Unavailable":expiringClients}</strong></Link>}
-      {showNetwork && <Link to="/network/olt-dashboard" className="jbd-mini-card" {...cardLayout.cardProps("weak")} style={{"--mini-accent":"#e76f47"} as React.CSSProperties}><span>{tr("Weak ONU signal")}</span>
+      {showBilling&&<Link to="/billing/daily-operations" className="jbd-mini-card" {...cardLayout.cardProps("expiry")} style={{"--mini-accent":"#dd982c"} as React.CSSProperties}><span>◷ {(cardTitles.get("expiry")??tr("Expiring in 3 Days"))}</span><strong>{expiringClients===null?"Unavailable":expiringClients}</strong></Link>}
+      {showNetwork && <Link to="/network/olt-dashboard" className="jbd-mini-card" {...cardLayout.cardProps("weak")} style={{"--mini-accent":"#e76f47"} as React.CSSProperties}><span>{(cardTitles.get("weak")??tr("Weak ONU signal"))}</span>
         <strong>{weakCount ?? "—"}</strong><small>{weakCount === null ? tr("No fresh readings") : "RX < −27 dBm"}</small>
       </Link>}
-      {showSupport&&<Link to="/support" className="jbd-mini-card" {...cardLayout.cardProps("tickets")} style={{"--mini-accent":"#d9547c"} as React.CSSProperties}><span>🎫 {tr("Open Tickets")}</span><strong>{openTicketCount}</strong></Link>}
+      {showSupport&&<Link to="/support" className="jbd-mini-card" {...cardLayout.cardProps("tickets")} style={{"--mini-accent":"#d9547c"} as React.CSSProperties}><span>🎫 {(cardTitles.get("tickets")??tr("Open Tickets"))}</span><strong>{openTicketCount}</strong></Link>}
       {readPopExpenses ? <Link to="/pop/funding" className="jbd-mini-card" {...cardLayout.cardProps("expenses")} style={{"--mini-accent":"#8d55c9"} as React.CSSProperties}>
         <span>{tr("Monthly POP expenses")}</span><strong>{money(popExpenses?.total)}</strong><small>{tr("POP expense register")}</small>
-      </Link> : showBilling&&<Link to="/modules/expense" className="jbd-mini-card" {...cardLayout.cardProps("expenses")} style={{"--mini-accent":"#8d55c9"} as React.CSSProperties}><span>↘ {tr("Monthly Expenses")}</span><strong>{tr("Unavailable")}</strong><small>{tr("Expense module is planned")}</small></Link>}
-      {(isSuperUser||canViewModule("settings"))&&<Link to="/modules/sms" className="jbd-mini-card" {...cardLayout.cardProps("sms")} style={{"--mini-accent":"#36aaaa"} as React.CSSProperties}><span>✉ {tr("SMS Balance")}</span><strong>—</strong><small>{tr("Provider balance unavailable")}</small></Link>}
+      </Link> : showBilling&&<Link to="/modules/expense" className="jbd-mini-card" {...cardLayout.cardProps("expenses")} style={{"--mini-accent":"#8d55c9"} as React.CSSProperties}><span>↘ {(cardTitles.get("expenses")??tr("Monthly Expenses"))}</span><strong>{tr("Unavailable")}</strong><small>{tr("Expense module is planned")}</small></Link>}
+      {(isSuperUser||canViewModule("settings"))&&<Link to="/modules/sms" className="jbd-mini-card" {...cardLayout.cardProps("sms")} style={{"--mini-accent":"#36aaaa"} as React.CSSProperties}><span>✉ {(cardTitles.get("sms")??tr("SMS Balance"))}</span><strong>—</strong><small>{tr("Provider balance unavailable")}</small></Link>}
     </CardRow>
     <CardRow className="jbd-reference-row">
       {showBilling && <section className="jbd-panel jbd-reference-chart" {...cardLayout.cardProps("history")}>
-        <div className="jbd-panel-head"><h2><i className="jbd-section-icon"><DashboardIcon name="chart"/></i>{tr("Bill collection vs. due")}</h2><Link className="jbd-pill" to="/billing/collections">{tr("View details")} →</Link></div>
+        <div className="jbd-panel-head"><h2><i className="jbd-section-icon"><DashboardIcon name="chart"/></i>{(cardTitles.get("history")??tr("Bill collection vs. due"))}</h2><Link className="jbd-pill" to="/billing/collections">{tr("View details")} →</Link></div>
         <small>{tr("Last six billing months · completed receipts and remaining dues")}</small>
         {billingHistory === null ? <p role="status">{tr("Billing history unavailable")}</p> : <>
           <div className="jbd-chart-legend"><span>■ {tr("Collected")}</span><span>■ {tr("Due")}</span></div>
@@ -1073,13 +1093,13 @@ export default function DashboardPage() {
         </>}
       </section>}
       {showNetwork && <section className="jbd-panel jbd-reference-chart" {...cardLayout.cardProps("latency")}>
-        <div className="jbd-panel-head"><h2><i className="jbd-section-icon"><DashboardIcon name="network"/></i>{tr("Network latency")}</h2></div>
+        <div className="jbd-panel-head"><h2><i className="jbd-section-icon"><DashboardIcon name="network"/></i>{(cardTitles.get("latency")??tr("Network latency"))}</h2></div>
         {latestPings.map(({key,label,sample}) => <div className="jbd-latency-row" key={key}><span>{label}</span><i aria-hidden="true" className="jbd-latency-rule"/>
           <strong>{sample && telemetryIsAvailable && !pingIsStale(sample) && sample.latency_ms!=null && Number(sample.packet_loss)<100 ? pingLatencyLabel(sample.latency_ms) : "—"}</strong></div>)}
         <Link to="/network/packet-loss">{tr("View details")} →</Link>
       </section>}
       {(showNetwork || (showBilling && showCustomers)) && <section className="jbd-panel jbd-reference-chart" {...cardLayout.cardProps("zones")}>
-        <div className="jbd-panel-head"><h2><i className="jbd-section-icon"><DashboardIcon name="wifi"/></i>{tr("Zone performance & optical health")}</h2></div>
+        <div className="jbd-panel-head"><h2><i className="jbd-section-icon"><DashboardIcon name="wifi"/></i>{(cardTitles.get("zones")??tr("Zone performance & optical health"))}</h2></div>
         {showBilling && showCustomers && <>
           <small>{tr("Collection rate on this month’s invoices")}</small>
           {zoneSummary === null ? <p role="status">{tr("Zone collections unavailable")}</p> : zoneSummary.length === 0
@@ -1091,22 +1111,22 @@ export default function DashboardPage() {
             })}
         </>}
         {showNetwork && <Link className="jbd-optical-link" to="/network/olt-dashboard">
-          <b>{tr("Weak ONU signal")} · {weakCount ?? "—"}</b><small>{weakCount === null ? tr("No fresh readings") : tr("RX below −27 dBm · last 5 minutes")}</small>
+          <b>{(cardTitles.get("weak")??tr("Weak ONU signal"))} · {weakCount ?? "—"}</b><small>{weakCount === null ? tr("No fresh readings") : tr("RX below −27 dBm · last 5 minutes")}</small>
           <span>{tr("OLT Dashboard →")}</span></Link>}
       </section>}
     </CardRow>
     <CardRow className="jbd-operations-panels" label="Operations, Finance and Team Overview" heading={
       <h2><i className="jbd-section-icon"><DashboardIcon name="layers"/></i>{tr("Operations, Finance & Team Overview")}</h2>}>
-        {canViewModule("payments","billing")&&<article className="jbd-ops-panel" {...cardLayout.cardProps("approval")}><div className="jbd-ops-heading"><span><DashboardIcon name="approval"/></span><strong>{tr("Payment Approvals & Unmatched Webhooks")}</strong></div><Link to="/payments/approvals" className="jbd-ops-item"><span>{tr("Pending Approvals")}</span><b>{tr("View queue ↗")}</b></Link><Link to="/billing/payment-matching" className="jbd-ops-item"><span>{tr("Unmatched Payments")}</span><b>{tr("Review ↗")}</b></Link></article>}
-        {canViewModule("customers")&&<article className="jbd-ops-panel" {...cardLayout.cardProps("requests")}><div className="jbd-ops-heading"><span><DashboardIcon name="requests"/></span><strong>{tr("Customer Service & Change Requests")}</strong></div><Link to="/customers/requests" className="jbd-ops-item"><span>{tr("New Connection Requests")}</span><b>{tr("Open ↗")}</b></Link><Link to="/customers/change-requests" className="jbd-ops-item"><span>{tr("Package / Profile Changes")}</span><b>{tr("Manage ↗")}</b></Link></article>}
-        {canViewModule("hrm","payroll")&&<article className="jbd-ops-panel" {...cardLayout.cardProps("hrm")}><div className="jbd-ops-heading"><span><DashboardIcon name="clients"/></span><strong>{tr("HRM & Today's Attendance")}</strong></div><Link to="/modules/hrm-attendance-history" className="jbd-ops-item"><span>{tr("Staff Attendance")}</span><b>{tr("View report ↗")}</b></Link></article>}
-        {canViewModule("inventory")&&<article className="jbd-ops-panel" {...cardLayout.cardProps("stock")}><div className="jbd-ops-heading"><span><DashboardIcon name="stock"/></span><strong>{tr("Inventory & Hardware Stock")}</strong></div><Link to="/modules/inventory" className="jbd-ops-item"><span>{tr("Low-stock items")}</span><b>{countLabel(operations[3]?.total)}</b></Link><small>{operations[3]===null?tr("Scoped stock summary unavailable"):tr("Verified stock alerts")}</small></article>}
-        {showNetwork&&<article className="jbd-ops-panel" {...cardLayout.cardProps("switches")}><div className="jbd-ops-heading"><span><DashboardIcon name="network"/></span><strong>{tr("Network Switches & Packet Loss")}</strong></div><Link to="/modules/switches" className="jbd-ops-item"><span>{tr("Switches online / total")}</span><b>{countLabel(network.onlineSwitches)} / {countLabel(network.switches)}</b></Link><Link to="/network/olt-dashboard" className="jbd-ops-item"><span>{tr("OLTs online / total")}</span><b>{countLabel(network.onlineOlts)} / {countLabel(network.olts)}</b></Link></article>}
-        {(isSuperUser||canViewModule("settings"))&&<article className="jbd-ops-panel" {...cardLayout.cardProps("modules")}><div className="jbd-ops-heading"><span><DashboardIcon name="modules"/></span><strong>{tr("Additional Dashboard Modules")}</strong></div><div className="jbd-ops-item"><span>{tr("Role-based Cards")}</span><b>{tr("Enabled")}</b></div><div className="jbd-ops-item"><span>{tr("Permission Scoping")}</span><b>{tr("Active")}</b></div><button className="jbd-manage-cards" type="button" popoverTarget="dashboard-card-settings">{tr("Manage Cards →")}</button></article>}
+        {canViewModule("payments","billing")&&<article className="jbd-ops-panel" {...cardLayout.cardProps("approval")}><div className="jbd-ops-heading"><span><DashboardIcon name="approval"/></span><strong>{(cardTitles.get("approval")??tr("Payment Approvals & Unmatched Webhooks"))}</strong></div><Link to="/payments/approvals" className="jbd-ops-item"><span>{tr("Pending Approvals")}</span><b>{tr("View queue ↗")}</b></Link><Link to="/billing/payment-matching" className="jbd-ops-item"><span>{tr("Unmatched Payments")}</span><b>{tr("Review ↗")}</b></Link></article>}
+        {canViewModule("customers")&&<article className="jbd-ops-panel" {...cardLayout.cardProps("requests")}><div className="jbd-ops-heading"><span><DashboardIcon name="requests"/></span><strong>{(cardTitles.get("requests")??tr("Customer Service & Change Requests"))}</strong></div><Link to="/customers/requests" className="jbd-ops-item"><span>{tr("New Connection Requests")}</span><b>{tr("Open ↗")}</b></Link><Link to="/customers/change-requests" className="jbd-ops-item"><span>{tr("Package / Profile Changes")}</span><b>{tr("Manage ↗")}</b></Link></article>}
+        {canViewModule("hrm","payroll")&&<article className="jbd-ops-panel" {...cardLayout.cardProps("hrm")}><div className="jbd-ops-heading"><span><DashboardIcon name="clients"/></span><strong>{(cardTitles.get("hrm")??tr("HRM & Today's Attendance"))}</strong></div><Link to="/modules/hrm-attendance-history" className="jbd-ops-item"><span>{tr("Staff Attendance")}</span><b>{tr("View report ↗")}</b></Link></article>}
+        {canViewModule("inventory")&&<article className="jbd-ops-panel" {...cardLayout.cardProps("stock")}><div className="jbd-ops-heading"><span><DashboardIcon name="stock"/></span><strong>{(cardTitles.get("stock")??tr("Inventory & Hardware Stock"))}</strong></div><Link to="/modules/inventory" className="jbd-ops-item"><span>{tr("Low-stock items")}</span><b>{countLabel(operations[3]?.total)}</b></Link><small>{operations[3]===null?tr("Scoped stock summary unavailable"):tr("Verified stock alerts")}</small></article>}
+        {showNetwork&&<article className="jbd-ops-panel" {...cardLayout.cardProps("switches")}><div className="jbd-ops-heading"><span><DashboardIcon name="network"/></span><strong>{(cardTitles.get("switches")??tr("Network Switches & Packet Loss"))}</strong></div><Link to="/modules/switches" className="jbd-ops-item"><span>{tr("Switches online / total")}</span><b>{countLabel(network.onlineSwitches)} / {countLabel(network.switches)}</b></Link><Link to="/network/olt-dashboard" className="jbd-ops-item"><span>{tr("OLTs online / total")}</span><b>{countLabel(network.onlineOlts)} / {countLabel(network.olts)}</b></Link></article>}
+        {(isSuperUser||canViewModule("settings"))&&<article className="jbd-ops-panel" {...cardLayout.cardProps("modules")}><div className="jbd-ops-heading"><span><DashboardIcon name="modules"/></span><strong>{(cardTitles.get("modules")??tr("Additional Dashboard Modules"))}</strong></div><div className="jbd-ops-item"><span>{tr("Role-based Cards")}</span><b>{tr("Enabled")}</b></div><div className="jbd-ops-item"><span>{tr("Permission Scoping")}</span><b>{tr("Active")}</b></div>{configuring&&<button className="jbd-manage-cards" type="button" popoverTarget="dashboard-card-settings">{tr("Manage Cards →")}</button>}</article>}
     </CardRow>
     <CardRow className="jbd-reference-tables">
-      {showBilling&&<section className="jbd-panel" {...cardLayout.cardProps("collections")}><div className="jbd-panel-head"><h2><i className="jbd-section-icon"><DashboardIcon name="coins"/></i>{tr("Recent Bill Collections")}</h2><Link className="jbd-pill" to="/billing/collections">{tr("View All →")}</Link></div>{recentCollections===null?<div className="jbd-empty" role="status">{tr("Recent bill collections unavailable; values are not verified.")}</div>:recentCollections.length?<div className="jbd-reference-table-scroll"><table className="jbd-table" aria-label="Five most recent verified bill collections with payment method and collector when recorded"><thead><tr><th scope="col">{tr("Customer")}</th><th scope="col">{tr("Method")}</th><th scope="col">{tr("Collected by")}</th><th scope="col">{tr("Amount")}</th><th scope="col">{tr("Date")}</th></tr></thead><tbody>{recentCollections.map((p:any,i:number)=><tr key={p.id||i}><td data-caption={tr("Customer")}>{String(p.customer_name||"—")}</td><td data-caption={tr("Method")}><span className="jbd-record-tag" data-method={String(p.payment_method||"").toLowerCase()}>{String(p.payment_method||"—")}</span></td><td data-caption={tr("Collected by")}>{String(p.collector_name||"—")}</td><td data-caption={tr("Amount")} className="jbd-receipt-amount">{money(p.amount)}</td><td data-caption={tr("Date")}>{String(p.payment_date||"—").slice(0,16)}</td></tr>)}</tbody></table></div>:<div className="jbd-empty">{tr("No completed collection records found.")}</div>}</section>}
-      {showSupport&&<section className="jbd-panel" {...cardLayout.cardProps("support")}><div className="jbd-panel-head"><h2><i className="jbd-section-icon"><DashboardIcon name="ticket"/></i>{tr("Active Support Tickets")}</h2><Link className="jbd-pill" to="/support">{tr("View All →")}</Link></div>{activeSupportTickets.length?<div className="jbd-reference-table-scroll"><table className="jbd-table" aria-label="Active support tickets with priority, zone and assigned staff"><thead><tr><th scope="col">{tr("Issue / Ticket")}</th><th scope="col">{tr("Customer")}</th><th scope="col">{tr("Zone")}</th><th scope="col">{tr("Assigned to")}</th><th scope="col">{tr("Priority")}</th><th scope="col">{tr("Status")}</th></tr></thead><tbody>{activeSupportTickets.map((ticket:any,i:number)=><tr key={ticket.id||i}><td data-caption={tr("Issue / Ticket")}>{String(ticket.subject||ticket.title||"Support ticket")}</td><td data-caption={tr("Customer")}>{String(ticket.customer_name||ticket.customerName||"—")}</td><td data-caption={tr("Zone")}>{String(ticket.zone_name||"—")}</td><td data-caption={tr("Assigned to")}>{String(ticket.assigned_name||"—")}</td><td data-caption={tr("Priority")}><span className="jbd-record-tag" data-priority={String(ticket.priority||"").toLowerCase()}>{String(ticket.priority||"—")}</span></td><td data-caption={tr("Status")}>{String(ticket.status||"—")}</td></tr>)}</tbody></table></div>:<div className="jbd-empty">{tr("No active support ticket records available.")}</div>}</section>}
+      {showBilling&&<section className="jbd-panel" {...cardLayout.cardProps("collections")}><div className="jbd-panel-head"><h2><i className="jbd-section-icon"><DashboardIcon name="coins"/></i>{(cardTitles.get("collections")??tr("Recent Bill Collections"))}</h2><Link className="jbd-pill" to="/billing/collections">{tr("View All →")}</Link></div>{recentCollections===null?<div className="jbd-empty" role="status">{tr("Recent bill collections unavailable; values are not verified.")}</div>:recentCollections.length?<div className="jbd-reference-table-scroll"><table className="jbd-table" aria-label="Five most recent verified bill collections with payment method and collector when recorded"><thead><tr><th scope="col">{tr("Customer")}</th><th scope="col">{tr("Method")}</th><th scope="col">{tr("Collected by")}</th><th scope="col">{tr("Amount")}</th><th scope="col">{tr("Date")}</th></tr></thead><tbody>{recentCollections.map((p:any,i:number)=><tr key={p.id||i}><td data-caption={tr("Customer")}>{String(p.customer_name||"—")}</td><td data-caption={tr("Method")}><span className="jbd-record-tag" data-method={String(p.payment_method||"").toLowerCase()}>{String(p.payment_method||"—")}</span></td><td data-caption={tr("Collected by")}>{String(p.collector_name||"—")}</td><td data-caption={tr("Amount")} className="jbd-receipt-amount">{money(p.amount)}</td><td data-caption={tr("Date")}>{String(p.payment_date||"—").slice(0,16)}</td></tr>)}</tbody></table></div>:<div className="jbd-empty">{tr("No completed collection records found.")}</div>}</section>}
+      {showSupport&&<section className="jbd-panel" {...cardLayout.cardProps("support")}><div className="jbd-panel-head"><h2><i className="jbd-section-icon"><DashboardIcon name="ticket"/></i>{(cardTitles.get("support")??tr("Active Support Tickets"))}</h2><Link className="jbd-pill" to="/support">{tr("View All →")}</Link></div>{activeSupportTickets.length?<div className="jbd-reference-table-scroll"><table className="jbd-table" aria-label="Active support tickets with priority, zone and assigned staff"><thead><tr><th scope="col">{tr("Issue / Ticket")}</th><th scope="col">{tr("Customer")}</th><th scope="col">{tr("Zone")}</th><th scope="col">{tr("Assigned to")}</th><th scope="col">{tr("Priority")}</th><th scope="col">{tr("Status")}</th></tr></thead><tbody>{activeSupportTickets.map((ticket:any,i:number)=><tr key={ticket.id||i}><td data-caption={tr("Issue / Ticket")}>{String(ticket.subject||ticket.title||"Support ticket")}</td><td data-caption={tr("Customer")}>{String(ticket.customer_name||ticket.customerName||"—")}</td><td data-caption={tr("Zone")}>{String(ticket.zone_name||"—")}</td><td data-caption={tr("Assigned to")}>{String(ticket.assigned_name||"—")}</td><td data-caption={tr("Priority")}><span className="jbd-record-tag" data-priority={String(ticket.priority||"").toLowerCase()}>{String(ticket.priority||"—")}</span></td><td data-caption={tr("Status")}>{String(ticket.status||"—")}</td></tr>)}</tbody></table></div>:<div className="jbd-empty">{tr("No active support ticket records available.")}</div>}</section>}
     </CardRow>
     <CardRow className="jbd-added-cards" label={tr("Added cards")}>
       {shownExtras.map(([label,value,note,,,to])=><article key={String(label)} {...cardLayout.cardProps("extra:"+label,true)}>
@@ -1115,7 +1135,7 @@ export default function DashboardPage() {
       </article>)}
     </CardRow>
     </DashboardCardRows>
-    <div id="dashboard-card-settings" className="jbd-card-settings" popover="auto" role="dialog" aria-label="Dashboard card settings">
+    {configuring&&<div id="dashboard-card-settings" className="jbd-card-settings" popover="auto" role="dialog" aria-label="Dashboard card settings">
       <div className="jbd-panel-head"><h2>{tr("Dashboard settings")}</h2><button type="button" popoverTarget="dashboard-card-settings" popoverTargetAction="hide" aria-label="Close dashboard card settings">×</button></div>
     <CardChoices cards={[...dashboardChoices,...extraChoices]} layout={cardLayout} tr={tr} tab={settingsTab} onTab={setSettingsTab} canSetOrder={canSetOrder}/>
     {settingsTab==="menu" && shell?.showMenuManager && <Link to="/settings/customizer?tab=menu">{lang==="bn"?"সাইডবার মেনু ম্যানেজার":"Sidebar Menu Manager"}</Link>}
@@ -1178,7 +1198,7 @@ export default function DashboardPage() {
       <div className="jbd-finance-grid">{financePreview.map(([label,value,note,to]:any,i:number)=><Link to={to} className="jbd-finance" data-brand-hero={label==="Monthly Bill"||label==="Collected Bill"?"true":undefined} key={label}><span className="jbd-fin-icon">{["▤","✓","◷","%","🛒","◇","↗","↘"][i]}</span><span><span className="jbd-fin-label">{tr(String(label))}</span><span className="jbd-fin-value">{financeValue(String(label),String(value))}</span><span className="jbd-fin-note">{tr(String(note))}</span></span></Link>)}</div>
     </section></details>}
     </details>
-    </div>
+    </div>}
 
   </div>;
 }

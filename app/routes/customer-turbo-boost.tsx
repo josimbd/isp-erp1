@@ -1,3 +1,4 @@
+import { StudioTable } from "../components/StudioTable";
 import {Form,Link,data,useActionData,useLoaderData,useNavigation,type ActionFunctionArgs,type LoaderFunctionArgs} from 'react-router';
 import {getStaffSession,isSameOrigin} from '../lib/auth.server';
 import {createTurboBoost,cancelTurboBoost,turboAccess,turboHead,turboView} from '../lib/turbo-boost.server';
@@ -52,10 +53,10 @@ export default function TurboBoost(){
    </Form>}
   </section>}
   <p>Restoration is checked every five minutes and when the router next receives a command. An offline router can delay restoration; the result stays pending until verified. A later Internet OFF, package change or permission withdrawal ends the boost. A router or PPPoE identity change requires review of the original router.</p>
-  {view.ready&&<section><h2>Boost history</h2><Link to={view.customer?`?customer_id=${view.customer.id}`:'?'} data-menu-key="turbo-refresh">Refresh status</Link><div className="turbo-table"><table><thead><tr><th>Customer</th><th>Profile / deadline</th><th>Verified state</th><th>Action</th></tr></thead><tbody>{view.rows.map((row:any)=><tr key={row.id}>
+  {view.ready&&<section><h2>Boost history</h2><Link to={view.customer?`?customer_id=${view.customer.id}`:'?'} data-menu-key="turbo-refresh">Refresh status</Link><div className="turbo-table"><StudioTable tableId="t1"><thead><tr><th>Customer</th><th>Profile / deadline</th><th>Verified state</th><th>Action</th></tr></thead><tbody>{view.rows.map((row:any)=><tr key={row.id}>
    <td><Link to={`?customer_id=${row.customer_id}`}>{row.customer_name} · #{row.customer_id}</Link></td><td>{row.boost_profile}<small>{formatPingTimestamp(new Date(row.expires_at_ms).toISOString())}</small></td><td><strong>{row.status}</strong><small>{row.reason}</small>{row.restore_error&&<small>{row.restore_error}</small>}</td>
    <td>{row.status!=='restored'&&<Form method="post"><input type="hidden" name="intent" value="cancel"/><input type="hidden" name="boost_id" value={row.id}/><button disabled={pending} data-menu-key="turbo-restore">{row.status==='restoring'?'Retry restoration':'End boost'}</button></Form>}</td>
-  </tr>)}{!view.rows.length&&<tr><td colSpan={4}>No boosts in your current scope.</td></tr>}</tbody></table></div></section>}
+  </tr>)}{!view.rows.length&&<tr><td colSpan={4}>No boosts in your current scope.</td></tr>}</tbody></StudioTable></div></section>}
   {view.head&&<details><summary>ISP duration limit</summary><Form method="post" className="turbo-form"><input type="hidden" name="intent" value="limit"/><label>Maximum minutes<input type="number" name="minutes" min="15" max="1440" defaultValue={view.limit} required data-menu-key="turbo-max-duration"/></label><button disabled={pending} data-menu-key="turbo-save-limit">Save limit</button></Form></details>}
  </main>;
 }

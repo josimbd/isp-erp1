@@ -31,6 +31,7 @@ async function load(file){
 for(const [file,names] of [
   ['app/lib/language-preference.ts',['requestLanguage']],
   ['app/lib/sidebar-menu.ts',['menuNodes']],
+  ['app/lib/ui-fields.server.ts',['hasStudioTables']],
   ['app/lib/sms.ts',['isSmsModuleEnabled']],
   ['app/lib/dashboard-layout.ts',['defaultDashboardLayout','readDashboardLayout','isDashboardLayout','layoutKey']],
   ['app/lib/software-subscription.ts',['readSoftwareSubscription','subscriptionKey','validSubscription']],

@@ -1,3 +1,4 @@
+import { StudioTable } from "../components/StudioTable";
 import {CollectorPresetSelect} from "../components/CollectorPresetSelect";
 import { UnifiedSearchBar } from "../components/UnifiedSearchBar";
 import {useEffect,useState} from "react";
@@ -132,7 +133,7 @@ export default function HrmAttendanceDevices(){
     </article>)}
    </div>
    <div className="hrm-device-desktop hrm-device-table">
-    <table style={{borderCollapse:"collapse",minWidth:930,width:"100%",fontSize:12}}>
+    <StudioTable tableId="t1" style={{borderCollapse:"collapse",minWidth:930,width:"100%",fontSize:12}}>
      <thead><tr style={{textAlign:"left",background:"#eef4f9"}}>{["Device / UID","Vendor / Model","Branch / Location","Connection","Last real probe","Last attendance sync","Details"].map(n=><th key={n} style={{padding:10}}>{t(n)}</th>)}</tr></thead>
      <tbody>{filtered.map(d=><tr key={d.id} style={{borderBottom:"1px solid #e6edf5"}}>
       <td style={{padding:10}}><strong>{d.device_name}</strong><div style={{color:"#64748b"}}>{d.device_uid}</div></td>
@@ -142,7 +143,7 @@ export default function HrmAttendanceDevices(){
       <td style={{padding:10}}>{tz(d.last_probe_at)}</td><td style={{padding:10}}>{tz(d.last_sync_at)}</td>
       <td style={{padding:10}}>{d.last_error||"—"}</td>
      </tr>)}</tbody>
-    </table>
+    </StudioTable>
    </div>
    {filtered.length===0?<p style={{fontSize:13,color:"#64748b"}}>{t("No matching attendance devices.")}</p>:null}
   </section>

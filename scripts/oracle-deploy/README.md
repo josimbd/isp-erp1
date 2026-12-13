@@ -26,6 +26,10 @@ After exact-commit Oracle QA, the timer checks the live binding, release ancestr
 8. `2026-12-10-router-verification-clock.sql`
 9. `2026-12-06-unified-configuration.sql`
 10. `2026-12-12-commercial-licenses.sql`
+11. `0102_zero_code_master_studio.sql`
+12. `2026-12-13-zero-code-page-inspector.sql`
+
+The Studio migrations use full filenames in the D1 ledger. The existing BTRC migration also begins with 0102 and has a separate ledger entry. The master migration installs the configuration tables and default catalog. The Inspector then installs column visibility and page definitions. Tenant settings, client metadata and transaction records are preserved. Use the pinned Oracle installer for this release so its schema service can verify both SQL digests and rehearse them against the verified backup before applying them.
 
 The commercial license migration adds an empty `commercial_licenses` table to the master database. The launch checks require `MASTER_INSTALLATION` and `LICENSE_SIGNING_SECRET` as Cloudflare Worker secrets on the master. Installation staff must provision the master flag as `true` through the protected deployment process. The preflight checks secret names and types without reading their values, rejects plain variable overrides, and probes the registry columns after migration. Keep both secrets off customer installations.
 

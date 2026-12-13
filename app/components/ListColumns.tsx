@@ -1,3 +1,4 @@
+import {useLocalSettingsControls} from "./StudioWorkspace";
 import { Children, cloneElement, isValidElement, useEffect, useRef, useState, type ComponentPropsWithoutRef, type CSSProperties, type ReactElement, type ReactNode } from "react";
 import { Link } from "react-router";
 import { createPortal } from "react-dom";
@@ -83,6 +84,7 @@ export function GroupedListCells({list,view,row,children,groups}:{list:ListName;
 
 export function ListColumns({list,view,scope}:{list:ListName;view:ListView;scope?:"monitoring"}) {
   const {t}=useUiLanguage();
+  const configuring=useLocalSettingsControls();
   const displayScope=scope||list;
   const key="jupiter-list-columns:v4:"+displayScope+":"+view.revision;
   // The published defaults for customized layouts and saved personal choices remain authoritative.
@@ -103,6 +105,7 @@ export function ListColumns({list,view,scope}:{list:ListName;view:ListView;scope
     hiddenSelector?`.client-roster-table .roster-extra:not(:has(.roster-field:not(:is(${hiddenSelector})))){display:none}`:"",
     `${groupScope}${visibleGroups?`:not(:is(${visibleGroups}))`:""}{display:none!important}`,
   ].filter(Boolean).join("\n");
+  if(!configuring)return <span data-column-visibility={hidden.join(" ")}><style>{visibilityCss}</style></span>;
   return <details className="list-menu list-columns" data-column-visibility={hidden.join(" ")}><summary data-menu-key={displayScope+"-columns"}>{t("Column Visibility")}</summary>
     <div className="list-column-options">{fields.map(i=><label key={i.id}><input type="checkbox" checked={!hidden.includes(i.id)} onChange={e=>update(e.target.checked?hidden.filter(k=>k!==i.id):[...hidden,i.id])}/>{t(i.label)}</label>)}<button type="button" disabled={!hidden.length} onClick={()=>update([])}>{t("Show all columns")}</button><button type="button" onClick={()=>update(base)}>{t("Reset")}</button></div>
     <style>{visibilityCss}</style>

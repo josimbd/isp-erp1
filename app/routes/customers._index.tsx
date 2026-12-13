@@ -1,3 +1,4 @@
+import {useLocalSettingsControls} from "../components/StudioWorkspace";
 import { loadPendingCollections } from "../lib/pending-collections.server";
 import {allowedLedgerNetwork,ledgerFieldOn} from "../lib/ledger-network";
 import {fillLedgerNetwork} from "../lib/ledger-network.server";
@@ -294,6 +295,7 @@ function CopyClientValue({label,value,remote}:{label:string;value?:string|null;r
 }
 
 export default function CustomersPage() {
+  const configuring=useLocalSettingsControls();
   const { t, language } = useUiLanguage();
 const { allowedSort, preferenceOwner, listView, data, search, status, page, total, totalPages, stats, canBulk, canSync, canNotify, canPay, canBillingView, canViewPayments, canEditPayment, canNetworkDetails, ledgerNetwork, canFilterServer, canFilterConnection, canRevealSecret, canSearchMac, canFilterAttention, networkSearchAvailable, filterPayments, filterInternet, smsConfigured, emailConfigured, staff, boxes, pageSize, limit, sort, direction, filters, filterOptions } =
     useLoaderData<typeof loader>();
@@ -487,7 +489,7 @@ const { allowedSort, preferenceOwner, listView, data, search, status, page, tota
         </div>
 
         <BillingReferenceActions className="customer-reference-actions">
-          {listView.canManage&&<Link data-menu-key="clients-visible-settings" className="list-config-link" to="/settings/list-layout/clients">⚙ {t("List settings")}</Link>}
+          {configuring&&listView.canManage&&<Link data-menu-key="clients-visible-settings" className="list-config-link" to="/settings/list-layout/clients">⚙ {t("List settings")}</Link>}
           <ListActions compact list="clients" mode="page" view={listView} selected={selected.length} commands={{
             excel:<button onClick={downloadExcel}/>,csv:<button onClick={downloadCsv}/>,print:<button onClick={()=>window.print()}/>,
             refresh:<button disabled={revalidator.state!=="idle"} onClick={()=>revalidator.revalidate()}/>,

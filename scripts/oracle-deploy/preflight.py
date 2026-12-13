@@ -20,6 +20,8 @@ REVIEWED = (
     "2026-12-10-router-verification-clock.sql",
     "2026-12-06-unified-configuration.sql",
     "2026-12-12-commercial-licenses.sql",
+    "0102_zero_code_master_studio.sql",
+    "2026-12-13-zero-code-page-inspector.sql",
 )
 REVIEWED_SHA256 = {
     "2026-12-06-unified-configuration.sql": "73183a55097fe53a1e9d6e5d8565700fae0f1004d208950d7e737b5e7215fe0a",
@@ -29,6 +31,8 @@ REVIEWED_SHA256 = {
     "2026-12-03-vpn-node-authorities.sql": "1e7654fa6130a887a6b93b89402fa19451825e44b921ea2229dc7705252f9c1c",
     "2026-12-10-router-verification-clock.sql": "4d9961ddc31c370938d5794ac635b8a16be60272352bd0896fdb4358b96ab025",
     "2026-12-12-commercial-licenses.sql": "619358acdd4cd8c4ca77fd7420d7b3d5ea480ef4a2bf2f54f91b5f44effa9017",
+    "0102_zero_code_master_studio.sql": "96456eeeebeb50b621edebf91fa9b3995ca2a42659840e3d42b32a32e000d3a7",
+    "2026-12-13-zero-code-page-inspector.sql": "dbbc26c62a0165a5eaabe6e1f7486b2702fc8b1c5e28f1d16830852a262601ff",
 }
 
 def request(path, sql=None):
@@ -42,6 +46,44 @@ def request(path, sql=None):
     if not payload.get("success"):
         raise ValueError("Cloudflare read preflight failed")
     return payload["result"]
+
+
+def verify_studio_readback(path):
+    # Prepare the exact columns used by the Worker without reading tenant data.
+    projection = request(path, """SELECT t.tenant_id,t.revision,
+           i.tenant_id,i.kind,i.id,i.scope,i.sort_order,i.enabled,i.archived,i.en,i.bn,i.spec,i.revision,
+           a.tenant_id,a.revision,a.actor_id,a.operation,a.item_kind,a.item_id,a.created_at,
+           m.tenant_id,m.entity,m.record_id,m.metadata,m.schema_revision,m.version,m.actor_id,
+           d.kind,d.id,d.en,d.bn,d.spec,d.sort_order,p.tenant_id,p.page_key,p.column_key,p.enabled
+        FROM studio_tenant t,studio_item i,studio_change a,studio_metadata m,studio_default d,
+             erp_page_table_columns p LIMIT 0""")
+    if projection[0].get("results") != [] or projection[0].get("success") is False:
+        raise ValueError("Studio schema projection failed")
+    guards = request(path, """SELECT name FROM sqlite_schema
+        WHERE (type='trigger' AND tbl_name='studio_change' AND name IN ('studio_change_check','studio_change_apply'))
+           OR (type='trigger' AND tbl_name='studio_metadata' AND name='studio_metadata_schema')
+           OR (type='index' AND tbl_name='studio_item' AND name='studio_siblings')""")[0]["results"]
+    if len(guards) != 4:
+        raise ValueError("Studio revision, metadata or ordering guard missing")
+    # The schema runner compares every pinned template and definition. Recheck
+    # catalog adoption prerequisites via the publisher's actual Worker binding.
+    minimum = {"card":22, "theme":1, "text":5337, "inspector_page":155, "inspector_tool":37,
+               "inspector_area":8, "inspector_grid":38, "inspector_words":89}
+    counts = request(path, "SELECT kind,COUNT(*) AS n FROM studio_default GROUP BY kind")[0]["results"]
+    found = {row["kind"]:row["n"] for row in counts}
+    if any(found.get(kind, 0) < n for kind, n in minimum.items()):
+        raise ValueError("Studio default catalog incomplete")
+    ready = request(path, """SELECT EXISTS(SELECT 1 FROM studio_default WHERE kind='theme' AND id='appearance'
+               AND json_extract(spec,'$.primary')='#0088CC' AND json_extract(spec,'$.secondary')='#7A2382')
+        AND EXISTS(SELECT 1 FROM studio_default WHERE kind='text' AND id='studio.inspect.mode' AND en<>'' AND bn<>'')
+        AND EXISTS(SELECT 1 FROM studio_default d, json_each(d.spec,'$.columns') c
+                   WHERE d.kind='inspector_page' AND d.id='/billing' AND json_extract(c.value,'$.id')='amount')
+        AND EXISTS(SELECT 1 FROM studio_default WHERE kind='inspector_page' AND id='/customers/:customerId/edit'
+                   AND json_extract(spec,'$.entity')='customer')
+        AND EXISTS(SELECT 1 FROM studio_default WHERE kind='inspector_tool' AND id='/modules/sms'
+                   AND json_extract(spec,'$.href')='/modules/sms' AND json_extract(spec,'$.preview')=1) AS ready""")
+    if ready[0]["results"] != [{"ready":1}]:
+        raise ValueError("Studio page, theme or native tool template differs")
 
 def main():
     if len(sys.argv) != 4 and sys.argv[4:] != ["--before-migrations"]:
@@ -99,6 +141,7 @@ def main():
         request("/d1/database/"+db+"/query","SELECT p.vat_percent,p.assignment_mode,h.version FROM package_configuration_details p,configuration_seed_history h LIMIT 0")
         request("/d1/database/"+db+"/query",
                 "SELECT domain,id,customer_name,key_hash,expiry_date,status,revision,created_at,updated_at FROM commercial_licenses LIMIT 0")
+        verify_studio_readback("/d1/database/"+db+"/query")
 
 if __name__ == "__main__":
     subprocess.run(["/usr/bin/bash", "/usr/local/lib/jupiter-oracle-deploy/design-gate.sh", "publish", sys.argv[3]], check=True)

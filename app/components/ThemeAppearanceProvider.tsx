@@ -14,14 +14,14 @@ export function ThemeAppearanceProvider({config, mode, canEdit, children}: Props
   return <AppearanceContext.Provider value={{config: current, canEdit}}>{children}</AppearanceContext.Provider>;
 }
 
-type ShellProps = PropsWithChildren<ComponentPropsWithoutRef<"div"> & { appearance?: AppearanceStudioConfig; mode: Mode; canEdit?: boolean }>;
+type ShellProps = PropsWithChildren<ComponentPropsWithoutRef<"div"> & { appearance?: AppearanceStudioConfig; mode: Mode; canEdit?: boolean; studioStyle?:Record<string,string|undefined> }>;
 
-export function UnifiedAppShell({appearance, mode, canEdit = false, className, style, children, ...props}: ShellProps) {
+export function UnifiedAppShell({appearance, studioStyle, mode, canEdit = false, className, style, children, ...props}: ShellProps) {
   const tokens = appearanceTokens(appearance ?? DEFAULT_APPEARANCE_CONFIG, mode);
   return <ThemeAppearanceProvider config={appearance} mode={mode} canEdit={canEdit}>
     <div {...props} className={`appearance-shell ${className ?? ""}`} data-appearance-active={appearance ? "yes" : undefined}
       data-sidebar-theme={appearance?.sidebarTheme} data-button-style={appearance?.buttonStyle}
-      style={{...style, ...tokens} as CSSProperties}>{children}</div>
+      style={{...style, ...tokens,...Object.fromEntries(Object.entries(studioStyle??{}).filter(([,v])=>v!==undefined))} as CSSProperties}>{children}</div>
   </ThemeAppearanceProvider>;
 }
 

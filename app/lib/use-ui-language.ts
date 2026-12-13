@@ -1,7 +1,7 @@
 import {requestLanguage} from "./language-preference";
 import { useContext, useSyncExternalStore } from "react";
-import { translateText, type UiLanguage } from "../locales";
-import { UiLanguageContext } from "./ui-language-context";
+import { messageKey, translateText, type UiLanguage } from "../locales";
+import { StudioDictionaryContext, UiLanguageContext } from "./ui-language-context";
 
 const storageKey="jupiter-ui-language";
 const notification="jupiter-language-change";
@@ -24,6 +24,8 @@ export function selectLanguage(language:UiLanguage){
 export function useUiLanguage() {
   const initial=useContext(UiLanguageContext);
   const language=useSyncExternalStore(subscribe,currentLanguage,()=>initial);
-  return {language,t:(value:string)=>translateText(value,language),toggle:()=>selectLanguage(language==="bn"?"en":"bn"),select:selectLanguage};
+  const words=useContext(StudioDictionaryContext);
+  const word=(value:string)=>{const key=messageKey(value);return words&&Object.hasOwn(words,key)?words[key][language]:undefined;};
+  return {language,word,t:(value:string)=>word(value)??translateText(value,language),toggle:()=>selectLanguage(language==="bn"?"en":"bn"),select:selectLanguage};
 }
 

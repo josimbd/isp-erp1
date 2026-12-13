@@ -13,7 +13,8 @@ import ts from 'typescript';
 let principal = null;
 let authOutage = false;
 let smsReads = 0;
-const context = vm.createContext({ Response, Request, URL, Date, Intl, console });
+const { pageColumnsFor } = await import('../app/lib/ui-fields.server.ts');
+const context = vm.createContext({ Response, Request, URL, Date, Intl, console, pageColumnsFor });
 const scopeSource = fs.readFileSync('app/lib/customer-branch-scope.server.ts', 'utf8');
 vm.runInContext(scopeSource.replace('export const', 'const') + '\nglobalThis.STAFF_CUSTOMER_SCOPE_SQL=STAFF_CUSTOMER_SCOPE_SQL;', context);
 context.getStaffSession = async () => {
@@ -489,11 +490,13 @@ vm.runInNewContext(ts.transpileModule(fs.readFileSync('app/components/ClientNetw
     throw Error('Unexpected network renderer dependency: '+name);
   },
 });
+let configuring = false;
 const listComponents={};
 vm.runInNewContext(ts.transpileModule(fs.readFileSync('app/components/ListColumns.tsx','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}}).outputText,{
   exports:listComponents,console,
   require(name){
     if(name==='react'||name==='react/jsx-runtime'||name==='react-dom')return require(name);
+    if(name.endsWith('/StudioWorkspace'))return {useLocalSettingsControls:()=>configuring};
     if(name==='react-router')return {Link:({to,children,...props})=>React.createElement('a',{...props,href:to},children)};
     if(name.endsWith('/list-layout'))return listLayoutModule;
     if(name.endsWith('/use-ui-language'))return {useUiLanguage:()=>({t:value=>value,language:'en'})};
@@ -522,6 +525,7 @@ vm.runInNewContext(ts.transpileModule(source,{compilerOptions:{module:ts.ModuleK
   exports:pageExports,URLSearchParams,Date,Intl,console,
   require(name){
     if(name==='react'||name==='react/jsx-runtime')return require(name);
+    if(name.endsWith('/StudioWorkspace'))return {useLocalSettingsControls:()=>configuring};
     if(name==='react-router')return {useLoaderData:()=>pageData,useSearchParams:()=>[params],useRevalidator:()=>({state:'idle'}),useNavigation:()=>({state:'idle'}),Form:props=>React.createElement('form',props),Link:({to,children,...props})=>React.createElement('a',{...props,href:to},children)};
     if(name.endsWith('use-ui-language'))return {useUiLanguage:()=>({t:value=>value})};
     if(name.endsWith('/list-layout'))return {bulkActions:{},columnNames:{billing:[]}};
@@ -571,6 +575,10 @@ const renderHeader=(view=headerView,generate=true)=>{
   pageData={...beforeHeaderData,listView:view,canGenerate:generate};
   return renderToStaticMarkup(React.createElement(pageExports.default)).match(/<header class="bl-topbar[\s\S]*?<\/header>/)[0];
 };
+const operationalHeader = renderHeader();
+assert.doesNotMatch(operationalHeader, /data-menu-key="billing-(?:action-)?settings"/,
+  'Operational billing hides the two list configuration links');
+configuring = true;
 const defaultHeader=renderHeader();
 assert.equal((defaultHeader.match(/class="list-menu roster-page-more"/g)||[]).length,1,'One default overflow menu');
 assert.equal((defaultHeader.match(/data-menu-key="billing-refresh"/g)||[]).length,1,'Refresh remains one real action');
@@ -593,6 +601,7 @@ assert.equal((savedHeader.match(/class="list-menu roster-page-export"/g)||[]).le
 assert.match(savedHeader,/data-menu-key="billing-refresh"[^>]*color:#123456;background:#fedcba[^>]*>Saved refresh<\/button>/);
 assert.doesNotMatch(savedHeader,/data-menu-key="billing-customize"|>Tools<\/summary>/,'A saved revision cannot bring back the legacy Tools/gear arrangement');
 assert.match(savedHeader,/data-menu-key="billing-settings"/,'Customization remains reachable inside overflow');
+configuring = false;
 pageData=beforeHeaderData;
 console.log('PASS actual Billing header: primary actions, real export formats, one overflow for fresh and saved layouts, retained permissions/commands/labels/colors.');
 

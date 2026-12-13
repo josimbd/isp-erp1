@@ -1,3 +1,4 @@
+import {useLocalSettingsControls} from "./StudioWorkspace";
 import { useEffect, useRef, useState } from "react";
 import { useFetcher } from "react-router";
 import {
@@ -15,7 +16,7 @@ import {
 } from "../lib/customer-entry";
 import { useUiLanguage } from "../lib/use-ui-language";
 
-export function CustomerEntrySettings({
+function EntrySettingsPanel({
   layout,
   used,
 }: {
@@ -432,3 +433,5 @@ export function CustomerEntrySettings({
     </>
   );
 }
+
+export function CustomerEntrySettings(props:Parameters<typeof EntrySettingsPanel>[0]){return useLocalSettingsControls()?<EntrySettingsPanel {...props}/>:null;}

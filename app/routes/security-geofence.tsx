@@ -1,3 +1,4 @@
+import { StudioTable } from "../components/StudioTable";
 import type {GuardPolicy} from "../lib/staff-network-guard.server";
 import { UnifiedSearchBar } from "../components/UnifiedSearchBar";
 import { useUiLanguage } from "../lib/use-ui-language";
@@ -66,7 +67,7 @@ export default function SecurityGeofence(){
    </div>
    <p style={{fontSize:12,color:"#64748b"}}>{alerts} geo-security alerts in latest 300 records. All times displayed Asia/Dhaka. GPS coordinates are device-reported and may be inaccurate.</p>
    <div style={{overflowX:"auto"}}>
-    <table style={{width:"100%",borderCollapse:"collapse",fontSize:12,minWidth:800}}>
+    <StudioTable tableId="t1" style={{width:"100%",borderCollapse:"collapse",fontSize:12,minWidth:800}}>
      <thead><tr style={{background:"#12344a",color:"white"}}>{["Time","Employee","Decision","GPS result","Nearest site","IP","Location"].map(s=><th key={s} style={{textAlign:"left",padding:10}}>{s}</th>)}</tr></thead>
      <tbody>{events.map(e=><tr key={e.id} style={{borderBottom:"1px solid #e4e8ed"}}>
       <td style={{padding:9,whiteSpace:"nowrap"}}>{localDate(e.created_at)}</td><td style={{padding:9}}>{e.staff_name}</td>
@@ -75,7 +76,7 @@ export default function SecurityGeofence(){
       <td style={{padding:9}}>{e.nearest_location||"—"} {e.nearest_distance_m==null?"":Math.round(e.nearest_distance_m)+"m"}</td>
       <td style={{padding:9}}>{e.ip_address}</td><td style={{padding:9}}><a target="_blank" rel="noopener noreferrer" href={"https://www.google.com/maps?q="+encodeURIComponent(e.latitude+","+e.longitude)}>{t("View map")}</a></td>
      </tr>)}{!loading&&!events.length&&<tr><td colSpan={7} style={{padding:16,textAlign:"center"}}>{t("No matching records")}</td></tr>}</tbody>
-    </table>
+    </StudioTable>
    </div>
   </section>
   <section style={panel}>

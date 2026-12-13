@@ -1,3 +1,4 @@
+import {studioWritesFor} from "./ui-fields.server";
 import type { CollectorTelemetryEnv } from "./collector-telemetry.server";
 import {readRouterCard} from "./router-card.server";
 import {routerEvidenceColumns} from "./router-connection-evidence.server";
@@ -121,7 +122,7 @@ export async function deviceInventory(env:Env,s:Scope,view?:InventoryView):Promi
     pops:pops.results.filter(p=>s.access.head||s.access.grants.some(g=>g.branch_id===p.branch_id&&(g.pop_id===null||g.pop_id===p.id)))};
 }
 export type DeviceInventoryFields={vendor:string;model:string;serial_number:string;management_host:string;management_port:number|null;pon_port_count:number;notes:string};
-export type DeviceInput={id?:number;name:string;vendorKey:string;role:string;branch_id:number|null;pop_id:number|null;revision:number;direction:string;interval:number;retries:number;modes:Mode[];requestId:string;layout?:"common";collection?:CollectionPolicy;timeout?:number|null;inventory?:DeviceInventoryFields};
+export type DeviceInput={studio_fields?:Record<string,string>;id?:number;name:string;vendorKey:string;role:string;branch_id:number|null;pop_id:number|null;revision:number;direction:string;interval:number;retries:number;modes:Mode[];requestId:string;layout?:"common";collection?:CollectionPolicy;timeout?:number|null;inventory?:DeviceInventoryFields};
 export async function saveDevice(env:Env,s:Scope,v:DeviceInput){
   const db=env.DB,catalog=await vendors(db,s.tenant),vendor=catalog.find(a=>a.key===v.vendorKey);
   if(!vendor||vendor.family==="mikrotik"||!s.grant(vendor.family,"view")||!allowed(s.disabled,v.id?"action.edit":"action.add"))return unavailable(403,"Device configuration unavailable.");
@@ -177,6 +178,8 @@ export async function saveDevice(env:Env,s:Scope,v:DeviceInput){
       (d.management_port!==null&&(!Number.isInteger(d.management_port)||d.management_port<1||d.management_port>65535))||!Number.isInteger(d.pon_port_count)||d.pon_port_count<0||d.pon_port_count>512||(vendor.family!=="olt"&&d.pon_port_count!==0))return unavailable(400,"Invalid device inventory fields.");
     statements.push(db.prepare("UPDATE network_devices SET vendor=?,model=?,serial_number=?,management_host=?,management_port=?,pon_port_count=?,notes=? WHERE changes()=1 AND id=(SELECT device_id FROM network_workspace_devices WHERE tenant_id=? AND last_operation=?)").bind(d.vendor,d.model,d.serial_number,d.management_host,d.management_port,d.pon_port_count,d.notes,s.tenant,op));
   }
+  statements.push(...await studioWritesFor(env,"network",s.actor.staffId,v.studio_fields,
+    {sql:"SELECT device_id FROM network_workspace_devices WHERE changes()=1 AND tenant_id=? AND last_operation=?",args:[s.tenant,op]},v.id));
   const [claim]=await db.batch(statements);if(!claim.meta.changes)return unavailable(409,"Duplicate name or stale revision.");
   return await db.prepare("SELECT device_id id,revision FROM network_workspace_devices WHERE tenant_id=? AND last_operation=?").bind(s.tenant,op).first();
 }

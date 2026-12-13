@@ -15,6 +15,8 @@ spec = importlib.util.spec_from_file_location("release_migrations", path)
 release = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(release)
 sha = "a" * 40
+STUDIO_MASTER = "0102_zero_code_master_studio.sql"
+STUDIO_INSPECTOR = "2026-12-13-zero-code-page-inspector.sql"
 
 
 class Database:
@@ -96,6 +98,102 @@ class MigrationTest(unittest.TestCase):
         self.assertEqual(self.db.execute("SELECT id FROM customers").fetchall(), [(37,)])
         self.assertEqual(json.loads((self.state/"applied.json").read_text())["pre_ddl_bookmark"], "fixture-bookmark")
 
+    def test_studio_adoption_retains_tenant_values_and_can_resume(self):
+        self.assertEqual(release.planner.RELEASE[-2:], (STUDIO_MASTER, STUDIO_INSPECTOR))
+        with patch.object(release.planner, "RELEASE", release.planner.RELEASE[:-2]):
+            self.run_release()
+        self.backup.reset_mock()
+        master = release.planner.MIGRATIONS / STUDIO_MASTER
+        self.db.cx.executescript(master.read_text(encoding="utf-8"))
+        self.db.cx.executescript("""
+            INSERT INTO d1_migrations(name) VALUES('0102_btrc_traffic_graph_permissions.sql');
+            INSERT INTO studio_tenant(tenant_id) VALUES('site-a'),('site-b');
+            INSERT INTO studio_item(tenant_id,kind,id,scope,en,bn,enabled,revision)
+                VALUES('site-a','field','lease','customer','Lease','Custom label',0,3);
+            INSERT INTO studio_metadata(tenant_id,entity,record_id,metadata,schema_revision,version,actor_id)
+                VALUES('site-a','customer',37,'{"lease":"saved before migration"}',3,1,1);
+            INSERT INTO studio_metadata(tenant_id,entity,record_id,metadata,schema_revision,version,actor_id)
+                VALUES('site-b','customer',37,'{"other":"separate tenant"}',0,1,1);
+            INSERT INTO studio_change(tenant_id,revision,actor_id,operation,item_kind,item_id)
+                VALUES('site-a',1,1,'visibility','field','lease');
+            INSERT INTO studio_default(kind,id,en,bn) VALUES('extension','from-older-install','Local','Local');
+            DELETE FROM studio_default WHERE kind='text' AND id='studio.save';
+        """)
+        # A prior installation can have physical objects and tenant values but no release ledger row.
+        inspector = list(release.planner.statements(STUDIO_INSPECTOR))
+        self.db.execute(inspector[0])
+        self.db.execute("INSERT INTO erp_page_table_columns VALUES('site-a','/customers','c7',0)")
+        self.db.cx.commit()
+        preserved = ("studio_tenant", "studio_item", "studio_metadata", "studio_change",
+                     "erp_page_table_columns", "customers", "nms_alert_events")
+        before = {table: self.db.execute("SELECT * FROM " + table).fetchall() for table in preserved}
+        statements = release.planner.plan_statements(self.db)
+        self.assertTrue(statements)
+        self.assertTrue(all(len(s.encode("utf-8")) <= 100000 for s in statements))
+        self.run_release()
+        self.run_release()
+        self.assertEqual(self.db.batches, 2)
+        self.backup.assert_called_once_with(self.db, self.state, self.state, sha, statements)
+        self.assertEqual(release.planner.plan_statements(self.db), [])
+        ledger = self.db.execute("SELECT name FROM d1_migrations ORDER BY id").fetchall()
+        self.assertEqual(ledger[-3:], [("0102_btrc_traffic_graph_permissions.sql",),
+                                       (STUDIO_MASTER,), (STUDIO_INSPECTOR,)])
+        for table, rows in before.items():
+            self.assertEqual(self.db.execute("SELECT * FROM " + table).fetchall(), rows, table)
+        self.assertEqual(self.db.execute("SELECT en FROM studio_default WHERE kind='extension'").fetchall(), [("Local",)])
+        counts = dict(self.db.execute("SELECT kind,count(*) FROM studio_default GROUP BY kind"))
+        self.assertEqual((counts["text"], counts["inspector_page"], counts["inspector_tool"]), (5337, 155, 37))
+        self.assertFalse(self.db.execute("PRAGMA foreign_key_check").fetchall())
+
+    def test_studio_conflicting_untracked_template_holds_before_backup(self):
+        self.db.cx.executescript((release.planner.MIGRATIONS/STUDIO_MASTER).read_text(encoding="utf-8"))
+        self.db.execute("UPDATE studio_default SET en='unexpected local edit' WHERE kind='text' AND id='studio.save'")
+        with self.assertRaisesRegex(ValueError, "Existing Studio template differs"):
+            self.run_release()
+        self.assertEqual(self.db.batches, 0)
+        self.backup.assert_not_called()
+        self.assertEqual(self.db.execute("SELECT en FROM studio_default WHERE id='studio.save'").fetchone(),
+                         ("unexpected local edit",))
+
+    def test_studio_reconciles_only_the_remaining_companion_migration(self):
+        with patch.object(release.planner, "RELEASE", release.planner.RELEASE[:-1]):
+            self.run_release()
+        self.backup.reset_mock()
+        self.db.failure = "lost"
+        with self.assertRaises(TimeoutError):
+            self.run_release()
+        self.assertTrue((self.state / "submitting.json").is_file())
+        self.run_release()
+        self.assertFalse((self.state / "submitting.json").exists())
+        self.assertEqual(self.db.batches, 2)
+        self.assertEqual(self.backup.call_count, 1)
+        self.assertEqual(self.db.execute("SELECT name FROM d1_migrations ORDER BY id DESC LIMIT 2").fetchall(),
+                         [(STUDIO_INSPECTOR,), (STUDIO_MASTER,)])
+
+    def test_studio_refuses_unreviewed_template_trigger_before_export(self):
+        self.db.cx.executescript((release.planner.MIGRATIONS/STUDIO_MASTER).read_text(encoding="utf-8"))
+        self.db.execute("CREATE TRIGGER local_template_observer AFTER INSERT ON studio_default BEGIN SELECT 1; END")
+        with self.assertRaisesRegex(ValueError, "Unexpected trigger on Studio template table"):
+            self.run_release()
+        self.assertEqual(self.db.batches, 0)
+        self.backup.assert_not_called()
+
+    def test_tracked_studio_readback_rejects_missing_seed_and_changed_trigger(self):
+        self.run_release()
+        self.db.execute("SAVEPOINT template_drift")
+        self.db.execute("DELETE FROM studio_default WHERE kind='inspector_page' AND id='/billing'")
+        with self.assertRaisesRegex(ValueError, "Tracked Studio migration missing template"):
+            self.run_release()
+        self.db.execute("ROLLBACK TO template_drift")
+        self.db.execute("RELEASE template_drift")
+        self.db.cx.executescript("DROP TRIGGER studio_metadata_schema; "
+                                 "CREATE TRIGGER studio_metadata_schema BEFORE INSERT ON studio_metadata "
+                                 "BEGIN SELECT 1; END;")
+        with self.assertRaisesRegex(ValueError, "Existing object differs: studio_metadata_schema"):
+            self.run_release()
+        self.assertEqual(self.db.batches, 1)
+        self.assertEqual(self.backup.call_count, 1)
+
     def test_backup_failure(self):
         self.backup.side_effect = ValueError("backup failed")
         with self.assertRaises(ValueError):
@@ -104,7 +202,8 @@ class MigrationTest(unittest.TestCase):
 
     def test_license_upgrade_is_additive_replayable_and_backed_up(self):
         name="2026-12-12-commercial-licenses.sql"
-        self.assertEqual(release.planner.RELEASE[-1],name)
+        through_license=release.planner.RELEASE[:release.planner.RELEASE.index(name)+1]
+        self.enter(patch.object(release.planner,"RELEASE",through_license))
         with patch.object(release.planner,"RELEASE",release.planner.RELEASE[:-1]):
             self.run_release()
         self.backup.reset_mock()
@@ -352,6 +451,8 @@ class MigrationTest(unittest.TestCase):
             "2026-12-03-vpn-node-authorities.sql":"1e7654fa6130a887a6b93b89402fa19451825e44b921ea2229dc7705252f9c1c",
             "2026-12-10-router-verification-clock.sql":"4d9961ddc31c370938d5794ac635b8a16be60272352bd0896fdb4358b96ab025",
             "2026-12-12-commercial-licenses.sql":"619358acdd4cd8c4ca77fd7420d7b3d5ea480ef4a2bf2f54f91b5f44effa9017",
+            STUDIO_MASTER:"96456eeeebeb50b621edebf91fa9b3995ca2a42659840e3d42b32a32e000d3a7",
+            STUDIO_INSPECTOR:"dbbc26c62a0165a5eaabe6e1f7486b2702fc8b1c5e28f1d16830852a262601ff",
         }
         self.assertEqual(release.planner.REVIEWED_SHA256,expected)
         for name,digest in expected.items():

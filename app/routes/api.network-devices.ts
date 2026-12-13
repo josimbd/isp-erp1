@@ -1,3 +1,4 @@
+import {openStudio,readFields,StudioError} from "../services/zeroCodeEngine.server";
 import {canManageCollector} from "../lib/collector-profiles.server";
 import {addVendorProfile} from "../lib/network-vendors.server";
 import type {ActionFunctionArgs,LoaderFunctionArgs} from "react-router";
@@ -7,7 +8,8 @@ import {deviceOperation,deviceRows} from "../lib/device-workspace-jobs.server";
 import {allowed,tabs,type Tab} from "../lib/device-workspace";
 import {unavailable} from "../lib/mikrotik-workspace.server";
 const json=(data:unknown)=>Response.json(data,{headers:{"Cache-Control":"private, no-store"}});
-const fault=(err:unknown)=>err instanceof Response?err:Response.json({error:"Device workspace unavailable. Check its migrations and database binding."},{status:503,headers:{"Cache-Control":"no-store"}});
+const jsonError=(error:string,status:number)=>Response.json({error},{status,headers:{"Cache-Control":"private,no-store"}});
+const fault=(err:unknown)=>err instanceof Response?err:err instanceof StudioError?jsonError(err.message,err.status):String(err).includes("studio_conflict")?jsonError("studio.conflict",409):Response.json({error:"Device workspace unavailable. Check its migrations and database binding."},{status:503,headers:{"Cache-Control":"no-store"}});
 async function contextOf(args:ActionFunctionArgs|LoaderFunctionArgs){
   const env=args.context.cloudflare.env as AuthEnv,actor=await getStaffSession(env,args.request);
   if(!actor)return unavailable(401,"Sign in required.");return {env,s:await deviceContext(env,actor)};
@@ -15,6 +17,14 @@ async function contextOf(args:ActionFunctionArgs|LoaderFunctionArgs){
 export async function loader(args:LoaderFunctionArgs){
  try{
   const {env,s}=await contextOf(args),data=await deviceInventory(env,s),q=new URL(args.request.url).searchParams;
+  if(q.has("studio_vendor")){
+    const vendor=data.vendors.find(v=>v.key===q.get("studio_vendor"));
+    if(!vendor||vendor.family==="mikrotik")return unavailable(403,"Device unavailable.");
+    const id=q.has("id")?Number(q.get("id")):undefined;
+    if(id!==undefined?!data.devices.some(d=>d.id===id&&d.family===vendor.family&&d.canEdit):!data.canAdd.includes(vendor.family))
+      return unavailable(403,"Device unavailable.");
+    return json(await readFields(await openStudio(env),"network",id));
+  }
   if(q.get("workspace")==="1"&&q.has("edit_id")){
     const family=q.get("family"),id=q.get("edit_id");
     if(family!=="switch"&&family!=="olt")return unavailable(400,"Unknown device family.");

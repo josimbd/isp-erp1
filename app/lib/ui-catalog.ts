@@ -34,6 +34,7 @@ const contextualLinks = [
   ["/finance/journal", "Accounting journal", "billing"],
   ["/field/tasks", "Field dispatch", "support"],
   ["/support/noc", "Smart NOC & Live Chat", "support"],
+  ["/settings/nocode-studio", "No-Code ERP Master Studio", "settings"],
   ["/storage-governance", "Storage & Compliance", "settings"],
   ["/settings/mobile-presentation", "Mobile app settings", "settings"],
   ["/settings/network-connectors", "Network & Connectors", "settings"],

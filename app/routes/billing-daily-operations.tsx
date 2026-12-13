@@ -1,3 +1,4 @@
+import { StudioTable } from "../components/StudioTable";
 import { UnifiedSearchBar } from "../components/UnifiedSearchBar";
 import { useUiLanguage } from "../lib/use-ui-language";
 import { Form, Link, useLoaderData } from "react-router";
@@ -145,7 +146,7 @@ export default function DailyBillingOperations(){
           <UnifiedSearchBar aria-label={t("Search selected clients")} name="q" defaultValue={data.q} maxLength={100} placeholder={t("Search name, Customer Code, PPPoE or phone")} />
         </Form>
         <div style={{overflowX:"auto"}}>
-          <table style={{width:"100%",minWidth:630,borderCollapse:"collapse",fontSize:13}}>
+          <StudioTable tableId="t1" style={{width:"100%",minWidth:630,borderCollapse:"collapse",fontSize:13}}>
             <thead><tr style={{textAlign:"left",background:"#f1f5f9"}}>
               {["Client","Customer Code","PPPoE Username","Package","Expiry Date","VIP","Details"].map(h=>
                 <th key={h} style={{padding:"10px",borderBottom:"1px solid #dbe5f0"}}>{h}</th>)}
@@ -161,7 +162,7 @@ export default function DailyBillingOperations(){
                 <Link to={"/customers/"+c.id} style={{color:"#1167a0",fontWeight:700}}>{t("View client")}</Link>
               </td>
             </tr>)}</tbody>
-          </table>
+          </StudioTable>
           {data.clients.length===0&&<p role="status" style={{padding:12,color:"#64748b"}}>{t("No matching clients.")}</p>}
         </div>
         <nav aria-label={t("Filtered client pages")} style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:8,marginTop:12,fontSize:13}}>

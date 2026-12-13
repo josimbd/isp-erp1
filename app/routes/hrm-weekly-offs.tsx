@@ -1,3 +1,4 @@
+import { StudioTable } from "../components/StudioTable";
 import { useUiLanguage } from "../lib/use-ui-language";
 import {useEffect,useState} from "react";
 
@@ -124,7 +125,7 @@ export default function HrmWeeklyOffs(){
     </article>)}
    </div>
    <div className="hrm-weekly-off-desktop" style={{overflowX:"auto"}}>
-    <table style={{width:"100%",minWidth:980,borderCollapse:"collapse",fontSize:12}}>
+    <StudioTable tableId="t1" style={{width:"100%",minWidth:980,borderCollapse:"collapse",fontSize:12}}>
      <thead><tr style={{textAlign:"left",background:"#eff4f8"}}>
       {["Staff","Weekly off day","Effective / Scheduled off","Present","Absent","Needs Roster","Dashboard Punch","Off Worked","Comp Off balance","Action"].map(t=><th key={t} style={{padding:10}}>{t}</th>)}
      </tr></thead>
@@ -141,7 +142,7 @@ export default function HrmWeeklyOffs(){
        {approve(r)}
       </td>
      </tr>)}</tbody>
-    </table>
+    </StudioTable>
    </div>
    {data&&!data.rows.length?<p style={{fontSize:13,color:"#64748b"}}>{t("No employees in your authorized Branch / POP scope.")}</p>:null}
    <p style={{fontSize:12,color:"#64748b",margin:0}}>{data?.note}</p>

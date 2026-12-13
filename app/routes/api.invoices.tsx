@@ -1,3 +1,4 @@
+import {studioWritesFor} from "../lib/ui-fields.server";
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 import { getInvoices } from "../lib/db";
 import { sendSms } from "../lib/sms";
@@ -109,7 +110,7 @@ export async function action({ context, request }: ActionFunctionArgs) {
     if (!pkg) return Response.json({ success: false, message: "Package not found" }, { status: 404 });
   }
 
-  let extra;try{extra=await captureFields(env.DB,"billing",input.custom_fields);}catch(e){return Response.json({success:false,message:(e as Error).message},{status:400});}
+  let extra,studioWrites;try{studioWrites=await studioWritesFor(env,"billing",session.staffId,input.studio_fields,{sql:"SELECT last_insert_rowid() WHERE changes()=1",args:[]});extra=await captureFields(env.DB,"billing",input.custom_fields);}catch(e){return Response.json({success:false,message:(e as Error).message},{status:400});}
   let createGuard;
   try { createGuard = await invoiceCreationGuard(env.DB, session, authorizationStartedAt, billingPeriod !== null); }
   catch (error) { return invoiceEditorFailure(error); }
@@ -135,6 +136,7 @@ export async function action({ context, request }: ActionFunctionArgs) {
               SELECT 1 FROM staff_branch_scopes target_scope WHERE target_scope.staff_id=? AND target_scope.branch_id=selected_router.branch_id
                 AND (target_scope.pop_id IS NULL OR target_scope.pop_id=selected_router.pop_id))))` : ""}
       `).bind(invoiceNumber, packageId, amount, dueDate || null, notes || null, billingPeriod, customerId, ...scopeArgs, ...createGuard.values, ...(billingPeriod ? [billingPeriod] : []), ...(packageId ? [packageId, session.staffId, session.staffId] : [])),
+      ...studioWrites,
       ...fieldWrites(env.DB,"billing",session.staffId,extra),
       env.DB.prepare(`
         INSERT INTO erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,after_json)

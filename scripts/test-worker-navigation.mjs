@@ -30,9 +30,13 @@ const env = {
   PAYMENT_POLICY_MODE:'owner_standalone', MASTER_INSTALLATION:'true', STAFF_WEBAUTHN_ORIGIN:origin,
   CACHE: { get: async key => key === "auth:session:" + token ? JSON.stringify({staffId:1,createdAt:Date.now()}) : null },
   DB: { prepare(sql) {
-    if (/\bFROM enterprise_staff_scopes sc\s+LEFT JOIN scope_hardware_permissions p\b/i.test(sql)) {
+    if (sql === "SELECT 1 AS ready FROM sqlite_master WHERE type='table' AND name=?" ||
+        /\bFROM enterprise_staff_scopes sc\s+LEFT JOIN scope_hardware_permissions p\b/i.test(sql)) {
       const statement = scopes.prepare(sql);
-      return {bind: (...args) => ({all: async () => ({results: statement.all(...args)})})};
+      return {bind: (...args) => ({
+        first: async () => statement.get(...args) ?? null,
+        all: async () => ({results: statement.all(...args)})
+      })};
     }
     return {
       bind(){return this;},

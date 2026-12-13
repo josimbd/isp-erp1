@@ -1,16 +1,19 @@
 #!/usr/bin/env python3
 """Print the reviewed SQL still needed by an isolated SQLite copy of the ERP."""
 import hashlib
+import json
 import re
 import sqlite3
 import sys
+from contextlib import closing
 from pathlib import Path
 
 MIGRATIONS=Path(__file__).resolve().parents[1]/"migrations"
+STUDIO=("0102_zero_code_master_studio.sql","2026-12-13-zero-code-page-inspector.sql")
 RELEASE=("2026-11-29-staff-session-d1-authority.sql","2026-11-29-staff-passkey-recovery.sql","2026-12-09-collector-host-control.sql",
          "2026-12-02-collector-automation.sql","2026-12-02-mikrotik-agent-operations.sql",
          "2026-12-03-vpn-node-registry.sql","2026-12-03-vpn-node-authorities.sql","2026-12-10-router-verification-clock.sql","2026-12-06-unified-configuration.sql",
-         "2026-12-12-commercial-licenses.sql")
+         "2026-12-12-commercial-licenses.sql", *STUDIO)
 # These are the explicitly reviewed additions to the installed release bundle.
 # No glob, pending-directory scan or arbitrary migration input expands this set.
 REVIEWED_SHA256={
@@ -21,6 +24,8 @@ REVIEWED_SHA256={
     "2026-12-03-vpn-node-authorities.sql":"1e7654fa6130a887a6b93b89402fa19451825e44b921ea2229dc7705252f9c1c",
     "2026-12-10-router-verification-clock.sql":"4d9961ddc31c370938d5794ac635b8a16be60272352bd0896fdb4358b96ab025",
     "2026-12-12-commercial-licenses.sql":"619358acdd4cd8c4ca77fd7420d7b3d5ea480ef4a2bf2f54f91b5f44effa9017",
+    "0102_zero_code_master_studio.sql":"96456eeeebeb50b621edebf91fa9b3995ca2a42659840e3d42b32a32e000d3a7",
+    "2026-12-13-zero-code-page-inspector.sql":"dbbc26c62a0165a5eaabe6e1f7486b2702fc8b1c5e28f1d16830852a262601ff",
 }
 PREREQUISITES={
     "2026-12-06-unified-configuration.sql":{"config_options":("id","category","name","code","description","status"),"packages":("id",),"customers":("id","district","upazila")},
@@ -58,6 +63,8 @@ def statements(name):
         buffer.append(line)
         statement="".join(buffer).strip()
         if statement.endswith(";") and sqlite3.complete_statement(statement):
+            if len(statement.encode("utf-8"))>100_000:
+                raise ValueError("Reviewed statement exceeds the D1 byte limit: "+name)
             yield statement
             buffer.clear()
     if "".join(buffer).strip():
@@ -80,12 +87,57 @@ def check_prerequisites(cx,file):
                       "GROUP BY rule_id,entity_kind,entity_key HAVING count(*)>1 LIMIT 1").fetchone():
             raise ValueError("Conflicting unresolved collector-host alerts prevent the reviewed unique index")
 
+def verify_studio_templates(cx, tracked):
+    """Verify immutable installation templates. Tenant edits live in separate tables."""
+    if STUDIO[1] in tracked and STUDIO[0] not in tracked:
+        raise ValueError("Studio Inspector ledger requires the Master Studio migration")
+    table=cx.execute("SELECT type FROM sqlite_schema WHERE name='studio_default' COLLATE NOCASE").fetchone()
+    if not table:
+        if any(name in tracked for name in STUDIO):
+            raise ValueError("Tracked Studio migration missing template table")
+        return
+    if table[0]!="table":
+        raise ValueError("Existing object differs: studio_default")
+    # Seed writes must not execute a pre-existing, unreviewed trigger on this table.
+    if cx.execute("SELECT 1 FROM sqlite_schema WHERE type='trigger' AND tbl_name='studio_default' COLLATE NOCASE LIMIT 1").fetchone():
+        raise ValueError("Unexpected trigger on Studio template table")
+    # Match only reviewed keys. A bounded read returns at most one mismatch and
+    # never fetches tenant data or exports any template contents from production.
+    compare="""SELECT json_extract(j.value,'$[0]'),json_extract(j.value,'$[1]'),d.kind IS NULL
+        FROM json_each(?) AS j LEFT JOIN studio_default AS d
+        ON d.kind=json_extract(j.value,'$[0]') AND d.id=json_extract(j.value,'$[1]')
+        WHERE (d.kind IS NULL AND ?='1') OR (d.kind IS NOT NULL AND
+        (d.en IS NOT json_extract(j.value,'$[2]') OR d.bn IS NOT json_extract(j.value,'$[3]')
+        OR d.spec IS NOT json_extract(j.value,'$[4]') OR d.sort_order IS NOT json_extract(j.value,'$[5]')))
+        LIMIT 1"""
+    seen=set()
+    with closing(sqlite3.connect(":memory:")) as reference:
+        for name in STUDIO:
+            if name not in RELEASE:
+                continue
+            for stmt in statements(name):
+                reference.execute(stmt)
+            # Both files intentionally use INSERT OR IGNORE on overlapping keys.
+            # Only new keys belong to the later migration's ledger entry.
+            rows=reference.execute("SELECT kind,id,en,bn,spec,sort_order FROM studio_default ORDER BY kind,id")
+            fresh=[row for row in rows if row[:2] not in seen]
+            seen.update(row[:2] for row in fresh)
+            for start in range(0,len(fresh),256):
+                expected=json.dumps(fresh[start:start+256],ensure_ascii=False,separators=(",",":"))
+                mismatch=cx.execute(compare,(expected,"1" if name in tracked else "0")).fetchone()
+                if mismatch:
+                    reason="Tracked Studio migration missing template" if mismatch[2] else "Existing Studio template differs"
+                    raise ValueError(f"{reason}: {name} ({mismatch[0]}, {mismatch[1]})")
+
 def plan_statements(cx):
     output=[]
+    studio_ledger=set()
     for file in RELEASE:
         pending=[]
         check_prerequisites(cx,file)
         tracked=cx.execute("SELECT 1 FROM d1_migrations WHERE name=?",(file,)).fetchone()
+        if tracked and file in STUDIO:
+            studio_ledger.add(file)
         for stmt in statements(file):
             m=CREATE.match(stmt)
             if m:
@@ -121,6 +173,9 @@ def plan_statements(cx):
                 # statements() verified the entire migration against its reviewed digest.
                 if not tracked:
                     pending.append(stmt)
+            elif file in STUDIO and re.match(r"INSERT OR IGNORE INTO studio_default\(kind,id,en,bn(?:,spec(?:,sort_order)?)?\) VALUES\s*\(",stmt):
+                if not tracked:
+                    pending.append(stmt)
             else:
                 raise ValueError("Unrecognized release statement in "+file)
         if tracked and pending:
@@ -128,6 +183,8 @@ def plan_statements(cx):
         if not tracked:
             pending.append("INSERT INTO d1_migrations(name) SELECT '"+file+"' WHERE NOT EXISTS(SELECT 1 FROM d1_migrations WHERE name='"+file+"');")
         output.extend(pending)
+    if any(name in RELEASE for name in STUDIO):
+        verify_studio_templates(cx,studio_ledger)
     return output
 
 def plan(cx):

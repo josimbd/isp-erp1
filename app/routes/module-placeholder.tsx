@@ -1,3 +1,4 @@
+import {useLocalSettingsControls} from "../components/StudioWorkspace";
 import {InventoryDeviceForm} from "../components/DeviceForm";
 import {hardwareAccess} from "../lib/hardware-permissions.server";
 import {hardwareAllowed,deviceRight} from "../lib/hardware-permissions";
@@ -809,7 +810,9 @@ function NetworkDeviceInventory({canAdd,canOptical,devices,branches,pops,allowed
 }
 
 function SmsServicePreview(){
- const [tab,setTab]=useState("SMS Gateway");
+ const configuring=useLocalSettingsControls();
+ const [selection,setTab]=useState("SMS Gateway");
+ const tab=configuring||["Individual SMS","Send SMS"].includes(selection)?selection:"Individual SMS";
  const [provider,setProvider]=useState("Khudebarta (v2.0)");
  const [message,setMessage]=useState("");
  const [recipients,setRecipients]=useState("");
@@ -822,7 +825,7 @@ function SmsServicePreview(){
  return <section style={{maxWidth:1040,background:"#fff",border:"1px solid #e2e8f0",borderRadius:12,padding:20}}>
   <p style={{color:"#64748b",fontSize:12}}>Settings / SMS Service</p><h1>SMS Service</h1>
   <p style={{padding:12,background:"#fffbeb",border:"1px solid #fde68a",borderRadius:8}}>Configuration and sending are not enabled yet. This is a safe preview; no API keys are saved and no messages are sent.</p>
-  <nav style={{display:"flex",flexWrap:"wrap",gap:8,marginBottom:18}}>{["Individual SMS","SMS Template","SMS Group","Send SMS","SMS Gateway"].map(name=><button key={name} type="button" onClick={()=>setTab(name)} style={{padding:"9px 12px",border:"1px solid #cbd5e1",borderRadius:8,cursor:"pointer",background:tab===name?"#dbeafe":"#f8fafc"}}>{name}</button>)}</nav>
+  <nav style={{display:"flex",flexWrap:"wrap",gap:8,marginBottom:18}}>{(configuring?["Individual SMS","SMS Template","SMS Group","Send SMS","SMS Gateway"]:["Individual SMS","Send SMS"]).map(name=><button key={name} type="button" onClick={()=>setTab(name)} style={{padding:"9px 12px",border:"1px solid #cbd5e1",borderRadius:8,cursor:"pointer",background:tab===name?"#dbeafe":"#f8fafc"}}>{name}</button>)}</nav>
   {tab==="SMS Gateway"?<div><h2>Gateway configuration preview</h2><label>SMS Provider<select style={field} value={provider} onChange={e=>setProvider(e.target.value)}>{providers.map(p=><option key={p}>{p}</option>)}</select></label><p>Selected: <strong>{provider}</strong> — adapter not verified. Gateway connection and credential management will be enabled only after secure backend integration.</p><div style={{display:"flex",gap:12,flexWrap:"wrap"}}>{["SMS Balance","Today's Sent","This Month Sent","This Month Failed"].map(x=><div key={x} style={{border:"1px solid #e2e8f0",borderRadius:8,padding:14,minWidth:140}}><small>{x}</small><div style={{fontSize:20}}>Not available</div></div>)}</div></div>:tab==="Individual SMS"||tab==="Send SMS"?<div><h2>{tab} — message preview</h2><label>Mobile numbers (comma or space separated)<textarea style={field} rows={2} value={recipients} onChange={e=>setRecipients(e.target.value)} placeholder="01XXXXXXXXX"/></label><label>SMS message<textarea style={field} rows={5} value={message} onChange={e=>setMessage(e.target.value)}/></label><p>Characters: {units} · SMS segments per recipient: {segments} · Unique valid recipients: {valid.length} · Invalid entries: {numbers.length-valid.length}</p><p>Estimated SMS units: {valid.length*segments}. Actual charges depend on provider tariffs and delivery rules.</p><button type="button" disabled style={{padding:10,borderRadius:8}}>Sending disabled until verified gateway setup</button></div>:<div><h2>{tab}</h2><p>Template and group editing require authenticated server-side storage, branch/POP access checks and audit logging. They are not active yet.</p></div>}
  </section>;
 }
@@ -832,7 +835,9 @@ function SmsMessagingPanel({providers:status=[],vaultAvailable=false,liveEnabled
  providers?:Array<{provider:SmsGatewayProvider;configured:boolean;approved:boolean}>;
  vaultAvailable?:boolean;liveEnabled?:boolean;
 }={}){
- const [tab,setTab]=useState("SMS Gateways");
+ const configuring=useLocalSettingsControls();
+ const [selection,setTab]=useState("SMS Gateways");
+ const tab=configuring||["Send SMS","Delivery Logs"].includes(selection)?selection:"Send SMS";
  const [provider,setProvider]=useState<SmsGatewayProvider>("ssl_wireless");
  const [message,setMessage]=useState("");
  const [recipients,setRecipients]=useState("");
@@ -877,7 +882,7 @@ function SmsMessagingPanel({providers:status=[],vaultAvailable=false,liveEnabled
  const loadLogs=async()=>{setBusy(true);setNotice("");try{const r=await fetch("/api/sms-logs",{credentials:"same-origin",cache:"no-store"});if(!r.ok)throw new Error("Delivery logs unavailable");setLogs(await r.json());}catch{setNotice("Delivery logs unavailable");}finally{setBusy(false);}};
  return <section style={{width:"100%",minWidth:0}}>
   <h1 style={{margin:"4px 0 12px",fontSize:22}}>SMS &amp; Messaging</h1>
-  <nav aria-label="SMS sections" style={{display:"flex",flexWrap:"wrap",gap:6,position:"sticky",top:0,zIndex:2,background:"var(--surface,#fff)",padding:8,borderBottom:"1px solid var(--line,#dce6ed)"}}>{["SMS Gateways","Send SMS","Auto Triggers & Templates","Delivery Logs"].map(name=><button key={name} type="button" aria-pressed={tab===name} onClick={()=>setTab(name)} style={{padding:"9px 12px",border:"1px solid var(--line,#cbd5e1)",borderRadius:7,background:tab===name?"var(--erp-accent,#0088cc)":"var(--surface,#fff)",color:tab===name?"white":"inherit",fontWeight:600}}>{name}</button>)}</nav>
+  <nav aria-label="SMS sections" style={{display:"flex",flexWrap:"wrap",gap:6,position:"sticky",top:0,zIndex:2,background:"var(--surface,#fff)",padding:8,borderBottom:"1px solid var(--line,#dce6ed)"}}>{(configuring?["SMS Gateways","Send SMS","Auto Triggers & Templates","Delivery Logs"]:["Send SMS","Delivery Logs"]).map(name=><button key={name} type="button" aria-pressed={tab===name} onClick={()=>setTab(name)} style={{padding:"9px 12px",border:"1px solid var(--line,#cbd5e1)",borderRadius:7,background:tab===name?"var(--erp-accent,#0088cc)":"var(--surface,#fff)",color:tab===name?"white":"inherit",fontWeight:600}}>{name}</button>)}</nav>
   {notice&&<p role="status">{notice}</p>}
   {tab==="SMS Gateways"?<div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(min(100%,340px),1fr))",gap:12,marginTop:12}}>
    <aside style={panel}><h2 style={{fontSize:16}}>SMS Providers List</h2>{(Object.keys(labels) as SmsGatewayProvider[]).map(key=>{const row=status.find(x=>x.provider===key);return <button key={key} type="button" aria-pressed={provider===key} onClick={()=>setProvider(key)} style={{display:"flex",alignItems:"center",justifyContent:"space-between",width:"100%",padding:10,marginBottom:5,border:"1px solid var(--line,#dce6ed)",borderRadius:7,background:provider===key?"var(--jupiter-cyan-soft,#e8f8ff)":"var(--surface,#fff)",color:provider===key?"#12344a":"inherit",textAlign:"left"}}><strong>{labels[key]}</strong><small>{liveEnabled&&row?.configured&&row.approved&&!["telegram_bot","viber"].includes(key)?"READY":"OFF"}</small></button>;})}</aside>

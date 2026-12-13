@@ -25,6 +25,13 @@ const smsFixture = Object.freeze({
   sendSms: unexpected,
   getSmsConfig: unexpected,
 });
+// These root fixtures cover installations before the Studio migration.
+const studioImports = {
+  './lib/ui-fields.server': require('../app/lib/ui-fields.server.ts'),
+  './services/zeroCodeEngine.server': new Proxy({}, { get: () => unexpected }),
+  './components/StudioTable': { StudioGridContext: React.createContext(null) },
+  './components/StudioWorkspace': { StudioWorkspace: unexpected },
+};
 const isSmsFixtureImport = name => ['./lib/sms','../lib/sms','~/lib/sms'].includes(name);
 const output = ts.transpileModule(fs.readFileSync(path.resolve('app/root.tsx'), 'utf8'), {
   fileName: 'root.tsx',
@@ -67,6 +74,7 @@ vm.runInNewContext(output, {
   exports: exported,
   require(specifier) {
     if(specifier==='./lib/hardware-permissions')return require('../app/lib/hardware-permissions.ts');
+    if (Object.hasOwn(studioImports,specifier)) return studioImports[specifier];
     if (isSmsFixtureImport(specifier)) return smsFixture;
     if (specifier === 'react' || specifier === 'react/jsx-runtime') return require(specifier);
     if (specifier === 'react-router') return {
@@ -184,6 +192,7 @@ const shellNavigation={...navigation,navGroups:[]};
 vm.runInNewContext(output, {exports:shell,console,URL,Date,Response,Request,fetch:unexpected,
   require(name) {
     if(name==='./lib/hardware-permissions')return require('../app/lib/hardware-permissions.ts');
+    if (Object.hasOwn(studioImports,name)) return studioImports[name];
     if (isSmsFixtureImport(name)) return smsFixture;
     if(name==='react'||name==='react/jsx-runtime')return require(name);
     if(name==='react-router')return {useLoaderData:()=>shellData,useLocation:()=>({pathname:shellPath,hash:''}),NavLink:link,Outlet:()=>localSearch};
@@ -295,6 +304,7 @@ void (async () => {
   vm.runInNewContext(output, {
     exports: rootExports,
     require(name) {
+      if (Object.hasOwn(studioImports,name)) return studioImports[name];
       if (isSmsFixtureImport(name)) return smsFixture;
       if (name === 'react' || name === 'react/jsx-runtime') return require(name);
       if (name === 'react-router') return {};
@@ -358,6 +368,12 @@ void (async () => {
   const env = {
     CACHE: {},
     DB: { prepare(sql) {
+      if (sql === "SELECT 1 AS ready FROM sqlite_master WHERE type='table' AND name=?") {
+        return { bind(name) {
+          assert.equal(name, 'studio_tenant');
+          return { first: async () => null };
+        } };
+      }
       assert.ok(sql.includes('FROM settings'), 'Only the optional appearance read is needed for the scoped fixture');
       return { bind: () => ({ first: async () => null }) };
     } },

@@ -144,7 +144,11 @@ async function checkLedgerSources(page,table,start,expected,view){
    await page.setViewportSize({width:view==="billing"?1645:1600,height:view==="billing"?1193:760});
    const expected=["select","ledger-code","ledger-username","ledger-name","ledger-phone","ledger-zone","ledger-clientType","ledger-connectionType","ledger-package","ledger-speed","ledger-expire","ledger-monthly","ledger-received","ledger-vat","ledger-due","ledger-advance","ledger-paymentDate","ledger-server","control","status","actions"];
    const actual=await table.locator("thead th[data-staff-col]").evaluateAll(cells=>cells.filter(c=>c.getBoundingClientRect().width).sort((a,b)=>a.getBoundingClientRect().x-b.getBoundingClientRect().x).map(c=>c.dataset.staffCol));assert.deepEqual(actual,expected,view+" desktop ledger order");assert.equal(await tools.getByLabel("Show entries").inputValue(),"100",view+" page size");
-   const colors=await table.locator("tbody tr[data-client-id]>td:first-child").evaluateAll(cells=>cells.map(c=>getComputedStyle(c).backgroundColor));assert.ok(new Set(colors).size>=3,view+" distinct customer row colors");
+   const colors=await table.locator("tbody tr[data-client-id]>td:first-child").evaluateAll(cells=>cells.map(c=>getComputedStyle(c).backgroundColor));
+   if(view==="billing"||view==="monitoring"){
+    assert.ok(colors.length>=3&&colors[0]!==colors[1],view+" alternating row colors");
+    assert.ok(colors.every((color,index)=>color===colors[index%2]),view+" consistent striping without a first-row accent");
+   }else assert.ok(new Set(colors).size>=3,view+" distinct customer row colors");
    await checkLedgerSources(page,table,origin+"/?page="+view,expected,view);
    await page.goto(start);await header("ledger-name").waitFor();
    const editor=page.locator(".staff-card-editor");await editor.locator("summary").click();const available=editor.getByRole("combobox",{name:"Available cards"}),added=await available.inputValue();assert.ok(added);await editor.getByRole("button",{name:"Add card",exact:true}).click();

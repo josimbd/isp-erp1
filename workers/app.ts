@@ -1541,6 +1541,7 @@ function requiredPermission(path: string, method: string): string | null {
   if(staffPage==="/customer-retention")return "customers.retention.manage";
   if(staffPage==="/api/sms-send")return method==="GET"||method==="HEAD"?"customers.view":"billing.create_invoice";
   if(staffPage==="/api/billing-notifications")return "billing.create_invoice";
+  if(staffPage==="/settings/nocode-studio")return method==="GET"||method==="HEAD"?null:"ui.customize";
   if(staffPage==="/settings/customizer" || path==="/api/ui-settings" || path==="/api/ui-settings/roles")return "ui.customize";
   if(path==="/api/ui-settings/assets")return "ui.brand.assets";
   if(staffPage==="/settings/invoice-brand") return "settings.invoice_brand.manage";
@@ -1876,7 +1877,7 @@ export default {
       // route independently checks current account, policy and fresh GPS evidence.
       const selfPhotoRequest = request.method === "GET" && /^\/api\/hrm\/staff-document\/[1-9]\d*$/.test(path) && new URL(request.url).searchParams.get("selfPhoto") === "1";
       const ownProfileRequest=((page==="/my-profile") && ["GET","HEAD"].includes(request.method)) || (path==="/api/my-profile" && ["GET","POST","HEAD"].includes(request.method));
-      const staffSearchRead = (page === "/search" || path === "/api/global-search") && ["GET","HEAD"].includes(request.method);
+      const staffSearchRead = (page === "/settings/nocode-studio" || page === "/search" || path === "/api/global-search") && ["GET","HEAD"].includes(request.method);
       const staffNoc = page === "/support/noc" && ["GET","HEAD","POST"].includes(request.method);
       if (!permission && page !== "/field/tasks" && path !== "/api/field-tasks" && !staffNoc && !staffSearchRead && page !== "/customers/requests" && !ownProfileRequest && !selfPhotoRequest && !sessionLocationRequest && path !== "/api/nms" && path !== "/api/nms/ingest" && path !== "/api/nms/agent-config" && path !== "/api/mobile/session" && path !== "/api/reports" && page !== "/modules/reports" && path !== "/api/network-ingest/status" && path !== "/api/network-ingest/packet-loss" && path !== "/api/network-monitoring" && page !== "/network/traffic-graphs" && path !== "/api/network-traffic-graphs" && path !== "/api/customer-connection-control" && session.role !== "admin" && session.role !== "super_admin") {
         return securityHeaders(Response.json({ success: false, error: "Administrator permission required" }, { status: 403 }));
