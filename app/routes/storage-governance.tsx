@@ -1,8 +1,10 @@
 import {Link,redirect,useLoaderData} from "react-router";
 import { useUiLanguage } from "../lib/use-ui-language";
-import type {LoaderFunctionArgs} from "react-router";
-import {getStaffSession,hasPermission,type AuthEnv} from "../lib/auth.server";
+import type {LoaderFunctionArgs,ActionFunctionArgs} from "react-router";
+import {getStaffSession,hasPermission,isSameOrigin,type AuthEnv} from "../lib/auth.server";
 import {readStorageGovernance} from "../lib/storage-governance.server";
+import {loadStorageRoutingDraft,parseStorageRoutingRequest,saveStorageRoutingDraft} from "../lib/storage-routing-draft.server";
+import StorageRoutingDraftPanel from "../components/StorageRoutingDraftPanel";
 
 export async function loader({context,request}:LoaderFunctionArgs){
  const env=context.cloudflare.env as Env & {CACHE?:KVNamespace;CUSTOMER_DOCUMENTS?:R2Bucket;BACKUPS?:R2Bucket};
@@ -12,20 +14,37 @@ export async function loader({context,request}:LoaderFunctionArgs){
  if(!session)throw redirect("/login");
  if(!(session.role==="admin"||session.role==="super_admin"||hasPermission(session,"backup.view")))
   throw new Response("Storage governance access denied",{status:403});
- const report=await readStorageGovernance(env.DB);
- return {report,bindings:{d1:Boolean(env.DB),kv:Boolean(env.CACHE),r2_documents:Boolean(env.CUSTOMER_DOCUMENTS),r2_backups:Boolean(env.BACKUPS)}};
+ const canManage=session.role==="admin"||session.role==="super_admin";
+ const [report,routing]=await Promise.all([readStorageGovernance(env.DB),canManage?loadStorageRoutingDraft(env as AuthEnv).catch(()=>null):Promise.resolve(null)]);
+ return {report,canManage,routing,bindings:{d1:Boolean(env.DB),kv:Boolean(env.CACHE),r2_documents:Boolean(env.CUSTOMER_DOCUMENTS),r2_backups:Boolean(env.BACKUPS)}};
+}
+
+export async function action({context,request}:ActionFunctionArgs){
+ const response=(value:Record<string,unknown>,status=200)=>Response.json(value,{status,headers:{"Cache-Control":"private, no-store"}});
+ if(request.method!=="POST"||!isSameOrigin(request))return response({success:false,error:"Request not allowed"},403);
+ const env=context.cloudflare.env as AuthEnv;
+ const session=await getStaffSession(env,request,false,{throwOnError:true}).catch(()=>null);
+ if(!session)return response({success:false,error:"Authentication required"},401);
+ if(session.role!=="admin"&&session.role!=="super_admin")return response({success:false,error:"Administrator required"},403);
+ let input:Record<string,unknown>;
+ try{input=await parseStorageRoutingRequest(request);}catch{return response({success:false,error:"Invalid routing draft"},400);}
+ try{
+  const result=await saveStorageRoutingDraft(env,session.staffId,input);
+  return result.success?response(result):response({success:false,error:"Draft changed; reload and try again"},409);
+ }catch{return response({success:false,error:"Routing draft or destination unavailable"},400);}
 }
 
 export default function StorageGovernance(){
  const {t}=useUiLanguage();
- const {report,bindings}=useLoaderData<typeof loader>();
+ const {report,bindings,canManage,routing}=useLoaderData<typeof loader>();
  const line:React.CSSProperties={padding:"12px 0",borderBottom:"1px solid #e2e8f0",display:"flex",flexWrap:"wrap",justifyContent:"space-between",gap:12};
  const friendly=(v:number|null)=>v===null?t("Not reported"):new Intl.NumberFormat("en-US").format(v)+" "+t("bytes");
  return <main style={{maxWidth:960,margin:"0 auto",padding:"16px 12px",display:"grid",gap:16}}>
   <header><Link to="/backup-settings" style={{fontSize:13,color:"#1e5c86"}}>{t("← Backup & Recovery")}</Link>
-   <h1 style={{fontSize:24,margin:"10px 0 5px"}}>{t("Cloudflare Storage Governance")}</h1>
-   <p style={{fontSize:13,color:"#475569",margin:0}}>{t("Read-only capacity and data-preservation status. No old records, photos, invoices or logs are auto-deleted.")}</p>
+   <h1 style={{fontSize:24,margin:"10px 0 5px"}}>{t("Storage & Retention Control")}</h1>
+   <p style={{fontSize:13,color:"#475569",margin:0}}>{t("Capacity, destination planning and data-preservation status. This page does not automatically delete existing data.")}</p>
   </header>
+  {routing?<StorageRoutingDraftPanel initial={routing.draft} destinations={routing.destinations}/>:canManage?<p role="status">{t("Routing draft unavailable; verify installation and collector registration.")}</p>:null}
   <section style={{background:"#fff",border:"1px solid #cbd5e1",borderRadius:12,padding:17}}>
    <h2 style={{fontSize:17,margin:"0 0 12px"}}>{t("Storage bindings")}</h2>
    {Object.entries({D1:bindings.d1,"KV cache":bindings.kv,"Private R2 customer documents":bindings.r2_documents,"Private R2 backups":bindings.r2_backups}).map(([name,ready])=><div key={name} style={line}>
@@ -41,7 +60,7 @@ export default function StorageGovernance(){
   </section>
   <section style={{background:"#fff",border:"1px solid #cbd5e1",borderRadius:12,padding:17}}>
    <h2 style={{fontSize:17,margin:"0 0 12px"}}>{t("Preservation controls")}</h2>
-   <p style={{margin:0,color:"#166534",fontWeight:700}}>{t("All previous financial, KYC, customer, login, network and BTRC records remain retained. Automatic historical D1 deletion is disabled by the ERP cron.")}</p>
+   <p style={{margin:0,color:"#166534",fontWeight:700}}>{t("Financial, KYC, customer and required regulatory records must be preserved. Saving a storage draft never deletes records.")}</p>
    <p style={{fontSize:12,color:"#475569",margin:"12px 0 0"}}>{t("New temporary KV values may use TTL when explicitly added for caching. Source code and public UI assets stay in private GitHub plus Cloudflare; original customer documents and previous versions remain in private R2.")}</p>
    <p style={{fontSize:12,color:"#64748b",margin:"12px 0 0"}}>{t("Checked:")} {new Date(report.checked_at).toLocaleString("en-GB",{timeZone:"Asia/Dhaka"})}</p>
   </section>
