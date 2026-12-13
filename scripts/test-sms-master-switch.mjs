@@ -4735,3 +4735,49 @@ for(const value of [null,17,"++8801700000000","01700000000\n","123","+0170000000
   console.log("PASS: dormant independent persisted queued-delivery cursor, SQLite migration, CAS, restart, switch and ambiguous receipt; no dispatch.");
   console.log("PASS: rolling tenant delivery-pass admission, contention, clock rollback, OFF race and uncertain rate receipt; synthetic passes only.");
 }
+
+// Synthetic pass orchestration: recovery before either cursor, no provider I/O.
+{
+  const source=read("app/lib/sms-vault.server.ts");
+  const start=source.indexOf("export async function runDormantScheduledSmsPass(");
+  assert.ok(start>=0);
+  const compiled=ts.transpileModule(source.slice(start),{reportDiagnostics:true,compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}});
+  assert.deepEqual(compiled.diagnostics,[]);
+  for(const [mode,expected,order] of [
+    ["stable","complete","recover,admit,deliver"],["off","unavailable","recover"],["no-opt-in","unavailable",""],["wrong-tenant","unavailable",""],
+    ["recovery-unknown","unknown","recover"],["recovery-unavailable","unavailable","recover"],["recovery-drift","unknown","recover"],
+    ["admission-unknown","unknown","recover,admit"],["admission-contended","contended","recover,admit"],["admission-off","unavailable","recover,admit"],
+    ["delivery-limited","rate_limited","recover,admit,deliver"],["delivery-unknown","unknown","recover,admit,deliver"],["delivery-drift","unknown","recover,admit,deliver"]
+  ]){
+    const db={},root="a".repeat(64),env={DB:db,SMS_VAULT_ROOT_KEY:root,SMS_VAULT_LIVE_ENABLED:mode==="no-opt-in"?"0":"1"};
+    const ctx={db,tenantId:mode==="wrong-tenant"?"other":"owner_standalone",rootSecret:root};
+    let enabled=mode!=="off",calls=[];
+    const exports={};
+    runInNewContext(compiled.outputText,{exports,
+      heldSmsBindingCurrent:(e,d,r)=>e.DB===d&&e.SMS_VAULT_ROOT_KEY===r,
+      isSmsModuleEnabled:async d=>{assert.equal(d,db);return enabled;},
+      quarantineStaleScheduledSmsReservations:async(e,l)=>{
+        calls.push("recover");assert.equal(e,env);assert.equal(l,25);
+        if(mode==="recovery-drift")ctx.db={};
+        return mode==="recovery-unknown"?{status:"unknown"}:mode==="recovery-unavailable"?{status:"unavailable"}:{status:"recorded",count:2};
+      },
+      admitDueCustomSmsPersisted:async(e,l,a)=>{
+        calls.push("admit");assert.equal(e,env);assert.equal(l,25);assert.equal(await a({}),true);
+        if(mode==="admission-off")enabled=false;
+        return {status:mode==="admission-unknown"?"unknown":mode==="admission-contended"?"contended":"complete",queued:3};
+      },
+      dispatchDueCustomSmsPersisted:async(e,c,l,a)=>{
+        calls.push("deliver");assert.equal(e,env);assert.equal(c,ctx);assert.equal(l,5);assert.equal(await a({}),true);
+        if(mode==="delivery-drift")ctx.db={};
+        return {status:mode==="delivery-limited"?"rate_limited":mode==="delivery-unknown"?"unknown":"complete",accepted:mode==="delivery-limited"?0:1,unknownRecorded:mode==="delivery-unknown"?1:0};
+      }
+    });
+    const r=await exports.runDormantScheduledSmsPass(env,ctx,async()=>true);
+    assert.equal(r.status,expected,mode);assert.equal(calls.join(","),order,mode);
+    assert.equal(r.quarantined,order&&!["recovery-unknown","recovery-unavailable"].includes(mode)?2:0,mode);
+    assert.equal(r.queued,order.includes("admit")?3:0,mode);
+    assert.equal(r.accepted,order.includes("deliver")&&mode!=="delivery-limited"?1:0,mode);
+    assert.equal(r.unknownRecorded,mode==="delivery-unknown"?1:0,mode);
+  }
+  console.log("PASS: dormant scheduled SMS recovery/admission/delivery orchestration, bounded passes and stop on uncertainty or OFF; synthetic dependencies only.");
+}

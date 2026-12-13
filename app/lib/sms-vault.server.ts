@@ -1132,3 +1132,34 @@ export async function quarantineReservedCustomSms(env:HeldSmsEnv,requestId:strin
     return receipt.meta.changes===1?"recorded":"not_eligible";
   }catch{return "unknown";}
 }
+
+/** Dormant orchestration for a future trusted scheduled worker. No cron or
+ * HTTP caller is connected. Quarantine uncertainty before advancing either
+ * cursor; the existing delivery opt-in, SQL fences and provider budget remain
+ * mandatory. Never log or return recipients, payloads or provider receipts.
+ */
+export async function runDormantScheduledSmsPass(env:HeldSmsEnv,ctx:SmsVaultContext,stillAuthorized:(review:HeldSmsReview)=>Promise<boolean>){
+  const db=env.DB,root=env.SMS_VAULT_ROOT_KEY;
+  let quarantined=0,queued=0,accepted=0,unknownRecorded=0;
+  const result=(status:"complete"|"unavailable"|"unknown"|"contended"|"rate_limited")=>({status,quarantined,queued,accepted,unknownRecorded});
+  const current=()=>env.SMS_VAULT_LIVE_ENABLED==="1"&&heldSmsBindingCurrent(env,db,root)&&ctx.db===db&&ctx.tenantId==="owner_standalone"&&ctx.rootSecret===root;
+  if(!current()||typeof root!=="string"||root.length!==64||!/^[a-f0-9]{64}$/i.test(root)||typeof stillAuthorized!=="function")return result("unavailable");
+  const authorize=async(review:HeldSmsReview)=>current()&&(await stillAuthorized(review))===true&&current();
+  try{
+    // Recovery is independent of the persisted master switch: an earlier
+    // uncertain reservation must not be replayed when SMS is re-enabled.
+    const recovery=await quarantineStaleScheduledSmsReservations(env,25);
+    if(recovery.status!=="recorded")return result(recovery.status);
+    quarantined=recovery.count;
+    if(!current())return result("unknown");
+    if(!await isSmsModuleEnabled(db)||!current())return result("unavailable");
+    const admission=await admitDueCustomSmsPersisted(env,25,authorize);
+    queued=admission.queued;
+    if(admission.status!=="complete")return result(admission.status);
+    if(!current())return result("unknown");
+    if(!await isSmsModuleEnabled(db)||!current())return result("unavailable");
+    const delivery=await dispatchDueCustomSmsPersisted(env,ctx,5,authorize);
+    accepted=delivery.accepted;unknownRecorded=delivery.unknownRecorded;
+    return result(current()?delivery.status:"unknown");
+  }catch{return result("unknown");}
+}
