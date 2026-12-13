@@ -40,6 +40,7 @@ function load(file){
         redirect:location=>new Response(null,{status:302,headers:{Location:location}}),
         useLocation:()=>currentLocation,useSearchParams:()=>[new URLSearchParams(currentLocation.search),()=>{}],
         Navigate:({to})=>React.createElement('a',{'data-redirect':to}),
+        useRouteLoaderData:()=>undefined, // These isolated SSR renders do not mount a root loader.
         useLoaderData:()=>routeData,useRevalidator:()=>revalidator,useNavigation:()=>navigation,
       };
       if(specifier.endsWith('/auth.server'))return {getStaffSession:async()=>principal,hasPermission:(actor,key)=>actor.permissions.includes('*')||actor.permissions.includes(key)};
