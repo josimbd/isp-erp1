@@ -55,6 +55,8 @@ jobs:
         run: python3 tools/oracle-receiver/test_history.py
       - name: Verify offline history archives and retained parent identifiers
         run: python3 tools/disaster-recovery/test_module_stage.py
+      - name: Verify offline strict and identity-delta reconciliation
+        run: python3 -B tools/disaster-recovery/test_module_reconcile.py
       - name: Verify expanded monitoring archive construction and exact history SQL contract
         run: |
           python3 -B tools/disaster-recovery/test_telemetry_history_review.py
