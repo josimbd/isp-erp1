@@ -16,6 +16,7 @@ const allow={
  supabase_storage:["media","backup"],cloudflare_r2:["media","backup","monitoring","btrc","ping","graph"],
  backblaze_b2:["media","backup"],cloudinary:["media"],
  github_private_vault:["backup"],cloudflare_d1_backup:["backup"],
+ oracle_storage:["ping","graph","monitoring","btrc","media","backup"],external_storage:["monitoring","btrc"],prometheus_grafana:["ping","graph"],
 };
 export const nativeProviderKinds=Object.freeze(Object.keys(allow));
 export class StorageTransportError extends Error{
@@ -139,11 +140,39 @@ const cloudBase=p=>{if(!hex32(p.accountRef))fail("profile");return "https://api.
 function assertCF(v){if(!obj(v)||v.success!==true)fail("provider_rejected");return v.result}
 function cloudinaryBase(p){if(!segment(p.accountRef,80))fail("profile");return "https://api.cloudinary.com/v1_1/"+encodeURIComponent(p.accountRef)}
 async function cloudSignature(c,params){return sha256(Object.keys(params).sort().map(k=>k+"="+params[k]).join("&")+required(c,"apiSecret"))}
-export async function createNativeStorageAdapter(profile,credentials,tenant,fetcher=fetch){
+export async function createNativeStorageAdapter(profile,credentials,tenant,fetcher=fetch,archiveAdmissions=[]){
  checkProfile(profile,tenant);if(!obj(credentials))fail("credentials");
  const p=profile,c=credentials;
  let probe,read,write;
- if(p.kind==="firebase_rtdb"){
+ if(["oracle_storage","external_storage","prometheus_grafana"].includes(p.kind)){
+  // A tenant admin supplies the URL and scoped tokens in the UI. Independently
+  // registered HTTPS endpoints prevent arbitrary SSRF and cross-tenant egress.
+  if(!segment(p.accountRef,128)||!Array.isArray(archiveAdmissions)||archiveAdmissions.length>100)fail("not_admitted");
+  const origin=exactOrigin(p.resourceRef,/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{1,62}$/);
+  const admitted=archiveAdmissions.filter(a=>obj(a)&&a.tenant===tenant&&a.profileId===p.id&&a.kind===p.kind&&a.origin===origin&&a.archive===p.accountRef);
+  if(admitted.length!==1)fail("not_admitted");
+  const readToken=required(c,"readToken"),writeToken=required(c,"writeToken");
+  if(!/^[A-Za-z0-9_-]{32,128}$/.test(readToken)||! /^[A-Za-z0-9_-]{32,128}$/.test(writeToken)||readToken===writeToken)fail("credentials");
+  const base=origin+"/storage-archive/v1";
+  const expectedFamilies=allow[p.kind];
+  let capabilities=[];
+  probe=async()=>{
+   const v=await jsonRequest(fetcher,base+"/health",{headers:auth(readToken)});
+   if(!obj(v)||v.protocol!=="erp-isolated-storage-archive-v1"||v.tenant!==tenant||v.archive!==p.accountRef||
+      !Array.isArray(v.families)||v.families.length===0||new Set(v.families).size!==v.families.length||
+      !v.families.every(f=>expectedFamilies.includes(f))||typeof v.metricsEnabled!=="boolean"||
+      (p.kind==="prometheus_grafana"&&!v.metricsEnabled))return false;
+   capabilities=v.families;
+   return true;
+  };
+  const url=k=>base+"/record?"+new URLSearchParams({key:k});
+  read=async k=>{if(!capabilities.includes(k.split("/")[2]))fail("not_admitted");return readText(await request(fetcher,url(k),{headers:auth(readToken)},true));};
+  write=async(k,r)=>{
+   if(!capabilities.includes(r.family))fail("not_admitted");
+   const v=await jsonRequest(fetcher,url(k),{method:"PUT",headers:{...auth(writeToken),...jsonHeaders},body:JSON.stringify(r)});
+   if(!obj(v)||v.state!=="verified"||v.key!==k||v.digest!==r.digest||typeof v.duplicate!=="boolean")fail("uncertain");
+  };
+ }else if(p.kind==="firebase_rtdb"){
   const origin=exactOrigin(p.resourceRef,/^[a-z0-9-]+(?:\.[a-z0-9-]+)?\.(?:firebaseio\.com|firebasedatabase\.app)$/);
   const token=await googleToken(c,"https://www.googleapis.com/auth/firebase.database https://www.googleapis.com/auth/userinfo.email",fetcher);
   const url=k=>origin+"/"+path(k)+".json";

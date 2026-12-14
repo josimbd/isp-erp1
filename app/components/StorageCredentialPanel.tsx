@@ -21,7 +21,7 @@ export default function StorageCredentialPanel({saved}:{saved:StorageRoutingDraf
  const input={padding:8,border:"1px solid var(--erp-border,#cbd5e1)",borderRadius:8,width:"100%",boxSizing:"border-box" as const};
  return <section data-section-key="storage-provider-credentials" style={{padding:14,border:"1px solid var(--erp-border,#cbd5e1)",borderRadius:12}}>
   <h2>{t("Provider credentials")}</h2>
-  <p>{t("Test and save encrypted credentials for a saved profile. Read access only; no live routing or backup is activated. The installation must have an independently provisioned vault key.")}</p>
+  <p>{t("Test and save encrypted credentials for a saved profile. Read access only; no live routing or backup is activated. The installation must have an independently provisioned vault key. Private archive endpoints must be independently registered.")}</p>
   <label>{t("Saved provider")}<select style={input} value={selected} disabled={busy} onChange={e=>{setSelected(e.target.value);setValues({});setPassword("")}}><option value="">{t("Select provider")}</option>{saved.profiles.map(p=><option key={p.id} value={p.id}>{p.label}</option>)}</select></label>
   {p&&fields.length===0&&<p>{t("This provider still requires its existing approved adapter integration.")}</p>}
   {p&&fields.length>0&&<form onSubmit={e=>{e.preventDefault();submit()}}>

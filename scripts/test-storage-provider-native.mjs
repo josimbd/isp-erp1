@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import {createNativeStorageAdapter,makeStorageRecord,openStorageRecord,retentionExpiry,routeStorageRecord,nativeProviderKinds,sha256,createTelegramBackupAdapter,validateFcmConnection} from "../app/lib/storage-provider-native.server.mjs";
 const tenant="fixture-a",id="11111111-1111-4111-8111-111111111111",key="ab".repeat(32),now=Date.now();
-assert.equal(nativeProviderKinds.length,8);
+assert.equal(nativeProviderKinds.length,11);
 assert.equal(retentionExpiry("ping",now),now+86400000);
 assert.equal(retentionExpiry("monitoring",now),now+90*86400000);
 assert.equal(retentionExpiry("btrc",now),0);
@@ -152,3 +152,33 @@ const cl=await createNativeStorageAdapter({id,kind:"cloudinary",accountRef:"fixt
 });
 assert.equal((await cl.put(media)).state,"verified");assert.equal(await cl.get(media),media.wire);
 console.log("PASS remaining native transport synthetic API contract fixtures, OAuth signature and FCM validate-only.");
+
+for(const kind of ["oracle_storage","external_storage","prometheus_grafana"]){
+ const profile={id,kind,accountRef:"fixture-archive",resourceRef:"https://archive.example.test"};
+ const admitted=[{tenant,profileId:id,kind,origin:"https://archive.example.test",archive:"fixture-archive"}];
+ const creds={readToken:"r".repeat(40),writeToken:"w".repeat(40)};
+ const families=kind==="external_storage"?["monitoring","btrc"]:kind==="prometheus_grafana"?["ping","graph"]:["ping","graph","monitoring","btrc","media","backup"];
+ const record=kind==="external_storage"?await makeStorageRecord({tenant,family:"monitoring",id:"fixture-log",createdAt:now,payload:"synthetic system log",keyHex:key}):ping;
+ let stored=null,calls=0;
+ const fetcher=async(url,init)=>{
+  calls++;const u=new URL(url);assert.equal(u.origin,"https://archive.example.test");
+  if(u.pathname.endsWith("/health")){assert.equal(init.headers.Authorization,"Bearer "+creds.readToken);return Response.json({protocol:"erp-isolated-storage-archive-v1",tenant,archive:profile.accountRef,families,metricsEnabled:kind==="prometheus_grafana"});}
+  assert.equal(u.pathname,"/storage-archive/v1/record");
+  if(init.method==="PUT"){
+   assert.equal(init.headers.Authorization,"Bearer "+creds.writeToken);const r=JSON.parse(init.body);stored=r.wire;
+   return Response.json({state:"verified",key:u.searchParams.get("key"),digest:r.digest,duplicate:false});
+  }
+  assert.equal(init.headers.Authorization,"Bearer "+creds.readToken);
+  return stored===null?new Response("",{status:404}):new Response(stored);
+ };
+ await assert.rejects(()=>createNativeStorageAdapter(profile,creds,tenant,fetcher,[]));assert.equal(calls,0);
+ await assert.rejects(()=>createNativeStorageAdapter(profile,creds,"other-tenant",fetcher,admitted));assert.equal(calls,0);
+ const driver=await createNativeStorageAdapter(profile,creds,tenant,fetcher,admitted);
+ assert.equal((await driver.test()).state,"verified_read");
+ assert.equal((await driver.put(record)).state,"verified");
+ assert.equal((await driver.put(record)).duplicate,true);
+ assert.equal(await driver.get(record),record.wire);
+ const wrong=await createNativeStorageAdapter(profile,creds,tenant,async()=>Response.json({protocol:"erp-isolated-storage-archive-v1",tenant:"wrong",archive:profile.accountRef,families,metricsEnabled:true}),admitted);
+ await assert.rejects(()=>wrong.test());
+}
+console.log("PASS admitted Oracle/external/Prometheus archive connector mock contracts and tenant isolation.");

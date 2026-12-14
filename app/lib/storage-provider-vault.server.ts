@@ -4,9 +4,14 @@ import {installationTenant} from "./installation-identity.server";
 import {encryptMerchant,decryptMerchant} from "./payment-merchant-vault.server";
 import {readStorageRoutingDraft,readStorageRoutingJson,type StorageProviderProfile} from "./storage-routing-draft.server";
 import {providerCredentialFields} from "./storage-provider-credential-fields";
-import {createNativeStorageAdapter,createTelegramBackupAdapter} from "./storage-provider-native.server.mjs";
+import {createNativeStorageAdapter,createTelegramBackupAdapter,type ArchiveAdmission} from "./storage-provider-native.server.mjs";
+export function storageArchiveAdmissions(env:{STORAGE_ARCHIVE_ADMISSIONS_JSON?:string}):ArchiveAdmission[]{
+ const raw=env.STORAGE_ARCHIVE_ADMISSIONS_JSON;
+ if(!raw||raw.length>65536)return [];
+ try{const v:unknown=JSON.parse(raw);return Array.isArray(v)&&v.length<=100?v as ArchiveAdmission[]:[];}catch{return [];}
+}
 
-type Env=AuthEnv&{STORAGE_VAULT_ROOT_KEY?:string};
+type Env=AuthEnv&{STORAGE_VAULT_ROOT_KEY?:string;STORAGE_ARCHIVE_ADMISSIONS_JSON?:string};
 const fail=(message:string,status=400):never=>{throw Response.json({success:false,error:message},{status,headers:{"Cache-Control":"private, no-store"}})};
 const object=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==="object"&&!Array.isArray(v);
 const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
@@ -65,7 +70,7 @@ export async function testAndSaveProviderCredentials(env:Env,request:Request,act
  if(!row||typeof row.password_hash!=="string"||typeof row.password_salt!=="string"||typeof iterations!=="number"||
     !await verifyPassword(input.password,row.password_hash,row.password_salt,iterations))return fail("Re-authentication failed",403);
  try{
-  const driver=profile.kind==="telegram_backup"?await createTelegramBackupAdapter(profile,credentials,tenant,fetcher):await createNativeStorageAdapter(profile,credentials,tenant,fetcher);
+  const driver=profile.kind==="telegram_backup"?await createTelegramBackupAdapter(profile,credentials,tenant,fetcher):await createNativeStorageAdapter(profile,credentials,tenant,fetcher,storageArchiveAdmissions(env));
   const receipt=await driver.test();
   if(receipt.state!=="verified_read")return fail("Provider verification failed",409);
  }catch{return fail("Provider credentials or read access could not be verified",409);}
