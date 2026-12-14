@@ -1,0 +1,36 @@
+{
+  "status": "partial-rehearsal-not-merge-ready",
+  "production_ready": false,
+  "base": "0664c3f022aa466989d37101a6852f5e4b7635d4",
+  "pr_head": "9877b6eb6a0d841bb4bc4337bdd1d0e650181366",
+  "main": "6d10927cd9debb23ad8d3b3e5d237117c017a420",
+  "counts": {
+    "mainOnly": 215,
+    "prOnly": 173,
+    "overlap": 41
+  },
+  "resolved_text_candidates": 22,
+  "unresolved": [
+    "app/lib/collector-operations.server.ts",
+    "app/routes/api.payment-approvals.tsx",
+    "app/routes/api.traffic-graphs.tsx",
+    "docs/mikrotik-pppoe-installer-freeze.json",
+    "scripts/collector-release-plan.py",
+    "scripts/mikrotik/collector-node.py",
+    "scripts/oracle-deploy/README.md",
+    "scripts/oracle-deploy/install.sh",
+    "scripts/oracle-deploy/preflight.py",
+    "scripts/test-bill-advance.mjs",
+    "scripts/test-collector-host-control.cjs",
+    "scripts/test-collector-workspace-browser.mjs",
+    "scripts/test-nms-ingest-body.mjs",
+    "scripts/test-oracle-auto-deploy.py",
+    "scripts/test-oracle-release-migrations.py",
+    "tools/oracle-receiver/app/receiver.py",
+    "workers/app.ts",
+    "workers/lib/btrc-dis-monthly.ts",
+    "workers/lib/mikrotik-agent.ts"
+  ],
+  "method": "Conservative line-based three-way review plus four manual candidate resolutions; unresolved paths retain original PR blobs. No second-parent merge recorded; not a deployable tree. Actual full Git merge and protected-boundary checks, typecheck, tests and conflict review still required.",
+  "detached_candidate": "f3cfdcd63754c5955851acbcced7395788995789"
+}
