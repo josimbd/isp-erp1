@@ -40,7 +40,7 @@ export async function action({context,request}:ActionFunctionArgs){
   try{
    const input=await parseStorageProbeRequest(request);
    const result=await testCloudflareStorageProfile(context.cloudflare.env as AuthEnv&{STORAGE_PROVIDER_CONNECTIONS_JSON?:string},input);
-   return response({success:result.state==="verified_read",profileId:input.profileId,...result},result.state==="stale"?409:200);
+   return response({success:result.state==="verified_read",profileId:input.profileId,revision:input.revision,...result},result.state==="stale"?409:200);
   }catch{return response({success:false,error:"Invalid or unavailable storage profile"},400);}
  }
  let input:Record<string,unknown>;

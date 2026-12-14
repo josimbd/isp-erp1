@@ -140,7 +140,7 @@ class DeltaReviewTest(unittest.TestCase):
                     if p==a: db.execute('CREATE TABLE studio_item(id INTEGER PRIMARY KEY)')
                 p.chmod(0o600)
             roles={'roles':{f'{i:02}':{'tables':[]} for i in range(1,11)}}
-            roles['01']['tables']=['items','keyed']
+            roles['roles']['01']['tables']=['items','keyed']
             before=[p.read_bytes() for p in (a,b)]
             report=delta_review(a,b,roles,'01')
             by={x['table']:x for x in report['tables']}

@@ -23,7 +23,7 @@ export default function StorageRoutingDraftPanel({initial,destinations}:{initial
   const {t}=useUiLanguage();
   const [draft,setDraft]=useState(initial);
   const fetcher=useFetcher<{success:boolean;error?:string;applied?:boolean}>();
-  const probe=useFetcher<{success:boolean;state?:string;profileId?:string;error?:string}>();
+  const probe=useFetcher<{success:boolean;state?:string;profileId?:string;revision?:string;error?:string}>();
   useEffect(()=>{setDraft(initial)},[initial.revision]);
   const busy=fetcher.state!=="idle"||probe.state!=="idle";
   function patch(family:StorageRoutingFamily,change:Partial<StorageRule>) {
@@ -67,7 +67,7 @@ export default function StorageRoutingDraftPanel({initial,destinations}:{initial
           <button type="button" onClick={()=>removeProfile(p.id)}>{t("Remove draft profile")}</button>
           {(p.kind==="cloudflare_r2"||p.kind==="cloudflare_d1_backup")&&initial.revision&&
             initial.profiles.some(saved=>JSON.stringify(saved)===JSON.stringify(p))&&<button type="button" onClick={()=>probe.submit({revision:initial.revision,profileId:p.id},{method:"post",encType:"application/json",action:"?storageTest=1"})}>{t("Test saved account (read only)")}</button>}
-          {probe.data?.profileId===p.id&&<span role="status">{probe.data.state==="verified_read"?t("Resource read verified; write and activation not verified."):t("Read connection not verified")}</span>}
+          {probe.data?.profileId===p.id&&probe.data.revision===initial.revision&&initial.profiles.some(saved=>JSON.stringify(saved)===JSON.stringify(p))&&<span role="status">{probe.data.state==="verified_read"?t("Resource read verified; write and activation not verified."):t("Read connection not verified")}</span>}
         </div>)}
         <button type="button" disabled={draft.profiles.length>=24} onClick={addProfile}>{t("Add provider profile")}</button>
       </fieldset>
