@@ -399,6 +399,8 @@ jobs:
         run: node scripts/test-monitoring-source-diagnostics.mjs
       - name: Verify storage routing draft and tenant isolation
         run: node scripts/test-storage-routing-draft.mjs
+      - name: Verify native storage transport fixtures
+        run: node scripts/test-storage-provider-native.mjs
 
 
 
