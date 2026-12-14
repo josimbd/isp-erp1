@@ -7837,4 +7837,41 @@
       "Current Business capacity, full runtime routing and lease qualification, complete parity/recovery and cutover remain unaccepted."
     ]
   }
+,"current_inventory_extension":{
+  "status": "review-only-not-a-migration-manifest",
+  "production_ready": false,
+  "relocation_authorized": false,
+  "observed_schema_inventory": {
+    "tables": 418,
+    "explicit_indexes": 344,
+    "triggers": 169,
+    "views": 6
+  },
+  "source_code_reference": "6d10927cd9debb23ad8d3b3e5d237117c017a420",
+  "historical_inventory_tables": 411,
+  "proposed_additions": {
+    "01": [
+      "commercial_licenses",
+      "erp_page_table_columns",
+      "studio_change",
+      "studio_default",
+      "studio_item",
+      "studio_metadata",
+      "studio_tenant"
+    ]
+  },
+  "candidate_business_tables": 251,
+  "required_review": [
+    "Reconcile current source schema and full exact runtime SQL against a private immutable snapshot before accepting any allocation.",
+    "Studio changes use atomic revision guards, settings and metadata writes; review all record owner tables including inventory before assigning a physical binding.",
+    "Commercial license registry must remain owner-only with canonical atomic audit and authorization. Do not mix it with commercial tenant business databases.",
+    "Preserve original 411-table review, active role manifest, blocked wallet/invoice trigger gate, and all historical source receipts."
+  ],
+  "evidence_paths": [
+    "app/services/zeroCodeEngine.server.ts",
+    "app/lib/ui-fields.server.ts",
+    "app/lib/commercial-license-registry.server.ts"
+  ],
+  "notes": "Candidate co-location only; previous 244-table proposal and historical SQL qualification remain historical. No data moved, no executable manifest produced."
+}
 }

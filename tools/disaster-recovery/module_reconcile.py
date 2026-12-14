@@ -221,6 +221,113 @@ def strict_reconcile(source, staged, manifest, role):
     return {'role':role,'tables':results,'projections':projections,'missing':missing,'unexpected':unexpected,'integrity_ok':integrity,'foreign_keys_ok':fk_ok,'snapshots_unchanged':unchanged,'archive_present_not_verified':archive_present,'row_parity':ok,'production_ready':False}
 
 
+def delta_identity_review(a, b, table, max_rows=1000000):
+    """Review offline identity/typed-value differences without exposing keys or rows.
+
+    Rowid tables use the retained physical rowid. WITHOUT ROWID tables use
+    ordered primary-key columns. No returned evidence authorizes a write.
+    """
+    import re
+    if not isinstance(table, str) or not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*', table):
+        raise ValueError('Invalid table name')
+    if type(max_rows) is not int or not 1 <= max_rows <= 2000000:
+        raise ValueError('Invalid delta row limit')
+    if table not in table_names(a):
+        return {'table':table,'status':'source_missing','equal':False}
+    if table not in table_names(b):
+        return {'table':table,'status':'target_missing','equal':False}
+    ac, bc = signature(a,table), signature(b,table)
+    if ac != bc:
+        return {'table':table,'status':'column_mismatch','equal':False}
+    def identity(db):
+        kind=db.execute("SELECT wr,type FROM pragma_table_list WHERE schema='main' AND name=?", (table,)).fetchone()
+        if not kind or kind[1]!='table':
+            raise ValueError('Unsupported delta table')
+        if kind[0]:
+            keys=[name for name,_,_,pk,_ in sorted(ac,key=lambda c:c[3]) if pk]
+            if not keys:
+                raise ValueError('Missing WITHOUT ROWID identity')
+            return keys
+        aliases={c[0].casefold() for c in ac}
+        key=next((name for name in ('_rowid_','rowid','oid') if name not in aliases),None)
+        if key is None:
+            raise ValueError('Rowid aliases shadowed')
+        return [key]
+    keys=identity(a)
+    if keys!=identity(b):
+        return {'table':table,'status':'identity_mismatch','equal':False}
+    def row_hash(values,domain):
+        h=hashlib.sha256(domain)
+        for v in values:
+            if v is None: tag,data=b'n',b''
+            elif isinstance(v,int): tag,data=b'i',str(v).encode('ascii')
+            elif isinstance(v,float): tag,data=b'r',struct.pack('>d',v if v!=0 else 0.0)
+            elif isinstance(v,str): tag,data=b't',v.encode('utf-8')
+            elif isinstance(v,bytes): tag,data=b'b',v
+            else: raise ValueError('Unsupported SQLite value')
+            h.update(tag+struct.pack('>Q',len(data))+data)
+        return h.digest()
+    def rows(db):
+        result={}
+        fields=keys+[c[0] for c in ac]
+        for n,row in enumerate(db.execute('SELECT '+','.join(map(quote,fields))+' FROM '+quote(table)),1):
+            if n>max_rows:
+                raise ValueError('Delta row limit exceeded')
+            key_values=row[:len(keys)]
+            if any(v is None for v in key_values):
+                raise ValueError('NULL delta identity')
+            key=row_hash(key_values,b'jupiter-delta-key-v1')
+            if key in result:
+                raise ValueError('Duplicate delta identity')
+            result[key]=row_hash(row[len(keys):],b'jupiter-delta-row-v1')
+        return result
+    left,right=rows(a),rows(b)
+    same=left.keys()&right.keys()
+    equal=sum(left[k]==right[k] for k in same)
+    changed=len(same)-equal
+    def sequence(db):
+        if not db.execute("SELECT 1 FROM sqlite_schema WHERE name='sqlite_sequence'").fetchone():
+            return []
+        result=db.execute('SELECT seq,typeof(seq) FROM sqlite_sequence WHERE name=?',(table,)).fetchall()
+        if len(result)>1 or any(t!='integer' or n<0 for n,t in result):
+            raise ValueError('Invalid sequence')
+        return result
+    sequence_equal=sequence(a)==sequence(b)
+    return {'table':table,'status':'compared','source_rows':len(left),'staged_rows':len(right),
+            'source_only':len(left)-len(same),'staged_only':len(right)-len(same),
+            'changed_same_identity':changed,'identical':equal,'sequence_equal':sequence_equal,
+            'identity':'rowid' if keys[0] in ('_rowid_','rowid','oid') and len(keys)==1 and keys[0] not in {c[0] for c in ac} else 'primary_key',
+            'equal':len(left)==len(right)==equal and sequence_equal}
+
+
+def delta_review(source, staged, manifest, role, selected=(), max_rows=1000000):
+    """Private, quiescent offline snapshots only. Review the current physical role."""
+    if pathlib.Path(source).samefile(staged):
+        raise ValueError('Source and staged must be distinct files')
+    roles=manifest['roles']
+    if set(roles)!={f'{i:02}' for i in range(1,11)} or role not in roles:
+        raise ValueError('Invalid module roles')
+    assigned=[t for item in roles.values() for t in item['tables']]
+    if len(assigned)!=len(set(assigned)):
+        raise ValueError('Duplicate allocation')
+    def sha(p):
+        with pathlib.Path(p).open('rb') as f:
+            return hashlib.file_digest(f,'sha256').hexdigest()
+    before=[sha(p) for p in (source,staged)]
+    with closing(open_snapshot(source)) as a, closing(open_snapshot(staged)) as b:
+        current=table_names(a)
+        expected=sorted(set(selected or roles[role]['tables']))
+        results=[delta_identity_review(a,b,t,max_rows) for t in expected]
+        unassigned=sorted(current-set(assigned))
+        integrity=all(db.execute('PRAGMA integrity_check').fetchall()==[('ok',)] for db in (a,b))
+    unchanged=before==[sha(p) for p in (source,staged)]
+    return {'role':role,'tables':results,'unassigned_source_tables':unassigned,
+            'integrity_ok':integrity,'snapshots_unchanged':unchanged,
+            'selected_identity_parity':unchanged and integrity and all(r['equal'] for r in results),
+            'production_ready':False,'relocation_authorized':False,
+            'note':'Aggregate identity delta only; no data writes. Full DDL/FK/trigger, allocation, recovery and runtime review still required.'}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('source')
@@ -228,12 +335,18 @@ def main():
     parser.add_argument('role')
     parser.add_argument('--manifest',type=pathlib.Path,default=pathlib.Path(__file__).with_name('module_roles.json'))
     parser.add_argument('--strict-staged',action='store_true',help='Verify exact canonical table/index, rowid, sequence and key-only projected references')
+    parser.add_argument('--delta-review',action='store_true',help='Read-only typed identity delta review; not an apply plan')
+    parser.add_argument('--delta-table',action='append',default=[],help='Explicit table to compare in delta review')
+    parser.add_argument('--delta-max-rows',type=int,default=1000000)
     args = parser.parse_args()
+    if args.delta_review and args.strict_staged or args.delta_table and not args.delta_review:
+        parser.error('Choose delta review or strict verification, not both')
     with args.manifest.open(encoding='utf-8') as f:
         check = strict_reconcile if args.strict_staged else reconcile
-        report = check(args.source,args.staged,json.load(f),args.role)
+        manifest=json.load(f)
+        report = delta_review(args.source,args.staged,manifest,args.role,args.delta_table,args.delta_max_rows) if args.delta_review else check(args.source,args.staged,manifest,args.role)
     print(json.dumps(report,indent=2))
-    if not report['row_parity']:
+    if not report.get('row_parity',report.get('selected_identity_parity',False)):
         raise SystemExit(2)
 
 

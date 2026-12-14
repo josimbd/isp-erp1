@@ -364,3 +364,16 @@ The initial observation correction at `a5b9b8f` kept configuration acknowledgeme
 PATCH now reads the latest scoped audit ID in the same SQL snapshot as its before-image and compares that revision inside the existing configuration UPDATE with NULL-safe equality. The scope matches the observation reader: network/ping_target, creation by target key and update by numeric target ID. The canonical configuration, conditional audit and completion assertion remain one three-statement batch. Concurrent audit advancement causes the stale batch to roll back, preserving the newer target and audit; unrelated audit activity does not block a fresh edit. The legacy no-audit case remains explicitly supported. No schema, frozen RouterOS protocol or target-key/history identity changes are required.
 
 The current two-group/six-statement SQL capture and original-schema review are refreshed for this changed UPDATE, including its additional canonical audit read. Business244/108-move placement and all original schema/FK/action counts remain unchanged. Earlier source pins continue to identify their historical commits; their PASS is not used as evidence for changed source. This server-side preflight fence does not implement optimistic concurrency for an older client draft submitted in a later HTTP request; that would require an explicit client revision contract. All physical handoff, capacity, recovery, host and original-trigger gates remain open.
+
+### Current schema inventory and typed delta review (14 December 2026)
+
+The historical 411-table allocation and exact earlier source receipts remain unchanged. The separate `current_inventory_extension` in `module_roles_atomic_review.json` records a **review-only** candidate for seven newer Studio/licensing tables. Business251 is a proposal, not an authorized physical move or full runtime transaction result. Reconcile Studio metadata owner dependencies and the commercial-license audit/authority before accepting any allocation. Never set the historical manifest to production-ready or retry the blocked original wallet/invoice trigger action.
+
+Use the existing reconciliation tool on **private, independently restored, quiescent** snapshots:
+
+```sh
+python3 module_reconcile.py /private/source.sqlite /private/D1-01.sqlite 01 --delta-review
+python3 module_reconcile.py /private/source.sqlite /private/D1-01.sqlite 01 --delta-review --delta-table customers --delta-table invoices --delta-table payments
+```
+
+The new optional mode distinguishes identical records, source-only identities, target-only identities, and changed values under the same retained row identity. It checks typed values, sequence equality, integrity and unchanged input file hashes. It returns aggregate counts only and refuses duplicate/NULL identity, unsupported rowid shape, and oversized comparisons. It reports source tables missing from the historical role mapping. It does not generate apply SQL or replace strict-staged reconciliation, verified FK/trigger/view parity, recovery or cutover approval. Preserve the latest owner-authorized history reset; do not re-import deleted historical Ping/Graph samples from old backup generations. No provider or live database write occurs.

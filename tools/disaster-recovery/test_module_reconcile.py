@@ -3,7 +3,7 @@ import pathlib
 import sqlite3
 import tempfile
 import unittest
-from module_reconcile import reconcile, strict_reconcile
+from module_reconcile import reconcile, strict_reconcile, delta_review
 
 
 class ReconciliationTest(unittest.TestCase):
@@ -125,6 +125,34 @@ class StrictStagedReconciliationTest(unittest.TestCase):
         before=[p.read_bytes() for p in (self.a,self.b)]
         self.verify()
         self.assertEqual(before,[p.read_bytes() for p in (self.a,self.b)])
+
+
+class DeltaReviewTest(unittest.TestCase):
+    def test_typed_identity_and_unassigned_inventory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            a,b=[pathlib.Path(tmp)/name for name in ('source.db','target.db')]
+            for p in (a,b):
+                with sqlite3.connect(p) as db:
+                    db.execute('CREATE TABLE items(id INTEGER PRIMARY KEY AUTOINCREMENT,value)')
+                    db.execute('CREATE TABLE keyed(t TEXT,k INTEGER,value BLOB,PRIMARY KEY(t,k)) WITHOUT ROWID')
+                    db.executemany('INSERT INTO items VALUES(?,?)',[(1,'same'),(2,1),(3,b'a')] if p==a else [(1,'same'),(2,'1'),(4,b'a')])
+                    db.execute('INSERT INTO keyed VALUES(?,?,?)',('x',1,b'source' if p==a else b'target'))
+                    if p==a: db.execute('CREATE TABLE studio_item(id INTEGER PRIMARY KEY)')
+                p.chmod(0o600)
+            roles={'roles':{f'{i:02}':{'tables':[]} for i in range(1,11)}}
+            roles['01']['tables']=['items','keyed']
+            before=[p.read_bytes() for p in (a,b)]
+            report=delta_review(a,b,roles,'01')
+            by={x['table']:x for x in report['tables']}
+            self.assertEqual((by['items']['identical'],by['items']['changed_same_identity'],by['items']['source_only'],by['items']['staged_only']),(1,1,1,1))
+            self.assertFalse(by['items']['sequence_equal'])
+            self.assertEqual(by['keyed']['changed_same_identity'],1)
+            self.assertEqual(report['unassigned_source_tables'],['studio_item'])
+            self.assertFalse(report['production_ready'])
+            self.assertTrue(report['snapshots_unchanged'])
+            self.assertEqual(before,[p.read_bytes() for p in (a,b)])
+            self.assertEqual(delta_review(a,b,roles,'01',['studio_item'])['tables'][0]['status'],'target_missing')
+            with self.assertRaises(ValueError): delta_review(a,b,roles,'01',['items'],1)
 
 
 if __name__ == '__main__':
