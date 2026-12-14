@@ -2,9 +2,10 @@ import {Link,redirect,useLoaderData} from "react-router";
 import { useUiLanguage } from "../lib/use-ui-language";
 import type {LoaderFunctionArgs,ActionFunctionArgs} from "react-router";
 import {getStaffSession,hasPermission,isSameOrigin,type AuthEnv,type StaffSession} from "../lib/auth.server";
-import {readStorageGovernance} from "../lib/storage-governance.server";
+import {D1_STORAGE_GUARD_BYTES,readAccountStorageUsage,readD1BindingBytes,readStorageGovernance} from "../lib/storage-governance.server";
 import {loadStorageRoutingDraft,parseStorageRoutingRequest,saveStorageRoutingDraft,parseStorageProbeRequest,testCloudflareStorageProfile} from "../lib/storage-routing-draft.server";
 import StorageRoutingDraftPanel from "../components/StorageRoutingDraftPanel";
+import {testAndSaveProviderCredentials} from "../lib/storage-provider-vault.server";
 
 async function canManageRouting(env:AuthEnv,session:StaffSession){
  if((session.role!=="admin"&&session.role!=="super_admin")||!hasPermission(session,"backup.manage"))return false;
@@ -25,8 +26,14 @@ export async function loader({context,request}:LoaderFunctionArgs){
  if(!(session.role==="admin"||session.role==="super_admin"||hasPermission(session,"backup.view")))
   throw new Response("Storage governance access denied",{status:403});
  const canManage=await canManageRouting(env as AuthEnv,session);
- const [report,routing]=await Promise.all([readStorageGovernance(env.DB),canManage?loadStorageRoutingDraft(env as AuthEnv).catch(()=>null):Promise.resolve(null)]);
- return {report,canManage,routing,bindings:{d1:Boolean(env.DB),kv:Boolean(env.CACHE),r2_documents:Boolean(env.CUSTOMER_DOCUMENTS),r2_backups:Boolean(env.BACKUPS)}};
+ const databaseEnv=env as typeof env & {PAYMENT_POLICY_DB?:D1Database;COLLECTOR_CATALOG_DB?:D1Database;SAAS_COMMERCE_DB?:D1Database};
+ const [report,routing,accountUsage,databases]=await Promise.all([
+  readStorageGovernance(env.DB),canManage?loadStorageRoutingDraft(env as AuthEnv).catch(()=>null):Promise.resolve(null),
+  readAccountStorageUsage(env.DB),Promise.all((["DB","PAYMENT_POLICY_DB","COLLECTOR_CATALOG_DB","SAAS_COMMERCE_DB"] as const).flatMap(name=>{
+   const db=databaseEnv[name];return db?[readD1BindingBytes(db).then(bytes=>({name,bytes}))]:[];
+  })),
+ ]);
+ return {report,canManage,routing,accountUsage,databases,d1GuardBytes:D1_STORAGE_GUARD_BYTES,bindings:{d1:Boolean(env.DB),kv:Boolean(env.CACHE),r2_documents:Boolean(env.CUSTOMER_DOCUMENTS),r2_backups:Boolean(env.BACKUPS)}};
 }
 
 export async function action({context,request}:ActionFunctionArgs){
@@ -36,6 +43,10 @@ export async function action({context,request}:ActionFunctionArgs){
  const session=await getStaffSession(env,request,false,{throwOnError:true}).catch(()=>null);
  if(!session)return response({success:false,error:"Authentication required"},401);
  if(!await canManageRouting(env,session))return response({success:false,error:"Unscoped backup administrator required"},403);
+ if(new URL(request.url).searchParams.get("credentialTest")==="1"){
+  try{return response(await testAndSaveProviderCredentials(context.cloudflare.env as AuthEnv&{STORAGE_VAULT_ROOT_KEY?:string},request,session));}
+  catch(error){return error instanceof Response?error:response({success:false,error:"Provider verification unavailable"},503);}
+ }
  if(new URL(request.url).searchParams.get("storageTest")==="1"){
   try{
    const input=await parseStorageProbeRequest(request);
@@ -53,7 +64,7 @@ export async function action({context,request}:ActionFunctionArgs){
 
 export default function StorageGovernance(){
  const {t}=useUiLanguage();
- const {report,bindings,canManage,routing}=useLoaderData<typeof loader>();
+ const {report,bindings,canManage,routing,accountUsage,databases,d1GuardBytes}=useLoaderData<typeof loader>();
  const line:React.CSSProperties={padding:"12px 0",borderBottom:"1px solid #e2e8f0",display:"flex",flexWrap:"wrap",justifyContent:"space-between",gap:12};
  const friendly=(v:number|null)=>v===null?t("Not reported"):new Intl.NumberFormat("en-US").format(v)+" "+t("bytes");
  return <main style={{maxWidth:960,margin:"0 auto",padding:"16px 12px",display:"grid",gap:16}}>
@@ -74,6 +85,28 @@ export default function StorageGovernance(){
    <div style={line}><strong>{t("Verified quota")}</strong><span>{friendly(report.d1_quota_bytes)}</span></div>
    <div style={line}><strong>{t("80% warning threshold")}</strong><span style={{fontWeight:700,color:report.status==="warning"?"#b42318":"#475569"}}>{report.d1_usage_percent===null?t("Unknown — verified Cloudflare account metrics not connected"):report.d1_usage_percent+"% "+t("used —")+" "+(report.status==="warning"?t("Capacity review required"):t("Below alert threshold"))}</span></div>
    <p style={{fontSize:12,color:"#475569",margin:"14px 0 0"}}>{t("Capacity percentage is never estimated from row counts, account defaults or a guessed plan. Until verified Cloudflare usage and quota metrics are available this remains Unknown. At 80%, only an alert is generated; no data is erased.")}</p>
+  </section>
+  <section style={{background:"var(--erp-surface,#fff)",border:"1px solid var(--erp-border,#cbd5e1)",borderRadius:12,padding:17}} data-section-key="storage-capacity-guards">
+   <h2 style={{fontSize:17,margin:"0 0 12px"}}>{t("D1 binding capacity")}</h2>
+   {databases.map(db=><div key={db.name} style={line}><strong>{db.name}</strong>
+    <span>{friendly(db.bytes)} / {friendly(d1GuardBytes)}</span></div>)}
+   <p>{t("At 449 MB, guarded telemetry writers stop accepting new D1 samples. This leaves room for business writes. The provider still controls the database size limit.")}</p>
+   <h2 style={{fontSize:17,margin:"16px 0 8px"}}>{t("Cloudflare account quotas")}</h2>
+   {accountUsage?<>
+     {([
+       ["D1 daily rows read","d1_daily_rows_read","d1_daily_read_limit",false],
+       ["D1 daily rows written","d1_daily_rows_written","d1_daily_write_limit",false],
+       ["D1 account storage","d1_account_storage_bytes","d1_account_storage_limit_bytes",true],
+       ["R2 storage","r2_storage_bytes","r2_storage_limit_bytes",true],
+       ["R2 Class A operations","r2_class_a_operations","r2_class_a_limit",false],
+       ["R2 Class B operations","r2_class_b_operations","r2_class_b_limit",false],
+      ] as const).map(([label,used,limit,bytes])=>{
+        const value=accountUsage.values[used], cap=accountUsage.values[limit];
+        const display=(v:number|null)=>bytes?friendly(v):v===null?t("Not reported"):v.toLocaleString();
+        return <div key={used} style={line}><strong>{t(label)}</strong><span>{display(value)} / {display(cap)}</span></div>;
+      })}
+     <p>{t("Observed at")} {new Date(accountUsage.observed_at).toLocaleString("en-GB",{timeZone:"Asia/Dhaka"})}</p>
+   </>:<p>{t("Current D1 and R2 account metrics are unavailable.")}</p>}
   </section>
   <section style={{background:"#fff",border:"1px solid #cbd5e1",borderRadius:12,padding:17}}>
    <h2 style={{fontSize:17,margin:"0 0 12px"}}>{t("Preservation controls")}</h2>

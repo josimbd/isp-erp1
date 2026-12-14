@@ -17,6 +17,46 @@ const positive = (value:unknown) => {
   const n=Number(value);
   return Number.isSafeInteger(n)&&n>0?n:null;
 };
+export const D1_STORAGE_GUARD_BYTES = 450_000_000;
+const TELEMETRY_WRITE_RESERVE_BYTES = 1_000_000;
+
+export async function readD1BindingBytes(db: Db): Promise<number | null> {
+  try {
+    const result=await db.prepare("SELECT 1").all();
+    return positive(result.meta?.size_after);
+  } catch {
+    return null;
+  }
+}
+
+export async function canWriteD1Telemetry(db: Db, requireMeasurement = false) {
+  const bytes=await readD1BindingBytes(db);
+  return bytes===null ? !requireMeasurement : bytes<D1_STORAGE_GUARD_BYTES-TELEMETRY_WRITE_RESERVE_BYTES;
+}
+
+const usageKeys=[
+  "d1_daily_rows_read","d1_daily_rows_written","d1_daily_read_limit","d1_daily_write_limit",
+  "d1_account_storage_bytes","d1_account_storage_limit_bytes",
+  "r2_storage_bytes","r2_storage_limit_bytes","r2_class_a_operations","r2_class_a_limit",
+  "r2_class_b_operations","r2_class_b_limit",
+] as const;
+
+export async function readAccountStorageUsage(db: Db) {
+  try {
+    const row=await db.prepare("SELECT value FROM settings WHERE key='storage_cloudflare_account_usage'").first<{value:string}>();
+    if(!row)return null;
+    const sample=JSON.parse(row.value);
+    if(typeof sample?.observed_at!=="string")return null;
+    const observed=Date.parse(sample.observed_at),now=Date.now();
+    if(!Number.isFinite(observed)||observed>now||now-observed>3600000)return null;
+    const values=Object.fromEntries(usageKeys.map(key=>{
+      const value=sample[key];
+      return [key, typeof value==="number"&&Number.isSafeInteger(value)&&value>=0?value:null];
+    })) as Record<typeof usageKeys[number],number|null>;
+    return {observed_at:sample.observed_at,values};
+  }catch{return null;}
+}
+
 export async function readStorageGovernance(db:Db):Promise<StorageGovernanceResult>{
   // These optional observations may be supplied by a separate, read-only
   // Cloudflare account-metrics collector, never derived from row counts.

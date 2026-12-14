@@ -6,14 +6,14 @@ import { installationTenant } from "./installation-identity.server";
 // revision-bound handoff. No routing, retention purge or credential changes here.
 export const storageRoutingFamilies = ["ping", "graph", "monitoring", "btrc", "media", "backup"] as const;
 export type StorageRoutingFamily = typeof storageRoutingFamilies[number];
-export const storageProviderKinds = ["oracle_storage","external_storage","prometheus_grafana","firebase_rtdb","upstash_redis","backblaze_b2","cloudinary","cloudflare_r2","cloudflare_d1_backup","github_private_vault","telegram_backup"] as const;
+export const storageProviderKinds = ["oracle_storage","external_storage","prometheus_grafana","firebase_rtdb","upstash_redis","supabase_storage","backblaze_b2","cloudinary","cloudflare_r2","cloudflare_d1_backup","github_private_vault","telegram_backup"] as const;
 export type StorageProviderKind = typeof storageProviderKinds[number];
 export type StorageProviderProfile = {id:string;kind:StorageProviderKind;label:string;accountRef:string;resourceRef:string;credentialRef:string};
 export type StorageDestination = { id: string; label: string; kind: "cloudflare" | "collector" | "log" | "external"; online: boolean | null; provider?:StorageProviderKind };
 const providerFamilies:Record<StorageProviderKind,readonly StorageRoutingFamily[]> = {
  oracle_storage:["ping","graph","monitoring","btrc","media","backup"],external_storage:["monitoring","btrc"],
  prometheus_grafana:["ping","graph"],firebase_rtdb:["ping","graph"],upstash_redis:["ping","graph"],
- backblaze_b2:["media"],cloudinary:["media"],cloudflare_r2:["media","backup","monitoring","btrc"],
+ supabase_storage:["media","backup"],backblaze_b2:["media","backup"],cloudinary:["media"],cloudflare_r2:["media","backup","monitoring","btrc","ping","graph"],
  cloudflare_d1_backup:["backup"],github_private_vault:["backup"],telegram_backup:["backup"],
 };
 export type StorageRule = { enabled: boolean; mode: "failover" | "mirror"; destinations: string[] };
@@ -121,7 +121,7 @@ export async function loadStorageRoutingDraft(env: AuthEnv) {
   const [saved, destinations] = await Promise.all([readStorageRoutingDraft(env,tenant),readStorageRoutingCatalog(env,tenant)]);
   return {draft:saved.draft,destinations:[...destinations,...providerDestinations(saved.draft.profiles)],applied:false as const};
 }
-async function readStorageRoutingJson(request:Request):Promise<Record<string,unknown>> {
+export async function readStorageRoutingJson(request:Request):Promise<Record<string,unknown>> {
   if (!request.headers.get("content-type")?.toLowerCase().startsWith("application/json")) throw new Error("JSON required");
   const reader = request.body?.getReader();
   if (!reader) throw new Error("Body required");

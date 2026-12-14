@@ -60,7 +60,7 @@ async function validateRecord(r,tenant,kind){
  if(!obj(r)||r.tenant!==tenant||!allow[kind].includes(r.family)||!segment(r.id,128)||
     typeof r.wire!=="string"||bytes(r.wire).length>MAX_BYTES||typeof r.digest!=="string"||
     !/^[a-f0-9]{64}$/.test(r.digest)||await sha256(r.wire)!==r.digest)fail("record");
- if(!Number.isSafeInteger(r.expiresAt)||r.expiresAt<0)fail("retention");
+ if(!Number.isSafeInteger(r.createdAt)||r.createdAt<0||r.expiresAt!==retentionExpiry(r.family,r.createdAt))fail("retention");
  // Sensitive objects are always sealed before leaving the ERP.
  if(!["ping","graph"].includes(r.family)){
   let v;try{v=JSON.parse(r.wire)}catch{fail("encryption_required")}
@@ -239,7 +239,7 @@ export async function routeStorageRecord(rule,record,adapters){
  for(const id of rule.destinations){
   const a=adapters.get(id);
   if(!a){pending.push({id,reason:"not_admitted"});continue}
-  try{await a.test()}catch(e){pending.push({id,reason:e instanceof StorageTransportError?e.code:"unavailable"});continue}
+  try{const health=await a.test();if(health?.state!=="verified_read")fail("not_verified")}catch(e){pending.push({id,reason:e instanceof StorageTransportError?e.code:"unavailable"});continue}
   try{const v=await a.put(record);if(v.state!=="verified"||v.digest!==record.digest)fail("uncertain");receipts.push({id,...v});if(rule.mode==="failover")return {state:"verified",receipts,pending,applied:false}}
   catch(e){pending.push({id,reason:e instanceof StorageTransportError?e.code:"uncertain"});if(rule.mode==="failover")return {state:"review_required",receipts,pending,applied:false}}
  }
@@ -252,4 +252,50 @@ export async function validateFcmConnection(projectId,credentials,registrationTo
  const token=await googleToken(credentials,"https://www.googleapis.com/auth/firebase.messaging",fetcher);
  const v=await jsonRequest(fetcher,"https://fcm.googleapis.com/v1/projects/"+encodeURIComponent(projectId)+"/messages:send",{method:"POST",headers:{...auth(token),...jsonHeaders},body:JSON.stringify({validate_only:true,message:{token:registrationToken,data:{kind:"erp_connection_test"}}})});
  if(!obj(v)||typeof v.name!=="string")fail("provider_rejected");return {state:"validated_only",delivered:false};
+}
+
+// Telegram is a receipt-based encrypted backup transport, not a key-addressable
+// primary database. The caller must persist the returned locator. Never resend
+// after an uncertain sendDocument result without an independently checked receipt.
+export async function createTelegramBackupAdapter(profile,credentials,tenant,fetcher=fetch){
+ if(!obj(profile)||!uuid(profile.id)||profile.kind!=="telegram_backup"||!segment(tenant,64)||!obj(credentials))fail("profile");
+ const token=credentials.token;
+ if(typeof token!=="string"||!/^[0-9]{5,15}:[A-Za-z0-9_-]{25,100}$/.test(token)||
+   typeof profile.resourceRef!=="string"||!/^[1-9][0-9]{4,15}$/.test(profile.resourceRef))fail("credentials");
+ const api="https://api.telegram.org/bot"+token+"/",chat=profile.resourceRef;
+ const telegram=async(method,body)=>{const r=await jsonRequest(fetcher,api+method,body instanceof FormData?{method:"POST",body}:body?{method:"POST",headers:jsonHeaders,body:JSON.stringify(body)}:{method:"GET"});if(!obj(r)||r.ok!==true||!obj(r.result))fail("provider_rejected");return r.result};
+ async function verify(){
+  const me=await telegram("getMe"),dest=await telegram("getChat",{chat_id:chat});
+  if(me.is_bot!==true||dest.type!=="private"||String(dest.id)!==chat)fail("not_verified");
+ }
+ async function download(fileId){
+  if(typeof fileId!=="string"||!segment(fileId,512))fail("receipt");
+  const file=await telegram("getFile",{file_id:fileId});
+  const key=file.file_path;
+  if(typeof key!=="string"||key.length>512||!key.split("/").every(x=>/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(x)&&x!=="."&&x!==".."))fail("receipt");
+  if(Number(file.file_size)>MAX_BYTES)fail("response_size");
+  return readText(await request(fetcher,"https://api.telegram.org/file/bot"+token+"/"+path(key),{method:"GET"}));
+ }
+ return Object.freeze({
+  kind:"telegram_backup",
+  async test(){await verify();return {state:"verified_read",write_verified:false,applied:false}},
+  async send(record){
+   await validateRecord(record,tenant,"github_private_vault"); // same backup-only sealed record contract
+   await verify();
+   const form=new FormData();form.set("chat_id",chat);form.set("disable_notification","true");
+   form.set("document",new Blob([record.wire],{type:"application/octet-stream"}),"erp-"+record.id+".enc");
+   let receipt;try{receipt=await telegram("sendDocument",form)}catch{fail("uncertain")}
+   const fileId=receipt.document?.file_id,messageId=receipt.message_id;
+   if(typeof fileId!=="string"||!Number.isSafeInteger(messageId)||String(receipt.chat?.id)!==chat)fail("uncertain");
+   const body=await download(fileId).catch(()=>null);
+   if(body!==record.wire)fail("uncertain");
+   return {state:"verified",digest:record.digest,fileId,messageId,duplicate:false};
+  },
+  async retrieve(record,fileId){
+   await validateRecord(record,tenant,"github_private_vault");await verify();
+   const body=await download(fileId);
+   if(body===null||await sha256(body)!==record.digest)fail("integrity");
+   return body;
+  }
+ });
 }

@@ -1,6 +1,7 @@
 import {useEffect,useState,type FormEvent} from "react";
 import {Link,useFetcher} from "react-router";
 import {useUiLanguage} from "../lib/use-ui-language";
+import StorageCredentialPanel from "./StorageCredentialPanel";
 import type {StorageRoutingDraft,StorageDestination,StorageRoutingFamily,StorageRule,StorageProviderProfile,StorageProviderKind} from "../lib/storage-routing-draft.server";
 
 const families = [
@@ -12,9 +13,10 @@ const providerOptions:readonly [StorageProviderKind,string,readonly StorageRouti
  ["prometheus_grafana","Prometheus / Grafana",["ping","graph"]],
  ["firebase_rtdb","Firebase Realtime Database",["ping","graph"]],
  ["upstash_redis","Upstash Redis",["ping","graph"]],
- ["backblaze_b2","Backblaze B2",["media"]],
+ ["supabase_storage","Supabase Private Storage",["media","backup"]],
+ ["backblaze_b2","Backblaze B2",["media","backup"]],
  ["cloudinary","Cloudinary",["media"]],
- ["cloudflare_r2","Cloudflare R2 / Second Account",["media","backup","monitoring","btrc"]],
+ ["cloudflare_r2","Cloudflare R2 / Second Account",["media","backup","monitoring","btrc","ping","graph"]],
  ["cloudflare_d1_backup","Cloudflare D1 Backup / Second Account",["backup"]],
  ["github_private_vault","GitHub Private Vault",["backup"]],
  ["telegram_backup","Telegram Encrypted Backup",["backup"]],
@@ -57,7 +59,7 @@ export default function StorageRoutingDraftPanel({initial,destinations}:{initial
     <form onSubmit={submit}>
       <fieldset disabled={busy} style={{border:"1px solid var(--erp-border,#cbd5e1)",borderRadius:9,padding:12,marginBottom:12,minWidth:0}}>
         <legend>{t("External provider profiles")}</legend>
-        <p>{t("Save nonsecret account and resource identifiers. Credentials must be provisioned through the secure vault; never paste API keys or tokens into these fields. All external providers remain unverified and inactive.")}</p>
+        <p>{t("Save nonsecret account and resource identifiers. Use the separate credential form for supported native providers. Never paste tokens into profile identifiers. All external routing remains inactive.")}</p>
         {draft.profiles.map(p=><div key={p.id} style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(min(100%,180px),1fr))",gap:8,marginBottom:12}}>
           <label>{t("Provider")}<select style={inputStyle} value={p.kind} onChange={e=>editProfile(p.id,{kind:e.target.value as StorageProviderKind})}>{providerOptions.map(([id,label])=><option key={id} value={id}>{t(label)}</option>)}</select></label>
           <label>{t("Name")}<input required maxLength={80} style={inputStyle} value={p.label} onChange={e=>editProfile(p.id,{label:e.target.value})}/></label>
@@ -96,5 +98,6 @@ export default function StorageRoutingDraftPanel({initial,destinations}:{initial
       <button type="submit" disabled={busy} style={{marginTop:12,padding:"9px 14px",border:0,borderRadius:8,background:"#0088CC",color:"#fff",fontWeight:700}}>{busy?t("Saving…"):t("Save routing draft")}</button>
       <p role="status" style={{fontSize:13}}>{fetcher.data?(fetcher.data.success?t("Draft saved. Activation pending."):fetcher.data.error||t("Unable to save draft")):t("No live routing changes are applied by this menu yet.")}</p>
     </form>
+    <StorageCredentialPanel saved={initial}/>
   </section>;
 }
