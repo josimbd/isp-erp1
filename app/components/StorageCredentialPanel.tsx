@@ -1,7 +1,7 @@
 import {useState,useEffect} from "react";
 import {useFetcher} from "react-router";
 import {providerCredentialFields} from "../lib/storage-provider-credential-fields";
-import type {StorageRoutingDraft,StorageProviderProfile} from "../lib/storage-routing-draft.server";
+import type {StorageRoutingDraft} from "../lib/storage-routing-draft.server";
 import {useUiLanguage} from "../lib/use-ui-language";
 export default function StorageCredentialPanel({saved}:{saved:StorageRoutingDraft}){
  const {t}=useUiLanguage();

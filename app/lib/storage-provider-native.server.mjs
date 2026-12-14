@@ -62,10 +62,11 @@ async function validateRecord(r,tenant,kind){
     !/^[a-f0-9]{64}$/.test(r.digest)||await sha256(r.wire)!==r.digest)fail("record");
  if(!Number.isSafeInteger(r.createdAt)||r.createdAt<0||r.expiresAt!==retentionExpiry(r.family,r.createdAt))fail("retention");
  // Sensitive objects are always sealed before leaving the ERP.
+ let v;try{v=JSON.parse(r.wire)}catch{fail("integrity")}
+ if(!obj(v)||v.version!==1||["tenant","family","id","createdAt","expiresAt"].some(k=>v[k]!==r[k]))fail("integrity");
  if(!["ping","graph"].includes(r.family)){
-  let v;try{v=JSON.parse(r.wire)}catch{fail("encryption_required")}
-  if(v?.version!==1||v?.algorithm!=="A256GCM"||typeof v.iv!=="string"||typeof v.ciphertext!=="string")fail("encryption_required");
- }
+  if(v.algorithm!=="A256GCM"||typeof v.iv!=="string"||typeof v.ciphertext!=="string"||! /^[A-Za-z0-9+/]{16}$/.test(v.iv)||v.ciphertext.length<24)fail("encryption_required");
+ }else if(typeof v.payload!=="string")fail("integrity");
  return objectKey(r);
 }
 export function retentionExpiry(family,createdAt){
@@ -77,6 +78,7 @@ export function retentionExpiry(family,createdAt){
 export async function makeStorageRecord({tenant,family,id,createdAt,payload,keyHex}){
  if(!segment(tenant,64)||!families.includes(family)||!segment(id)||!Number.isSafeInteger(createdAt)||createdAt<0)fail("record");
  const expiresAt=retentionExpiry(family,createdAt);
+ if(!Number.isSafeInteger(expiresAt))fail("retention");
  const raw=typeof payload==="string"?payload:JSON.stringify(payload);
  if(typeof raw!=="string"||bytes(raw).length>MAX_BYTES/2)fail("record_size");
  let wire;

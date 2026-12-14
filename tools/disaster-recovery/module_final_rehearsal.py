@@ -59,6 +59,9 @@ def inspect(config, manifest, max_rows=1000000):
     if len(set(identities))!=18:
         raise ValueError("Snapshot paths must be distinct physical files")
     before=[file_hash(p) for p in paths]
+    expected=[config["source"]["sha256"],*[spec["sha256"] for spec in config["targets"].values()],*[spec["sha256"] for spec in config["extras"].values()]]
+    if before!=expected:
+        raise ValueError("Snapshot changed after pin verification")
     results={}
     external={}
     with ExitStack() as stack:
@@ -124,7 +127,10 @@ def main():
             raise ValueError("Target-only identities require review before fresh rehearsal")
         # All seven extras and old module copies remain intact, with separate
         # archival review required. stage() never writes any supplied snapshot.
-        review["offline_rehearsal"]=stage(pathlib.Path(config["source"]["path"]),args.rehearse_new_directory,manifest)
+        verified_source=pinned(config["source"])
+        review["offline_rehearsal"]=stage(verified_source,args.rehearse_new_directory,manifest)
+        if file_hash(verified_source)!=review["source_sha256"]:
+            raise ValueError("Source changed after rehearsal; do not use output")
     print(json.dumps(review,indent=2))
     if not review["canonical_identity_parity"]:
         raise SystemExit(2)

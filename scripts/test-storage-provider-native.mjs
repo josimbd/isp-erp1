@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import {createNativeStorageAdapter,makeStorageRecord,openStorageRecord,retentionExpiry,routeStorageRecord,nativeProviderKinds,sha256,createTelegramBackupAdapter} from "../app/lib/storage-provider-native.server.mjs";
+import {createNativeStorageAdapter,makeStorageRecord,openStorageRecord,retentionExpiry,routeStorageRecord,nativeProviderKinds,sha256,createTelegramBackupAdapter,validateFcmConnection} from "../app/lib/storage-provider-native.server.mjs";
 const tenant="fixture-a",id="11111111-1111-4111-8111-111111111111",key="ab".repeat(32),now=Date.now();
 assert.equal(nativeProviderKinds.length,8);
 assert.equal(retentionExpiry("ping",now),now+86400000);
@@ -62,3 +62,93 @@ assert.equal((await telegram.test()).state,"verified_read");
 const tg=await telegram.send(backup);assert.equal(tg.state,"verified");assert.equal(await telegram.retrieve(backup,tg.fileId),backup.wire);
 await assert.rejects(()=>telegram.send(ping));
 console.log("PASS encrypted Telegram send and readback with synthetic receipts.");
+
+// Real Web Crypto + synthetic provider responses. No live network calls.
+const kp=await crypto.subtle.generateKey({name:"RSASSA-PKCS1-v1_5",modulusLength:2048,publicExponent:new Uint8Array([1,0,1]),hash:"SHA-256"},true,["sign","verify"]);
+const pem="-----BEGIN PRIVATE KEY-----\n"+Buffer.from(await crypto.subtle.exportKey("pkcs8",kp.privateKey)).toString("base64")+"\n-----END PRIVATE KEY-----";
+const gc={clientEmail:"fixture@fixture-project.iam.gserviceaccount.com",privateKey:pem};
+let fbStore=null,tokenCalls=0,fcmCalls=0;
+const googleFetch=async(url,init)=>{
+ const u=new URL(url);
+ if(u.hostname==="oauth2.googleapis.com"){
+  tokenCalls++;const params=new URLSearchParams(init.body),jwt=params.get("assertion").split(".");
+  assert.equal(params.get("grant_type"),"urn:ietf:params:oauth:grant-type:jwt-bearer");
+  assert.equal(jwt.length,3);
+  assert.ok(await crypto.subtle.verify("RSASSA-PKCS1-v1_5",kp.publicKey,Buffer.from(jwt[2],"base64url"),Buffer.from(jwt[0]+"."+jwt[1])));
+  const claim=JSON.parse(Buffer.from(jwt[1],"base64url"));assert.equal(claim.iss,gc.clientEmail);
+  return Response.json({access_token:"fixture-token-"+("x".repeat(24))});
+ }
+ if(u.hostname==="fcm.googleapis.com"){
+  fcmCalls++;assert.equal(JSON.parse(init.body).validate_only,true);return Response.json({name:"projects/fixture/messages/mock"});
+ }
+ assert.equal(u.hostname,"fixture.firebaseio.com");assert.ok(init.headers.Authorization.startsWith("Bearer "));
+ if(u.pathname.endsWith("connection-probe.json"))return Response.json(null);
+ if(init.method==="PUT"){assert.equal(init.headers["If-Match"],"null_etag");fbStore=JSON.parse(init.body);return Response.json(fbStore)}
+ return Response.json(fbStore);
+};
+const fb=await createNativeStorageAdapter({id,kind:"firebase_rtdb",resourceRef:"https://fixture.firebaseio.com"},gc,tenant,googleFetch);
+assert.equal((await fb.put(ping)).state,"verified");assert.equal(await fb.get(ping),ping.wire);
+assert.equal((await validateFcmConnection("fixture-project",gc,"r".repeat(30),googleFetch)).delivered,false);
+assert.equal(tokenCalls,2);assert.equal(fcmCalls,1);
+
+let sbStore=null;
+const sb=await createNativeStorageAdapter({id,kind:"supabase_storage",accountRef:"fixture",resourceRef:"private-media"},{token:"s".repeat(32)},tenant,async(url,init)=>{
+ assert.equal(new URL(url).hostname,"fixture.supabase.co");
+ if(url.endsWith("/bucket/private-media"))return Response.json({id:"private-media",public:false});
+ if(init.method==="POST"){assert.equal(init.headers["x-upsert"],"false");sbStore=init.body;return Response.json({Key:"fixture"});}
+ return sbStore===null?new Response("",{status:404}):new Response(sbStore);
+});
+assert.equal((await sb.put(backup)).state,"verified");assert.equal(await sb.get(backup),backup.wire);
+const publicBucket=await createNativeStorageAdapter({id,kind:"supabase_storage",accountRef:"fixture",resourceRef:"private-media"},{token:"s".repeat(32)},tenant,async()=>Response.json({id:"private-media",public:true}));
+await assert.rejects(()=>publicBucket.test());
+
+let b2Store=null;
+const b2=await createNativeStorageAdapter({id,kind:"backblaze_b2",resourceRef:"private-media"},{region:"us-east-005",keyId:"fixture-key",applicationKey:"b".repeat(32)},tenant,async(url,init)=>{
+ assert.equal(new URL(url).hostname,"s3.us-east-005.backblazeb2.com");
+ assert.match(init.headers.Authorization,/^AWS4-HMAC-SHA256 Credential=fixture-key\//);
+ assert.match(init.headers.Authorization,/Signature=[a-f0-9]{64}$/);
+ if(init.method==="HEAD")return new Response(null);
+ if(init.method==="PUT"){b2Store=init.body;return new Response(null)}
+ return b2Store===null?new Response("",{status:404}):new Response(b2Store);
+});
+assert.equal((await b2.put(backup)).state,"verified");assert.equal(await b2.get(backup),backup.wire);
+
+let ghStore=null;
+const gh=await createNativeStorageAdapter({id,kind:"github_private_vault",resourceRef:"fixture/private-vault"},{token:"g".repeat(32),branch:"archive"},tenant,async(url,init)=>{
+ const u=new URL(url);assert.equal(u.hostname,"api.github.com");
+ if(u.pathname==="/repos/fixture/private-vault")return Response.json({private:true,full_name:"fixture/private-vault",default_branch:"main"});
+ if(init.method==="PUT"){const b=JSON.parse(init.body);assert.equal(b.branch,"archive");assert.ok(!Object.hasOwn(b,"sha"));ghStore=b.content;return Response.json({content:{}},{status:201})}
+ assert.equal(u.searchParams.get("ref"),"archive");
+ return ghStore===null?new Response("",{status:404}):Response.json({type:"file",encoding:"base64",content:ghStore,path:decodeURIComponent(u.pathname.split("/contents/")[1])});
+});
+assert.equal((await gh.put(backup)).state,"verified");assert.equal(await gh.get(backup),backup.wire);
+const ghPublic=await createNativeStorageAdapter({id,kind:"github_private_vault",resourceRef:"fixture/private-vault"},{token:"g".repeat(32),branch:"archive"},tenant,async()=>Response.json({private:false,full_name:"fixture/private-vault",default_branch:"main"}));
+await assert.rejects(()=>ghPublic.put(backup));
+
+let d1Store=null;
+const d1=await createNativeStorageAdapter({id,kind:"cloudflare_d1_backup",accountRef:"a".repeat(32),resourceRef:id},{token:"d".repeat(32)},tenant,async(url,init)=>{
+ assert.equal(new URL(url).hostname,"api.cloudflare.com");
+ if(!url.endsWith("/query"))return Response.json({success:true,result:{uuid:id}});
+ const body=JSON.parse(init.body);let results;
+ if(body.sql.startsWith("SELECT tenant_id"))results=[{tenant_id:tenant,purpose:"encrypted_backup"}];
+ else if(body.sql.startsWith("SELECT payload"))results=d1Store===null?[]:[{payload:d1Store}];
+ else{assert.ok(body.sql.startsWith("INSERT INTO erp_storage_archive_v1"));assert.equal(body.params[0],tenant);d1Store=body.params[2];results=[]}
+ return Response.json({success:true,result:[{success:true,results}]});
+});
+assert.equal((await d1.put(backup)).state,"verified");assert.equal(await d1.get(backup),backup.wire);
+
+let clStore=null;
+const media=await makeStorageRecord({tenant,family:"media",id:"fixture-image",createdAt:now,payload:"synthetic-only",keyHex:key});
+const cl=await createNativeStorageAdapter({id,kind:"cloudinary",accountRef:"fixture",resourceRef:"private"},{apiKey:"k".repeat(20),apiSecret:"c".repeat(32)},tenant,async(url,init)=>{
+ const u=new URL(url);assert.equal(u.hostname,"api.cloudinary.com");
+ if(u.pathname.endsWith("/ping"))return Response.json({status:"ok"});
+ if(u.pathname.endsWith("/raw/upload")){
+  const form=init.body;assert.equal(form.get("type"),"authenticated");assert.equal(form.get("overwrite"),"false");
+  assert.ok(/^[a-f0-9]{64}$/.test(form.get("signature")));clStore=await form.get("file").text();
+  return Response.json({public_id:form.get("public_id"),type:"authenticated",resource_type:"raw"});
+ }
+ assert.equal(u.searchParams.get("type"),"authenticated");
+ return clStore===null?new Response("",{status:404}):new Response(clStore);
+});
+assert.equal((await cl.put(media)).state,"verified");assert.equal(await cl.get(media),media.wire);
+console.log("PASS remaining native transport synthetic API contract fixtures, OAuth signature and FCM validate-only.");
