@@ -1,11 +1,21 @@
 import {Link,redirect,useLoaderData} from "react-router";
 import { useUiLanguage } from "../lib/use-ui-language";
 import type {LoaderFunctionArgs,ActionFunctionArgs} from "react-router";
-import {getStaffSession,hasPermission,isSameOrigin,type AuthEnv} from "../lib/auth.server";
+import {getStaffSession,hasPermission,isSameOrigin,type AuthEnv,type StaffSession} from "../lib/auth.server";
 import {readStorageGovernance} from "../lib/storage-governance.server";
-import {loadStorageRoutingDraft,parseStorageRoutingRequest,saveStorageRoutingDraft} from "../lib/storage-routing-draft.server";
+import {loadStorageRoutingDraft,parseStorageRoutingRequest,saveStorageRoutingDraft,parseStorageProbeRequest,testCloudflareStorageProfile} from "../lib/storage-routing-draft.server";
 import StorageRoutingDraftPanel from "../components/StorageRoutingDraftPanel";
 
+async function canManageRouting(env:AuthEnv,session:StaffSession){
+ if((session.role!=="admin"&&session.role!=="super_admin")||!hasPermission(session,"backup.manage"))return false;
+ try{
+  const [branch,enterprise]=await Promise.all([
+   env.DB.prepare("SELECT 1 FROM staff_branch_scopes WHERE staff_id=? LIMIT 1").bind(session.staffId).first(),
+   env.DB.prepare("SELECT 1 FROM enterprise_staff_scopes WHERE staff_id=? LIMIT 1").bind(session.staffId).first()
+  ]);
+  return !branch&&!enterprise;
+ }catch{return false;}
+}
 export async function loader({context,request}:LoaderFunctionArgs){
  const env=context.cloudflare.env as Env & {CACHE?:KVNamespace;CUSTOMER_DOCUMENTS?:R2Bucket;BACKUPS?:R2Bucket};
  const session=await getStaffSession(env as AuthEnv,request,false,{throwOnError:true}).catch(()=>{
@@ -14,7 +24,7 @@ export async function loader({context,request}:LoaderFunctionArgs){
  if(!session)throw redirect("/login");
  if(!(session.role==="admin"||session.role==="super_admin"||hasPermission(session,"backup.view")))
   throw new Response("Storage governance access denied",{status:403});
- const canManage=session.role==="admin"||session.role==="super_admin";
+ const canManage=await canManageRouting(env as AuthEnv,session);
  const [report,routing]=await Promise.all([readStorageGovernance(env.DB),canManage?loadStorageRoutingDraft(env as AuthEnv).catch(()=>null):Promise.resolve(null)]);
  return {report,canManage,routing,bindings:{d1:Boolean(env.DB),kv:Boolean(env.CACHE),r2_documents:Boolean(env.CUSTOMER_DOCUMENTS),r2_backups:Boolean(env.BACKUPS)}};
 }
@@ -25,7 +35,14 @@ export async function action({context,request}:ActionFunctionArgs){
  const env=context.cloudflare.env as AuthEnv;
  const session=await getStaffSession(env,request,false,{throwOnError:true}).catch(()=>null);
  if(!session)return response({success:false,error:"Authentication required"},401);
- if(session.role!=="admin"&&session.role!=="super_admin")return response({success:false,error:"Administrator required"},403);
+ if(!await canManageRouting(env,session))return response({success:false,error:"Unscoped backup administrator required"},403);
+ if(new URL(request.url).searchParams.get("storageTest")==="1"){
+  try{
+   const input=await parseStorageProbeRequest(request);
+   const result=await testCloudflareStorageProfile(context.cloudflare.env as AuthEnv&{STORAGE_PROVIDER_CONNECTIONS_JSON?:string},input);
+   return response({success:result.state==="verified_read",profileId:input.profileId,...result},result.state==="stale"?409:200);
+  }catch{return response({success:false,error:"Invalid or unavailable storage profile"},400);}
+ }
  let input:Record<string,unknown>;
  try{input=await parseStorageRoutingRequest(request);}catch{return response({success:false,error:"Invalid routing draft"},400);}
  try{

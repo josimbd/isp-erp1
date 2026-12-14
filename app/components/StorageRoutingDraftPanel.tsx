@@ -23,8 +23,9 @@ export default function StorageRoutingDraftPanel({initial,destinations}:{initial
   const {t}=useUiLanguage();
   const [draft,setDraft]=useState(initial);
   const fetcher=useFetcher<{success:boolean;error?:string;applied?:boolean}>();
+  const probe=useFetcher<{success:boolean;state?:string;profileId?:string;error?:string}>();
   useEffect(()=>{setDraft(initial)},[initial.revision]);
-  const busy=fetcher.state!=="idle";
+  const busy=fetcher.state!=="idle"||probe.state!=="idle";
   function patch(family:StorageRoutingFamily,change:Partial<StorageRule>) {
     setDraft(old=>({...old,rules:{...old.rules,[family]:{...old.rules[family],...change}}}));
   }
@@ -64,6 +65,9 @@ export default function StorageRoutingDraftPanel({initial,destinations}:{initial
           <label>{t("Resource identifier")}<input required maxLength={256} style={inputStyle} value={p.resourceRef} onChange={e=>editProfile(p.id,{resourceRef:e.target.value})}/></label>
           <label>{t("Credential reference (not a secret)")}<input maxLength={80} placeholder="vault:profile-name" style={inputStyle} value={p.credentialRef} onChange={e=>editProfile(p.id,{credentialRef:e.target.value})}/></label>
           <button type="button" onClick={()=>removeProfile(p.id)}>{t("Remove draft profile")}</button>
+          {(p.kind==="cloudflare_r2"||p.kind==="cloudflare_d1_backup")&&initial.revision&&
+            initial.profiles.some(saved=>JSON.stringify(saved)===JSON.stringify(p))&&<button type="button" onClick={()=>probe.submit({revision:initial.revision,profileId:p.id},{method:"post",encType:"application/json",action:"?storageTest=1"})}>{t("Test saved account (read only)")}</button>}
+          {probe.data?.profileId===p.id&&<span role="status">{probe.data.state==="verified_read"?t("Resource read verified; write and activation not verified."):t("Read connection not verified")}</span>}
         </div>)}
         <button type="button" disabled={draft.profiles.length>=24} onClick={addProfile}>{t("Add provider profile")}</button>
       </fieldset>

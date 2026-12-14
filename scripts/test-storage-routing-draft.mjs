@@ -9,8 +9,8 @@ assert.deepEqual(compiled.diagnostics.filter(d=>d.category===ts.DiagnosticCatego
 runInNewContext(compiled.outputText,{exports,require:id=>{
  if(id==="./installation-identity.server")return {installationTenant:async env=>env.tenant};
  throw Error("Unexpected dependency: "+id);
-},crypto,Request,TextDecoder,TextEncoder});
-const {defaultStorageRoutingDraft,parseStorageRoutingRules,destinationAllowed,loadStorageRoutingDraft,saveStorageRoutingDraft,parseStorageRoutingRequest,parseStorageProviderProfiles,providerDestinations}=exports;
+},crypto,Request,Response,URL,AbortSignal,TextDecoder,TextEncoder});
+const {defaultStorageRoutingDraft,parseStorageRoutingRules,destinationAllowed,loadStorageRoutingDraft,saveStorageRoutingDraft,parseStorageRoutingRequest,parseStorageProviderProfiles,providerDestinations,testCloudflareStorageProfile,parseStorageProbeRequest}=exports;
 const json=v=>JSON.parse(JSON.stringify(v));
 const catalog=[{id:"cf:d1",label:"D1",kind:"cloudflare",online:null},{id:"cf:r2",label:"R2",kind:"cloudflare",online:null},{id:"collector:node-1",label:"Node",kind:"collector",online:true},{id:"log:node-2",label:"Log",kind:"log",online:false}];
 const fresh=()=>defaultStorageRoutingDraft().rules;
@@ -75,3 +75,23 @@ sql.prepare("INSERT INTO settings(key,value) VALUES(?,?)").run("storage.history-
 const legacy=(await loadStorageRoutingDraft({...env,tenant:"isp-legacy"})).draft;
 assert.equal(legacy.rules.media.enabled,false);assert.equal(legacy.rules.backup.enabled,false);assert.equal(legacy.profiles.length,0);
 console.log("PASS persisted draft, isolated destination catalog, atomic audit, stale revision, provider validation, v1 upgrade and bounded request checks; no live writer activation.");
+
+let probes=0;
+const fakeToken="a".repeat(40);
+const trusted={...env,STORAGE_PROVIDER_CONNECTIONS_JSON:JSON.stringify([{tenant:"isp-a",credentialRef:profile.credentialRef,kind:profile.kind,accountRef:profile.accountRef,resourceRef:profile.resourceRef,readToken:fakeToken}])};
+const probeInput={revision:second.draft.revision,profileId:profile.id};
+const fakeFetch=async(url,init)=>{
+ probes++;assert.equal(init.method,"GET");assert.equal(init.redirect,"error");assert.equal(new URL(url).hostname,"api.cloudflare.com");
+ assert.equal(init.headers.Authorization,"Bearer "+fakeToken);
+ return Response.json({success:true,result:{name:profile.resourceRef}});
+};
+assert.equal((await testCloudflareStorageProfile(env,probeInput,fakeFetch)).state,"not_configured");
+assert.equal(probes,0);
+const readResult=await testCloudflareStorageProfile(trusted,probeInput,fakeFetch);
+assert.equal(readResult.state,"verified_read");assert.equal(readResult.write_verified,false);assert.equal(readResult.applied,false);
+assert.equal(probes,1);
+assert.equal((await testCloudflareStorageProfile({...trusted,tenant:"isp-b"},probeInput,fakeFetch)).state,"stale");
+assert.equal((await testCloudflareStorageProfile(trusted,probeInput,async()=>Response.json({success:true,result:{name:"other"}}))).state,"unavailable");
+assert.equal(probes,1);
+assert.deepEqual(json(await parseStorageProbeRequest(new Request("https://erp.invalid/storage-governance?storageTest=1",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(probeInput)}))),probeInput);
+console.log("PASS read-only exact-resource probe, separate credential authority, no write or activation claim.");

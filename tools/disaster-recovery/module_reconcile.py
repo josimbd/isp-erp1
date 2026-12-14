@@ -323,7 +323,7 @@ def delta_review(source, staged, manifest, role, selected=(), max_rows=1000000):
     unchanged=before==[sha(p) for p in (source,staged)]
     return {'role':role,'tables':results,'unassigned_source_tables':unassigned,
             'integrity_ok':integrity,'snapshots_unchanged':unchanged,
-            'selected_identity_parity':unchanged and integrity and all(r['equal'] for r in results),
+            'selected_identity_parity':bool(results) and unchanged and integrity and all(r['equal'] for r in results),
             'production_ready':False,'relocation_authorized':False,
             'note':'Aggregate identity delta only; no data writes. Full DDL/FK/trigger, allocation, recovery and runtime review still required.'}
 
