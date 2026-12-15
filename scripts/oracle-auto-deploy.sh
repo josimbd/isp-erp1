@@ -70,6 +70,11 @@ if [[ ${1:-} == qa ]]; then
   event passed
   exit 0
 fi
+storage_vault() {
+  CLOUDFLARE_API_TOKEN=$(cat "$CREDENTIALS_DIRECTORY/cloudflare-token") \
+  CLOUDFLARE_ACCOUNT_ID=$(cat "$CREDENTIALS_DIRECTORY/cloudflare-account") \
+    python3 -I "$lib/storage-vault.py" "$@"
+}
 cd "$repo"
 exec 9</run/lock/jupiter-oracle-release.lock
 flock -n 9 || exit 0
@@ -77,6 +82,7 @@ flock -n 9 || exit 0
 if [[ -e "$pub/submitting" ]]; then
   sha=$(cat "$pub/submitting")
   if [[ "$(live_sha)" == "$sha" ]]; then
+    storage_vault verify
     stage=live; event passed; save "$pub/deployed" "$sha"; rm -- "$pub/submitting"
   else
     exit 1
@@ -105,6 +111,7 @@ CLOUDFLARE_ACCOUNT_ID=$(cat "$CREDENTIALS_DIRECTORY/cloudflare-account")
 current=$(live_sha)
 [[ $current =~ ^[0-9a-f]{40}$ ]]
 python3 -I "$lib/preflight.py" "$qa/source/build/server/wrangler.json" "$current" "$sha" --before-migrations
+storage_vault check "$CREDENTIALS_DIRECTORY/storage-vault-secrets" "$qa/source/build/server/wrangler.json" >/dev/null
 stage=migrations; event started
 systemctl --no-ask-password start jupiter-oracle-schema.service
 event passed
@@ -112,6 +119,7 @@ stage=preflight
 [[ "$(live_sha)" == "$current" && "$(remote_head)" == "$sha" ]]
 python3 -I "$lib/preflight.py" "$qa/source/build/server/wrangler.json" "$current" "$sha"
 if [[ "$current" == "$sha" ]]; then
+  storage_vault verify
   stage=live; event passed; save "$pub/deployed" "$sha"; rm -f -- "$pub/recheck"; exit 0
 fi
 # Wrangler may create temporary files beside its generated configuration.
@@ -121,16 +129,26 @@ package=$(mktemp -d "$pub/artifact.XXXXXXXX")
 trap 'rm -rf -- "$package"' EXIT
 cp -R "$qa/source/build" "$package/build"
 [[ "$(remote_head)" == "$sha" && "$(live_sha)" == "$current" ]]
+# Re-read remote metadata just before intent/upload. Existing secrets are
+# inherited; only first enrollment supplies this private systemd credential.
+storage_mode=$(storage_vault check "$CREDENTIALS_DIRECTORY/storage-vault-secrets" "$package/build/server/wrangler.json")
+storage_args=()
+case "$storage_mode" in
+  upload) storage_args=(--secrets-file "$CREDENTIALS_DIRECTORY/storage-vault-secrets") ;;
+  preserve) ;;
+  *) exit 1 ;;
+esac
 rm -f -- "$pub/recheck"
 stage=publish; event started
 save "$pub/submitting" "$sha"
 # Make the intent durable before issuing the single, non-retryable publish command.
 sync -f "$pub"
 cd "$lib/wrangler"
-npx --no-install wrangler deploy --config "$package/build/server/wrangler.json" --keep-vars
+npx --no-install wrangler deploy --config "$package/build/server/wrangler.json" --keep-vars "${storage_args[@]}"
 stage=verify
 for attempt in {1..8}; do
   if [[ "$(live_sha)" == "$sha" ]]; then
+    storage_vault verify
     stage=live; event passed; save "$pub/deployed" "$sha"; rm -- "$pub/submitting"; exit 0
   fi
   sleep 5

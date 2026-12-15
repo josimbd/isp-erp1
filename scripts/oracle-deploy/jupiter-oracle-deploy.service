@@ -23,4 +23,5 @@ StateDirectoryMode=0755
 Environment=HOME=/var/lib/jupiter-oracle-publish
 LoadCredential=cloudflare-token:/etc/jupiter-oracle-deploy/cloudflare-token
 LoadCredential=cloudflare-account:/etc/jupiter-oracle-deploy/cloudflare-account
+LoadCredential=storage-vault-secrets:/etc/jupiter-oracle-deploy/storage-vault-secrets.json
 ExecStart=/usr/bin/bash /usr/local/lib/jupiter-oracle-deploy/oracle-auto-deploy.sh timer

@@ -1,15 +1,20 @@
 """Exercise release orchestration and the reviewed SQL gates without live services."""
 import hashlib
 import importlib.util
+import contextlib
+import io
 import json
 import os
 from pathlib import Path
 import shutil
 import sqlite3
+import stat
+import struct
 import subprocess
 import sys
 import tempfile
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 SCRIPTS=Path(__file__).resolve().parent
@@ -44,9 +49,18 @@ class DeployTests(unittest.TestCase):
                 *jupiter-oracle-schema.service) echo migrations >> "$FIXTURE/calls"; test -z "$FAIL_MIGRATION";;
                 *) exit 1;;
             esac''',
-            "npx": 'echo publish >> "$FIXTURE/calls"; test -z "$AMBIGUOUS" || exit 1; echo "$REV" > "$FIXTURE/live"',
+            "npx": 'printf "%s\\n" "$@" > "$FIXTURE/publish-args"; echo publish >> "$FIXTURE/calls"; test -z "$AMBIGUOUS" || exit 1; echo "$REV" > "$FIXTURE/live"',
             "curl": 'echo "HTTP/2 200"; old=0000000000000000000000000000000000000000; if test -f "$FIXTURE/live"; then old=$(cat "$FIXTURE/live"); fi; echo "X-Jupiter-Release-SHA: $old"',
-            "python3": 'echo "$*" >> "$FIXTURE/events"; if [[ "$2" == *preflight.py ]]; then [[ -z "$NO_SCHEMA" ]] && bash "$FIXTURE/lib/design-gate.sh" publish "$5"; fi',
+            "python3": '''echo "$*" >> "$FIXTURE/events"
+                if [[ "$2" == *preflight.py ]]; then
+                    [[ -z "$NO_SCHEMA" ]] && bash "$FIXTURE/lib/design-gate.sh" publish "$5"
+                elif [[ "$2" == *storage-vault.py && "$3" == check ]]; then
+                    [[ -z "$BAD_VAULT" ]] || exit 1
+                    if [[ -n "$REMOTE_VAULT" || -f "$FIXTURE/vault-appeared" ]]; then echo preserve; else echo upload; fi
+                    [[ -z "$VAULT_APPEARS_AFTER_CHECK" ]] || touch "$FIXTURE/vault-appeared"
+                elif [[ "$2" == *storage-vault.py && "$3" == verify ]]; then
+                    [[ -z "$MISSING_PUBLISHED_VAULT" ]]
+                fi''',
             "sleep":"true", "sync":"true",
         }
         if os.name=="nt":
@@ -116,6 +130,35 @@ class DeployTests(unittest.TestCase):
         result=self.invoke()
         self.assertEqual(result.returncode,0,result.stderr)
         self.assertEqual(self.calls().count("publish"),1)
+    def test_storage_key_is_part_of_one_publish_and_existing_remote_is_preserved(self):
+        result=self.invoke()
+        self.assertEqual(result.returncode,0,result.stderr)
+        args=(self.root/"publish-args").read_text().splitlines()
+        self.assertEqual(args.count("--secrets-file"),1)
+        self.assertEqual(args[args.index("--secrets-file")+1],str(self.root/"credentials/storage-vault-secrets"))
+        self.assertIn("--keep-vars",args)
+        self.assertFalse(list((self.root/"pub").glob("artifact.*")))
+        self.assertEqual(self.calls().count("publish"),1)
+    def test_storage_remote_appearance_is_rechecked_before_submission(self):
+        for env in ({"REMOTE_VAULT":"1"},{"VAULT_APPEARS_AFTER_CHECK":"1"}):
+            with self.subTest(env=env):
+                for file in ("pub/deployed","pub/attempt","live","vault-appeared"):
+                    (self.root/file).unlink(missing_ok=True)
+                result=self.invoke(**env)
+                self.assertEqual(result.returncode,0,result.stderr)
+                self.assertNotIn("--secrets-file",(self.root/"publish-args").read_text())
+    def test_invalid_storage_input_stops_before_migration_and_intent(self):
+        self.assertNotEqual(self.invoke(BAD_VAULT="1").returncode,0)
+        self.assertEqual(self.calls(),["qa"])
+        self.assertFalse((self.root/"pub/submitting").exists())
+    def test_storage_secret_readback_is_required_to_finish_or_reconcile(self):
+        self.assertNotEqual(self.invoke(MISSING_PUBLISHED_VAULT="1").returncode,0)
+        self.assertFalse((self.root/"pub/deployed").exists())
+        self.assertTrue((self.root/"pub/submitting").exists())
+        self.assertNotEqual(self.invoke("manual",MISSING_PUBLISHED_VAULT="1").returncode,0)
+        self.assertEqual(self.calls().count("publish"),1)
+        self.assertEqual(self.invoke().returncode,0)
+        self.assertEqual(self.calls().count("publish"),1)
     def test_schema_failure_blocks_upload_and_retry_reuses_qualification(self):
         self.assertNotEqual(self.invoke(FAIL_MIGRATION="1").returncode,0)
         self.assertEqual(self.calls(),["qa","migrations"])
@@ -130,6 +173,186 @@ class DeployTests(unittest.TestCase):
             fcntl.flock(lock,fcntl.LOCK_EX)
             self.assertEqual(self.invoke().returncode,0)
             self.assertFalse((self.root/"calls").exists())
+
+class StorageVaultTests(unittest.TestCase):
+    def setUp(self):
+        spec=importlib.util.spec_from_file_location("storage_vault_fixture",SCRIPTS/"oracle-deploy/storage-vault.py")
+        self.vault=importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.vault)
+        self.tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root=Path(self.tmp.name)
+        self.path=self.root/"storage-vault-secrets"
+        self.config=self.root/"wrangler.json"
+        self.config.write_text(json.dumps({"name":"isp-erp","vars":{"EXISTING":"preserved"}}))
+        owner=patch.object(self.vault,"ROOT_UID",os.geteuid())
+        owner.start(); self.addCleanup(owner.stop)
+        self.empty=patch.object(self.vault,"verify_first_provision")
+        self.empty_check=self.empty.start(); self.addCleanup(self.empty.stop)
+
+    def write(self,raw,mode=0o600):
+        self.path.write_text(raw)
+        self.path.chmod(mode)
+
+    def test_creates_once_privately_without_output_or_rotation(self):
+        out,err=io.StringIO(),io.StringIO()
+        with contextlib.redirect_stdout(out),contextlib.redirect_stderr(err):
+            self.vault.provision(self.path,"absent")
+        raw=self.path.read_bytes()
+        self.assertEqual(set(json.loads(raw)),{self.vault.KEY})
+        self.assertRegex(json.loads(raw)[self.vault.KEY],r"^[a-f0-9]{64}$")
+        self.assertEqual(self.path.stat().st_mode&0o777,0o600)
+        self.assertEqual((out.getvalue(),err.getvalue()),("",""))
+        self.empty_check.assert_called_once()
+        with patch.object(self.vault.secrets,"token_hex",side_effect=AssertionError("must not rotate")):
+            self.vault.provision(self.path,"absent")
+            self.vault.provision(self.path,"present")
+        self.assertEqual(self.path.read_bytes(),raw)
+        self.empty_check.assert_called_once()
+
+    def test_remote_secret_without_recovery_file_never_generates(self):
+        with patch.object(self.vault.secrets,"token_hex",side_effect=AssertionError("must not generate")):
+            with self.assertRaisesRegex(self.vault.VaultError,"recover the original"):
+                self.vault.provision(self.path,"present")
+        self.assertFalse(self.path.exists())
+        self.empty_check.assert_not_called()
+
+    def test_malformed_or_extra_secret_files_are_never_replaced_or_published(self):
+        key=self.vault.KEY
+        samples=("{}","not json",json.dumps({key:"a"*63}),json.dumps({key:4}),
+                 json.dumps({key:"a"*64,"OTHER_SECRET":"do not upload"}),
+                 '{"'+key+'":"'+("a"*64)+'","'+key+'":"'+("b"*64)+'"}',"x"*257)
+        for raw in samples:
+            with self.subTest(length=len(raw)):
+                self.write(raw)
+                for action in (lambda:self.vault.provision(self.path,"absent"),
+                               lambda:self.vault.publish_mode(self.path,self.config,"absent")):
+                    with self.assertRaises(self.vault.VaultError): action()
+                self.assertEqual(self.path.read_text(),raw)
+        self.empty_check.assert_not_called()
+
+    def test_modes_links_and_parent_replacement_fail_closed(self):
+        self.vault.provision(self.path,"absent")
+        raw=self.path.read_bytes()
+        self.path.chmod(0o644)
+        with self.assertRaises(self.vault.VaultError): self.vault.validate_file(self.path,os.geteuid())
+        self.path.chmod(0o600)
+        linked=self.root/"alias"
+        os.link(self.path,linked)
+        with self.assertRaises(self.vault.VaultError): self.vault.validate_file(self.path,os.geteuid())
+        linked.unlink(); self.path.unlink()
+        linked.write_bytes(raw); linked.chmod(0o600)
+        self.path.symlink_to(linked)
+        with self.assertRaises(OSError): self.vault.provision(self.path,"absent")
+        self.path.unlink()
+        directory=self.root/"private"; directory.mkdir(mode=0o700)
+        alias=self.root/"parent-link"; alias.symlink_to(directory,target_is_directory=True)
+        with self.assertRaises(self.vault.VaultError): self.vault.provision(alias/"secret","absent")
+        self.root.chmod(0o755)
+        with self.assertRaises(self.vault.VaultError): self.vault.provision(self.path,"absent")
+        self.root.chmod(0o700)
+
+    def test_no_clobber_creation_race_preserves_winner(self):
+        original_open=self.vault.os.open
+        winner=json.dumps({self.vault.KEY:"b"*64}).encode()
+        def race(path,flags,*args,**kwargs):
+            if flags&os.O_CREAT:
+                self.path.write_bytes(winner); self.path.chmod(0o600)
+            return original_open(path,flags,*args,**kwargs)
+        with patch.object(self.vault.os,"open",side_effect=race):
+            with self.assertRaises(FileExistsError): self.vault.provision(self.path,"absent")
+        self.assertEqual(self.path.read_bytes(),winner)
+
+    def test_runtime_readonly_input_and_existing_remote_preservation(self):
+        self.vault.provision(self.path,"absent")
+        self.path.chmod(0o400)
+        self.assertEqual(self.vault.publish_mode(self.path,self.config,"absent"),"upload")
+        self.assertEqual(self.vault.publish_mode(self.path,self.config,"present"),"preserve")
+        for cfg in ({"vars":{self.vault.KEY:"forbidden"}},
+                    {"unsafe":{"bindings":[{"name":self.vault.KEY,"type":"plain_text"}]}},
+                    {"r2_buckets":[{"binding":self.vault.KEY,"bucket_name":"wrong"}]}):
+            self.config.write_text(json.dumps(cfg))
+            with self.assertRaisesRegex(self.vault.VaultError,"must not shadow"):
+                self.vault.publish_mode(self.path,self.config,"present")
+
+    def test_systemd_named_publisher_acl_is_exact_for_file_and_directory(self):
+        uid,undefined=61123,0xffffffff
+        def acl(permission,service_uid=uid,group=0,other=0):
+            return struct.pack("<I"+"HHI"*5,2,1,permission,undefined,2,permission,service_uid,
+                               4,group,undefined,16,permission,undefined,32,other,undefined)
+        for name in ("jupiter-oracle-deploy.service","jupiter-oracle-deploy-now.service"):
+            base=Path("/run/credentials")/name
+            with patch.dict(os.environ,{"CREDENTIALS_DIRECTORY":str(base)}),patch.object(self.vault.os,"geteuid",return_value=uid):
+                for directory in (False,True):
+                    permission=5 if directory else 4
+                    info=SimpleNamespace(st_uid=0,st_mode=(stat.S_IFDIR|0o550) if directory else (stat.S_IFREG|0o440))
+                    path=base if directory else base/"storage-vault-secrets"
+                    with patch.object(self.vault.os,"getxattr",return_value=acl(permission)) as attribute:
+                        self.assertTrue(self.vault.managed_systemd_acl(path,info,123,directory))
+                        for bad in (acl(permission,uid+1),acl(permission,group=permission),acl(permission,other=permission),acl(permission)+b"extra",b""):
+                            attribute.return_value=bad
+                            self.assertFalse(self.vault.managed_systemd_acl(path,info,123,directory))
+                        attribute.return_value=acl(permission)
+                        self.assertFalse(self.vault.managed_systemd_acl(Path("/tmp/secret"),info,123,directory))
+                        info.st_uid=uid
+                        self.assertFalse(self.vault.managed_systemd_acl(path,info,123,directory))
+                        info.st_uid=0
+                        attribute.side_effect=OSError("no managed ACL")
+                        self.assertFalse(self.vault.managed_systemd_acl(path,info,123,directory))
+
+    def test_remote_metadata_and_first_use_read_are_fail_closed(self):
+        settings={"bindings":[{"name":"DB","type":"d1","id":"1"*8+"-"+"1"*4+"-"+"1"*4+"-"+"1"*4+"-"+"1"*12}]}
+        self.assertEqual(self.vault.binding_state(settings),"absent")
+        for bad in ({},{"bindings":None},{"bindings":[None]},
+                    {"bindings":[{"name":self.vault.KEY,"type":"plain_text"}]},
+                    {"bindings":[{"name":self.vault.KEY,"type":"secret_text"}]*2}):
+            with self.assertRaises(self.vault.VaultError): self.vault.binding_state(bad)
+        self.empty.stop()
+        calls=[]
+        def read(path,sql=None):
+            calls.append((path,sql))
+            if sql is None:return settings
+            self.assertEqual(sql,"SELECT EXISTS(SELECT 1 FROM settings WHERE key GLOB 'storage.provider.credentials.v1.*') AS present")
+            return [{"success":True,"results":[{"present":0}]}]
+        with patch.object(self.vault,"request",side_effect=read): self.vault.verify_first_provision()
+        self.assertEqual(len(calls),2)
+        for bad in ([{"success":True,"results":[{"present":1}]}],[],[{"results":[{"present":0}]}],
+                    [{"success":True,"results":[{"present":False}]}]):
+            with patch.object(self.vault,"request",side_effect=[settings,bad]):
+                with self.assertRaises(self.vault.VaultError): self.vault.verify_first_provision()
+        with patch.object(self.vault,"request",side_effect=OSError("offline")):
+            with self.assertRaises(OSError): self.vault.remote_state()
+        settings["bindings"].append({"name":self.vault.KEY,"type":"secret_text"})
+        with patch.object(self.vault,"request",return_value=settings):
+            with self.assertRaises(self.vault.VaultError): self.vault.verify_first_provision()
+
+    def test_existing_ciphertext_or_failed_first_use_check_prevents_creation(self):
+        self.empty_check.side_effect=self.vault.VaultError("original key recovery required")
+        with patch.object(self.vault.secrets,"token_hex",side_effect=AssertionError("must not generate")):
+            with self.assertRaises(self.vault.VaultError): self.vault.provision(self.path,"absent")
+        self.assertFalse(self.path.exists())
+
+    def test_valid_local_key_never_replaces_a_lost_remote_key_over_ciphertext(self):
+        self.vault.provision(self.path,"absent")
+        original=self.path.read_bytes()
+        self.empty_check.side_effect=self.vault.VaultError("existing encrypted provider credentials")
+        with self.assertRaises(self.vault.VaultError):
+            self.vault.publish_mode(self.path,self.config,"absent")
+        self.assertEqual(self.vault.publish_mode(self.path,self.config,"present"),"preserve")
+        self.assertEqual(self.path.read_bytes(),original)
+
+    def test_only_publishers_receive_key_after_owner_gate_and_release_lock(self):
+        directory=SCRIPTS/"oracle-deploy"
+        key_line="LoadCredential=storage-vault-secrets:/etc/jupiter-oracle-deploy/storage-vault-secrets.json"
+        for name in ("jupiter-oracle-deploy.service","jupiter-oracle-deploy-now.service"):
+            self.assertEqual((directory/name).read_text().count(key_line),1)
+        for name in ("jupiter-oracle-qa.service","jupiter-oracle-schema.service"):
+            self.assertNotIn("storage-vault",(directory/name).read_text())
+        installer=(directory/"install.sh").read_text()
+        self.assertLess(installer.index('verify_owner_design "$design_anchor"'),installer.index('storage-vault.py" provision'))
+        self.assertLess(installer.index("flock 8"),installer.index('storage-vault.py" provision'))
+        self.assertIn("events.py regressions.py storage-vault.py",installer)
+
 
 class ReviewedMigrationTests(unittest.TestCase):
     ORIGINAL=("2026-11-29-staff-session-d1-authority.sql","2026-11-29-staff-passkey-recovery.sql",

@@ -115,6 +115,11 @@ jobs:
         run: npm run typecheck
       - name: Settings optional navigation and payment logo authorization
         run: node scripts/test-payment-logo-security.mjs
+      - name: Inactive storage setup, tenant guards and native provider fixtures
+        run: |
+          node scripts/test-storage-routing-draft.mjs
+          node scripts/test-storage-provider-native.mjs
+          python scripts/test-oracle-auto-deploy.py
       - name: Native passkey and recovery-code tenant isolation
         run: node scripts/test-native-staff-passkey.mjs
       - name: Public billing mask and expired PPPoE portal
