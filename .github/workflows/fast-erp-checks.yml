@@ -106,6 +106,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: Owner-confirmed Phase 1 source baseline
+        run: node scripts/test-phase1-api-baseline.mjs
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
