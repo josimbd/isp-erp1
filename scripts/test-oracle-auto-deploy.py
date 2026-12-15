@@ -6,6 +6,7 @@ import io
 import json
 import os
 from pathlib import Path
+import runpy
 import shutil
 import sqlite3
 import stat
@@ -173,6 +174,134 @@ class DeployTests(unittest.TestCase):
             fcntl.flock(lock,fcntl.LOCK_EX)
             self.assertEqual(self.invoke().returncode,0)
             self.assertFalse((self.root/"calls").exists())
+
+class RegressionRunnerTests(unittest.TestCase):
+    """Execute the real discovery/runner with only its process boundary mocked."""
+    def setUp(self):
+        self.tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root=Path(self.tmp.name)
+        for name in (
+            "scripts/test-alpha.py", "scripts/test-client-roster-browser.cjs",
+            "scripts/test-client-import-browser.mjs", "scripts/test-client-registration.mjs",
+            "scripts/test-portable-runtime.mjs", "scripts/test-worker-navigation.mjs",
+            "scripts/test-r5-monitor-import.py", "scripts/test-settings-sidebar-resize.cjs",
+            "scripts/test-white-label-schema.py", "scripts/test-unused.txt",
+            "tests/fixture.test.ts", "apps/control-plane/test-client-roster-browser.cjs",
+            "apps/control-plane/test-fixture.mjs", "tools/oracle-receiver/test_receiver.py",
+        ):
+            file=self.root/name
+            file.parent.mkdir(parents=True,exist_ok=True)
+            file.write_text("Fixture entrypoint must not execute.\n")
+        (self.root/"state").mkdir()
+        spec=importlib.util.spec_from_file_location("regression_events_fixture",SCRIPTS/"oracle-deploy/events.py")
+        self.events=importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.events)
+
+    def exercise(self,phase="pre",*,failed_path=None,timed_out=False,event_failure=False,record=True):
+        self.calls=[]
+        out,err=io.StringIO(),io.StringIO()
+        env={"ORACLE_SCHEMA_PYTHON":"/fixture/schema-python"}
+        if record:
+            env.update(STATE_DIRECTORY=str(self.root/"state"),VITE_JUPITERBD_RELEASE_SHA=SHA)
+        def invoke(command,**options):
+            self.calls.append((list(command),dict(options)))
+            if command[1]=="/usr/local/lib/jupiter-oracle-deploy/events.py":
+                self.assertEqual(options,{"check":True})
+                if event_failure:
+                    raise subprocess.CalledProcessError(1,command)
+                previous=os.umask(0o022)
+                try:
+                    self.events.record(*command[2:])
+                finally:
+                    os.umask(previous)
+                return subprocess.CompletedProcess(command,0)
+            if command[-1]==failed_path:
+                if timed_out:
+                    raise subprocess.TimeoutExpired(command,options["timeout"],
+                        output=b"PRIVATE_FIXTURE_OUTPUT",stderr=b"PRIVATE_FIXTURE_ERROR\nunsafe")
+                return subprocess.CompletedProcess(command,7)
+            return subprocess.CompletedProcess(command,0)
+        code=0
+        with patch.object(Path,"cwd",return_value=self.root),patch.object(sys,"argv",["regressions.py",phase]),\
+             patch.dict(os.environ,env,clear=True),patch("subprocess.run",side_effect=invoke),\
+             contextlib.redirect_stdout(out),contextlib.redirect_stderr(err):
+            try:
+                runpy.run_path(str(SCRIPTS/"oracle-deploy/regressions.py"),run_name="__main__")
+            except SystemExit as error:
+                code=error.code
+        return SimpleNamespace(returncode=code,stdout=out.getvalue(),stderr=err.getvalue(),calls=self.calls)
+
+    def recorded(self):
+        with sqlite3.connect(self.root/"state/events.db") as db:
+            return db.execute("SELECT sha,stage,outcome,detail FROM events ORDER BY seq").fetchall()
+
+    def test_complete_entrypoint_selection_and_exact_roster_budget(self):
+        node=["node","--experimental-vm-modules"]
+        result=self.exercise()
+        self.assertEqual(result.returncode,0)
+        self.assertEqual([command for command,_ in result.calls],[
+            ["/fixture/schema-python","-I","scripts/test-white-label-schema.py"],
+            node+["apps/control-plane/test-client-roster-browser.cjs"],
+            node+["apps/control-plane/test-fixture.mjs"],
+            [sys.executable,"scripts/test-alpha.py"],
+            node+["scripts/test-client-roster-browser.cjs"],
+            ["bash","scripts/oracle-deploy/chr-regression.sh"],
+            node+["--test","tests/fixture.test.ts"],
+            [sys.executable,"tools/oracle-receiver/test_receiver.py"],
+            [sys.executable,"scripts/mikrotik/oracle-host-controller.py","--self-test"],
+        ])
+        self.assertEqual([options for _,options in result.calls],
+            [{"timeout":1200}]*4+[{"timeout":1800}]+[{"timeout":1200}]*3+[{"check":True}])
+        self.assertFalse((self.root/"state/events.db").exists())
+        post=self.exercise("post")
+        self.assertEqual(post.returncode,0)
+        self.assertEqual([command for command,_ in post.calls],[node+[path] for path in (
+            "scripts/test-client-import-browser.mjs", "scripts/test-client-registration.mjs",
+            "scripts/test-portable-runtime.mjs", "scripts/test-worker-navigation.mjs")])
+        self.assertTrue(all(options=={"timeout":1200} for _,options in post.calls))
+
+    def test_roster_timeout_records_only_exact_path_and_deadline_then_stops(self):
+        path="scripts/test-client-roster-browser.cjs"
+        result=self.exercise(failed_path=path,timed_out=True)
+        self.assertEqual(result.returncode,1)
+        self.assertEqual(self.recorded(),[(SHA,"regression","failed",path+"/timeout-1800s")])
+        self.assertEqual(result.stderr,"Regression deadline exceeded: "+path+"/timeout-1800s\n")
+        self.assertNotIn("PRIVATE_FIXTURE",result.stdout+result.stderr)
+        self.assertEqual(sum(command[-1]==path for command,_ in result.calls),1)
+        self.assertEqual(len(result.calls),6)
+        self.assertFalse(any("chr-regression.sh" in " ".join(command) or "--self-test" in command for command,_ in result.calls))
+
+    def test_other_timeout_keeps_1200_seconds_and_stops_before_roster(self):
+        path="scripts/test-white-label-schema.py"
+        result=self.exercise(failed_path=path,timed_out=True)
+        self.assertEqual(result.returncode,1)
+        self.assertEqual(result.calls[0][1],{"timeout":1200})
+        self.assertEqual(len(result.calls),2)
+        self.assertEqual(self.recorded(),[(SHA,"regression","failed",path+"/timeout-1200s")])
+
+    def test_nonzero_result_preserves_existing_failure_receipt(self):
+        path="scripts/test-alpha.py"
+        result=self.exercise(failed_path=path)
+        self.assertEqual(result.returncode,1)
+        self.assertEqual(result.stderr,"")
+        self.assertEqual(self.recorded(),[(SHA,"regression","failed",path)])
+        self.assertEqual(len(result.calls),5)
+
+    def test_timeout_without_host_metadata_still_fails_without_retry(self):
+        path="scripts/test-client-roster-browser.cjs"
+        result=self.exercise(failed_path=path,timed_out=True,record=False)
+        self.assertEqual(result.returncode,1)
+        self.assertEqual(len(result.calls),5)
+        self.assertEqual(sum(command[-1]==path for command,_ in result.calls),1)
+        self.assertFalse((self.root/"state/events.db").exists())
+
+    def test_event_writer_failure_cannot_continue_regressions(self):
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.exercise(failed_path="scripts/test-client-roster-browser.cjs",timed_out=True,event_failure=True)
+        self.assertEqual(len(self.calls),6)
+        self.assertFalse(any("--self-test" in command for command,_ in self.calls))
+
 
 class StorageVaultTests(unittest.TestCase):
     def setUp(self):
