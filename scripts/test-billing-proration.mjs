@@ -8,11 +8,15 @@ function load(file,imports={}){
  runInNewContext(code,{exports,Date,Intl,crypto,URL,Response,require:k=>imports[k]});return exports;
 }
 const policy=load("app/lib/billing-proration.server.ts");
+const eligibility=load("app/lib/billing-eligibility.ts");
 const scope=load("app/lib/customer-branch-scope.server.ts");
-const billing=load("app/lib/monthly-billing.server.ts",{"./billing-proration.server":policy,"./customer-branch-scope.server":scope});
+const billing=load("app/lib/monthly-billing.server.ts",{"./billing-proration.server":policy,"./billing-eligibility":eligibility,"./customer-branch-scope.server":scope});
 const sql=new DatabaseSync(":memory:");
-sql.exec("CREATE TABLE settings(key PRIMARY KEY,value); INSERT INTO settings VALUES('billing.prorate_activation_cycle','1'); CREATE TABLE customers(id INTEGER PRIMARY KEY,status,archived_at,monthly_bill REAL,billing_day,connection_date,package_id,billing_start_month,email,phone); CREATE TABLE invoices(id INTEGER PRIMARY KEY,invoice_number,customer_id,package_id,amount,status,issue_date,due_date,notes,billing_period,billing_run_id,UNIQUE(customer_id,billing_period)); CREATE TABLE invoice_notification_queue(invoice_id,channel); CREATE TABLE invoice_generation_runs(run_id,billing_period,due_date,initiated_by,initiated_by_name,initiated_by_email,source,invoice_count,total_amount,sms_requested,email_requested); CREATE TABLE monthly_billing_settings(id,enabled,billing_day,billing_hour,billing_minute,due_day,notify_sms,notify_email,generation_mode,fixed_billing_day,invoice_due_day); INSERT INTO monthly_billing_settings VALUES(1,1,1,0,0,10,0,0,'monthly_fixed_date',31,10);");
+sql.exec("CREATE TABLE settings(key PRIMARY KEY,value); INSERT INTO settings VALUES('billing.prorate_activation_cycle','1'); CREATE TABLE customers(id INTEGER PRIMARY KEY,status,archived_at,monthly_bill REAL,billing_day,connection_date,package_id,billing_start_month,email,phone,billing_status TEXT DEFAULT 'active',client_type TEXT); CREATE TABLE invoices(id INTEGER PRIMARY KEY,invoice_number,customer_id,package_id,amount,status,issue_date,due_date,notes,billing_period,billing_run_id,UNIQUE(customer_id,billing_period)); CREATE TABLE invoice_notification_queue(invoice_id,channel); CREATE TABLE invoice_generation_runs(run_id,billing_period,due_date,initiated_by,initiated_by_name,initiated_by_email,source,invoice_count,total_amount,sms_requested,email_requested); CREATE TABLE monthly_billing_settings(id,enabled,billing_day,billing_hour,billing_minute,due_day,notify_sms,notify_email,generation_mode,fixed_billing_day,invoice_due_day); INSERT INTO monthly_billing_settings VALUES(1,1,1,0,0,10,0,0,'monthly_fixed_date',31,10);");
 for(const [id,start] of [[1,"2024-02-14"],[2,"2020-01-01"],[3,"2024-04-01"],[4,null]])sql.prepare("INSERT INTO customers(id,status,monthly_bill,billing_day,connection_date) VALUES(?,'active',290,31,?)").run(id,start);
+for(const [id,status,type] of [[5,"Pending","Regular"],[6,"active","Free"],[7,"active"," Personal "],[8,"Inactive","Regular"]]){
+ sql.prepare("INSERT INTO customers(id,status,monthly_bill,billing_day,connection_date,billing_status,client_type) VALUES(?,'active',290,31,'2024-02-14',?,?)").run(id,status,type);
+}
 const db={prepare(q){const stmt=sql.prepare(q);let args=[];return {bind(...v){args=v;return this},async first(){return stmt.get(...args)||null},async run(){return {meta:stmt.run(...args)}}}},async batch(items){sql.exec("BEGIN");try{const rows=[];for(const s of items)rows.push(await s.run());sql.exec("COMMIT");return rows}catch(e){sql.exec("ROLLBACK");throw e}}};
 // January 31 through February 28 inclusive has 29 service days in a leap year.
 await billing.runScheduledMonthlyBilling(db,new Date("2024-02-19T18:00:00Z"));
@@ -45,7 +49,7 @@ const calendar=load("app/lib/invoice-generation-calendar.ts");
 const routes={
  "../lib/commercial-license.server":{requireLicensedAction:async()=>null},
  "../lib/auth.server":{getStaffSession:async()=>actor,hasPermission:()=>true,isSameOrigin:()=>true},
- "../lib/billing-proration.server":policy,"../lib/monthly-billing.server":billing,
+ "../lib/billing-proration.server":policy,"../lib/billing-eligibility":eligibility,"../lib/monthly-billing.server":billing,
  "../lib/customer-branch-scope.server":scope,"../lib/invoice-generation-calendar":calendar,
  "../lib/billing-calendar":load("app/lib/billing-calendar.ts"),
  "../lib/package-network.server":load("app/lib/package-network.server.ts"),
@@ -92,5 +96,6 @@ assert.equal((await submit(settingsAction,{...schedule,enabled:false,prorate_act
 assert.equal(sql.prepare("SELECT enabled FROM monthly_billing_settings").get().enabled,1);
 assert.equal(sql.prepare("SELECT value FROM settings WHERE key='billing.prorate_activation_cycle'").get().value,"1");
 assert.equal(sql.prepare("SELECT count(*) AS n FROM erp_audit_logs").get().n,1);
+assert.equal(sql.prepare("SELECT count(*) AS n FROM invoices WHERE customer_id IN (5,6,7,8)").get().n,0);
 console.log("PASS branch-scoped billing previews, manual runs and installation-wide schedule authorization.");
 console.log("PASS activation proration, leap and short months, customer-specific dates, late activation catch-up, disabled policy and idempotent invoicing.");

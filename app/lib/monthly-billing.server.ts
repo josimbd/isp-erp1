@@ -1,3 +1,4 @@
+import { ACTIVE_BILLING_CUSTOMER_SQL } from "./billing-eligibility";
 import {prorateActivation,activationCycleSql} from "./billing-proration.server";
 import { STAFF_CUSTOMER_SCOPE_SQL } from "./customer-branch-scope.server";
 
@@ -69,8 +70,7 @@ export async function generateMonthlyInvoices(db: D1Database, input: MonthlyBill
         'Monthly bill for ' || cycle.period, cycle.period, cycle.run_id
       FROM customers c
       CROSS JOIN (SELECT ? AS period, ? AS issue_date, ? AS due_date, ? AS run_id, ? AS due_day, ? AS fixed_billing_day) cycle
-      WHERE c.archived_at IS NULL
-        AND lower(c.status) = 'active'
+      WHERE ${ACTIVE_BILLING_CUSTOMER_SQL}
         AND round(coalesce(c.monthly_bill, 0), 2) > 0
         ${activationFilter}
         ${clientDueFilter}

@@ -1,3 +1,4 @@
+import { ACTIVE_BILLING_CUSTOMER_SQL } from "../lib/billing-eligibility";
 import { useEffect, useState } from "react";
 import { Form, useFetcher, useLoaderData } from "react-router";
 import type { LoaderFunctionArgs } from "react-router";
@@ -69,7 +70,7 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
         AND NOT EXISTS (SELECT 1 FROM invoices i WHERE i.customer_id=c.id AND (i.billing_period=? OR (i.billing_period IS NULL AND substr(i.issue_date,1,7)=?)))
         THEN (${amount}) ELSE 0 END),0) AS total_amount
     FROM customers c
-    WHERE c.archived_at IS NULL AND lower(c.status)='active'
+    WHERE ${ACTIVE_BILLING_CUSTOMER_SQL}
       ${scope.sql}
   `).bind(...(mode === "client_billing_date" ? [asOfDate] : []),period,period,period,period,
     ...(mode === "client_billing_date" ? [asOfDate] : []),period,period,...scope.args).first();
