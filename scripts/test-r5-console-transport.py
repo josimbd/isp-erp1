@@ -86,6 +86,46 @@ while True:
     record("received", kind=kind, bytes=len(wire.encode("utf-8")) + 1, nonce=nonce,
            complete_marker_in_input=bool(nonce and marker in wire))
 
+    if scenario.startswith("cr-boundary-"):
+        # Replay the observed serial bytes without the local PTY adding CRs.
+        # Existing scenarios retain their original terminal behavior.
+        import termios
+        terminal = termios.tcgetattr(sys.stdout.fileno())
+        terminal[1] &= ~termios.OPOST
+        termios.tcsetattr(sys.stdout.fileno(), termios.TCSANOW, terminal)
+        wrapped = wire.replace(nonce, nonce[:12] + "\r\r\n" + nonce[12:], 1)
+        emit(prompt + wrapped + "\r\r\n")
+        if scenario == "cr-boundary-echo-only":
+            emit("\r" + prompt)
+            pause()
+        if scenario == "cr-boundary-fragmented":
+            emit("ACTUAL-RESULT\r\r\n")
+            record("evaluated-receipt")
+            for part in ["\r", "\r", marker[:4], marker[4:13], marker[13:], "\r", "\r", "\n", "\r\r\r\x1b[9999B", prompt[:8], prompt[8:]]:
+                emit(part)
+                time.sleep(0.01)
+            continue
+        if scenario in {"cr-boundary-oracle", "cr-boundary-one", "cr-boundary-many"}:
+            record("evaluated-receipt")
+            padding = "\r" * (3 if scenario == "cr-boundary-many" else 1)
+            ending = "\n" if scenario == "cr-boundary-one" else "\r\r\n"
+            trailing_prompt = prompt if scenario == "cr-boundary-one" else "\r\r\r\x1b[9999B[admin@JOS-R5] > "
+            emit("ACTUAL-RESULT" + ending + padding + marker + ending + trailing_prompt)
+            continue
+        if scenario == "cr-boundary-no-prompt":
+            record("evaluated-receipt")
+            emit("ACTUAL-RESULT\r\r\n\r" + marker + "\r\r\n")
+            pause()
+        invalid = {
+            "cr-boundary-wrong": "\r" + "R5-DONE-" + ("0" * 24 if nonce != "0" * 24 else "1" * 24),
+            "cr-boundary-suffix": "\r" + marker + "-not-the-receipt",
+            "cr-boundary-inline": "echo text\r" + marker,
+            "cr-boundary-space": "\r " + marker,
+            "cr-boundary-tab": "\r\t" + marker,
+        }[scenario]
+        emit("\r\n" + invalid + "\r\r\n" + prompt)
+        pause()
+
     if scenario.startswith("file-"):
         # RouterOS echoes the entered line before emitting command output. A
         # redraw is not completion, and errors begin on their own output line.
@@ -252,6 +292,41 @@ class ConsoleTransportTests(unittest.TestCase):
         result = self.api["serial_roundtrip"](":put 1", time.monotonic() + 3)
         self.assertIn("ACTUAL-RESULT", result)
         self.assertNotIn("\x1b[", result)
+        self.assert_wire()
+
+    def test_routeros_carriage_return_prefixed_receipts_complete(self):
+        for scenario in ["cr-boundary-oracle", "cr-boundary-one", "cr-boundary-many"]:
+            with self.subTest(scenario=scenario):
+                self.peer(scenario)
+                result = self.api["serial_roundtrip"]('/system identity set name=JOS-R5', time.monotonic() + 3)
+                self.assertIn("ACTUAL-RESULT", result)
+                self.assertNotIn("\x1b[", result)
+                self.assertEqual(len(self.guest.sent), 1)
+                self.assert_wire()
+
+    def test_carriage_return_prefixed_receipt_can_be_fragmented(self):
+        self.peer("cr-boundary-fragmented")
+        result = self.api["serial_roundtrip"](":put 1", time.monotonic() + 3)
+        self.assertIn("ACTUAL-RESULT", result)
+        self.assertNotIn("\x1b[", result)
+        self.assertEqual(len(self.guest.sent), 1)
+        self.assert_wire()
+
+    def test_carriage_return_padding_does_not_admit_unrelated_or_inline_receipts(self):
+        for scenario in ["cr-boundary-wrong", "cr-boundary-suffix", "cr-boundary-inline",
+                         "cr-boundary-space", "cr-boundary-tab", "cr-boundary-echo-only"]:
+            with self.subTest(scenario=scenario):
+                self.peer(scenario)
+                with self.assertRaises(pexpect.TIMEOUT):
+                    self.api["serial_roundtrip"](":put 1", time.monotonic() + 0.3)
+                self.assertEqual(len(self.guest.sent), 1, "Padding cannot authorize replay or recovery")
+                self.assert_wire()
+
+    def test_carriage_return_prefixed_receipt_requires_later_prompt(self):
+        self.peer("cr-boundary-no-prompt")
+        with self.assertRaises(pexpect.TIMEOUT):
+            self.api["serial_roundtrip"](":put 1", time.monotonic() + 0.3)
+        self.assertEqual(len(self.guest.sent), 1)
         self.assert_wire()
 
     def test_echo_stale_partial_and_inline_receipts_never_complete(self):

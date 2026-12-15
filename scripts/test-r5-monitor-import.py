@@ -553,7 +553,7 @@ def serial_roundtrip(line, deadline):
     # A generic prompt can be old or redrawn while input is still being handled.
     # Require this command's evaluated receipt before accepting its next prompt.
     # Both waits, sending and every file-transfer step share the caller's budget.
-    for expected in (r"(?:^|\n)" + re.escape(marker) + r"\r*\n", prompt):
+    for expected in (r"(?:^|\n)\r*" + re.escape(marker) + r"\r*\n", prompt):
         state = guest.expect([expected, console_lost, pexpect.EOF], timeout=remaining_time())
         if state != 0:
             raise AssertionError("Native fixture console session lost before command completion; no command was replayed")
