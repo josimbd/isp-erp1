@@ -319,6 +319,30 @@
         "routeros-native-regression"
       ],
       "acceptance_evidence": "Python compile and AST comparison show only two timeout arguments changed. A simulated guest verified boot, the shared transfer/import/cleanup deadline, the unchanged 90-second default and failure without retry on a lost prompt. All 66 other pins and all selectors remain unchanged. Actual Oracle CHR and release QA require separate verification. No new lifetime baseline is claimed."
+    },
+    {
+      "id": "owner-20261215-storage-vault-publisher",
+      "status": "approved-pending-live-confirmation",
+      "owner_reply": "thik  kore deploye kor",
+      "owner_warning": "2026-12-15 (Asia/Dhaka). The Hard Warning named scripts/oracle-auto-deploy.sh, this freeze manifest and scripts/test-phase1-api-baseline.mjs. It disclosed that the merged storage-vault publisher diff changes an owner-locked file; proposed only dedicated key enrollment/verification plus one exact exception and guard support; retained historical acceptance and all other locks; explained loss/mismatch of a key can make provider credentials unreadable, key-preserving rollback, and outstanding Oracle/live verification.",
+      "owner_approval": "2026-12-15 (Asia/Dhaka). After that exact scoped Hard Warning and permission request, the Project Owner replied: \"thik  kore deploye kor\" (fix it and deploy). This authorizes only the stated publisher candidate, this specific exception record and its baseline-guard support, followed by the existing QA/release gates. It is not post-live lifetime acceptance.",
+      "reason": "Oracle qualification for deaae113b1189a7b21a40a83ba3f38b77ac067ff failed at test-phase1-api-baseline.mjs on 2026-12-15T12:37:34Z because PR #1015 added the reviewed Storage Vault key integration to the full-file-frozen Oracle publisher. Preserve the original owner-confirmed acceptance record and permit only the explicitly approved 19-addition/1-deletion publisher candidate.",
+      "previous_baseline": "Owner-confirmed live commit 2044cc42f499555cc7bee646e24a92b6d878ce38; immutable acceptance digest 49540ca35cd9bbe887df28c83b992395621326df577ad6f9dc575126b49b4209; publisher SHA256 1889aa66138e947c6e35b5e97f7cb797a15a7e4ad6512647f89b92dde2e5c754, also present in prior live 6d10927cd9debb23ad8d3b3e5d237117c017a420.",
+      "affected_boundaries": [
+        "phase1-additional-oracle-publisher"
+      ],
+      "affected_files": [
+        "scripts/oracle-auto-deploy.sh",
+        "docs/mikrotik-pppoe-installer-freeze.json",
+        "scripts/test-phase1-api-baseline.mjs"
+      ],
+      "approved_change": {
+        "path": "scripts/oracle-auto-deploy.sh",
+        "baseline_sha256": "1889aa66138e947c6e35b5e97f7cb797a15a7e4ad6512647f89b92dde2e5c754",
+        "candidate_sha256": "7fb73afb35cf99b58eb351edb70b9536517c6a70d95de507b651f56c7325f04e",
+        "candidate_source_commit": "deaae113b1189a7b21a40a83ba3f38b77ac067ff"
+      },
+      "acceptance_evidence": "Review confirmed that the original immutable acceptance object, all 67 canonical descriptors and the other 13 additional frozen files are unchanged. The scoped guard hard-pins the exact path, prior hash and candidate hash; in-memory fixtures cover absent/duplicate/malformed/broader records, history mutation and source drift. The existing guard is also added to Fast ERP CI before dependency installation. Exact-source local and Oracle checks, deployed release/key-binding verification and new owner post-live acceptance remain required; this record does not assert they have completed."
     }
   ],
   "protected": [
