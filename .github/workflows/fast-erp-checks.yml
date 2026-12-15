@@ -119,6 +119,7 @@ jobs:
         run: |
           node scripts/test-storage-routing-draft.mjs
           node scripts/test-storage-provider-native.mjs
+          python scripts/test-oracle-auto-deploy.py
       - name: Native passkey and recovery-code tenant isolation
         run: node scripts/test-native-staff-passkey.mjs
       - name: Public billing mask and expired PPPoE portal

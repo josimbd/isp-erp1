@@ -100,6 +100,12 @@ printf 'f /run/lock/jupiter-oracle-release.lock 0644 root root -\n' | install -m
 systemd-tmpfiles --create /etc/tmpfiles.d/jupiter-oracle-release.conf
 exec 8</run/lock/jupiter-oracle-release.lock
 flock 8
+stage="dedicated storage vault key"
+# This runs only after owner-design verification and under the release lock.
+# The helper reads remote metadata, preserves existing keys and never publishes.
+CLOUDFLARE_API_TOKEN=$(cat "$etc/cloudflare-token") \
+CLOUDFLARE_ACCOUNT_ID=$(cat "$etc/cloudflare-account") \
+  python3 -I "$src/scripts/oracle-deploy/storage-vault.py" provision
 stage="installing release tools"
 echo "Oracle installer: installing release tools"
 # The QA account creates its own virtual environment. Ubuntu ships ensurepip
@@ -114,7 +120,7 @@ fi
 install -m 0644 "$src/scripts/oracle-auto-deploy.sh" "$lib/"
 install -m 0644 "$src/scripts/oracle-deploy/design-gate.sh" "$lib/"
 install -m 0644 "$src/scripts/oracle-deploy/repository.sh" "$lib/"
-for file in preflight.py events.py regressions.py; do install -m 0644 "$src/scripts/oracle-deploy/$file" "$lib/"; done
+for file in preflight.py events.py regressions.py storage-vault.py; do install -m 0644 "$src/scripts/oracle-deploy/$file" "$lib/"; done
 install -m 0755 "$src/scripts/oracle-deploy/git-askpass.sh" "$lib/"
 printf '%s\n' "$sha" | install -m 0644 /dev/stdin "$lib/baseline"
 version=$(node -p 'require(process.argv[1]).packages["node_modules/wrangler"].version' "$src/package-lock.json")
