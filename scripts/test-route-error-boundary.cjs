@@ -847,7 +847,7 @@ void (async () => {
   let state='store', reads=0;
   const session={staffId:7,role:'staff',permissions:[]};
   const route={}, report={status:'unknown'}, accountUsage={observed_at:'2026-12-11T12:00:00Z',values:{}};
-  let accountReads=0, sizeReads=0;
+  let accountReads=0, sizeReads=0, routingReads=0;
   const js=ts.transpileModule(fs.readFileSync('app/routes/storage-governance.tsx','utf8'),{
     compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX},
   }).outputText;
@@ -873,6 +873,13 @@ void (async () => {
         async readAccountStorageUsage(value){assert.equal(value,db);accountReads++;return accountUsage;},
         async readD1BindingBytes(value){assert.equal(value,db);sizeReads++;return 123456;},
       };
+      if(name==='../lib/storage-routing-draft.server')return {
+        async loadStorageRoutingDraft(){routingReads++;throw Error('Read-only viewer must not load provider configuration');},
+      };
+      if(name==='../lib/storage-provider-vault.server')return {
+        async testAndSaveProviderCredentials(){throw Error('Read-only loader must not test or save credentials');},
+      };
+      if(name==='../components/StorageRoutingDraftPanel')return {};
       if(name.endsWith('/UnifiedSearchBar'))return sharedSearch;
       throw Error('Unexpected import: '+name);
     },
@@ -904,9 +911,12 @@ void (async () => {
     assert.equal(result.bindings.kv,true);
     assert.equal(result.bindings.r2_documents,false);
     assert.equal(result.bindings.r2_backups,true);
+    assert.equal(result.canManage,false);
+    assert.equal(result.routing,null);
   }
   assert.equal(reads,3);
   assert.deepEqual([accountReads,sizeReads],[3,3]);
+  assert.equal(routingReads,0);
   console.log('PASS Storage Governance loader: retryable auth outage, genuine expiry, RBAC and read-only report.');
 })().catch(error=>{console.error(error);process.exitCode=1;});
 
