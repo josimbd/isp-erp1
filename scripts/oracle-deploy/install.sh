@@ -178,9 +178,39 @@ systemctl daemon-reload
 owner=${SUDO_USER:?Run the bootstrap with sudo from the owner checkout}
 owner_git() { runuser -u "$owner" -- git -C "$repo" "$@"; }
 stage="checking main with the checkout owner's Git credentials"
-owner_git fetch --no-tags origin main
-if ! owner_git merge-base --is-ancestor "$sha" FETCH_HEAD; then
-  owner_git merge-base --is-ancestor FETCH_HEAD "$sha" || { echo "main diverged; merge and qualify its new head" >&2; exit 1; }
+# FETCH_HEAD is shared with unrelated fetches in this checkout. Keep the
+# installer snapshot in its own ref under the release lock, then compare only
+# the resolved commit ID. Do not read or overwrite the owner's FETCH_HEAD.
+main_ref=refs/jupiter-oracle-installer/main
+if ! owner_git fetch --no-tags --no-recurse-submodules --no-write-fetch-head origin \
+    "+refs/heads/main:$main_ref"; then
+  echo "Cannot fetch main for the installer; no ancestry decision was made." >&2
+  exit 1
+fi
+if ! main_commit=$(owner_git rev-parse --verify "$main_ref^{commit}") ||
+    [[ ! $main_commit =~ ^[0-9a-f]{40}$ ]]; then
+  echo "Cannot resolve the fetched main commit for the installer." >&2
+  exit 1
+fi
+if owner_git merge-base --is-ancestor "$sha" "$main_commit"; then
+  : # The pinned candidate is already on main.
+else
+  ancestry_status=$?
+  if (( ancestry_status != 1 )); then
+    echo "Cannot verify candidate ancestry against fetched main (Git exit $ancestry_status)." >&2
+    exit 1
+  fi
+  if owner_git merge-base --is-ancestor "$main_commit" "$sha"; then
+    : # Qualify before fast-forwarding main to the pinned candidate.
+  else
+    ancestry_status=$?
+    if (( ancestry_status == 1 )); then
+      echo "main diverged; merge and qualify its new head" >&2
+    else
+      echo "Cannot verify main ancestry against the candidate (Git exit $ancestry_status)." >&2
+    fi
+    exit 1
+  fi
   install -d -m 0755 -o jupiter-oracle-publish -g jupiter-oracle-publish /var/lib/jupiter-oracle-publish
   pub=/var/lib/jupiter-oracle-publish
   for marker in request bootstrap; do

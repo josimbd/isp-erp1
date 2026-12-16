@@ -38,9 +38,14 @@ jobs:
       - name: Install application and isolated browser test dependencies
         run: |
           npm install --include=optional
-          npm install --no-save --package-lock=false --ignore-scripts playwright@1.62.1
+          # Match Oracle QA: browser tools must not re-resolve application dependencies.
+          jupiter_browser_tools="$(mktemp -d "$RUNNER_TEMP/jupiter-browser.XXXXXXXX")"
+          npm install --prefix "$jupiter_browser_tools" --no-save --ignore-scripts --no-audit --no-fund playwright@1.62.1
+          export NODE_PATH="$jupiter_browser_tools/node_modules"
+          printf 'NODE_PATH=%s\n' "$NODE_PATH" >> "$GITHUB_ENV"
+          node -e 'const assert=require("node:assert/strict"); assert.equal(require("playwright/package.json").version,"1.62.1"); assert.ok(require.resolve("playwright").startsWith(process.env.NODE_PATH+"/"));'
           # Chromium OS libraries are provisioned on the isolated runner, never via CI sudo.
-          npx playwright install chromium
+          "$jupiter_browser_tools/node_modules/.bin/playwright" install chromium
       - name: Verify actual grouped fields and payment approval states
         run: |
           node scripts/test-client-roster-ui.cjs
@@ -106,6 +111,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: Owner-confirmed Phase 1 source baseline
+        run: node scripts/test-phase1-api-baseline.mjs
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'

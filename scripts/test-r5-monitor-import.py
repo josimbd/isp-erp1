@@ -512,6 +512,18 @@ ansi = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 maximum_serial_bytes = 240
 serial_file_count = 0
 observed_serial_bytes = 0
+console_lost = re.compile(r"(?i)(?:\bLogin:|\bPassword:|Console has crashed|Console does not respond|Restart console\s*\(|Console responded, action cancelled)")
+
+
+def serial_frame(line, nonce):
+    # The complete token exists only in evaluated output, never in input echo.
+    marker = "R5-DONE-" + nonce
+    return line + '; :put ("R5-DONE-" . "' + nonce + '")', marker
+
+
+def serial_fits(line):
+    framed, _ = serial_frame(line, "0" * 24)
+    return len((framed + "\r").encode("utf-8")) <= maximum_serial_bytes and "\n" not in line and "\r" not in line
 
 
 def check_console_errors(result):
@@ -524,22 +536,36 @@ def check_console_errors(result):
 def serial_roundtrip(line, deadline):
     """Never paste a long program into RouterOS's emulated serial console."""
     global observed_serial_bytes
-    size = len(line.encode("utf-8"))
+    framed, marker = serial_frame(line, secrets.token_hex(12))
+    size = len((framed + "\r").encode("utf-8"))
     assert size <= maximum_serial_bytes and "\n" not in line and "\r" not in line, "Short, single-line serial transport only"
     observed_serial_bytes = max(observed_serial_bytes, size)
-    remaining = deadline - time.monotonic()
-    if remaining <= 0:
-        raise pexpect.TIMEOUT("Native fixture command deadline expired")
-    guest.send(line + "\r")
-    guest.expect(prompt, timeout=remaining)
-    return ansi.sub("", guest.before).replace("\r", "")
+
+    def remaining_time():
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise pexpect.TIMEOUT("Native fixture command deadline expired")
+        return remaining
+
+    remaining_time()
+    guest.send(framed + "\r")
+    output = []
+    # A generic prompt can be old or redrawn while input is still being handled.
+    # Require this command's evaluated receipt before accepting its next prompt.
+    # Both waits, sending and every file-transfer step share the caller's budget.
+    for expected in (r"(?:^|\n)\r*" + re.escape(marker) + r"\r*\n", prompt):
+        state = guest.expect([expected, console_lost, pexpect.EOF], timeout=remaining_time())
+        if state != 0:
+            raise AssertionError("Native fixture console session lost before command completion; no command was replayed")
+        output.append(guest.before)
+    return ansi.sub("", "".join(output)).replace("\r", "")
 
 
 def execute_console(line, timeout=90):
     """Keep each caller's deadline and program scope while avoiding UART paste limits."""
     global serial_file_count
     deadline = time.monotonic() + timeout
-    if len(line.encode("utf-8")) <= maximum_serial_bytes and "\n" not in line and "\r" not in line:
+    if serial_fits(line):
         return serial_roundtrip(line, deadline)
     serial_file_count += 1
     filename = f"fixture-console-{serial_file_count:05d}.rsc"

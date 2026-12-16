@@ -6,6 +6,7 @@ import io
 import json
 import os
 from pathlib import Path
+import runpy
 import shutil
 import sqlite3
 import stat
@@ -173,6 +174,330 @@ class DeployTests(unittest.TestCase):
             fcntl.flock(lock,fcntl.LOCK_EX)
             self.assertEqual(self.invoke().returncode,0)
             self.assertFalse((self.root/"calls").exists())
+
+@unittest.skipIf(os.name=="nt","POSIX installer owner-context fixture")
+class InstallerMainTests(unittest.TestCase):
+    """Run the installer ancestry/QA block against real, isolated Git repositories."""
+    MAIN_REF="refs/jupiter-oracle-installer/main"
+
+    def setUp(self):
+        self.tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root=Path(self.tmp.name)
+        self.repo=self.root/"repo"
+        self.remote=self.root/"remote.git"
+        self.repo.mkdir(); self.remote.mkdir(); (self.root/"bin").mkdir()
+        self.bash=shutil.which("bash")
+        self.env={key:value for key,value in os.environ.items() if not key.startswith("GIT_")}
+        self.env.update(GIT_CONFIG_NOSYSTEM="1",GIT_CONFIG_GLOBAL=os.devnull,
+                        GIT_CONFIG_SYSTEM=os.devnull,GIT_TERMINAL_PROMPT="0",GIT_ALLOW_PROTOCOL="file")
+        self.git_at(self.remote,"init","--quiet","--bare","--initial-branch=main")
+        self.git("init","--quiet","--initial-branch=main")
+        self.git("config","core.hooksPath",os.devnull)
+        self.revision=0
+        self.base=self.commit()
+        self.main=self.commit()
+        self.git("remote","add","origin",str(self.remote))
+        self.git("push","--quiet","origin","HEAD:refs/heads/main")
+        self.fetch_head=self.repo/".git/FETCH_HEAD"
+        self.unrelated=self.git("commit-tree","HEAD^{tree}","-m","Unrelated fixture root")
+
+        installer=(SCRIPTS/"oracle-deploy/install.sh").read_text()
+        begin=installer.index("owner=${SUDO_USER:")
+        block=installer[begin:installer.index("\nflock -u 8",begin)]
+        block=block.replace("/var/lib/jupiter-oracle-publish",'"$FIXTURE/pub"').replace(
+            "/var/lib/jupiter-oracle-qa/qualified",'"$FIXTURE/qualified"')
+        (self.root/"run.sh").write_text('set -Eeuo pipefail\nrepo="$FIXTURE/repo"\nsha=$1\n'+block+"\n")
+        boundaries={
+            "runuser": r'''
+[[ $# -ge 4 && $1 == -u && $3 == -- ]] || exit 91
+[[ $2 == fixture-owner || $2 == jupiter-oracle-publish ]] || exit 92
+shift 3
+if [[ $1 == git ]]; then
+  [[ $2 == -C && $3 == "$FIXTURE/repo" ]] || exit 93
+  case "$4" in
+    fetch)
+      printf '%s\n' fetch >> "$FIXTURE/calls"
+      "$@" || exit $?
+      if [[ -n ${FIXTURE_REPLACE_FETCH_HEAD-} ]]; then
+        printf '%s\t\tbranch fixture of local-fixture\n' "$FIXTURE_REPLACE_FETCH_HEAD" > "$FIXTURE/repo/.git/FETCH_HEAD"
+      fi
+      exit 0 ;;
+    push) printf '%s\n' push >> "$FIXTURE/calls" ;;
+  esac
+fi
+exec "$@"
+''',
+            "install": r'''
+[[ $# == 8 && $1 == -d && $2 == -m && $3 == 0755 && $4 == -o &&
+   $5 == jupiter-oracle-publish && $6 == -g && $7 == jupiter-oracle-publish &&
+   $8 == "$FIXTURE/pub" ]] || exit 94
+mkdir -p -- "$8"
+''',
+            "systemctl": r'''
+[[ $# == 2 && $1 == start && $2 == jupiter-oracle-qa.service ]] || exit 95
+printf '%s\n' qa >> "$FIXTURE/calls"
+[[ $(cat "$FIXTURE/pub/request") == "$FIXTURE_CANDIDATE" &&
+   $(cat "$FIXTURE/pub/bootstrap") == "$FIXTURE_CANDIDATE" ]] || exit 96
+[[ ${FIXTURE_QA_RESULT-} != failed ]] || exit 7
+if [[ ${FIXTURE_QA_RESULT-} == wrong ]]; then
+  printf '%040d\n' 0 > "$FIXTURE/qualified"
+else
+  printf '%s\n' "$FIXTURE_CANDIDATE" > "$FIXTURE/qualified"
+fi
+''',
+        }
+        for name,body in boundaries.items():
+            path=self.root/"bin"/name
+            path.write_text("#!/usr/bin/env bash\nset -euo pipefail\n"+body)
+            path.chmod(0o755)
+
+    def git_at(self,path,*args):
+        return subprocess.check_output(["git","-c","core.hooksPath="+os.devnull,
+            "-c","commit.gpgsign=false","-c","user.name=Installer fixture",
+            "-c","user.email=fixture@example.invalid","-C",str(path),*args],
+            env=self.env,text=True,stderr=subprocess.PIPE,timeout=10).strip()
+
+    def git(self,*args):
+        return self.git_at(self.repo,*args)
+
+    def commit(self):
+        self.revision+=1
+        (self.repo/"payload.txt").write_text("Fixture revision "+str(self.revision)+"\n")
+        self.git("add","payload.txt")
+        self.git("commit","--quiet","--no-gpg-sign","-m","Fixture revision "+str(self.revision))
+        return self.git("rev-parse","HEAD")
+
+    def invoke(self,candidate=None,**extra):
+        candidate=candidate or self.main
+        (self.root/"calls").unlink(missing_ok=True)
+        env={**self.env,"PATH":str(self.root/"bin")+os.pathsep+self.env["PATH"],
+             "FIXTURE":str(self.root),"SUDO_USER":"fixture-owner","FIXTURE_CANDIDATE":candidate,**extra}
+        return subprocess.run([self.bash,str(self.root/"run.sh"),candidate],env=env,cwd=self.root,
+                              capture_output=True,text=True,timeout=30)
+
+    def calls(self):
+        path=self.root/"calls"
+        return path.read_text().splitlines() if path.exists() else []
+
+    def remote_main(self):
+        return self.git_at(self.remote,"rev-parse","refs/heads/main")
+
+    def test_equal_main_works_with_missing_or_unreadable_fetch_head(self):
+        result=self.invoke()
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertFalse(self.fetch_head.exists(),"Installer must not recreate the shared FETCH_HEAD")
+        self.assertEqual(self.calls(),["fetch"])
+        original=(self.unrelated+"\t\tbranch fixture of local-fixture\n").encode()
+        self.fetch_head.write_bytes(original)
+        self.fetch_head.chmod(0o200)
+        try:
+            if os.geteuid()!=0:
+                self.assertFalse(os.access(self.fetch_head,os.R_OK))
+            result=self.invoke()
+            self.assertEqual(result.returncode,0,result.stderr)
+            self.assertEqual(stat.S_IMODE(self.fetch_head.stat().st_mode),0o200)
+        finally:
+            self.fetch_head.chmod(0o600)
+        self.assertEqual(self.fetch_head.read_bytes(),original)
+        self.assertEqual(self.calls(),["fetch"])
+        self.assertEqual(self.remote_main(),self.main)
+
+    def test_candidate_ancestor_ignores_unrelated_fetch_head(self):
+        original=self.unrelated+"\t\tbranch unrelated of local-fixture\n"
+        self.fetch_head.write_text(original)
+        result=self.invoke(self.base)
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertEqual(self.fetch_head.read_text(),original)
+        self.assertEqual(self.calls(),["fetch"])
+        self.assertEqual(self.git("rev-parse",self.MAIN_REF),self.main)
+        self.assertEqual(self.git("rev-parse","HEAD"),self.main)
+        self.assertEqual(self.remote_main(),self.main)
+
+    def test_fetch_head_replaced_after_fetch_cannot_change_main_comparison(self):
+        result=self.invoke(FIXTURE_REPLACE_FETCH_HEAD=self.unrelated)
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertEqual(self.git("rev-parse","FETCH_HEAD"),self.unrelated)
+        self.assertEqual(self.git("rev-parse",self.MAIN_REF),self.main)
+        self.assertEqual(self.calls(),["fetch"])
+        self.assertEqual(self.remote_main(),self.main)
+
+    def test_ahead_candidate_runs_exact_qa_before_fast_forward_push(self):
+        candidate=self.commit()
+        result=self.invoke(candidate)
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertEqual(self.calls(),["fetch","qa","push"])
+        self.assertEqual((self.root/"qualified").read_text().strip(),candidate)
+        self.assertEqual((self.root/"pub/request").read_text().strip(),candidate)
+        self.assertFalse((self.root/"pub/bootstrap").exists())
+        self.assertEqual(self.remote_main(),candidate)
+
+    def test_failed_or_wrong_commit_qa_cannot_push(self):
+        candidate=self.commit()
+        for outcome in ("failed","wrong"):
+            with self.subTest(outcome=outcome):
+                result=self.invoke(candidate,FIXTURE_QA_RESULT=outcome)
+                self.assertNotEqual(result.returncode,0)
+                self.assertEqual(self.calls(),["fetch","qa"])
+                self.assertFalse((self.root/"pub/bootstrap").exists())
+                self.assertEqual(self.remote_main(),self.main)
+
+    def test_divergent_candidate_stops_before_qa_and_push(self):
+        candidate=self.git("commit-tree","HEAD^{tree}","-p",self.base,"-m","Divergent fixture")
+        result=self.invoke(candidate)
+        self.assertNotEqual(result.returncode,0)
+        self.assertIn("main diverged",result.stderr)
+        self.assertEqual(self.calls(),["fetch"])
+        self.assertFalse((self.root/"pub/request").exists())
+        self.assertEqual(self.remote_main(),self.main)
+
+    def test_missing_commit_is_a_git_error_not_divergence(self):
+        result=self.invoke("9"*40)
+        self.assertNotEqual(result.returncode,0)
+        self.assertIn("fatal:",result.stderr)
+        self.assertNotIn("main diverged",result.stderr)
+        self.assertEqual(self.calls(),["fetch"])
+        self.assertFalse((self.root/"pub/request").exists())
+        self.assertEqual(self.remote_main(),self.main)
+
+    def test_failed_fetch_cannot_reuse_a_stale_private_ref(self):
+        self.git("update-ref",self.MAIN_REF,self.main)
+        self.git("remote","set-url","origin",str(self.root/"missing-remote.git"))
+        result=self.invoke()
+        self.assertNotEqual(result.returncode,0)
+        self.assertEqual(self.git("rev-parse",self.MAIN_REF),self.main)
+        self.assertEqual(self.calls(),["fetch"])
+        self.assertFalse((self.root/"pub/request").exists())
+        self.assertEqual(self.remote_main(),self.main)
+
+
+class RegressionRunnerTests(unittest.TestCase):
+    """Execute the real discovery/runner with only its process boundary mocked."""
+    def setUp(self):
+        self.tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root=Path(self.tmp.name)
+        for name in (
+            "scripts/test-alpha.py", "scripts/test-client-roster-browser.cjs",
+            "scripts/test-client-import-browser.mjs", "scripts/test-client-registration.mjs",
+            "scripts/test-portable-runtime.mjs", "scripts/test-worker-navigation.mjs",
+            "scripts/test-r5-monitor-import.py", "scripts/test-settings-sidebar-resize.cjs",
+            "scripts/test-white-label-schema.py", "scripts/test-unused.txt",
+            "tests/fixture.test.ts", "apps/control-plane/test-client-roster-browser.cjs",
+            "apps/control-plane/test-fixture.mjs", "tools/oracle-receiver/test_receiver.py",
+        ):
+            file=self.root/name
+            file.parent.mkdir(parents=True,exist_ok=True)
+            file.write_text("Fixture entrypoint must not execute.\n")
+        (self.root/"state").mkdir()
+        spec=importlib.util.spec_from_file_location("regression_events_fixture",SCRIPTS/"oracle-deploy/events.py")
+        self.events=importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.events)
+
+    def exercise(self,phase="pre",*,failed_path=None,timed_out=False,event_failure=False,record=True):
+        self.calls=[]
+        out,err=io.StringIO(),io.StringIO()
+        env={"ORACLE_SCHEMA_PYTHON":"/fixture/schema-python"}
+        if record:
+            env.update(STATE_DIRECTORY=str(self.root/"state"),VITE_JUPITERBD_RELEASE_SHA=SHA)
+        def invoke(command,**options):
+            self.calls.append((list(command),dict(options)))
+            if command[1]=="/usr/local/lib/jupiter-oracle-deploy/events.py":
+                self.assertEqual(options,{"check":True})
+                if event_failure:
+                    raise subprocess.CalledProcessError(1,command)
+                previous=os.umask(0o022)
+                try:
+                    self.events.record(*command[2:])
+                finally:
+                    os.umask(previous)
+                return subprocess.CompletedProcess(command,0)
+            if command[-1]==failed_path:
+                if timed_out:
+                    raise subprocess.TimeoutExpired(command,options["timeout"],
+                        output=b"PRIVATE_FIXTURE_OUTPUT",stderr=b"PRIVATE_FIXTURE_ERROR\nunsafe")
+                return subprocess.CompletedProcess(command,7)
+            return subprocess.CompletedProcess(command,0)
+        code=0
+        with patch.object(Path,"cwd",return_value=self.root),patch.object(sys,"argv",["regressions.py",phase]),\
+             patch.dict(os.environ,env,clear=True),patch("subprocess.run",side_effect=invoke),\
+             contextlib.redirect_stdout(out),contextlib.redirect_stderr(err):
+            try:
+                runpy.run_path(str(SCRIPTS/"oracle-deploy/regressions.py"),run_name="__main__")
+            except SystemExit as error:
+                code=error.code
+        return SimpleNamespace(returncode=code,stdout=out.getvalue(),stderr=err.getvalue(),calls=self.calls)
+
+    def recorded(self):
+        with sqlite3.connect(self.root/"state/events.db") as db:
+            return db.execute("SELECT sha,stage,outcome,detail FROM events ORDER BY seq").fetchall()
+
+    def test_complete_entrypoint_selection_and_exact_roster_budget(self):
+        node=["node","--experimental-vm-modules"]
+        result=self.exercise()
+        self.assertEqual(result.returncode,0)
+        self.assertEqual([command for command,_ in result.calls],[
+            ["/fixture/schema-python","-I","scripts/test-white-label-schema.py"],
+            node+["apps/control-plane/test-client-roster-browser.cjs"],
+            node+["apps/control-plane/test-fixture.mjs"],
+            [sys.executable,"scripts/test-alpha.py"],
+            node+["scripts/test-client-roster-browser.cjs"],
+            ["bash","scripts/oracle-deploy/chr-regression.sh"],
+            node+["--test","tests/fixture.test.ts"],
+            [sys.executable,"tools/oracle-receiver/test_receiver.py"],
+            [sys.executable,"scripts/mikrotik/oracle-host-controller.py","--self-test"],
+        ])
+        self.assertEqual([options for _,options in result.calls],
+            [{"timeout":1200}]*4+[{"timeout":1800}]+[{"timeout":1200}]*3+[{"check":True}])
+        self.assertFalse((self.root/"state/events.db").exists())
+        post=self.exercise("post")
+        self.assertEqual(post.returncode,0)
+        self.assertEqual([command for command,_ in post.calls],[node+[path] for path in (
+            "scripts/test-client-import-browser.mjs", "scripts/test-client-registration.mjs",
+            "scripts/test-portable-runtime.mjs", "scripts/test-worker-navigation.mjs")])
+        self.assertTrue(all(options=={"timeout":1200} for _,options in post.calls))
+
+    def test_roster_timeout_records_only_exact_path_and_deadline_then_stops(self):
+        path="scripts/test-client-roster-browser.cjs"
+        result=self.exercise(failed_path=path,timed_out=True)
+        self.assertEqual(result.returncode,1)
+        self.assertEqual(self.recorded(),[(SHA,"regression","failed",path+"/timeout-1800s")])
+        self.assertEqual(result.stderr,"Regression deadline exceeded: "+path+"/timeout-1800s\n")
+        self.assertNotIn("PRIVATE_FIXTURE",result.stdout+result.stderr)
+        self.assertEqual(sum(command[-1]==path for command,_ in result.calls),1)
+        self.assertEqual(len(result.calls),6)
+        self.assertFalse(any("chr-regression.sh" in " ".join(command) or "--self-test" in command for command,_ in result.calls))
+
+    def test_other_timeout_keeps_1200_seconds_and_stops_before_roster(self):
+        path="scripts/test-white-label-schema.py"
+        result=self.exercise(failed_path=path,timed_out=True)
+        self.assertEqual(result.returncode,1)
+        self.assertEqual(result.calls[0][1],{"timeout":1200})
+        self.assertEqual(len(result.calls),2)
+        self.assertEqual(self.recorded(),[(SHA,"regression","failed",path+"/timeout-1200s")])
+
+    def test_nonzero_result_preserves_existing_failure_receipt(self):
+        path="scripts/test-alpha.py"
+        result=self.exercise(failed_path=path)
+        self.assertEqual(result.returncode,1)
+        self.assertEqual(result.stderr,"")
+        self.assertEqual(self.recorded(),[(SHA,"regression","failed",path)])
+        self.assertEqual(len(result.calls),5)
+
+    def test_timeout_without_host_metadata_still_fails_without_retry(self):
+        path="scripts/test-client-roster-browser.cjs"
+        result=self.exercise(failed_path=path,timed_out=True,record=False)
+        self.assertEqual(result.returncode,1)
+        self.assertEqual(len(result.calls),5)
+        self.assertEqual(sum(command[-1]==path for command,_ in result.calls),1)
+        self.assertFalse((self.root/"state/events.db").exists())
+
+    def test_event_writer_failure_cannot_continue_regressions(self):
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.exercise(failed_path="scripts/test-client-roster-browser.cjs",timed_out=True,event_failure=True)
+        self.assertEqual(len(self.calls),6)
+        self.assertFalse(any("--self-test" in command for command,_ in self.calls))
+
 
 class StorageVaultTests(unittest.TestCase):
     def setUp(self):

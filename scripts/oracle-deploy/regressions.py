@@ -28,12 +28,22 @@ for f in files:
         invocation = [os.environ.get("ORACLE_SCHEMA_PYTHON", sys.executable), "-I", rel]
     elif f.name == "test-r5-monitor-import.py":
         invocation = ["bash", "scripts/oracle-deploy/chr-regression.sh"]
-    result = subprocess.run(invocation, timeout=1200)
-    if result.returncode:
+    # This entrypoint runs the complete serial Chromium matrix, including the
+    # connection-status suite. Keep the ordinary regression budget unchanged.
+    deadline = 1800 if rel == "scripts/test-client-roster-browser.cjs" else 1200
+    detail = rel
+    try:
+        result = subprocess.run(invocation, timeout=deadline)
+        failed = bool(result.returncode)
+    except subprocess.TimeoutExpired:
+        failed = True
+        detail = rel + "/timeout-" + str(deadline) + "s"
+        print("Regression deadline exceeded: " + detail, file=sys.stderr, flush=True)
+    if failed:
         if "STATE_DIRECTORY" in os.environ:
             subprocess.run([sys.executable, "/usr/local/lib/jupiter-oracle-deploy/events.py",
                 os.environ["STATE_DIRECTORY"], os.environ["VITE_JUPITERBD_RELEASE_SHA"],
-                "regression", "failed", rel], check=True)
+                "regression", "failed", detail], check=True)
         sys.exit(1)
 if phase == "pre":
     subprocess.run([sys.executable, "scripts/mikrotik/oracle-host-controller.py", "--self-test"], check=True)
