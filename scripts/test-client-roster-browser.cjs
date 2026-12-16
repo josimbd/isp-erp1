@@ -493,7 +493,8 @@ async function checkConnectionAppearance(page,rowsSelector){
 async function assertConnectionBadges(rows){
   const badges=await rows.locator('.connection-status-badge').evaluateAll(nodes=>nodes.filter(node=>node.getBoundingClientRect().width>0).map(node=>{
     const style=getComputedStyle(node);return {status:node.dataset.connectionStatus,text:node.textContent.trim().replace(/\s+/g,' '),role:node.getAttribute('role'),label:node.getAttribute('aria-label'),
-      font:style.fontSize,weight:style.fontWeight,display:style.display,whiteSpace:style.whiteSpace,color:style.color,
+      font:style.fontSize,weight:style.fontWeight,display:style.display,whiteSpace:style.whiteSpace,color:style.color,plain:node.classList.contains('connection-status-line'),
+      labelFont:node.lastElementChild&&getComputedStyle(node.lastElementChild).fontSize,labelTransform:node.lastElementChild&&getComputedStyle(node.lastElementChild).transform,
       width:node.clientWidth,scrollWidth:node.scrollWidth,mobile:matchMedia('(max-width:760px)').matches,dark:node.closest('.j-shell').dataset.theme==='dark'};
   }));
   assert.ok(badges.length>=3,'The actual route renders the shared observed-state lines');
@@ -501,17 +502,22 @@ async function assertConnectionBadges(rows){
     const text={online:'Online',never:'Never',unknown:'Unknown'}[badge.status];
     const normalized=badge.text.replace(/^([●○])\s*/,'$1 ');
     if(badge.status==='offline'||badge.status==='online'&&normalized!=='● Online'){
-      assert.match(normalized,/^● \d{2,}\.\d{2}\.\d{2}\.\d{2}$/);
+      assert.match(normalized,/^● (?:00\.|[1-9]\d*d )\d{2}\.\d{2}\.\d{2}$/);
       assert.match(badge.label,badge.status==='online'?/^Online uptime: \d{2,}\.\d{2}\.\d{2}\.\d{2} \(DD\.HH\.MM\.SS\)$/:/^Offline duration: \d{2,}\.\d{2}\.\d{2}\.\d{2} \(DD\.HH\.MM\.SS\)$/);
     }else{
       assert.ok(text);assert.equal(normalized,(badge.status==='online'?'● ':'○ ')+text);
       assert.equal(badge.label,{online:'Online',never:'Never connected',unknown:'Connection history or current status unavailable'}[badge.status]);
     }
     assert.equal(badge.role,'status');
-    assert.equal(badge.font,badge.mobile?'11px':'10px','Shared badge font must survive the actual route CSS cascade');assert.equal(badge.weight,'650');assert.equal(badge.whiteSpace,'nowrap');
+    assert.equal(badge.font,badge.mobile?'11px':'10px','Shared badge font must survive the actual route CSS cascade');assert.equal(badge.weight,badge.plain?'750':'650');assert.equal(badge.whiteSpace,'nowrap');
+    if(badge.plain){
+      assert.equal(badge.labelFont,badge.font,'Actual digits retain the readable font size');
+      if(badge.status!=='unknown'&&!/\(DD\.HH\.MM\.SS\)$/.test(badge.label))assert.equal(badge.labelTransform,'none','Connection state words are not compressed');
+      else if(badge.labelTransform!=='none')assert.ok(Number(badge.labelTransform.match(/^matrix\(([^,]+)/)?.[1])>.45,'Only wide observed text gets a limited fit adjustment');
+    }
     assert.ok(['inline-flex','flex'].includes(badge.display),'A standalone or flex-item badge retains its shared flex layout');
     assert.ok(badge.scrollWidth<=badge.width+1,'Observed-state text stays inside its badge');
-    const palette=badge.dark?{online:'rgb(134, 239, 172)',offline:'rgb(252, 165, 165)',never:'rgb(203, 213, 225)',unknown:'rgb(203, 213, 225)'}:{online:'rgb(22, 101, 52)',offline:'rgb(180, 35, 44)',never:'rgb(100, 116, 139)',unknown:'rgb(100, 116, 139)'};
+    const palette=badge.dark?{online:'rgb(134, 239, 172)',offline:'rgb(252, 165, 165)',never:'rgb(203, 213, 225)',unknown:'rgb(203, 213, 225)'}:{online:'rgb(22, 101, 52)',offline:'rgb(180, 35, 44)',never:badge.plain?'rgb(71, 85, 105)':'rgb(100, 116, 139)',unknown:badge.plain?'rgb(71, 85, 105)':'rgb(100, 116, 139)'};
     assert.equal(badge.color,palette[badge.status],'The same readable status palette applies in all three route wrappers');
   }
 }
@@ -987,21 +993,21 @@ async function connectionStatusOnly(){
         assert.equal(detail.status,expected,`Row ${index+1} uses verified evidence`);
         assert.equal(detail.statusParent,'control','The single observation belongs to the control column');
         if(expected==='offline'||expected==='online'&&index===5&&!readonly){
-          const match=/^● (\d{2,})\.(\d{2})\.(\d{2})\.(\d{2})$/.exec(detail.text);
-          assert.ok(match,'Known online/offline starts use DD.HH.MM.SS with no day suffix');
-          const seconds=Number(match[1])*86400+Number(match[2])*3600+Number(match[3])*60+Number(match[4]);
+          const match=/^● (?:(00)\.|([1-9]\d*)d )(\d{2})\.(\d{2})\.(\d{2})$/.exec(detail.text);
+          assert.ok(match,'Known online/offline starts retain seconds and show a literal day suffix from one day');
+          const seconds=Number(match[2]??match[1])*86400+Number(match[3])*3600+Number(match[4])*60+Number(match[5]);
           const base=11050+(index===4?125*86400:0);
           assert.ok(seconds>=base&&seconds<=base+Math.ceil((Date.now()-started)/1000)+2,'The counter uses the current-session start or real disconnection, including 125-day history');
         }else assert.equal(detail.text,{online:'● Online',never:'○ Never',unknown:'○ Unknown'}[expected]);
-        assert.ok(Number.parseFloat(detail.font)>=10&&Number.parseFloat(detail.font)<=11,'Status font is 10–11px');
+        assert.equal(detail.font,width<=760?'11px':'10px','Status font scales without compressing the timer');
         assert.ok(detail.line.scroll<=detail.line.client+1,'The status never overflows its own width');
         assert.doesNotMatch(detail.otherText,/\bOffline\b|Last Seen|Never connected/,'No Offline/Last Seen copy appears elsewhere in the row');
         if(detail.pill){
           assert.ok(detail.line.top>=detail.pill.bottom,'Status appears below the pill');
-          assert.ok(detail.line.width<=Math.min(54,detail.pill.width)+.5 && detail.line.bottom-detail.line.top<detail.pill.bottom-detail.pill.top,'The clock stays smaller than the default switch');
+          assert.ok(detail.line.width<=detail.pill.width+.5 && Math.abs(detail.line.bottom-detail.line.top-15)<=1 && detail.line.bottom-detail.line.top<detail.pill.bottom-detail.pill.top,'The clock keeps its compact slot and stays within the default switch width');
           assert.ok(detail.control&&detail.line.left>=detail.control.left-1&&detail.line.right<=detail.control.right+1,'Status bounds stay inside its own control container');
           assert.ok(Math.abs((detail.line.left+detail.line.right-detail.pill.left-detail.pill.right)/2)<=2,'The independent timer stays centered under the switch');
-          assert.ok(detail.glyphs.every(glyph=>glyph.left>=detail.line.left-1&&glyph.right<=detail.line.right+1),'Every status glyph stays inside its unchanged badge width');
+          assert.ok(detail.glyphs.every(glyph=>glyph.left>=detail.line.left-1&&glyph.right<=detail.line.right+1),'Every status glyph stays inside its badge');
         }
         if(detail.payment){
           assert.equal(detail.payment.text,detail.payment.trigger,'The payment action has only its visible button text');
@@ -1016,7 +1022,7 @@ async function connectionStatusOnly(){
         const before=await currentLine.textContent();
         await page.waitForFunction(({selector,before})=>document.querySelectorAll(selector)[5]?.textContent!==before,{selector:rowSelector+' .connection-status-line',before},{timeout:3500});
         const after=await currentLine.textContent();
-        const elapsed=text=>{const match=/([0-9]{2,})\.([0-9]{2})\.([0-9]{2})\.([0-9]{2})/.exec(text);assert.ok(match);return Number(match[1])*86400+Number(match[2])*3600+Number(match[3])*60+Number(match[4]);};
+        const elapsed=text=>{const match=/(?:(00)\.|([1-9]\d*)d )(\d{2})\.(\d{2})\.(\d{2})/.exec(text);assert.ok(match);return Number(match[2]??match[1])*86400+Number(match[3])*3600+Number(match[4])*60+Number(match[5]);};
         const advancedSeconds=elapsed(after)-elapsed(before);
         assert.ok(advancedSeconds>=1&&advancedSeconds<=3,'A visible online current-session clock ticks without a loader refresh');
         uptimeTick={before,after,advancedSeconds};
@@ -1037,7 +1043,7 @@ async function connectionStatusOnly(){
             return [44,48,52,56,96].every(width=>{
               row.style.setProperty('--connection-switch-width',width+'px');
               const box=line.getBoundingClientRect(),button=pill.getBoundingClientRect(),ink=range.getBoundingClientRect();
-              return button.width===width && box.width<=Math.min(54,width)+.5 && box.width>0 &&
+              return button.width===width && box.width>0 && box.width<=button.width+.5 &&
                 Math.abs(box.left+box.right-button.left-button.right)<=2 && range.getClientRects().length===1 &&
                 ink.left>=box.left-1 && ink.right<=box.right+1 && line.scrollWidth<=line.clientWidth+1;
             });
@@ -1081,7 +1087,7 @@ async function connectionStatusOnly(){
   };
   try{
     browser=await chromium.launch({headless:true,executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE||undefined,args:['--no-sandbox','--disable-dev-shm-usage']});
-    for(const name of ['customers','billing','monitoring','network-control'])for(const width of [1440,390,360])for(const theme of ['light','dark'])await capture(name,width,theme);
+    for(const name of ['customers','billing','monitoring','network-control'])for(const width of [360,390,412,980,1024,1280,1440,1536])for(const theme of ['light','dark'])await capture(name,width,theme);
     for(const width of [1440,390])for(const theme of ['light','dark'])await capture('monitoring',width,theme,'read-only');
   }catch(error){
     failures.push({label:browser?'focused-suite':'browser-launch',error:error.message});

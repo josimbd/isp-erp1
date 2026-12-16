@@ -17,7 +17,10 @@
 @media(pointer:coarse){.connection-list-control button.connection-pill::after{content:"";position:absolute;inset:min(0px,calc((var(--connection-pill-height) - 24px) / 2)) 0;border-radius:inherit}}
 @media(prefers-reduced-motion:reduce){.connection-list-control .connection-pill,.connection-list-control .connection-pill-knob{transition:none}.connection-list-control .connection-pill-progress{animation:none}}
 
-/* The existing observed status below the switch retains its independent width. */
-.connection-status-badge.connection-status-line{box-sizing:border-box;display:inline-flex;justify-content:center;gap:3px;width:var(--connection-pill-width,88px);max-width:100%;min-width:0;margin:0;padding:2px 3px;border:1px solid currentColor;border-radius:999px;background:color-mix(in srgb,currentColor 6%,var(--jos-paper,#fff));font-size:10px;font-weight:650;line-height:1.35;font-variant-numeric:tabular-nums;white-space:nowrap;overflow-wrap:normal;word-break:normal;direction:ltr}
+/* Observed status stays independent of the saved ON/OFF switch dimensions. */
+.connection-status-badge.connection-status-line{box-sizing:border-box;display:inline-flex;justify-content:center;gap:3px;width:max-content;max-width:100%;min-width:0;margin:0;padding:2px 3px;border:1px solid transparent;background:none;font-size:10px;font-weight:750;line-height:1.35;font-variant-numeric:tabular-nums;white-space:nowrap;overflow-wrap:normal;word-break:normal;direction:ltr}
 .connection-status-line>span{flex:0 0 auto}
-@media(max-width:760px){.connection-status-badge.connection-status-line{width:var(--connection-pill-width,98px);font-size:11px}}
+.connection-status-line>span:first-child{font-size:8px}
+.connection-status-line>span:last-child{letter-spacing:-.15px}
+.j-shell:not([data-theme="dark"]) .connection-status-line:is([data-connection-status="never"],[data-connection-status="unknown"]){color:var(--connection-neutral-strong,#475569)}
+@media(max-width:760px){.connection-status-badge.connection-status-line{font-size:11px}}

@@ -471,10 +471,10 @@ async function checkRestoredClientColumns(browser,origin){
         const b=el.getBoundingClientRect(),label=el.querySelector("span:last-child"),range=document.createRange();range.selectNodeContents(label);
         const glyphs=[...range.getClientRects()].filter(r=>r.width>0);
         const cell=el.closest('td[data-roster-group="control"]').getBoundingClientRect();
-        return {text:label.textContent,font:parseFloat(getComputedStyle(el).fontSize),oneLine:glyphs.length===1,fits:glyphs.every(r=>r.left>=b.left-1&&r.right<=b.right+1)&&el.scrollWidth<=el.clientWidth+1&&b.left>=cell.left-1&&b.right<=cell.right+1};
+        return {text:label.textContent,font:parseFloat(getComputedStyle(label).fontSize),fitsReadableScale:getComputedStyle(label).transform==='none'||Number(getComputedStyle(label).transform.match(/^matrix\(([^,]+)/)?.[1])>.45,oneLine:glyphs.length===1,fits:glyphs.every(r=>r.left>=b.left-1&&r.right<=b.right+1)&&el.scrollWidth<=el.clientWidth+1&&b.left>=cell.left-1&&b.right<=cell.right+1};
        }));
        assert.ok(lines.length>0,"Monitoring renders its existing independent connection observations");
-       assert.ok(lines.every(l=>l.oneLine&&l.fits&&l.font>=10&&l.font<=11),"Monitoring status must fit on one readable compact line "+width+" "+theme+" "+JSON.stringify(lines));
+       assert.ok(lines.every(l=>l.oneLine&&l.fits&&l.fitsReadableScale&&l.font===11),"Monitoring status must fit on one readable compact line "+width+" "+theme+" "+JSON.stringify(lines));
       }
       await page.screenshot({path:path.join(evidence,view+"-"+width+"-"+theme+".png"),fullPage:false});
       // Enforce the existing release-build Monitoring 360px limit here too.

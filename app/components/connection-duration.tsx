@@ -74,9 +74,12 @@ export function ConnectionDuration({ status, since, history, neverLabel = "Never
  }, [active, status, since, presentation]);
  if (summary) {
   const state = status === "online" ? "online" : display.kind === "never" ? "never" : duration ? "offline" : "unknown";
-  const label = state === "online" ? duration || "Online" : state === "never" ? "Never" : duration || "Unknown";
-  const description = state === "never" ? neverLabel : state === "offline" ? `Offline duration: ${label} (DD.HH.MM.SS)` : state === "online" ? duration ? `Online uptime: ${label} (DD.HH.MM.SS)` : "Online" : "Connection history or current status unavailable";
-  return <span ref={active ? element : undefined} className="connection-actual-status connection-status-badge connection-status-line" data-connection-status={state} data-connection-history={history?.state} role="status" aria-live="off" aria-label={description} title={description}><span aria-hidden="true">{state === "online" || state === "offline" ? "●" : "○"}</span><span>{label}</span></span>;
+  const clockParts = duration?.match(/^(\d{2,})\.(\d{2}\.\d{2}\.\d{2})$/);
+  const days = clockParts ? Number(clockParts[1]) : 0;
+  const visibleDuration = clockParts && days > 0 ? `${days}d ${clockParts[2]}` : duration;
+  const label = state === "online" ? visibleDuration || "Online" : state === "never" ? "Never" : visibleDuration || "Unknown";
+  const description = state === "never" ? neverLabel : state === "offline" ? `Offline duration: ${duration} (DD.HH.MM.SS)` : state === "online" ? duration ? `Online uptime: ${duration} (DD.HH.MM.SS)` : "Online" : "Connection history or current status unavailable";
+  return <span ref={active ? element : undefined} className="connection-actual-status connection-status-badge connection-status-line" data-connection-status={state} data-connection-history={history?.state} data-day-digits={days > 0 ? String(days).length : undefined} role="status" aria-live="off" aria-label={description} title={description}><span aria-hidden="true">{state === "online" || state === "offline" ? "●" : "○"}</span><span>{label}</span></span>;
  }
  if (display.kind === "never") return <span data-connection-history="never" aria-label={neverLabel} style={{display:"block",fontSize:12,fontWeight:600,color:"var(--jos-muted,#64748b)"}}>{neverLabel}</span>;
  if (!duration) return null;

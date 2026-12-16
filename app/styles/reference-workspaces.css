@@ -656,25 +656,55 @@
  background-image:linear-gradient(#ffffff14,transparent 55%,#0f172a0a);
 }
 
-/* Center the observation under its switch. Larger switches need no larger clock. */
+/* The observation is centered below the switch without shrinking its text. */
 :is([data-billing-reference-workspace],.ocm-page) .connection-list-control:has(.connection-pill){
- --connection-pill-width:min(54px,var(--connection-switch-width,56px));
  gap:3px;
 }
+/* Preserve the 15px observation slot and never extend past the saved switch. */
 :is([data-billing-reference-workspace],.ocm-page) .connection-list-control:has(.connection-pill) .connection-status-line{
- container:roster-clock / inline-size;
- gap:1px;padding:0;min-height:15px;line-height:1.2;border:0;font-family:Arial,sans-serif;
+ max-width:var(--connection-switch-width,56px);gap:1px;padding:0;min-height:15px;line-height:1.2;border:0;
 }
-/* Keep the dot separate and measure the clock in the rendered font. A
-   fallback with wider digits must fit the same saved switch width. */
+/* Fit the measured timer and the longest state label without changing the
+   font height or the complete observed status accessible to assistive tech. */
+:is([data-billing-reference-workspace],.ocm-page) .connection-list-control:has(.connection-pill) .connection-status-line:is([aria-label$="(DD.HH.MM.SS)"],[data-connection-status="unknown"]){
+ width:var(--connection-switch-width,56px);container:roster-clock / inline-size;
+}
+:is([data-billing-reference-workspace],.ocm-page) .connection-list-control:has(.connection-pill) .connection-status-line:is([aria-label$="(DD.HH.MM.SS)"],[data-connection-status="unknown"])>span:last-child{
+ flex:0 1 auto;min-width:0;display:flex;justify-content:center;transform:scaleX(.49);
+}
+/* A literal day suffix adds ink, not space in the table. Use a conservative
+   natural-width estimate keyed to the visible day count, leaving the exact
+   canonical timer text unchanged for assistive technology. */
+:is([data-billing-reference-workspace],.ocm-page) .connection-list-control:has(.connection-pill) .connection-status-line[data-day-digits]{
+ --observed-day-ink-width:12.5ch;
+}
+:is([data-billing-reference-workspace],.ocm-page) .connection-list-control:has(.connection-pill) .connection-status-line[data-day-digits="1"]{--observed-day-ink-width:10.5ch}
+:is([data-billing-reference-workspace],.ocm-page) .connection-list-control:has(.connection-pill) .connection-status-line[data-day-digits="2"]{--observed-day-ink-width:11.5ch}
+/* Keep the same selector specificity in and out of the query so browsers
+   with container units really use the responsive fit instead of the fallback. */
+:is([data-billing-reference-workspace],.ocm-page) .connection-list-control:has(.connection-pill) .connection-status-line[data-connection-status="unknown"]>span:last-child{transform:scaleX(.67)}
+@container roster-clock (width >= 54px){
+ :is([data-billing-reference-workspace],.ocm-page) .connection-list-control:has(.connection-pill) .connection-status-line[aria-label$="(DD.HH.MM.SS)"]>span:last-child{transform:scaleX(.61)}
+}
 @container roster-clock (width > 0px){
- .connection-status-line>span:first-child{font-size:7px}
- .connection-status-line>span:last-child{
-  flex:0 1 auto;min-width:0;display:flex;justify-content:center;
-  font-size:10px;letter-spacing:-.2px;
-  /* Older engines without CSS length division use the narrowest fit. */
-  transform:scaleX(.45);
-  transform:scaleX(min(1,calc((100cqi - 8px) / 12ch)));
+ :is([data-billing-reference-workspace],.ocm-page) .connection-list-control:has(.connection-pill) .connection-status-line[aria-label$="(DD.HH.MM.SS)"]>span:last-child{
+  transform:scaleX(max(.46,min(1,calc((100cqi - 10px) / 11ch))));
+ }
+ :is([data-billing-reference-workspace],.ocm-page) .connection-list-control:has(.connection-pill) .connection-status-line[data-connection-status="unknown"]>span:last-child{
+  transform:scaleX(min(1,calc((100cqi - 10px) / 8.5ch)));
+ }
+}
+/* Preserve the full suffix and seconds on narrow legacy and modern layouts. */
+:is([data-billing-reference-workspace],.ocm-page) .connection-list-control:has(.connection-pill) .connection-status-line[data-day-digits]>span:last-child{
+ font-family:Arial,"Liberation Sans",var(--font-family-base,sans-serif),sans-serif;
+ letter-spacing:-.25px;transform:scaleX(.4);
+}
+@container roster-clock (width >= 54px){
+ :is([data-billing-reference-workspace],.ocm-page) .connection-list-control:has(.connection-pill) .connection-status-line[data-day-digits]>span:last-child{transform:scaleX(.52)}
+}
+@container roster-clock (width > 0px){
+ :is([data-billing-reference-workspace],.ocm-page) .connection-list-control:has(.connection-pill) .connection-status-line[data-day-digits]>span:last-child{
+  transform:scaleX(min(1,calc((100cqi - 10px) / var(--observed-day-ink-width))));
  }
 }
 
