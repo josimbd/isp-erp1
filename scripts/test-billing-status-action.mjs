@@ -567,6 +567,10 @@ function statement(sql,args=[]) {
 }
 let principal={staffId:19,role:"cashier",name:"Cashier",permissions:["payments.view","payments.create"]};
 const scopeExports={};vm.runInNewContext(ts.transpileModule(fs.readFileSync("app/lib/customer-branch-scope.server.ts","utf8"),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,{exports:scopeExports});
+const providerExports={};
+vm.runInNewContext(ts.transpileModule(fs.readFileSync("app/lib/provider-payment-history.server.ts","utf8"),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,{
+ exports:providerExports,Response,require:name=>{if(name==="./customer-branch-scope.server")return scopeExports;throw Error(name);}
+});
 const staffExports={};vm.runInNewContext(ts.transpileModule(fs.readFileSync("app/lib/payment-staff.server.ts","utf8"),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,{exports:staffExports});
 const metadataExports={};
 vm.runInNewContext(ts.transpileModule(fs.readFileSync("app/lib/payment-referenced-months.ts","utf8"),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,{exports:metadataExports});
@@ -576,6 +580,7 @@ vm.runInNewContext(ts.transpileModule(fs.readFileSync("app/routes/daily-collecti
  require(name){
    if(name==="../lib/auth.server")return {getStaffSession:async()=>principal,hasPermission:(actor,key)=>actor?.permissions.includes("*")||actor?.permissions.includes(key)};
    if(name==="../lib/customer-branch-scope.server")return scopeExports;
+   if(name==="../lib/provider-payment-history.server")return providerExports;
    if(name==="../lib/payment-staff.server")return staffExports;
    if(name==="../lib/payment-referenced-months")return metadataExports;
    if(name==="../lib/customer-updates")return {publishCustomerUpdate(){}};
@@ -612,13 +617,14 @@ const settlementMigration=fs.readFileSync("migrations/0137_payment_settlement_mi
 const settlementStart=settlementMigration.indexOf("CREATE TABLE IF NOT EXISTS payment_settlements (");
 const settlementEnd=settlementMigration.indexOf("-- All legacy payments remain untouched",settlementStart);
 assert.ok(settlementStart>=0&&settlementEnd>settlementStart,"Canonical settlement DDL must exist");
-sqlite.exec("CREATE TABLE branches(id INTEGER PRIMARY KEY); CREATE TABLE pops(id INTEGER PRIMARY KEY);");
+sqlite.exec("CREATE TABLE branches(id INTEGER PRIMARY KEY); CREATE TABLE pops(id INTEGER PRIMARY KEY,name TEXT,branch_id INTEGER);");
 sqlite.exec(settlementMigration.slice(settlementStart,settlementEnd));
 sqlite.exec("ALTER TABLE payments ADD COLUMN payer_phone TEXT");
 for(const column of ["received_by","entry_by","approved_by","advance_amount","payment_method","transaction_id","reference","notes","created_at"])
   sqlite.exec("ALTER TABLE payments ADD COLUMN "+column);
 sqlite.exec(`
  ALTER TABLE config_options ADD COLUMN category;
+ ALTER TABLE customers ADD COLUMN assigned_to;
  ALTER TABLE config_options ADD COLUMN status;
  CREATE TABLE payment_change_history(id INTEGER PRIMARY KEY,payment_id,field_name,old_value,new_value,created_at,changed_by);
  UPDATE payments SET referenced_months_json='["2026-10","2026-12"]' WHERE id=716;
@@ -651,25 +657,27 @@ const filterQuery="tab=paybill&from=2026-11-01&to=2026-11-30&received_by=20&appr
 const filtered=await request(filterQuery);
 assert.equal(filtered.collectionTab,"paybill");
 assert.deepEqual(Array.from(filtered.staff,member=>member.id),[19,20,21],"Active peers include direct POP and branch assignments");
-assert.deepEqual(Array.from(filtered.payments,p=>p.id),[710]);
-assert.deepEqual(Array.from(filtered.providerHistory,p=>p.id),[710],"Identical staff names are distinct; a matching receiver cannot bypass customer scope");
-assert.equal((await request(filterQuery+"&period=daily&period_value=2026-10-20")).providerHistory.length,0);
+assert.deepEqual(Array.from(filtered.provider.rows,p=>p.id),[710],"Identical staff names are distinct; a matching receiver cannot bypass customer scope");
+assert.equal((await request(filterQuery+"&period=daily&period_value=2026-10-20")).provider.rows.length,0);
 const scopedPeriod="period=monthly&period_value=2026-11";
 const selectedReceivers="received_by=20&received_by=21&received_by=20";
 const idsOf=items=>Array.from(items,item=>item.id).sort((a,b)=>a-b);
-for(const tab of ["collected","paybill","webhook"]){
-  const data=await request(scopedPeriod+"&tab="+tab+"&"+selectedReceivers);
-  assert.deepEqual(Array.from(data.receivedBy),["20","21"]);
-  assert.deepEqual(idsOf(data.payments),[710,712,716],"Either receiver matches and the foreign customer's receipt is excluded");
-  assert.deepEqual(idsOf(data.providerHistory),[710,712,716],"Same staff and customer scope apply to both provider histories");
-  assert.equal(data.total,3);
-  assert.equal(data.summary.transactions,3);
-  assert.equal(data.summary.received,135,"Each collection and its advance are counted once even with a repeated ID");
-  assert.deepEqual(Array.from(data.methodTotals,row=>[row.method,row.transactions,row.received]),[["bkash",2,120],["sslcommerz",1,15]]);
-}
-const combined=await request(scopedPeriod+"&"+selectedReceivers+"&approved_by=19&approved_by=21&entry_by=20");
+const usual=await request(scopedPeriod+"&"+selectedReceivers);
+assert.deepEqual(Array.from(usual.receivedBy),["20","21"]);
+assert.deepEqual(idsOf(usual.payments),[710,712,716],"Either receiver matches and the foreign customer's receipt is excluded");
+assert.equal(usual.total,3);
+assert.equal(usual.summary.transactions,3);
+assert.equal(usual.summary.received,135,"Each collection and its advance are counted once even with a repeated ID");
+assert.deepEqual(Array.from(usual.methodTotals,row=>[row.method,row.transactions,row.received]),[["bkash",2,120],["sslcommerz",1,15]]);
+const sourceQuery=scopedPeriod+"&"+selectedReceivers;
+assert.deepEqual(idsOf((await request(sourceQuery+"&tab=webhook")).provider.rows),[712],"Webhook tab retains its historic scoped population");
+const legacyPaybillHistory=(await request(sourceQuery+"&tab=paybill")).provider;
+assert.deepEqual(idsOf(legacyPaybillHistory.rows),[710,716],"Legacy inquiry rows remain on their historic Paybill tab");
+assert.ok(legacyPaybillHistory.rows.every(row=>row.channel==="unknown"),"Inquiry alone does not prove channel");
+const combinedQuery=scopedPeriod+"&"+selectedReceivers+"&approved_by=19&approved_by=21&entry_by=20";
+const combined=await request(combinedQuery);
 assert.deepEqual(idsOf(combined.payments),[712,716],"OR within Received By and Approved By intersects with Entry By");
-assert.deepEqual(idsOf(combined.providerHistory),[712,716]);
+assert.deepEqual(idsOf((await request(combinedQuery+"&tab=webhook")).provider.rows),[712]);
 assert.equal(combined.summary.received,35);
 assert.deepEqual(idsOf((await request(scopedPeriod+"&received_by=20&entry_by=20")).payments),[]);
 assert.deepEqual(idsOf((await request(scopedPeriod+"&received_by=")).payments),idsOf(ledger.payments),"All and an old blank GET parameter agree");
@@ -684,9 +692,11 @@ sqlite.exec(`
   INSERT INTO payment_settlements(payment_id,invoice_id,customer_id,gateway,amount,settlement_mode)
     SELECT id,invoice_id,customer_id,'rocket',amount,'auto' FROM payments WHERE id BETWEEN 1001 AND 1201;
 `);
-const history=(await request("tab=paybill&from=2026-11-01&to=2026-11-30")).providerHistory;
-assert.equal(history.filter(p=>p.payment_method==="rocket").length,200);
-assert.deepEqual(Array.from(history.filter(p=>p.payment_method==="bkash"),p=>p.id),[716,710],"Newer webhook records cannot displace Paybill receipts");
+const history=(await request("tab=webhook&from=2026-11-01&to=2026-11-30&limit=100")).provider;
+assert.equal(history.rows.filter(p=>p.payment_method==="rocket").length,100);
+assert.equal(history.total,202);
+const prior=(await request("tab=webhook&from=2026-11-01&to=2026-11-30&limit=100&page=3")).provider;
+assert.equal(prior.rows.length,2,"Older evidence stays reachable after paginating provider receipts");
 const unmatchedDdl=fs.readFileSync("migrations/0029_customer_payment_matching.sql","utf8");
 sqlite.exec(unmatchedDdl.slice(unmatchedDdl.indexOf("CREATE TABLE IF NOT EXISTS unmatched_payments ("),unmatchedDdl.indexOf("CREATE TABLE IF NOT EXISTS payment_reassignment_requests (")));
 sqlite.exec(`
@@ -697,11 +707,12 @@ sqlite.exec(`
 `);
 principal={...cashier,role:"super_admin",permissions:["*"]};
 assert.equal((await request("period=custom")).staff.length,325,"Eligible staff after position 300 remain available");
-assert.equal((await request("tab=paybill&period=custom")).unmatchedHistory.length,3);
-assert.deepEqual(Array.from((await request("tab=paybill&period=custom&entry_by=19")).unmatchedHistory,p=>p.receipt_number),["fixture-1"]);
-assert.deepEqual(Array.from((await request("tab=paybill&period=custom&entry_by=20&entry_by=19&entry_by=20")).unmatchedHistory,p=>p.receipt_number),["fixture-3","fixture-1"]);
+const reviewRows=async query=>(await request("tab=paybill&period=custom&status=unmatched"+query)).provider.rows.filter(p=>p.kind==="unmatched");
+assert.equal((await reviewRows("")).length,3);
+assert.deepEqual(Array.from(await reviewRows("&entry_by=19"),p=>p.receipt_number),["fixture-1"]);
+assert.deepEqual(Array.from(await reviewRows("&entry_by=20&entry_by=19&entry_by=20"),p=>p.receipt_number),["fixture-3","fixture-1"]);
 for(const role of ["received_by","approved_by"])
-  assert.equal((await request("tab=paybill&period=custom&"+role+"=19&"+role+"=20")).unmatchedHistory.length,0,"Unmatched receipts have no "+role);
+  assert.equal((await reviewRows("&"+role+"=19&"+role+"=20")).length,0,"Unmatched receipts have no "+role);
 principal=cashier;
 assert.equal(linked.invoices.find(invoice=>invoice.id===71).billing_period,"2026-11","legacy nullable billing_period uses actual issue month");
 assert.equal(linked.invoices.find(invoice=>invoice.id===72).billing_period,"2026-10");

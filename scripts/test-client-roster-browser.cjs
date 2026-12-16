@@ -1190,8 +1190,12 @@ async function checkProviderHistory(page,origin,width,theme) {
   await page.goto(origin+'/?page=daily&provider-history=1&theme='+theme);
   await page.getByRole('button',{name:'Paybill Payments',exact:true}).click();
   const table=page.getByRole('table',{name:'Paybill Payment History'});
-  assert.match(await page.locator('.provider-panel > p.muted').first().innerText(),/up to 200 Paybill settlements/);
+  assert.match(await page.locator('.provider-panel > p.muted').first().innerText(),/Paybill history matching the current filters/);
   assert.equal(await table.locator('tbody tr').count(),2);
+  for(const name of ['Reseller','Assigned Staff','POP','Payment Status','Payment From','Show entries'])
+    assert.equal(await page.getByRole('combobox',{name,exact:true}).count(),1);
+  assert.match(await page.getByRole('link',{name:'Export CSV'}).getAttribute('href'),/provider_export=csv/);
+  assert.match(await page.getByRole('link',{name:'Print / PDF'}).getAttribute('href'),/provider_export=print/);
   const layout=await table.evaluate(table=>{
     const region=table.parentElement;
     return {
@@ -1208,7 +1212,7 @@ async function checkProviderHistory(page,origin,width,theme) {
   assert.equal(layout.borders,true,'Every provider history cell has a visible grid border');
   assert.ok(layout.documentWidth<=width+1,'Only the table region may scroll horizontally');
   if(width>=1000)assert.ok(Math.abs(layout.tableWidth-layout.regionWidth)<=1,'History table fills even an ultrawide card');
-  else assert.ok(layout.regionScrollWidth>layout.regionWidth,'All eight columns are reachable on a phone');
+  else assert.ok(layout.regionScrollWidth>layout.regionWidth,'All provider history columns are reachable on a phone');
   await table.scrollIntoViewIfNeeded();
   await page.screenshot({path:path.join(output,'provider-history-'+width+'-'+theme+'.png')});
   await table.getByRole('button',{name:'Transaction Details'}).first().click();
@@ -2146,7 +2150,25 @@ async function main() {
   assert.deepEqual(failures, [], 'Browser visual regressions; inspect artifacts/client-roster');
   reportBrowserCheck('passed','suite');
 }
+async function providerCollectionOnly(){
+  await buildPreview(output);
+  const {server,origin}=await serve();
+  let browser;
+  try {
+    browser=await chromium.launch({headless:true,executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE||undefined,args:['--no-sandbox','--disable-dev-shm-usage']});
+    for(const [width,theme] of [[360,'dark'],[2536,'light']]){
+      const page=await browser.newPage();
+      const errors=[];page.on('pageerror',error=>errors.push(error.message));
+      await page.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());
+      await checkProviderHistory(page,origin,width,theme);
+      assert.deepEqual(errors,[]);
+      await page.close();
+      console.log('PASS provider collection '+width+' '+theme);
+    }
+  }finally{await browser?.close();await new Promise(resolve=>server.close(resolve));}
+}
 async function run(){
+  if(process.argv.includes('--provider-collection-only'))return providerCollectionOnly();
   reportBrowserCheck('started','connection-status');
   try{await connectionStatusOnly();reportBrowserCheck('passed','connection-status');}
   catch(error){reportBrowserCheck('failed','connection-status');throw error;}
