@@ -332,8 +332,8 @@ function CollectionView({data}:{data:any}){
  const collectionTab:"collected"|"webhook"|"paybill"=data.collectionTab??"collected";
  const provider=data.provider;
  const fields:Partial<NonNullable<typeof provider>["filters"]>=provider?.filters||{};
- const providerHref=(changes:Record<string,string>={})=>{
-   const params=new URLSearchParams(appliedStaffPairs);
+ const providerHref=(changes:Record<string,string>={},staff=appliedStaff)=>{
+   const params=new URLSearchParams(Object.entries(staff).flatMap(([name,ids])=>ids.map(id=>[name,id])));
    for(const [key,value] of Object.entries({tab:collectionTab,period:"custom",period_value:data.periodValue,from:data.from,to:data.to,
      status:data.status,method:data.method,username:data.username,q:data.q,zone:data.zone,limit:String(data.limit||25),
      filter_customer_id:data.filterCustomerId,month:data.month,payment_id:data.paymentId,reseller:fields.reseller,responsible_staff:fields.responsible,
@@ -341,7 +341,8 @@ function CollectionView({data}:{data:any}){
    return "/billing/collections?"+params.toString();
  };
  const selectCollectionTab=(next:"collected"|"webhook"|"paybill")=>{
-   if(next!==collectionTab)navigate(providerHref({tab:next,reseller:"",responsible_staff:"",pop:"",payment_from:"",channel:""}));
+   // Tab navigation reloads the data, so carry pending staff selections in the GET.
+   if(next!==collectionTab)navigate(providerHref({tab:next,reseller:"",responsible_staff:"",pop:"",payment_from:"",channel:""},staffDraft));
  };
  const providerLabel=(value:string|undefined)=>value==="paybill"?"Paybill":value==="webhook"?"Webhook":t("Not recorded");
  const providerOptions=(options:any[])=>options.map(({id,name}:any)=><option key={id} value={id}>{name}</option>);

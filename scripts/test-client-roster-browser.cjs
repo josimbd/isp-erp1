@@ -1107,7 +1107,7 @@ async function checkCollectionStaff(page,origin) {
   const receiver=picker('received_by'),approver=picker('approved_by'),entry=picker('entry_by');
   const values=(container,key)=>container.evaluate((el,k)=>new FormData(el).getAll(k).sort(),key);
   const receivedIds=['20','21','320'];
-  const tabs=[['Collected Bills','collected'],['Webhook Payments','webhook'],['Paybill Payments','paybill']];
+  const tabs=[['Webhook Payments','webhook'],['Paybill Payments','paybill'],['Collected Bills','collected']];
   assert.deepEqual(await values(form,'received_by'),['320'],'Legacy single-ID bookmark');
   await receiver.locator('summary').focus();
   await page.keyboard.press('Enter');
@@ -1123,7 +1123,8 @@ async function checkCollectionStaff(page,origin) {
   }
   for(const [label,tab] of tabs){
     await page.getByRole('button',{name:label,exact:true}).click();
-    assert.deepEqual(await values(form,'received_by'),receivedIds);
+    await page.waitForURL(url=>url.searchParams.get('tab')===tab);
+    assert.deepEqual(await values(form,'received_by'),receivedIds,'Switching tabs retains all three receivers, including unapplied edits');
     assert.deepEqual(await values(form,'approved_by'),['21']);
     assert.deepEqual(await values(form,'entry_by'),['320']);
     await form.getByRole('button',{name:'Apply Filters'}).click();
@@ -1156,9 +1157,14 @@ async function checkCollectionStaff(page,origin) {
   const edit=page.locator('td.entry-notes details');
   await edit.locator('summary').click();
   assert.equal(await edit.locator('input[list]').inputValue(),'Previous receiver · #9');
-  await edit.locator('[name="notes"]').fill('Fixture note only');
+  const remarks=edit.getByRole('textbox',{name:'Remark'});
+  await remarks.evaluate(input=>{
+    input.value='Fixture note only';
+    input.dispatchEvent(new Event('input',{bubbles:true}));
+  });
+  assert.equal(await remarks.inputValue(),'Fixture note only','Remarks field retains the text before save');
   await edit.getByRole('button',{name:'Save'}).click();
-  const payload=await page.evaluate(()=>window.__fixtureRequests.find(r=>r.url==='/api/payments'&&r.method==='POST')?.body);
+  const payload=await page.evaluate(()=>window.__fixtureRequests.findLast(r=>r.url==='/api/payments'&&r.method==='POST'&&r.body?.intent==='update')?.body);
   assert.equal(payload.notes,'Fixture note only');
   assert.equal(Object.hasOwn(payload,'received_by'),false,'Remarks must preserve the historical receiver');
 }
@@ -2150,25 +2156,28 @@ async function main() {
   assert.deepEqual(failures, [], 'Browser visual regressions; inspect artifacts/client-roster');
   reportBrowserCheck('passed','suite');
 }
-async function providerCollectionOnly(){
+async function providerCollectionOnly(staffOnly=false){
   await buildPreview(output);
   const {server,origin}=await serve();
   let browser;
   try {
     browser=await chromium.launch({headless:true,executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE||undefined,args:['--no-sandbox','--disable-dev-shm-usage']});
-    for(const [width,theme] of [[360,'dark'],[2536,'light']]){
+    for(const [width,theme] of (staffOnly?[[390,'light'],[1440,'light']]:[[360,'dark'],[2536,'light']])){
       const page=await browser.newPage();
       const errors=[];page.on('pageerror',error=>errors.push(error.message));
       await page.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());
-      await checkProviderHistory(page,origin,width,theme);
+      await page.setViewportSize({width,height:920});
+      if(staffOnly)await checkCollectionStaff(page,origin);
+      else await checkProviderHistory(page,origin,width,theme);
       assert.deepEqual(errors,[]);
       await page.close();
-      console.log('PASS provider collection '+width+' '+theme);
+      console.log('PASS '+(staffOnly?'collection staff':'provider collection')+' '+width+' '+theme);
     }
   }finally{await browser?.close();await new Promise(resolve=>server.close(resolve));}
 }
 async function run(){
   if(process.argv.includes('--provider-collection-only'))return providerCollectionOnly();
+  if(process.argv.includes('--collection-staff-only'))return providerCollectionOnly(true);
   reportBrowserCheck('started','connection-status');
   try{await connectionStatusOnly();reportBrowserCheck('passed','connection-status');}
   catch(error){reportBrowserCheck('failed','connection-status');throw error;}

@@ -35,6 +35,14 @@ const metadataExports={};
 vm.runInNewContext(ts.transpileModule(metadataSource,{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,{exports:metadataExports});
 const directoryExports={};
 vm.runInNewContext(ts.transpileModule(readFileSync("app/lib/payment-staff.server.ts","utf8"),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,{exports:directoryExports});
+const readCollectionModule=(path,dependencies={})=>{
+ const exports={};
+ const code=ts.transpileModule(readFileSync(path,"utf8"),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText;
+ vm.runInNewContext(code,{exports,Response,require(id){if(Object.hasOwn(dependencies,id))return dependencies[id];throw Error("Unexpected dependency "+id);}});
+ return exports;
+};
+const branchScope=readCollectionModule("app/lib/customer-branch-scope.server.ts");
+const providerHistory=readCollectionModule("app/lib/provider-payment-history.server.ts",{"./customer-branch-scope.server":branchScope});
 let data;
 const exports={};
 const staff={role:"admin",staffId:1,name:"Cashier",permissions:["*"]};
@@ -48,6 +56,7 @@ vm.runInNewContext(source,{exports,Request,Response,URL,URLSearchParams,Intl,Dat
    if(id==="../components/use-preference-menu")return {usePreferenceMenu:()=>({ref:{current:null},close(){}})};
    if(id==="../locales")return {translateText:value=>value};
    if(id==="../lib/payment-staff.server")return directoryExports;
+   if(id==="../lib/provider-payment-history.server")return providerHistory;
    if(id.endsWith("ui-settings.server"))return {requirePrint:async()=>{}};
    if(id.endsWith("customer-updates"))return {publishCustomerUpdate(){}};
    if(id.endsWith("payment-referenced-months"))return metadataExports;
