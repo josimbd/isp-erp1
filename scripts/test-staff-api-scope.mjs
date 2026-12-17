@@ -35,7 +35,9 @@ const mocks = {
   'email.ts': {sendInvoiceEmail: async () => {notificationCalls++; return {success:true};}},
 };
 function loaderDeclaration(original,name="loader") {
-  const pattern=new RegExp("^export\\s+async\\s+function\\s+"+name+"\\s*\\(","m");
+  // The React Router entry is exported; the shared server helper must stay private.
+  const visibility = name === "loader" ? "export\\s+" : "";
+  const pattern=new RegExp("^"+visibility+"async\\s+function\\s+"+name+"\\s*\\(","m");
   const start = pattern.exec(original)?.index;
   assert.notEqual(start,undefined,'Customer page loader must remain discoverable');
   // The security job uses Node alone. Let its TypeScript parser find the first
