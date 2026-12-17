@@ -1725,6 +1725,12 @@ export default {
       const productResponse=await monitoringGate(env as MonitoringEnvironment,request,page);
       if(productResponse)return securityHeaders(productResponse);
     }
+    // The new v1.4 ingress independently checks exact origin, encrypted merchant
+    // credentials and verified settlement; do not bypass existing route guards.
+    if (path === "/api/queryBill" || path === "/api/payBill" || path === "/api/searchTransaction") {
+      const {handleBkashPaybillV14}=await import("../app/lib/bkash-paybill-v14.server");
+      return securityHeaders(await handleBkashPaybillV14(env,request));
+    }
     if (path === "/__manifest") {
       // Older open tabs still ask for lazy route patches after a deployment.
       // Tell their router to load the current document and its bundled manifest.

@@ -1,0 +1,241 @@
+import {decryptMerchant, encryptMerchant} from "./payment-merchant-vault.server";
+import {installationTenant} from "./installation-identity.server";
+import {merchantWithinValidity, permitsFeature, permitsGateway, permitsMerchantPortal, readPaymentPolicy, type PaymentPolicyEnv} from "./payment-tenant-policy.server";
+import {getPaymentSettlementScope, resolvePaybillCustomerCode, resolvePaybillOutstandingInvoices} from "./payment-settlement.server";
+import {settleMatchedProviderPayment} from "./payment-unmatched-provider.server";
+import type {InquiryResult} from "./payment-provider-verification.server";
+
+export type V14Env = PaymentPolicyEnv & {
+ BKASH_V14_VAULT_KEY?:string;
+ BKASH_V14_INGRESS?:string;
+ BKASH_V14_ORIGINS?:string;
+ BKASH_V14_ENVIRONMENT?:string;
+ BKASH_V14_MERCHANT_ACCOUNT_ID?:string;
+ BKASH_V14_ISOLATED_SANDBOX?:string;
+ BKASH_V14_VERIFIER?:Fetcher;
+};
+type Op="queryBill"|"payBill"|"searchTransaction";
+type Credential={username:string;password:string;keyValue:string};
+type Merchant={id:number;branch_id:number;pop_id:number|null;environment:"live"|"sandbox";activation_at_ms:number|null;expiry_at_ms:number|null};
+type Profile={encrypted_credentials:string;encryption_iv:string};
+type Invoice={id:number;billing_period:string|null;due_date:string|null};
+type ScopedCustomer={id:number;name:string;code:string};
+const provider="BKASH_PAYBILL";
+const credentialPattern=/^[^\u0000-\u001f\u007f]+$/u;
+const routes:ReadonlyMap<string,Op>=new Map([["/api/queryBill","queryBill"],["/api/payBill","payBill"],["/api/searchTransaction","searchTransaction"]]);
+const authFields=["UserName","Password","keyValue"];
+const fields:Record<Op,ReadonlySet<string>>={
+ queryBill:new Set([...authFields,"CustomerNo","BillMonth","Amount"]),
+ payBill:new Set([...authFields,"CustomerNo","BillMonth","Amount","TrxId","PayTime","UserMobileNumber"]),
+ searchTransaction:new Set([...authFields,"TrxId"]),
+};
+const transactionPattern=/^[A-Za-z0-9_-]{4,100}$/;
+const monthPattern=/^(0[1-9]|1[0-2])((?:19|20)\d{2})$/;
+const encoder=new TextEncoder();
+const jsonType=(r:Request)=>r.headers.get("content-type")?.split(";")[0].trim().toLowerCase();
+const safeHeaders={"Cache-Control":"private, no-store","Referrer-Policy":"no-referrer","X-Content-Type-Options":"nosniff"};
+const error=(code:string,msg:string,status=200,headers:HeadersInit={})=>Response.json({ErrorCode:code,ErrorMsg:msg},{status,headers:{...safeHeaders,...headers}});
+const success=(data:Record<string,string>)=>Response.json({ErrorCode:"200",ErrorMsg:"Successful",...data},{headers:safeHeaders});
+const notReady=()=>error("503","PayBill verification unavailable",503);
+export const bkashV14Path=(path:string)=>routes.has(path);
+export const bkashV14VaultReady=(env:V14Env)=>/^[a-f0-9]{64}$/i.test(env.BKASH_V14_VAULT_KEY||"");
+const contract=(tenant:string)=>({provider:"bkash-paybill-v14-profile",branch_id:0,pop_id:null,environment:"receiver",account_name:tenant});
+export function credentialInput(v:unknown):Credential|null{
+ if(!v||typeof v!=="object"||Array.isArray(v)||Object.keys(v).sort().join(",")!=="keyValue,password,username")return null;
+ const x=v as Credential;
+ for(const k of ["username","password","keyValue"] as const)if(typeof x[k]!=="string"||x[k]!==x[k].trim()||!credentialPattern.test(x[k])||x[k].length>(k==="username"?128:256)||x[k].length<(k==="username"?1:8))return null;
+ return x;
+}
+export async function saveBkashV14Profile(env:V14Env,tenant:string,staffId:number,data:Credential){
+ if(!bkashV14VaultReady(env))throw Error("Vault not provisioned");
+ const e=contract(tenant);
+ const box=await encryptMerchant(data,env.BKASH_V14_VAULT_KEY!,[e.provider,e.branch_id,e.pop_id,e.environment,e.account_name]);
+ await env.DB.prepare(`INSERT INTO bkash_paybill_v14_profiles (tenant_id,encrypted_credentials,encryption_iv,updated_ms,updated_by)
+  VALUES(?,?,?,?,?) ON CONFLICT(tenant_id) DO UPDATE SET encrypted_credentials=excluded.encrypted_credentials,encryption_iv=excluded.encryption_iv,updated_ms=excluded.updated_ms,updated_by=excluded.updated_by`)
+  .bind(tenant,box.encrypted_credentials,box.encryption_iv,Date.now(),staffId).run();
+}
+async function readProfile(env:V14Env,tenant:string){
+ return env.DB.prepare("SELECT encrypted_credentials,encryption_iv FROM bkash_paybill_v14_profiles WHERE tenant_id=?").bind(tenant).first<Profile>();
+}
+function configuredOrigins(env:V14Env){
+ try{
+  const a:unknown=JSON.parse(env.BKASH_V14_ORIGINS||"null");
+  if(!Array.isArray(a)||a.length<1||a.length>2)return [];
+  return a.every(s=>{if(typeof s!=="string")return false;const u=new URL(s);return u.protocol==="https:"&&u.origin===s&&!u.username&&!u.password;})?a as string[]:[];
+ }catch{return [];}
+}
+function merchantId(env:V14Env){
+ const id=env.BKASH_V14_MERCHANT_ACCOUNT_ID||"";
+ return /^\d{1,12}$/.test(id)&&Number(id)>0?Number(id):null;
+}
+export async function bkashV14SettingsStatus(env:V14Env,tenant:string){
+ const configured=!!await readProfile(env,tenant);
+ // "ready" is for credential storage: first-time setup must be writable
+ // before a profile exists. It is deliberately not a merchant-activation badge.
+ return {configured,ready:bkashV14VaultReady(env)};
+}
+export async function boundedPaybillBody(request:Request|Response,limit=16384){
+ const header=request.headers.get("content-length");
+ if(header!==null&&(!/^\d+$/.test(header)||Number(header)>limit))throw Error("Invalid length");
+ const reader=request.body?.getReader();if(!reader)throw Error("Body required");
+ const chunks:Uint8Array[]=[];let length=0;
+ try{for(;;){const part=await reader.read();if(part.done)break; length+=part.value.byteLength;if(length>limit){await reader.cancel();throw Error("Oversize body");}chunks.push(part.value);}}
+ finally{reader.releaseLock();}
+ const bytes=new Uint8Array(length);let offset=0;for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.byteLength;}
+ return bytes;
+}
+export async function parseV14Body(request:Request,op:Op){
+ const type=jsonType(request);if(!["application/json","multipart/form-data"].includes(type||""))throw Error("Unsupported content type");
+ const data=await boundedPaybillBody(request);
+ const out:Record<string,string>=Object.create(null);
+ function add(k:string,v:unknown){
+  if(!fields[op].has(k)||Object.hasOwn(out,k)||typeof v!=="string"||v.length>256)throw Error("Invalid field");
+  out[k]=v;
+ }
+ if(type==="application/json"){
+  const raw=new TextDecoder("utf-8",{fatal:true}).decode(data);
+  // Only an object of flat JSON strings. Parse each member before construction
+  // so duplicate credential/transaction keys are never silently collapsed.
+  const body=raw.trim();if(!body.startsWith("{")||!body.endsWith("}"))throw Error("Object required");
+  const members=body.slice(1,-1);
+  const member=/\s*("(?:[^"\\\u0000-\u001f]|\\["\\/bfnrt]|\\u[0-9a-fA-F]{4})*")\s*:\s*("(?:[^"\\\u0000-\u001f]|\\["\\/bfnrt]|\\u[0-9a-fA-F]{4})*")\s*(,|$)/gy;
+  let offset=0;while(offset<members.length){
+   if(!members.slice(offset).trim()){if(offset!==0)throw Error("Trailing comma");break;}
+   member.lastIndex=offset;const m=member.exec(members);if(!m)throw Error("Invalid JSON member");
+   add(JSON.parse(m[1]),JSON.parse(m[2]));offset=member.lastIndex;
+   if(m[3]===","&&offset>=members.length)throw Error("Trailing comma");
+  }
+ }else{
+  const form=await new Response(data,{headers:{"content-type":request.headers.get("content-type")!}}).formData();
+  for(const [k,v] of form)add(k,v);
+ }
+ return out;
+}
+async function same(a:string,b:string){
+ const [ad,bd]=await Promise.all([crypto.subtle.digest("SHA-256",encoder.encode(a)),crypto.subtle.digest("SHA-256",encoder.encode(b))]);
+ const aa=new Uint8Array(ad),bb=new Uint8Array(bd);let d=0;for(let i=0;i<aa.length;i++)d|=aa[i]^bb[i];return d===0;
+}
+function moneyMinor(s:string){
+ if(!/^[0-9]{1,8}(?:\.[0-9]{1,2})?$/.test(s))return null;
+ const [a,b=""]=s.split(".");const n=Number(a)*100+Number(b.padEnd(2,"0"));
+ return n>0&&Number.isSafeInteger(n)?n:null;
+}
+const textMoney=(minor:number)=>(minor/100).toFixed(2);
+const toProviderMonth=(iso:string|null)=>iso&&/^\d{4}-(?:0[1-9]|1[0-2])$/.test(iso)?iso.slice(5,7)+iso.slice(0,4):"";
+const stamp=(ms=Date.now())=>new Date(ms+21600000).toISOString().slice(0,19).replace(/[-:T]/g,"");
+function savedStamp(s:string){
+ const raw=s.includes("T")?s:s.replace(" ","T")+"Z";const n=Date.parse(raw);
+ return Number.isFinite(n)?stamp(n):null;
+}
+async function scopedCustomer(env:V14Env,merchant:Merchant,code:string):Promise<ScopedCustomer|null>{
+ const match=await resolvePaybillCustomerCode(env.DB,code);
+ if(!match.matched)return null;
+ const scope=await getPaymentSettlementScope(env.DB,match.customerId,null);
+ if(!scope.branch_id||scope.branch_id!==merchant.branch_id||merchant.pop_id!==null&&scope.pop_id!==merchant.pop_id)return null;
+ const allow=await env.DB.prepare("SELECT enabled FROM payment_gateway_scopes WHERE provider=? AND branch_id=? AND portal='customer' AND (pop_id IS NULL OR pop_id=?) ORDER BY CASE WHEN pop_id IS NULL THEN 1 ELSE 0 END LIMIT 1").bind(provider,scope.branch_id,scope.pop_id).first<{enabled:number}>();
+ if(allow?.enabled!==1||!await permitsMerchantPortal(env,merchant.id,"customer_portal",scope.branch_id,scope.pop_id,null))return null;
+ const c=await env.DB.prepare("SELECT name,client_code FROM customers WHERE id=? AND archived_at IS NULL AND lower(trim(status))='active' AND lower(trim(billing_status))='active'").bind(match.customerId).first<{name:string;client_code:string}>();
+ return c?{id:match.customerId,name:c.name,code:c.client_code}:null;
+}
+async function invoiceQuote(env:V14Env,c:ScopedCustomer,month:string){
+ const result=await resolvePaybillOutstandingInvoices(env.DB,c.code);
+ if(!result.matched||result.customerId!==c.id)return null;
+ const candidates=(await env.DB.prepare("SELECT id,billing_period,due_date FROM invoices WHERE customer_id=? AND archived_at IS NULL AND status IN ('unpaid','overdue','partial') AND billing_period IS NOT NULL AND (?='' OR billing_period=?) ORDER BY billing_period,id LIMIT 2").bind(c.id,month,month).all<Invoice>()).results;
+ // Do not guess which invoice a payment applies to or combine independently billed months.
+ if(candidates.length!==1)return null;
+ const invoice=candidates[0],due=result.invoices.find(x=>x.invoiceId===invoice.id),minor=Math.round((due?.outstandingAmount??0)*100);
+ return minor>0&&toProviderMonth(invoice.billing_period)?{invoice,minor}:null;
+}
+type Receipt={customer_id:number;client_code:string;trx:string;amount_minor:number;billing_period:string;approved_at:string;reference_number:number};
+async function verifiedReceipt(env:V14Env,m:Merchant,trx:string){
+ const rs=await env.DB.prepare(`SELECT a.customer_id,c.client_code,s.transaction_id AS trx,a.amount_minor,
+   i.billing_period, s.approved_at,s.id AS reference_number
+   FROM payment_checkout_attempts a JOIN payment_settlements s ON s.invoice_id=a.invoice_id AND s.customer_id=a.customer_id AND s.transaction_id=a.provider_transaction_id
+   JOIN invoices i ON i.id=a.invoice_id AND i.customer_id=a.customer_id AND i.archived_at IS NULL AND i.status IN ('paid','partial')
+   JOIN payments p ON p.id=s.payment_id AND p.customer_id=a.customer_id AND p.invoice_id=i.id AND p.payment_status='completed'
+   JOIN customers c ON c.id=a.customer_id AND c.archived_at IS NULL
+   WHERE a.status='settled' AND a.verified_at IS NOT NULL AND a.environment='live' AND a.currency='BDT'
+   AND a.gateway='bkash' AND a.merchant_account_id=? AND a.provider_transaction_id=?
+   AND s.gateway='bkash' AND s.status='auto_settled' AND s.verified_at IS NOT NULL AND s.verification_source='provider-server-verify:inquiry'
+   AND ROUND(s.amount*100)=a.amount_minor AND ROUND(p.amount*100)=a.amount_minor LIMIT 2`)
+   .bind(m.id,trx).all<Receipt>();
+ if(rs.results.length!==1)return null;
+ const receipt=rs.results[0],c=await scopedCustomer(env,m,receipt.client_code);
+ const paidAt=savedStamp(receipt.approved_at);
+ return c?.id===receipt.customer_id&&paidAt&&receipt.trx===trx&&toProviderMonth(receipt.billing_period)?{receipt,c,paidAt}:null;
+}
+const receiptFields=(receipt:Receipt,paidAt:string)=>({TrxId:receipt.trx,TotalAmount:textMoney(receipt.amount_minor),MiddlewarePayTime:paidAt,RefNumber:String(receipt.reference_number)});
+
+export async function handleBkashPaybillV14(env:V14Env,request:Request){
+ const url=new URL(request.url),op=routes.get(url.pathname);
+ if(!op)return error("404","Data not found",404);
+ if(request.method!=="POST")return error("406","POST required",405,{Allow:"POST"});
+ if(url.search)return error("435","Unexpected query fields",400);
+ const live=env.BKASH_V14_ENVIRONMENT==="live";
+ if(env.BKASH_V14_INGRESS!=="explicit-v1"||!bkashV14VaultReady(env)||!configuredOrigins(env).includes(url.origin)||
+  (!live&&(env.BKASH_V14_ENVIRONMENT!=="sandbox"||env.BKASH_V14_ISOLATED_SANDBOX!=="yes")))return notReady();
+ const id=merchantId(env);
+ if(!id)return notReady();
+ try{
+  const tenant=await installationTenant(env),policy=await readPaymentPolicy(env);
+  if(!permitsGateway(policy,provider)||(live&&!permitsFeature(policy,"live_mode")))return error("403","Authentication failed",403);
+  // Fixed per-installation cap; unlike a caller-controlled key it cannot grow
+  // without bound. Deploy ingress IP/WAF controls before exposing this route.
+  const bucket=Math.floor(Date.now()/60000);
+  const stats=await env.DB.prepare("INSERT INTO bkash_paybill_v14_ingress_rate(tenant_id,bucket,burst_count) VALUES(?,?,1) ON CONFLICT(tenant_id,bucket) DO UPDATE SET burst_count=burst_count+1 WHERE burst_count<120").bind(tenant,bucket).run();
+  if(stats.meta.changes!==1)return error("403","Try again shortly",429,{"Retry-After":"60"});
+  await env.DB.prepare("DELETE FROM bkash_paybill_v14_ingress_rate WHERE tenant_id=? AND bucket<?").bind(tenant,bucket-60).run();
+  let b:Record<string,string>;
+  try{b=await parseV14Body(request,op);}catch{return error("406","Mandatory field missing or malformed",400);}
+  if(authFields.some(k=>!b[k]))return error("406","Mandatory field missing",400);
+  const profile=await readProfile(env,tenant);if(!profile)return notReady();
+  const secret=await decryptMerchant({...contract(tenant),...profile},env.BKASH_V14_VAULT_KEY!);
+  const equality=await Promise.all([same(b.UserName,secret.username||""),same(b.Password,secret.password||""),same(b.keyValue,secret.keyValue||"")]);
+  if(equality.includes(false))return error("403","Authentication failed",403);
+  const m=await env.DB.prepare("SELECT id,branch_id,pop_id,environment,activation_at_ms,expiry_at_ms FROM payment_merchant_accounts WHERE id=? AND provider=? AND environment=? AND status='verified'").bind(id,provider,env.BKASH_V14_ENVIRONMENT).first<Merchant>();
+  if(!m||!merchantWithinValidity(m))return notReady();
+  if(op!=="queryBill"&&!transactionPattern.test(b.TrxId||""))return error("406","Valid TrxId required",400);
+  if(op==="searchTransaction"){
+   if(!live)return notReady();
+   const known=await verifiedReceipt(env,m,b.TrxId);
+   return known?success(receiptFields(known.receipt,known.paidAt)):error("404","Transaction not found");
+  }
+  if(!/^[A-Za-z0-9._-]{1,64}$/.test(b.CustomerNo||""))return error("406","Valid CustomerNo required",400);
+  const monthMatch=b.BillMonth?monthPattern.exec(b.BillMonth):null;
+  if(b.BillMonth&&!monthMatch)return error("435","BillMonth must be MMYYYY");
+  const month=monthMatch?monthMatch[2]+"-"+monthMatch[1]:"";
+  if(b.PayTime&&!/^\d{14}$/.test(b.PayTime))return error("435","Invalid PayTime");
+  const minor=b.Amount?moneyMinor(b.Amount):null;
+  if(op==="payBill"&&!b.Amount)return error("406","Amount required",400);
+  if(b.Amount&&minor===null)return error("435","Invalid Amount");
+  const c=await scopedCustomer(env,m,b.CustomerNo);
+  if(!c)return error("404","Customer not found");
+  if(op==="payBill"){
+   if(!live)return notReady(); // Never post sandbox callbacks into any ledger.
+   const existing=await verifiedReceipt(env,m,b.TrxId);
+   if(existing)return existing.c.id===c.id&&existing.receipt.amount_minor===minor&&(!month||existing.receipt.billing_period===month)
+    ?success({...receiptFields(existing.receipt,existing.paidAt),ConsumerName:c.name}):error("435","Transaction does not match bill");
+  }
+  const quote=await invoiceQuote(env,c,month);
+  if(!quote)return error("404","No single outstanding bill matches");
+  if(minor!==null&&minor!==quote.minor)return error("439","Amount does not match bill");
+  if(op==="queryBill")return success({ConsumerName:c.name,BillAmount:textMoney(quote.minor),BillMonth:toProviderMonth(quote.invoice.billing_period),QueryTime:stamp(),...(quote.invoice.due_date&&/^\d{4}-\d{2}-\d{2}$/.test(quote.invoice.due_date)?{BillDueDate:quote.invoice.due_date.replaceAll("-","")}:{})});
+  if(!env.BKASH_V14_VERIFIER)return notReady();
+  // Only a separate, provisioned verifier capable of checking evidence with
+  // bKash may return a matching previously verified internal order. No
+  // provider status, caller-controlled invoice ID or approval is trusted.
+  const proofRequest={tenantId:tenant,merchantId:m.id,transactionId:b.TrxId,customerId:c.id,customerCode:c.code,invoiceId:quote.invoice.id,amountMinor:quote.minor,currency:"BDT",billingPeriod:quote.invoice.billing_period};
+  const verification=await env.BKASH_V14_VERIFIER.fetch(new Request("https://bkash-paybill-verifier.invalid/verify",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(proofRequest),redirect:"error",signal:AbortSignal.timeout(5000)}));
+  if(!verification.ok)return notReady();
+  const proof=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(await boundedPaybillBody(verification))) as typeof proofRequest & {verified?:boolean;internalOrderId?:string;creditShortCode?:string};
+  if(!proof||proof.verified!==true||Object.entries(proofRequest).some(([key,value])=>proof[key as keyof typeof proofRequest]!==value)||
+    !/^[A-Za-z0-9._/-]{4,100}$/.test(proof.internalOrderId||"")||typeof proof.creditShortCode!=="string"||!proof.creditShortCode||proof.creditShortCode.length>128)return notReady();
+  const inquiry:InquiryResult={provider:"bkash",merchantId:m.id,transaction_id:b.TrxId,creditShortCode:proof.creditShortCode,amount:textMoney(quote.minor),currency:"BDT",client_code:c.code,transaction_status:"Completed"};
+  // Existing service enforces exact order, merchant scope, auto/manual policy,
+  // reference uniqueness and atomic posting. A racing duplicate is re-read.
+  try{await settleMatchedProviderPayment(env,{claim:inquiry,merchant:{provider:"bkash",merchantId:m.id,creditShortCode:proof.creditShortCode,authorizationToken:secret.keyValue,environment:"live"},authorization:b.keyValue,inquiry:async()=>inquiry,internalOrderId:proof.internalOrderId!});}catch{/* No success unless a matching settlement readback exists. */}
+  const posted=await verifiedReceipt(env,m,b.TrxId);
+  return posted&&posted.c.id===c.id&&posted.receipt.amount_minor===quote.minor&&posted.receipt.billing_period===quote.invoice.billing_period
+   ?success({...receiptFields(posted.receipt,posted.paidAt),ConsumerName:c.name}):notReady();
+ }catch{return notReady();}
+}

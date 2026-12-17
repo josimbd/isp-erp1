@@ -1,0 +1,59 @@
+.bkash-paybill-v14-settings {
+  background: var(--bg-surface, Canvas);
+  border: 1px solid var(--erp-border, GrayText);
+  border-radius: var(--radius-card, 12px);
+  color: var(--color-text-main, CanvasText);
+  margin-block: .75rem;
+  max-inline-size: 42rem;
+  padding: clamp(.75rem, 2vw, 1.3rem);
+}
+
+.bkash-paybill-v14-settings h1 {
+  font-size: 1.3rem;
+  margin-block: 0 .6rem;
+}
+
+.bkash-paybill-v14-settings fieldset {
+  border: 0;
+  display: grid;
+  gap: .45rem;
+  margin: 0;
+  min-inline-size: 0;
+  padding: 0;
+}
+
+.bkash-paybill-v14-settings legend,
+.bkash-paybill-v14-settings label {
+  font-weight: 600;
+}
+
+.bkash-paybill-v14-settings legend {
+  margin-block-end: .7rem;
+  padding: 0;
+}
+
+.bkash-paybill-v14-settings input {
+  background: var(--bg-app, Canvas);
+  border: 1px solid var(--erp-border, GrayText);
+  border-radius: .4rem;
+  box-sizing: border-box;
+  color: inherit;
+  font: inherit;
+  inline-size: 100%;
+  margin-block-end: .4rem;
+  min-block-size: 44px;
+  min-inline-size: 0;
+  padding: .45rem .6rem;
+}
+
+.bkash-paybill-v14-settings button {
+  background: var(--erp-primary, var(--color-primary, #0088cc));
+  border: 1px solid var(--erp-primary, ButtonText);
+  border-radius: .45rem;
+  color: var(--color-on-primary, #fff);
+  font: inherit;
+  font-weight: 600;
+  justify-self: start;
+  min-block-size: 44px;
+  padding: .5rem .8rem;
+}

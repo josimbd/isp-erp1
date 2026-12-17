@@ -1,4 +1,4 @@
-import { index, route, type RouteConfig } from "@react-router/dev/routes";
+import { index, layout, route, type RouteConfig } from "@react-router/dev/routes";
 
 export default [
   index("routes/_index.tsx"),
@@ -39,7 +39,11 @@ export default [
   route("billing/payment-matching", "routes/payment-matching.tsx"),
   route("payments/approvals", "routes/payments-approvals.tsx"),
   route("billing/payment-settlements", "routes/payment-settlements.tsx"),
-  route("settings/payments", "routes/settings-payments.tsx"),
+  layout("routes/settings.payments.bkash-workspace.tsx", [
+    route("settings/payments", "routes/settings-payments.tsx"),
+    route("settings/payments/bkash-paybill-v14", "routes/settings.payments.bkash-paybill-v14.tsx"),
+  ]),
+  route("api/bkash-paybill-v14/settings", "routes/api.bkash-paybill-v14.settings.ts"),
   route("settings/software-subscription", "routes/settings-software-subscription.tsx"),
   route("api/support/consent","routes/api.support-consent.ts"),
   route("api/support/consent-diagnostics","routes/api.support-consent-diagnostics.ts"),
