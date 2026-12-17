@@ -5,8 +5,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
 import {canAccessPopSection} from '../app/lib/pop-authorization.server.mjs';
-import { stripTypeScriptTypes } from 'node:module';
+import { createRequire, stripTypeScriptTypes } from 'node:module';
 import { DatabaseSync } from 'node:sqlite';
+import { buildSync } from 'esbuild';
 
 let principal=null;
 const context=vm.createContext({canAccessPopSection,Response,Request,URL,Headers,Date,Intl,console:{...console,error(){}},crypto});
@@ -51,11 +52,30 @@ const appearance=await load("app/lib/erp-appearance.ts");await appearance.evalua
 context.storeConnectionAppearance=appearance.namespace.storeConnectionAppearance;
 const rootSource=fs.readFileSync('app/root.tsx','utf8');
 context.DEFAULT_APPEARANCE_CONFIG=appearance.namespace.DEFAULT_APPEARANCE_CONFIG;
+// The sliced root loader does not execute app/root.tsx's imports. Bundle its
+// actual settings helpers in memory before running it, including their TS/JSON dependencies.
+const settingsDependencies=buildSync({
+  stdin:{resolveDir:process.cwd(),contents:`
+    export {platformSettingsOwner,settingsAreaAccess,tenantSettingsAdmin} from './app/lib/master-settings-access.server';
+    export {isMobileSettingsLink,platformSettingsRoutes} from './app/lib/master-settings-groups';
+    export {settingsTabAccess} from './app/lib/payment-settings-access.server';
+    export {readPaymentPolicy,permitsGateway} from './app/lib/payment-tenant-policy.server';
+    export {canManageFeatures} from './app/lib/enterprise-controls.server';
+    export {canManageLicenses} from './app/lib/commercial-license-registry.server';
+    export {canonicalRoute} from './app/lib/sidebar-menu';
+  `},
+  bundle:true,platform:'node',format:'cjs',write:false,
+}).outputFiles[0].text;
+const settingsModule={exports:{}};
+new Function('module','exports','require',settingsDependencies)(settingsModule,settingsModule.exports,createRequire(import.meta.url));
+Object.assign(context,settingsModule.exports);
 const layoutLoader=rootSource.slice(rootSource.indexOf('const publicShellPath ='),rootSource.indexOf('\nexport function Layout'));
 vm.runInContext(stripTypeScriptTypes(layoutLoader,{mode:'strip'}).replace('export async function loader','async function layoutLoader')+'\nglobalThis.layoutLoader=layoutLoader;',context,{
   async importModuleDynamically(specifier){
-    if(specifier!=="./lib/enterprise-controls.server")throw Error("Optional dashboard dependency unavailable: "+specifier);
-    const mod=new vm.SyntheticModule(["featureEnabled"],function(){this.setExport("featureEnabled",async()=>false)},{context});
+    const stubs=specifier==="./lib/enterprise-controls.server"?{featureEnabled:async()=>false}:
+      specifier==="./lib/collector-profiles.server"?{canManageCollector:async()=>false,canOperateCollector:async()=>false}:null;
+    if(!stubs)throw Error("Optional dashboard dependency unavailable: "+specifier);
+    const mod=new vm.SyntheticModule(Object.keys(stubs),function(){for(const [name,value] of Object.entries(stubs))this.setExport(name,value);},{context});
     await mod.link(()=>{});await mod.evaluate();return mod;
   }
 });
@@ -75,6 +95,7 @@ sqlite.exec(`
   CREATE TABLE payments(id INTEGER PRIMARY KEY,invoice_id INTEGER,customer_id INTEGER,amount REAL,payment_status TEXT,payment_method TEXT,payment_date TEXT,received_by INTEGER,entry_by INTEGER);
   CREATE TABLE tickets(id INTEGER PRIMARY KEY,ticket_number TEXT,customer_id INTEGER,subject TEXT,description TEXT,priority TEXT,status TEXT,assigned_to INTEGER,created_at TEXT,updated_at TEXT);
   CREATE TABLE staff(id INTEGER PRIMARY KEY,name TEXT,role TEXT,is_active INTEGER);
+  CREATE TABLE hrm_staff_account_controls(staff_id INTEGER PRIMARY KEY,login_enabled INTEGER);
   CREATE TABLE config_options(id INTEGER PRIMARY KEY,name TEXT,parent_id INTEGER,category TEXT);
   CREATE TABLE customer_connection_state(customer_id INTEGER PRIMARY KEY,connection_status TEXT,last_checked_at TEXT);
   CREATE TABLE network_devices(id INTEGER PRIMARY KEY,type TEXT,status TEXT,branch_id INTEGER,pop_id INTEGER);
@@ -86,7 +107,8 @@ sqlite.exec(`
   INSERT INTO erp_mikrotik_routers VALUES(10,1,100,1),(11,1,101,1),(20,2,200,1);
   INSERT INTO packages VALUES(1,10);
   INSERT INTO staff VALUES(100,'North POP','manager',1),(101,'North branch','manager',1),(200,'South','manager',1),(900,'Unassigned','staff',1),(1,'Admin','admin',1);
-  INSERT INTO staff_branch_scopes VALUES(100,1,100),(101,1,NULL),(200,2,200);
+  INSERT INTO staff VALUES(2,'Platform Owner','super_admin',1),(3,'Scoped Super Admin','super_admin',1);
+  INSERT INTO staff_branch_scopes VALUES(3,1,100),(100,1,100),(101,1,NULL),(200,2,200);
   INSERT INTO network_devices VALUES(10,'router','online',1,100),(11,'olt','online',1,101),(20,'switch','online',2,200);
   INSERT INTO olt_pon_ports VALUES(10,10),(11,11),(20,20);
   INSERT INTO splitters VALUES(10),(11),(20);
@@ -119,7 +141,7 @@ sqlite.exec(`
 let failedQuery='';let queries=0;
 const executedSql=[];
 function statement(sql,args=[]){return{bind(...values){return statement(sql,values);},async run(){const r=sqlite.prepare(sql).run(...args);return {meta:{changes:r.changes}};},async first(){queries++;executedSql.push(sql);if(failedQuery&&sql.includes(failedQuery))throw Error('Fixture D1 read failure');return sqlite.prepare(sql).get(...args)??null;},async all(){queries++;executedSql.push(sql);if(failedQuery&&sql.includes(failedQuery))throw Error('Fixture D1 read failure');return{results:sqlite.prepare(sql).all(...args)};}};}
-const env={DB:{prepare:statement}};
+const env={DB:{prepare:statement},PAYMENT_POLICY_MODE:'owner_standalone'};
 const call=()=>context.loader({context:{cloudflare:{env}},request:new Request('https://erp.example.invalid/')});
 const layoutCall=()=>context.layoutLoader({context:{cloudflare:{env}},request:new Request('https://erp.example.invalid/portal')});
 const apiCall=()=>context.apiLoader({context:{cloudflare:{env}},request:new Request('https://erp.example.invalid/api/dashboard')});
@@ -155,7 +177,16 @@ for(const [id,customers,total,cash,digital,other,devices,payroll] of [[100,[1,3]
 principal=actor(1,['*'],'admin');const admin=await call();
 const softwarePlan={enabled:true,portalUrl:'https://provider.example/login',dueDate:'2026-12-14'};
 sqlite.prepare('INSERT INTO settings(key,value) VALUES(?,?)').run(context.subscriptionKey,JSON.stringify(softwarePlan));
-assert.deepEqual(plain((await layoutCall()).subscription),softwarePlan);
+assert.equal((await layoutCall()).subscription,null,'A local admin cannot see the platform subscription');
+principal=actor(2,['*'],'super_admin');
+const ownerLayout=await layoutCall();
+assert.equal(ownerLayout.platformOwner,true,'An active unscoped standalone owner is recognized by the real helper');
+assert.deepEqual(plain(ownerLayout.subscription),softwarePlan);
+principal=actor(3,['*'],'super_admin');
+const scopedLayout=await layoutCall();
+assert.equal(scopedLayout.platformOwner,false,'A scope assignment rules out platform ownership');
+assert.equal(scopedLayout.subscription,null);
+principal=actor(1,['*'],'admin');
 // Use the actual SMS helper against isolated SQLite, not an always-true stub.
 assert.equal((await layoutCall()).smsModuleEnabled,false,'Missing SMS switch defaults OFF');
 sqlite.prepare("INSERT INTO settings(key,value) VALUES('sms_module_enabled','1')").run();

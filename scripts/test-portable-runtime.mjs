@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
+import {syncBuiltinESMExports} from "node:module";
+import os from "node:os";
+import {mock} from "node:test";
 import {freshQualificationIdentity,newQualificationDirectory,openQualification,qualificationConfig,projectRoot,storageKeys} from "../packages/portable-runtime/qualification.mjs";
 import {loadQualificationWorker,startLocalPreview} from "../server.js";
 const workspace=newQualificationDirectory(),a=freshQualificationIdentity(),b=freshQualificationIdentity();
@@ -47,7 +50,20 @@ try{
  assert.match(await login.text(),/j-staff-login|Sign in|লগইন/);
  const restricted=await worker.fetch(new Request(origin+"/customers"),left.env,left.ctx);
  assert.equal(restricted.status,302);assert.equal(new URL(restricted.headers.get("Location"),origin).pathname,"/login");
- preview=await startLocalPreview();
+ // Some sandboxed runners prohibit enumerating interfaces. Stub only OS
+ // discovery here; keep the real loopback listener and HTTP checks below.
+ const interfaces=mock.method(os,"networkInterfaces",()=>({
+  external:[{address:"192.0.2.1",family:"IPv4",internal:false}],
+  loopback:[{address:"::1",family:"IPv6",internal:true},{address:"127.0.0.1",family:"IPv4",internal:true}],
+ }));
+ try{
+  syncBuiltinESMExports(); // Update qualification.mjs's named node:os import.
+  preview=await startLocalPreview();
+ }finally{
+  interfaces.mock.restore();
+  syncBuiltinESMExports();
+ }
+ assert.equal(new URL(preview.origin).hostname,"127.0.0.1");
  assert.match(await(await fetch(preview.origin)).text(),/Synthetic read-only preview/);
  assert.equal((await fetch(preview.origin+"/login")).status,200);
  assert.equal((await fetch(preview.origin+"/api/bootstrap-admin",{method:"POST"})).status,405);

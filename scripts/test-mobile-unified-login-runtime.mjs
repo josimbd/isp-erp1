@@ -37,6 +37,7 @@ const clientRoute = modules.get(path.resolve('app/routes/api.client.login.tsx'))
 const portalRoute=await load('app/routes/api.portal.login.tsx');await portalRoute.evaluate();
 const heartbeatRoute=await load('app/routes/api.session-heartbeat.tsx');await heartbeatRoute.evaluate();
 const sessionRoute = await load('app/routes/api.mobile.session.tsx'); await sessionRoute.evaluate();
+const masterSettingsGroups = await load('app/lib/master-settings-groups.ts'); await masterSettingsGroups.evaluate();
 // Use the full real Worker boundary as well as the real route. Only the final
 // framework dispatcher and unused platform/router dependencies are doubles.
 // This catches a login handler that is correct but unreachable before sign-in.
@@ -51,6 +52,7 @@ vm.runInNewContext(workerCode, {
   require(id) {
     if (id === '../app/lib/auth.server') return auth;
     if (id === '../app/lib/client-auth.server') return clientAuth;
+    if (id === '../app/lib/master-settings-groups') return masterSettingsGroups.namespace;
     if (id === 'react-router') return { createRequestHandler: () => async (request, context) => {
       delegated++;
       const pathname = new URL(request.url).pathname;

@@ -34,6 +34,7 @@ const studioImports = {
   './components/MasterSettingsWorkspace': { MasterSettingsWorkspace: unexpected, isMasterSettingsLocation: unexpected },
   './components/SettingsWorkspaceNav': { settingsPath: unexpected },
   './lib/master-settings-menu': { masterSettingsNavigation: unexpected },
+  './lib/master-settings-groups': require('../app/lib/master-settings-groups.ts'),
 };
 const isSmsFixtureImport = name => ['./lib/sms','../lib/sms','~/lib/sms'].includes(name);
 const output = ts.transpileModule(fs.readFileSync(path.resolve('app/root.tsx'), 'utf8'), {
@@ -91,6 +92,9 @@ vm.runInNewContext(output, {
     if (specifier === './lib/customer-updates') return customerUpdates;
     if (specifier === './lib/auth.server') return { getStaffSession: unexpected, hasPermission: unexpected, sessionVerifyReason: unexpected };
     if (specifier === './lib/customer-branch-scope.server') return { STAFF_CUSTOMER_SCOPE_SQL: 'fixture-scope' };
+    // Loader-only imports are resolved by the transpiled root, but the
+    // ErrorBoundary must never call them when rendering a route error.
+    if (['./lib/master-settings-access.server','./lib/payment-settings-access.server','./lib/payment-tenant-policy.server','./lib/commercial-license-registry.server'].includes(specifier)) return new Proxy({}, {get:()=>unexpected});
     if (specifier === './locales') return { translateText: text => text };
     if (specifier === './lib/ui-language-context') return { UiLanguageContext: React.createContext('bn') };
     if (specifier === './components/SessionLocationGuard' || specifier === './components/StaffErpPageAudit') return { default: unexpected };
@@ -370,7 +374,11 @@ void (async () => {
         './components/SessionLocationGuard', './components/StaffErpPageAudit',
       ].includes(name)) return {};
       if (name === './lib/db') return { getDashboardStats: unexpected };
-      if (name === './lib/enterprise-controls.server') return {centralControls:async()=>({}),featureEnabled:async()=>false};
+      if (name === './lib/enterprise-controls.server') return {centralControls:async()=>({}),featureEnabled:async()=>false,canManageFeatures:async()=>false};
+      if (name === './lib/master-settings-access.server') return {platformSettingsOwner:async()=>false,settingsAreaAccess:async()=>false,tenantSettingsAdmin:async()=>false};
+      if (name === './lib/payment-settings-access.server') return {settingsTabAccess:async()=>({payments:false,mfs:false,roles:false,settlements:false})};
+      if (name === './lib/payment-tenant-policy.server') return {readPaymentPolicy:async()=>new Set(),permitsGateway:()=>false};
+      if (name === './lib/commercial-license-registry.server') return {canManageLicenses:unexpected};
       throw new Error('Unexpected root loader import: ' + name);
     },
     console, URL, Date, Response, Request, Error, fetch: unexpected,
@@ -424,7 +432,7 @@ void (async () => {
   assert.ok(failedProjection.brand, 'Branding can remain available when only projection fails');
   fault = 'none';
   const healthy = await load('/dashboard');
-  assert.equal(healthy.ui, scopedUi, 'Healthy scoped customization must remain unchanged');
+  assert.deepEqual(JSON.parse(JSON.stringify(healthy.ui)), scopedUi, 'Healthy scoped customization must retain its projected contents');
   assert.equal(healthy.sessionRole, 'staff');
   assert.equal(projectionChecks, 2);
   assert.equal(sessionChecks, 7);
@@ -736,7 +744,12 @@ void (async () => {
   const api={};
   vm.runInNewContext(compile('app/routes/api.ui-settings.ts'),{
     exports:api,Response,
-    require(name){if(name==='../lib/sidebar-store.server')return {sidebarTenant:unexpected};assert.equal(name,'../lib/ui-settings.server');return guard;},
+    require(name){
+      if(name==='../lib/sidebar-store.server')return {sidebarTenant:unexpected};
+      if(name==='../lib/master-settings-access.server')return {settingsAreaAccess:unexpected};
+      assert.equal(name,'../lib/ui-settings.server');
+      return guard;
+    },
   });
   const env={DB:{prepare(){dbCalls++;throw Error('Unexpected configuration read/write');}}};
   const args=(method='GET',origin='https://erp.jupiterbd.net')=>({
@@ -782,6 +795,7 @@ void (async () => {
       if(name==='react'||name==='react/jsx-runtime')return require(name);
       if(name==='react-router'||name==='../lib/use-ui-language')return {};
       if(name==='../lib/disaster-recovery.server')return {linked:()=>recoveryLinked};
+      if(name==='../lib/master-settings-access.server')return {platformSettingsOwner:async(_env,actor)=>actor.role==='super_admin'&&!branchScoped};
       if(name==='../lib/network-config-backup.server')return {networkBackupBoard:async()=>({available:false,message:'Feature off'})};
       if(name==='../components/NetworkConfigBackups')return {default:()=>null};
       if(name==='../lib/auth.server')return {
@@ -836,6 +850,8 @@ void (async () => {
   assert.equal(reads,8);
   recoveryLinked=true;
   session.role='staff';session.permissions=['backup.view'];
+  assert.equal((await load()).canRecover,false,'Tenant backup access must not expose platform disaster recovery');
+  session.role='super_admin';
   assert.equal((await load()).canRecover,true);
   branchScoped=true;
   assert.equal((await load()).canRecover,false);

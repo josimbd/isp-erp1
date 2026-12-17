@@ -16,6 +16,13 @@ function fixture(file, imports = {}) {
 const scope = fixture("app/lib/customer-branch-scope.server.ts");
 const duration = fixture("app/lib/connection-duration.ts");
 const monitoring = fixture("app/lib/online-client-monitoring.server.ts",{"./customer-branch-scope.server":scope,"./connection-duration":duration});
+const masterGroups = fixture("app/lib/master-settings-groups.ts");
+const controls = {centralControls:async()=>({})};
+const access = fixture("app/lib/master-settings-access.server.ts",{
+  "./master-settings-groups":masterGroups,
+  "./enterprise-controls.server":controls,
+  "./payment-tenant-policy.server":fixture("app/lib/payment-tenant-policy.server.ts"),
+});
 function database(prefix) {
   const sqlite = new DatabaseSync(":memory:");
   sqlite.exec(`CREATE TABLE customers(id INTEGER,name,client_code,username,phone,mobile_number,archived_at,package_id,mikrotik_router_id);
@@ -38,7 +45,9 @@ const paths=["/customers","/billing","/network/online-clients","/support","/netw
 const menu=paths.map(path=>({routeKey:path,children:[],label:{en:"Match setting",bn:"সেটিংস"}}));
 let visible=menu, fields=[], staff={role:"staff",staffId:7,permissions:["customers.view","billing.view","network.mikrotik.view","network.olt.view"]};
 const route=fixture("app/routes/api.global-search.ts",{
-  "../lib/enterprise-controls.server":{centralControls:async()=>({})},
+  "../lib/enterprise-controls.server":controls,
+  "../lib/master-settings-access.server":access,
+  "../lib/master-settings-groups":masterGroups,
   "../lib/auth.server":{getStaffSession:async()=>staff,hasPermission:(actor,perm)=>actor.permissions.includes(perm)||actor.permissions.includes("*")},
   "../lib/customer-branch-scope.server":scope,
   "../lib/list-layout":{columnNames:{clients:["Customer Name","Mobile Number"],billing:["Customer Name","Mobile Number"]}},

@@ -169,7 +169,13 @@ assert.equal(await androidDownloadLink({...legacy,MOBILE_APP_DOWNLOADS:{head:asy
 console.log("PASS tenant Android release, missing artifact visibility, legacy APK GET and HEAD");
 
 // Old installations can render the base settings cards before optional scope migrations.
+const masterSettingsAccess=load("app/lib/master-settings-access.server.ts",{
+ "./payment-tenant-policy.server":load("app/lib/payment-tenant-policy.server.ts"),
+ "./enterprise-controls.server":{centralControls:async()=>{throw Error("Restricted staff must not load the registry")}},
+ "./master-settings-groups":load("app/lib/master-settings-groups.ts"),
+});
 const masterSettings=load("app/routes/settings.master.tsx",{
+ "../lib/master-settings-access.server":masterSettingsAccess,
  "../lib/commercial-license-registry.server":{canManageLicenses:async()=>{throw Error("Restricted staff must not load the registry")}},
  "../lib/login-location.server":{loginLocationRequired:async()=>{throw Error("Do not read global settings for restricted staff")}},
  "react":{},"react/jsx-runtime":{},"react-router":{},
