@@ -1,0 +1,19 @@
+# Payment Static IP routing (staged, default off)
+
+The new settings are separate from merchant settings, PayBill callbacks, settlement, and billing. Existing gateways do not call this helper by default. No new merchant activation is implied by saving a proxy, installing a listener, or a successful health test. An installed payment provider needs an independently verified server adapter, its official paths, merchant approval and sandbox end-to-end evidence before it can call the helper.
+
+## Server configuration
+
+- Apply the additive `2026-12-17-payment-proxy.sql` migration through the approved release process. It creates only new tables. Keep the current Worker and merchant configurations unchanged while preparing this release.
+- Provision a separate 32-byte hex `PAYMENT_PROXY_VAULT_KEY` through the Worker secret store. Rows use authenticated encryption bound to installation tenant and proxy slot. Rotating the Worker key is a planned reconfiguration, not a fallback to the merchant vault.
+- `PAYMENT_PROXY_ALLOWED_ORIGINS` is the infrastructure-managed JSON array of exact public HTTPS proxy origins. Add only deployment-owned DNS names or public static addresses with a valid TLS certificate for that identity. This is an outbound trust boundary; tenant admins cannot whitelist their own new origins merely by saving the UI form. No redirect is followed. Keep the Worker allowlist and the host's permitted origin/path policy in agreement.
+- `PAYMENT_PROXY_PROVIDER_ROUTES` is server-owned JSON, with per-provider `origin` and `paths` objects. Each approved exact path (or a path with a single final `/:id` segment) maps to `{ "method": "GET" | "POST", "readOnly": true | false }`. Do not include credentials or dynamic URLs; only independently confirmed provider operations. Mark only genuinely read-only operations replayable. No provider endpoint is assumed by the code.
+- Set up proxies while disabled. The token is shown only at creation or rotation. Configure it on the selected trusted host through its own approved secure procedure. Test before enabling a proxy row. Rotate only disabled routes. Tenant identities come only from installation bindings, not operator payloads.
+
+## Routing and recovery
+
+An adapter calls `createPaymentProxyFetcher(env)(tenantId, gateway, targetPath, options)` with a trusted tenant, exact configured path, and serialized body. With both slots disabled, requests go directly to the approved provider and never carry proxy credentials. If any slot is enabled, a read-only request can move from primary to backup on transport failure or temporary upstream failure. Enabled but unreachable proxies never silently send traffic directly. A timeout for a payment mutation is an unknown outcome: the provider might have executed it. Reconcile with independent inquiry using the same original transaction reference before any retry. Neither proxy health nor provider transport success settles an invoice.
+
+The HTTPS health route `/_jupiter/payment-proxy/health` returns a bounded authenticated response. `ready` is proxy readiness. The separate authenticated `/_jupiter/payment-proxy/egress` route can report the public IPv4 returned by an opted-in HTTPS canary through the same egress; the Worker never substitutes a DNS or configured endpoint IP. If no observation is supplied, do not submit an IP for whitelisting. Health/failover records are tenant-scoped, aggregated by 15-minute buckets and retained 90 days. No headers, bodies, tokens, or customer data are logged.
+
+Deployment must use the existing tenant-enrolled collector, typed operation, and staff passkey. No generic remote shell, unauthenticated bootstrap, or automatic update of an unprepared host is authorized. Existing HTTPS services must stay in place; the isolated deployment can install only its own site configuration on an opted-in host. Keep active provider routing untouched until separately approved.

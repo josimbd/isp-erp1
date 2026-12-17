@@ -14,7 +14,7 @@ const session = "1".repeat(64),
   origin = "https://erp.example.test";
 let actor = { staffId: 1, role: "super_admin" },
   boundTenant = tenant,
-  uv = true;
+  uv = true, allowPayments = true, allowPaymentPolicy = true, paymentTenantOverride;
 const db = {
   prepare(q) {
     const statement = sql.prepare(q);
@@ -47,6 +47,7 @@ const read = (p) => fs.readFileSync(p, "utf8");
 const mocks = {
   "./auth.server": {
     digestHex: digest,
+    hasPermission: () => allowPayments,
     isSameOrigin: (r) => r.headers.get("Origin") === origin,
     readSessionToken: () => session,
   },
@@ -56,6 +57,9 @@ const mocks = {
       return actor;
     },
   },
+  "./payment-tenant-policy.server": { paymentPortalTenant: () => paymentTenantOverride ?? boundTenant,
+    readPaymentPolicy: async () => allowPaymentPolicy ? new Set(["feature.configure_credentials"]) : new Set(),
+    permitsFeature: (policy, feature) => policy.has("feature." + feature) },
   "./installation-identity.server": { installationTenant: () => boundTenant },
   "./staff-webauthn.server": {
     configuredPasskeyScope: () => ({ tenantId: boundTenant, origin, rpId: "erp.example.test" }),
@@ -153,7 +157,7 @@ async function call(fn, body, bearer, otherHeaders = {}) {
   let challenge = await begin(enroll);
   uv = false;
   assert.equal((await confirm(enroll, challenge)).status, 403);
-  uv = true;
+  uv = true, allowPayments = true, allowPaymentPolicy = true, paymentTenantOverride;
   assert.equal((await confirm({ ...enroll, pop: 2 }, challenge)).status, 409);
   const issuedAfter = Date.now();
   const issued = await confirm(enroll, challenge);
@@ -220,6 +224,38 @@ async function call(fn, body, bearer, otherHeaders = {}) {
   assert.equal(pausedConfig.collection_enabled, false);
   assert.equal(pausedConfig.heartbeat_interval_seconds, 20);
   sql.prepare("DELETE FROM settings WHERE key=?").run(configPolicy.collectorControlKey);
+  const installProxy = { op: "payment-proxy-install", node: id, target: "payment-proxy" };
+  const proxyPoll = async (capabilities = [installProxy.op]) => (await (await machine({ op: "poll", capabilities })).json()).job;
+  assert.equal((await admin({ ...installProxy, phase: "challenge" })).status, 409, "missing additive migration is fail-closed");
+  sql.exec("CREATE TABLE payment_proxy_configs(tenant_id TEXT,slot TEXT,collector_id TEXT,PRIMARY KEY(tenant_id,slot))");
+  sql.prepare("INSERT INTO payment_proxy_configs VALUES(?,?,?)").run("other","backup",id);
+  assert.equal((await admin({ ...installProxy, phase: "challenge" })).status, 409, "cannot reuse another tenant's selection");
+  sql.prepare("INSERT INTO payment_proxy_configs VALUES(?,?,?)").run(tenant,"backup",id);
+  assert.equal((await admin({ ...installProxy, phase: "challenge" })).status, 409, "host must advertise the typed capability");
+  assert.equal(await proxyPoll(), null);
+  assert.equal((await admin({ ...installProxy, target: "nginx.service", phase: "challenge" })).status, 400);
+  paymentTenantOverride = "wrong";
+  assert.equal((await admin({ ...installProxy, phase: "challenge" })).status, 409, "identity disagreement blocks deployment");
+  paymentTenantOverride = undefined;
+  allowPaymentPolicy = false;
+  assert.equal((await admin({ ...installProxy, phase: "challenge" })).status, 409, "tenant gateway policy controls credential deployment");
+  allowPaymentPolicy = true;
+  allowPayments = false;
+  assert.equal((await admin({ ...installProxy, phase: "challenge" })).status, 403);
+  allowPayments = true;
+  const proxyTicket = await begin(installProxy);
+  sql.prepare("DELETE FROM payment_proxy_configs WHERE tenant_id=?").run(tenant);
+  assert.equal((await confirm(installProxy,proxyTicket)).status,409,"selection checked on confirmation");
+  sql.prepare("INSERT INTO payment_proxy_configs VALUES(?,?,?)").run(tenant,"backup",id);
+  assert.equal((await confirm(installProxy,await begin(installProxy))).status,200);
+  sql.prepare("DELETE FROM payment_proxy_configs WHERE tenant_id=?").run(tenant);
+  assert.equal(await proxyPoll(),null,"changed selection is never sent to the node");
+  sql.prepare("INSERT INTO payment_proxy_configs VALUES(?,?,?)").run(tenant,"backup",id);
+  assert.equal((await confirm(installProxy,await begin(installProxy))).status,200);
+  const proxyJob = await proxyPoll();
+  assert.deepEqual(Object.keys(proxyJob).sort(),["expires_ms","id","lease","operation","target"],"typed job contains no arguments or credentials");
+  assert.equal(proxyJob.operation,installProxy.op);
+  assert.equal((await machine({ op:"ack", id:proxyJob.id, lease:proxyJob.lease, ok:true, result:"fixture" })).status,200);
   const revoke = { op: "revoke", node: id, target: "host" };
   assert.equal((await confirm(revoke, await begin(revoke))).status, 200);
   assert.equal((await machine({ op: "identify" })).status, 401);

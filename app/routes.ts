@@ -40,6 +40,8 @@ export default [
   route("payments/approvals", "routes/payments-approvals.tsx"),
   route("billing/payment-settlements", "routes/payment-settlements.tsx"),
   route("settings/payments", "routes/settings-payments.tsx"),
+  route("api/payment-proxy/settings", "routes/api.payment-proxy.settings.ts"),
+  route("settings/payments/static-ip-proxy", "routes/settings.payments.static-ip-proxy.tsx"),
   route("settings/software-subscription", "routes/settings-software-subscription.tsx"),
   route("api/support/consent","routes/api.support-consent.ts"),
   route("api/support/consent-diagnostics","routes/api.support-consent-diagnostics.ts"),
