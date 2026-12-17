@@ -38,3 +38,12 @@
 .payment-proxy-page dl > div {display:flex; flex-wrap:wrap; gap:6px}
 .payment-proxy-page dt {font-weight:600}
 @media (min-width:850px) {.payment-proxy-page .ppx-grid {grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+.ppx-workspace-navigation {
+ display:flex; flex-wrap:wrap; margin-block:0 8px
+}
+.ppx-workspace-navigation a {
+ display:inline-flex; align-items:center; padding:6px 10px; min-height:32px; box-sizing:border-box;
+ color:var(--erp-primary,var(--color-primary,#0088cc)); background:var(--erp-surface,var(--bg-surface,#fff));
+ border:1px solid var(--erp-border,var(--color-border,#dbe4ed)); border-radius:var(--radius-card,8px)
+}
