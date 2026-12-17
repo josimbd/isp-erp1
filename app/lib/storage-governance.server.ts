@@ -17,21 +17,26 @@ const positive = (value:unknown) => {
   const n=Number(value);
   return Number.isSafeInteger(n)&&n>0?n:null;
 };
-export const D1_STORAGE_GUARD_BYTES = 450_000_000;
+export const D1_STORAGE_GUARD_BYTES = 400_000_000;
 const TELEMETRY_WRITE_RESERVE_BYTES = 1_000_000;
+
+export const D1_TELEMETRY_ADMISSION_BYTES = D1_STORAGE_GUARD_BYTES - TELEMETRY_WRITE_RESERVE_BYTES;
 
 export async function readD1BindingBytes(db: Db): Promise<number | null> {
   try {
-    const result=await db.prepare("SELECT 1").all();
-    return positive(result.meta?.size_after);
+    const result: {success?: boolean; meta?: {size_after?: unknown}} = await db.prepare("SELECT 1").all();
+    const bytes = result.meta?.size_after;
+    return result.success !== false && typeof bytes === "number" && Number.isSafeInteger(bytes) && bytes > 0 ? bytes : null;
   } catch {
     return null;
   }
 }
 
-export async function canWriteD1Telemetry(db: Db, requireMeasurement = false) {
+// This is a per-binding admission check, not a storage reservation. Do not
+// reuse it for billing, payments, customer records or the FIFO cleanup path.
+export async function canWriteD1Telemetry(db: Db) {
   const bytes=await readD1BindingBytes(db);
-  return bytes===null ? !requireMeasurement : bytes<D1_STORAGE_GUARD_BYTES-TELEMETRY_WRITE_RESERVE_BYTES;
+  return bytes !== null && bytes < D1_TELEMETRY_ADMISSION_BYTES;
 }
 
 const usageKeys=[

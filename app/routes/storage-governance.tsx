@@ -83,7 +83,7 @@ export default function StorageGovernance(){
    <h2 style={{fontSize:17,margin:"0 0 12px"}}>{t("D1 binding capacity")}</h2>
    {databases.map(db=><div key={db.name} style={line}><strong>{db.name}</strong>
     <span>{friendly(db.bytes)} / {friendly(d1GuardBytes)}</span></div>)}
-   <p>{t("At 449 MB, guarded telemetry writers stop accepting new D1 samples. This leaves room for business writes. The provider still controls the database size limit.")}</p>
+   <p>{t("At 399 MB, guarded telemetry writers stop accepting new D1 samples, leaving 1 MB below the 400 MB guard. If D1 size cannot be measured, new samples are not written. Billing and payment operations are not gated by this telemetry policy.")}</p>
    <h2 style={{fontSize:17,margin:"16px 0 8px"}}>{t("Cloudflare account quotas")}</h2>
    {accountUsage?<>
      {([

@@ -13,7 +13,7 @@ const sandbox={exports:{},Response,Request,Date,require(name){
  throw Error('Unexpected collector dependency: '+name);
 }};
 vm.runInNewContext(compile('app/routes/api.olt-collector.tsx'),sandbox);
-let batch,measuredBytes=448_999_999;
+let batch,measuredBytes=398_999_999;
 const DB={
  prepare(sql){
   if(sql==='SELECT 1')return {all:async()=>({success:true,meta:{size_after:measuredBytes}})};
@@ -32,7 +32,7 @@ for(const n of [0,1725,200000,null]){
 }
 for(const x of [-5,200001,"12",1.5])assert.equal((await ingest({distance_m:x})).status,422);
 assert.equal((await ingest({type:'pon',status:'up',distance_m:100})).status,422);
-measuredBytes=449_000_000;
+measuredBytes=399_000_000;
 batch=undefined;
 const guarded=await ingest({distance_m:1725});
 assert.equal(guarded.status,503);

@@ -79,7 +79,7 @@ const source = stripTypeScriptTypes(ingestRoute)
   .replace("export async function action", "return async function action");
 const alertCalls = [];
 const {canWriteD1Telemetry}=new Function(stripTypeScriptTypes(readFileSync("app/lib/storage-governance.server.ts","utf8")).replace(/^export /gm,"")+"\nreturn {canWriteD1Telemetry};")();
-let storageBytes=449_000_000;
+let storageBytes=399_000_000;
 const measurement=()=>({all:async()=>({results:[],meta:{size_after:storageBytes}})});
 const {collectionPermitted}=new Function(stripTypeScriptTypes(readFileSync("app/lib/collector-policy.server.ts","utf8")).replace(/^export /gm,"")+"\nreturn {collectionPermitted};")();
 let collectionEnabled=true;
@@ -167,7 +167,11 @@ assert.equal((await aboveLimit.json()).error,"D1 telemetry storage guard active"
 assert.equal(batchCalls,0,"Above the guard, no metric or receipt batch may be attempted");
 assert.equal(savedEvent,undefined);
 assert.equal(alertCalls.length,0);
-storageBytes=448_999_999;
+storageBytes=undefined;
+const unmeasured=await submit();
+assert.equal(unmeasured.status,503);
+assert.equal(batchCalls,0,"Unknown storage must not allow a sample batch");
+storageBytes=398_999_999;
 const rejected = await submit();
 assert.equal(rejected.status,503);
 assert.equal((await rejected.json()).receipt,undefined);
@@ -328,7 +332,7 @@ const faultDb={...actual,batch:async statements=>{
  // Fault the exact receipt write before the database transaction starts.
  if(statements[0].fixtureEventId==="batch-storage-fail")throw Error("Fixture storage unavailable");
  return actual.batch(statements);
-},prepare(sql){const prepared=actual.prepare(sql);return {bind(...params){const stmt=prepared.bind(...params);return {...stmt,fixtureEventId:sql.startsWith("INSERT INTO nms_ingest_events")?params[0]:undefined};}};}};
+},prepare(sql){if(sql==="SELECT 1")return measurement();const prepared=actual.prepare(sql);return {bind(...params){const stmt=prepared.bind(...params);return {...stmt,fixtureEventId:sql.startsWith("INSERT INTO nms_ingest_events")?params[0]:undefined};}};}};
 const interrupted=await sendBatch([event("batch-4"),event("batch-storage-fail")],tokenA,faultDb);
 assert.equal(interrupted.status,207);
 const failure=await interrupted.json();assert.deepEqual(failure.results.map(row=>row.status),[200,503]);
@@ -373,13 +377,14 @@ const snapshotStorage={prepare(sql){if(sql==="SELECT 1")return measurement();ret
  async first(){return snapshotDb.prepare(sql).get(...params)??null;},
  async run(){snapshotWrites.push(sql);return {meta:{changes:Number(snapshotDb.prepare(sql).run(...params).changes)}};}
 };}};}};
-const handleSnapshot=new Function("authenticateMikrotikAgentRequest","routerCollection","frozenIngressEnabled","console","canWriteD1Telemetry",
+const handleSnapshot=new Function("authenticateMikrotikAgentRequest","routerCollection","frozenIngressEnabled","console","canWriteD1Telemetry","recordIpam",
  stripTypeScriptTypes(workerSource.slice(hashStart,hashEnd)+workerSource.slice(ingestStart,ingestEnd))+"\nreturn handleNetworkIngest;"
 )(
  async request=>request.headers.get("Authorization")==="Bearer "+agentToken?{routerId:17}:null,
  async()=>({monitoring:snapshotsEnabled,discovery:true,graph:true,ping:true}),
  ()=>false,
  {warn:(message,details)=>snapshotWarnings.push({message,details})},canWriteD1Telemetry,
+ async()=>{throw Error("Guarded request must not reach IPAM persistence");},
 );
 const snapshotBase={event_id:"meta-fixture-2026-12-02",event_type:"router_snapshot",timestamp:new Date().toISOString(),
  identity:"Oracle-CHR",board_name:"CHR",routeros_version:"7.20.4 (stable)",uptime:"2w3d04:05:06",cpu_load:2,free_memory:800000000,total_memory:1024000000};
@@ -390,12 +395,12 @@ const snapshotState=()=>({
  routers:snapshotDb.prepare("SELECT id,last_seen_at FROM network_ingest_routers ORDER BY id").all(),
 });
 async function sendSnapshot(changes={},options={}){
- const {method="POST",token=telemetryToken,id=7,headers={},raw}=options;
+ const {method="POST",token=telemetryToken,id=7,headers={},raw,ipamOnly=false}=options;
  const request=new Request("https://fixture.invalid/api/network-ingest/"+id,{method,
   headers:{...(token?{Authorization:"Bearer "+token}:{}),"Content-Type":"application/json",...headers},
   ...(method==="POST"?{body:raw===undefined?JSON.stringify({...snapshotBase,...changes}):raw}:{}),
   ...(raw instanceof ReadableStream?{duplex:"half"}:{})});
- return handleSnapshot(request,{DB:snapshotStorage},id);
+ return handleSnapshot(request,{DB:snapshotStorage},id,ipamOnly);
 }
 const payloadDiagnostic=(code,error,fields=["body"])=>({message:"Router telemetry payload rejected",code,error,fields});
 const envelopeDiagnostic=fields=>payloadDiagnostic("invalid_event_envelope","Invalid event_id, event_type, or timestamp.",fields);
@@ -490,6 +495,12 @@ try{
  await rejectSnapshot({padding:"x".repeat(8192)},413);
  const warningsBeforeHeartbeat=snapshotWarnings.length;
  assert.equal((await sendSnapshot({event_id:"hb-diagnostics-fixture",event_type:"heartbeat"})).status,200,"Valid heartbeats retain their existing successful path");
+ storageBytes=undefined;
+ try {
+   const now=new Date().toISOString();
+   assert.equal((await sendSnapshot({event_id:"hb-ipam-unmeasured",event_type:"heartbeat",timestamp:now,ipam:{timestamp:now}})).status,503);
+   assert.equal((await sendSnapshot({event_id:"ipam-unmeasured",event_type:"ipam",timestamp:now},{ipamOnly:true})).status,503);
+ } finally { storageBytes=398_999_999; }
  assert.equal(snapshotWarnings.length,warningsBeforeHeartbeat);
  const before=snapshotState(),writes=snapshotWrites.length;
  snapshotsEnabled=false;

@@ -808,6 +808,8 @@ async function handleNetworkIngest(request:Request,env:Env,routerId:number,ipamO
   if(!Number.isFinite(parsedTimestamp)||Math.abs(Date.now()-parsedTimestamp)>5*60*1000)envelopeFields.push("timestamp");
   if(envelopeFields.length)return rejectPayload("invalid_event_envelope",envelopeFields);
   if(ipamOnly){
+    if(!await canWriteD1Telemetry(env.DB))
+      return Response.json({success:false,error:"D1 telemetry storage guard active."},{status:503,headers:{"Cache-Control":"no-store"}});
     const result=await recordIpam(env.DB,routerId,body,parsedTimestamp,eventId,new Date(parsedTimestamp).toISOString());
     return result?Response.json({success:true,accepted:result.meta.changes>0,changed:result.changed}):Response.json({error:"IPAM is disabled or the sample is invalid."},{status:422});
   }
@@ -944,6 +946,8 @@ async function handleNetworkIngest(request:Request,env:Env,routerId:number,ipamO
       if(Number(inserted.meta?.changes||0)===1)await env.DB.prepare("INSERT INTO network_router_link_state (router_id,interface_name,link_type,status,last_changed_at,last_seen_at) VALUES (?,?,?,?,datetime('now'),datetime('now')) ON CONFLICT(router_id,interface_name) DO UPDATE SET link_type=excluded.link_type,last_changed_at=CASE WHEN network_router_link_state.status<>excluded.status THEN datetime('now') ELSE network_router_link_state.last_changed_at END,status=excluded.status,last_seen_at=datetime('now')").bind(routerId,interfaceName,linkType,linkStatus).run();
     }
   }else{
+    if(!await canWriteD1Telemetry(env.DB))
+      return Response.json({success:false,error:"D1 telemetry storage guard active."},{status:503,headers:{"Cache-Control":"no-store"}});
     if(eventType==="heartbeat"&&body.ipam&&typeof body.ipam==="object"){
       const sampled=Date.parse(body.ipam.timestamp);
       if(Number.isFinite(sampled)&&sampled<=parsedTimestamp&&Date.now()-sampled<=300000){
@@ -951,8 +955,6 @@ async function handleNetworkIngest(request:Request,env:Env,routerId:number,ipamO
         catch(error){console.error("IPAM heartbeat extension unavailable",error);}
       }
     }
-    if(!inserted&&!await canWriteD1Telemetry(env.DB))
-      return Response.json({success:false,error:"D1 telemetry storage guard active."},{status:503,headers:{"Cache-Control":"no-store"}});
     if(!inserted)inserted=await env.DB.prepare("INSERT OR IGNORE INTO network_ingest_events (router_id,event_id,event_type,device_id,status,latency_ms,packet_loss,source_timestamp) VALUES (?,?,?,?,?,?,?,?)").bind(routerId,eventId,eventType,deviceId,status,latency,loss,isoTimestamp).run();
   }
   if((eventType!=="router_snapshot"||frozenSnapshot)&&Number(inserted.meta?.changes||0)===0)return Response.json({success:true,duplicate:true},{headers:{"Cache-Control":"no-store"}});

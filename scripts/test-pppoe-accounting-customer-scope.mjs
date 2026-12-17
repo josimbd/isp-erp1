@@ -62,7 +62,7 @@ const tokenA = "josmt_" + "a".repeat(64);
 const tokenB = "josmt_" + "b".repeat(64);
 const hash = token => createHash("sha256").update(token).digest("hex");
 
-function fixture(ipv6Columns = [], measuredBytes) {
+function fixture(ipv6Columns = [], measuredBytes = 398_999_999) {
   const sqlite = new DatabaseSync(":memory:");
   sqlite.exec(`
     PRAGMA foreign_keys=ON;
@@ -140,7 +140,7 @@ async function ingest(f, records, { token = tokenA, eventId = "test-event-0001",
 // Load the real quota guard. No sample, session or event may be persisted
 // once the telemetry reserve is reached, even for a valid authenticated row.
 {
-  const f = fixture([],449_000_000);
+  const f = fixture([],399_000_000);
   try {
     f.customer(1, "quota-check", 27);
     const response = await ingest(f,[record("quota-check")]);

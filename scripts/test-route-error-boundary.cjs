@@ -885,7 +885,7 @@ void (async () => {
         hasPermission:(s,p)=>s.permissions.includes(p),
       };
       if(name==='../lib/storage-governance.server')return {
-        D1_STORAGE_GUARD_BYTES:450_000_000,
+        D1_STORAGE_GUARD_BYTES:400_000_000,
         async readStorageGovernance(value){assert.equal(value,db);reads++;return report;},
         async readAccountStorageUsage(value){assert.equal(value,db);accountReads++;return accountUsage;},
         async readD1BindingBytes(value){assert.equal(value,db);sizeReads++;return 123456;},
@@ -920,7 +920,7 @@ void (async () => {
     const result=await load();
     assert.equal(result.report,report);
     assert.equal(result.accountUsage,accountUsage);
-    assert.equal(result.d1GuardBytes,450_000_000);
+    assert.equal(result.d1GuardBytes,400_000_000);
     assert.equal(result.databases.length,1);
     assert.equal(result.databases[0].name,'DB');
     assert.equal(result.databases[0].bytes,123456);
