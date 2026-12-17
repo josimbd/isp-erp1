@@ -16,3 +16,39 @@ tools/btrc-ha/*.key
 tools/btrc-ha/*.agekey
 tools/btrc-ha/.secrets/
 .aider*
+
+# Private backup/recovery and local fixture data: never add or force-add.
+# Already tracked, reviewed migrations are unaffected. New SQL source requires
+# deliberate review rather than a path-wide exception that could admit a dump.
+backups/
+backup/
+dumps/
+exports/
+restore/
+restores/
+recovery-archives/
+private-d1-archives/
+private-d1-recovery-keys/
+d1-phase2-evidence/
+local-test-data/
+test-data/
+fixtures-data/
+*.aesgcm
+*.[Ss][Qq][Ll]
+*.[Ss][Qq][Ll].*
+*.[Ee][Nn][Cc]
+*.[Ee][Nn][Cc].*
+*.[Ss][Qq][Ll][Ii][Tt][Ee]
+*.[Ss][Qq][Ll][Ii][Tt][Ee]*
+*.[Dd][Bb]
+*.[Dd][Bb].*
+*.[Dd][Bb]-*
+*.dump
+*.dump.*
+*.gcm
+*.age
+*.gpg
+*.key
+*.agekey
+__pycache__/
+*.py[cod]

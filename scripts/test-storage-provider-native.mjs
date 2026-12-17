@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import {createNativeStorageAdapter,makeStorageRecord,openStorageRecord,retentionExpiry,routeStorageRecord,nativeProviderKinds,sha256,createTelegramBackupAdapter,validateFcmConnection} from "../app/lib/storage-provider-native.server.mjs";
 const tenant="fixture-a",id="11111111-1111-4111-8111-111111111111",key="ab".repeat(32),now=Date.now();
-assert.equal(nativeProviderKinds.length,11);
+assert.equal(nativeProviderKinds.length,16);
 assert.equal(retentionExpiry("ping",now),now+86400000);
 assert.equal(retentionExpiry("monitoring",now),now+90*86400000);
 assert.equal(retentionExpiry("btrc",now),0);
@@ -197,3 +197,125 @@ for(const kind of ["oracle_storage","external_storage","prometheus_grafana"]){
  await assert.rejects(()=>wrong.test());
 }
 console.log("PASS admitted Oracle/external/Prometheus archive connector mock contracts and tenant isolation.");
+
+// All additional provider calls are synthetic with protocol assertions.
+// No cloud credentials, account access, network, or provider writes are used.
+const payloadKey="erp-v1/"+tenant+"/backup/"+backup.id+"/"+backup.digest+".json";
+let storageWire=null, firestoreWire=null;
+const newGoogleFetch=async(url,init)=>{
+ const u=new URL(url);
+ assert.equal(init.redirect,"error");
+ if(u.hostname==="oauth2.googleapis.com"){
+  const claims=JSON.parse(Buffer.from(new URLSearchParams(init.body).get("assertion").split(".")[1],"base64url"));
+  assert.ok(["https://www.googleapis.com/auth/devstorage.read_write","https://www.googleapis.com/auth/datastore"].includes(claims.scope));
+  return Response.json({access_token:"fixture-token-"+"x".repeat(32)});
+ }
+ assert.match(init.headers.Authorization,/^Bearer /);
+ if(u.hostname==="storage.googleapis.com"){
+  if(u.pathname==="/storage/v1/b/fixture-private"){
+   return Response.json({name:"fixture-private",iamConfiguration:{publicAccessPrevention:"enforced"}});
+  }
+  if(init.method==="POST"){
+   assert.equal(u.pathname,"/upload/storage/v1/b/fixture-private/o");
+   assert.equal(u.searchParams.get("ifGenerationMatch"),"0");
+   assert.equal(u.searchParams.get("name"),payloadKey);
+   storageWire=init.body;
+   return Response.json({});
+  }
+  assert.equal(decodeURIComponent(u.pathname),"/storage/v1/b/fixture-private/o/"+payloadKey);
+  assert.equal(u.searchParams.get("alt"),"media");
+  return storageWire===null?new Response(null,{status:404}):new Response(storageWire);
+ }
+ assert.equal(u.hostname,"firestore.googleapis.com");
+ const docId=backup.id+"-"+backup.digest;
+ const docRoot="projects/fixture-project/databases/(default)/documents/erp_storage_v1/"+tenant;
+ if(u.pathname.endsWith("/storage_probe"))return Response.json({});
+ if(init.method==="POST"){
+  assert.equal(u.pathname,"/v1/"+docRoot+"/backup");
+  assert.equal(u.searchParams.get("documentId"),docId);
+  firestoreWire=JSON.parse(init.body).fields.wire.stringValue;
+  return Response.json({});
+ }
+ assert.equal(u.pathname,"/v1/"+docRoot+"/backup/"+docId);
+ return firestoreWire===null?new Response(null,{status:404}):Response.json({name:docRoot+"/backup/"+docId,fields:{wire:{stringValue:firestoreWire}}});
+};
+for(const [kind,resourceRef] of [["firebase_storage","fixture-private"],["firebase_firestore","(default)"]]){
+ const adapter=await createNativeStorageAdapter({id,kind,accountRef:"fixture-project",resourceRef},gc,tenant,newGoogleFetch);
+ assert.equal((await adapter.test()).state,"verified_read");
+ assert.equal((await adapter.put(backup)).duplicate,false);
+ assert.equal((await adapter.put(backup)).duplicate,true);
+ assert.equal(await adapter.get(backup),backup.wire);
+ await assert.rejects(()=>adapter.get({...backup,tenant:"fixture-b"}),{code:"record"});
+}
+const publicFirebaseBucket=await createNativeStorageAdapter({id,kind:"firebase_storage",accountRef:"fixture-project",resourceRef:"fixture-private"},gc,tenant,async url=>{
+ return String(url).includes("oauth2.")?Response.json({access_token:"test-"+"x".repeat(32)}):Response.json({name:"fixture-private",iamConfiguration:{publicAccessPrevention:"inherited"}});
+});
+await assert.rejects(()=>publicFirebaseBucket.test(),{code:"not_verified"});
+
+let kvWire=null;
+const kv=await createNativeStorageAdapter({id,kind:"cloudflare_kv",accountRef:"a".repeat(32),resourceRef:"b".repeat(32)},{token:"v".repeat(32)},tenant,async(url,init)=>{
+ const u=new URL(url);
+ assert.equal(u.hostname,"api.cloudflare.com");
+ if(u.pathname.endsWith("/keys")){
+  assert.equal(u.searchParams.get("prefix"),"erp-v1/"+tenant+"/");
+  assert.equal(u.searchParams.get("limit"),"10");
+  return Response.json({success:true,result:[]});
+ }
+ assert.equal(decodeURIComponent(u.pathname.split("/values/")[1]),payloadKey);
+ if(init.method==="PUT"){kvWire=init.body;return Response.json({success:true,result:null})}
+ return kvWire===null?new Response(null,{status:404}):new Response(kvWire);
+});
+assert.equal((await kv.put(backup)).state,"verified");
+assert.equal(await kv.get(backup),backup.wire);
+const lagging=await createNativeStorageAdapter({id,kind:"cloudflare_kv",accountRef:"a".repeat(32),resourceRef:"b".repeat(32)},{token:"v".repeat(32)},tenant,async(url,init)=>String(url).includes("/keys?")?Response.json({success:true,result:[]}):init.method==="PUT"?Response.json({success:true}):new Response(null,{status:404}));
+await assert.rejects(()=>lagging.put(backup),{code:"uncertain"});
+
+const origin="https://objects.fixture.invalid",accessKeyId="fixture-access-key";
+const s3profile={id,kind:"s3_compatible",accountRef:"us-east-1",resourceRef:"fixture-private"};
+const s3credentials={endpoint:origin,accessKeyId,secretAccessKey:"s".repeat(40)};
+const s3admitted=[{tenant,profileId:id,kind:"s3_compatible",origin,archive:"fixture-private"}];
+const mustNotFetch=async()=>{throw Error("Admission should reject before HTTP")};
+await assert.rejects(()=>createNativeStorageAdapter(s3profile,s3credentials,tenant,mustNotFetch,[]),{code:"not_admitted"});
+await assert.rejects(()=>createNativeStorageAdapter(s3profile,s3credentials,tenant,mustNotFetch,[{...s3admitted[0],tenant:"fixture-b"}]),{code:"not_admitted"});
+let s3Wire=null;
+const s3=await createNativeStorageAdapter(s3profile,s3credentials,tenant,async(url,init)=>{
+ const u=new URL(url);
+ assert.equal(u.origin,origin);
+ assert.equal(init.redirect,"error");
+ if(init.method==="HEAD"){assert.equal(u.pathname,"/fixture-private");return new Response(null)}
+ assert.equal(u.pathname,"/fixture-private/"+payloadKey);
+ if(init.method==="PUT"){
+  assert.equal(init.headers["if-none-match"],"*");
+  assert.match(init.headers.Authorization,/SignedHeaders=host;if-none-match;x-amz-content-sha256;x-amz-date,/);
+  assert.equal(init.headers["x-amz-content-sha256"],await sha256(init.body));
+  assert.match(init.headers.Authorization,/Signature=[0-9a-f]{64}$/);
+  s3Wire=init.body;return new Response(null);
+ }
+ return s3Wire===null?new Response(null,{status:404}):new Response(s3Wire);
+},s3admitted);
+assert.equal((await s3.put(backup)).state,"verified");
+assert.equal(await s3.get(backup),backup.wire);
+
+const customProfile={id,kind:"custom_rest",resourceRef:origin,accountRef:"archive-fixture"};
+const customCredentials={readToken:"r".repeat(32),writeToken:"w".repeat(32)};
+const customAdmissions=[{tenant,profileId:id,kind:"custom_rest",origin,archive:customProfile.accountRef}];
+let customWire=null;
+const custom=await createNativeStorageAdapter(customProfile,customCredentials,tenant,async(url,init)=>{
+ const u=new URL(url);
+ assert.equal(u.origin,origin);
+ assert.equal(init.redirect,"error");
+ if(u.pathname==="/storage-archive/v1/health"){
+  assert.equal(init.headers.Authorization,"Bearer "+customCredentials.readToken);
+  return Response.json({protocol:"erp-isolated-storage-archive-v1",tenant,archive:customProfile.accountRef,metricsEnabled:false,families:["backup"]});
+ }
+ assert.equal(u.searchParams.get("key"),payloadKey);
+ if(init.method==="PUT"){
+  assert.equal(init.headers.Authorization,"Bearer "+customCredentials.writeToken);
+  const v=JSON.parse(init.body);assert.equal(v.tenant,tenant);customWire=v.wire;
+  return Response.json({state:"verified",key:payloadKey,digest:backup.digest,duplicate:false});
+ }
+ return customWire===null?new Response(null,{status:404}):new Response(customWire);
+},customAdmissions);
+assert.equal((await custom.put(backup)).state,"verified");
+assert.equal(await custom.get(backup),backup.wire);
+console.log("PASS Firebase Storage/Firestore, secondary Cloudflare KV, admitted S3/custom REST, private scope and uncertain-write barriers.");

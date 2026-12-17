@@ -9,7 +9,7 @@ import {automaticBackupGuard,scheduleExecutionSql} from "./network-backup-schedu
 import {collectionDeviceSql} from "./collector-policy.server";
 import {writeVerifiedBackupChunk,readVerifiedBackupCiphertext,decryptVerifiedBackupChunk,type BackupObjectReceipt} from "../../workers/lib/backup-crypto";
 
-export type NetworkBackupEnv=AuthEnv & {BACKUPS?:R2Bucket;BACKUP_ENCRYPTION_KEY?:string};
+export type NetworkBackupEnv=AuthEnv & {BACKUPS?:R2Bucket;BACKUP_ENCRYPTION_KEY?:string;STORAGE_DYNAMIC_ROUTING_ENABLED?:string};
 type Scope=Awaited<ReturnType<typeof deviceContext>>;
 type Profile={vendor_key:string;enabled:number;source_kind:"manual"|"collector";file_format:"text"|"json"|"xml";adapter_key:string;max_bytes:number;revision:number};
 type Device={id:number;name:string;branch_id:number|null;pop_id:number|null;vendor_key:string;family:Family;vendor:string;may_write:number};
@@ -213,6 +213,19 @@ async function writeCapture(env:NetworkBackupEnv,q:Capture,content:unknown,colle
    .bind(JSON.stringify(receipt),plainHash,receipt.ciphertextBytes,Date.now(),q.tenant_id,q.id,leaseHash),
    audit(db,q.requested_by,"network.backup.captured",q.id,{tenant:q.tenant_id,device:q.device_id,agent:collector?.agentId??null,ciphertext_bytes:receipt.ciphertextBytes})]);
   if(!r.meta.changes)throw Error("Capture receipt could not be committed");
+  if(env.STORAGE_DYNAMIC_ROUTING_ENABLED==="1"){
+   try{
+    const m=await import("./storage-dynamic.server");
+    if(m.dynamicProducerEnabled(env)){
+     const object=await store.bucket.get(receipt.key);
+     if(!object||object.size!==receipt.ciphertextBytes)throw Error();
+     const encrypted=new Uint8Array(await object.arrayBuffer());
+     const h=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",encrypted)),x=>x.toString(16).padStart(2,"0")).join("");
+     if(h!==receipt.sha256)throw Error();
+     await m.enqueueDynamicBinary(env,"snapshots",q.id,encrypted,"jupiterbd-backup-chunk-v1");
+    }
+   }catch{console.warn("Storage snapshot archive queue unavailable");}
+  }
   return ok({success:true,id:q.id,message:"Configuration encrypted and stored bytes verified. Device syntax and restore are not certified by this capture."});
  }catch{
   // Preserve the reservation and any object after uncertain storage writes.

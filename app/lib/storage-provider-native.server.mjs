@@ -16,6 +16,8 @@ const allow={
  supabase_storage:["media","backup"],cloudflare_r2:["media","backup","monitoring","btrc","ping","graph"],
  backblaze_b2:["media","backup"],cloudinary:["media"],
  github_private_vault:["backup"],cloudflare_d1_backup:["backup"],
+ firebase_storage:families,firebase_firestore:families,cloudflare_kv:families,
+ s3_compatible:families,custom_rest:families,
  oracle_storage:["ping","graph","monitoring","btrc","media","backup"],external_storage:["monitoring","btrc"],prometheus_grafana:["ping","graph"],
 };
 export const nativeProviderKinds=Object.freeze(Object.keys(allow));
@@ -38,6 +40,13 @@ const exactOrigin=(raw,rx)=>{
  if(u.protocol!=="https:"||u.username||u.password||u.port||u.pathname!=="/"||u.search||u.hash||!rx.test(u.hostname))fail("endpoint");
  return u.origin;
 };
+const dnsOrigin=/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{1,62}$/;
+function admittedOrigin(raw,p,tenant,archiveAdmissions,archive){
+ const origin=exactOrigin(raw,dnsOrigin);
+ if(!Array.isArray(archiveAdmissions)||archiveAdmissions.length>100||
+    archiveAdmissions.filter(a=>obj(a)&&a.tenant===tenant&&a.profileId===p.id&&a.kind===p.kind&&a.origin===origin&&a.archive===archive).length!==1)fail("not_admitted");
+ return origin;
+}
 async function boundedBody(response,limit){
  const reader=response.body?.getReader();if(!reader)fail("response");
  const parts=[];let n=0;
@@ -135,6 +144,21 @@ async function b2Request(p,c,fetcher,method,key,body){
  const sig=hex(await hmac(await hmac(await hmac(await hmac(await hmac("AWS4"+c.applicationKey,day),c.region),"s3"),"aws4_request"),stringToSign));
  return request(fetcher,"https://"+host+uri,{method,headers:{Authorization:"AWS4-HMAC-SHA256 Credential="+c.keyId+"/"+scope+", SignedHeaders="+signed+", Signature="+sig,"x-amz-content-sha256":payloadHash,"x-amz-date":stamp,...(body===undefined?{}:{"Content-Type":"application/octet-stream"})},...(body===undefined?{}:{body})},method==="GET");
 }
+const awsPart=x=>encodeURIComponent(x).replace(/[!'()*]/g,ch=>"%"+ch.charCodeAt(0).toString(16).toUpperCase());
+async function s3Request(p,c,fetcher,origin,method,key,body){
+ const host=new URL(origin).host;
+ const uri="/"+awsPart(p.resourceRef)+(key?"/"+key.split("/").map(awsPart).join("/"):"");
+ const stamp=new Date().toISOString().replace(/[:-]|\.\d{3}/g,""),day=stamp.slice(0,8),payloadHash=await sha256(body??"");
+ const headers={"x-amz-content-sha256":payloadHash,"x-amz-date":stamp,...(method==="PUT"?{"if-none-match":"*"}:{})};
+ const canonicalValues={host,...headers},selected=Object.keys(canonicalValues).sort();
+ const canonical=selected.map(k=>k+":"+canonicalValues[k]+"\n").join(""),signed=selected.join(";");
+ const scope=day+"/"+p.accountRef+"/s3/aws4_request";
+ const req=[method,uri,"",canonical,signed,payloadHash].join("\n");
+ const msg=["AWS4-HMAC-SHA256",stamp,scope,await sha256(req)].join("\n");
+ const signingKey=await hmac(await hmac(await hmac(await hmac("AWS4"+c.secretAccessKey,day),p.accountRef),"s3"),"aws4_request");
+ const sig=hex(await hmac(signingKey,msg));
+ return request(fetcher,origin+uri,{method,headers:{...headers,Authorization:"AWS4-HMAC-SHA256 Credential="+c.accessKeyId+"/"+scope+", SignedHeaders="+signed+", Signature="+sig},...(body===undefined?{}:{body})},method==="GET");
+}
 function githubRepo(p){if(typeof p.resourceRef!=="string"||!/^[-A-Za-z0-9_.]+\/[-A-Za-z0-9_.]+$/.test(p.resourceRef)||p.resourceRef.split("/").some(x=>x==="."||x===".."))fail("profile");return "https://api.github.com/repos/"+path(p.resourceRef)}
 const cloudBase=p=>{if(!hex32(p.accountRef))fail("profile");return "https://api.cloudflare.com/client/v4/accounts/"+p.accountRef};
 function assertCF(v){if(!obj(v)||v.success!==true)fail("provider_rejected");return v.result}
@@ -144,13 +168,11 @@ export async function createNativeStorageAdapter(profile,credentials,tenant,fetc
  checkProfile(profile,tenant);if(!obj(credentials))fail("credentials");
  const p=profile,c=credentials;
  let probe,read,write;
- if(["oracle_storage","external_storage","prometheus_grafana"].includes(p.kind)){
+ if(["oracle_storage","external_storage","prometheus_grafana","custom_rest"].includes(p.kind)){
   // A tenant admin supplies the URL and scoped tokens in the UI. Independently
   // registered HTTPS endpoints prevent arbitrary SSRF and cross-tenant egress.
-  if(!segment(p.accountRef,128)||!Array.isArray(archiveAdmissions)||archiveAdmissions.length>100)fail("not_admitted");
-  const origin=exactOrigin(p.resourceRef,/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{1,62}$/);
-  const admitted=archiveAdmissions.filter(a=>obj(a)&&a.tenant===tenant&&a.profileId===p.id&&a.kind===p.kind&&a.origin===origin&&a.archive===p.accountRef);
-  if(admitted.length!==1)fail("not_admitted");
+  if(!segment(p.accountRef,128))fail("not_admitted");
+  const origin=admittedOrigin(p.resourceRef,p,tenant,archiveAdmissions,p.accountRef);
   const readToken=required(c,"readToken"),writeToken=required(c,"writeToken");
   if(!/^[A-Za-z0-9_-]{32,128}$/.test(readToken)||! /^[A-Za-z0-9_-]{32,128}$/.test(writeToken)||readToken===writeToken)fail("credentials");
   const base=origin+"/storage-archive/v1";
@@ -179,6 +201,39 @@ export async function createNativeStorageAdapter(profile,credentials,tenant,fetc
   probe=async()=>{await jsonRequest(fetcher,url("erp-v1/"+tenant+"/connection-probe"),{headers:auth(token)});return true};
   read=async k=>{const v=await jsonRequest(fetcher,url(k),{headers:auth(token)});if(v===null)return null;if(typeof v!=="string")fail("integrity");return v};
   write=async(k,r)=>{await request(fetcher,url(k),{method:"PUT",headers:{...auth(token),...jsonHeaders,"If-Match":"null_etag"},body:JSON.stringify(r.wire)})};
+ }else if(p.kind==="firebase_storage"){
+  if(!/^[a-z][a-z0-9-]{4,28}[a-z0-9]$/.test(p.accountRef)||!bucket(p.resourceRef))fail("profile");
+  const token=await googleToken(c,"https://www.googleapis.com/auth/devstorage.read_write",fetcher);
+  const b="/storage/v1/b/"+encodeURIComponent(p.resourceRef),base="https://storage.googleapis.com",headers=auth(token);
+  probe=async()=>{
+   const v=await jsonRequest(fetcher,base+b+"?fields=name,iamConfiguration", {headers});
+   return obj(v)&&v.name===p.resourceRef&&v.iamConfiguration?.publicAccessPrevention==="enforced";
+  };
+  read=async k=>readText(await request(fetcher,base+b+"/o/"+encodeURIComponent(k)+"?alt=media",{headers},true));
+  write=async(k,r)=>{
+   const q=new URLSearchParams({uploadType:"media",name:k,ifGenerationMatch:"0"});
+   await request(fetcher,base+"/upload"+b+"/o?"+q,{method:"POST",headers:{...headers,"Content-Type":"application/octet-stream"},body:r.wire});
+  };
+ }else if(p.kind==="firebase_firestore"){
+  if(!/^[a-z][a-z0-9-]{4,28}[a-z0-9]$/.test(p.accountRef)||
+     !(p.resourceRef==="(default)"||/^[a-z][a-z0-9-]{2,61}[a-z0-9]$/.test(p.resourceRef)))fail("profile");
+  const token=await googleToken(c,"https://www.googleapis.com/auth/datastore",fetcher),headers=auth(token);
+  const root="projects/"+p.accountRef+"/databases/"+p.resourceRef+"/documents/erp_storage_v1/"+tenant;
+  const base="https://firestore.googleapis.com/v1/"+root;
+  const relative=k=>{const [, , family,id,digest]=k.split("/");return {family,documentId:id+"-"+digest.slice(0,-5)}};
+  // One bounded, read-only operation tests access without creating a probe record.
+  probe=async()=>obj(await jsonRequest(fetcher,base+"/storage_probe?pageSize=1&mask.fieldPaths=wire",{headers}));
+  read=async k=>{
+   const {family,documentId}=relative(k);
+   const v=await jsonRequest(fetcher,base+"/"+family+"/"+documentId+"?mask.fieldPaths=wire",{headers},true);
+   if(v===null)return null;
+   if(!obj(v)||v.name!==root+"/"+family+"/"+documentId||typeof v.fields?.wire?.stringValue!=="string")fail("integrity");
+   return v.fields.wire.stringValue;
+  };
+  write=async(k,r)=>{
+   const {family,documentId}=relative(k);
+   await request(fetcher,base+"/"+family+"?"+new URLSearchParams({documentId}),{method:"POST",headers:{...headers,...jsonHeaders},body:JSON.stringify({fields:{wire:{stringValue:r.wire}}})});
+  };
  }else if(p.kind==="upstash_redis"){
   const origin=exactOrigin(p.resourceRef,/^[a-z0-9-]+\.upstash\.io$/),token=required(c,"token");
   const command=async args=>{const v=await jsonRequest(fetcher,origin,{method:"POST",headers:{...auth(token),...jsonHeaders},body:JSON.stringify(args)});if(!obj(v)||Object.hasOwn(v,"error")||!Object.hasOwn(v,"result"))fail("provider_rejected");return v.result};
@@ -199,6 +254,26 @@ export async function createNativeStorageAdapter(profile,credentials,tenant,fetc
   probe=async()=>{const v=assertCF(await jsonRequest(fetcher,base,{headers}));return obj(v)&&v.name===p.resourceRef};
   read=async k=>readText(await request(fetcher,base+"/objects/"+path(k),{headers},true));
   write=async(k,r)=>{assertCF(await jsonRequest(fetcher,base+"/objects/"+path(k),{method:"PUT",headers:{...headers,"Content-Type":"application/octet-stream"},body:r.wire}))};
+ }else if(p.kind==="cloudflare_kv"){
+  if(!hex32(p.resourceRef))fail("profile");
+  const base=cloudBase(p)+"/storage/kv/namespaces/"+p.resourceRef,headers=auth(required(c,"token"));
+  const valueUrl=k=>base+"/values/"+encodeURIComponent(k);
+  probe=async()=>Array.isArray(assertCF(await jsonRequest(fetcher,base+"/keys?"+new URLSearchParams({prefix:"erp-v1/"+tenant+"/",limit:"10"}),{headers})));
+  read=async k=>readText(await request(fetcher,valueUrl(k),{headers},true));
+  // KV may not return a just-written key immediately. The shared receipt
+  // verifier treats inconclusive readback as uncertain, never as failover-safe.
+  write=async(k,r)=>{
+   const ttl=r.expiresAt?Math.floor((r.expiresAt-Date.now())/1000):0;
+   if(r.expiresAt&&ttl<60)fail("retention");
+   const url=valueUrl(k)+(ttl?"?"+new URLSearchParams({expiration_ttl:String(ttl)}):"");
+   assertCF(await jsonRequest(fetcher,url,{method:"PUT",headers:{...headers,"Content-Type":"application/octet-stream"},body:r.wire}));
+  };
+ }else if(p.kind==="s3_compatible"){
+  if(!bucket(p.resourceRef)||!segment(p.accountRef,64)||!segment(c.accessKeyId,128)||!safeToken(c.secretAccessKey))fail("credentials");
+  const origin=admittedOrigin(c.endpoint,p,tenant,archiveAdmissions,p.resourceRef);
+  probe=async()=>!!await s3Request(p,c,fetcher,origin,"HEAD","");
+  read=async k=>readText(await s3Request(p,c,fetcher,origin,"GET",k));
+  write=async(k,r)=>{await s3Request(p,c,fetcher,origin,"PUT",k,r.wire)};
  }else if(p.kind==="backblaze_b2"){
   probe=async()=>!!await b2Request(p,c,fetcher,"HEAD","");
   read=async k=>readText(await b2Request(p,c,fetcher,"GET",k));

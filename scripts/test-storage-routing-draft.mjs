@@ -110,7 +110,7 @@ console.log("PASS disconnected setup, optional catalog degradation, unresolved d
 // Exercise the actual route's authorization and save path without any provider
 // credentials, external fetches, live D1 data or authentication bypass in product code.
 sql.exec("CREATE TABLE staff_branch_scopes(staff_id INTEGER); CREATE TABLE enterprise_staff_scopes(staff_id INTEGER); INSERT INTO staff_branch_scopes VALUES(42); INSERT INTO enterprise_staff_scopes VALUES(43);");
-const authState={session:null,error:false};let credentialCalls=0;
+const authState={session:null,error:false};let credentialCalls=0,dynamicCalls=0;
 const route={};
 const routeCompiled=ts.transpileModule(readFileSync("app/routes/storage-governance.tsx","utf8"),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX},reportDiagnostics:true});
 assert.deepEqual(routeCompiled.diagnostics.filter(d=>d.category===ts.DiagnosticCategory.Error),[]);
@@ -118,7 +118,8 @@ runInNewContext(routeCompiled.outputText,{exports:route,require:id=>{
  if(id==="react/jsx-runtime")return {jsx(){},jsxs(){}};
  if(id==="react-router")return {redirect:location=>new Response(null,{status:302,headers:{Location:location}})};
  if(id==="../lib/use-ui-language")return {};
- if(id==="../components/StorageRoutingDraftPanel")return {};
+ if(id==="../components/StorageRoutingDraftPanel"||id==="../components/StorageProviderRoutingPanel")return {};
+ if(id==="../lib/storage-dynamic.server")return {loadDynamicStorage:async()=>({ready:true,providers:[],rules:[]}),dynamicStorageAction:async()=>{dynamicCalls++;return {ok:true};}};
  if(id==="../lib/auth.server")return {
   getStaffSession:async()=>{if(authState.error)throw Error("Session unavailable");return authState.session;},
   hasPermission:(session,permission)=>session.permissions.includes(permission),
@@ -144,6 +145,7 @@ for(const [staffId,permissions] of [[41,[]],[42,["backup.manage"]],[43,["backup.
  const loaded=await route.loader(routeArgs(readRequest()));
  assert.equal(loaded.canManage,false);assert.equal(loaded.routing,null);
  assert.equal((await route.action(routeArgs(writeRequest({},"https://erp.invalid","?credentialTest=1")))).status,403);
+ assert.equal((await route.action(routeArgs(writeRequest({},"https://erp.invalid","?dynamicStorage=1")))).status,403);
 }
 authState.session={staffId:41,role:"admin",permissions:["backup.manage"]};
 const loaded=await route.loader(routeArgs(readRequest()));
@@ -165,4 +167,8 @@ assert.equal((await route.action(routeArgs(writeRequest({}),noScopeRegistry))).s
 authState.session=null;
 assert.equal((await route.action(routeArgs(writeRequest({})))).status,401);
 assert.equal(credentialCalls,0);
+assert.equal(dynamicCalls,0);
+authState.session={staffId:41,role:"admin",permissions:["backup.manage"]};
+assert.equal((await route.action(routeArgs(writeRequest({},"https://erp.invalid","?dynamicStorage=1")))).status,200);
+assert.equal(dynamicCalls,1);
 console.log("PASS actual route authentication, scope denial, same-origin protection and inactive configuration save with no provider credentials.");

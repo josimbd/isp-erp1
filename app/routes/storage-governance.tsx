@@ -5,6 +5,8 @@ import {getStaffSession,hasPermission,isSameOrigin,type AuthEnv,type StaffSessio
 import {D1_STORAGE_GUARD_BYTES,readAccountStorageUsage,readD1BindingBytes,readStorageGovernance} from "../lib/storage-governance.server";
 import {loadStorageRoutingDraft,parseStorageRoutingRequest,saveStorageRoutingDraft} from "../lib/storage-routing-draft.server";
 import StorageRoutingDraftPanel from "../components/StorageRoutingDraftPanel";
+import StorageProviderRoutingPanel from "../components/StorageProviderRoutingPanel";
+import {dynamicStorageAction,loadDynamicStorage,type DynamicStorageEnv} from "../lib/storage-dynamic.server";
 import {testAndSaveProviderCredentials} from "../lib/storage-provider-vault.server";
 
 async function canManageRouting(env:AuthEnv,session:StaffSession){
@@ -27,13 +29,14 @@ export async function loader({context,request}:LoaderFunctionArgs){
   throw new Response("Storage governance access denied",{status:403});
  const canManage=await canManageRouting(env as AuthEnv,session);
  const databaseEnv=env as typeof env & {PAYMENT_POLICY_DB?:D1Database;COLLECTOR_CATALOG_DB?:D1Database;SAAS_COMMERCE_DB?:D1Database};
- const [report,routing,accountUsage,databases]=await Promise.all([
+ const [report,routing,accountUsage,databases,dynamic]=await Promise.all([
   readStorageGovernance(env.DB),canManage?loadStorageRoutingDraft(env as AuthEnv).catch(()=>null):Promise.resolve(null),
   readAccountStorageUsage(env.DB),Promise.all((["DB","PAYMENT_POLICY_DB","COLLECTOR_CATALOG_DB","SAAS_COMMERCE_DB"] as const).flatMap(name=>{
    const db=databaseEnv[name];return db?[readD1BindingBytes(db).then(bytes=>({name,bytes}))]:[];
   })),
+  canManage?loadDynamicStorage(env as DynamicStorageEnv).catch(()=>null):Promise.resolve(null),
  ]);
- return {report,canManage,routing,accountUsage,databases,d1GuardBytes:D1_STORAGE_GUARD_BYTES,bindings:{d1:Boolean(env.DB),kv:Boolean(env.CACHE),r2_documents:Boolean(env.CUSTOMER_DOCUMENTS),r2_backups:Boolean(env.BACKUPS)}};
+ return {report,canManage,routing,dynamic,accountUsage,databases,d1GuardBytes:D1_STORAGE_GUARD_BYTES,bindings:{d1:Boolean(env.DB),kv:Boolean(env.CACHE),r2_documents:Boolean(env.CUSTOMER_DOCUMENTS),r2_backups:Boolean(env.BACKUPS)}};
 }
 
 export async function action({context,request}:ActionFunctionArgs){
@@ -43,6 +46,10 @@ export async function action({context,request}:ActionFunctionArgs){
  const session=await getStaffSession(env,request,false,{throwOnError:true}).catch(()=>null);
  if(!session)return response({success:false,error:"Authentication required"},401);
  if(!await canManageRouting(env,session))return response({success:false,error:"Unscoped backup administrator required"},403);
+ if(new URL(request.url).searchParams.get("dynamicStorage")==="1"){
+  try{return response(await dynamicStorageAction(env as DynamicStorageEnv,request,session));}
+  catch(e){return e instanceof Response?e:response({ok:false,error:"Storage configuration unavailable"},409);}
+ }
  if(new URL(request.url).searchParams.get("credentialTest")==="1"){
   try{return response(await testAndSaveProviderCredentials(context.cloudflare.env as AuthEnv&{STORAGE_VAULT_ROOT_KEY?:string},request,session));}
   catch(error){return error instanceof Response?error:response({success:false,error:"Provider verification unavailable"},503);}
@@ -57,7 +64,7 @@ export async function action({context,request}:ActionFunctionArgs){
 
 export default function StorageGovernance(){
  const {t}=useUiLanguage();
- const {report,bindings,canManage,routing,accountUsage,databases,d1GuardBytes}=useLoaderData<typeof loader>();
+ const {report,bindings,canManage,routing,dynamic,accountUsage,databases,d1GuardBytes}=useLoaderData<typeof loader>();
  const line:React.CSSProperties={padding:"12px 0",borderBottom:"1px solid #e2e8f0",display:"flex",flexWrap:"wrap",justifyContent:"space-between",gap:12};
  const friendly=(v:number|null)=>v===null?t("Not reported"):new Intl.NumberFormat("en-US").format(v)+" "+t("bytes");
  return <main style={{maxWidth:960,margin:"0 auto",padding:"16px 12px",display:"grid",gap:16}}>
@@ -65,6 +72,7 @@ export default function StorageGovernance(){
    <h1 style={{fontSize:24,margin:"10px 0 5px"}}>{t("Storage & Retention Control")}</h1>
    <p style={{fontSize:13,color:"#475569",margin:0}}>{t("Capacity, destination planning and data-preservation status. This page does not automatically delete existing data.")}</p>
   </header>
+  {dynamic?<StorageProviderRoutingPanel initial={dynamic}/>:null}
   {routing?<StorageRoutingDraftPanel initial={routing.draft} destinations={routing.destinations} unavailableCatalog={routing.unavailableCatalog}/>:canManage?<p role="status">{t("Storage configuration unavailable. Verify this ERP installation and try again.")}</p>:null}
   <section style={{background:"#fff",border:"1px solid #cbd5e1",borderRadius:12,padding:17}}>
    <h2 style={{fontSize:17,margin:"0 0 12px"}}>{t("Storage bindings")}</h2>

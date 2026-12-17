@@ -23,7 +23,7 @@ import { runAutoSuspend } from "../app/lib/auto-suspend";
 import { runScheduledAutoOff } from "../app/lib/scheduled-auto-off.server";
 import { reconcileTurboBoosts } from "../app/lib/turbo-boost.server";
 import { runCustomerSchedules } from "../app/lib/customer-scheduler.server";
-import { getStaffSession, beginStaffVerification, shareStaffVerification, sessionVerifyReason, hasPermission, isSameOrigin, type AuthEnv, type StaffSession } from "../app/lib/auth.server";
+import { digestHex, getStaffSession, beginStaffVerification, shareStaffVerification, sessionVerifyReason, hasPermission, isSameOrigin, type AuthEnv, type StaffSession } from "../app/lib/auth.server";
 import { handleHrmDeviceIngest } from "../app/lib/hrm-device-ingest.server";
 import {getClientSession,readClientSessionToken} from "../app/lib/client-auth.server";
 import {SessionReadUnavailable,readSessionToken} from "../app/lib/auth.server";
@@ -739,7 +739,7 @@ async function handleRouterPingTargetPull(request:Request,env:Env,routerId:numbe
  return Response.json({success:true,collection,ipam:collection.discovery && await ipamEnabled(env.DB,routerId),targets:rows.results||[]},{headers:{"Cache-Control":"no-store"}});
 }
 
-async function handleNetworkIngest(request:Request,env:Env,routerId:number,ipamOnly=false):Promise<Response>{
+async function handleNetworkIngest(request:Request,env:Env,routerId:number,ipamOnly=false,storageCtx?:ExecutionContext):Promise<Response>{
   if(request.method!=="POST")return Response.json({success:false,error:"Method not allowed."},{status:405,headers:{"Cache-Control":"no-store"}});
   const unauthorized=()=>Response.json({success:false,error:"Unauthorized."},{status:401,headers:{"Cache-Control":"no-store","WWW-Authenticate":"Bearer realm=\"Jupiter ERP Network Telemetry\""}});
   const agent=await authenticateMikrotikAgentRequest(request,env);
@@ -958,6 +958,16 @@ async function handleNetworkIngest(request:Request,env:Env,routerId:number,ipamO
     if(!inserted)inserted=await env.DB.prepare("INSERT OR IGNORE INTO network_ingest_events (router_id,event_id,event_type,device_id,status,latency_ms,packet_loss,source_timestamp) VALUES (?,?,?,?,?,?,?,?)").bind(routerId,eventId,eventType,deviceId,status,latency,loss,isoTimestamp).run();
   }
   if((eventType!=="router_snapshot"||frozenSnapshot)&&Number(inserted.meta?.changes||0)===0)return Response.json({success:true,duplicate:true},{headers:{"Cache-Control":"no-store"}});
+  if(storageCtx&&(env as {STORAGE_DYNAMIC_ROUTING_ENABLED?:string}).STORAGE_DYNAMIC_ROUTING_ENABLED==="1"&&
+     (eventType==="traffic_sample"||eventType==="ping_sample")&&Number(inserted?.meta?.changes||0)>0){
+    const metric=eventType==="traffic_sample"?
+      {interface_name:String(body.interface_name).trim().slice(0,64),rx_bps:Number(body.rx_bps),tx_bps:Number(body.tx_bps)}:
+      {status:String(body.status),latency_ms:body.latency_ms??null,packet_loss:body.packet_loss??null};
+    storageCtx.waitUntil(import("../app/lib/storage-dynamic.server").then(async m=>{
+      const id=await digestHex(JSON.stringify([routerId,eventType,eventId]));
+      await m.enqueueDynamicStorage(env,"telemetry",id,{routerId,eventType,observedAt:isoTimestamp,metric});
+    }).catch(()=>console.warn("Storage telemetry archive queue unavailable")));
+  }
   await env.DB.prepare("UPDATE network_ingest_credentials SET last_seen_at=datetime('now'),updated_at=datetime('now') WHERE router_id=?").bind(routerId).run();
   await env.DB.prepare("UPDATE network_ingest_routers SET last_seen_at=datetime('now') WHERE id=?").bind(routerId).run();
   if(eventType==="device_status"&&deviceId&&status){
@@ -1819,7 +1829,7 @@ export default {
     if(frozenPppoePath&&frozenIngressEnabled(env as FrozenIngestEnv,request))return securityHeaders(await handleFrozenPppoeIngress(request,env as FrozenIngestEnv,Number(frozenPppoePath[1]),frozenPppoePath[2]==="ack"?"ack":frozenPppoePath[2]==="backup"?"backup":"sync"));
     if (publicNetworkIngest) {
       const id=Number(publicNetworkIngest[1]);
-      return securityHeaders(await handleNetworkIngest(request,env,id));
+      return securityHeaders(await handleNetworkIngest(request,env,id,false,ctx));
     }
 
     if (publicNetworkAccountingIngest) {
@@ -1980,6 +1990,9 @@ export default {
     if(await commercialGate(env,undefined,ctx))return;
     if(event.cron==="5 18 * * *")await syncTenantPackage(env).catch(()=>console.warn("Tenant package refresh unavailable"));
     if(await installationGate(env))return;
+    if(event.cron==="*/5 * * * *"&&(env as {STORAGE_DYNAMIC_ROUTING_ENABLED?:string}).STORAGE_DYNAMIC_ROUTING_ENABLED==="1"){
+      ctx.waitUntil(import("../app/lib/storage-dynamic.server").then(m=>m.drainDynamicStorage(env)).catch(()=>console.warn("Storage dynamic delivery unavailable")));
+    }
     const collectorAutomation=()=>import("../app/lib/collector-automation.server")
       .then(({runCollectorAutomations})=>runCollectorAutomations(env,event.scheduledTime))
       .catch(()=>console.warn("Collector automation queue unavailable"));
@@ -2007,7 +2020,12 @@ export default {
       try { await runIpamRetention(env.DB); } catch (error) { console.error("IPAM retention unavailable",error); }
       if(!(env as CollectorTelemetryEnv).COLLECTOR_TELEMETRY_MODE)try { await rollupNmsMetrics(env.DB); } catch (error) { console.error("Scheduled NMS metric roll-up failed", error); }
       try {
-        const result=await runHrmSecurityArchive(env.DB,(env as Env & {BACKUPS?:R2Bucket}).BACKUPS,new Date(event.scheduledTime));
+        const sink=(env as {STORAGE_DYNAMIC_ROUTING_ENABLED?:string}).STORAGE_DYNAMIC_ROUTING_ENABLED==="1" ?
+          async (id:string,bytes:Uint8Array)=>{try{
+            const storage=await import("../app/lib/storage-dynamic.server");
+            await storage.enqueueDynamicBinary(env,"backup",id,bytes,"application/x-ndjson");
+          }catch{console.warn("Storage backup archive queue unavailable");}} : undefined;
+        const result=await runHrmSecurityArchive(env.DB,(env as Env & {BACKUPS?:R2Bucket}).BACKUPS,new Date(event.scheduledTime),sink);
         if(!result.ok)console.error("HRM private security archive incomplete",result);
       }catch(error){console.error("HRM private security archive failed; existing D1 records remain intact",error);}
       // No automatic deletion of existing D1 records, logs, KYC documents or R2 objects.

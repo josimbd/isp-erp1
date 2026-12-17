@@ -69,6 +69,10 @@ export async function action({request,context}:ActionFunctionArgs){
   const id=Number(result.meta.last_row_id);
   await env.DB.prepare("INSERT INTO erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,after_json) VALUES(?,'hrm.staff.document.upload','hrm','staff_document',?,?)")
    .bind(s.staffId,String(id),JSON.stringify({staff_id:staffId,type,size:bytes.byteLength,sha256})).run();
+  if(!isIdentityDoc(type)&&type!=="photo"&&(env as {STORAGE_DYNAMIC_ROUTING_ENABLED?:string}).STORAGE_DYNAMIC_ROUTING_ENABLED==="1"){
+   try{const storage=await import("../lib/storage-dynamic.server");await storage.enqueueDynamicBinary(env,"media",suffix,bytes,mime);}
+   catch{console.warn("Storage document archive queue unavailable");}
+  }
   return reply({success:true,id,message:"Private HR document uploaded successfully. View/Download is permission checked and audited."});
  }catch{
   await env.CUSTOMER_DOCUMENTS.delete(key).catch(()=>{});

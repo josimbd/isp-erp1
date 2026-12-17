@@ -15,7 +15,7 @@ const SOURCES:ReadonlyArray<{name:Source;time:string;columns:string}>= [
 const hex=(bytes:Uint8Array)=>Array.from(bytes,b=>b.toString(16).padStart(2,"0")).join("");
 const utf8=new TextEncoder();
 const BATCH=250;
-export async function runHrmSecurityArchive(db:D1Database,bucket:R2Bucket|undefined,scheduledAt:Date){
+export async function runHrmSecurityArchive(db:D1Database,bucket:R2Bucket|undefined,scheduledAt:Date,encryptedExternalArchive?:(id:string,bytes:Uint8Array)=>Promise<void>){
  if(!bucket)return{ok:false,reason:"Private BACKUPS R2 bucket unavailable",archived:0};
  const yesterdayUtc=new Date(Date.UTC(scheduledAt.getUTCFullYear(),scheduledAt.getUTCMonth(),scheduledAt.getUTCDate())).toISOString().slice(0,10);
  let archived=0;
@@ -49,6 +49,7 @@ export async function runHrmSecurityArchive(db:D1Database,bucket:R2Bucket|undefi
      db.prepare("UPDATE hrm_security_archive_progress SET last_id=?,last_archived_at=datetime('now'),updated_at=datetime('now') WHERE source=? AND last_id=?")
       .bind(last,source.name,prev)
     ]);
+    if(encryptedExternalArchive)await encryptedExternalArchive("audit-"+sha256.slice(0,58),bytes);
     archived+=rows.length;
    }
   }catch(error){failures.push(source.name+":"+(error instanceof Error?error.message:String(error)));}
