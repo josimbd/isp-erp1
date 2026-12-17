@@ -30,6 +30,11 @@ export function networkMenu(items:UiNavItem[],defaults:UiNavItem[]):UiNavItem[]{
   // Adopt the new sibling only in layouts containing the former combined settings.
   // A hidden, renamed or explicitly positioned item retains its original policy.
   const present=menuNodes(source);
+  const inactivePending=menuNodes(defaults).find(n=>n.routeKey==="customers-inactive-pending");
+  if(inactivePending&&!present.some(n=>n.routeKey===inactivePending.routeKey||n.key===inactivePending.key)){
+    const clients=present.find(n=>n.key==="nav0.1")??present.find(n=>n.routeKey==="customers"&&n.children.length>0);
+    if(clients)clients.children.push({...inactivePending,children:[]});
+  }
   const master=menuNodes(defaults).find(n=>n.routeKey==="settings-master");
   if(master&&!present.some(n=>n.routeKey===master.routeKey||n.key===master.key)){
     const parent=present.find(n=>n.children.some(child=>child.routeKey==="settings"));

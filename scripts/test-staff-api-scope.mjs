@@ -34,8 +34,9 @@ const mocks = {
   'sms-vault.server.ts': {revealSmsGatewayCredentials: async () => {throw new Error('Unexpected credential disclosure');},sendSmsViaVault: async () => {throw new Error('Unexpected encrypted gateway dispatch');},smsGatewayConfigured: async () => false},
   'email.ts': {sendInvoiceEmail: async () => {notificationCalls++; return {success:true};}},
 };
-function loaderDeclaration(original) {
-  const start = /^export\s+async\s+function\s+loader\s*\(/m.exec(original)?.index;
+function loaderDeclaration(original,name="loader") {
+  const pattern=new RegExp("^export\\s+async\\s+function\\s+"+name+"\\s*\\(","m");
+  const start = pattern.exec(original)?.index;
   assert.notEqual(start,undefined,'Customer page loader must remain discoverable');
   // The security job uses Node alone. Let its TypeScript parser find the first
   // complete declaration instead of counting braces inside SQL/templates or
@@ -46,7 +47,7 @@ function loaderDeclaration(original) {
     try {
       const stripped=stripTypeScriptTypes(candidate,{mode:'strip'});
       // A type-only overload signature is not the executable loader.
-      if (/^export\s+async\s+function\s+loader\s*\(/.test(stripped.trim())) return candidate;
+      if (pattern.test(stripped.trim())) return candidate;
     } catch(error) {
       if(error.code!=='ERR_INVALID_TYPESCRIPT_SYNTAX')throw error;
       lastError=error;
@@ -73,7 +74,7 @@ async function load(filename) {
     // Evaluate the actual page loader and data imports without rendering JSX.
     const imports=original.split('\n').filter(line=>/^import .* from "\.\.\/lib\/(pending-collections.server|ledger-network|ledger-network.server|configuration-options|billing-status|db|customer-presence-summary|customer-branch-scope.server|online-client-monitoring.server|auth.server|sms|list-layout|list-layout.server|ui-table.server)";/.test(line));
     assert.equal(imports.length,14,'Load the page data dependencies from source');
-    original=imports.join('\n')+'\n'+loaderDeclaration(original);
+    original=imports.join('\n')+'\n'+loaderDeclaration(original)+'\n'+loaderDeclaration(original,'loadCustomerDirectory')+'\nexport default null;';
   }
   const source = stripTypeScriptTypes(original,{mode:'strip'});
   const module = new vm.SourceTextModule(source,{context,identifier:absolute});
@@ -261,6 +262,46 @@ principal=actor();
   }
  }finally{sqlite.exec("ROLLBACK TO customer_status_filters; RELEASE customer_status_filters");}
 }
+// The dedicated destination never widens to All when filters or search change.
+{
+ const module=await load('app/routes/customers.inactive-pending.tsx');
+ if(module.status!=='evaluated')await module.evaluate();
+ const directory=query=>module.namespace.loader(args('/customers/inactive-pending'+query));
+ const orderedIds=rows=>Array.from(rows,row=>Number(row.id));
+ sqlite.exec("SAVEPOINT inactive_pending_menu");
+ try{
+  sqlite.exec("UPDATE customers SET billing_status=CASE id WHEN 1 THEN ' InAcTiVe ' WHEN 7 THEN ' Pending ' WHEN 3 THEN 'inactive' WHEN 9 THEN 'pending' ELSE 'free' END; UPDATE customers SET status=' Left ' WHERE id=9");
+  const scoped=await directory('');
+  assert.deepEqual(orderedIds(scoped.data),[7,1], 'Pending precedes Inactive before pagination');
+  assert.equal(scoped.total,2);
+  assert.equal(scoped.stats.presence.total,2,'Dedicated total uses both the fixed status and the staff scope');
+  assert.deepEqual(ids((await directory('?billing_status=PENDING&limit=10&sort=name')).data),[7]);
+  assert.deepEqual(orderedIds((await directory('?client_view=all')).data),[7,1]);
+  for(const direction of ['asc','desc'])assert.deepEqual(orderedIds((await directory('?sort=name&dir='+direction)).data),[7,1], 'Sort changes order within each group only');
+  assert.deepEqual(ids((await directory('?billing_status=inactive')).data),[1]);
+  assert.equal((await directory('?billing_status=active&inactivePendingOnly=0&client_view=all')).total,0);
+  assert.deepEqual(ids((await directory('?billing_status=pending&billing_status=active')).data),[7],'Repeated status parameters cannot remove the fixed status pair');
+  assert.equal((await directory('?q=Customer%203')).total,0);
+  assert.equal((await directory('?billing_status=left')).total,0);
+  for(let id=20;id<=29;id++){
+   customerInsert.run(id,'Z pending '+id,'017001000'+id,1,1,'PN'+id,today,today,null);
+   sqlite.prepare("UPDATE customers SET billing_status='pending' WHERE id=?").run(id);
+  }
+  for(const dir of ['asc','desc']){
+   const first=await directory('?limit=10&page=1&sort=name&dir='+dir);
+   const second=await directory('?limit=10&page=2&sort=name&dir='+dir);
+   assert.equal(first.total,12);
+   assert.equal(first.data.length,10);
+   assert.ok(orderedIds(first.data).every(id=>id!==1), 'Inactive cannot appear before Pending across pages');
+   assert.equal(orderedIds(second.data).at(-1),1);
+  }
+  principal=null;
+  await assert.rejects(directory(''),error=>error.status===401);
+  principal={...actor(),permissions:[]};
+  await assert.rejects(directory(''),error=>error.status===403);
+ }finally{sqlite.exec("ROLLBACK TO inactive_pending_menu; RELEASE inactive_pending_menu");principal=actor();}
+}
+console.log("PASS Pending & Inactive destination: fixed normalized statuses, scoped counts, URL tampering, Left exclusion, and direct-route roles");
 console.log("PASS all Billing Status views retain Client List data scope and exclusive Left classification");
 assert.equal((await customerPage.loader(args('/customers?q=Customer%203'))).total,0,'HTML directory search cannot bypass scope');
 assert.deepEqual(ids((await customerPage.loader(args('/customers?router=1&branch=10&pop=1&zone=10&sub_zone=11&package=1'))).data),[1,7],'Primary filters compose before pagination');
@@ -298,6 +339,10 @@ for(const id of ['c13','c15']){
   if(id==='c15')await assert.rejects(customerPage.loader(args('/customers?sort=due')),error=>error.status===403);
 }
 setDeniedClientColumn('c22');
+{
+ const module=await load('app/routes/customers.inactive-pending.tsx');
+ await assert.rejects(module.namespace.loader(args('/customers/inactive-pending')),error=>error.status===403,'Dedicated filtering must not bypass a hidden Billing Status field');
+}
 const deniedBilling=await customerPage.loader(args('/customers'));
 assert.equal(deniedBilling.stats.active,undefined);
 assert.equal(deniedBilling.filterOptions.billingStatuses.length,0);

@@ -364,6 +364,29 @@ async function main() {
   assert.ok((await monitorSidebar(savedMonitor,grants)).includes("Custom monitor"));
   monitorNode.visible=false;
   assert.ok(!(await monitorSidebar(savedMonitor,grants)).includes(monitor));
+  const inactivePending="customers-inactive-pending", clientsDestination="/customers/inactive-pending";
+  const legacyClientMenu=[item("nav0.1","customers",[item("saved-left","customers-left")])];
+  const latestClientMenu=networkMenu(legacyClientMenu,defaults);
+  assert.deepEqual(menuNodes(latestClientMenu).map(n=>n.routeKey),["customers","customers-left",inactivePending],"One new child; legacy route order and identities survive");
+  assert.deepEqual(networkMenu(latestClientMenu,defaults),latestClientMenu,"The additive Clients menu is idempotent");
+  const inactiveProjection=async (items,grants,controls={})=>{
+    const config=defaultUi();config.navigation.items=items;
+    const result=await staffProjection(a.DB,{role:"manager",permissions:grants},{revision:1,config},path=>path.startsWith("/customers")?"customers.view":null,controls);
+    return menuNodes(result.navigation.items).some(n=>n.routeKey===inactivePending);
+  };
+  assert.equal(destinations[inactivePending].path,clientsDestination);
+  assert.equal(await inactiveProjection(legacyClientMenu,["customers.view"]),true);
+  assert.equal(await inactiveProjection(legacyClientMenu,[]),false);
+  assert.equal(await inactiveProjection(legacyClientMenu,["customers.view"],{"menu.nav0.1.inactive-pending":"locked"}),false);
+  const hiddenClients=structuredClone(latestClientMenu);hiddenClients[0].visible=false;
+  assert.equal(await inactiveProjection(hiddenClients,["customers.view"]),false);
+  const hiddenInactive=structuredClone(latestClientMenu);menuNodes(hiddenInactive).find(n=>n.routeKey===inactivePending).visible=false;
+  assert.equal(await inactiveProjection(hiddenInactive,["customers.view"]),false,"An explicitly hidden destination is not appended a second time");
+  const {initialItems}=app("lib/list-layout.ts");
+  const denyStatus={version:2,revision:1,items:initialItems("clients").map(option=>option.id==="c22"?{...option,permission:"settings.private"}:option)};
+  a.sql.prepare("INSERT INTO settings(key,value) VALUES(?,?)").run("staff_list_layout_v1:clients",JSON.stringify(denyStatus));
+  assert.equal(await inactiveProjection(legacyClientMenu,["customers.view"]),false,"A hidden source status grant hides the sidebar destination too");
+  a.sql.prepare("DELETE FROM settings WHERE key=?").run("staff_list_layout_v1:clients");
   const legacyNetwork=[item("nav0.4","network",[
     item("nav0.4.monitoring",null,[item("saved-graph","network-traffic-graphs"),item("saved-optical","network-olt-snmp-monitoring")]),
     item("nav0.4.devices",null,[item("saved-router","modules-mikrotik")]),

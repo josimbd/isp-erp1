@@ -24,6 +24,7 @@ export default [
   route("api/my-profile","routes/api.my-profile.tsx"),
   route("api/erp-appearance","routes/api.erp-appearance.tsx"),
   route("customers", "routes/customers._index.tsx"),
+  route("customers/inactive-pending", "routes/customers.inactive-pending.tsx"),
   route("billing", "routes/billing.tsx"),
   route("billing/run", "routes/billing-run.tsx"),
   route("billing/daily-operations", "routes/billing-daily-operations.tsx"),
