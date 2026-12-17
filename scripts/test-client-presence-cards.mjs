@@ -44,13 +44,29 @@ const rosterPredicate="lower(trim(COALESCE(c.status,'')))<>'left' AND lower(trim
 assert.ok(helper.includes(rosterPredicate),'ordinary roster presence uses both Left classifications');
 const rosterCounts=db.prepare(sql.replace('AND 1=1','AND 1=1 AND '+rosterPredicate)).get();
 assert.equal(rosterCounts.total,6);assert.equal(rosterCounts.online,1);assert.equal(rosterCounts.offline,0);
+// Exercise the dedicated presence predicate with the same fresh/stale SQL.
+const statusSource=readFileSync(new URL("../app/lib/billing-status.ts", import.meta.url),"utf8");
+const dedicatedPredicate=statusSource.match(/export const INACTIVE_PENDING_CLIENT_BILLING_SQL = "([^"]+)";/)?.[1];
+assert.ok(dedicatedPredicate, "dedicated presence uses the shared Billing Status predicate");
+assert.match(helper,/inactivePendingOnly \? " AND "\s*\+INACTIVE_PENDING_CLIENT_BILLING_SQL/);
+db.exec("UPDATE customers SET billing_status=' Pending ' WHERE id IN (1,3,5); UPDATE customers SET billing_status=' InAcTiVe ' WHERE id IN (4,9); UPDATE customers SET billing_status='active' WHERE id=7");
+const dedicated=db.prepare(sql.replace('AND 1=1','AND 1=1 AND '+rosterPredicate+' AND '+dedicatedPredicate)).get();
+assert.equal(dedicated.total,3,"include only Pending/Inactive, never archived or Left");
+assert.equal(dedicated.online,1,"only a fresh verified Inactive session is online in this fixture");
+assert.equal(dedicated.offline,0,"stale Pending is unknown, not offline");
+assert.equal(dedicated.total-dedicated.online-dedicated.offline,2);
 db.close();
 
 const dashboard = readFileSync(new URL("../app/routes/_index.tsx", import.meta.url), "utf8");
 const directory = readFileSync(new URL("../app/routes/customers._index.tsx", import.meta.url), "utf8");
 const customerQueries = readFileSync(new URL("../app/lib/db.ts", import.meta.url), "utf8");
+assert.match(dashboard, /getCustomerPresenceCounts\(db(?:,\s*session)?(?:,\s*true)?\)/);
+assert.match(directory, /getCustomerPresenceCounts\(db,\s*session,\s*true,\s*inactivePendingOnly\)/,
+  "directory must preserve staff scope, Left exclusion and dedicated-list counts");
+const dedicatedRoute=readFileSync(new URL("../app/routes/customers.inactive-pending.tsx",import.meta.url),"utf8");
+assert.match(dedicatedRoute,/return loadCustomerDirectory\(args,\s*true\)/);
+assert.match(directory,/function loadCustomerDirectory\([^)]*inactivePendingOnly\s*=\s*false\)/);
 for (const page of [dashboard, directory]) {
-  assert.match(page, /getCustomerPresenceCounts\(db(?:,\s*session)?(?:,\s*true)?\)/);
   for (const label of ["Online Clients", "Offline Clients", "Unknown / Stale Clients"]) {
     assert.ok(page.includes(label), "missing client presence card: " + label);
   }
