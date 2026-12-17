@@ -64,8 +64,9 @@ assert.match(dashboard, /getCustomerPresenceCounts\(db(?:,\s*session)?(?:,\s*tru
 assert.match(directory, /getCustomerPresenceCounts\(db,\s*session,\s*true,\s*inactivePendingOnly\)/,
   "directory must preserve staff scope, Left exclusion and dedicated-list counts");
 const dedicatedRoute=readFileSync(new URL("../app/routes/customers.inactive-pending.tsx",import.meta.url),"utf8");
-assert.match(dedicatedRoute,/return loadCustomerDirectory\(args,\s*true\)/);
-assert.match(directory,/function loadCustomerDirectory\([^)]*inactivePendingOnly\s*=\s*false\)/);
+assert.match(dedicatedRoute,/return loadCustomerDirectory\(args,\s*"pending-inactive"\)/);
+assert.match(directory,/return loadCustomerDirectory\(args,\s*view\s*===\s*"pending-inactive"\)/);
+assert.doesNotMatch(directory,/export\s+(?:async\s+)?function\s+loadCustomerDirectory\b/);
 for (const page of [dashboard, directory]) {
   for (const label of ["Online Clients", "Offline Clients", "Unknown / Stale Clients"]) {
     assert.ok(page.includes(label), "missing client presence card: " + label);

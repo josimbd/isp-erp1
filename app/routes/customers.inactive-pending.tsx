@@ -1,8 +1,8 @@
 import type { LoaderFunctionArgs } from "react-router";
-import { loadCustomerDirectory } from "./customers._index";
+import { loader as loadCustomerDirectory } from "./customers._index";
 
 export function loader(args: LoaderFunctionArgs) {
-  return loadCustomerDirectory(args, true);
+  return loadCustomerDirectory(args, "pending-inactive");
 }
 
 export { default } from "./customers._index";

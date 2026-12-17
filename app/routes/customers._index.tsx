@@ -56,11 +56,13 @@ import { inactivePendingClientsLink } from "../lib/ui-navigation";
 const filterLabel = {display:"grid",gap:5,fontSize:11,fontWeight:700,color:"var(--jos-muted,#526777)"} as const;
 const filterControl = {width:"100%",minWidth:0,boxSizing:"border-box" as const,padding:9,border:"1px solid var(--jos-line,#d4e0e7)",borderRadius:8,background:"var(--jos-paper,#fff)",color:"var(--jos-ink,#142440)",fontSize:12};
 
-export async function loader(args: LoaderFunctionArgs) {
-  return loadCustomerDirectory(args);
+export async function loader(args: LoaderFunctionArgs, view?: "pending-inactive") {
+  return loadCustomerDirectory(args, view === "pending-inactive");
 }
 
-export async function loadCustomerDirectory({ context, request }: LoaderFunctionArgs, inactivePendingOnly = false) {
+// Keep the shared database logic private so React Router strips it from both
+// directory routes' client bundle along with their loader exports.
+async function loadCustomerDirectory({ context, request }: LoaderFunctionArgs, inactivePendingOnly: boolean) {
   const env = context.cloudflare.env as Env;
   const db = env.DB;
   // The Worker has already checked the session, but this second loader read
