@@ -133,7 +133,8 @@ async function checkLedgerSources(page,table,start,expected,view){
   const page=await browser.newPage();page.on("pageerror",err=>console.error("Preview error",page.url(),err.message));await page.route("**/*",req=>new URL(req.request().url()).origin===origin?req.continue():req.abort());
   for (const [width, mode, language] of [[360,"dark","bn"],[1440,"light","en"]]) {
    await page.setViewportSize({width,height:width===360?800:900});
-   await page.goto(origin+"/?page=master&menu=published&theme="+mode+"&language="+language);
+   const masterUrl=origin+"/?page=master&menu=published&theme="+mode+"&language="+language;
+   await page.goto(masterUrl+"&master-access=platform-owner");
    const directory=page.locator("#master-settings-menu");
    await directory.locator('a[href="/settings/nocode-studio"]').waitFor();
    assert.equal(await page.locator('.j-sidebar a[href="/settings/master"]').count(),1);
@@ -143,10 +144,30 @@ async function checkLedgerSources(page,table,start,expected,view){
      [...menu.querySelectorAll("a")].every(a=>a.getBoundingClientRect().right<=innerWidth+1));
    assert.ok(fits,"Master directory fits the staff viewport at "+width);
    if(process.env.JUPITER_MASTER_PREVIEW_DIR)await page.screenshot({path:path.join(process.env.JUPITER_MASTER_PREVIEW_DIR,"master-settings-"+width+".png")});
-   await directory.getByRole("searchbox").fill("Payment");
-   assert.ok(await directory.locator('a[href="/settings/payments"]').isVisible());
-   assert.equal(await directory.locator('a[href="/settings/invoice-brand"]').count(),0);
+   // Searching "Payment" also matches the shared Billing & Payments group.
+   // Use the precise item name to verify unrelated entries are filtered out.
+   const invoiceBrand=directory.locator('a[href="/settings/invoice-brand"]');
+   await invoiceBrand.waitFor();
+   const searchbox=directory.getByRole("searchbox");
+   const payment=directory.locator('a[href="/settings/payments"]');
+   const paymentLabel=await payment.evaluate(a=>Array.from(a.childNodes).filter(node=>node.nodeType===Node.TEXT_NODE).map(node=>node.textContent).join("").trim());
+   assert.ok(paymentLabel);
+   await searchbox.evaluate((input,value)=>{
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(input,value);
+    input.dispatchEvent(new Event("input",{bubbles:true}));
+   },paymentLabel);
+   await directory.locator(".erp-search-button").evaluate(button=>button.click());
+   await invoiceBrand.waitFor({state:"detached"});
+   assert.ok(await payment.isVisible());
+   // Keep the same tenant-local Super Admin role and wildcard permissions:
+   // neither is a substitute for verified platform ownership.
+   await page.goto(masterUrl+"&master-access=tenant-admin");
+   await directory.locator('a[href="/settings/payments"]').waitFor();
+   await directory.locator('a[href="/settings/nocode-studio?tab=theme"]').waitFor();
+   await directory.locator('a[href="/settings/nocode-studio?tab=text"]').waitFor();
+   assert.equal(await directory.locator('a[href="/settings/nocode-studio"],a[href="/settings/nocode-studio?tab=menu"],a[href="/settings/software-subscription"]').count(),0);
   }
+  console.log("PASS Master Settings Brand Shell: verified platform owner sees No-Code Studio, tenant Super Admin sees only scoped Theme and UI dictionary.");
   await page.goto(origin+"/?page=configuration&category=package&menu=published");
   const packagePanel=page.locator('[data-master-section="/configuration/package"]');
   await packagePanel.locator("table tbody tr").first().waitFor();
@@ -155,7 +176,7 @@ async function checkLedgerSources(page,table,start,expected,view){
   const selectedMaster=page.locator('.j-sidebar a[aria-current="page"][href="/settings/master"]');
   await selectedMaster.scrollIntoViewIfNeeded();
   assert.ok(await selectedMaster.isVisible());
-  assert.ok(await page.locator('.master-workspace-home[href="/settings/master"]').isVisible());
+  await page.locator('.master-workspace-home[href="/settings/master"]').waitFor();
   if(process.env.JUPITER_MASTER_PREVIEW_DIR)await page.screenshot({path:path.join(process.env.JUPITER_MASTER_PREVIEW_DIR,"master-settings-package-1440.png")});
   await page.route("**/api/customer-documents/*/photo",route=>route.request().url().endsWith("/2/photo")?route.fulfill({status:404,body:""}):route.fulfill({contentType:"image/svg+xml",body:'<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><circle cx="12" cy="12" r="12" fill="#247"/></svg>'}));
   await page.setViewportSize({width:1600,height:760});

@@ -72,6 +72,16 @@ if(operationalColumns&&search.get('permissions')==='no-studio-tools')rootData.st
 if(readOnlyMonitoring)Object.assign(rootData,{sessionRole:'staff',sessionPermissions:['customers.view'],assignedRoleNames:['Monitoring'],staffName:'Observer'});
 if(hiddenBillingMonitoring)Object.assign(rootData,{sessionRole:'staff',sessionPermissions:['customers.view','customers.update','network.mikrotik.manage','network.nms.view','network.olt.view','btrc.accounting.view','billing.view','payments.view','payments.create'],assignedRoleNames:['Staff'],staffName:'Staff'});
 if(savedState)Object.assign(rootData,{sessionRole:savedState.actor.role,sessionPermissions:savedState.actor.permissions});
+if(page==='master'){
+ // The visual fixture does not execute the root loader. Model its verified
+ // installation ownership separately from the session's role/permissions.
+ const masterAccess=search.get('master-access');
+ Object.assign(rootData,{
+  platformOwner:masterAccess==='platform-owner',
+  delegatedStudio:false,
+  tenantStudioTools:masterAccess==='tenant-admin',
+ });
+}
 const publishedMenuScenario=search.get('menu')==='published';
 if(search.has('published')||savedState||publishedMenuScenario){
  const catalog=__r('app/lib/ui-catalog.ts'),config=catalog.defaultUi();
