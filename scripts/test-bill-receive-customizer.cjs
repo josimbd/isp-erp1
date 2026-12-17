@@ -46,7 +46,11 @@ async function main(){
   const sidebar=compile('app/lib/sidebar-menu.ts');
   const store=compile('app/lib/sidebar-store.server.ts',{'./sidebar-menu':sidebar,'./ui-catalog':catalog,'./installation-identity.server':{installationTenant:async()=> 'bill-receive-fixture'}});
   const service=compile('app/lib/ui-settings.server.ts',{'./sidebar-menu':sidebar,'./sidebar-store.server':store,'./auth.server':auth,'./ui-navigation':{mikrotikMenuItems:[]},'./ui-catalog':catalog,
-    './ui-contract':contract,'./bill-receive-design':bill});
+    './ui-contract':contract,'./bill-receive-design':bill,
+    // This customizer actor has no customers.view permission; the sidebar's
+    // Client Status grant must not be looked up during this unrelated test.
+    './list-layout.server':{readListLayout:()=>assert.fail('Unexpected Client Status policy read')},
+    './ui-table.server':{tableSettings:()=>assert.fail('Unexpected Client table settings read')}});
   const save=(id,op,config,base=null,version=0,origin='https://erp.example',restore)=> service.persist({DB},new Request('https://erp.example/api/ui-settings',
     {method:'POST',headers:{'x-test-actor':id,'content-type':'application/json',origin},body:JSON.stringify({op,config,base,version,restore,requestId:crypto.randomUUID()})}));
   contract.validateUi(defaults);
