@@ -17,7 +17,7 @@ export function isMasterSettingsLocation(path: string, search: string, directory
     (params.has("surface") && !!tools?.some(tool => tool.href === path &&
       (!tool.preview || params.get("studio") === "configure")));
 }
-type Section = { item: UiNavItem; href: string; parents: string };
+type Section = { item: UiNavItem; href: string; parents: string; aliases?: readonly string[] };
 
 function directorySections(menu: UiNavItem[], language: "en" | "bn", parents = ""): Section[] {
   return menu.flatMap(item => {
@@ -68,12 +68,13 @@ export function MasterSettingsWorkspace({ menu, enabled, children }: {
   const has=(key:string)=>permissions.includes("*")||permissions.includes(key);
   const tabs=shell?.paymentTabs;
   const hasRow=(href:string)=>rows.some(row=>settingsPath(row.href)===href);
-  const add=(href:string,title:string,show:boolean|undefined,parent?:string)=>{
+  const add=(href:string,title:string,show:boolean|undefined,parent?:string,aliases?:readonly string[])=>{
     if(!show||!settings.visible(href)||parent&&!hasRow(parent)||rows.some(row=>row.href===href))return;
-    rows.push({href,parents:"",item:{key:"master:"+href,routeKey:null,icon:"link",label:label(title),visible:true,children:[]}});
+    rows.push({href,parents:"",aliases,item:{key:"master:"+href,routeKey:null,icon:"link",label:label(title),visible:true,children:[]}});
   };
   add("/network/collector","Vendor MIB",shell?.vendorMib);
-  add("/settings/payments/bkash-paybill-v14","bKash PayBill v1.4",tabs?.mfs,"/settings/payments");
+  add("/settings/payments/bkash-paybill-v14","bKash PayBill v1.4 Setup",tabs?.mfs,"/settings/payments",
+    ["bKash PayBill Outbound API","bKash Pay Bill","বিকাশ পে বিল","বিকাশ পেবিল"]);
   add("/settings/payments?tab=mfs","MFS SMS",tabs?.mfs,"/settings/payments");
   add("/billing/payment-settlements","Payment Settlements",tabs?.settlements);
   add("/settings/software-subscription#license-manager","License Manager",shell?.licenseManager,"/settings/software-subscription");
@@ -105,8 +106,8 @@ export function MasterSettingsWorkspace({ menu, enabled, children }: {
   const atHome = path === home;
   const expanded = disclosure?.at === location.key ? disclosure.open : atHome;
   const needle = query.trim().toLocaleLowerCase();
-  const groups = groupMasterRows(rows).map(group=>({...group,rows:group.rows.filter(({item,parents})=>
-    [group.en,group.bn,item.label.en,item.label.bn,parents].some(value=>value.toLocaleLowerCase().includes(needle)))})).filter(group=>group.rows.length);
+  const groups = groupMasterRows(rows).map(group=>({...group,rows:group.rows.filter(({item,parents,aliases})=>
+    [group.en,group.bn,item.label.en,item.label.bn,parents,...(aliases??[])].some(value=>value.toLocaleLowerCase().includes(needle)))})).filter(group=>group.rows.length);
   function setOpen(open: boolean) {
     setDisclosure({at: location.key, open});
     setQuery("");
