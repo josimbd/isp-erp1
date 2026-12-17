@@ -18,10 +18,18 @@ function useTableQuery(){return React.useSyncExternalStore(listenTable,()=>table
 function setTableQuery(params){const next=new URLSearchParams(params);if(!window.__previewPage&&requestedPage)next.set('page',requestedPage);tableQuery='?'+next.toString();try{history.replaceState(history.state,'',tableQuery)}catch{}for(const cb of tableListeners)cb()}
 function fixturePresence(row){const age=Date.now()-Date.parse(row.last_checked_at);return age>=0&&age<=300000&&["online","offline"].includes(row.connection_status)?row.connection_status:"unknown"}
 function fixtureRouteData(data,query){
- if(page==='daily'&&search.has('collection-staff')){
-  const params=new URLSearchParams(query);
-  return {...data,collectionTab:params.get('tab')||'collected',q:params.get('q')||'',
-   receivedBy:params.getAll('received_by'),approvedBy:params.getAll('approved_by'),entryBy:params.getAll('entry_by')};
+ if(page==='daily'){
+  const p=new URLSearchParams(query),tab=p.get('tab');
+  // Every collection tab receives the same role-filter parameters from its loader.
+  if(search.has('collection-staff'))data={...data,collectionTab:tab||'collected',q:p.get('q')||'',
+   receivedBy:p.getAll('received_by'),approvedBy:p.getAll('approved_by'),entryBy:p.getAll('entry_by')};
+  if(tab==='paybill'||tab==='webhook'){
+   const rows=(tab==='paybill'?data.providerHistory||[]:[]).map(row=>({...row,channel:'paybill',kind:row.status?'unmatched':'payment',
+     payment_status:row.status||'completed',transaction_reference:row.transaction_reference||row.reference,client_code:row.client_code||row.entered_customer_code}));
+   return {...data,collectionTab:tab,providerCanPrint:true,provider:{rows,total:rows.length,page:1,pages:1,limit:25,
+    filters:{},options:{methods:[{id:'bkash',name:'bkash'}],pops:[{id:1,name:'Fixture POP'}],resellers:[{id:2,name:'Fixture Reseller'}],staff:[{id:3,name:'Fixture Staff'}]},
+    stats:{amount:rows.reduce((sum,row)=>sum+row.amount,0),completed:rows.filter(row=>!row.status).reduce((sum,row)=>sum+row.amount,0),attention:rows.filter(row=>row.status).reduce((sum,row)=>sum+row.amount,0)}}};
+  }
  }
  if(operationalColumns){
   // Simulate two Inspector visibility updates followed by a new published layout revision.
@@ -314,7 +322,7 @@ const Router={
    setTableQuery(params);
   }
  }},children),
- useLoaderData:()=>React.useContext(DataContext),useParams:()=>page==='router-settings'?{module:'mikrotik'}:{},useOutletContext:()=>({dashboardTitle:"Dashboard",roleLabel:"Administrator"}),useActionData:()=>undefined,useRouteLoaderData:()=>rootData,useLocation:()=>routeLocation,useSearchParams:()=>[new URLSearchParams(useTableQuery()),setTableQuery],useNavigate:()=>()=>{},useNavigation:()=>({state:'idle'}),useRevalidator:useFixtureRevalidator,useRouteError:()=>null,isRouteErrorResponse:()=>false,
+ useLoaderData:()=>React.useContext(DataContext),useParams:()=>page==='router-settings'?{module:'mikrotik'}:{},useOutletContext:()=>({dashboardTitle:"Dashboard",roleLabel:"Administrator"}),useActionData:()=>undefined,useRouteLoaderData:()=>rootData,useLocation:()=>routeLocation,useSearchParams:()=>[new URLSearchParams(useTableQuery()),setTableQuery],useNavigate:()=>to=>{if(page==='daily'&&typeof to==='string'&&to.startsWith('/billing/collections')){const next=new URL(to,'https://fixture.invalid').searchParams;for(const flag of ['collection-staff','provider-history','history-dictionary','theme','language'])if(search.has(flag))next.set(flag,search.get(flag));setTableQuery(next)}},useNavigation:()=>({state:'idle'}),useRevalidator:useFixtureRevalidator,useRouteError:()=>null,isRouteErrorResponse:()=>false,
  Outlet:()=>{const q=useTableQuery(),{revision}=useFixtureRevalidator();const data=React.useMemo(()=>fixtureRouteData(routeData,q),[q,revision]);return React.createElement(DataContext.Provider,{value:data},React.createElement(Route))},
  Meta:()=>React.createElement('title',null,'JupiterBD — local UI fixture'),Links:()=>React.createElement('style',{'data-fixture-styles':true},styleText),Scripts:()=>null,ScrollRestoration:()=>null,
  useFetcher:()=>{
@@ -443,8 +451,7 @@ if(search.get('collection-review')==='1'){
 if(search.get('provider-history')==='1'){
  daily.canReviewUnmatched=true;
  daily.providerHistory=[{id:111,payment_date:'2026-11-20',payment_method:'bkash',reference:'FIXTURE-PAYBILL-001',
-   verification_source:'provider-server-verify:inquiry',settlement_status:'auto_settled',client_code:'F-01',customer_name:'Fixture Customer',amount:500}];
- daily.unmatchedHistory=[{id:112,payment_date:'2026-11-20',payment_method:'nagad',transaction_reference:'FIXTURE-UNMATCHED',
+   verification_source:'provider-server-verify:inquiry',settlement_status:'auto_settled',client_code:'F-01',customer_name:'Fixture Customer',amount:500,payer_phone:'••••5678'},{id:112,payment_date:'2026-11-20',payment_method:'nagad',transaction_reference:'FIXTURE-UNMATCHED',
    entered_customer_code:'F-02',amount:200,status:'unmatched'}];
 }
 if(search.get('history-dictionary')==='1'){

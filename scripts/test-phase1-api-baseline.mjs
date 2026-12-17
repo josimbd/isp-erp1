@@ -21,6 +21,51 @@ const approvedFiles=[approvedChange.path,"docs/mikrotik-pppoe-installer-freeze.j
 const approvedBoundary="phase1-additional-oracle-publisher";
 const approvalKeys=["id","status","owner_reply","owner_warning","owner_approval","reason","previous_baseline","affected_boundaries","affected_files","approved_change","acceptance_evidence"].sort();
 
+
+// Candidate-only literal day display, explicitly approved on 2026-12-16.
+const timerApproval={
+  "id": "owner-20261216-timer-literal-day-display",
+  "status": "approved-pending-live-confirmation",
+  "owner_warning": "Sentinel_6d2714d114548191967e9e9df3ced7a5",
+  "owner_approval": "Sentinel_809026d714208191b1c7d83040efe7a3",
+  "reason": "Literal day suffix and full clock only; preserve canonical accessibility label, clock, switch, row geometry and strict historical guards.",
+  "previous_baseline": "d9700686978a56f59d04cb6ab2ef107ad2470b18; historical owner-confirmed 2044cc42f499555cc7bee646e24a92b6d878ce38 remains immutable.",
+  "affected_boundaries": [
+    "phase1-additional-timer-display",
+    "connection-control-browser-regressions"
+  ],
+  "affected_files": [
+    "app/components/connection-duration.tsx",
+    "scripts/test-connection-duration-clock.mjs",
+    "scripts/test-client-roster-browser.cjs",
+    "docs/mikrotik-pppoe-installer-freeze.json",
+    "scripts/test-phase1-api-baseline.mjs"
+  ],
+  "approved_changes": [
+    {
+      "path": "app/components/connection-duration.tsx",
+      "baseline_sha256": "35674aed6c998a97fcc521d8b7d0b5a7348dabd4600e17922baa103fd75caf4c",
+      "candidate_sha256": "c8e0ff6d7ea5a5d9f249801f5be5f80aa7d50a73128aa66404fc57d285b98372"
+    },
+    {
+      "path": "scripts/test-connection-duration-clock.mjs",
+      "baseline_sha256": "712864decc1d91e6d880c64ecc4929a285c738670e467484d6eb8bf3c126ee36",
+      "candidate_sha256": "9bbb73f097a2e55e9125df36c86b07fb82f2ef0147b5287acba1d5d88474726d"
+    }
+  ],
+  "acceptance_evidence": "Synthetic Chromium visual/equivalence check of the candidate renderer at 360–1904 CSS px in light/dark; exact 1-day and 125-day formats fit the existing 44/48/52/56/96px switch fixtures. Oracle qualification and new post-live owner acceptance remain pending."
+};
+function verifyTimerApproval(value){
+  const timerPaths=timerApproval.approved_changes.map(change=>change.path);
+  const records=value.owner_unfreeze_records.filter(record=>record&&(
+    record.id===timerApproval.id||record.affected_boundaries?.includes(timerApproval.affected_boundaries[0])||
+    (Array.isArray(record.approved_changes)&&record.approved_changes.some(change=>timerPaths.includes(change?.path)))||
+    timerPaths.includes(record.approved_change?.path)
+  ));
+  assert.equal(records.length,1,"Exactly one scoped timer display approval is required");
+  assert.deepEqual(records[0],timerApproval,"Timer display exception exceeds the exact owner-approved scope");
+}
+
 function verify(value,read){
   const accepted=value.owner_confirmed_baseline;
   assert.equal(accepted?.confirmed_live_commit,"2044cc42f499555cc7bee646e24a92b6d878ce38");
@@ -46,10 +91,13 @@ function verify(value,read){
   assert.deepEqual(record.approved_change,approvedChange,"Publisher exception exceeds the exact owner-approved candidate");
   for(const field of ["owner_warning","owner_approval","reason","previous_baseline","acceptance_evidence"])
     assert.ok(typeof record[field]==="string"&&record[field].trim().length>0,`Missing publisher approval audit field: ${field}`);
+  verifyTimerApproval(value);
   for(const entry of accepted.additional_frozen_files){
     const publisher=entry.path===approvedChange.path;
     if(publisher)assert.equal(entry.sha256,approvedChange.baseline_sha256,"Historical publisher baseline changed");
-    const expected=publisher?approvedChange.candidate_sha256:entry.sha256;
+    const timer=timerApproval.approved_changes.find(change=>change.path===entry.path);
+    if(timer)assert.equal(entry.sha256,timer.baseline_sha256,"Historical timer display baseline changed");
+    const expected=publisher?approvedChange.candidate_sha256:timer?.candidate_sha256??entry.sha256;
     assert.equal(hash(read(entry.path).replace(/\r\n/g,"\n")),expected,`Owner-locked Phase 1 baseline changed: ${entry.path}`);
   }
 }
@@ -87,5 +135,19 @@ for(const entry of manifest.owner_confirmed_baseline.additional_frozen_files)
   reject(()=>{},path=>read(path)+(path===entry.path?"\n# unapproved drift\n":""));
 reject(value=>{approval(value).approved_change.candidate_sha256=hash(read(approvedChange.path)+"\n# unapproved drift\n");},
   path=>read(path)+(path===approvedChange.path?"\n# unapproved drift\n":""));
+const timerRecord=value=>value.owner_unfreeze_records.find(record=>record.id===timerApproval.id);
+reject(value=>{value.owner_unfreeze_records=value.owner_unfreeze_records.filter(record=>record.id!==timerApproval.id);});
+reject(value=>{value.owner_unfreeze_records.push(structuredClone(timerRecord(value)));});
+reject(value=>{value.owner_unfreeze_records.push({id:"unapproved-timer",approved_changes:[timerApproval.approved_changes[0]]});});
+reject(value=>{timerRecord(value).affected_files.push("app/lib/connection-duration.ts");});
+reject(value=>{timerRecord(value).affected_boundaries.push("another-boundary");});
+reject(value=>{timerRecord(value).owner_warning="unrelated-approval";});
+reject(value=>{timerRecord(value).status="accepted-live";});
+for(const [index,change] of timerApproval.approved_changes.entries()){
+  reject(value=>{timerRecord(value).approved_changes[index].path="app/lib/connection-duration.ts";});
+  reject(value=>{timerRecord(value).approved_changes[index].baseline_sha256="0".repeat(64);});
+  reject(value=>{timerRecord(value).approved_changes[index].candidate_sha256=hash(read(change.path)+"\n# unapproved timer drift\n");},
+    path=>read(path)+(path===change.path?"\n# unapproved timer drift\n":""));
+}
 verify(manifest,path=>read(path).replace(/\r\n/g,"\n").replace(/\n/g,"\r\n"));
-console.log(`PASS Phase 1 owner-confirmed 2044cc4 baseline: 67 canonical boundaries retained, 13 additional files unchanged, one exact publisher candidate expressly approved; ${rejected} rejection fixtures and CRLF checkout passed. New post-live lifetime acceptance remains pending.`);
+console.log(`PASS Phase 1 owner-confirmed 2044cc4 baseline: 67 canonical boundaries retained, 11 additional files unchanged, one exact publisher candidate and two exact timer display/test candidates expressly approved; ${rejected} rejection fixtures and CRLF checkout passed. New post-live lifetime acceptance remains pending.`);

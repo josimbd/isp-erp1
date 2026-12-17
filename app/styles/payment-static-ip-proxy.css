@@ -1,0 +1,49 @@
+.payment-proxy-page {
+ --ppx-border:var(--erp-border,var(--color-border,#dbe4ed));
+ --ppx-surface:var(--erp-surface,var(--bg-surface,#fff));
+ --ppx-ink:var(--erp-text,var(--color-text-main,#172334));
+ --ppx-main:var(--erp-primary,var(--color-primary,#0088cc));
+ display:grid; gap:12px; width:100%; max-width:74rem; min-width:0; padding:clamp(8px,2vw,16px);
+ color:var(--ppx-ink); box-sizing:border-box
+}
+.j-shell[data-theme="dark"] .payment-proxy-page {
+ --ppx-border:var(--erp-border,var(--color-border,#405065));
+ --ppx-surface:var(--erp-surface,var(--bg-surface,#172334));
+ --ppx-ink:var(--erp-text,var(--color-text-main,#e2e8f0))
+}
+.payment-proxy-page a {color:var(--ppx-main)}
+.payment-proxy-page h1,.payment-proxy-page h2,.payment-proxy-page p,.payment-proxy-page dl,.payment-proxy-page dd {margin:0}
+.payment-proxy-page h1 {font-size:1.25rem}
+.payment-proxy-page h2 {font-size:1.05rem}
+.payment-proxy-page .ppx-card {display:grid; align-content:start; gap:10px; min-width:0; padding:14px; border:1px solid var(--ppx-border); border-radius:var(--radius-card,10px); background:var(--ppx-surface)}
+.payment-proxy-page .ppx-grid {display:grid; gap:12px; grid-template-columns:1fr}
+.payment-proxy-page .ppx-inline {display:flex; flex-wrap:wrap; align-items:center; gap:8px; min-width:0}
+.payment-proxy-page .ppx-fields,.payment-proxy-page .ppx-fields > label:not(.ppx-switch),.payment-proxy-page .ppx-token {display:grid; align-content:start; gap:6px; min-width:0}
+.payment-proxy-page .ppx-switch {display:flex; align-items:center; gap:7px}
+.payment-proxy-page input[type="checkbox"] {accent-color:var(--ppx-main)}
+.payment-proxy-page :is(button,select,input:not([type="checkbox"])) {
+ box-sizing:border-box; min-width:0; max-width:100%; min-height:34px; padding:6px 9px; border:1px solid var(--ppx-border); border-radius:6px;
+ background:var(--ppx-surface); color:inherit; font:inherit; overflow-wrap:anywhere
+}
+.payment-proxy-page button {justify-self:start; cursor:pointer}
+.payment-proxy-page button:disabled {opacity:.6;cursor:wait}
+.payment-proxy-page button.ppx-primary {color:white;background:var(--ppx-main);border-color:var(--ppx-main)}
+.payment-proxy-page #ppx-timeout {justify-self:start; width:min(100%,10rem)}
+.payment-proxy-page .ppx-badge {border:1px solid currentColor; border-radius:1em; padding:2px 8px; font-size:.88em}
+.payment-proxy-page .ppx-badge[data-health="online"] {color:#15803d}
+.payment-proxy-page .ppx-badge[data-health="offline"],.payment-proxy-page .ppx-error {color:#b42318}
+.j-shell[data-theme="dark"] .payment-proxy-page .ppx-badge[data-health="online"] {color:#86efac}
+.j-shell[data-theme="dark"] .payment-proxy-page :is(.ppx-badge[data-health="offline"],.ppx-error) {color:#fda4af}
+.payment-proxy-page dl {display:grid; gap:7px; overflow-wrap:anywhere}
+.payment-proxy-page dl > div {display:flex; flex-wrap:wrap; gap:6px}
+.payment-proxy-page dt {font-weight:600}
+@media (min-width:850px) {.payment-proxy-page .ppx-grid {grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+.ppx-workspace-navigation {
+ display:flex; flex-wrap:wrap; margin-block:0 8px
+}
+.ppx-workspace-navigation a {
+ display:inline-flex; align-items:center; padding:6px 10px; min-height:32px; box-sizing:border-box;
+ color:var(--erp-primary,var(--color-primary,#0088cc)); background:var(--erp-surface,var(--bg-surface,#fff));
+ border:1px solid var(--erp-border,var(--color-border,#dbe4ed)); border-radius:var(--radius-card,8px)
+}

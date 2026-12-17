@@ -3,8 +3,10 @@ import {networkMenu,menuAliases,menuNodes,type MenuAliases} from "./sidebar-menu
 import {sidebarTenant,menuState,readMenu,draftMenuWrite,revisionMenuWrite,revisionNavigation} from "./sidebar-store.server";
 import type {PaymentPolicyEnv} from "./payment-tenant-policy.server";
 import {getStaffSession,hasPermission,isSameOrigin,type AuthEnv,type StaffSession} from "./auth.server";
-import {mikrotikMenuItems,networkSections,clientMonitoringLink,canVisitClientMonitoring} from "./ui-navigation";
+import {mikrotikMenuItems,networkSections,clientMonitoringLink,canVisitClientMonitoring,inactivePendingClientsLink} from "./ui-navigation";
 import {destinations,routeKey as pathKey,label,defaultMenu,defaultMenuAliases,defaultUi,capability,type StaffUi} from "./ui-catalog";
+import {listActionGranted,readListLayout} from "./list-layout.server";
+import {mergeTable,tableSettings} from "./ui-table.server";
 import {safeBillReceiveDesign} from "./bill-receive-design";
 import {validateUi} from "./ui-contract";
 import type {UiConfig,UiNavItem} from "./ui-types";
@@ -50,10 +52,18 @@ export async function staffProjection(db:D1Database,staff:StaffSession,{revision
  });
  const managed=new Set(entries.map(r=>r.permission_key));
  const allowed=(kind:string,key:string)=>!managed.has(capability(kind,key))||hasPermission(staff,capability(kind,key));
+ // The menu itself would disclose a saved Billing Status category. Match the
+ // roster loader's existing c22 filter grant, and fail closed only for this entry.
+ const canUseInactivePending=hasPermission(staff,"customers.view") && await Promise.all([
+   readListLayout(db,"clients"),tableSettings(db,"clients")
+ ]).then(([layout,table])=>mergeTable(db,"clients",layout,table)).then(layout=>
+   layout.items.some(item=>item.id==="c22"&&item.enabled)&&listActionGranted(staff,layout,"c22")
+ ).catch(()=>false);
  const mayVisit=(key:string|null)=>{
    if(!key)return false;
    const path=destinations[key]?.path;
    if(!path||hiddenRoutes.has(path))return false;
+   if(path===inactivePendingClientsLink.to&&!canUseInactivePending)return false;
    if(path===clientMonitoringLink.to&&!canVisitClientMonitoring(staff.role,staff.permissions))return false;
    if(path==="/settings/nocode-studio")return true;
    if(path==="/network/collector/ubuntu")return staff.role==="super_admin";

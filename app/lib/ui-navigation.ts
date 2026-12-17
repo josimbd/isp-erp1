@@ -10,6 +10,7 @@ export const mikrotikDestinations = [
 export const mikrotikMenuItems=mikrotikDestinations.filter(link=>"catalogIndex" in link);
 
 type NetworkLink = {key:string;to:string;label:string;bn:string};
+export const inactivePendingClientsLink:NetworkLink={key:"nav0.1.inactive-pending",to:"/customers/inactive-pending",label:"Pending & Inactive List",bn:"অপেক্ষমাণ ও নিষ্ক্রিয় গ্রাহক তালিকা"};
 export const clientMonitoringLink:NetworkLink={key:"nav0.4.3",to:"/network/online-clients",label:"Client Monitoring List",bn:"গ্রাহক মনিটরিং তালিকা"};
 // The Worker requires network.view and the page loader also checks client access.
 export function canVisitClientMonitoring(role:string|null|undefined,permissions:readonly string[]){
@@ -67,7 +68,8 @@ export const navGroups: { title: string; items: NavItem[] }[] = [
       { to: "/customers/left", label: "Left Client" },
       { to: "/customers/scheduler", label: "Scheduler" },
       { to: "/customers/change-requests", label: "Change Request" },
-      { to: "/modules/client-portal-manage", label: "Portal Manage" }
+      { to: "/modules/client-portal-manage", label: "Portal Manage" },
+      { to:inactivePendingClientsLink.to,label:inactivePendingClientsLink.label,bn:inactivePendingClientsLink.bn,menuKey:inactivePendingClientsLink.key,end:true }
     ] },
     { to: "/billing/list", label: "Billing", icon: "৳", children: [
       { to: "/billing/list", label: "Billing List" },

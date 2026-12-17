@@ -14,7 +14,9 @@ import re
 import secrets
 import shutil
 import socket
+import stat
 import sqlite3
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -35,6 +37,22 @@ LIFECYCLE = ("create", "start", "stop", "remove")
 SLOTS = {f"jupiter-slot-{profile}-{op}.service": (profile, op)
          for profile in PROFILES for op in LIFECYCLE}
 SYSTEMCTL = "/usr/bin/systemctl"
+PAYMENT_PROXY_UNIT = "jupiter-collector-payment-proxy-install.service"
+PAYMENT_PROXY_OP = "payment-proxy-install"
+PAYMENT_PROXY_POLICY = "payment-proxy.json"
+NGINX = "/usr/sbin/nginx"
+NGINX_ROOT = Path("/etc/nginx")
+PROXY_FILE = "jupiter-payment-proxy"
+PROXY_MARKER = "# Managed by JupiterBD isolated payment proxy v1"
+PROXY_KEY = "/_jupiter/payment-proxy/health"
+PROXY_EGRESS = "/_jupiter/payment-proxy/egress"
+HOST_NAME = re.compile(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{1,62}\Z")
+SAFE_PATH = re.compile(r"/[a-zA-Z0-9_./-]+\Z")
+PATH_PART = re.compile(r"[a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,63}\Z")
+NGINX_HEADER = re.compile(r"[A-Za-z0-9-]{1,40}\Z")
+# Relay only checkout credentials and metadata, never generic identity headers.
+PROXY_HEADERS = {"accept", "content-type", "authorization", "x-app-key", "username",
+                 "password", "x-km-api-version", "x-km-client-type", "x-km-ip-v4", "x-km-ip-v6", "x-km-client-id"}
 HEX = re.compile(r"[a-f0-9]{64}\Z")
 NETWORK = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,62}\Z")
 POLKIT = Path("/etc/polkit-1/rules.d/69-jupiter-collector-node.rules")
@@ -165,11 +183,316 @@ def rules():
     verbs = {unit:["start","stop","restart"] for unit in SERVICES.values()}
     verbs.update({unit:["start"] for unit in SLOTS})
     verbs.update({unit:["start"] for unit in VAULT.values()})
+    verbs[PAYMENT_PROXY_UNIT] = ["start"]
     return ('// ' + MARKER + '\npolkit.addRule(function(action, subject) {\n'
             + '  if (action.id !== "org.freedesktop.systemd1.manage-units" || subject.user !== ' + json.dumps(USER) + ') return;\n'
             + '  var allowed = ' + json.dumps(verbs, sort_keys=True) + ';\n'
             + '  var key = action.lookup("unit");\n'
             + '  if (Object.prototype.hasOwnProperty.call(allowed,key) && allowed[key].indexOf(action.lookup("verb")) >= 0) return polkit.Result.YES;\n});\n')
+
+
+def payment_proxy_unit():
+    return (f"{MARKER}\n[Unit]\nDescription=Install the isolated ERP payment proxy\n"
+            "[Service]\nType=oneshot\nTimeoutStartSec=50\nUMask=0077\n"
+            "PrivateTmp=yes\nProtectHome=yes\nProtectSystem=strict\n"
+            "ProtectKernelTunables=yes\nProtectKernelModules=yes\n"
+            "RuntimeDirectory=jupiter-collector-payment-proxy\nRuntimeDirectoryMode=0700\n"
+            "ReadWritePaths=/etc/nginx/sites-available /etc/nginx/sites-enabled /run /var/log/nginx\n"
+            f"ExecStart=/usr/bin/python3 -I -B {APP}/node.py --install-payment-proxy\n")
+
+
+def payment_proxy_ready(policy):
+    path = ETC / PAYMENT_PROXY_POLICY
+    try:
+        cfg = path.lstat()
+        return (policy.get("allow_payment_proxy") is True and cfg.st_uid == 0
+                and stat.S_ISREG(cfg.st_mode) and cfg.st_mode & 0o077 == 0
+                and (UNITS / PAYMENT_PROXY_UNIT).is_file() and Path(NGINX).is_file())
+    except OSError:
+        return False
+
+
+def proxy_hostname(value):
+    if not isinstance(value, str) or len(value) > 253 or not HOST_NAME.fullmatch(value):
+        raise ValueError("Expected a configured TLS DNS name")
+    if value.rsplit(".", 1)[1] in {"localhost", "internal", "local", "invalid", "test"}:
+        raise ValueError("A non-local TLS DNS name is required")
+    return value
+
+
+def payment_proxy_policy(raw):
+    fields = {"listen_ip", "port", "server_name", "certificate", "certificate_key", "ca_bundle", "token", "gateways"}
+    if not isinstance(raw, dict) or not fields <= set(raw) or not set(raw) <= fields | {"egress"}:
+        raise ValueError("Invalid local payment proxy policy")
+    ip = ipaddress.ip_address(raw["listen_ip"])
+    if ip.is_unspecified or ip.is_multicast or ip.is_link_local or ip.is_loopback:
+        raise ValueError("Use a dedicated interface address")
+    if type(raw["port"]) is not int or not 1 <= raw["port"] <= 65535:
+        raise ValueError("Invalid bind port")
+    if not isinstance(raw["token"], str) or not HEX.fullmatch(raw["token"]):
+        raise ValueError("A 32-byte generated proxy token is required")
+    name = proxy_hostname(raw["server_name"])
+    for field in ("certificate", "certificate_key", "ca_bundle"):
+        value = raw[field]
+        if (not isinstance(value, str) or len(value) > 300 or not SAFE_PATH.fullmatch(value)
+                or not value.startswith("/etc/") or ".." in value.split("/") or "//" in value):
+            raise ValueError("Invalid TLS file path")
+    gateways = raw["gateways"]
+    if not isinstance(gateways, dict) or not gateways or not set(gateways).issubset({"bkash", "nagad"}):
+        raise ValueError("Unknown payment gateway profile")
+    for profile in gateways.values():
+        if not isinstance(profile, dict) or set(profile) != {"upstream_host", "routes", "headers"}:
+            raise ValueError("Invalid payment gateway profile")
+        if proxy_hostname(profile["upstream_host"]) == name:
+            raise ValueError("Gateway cannot resolve to the proxy origin")
+        headers = profile["headers"]
+        if (not isinstance(headers, list) or len(headers) > len(PROXY_HEADERS)
+                or any(not isinstance(h, str) or not NGINX_HEADER.fullmatch(h) or h.lower() not in PROXY_HEADERS for h in headers)
+                or len(set(h.lower() for h in headers)) != len(headers)):
+            raise ValueError("Unapproved payment header")
+        routes = profile["routes"]
+        if not isinstance(routes, list) or not 1 <= len(routes) <= 32:
+            raise ValueError("Payment profile must have a finite route allowlist")
+        known = set()
+        for route in routes:
+            if (not isinstance(route, dict) or set(route) != {"method", "path"}
+                    or route["method"] not in ("GET", "POST") or not isinstance(route["path"], str)
+                    or len(route["path"]) > 256 or not route["path"].startswith("/")):
+                raise ValueError("Invalid payment route")
+            parts = route["path"][1:].split("/")
+            if any(not PATH_PART.fullmatch(p) and not (p == ":id" and i == len(parts)-1)
+                   for i, p in enumerate(parts)) or route["path"] in known:
+                raise ValueError("Only literal payment paths and one terminal opaque ID are accepted")
+            known.add(route["path"])
+        for path in known:
+            if path.endswith("/:id") and any(p != path and p.rpartition("/")[0] == path.rpartition("/")[0] for p in known):
+                raise ValueError("Ambiguous payment route")
+    if "egress" in raw:
+        egress = raw["egress"]
+        if (not isinstance(egress, dict) or set(egress) != {"host", "path", "source_ip"}
+                or not isinstance(egress["path"], str) or len(egress["path"]) > 160
+                or not egress["path"].startswith("/")
+                or any(not PATH_PART.fullmatch(p) for p in egress["path"][1:].split("/"))):
+            raise ValueError("Invalid external egress canary")
+        host = proxy_hostname(egress["host"])
+        source = ipaddress.ip_address(egress["source_ip"])
+        if (host == name or any(g["upstream_host"] == host for g in gateways.values())
+                or source.is_unspecified or source.is_multicast or source.is_link_local or source.is_loopback):
+            raise ValueError("Egress canary requires a distinct trusted authority and local source")
+    return raw
+
+
+def payment_proxy_revision(cfg):
+    return hashlib.sha256(json.dumps(cfg, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def payment_proxy_config(raw):
+    cfg = payment_proxy_policy(raw)
+    ip = ipaddress.ip_address(cfg["listen_ip"])
+    bind = (f"[{ip}]" if ip.version == 6 else str(ip)) + ":" + str(cfg["port"])
+    out = [
+        PROXY_MARKER, f"# listen: {bind}", "server {", f"  listen {bind} ssl;",
+        f'  server_name {cfg["server_name"]};',
+        f'  ssl_certificate {cfg["certificate"]};', f'  ssl_certificate_key {cfg["certificate_key"]};',
+        "  ssl_protocols TLSv1.2 TLSv1.3;",
+        "  access_log off;", "  error_log /dev/null crit;",
+        "  server_tokens off;", "  client_max_body_size 256k;",
+        '  if ($host != "' + cfg["server_name"] + '") { return 421; }',
+        # Local readiness deliberately does not assert the provider-visible egress IP.
+        f"  location = {PROXY_KEY} {{",
+        '    if ($request_method != GET) { return 405; }',
+        '    if ($http_x_proxy_secret != "' + cfg["token"] + '") { return 404; }',
+        '    default_type application/json;', '    add_header Cache-Control "no-store" always;',
+        f"    add_header X-Jupiter-Proxy-Revision {payment_proxy_revision(cfg)} always;",
+        """    return 200 '{"ready":true}';""", "  }",
+    ]
+    if "egress" in cfg:
+        egress = cfg["egress"]
+        source = ipaddress.ip_address(egress["source_ip"])
+        out.extend([
+            f'  location = {PROXY_EGRESS} {{',
+            f'    if ($request_uri != "{PROXY_EGRESS}") {{ return 404; }}',
+            '    if ($request_method != GET) { return 405; }',
+            '    if ($http_x_proxy_secret != "' + cfg["token"] + '") { return 404; }',
+            '    proxy_pass_request_headers off;',
+            '    proxy_pass_request_body off;',
+            '    proxy_set_header Content-Length "";',
+            f'    proxy_set_header Host {egress["host"]};',
+            f'    proxy_bind {source};',
+            '    proxy_ssl_server_name on;',
+            f'    proxy_ssl_name {egress["host"]};',
+            '    proxy_ssl_verify on;',
+            '    proxy_ssl_verify_depth 3;',
+            f'    proxy_ssl_trusted_certificate {cfg["ca_bundle"]};',
+            '    proxy_next_upstream off;',
+            '    proxy_redirect off;',
+            '    proxy_hide_header Set-Cookie;',
+            '    proxy_hide_header Cache-Control;',
+            '    add_header Cache-Control "no-store" always;',
+            '    proxy_connect_timeout 4s;',
+            '    proxy_read_timeout 5s;',
+            f'    proxy_pass https://{egress["host"]}{egress["path"]};',
+            '  }',
+        ])
+    for gateway, profile in sorted(cfg["gateways"].items()):
+        for route in profile["routes"]:
+            # Match the raw URL too. Nginx normalizes percent escapes and dot segments
+            # before choosing a location; no alternate spelling or query can bypass this check.
+            pattern = "/" + gateway + "/" + "/".join(
+                "[A-Za-z0-9_-]{1,128}" if part == ":id" else part.replace(".", "[.]")
+                for part in route["path"][1:].split("/")
+            )
+            out.extend([
+                f'  location ~ "^{pattern}$" {{',
+                f'    if ($request_uri !~ "^{pattern}$") {{ return 404; }}',
+                f'    if ($request_method != {route["method"]}) {{ return 405; }}',
+                '    if ($http_x_proxy_secret != "' + cfg["token"] + '") { return 404; }',
+                '    proxy_http_version 1.1;',
+                '    proxy_pass_request_headers off;',
+                '    proxy_set_header Connection "";',
+                f'    proxy_set_header Host {profile["upstream_host"]};',
+                '    proxy_ssl_server_name on;',
+                f'    proxy_ssl_name {profile["upstream_host"]};',
+                '    proxy_ssl_verify on;',
+                '    proxy_ssl_verify_depth 3;',
+                f'    proxy_ssl_trusted_certificate {cfg["ca_bundle"]};',
+                '    proxy_next_upstream off;',
+                '    proxy_redirect off;',
+                '    proxy_hide_header Set-Cookie;',
+                '    proxy_hide_header Cache-Control;',
+                '    add_header Cache-Control "no-store" always;',
+                '    proxy_connect_timeout 4s;',
+                '    proxy_read_timeout 30s;',
+            ])
+            if "egress" in cfg:
+                out.append(f'    proxy_bind {ipaddress.ip_address(cfg["egress"]["source_ip"])};')
+            for h in profile["headers"]:
+                out.append(f'    proxy_set_header {h} $http_{h.lower().replace("-", "_")};')
+            out += [f'    rewrite ^/{gateway}(/.*)$ $1 break;',
+                    f'    proxy_pass https://{profile["upstream_host"]};', "  }"]
+    return "\n".join(out + ["  location / { return 404; }", "}", ""])
+
+
+def proxy_directory_ok(path):
+    st = path.lstat()
+    return stat.S_ISDIR(st.st_mode) and st.st_uid == 0 and st.st_mode & 0o022 == 0
+
+
+def require_free_proxy_bind(cfg):
+    ip = ipaddress.ip_address(cfg["listen_ip"])
+    with socket.socket(socket.AF_INET6 if ip.version == 6 else socket.AF_INET, socket.SOCK_STREAM) as sock:
+        # Never share or commandeer an existing socket (including wildcard services).
+        if ip.version == 6:
+            sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+        sock.bind((str(ip), cfg["port"]))
+
+
+def confirm_payment_proxy_listener(cfg):
+    """A reload signal alone is not evidence that the proposed vhost is active."""
+    expected = payment_proxy_revision(cfg)
+    context = ssl.create_default_context(cafile=cfg["ca_bundle"])
+    request = (f"GET {PROXY_KEY} HTTP/1.1\r\nHost: {cfg['server_name']}\r\n"
+               f"X-Proxy-Secret: {cfg['token']}\r\nConnection: close\r\n\r\n").encode("ascii")
+    for attempt in range(3):
+        try:
+            with socket.create_connection((cfg["listen_ip"], cfg["port"]), timeout=1.5) as raw:
+                with context.wrap_socket(raw, server_hostname=cfg["server_name"]) as wrapped:
+                    wrapped.sendall(request)
+                    response = http.client.HTTPResponse(wrapped, method="GET")
+                    try:
+                        response.begin()
+                        body = response.read(1025)
+                        if (response.status == 200 and response.getheader("X-Jupiter-Proxy-Revision") == expected
+                                and len(body) <= 1024 and json.loads(body) == {"ready": True}):
+                            return
+                    finally:
+                        response.close()
+        except (OSError, ValueError, http.client.HTTPException):
+            pass
+        if attempt < 2:
+            time.sleep(0.25)
+    raise ValueError("Reloaded payment proxy listener did not verify")
+
+
+def apply_payment_proxy(cfg, root=NGINX_ROOT, run=command, write=atomic, require_free=require_free_proxy_bind,
+                        verify_listener=confirm_payment_proxy_listener):
+    # No rewrite of nginx.conf, package installation, edits to another vhost,
+    # or restart of unrelated services. Only our own managed file and symlink.
+    candidate = payment_proxy_config(cfg).encode()
+    available, enabled = root / "sites-available", root / "sites-enabled"
+    if not all(proxy_directory_ok(path) for path in (root, available, enabled)):
+        raise ValueError("Nginx sites directories were not safely provisioned")
+    site, link = available / PROXY_FILE, enabled / PROXY_FILE
+    previous = None
+    if os.path.lexists(site):
+        st = site.lstat()
+        if not stat.S_ISREG(st.st_mode) or st.st_uid or st.st_mode & 0o077 or st.st_size > 131072:
+            raise ValueError("Unmanaged proxy configuration exists")
+        previous = site.read_bytes()
+        if not previous.startswith((PROXY_MARKER + "\n").encode()):
+            raise ValueError("Unmanaged proxy configuration exists")
+    had_link = os.path.lexists(link)
+    if had_link and (not previous or not link.is_symlink() or os.readlink(link) != str(site)):
+        raise ValueError("Unmanaged enabled proxy site exists")
+    if had_link and previous.splitlines()[1:2] != candidate.splitlines()[1:2]:
+        raise ValueError("Binding changes require a separate host maintenance window")
+    if not had_link:
+        require_free(cfg)
+    touched = False
+    linked = False
+    reload_requested = False
+    try:
+        if previous != candidate:
+            touched = True
+            write(site, candidate, 0o600)
+        if not had_link:
+            link.symlink_to(site)
+            linked = True
+        # -T both runs the actual Nginx config test and shows which files are
+        # included. Do not publish or log this output; it may contain secrets.
+        verify = run([NGINX, "-T"], timeout=11)
+        if (verify.returncode or "[warn]" in verify.stderr or
+                f"# configuration file {link}:" not in verify.stdout.splitlines()):
+            raise ValueError("Nginx rejected the isolated proxy config")
+        reload_requested = True
+        if run([SYSTEMCTL, "reload", "nginx.service"], timeout=11).returncode:
+            raise ValueError("Nginx did not acknowledge the reload")
+        verify_listener(cfg)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        if linked:
+            link.unlink()
+        if touched:
+            if previous is None:
+                site.unlink(missing_ok=True)
+            else:
+                write(site, previous, 0o600)
+        if reload_requested:
+            # Restore previous configuration first; no application requests
+            # are replayed. Report failure even if Nginx accepted the restore.
+            run([SYSTEMCTL, "reload", "nginx.service"], timeout=11)
+        raise
+
+
+def install_payment_proxy():
+    if os.geteuid() != 0 or not proxy_directory_ok(ETC):
+        raise ValueError("Root provisioned payment proxy policy is required")
+    opts = ETC / "policy.json"
+    st = opts.lstat()
+    if not stat.S_ISREG(st.st_mode) or st.st_uid != 0 or st.st_mode & 0o022 or st.st_size > 32768:
+        raise ValueError("Collector opt-in policy is not root-managed")
+    policy = json.loads(opts.read_text())
+    if not payment_proxy_ready(policy):
+        raise ValueError("Payment proxy is not opted in on this host")
+    runtime = Path("/run/jupiter-collector-payment-proxy")
+    if not proxy_directory_ok(runtime):
+        raise ValueError("Use the isolated payment proxy systemd unit")
+    with (runtime / "install.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        p = ETC / PAYMENT_PROXY_POLICY
+        if p.stat().st_size > 32768:
+            raise ValueError("Payment proxy policy is too large")
+        cfg = payment_proxy_policy(json.loads(p.read_text()))
+        apply_payment_proxy(cfg)
 
 
 def install(cfg, offline=False, token_stdin=False):
@@ -225,6 +548,7 @@ def install(cfg, offline=False, token_stdin=False):
         managed(POLKIT,rules(),0o644)
         for unit,(profile,op) in SLOTS.items():
             managed(UNITS / unit,system_unit(profile,op),0o644)
+        managed(UNITS / PAYMENT_PROXY_UNIT, payment_proxy_unit(), 0o644)
         if not (ETC/"policy.json").exists():
             atomic(ETC/"policy.json",b'{"diagnostic_networks":[],"slots":[]}\n',0o644)
         main = (MARKER+"\n[Unit]\nDescription=ERP node operations\nAfter=network-online.target\nWants=network-online.target\n"
@@ -265,6 +589,8 @@ def available(policy):
     ops.extend(op for op,unit in VAULT.items() if (UNITS/unit).is_file())
     if (UNITS/"jupiter-oracle-deploy-now.service").is_file():
         ops.append("deploy-now")
+    if payment_proxy_ready(policy):
+        ops.append(PAYMENT_PROXY_OP)
     if read_ready(policy):
         ops.append("inspector-snmp-read")
     return ops
@@ -382,6 +708,9 @@ def execute(job, policy, state):
             raise ValueError("Unknown template")
         result=command([SYSTEMCTL,"--no-ask-password","start",unit],timeout=50)
         return result.returncode==0,"container action "+("completed" if result.returncode==0 else "failed")
+    if op == PAYMENT_PROXY_OP and target == "payment-proxy":
+        result=command([SYSTEMCTL,"--no-ask-password","start",PAYMENT_PROXY_UNIT],timeout=55)
+        return result.returncode==0, "Payment proxy configuration verified and loaded" if result.returncode==0 else "Payment proxy installation failed local safety checks"
     if op == "deploy-now" and target == "host":
         result=command([SYSTEMCTL,"--no-ask-password","--no-block","start","jupiter-oracle-deploy-now.service"])
         return result.returncode==0,"Deployment check queued" if result.returncode==0 else "Systemd rejected deployment check"
@@ -508,6 +837,7 @@ def main():
     choices.add_argument("--prepare",metavar="ERP_ORIGIN")
     choices.add_argument("--slot",nargs=2,metavar=("PROFILE","ACTION"))
     choices.add_argument("--run",action="store_true")
+    choices.add_argument("--install-payment-proxy",action="store_true")
     args.add_argument("--token-stdin",action="store_true")
     opts=args.parse_args()
     if opts.token_stdin and not opts.install:
@@ -518,6 +848,8 @@ def main():
         install({"origin":opts.prepare},offline=True)
     elif opts.slot:
         docker_slot(*opts.slot)
+    elif opts.install_payment_proxy:
+        install_payment_proxy()
     else:
         cfg=json.loads((Path(os.environ["CREDENTIALS_DIRECTORY"])/"node.json").read_text())
         state=Path(os.environ["STATE_DIRECTORY"])

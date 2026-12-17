@@ -2,7 +2,7 @@ import {Link,NavLink, useLocation} from "react-router";
 import {canonicalRoute,isRetiredSidebarRoute} from "../lib/sidebar-menu";
 import {destinations,iconText,label,routeKey,type StaffUi} from "../lib/ui-catalog";
 import type {UiNavItem,UiPaint,UiTheme} from "../lib/ui-types";
-import {clientMonitoringLink,networkSections} from "../lib/ui-navigation";
+import {clientMonitoringLink,inactivePendingClientsLink,networkSections} from "../lib/ui-navigation";
 type Lang="en"|"bn";
 const shadows={none:"none",soft:"0 2px 8px #14273d15",medium:"0 5px 16px #14273d24",deep:"0 10px 30px #14273d35"};
 export function paintStyle(p:UiPaint){return {background:p.fill==="inherit"?undefined:p.fill==="solid"?p.color:"linear-gradient("+p.angle+"deg,"+p.color+","+p.gradientEnd+")",borderColor:p.border,borderRadius:p.radius,boxShadow:shadows[p.shadow]};}
@@ -86,7 +86,7 @@ export function PageWidgets({ui,path,lang}:{ui:StaffUi;path:string;lang:Lang}){
 export function PublishedRules({ui,path}:{ui:StaffUi;path:string}){
  const esc=(s:string)=>s.replace(/[^a-zA-Z0-9-]/g,c=>"\\"+c.codePointAt(0)!.toString(16)+" ");
  const rules:string[]=[];
- const table=ui.tables.find(t=>t.key===(path==="/customers"?"clients":path==="/billing/list"?"billing":""));
+ const table=ui.tables.find(t=>t.key===(path==="/customers"||path===inactivePendingClientsLink.to?"clients":path==="/billing/list"?"billing":""));
  // Field IDs also mark grouped content and nested visibility guards. Apply
  // table density once at the cell, never again to each inner field wrapper.
  if(table)rules.push("th[data-list-col],td[data-list-col],.client-roster-table td[data-roster-group]{padding-block:"+(table.density==="compact"?3:9)+"px!important}");

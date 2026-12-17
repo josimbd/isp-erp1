@@ -86,18 +86,6 @@
   }
 }
 
-/* Owner-approved 2026-12-13: unobstructed, bold observed timer text.
- * The owner-frozen clock font sizing and responsive fit remain unchanged;
- * avoid altering protected switch/timer logic or freeze-guarded tests. */
-.j-shell[data-list-page] .connection-status-badge.connection-status-line{
-  border-color:transparent;
-  background:transparent;
-  box-shadow:none;
-  /* Optical emphasis without changing the protected 650 weight or timer width. */
-  text-shadow:.42px 0 currentColor,-.42px 0 currentColor;
-  -webkit-text-stroke:.18px currentColor;
-}
-
 /* Subscriber-list create action: same permission-gated destination everywhere,
  * with each route's loader controlling whether the link may render. */
 .j-shell .billing-reference-add-client{

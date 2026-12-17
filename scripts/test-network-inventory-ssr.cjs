@@ -991,6 +991,16 @@ async function verifyGlobalNetworkNavigation() {
       if(specifier==='./auth.server')return {hasPermission:(session,permission)=>session.permissions.includes('*')||session.permissions.includes(permission)};
       if(specifier==='./ui-contract')return {validateUi:unexpected};
       if(specifier==='./bill-receive-design')return loadLocalTypescript('app/lib/bill-receive-design.ts');
+      // This fixture tests Network navigation. Model a hidden Client Status field
+      // at the list-policy boundary; test-sidebar-menu covers the real SQL/grant path.
+      if(specifier==='./list-layout.server')return {
+        readListLayout:async(_db,list)=>{assert.equal(list,'clients');return {items:[{id:'c22',enabled:false}]};},
+        listActionGranted:unexpected,
+      };
+      if(specifier==='./ui-table.server')return {
+        tableSettings:async(_db,list)=>{assert.equal(list,'clients');return null;},
+        mergeTable:async(_db,list,layout,table)=>{assert.equal(list,'clients');assert.equal(table,null);return layout;},
+      };
       throw new Error('Unexpected UI projection import: '+specifier);
     },
   });

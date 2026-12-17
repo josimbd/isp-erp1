@@ -729,6 +729,7 @@ void (async () => {
         isSameOrigin:r=>r.headers.get('Origin')==='https://erp.jupiterbd.net',
       };
       if(['./sidebar-menu','./sidebar-store.server','./ui-navigation','./ui-catalog','./bill-receive-design','./ui-contract'].includes(name))return {};
+      if(name==='./list-layout.server'||name==='./ui-table.server')return new Proxy({},{get:()=>unexpected});
       throw Error('Unexpected import: '+name);
     },
   });

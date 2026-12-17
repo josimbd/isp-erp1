@@ -61,13 +61,13 @@ assert.equal(installer.status,200);
 const py=await installer.text();
 assert.match(py,/^#!\/usr\/bin\/env python3/);assert.match(py,/^def host_health\(/m);
 assert.equal((await request("/api/collector/node",{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"})).status,401);
-for (const page of ["/customers?status=active", "/billing/list", "/my-profile", "/client", "/client/login"]) {
+for (const page of ["/customers?status=active", "/customers/inactive-pending", "/billing/list", "/my-profile", "/client", "/client/login"]) {
   const response=await request(page);
   assert.equal(response.status,302);
   assert.equal(response.headers.get("Location"),origin+"/login");
 }
 for (const [path,login] of [
-  ["/_root.data","/login"], ["/customers.data?status=active","/login"], ["/billing/list.data","/login"],
+  ["/_root.data","/login"], ["/customers.data?status=active","/login"], ["/customers/inactive-pending.data","/login"], ["/billing/list.data","/login"],
   ["/client.data","/login"], ["/client/usage.data","/login"], ["/client/login.data","/login"]
 ]) {
   const res=await request(path);

@@ -227,10 +227,12 @@ assert.equal(f.timers.size, 0, "An offscreen offline status waits for viewport o
 f.viewport([offlineSummary], true);
 assert.equal(f.timers.size, 1);
 f.advance(1_000);
-assert.equal(text(offlineSummary.output), "●01.00.00.00", "DD.HH.MM.SS rolls over correctly at one day");
+assert.equal(text(offlineSummary.output), "●1d 00.00.00", "DD.HH.MM.SS rolls over correctly at one day");
 f.advance(1_000);
-assert.equal(text(offlineSummary.output), "●01.00.00.01", "The real offline clock ticks after rollover");
-assert.match(offlineSummary.output.props["aria-label"], /DD\.HH\.MM\.SS/);
+assert.equal(text(offlineSummary.output), "●1d 00.00.01", "The real offline clock ticks after rollover");
+assert.match(offlineSummary.output.props["aria-label"], /Offline duration: 01\.00\.00\.01 \(DD\.HH\.MM\.SS\)/);
+assert.equal(offlineSummary.output.props.title,offlineSummary.output.props["aria-label"],"Day suffix preserves the full accessible time");
+assert.equal(offlineSummary.output.props.tabIndex,undefined,"There is no added popup control");
 f.update(offlineSummary, { status: "online", history: previousConnection, presentation: "status" });
 assert.equal(text(offlineSummary.output), "●Online", "Reconnection shows Online even before uptime arrives");
 assert.equal(f.timers.size, 0, "Reconnection unsubscribes the offline clock");
@@ -258,7 +260,7 @@ for (const {props,state,label} of summaryCases) {
  assert.equal(html.replace(/<[^>]*>/g, ""), label);
 }
 const uptimeHtml = summaryHtml({ status: "online", since: "2026-11-22T00:09:59Z", history: { ...connected, lastConnectedAt: "2026-11-23T00:09:58Z" } });
-assert.equal(uptimeHtml.replace(/<[^>]*>/g, ""), "●01.00.00.01", "Actual SSR uses current-session uptime instead of the recent last-connected observation");
+assert.equal(uptimeHtml.replace(/<[^>]*>/g, ""), "●1d 00.00.01", "Actual SSR uses current-session uptime instead of the recent last-connected observation");
 assert.equal((uptimeHtml.match(/data-connection-status=/g) || []).length, 1);
 assert.match(uptimeHtml, /data-connection-status="online"/);
 assert.match(uptimeHtml, /aria-label="Online uptime: 01\.00\.00\.01 \(DD\.HH\.MM\.SS\)"/);

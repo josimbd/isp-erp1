@@ -1,6 +1,7 @@
 import type { CollectorTelemetryEnv } from "./collector-telemetry.server";
-import { digestHex, isSameOrigin, readSessionToken, type StaffSession } from "./auth.server";
+import { digestHex, hasPermission, isSameOrigin, readSessionToken, type StaffSession } from "./auth.server";
 import { requireCollectorOperator, type CatalogEnv } from "./collector-profiles.server";
+import { paymentPortalTenant, permitsFeature, readPaymentPolicy } from "./payment-tenant-policy.server";
 import { installationTenant } from "./installation-identity.server";
 import {
   configuredPasskeyScope,
@@ -79,7 +80,19 @@ function intent(input: Record<string, unknown>): Intent {
     return { op, node, target, pop: 0 };
   return fail(400, "Unknown action or target");
 }
+const proxySelection = "EXISTS(SELECT 1 FROM payment_proxy_configs WHERE tenant_id=? AND slot='backup' AND collector_id=?)";
+async function selectedPaymentProxyHost(env: Env, tenant: string, id: string) {
+  if (paymentPortalTenant(env) !== tenant || !permitsFeature(await readPaymentPolicy(env), "configure_credentials")) return false;
+  try {
+    return Boolean(await env.DB.prepare("SELECT 1 WHERE " + proxySelection).bind(tenant, id).first());
+  } catch (error) {
+    if (String(error).includes("no such table: payment_proxy_configs")) return false;
+    throw error;
+  }
+}
 async function allowed(env: Env, tenant: string, a: Intent) {
+  if (a.op === "payment-proxy-install" && !await selectedPaymentProxyHost(env, tenant, a.node))
+    return fail(409, "Select this node as the backup payment proxy before deployment");
   if (tenant!=="owner_standalone"&&["deploy-now","vault-sync","vault-restore-drill","vault-download","pair"].includes(a.op))return fail(403,"Installation owner required");
   if (a.op === "vault-download") {
     if (!env.BACKUPS || !uuid.test(env.COLLECTOR_VAULT_DATABASE_ID ?? "") || tenant !== "owner_standalone")
@@ -126,6 +139,8 @@ async function adminAction(
   b: Record<string, unknown>,
 ) {
   const a = intent(b);
+  if (a.op === "payment-proxy-install" && (!hasPermission(staff, "payment.configure") || !hasPermission(staff, "payments.settlement.settings")))
+    return fail(403, "Payment settings permission required");
   await allowed(env, tenant, a);
   const session = readSessionToken(request),
     scope = configuredPasskeyScope(env, staff.staffId, request);
@@ -246,7 +261,8 @@ async function adminAction(
                 .prepare(
                   `INSERT INTO collector_host_actions(tenant_id,id,node_id,operation,target,staff_id,created_ms,expires_ms)
       SELECT tenant_id,?,id,?,?,?,?,? FROM collector_hosts WHERE tenant_id=? AND id=? AND enabled=1 AND changes()=1
-      AND NOT EXISTS(SELECT 1 FROM collector_host_actions WHERE tenant_id=? AND node_id=? AND status IN ('pending','claimed') AND expires_ms>?)`,
+      AND NOT EXISTS(SELECT 1 FROM collector_host_actions WHERE tenant_id=? AND node_id=? AND status IN ('pending','claimed') AND expires_ms>?)
+      ${a.op === "payment-proxy-install" ? "AND " + proxySelection + " AND token_hash IS NOT NULL AND last_seen_at>=datetime('now','-3 minutes') AND EXISTS(SELECT 1 FROM json_each(capabilities) WHERE value='payment-proxy-install')" : ""}`,
                 )
                 .bind(
                   id,
@@ -260,6 +276,7 @@ async function adminAction(
                   tenant,
                   a.node,
                   now,
+                  ...(a.op === "payment-proxy-install" ? [tenant, a.node] : []),
                 );
   const ops = [consume, advance, write];
   if (a.op === "enroll")
@@ -779,6 +796,12 @@ export async function hostMachine(request: Request, env: Env) {
   ]);
   const job = claims.results[0];
   if (!job) return reply({ job: null });
+  if (job.operation === "payment-proxy-install" && !await selectedPaymentProxyHost(env, tenant, b.node)) {
+    // A reassigned or removed backup must not execute an old claim.
+    await db.prepare("UPDATE collector_host_actions SET status='failed',result='Backup proxy selection changed' WHERE tenant_id=? AND node_id=? AND id=? AND lease=? AND status='claimed'")
+      .bind(tenant, b.node, job.id, lease).run();
+    return reply({ job: null });
+  }
   if (["ping", "traceroute", "port-check"].includes(job.operation)) {
     const device = await db
       .prepare(

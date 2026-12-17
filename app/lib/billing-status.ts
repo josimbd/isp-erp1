@@ -1,4 +1,6 @@
 /** Shared billing-status presentation and validation. Existing database values are not migrated. */
+/** The staff exception list uses saved Billing Status, not PPPoE presence or account lifecycle. */
+export const INACTIVE_PENDING_CLIENT_BILLING_SQL = "lower(trim(COALESCE(c.billing_status,''))) IN ('inactive','pending')";
 export const BILLING_STATUSES = ["pending","left", "free", "personal", "inactive", "active"] as const;
 export type BillingStatus = (typeof BILLING_STATUSES)[number];
 

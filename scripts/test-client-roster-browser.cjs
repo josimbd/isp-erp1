@@ -493,7 +493,8 @@ async function checkConnectionAppearance(page,rowsSelector){
 async function assertConnectionBadges(rows){
   const badges=await rows.locator('.connection-status-badge').evaluateAll(nodes=>nodes.filter(node=>node.getBoundingClientRect().width>0).map(node=>{
     const style=getComputedStyle(node);return {status:node.dataset.connectionStatus,text:node.textContent.trim().replace(/\s+/g,' '),role:node.getAttribute('role'),label:node.getAttribute('aria-label'),
-      font:style.fontSize,weight:style.fontWeight,display:style.display,whiteSpace:style.whiteSpace,color:style.color,
+      font:style.fontSize,weight:style.fontWeight,display:style.display,whiteSpace:style.whiteSpace,color:style.color,plain:node.classList.contains('connection-status-line'),
+      labelFont:node.lastElementChild&&getComputedStyle(node.lastElementChild).fontSize,labelTransform:node.lastElementChild&&getComputedStyle(node.lastElementChild).transform,
       width:node.clientWidth,scrollWidth:node.scrollWidth,mobile:matchMedia('(max-width:760px)').matches,dark:node.closest('.j-shell').dataset.theme==='dark'};
   }));
   assert.ok(badges.length>=3,'The actual route renders the shared observed-state lines');
@@ -501,17 +502,22 @@ async function assertConnectionBadges(rows){
     const text={online:'Online',never:'Never',unknown:'Unknown'}[badge.status];
     const normalized=badge.text.replace(/^([●○])\s*/,'$1 ');
     if(badge.status==='offline'||badge.status==='online'&&normalized!=='● Online'){
-      assert.match(normalized,/^● \d{2,}\.\d{2}\.\d{2}\.\d{2}$/);
+      assert.match(normalized,/^● (?:00\.|[1-9]\d*d )\d{2}\.\d{2}\.\d{2}$/);
       assert.match(badge.label,badge.status==='online'?/^Online uptime: \d{2,}\.\d{2}\.\d{2}\.\d{2} \(DD\.HH\.MM\.SS\)$/:/^Offline duration: \d{2,}\.\d{2}\.\d{2}\.\d{2} \(DD\.HH\.MM\.SS\)$/);
     }else{
       assert.ok(text);assert.equal(normalized,(badge.status==='online'?'● ':'○ ')+text);
       assert.equal(badge.label,{online:'Online',never:'Never connected',unknown:'Connection history or current status unavailable'}[badge.status]);
     }
     assert.equal(badge.role,'status');
-    assert.equal(badge.font,badge.mobile?'11px':'10px','Shared badge font must survive the actual route CSS cascade');assert.equal(badge.weight,'650');assert.equal(badge.whiteSpace,'nowrap');
+    assert.equal(badge.font,badge.mobile?'11px':'10px','Shared badge font must survive the actual route CSS cascade');assert.equal(badge.weight,badge.plain?'750':'650');assert.equal(badge.whiteSpace,'nowrap');
+    if(badge.plain){
+      assert.equal(badge.labelFont,badge.font,'Actual digits retain the readable font size');
+      if(badge.status!=='unknown'&&!/\(DD\.HH\.MM\.SS\)$/.test(badge.label))assert.equal(badge.labelTransform,'none','Connection state words are not compressed');
+      else if(badge.labelTransform!=='none')assert.ok(Number(badge.labelTransform.match(/^matrix\(([^,]+)/)?.[1])>.45,'Only wide observed text gets a limited fit adjustment');
+    }
     assert.ok(['inline-flex','flex'].includes(badge.display),'A standalone or flex-item badge retains its shared flex layout');
     assert.ok(badge.scrollWidth<=badge.width+1,'Observed-state text stays inside its badge');
-    const palette=badge.dark?{online:'rgb(134, 239, 172)',offline:'rgb(252, 165, 165)',never:'rgb(203, 213, 225)',unknown:'rgb(203, 213, 225)'}:{online:'rgb(22, 101, 52)',offline:'rgb(180, 35, 44)',never:'rgb(100, 116, 139)',unknown:'rgb(100, 116, 139)'};
+    const palette=badge.dark?{online:'rgb(134, 239, 172)',offline:'rgb(252, 165, 165)',never:'rgb(203, 213, 225)',unknown:'rgb(203, 213, 225)'}:{online:'rgb(22, 101, 52)',offline:'rgb(180, 35, 44)',never:badge.plain?'rgb(71, 85, 105)':'rgb(100, 116, 139)',unknown:badge.plain?'rgb(71, 85, 105)':'rgb(100, 116, 139)'};
     assert.equal(badge.color,palette[badge.status],'The same readable status palette applies in all three route wrappers');
   }
 }
@@ -987,21 +993,21 @@ async function connectionStatusOnly(){
         assert.equal(detail.status,expected,`Row ${index+1} uses verified evidence`);
         assert.equal(detail.statusParent,'control','The single observation belongs to the control column');
         if(expected==='offline'||expected==='online'&&index===5&&!readonly){
-          const match=/^● (\d{2,})\.(\d{2})\.(\d{2})\.(\d{2})$/.exec(detail.text);
-          assert.ok(match,'Known online/offline starts use DD.HH.MM.SS with no day suffix');
-          const seconds=Number(match[1])*86400+Number(match[2])*3600+Number(match[3])*60+Number(match[4]);
+          const match=/^● (?:(00)\.|([1-9]\d*)d )(\d{2})\.(\d{2})\.(\d{2})$/.exec(detail.text);
+          assert.ok(match,'Known online/offline starts retain seconds and show a literal day suffix from one day');
+          const seconds=Number(match[2]??match[1])*86400+Number(match[3])*3600+Number(match[4])*60+Number(match[5]);
           const base=11050+(index===4?125*86400:0);
           assert.ok(seconds>=base&&seconds<=base+Math.ceil((Date.now()-started)/1000)+2,'The counter uses the current-session start or real disconnection, including 125-day history');
         }else assert.equal(detail.text,{online:'● Online',never:'○ Never',unknown:'○ Unknown'}[expected]);
-        assert.ok(Number.parseFloat(detail.font)>=10&&Number.parseFloat(detail.font)<=11,'Status font is 10–11px');
+        assert.equal(detail.font,width<=760?'11px':'10px','Status font scales without compressing the timer');
         assert.ok(detail.line.scroll<=detail.line.client+1,'The status never overflows its own width');
         assert.doesNotMatch(detail.otherText,/\bOffline\b|Last Seen|Never connected/,'No Offline/Last Seen copy appears elsewhere in the row');
         if(detail.pill){
           assert.ok(detail.line.top>=detail.pill.bottom,'Status appears below the pill');
-          assert.ok(detail.line.width<=Math.min(54,detail.pill.width)+.5 && detail.line.bottom-detail.line.top<detail.pill.bottom-detail.pill.top,'The clock stays smaller than the default switch');
+          assert.ok(detail.line.width<=detail.pill.width+.5 && Math.abs(detail.line.bottom-detail.line.top-15)<=1 && detail.line.bottom-detail.line.top<detail.pill.bottom-detail.pill.top,'The clock keeps its compact slot and stays within the default switch width');
           assert.ok(detail.control&&detail.line.left>=detail.control.left-1&&detail.line.right<=detail.control.right+1,'Status bounds stay inside its own control container');
           assert.ok(Math.abs((detail.line.left+detail.line.right-detail.pill.left-detail.pill.right)/2)<=2,'The independent timer stays centered under the switch');
-          assert.ok(detail.glyphs.every(glyph=>glyph.left>=detail.line.left-1&&glyph.right<=detail.line.right+1),'Every status glyph stays inside its unchanged badge width');
+          assert.ok(detail.glyphs.every(glyph=>glyph.left>=detail.line.left-1&&glyph.right<=detail.line.right+1),'Every status glyph stays inside its badge');
         }
         if(detail.payment){
           assert.equal(detail.payment.text,detail.payment.trigger,'The payment action has only its visible button text');
@@ -1016,7 +1022,7 @@ async function connectionStatusOnly(){
         const before=await currentLine.textContent();
         await page.waitForFunction(({selector,before})=>document.querySelectorAll(selector)[5]?.textContent!==before,{selector:rowSelector+' .connection-status-line',before},{timeout:3500});
         const after=await currentLine.textContent();
-        const elapsed=text=>{const match=/([0-9]{2,})\.([0-9]{2})\.([0-9]{2})\.([0-9]{2})/.exec(text);assert.ok(match);return Number(match[1])*86400+Number(match[2])*3600+Number(match[3])*60+Number(match[4]);};
+        const elapsed=text=>{const match=/(?:(00)\.|([1-9]\d*)d )(\d{2})\.(\d{2})\.(\d{2})/.exec(text);assert.ok(match);return Number(match[2]??match[1])*86400+Number(match[3])*3600+Number(match[4])*60+Number(match[5]);};
         const advancedSeconds=elapsed(after)-elapsed(before);
         assert.ok(advancedSeconds>=1&&advancedSeconds<=3,'A visible online current-session clock ticks without a loader refresh');
         uptimeTick={before,after,advancedSeconds};
@@ -1037,7 +1043,7 @@ async function connectionStatusOnly(){
             return [44,48,52,56,96].every(width=>{
               row.style.setProperty('--connection-switch-width',width+'px');
               const box=line.getBoundingClientRect(),button=pill.getBoundingClientRect(),ink=range.getBoundingClientRect();
-              return button.width===width && box.width<=Math.min(54,width)+.5 && box.width>0 &&
+              return button.width===width && box.width>0 && box.width<=button.width+.5 &&
                 Math.abs(box.left+box.right-button.left-button.right)<=2 && range.getClientRects().length===1 &&
                 ink.left>=box.left-1 && ink.right<=box.right+1 && line.scrollWidth<=line.clientWidth+1;
             });
@@ -1081,7 +1087,7 @@ async function connectionStatusOnly(){
   };
   try{
     browser=await chromium.launch({headless:true,executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE||undefined,args:['--no-sandbox','--disable-dev-shm-usage']});
-    for(const name of ['customers','billing','monitoring','network-control'])for(const width of [1440,390,360])for(const theme of ['light','dark'])await capture(name,width,theme);
+    for(const name of ['customers','billing','monitoring','network-control'])for(const width of [360,390,412,980,1024,1280,1440,1536])for(const theme of ['light','dark'])await capture(name,width,theme);
     for(const width of [1440,390])for(const theme of ['light','dark'])await capture('monitoring',width,theme,'read-only');
   }catch(error){
     failures.push({label:browser?'focused-suite':'browser-launch',error:error.message});
@@ -1101,7 +1107,7 @@ async function checkCollectionStaff(page,origin) {
   const receiver=picker('received_by'),approver=picker('approved_by'),entry=picker('entry_by');
   const values=(container,key)=>container.evaluate((el,k)=>new FormData(el).getAll(k).sort(),key);
   const receivedIds=['20','21','320'];
-  const tabs=[['Collected Bills','collected'],['Webhook Payments','webhook'],['Paybill Payments','paybill']];
+  const tabs=[['Webhook Payments','webhook'],['Paybill Payments','paybill'],['Collected Bills','collected']];
   assert.deepEqual(await values(form,'received_by'),['320'],'Legacy single-ID bookmark');
   await receiver.locator('summary').focus();
   await page.keyboard.press('Enter');
@@ -1117,7 +1123,8 @@ async function checkCollectionStaff(page,origin) {
   }
   for(const [label,tab] of tabs){
     await page.getByRole('button',{name:label,exact:true}).click();
-    assert.deepEqual(await values(form,'received_by'),receivedIds);
+    await page.waitForURL(url=>url.searchParams.get('tab')===tab);
+    assert.deepEqual(await values(form,'received_by'),receivedIds,'Switching tabs retains all three receivers, including unapplied edits');
     assert.deepEqual(await values(form,'approved_by'),['21']);
     assert.deepEqual(await values(form,'entry_by'),['320']);
     await form.getByRole('button',{name:'Apply Filters'}).click();
@@ -1150,9 +1157,14 @@ async function checkCollectionStaff(page,origin) {
   const edit=page.locator('td.entry-notes details');
   await edit.locator('summary').click();
   assert.equal(await edit.locator('input[list]').inputValue(),'Previous receiver · #9');
-  await edit.locator('[name="notes"]').fill('Fixture note only');
+  const remarks=edit.getByRole('textbox',{name:'Remark'});
+  await remarks.evaluate(input=>{
+    input.value='Fixture note only';
+    input.dispatchEvent(new Event('input',{bubbles:true}));
+  });
+  assert.equal(await remarks.inputValue(),'Fixture note only','Remarks field retains the text before save');
   await edit.getByRole('button',{name:'Save'}).click();
-  const payload=await page.evaluate(()=>window.__fixtureRequests.find(r=>r.url==='/api/payments'&&r.method==='POST')?.body);
+  const payload=await page.evaluate(()=>window.__fixtureRequests.findLast(r=>r.url==='/api/payments'&&r.method==='POST'&&r.body?.intent==='update')?.body);
   assert.equal(payload.notes,'Fixture note only');
   assert.equal(Object.hasOwn(payload,'received_by'),false,'Remarks must preserve the historical receiver');
 }
@@ -1184,8 +1196,12 @@ async function checkProviderHistory(page,origin,width,theme) {
   await page.goto(origin+'/?page=daily&provider-history=1&theme='+theme);
   await page.getByRole('button',{name:'Paybill Payments',exact:true}).click();
   const table=page.getByRole('table',{name:'Paybill Payment History'});
-  assert.match(await page.locator('.provider-panel > p.muted').first().innerText(),/up to 200 Paybill settlements/);
+  assert.match(await page.locator('.provider-panel > p.muted').first().innerText(),/Paybill history matching the current filters/);
   assert.equal(await table.locator('tbody tr').count(),2);
+  for(const name of ['Reseller','Assigned Staff','POP','Payment Status','Payment From','Show entries'])
+    assert.equal(await page.getByRole('combobox',{name,exact:true}).count(),1);
+  assert.match(await page.getByRole('link',{name:'Export CSV'}).getAttribute('href'),/provider_export=csv/);
+  assert.match(await page.getByRole('link',{name:'Print / PDF'}).getAttribute('href'),/provider_export=print/);
   const layout=await table.evaluate(table=>{
     const region=table.parentElement;
     return {
@@ -1202,7 +1218,7 @@ async function checkProviderHistory(page,origin,width,theme) {
   assert.equal(layout.borders,true,'Every provider history cell has a visible grid border');
   assert.ok(layout.documentWidth<=width+1,'Only the table region may scroll horizontally');
   if(width>=1000)assert.ok(Math.abs(layout.tableWidth-layout.regionWidth)<=1,'History table fills even an ultrawide card');
-  else assert.ok(layout.regionScrollWidth>layout.regionWidth,'All eight columns are reachable on a phone');
+  else assert.ok(layout.regionScrollWidth>layout.regionWidth,'All provider history columns are reachable on a phone');
   await table.scrollIntoViewIfNeeded();
   await page.screenshot({path:path.join(output,'provider-history-'+width+'-'+theme+'.png')});
   await table.getByRole('button',{name:'Transaction Details'}).first().click();
@@ -2140,7 +2156,28 @@ async function main() {
   assert.deepEqual(failures, [], 'Browser visual regressions; inspect artifacts/client-roster');
   reportBrowserCheck('passed','suite');
 }
+async function providerCollectionOnly(staffOnly=false){
+  await buildPreview(output);
+  const {server,origin}=await serve();
+  let browser;
+  try {
+    browser=await chromium.launch({headless:true,executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE||undefined,args:['--no-sandbox','--disable-dev-shm-usage']});
+    for(const [width,theme] of (staffOnly?[[390,'light'],[1440,'light']]:[[360,'dark'],[2536,'light']])){
+      const page=await browser.newPage();
+      const errors=[];page.on('pageerror',error=>errors.push(error.message));
+      await page.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());
+      await page.setViewportSize({width,height:920});
+      if(staffOnly)await checkCollectionStaff(page,origin);
+      else await checkProviderHistory(page,origin,width,theme);
+      assert.deepEqual(errors,[]);
+      await page.close();
+      console.log('PASS '+(staffOnly?'collection staff':'provider collection')+' '+width+' '+theme);
+    }
+  }finally{await browser?.close();await new Promise(resolve=>server.close(resolve));}
+}
 async function run(){
+  if(process.argv.includes('--provider-collection-only'))return providerCollectionOnly();
+  if(process.argv.includes('--collection-staff-only'))return providerCollectionOnly(true);
   reportBrowserCheck('started','connection-status');
   try{await connectionStatusOnly();reportBrowserCheck('passed','connection-status');}
   catch(error){reportBrowserCheck('failed','connection-status');throw error;}

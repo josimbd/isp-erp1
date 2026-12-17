@@ -6,6 +6,7 @@ import { CustomerFieldError } from "./customer-field-error";
 import { encryptPppoeSecret } from "./pppoe-secret.server";
 import { encryptNid } from "./nid-encryption.server";
 import type { StaffSession } from "./auth.server";
+import { INACTIVE_PENDING_CLIENT_BILLING_SQL } from "./billing-status";
 import { STAFF_CUSTOMER_SCOPE_SQL } from "./customer-branch-scope.server";
 
 // Legacy trusted callers may omit a session. Request handlers must pass the
@@ -48,6 +49,8 @@ export type CustomerDirectoryFilters = {
   verifiedSessionIds?: number[];
   /** Ordinary staff roster only; historical/accounting callers retain their existing scope. */
   excludeLeft?: boolean;
+  /** Trusted fixed destination scope; URL filters can only further narrow the result. */
+  inactivePendingOnly?: boolean;
 };
 
 /** Shared read-only directory mapping. A name is never a router identifier;
@@ -84,6 +87,7 @@ export async function getCustomersPaginated(
   const safeStatus = allowedStatuses.has(status) ? status : "";
   const conditions: string[] = ["c.archived_at IS NULL"];
   if (filters.excludeLeft) conditions.push("lower(trim(COALESCE(c.status,'')))<>'left' AND lower(trim(COALESCE(c.billing_status,'')))<>'left'");
+  if (filters.inactivePendingOnly) conditions.push(INACTIVE_PENDING_CLIENT_BILLING_SQL);
   const searchParams: (string | number)[] = [];
   const scope = customerReadScope(session);
   conditions.push(scope.sql);
@@ -199,7 +203,10 @@ export async function getCustomersPaginated(
   };
   const orderColumn = sortColumns[sortKey] || "c.created_at";
   const direction = sortDirection === "asc" ? "ASC" : "DESC";
-  const orderBy = sortColumns[sortKey] ? `${orderColumn} ${direction},c.created_at DESC,c.id DESC` : "c.created_at DESC,c.id DESC";
+  const secondaryOrder = sortColumns[sortKey] ? `${orderColumn} ${direction},c.created_at DESC,c.id DESC` : "c.created_at DESC,c.id DESC";
+  const orderBy = filters.inactivePendingOnly
+    ? "CASE WHEN lower(trim(COALESCE(c.billing_status,''))) = 'pending' THEN 0 ELSE 1 END, " + secondaryOrder
+    : secondaryOrder;
   const { results } = await db.prepare(`
     SELECT c.id, c.name, c.phone, c.email, c.address, ${includePhoto?"CASE WHEN length(trim(c.customer_photo_key))>0 THEN 1 ELSE 0 END AS has_profile_photo,":""} c.present_address, c.permanent_address,
       c.package_id,c.status,c.billing_status,c.client_type,c.client_profile,c.mikrotik_profile,c.connection_type,

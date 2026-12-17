@@ -366,6 +366,81 @@
         "docs/mikrotik-pppoe-installer-freeze.json"
       ],
       "acceptance_evidence": "The actual source now differs by one receipt-prefix literal only. Four added test methods reproduce the reported CR framing through real local PTYs, including wrapped echo, one/multiple CRs and fragmented receipt; wrong nonce, suffix, inline text plus CR, spaces/tabs, echo-only and absent later prompt remain rejected. Against the original helper the four positive variants time out; with the correction all 20 console test methods pass. An independent 14-case real-PTY comparison also confirms ordinary receipts and fail-closed error/lost-session behavior, with exactly one command sent per case. All 125 native assertions, native calls and timeout arguments, other top-level AST nodes, 66 other protected pins, all 67 descriptors/selectors, both existing guard implementations and the immutable owner-confirmed baseline remain unchanged. Main35 has no qualified receipt; deployed/live still identify 6d10927cd9debb23ad8d3b3e5d237117c017a420. Actual corrected RouterOS/CHR execution, complete exact-commit Oracle qualification and deployed/live verification remain pending. This is candidate integrity evidence, not a completed release or new lifetime baseline."
+    },
+    {
+      "id": "owner-20261216-observed-status-timer-readability",
+      "status": "approved-pending-live-confirmation",
+      "owner_reply": "হ্যাঁ, শুধু লেখা ও টাইমারের স্টাইল",
+      "owner_warning": "Sentinel_020b9473fd0881919fc0277a12ea942c: scoped warning about previously locked Online/Offline and timer styling, mobile clipping risk, and device-size verification. Excludes the ON/OFF switch, timer behavior, routers and billing.",
+      "owner_approval": "Explicit scoped reply Sentinel_ccbc5feac6308191ab7ea1192b08f2e2 at 2026-12-16 12:12:50 UTC, in response to the preceding warning. Its scope is observed text/timer styling and corresponding visual checks and candidate integrity pins only.",
+      "reason": "The shared list layout forced a 10px timer glyph and compressed it horizontally to fit under the switch. Render the status in one natural-width line with 12px desktop and 13px mobile type, stronger weight and neutral foreground contrast. Preserve status meaning, layout permissions, original timestamp/clock logic, switch size, state, spinner, operations, and production data. A longer elapsed time may extend beyond the switch width but must remain in its own column and shorter than the switch.",
+      "previous_baseline": "Main 5bcc07886619ece58b15a25115f752958ef2c66b. Prior normalized manifest SHA256 9fdecc347fb4e38c70cdf18180272f9510b98316a9e0e1f00071cc23a84194bf. shared-connection-control-style prior SHA256 863166f259e4f6131e60e760ad7b4d44f4dd8d2f723cc370413b983eaebb7e3d. connection-control-browser-regressions prior SHA256 5d8915e97c47a2691c8666d185d6c6420d4d228a11512d270ccce1bf86248b43. Immutable post-live owner-confirmed baseline 2044cc42f499555cc7bee646e24a92b6d878ce38 is not replaced.",
+      "affected_boundaries": [
+        "shared-connection-control-style",
+        "connection-control-browser-regressions"
+      ],
+      "affected_files": [
+        "app/components/customer-connection-control.css",
+        "app/styles/reference-workspaces.css",
+        "app/styles/client-list-shell.css",
+        "scripts/test-client-roster-browser.cjs",
+        "scripts/test-billing-reference-cross-list-browser.cjs",
+        "docs/mikrotik-pppoe-installer-freeze.json"
+      ],
+      "acceptance_evidence": "Candidate only: source comparison found exactly two changed protected hashes with all 67 descriptors unchanged, as scoped. Browser gates check uncompressed digits, normal/dark palette, permission-based visibility, fitting and a running 125-day timer under unchanged switch sizes. Local and exact-commit Oracle/browser qualification and actual production verification remain pending; no new lifetime confirmation is claimed."
+    },
+    {
+      "id": "owner-20261216-timer-observation-width-and-two-candidate-pins",
+      "status": "approved-pending-live-confirmation",
+      "owner_warning": "2026-12-16 scoped hard warning: update only the two candidate integrity hashes for the separately authorized observed-status typography and its tests; the owner-confirmed baseline, all other hashes, protected descriptors, guard logic, switch, timing, RouterOS and billing stay untouched.",
+      "owner_approval": "Owner explicitly approved those two candidate-only verification pins at 2026-12-16 12:39:14 UTC, following the scope warning; also required the compact 10/11px style to fit within the existing switch width. No additional source boundary or date/label formatter was unlocked.",
+      "reason": "Keep the status line inside the current saved ON/OFF switch dimensions with no extra column, row-height change, or format change. Preserve strong text contrast and use responsive horizontal fitting for the widest timer/status labels.",
+      "previous_baseline": "5bcc07886619ece58b15a25115f752958ef2c66b source; immutable accepted live baseline 2044cc42f499555cc7bee646e24a92b6d878ce38 and all 67 descriptor identities retained. Previous in-progress candidate pins: shared-connection-control-style ed4f762dbf614be27bffbcdae80680234b32ad23e76c8e52f808bd1558e27868; connection-control-browser-regressions c0ff5a8cdaf80c06b5e55f8eaac1a59666c7177b5376842f5db73d59e412b65b.",
+      "affected_boundaries": [
+        "shared-connection-control-style",
+        "connection-control-browser-regressions"
+      ],
+      "affected_files": [
+        "app/components/customer-connection-control.css",
+        "app/styles/client-list-shell.css",
+        "app/styles/reference-workspaces.css",
+        "scripts/test-client-roster-browser.cjs",
+        "scripts/test-billing-reference-cross-list-browser.cjs",
+        "docs/mikrotik-pppoe-installer-freeze.json"
+      ],
+      "acceptance_evidence": "Local synthetic Monitoring compared with untouched exact base: phone 360/390/412 CSS px Light/Dark and full 125-day timer/status fit inside saved switches 44/48/52/56/96 px. Candidate only; exact Oracle QA and post-live owner confirmation required. No publication, release acceptance, or changed lifetime baseline claimed."
+    },
+    {
+      "id": "owner-20261216-timer-literal-day-display",
+      "status": "approved-pending-live-confirmation",
+      "owner_warning": "Sentinel_6d2714d114548191967e9e9df3ced7a5",
+      "owner_approval": "Sentinel_809026d714208191b1c7d83040efe7a3",
+      "reason": "Literal day suffix and full clock only; preserve canonical accessibility label, clock, switch, row geometry and strict historical guards.",
+      "previous_baseline": "d9700686978a56f59d04cb6ab2ef107ad2470b18; historical owner-confirmed 2044cc42f499555cc7bee646e24a92b6d878ce38 remains immutable.",
+      "affected_boundaries": [
+        "phase1-additional-timer-display",
+        "connection-control-browser-regressions"
+      ],
+      "affected_files": [
+        "app/components/connection-duration.tsx",
+        "scripts/test-connection-duration-clock.mjs",
+        "scripts/test-client-roster-browser.cjs",
+        "docs/mikrotik-pppoe-installer-freeze.json",
+        "scripts/test-phase1-api-baseline.mjs"
+      ],
+      "approved_changes": [
+        {
+          "path": "app/components/connection-duration.tsx",
+          "baseline_sha256": "35674aed6c998a97fcc521d8b7d0b5a7348dabd4600e17922baa103fd75caf4c",
+          "candidate_sha256": "c8e0ff6d7ea5a5d9f249801f5be5f80aa7d50a73128aa66404fc57d285b98372"
+        },
+        {
+          "path": "scripts/test-connection-duration-clock.mjs",
+          "baseline_sha256": "712864decc1d91e6d880c64ecc4929a285c738670e467484d6eb8bf3c126ee36",
+          "candidate_sha256": "9bbb73f097a2e55e9125df36c86b07fb82f2ef0147b5287acba1d5d88474726d"
+        }
+      ],
+      "acceptance_evidence": "Synthetic Chromium visual/equivalence check of the candidate renderer at 360–1904 CSS px in light/dark; exact 1-day and 125-day formats fit the existing 44/48/52/56/96px switch fixtures. Oracle qualification and new post-live owner acceptance remain pending."
     }
   ],
   "protected": [
@@ -390,7 +465,7 @@
     {"id":"owner-freeze-policy","path":"AI_RULES.md","kind":"text-region","start":"<!-- BEGIN owner-approved PPPoE installer lifetime freeze -->","end":"<!-- END owner-approved PPPoE installer lifetime freeze -->","sha256":"3b2d37e88953eda36e48aa9755805006f3fb2cd298a499b2e7ce4d488d0a279b"},
     {"id":"freeze-guard","path":"scripts/test-mikrotik-pppoe-freeze.mjs","kind":"file","sha256":"d83a7ae152e3bd1816acc062c4e299103b668caec8fcf06cd96d745c12bcfa6b"},
     {"id":"shared-connection-control","path":"app/components/customer-connection-control.tsx","kind":"typescript-declarations","names":["State","Control","AgentStatus","Read","connectionStatusBadge","CustomerConnectionControl"],"sha256":"e1df9c915daee243d3df5b19af61b84c9a27ba109d436e3208204d5e7eecee15"},
-    {"id":"shared-connection-control-style","path":"app/components/customer-connection-control.css","kind":"file","sha256":"863166f259e4f6131e60e760ad7b4d44f4dd8d2f723cc370413b983eaebb7e3d"},
+    {"id":"shared-connection-control-style","path":"app/components/customer-connection-control.css","kind":"file","sha256":"ec02b31dd0d49884ec6869a097219b725fb7c6651d70867f1ff9c1fa6a81cb89"},
     {"id":"customer-zone-selection","path":"app/routes/customers.$customerId.edit.tsx","kind":"typescript-declarations","names":["CustomerLocationSelection","locationOptionId","readCustomerLocation"],"sha256":"cf76963c534be7ce0979c66483ca9420c49ebf119687f6b5f2f396c8a98b009c"},
     {"id":"connection-control-style-import","path":"app/components/customer-connection-control.tsx","kind":"text-region","start":"// BEGIN owner-freeze: connection-control-style-import","end":"// END owner-freeze: connection-control-style-import","sha256":"21fed438a8d8cdf1065b6759e33b60bc13e6d07bf6f69f9c71aeb4f528b413cd"},
     {"id":"client-list-control-import","path":"app/routes/customers._index.tsx","kind":"text-region","start":"// BEGIN owner-freeze: client-list-control-import","end":"// END owner-freeze: client-list-control-import","sha256":"fe97fdfc1f16415b392d9bcbb4283e25c9caf29416295b701e01b98272476fd0"},
@@ -415,7 +490,7 @@
     {"id":"monitoring-observed-badge","path":"app/routes/network-online-clients.tsx","kind":"typescript-declarations","names":["statusBadge"],"sha256":"884aac39707e9712d99dc7ef929626b5e59b40b83a113d0c97cde36815bdf75e"},
     {"id":"billing-observed-presence","path":"app/routes/billing-list.tsx","kind":"typescript-declarations","names":["observedPresence"],"sha256":"ab7ac6da09d7ad4909853d5720b865c2371aed64432c915c66408c5b2c831ac7"},
     {"id":"connection-control-regressions","path":"scripts/test-customer-connection-polling.mjs","kind":"file","sha256":"27f29bb2126c4f2cac5d09cbc0f6c420541b1bdc24f37dc2315f6ac63ab9be83"},
-    {"id":"connection-control-browser-regressions","path":"scripts/test-client-roster-browser.cjs","kind":"typescript-declarations","names":["assertConnectionFill","assertPillGeometry","assertConnectionBadges","checkConnectionPills","checkDirectConnectionToggle"],"sha256":"5d8915e97c47a2691c8666d185d6c6420d4d228a11512d270ccce1bf86248b43"},
+    {"id":"connection-control-browser-regressions","path":"scripts/test-client-roster-browser.cjs","kind":"typescript-declarations","names":["assertConnectionFill","assertPillGeometry","assertConnectionBadges","checkConnectionPills","checkDirectConnectionToggle"],"sha256":"6b1155158c41fc9fc3687e13678fb20e2efe575d84e3dc62adcff9e803c0a8e8"},
     {"id":"routeros-native-regression","path":"scripts/test-r5-monitor-import.py","kind":"file","sha256":"570e24e9cc27858087c7d623f6b3a4b81f2a030d0fd207ba5911308991028464"},
     {"id":"connection-roster-legacy-exclusion-1","path":"app/styles/client-roster.css","kind":"text-region","start":"/* BEGIN owner-freeze: connection-roster-legacy-exclusion-1 */","end":"/* END owner-freeze: connection-roster-legacy-exclusion-1 */","sha256":"af33f057a15ea4f879f383603b3d444ff8513f23307acc889b0842aa196d7cf4"},
     {"id":"connection-roster-legacy-exclusion-2","path":"app/styles/client-roster.css","kind":"text-region","start":"/* BEGIN owner-freeze: connection-roster-legacy-exclusion-2 */","end":"/* END owner-freeze: connection-roster-legacy-exclusion-2 */","sha256":"89a289fbd030682e2698e312ca2f5bb4c589dc43ad0a35a1fef6299a174b9355"},

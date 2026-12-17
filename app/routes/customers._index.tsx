@@ -8,7 +8,7 @@ import { StaffListTools } from "../components/StaffListTools";
 import { BillingReferenceActions, BillingReferenceQuickFilters, BillingReferenceFilterControls, listConnectionStyle, billingReferenceWorkspaceAttrs } from "../components/BillingReferenceListFrame";
 import {ReferenceIcon} from "../components/ReferenceDesign";
 import {ConfiguredBillingStatus} from "../components/ConfiguredBillingStatus";
-import {directoryStatusFilters,directoryStatusOptions} from "../lib/billing-status";
+import {INACTIVE_PENDING_CLIENT_BILLING_SQL,directoryStatusFilters,directoryStatusOptions} from "../lib/billing-status";
 import {billingChoicesSql} from "../lib/configuration-options";
 import { UnifiedSearchBar } from "../components/UnifiedSearchBar";
 import { CustomerBillingSettings } from "../components/CustomerBillingSettings";
@@ -51,10 +51,18 @@ import { STAFF_CUSTOMER_SCOPE_SQL } from "../lib/customer-branch-scope.server";
 import { findVerifiedSessionCustomers, loadClientConnectionHistory, loadClientNetworkObservations, parseSessionSearch } from "../lib/online-client-monitoring.server";
 import { getSmsConfig } from "../lib/sms";
 
+import { inactivePendingClientsLink } from "../lib/ui-navigation";
+
 const filterLabel = {display:"grid",gap:5,fontSize:11,fontWeight:700,color:"var(--jos-muted,#526777)"} as const;
 const filterControl = {width:"100%",minWidth:0,boxSizing:"border-box" as const,padding:9,border:"1px solid var(--jos-line,#d4e0e7)",borderRadius:8,background:"var(--jos-paper,#fff)",color:"var(--jos-ink,#142440)",fontSize:12};
 
-export async function loader({ context, request }: LoaderFunctionArgs) {
+export async function loader(args: LoaderFunctionArgs, view?: "pending-inactive") {
+  return loadCustomerDirectory(args, view === "pending-inactive");
+}
+
+// Keep the shared database logic private so React Router strips it from both
+// directory routes' client bundle along with their loader exports.
+async function loadCustomerDirectory({ context, request }: LoaderFunctionArgs, inactivePendingOnly: boolean) {
   const env = context.cloudflare.env as Env;
   const db = env.DB;
   // The Worker has already checked the session, but this second loader read
@@ -63,10 +71,10 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
     .catch(() => { throw new Response("Session verification temporarily unavailable", {status:503}); });
   if (!session) throw new Response("Authentication required", { status: 401 });
   if (!hasPermission(session, "customers.view")) throw new Response("Customer view permission required", { status: 403 });
-  const adminScope = session.role === "admin" || session.role === "super_admin";
-  const scopeSql = (adminScope ? "" : " AND " + STAFF_CUSTOMER_SCOPE_SQL) + " AND lower(trim(COALESCE(c.status,'')))<>'left' AND lower(trim(COALESCE(c.billing_status,'')))<>'left'";
-  const scopeArgs = adminScope ? [] : [session.staffId];
   const url = new URL(request.url);
+  const adminScope = session.role === "admin" || session.role === "super_admin";
+  const scopeSql = (adminScope ? "" : " AND " + STAFF_CUSTOMER_SCOPE_SQL) + " AND lower(trim(COALESCE(c.status,'')))<>'left' AND lower(trim(COALESCE(c.billing_status,'')))<>'left'" + (inactivePendingOnly ? " AND "+INACTIVE_PENDING_CLIENT_BILLING_SQL : "");
+  const scopeArgs = adminScope ? [] : [session.staffId];
 
   const search = (url.searchParams.get("q") || "").trim().slice(0,100);
   const uiTable=await tableSettings(db,"clients");
@@ -92,7 +100,7 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
     && layout.items.some(item=>item.id==="c1"&&item.enabled);
   const canFilterConnection = mayReadColumn("C.Status") && mayReadColumn("M.Status / Last Seen");
   const canFilterBilling = mayReadColumn("B.Status") && layout.items.some(item=>item.id==="c22" && item.enabled);
-  if (billingStatus && !canFilterBilling) throw new Response("Filter permission required", {status:403});
+  if ((billingStatus || inactivePendingOnly) && !canFilterBilling) throw new Response("Filter permission required", {status:403});
   if ((["server","router","branch","pop"].some(key=>clean(key)) && !canFilterServer) || (clean("connection_status") && !canFilterConnection)) throw new Response("Filter permission required", {status:403});
   if (sort === "due" && !mayReadColumn("Due")) throw new Response("Sort permission required", {status:403});
   const sortFields:Record<string,string[]>={name:["Customer Name"],code:["Customer Code"],username:["ID / PPPoE Username"],zone:["Zone / Sub Zone / Box"],package:["Package / Speed"],amount:["Monthly Bill"],received:["Received"],due:["Due"],state:["Due","Received","B.Status"],presence:["M.Status / Last Seen"],server:["Server"],expire:["Expire Date"],monthly:["Monthly Bill"],phone:["Mobile Number"],clientType:["Client Type"],connectionType:["Connection Type"],speed:["Package / Speed"],advance:["Advance"],paymentDate:["Payment Date"]};
@@ -128,7 +136,7 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
   const sessionSearch=canNetworkDetails?parseSessionSearch(search,canSearchMac):null;
   const verifiedSearch=sessionSearch?await findVerifiedSessionCustomers(db,sessionSearch,{staffId:session.staffId,allBranches:adminScope}):null;
   const result = await getCustomersPaginated(db, search, requestedPage, pageSize, status,
-    {...filters,excludeLeft:true,verifiedSessionIds:verifiedSearch?.ids}, sort, direction, session, mayReadColumn("Customer Name")&&layout.items.some(item=>item.id==="c2"&&item.enabled));
+    {...filters,excludeLeft:true,inactivePendingOnly,verifiedSessionIds:verifiedSearch?.ids}, sort, direction, session, mayReadColumn("Customer Name")&&layout.items.some(item=>item.id==="c2"&&item.enabled));
   const { data: customerRows, pagination } = result;
   // Reuse the verified current-session reader for measured rates and sparklines.
   // It rechecks Branch/POP, router identity, duplicate usernames and sample age.
@@ -167,7 +175,7 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
             AND lower(py.payment_status) = 'completed'
         ), 0), 0) > 0 ${scopeSql}`).bind(...scopeArgs).first<any>(),
     db.prepare("SELECT COUNT(*) AS n FROM customers c WHERE c.archived_at IS NULL AND date(c.created_at) >= date('now', 'start of month')" + scopeSql).bind(...scopeArgs).first<any>(),
-    getCustomerPresenceCounts(db, session, true),
+    getCustomerPresenceCounts(db, session, true, inactivePendingOnly),
     filterPayments&&mayReadColumn("Expire Date")?db.prepare(`SELECT COUNT(*) AS n FROM customers c WHERE c.archived_at IS NULL
       AND (date(c.expire_date)<date('now','+6 hours') OR EXISTS(SELECT 1 FROM invoices i
         WHERE i.customer_id=c.id AND i.archived_at IS NULL AND i.status IN ('unpaid','partial','overdue')
@@ -248,6 +256,7 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
     canFilterAttention:filterPayments&&mayReadColumn("Expire Date"),
     filterPayments,filterInternet,
     search,
+    inactivePendingOnly,
     status,
     page: pagination.page,
     total: pagination.total,
@@ -297,8 +306,14 @@ function CopyClientValue({label,value,remote}:{label:string;value?:string|null;r
 export default function CustomersPage() {
   const configuring=useLocalSettingsControls();
   const { t, language } = useUiLanguage();
-const { allowedSort, preferenceOwner, listView, data, search, status, page, total, totalPages, stats, canBulk, canSync, canNotify, canPay, canBillingView, canViewPayments, canEditPayment, canNetworkDetails, ledgerNetwork, canFilterServer, canFilterConnection, canRevealSecret, canSearchMac, canFilterAttention, networkSearchAvailable, filterPayments, filterInternet, smsConfigured, emailConfigured, staff, boxes, pageSize, limit, sort, direction, filters, filterOptions } =
+const { allowedSort, preferenceOwner, listView, data, search, status, inactivePendingOnly, page, total, totalPages, stats, canBulk, canSync, canNotify, canPay, canBillingView, canViewPayments, canEditPayment, canNetworkDetails, ledgerNetwork, canFilterServer, canFilterConnection, canRevealSecret, canSearchMac, canFilterAttention, networkSearchAvailable, filterPayments, filterInternet, smsConfigured, emailConfigured, staff, boxes, pageSize, limit, sort, direction, filters, filterOptions } =
     useLoaderData<typeof loader>();
+  const directoryPath = inactivePendingOnly ? inactivePendingClientsLink.to : "/customers";
+  const directoryTitle = inactivePendingOnly ? (language==="bn"?inactivePendingClientsLink.bn:inactivePendingClientsLink.label) : t("Client List");
+  const allStatusChoices = directoryStatusOptions(filterOptions.billingStatuses,language==="bn");
+  const statusChoices = inactivePendingOnly
+    ? ["pending","inactive"].flatMap(status=>allStatusChoices.filter(choice=>choice.value===status))
+    : allStatusChoices;
   const navigate=useNavigate();
   const revalidator = useRevalidator();
   useEffect(() => {
@@ -409,13 +424,13 @@ const { allowedSort, preferenceOwner, listView, data, search, status, page, tota
     for (const [key,value] of entries) if (value) params.set(key,value);
     return params;
   };
-  const pageUrl = (number: number) => `/customers?${directoryParams(number).toString()}`;
+  const pageUrl = (number: number) => `${directoryPath}?${directoryParams(number).toString()}`;
   function filterUrl(changes:Record<string,string>){
     const query=directoryParams(1);
     for(const [key,value] of Object.entries(changes)){
       if(value)query.set(key,value);else query.delete(key);
     }
-    return "/customers?"+query.toString();
+    return directoryPath+"?"+query.toString();
   }
   const activeFilters=[
     {key:"q",label:"Search",value:search},{key:"router",label:"Router",value:filters.routerId,name:filterOptions.routers?.find((row:any)=>String(row.id)===filters.routerId)?.name},
@@ -438,7 +453,7 @@ const { allowedSort, preferenceOwner, listView, data, search, status, page, tota
     const params = directoryParams(1);
     params.set("sort",key);
     params.set("dir",sort===key&&direction==="asc"?"desc":"asc");
-    return `/customers?${params.toString()}`;
+    return `${directoryPath}?${params.toString()}`;
   };
   const downloadCsv = () => {
     const headers = ["Customer Code","PPPoE Username","Client Name","Mobile","Zone","Sub Zone","Box","Client Type","Connection Type","Registered Address","Package","Speed Mbps","MikroTik Profile","Device MAC / Serial","Expire Date","Monthly Bill","Received","VAT","Due","Advance","Payment Date","Server","MikroTik Status","Last Seen","Billing Status","Client Status"].map(t);
@@ -481,10 +496,10 @@ const { allowedSort, preferenceOwner, listView, data, search, status, page, tota
     <div data-staff-list-root="clients" style={listConnectionStyle(listView)} {...billingReferenceWorkspaceAttrs("clients",true,filters.billingStatus)} className="customers-page customer-workspace" data-ref-filters={filterDrawer} data-erp-style="item:client-workspace">
 
 
-      <nav className="roster-breadcrumb" aria-label={t("Breadcrumb")}><Link to="/">⌂</Link><span>{t("Clients")}</span><span>›</span><strong>{t("Client List")}</strong></nav>
+      <nav className="roster-breadcrumb" aria-label={t("Breadcrumb")}><Link to="/">⌂</Link><span>{t("Clients")}</span><span>›</span><strong>{directoryTitle}</strong></nav>
       <header data-staff-head className="customer-header bl-head billing-reference-header">
         <div className="roster-page-title">
-          <h1><span className="ref-heading-icon"><ReferenceIcon name="clients"/></span>{t("Client List")}</h1>
+          <h1><span className="ref-heading-icon"><ReferenceIcon name="clients"/></span>{directoryTitle}</h1>
           <span className="roster-title-count">{t("Subscriber workspace")} · {t("Service, billing & network")}</span>
         </div>
 
@@ -505,18 +520,18 @@ const { allowedSort, preferenceOwner, listView, data, search, status, page, tota
       </header>
 
       <StaffSummaryCards list="clients" owner={preferenceOwner}><section data-staff-kpis className="roster-kpis billing-reference-kpis" aria-label={t("Customer Summary")} data-erp-style="item:client-summary">
-        <Link className="roster-kpi" data-menu-key="client-summary-total" data-card-title={t("Total Clients")} data-tone="blue" aria-current={!activeFilters.length?"page":undefined} to="/customers"><span className="roster-kpi-icon" aria-hidden="true">♙</span><span><strong>{stats.presence.available?stats.presence.total.toLocaleString("en-BD"):"—"}</strong><small>{t("Total Clients")}</small></span></Link>
-        {canFilterConnection&&<Link className="roster-kpi" data-menu-key="client-summary-online" data-card-title={t("Online Clients")} data-tone="green" aria-current={filters.connectionStatus==="online"?"page":undefined} to="/customers?connection_status=online"><span className="roster-kpi-icon" aria-hidden="true">●</span><span><strong>{stats.presence.available?stats.presence.online?.toLocaleString("en-BD")||"—":"—"}</strong><small>{t("Online Clients")}</small></span></Link>}
-        {canFilterConnection&&<Link className="roster-kpi" data-menu-key="client-summary-offline" data-card-title={t("Offline Clients")} data-tone="red" aria-current={filters.connectionStatus==="offline"?"page":undefined} to="/customers?connection_status=offline"><span className="roster-kpi-icon" aria-hidden="true">●</span><span><strong>{stats.presence.available?stats.presence.offline?.toLocaleString("en-BD")||"—":"—"}</strong><small>{t("Offline Clients")}</small></span></Link>}
-        {stats.active!=null&&<Link className="roster-kpi" data-menu-key="client-summary-active" data-card-title={t("Active")} data-tone="blue" aria-current={filters.billingStatus==="active"?"page":undefined} to="/customers?billing_status=active"><span className="roster-kpi-icon" aria-hidden="true">✓</span><span><strong>{stats.active.toLocaleString("en-BD")}</strong><small>{t("Active")}</small></span></Link>}
-        {canFilterAttention&&<Link className="roster-kpi" data-menu-key="client-summary-attention" data-card-title={t("Expired / Due")} data-tone="amber" aria-current={filters.attention==="expired_due"?"page":undefined} to="/customers?attention=expired_due" title={t("Expired service date or unpaid invoice balance")}><span className="roster-kpi-icon" aria-hidden="true">◷</span><span><strong>{stats.expiredDue?.toLocaleString("en-BD")??"—"}</strong><small>{t("Expired / Due")}</small></span></Link>}
-        <Link className="roster-kpi" data-menu-key="client-summary-disabled" data-card-title={t("Disabled")} data-tone="purple" aria-current={filters.attention==="disabled"?"page":undefined} to="/customers?attention=disabled" title={t("Blocked or deactivated client accounts")}><span className="roster-kpi-icon" aria-hidden="true">⊘</span><span><strong>{stats.disabled?.toLocaleString("en-BD")??"—"}</strong><small>{t("Disabled")}</small></span></Link>
+        <Link className="roster-kpi" data-menu-key="client-summary-total" data-card-title={t("Total Clients")} data-tone="blue" aria-current={!activeFilters.length?"page":undefined} to={directoryPath}><span className="roster-kpi-icon" aria-hidden="true">♙</span><span><strong>{stats.presence.available?stats.presence.total.toLocaleString("en-BD"):"—"}</strong><small>{t("Total Clients")}</small></span></Link>
+        {canFilterConnection&&<Link className="roster-kpi" data-menu-key="client-summary-online" data-card-title={t("Online Clients")} data-tone="green" aria-current={filters.connectionStatus==="online"?"page":undefined} to={directoryPath+"?connection_status=online"}><span className="roster-kpi-icon" aria-hidden="true">●</span><span><strong>{stats.presence.available?stats.presence.online?.toLocaleString("en-BD")||"—":"—"}</strong><small>{t("Online Clients")}</small></span></Link>}
+        {canFilterConnection&&<Link className="roster-kpi" data-menu-key="client-summary-offline" data-card-title={t("Offline Clients")} data-tone="red" aria-current={filters.connectionStatus==="offline"?"page":undefined} to={directoryPath+"?connection_status=offline"}><span className="roster-kpi-icon" aria-hidden="true">●</span><span><strong>{stats.presence.available?stats.presence.offline?.toLocaleString("en-BD")||"—":"—"}</strong><small>{t("Offline Clients")}</small></span></Link>}
+        {!inactivePendingOnly&&stats.active!=null&&<Link className="roster-kpi" data-menu-key="client-summary-active" data-card-title={t("Active")} data-tone="blue" aria-current={filters.billingStatus==="active"?"page":undefined} to={directoryPath+"?billing_status=active"}><span className="roster-kpi-icon" aria-hidden="true">✓</span><span><strong>{stats.active.toLocaleString("en-BD")}</strong><small>{t("Active")}</small></span></Link>}
+        {canFilterAttention&&<Link className="roster-kpi" data-menu-key="client-summary-attention" data-card-title={t("Expired / Due")} data-tone="amber" aria-current={filters.attention==="expired_due"?"page":undefined} to={directoryPath+"?attention=expired_due"} title={t("Expired service date or unpaid invoice balance")}><span className="roster-kpi-icon" aria-hidden="true">◷</span><span><strong>{stats.expiredDue?.toLocaleString("en-BD")??"—"}</strong><small>{t("Expired / Due")}</small></span></Link>}
+        <Link className="roster-kpi" data-menu-key="client-summary-disabled" data-card-title={t("Disabled")} data-tone="purple" aria-current={filters.attention==="disabled"?"page":undefined} to={directoryPath+"?attention=disabled"} title={t("Blocked or deactivated client accounts")}><span className="roster-kpi-icon" aria-hidden="true">⊘</span><span><strong>{stats.disabled?.toLocaleString("en-BD")??"—"}</strong><small>{t("Disabled")}</small></span></Link>
       {stats.newThisMonth!=null&&<div className="roster-kpi" data-menu-key="client-summary-new-month" data-card-title={t("New this month")} data-optional-card><span className="roster-kpi-icon" aria-hidden="true">＋</span><span><strong>{Number(stats.newThisMonth).toLocaleString("en-BD")}</strong><small>{t("New this month")}</small></span></div>}</section></StaffSummaryCards>
       <nav data-staff-filters className="roster-filterbar billing-reference-filters" data-filters-open={filterDrawer} aria-label={t("Client filters")} data-erp-style="item:client-filters"><BillingReferenceQuickFilters label={t("Client quick filters")} className="roster-tabs"><Link to={filterUrl({billing_status:"",status:"",connection_status:"",payment_status:"",internet_state:"",attention:""})} aria-current={!filters.billingStatus&&!status&&!filters.connectionStatus&&!filters.paymentStatus&&!filters.internetState&&!filters.attention?"page":undefined}>{t("All")}</Link>
           {canFilterConnection&&<Link to={filterUrl({connection_status:"online",payment_status:"",attention:""})} aria-current={filters.connectionStatus==="online"?"page":undefined}>{t("Online")}</Link>}
           {canFilterConnection&&<Link to={filterUrl({connection_status:"offline",payment_status:"",attention:""})} aria-current={filters.connectionStatus==="offline"?"page":undefined}>{t("Offline")}</Link>}
           {filterPayments&&<Link to={filterUrl({payment_status:"unpaid",connection_status:"",attention:""})} aria-current={filters.paymentStatus==="unpaid"?"page":undefined}>{t("Due")}</Link>}
-          {sourceFieldVisible("c22")&&(["pending","free","inactive"] as const).map(key=>
+          {sourceFieldVisible("c22")&&(["pending","free","inactive"] as const).filter(key=>!inactivePendingOnly||key!=="free").map(key=>
             <Link key={key} data-client-status-tab={key} aria-current={filters.billingStatus===key?"page":undefined}
               to={filterUrl({billing_status:key,status:"",payment_status:"",connection_status:"",internet_state:"",attention:""})}>
               {t(key==="pending"?"Pending":key==="free"?"Free":"Inactive")}
@@ -532,19 +547,19 @@ const { allowedSort, preferenceOwner, listView, data, search, status, page, tota
         <select form="client-list-filters" name="package" aria-label={t("Package")} value={filters.packageId} onChange={e=>navigate(filterUrl({package:e.target.value}))}><option value="">{t("All Packages")}</option>{filterOptions.packages.map((row:any)=><option key={row.id} value={row.id}>{row.name}</option>)}</select>
         {sourceFieldVisible("c22")&&<select form="client-list-filters" name="billing_status" aria-label={t("Billing Status")} value={filters.billingStatus} onChange={e=>navigate(filterUrl({billing_status:e.target.value,attention:""}))}>
           <option value="">{t("All client statuses")}</option>
-          {directoryStatusOptions(filterOptions.billingStatuses,language==="bn").map(option=><option key={option.value} value={option.value}>{option.label||option.value}</option>)}
+          {statusChoices.map(option=><option key={option.value} value={option.value}>{option.label||option.value}</option>)}
         </select>}
         
         <ListColumns list="clients" view={listView}/></BillingReferenceFilterControls></nav>
       <div className="client-workspace-context">
         <span>{t("Matching clients")}: <strong>{total.toLocaleString("en-BD")}</strong>{activeFilters.length>0&&<> · {activeFilters.length} {t("filters")}</>}</span>
-        {canFilterConnection&&<Link data-menu-key="client-summary-unknown" to="/customers?connection_status=unknown" title={t("Unverified or stale")}>{t("Unknown / Stale Clients")}: {stats.presence.available?stats.presence.unknown?.toLocaleString("en-BD")||"—":"—"}</Link>}
+        {canFilterConnection&&<Link data-menu-key="client-summary-unknown" to={directoryPath+"?connection_status=unknown"} title={t("Unverified or stale")}>{t("Unknown / Stale Clients")}: {stats.presence.available?stats.presence.unknown?.toLocaleString("en-BD")||"—":"—"}</Link>}
         {revalidator.state!=="idle"&&<span role="status">{t("Refreshing…")}</span>}
       </div>
-      {activeFilters.length>0&&<nav className="client-active-filters" aria-label={t("Active filters")}>{activeFilters.map(item=><Link key={item.key} data-menu-key={"client-remove-filter-"+item.key} to={filterUrl({[item.key]:"",...(item.key==="zone"?{sub_zone:"",box:""}:item.key==="sub_zone"?{box:""}:item.key==="branch"?{pop:"",router:""}:item.key==="pop"?{router:""}:{})})} aria-label={t("Remove filter")+": "+t(item.label)}>{t(item.label)}: {item.name||item.value}<span aria-hidden="true">×</span></Link>)}<Link className="client-clear-filters" data-menu-key="client-clear-filters" to="/customers">{t("Clear all")}</Link></nav>}
+      {activeFilters.length>0&&<nav className="client-active-filters" aria-label={t("Active filters")}>{activeFilters.map(item=><Link key={item.key} data-menu-key={"client-remove-filter-"+item.key} to={filterUrl({[item.key]:"",...(item.key==="zone"?{sub_zone:"",box:""}:item.key==="sub_zone"?{box:""}:item.key==="branch"?{pop:"",router:""}:item.key==="pop"?{router:""}:{})})} aria-label={t("Remove filter")+": "+t(item.label)}>{t(item.label)}: {item.name||item.value}<span aria-hidden="true">×</span></Link>)}<Link className="client-clear-filters" data-menu-key="client-clear-filters" to={directoryPath}>{t("Clear all")}</Link></nav>}
       {networkSearchAvailable===false&&<p className="client-workspace-alert" role="status">{t("Verified IP / MAC search is temporarily unavailable. Text search remains available.")}</p>}
       <div className="customer-card">
-        <Form id="client-list-filters" method="get" action="/customers" style={{display:"grid",gap:12}}>
+        <Form id="client-list-filters" method="get" action={directoryPath} style={{display:"grid",gap:12}}>
           <details className="list-filters">
             <summary style={{cursor:"pointer",color:"#21465e",fontWeight:700,fontSize:13}}>{t("Advanced Filters")}</summary>
                   <nav className="client-quick-filters" aria-label={t("Quick client filters")}>
@@ -568,7 +583,7 @@ const { allowedSort, preferenceOwner, listView, data, search, status, page, tota
           if(item.label==="All"){current.delete("payment_status");current.delete("internet_state");}
           Object.entries(item.params).forEach(([key,value])=>current.set(key,value));
           const active=item.label==="All"?!status&&!filters.connectionStatus&&!filters.expireFrom&&!filters.expireTo&&!filters.paymentStatus&&!filters.internetState:item.label==="Online"?filters.connectionStatus==="online":item.label==="Offline"?filters.connectionStatus==="offline":"status" in item.params?status===item.params.status:!!filters.expireFrom&&!!filters.expireTo;
-          return <Link key={item.label} to={`/customers?${current.toString()}`} aria-current={active?"page":undefined} style={{padding:"9px 14px",borderRadius:999,border:active?"1px solid #0f5c89":"1px solid #d5e2eb",background:active?"#e6f4fb":"#fff",color:"#21465e",fontSize:12,fontWeight:700,textDecoration:"none"}}>{t(item.label)}</Link>;
+          return <Link key={item.label} to={`${directoryPath}?${current.toString()}`} aria-current={active?"page":undefined} style={{padding:"9px 14px",borderRadius:999,border:active?"1px solid #0f5c89":"1px solid #d5e2eb",background:active?"#e6f4fb":"#fff",color:"#21465e",fontSize:12,fontWeight:700,textDecoration:"none"}}>{t(item.label)}</Link>;
         })}
       </nav>
             <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(170px,1fr))",gap:10,marginTop:12}}>
@@ -583,7 +598,7 @@ const { allowedSort, preferenceOwner, listView, data, search, status, page, tota
               <label style={filterLabel}>{t("Expire Date From")}<input type="date" name="expire_from" defaultValue={filters.expireFrom} style={filterControl}/></label>
               <label style={filterLabel}>{t("Expire Date To")}<input type="date" name="expire_to" defaultValue={filters.expireTo} style={filterControl}/></label>
             </div>
-            <div className="list-tools"><button type="submit">{t("Apply Filters")}</button><Link to="/customers">{t("Clear")}</Link></div>
+            <div className="list-tools"><button type="submit">{t("Apply Filters")}</button><Link to={directoryPath}>{t("Clear")}</Link></div>
           </details>
           <input type="hidden" name="page" value="1"/>
           <input type="hidden" name="status" value={status}/>
@@ -609,7 +624,7 @@ const { allowedSort, preferenceOwner, listView, data, search, status, page, tota
       {bulkMessage&&<p role="status" className="customer-muted">{bulkMessage}</p>}
 
       <div data-staff-results className="customer-card">
-        <StaffLedgerProvider list="clients" networkFields={ledgerNetwork} showPresence={canShowPresence&&listView.items.some(i=>i.id==="c20"&&i.place==="column"&&i.enabled!==false)} revalidate={revalidator.revalidate} owner={preferenceOwner} view={listView}><StaffListTools list="clients" selectionAction={canSync&&<SelectedSync list="clients" view={listView} ids={selected} onUpdated={()=>{setSelected([]);revalidator.revalidate()}}/>} tableId="customer-list-table" owner={preferenceOwner} allowedSort={allowedSort} limit={limit} title="Client List"/>
+        <StaffLedgerProvider list="clients" networkFields={ledgerNetwork} showPresence={canShowPresence&&listView.items.some(i=>i.id==="c20"&&i.place==="column"&&i.enabled!==false)} revalidate={revalidator.revalidate} owner={preferenceOwner} view={listView}><StaffListTools list="clients" selectionAction={canSync&&<SelectedSync list="clients" view={listView} ids={selected} onUpdated={()=>{setSelected([]);revalidator.revalidate()}}/>} tableId="customer-list-table" owner={preferenceOwner} allowedSort={allowedSort} limit={limit} title={directoryTitle}/>
         <div className="customer-table-wrap client-roster-wrap" role="region" aria-label={t("Customer List")}>
           <table id="customer-list-table" data-flat-ledger={referenceClient} className="customer-table client-roster-table">
             <thead>

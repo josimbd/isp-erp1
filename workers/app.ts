@@ -1607,6 +1607,7 @@ function requiredPermission(path: string, method: string): string | null {
   if (path === "/settings/upstream-failover") return "network.nms.devices.manage";
   if (path === "/settings/mobile-presentation") return "ui.brand.assets";
   if (path === "/settings/expired-access") return "payments.settlement.settings";
+  if (path === "/api/payment-proxy/settings" || path === "/settings/payments/static-ip-proxy") return "payments.settlement.settings";
   if (path === "/settings/payments") return method === "GET" || method === "HEAD" ? "payments.settlement.view" : "payments.settlement.settings";
   if (path === "/api/payments/cancel") return "payments.refund";
   if (path === "/payments/approvals" || path === "/api/payments/approvals") return "payments.approve";
@@ -1991,6 +1992,7 @@ export default {
       return;
     }
     if (event.cron === "0 2 * * *") {
+      if((env as {PAYMENT_PROXY_VAULT_KEY?:string}).PAYMENT_PROXY_VAULT_KEY)ctx.waitUntil(import("../app/lib/payment-proxy.server").then(({pruneProxyEvents})=>pruneProxyEvents(env)).catch(()=>console.warn("Payment proxy retention unavailable")));
       try { await runIpamRetention(env.DB); } catch (error) { console.error("IPAM retention unavailable",error); }
       if(!(env as CollectorTelemetryEnv).COLLECTOR_TELEMETRY_MODE)try { await rollupNmsMetrics(env.DB); } catch (error) { console.error("Scheduled NMS metric roll-up failed", error); }
       try {
