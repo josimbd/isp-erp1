@@ -864,7 +864,7 @@ void (async () => {
   let state='store', reads=0;
   const session={staffId:7,role:'staff',permissions:[]};
   const route={}, report={status:'unknown'}, accountUsage={observed_at:'2026-12-11T12:00:00Z',values:{}};
-  let accountReads=0, sizeReads=0, routingReads=0;
+  let accountReads=0, sizeReads=0, routingReads=0, dynamicReads=0;
   const js=ts.transpileModule(fs.readFileSync('app/routes/storage-governance.tsx','utf8'),{
     compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX},
   }).outputText;
@@ -897,6 +897,11 @@ void (async () => {
         async testAndSaveProviderCredentials(){throw Error('Read-only loader must not test or save credentials');},
       };
       if(name==='../components/StorageRoutingDraftPanel')return {};
+      if(name==='../components/StorageProviderRoutingPanel')return {default:()=>null};
+      if(name==='../lib/storage-dynamic.server')return {
+        async loadDynamicStorage(){dynamicReads++;throw Error('Read-only viewer must not load dynamic provider configuration');},
+        async dynamicStorageAction(){throw Error('Read-only loader must not dispatch dynamic provider actions');},
+      };
       if(name.endsWith('/UnifiedSearchBar'))return sharedSearch;
       throw Error('Unexpected import: '+name);
     },
@@ -930,10 +935,11 @@ void (async () => {
     assert.equal(result.bindings.r2_backups,true);
     assert.equal(result.canManage,false);
     assert.equal(result.routing,null);
+    assert.equal(result.dynamic,null);
   }
   assert.equal(reads,3);
   assert.deepEqual([accountReads,sizeReads],[3,3]);
-  assert.equal(routingReads,0);
+  assert.deepEqual([routingReads,dynamicReads],[0,0]);
   console.log('PASS Storage Governance loader: retryable auth outage, genuine expiry, RBAC and read-only report.');
 })().catch(error=>{console.error(error);process.exitCode=1;});
 
