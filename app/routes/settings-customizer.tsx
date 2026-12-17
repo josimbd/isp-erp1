@@ -1,3 +1,4 @@
+import {settingsAreaAccess,tenantSettingsAdmin} from "../lib/master-settings-access.server";
 import {TenantLocalizationEditor} from "../components/TenantLocalizationEditor";
 import { SettingsWorkspaceNav } from "../components/SettingsWorkspaceNav";
 import {readTenantLocalization,saveTenantLocalization,saveTenantTaxDraft} from "../lib/tenant-localization.server";
@@ -21,12 +22,18 @@ const initialTabFor=(tab:string|null)=>tab==="menu"?2:tab==="login"?8:tab==="bil
 export async function loader({request,context}:LoaderFunctionArgs){
  const env=context.cloudflare.env as UiEnv,actor=await requireUi(env,request,"ui.customize");
  const canLocalize=["admin","super_admin"].includes(actor.role)&&hasPermission(actor,"ui.publish");
- const requested=initialTabFor(new URL(request.url).searchParams.get("tab"));
- return {...await editPage(env,actor),initialTab:requested===10&&!canLocalize?0:requested,canLocalize,localization:canLocalize?await readTenantLocalization(env).catch(()=>null):null};
+ const urlTab=new URL(request.url).searchParams.get("tab");
+ if(!await settingsAreaAccess(env,actor,"ui_studio")){
+  if(urlTab!=="localization"||!canLocalize||!await tenantSettingsAdmin(env,actor))throw new Response("Platform settings access required",{status:403});
+  // Keep the existing tenant localization form without loading the full UI draft or history.
+  return {tenantLocalizationOnly:true as const,localization:await readTenantLocalization(env).catch(()=>null)};
+ }
+ const requested=initialTabFor(urlTab);
+ return {tenantLocalizationOnly:false as const,...await editPage(env,actor),initialTab:requested===10&&!canLocalize?0:requested,canLocalize,localization:canLocalize?await readTenantLocalization(env).catch(()=>null):null};
 }
 export async function action({request,context}:ActionFunctionArgs){
  const env=context.cloudflare.env as UiEnv,actor=await requireUi(env,request,"ui.publish");
- if(!["admin","super_admin"].includes(actor.role)||!hasPermission(actor,"ui.customize"))throw new Response("Permission required",{status:403});
+ if(!["admin","super_admin"].includes(actor.role)||!hasPermission(actor,"ui.customize")||!await tenantSettingsAdmin(env,actor))throw new Response("Permission required",{status:403});
  if(!request.headers.get("Content-Type")?.startsWith("application/x-www-form-urlencoded")||Number(request.headers.get("Content-Length")||0)>16000)throw new Response("Invalid profile request",{status:400});
  const raw=await request.text();if(raw.length>16000)throw new Response("Profile too large",{status:413});
  const form=new URLSearchParams(raw);
@@ -53,7 +60,12 @@ const modules=[
  ["Invoices & receipts","ইনভয়েস ও রসিদ",["documents"]],["Backup & history","ব্যাকআপ ও ইতিহাস",[]],["Login page","লগইন পেজ",["branding"]],["Bill Receive","বিল গ্রহণ",[]],["Localization profile","লোকালাইজেশন প্রোফাইল",[]]
 ] as const;
 export default function Customizer(){
- const data=useLoaderData<typeof loader>(),{language}=useUiLanguage(),bn=language==="bn",l=(en:string,bd:string)=>bn?bd:en;
+ const data=useLoaderData<typeof loader>();
+ if(data.tenantLocalizationOnly)return <main className="uc"><TenantLocalizationEditor state={data.localization}/></main>;
+ return <PlatformCustomizer data={data}/>;
+}
+function PlatformCustomizer({data}:{data:Extract<Awaited<ReturnType<typeof loader>>,{tenantLocalizationOnly:false}>}){
+ const {language}=useUiLanguage(),bn=language==="bn",l=(en:string,bd:string)=>bn?bd:en;
  const revalidator=useRevalidator(),[tab,setTab]=useState(data.initialTab),[config,setConfig]=useState(data.config),[version,setVersion]=useState(data.version),[base,setBase]=useState(data.base),[dirty,setDirty]=useState(false),[busy,setBusy]=useState(false),[message,setMessage]=useState(""),[night,setNight]=useState(false);
  const [billLanguage,setBillLanguage]=useState<"bn"|"en">(language==="bn"?"bn":"en");
  useEffect(()=>setTab(data.initialTab),[data.initialTab]);

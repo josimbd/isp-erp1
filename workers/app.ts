@@ -1,5 +1,6 @@
 import {storeRouterTelemetry,type CollectorTelemetryEnv} from "../app/lib/collector-telemetry.server";
 import {routerConfigStamp} from "../app/lib/router-connection-evidence.server";
+import {protectedPlatformRequest} from "../app/lib/master-settings-groups";
 import {noteOverviewFailure} from "../app/lib/overview-failures.server";
 import {commercialGate,requireLicensedAction} from "../app/lib/commercial-license.server";
 import {installationGate} from "../app/lib/installation-guard.server";
@@ -1871,6 +1872,10 @@ export default {
       if (!["GET", "HEAD"].includes(request.method) && !isSameOrigin(request)) {
         return securityHeaders(Response.json({ success: false, error: "Cross-origin request blocked" }, { status: 403 }));
       }
+      // Protect platform documents and admin APIs without intercepting machine callbacks.
+      if (protectedPlatformRequest(page,request.method,url.searchParams) &&
+        !await import("../app/lib/master-settings-access.server").then(m=>m.platformSettingsOwner(env as AuthEnv,session)))
+        return securityHeaders(Response.json({error:"Platform settings access required"},{status:403,headers:{"Cache-Control":"private, no-store"}}));
       const permission = requiredPermission(page, request.method);
       if (permission && !hasPermission(session, permission)) {
         return securityHeaders(Response.json({ success: false, error: "You do not have permission to perform this action", required_permission: permission }, { status: 403 }));

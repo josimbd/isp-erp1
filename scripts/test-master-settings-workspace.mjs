@@ -43,6 +43,7 @@ const menu = [
 ];
 const masterName = { key: "master", en: "Our control room", bn: "আমাদের নিয়ন্ত্রণ কক্ষ" };
 const rootData = {
+  platformOwner:true,
   menuTokens: { "/settings/master": masterName },
   studioTools: [{ href: "/customers", preview: true }],
 };
@@ -127,3 +128,13 @@ assert.doesNotMatch(general(hidden), /href="\/(?:modules\/(?:sms|settings)|setti
 assert.doesNotMatch(general({...owner,studioTools:[]}), providers);
 assert.match(general({...owner,studioTools:undefined}), /href="\/modules\/sms"/);
 console.log("PASS General Settings retains payment/MFS navigation, SMS switch access, scoped provider configuration, published labels and legacy menus");
+
+const tenant = {...owner,platformOwner:false,delegatedStudio:false,tenantStudioTools:true,sessionPermissions:["*"],paymentTabs:{payments:true,mfs:true,settlements:true}};
+const tenantHome=page("/settings/master",{shell:tenant});
+assert.doesNotMatch(tenantHome,/settings\/customizer\?tab=menu/);
+assert.doesNotMatch(tenantHome,/Open Mobile App|Download Android APK|Mobile app settings/);
+assert.match(tenantHome,/settings\/payments\/bkash-paybill-v14/);
+assert.match(tenantHome,/settings\/nocode-studio\?tab=text/);
+assert.match(tenantHome,/settings\/nocode-studio\?tab=theme/);
+assert.doesNotMatch(tenantHome,/settings\/nocode-studio\?tab=(?:inspect|menu|card|field)/);
+console.log("PASS tenant wildcard cannot see platform menu; PayBill setup and narrow Theme/Dictionary remain accessible from Master.");

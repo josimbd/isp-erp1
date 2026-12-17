@@ -3,6 +3,12 @@ import {StudioWorkspace} from "./components/StudioWorkspace";
 import {MasterSettingsWorkspace,isMasterSettingsLocation} from "./components/MasterSettingsWorkspace";
 import {settingsPath} from "./components/SettingsWorkspaceNav";
 import {masterSettingsNavigation} from "./lib/master-settings-menu";
+import {platformSettingsOwner,settingsAreaAccess,tenantSettingsAdmin} from "./lib/master-settings-access.server";
+import {isMobileSettingsLink,platformSettingsRoutes} from "./lib/master-settings-groups";
+import {settingsTabAccess} from "./lib/payment-settings-access.server";
+import {readPaymentPolicy,permitsGateway} from "./lib/payment-tenant-policy.server";
+import {canManageFeatures} from "./lib/enterprise-controls.server";
+import {canManageLicenses} from "./lib/commercial-license-registry.server";
 import {openStudio,studioState,dictionary,nativeTools,pageGrid} from "./services/zeroCodeEngine.server";
 import {StudioGridContext} from "./components/StudioTable";
 import {StudioDictionaryContext} from "./lib/ui-language-context";
@@ -106,7 +112,8 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
   const isAdmin=session.role==="admin"||session.role==="super_admin";
   const readBilling=isAdmin||hasPermission(session,"billing.view")||hasPermission(session,"payments.view");
   const readSupport=isAdmin||hasPermission(session,"support.view")||hasPermission(session,"tickets.view");
-  const canViewSubscription = hasPermission(session, "settings.subscription.view") || hasPermission(session, "settings.subscription.manage");
+  const platformOwner=await platformSettingsOwner(env,session);
+  const canViewSubscription = platformOwner && (hasPermission(session, "settings.subscription.view") || hasPermission(session, "settings.subscription.manage"));
   const [stats, subscription, photo, assignedRoles,appearance] = await Promise.all([
     readBilling||readSupport?getDashboardStats(env.DB,session,{customers:false,invoices:readBilling,payments:false,support:readSupport,network:false,staff:false}).catch(() => null):Promise.resolve(null),
     canViewSubscription ? readSoftwareSubscription(env.DB).catch(() => null) : Promise.resolve(null),
@@ -145,10 +152,32 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
   const routePermission=(context as {routePermission?:(p:string,m:string)=>string|null}).routePermission;
   const menuSource=uiSnapshot||(snapshot?.revision===0?snapshot:null);
   const centralMenu=await centralControls(env).catch(()=>null);
+  const delegatedStudio=!platformOwner&&await settingsAreaAccess(env,session,"ui_studio",centralMenu);
+  const [paymentTabs,paymentPolicy,masterInlineControls,licenseManager]=await Promise.all([
+    settingsTabAccess(env,session).catch(()=>({payments:false,mfs:false,roles:false,settlements:false})),
+    readPaymentPolicy(env).catch(()=>new Set<string>()),
+    canManageFeatures(env,session).catch(()=>false),
+    platformOwner?canManageLicenses(env,request,session).catch(()=>false):false,
+  ]);
+  const canSeeNagad=paymentTabs.payments&&(permitsGateway(paymentPolicy,"nagad")||permitsGateway(paymentPolicy,"NAGAD_PAYBILL"));
+  const restrictedPaths=Object.entries(platformSettingsRoutes).filter(([,area])=>!platformOwner&&!(area==="ui_studio"&&delegatedStudio)).map(([to])=>to);
+  // Use the normal publication first for the shared Theme/Dictionary tabs.
+  const studioPath="/settings/nocode-studio";
+  for(const to of restrictedPaths)if(to!==studioPath)hiddenEnterpriseRoutes.add(to);
+  for(const {path:to} of Object.values(destinations))if(isMobileSettingsLink(to))hiddenEnterpriseRoutes.add(to);
   const studioStore=await hasStudioTables(env.DB)?await openStudio(env):null;
   const studio=studioStore?await studioState(studioStore,true):null;
   const grid=studioStore?await pageGrid(studioStore,pathname.replace(/\/$/,"")||"/"):null;
-  const projection=menuSource&&centralMenu?await staffProjection(env.DB,session,menuSource,routePermission,centralMenu,hiddenEnterpriseRoutes,studio?.items.filter(i=>i.kind==="menu")).catch(()=>null):null;
+  const rawProjection=menuSource&&centralMenu?await staffProjection(env.DB,session,menuSource,routePermission,centralMenu,hiddenEnterpriseRoutes,studio?.items.filter(i=>i.kind==="menu")).catch(()=>null):null;
+  const tenantStudioTools=!!rawProjection&&menuNodes(rawProjection.navigation.items).some(node=>destinations[node.routeKey||""]?.path===studioPath)&&
+    hasPermission(session,"ui.customize")&&hasPermission(session,"ui.publish")&&await tenantSettingsAdmin(env,session);
+  const stripPlatformStudio=(items:UiNavItem[]):UiNavItem[]=>items.flatMap(item=>{
+    if(destinations[item.routeKey||""]?.path===studioPath)return [];
+    return [{...item,children:stripPlatformStudio(item.children)}];
+  });
+  const projection=rawProjection&&restrictedPaths.includes(studioPath)
+    ? {...rawProjection,navigation:{...rawProjection.navigation,items:stripPlatformStudio(rawProjection.navigation.items)}} : rawProjection;
+  if(restrictedPaths.includes(studioPath))hiddenEnterpriseRoutes.add(studioPath);
   const contextualMenu = centralMenu === null || (!projection && (menuSource || Object.keys(centralMenu).some(k => k.startsWith("menu."))))
     ? [] : studio ? projection?.navigation.items??[] : routePermission?projection?.navigation.items:null;
   // Contextual shortcuts share the same published visibility as the sidebar.
@@ -167,15 +196,15 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
   const smsModuleEnabled = await isSmsModuleEnabled(env.DB);
   const canManageSms = isAdmin && hasPermission(session, "roles.manage");
   if ((!smsModuleEnabled || !canManageSms) && !hiddenMenuPaths.includes("/modules/sms")) hiddenMenuPaths.push("/modules/sms");
-  const androidDownload = runtime.MOBILE_APP_DOWNLOADS || "PAYMENT_POLICY_MODE" in runtime
-    ? await import("./lib/android-download.server").then(m=>m.androidDownloadLink(runtime,request)).catch(()=>null) : null;
-  const collectorManager = session.role==="super_admin" && await import("./lib/collector-profiles.server").then(m=>m.canManageCollector(env as AuthEnv,session));
-  const collectorOperator = session.role==="super_admin" && await import("./lib/collector-profiles.server").then(m=>m.canOperateCollector(env as AuthEnv,session));
+  for(const to of hiddenEnterpriseRoutes)if(!hiddenMenuPaths.includes(to))hiddenMenuPaths.push(to);
+  const collectorManager = platformOwner && await import("./lib/collector-profiles.server").then(m=>m.canManageCollector(env as AuthEnv,session));
+  const vendorMib=platformOwner||(isAdmin&&await tenantSettingsAdmin(env,session)&&await import("./lib/collector-profiles.server").then(async m=>await m.canSelectPreset(env,session,"OLT")||await m.canSelectPreset(env,session,"SWITCH")).catch(()=>false));
+  const collectorOperator = platformOwner && await import("./lib/collector-profiles.server").then(m=>m.canOperateCollector(env as AuthEnv,session));
   const approvedPages=new Set(projectedNodes.flatMap(item=>item.routeKey&&destinations[item.routeKey]?[destinations[item.routeKey].path]:[]));
   const studioPages=studio?(await env.DB.prepare("SELECT id,en,bn FROM studio_default WHERE kind='inspector_page' ORDER BY en,id").all<{id:string;en:string;bn:string}>()).results
     .filter(page=>isAdmin||approvedPages.has(page.id)):[];
-  return { grid,studioPages,studioTools:studio?(await nativeTools(env.DB)).filter(tool=>!tool.permission||hasPermission(session,tool.permission)):undefined,studioWords:studio?dictionary(studio.items):undefined,studioTheme:studio?.items.find(i=>i.kind==="theme"),studioCards:studio?.items.filter(i=>i.kind==="card"),watchLicense,collectorManager,collectorOperator,androidDownload,enterpriseRoutes,contextualMenu,hiddenMenuPaths,menuTokens,devicesVisible,showBackupShortcut:!!projection&&!menuNodes(menuSource?.config.navigation.items??[]).some(n=>n.routeKey===routeKey("/backup-settings")),
-    showMenuManager:!!projection&&hasPermission(session,"ui.customize")&&menuNodes(projection.navigation.items).some(n=>n.routeKey===routeKey("/settings/customizer")),hardware,showNocDesk,smsModuleEnabled,canManageSms,language,ui:uiSnapshot?projection:null,brand,portalStudio:null,appearance, stats:{openTickets:readSupport?stats?.openTickets??null:null,
+  return { grid,studioPages:platformOwner||delegatedStudio?studioPages:[],studioTools:studio?(await nativeTools(env.DB)).filter(tool=>!hiddenMenuPaths.includes(tool.href)&&!isMobileSettingsLink(tool.href)&&(!tool.permission||hasPermission(session,tool.permission))):undefined,studioWords:studio?dictionary(studio.items):undefined,studioTheme:studio?.items.find(i=>i.kind==="theme"),studioCards:studio?.items.filter(i=>i.kind==="card"),watchLicense,collectorManager,collectorOperator,platformOwner,delegatedStudio,tenantStudioTools,vendorMib,paymentTabs,canSeeNagad,masterInlineControls,licenseManager,enterpriseRoutes,contextualMenu,hiddenMenuPaths,menuTokens,devicesVisible,showBackupShortcut:!!projection&&!menuNodes(menuSource?.config.navigation.items??[]).some(n=>n.routeKey===routeKey("/backup-settings")),
+    showMenuManager:(platformOwner||delegatedStudio)&&!!projection&&hasPermission(session,"ui.customize")&&menuNodes(projection.navigation.items).some(n=>n.routeKey===routeKey("/settings/customizer")),hardware,showNocDesk,smsModuleEnabled,canManageSms,language,ui:uiSnapshot?projection:null,brand,portalStudio:null,appearance, stats:{openTickets:readSupport?stats?.openTickets??null:null,
     unpaidInvoices:readBilling?stats?.unpaidInvoices??null:null},
     subscription:subscription?.enabled ? subscription : null,sessionRole:session.role,assignedRoleNames:assignedRoles,staffPhotoId:photo?.id??null,staffName:session.name,staffEmail:session.email,sessionPermissions:session.permissions };
 }
@@ -276,12 +305,13 @@ export default function App() {
   const menuTokens = rootData && "menuTokens" in rootData ? rootData.menuTokens : undefined;
   const menuToken = (path:string) => menuTokens?.[path] ?? menuTokens?.[path.split(/[?#]/)[0]];
   const menuVisible = (href:string) => {
+    if(isMobileSettingsLink(href))return false;
     if(href===inactivePendingClientsLink.to&&!(rootData?.sessionPermissions??[]).some(p=>p==="*"||p==="customers.view"))return false;
     if(href===clientMonitoringLink.to&&!canVisitClientMonitoring(rootData?.sessionRole,rootData?.sessionPermissions??[]))return false;
     const hidden = rootData && "hiddenMenuPaths" in rootData ? rootData.hiddenMenuPaths : undefined;
     return !hidden?.includes(href) && !hidden?.includes(href.split(/[?#]/)[0]);
   };
-  const hardwareVisible=(path:string)=>{if(!menuVisible(path))return false;if(path==="/network/collector/ubuntu")return !!(rootData&&"collectorOperator" in rootData&&rootData.collectorOperator);if(path==="/network/collector")return !!(rootData&&"collectorManager" in rootData&&rootData.collectorManager);if(["/customers/turbo-boost","/customer-retention"].includes(path))return !!(rootData&&"enterpriseRoutes" in rootData&&rootData.enterpriseRoutes?.includes(path));if(path==="/network/devices")return !!(rootData&&"devicesVisible" in rootData&&rootData.devicesVisible);const rights=hardwareRouteRights(path);return !rights.length||rights.some(r=>rootData&&"hardware" in rootData&&rootData.hardware?.includes(r));};
+  const hardwareVisible=(path:string)=>{if(!menuVisible(path))return false;if(path==="/network/collector/ubuntu")return !!(rootData&&"collectorOperator" in rootData&&rootData.collectorOperator);if(path==="/network/collector")return !!(rootData&&"vendorMib" in rootData&&rootData.vendorMib);if(["/customers/turbo-boost","/customer-retention"].includes(path))return !!(rootData&&"enterpriseRoutes" in rootData&&rootData.enterpriseRoutes?.includes(path));if(path==="/network/devices")return !!(rootData&&"devicesVisible" in rootData&&rootData.devicesVisible);const rights=hardwareRouteRights(path);return !rights.length||rights.some(r=>rootData&&"hardware" in rootData&&rootData.hardware?.includes(r));};
   const showNocLink=rootData&&"showNocDesk" in rootData&&rootData.showNocDesk&&menuVisible("/support/noc");
   const visibleMenu=(items:UiNavItem[]):UiNavItem[]=>items.flatMap(item=>{
     const path=item.routeKey&&destinations[item.routeKey]?.path;
@@ -578,6 +608,7 @@ export default function App() {
                   <div className="j-subnav">
                     {item.label==="Clients"&&monitoringVisible&&<NavLink to={location.pathname.replace(/\/$/, "")==="/customers"?"/customers":clientMonitoringLink.to} end data-menu-key={clientMonitoringLink.key}><span className="j-nav-icon">◦</span>{uiLanguage==="bn"?clientMonitoringLink.bn:clientMonitoringLink.label}</NavLink>}
                     {item.children.filter(child=>{
+                      if(!menuVisible(child.to))return false;
                       if(item.label==="Clients"&&child.to==="/customers"&&monitoringVisible)return false;
                       if(child.to===inactivePendingClientsLink.to)return menuVisible(child.to);
                       if(item.to==="/support"&&(!menuVisible(item.to)||!menuVisible(child.to)))return false;
@@ -637,11 +668,6 @@ export default function App() {
           {showBackup && !workspace.master && <section className="j-nav-group">
             <div className="j-nav-label">SYSTEM</div>
             <NavLink to="/backup-settings"><span className="j-nav-icon">▣</span>{t("Backup & Recovery")}</NavLink>
-          </section>}
-          {sessionRole && <section className="j-nav-group">
-            <div className="j-nav-label">MOBILE APP</div>
-            <a href="/mobile-app/" target="_blank" rel="noreferrer"><span className="j-nav-icon">▣</span>Open Mobile App</a>
-            {rootData && "androidDownload" in rootData && rootData.androidDownload && <a href={rootData.androidDownload}><span className="j-nav-icon">↓</span>Download Android APK</a>}
           </section>}
           {!centralized&&<AppearanceShortcut placement="pin_left_sidebar" label={appearanceLabel}/>}
         </nav>

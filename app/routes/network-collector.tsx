@@ -1,6 +1,8 @@
+import {getStaffSession} from "../lib/auth.server";
+import {platformSettingsOwner,tenantSettingsAdmin} from "../lib/master-settings-access.server";
 import {useState,type FormEvent} from "react";
 import {Link,useLoaderData,useRevalidator,type LoaderFunctionArgs} from "react-router";
-import {catalogRows,requireCollector,type CatalogEnv} from "../lib/collector-profiles.server";
+import {catalogRows,canManageCollector,canSelectPreset,type CatalogEnv} from "../lib/collector-profiles.server";
 import {collectorDrivers,snmpDriver,type CollectorPreset,type Driver,type PresetRow} from "../lib/collector-profiles";
 import {transports,type Transport} from "../lib/mikrotik-workspace";
 import {validProfile,type Profile} from "../lib/olt-switch";
@@ -20,19 +22,28 @@ async function optionalSource<T>(name:string, query:Promise<D1Result<T>>) {
 
 export async function loader({context,request}:LoaderFunctionArgs) {
   const env=context.cloudflare.env as CatalogEnv;
-  await requireCollector(env,request);
+  const staff=await getStaffSession(env,request,false,{throwOnError:true});
+  if(!staff)throw new Response("Sign in required",{status:401});
+  const platform=await platformSettingsOwner(env,staff);
+  const canEdit=platform&&canManageCollector(env,staff);
+  if(!platform&&!await tenantSettingsAdmin(env,staff))throw new Response("Vendor MIB access denied",{status:403});
+  if(!canEdit){
+    const drivers=(await Promise.all((["OLT","SWITCH"] as const).map(async d=>await canSelectPreset(env,staff,d)?d:null))).filter(Boolean);
+    if(!drivers.length&&!platform)throw new Response("Vendor MIB access denied",{status:403});
+    return {platform,canEdit:false,shared:!!env.COLLECTOR_CATALOG_DB,profiles:(await catalogRows(env,true)).filter(row=>drivers.some(d=>row.preset.driver===d)),templatesAvailable:false,adaptersAvailable:false,seeds:[],adapters:[]};
+  }
   const [profiles,seeds,adapters]=await Promise.all([
     catalogRows(env,false),
     optionalSource("network_olt_mib_templates", env.DB.prepare("SELECT profile_key,label,oid_map FROM network_olt_mib_templates ORDER BY label").all<{profile_key:string;label:string;oid_map:string}>()),
     optionalSource("hrm_device_adapters", env.DB.prepare("SELECT adapter_code,protocol_name FROM hrm_device_adapters WHERE is_enabled=1 ORDER BY protocol_name").all<{adapter_code:string;protocol_name:string}>())
   ]);
-  return {shared:!!env.COLLECTOR_CATALOG_DB,profiles,templatesAvailable:seeds.available,adaptersAvailable:adapters.available,seeds:seeds.rows.map(s=>({id:s.profile_key,label:s.label,profile:JSON.parse(s.oid_map) as Profile})).filter(s=>validProfile(s.profile)),adapters:adapters.rows};
+  return {platform,canEdit,shared:!!env.COLLECTOR_CATALOG_DB,profiles,templatesAvailable:seeds.available,adaptersAvailable:adapters.available,seeds:seeds.rows.map(s=>({id:s.profile_key,label:s.label,profile:JSON.parse(s.oid_map) as Profile})).filter(s=>validProfile(s.profile)),adapters:adapters.rows};
 }
 function blank():CollectorPreset {
   return {name:"",deviceType:"",vendor:"",model:"",driver:"OLT",port:null,interval:null,transport:null,adapter:"",mappings:{}};
 }
 export default function Collector() {
-  const {shared,profiles,seeds,adapters,templatesAvailable,adaptersAvailable}=useLoaderData<typeof loader>();
+  const {shared,profiles,platform,canEdit,seeds,adapters,templatesAvailable,adaptersAvailable}=useLoaderData<typeof loader>();
   const revalidate=useRevalidator();
   const {language}=useUiLanguage();
   const [edit,setEdit]=useState<PresetRow|null>(null),[driver,choose]=useState<Driver>("OLT");
@@ -54,13 +65,13 @@ export default function Collector() {
       setEdit(null);report(publish?"Published. Device registration can now use this revision.":"Draft saved.");await revalidate.revalidate();
     }catch(e){report(e instanceof Error?e.message:"Could not save the profile.");}finally{setSaving(false);}
   }
-  return <main data-section-key="collector" className="os-page"><h1>Collector</h1>
-    <Link to="/network/collector/ubuntu">Collector &amp; Nodes</Link>
+  return <main data-section-key="collector" className="os-page"><h1>Vendor MIB</h1>
+    {platform&&<Link to="/network/collector/ubuntu">Collector &amp; Nodes</Link>}
     <section data-section-key="collector-profiles"><h2>Vendor MIB &amp; device profiles</h2><p>{shared?"Published profiles are available to connected ISPs.":"Profiles are available on this installation."}</p>
-    {!templatesAvailable&&<p role="status">Vendor templates are unavailable on this installation. You can still enter numeric OID mappings.</p>}
-    {driver==="attendance"&&!adaptersAvailable&&<p role="status">Attendance adapters are unavailable on this installation.</p>}
-    <button type="button" disabled={saving} onClick={()=>open({id:crypto.randomUUID(),revision:0,published:false,preset:blank()})}>Add profile</button>
-    {profiles.length>0&&<ul>{profiles.map(row=><li key={row.id}><button type="button" disabled={saving} onClick={()=>open(row)}>{row.preset.name}</button> · {row.preset.deviceType} · {row.published?"Published":"Draft"} · v{row.revision}</li>)}</ul>}
+    {canEdit&&!templatesAvailable&&<p role="status">Vendor templates are unavailable on this installation. You can still enter numeric OID mappings.</p>}
+    {canEdit&&driver==="attendance"&&!adaptersAvailable&&<p role="status">Attendance adapters are unavailable on this installation.</p>}
+    {canEdit&&<button type="button" disabled={saving} onClick={()=>open({id:crypto.randomUUID(),revision:0,published:false,preset:blank()})}>Add profile</button>}
+    {profiles.length>0&&<ul>{profiles.map(row=><li key={row.id}>{canEdit?<button type="button" disabled={saving} onClick={()=>open(row)}>{row.preset.name}</button>:<strong>{row.preset.name}</strong>} · {row.preset.deviceType} · {row.published?"Published":"Draft"} · v{row.revision}</li>)}</ul>}
     {edit&&<form key={edit.id} onSubmit={save}><fieldset className="os-form" disabled={saving}>
       <legend>Device profile</legend>
       <label>Profile name<input name="name" required maxLength={100} defaultValue={edit.preset.name}/></label>

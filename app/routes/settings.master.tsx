@@ -1,3 +1,4 @@
+import {platformSettingsOwner,settingsAreaAccess} from "../lib/master-settings-access.server";
 import {settingsTabAccess} from "../lib/payment-settings-access.server";
 import {invoiceBrandPermission} from "../lib/invoice-presentation";
 import {exportPolicy,setExportPolicy} from "../lib/export-guard.server";
@@ -38,6 +39,8 @@ export async function loader({context,request}:LoaderFunctionArgs) {
   if(!session) throw new Response("Staff login required",{status:401});
   const admin=session.role==="admin"||session.role==="super_admin"||session.permissions.includes("*");
   const tabs=await settingsTabAccess(context.cloudflare.env,session);
+  const platform=await platformSettingsOwner(env,session);
+  const studio=platform||await settingsAreaAccess(env,session,"ui_studio");
   const scope=await env.DB.prepare("SELECT staff_id FROM enterprise_staff_scopes WHERE staff_id=? LIMIT 1").bind(session.staffId).first()
     .then(row => row ? "scoped" : "global").catch((error:unknown) => {
       if (/no such (table|view): (enterprise_staff_scopes|staff_direct_pop_scopes|staff_branch_scopes)/i.test(String(error))) return "unavailable";
@@ -49,7 +52,7 @@ export async function loader({context,request}:LoaderFunctionArgs) {
   const exportAlerts=exportSettings?.tenant?(await (context.cloudflare.env as AuthEnv).DB.prepare("SELECT actor_staff_id,created_at FROM erp_audit_logs WHERE action='export.owner_alert' AND entity_id=? ORDER BY id DESC LIMIT 10").bind(exportSettings.tenant).all<{actor_staff_id:number;created_at:string}>()).results:[];
   return {
     canManageLicenses:showLicenses,loginLocationRequired:locationRequired,exportSettings,exportAlerts,canManageLists:hasPermission(session,"settings.list_layout.manage"),
-    enterprise:head?(await enterpriseFeatures(context.cloudflare.env)).filter(f=>!f.locked):[],
+    enterprise:head?(await enterpriseFeatures(context.cloudflare.env)).filter(f=>!f.locked&&(platform||f.enabled)):[],
     canUseTurbo:["customers.view","customers.update","network.mikrotik.manage"].every(p=>hasPermission(session,p))&&await featureEnabled(context.cloudflare.env,"night_boost"),
     canUseRetention:hasPermission(session,"customers.retention.manage")&&await featureEnabled(context.cloudflare.env,"churn_optical"),
     canPostJournal:hasPermission(session,"finance.journal.manage")&&scope==="global",
@@ -58,7 +61,6 @@ export async function loader({context,request}:LoaderFunctionArgs) {
     canConfigureWallets:(["admin","super_admin"].includes(session.role)&&hasPermission(session,"payments.settlement.settings"))||
       (hasPermission(session,"payments.branch_ledger.view")&&scope==="scoped"),
     canConfigureUpstream:["admin","super_admin"].includes(session.role)&&hasPermission(session,"network.nms.devices.manage")&&scope==="global",
-    canConfigureMobile:["admin","super_admin"].includes(session.role)&&hasPermission(session,"ui.brand.assets")&&scope==="global",
     canConfigureConnectors:session.role==="admin"||session.role==="super_admin",
     sections:[
       {title:"General & Tenant Setup",description:"Core installation settings and ISP identity.",to:"/modules/settings",show:admin||hasPermission(session,"settings.manage")||hasPermission(session,"settings.view")},
@@ -66,9 +68,9 @@ export async function loader({context,request}:LoaderFunctionArgs) {
       {title:"MFS SMS",description:"Incoming provider messages and manual review.",to:"/settings/payments?tab=mfs",show:tabs.mfs},
       {title:"My ISP & Roles",description:"Staff, roles and granular module permissions.",to:"/staff-permissions",show:tabs.roles},
       {title:"Payment Settlements",description:"Review pending, automatic and rejected settlements.",to:"/billing/payment-settlements",show:tabs.settlements},
-      {title:"Appearance & Display",description:"Brand, navigation visibility, icons, dashboard cards and theme.",to:"/settings/customizer",show:hasPermission(session,"ui.customize")},
+      {title:"Appearance & Display",description:"Brand, navigation visibility, icons, dashboard cards and theme.",to:"/settings/customizer",show:studio&&hasPermission(session,"ui.customize")},
       {title:"Billing & Documents",description:"Invoice branding and billing grace-period settings.",to:"/settings/invoice-brand",show:hasPermission(session,invoiceBrandPermission)},
-      {title:"Storage & Compliance",description:"Backup, storage governance and BTRC collection settings.",to:"/storage-governance",show:tabs.roles||hasPermission(session,"backup.view")},
+      {title:"Storage & Compliance",description:"Backup, storage governance and BTRC collection settings.",to:"/storage-governance",show:platform&&(tabs.roles||hasPermission(session,"backup.view"))},
     ]
   };
 }
@@ -133,14 +135,14 @@ export default function MasterSettings(){
   }).filter(section => index || [section.name,section.title,section.to,section.description,...section.aliases].some(text => text?.toLocaleLowerCase().includes(needle)));
   return <section className="master-settings">
     {!index&&<header><h1>{master?(token("/settings/master")?.[language]??(bn?"মাস্টার সেটিংস":"Master Settings")):(token("/settings")?.[language]??t("General Settings"))}</h1></header>}
-    {(!directory||data.canManageLicenses&&menuVisible("/settings/software-subscription"))&&<nav className="settings-workspace-tabs" aria-label={t("Settings")}>
+    {!index&&(!directory||data.canManageLicenses&&menuVisible("/settings/software-subscription"))&&<nav className="settings-workspace-tabs" aria-label={t("Settings")}>
       {!directory&&menuVisible("/settings")&&<Link to="/settings" aria-current={!master?"page":undefined}>{t("General Settings")}</Link>}
       {!directory&&typeof data.loginLocationRequired==="boolean"&&menuVisible("/settings/master")&&<Link to="/settings/master" aria-current={master?"page":undefined}>{bn?"মাস্টার সেটিংস":"Master Settings"}</Link>}
       {data.canManageLicenses&&menuVisible("/settings/software-subscription")&&<Link to="/settings/software-subscription#license-manager">{bn?"লাইসেন্স ম্যানেজার":"License Manager"}</Link>}
     </nav>}
     {master&&<div className="master-settings-controls">
     {typeof data.loginLocationRequired==="boolean"&&<LoginLocationSetting required={data.loginLocationRequired}/>}
-    {data.exportSettings&&<details><summary>Report export controls</summary><Form method="post"><input type="hidden" name="intent" value="export-policy"/>
+    {data.exportSettings&&<details id="report-export-controls"><summary>Report export controls</summary><Form method="post"><input type="hidden" name="intent" value="export-policy"/>
     <label>Mass export lock <select name="mode" defaultValue={data.exportSettings.locked?"on":"off"}><option value="off">OFF</option><option value="on">ON</option></select></label>
     <p>When enabled, staff need the bulk export permission for report and finance journal CSV downloads.</p><button>Save</button></Form>
     {data.exportAlerts.length>0&&<ul aria-label="Owner alerts">{data.exportAlerts.map((r,i)=><li key={i}>{r.created_at} · Blocked export by staff {r.actor_staff_id}</li>)}</ul>}</details>}
@@ -148,7 +150,7 @@ export default function MasterSettings(){
       {data.enterprise.map(f=><Form key={f.id+String(f.enabled)} method="post"><input type="hidden" name="feature" value={f.id}/>
        <label>{f.label} · {f.enabled?"ON":"OFF"} <select name="mode" defaultValue="inherit"><option value="inherit">Use ISP default</option><option value="on">ON</option><option value="off">OFF</option></select></label> <button>Save</button></Form>)}</details>}
     </div>}
-    <div className="master-settings-shortcuts">
+    {!index&&<div className="master-settings-shortcuts">
     {data.canManageLists && showShortcut("/settings/list-layout/clients") && <Link to="/settings/list-layout/clients" data-menu-key={token("/settings/list-layout/clients")?.key}>{t("Client List Settings")}</Link>}
     {data.canManageLists && showShortcut("/settings/list-layout/billing") && <Link to="/settings/list-layout/billing" data-menu-key={token("/settings/list-layout/billing")?.key}>{t("Billing List Settings")}</Link>}
     {data.canPostJournal&&showShortcut("/finance/journal")&&<Link to="/finance/journal">Accounting &amp; VAT journal</Link>}
@@ -158,11 +160,10 @@ export default function MasterSettings(){
     {data.canUseRetention&&showShortcut("/customer-retention")&&<Link to="/customer-retention" data-menu-key="customer-retention">Customer Retention &amp; Win-Back</Link>}
     {data.canConfigureWallets&&showShortcut("/finance/reseller-wallets")&&<Link to="/finance/reseller-wallets">POP &amp; reseller wallets</Link>}
     {data.canConfigureUpstream&&showShortcut("/settings/upstream-failover")&&<Link to="/settings/upstream-failover">Upstream traffic &amp; failover</Link>}
-    {data.canConfigureMobile&&showShortcut("/settings/mobile-presentation")&&<Link to="/settings/mobile-presentation">Mobile app settings</Link>}
-    </div>
-    {data.canConfigureConnectors&&showShortcut("/settings/network-connectors")&&<nav className="settings-workspace-tabs"><Link to="/settings/network-connectors">Network &amp; Connectors</Link></nav>}
+    </div>}
+    {!index&&data.canConfigureConnectors&&showShortcut("/settings/network-connectors")&&<nav className="settings-workspace-tabs"><Link to="/settings/network-connectors">Network &amp; Connectors</Link></nav>}
     {!index&&<UnifiedSearchBar value={query} onQuery={setQuery} placeholder={t("Search settings")}/>}
-    <section className="master-settings-grid">{sections.map(section=><Link key={section.to} to={section.to === "/modules/sms" ? smsHref : section.to} className="master-settings-card" data-menu-key={token(section.to)?.key}><span><i aria-hidden="true">{token(section.to)?.icon}</i> {section.name}</span><p>{section.description}</p><b>Open section →</b></Link>)}</section>
+    {!index&&<section className="master-settings-grid">{sections.map(section=><Link key={section.to} to={section.to === "/modules/sms" ? smsHref : section.to} className="master-settings-card" data-menu-key={token(section.to)?.key}><span><i aria-hidden="true">{token(section.to)?.icon}</i> {section.name}</span><p>{section.description}</p><b>Open section →</b></Link>)}</section>}
     {!index && !sections.length && <p role="status">{t("No matching sections")}</p>}
   </section>;
 }

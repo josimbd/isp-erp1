@@ -1,3 +1,4 @@
+import { settingsAreaAccess, tenantSettingsAdmin, tenantStudioKindAllowed } from "../lib/master-settings-access.server";
 import { useRouteLoaderData } from "react-router";
 import { menuNodes } from "../lib/sidebar-menu";
 import type { UiNavItem } from "../lib/ui-types";
@@ -47,6 +48,7 @@ async function adminData(
   args: LoaderFunctionArgs,
   env: UiEnv,
   actor: NonNullable<Awaited<ReturnType<typeof getStaffSession>>>,
+  narrow: boolean,
 ) {
   const store = await openStudio(env);
   const requested = new URL(args.request.url);
@@ -55,7 +57,7 @@ async function adminData(
     requested.searchParams.get("surface") || "/",
   );
   const inspect =
-    !!inspector.catalog.length &&
+    !narrow && !!inspector.catalog.length &&
     !tabs.includes(requested.searchParams.get("tab") as Kind);
   const pageWords = new Set(inspector.config.words);
   const { revision, appearanceRevision, items: all } = await studioState(store);
@@ -91,17 +93,18 @@ async function adminData(
     ).values(),
   ];
   return {
-    tools: (await toolsForPage(store, inspector.page)).filter(
+    tools: (narrow?[]:await toolsForPage(store, inspector.page)).filter(
       (tool) => !tool.permission || hasPermission(actor, tool.permission),
     ),
     revision,
     appearanceRevision,
-    inspector,
+    inspector:narrow?{...inspector,catalog:[],config:{...inspector.config,words:[],columns:[]}}:inspector,
+    narrow,
     mayLists: hasPermission(actor, "settings.list_layout.manage"),
-    items: items.filter((i) => i.kind !== "text"),
+    items: items.filter((i) => narrow?i.kind==="theme":i.kind!=="text"),
     words: words.slice((page - 1) * 30, page * 30),
     labels,
-    choices,
+    choices:narrow?[]:choices,
     page,
     pages,
     q,
@@ -116,32 +119,13 @@ export async function loader(args: LoaderFunctionArgs) {
   });
   if (!actor)
     throw new Response(null, { status: 401, headers: privacyHeaders });
-  if (
-    !["admin", "super_admin"].includes(actor.role) ||
-    !hasPermission(actor, "ui.customize") ||
-    !hasPermission(actor, "ui.publish")
-  ) {
-    const store = await openStudio(env);
-    const candidates = await toolsForPage(
-      store,
-      new URL(args.request.url).searchParams.get("surface") || "/",
-    );
-    const permission = (
-      args.context as {
-        routePermission?: (path: string, method: string) => string | null;
-      }
-    ).routePermission;
-    const tools = candidates.filter((tool) => {
-      const right = permission?.(tool.href, "GET");
-      return (
-        !!right &&
-        hasPermission(actor, right) &&
-        (!tool.permission || hasPermission(actor, tool.permission))
-      );
-    });
-    return { personal: true as const, tools };
-  }
-  return adminData(args, env, actor);
+  const wide=await settingsAreaAccess(env,actor,"ui_studio");
+  const tab=new URL(args.request.url).searchParams.get("tab");
+  const authenticatedEditor=hasPermission(actor,"ui.customize")&&hasPermission(actor,"ui.publish");
+  if(!authenticatedEditor||(!wide&&(!tenantStudioKindAllowed(tab,"save")||!await tenantSettingsAdmin(env,actor)||
+    tab==="theme"&&!hasPermission(actor,"settings.appearance.manage"))))
+    throw new Response(null,{status:403,headers:privacyHeaders});
+  return adminData(args, env, actor, !wide);
 }
 export const headers = () => ({ "Cache-Control": "private, no-store" });
 export async function action(args: ActionFunctionArgs) {
@@ -152,6 +136,10 @@ export async function action(args: ActionFunctionArgs) {
     );
   const { env, actor } = await access(args);
   const form = await args.request.formData();
+  const wide=await settingsAreaAccess(env,actor,"ui_studio");
+  if(!wide&&(!await tenantSettingsAdmin(env,actor)||!tenantStudioKindAllowed(form.get("kind"),form.get("op"))||
+    form.getAll("kind").length!==1||form.getAll("op").length!==1))
+    throw new Response(null,{status:403,headers:privacyHeaders});
   if (
     form.get("kind") === "column" &&
     ["/customers", "/billing/list"].includes(String(form.get("page"))) &&
@@ -526,59 +514,21 @@ function Controls({
 }
 export default function NoCodeStudio() {
   const data = useLoaderData<typeof loader>();
-  const { language, t } = useUiLanguage();
-  const [personalParams] = useSearchParams();
   const root = useRouteLoaderData("root") as
     { contextualMenu?: UiNavItem[]; hiddenMenuPaths?: string[] } | undefined;
   const visibleTools = data.tools.filter(tool => !root?.hiddenMenuPaths?.includes(tool.href));
-  if ("personal" in data)
-    return (
-      <section>
-        <h1>{t("studio.inspect.return")}</h1>
-        <ul>
-          {(root?.contextualMenu ? menuNodes(root.contextualMenu) : [])
-            .filter((n) => n.routeKey && destinations[n.routeKey] && !root?.hiddenMenuPaths?.includes(destinations[n.routeKey].path))
-            .map((n) => (
-              <li key={n.key}>
-                <Link
-                  to={
-                    "?tab=inspect&surface=" +
-                    encodeURIComponent(destinations[n.routeKey!].path)
-                  }
-                >
-                  {n.label[language]}
-                </Link>
-              </li>
-            ))}
-        </ul>
-        <ul>
-          {visibleTools.map((tool) => (
-            <li key={tool.id}>
-              <Link
-                to={nativeToolLink(
-                  tool,
-                  personalParams.get("surface") || tool.href,
-                )}
-              >
-                {tool[language]}
-              </Link>
-            </li>
-          ))}
-        </ul>
-      </section>
-    );
   return <MasterStudio data={{...data, tools:visibleTools}} />;
 }
 function MasterStudio({ data }: { data: Data }) {
   const { language: lang } = useUiLanguage();
   const [params, setParams] = useSearchParams(),
     tabParam = params.get("tab") as Kind;
-  const available = tabs.filter((k) => k !== "theme" || data.mayTheme);
+  const available = tabs.filter((k) => (!data.narrow||k==="theme"||k==="text")&&(k !== "theme" || data.mayTheme));
   const tab = available.includes(tabParam)
     ? tabParam
     : data.inspector.catalog.length
       ? "inspect"
-      : "menu";
+      : data.narrow?"text":"menu";
   const [entity, setEntity] = useState("customer");
   const t = (key: string) => data.labels["studio." + key]?.[lang] ?? "";
   const theme = data.items.find((i) => i.kind === "theme");
@@ -638,7 +588,7 @@ function MasterStudio({ data }: { data: Data }) {
     .studio-filter{margin-block:.65rem}.studio-filter label{flex:1}.studio-filter a{display:inline-block}
     @media(max-width:40rem){.studio-children{padding-inline-start:0;border:0}.master-studio td:has(details[open]){width:auto}.master-studio table,.master-studio tbody,.master-studio tr,.master-studio td{display:block}.master-studio thead{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}.studio-controls button{min-height:2.5rem}}
     `}</style>
-      <h1>{t("title")}</h1>
+      <h1>{data.narrow?(tab==="theme"?t("theme"):t("text")):t("title")}</h1>
       <nav aria-label={t("title")}>
         {!!data.inspector.catalog.length && (
           <Link

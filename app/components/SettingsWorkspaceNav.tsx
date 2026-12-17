@@ -53,6 +53,7 @@ export function useSettingsMenu() {
     canManageSms: root && "canManageSms" in root && root.canManageSms === true,
     smsEnabled: root && "smsModuleEnabled" in root && root.smsModuleEnabled === true,
     smsTool,
+    studioToolsVisible:root && "tenantStudioTools" in root && root.tenantStudioTools === true,
     smsHref: smsTool ? nativeToolLink(smsTool, smsTool.href) : "/modules/sms",
   };
 }

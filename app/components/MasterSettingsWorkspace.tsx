@@ -1,6 +1,7 @@
 import { useRef, useState, type ReactNode } from "react";
 import { Link, useLocation, useRouteLoaderData } from "react-router";
-import { destinations } from "../lib/ui-catalog";
+import { groupMasterRows, isMobileSettingsLink, masterGroups,settingsAreaForPath } from "../lib/master-settings-groups";
+import { destinations, label } from "../lib/ui-catalog";
 import type { UiNavItem } from "../lib/ui-types";
 import { useUiLanguage } from "../lib/use-ui-language";
 import type { NativeTool } from "./StudioWorkspace";
@@ -8,6 +9,7 @@ import { MasterDirectoryContext, nativeSettingsPath, settingsPath, useSettingsMe
 import { UnifiedSearchBar } from "./UnifiedSearchBar";
 import "../styles/master-settings-workspace.css";
 
+const masterGroupNumber=(id:string)=>masterGroups.findIndex(group=>group.id===id)+1;
 const home = "/settings/master";
 export function isMasterSettingsLocation(path: string, search: string, directory: ReadonlySet<string>, tools?: NativeTool[]) {
   const params = new URLSearchParams(search);
@@ -39,14 +41,61 @@ export function MasterSettingsWorkspace({ menu, enabled, children }: {
   const location = useLocation();
   const { t, language } = useUiLanguage();
   const settings = useSettingsMenu();
-  const shell = useRouteLoaderData("root") as { studioTools?: NativeTool[] } | undefined;
+  const shell = useRouteLoaderData("root") as {
+    studioTools?: NativeTool[];
+    platformOwner?: boolean;
+    delegatedStudio?: boolean;
+    paymentTabs?: {payments?:boolean;mfs?:boolean;roles?:boolean;settlements?:boolean};
+    sessionPermissions?: string[];
+    vendorMib?:boolean;
+    masterInlineControls?:boolean;
+    canSeeNagad?:boolean;
+    licenseManager?:boolean;
+  } | undefined;
   const [disclosure, setDisclosure] = useState<{at: string; open: boolean} | null>(null);
   const [query, setQuery] = useState("");
   const toggle = useRef<HTMLButtonElement>(null);
   if (!enabled) return <>{children}</>;
 
   const path = settingsPath(location.pathname);
-  const rows = directorySections(menu, language).filter(row => settings.visible(row.href));
+  const rows = directorySections(menu, language).filter(row => {
+    const area=settingsAreaForPath(settingsPath(row.href));
+    return !isMobileSettingsLink(row.href)&&settings.visible(row.href)&&(!area||shell?.platformOwner||area==="ui_studio"&&shell?.delegatedStudio);
+  });
+  const paymentRow=rows.find(row=>row.href==="/settings/payments");
+  if(paymentRow&&shell?.canSeeNagad)paymentRow.parents=language==="bn"?"Nagad সহ পেমেন্ট গেটওয়ে":"Includes Nagad";
+  const permissions=shell?.sessionPermissions??[];
+  const has=(key:string)=>permissions.includes("*")||permissions.includes(key);
+  const tabs=shell?.paymentTabs;
+  const hasRow=(href:string)=>rows.some(row=>settingsPath(row.href)===href);
+  const add=(href:string,title:string,show:boolean|undefined,parent?:string)=>{
+    if(!show||!settings.visible(href)||parent&&!hasRow(parent)||rows.some(row=>row.href===href))return;
+    rows.push({href,parents:"",item:{key:"master:"+href,routeKey:null,icon:"link",label:label(title),visible:true,children:[]}});
+  };
+  add("/network/collector","Vendor MIB",shell?.vendorMib);
+  add("/settings/payments/bkash-paybill-v14","bKash PayBill v1.4",tabs?.mfs,"/settings/payments");
+  add("/settings/payments?tab=mfs","MFS SMS",tabs?.mfs,"/settings/payments");
+  add("/billing/payment-settlements","Payment Settlements",tabs?.settlements);
+  add("/settings/software-subscription#license-manager","License Manager",shell?.licenseManager,"/settings/software-subscription");
+  add("/finance/reseller-wallets","POP & reseller wallets",has("payments.settlement.settings")||has("payments.branch_ledger.view"));
+  add("/finance/journal","Accounting & VAT journal",has("finance.journal.manage"));
+  add("/field/tasks","Field dispatch",has("field.dispatch.manage")||has("field.dispatch.work"));
+  add("/settings/master#report-export-controls","Report export controls",shell?.masterInlineControls);
+  add("/settings/master#login-location","Require location at login",shell?.masterInlineControls);
+  add("/modules/settings#appearance-display","Appearance Studio",has("settings.appearance.manage"),"/modules/settings");
+  const wideStudio=shell?.platformOwner||shell?.delegatedStudio;
+  const studioPath="/settings/nocode-studio";
+  for(const [view,title] of [["menu","Menus"],["card","Dashboard cards"],["inspect","Page-by-Page Customizer"],["field","Custom fields"]] as const)
+    add(studioPath+"?tab="+view,title,wideStudio&&has("ui.customize"),studioPath);
+  // These two tenant-safe views deliberately share the old studio URL.
+  if(has("ui.customize")&&has("ui.publish")){
+    const scopedStudio=(href:string,title:string,allowed:boolean)=>{
+      if(!allowed||!settings.studioToolsVisible||rows.some(row=>row.href===href))return;
+      rows.push({href,parents:"",item:{key:"master:"+href,routeKey:null,icon:"link",label:label(title),visible:true,children:[]}});
+    };
+    scopedStudio(studioPath+"?tab=theme","Theme",has("settings.appearance.manage"));
+    scopedStudio(studioPath+"?tab=text","UI dictionary",true);
+  }
   const directory = new Set(rows.map(row => settingsPath(row.href)));
   if (!isMasterSettingsLocation(path, location.search, directory, shell?.studioTools)) {
     return <>{children}</>;
@@ -56,8 +105,8 @@ export function MasterSettingsWorkspace({ menu, enabled, children }: {
   const atHome = path === home;
   const expanded = disclosure?.at === location.key ? disclosure.open : atHome;
   const needle = query.trim().toLocaleLowerCase();
-  const matches = rows.filter(({item, parents}) =>
-    [item.label.en, item.label.bn, parents].some(label => label.toLocaleLowerCase().includes(needle)));
+  const groups = groupMasterRows(rows).map(group=>({...group,rows:group.rows.filter(({item,parents})=>
+    [group.en,group.bn,item.label.en,item.label.bn,parents].some(value=>value.toLocaleLowerCase().includes(needle)))})).filter(group=>group.rows.length);
   function setOpen(open: boolean) {
     setDisclosure({at: location.key, open});
     setQuery("");
@@ -75,15 +124,18 @@ export function MasterSettingsWorkspace({ menu, enabled, children }: {
         if (event.key === "Escape") { setOpen(false); toggle.current?.focus(); }
       }}>
         <UnifiedSearchBar value={query} onQuery={setQuery} placeholder={t("Search settings")}/>
-        <ul className="master-workspace-menu">
-          {matches.map(({item, href, parents}) => <li key={item.key}>
-            <Link data-menu-key={item.key} to={href === "/modules/sms" ? settings.smsHref : href} aria-current={settingsPath(href) === path ? "page" : undefined}
+        {groups.map(group=><section key={group.id} aria-labelledby={"master-group-"+group.id} className="master-workspace-group">
+          <h2 id={"master-group-"+group.id}>{masterGroupNumber(group.id)}. {group[language]}</h2>
+          <ul className="master-workspace-menu">
+          {group.rows.map(({item, href, parents}) => <li key={item.key}>
+            <Link data-menu-key={item.key} to={href === "/modules/sms" ? settings.smsHref : href} aria-current={settingsPath(href)===path&&(!/[?#]/.test(href)||href===location.pathname+location.search+location.hash)?"page":undefined}
               onClick={() => setOpen(false)}>
-              {parents && <small>{parents}</small>}{item.label[language] || item.label.en}
+              {parents&&!parents.split(" / ").some(x=>x==="Configuration"||x==="কনফিগারেশন")&&<small>{parents}</small>}{item.label[language] || item.label.en}
             </Link>
           </li>)}
-        </ul>
-        {!matches.length && <p role="status">{t("No matching sections")}</p>}
+          </ul>
+        </section>)}
+        {!groups.length && <p role="status">{t("No matching sections")}</p>}
       </nav>}
       <div className="master-workspace-panel" data-master-section={path}>{children}</div>
     </section>

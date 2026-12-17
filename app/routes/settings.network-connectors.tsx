@@ -1,12 +1,13 @@
 import type {ActionFunctionArgs,LoaderFunctionArgs} from "react-router";
 import { Form, Link, useActionData, useLoaderData } from "react-router";
+import { tenantSettingsAdmin } from "../lib/master-settings-access.server";
 import { getStaffSession,isSameOrigin } from "../lib/auth.server";
 import { assistantConfig,supportTenant,supportError,type SupportEnv } from "../lib/support-assistant.server";
 import { useUiLanguage } from "../lib/use-ui-language";
 
 async function administrator(env:SupportEnv,request:Request) {
   const user=await getStaffSession(env,request,false,{throwOnError:true});
-  if(!user || !["admin","super_admin"].includes(user.role))return supportError(user?403:401,"Administrator access required");
+  if(!user || !await tenantSettingsAdmin(env,user))throw supportError(user?403:401,"Tenant administrator access required");
   return user;
 }
 export async function loader({context,request}:LoaderFunctionArgs){
