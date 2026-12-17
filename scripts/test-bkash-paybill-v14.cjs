@@ -8,7 +8,7 @@ const modules={
  'installation-identity.server':{installationTenant:async env=>env.fixtureTenant||'owner_standalone'},
  'payment-tenant-policy.server':{merchantWithinValidity:()=>true,permitsFeature:()=>true,permitsGateway:()=>fixture.merchantAllowed,permitsMerchantPortal:async()=>fixture.merchantAllowed,readPaymentPolicy:async()=>new Set()},
  'payment-settlement.server':{getPaymentSettlementScope:async()=>({branch_id:fixture.customerAllowed?7:19,pop_id:4}),resolvePaybillCustomerCode:async(db,code)=>code==='TEST-42'?{matched:true,customerId:42}:{matched:false},resolvePaybillOutstandingInvoices:async()=>({matched:true,customerId:42,invoices:[{invoiceId:31,outstandingAmount:fixture.remaining}]})},
- 'payment-unmatched-provider.server':{settleMatchedProviderPayment:async(env,input)=>{fixture.settle++;assert.equal(input.internalOrderId,'ORDER-42');assert.equal((await input.inquiry()).amount,'500.00');if(fixture.settleConflict)throw Error('conflict');fixture.posted=true;}}
+ 'payment-unmatched-provider.server':{settleMatchedProviderPayment:async(env,input)=>{fixture.settle++;assert.match(input.internalOrderId,/^PAYBILL-V14-[a-f0-9]{64}$/);assert.equal((await input.inquiry()).amount,'500.00');if(fixture.settleConflict)throw Error('conflict');const update=env.DB.db.prepare("UPDATE payment_checkout_attempts SET status='settled' WHERE internal_order_id=? AND status='verified'").run(input.internalOrderId);if(update.changes!==1)throw Error('duplicate');fixture.posted=true;}}
 };
 function load(moduleName){
  if(modules[moduleName])return modules[moduleName];
@@ -26,9 +26,13 @@ const pay={...fields,Amount:'500.00',TrxId:'FIXTURE-42',PayTime:'20261217181000'
 const request=(op,body,options={})=>new Request((options.origin||'https://test-erp.example')+'/api/'+op+(options.query||''),{method:options.method||'POST',...(body&&{body:body instanceof FormData?body:typeof body==='string'?body:JSON.stringify(body),headers:body instanceof FormData?{}:{'Content-Type':options.type||'application/json'}})});
 const expected=(answer,code)=>answer.json().then(x=>{assert.equal(x.ErrorCode,code);return x;});
 const localDB=()=>{const db=new DatabaseSync(':memory:');db.exec(fs.readFileSync(path.join(root,'migrations/2026-12-17-bkash-paybill-v14.sql'),'utf8'));
+ for(const file of ['0140_payment_checkout_attempts.sql','2026-12-17-bkash-paybill-v14-review.sql','2026-12-17-bkash-paybill-v14-review.sql'])db.exec(fs.readFileSync(path.join(root,'migrations',file),'utf8'));
+ // Legacy relations are exercised in the engine's own suite; the v1.4
+ // component fixtures use synthetic merchant/customer read models here.
+ db.exec('PRAGMA foreign_keys=OFF');
  function prep(sql,args=[]){return {bind:(...v)=>prep(sql,v),
   run:async()=>({meta:db.prepare(sql).run(...args)}),
-  all:async()=>({results:sql.includes('FROM payment_checkout_attempts a')?fixture.posted?[{customer_id:42,client_code:'TEST-42',trx:'FIXTURE-42',amount_minor:50000,billing_period:'2026-12',approved_at:'2026-12-17 12:10:00',reference_number:55}]:[]:sql.includes('FROM invoices WHERE')?Array.from({length:fixture.duplicate?2:1},()=>({id:31,billing_period:'2026-12',due_date:'2026-12-28'})):db.prepare(sql).all(...args)}),
+  all:async()=>({results:sql.startsWith('SELECT a.customer_id')?fixture.posted?[{customer_id:42,client_code:'TEST-42',trx:'FIXTURE-42',amount_minor:50000,billing_period:'2026-12',approved_at:'2026-12-17 12:10:00',reference_number:55}]:[]:sql.includes('FROM invoices WHERE')?Array.from({length:fixture.duplicate?2:1},()=>({id:31,billing_period:'2026-12',due_date:'2026-12-28'})):db.prepare(sql).all(...args)}),
   first:async()=>sql.includes('FROM payment_merchant_accounts')?{id:7,branch_id:7,pop_id:4,environment:'live'}:sql.includes('FROM payment_gateway_scopes')?{enabled:1}:sql.includes('FROM customers')?{name:'Fixture customer',client_code:'TEST-42'}:db.prepare(sql).get(...args)??null,
  };}return {db,prepare:prep};};
 async function setup(){
@@ -82,7 +86,7 @@ test('no success from mere callback; precise service proof, canonical post, stat
  assert.equal((await api.handleBkashPaybillV14(env,request('payBill',pay))).status,503);assert.equal(fixture.settle,0);
  const installVerifier=(match)=>env.BKASH_V14_VERIFIER={fetch:async req=>{
   const v=await req.json();assert.equal(v.invoiceId,31);assert.equal(v.amountMinor,50000);assert.equal(v.tenantId,'owner_standalone');assert.equal(v.transactionId,'FIXTURE-42');assert.equal(Object.hasOwn(v,'Password'),false);
-  return Response.json({...v,amountMinor:match?v.amountMinor:100,verified:true,internalOrderId:'ORDER-42',creditShortCode:'FIXTURE'});
+  return Response.json({...v,amountMinor:match?v.amountMinor:100,verified:true,transactionStatus:'Completed',creditShortCode:'FIXTURE'});
  }};
  installVerifier(false);assert.equal((await api.handleBkashPaybillV14(env,request('payBill',pay))).status,503);assert.equal(fixture.settle,0);
  installVerifier(true);fixture.settleConflict=true;
@@ -111,7 +115,7 @@ test('first-time setup is writable when its isolated vault is ready, without a s
 });
 test('apex form payment with a lost response: ERP JSON search and retry never settle twice',async()=>{
  const env=await setup();
- env.BKASH_V14_VERIFIER={fetch:async req=>Response.json({...await req.json(),verified:true,internalOrderId:'ORDER-42',creditShortCode:'FIXTURE'})};
+ env.BKASH_V14_VERIFIER={fetch:async req=>Response.json({...await req.json(),verified:true,transactionStatus:'Completed',creditShortCode:'FIXTURE'})};
  const form=new FormData();for(const [k,v] of Object.entries(pay))form.append(k,v);
  const deliberatelyUnread=await api.handleBkashPaybillV14(env,request('payBill',form,{origin:'https://test-root.example'}));
  await deliberatelyUnread.body.cancel();
@@ -122,4 +126,29 @@ test('apex form payment with a lost response: ERP JSON search and retry never se
  assert.equal(recovered.RefNumber,retry.RefNumber);assert.equal(recovered.TrxId,retry.TrxId);
  await expected(await api.handleBkashPaybillV14(env,request('payBill',{...pay,BillMonth:'112026'},{origin:'https://test-root.example'})),'435');
  assert.equal(fixture.settle,1);
+});
+
+test('failed verification queues once across hosts; no order is created, no paid receipt, tenant isolated',async()=>{
+ const env=await setup();
+ env.BKASH_V14_VERIFIER={fetch:async()=>{throw new Error('unavailable');}};
+ const results=await Promise.all([
+  api.handleBkashPaybillV14(env,request('payBill',pay,{origin:'https://test-root.example'})),
+  api.handleBkashPaybillV14(env,request('payBill',pay)),
+ ]);
+ assert.deepEqual(results.map(r=>r.status),[503,503]);
+ assert.equal(env.DB.db.prepare('SELECT count(*) n FROM payment_checkout_attempts').get().n,0);
+ assert.equal(fixture.settle,0);
+ assert.equal((await api.bkashV14ReviewQueue(env,'owner_standalone')).length,1);
+ assert.equal((await api.bkashV14ReviewQueue(env,'another_tenant')).length,0);
+ await expected(await api.handleBkashPaybillV14(env,request('searchTransaction',{UserName:creds.username,Password:creds.password,keyValue:creds.keyValue,TrxId:pay.TrxId})),'404');
+ env.BKASH_V14_VERIFIER={fetch:async req=>Response.json({...await req.json(),verified:true,transactionStatus:'Completed',creditShortCode:'FIXTURE'})};
+ await expected(await api.handleBkashPaybillV14(env,request('payBill',pay)),'200');
+ assert.equal((await api.bkashV14ReviewQueue(env,'owner_standalone')).length,0);
+ assert.equal(env.DB.db.prepare('SELECT count(*) n FROM bkash_paybill_v14_review').get().n,1);
+});
+test('concurrent verified callbacks create just one immutable bookkeeping order',async()=>{
+ const env=await setup();env.BKASH_V14_VERIFIER={fetch:async req=>Response.json({...await req.json(),verified:true,transactionStatus:'Completed',creditShortCode:'FIXTURE'})};
+ const responses=await Promise.all([api.handleBkashPaybillV14(env,request('payBill',pay)),api.handleBkashPaybillV14(env,request('payBill',pay,{origin:'https://test-root.example'}))]);
+ for(const r of responses)await expected(r,'200');
+ assert.equal(env.DB.db.prepare("SELECT count(*) n FROM payment_checkout_attempts WHERE status='settled'").get().n,1);
 });

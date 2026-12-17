@@ -18,17 +18,21 @@ try {
     absWorkingDir: process.cwd(),
     stdin: {
       contents: `import {createRoot} from "react-dom/client"; import React from "react";
+      import {createMemoryRouter,RouterProvider} from "react-router";
       import Settings from "./app/routes/settings.payments.bkash-paybill-v14";
-      createRoot(document.querySelector("#app")).render(<Settings/>);`,
+      const router=createMemoryRouter([{path:"/",Component:Settings,loader:()=>location.search === "?review" ? {review:[{trx_id:"FIXTURE-42",invoice_id:31,amount_minor:50000,billing_period:"2026-12",reason:"verification_unavailable"}]} : {}}]);
+      createRoot(document.querySelector("#app")).render(<RouterProvider router={router}/>);`,
       loader: "tsx", resolveDir: process.cwd(),
     },
     bundle: true, write: false, outdir: dir, jsx: "automatic",
     plugins: [{ name: "fixture-only-auth", setup(builder) {
-      builder.onResolve({ filter: /(?:auth\.server|payment-settings-access\.server|use-ui-language)$/ }, args =>
+      builder.onResolve({ filter: /(?:auth\.server|payment-settings-access\.server|installation-identity\.server|bkash-paybill-v14\.server|use-ui-language)$/ }, args =>
         ({ path: args.path, namespace: "fixture" }));
       builder.onLoad({ filter: /.*/, namespace: "fixture" }, () => ({
         contents: `export function getStaffSession(){ return null; }
           export function settingsTabAccess(){ return {mfs:false}; }
+          export function installationTenant(){ return "fixture"; }
+          export function bkashV14ReviewQueue(){ return []; }
           export function useUiLanguage(){ return {language:location.search === "?bn" ? "bn" : "en"}; }`,
       }));
     } }],
@@ -111,6 +115,10 @@ try {
   await page.goto(base + "/?bn");
   await page.getByRole("button", { name: "ক্রেডেনশিয়াল বদলান" }).waitFor({ state: "attached" });
   assert.equal(await page.getByLabel("UserName").inputValue(), "");
+  await page.goto(base + "/?review");
+  await page.getByRole("heading", {name: "Payments awaiting review"}).waitFor({state: "attached"});
+  assert.match(await page.getByText("FIXTURE-42").locator("..").textContent(), /500\.00.*Verification unavailable/);
+  assert.equal(await page.getByRole("button", { name: /approve|settle/i }).count(), 0);
   ready = false;
   await page.goto(base);
   await page.getByText("Credential storage is not ready.").waitFor({ state: "attached" });

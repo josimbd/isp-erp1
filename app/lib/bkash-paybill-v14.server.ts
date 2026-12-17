@@ -3,7 +3,7 @@ import {installationTenant} from "./installation-identity.server";
 import {merchantWithinValidity, permitsFeature, permitsGateway, permitsMerchantPortal, readPaymentPolicy, type PaymentPolicyEnv} from "./payment-tenant-policy.server";
 import {getPaymentSettlementScope, resolvePaybillCustomerCode, resolvePaybillOutstandingInvoices} from "./payment-settlement.server";
 import {settleMatchedProviderPayment} from "./payment-unmatched-provider.server";
-import type {InquiryResult} from "./payment-provider-verification.server";
+import {verifyProviderPayment,type InquiryResult} from "./payment-provider-verification.server";
 
 export type V14Env = PaymentPolicyEnv & {
  BKASH_V14_VAULT_KEY?:string;
@@ -147,7 +147,12 @@ async function invoiceQuote(env:V14Env,c:ScopedCustomer,month:string){
  return minor>0&&toProviderMonth(invoice.billing_period)?{invoice,minor}:null;
 }
 type Receipt={customer_id:number;client_code:string;trx:string;amount_minor:number;billing_period:string;approved_at:string;reference_number:number};
-async function verifiedReceipt(env:V14Env,m:Merchant,trx:string){
+// ERP generates a bookkeeping key only after independent verification.
+async function inboundOrderKey(tenant:string,merchantId:number,trx:string){
+ const bytes=new Uint8Array(await crypto.subtle.digest("SHA-256",encoder.encode(JSON.stringify([tenant,merchantId,trx.toLowerCase()]))));
+ return "PAYBILL-V14-"+Array.from(bytes,x=>x.toString(16).padStart(2,"0")).join("");
+}
+async function verifiedReceipt(env:V14Env,m:Merchant,trx:string,key:string){
  const rs=await env.DB.prepare(`SELECT a.customer_id,c.client_code,s.transaction_id AS trx,a.amount_minor,
    i.billing_period, s.approved_at,s.id AS reference_number
    FROM payment_checkout_attempts a JOIN payment_settlements s ON s.invoice_id=a.invoice_id AND s.customer_id=a.customer_id AND s.transaction_id=a.provider_transaction_id
@@ -155,16 +160,35 @@ async function verifiedReceipt(env:V14Env,m:Merchant,trx:string){
    JOIN payments p ON p.id=s.payment_id AND p.customer_id=a.customer_id AND p.invoice_id=i.id AND p.payment_status='completed'
    JOIN customers c ON c.id=a.customer_id AND c.archived_at IS NULL
    WHERE a.status='settled' AND a.verified_at IS NOT NULL AND a.environment='live' AND a.currency='BDT'
-   AND a.gateway='bkash' AND a.merchant_account_id=? AND a.provider_transaction_id=?
+   AND a.gateway='bkash' AND a.merchant_account_id=? AND a.provider_transaction_id=? AND a.internal_order_id=?
    AND s.gateway='bkash' AND s.status='auto_settled' AND s.verified_at IS NOT NULL AND s.verification_source='provider-server-verify:inquiry'
    AND ROUND(s.amount*100)=a.amount_minor AND ROUND(p.amount*100)=a.amount_minor LIMIT 2`)
-   .bind(m.id,trx).all<Receipt>();
+   .bind(m.id,trx,key).all<Receipt>();
  if(rs.results.length!==1)return null;
  const receipt=rs.results[0],c=await scopedCustomer(env,m,receipt.client_code);
  const paidAt=savedStamp(receipt.approved_at);
  return c?.id===receipt.customer_id&&paidAt&&receipt.trx===trx&&toProviderMonth(receipt.billing_period)?{receipt,c,paidAt}:null;
 }
 const receiptFields=(receipt:Receipt,paidAt:string)=>({TrxId:receipt.trx,TotalAmount:textMoney(receipt.amount_minor),MiddlewarePayTime:paidAt,RefNumber:String(receipt.reference_number)});
+
+type ReviewReason="verification_unavailable"|"verification_mismatch"|"settlement_not_confirmed";
+type ReviewInput={key:string;tenant:string;merchantId:number;trx:string;customerId:number;invoiceId:number;minor:number;month:string;};
+type ReviewRow={trx_id:string;customer_id:number;invoice_id:number;amount_minor:number;billing_period:string;reason:ReviewReason;received_at:string};
+async function sameReview(env:V14Env,x:ReviewInput){
+ const row=await env.DB.prepare("SELECT trx_id,customer_id,invoice_id,amount_minor,billing_period FROM bkash_paybill_v14_review WHERE evidence_key=? AND tenant_id=? AND merchant_account_id=?").bind(x.key,x.tenant,x.merchantId).first<ReviewRow>();
+ return !row||(row.trx_id===x.trx&&row.customer_id===x.customerId&&row.invoice_id===x.invoiceId&&row.amount_minor===x.minor&&row.billing_period===x.month);
+}
+async function queueReview(env:V14Env,x:ReviewInput,reason:ReviewReason){
+ await env.DB.prepare(`INSERT INTO bkash_paybill_v14_review(evidence_key,tenant_id,merchant_account_id,trx_id,customer_id,invoice_id,amount_minor,billing_period,reason)
+   VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING`).bind(x.key,x.tenant,x.merchantId,x.trx,x.customerId,x.invoiceId,x.minor,x.month,reason).run();
+ return await sameReview(env,x)?error("503","Payment awaiting review",503):error("435","Transaction does not match bill");
+}
+export async function bkashV14ReviewQueue(env:V14Env,tenant:string){
+ return (await env.DB.prepare(`SELECT r.trx_id,r.customer_id,r.invoice_id,r.amount_minor,r.billing_period,r.reason,r.received_at
+  FROM bkash_paybill_v14_review r WHERE r.tenant_id=?
+  AND NOT EXISTS (SELECT 1 FROM payment_checkout_attempts a WHERE a.internal_order_id=r.evidence_key AND a.status='settled')
+  ORDER BY r.received_at DESC,r.evidence_key LIMIT 100`).bind(tenant).all<ReviewRow>()).results;
+}
 
 export async function handleBkashPaybillV14(env:V14Env,request:Request){
  const url=new URL(request.url),op=routes.get(url.pathname);
@@ -195,9 +219,10 @@ export async function handleBkashPaybillV14(env:V14Env,request:Request){
   const m=await env.DB.prepare("SELECT id,branch_id,pop_id,environment,activation_at_ms,expiry_at_ms FROM payment_merchant_accounts WHERE id=? AND provider=? AND environment=? AND status='verified'").bind(id,provider,env.BKASH_V14_ENVIRONMENT).first<Merchant>();
   if(!m||!merchantWithinValidity(m))return notReady();
   if(op!=="queryBill"&&!transactionPattern.test(b.TrxId||""))return error("406","Valid TrxId required",400);
+  const key=op==="queryBill"?"":await inboundOrderKey(tenant,m.id,b.TrxId);
   if(op==="searchTransaction"){
    if(!live)return notReady();
-   const known=await verifiedReceipt(env,m,b.TrxId);
+   const known=await verifiedReceipt(env,m,b.TrxId,key);
    return known?success(receiptFields(known.receipt,known.paidAt)):error("404","Transaction not found");
   }
   if(!/^[A-Za-z0-9._-]{1,64}$/.test(b.CustomerNo||""))return error("406","Valid CustomerNo required",400);
@@ -212,30 +237,51 @@ export async function handleBkashPaybillV14(env:V14Env,request:Request){
   if(!c)return error("404","Customer not found");
   if(op==="payBill"){
    if(!live)return notReady(); // Never post sandbox callbacks into any ledger.
-   const existing=await verifiedReceipt(env,m,b.TrxId);
+   const existing=await verifiedReceipt(env,m,b.TrxId,key);
    if(existing)return existing.c.id===c.id&&existing.receipt.amount_minor===minor&&(!month||existing.receipt.billing_period===month)
     ?success({...receiptFields(existing.receipt,existing.paidAt),ConsumerName:c.name}):error("435","Transaction does not match bill");
   }
   const quote=await invoiceQuote(env,c,month);
-  if(!quote)return error("404","No single outstanding bill matches");
+  if(!quote){
+   if(op==="payBill"){
+    const concurrent=await verifiedReceipt(env,m,b.TrxId,key);
+    if(concurrent)return concurrent.c.id===c.id&&concurrent.receipt.amount_minor===minor&&(!month||concurrent.receipt.billing_period===month)
+     ?success({...receiptFields(concurrent.receipt,concurrent.paidAt),ConsumerName:c.name}):error("435","Transaction does not match bill");
+   }
+   return error("404","No single outstanding bill matches");
+  }
   if(minor!==null&&minor!==quote.minor)return error("439","Amount does not match bill");
   if(op==="queryBill")return success({ConsumerName:c.name,BillAmount:textMoney(quote.minor),BillMonth:toProviderMonth(quote.invoice.billing_period),QueryTime:stamp(),...(quote.invoice.due_date&&/^\d{4}-\d{2}-\d{2}$/.test(quote.invoice.due_date)?{BillDueDate:quote.invoice.due_date.replaceAll("-","")}:{})});
-  if(!env.BKASH_V14_VERIFIER)return notReady();
-  // Only a separate, provisioned verifier capable of checking evidence with
-  // bKash may return a matching previously verified internal order. No
-  // provider status, caller-controlled invoice ID or approval is trusted.
+  const review={key,tenant,merchantId:m.id,trx:b.TrxId,customerId:c.id,invoiceId:quote.invoice.id,minor:quote.minor,month:quote.invoice.billing_period!};
+  if(!env.BKASH_V14_VERIFIER)return await queueReview(env,review,"verification_unavailable");
+  // The binding must independently verify a completed bKash PayBill payment,
+  // not merely echo the callback or supply a checkout order.
   const proofRequest={tenantId:tenant,merchantId:m.id,transactionId:b.TrxId,customerId:c.id,customerCode:c.code,invoiceId:quote.invoice.id,amountMinor:quote.minor,currency:"BDT",billingPeriod:quote.invoice.billing_period};
-  const verification=await env.BKASH_V14_VERIFIER.fetch(new Request("https://bkash-paybill-verifier.invalid/verify",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(proofRequest),redirect:"error",signal:AbortSignal.timeout(5000)}));
-  if(!verification.ok)return notReady();
-  const proof=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(await boundedPaybillBody(verification))) as typeof proofRequest & {verified?:boolean;internalOrderId?:string;creditShortCode?:string};
-  if(!proof||proof.verified!==true||Object.entries(proofRequest).some(([key,value])=>proof[key as keyof typeof proofRequest]!==value)||
-    !/^[A-Za-z0-9._/-]{4,100}$/.test(proof.internalOrderId||"")||typeof proof.creditShortCode!=="string"||!proof.creditShortCode||proof.creditShortCode.length>128)return notReady();
+  let proof:typeof proofRequest & {verified?:boolean;creditShortCode?:string;transactionStatus?:string};
+  try{
+   const verification=await env.BKASH_V14_VERIFIER.fetch(new Request("https://bkash-paybill-verifier.invalid/verify",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(proofRequest),redirect:"error",signal:AbortSignal.timeout(5000)}));
+   if(!verification.ok)return await queueReview(env,review,"verification_unavailable");
+   proof=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(await boundedPaybillBody(verification)));
+  }catch{return await queueReview(env,review,"verification_unavailable");}
+  if(!proof||proof.verified!==true||proof.transactionStatus!=="Completed"||Object.entries(proofRequest).some(([k,value])=>proof[k as keyof typeof proofRequest]!==value)||
+    typeof proof.creditShortCode!=="string"||!proof.creditShortCode||proof.creditShortCode.length>128)return await queueReview(env,review,"verification_mismatch");
   const inquiry:InquiryResult={provider:"bkash",merchantId:m.id,transaction_id:b.TrxId,creditShortCode:proof.creditShortCode,amount:textMoney(quote.minor),currency:"BDT",client_code:c.code,transaction_status:"Completed"};
-  // Existing service enforces exact order, merchant scope, auto/manual policy,
-  // reference uniqueness and atomic posting. A racing duplicate is re-read.
-  try{await settleMatchedProviderPayment(env,{claim:inquiry,merchant:{provider:"bkash",merchantId:m.id,creditShortCode:proof.creditShortCode,authorizationToken:secret.keyValue,environment:"live"},authorization:b.keyValue,inquiry:async()=>inquiry,internalOrderId:proof.internalOrderId!});}catch{/* No success unless a matching settlement readback exists. */}
-  const posted=await verifiedReceipt(env,m,b.TrxId);
+  const input={claim:inquiry,merchant:{provider:"bkash" as const,merchantId:m.id,creditShortCode:proof.creditShortCode,authorizationToken:secret.keyValue!,environment:"live" as const},authorization:b.keyValue,inquiry:async()=>inquiry,internalOrderId:key};
+  if((await verifyProviderPayment({...input,mode:"inquiry"})).kind!=="live_verified")return await queueReview(env,review,"verification_mismatch");
+  if(!permitsFeature(policy,"auto_settlement_renewal"))return await queueReview(env,review,"settlement_not_confirmed");
+  try{
+   // The existing engine still checks the live order, merchant and scope.
+   // No pre-created order or provider-supplied ERP order ID is accepted.
+   await env.DB.prepare(`INSERT INTO payment_checkout_attempts(internal_order_id,merchant_account_id,gateway,customer_id,invoice_id,amount_minor,currency,environment,status,provider_transaction_id,verified_at)
+    VALUES (?,?,'bkash',?,?,?,'BDT','live','verified',?,datetime('now')) ON CONFLICT DO NOTHING`).bind(key,m.id,c.id,quote.invoice.id,quote.minor,b.TrxId).run();
+   const exact=await env.DB.prepare(`SELECT id FROM payment_checkout_attempts
+    WHERE internal_order_id=? AND merchant_account_id=? AND customer_id=? AND invoice_id=? AND amount_minor=?
+    AND gateway='bkash' AND environment='live' AND currency='BDT' AND status='verified' AND provider_transaction_id=?`)
+    .bind(key,m.id,c.id,quote.invoice.id,quote.minor,b.TrxId).first<{id:number}>();
+   if(exact)await settleMatchedProviderPayment(env,input);
+  }catch{/* Race, manual-mode gate or existing payment: confirm durable readback. */}
+  const posted=await verifiedReceipt(env,m,b.TrxId,key);
   return posted&&posted.c.id===c.id&&posted.receipt.amount_minor===quote.minor&&posted.receipt.billing_period===quote.invoice.billing_period
-   ?success({...receiptFields(posted.receipt,posted.paidAt),ConsumerName:c.name}):notReady();
+   ?success({...receiptFields(posted.receipt,posted.paidAt),ConsumerName:c.name}):await queueReview(env,review,"settlement_not_confirmed");
  }catch{return notReady();}
 }
