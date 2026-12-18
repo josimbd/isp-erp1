@@ -216,5 +216,42 @@ const pull=(id,token)=>worker.fetch(new Request(origin+"/saas/license-sync?tenan
 assert.equal((await pull("pkg",rotated)).status,200);assert.equal((await pull("other",rotated)).status,403);
 assert.equal((await postTerms({intent:"save",revision:"1",pops:"2",clients:"100",routers:"10",renew:"on",subscription:"unrelated",issuer:"wrong"})).status,400);
 console.log("Master scoped package terms, Ed25519 issuance, per-tenant sync credentials and renewal checks passed");
-sqlite.close();
 console.log("PASS isolated Master Admin: Access audience/email, origin, bounded setup, rollback, duplicate denial, pending-only, registry display");
+
+// Demo links have a separate synthetic origin, expire, and never regain access after disable.
+const demoEnv={...env,SAAS_DEMO_ORIGIN:"https://demo.example.test"};
+const demoHome="https://demo.example.test";
+const demoManage=(tenant,params)=>call("/tenants/demo-links?tenant_id="+tenant,params ? {method:"POST",
+ headers:{Origin:origin,"Content-Type":"application/x-www-form-urlencoded"},body:new URLSearchParams({tenant_id:tenant,...params})}: {},demoEnv);
+const demoConfigure=(tenant,revision,enabled)=>demoManage(tenant,{op:"configure",revision,enabled,
+ max_hours:"12",display_name:"Synthetic fixture tenant",view:"clients"});
+const demoCreate=async(tenant,label)=>{
+ const r=await demoManage(tenant,{op:"create",hours:"1",label});assert.equal(r.status,200);
+ const path=(await r.text()).match(/\/demo\/[a-f0-9]{64}/)?.[0];assert.ok(path);return path;
+};
+const demoOpen=(path,options)=>worker.fetch(new Request(demoHome+path,options),demoEnv,{});
+assert.equal((await create("demo-a","Demo A","a.demo.example.test")).status,303);
+assert.equal((await create("demo-b","Demo B","b.demo.example.test")).status,303);
+for(const tenant of ["demo-a","demo-b"])assert.equal((await demoConfigure(tenant,0,"1")).status,303);
+const demoA=await demoCreate("demo-a","A fixture");
+const demoB=await demoCreate("demo-b","B fixture");
+const expired=await demoCreate("demo-a","Expiry fixture");
+const realDemoTime=Date.now, futureDemoTime=Date.now()+3600001;
+Date.now=()=>futureDemoTime;
+try { assert.equal((await demoOpen(expired)).status,404); }
+finally { Date.now=realDemoTime; }
+assert.equal((await demoOpen(demoA,{method:"POST"})).status,405);
+assert.equal((await demoOpen(demoA+"?view=billing")).status,404);
+let demoResponse=await demoOpen(demoA);
+assert.equal(demoResponse.status,200);
+assert.match(await demoResponse.text(),/SYNTHETIC DATA · READ ONLY/);
+assert.equal((await demoConfigure("demo-a",99,"0")).status,409);
+assert.equal((await demoOpen(demoA)).status,200);
+assert.equal((await demoConfigure("demo-a",1,"0")).status,303);
+assert.equal((await demoConfigure("demo-a",2,"1")).status,303);
+assert.equal((await demoOpen(demoA)).status,404);
+assert.equal((await demoOpen(demoB)).status,200);
+assert.equal((await demoOpen(await demoCreate("demo-a","New link"))).status,200);
+assert.equal(sqlite.prepare("SELECT count(*) n FROM saas_demo_links WHERE tenant_id=? AND revoked_at_ms IS NOT NULL").get("demo-a").n,2);
+console.log("PASS public demo: exact origin, synthetic/read-only, expiry, stale revision, permanent revocation and tenant isolation");
+sqlite.close();

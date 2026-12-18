@@ -1,0 +1,101 @@
+#!/usr/bin/env python3
+import copy
+import hashlib
+import io
+import json
+import platform
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+ENTRY = Path(__file__).resolve().parents[1] / "tools" / "portable-installer" / "check-update.py"
+ARCH = {"x86_64":"amd64","aarch64":"arm64"}[platform.machine()]
+
+
+class UpdateTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.dir = Path(self.tmp.name)
+        self.key, self.pub = (self.dir/p for p in ("synthetic-key.pem","pub.pem"))
+        subprocess.run(["openssl","genpkey","-algorithm","RSA","-pkeyopt","rsa_keygen_bits:2048","-out",str(self.key)],
+                       check=True,capture_output=True)
+        subprocess.run(["openssl","pkey","-in",str(self.key),"-pubout","-out",str(self.pub)],check=True,capture_output=True)
+        self.backup = self.dir/"backup.enc"
+        self.backup.write_bytes(b"synthetic encrypted backup receipt byte verifier, not restoration")
+        self.manifest = self.dir/"update.json"
+        self.policy_file = self.dir/"policy.json"
+        self.now = int(time.time())
+        self.image = self.dir/"image.tar"
+        config = json.dumps({"os":"linux","architecture":ARCH}).encode()
+        config_sha = hashlib.sha256(config).hexdigest()
+        with tarfile.open(self.image,"w") as tar:
+            for name,raw in [(config_sha+".json",config),("manifest.json",json.dumps([{
+                         "Config":config_sha+".json","RepoTags":None,"Layers":[]}]).encode())]:
+                obj=tarfile.TarInfo(name); obj.size=len(raw); tar.addfile(obj,io.BytesIO(raw))
+        base = dict(schema=1,tenant="synthetic-tenant",node="1"*32,channel="canary",dataContract="fixture-v1")
+        self.release = dict(base,kind="portable-erp-update",architecture=ARCH,version="1.1.0",fromVersion="1.0.0",
+                            notBefore=self.now-10,notAfter=self.now+600,canaryBasisPoints=10000,
+                            runtime=dict(schema=1,artifact="portable-erp-runtime",archiveSha256=self.hash(self.image),
+                            imageId="sha256:"+config_sha,uid=1000,gid=1000))
+        self.policy = dict(base,installedVersion="1.0.0",paused=False,productionManaged=False,
+                           backupReceipt=dict(tenant=base["tenant"],node=base["node"],version="1.0.0",
+                           verifiedAt=self.now,ciphertextSha256=self.hash(self.backup),encrypted=True,restoreQualified=True))
+
+    def hash(self,path):
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+
+    def sign(self, release):
+        self.manifest.write_text(json.dumps(release))
+        subprocess.run(["openssl","dgst","-sha256","-sign",str(self.key),"-out",
+                        str(self.dir/"update.sig"),str(self.manifest)],check=True,capture_output=True)
+
+    def invoke(self, policy):
+        self.policy_file.write_text(json.dumps(policy))
+        return subprocess.run([sys.executable,str(ENTRY),"--bundle",str(self.dir),"--trusted-key",str(self.pub),
+                               "--local-policy",str(self.policy_file),"--encrypted-backup",str(self.backup)],capture_output=True)
+
+    def test_signed_preflight_reads_without_activation(self):
+        self.sign(self.release)
+        r=self.invoke(self.policy)
+        self.assertEqual(r.returncode,0,r.stderr)
+        self.assertEqual(json.loads(r.stdout), {"status":"staged-verification-only","version":"1.1.0",
+                                              "activationAuthorized":False,"automaticRollbackVerified":False})
+
+    def test_bounded_scope_schedule_compatibility_and_downgrade(self):
+        for k,v in {"tenant":"another-tenant","node":"2"*32,"channel":"other","version":"0.9.9",
+                    "fromVersion":"0.0.1","notBefore":self.now+300,"notAfter":self.now-1,
+                    "architecture":"other","canaryBasisPoints":0,"dataContract":"fixture-v2"}.items():
+            with self.subTest(k=k):
+                self.sign(dict(self.release,**{k:v}))
+                self.assertNotEqual(self.invoke(self.policy).returncode,0)
+
+    def test_production_approval_pause_and_receipt_fail_closed(self):
+        self.sign(self.release)
+        for k,v in {"paused":True,"productionManaged":True}.items():
+            with self.subTest(k=k):
+                self.assertNotEqual(self.invoke(dict(self.policy,**{k:v})).returncode,0)
+        for k,v in {"verifiedAt":self.now-3601,"restoreQualified":False,"tenant":"different","encrypted":False}.items():
+            with self.subTest(k=k):
+                p=copy.deepcopy(self.policy); p["backupReceipt"][k]=v
+                self.assertNotEqual(self.invoke(p).returncode,0)
+
+    def test_bundle_and_backup_tampering_refused(self):
+        self.sign(self.release)
+        self.manifest.write_bytes(self.manifest.read_bytes()+b" ")
+        self.assertNotEqual(self.invoke(self.policy).returncode,0)
+        self.sign(self.release)
+        old=self.backup.read_bytes()
+        self.backup.write_bytes(b"altered")
+        self.assertNotEqual(self.invoke(self.policy).returncode,0)
+        self.backup.write_bytes(old)
+        with self.image.open("ab") as f: f.write(b"altered")
+        self.assertNotEqual(self.invoke(self.policy).returncode,0)
+
+
+if __name__ == "__main__":
+    unittest.main()
