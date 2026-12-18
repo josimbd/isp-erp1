@@ -16,6 +16,31 @@ release = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(release)
 sha = "a" * 40
 LIFECYCLE = "2026-12-08-expired-profile-lifecycle.sql"
+APPROVAL = "2026-12-11-daily-collection-admin-approval.sql"
+LEGACY_APPROVAL = """CREATE TRIGGER IF NOT EXISTS trg_payment_no_self_approval
+BEFORE UPDATE OF payment_status, approved_by ON payments
+WHEN NEW.payment_status IN ('completed','rejected')
+ AND NEW.approved_by IS NOT NULL
+ AND NEW.approved_by = NEW.received_by
+BEGIN
+  SELECT RAISE(ABORT, 'Payment receiver cannot approve or reject their own payment');
+END;"""
+CONTEXT_APPROVAL = """CREATE TRIGGER trg_payment_no_self_approval
+BEFORE UPDATE OF payment_status, approved_by ON payments
+WHEN NEW.payment_status IN ('completed','rejected')
+ AND NEW.approved_by IS NOT NULL
+ AND NEW.approved_by = NEW.received_by
+ AND NOT EXISTS (
+   SELECT 1 FROM daily_collection_review_context ctx, json_each(ctx.payment_ids) selected
+   WHERE ctx.singleton=1 AND ctx.reviewer_id=NEW.approved_by AND selected.value=OLD.id
+     AND OLD.payment_status='pending' AND NEW.payment_status='completed'
+     AND OLD.approved_by IS NULL AND OLD.approved_at IS NULL
+     AND OLD.entry_by=NEW.approved_by AND OLD.received_by=NEW.approved_by
+     AND NEW.entry_by=OLD.entry_by AND NEW.received_by=OLD.received_by AND NEW.id=OLD.id
+ )
+BEGIN
+ SELECT RAISE(ABORT, 'Payment receiver cannot approve or reject their own payment');
+END;"""
 
 
 class Database:
@@ -36,6 +61,21 @@ class Database:
         nms=(release.scripts.parent/"migrations/0144_nms_runtime_schema.sql").read_text()
         self.cx.executescript(nms[nms.index("CREATE TABLE IF NOT EXISTS nms_alert_rules"):nms.index("CREATE TABLE IF NOT EXISTS nms_audit_logs")])
         self.cx.execute("INSERT INTO staff VALUES(1)")
+        self.cx.executescript("""
+            ALTER TABLE staff ADD COLUMN role TEXT DEFAULT 'admin';
+            ALTER TABLE staff ADD COLUMN is_active INTEGER DEFAULT 1;
+            ALTER TABLE payments ADD COLUMN customer_id INTEGER;
+            ALTER TABLE payments ADD COLUMN invoice_id INTEGER;
+            ALTER TABLE payments ADD COLUMN transaction_id TEXT;
+            ALTER TABLE payments ADD COLUMN entry_by INTEGER;
+            ALTER TABLE payments ADD COLUMN received_by INTEGER;
+            ALTER TABLE payments ADD COLUMN payment_status TEXT;
+            ALTER TABLE payments ADD COLUMN approved_by INTEGER;
+            ALTER TABLE payments ADD COLUMN approved_at TEXT;
+            CREATE TABLE payment_reference_registry(id INTEGER PRIMARY KEY,source_type TEXT,source_id TEXT,normalized_reference TEXT);
+            CREATE TABLE unmatched_payments(id INTEGER PRIMARY KEY,transaction_reference TEXT,status TEXT,assigned_customer_id INTEGER,assigned_invoice_id INTEGER);
+        """)
+        self.cx.execute(LEGACY_APPROVAL)
         self.cx.execute("INSERT INTO customers(id) VALUES(37)")
         self.cx.execute("ALTER TABLE erp_mikrotik_routers ADD COLUMN updated_at TEXT")
         self.cx.execute("INSERT INTO erp_mikrotik_routers(id,updated_at) VALUES(5,'2026-12-01 10:15:30')")
@@ -98,6 +138,47 @@ class MigrationTest(unittest.TestCase):
         self.assertEqual([r[0] for r in self.db.execute("SELECT name FROM d1_migrations ORDER BY id")], list(release.planner.RELEASE))
         self.assertEqual(self.db.execute("SELECT id FROM customers").fetchall(), [(37,)])
         self.assertEqual(json.loads((self.state/"applied.json").read_text())["pre_ddl_bookmark"], "fixture-bookmark")
+
+    def test_daily_collection_exact_prior_guards_preserve_payments(self):
+        source=list(release.planner.statements(APPROVAL))
+        for prior in ("original","context"):
+            with self.subTest(prior=prior):
+                db=Database()
+                self.addCleanup(db.cx.close)
+                db.cx.execute("INSERT INTO payments(id,customer_id,invoice_id,entry_by,received_by,payment_status) VALUES(91,37,3,1,1,'pending')")
+                if prior=="context":
+                    db.cx.execute(source[0])
+                    db.cx.execute(source[1])
+                    db.cx.execute(CONTEXT_APPROVAL)
+                before=db.cx.execute("SELECT * FROM payments").fetchall()
+                expected=source if prior=="original" else source[1:]
+                self.assertEqual(release.planner.plan_daily_collection(db.cx,False),expected)
+                for statement in release.planner.plan_statements(db.cx):
+                    db.cx.execute(statement)
+                self.assertEqual(release.planner.plan_statements(db.cx),[])
+                self.assertEqual(db.cx.execute("SELECT * FROM payments").fetchall(),before)
+                with self.assertRaises(sqlite3.IntegrityError):
+                    db.cx.execute("UPDATE payments SET payment_status='completed',approved_by=1 WHERE id=91")
+                db.cx.execute("INSERT INTO daily_collection_review_context VALUES(1,1,'[91]')")
+                db.cx.execute("UPDATE payments SET payment_status='completed',approved_by=1 WHERE id=91")
+                db.cx.execute("DELETE FROM daily_collection_review_context")
+                self.assertEqual(db.cx.execute("SELECT payment_status FROM payments WHERE id=91").fetchone(),("completed",))
+                self.assertEqual(release.planner.plan_statements(db.cx),[])
+
+    def test_daily_collection_unknown_guard_or_active_context_holds_release(self):
+        source=list(release.planner.statements(APPROVAL))
+        self.db.cx.execute(source[1])
+        self.db.cx.execute("CREATE TRIGGER trg_payment_no_self_approval BEFORE UPDATE ON payments BEGIN SELECT 1; END")
+        with self.assertRaisesRegex(ValueError,"Existing object differs: trg_payment_no_self_approval"):
+            self.run_release()
+        self.db.cx.execute(source[1])
+        self.db.cx.execute(LEGACY_APPROVAL)
+        self.db.cx.execute(source[0])
+        self.db.cx.execute("INSERT INTO daily_collection_review_context VALUES(1,1,'[91]')")
+        with self.assertRaisesRegex(ValueError,"review context is not empty"):
+            self.run_release()
+        self.assertEqual(self.db.batches,0)
+        self.backup.assert_not_called()
 
     def test_backup_failure(self):
         self.backup.side_effect = ValueError("backup failed")
@@ -415,6 +496,7 @@ class MigrationTest(unittest.TestCase):
 
     def test_reviewed_hashes_and_unreviewed_filename(self):
         expected={
+            APPROVAL:"0575724191bca4f5137169137cfb331cc4b82dbd7276ac5a39c19a863259f5e0",
             "2026-12-06-unified-configuration.sql":"73183a55097fe53a1e9d6e5d8565700fae0f1004d208950d7e737b5e7215fe0a",
             "2026-12-02-collector-automation.sql":"f03b7d3ed99e8f86b9e56be8c62513e7a723a928d2e253626b0e292a0caaefea",
             "2026-12-02-mikrotik-agent-operations.sql":"692ca298c050a524828bed775535e6fc5ce91c859fb39a67fee731aaab7943bd",

@@ -48,7 +48,7 @@ export default function PaymentApprovalsPage(){
  const btn=(bg:string):React.CSSProperties=>({border:0,borderRadius:7,padding:"8px 12px",background:bg,color:"#fff",fontWeight:700,cursor:"pointer",fontSize:12});
  return <main style={{maxWidth:1200,margin:"0 auto",color:"#1e293b"}}>
   <header style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:12,flexWrap:"wrap",marginBottom:18}}>
-   <div><div style={{fontSize:12,color:"#64748b"}}>{t("Finance / Controls")}</div><h1 style={{fontSize:25,margin:"5px 0"}}>Payment & Transfer Approvals</h1><p style={{fontSize:12,color:"#64748b",margin:0}}>{t("Review pending entries. The person who submitted a payment or transfer cannot approve it.")}</p></div>
+   <div><div style={{fontSize:12,color:"#64748b"}}>{t("Finance / Controls")}</div><h1 style={{fontSize:25,margin:"5px 0"}}>Payment & Transfer Approvals</h1><p style={{fontSize:12,color:"#64748b",margin:0}}>{t("Review pending entries. Admin and Super Admin may approve their own ordinary bill collections; transfers and other restricted reviews require independent approval.")}</p></div>
    <button onClick={()=>void load()} disabled={loading||!!busy} style={btn("#334155")}>↻ Refresh</button>
   </header>
   {notice&&<p role="status" style={{background:"#ecfdf5",color:"#047857",padding:11,borderRadius:8}}>{notice}</p>}

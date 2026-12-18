@@ -41,3 +41,7 @@ Read /AI_RULES.md before any code change.
 - Fully automatic PPPoE restoration after payment is **not enabled** because the current billing and network state model must first distinguish billing-origin suspension from operator-imposed manual OFF and confirm a RouterOS ACK.
 - End-to-end provider sandbox testing and live POP/branch mapping validation are still required before a production go-live.
 - Existing network monitoring and CCTV FIFO storage are separate features; no customer or accounting records are eligible for telemetry cleanup.
+
+
+### Ordinary Daily Bill Collection — proposed owner-approved role exception (2026-12-11)
+The ordinary `/api/payments/approvals` route allows authenticated Admin and Super Admin to approve their own pending collections, including selected bulk approvals. Manager and other staff retain independent review and assigned scope. Self-rejection, transfer/reassignment/refund, assigned unmatched receipts and the separate canonical gateway settlement engine retain their existing independent review. The scoped review context is inserted and removed within the same atomic payment batch; the database checks the current active staff role and exact selected pending identities. Review the targeted trigger replacement and verify fresh and existing database schemas before activation. Never change payment history to bypass a reviewer restriction.

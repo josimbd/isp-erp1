@@ -7,13 +7,15 @@ import sys
 from pathlib import Path
 
 MIGRATIONS=Path(__file__).resolve().parents[1]/"migrations"
+APPROVAL="2026-12-11-daily-collection-admin-approval.sql"
 RELEASE=("2026-11-29-staff-session-d1-authority.sql","2026-11-29-staff-passkey-recovery.sql","2026-12-09-collector-host-control.sql",
          "2026-12-02-collector-automation.sql","2026-12-02-mikrotik-agent-operations.sql",
          "2026-12-03-vpn-node-registry.sql","2026-12-03-vpn-node-authorities.sql","2026-12-10-router-verification-clock.sql","2026-12-06-unified-configuration.sql",
-         "2026-12-08-expired-profile-lifecycle.sql")
+         APPROVAL,"2026-12-08-expired-profile-lifecycle.sql")
 # These are the explicitly reviewed additions to the installed release bundle.
 # No glob, pending-directory scan or arbitrary migration input expands this set.
 REVIEWED_SHA256={
+    APPROVAL:"0575724191bca4f5137169137cfb331cc4b82dbd7276ac5a39c19a863259f5e0",
     "2026-12-06-unified-configuration.sql":"73183a55097fe53a1e9d6e5d8565700fae0f1004d208950d7e737b5e7215fe0a",
     "2026-12-02-collector-automation.sql":"f03b7d3ed99e8f86b9e56be8c62513e7a723a928d2e253626b0e292a0caaefea",
     "2026-12-02-mikrotik-agent-operations.sql":"692ca298c050a524828bed775535e6fc5ce91c859fb39a67fee731aaab7943bd",
@@ -23,6 +25,12 @@ REVIEWED_SHA256={
     "2026-12-08-expired-profile-lifecycle.sql":"6b7824f5bff5be6fc634d83da0fa4ddd435bcb968d84f0a4427d1bdf62ada9d5",
 }
 PREREQUISITES={
+    APPROVAL:{
+        "staff":("id","role","is_active"),
+        "payments":("id","customer_id","invoice_id","transaction_id","entry_by","received_by","payment_status","approved_by","approved_at"),
+        "payment_reference_registry":("id","source_type","source_id","normalized_reference"),
+        "unmatched_payments":("id","transaction_reference","status","assigned_customer_id","assigned_invoice_id"),
+    },
     "2026-12-06-unified-configuration.sql":{"config_options":("id","category","name","code","description","status"),"packages":("id",),"customers":("id","district","upazila")},
     "2026-12-02-collector-automation.sql":{
         "staff":("id",),
@@ -83,13 +91,47 @@ def check_prerequisites(cx,file):
                       "GROUP BY rule_id,entity_kind,entity_key HAVING count(*)>1 LIMIT 1").fetchone():
             raise ValueError("Conflicting unresolved collector-host alerts prevent the reviewed unique index")
 
+# Only the original 0012 guard and the exact observed legacy context-enabled
+# guard may be replaced. The latter was read from the live schema without a write.
+# A missing/unknown trigger, unexpected table, nonempty context, or drift in a
+# tracked migration is never repaired by guessing or dropping other objects.
+APPROVAL_LEGACY_GUARD="21d8cd5b3e3bb3336d3ea0e833134a8621af2cb21853e91195ae40e624f78477"
+APPROVAL_CONTEXT_GUARD="b1f4206747515c0113f81c5e6efc85321c14080669aea673b9f3bf335944515c"
+
+def plan_daily_collection(cx, tracked):
+    source=list(statements(APPROVAL))
+    if len(source)!=3 or source[1]!="DROP TRIGGER IF EXISTS trg_payment_no_self_approval;" or not source[2].startswith("CREATE TRIGGER IF NOT EXISTS trg_payment_no_self_approval\n"):
+        raise ValueError("Unexpected reviewed Daily Collection migration structure")
+    context=cx.execute("SELECT type,sql FROM sqlite_schema WHERE name='daily_collection_review_context' COLLATE NOCASE").fetchone()
+    guard=cx.execute("SELECT type,sql FROM sqlite_schema WHERE name='trg_payment_no_self_approval' COLLATE NOCASE").fetchone()
+    if context and (context[0]!="table" or norm(context[1])!=norm(source[0])):
+        raise ValueError("Existing object differs: daily_collection_review_context")
+    if context and cx.execute("SELECT 1 FROM daily_collection_review_context LIMIT 1").fetchone():
+        raise ValueError("Daily Collection review context is not empty")
+    if not guard or guard[0]!="trigger" or not guard[1]:
+        raise ValueError("Missing or incompatible Daily Collection approval trigger")
+    if norm(guard[1])==norm(source[2]):
+        if not context:
+            raise ValueError("Daily Collection approval trigger has no review context")
+        return []
+    if tracked:
+        raise ValueError("Ledger/schema mismatch for "+APPROVAL)
+    previous=hashlib.sha256(chr(31).join(norm(guard[1])).encode()).hexdigest()
+    if previous not in (APPROVAL_LEGACY_GUARD,APPROVAL_CONTEXT_GUARD):
+        raise ValueError("Existing object differs: trg_payment_no_self_approval")
+    if previous==APPROVAL_CONTEXT_GUARD and not context:
+        raise ValueError("Daily Collection approval trigger has no review context")
+    return ([] if context else [source[0]])+source[1:]
+
 def plan_statements(cx):
     output=[]
     for file in RELEASE:
         pending=[]
         check_prerequisites(cx,file)
         tracked=cx.execute("SELECT 1 FROM d1_migrations WHERE name=?",(file,)).fetchone()
-        for stmt in statements(file):
+        if file==APPROVAL:
+            pending.extend(plan_daily_collection(cx,tracked))
+        for stmt in (() if file==APPROVAL else statements(file)):
             m=CREATE.match(stmt)
             if m:
                 kind,name=m.groups()

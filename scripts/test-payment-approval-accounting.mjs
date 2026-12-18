@@ -44,8 +44,8 @@ function fixture({applied=true,caches=true,advance=true}={}){
   const sql=new DatabaseSync(":memory:");
   sql.exec(`
     PRAGMA foreign_keys=ON;
-    CREATE TABLE staff(id INTEGER PRIMARY KEY);
-    INSERT INTO staff VALUES(1),(2),(3);
+    CREATE TABLE staff(id INTEGER PRIMARY KEY,role TEXT NOT NULL,is_active INTEGER NOT NULL DEFAULT 1);
+    INSERT INTO staff(id,role) VALUES(1,'admin'),(2,'admin'),(3,'super_admin');
     CREATE TABLE customers(id INTEGER PRIMARY KEY,name TEXT,archived_at TEXT);
     INSERT INTO customers VALUES(1,'First fixture',NULL),(2,'Second fixture',NULL);
     CREATE TABLE invoices(id INTEGER PRIMARY KEY,customer_id INTEGER NOT NULL,amount REAL NOT NULL,status TEXT,paid_date TEXT,archived_at TEXT
@@ -64,6 +64,7 @@ function fixture({applied=true,caches=true,advance=true}={}){
     ${auditSchema}
     ${matchingSchema}
   `);
+  sql.exec(readFileSync("migrations/2026-12-11-daily-collection-admin-approval.sql","utf8"));
   if(caches)sql.exec("UPDATE invoices SET due_amount=amount");
   const f={sql,actor:{staffId:2,role:"admin"},deniedPermissions:new Set(),deniedCustomers:new Set(),sameOrigin:true,beforeBatch:null,maxBindings:0,maxSqlBytes:0};
   function statement(query,bindings=[]){
@@ -112,7 +113,7 @@ await check("out-of-scope, nonexistent and maker-denied approvals cannot alter a
     const f=fixture({caches:false,advance:false}),id=f.payment(120);
     const before=f.snapshot(),schema=f.sql.prepare("PRAGMA table_info(invoices)").all();
     if(kind==="scope"||kind==="bulk_scope")f.deniedCustomers.add(1);
-    if(kind==="maker")f.actor.staffId=1;
+    if(kind==="maker"){f.actor.staffId=1;f.actor.role="manager";f.sql.exec("UPDATE staff SET role='manager' WHERE id=1");}
     const result=kind==="bulk_scope"?await f.bulk([id]):await f.approve(kind==="missing"?999:id);
     assert.equal(result.status,kind==="missing"?404:403,result.error);
     assert.deepEqual(f.sql.prepare("PRAGMA table_info(invoices)").all(),schema,"Denied identity/scope must not invoke schema preparation");
@@ -206,13 +207,48 @@ await check("one discrepant invoice refuses a multi-invoice bulk approval withou
 });
 await check("maker, permission, scope, origin and rejection behavior is preserved",async()=>{
   const f=fixture(),id=f.payment(120),before=f.snapshot();
-  f.actor.staffId=1;assert.equal((await f.approve(id)).status,403);f.actor.staffId=2;
+  f.actor.staffId=1;f.actor.role="manager";f.sql.exec("UPDATE staff SET role='manager' WHERE id=1");
+  assert.equal((await f.approve(id)).status,403);f.actor.staffId=2;f.actor.role="admin";
   f.deniedPermissions.add("payments.approve");assert.equal((await f.approve(id)).status,403);f.deniedPermissions.clear();
   f.deniedCustomers.add(1);assert.equal((await f.approve(id)).status,403);f.deniedCustomers.clear();
   f.sameOrigin=false;assert.equal((await f.approve(id)).status,403);f.sameOrigin=true;assert.deepEqual(f.snapshot(),before);
   assert.equal((await f.approve(id,{decision:"reject"})).status,200);assert.equal(f.cash(),0);assert.equal(f.invoice(1).paid_amount,0);assert.equal(f.invoice(1).due_amount,525);f.sql.close();
 });
 
+await check("Admin and Super Admin may approve exact own ordinary collections; audit and cleanup are atomic",async()=>{
+  for(const [actor,role,bulk] of [[1,"admin",false],[3,"super_admin",true]]){
+    const f=fixture();f.actor={staffId:actor,role};
+    const ids=[f.payment(120,{entry:actor,receiver:actor})];
+    if(bulk)ids.push(f.payment(50,{entry:1,receiver:actor}),f.payment(25,{entry:actor,receiver:2}),f.payment(10,{entry:1,receiver:2}));
+    const result=bulk?await f.bulk(ids):await f.approve(ids[0]);assert.equal(result.status,200,result.error);
+    assert.equal(f.cash(),bulk?205:120);
+    assert.equal(f.invoice(1).paid_amount,bulk?205:120);
+    assert.equal(f.sql.prepare("SELECT COUNT(*) n FROM daily_collection_review_context").get().n,0);
+    assert.equal(f.sql.prepare("SELECT COUNT(*) n FROM erp_audit_logs WHERE json_extract(after_json,'$.self_approval')=1").get().n,bulk?3:1);
+    assert.equal(f.sql.prepare("SELECT COUNT(*) n FROM payments WHERE approved_by=? AND payment_status='completed'").get(actor).n,ids.length);
+    const before=f.snapshot();assert.equal((await f.bulk(ids)).status,409);assert.deepEqual(f.snapshot(),before);f.sql.close();
+  }
+});
+await check("manager/staff self-review and Admin self-rejection remain denied; others still review within scope",async()=>{
+  for(const role of ["manager","billing_staff","admin"]){
+    const f=fixture();f.actor={staffId:1,role};f.sql.prepare("UPDATE staff SET role=? WHERE id=1").run(role);
+    const id=f.payment(120,{entry:1,receiver:1}),other=f.payment(30,{entry:2,receiver:2}),before=f.snapshot();
+    if(role==="admin")assert.equal((await f.approve(id,{decision:"reject"})).status,403);
+    else {assert.equal((await f.approve(id)).status,403);assert.equal((await f.bulk([id,other])).status,403);}
+    assert.deepEqual(f.snapshot(),before);assert.equal((await f.approve(other)).status,200);
+    assert.equal(f.cash(),30);f.sql.close();
+  }
+});
+await check("database denies direct self-approval without exact context; role change and audit failure roll back",async()=>{
+  for(const race of ["role","audit"]){
+    const f=fixture();f.actor={staffId:1,role:"admin"};const id=f.payment(120,{entry:1,receiver:1});
+    assert.throws(()=>f.sql.exec("UPDATE payments SET payment_status='completed',approved_by=1 WHERE id=1"),/Independent payment review required/);
+    f.beforeBatch=()=>{if(race==="role")f.sql.exec("UPDATE staff SET role='manager' WHERE id=1");else f.sql.exec("CREATE TRIGGER fixture_audit_failure BEFORE INSERT ON erp_audit_logs BEGIN SELECT RAISE(ABORT,'fixture audit refusal'); END");};
+    const before=f.snapshot();assert.equal((await f.approve(id)).status,500);assert.deepEqual(f.snapshot(),before);
+    assert.equal(f.sql.prepare("SELECT COUNT(*) n FROM daily_collection_review_context").get().n,0);
+    assert.equal(f.cash(),0);f.sql.close();
+  }
+});
 function transferable(options){
   const f=fixture(options),id=f.payment(500,{discount:25,advance:options?.advance===false?0:100,status:"completed"});
   const cash=options?.advance===false?500:600;f.ledger(id,cash);
