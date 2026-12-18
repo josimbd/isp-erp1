@@ -1,0 +1,66 @@
+# Approved storage sandbox handoff
+
+This is archival transport and readback, not production routing, provider
+qualification, an archive job, or an isolated restore.
+
+Use operator metadata from an independently approved sandbox: installation and
+tenant, provider kind, resource identity, failure domain, plan status, current
+quota and billing dimensions, and approval time. Report readiness booleans and
+redacted receipt IDs only. Never emit vault values, authorization headers,
+endpoint query strings or raw provider exception bodies. A profile label is not
+evidence of an independent failure domain.
+
+Tracked release configuration does not provision the separate dynamic outbox,
+admission list, or provider egress service. Do not click Test Connection on
+production: the dynamic probe appends a local rate-limit/audit record, and the
+legacy credential test/save may update the credential vault. A successful read
+probe does not prove no overage or write eligibility.
+
+| Provider | Approved isolation requirements and blocker |
+|---|---|
+| R2 | Existing private Standard bucket; account and scoped token or S3 keys. REST adapter has no documented/sent atomic creation condition. Use an R2 binding or documented conditional S3 PUT for immutable qualification. Attest storage and Class A/B caps; a free allowance is not a billing ceiling. |
+| D1 archive | Separate DB ID, scoped account token, purpose- and tenant-matched archive schema, and verified account limits. Not the ERP DB or a database clone. |
+| KV | Separate namespace and scoped token, but mutable/eventually consistent and unsuitable as strict recovery mirror. |
+| Firebase RTDB | Spark or capped approved project and isolated URL, scoped service account/client email and private key; ping/graph only. |
+| Firestore | Separate project/database, service-account client email/private key, independently verified free database and usage. Conditional create-by-ID capability. |
+| Firebase Storage | Private bucket and scoped service account, but Firebase requires pay-as-you-go Blaze. Keep out of strict free-only qualification. |
+| Supabase Storage | Approved existing Free project, private bucket and narrow token for metadata plus tenant-prefix read/insert. No-upsert and authenticated download must be verified on the actual token type. |
+| Backblaze B2 | Private bucket, region, scoped key ID/application key and independently verified no-overage caps. Existing PUT does not guarantee no overwrite; same-key uploads can add versions. Strict recovery mirror not yet qualified. |
+| S3-compatible | Independent provider or host, approved endpoint, region, private bucket, scoped key and secret. Signed conditional PUT must be verified on the exact implementation. Do not infer free status from trials. |
+| Custom REST | Admitted canonical HTTPS origin, archive identity, different read/write tokens, archive v1 protocol and tested immutable behavior. A generic webhook is not supported. |
+| Oracle/external/Prometheus | Legacy authenticated archive bridge with independent identity and disk. Prometheus is telemetry-only; external archive is monitoring/BTRC only. Paths on the same disk are not independent. |
+| Upstash Redis | Approved existing Free REST resource and scoped token; ping/graph cache only. |
+| Cloudinary | Authenticated private media account with API key/secret; media only, not complete backup. |
+| GitHub private vault | Approved private disposable repository and archive branch plus scoped token; its PUT is a repository write and must not be invoked without explicit applicable authority. |
+| Telegram | Approved bot token and private chat; encrypted sendDocument is still a real message. File-ID receipt required; not conventional storage. FCM validate-only is not storage or delivered push. |
+
+Sources: [R2 REST](https://developers.cloudflare.com/api/r2/objects/methods/put/),
+[R2 S3 conditions](https://developers.cloudflare.com/r2/api/s3/conditional-operations/),
+[R2 pricing](https://developers.cloudflare.com/r2/pricing/),
+[D1 pricing](https://developers.cloudflare.com/d1/platform/pricing/),
+[Firebase Storage billing](https://firebase.google.com/docs/storage/faqs-storage-changes-announced-sept-2024),
+[RTDB billing](https://firebase.google.com/docs/database/usage/billing),
+[Firestore billing](https://firebase.google.com/docs/firestore/pricing),
+[Supabase costs](https://supabase.com/docs/guides/platform/cost-control),
+[Upstash billing](https://upstash.com/docs/redis/overall/billing),
+[B2 caps](https://www.backblaze.com/docs/cloud-storage-create-and-manage-caps-and-alerts),
+[B2 versioning](https://www.backblaze.com/docs/cloud-storage-use-cli-to-create-an-application).
+
+1. Stage authenticated tenant/installation/run backup ciphertext at most 90,000
+   bytes. Persist the sealed native envelope before dispatch; staging uses fresh
+   encryption and must not be repeated as a retry.
+2. In an already-approved sandbox, run read-only connection verification,
+   write one unique synthetic object, read back both envelope and original
+   ciphertext SHA-256, and persist the receipt with target identity and original
+   chunk receipt. The locator needs no duplicate full ciphertext. The current
+   outbox drops the full envelope without storing this complete locator.
+3. Fail over only on a known pre-write failure or quota rejection; reconcile
+   the same provider and object on unknown write outcomes. An independently
+   selected mirror is an intentional write, not blind ambiguous failover.
+4. Restore verification is separate: an independently isolated target and
+   verified manifest, schema, data contents and foreign keys are required.
+   This helper returns ciphertext only and has no restore destination or writes.
+
+Local tests: node scripts/test-storage-backup-handoff.mjs backup;
+node scripts/test-storage-backup-handoff.mjs readback;
+node scripts/test-storage-provider-native.mjs.

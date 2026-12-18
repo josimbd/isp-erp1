@@ -66,18 +66,22 @@ function checkProfile(p,tenant){
  if(!obj(p)||!segment(tenant,64)||!uuid(p.id)||!Object.hasOwn(allow,p.kind))fail("profile");
 }
 function objectKey(r){return "erp-v1/"+r.tenant+"/"+r.family+"/"+r.id+"/"+r.digest+".json"}
-async function validateRecord(r,tenant,kind){
+function validateLocator(r,tenant,kind){
  if(!obj(r)||r.tenant!==tenant||!allow[kind].includes(r.family)||!segment(r.id,128)||
-    typeof r.wire!=="string"||bytes(r.wire).length>MAX_BYTES||typeof r.digest!=="string"||
-    !/^[a-f0-9]{64}$/.test(r.digest)||await sha256(r.wire)!==r.digest)fail("record");
+    typeof r.digest!=="string"||! /^[a-f0-9]{64}$/.test(r.digest))fail("record");
  if(!Number.isSafeInteger(r.createdAt)||r.createdAt<0||r.expiresAt!==retentionExpiry(r.family,r.createdAt))fail("retention");
+ return objectKey(r);
+}
+async function validateRecord(r,tenant,kind){
+ const key=validateLocator(r,tenant,kind);
+ if(typeof r.wire!=="string"||bytes(r.wire).length>MAX_BYTES||await sha256(r.wire)!==r.digest)fail("record");
  // Sensitive objects are always sealed before leaving the ERP.
  let v;try{v=JSON.parse(r.wire)}catch{fail("integrity")}
  if(!obj(v)||v.version!==1||["tenant","family","id","createdAt","expiresAt"].some(k=>v[k]!==r[k]))fail("integrity");
  if(!["ping","graph"].includes(r.family)){
   if(v.algorithm!=="A256GCM"||typeof v.iv!=="string"||typeof v.ciphertext!=="string"||! /^[A-Za-z0-9+/]{16}$/.test(v.iv)||v.ciphertext.length<24)fail("encryption_required");
  }else if(typeof v.payload!=="string")fail("integrity");
- return objectKey(r);
+ return key;
 }
 export function retentionExpiry(family,createdAt){
  if(!families.includes(family)||!Number.isSafeInteger(createdAt)||createdAt<0)fail("retention");
@@ -322,6 +326,17 @@ export async function createNativeStorageAdapter(profile,credentials,tenant,fetc
   kind:p.kind,
   async test(){await ready();return {state:"verified_read",write_verified:false,applied:false}},
   async get(record){const k=await validateRecord(record,tenant,p.kind);await ready();const actual=await read(k);if(actual===null)return null;if(await sha256(actual)!==record.digest)fail("integrity");return actual},
+  // Trusted durable receipts supply routing metadata without retaining a second ciphertext copy.
+  // Rebuild the provider key locally and validate both ciphertext and envelope identity.
+  async readVerified(locator){
+   const k=validateLocator(locator,tenant,p.kind);
+   await ready();const wire=await read(k);
+   if(wire===null)return null;
+   const record={tenant:locator.tenant,family:locator.family,id:locator.id,createdAt:locator.createdAt,
+    expiresAt:locator.expiresAt,digest:locator.digest,wire};
+   try{await validateRecord(record,tenant,p.kind)}catch{fail("integrity")}
+   return Object.freeze(record);
+  },
   async put(record){
    const k=await validateRecord(record,tenant,p.kind);
    // Redis is only a short-lived live cache. All providers are content-addressed.
