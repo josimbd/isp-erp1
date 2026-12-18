@@ -153,8 +153,10 @@ node scripts/test-new-client-reference-fields.mjs
 node scripts/test-kyc-document-detection.mjs
 node scripts/test-month-end-inactivity.mjs
 python3 -B scripts/test-development-qa.py
+python3 -B scripts/test-oracle-recovery-storage-preflight.py
 python3 -B scripts/test-portable-installer.py
 python3 -B scripts/test-portable-update.py
+python3 -B scripts/test-portable-update-transaction.py
 node scripts/test-server-console.mjs
 node scripts/test-backup-mirror-restore.mjs backup
 node scripts/test-backup-mirror-restore.mjs restore
@@ -162,6 +164,7 @@ node scripts/test-backup-isolated-r2-drill.mjs backup
 node scripts/test-backup-isolated-r2-drill.mjs restore
 node scripts/test-storage-backup-handoff.mjs backup
 node scripts/test-storage-backup-handoff.mjs readback
+node scripts/test-storage-backup-native-mirror.mjs
 node scripts/test-installation-recovery.mjs backup
 node scripts/test-installation-recovery.mjs restore
 # Cloudflare Ubuntu 24.04 has no root access and omits Chromium shared libraries.
@@ -249,6 +252,7 @@ FONTCONFIG_EOF
   node scripts/test-brand-shell-browser.cjs
   node scripts/test-server-console-browser.mjs
   node scripts/test-storage-provider-workspace-browser.mjs
+  node scripts/test-collector-workload-views.mjs
 )
 npm run build
 node scripts/test-worker-navigation.mjs
