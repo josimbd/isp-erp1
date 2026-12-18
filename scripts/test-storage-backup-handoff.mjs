@@ -42,9 +42,9 @@ const fetchStub=async (url,init)=>{
   return wire===null ? new Response("",{status:404}) : new Response(wire);
 };
 const driver = await mod.createNativeStorageAdapter(profile,{token:"f".repeat(32)},scope.tenantId,fetchStub);
-const mode=process.argv[2];
-assert.ok(["backup","readback"].includes(mode));
-if(mode==="backup"){
+const mode=process.argv[2]??"both";
+assert.ok(["backup","readback","both"].includes(mode));
+if(mode==="backup"||mode==="both"){
   assert.equal((await driver.test()).write_verified,false);
   assert.equal((await driver.put(record)).duplicate,false);
   assert.equal((await driver.put(record)).duplicate,true);
@@ -57,7 +57,9 @@ if(mode==="backup"){
   assert.equal(readSource,0);
   await assert.rejects(mod.stageNativeBackupChunk(source,scope,transportRoot,archiveRoot,receipt,12345678));
   console.log("PASS local backup handoff: real crypto, source authenticated, bounds before I/O, stable persisted retry, one synthetic provider write.");
-}else{
+}
+if(mode==="readback"||mode==="both"){
+  wire=null;calls=0;puts=0;
   assert.equal(await mod.readNativeBackupChunk(driver,scope,transportRoot,receipt,locator),null);
   wire=record.wire;
   assert.deepEqual(await mod.readNativeBackupChunk(driver,scope,transportRoot,receipt,locator),objects.get(key));
