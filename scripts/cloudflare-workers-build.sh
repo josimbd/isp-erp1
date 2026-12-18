@@ -155,6 +155,7 @@ node scripts/test-month-end-inactivity.mjs
 python3 -B scripts/test-development-qa.py
 node scripts/test-ai-operations-policy.mjs
 node scripts/test-ai-operations-settings.mjs
+node scripts/test-ai-operations-task-report.mjs
 python3 -B scripts/test-collector-activity-ledger.py
 python3 -B tools/oracle-receiver/test_operations_tasks.py
 python3 -B scripts/test-oracle-recovery-storage-preflight.py
@@ -259,6 +260,7 @@ FONTCONFIG_EOF
   node scripts/test-server-console-browser.mjs
   node scripts/test-storage-provider-workspace-browser.mjs
   node scripts/test-collector-workload-views.mjs
+  node scripts/test-ai-operations-browser.mjs
 )
 npm run build
 node scripts/test-worker-navigation.mjs

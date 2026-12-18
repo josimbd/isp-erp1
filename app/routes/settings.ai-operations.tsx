@@ -1,4 +1,4 @@
-import {data,useFetcher,useLoaderData,useLocation,type ActionFunctionArgs,type LoaderFunctionArgs} from "react-router";
+import {data,useFetcher,useLoaderData,useLocation,useRevalidator,type ActionFunctionArgs,type LoaderFunctionArgs} from "react-router";
 import type {FormEvent} from "react";
 import type {AuthEnv} from "../lib/auth.server";
 import {ManagementWorkspace} from "../components/ManagementWorkspace";
@@ -6,16 +6,19 @@ import {aiClientKinds,aiOperations,aiPresets} from "../lib/ai-operations-policy"
 import {changeAISettings,loadAISettings,loadAISettingsAudit} from "../lib/ai-operations-settings.server";
 import {consolePrivateHeaders,requireConsoleOwner} from "../lib/server-console.server";
 import {readStorageRoutingJson} from "../lib/storage-routing-draft.server";
+import {readCollectorAITaskReport,type CollectorAITaskEnv} from "../lib/collector-telemetry.server";
 import {useUiLanguage} from "../lib/use-ui-language";
 
 const path="/settings/ai-operations";
 export const headers=()=>consolePrivateHeaders;
 export async function loader({context,request}:LoaderFunctionArgs){
-  const env=context.cloudflare.env as AuthEnv;
+  const env=context.cloudflare.env as AuthEnv & CollectorAITaskEnv;
   await requireConsoleOwner(env,request);
   const includeAudit=new URL(request.url).searchParams.get("view")==="activity";
-  return data({...await loadAISettings(env),audit:includeAudit?await loadAISettingsAudit(env):null},
-    {headers:consolePrivateHeaders});
+  const [cfg,audit,taskReport]=await Promise.all([
+    loadAISettings(env),includeAudit?loadAISettingsAudit(env):null,includeAudit?readCollectorAITaskReport(env):null,
+  ]);
+  return data({...cfg,audit,taskReport},{headers:consolePrivateHeaders});
 }
 export async function action({context,request}:ActionFunctionArgs){
   const env=context.cloudflare.env as AuthEnv;
@@ -31,6 +34,7 @@ export async function action({context,request}:ActionFunctionArgs){
 
 export default function AIOperationsSettings(){
   const cfg=useLoaderData<typeof loader>(),save=useFetcher<typeof action>();
+  const refresh=useRevalidator();
   const {search}=useLocation(),{t}=useUiLanguage();
   const title=t("AI & Access Management"),busy=save.state!=="idle";
   const views=[
@@ -62,7 +66,7 @@ export default function AIOperationsSettings(){
     <h1>{title}</h1>
     <ManagementWorkspace title={title} views={views} active={active}
       searchLabel={t("Find an AI settings section")} emptyLabel={t("No matching sections")} backLabel={t("Back to AI settings")}>
-      <p role="status">{t("Gateway not connected. These settings do not run operations or verify any live session.")}</p>
+      <p role="status">{t("Execution gateway not connected. These settings do not run operations or verify any live session.")}</p>
       {save.data&&(save.data.ok?
         <p role="status">{t(save.data.changed?"AI access policy saved.":"AI access policy unchanged.")}</p>:
         <p role="alert">{t(save.data.status===409?"Settings changed or a grant would be overwritten. Reload and review.":"AI settings request was rejected.")}</p>)}
@@ -115,7 +119,17 @@ export default function AIOperationsSettings(){
       </>}
       {active==="activity"&&<>
         <h2>{views[1].label}</h2>
-        <p>{t("Gateway task feed, live sessions, progress and usage: Unknown. No verified activity source is connected.")}</p>
+        {!cfg.taskReport?<p>{t("Gateway task feed, live sessions, progress and usage: Unknown. No verified activity source is connected.")}</p>:<>
+          <p>{t("Verified Oracle task snapshot")}: {cfg.taskReport.total}. <time>{new Date(cfg.taskReport.observed_at_ms).toISOString()}</time></p>
+          <p>{t("Live sessions, completion percentages and usage are not provided by this snapshot.")}</p>
+          {cfg.taskReport.items.length>0&&<ul aria-label={t("Recent Gateway tasks")}>
+            {cfg.taskReport.items.map(task=><li key={task.task_ref}>
+              <code>{task.task_ref}</code> · <code>{task.worker_ref}</code> · {task.kind} · {t(task.lease_expired?"Lease expired; outcome unknown":task.state)}
+            </li>)}
+          </ul>}
+          {cfg.taskReport.next_offset!==null&&<p>{t("Showing the first 25 records only.")}</p>}
+        </>}
+        <button type="button" disabled={refresh.state!=="idle"} onClick={()=>void refresh.revalidate()}>{t("Refresh task snapshot")}</button>
         <h3>{t("ERP permission change history")}</h3>
         {!cfg.audit?.length&&<p>{t("No recorded AI access changes.")}</p>}
         {cfg.audit?.map(event=><details key={event.id}>

@@ -1136,11 +1136,19 @@ class Handler(BaseHTTPRequestHandler):
         super().setup()
         self.connection.settimeout(READ_TIMEOUT_SECONDS)
 
-    def reply(self, status, obj):
+    def log_request(self, code="-", size="-"):
+        if getattr(self,"path","").partition("?")[0] == "/ai-operations/tasks":
+            # Never include query strings, caller data, raw identifiers or headers.
+            return self.log_message('"%s" %s %s', "AI operations task report", str(code), str(size))
+        return super().log_request(code, size)
+
+    def reply(self, status, obj, *, task_scope_digest=None):
         body = json.dumps(obj).encode()
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Cache-Control", "no-store")
+        if task_scope_digest is not None:
+            self.send_header("X-Collector-AI-Task-Scope",task_scope_digest)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
@@ -1669,10 +1677,45 @@ class Handler(BaseHTTPRequestHandler):
             except OSError:
                 self.close_connection = True
 
+    def ai_operations_tasks(self, query):
+        path = os.environ.get("COLLECTOR_AI_TASK_REPORT_DB", "")
+        tenant = os.environ.get("COLLECTOR_AI_TASK_REPORT_TENANT", "")
+        installation = os.environ.get("COLLECTOR_AI_TASK_REPORT_INSTALLATION", "")
+        token = os.environ.get("COLLECTOR_AI_TASK_REPORT_TOKEN", "")
+        # A dedicated server-only read credential cannot be an ingest/query or any other
+        # Collector credential. The trusted ERP caller separately verifies its owner.
+        if not os.path.isabs(path) or not all(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", scope)
+                for scope in (tenant, installation)) or not re.fullmatch(r"[A-Za-z0-9_-]{32,256}", token) or token == TOKEN or any(
+                key.startswith("COLLECTOR_") and key.endswith("_TOKEN") and
+                key != "COLLECTOR_AI_TASK_REPORT_TOKEN" and value == token for key,value in os.environ.items()):
+            return self.reply(404, {"error": "not_found"})
+        auth = self.headers.get_all("Authorization", [])
+        if len(auth) != 1 or len(auth[0]) != len(token)+7 or not hmac.compare_digest(auth[0].encode(), ("Bearer "+token).encode()):
+            return self.reply(401, {"error": "unauthorized"})
+        try:
+            if __package__:
+                from .operations_tasks_report import parse_page, read_report
+            else:
+                from operations_tasks_report import parse_page, read_report
+        except ImportError:
+            return self.reply(503, {"error": "task_report_unavailable"})
+        try:
+            limit, offset = parse_page(query)
+        except ValueError:
+            return self.reply(400, {"error": "invalid_query"})
+        try:
+            report = read_report(path, DB, tenant, installation, token.encode(), limit, offset)
+        except (OSError, ValueError, sqlite3.Error):
+            return self.reply(503, {"error": "task_report_unavailable"})
+        scope = hashlib.sha256(f"ai-task-report-v1\0{tenant}\0{installation}".encode()).hexdigest()
+        return self.reply(200, report, task_scope_digest=scope)
+
     def do_GET(self):
         route = self.path.partition("?")
         if HISTORY_SNAPSHOT and route[0] not in HISTORY_ENDPOINTS:
             return self.reply(404, {"error": "not_found"})
+        if route[0] == "/ai-operations/tasks":
+            return self.ai_operations_tasks(route[2])
         if self.path == "/history-snapshot":
             return self.history_snapshot()
         if route[0] == "/session-identity":

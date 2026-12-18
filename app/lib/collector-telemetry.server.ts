@@ -1,4 +1,6 @@
 import { installationTenant } from "./installation-identity.server";
+import { consoleOrigin } from "./server-console.server";
+import { parseAITaskReport } from "./ai-task-report";
 
 export type CollectorTelemetryEnv = Parameters<typeof installationTenant>[0] & {
   COLLECTOR_TELEMETRY_MODE?: string;
@@ -99,6 +101,54 @@ async function destination(env: CollectorTelemetryEnv, method: "GET" | "POST") {
   if (!token || !/^[A-Za-z0-9_-]{32,256}$/.test(token) ||
       env.COLLECTOR_TELEMETRY_READ_TOKEN === env.COLLECTOR_TELEMETRY_WRITE_TOKEN) throw Error("Unconfigured collector credential");
   return { url: new URL("/telemetry", origin), authorization: "Bearer " + token, routingEnv: env };
+}
+
+export type CollectorAITaskEnv=CollectorTelemetryEnv & {
+  COLLECTOR_AI_TASK_REPORT_ENABLED?: string;
+  COLLECTOR_AI_TASK_REPORT_TOKEN?: string;
+  COLLECTOR_AI_TASK_REPORT_INSTALLATION?: string;
+};
+
+/** Owner-only caller. Reuse the approved Collector origin, never a URL or secret from the request. */
+export async function readCollectorAITaskReport(env:CollectorAITaskEnv,fetcher=fetch){
+  const token=env.COLLECTOR_AI_TASK_REPORT_TOKEN;
+  const installation=env.COLLECTOR_AI_TASK_REPORT_INSTALLATION;
+  if(env.COLLECTOR_AI_TASK_REPORT_ENABLED!=="1"||typeof token!=="string"||!/^[A-Za-z0-9_-]{32,256}$/.test(token)||
+    typeof installation!=="string"||!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(installation))return null;
+  try{
+    const {url,routingEnv}=await destination(env,"GET");
+    if(!consoleOrigin(url.origin)||[routingEnv.COLLECTOR_TELEMETRY_READ_TOKEN,routingEnv.COLLECTOR_TELEMETRY_WRITE_TOKEN,
+      routingEnv.COLLECTOR_TELEMETRY_STANDBY_READ_TOKEN,routingEnv.COLLECTOR_TELEMETRY_STANDBY_WRITE_TOKEN].includes(token))return null;
+    const endpoint=new URL("/ai-operations/tasks",url.origin);
+    endpoint.searchParams.set("limit","25");
+    endpoint.searchParams.set("offset","0");
+    const response=await fetcher(endpoint,{method:"GET",redirect:"error",cache:"no-store",signal:AbortSignal.timeout(5000),
+      headers:{Authorization:"Bearer "+token,Accept:"application/json"}});
+    const binding=new TextEncoder().encode(["ai-task-report-v1",routingEnv.COLLECTOR_TELEMETRY_TENANT,installation].join("\0"));
+    const expected=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",binding)),b=>b.toString(16).padStart(2,"0")).join("");
+    if(!response.ok||response.headers.get("X-Collector-AI-Task-Scope")!==expected||
+        !/^application\/json(?:\s*;|$)/i.test(response.headers.get("Content-Type")??"")){
+      await response.body?.cancel();
+      return null;
+    }
+    const stream=response.body?.getReader();
+    if(!stream)return null;
+    const utf8=new TextDecoder("utf-8",{fatal:true});
+    let body="",count=0;
+    try{
+      for(;;){
+        const {value,done}=await stream.read();
+        if(done)break;
+        count+=value.byteLength;
+        if(count>16384){await stream.cancel();return null;}
+        body+=utf8.decode(value,{stream:true});
+      }
+      body+=utf8.decode();
+    }finally{
+      stream.releaseLock();
+    }
+    return parseAITaskReport(JSON.parse(body),Date.now());
+  }catch{return null;}
 }
 
 function standbyDestination(env: CollectorTelemetryEnv, primary: URL, init: RequestInit, write: boolean) {
