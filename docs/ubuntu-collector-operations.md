@@ -382,3 +382,15 @@ current. For graphical host tools, use the separately authenticated Cockpit
 launcher when configured. The presence of that link does not attest that VM
 or container modules, a guest, or a container are available on a host.
 No new ERP VM/Docker write operations are exposed by these two views.
+
+An existing host administrator may opt in to CHR process inventory with
+`"chr_process_inventory": true` in that node's existing local policy.
+It is off by default. The unprivileged Collector reads only the MainPID
+of the fixed, active CHR service and, if permitted, verifies its executable
+and unit cgroup in `/proc`. No extra access should be granted to collection
+solely to make this observation work. Wrapper units, unreadable process
+metadata, unsupported QEMU names, and services stopped during sampling
+report no evidence. This is an observed host process and architecture, not
+guest boot, login, acceleration, OS or network health. The existing heartbeat
+carries only the reported runtime and architecture, never paths, process IDs
+or environment data. There is no new endpoint, host command or polling job.

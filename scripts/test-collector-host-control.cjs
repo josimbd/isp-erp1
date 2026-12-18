@@ -219,6 +219,19 @@ async function call(fn, body, bearer, otherHeaders = {}) {
   assert.equal(serviceRead.status,200);
   const storedHealth=JSON.parse(sql.prepare("SELECT metrics FROM collector_hosts WHERE name=? AND tenant_id=?").get("Node A", tenant).metrics);
   assert.deepEqual(storedHealth.service_health,{collector:"active"});
+  assert.equal(storedHealth.workload_inventory,undefined);
+  const workloadPoll=async (targets,chr,workload_inventory)=>{
+    sql.exec("UPDATE collector_hosts SET last_seen_at=datetime('now','-5 minutes')");
+    const response=await machine({op:"poll",capabilities:["restart","ping"],targets,service_health:{chr},workload_inventory});
+    assert.equal(response.status,200);
+    return JSON.parse(sql.prepare("SELECT metrics FROM collector_hosts WHERE name=? AND tenant_id=?").get("Node A", tenant).metrics).workload_inventory;
+  };
+  const reported={chr:{runtime:"qemu",architecture:"aarch64",process_id:42,executable:"not persisted"},other:{runtime:"docker"}};
+  assert.deepEqual(await workloadPoll(["chr"],"active",reported),{chr:{runtime:"qemu",architecture:"aarch64"}});
+  assert.equal(await workloadPoll(["chr"],"inactive",reported),undefined);
+  assert.equal(await workloadPoll(["collector"],"active",reported),undefined);
+  assert.equal(await workloadPoll(["chr"],"active",{chr:{runtime:"qemu",architecture:"unexpected"}}),undefined);
+
   assert.equal(await servicePoll(["collector"]),null);
 
   const service = {op:"restart",node:id,target:"collector"};

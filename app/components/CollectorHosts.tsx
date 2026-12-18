@@ -5,7 +5,7 @@ import {CollectorSetupGuide} from "./CollectorSetupGuide";
 import {useEffect,useRef,useState,type ReactNode} from "react";
 import {Link,useSearchParams} from "react-router";
 import {authenticateBrowserPasskey} from "../lib/passkey-browser";
-import {hostOperations,instanceProfiles,isCollectorWorkloadView,nodeServices,nodeServiceStates,validAction,type NodeServiceState} from "../lib/collector-operations";
+import {hostOperations,instanceProfiles,isCollectorWorkloadView,nodeServices,nodeServiceStates,reportedChrProcess,validAction,type NodeServiceState} from "../lib/collector-operations";
 import {useUiLanguage} from "../lib/use-ui-language";
 import {ArchiveRetentionFields} from "./ArchiveRetentionFields";
 import CollectorHostAlerts from "./CollectorHostAlerts";
@@ -159,7 +159,9 @@ export default function CollectorHosts({setup,backups,backupUnavailable,contextu
   useEffect(()=>{if(!install)return;const timer=window.setTimeout(()=>setInstall(null),Math.max(0,install.expiresAt-Date.now()));return()=>window.clearTimeout(timer)},[install]);
   useEffect(()=>{setNode("");setOp("");setTarget("");setInstall(null);setMessage("")},[scopeQuery]);
   const selected=board.data?.nodes.find(n=>n.id===node),metrics=parsed<Record<string,number>|null>(selected?.metrics,null);
-  const serviceEvidence=selected?.online?parsed<{service_health?:Record<string,NodeServiceState>}|null>(selected.metrics,null)?.service_health:undefined;
+  const currentEvidence=selected?.online?parsed<{service_health?:Record<string,NodeServiceState>;workload_inventory?:unknown}|null>(selected.metrics,null):null;
+  const serviceEvidence=currentEvidence?.service_health;
+  const chrProcess=serviceEvidence?.chr==="active"?reportedChrProcess(currentEvidence?.workload_inventory):null;
   const serviceState=(target:string)=>nodeServiceStates.find(state=>state===serviceEvidence?.[target])??"unknown";
   const serviceLabels:Record<NodeServiceState,string>={active:"Active",inactive:"Stopped",failed:"Failed",
     activating:"Starting",deactivating:"Stopping",reloading:"Reloading",maintenance:"Maintenance",unknown:"Not reported"};
@@ -332,6 +334,9 @@ export default function CollectorHosts({setup,backups,backupUnavailable,contextu
               ?<ul className="cw-list">{instanceProfiles.filter(profile=>installed.includes(profile)).map(profile=><li key={profile}>{t(profile)}</li>)}</ul>
               :<p>{t("No approved Docker template was reported by this host.")}</p>}
         </>}
+        {view==="vms"&&selected&&<p data-field-key="collector-vm-process">{selected.online&&chrProcess
+          ?<>{t("QEMU host process observed")} · <code>{chrProcess.architecture}</code></>
+          :t("No current QEMU process evidence.")}</p>}
         <p className="cw-note">{t(view==="vms"
           ?"A host service heartbeat does not verify guest login, hardware acceleration, VM inventory or hypervisor availability."
           :"A reported template does not prove a container exists or is running. Docker inventory is not available through this Collector view.")}</p>

@@ -3,6 +3,7 @@
 import importlib.util
 import http.client
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -197,6 +198,40 @@ class HostTests(unittest.TestCase):
             targets,status=node.observed_service_targets({})
             self.assertEqual(targets,["collector","chr"])
             self.assertEqual(status,{"collector":"active","chr":"inactive"})
+
+    def test_chr_process_evidence_requires_fixed_unit_live_pid_and_readable_identity(self):
+        def show(argv,**options):
+            self.assertEqual(argv,[node.SYSTEMCTL,"show","-p","ActiveState","-p","MainPID","mikrotik-chr.service"])
+            self.assertEqual(options["timeout"],2)
+            return types.SimpleNamespace(returncode=0,stdout="ActiveState=active\nMainPID=8\n")
+        with tempfile.TemporaryDirectory() as temp, patch.object(node,"command",side_effect=show) as probe:
+            root=Path(temp)
+            process=root/"8"
+            process.mkdir()
+            (process/"exe").symlink_to("/fixture/bin/qemu-system-x86_64")
+            (process/"cgroup").write_text("0::/system.slice/mikrotik-chr.service\n")
+            policy={"chr_process_inventory":True}
+            self.assertIsNone(node.observed_chr_workload({},{"chr":"active"},root))
+            self.assertIsNone(node.observed_chr_workload(policy,{"chr":"inactive"},root))
+            probe.assert_not_called()
+            self.assertEqual(node.observed_chr_workload(policy,{"chr":"active"},root),
+                             {"chr":{"runtime":"qemu","architecture":"x86_64"}})
+            self.assertEqual(probe.call_count,2)
+            (process/"cgroup").write_text("0::/system.slice/other.service\n")
+            self.assertIsNone(node.observed_chr_workload(policy,{"chr":"active"},root))
+            (process/"cgroup").write_text("0::/system.slice/mikrotik-chr.service\n")
+            (process/"exe").unlink()
+            (process/"exe").symlink_to("/fixture/bin/qemu-system-x86_64 (deleted)")
+            self.assertIsNone(node.observed_chr_workload(policy,{"chr":"active"},root))
+            (process/"exe").unlink()
+            (process/"exe").symlink_to("/fixture/bin/qemu-system-aarch64")
+            probe.side_effect=[show([node.SYSTEMCTL,"show","-p","ActiveState","-p","MainPID",node.SERVICES["chr"]],timeout=2),
+                               types.SimpleNamespace(returncode=0,stdout="ActiveState=active\nMainPID=9\n")]
+            self.assertIsNone(node.observed_chr_workload(policy,{"chr":"active"},root))
+            # Real local Linux proc read of this live Python process is rejected as non-QEMU.
+            probe.side_effect=None
+            probe.return_value=types.SimpleNamespace(returncode=0,stdout="ActiveState=active\nMainPID="+str(os.getpid())+"\n")
+            self.assertIsNone(node.observed_chr_workload(policy,{"chr":"active"}))
 
     def test_measurement_and_missing_counters(self):
         usage=namedtuple("Usage","total used")

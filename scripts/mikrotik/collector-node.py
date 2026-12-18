@@ -374,6 +374,42 @@ def observed_service_targets(policy):
     return list(states) + slots, states
 
 
+def observed_chr_workload(policy, service_health, proc_root=Path("/proc")):
+    """Opt-in evidence for the existing fixed unit, never a hypervisor probe."""
+    if policy.get("chr_process_inventory") is not True or service_health.get("chr") != "active":
+        return None
+    unit = SERVICES["chr"]
+
+    def active_pid():
+        result = command([SYSTEMCTL, "show", "-p", "ActiveState", "-p", "MainPID", unit], timeout=2)
+        rows = result.stdout[:512].splitlines()
+        states = [line[12:] for line in rows if line.startswith("ActiveState=")]
+        pids = [line[8:] for line in rows if line.startswith("MainPID=")]
+        return (pids[0] if result.returncode == 0 and states == ["active"] and len(pids) == 1
+                and re.fullmatch(r"[1-9][0-9]{0,9}", pids[0]) else None)
+
+    try:
+        pid = active_pid()
+        if pid is None:
+            return None
+        process = proc_root/pid
+        executable = os.readlink(process/"exe")
+        machine = re.fullmatch(r"qemu-system-(x86_64|i386|aarch64)", Path(executable).name)
+        if machine is None or not executable.startswith("/"):
+            return None
+        with (process/"cgroup").open("rb") as memberships:
+            entries = memberships.read(2049)
+        if len(entries) > 2048 or not any(
+                entry.split(b":", 2)[-1].endswith(b"/"+unit.encode()) for entry in entries.splitlines()):
+            return None
+        # A concurrent stop/restart cannot be treated as a stable current observation.
+        if active_pid() != pid or os.readlink(process/"exe") != executable:
+            return None
+        return {"chr": {"runtime": "qemu", "architecture": machine[1]}}
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
 def execute(job, policy, state):
     op,target=job["operation"],job["target"]
     if op not in available(policy):
@@ -498,7 +534,9 @@ def cycle(cfg,state):
             submit(saved)
             receipt.unlink()
     targets, service_health = observed_service_targets(policy)
-    job=submit({"op":"poll","capabilities":available(policy),"targets":targets,"service_health":service_health,**host_observation(),"version":agent_version()}).get("job")
+    workloads=observed_chr_workload(policy,service_health)
+    job=submit({"op":"poll","capabilities":available(policy),"targets":targets,"service_health":service_health,
+                **({"workload_inventory":workloads} if workloads else {}),**host_observation(),"version":agent_version()}).get("job")
     if not job:
         return
     if job["expires_ms"]<=int(time.time()*1000):

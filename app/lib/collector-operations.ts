@@ -37,3 +37,13 @@ export function validAction(op: string, target: string): boolean {
 export function isCollectorWorkloadView(value:unknown):value is "vms"|"docker" {
   return value==="vms"||value==="docker";
 }
+
+export const chrArchitectures = ["x86_64", "i386", "aarch64"] as const;
+/** Only the pre-existing fixed CHR local process evidence is understood. */
+export function reportedChrProcess(value:unknown) {
+  if(!value||typeof value!=="object"||Array.isArray(value)||!("chr" in value))return null;
+  const chr=value.chr;
+  if(!chr||typeof chr!=="object"||Array.isArray(chr)||!("runtime" in chr)||chr.runtime!=="qemu"||!("architecture" in chr))return null;
+  const architecture=chrArchitectures.find(candidate=>candidate===chr.architecture);
+  return architecture?{runtime:"qemu" as const,architecture}:null;
+}

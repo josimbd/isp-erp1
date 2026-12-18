@@ -18,7 +18,7 @@ const {outputFiles}=await build({stdin:{loader:"tsx",resolveDir:process.cwd(),co
  const hidden=hide?["/settings/server-console"]:[];
  const shell={platformOwner:owner,hiddenMenuPaths:hidden};
  const node=(id,online,targets,metrics)=>({id,name:id,online,enabled:1,enrolled:1,pop_id:1,capabilities:"[]",targets:JSON.stringify(targets),metrics:JSON.stringify(metrics),last_seen_at:"2026-12-18 12:00:00"});
- const board={nodes:[node("Online fixture",1,["chr","radius"],{service_health:{chr:"active"}}),node("Offline fixture",0,["chr","syslog"],{service_health:{chr:"active"}}),node("Legacy fixture",1,["chr"],{})],actions:[],pops:[],devices:[],vaultDownloads:false,scope:{selected:"fixture",options:[{id:"fixture",label:"Fixture ISP"}],multiTenant:false}};
+ const board={nodes:[node("Online fixture",1,["chr","radius"],{service_health:{chr:"active"},workload_inventory:{chr:{runtime:"qemu",architecture:"x86_64"}}}),node("Offline fixture",0,["chr","syslog"],{service_health:{chr:"active"},workload_inventory:{chr:{runtime:"qemu",architecture:"aarch64"}}}),node("Legacy fixture",1,["chr"],{})],actions:[],pops:[],devices:[],vaultDownloads:false,scope:{selected:"fixture",options:[{id:"fixture",label:"Fixture ISP"}],multiTenant:false}};
  window.observedRequests=[];
  window.fetch=async(input,opts)=>{
    const {pathname,searchParams}=new URL(String(input),location.origin);
@@ -59,12 +59,15 @@ try{
  await vm.getByRole("button",{name:/^Settings/}).click();
  await vmHost.selectOption("Online fixture");
  assert.equal(await vmPane.locator('[data-field-key="collector-vm-service-state"]').textContent(),"Active");
+ await vmPane.getByText("QEMU host process observed",{exact:false}).waitFor();
+ assert.equal(await vmPane.locator('[data-field-key="collector-vm-process"] code').textContent(),"x86_64");
  await vmPane.getByText(/does not verify guest login/).waitFor();
  assert.equal(await vmPane.getByRole("button").count(),0);
  assert.equal(await vmPane.getByRole("link",{name:"Open Server Web Console settings"}).getAttribute("href"),"/settings/server-console");
  await vmHost.selectOption("Offline fixture");
  assert.equal(await vmPane.locator('[data-field-key="collector-vm-service-state"]').count(),0);
  await vmPane.getByText("Current CHR service status is unavailable for this host.").waitFor();
+ await vmPane.getByText("No current QEMU process evidence.").waitFor();
  await vmHost.selectOption("Legacy fixture");
  assert.equal(await vmPane.locator('[data-field-key="collector-vm-service-state"]').textContent(),"Not reported");
  assert.deepEqual(await vm.evaluate(()=>window.observedRequests),[{pathname:"/api/collector/hosts",method:"GET"}]);

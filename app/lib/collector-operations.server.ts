@@ -10,7 +10,7 @@ import {
   type AssertionWire,
 } from "./staff-webauthn.server";
 import { readNmsIngestBody } from "./nms-ingest-body.server.mjs";
-import { hostOperations, hostCapabilities, instanceProfiles, nodeServices, nodeServiceStates, validAction } from "./collector-operations";
+import { hostOperations, hostCapabilities, instanceProfiles, nodeServices, nodeServiceStates, reportedChrProcess, validAction } from "./collector-operations";
 import { readMetrics } from "./nms-snmp-secret.server";
 import { parseCollection, collectionKeyPrefix } from "./mikrotik-collection.server";
 import {
@@ -649,7 +649,7 @@ function nodeServiceEvidence(value:unknown,offered:unknown[]){
   const allowed=nodeServices.filter(key=>offered.includes(key)&&nodeServiceStates.some(state=>state===wire[key]));
   return allowed.length?Object.fromEntries(allowed.map(key=>[key,wire[key]])):null;
 }
-function nodeMetrics(metrics:unknown,version:unknown,resources:unknown,services:unknown=null,offered:unknown[]=[]){
+function nodeMetrics(metrics:unknown,version:unknown,resources:unknown,services:unknown=null,offered:unknown[]=[],workloads:unknown=null){
   const fields=metrics&&typeof metrics==="object"&&!Array.isArray(metrics)?metrics:{};
   const {platform,...measurements}=fields as {platform?:{name?:unknown;version?:unknown}};
   const sensors=readMetrics(measurements);
@@ -658,7 +658,8 @@ function nodeMetrics(metrics:unknown,version:unknown,resources:unknown,services:
     ?{name:platform.name,version:platform.version}:null;
   const capacity=nodeCapacity(resources);
   const serviceHealth=nodeServiceEvidence(services,offered);
-  return {...sensors,...(capacity?{resource_capacity:capacity}:{}),...(serviceHealth?{service_health:serviceHealth}:{}),...(identity?{platform:identity}:{}),...(typeof version==="string"&&/^[a-f0-9]{64}$/.test(version)?{agent_version:version}:{})};
+  const chr=serviceHealth?.chr==="active"?reportedChrProcess(workloads):null;
+  return {...sensors,...(capacity?{resource_capacity:capacity}:{}),...(serviceHealth?{service_health:serviceHealth}:{}),...(chr?{workload_inventory:{chr}}:{}),...(identity?{platform:identity}:{}),...(typeof version==="string"&&/^[a-f0-9]{64}$/.test(version)?{agent_version:version}:{})};
 }
 export async function hostMachine(request: Request, env: Env) {
   const tenant = await installationTenant(env),
@@ -803,7 +804,7 @@ export async function hostMachine(request: Request, env: Env) {
       .prepare(
         "UPDATE collector_hosts SET capabilities=?,targets=?,metrics=?,last_seen_at=CURRENT_TIMESTAMP WHERE tenant_id=? AND id=? AND enabled=1 AND token_hash=? AND (last_seen_at IS NULL OR last_seen_at<datetime('now','-1 minute') OR capabilities<>? OR targets<>?)",
       )
-      .bind(caps, targets, JSON.stringify(nodeMetrics(b.metrics,b.version,b.resource_capacity,b.service_health,offered)), tenant, b.node, digest, caps, targets),
+      .bind(caps, targets, JSON.stringify(nodeMetrics(b.metrics,b.version,b.resource_capacity,b.service_health,offered,b.workload_inventory)), tenant, b.node, digest, caps, targets),
     db
       .prepare(
         "UPDATE collector_host_actions SET status='expired' WHERE tenant_id=? AND node_id=? AND status IN ('pending','claimed') AND expires_ms<=?",

@@ -96,3 +96,31 @@ Verified locator metadata is not an isolated restore, and
 neither the original source snapshot nor custody of the remote bucket is
 certified by this ledger. Existing per-provider quota reservations and
 the 400 MB D1 storage guard are preserved.
+
+## Bounded whole-archive verification
+
+The server-only whole-archive inspector consumes trusted, previously
+checkpointed metadata for one tenant, installation and run, and one approved
+provider resource and revision. The catalog must include the manifest locator
+and every canonical chunk locator. It fetches the manifest from that mirror
+and authenticates it against the scoped archive key. It fails unless the
+catalog and authenticated manifest enumerate exactly the same objects and each
+chunk passes envelope authentication plus original ciphertext SHA-256.
+Different incomplete mirrors cannot be combined into one verified result.
+Storage readers and helpers are not shared with an external API or scheduler.
+
+The verify and restore-preview paths are separate. Restore preview additionally
+checks D1 page continuity, row types, counts and document chunk integrity using
+the existing verifier. A cryptographically authentic but incomplete D1 page
+graph can pass ciphertext checks but must fail preview. Nothing is written or
+published, and no SQL is executed. The result is fresh readback evidence for
+that specific bounded mirror, not an assertion that the source archive
+includes every production record, is currently in another mirror, or can be
+restored to a particular deployed system.
+
+The existing envelope limit of 90,000 ciphertext bytes per object applies,
+with one manifest plus at most six chunks. Checked ciphertext is cached only
+within an invocation. This does not assemble large fragments, provision the
+catalog, certify external provider accounts, or change the canonical guard.
+Local test entrypoints: node scripts/test-storage-backup-native-archive.mjs
+verify; node scripts/test-storage-backup-native-archive.mjs restore-preview.
