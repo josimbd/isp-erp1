@@ -24,6 +24,7 @@ FILES = frozenset((*TESTS,
     "app/routes/customers.new.tsx", "app/routes/pop.$section.tsx",
     "migrations/0142_client_billing_date_modes.sql", ".github/workflows/github-ubuntu-deploy.yml"))
 STATE = Path("/var/lib/jupiter-development-qa")
+SCRATCH = Path("/run/jupiter-development-qa")
 APPROVALS = Path("/etc/jupiter-development-qa/approved.json")
 SOURCES = Path("/srv/jupiter-development-qa/sources")
 REF = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,119}\Z")
@@ -40,6 +41,10 @@ CREATE TABLE IF NOT EXISTS canceled_jobs(
     sha TEXT NOT NULL, suite TEXT NOT NULL, requested INTEGER NOT NULL,
     PRIMARY KEY(sha,suite)
 );
+CREATE TABLE IF NOT EXISTS worker_claims(
+    sha TEXT NOT NULL, suite TEXT NOT NULL, attempt INTEGER NOT NULL,
+    PRIMARY KEY(sha,suite)
+);
 CREATE TABLE IF NOT EXISTS job_attempt_history(
     sha TEXT NOT NULL, suite TEXT NOT NULL, attempt INTEGER NOT NULL,
     branch TEXT NOT NULL, archive_digest TEXT NOT NULL, created INTEGER NOT NULL,
@@ -52,6 +57,7 @@ MAX_MEMBER = 2 * 1024 * 1024
 MAX_OUTPUT = 32 * 1024
 MAX_QUEUE = 16
 MAX_RECEIPTS = 128
+MAX_AUTO_RECOVERY_ATTEMPTS = 2
 MAX_DATABASE = 24 * 1024 * 1024
 MIN_FREE_STATE = 96 * 1024 * 1024
 MIN_AVAILABLE_MEMORY = 384 * 1024 * 1024
@@ -181,7 +187,7 @@ def enqueue(conn,branch,sha,approval_file=APPROVALS):
         conn.rollback()
         raise
 
-def claim(conn):
+def claim(conn,*,owned_worker=False):
     now=int(time.time())
     # A killed service must not silently execute a previously claimed job twice.
     # Reconcile it into BLOCKED rather than auto-retrying a possibly completed run.
@@ -202,6 +208,9 @@ def claim(conn):
             WHERE (sha,suite) IN(SELECT sha,suite FROM jobs WHERE status='queued' ORDER BY created,sha LIMIT 1)
             RETURNING *""",(now,)).fetchone()
         task={**dict(row),"previous_attempts":attempts(conn,row["sha"])} if row else None
+        if owned_worker and task is not None:
+            conn.execute("INSERT OR REPLACE INTO worker_claims VALUES (?,?,?)",
+                         (task["sha"],SUITE,task["previous_attempts"]+1))
         conn.commit()
         return task
     except Exception:
@@ -237,6 +246,18 @@ def cancel(conn,sha):
         raise
 
 
+def _requeue_locked(conn,job):
+    sha=job['sha']
+    capacity(conn,retry=True)
+    conn.execute("""INSERT INTO job_attempt_history
+        (sha,suite,attempt,branch,archive_digest,created,started,finished,status,checks,cancel_requested)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+        (sha,SUITE,attempts(conn,sha)+1,job["branch"],job["archive_digest"],
+         job["created"],job["started"],job["finished"],job["status"],job["checks"],cancellation(conn,sha)))
+    conn.execute("DELETE FROM canceled_jobs WHERE sha=? AND suite=?",(sha,SUITE))
+    conn.execute("""UPDATE jobs SET status='queued',created=?,started=NULL,finished=NULL,checks=NULL
+                    WHERE sha=? AND suite=?""",(int(time.time()),sha,SUITE))
+
 def retry(conn,sha,approval_file=APPROVALS):
     if not SHA.fullmatch(sha):
         raise ValueError("Invalid exact commit")
@@ -247,15 +268,7 @@ def retry(conn,sha,approval_file=APPROVALS):
             raise ValueError("Retry is limited to completed failed or blocked attempts")
         if approved(job["branch"],sha,approval_file)!=job["archive_digest"]:
             raise ValueError("Exact reviewed source changed; retry refused")
-        capacity(conn,retry=True)
-        conn.execute("""INSERT INTO job_attempt_history
-            (sha,suite,attempt,branch,archive_digest,created,started,finished,status,checks,cancel_requested)
-            VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
-            (sha,SUITE,attempts(conn,sha)+1,job["branch"],job["archive_digest"],
-             job["created"],job["started"],job["finished"],job["status"],job["checks"],cancellation(conn,sha)))
-        conn.execute("DELETE FROM canceled_jobs WHERE sha=? AND suite=?",(sha,SUITE))
-        conn.execute("""UPDATE jobs SET status='queued',created=?,started=NULL,finished=NULL,checks=NULL
-                        WHERE sha=? AND suite=?""",(int(time.time()),sha,SUITE))
+        _requeue_locked(conn,job)
         conn.commit()
         return "queued"
     except Exception:
@@ -434,9 +447,10 @@ def resource_headroom(state):
     # These are admission floors, separate from the existing systemd hard limits.
     # Unknown/malformed host metrics defer the job without consuming its lease.
     try:
-        disk=os.statvfs(state)
-        if disk.f_bavail*disk.f_frsize<MIN_FREE_STATE:
-            return "disk"
+        for path in (state,SCRATCH) if state==STATE else (state,):
+            disk=os.statvfs(path)
+            if disk.f_bavail*disk.f_frsize<MIN_FREE_STATE:
+                return "disk"
         with open("/proc/meminfo","rt",encoding="ascii") as handle:
             raw=handle.read(32768)
         matches=re.findall(r"^MemAvailable:[ \t]+([0-9]{1,15})[ \t]+kB$",raw,re.MULTILINE)
@@ -470,7 +484,7 @@ def run_next(conn,state,archive_dir=SOURCES,approval_file=APPROVALS):
             return None
         # Avoid an unnecessary metric probe while idle. Both the queue claim
         # and the resource check happen under the same OS worker lock.
-        if conn.execute("SELECT 1 FROM jobs WHERE status='queued' LIMIT 1").fetchone():
+        if conn.execute("SELECT 1 FROM jobs WHERE status IN ('queued','running') LIMIT 1").fetchone():
             blocked=resource_headroom(state)
             if blocked is not None:
                 return f"deferred_resources_{blocked}"
@@ -479,8 +493,65 @@ def run_next(conn,state,archive_dir=SOURCES,approval_file=APPROVALS):
         os.close(fd)
 
 
+def _recover_owned_worker(conn,approval_file):
+    # This is called only with the same Linux execution lock that is inherited
+    # by the fixed child test. If we acquired it, neither the old worker nor
+    # its child can still be executing. Time or PID heuristics are not needed.
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        rows=conn.execute("""SELECT j.*,w.attempt AS worker_attempt FROM jobs j
+                             JOIN worker_claims w USING (sha,suite)
+                             WHERE j.suite=? AND j.status='running' LIMIT 2""",(SUITE,)).fetchall()
+        if not rows:
+            conn.commit()
+            return False
+        if len(rows)!=1:
+            raise ValueError("Multiple development worker checkpoints require operator review")
+        job=dict(rows[0])
+        sha=job["sha"]
+        prior=attempts(conn,sha)
+        if job["worker_attempt"]!=prior+1:
+            raise ValueError("Invalid development QA worker attempt marker")
+        try:
+            checked=json.loads(job["checks"]) if job["checks"] is not None else []
+        except (TypeError,ValueError):
+            checked=None
+        known=isinstance(checked,list) and len(checked)<=len(TESTS) and all(
+            isinstance(case,dict) and case.get("test")==TESTS[i] and
+            case.get("result") in {"passed","failed","reused_evidence","cancelled"}
+            for i,case in enumerate(checked))
+        can_resume=known and cancellation(conn,sha) is None and prior<MAX_AUTO_RECOVERY_ATTEMPTS
+        if can_resume:
+            try:
+                can_resume=(approved(job["branch"],sha,approval_file)==job["archive_digest"])
+                capacity(conn,retry=True)
+            except (OSError,ValueError):
+                can_resume=False
+        reason=(
+            "Worker interrupted; verified offline cases may be reused on recovery" if can_resume else
+            "Worker interrupted; recovery blocked by checkpoint, approval, cancellation or retry limit")
+        # Preserve the original case records. Only the trusted state and fixed
+        # read-only synthetic tests are eligible; no canonical or deploy work.
+        if not known:
+            raise ValueError(reason+"; retained checkpoint requires operator review")
+        checked.append({"result":"blocked","reason":reason})
+        job.update(status="blocked",finished=int(time.time()),checks=json.dumps(checked))
+        conn.execute("UPDATE jobs SET status=?,finished=?,checks=? WHERE sha=? AND suite=?",
+                     (job["status"],job["finished"],job["checks"],sha,SUITE))
+        if can_resume:
+            # Budget was assessed while the interrupted job was still active.
+            _requeue_locked(conn,job)
+        conn.commit()
+        return not can_resume
+    except Exception:
+        conn.rollback()
+        raise
+
+
 def _run_locked(conn,state,archive_dir,approval_file,fd):
-    task=claim(conn)
+    if _recover_owned_worker(conn,approval_file):
+        return "blocked"
+    task=claim(conn,owned_worker=True)
     if task is None:
         return None
     sha=task["sha"]
@@ -494,7 +565,7 @@ def _run_locked(conn,state,archive_dir,approval_file,fd):
         digest=approved(task["branch"],task["sha"],approval_file)
         if digest!=task["archive_digest"]:
             raise ValueError("Source approval changed after enqueue")
-        with tempfile.TemporaryDirectory(prefix="case-",dir=state) as tmp:
+        with tempfile.TemporaryDirectory(prefix="case-",dir=SCRATCH if state==STATE else state) as tmp:
             stage_subset(archive_dir,task["sha"],digest,Path(tmp))
             # Archival and runtime identities are checked before a prior PASS may be used.
             context=evidence_context(task)

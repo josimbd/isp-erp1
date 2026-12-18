@@ -5,6 +5,7 @@ import io
 import json
 from pathlib import Path
 import subprocess
+import sys
 import tarfile
 import tempfile
 import time
@@ -207,6 +208,68 @@ class DevelopmentQueueTest(unittest.TestCase):
         with patch.object(runner,"check",wraps=original) as run:
             self.assertEqual(runner.run_next(self.connection,self.root,self.root,self.approvals),"passed")
         self.assertEqual([c.args[0] for c in run.call_args_list],list(runner.TESTS))
+
+    def test_worker_process_loss_resumes_without_repeating_verified_case(self):
+        self.assertEqual(self.enqueue(),"queued")
+        # Run a real disposable worker as a separate process. Its second case
+        # has not started when we kill it; the first receipt has been committed.
+        marker=self.root/"worker-at-checkpoint"
+        helper="""
+import importlib.util,signal,sys
+from pathlib import Path
+spec=importlib.util.spec_from_file_location("qa",sys.argv[1])
+qa=importlib.util.module_from_spec(spec)
+spec.loader.exec_module(qa)
+state,approvals,marker=map(Path,sys.argv[2:5])
+original=qa.check
+def run(test,*args,**kwargs):
+    if test==qa.TESTS[1]:
+        marker.touch(exist_ok=False)
+        signal.pause()
+    return original(test,*args,**kwargs)
+qa.check=run
+qa.resource_headroom=lambda _:None
+qa.run_next(qa.connect(state),state,state,approvals)
+"""
+        with subprocess.Popen([sys.executable,"-I","-B","-c",helper,str(Path(runner.__file__)),
+                               str(self.root),str(self.approvals),str(marker)]) as proc:
+            try:
+                deadline=time.monotonic()+8
+                while not marker.exists() and proc.poll() is None and time.monotonic()<deadline:
+                    time.sleep(.025)
+                self.assertTrue(marker.exists(),"disposable worker never reached its committed checkpoint")
+                self.assertIsNone(runner.run_next(self.connection,self.root,self.root,self.approvals))
+                self.assertEqual(len(runner.receipt(self.connection,self.sha)["checks"]),1)
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+                proc.wait(timeout=2)
+        original=runner.check
+        with patch.object(runner,"check",wraps=original) as run:
+            self.assertEqual(runner.run_next(self.connection,self.root,self.root,self.approvals),"passed")
+        self.assertEqual([c.args[0] for c in run.call_args_list],[runner.TESTS[1]])
+        recovered=runner.receipt(self.connection,self.sha)
+        self.assertEqual(recovered["attempt"],2)
+        self.assertEqual(recovered["checks"][0]["result"],"reused_evidence")
+        self.assertEqual(runner.receipt(self.connection,self.sha,attempt=1)["status"],"blocked")
+        self.assertFalse((self.root/"qualified").exists())
+
+    def test_interrupted_cancelled_job_does_not_resume(self):
+        self.assertEqual(self.enqueue(),"queued")
+        self.assertEqual(runner.claim(self.connection,owned_worker=True)["status"],"running")
+        self.assertEqual(runner.cancel(self.connection,self.sha),"cancel_requested")
+        with patch.object(runner,"check") as run:
+            self.assertEqual(runner.run_next(self.connection,self.root,self.root,self.approvals),"blocked")
+            run.assert_not_called()
+        self.assertEqual(runner.receipt(self.connection,self.sha)["attempt"],1)
+
+    def test_interruption_limit_stops_without_running_a_test(self):
+        self.assertEqual(self.enqueue(),"queued")
+        self.assertEqual(runner.claim(self.connection,owned_worker=True)["status"],"running")
+        with patch.object(runner,"MAX_AUTO_RECOVERY_ATTEMPTS",0), patch.object(runner,"check") as run:
+            self.assertEqual(runner.run_next(self.connection,self.root,self.root,self.approvals),"blocked")
+            run.assert_not_called()
+        self.assertEqual(runner.receipt(self.connection,self.sha)["status"],"blocked")
 
     def test_running_cancel_cannot_be_reported_as_pass(self):
         self.assertEqual(self.enqueue(),"queued")

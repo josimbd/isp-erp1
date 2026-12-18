@@ -29,7 +29,7 @@ built-in exact Git commit marker, and unpacks only those fixed regular files.
 The only invocations in this lane are existing synthetic Billing-date tests and
 static POP security tests, using reviewed Python entrypoints without a shell.
 No arbitrary repository URL, path, shell command, job configuration or user
-arguments are passed to the runner. A stale lease is marked BLOCKED and is not
+arguments are passed to the runner. An unmarked stale lease is marked BLOCKED and is not
 blindly rerun; completed per-case receipts remain visible. A private OS lock
 prevents concurrent worker execution, including while the fixed child test
 still holds the lock after worker termination. Repeated requests return the
@@ -79,10 +79,27 @@ checksums. It reports `reused_evidence` and the original attempt number, not
 a new execution. Changed, unreadable, old-format, truncated or malformed
 evidence is not reused. These integrity checks rely on the trusted private
 service state; they are not a release signature or protection against a
-privileged writer. Automatic boot resume and ERP control are not enabled here.
+privileged writer. ERP control is not enabled here.
 
 Queue admission checks host disk, available RAM and CPU load before leasing a
 new job. Under pressure or if the metrics are unavailable, the job stays queued
 with a deferred resource reason. These checks supplement the existing
 development unit's CPU, memory and task limits. They are not proof that an
 Oracle host or its critical services have been tested under load.
+
+
+### Interrupted development worker recovery
+
+The existing isolated development unit is eligible for boot enablement by the
+authorized host installer and restarts on abnormal termination, not a normal
+reported QA failure. At the next worker start, an interrupted attempt with a
+durable worker marker can recover only after the same exclusive OS lock is
+available. Production units, paths and release gates are not used. The worker
+retains the interrupted attempt in persistent state, uses systemd's disposable
+runtime directory for test workspaces, protects operator cancellation, reevaluates
+resources and source approval, and bounds recovery to the first two prior
+attempts. Only fixed read-only offline cases are eligible. Proven intact
+completed results may be reused; missing cases run again. Legacy or corrupted
+checkpoints do not qualify for automatic continuation. The disposable process
+loss test verifies a stored first-case receipt across a real worker kill; it
+does not claim a verified systemd installation or host reboot.
