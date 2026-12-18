@@ -32,3 +32,8 @@ export function validAction(op: string, target: string): boolean {
     ["vault-sync", "vault-restore-drill", "rotate-logs", "clean-cache"].includes(op) && target === "host"
   );
 }
+
+/** Views reuse the existing owner-protected Collector route; not new host operations. */
+export function isCollectorWorkloadView(value:unknown):value is "vms"|"docker" {
+  return value==="vms"||value==="docker";
+}

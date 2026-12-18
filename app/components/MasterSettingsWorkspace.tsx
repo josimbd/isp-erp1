@@ -73,6 +73,8 @@ export function MasterSettingsWorkspace({ menu, enabled, children }: {
     rows.push({href,parents:"",aliases,item:{key:"master:"+href,routeKey:null,icon:"link",label:label(title,titleBn),visible:true,children:[]}});
   };
   add("/network/collector","Vendor MIB",shell?.vendorMib);
+  add("/network/collector/ubuntu?view=vms","VM Graphical Manager",shell?.platformOwner,undefined,undefined,"ভিএম গ্রাফিক্যাল ম্যানেজার");
+  add("/network/collector/ubuntu?view=docker","Docker Graphical Manager",shell?.platformOwner,undefined,undefined,"ডকার গ্রাফিক্যাল ম্যানেজার");
   add("/settings/server-console","Server Web Console (Cockpit)",shell?.platformOwner,undefined,undefined,"সার্ভার ওয়েব কনসোল (Cockpit)");
   add("/settings/payments/bkash-paybill-v14","bKash PayBill v1.4 Setup",tabs?.mfs,"/settings/payments",
     ["bKash PayBill Outbound API","bKash Pay Bill","বিকাশ পে বিল","বিকাশ পেবিল"]);
@@ -109,6 +111,15 @@ export function MasterSettingsWorkspace({ menu, enabled, children }: {
   const needle = query.trim().toLocaleLowerCase();
   const groups = groupMasterRows(rows).map(group=>({...group,rows:group.rows.filter(({item,parents,aliases})=>
     [group.en,group.bn,item.label.en,item.label.bn,parents,...(aliases??[])].some(value=>value.toLocaleLowerCase().includes(needle)))})).filter(group=>group.rows.length);
+  const currentHref=(href:string)=>{
+    if(settingsPath(href)!==path)return false;
+    if(path==="/network/collector/ubuntu"){
+      const view=new URLSearchParams(location.search).get("view");
+      const targetView=new URLSearchParams(href.split("?")[1]).get("view");
+      if(view==="vms"||view==="docker")return view===targetView;
+    }
+    return !/[?#]/.test(href)||href===location.pathname+location.search+location.hash;
+  };
   function setOpen(open: boolean) {
     setDisclosure({at: location.key, open});
     setQuery("");
@@ -130,7 +141,7 @@ export function MasterSettingsWorkspace({ menu, enabled, children }: {
           <h2 id={"master-group-"+group.id}>{masterGroupNumber(group.id)}. {group[language]}</h2>
           <ul className="master-workspace-menu">
           {group.rows.map(({item, href, parents}) => <li key={item.key}>
-            <Link data-menu-key={item.key} to={href === "/modules/sms" ? settings.smsHref : href} aria-current={settingsPath(href)===path&&(!/[?#]/.test(href)||href===location.pathname+location.search+location.hash)?"page":undefined}
+            <Link data-menu-key={item.key} to={href === "/modules/sms" ? settings.smsHref : href} aria-current={currentHref(href)?"page":undefined}
               onClick={() => setOpen(false)}>
               {parents&&!parents.split(" / ").some(x=>x==="Configuration"||x==="কনফিগারেশন")&&<small>{parents}</small>}{item.label[language] || item.label.en}
             </Link>

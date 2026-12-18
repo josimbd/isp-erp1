@@ -11,6 +11,8 @@ import { collectorScope } from "../lib/collector-policy.server";
 import { networkBackupBoard, type NetworkBackupEnv } from "../lib/network-config-backup.server";
 import NetworkConfigBackups from "../components/NetworkConfigBackups";
 import {hasPermission} from "../lib/auth.server";
+import {isCollectorWorkloadView} from "../lib/collector-operations";
+import {platformSettingsOwner} from "../lib/master-settings-access.server";
 import {upstreamAdmin} from "../lib/upstream-failover.server";
 
 export async function loader({ context, request }: LoaderFunctionArgs) {
@@ -18,6 +20,8 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
   const staff=await requireCollectorOperator(env,request);
   const canViewCatalog=canManageCollector(env,staff);
   const search=new URL(request.url).searchParams;
+  if(isCollectorWorkloadView(search.get("view"))&&!await platformSettingsOwner(env,staff))
+    throw new Response("Platform settings access required",{status:403,headers:{"Cache-Control":"private, no-store"}});
   collectorScope(await installationTenant(env),search.get("isp"));
   const contextualLinks={ip:hasPermission(staff,"network.view"),upstream:await upstreamAdmin(env,request).then(()=>true,()=>false)};
   if(search.get("view")==="backups")
@@ -39,9 +43,10 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
 
 export default function UbuntuCollector() {
   const data=useLoaderData<typeof loader>();
-  const rootData=useRouteLoaderData("root") as {hiddenMenuPaths?:string[]}|undefined;
+  const rootData=useRouteLoaderData("root") as {hiddenMenuPaths?:string[];platformOwner?:boolean}|undefined;
   return <CollectorHosts
     canViewCatalog={data.canViewCatalog}
+    canViewWorkloads={rootData?.platformOwner===true}
     contextualLinks={rootData?data.contextualLinks:undefined}
     hiddenMenuPaths={rootData?.hiddenMenuPaths}
     error={data.error}

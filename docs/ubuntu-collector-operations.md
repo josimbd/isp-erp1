@@ -372,3 +372,13 @@ removed origin disables launch; clearing an ERP destination does not disable
 the separate Access application. The launcher makes no background network
 requests and cannot certify Access or Cockpit login. Keep emergency access
 and verify authorized and unauthorized paths separately before go-live.
+
+The owner-only VM and Docker manager entries reuse the existing Collector
+route and its scoped heartbeat read; they do not discover a hypervisor or
+query the Docker socket. The VM entry reports only the named CHR host
+service's observed state. The Docker entry reports only advertised
+root-approved workload templates. A stale heartbeat cannot show either as
+current. For graphical host tools, use the separately authenticated Cockpit
+launcher when configured. The presence of that link does not attest that VM
+or container modules, a guest, or a container are available on a host.
+No new ERP VM/Docker write operations are exposed by these two views.

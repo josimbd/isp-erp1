@@ -5,7 +5,7 @@ import {CollectorSetupGuide} from "./CollectorSetupGuide";
 import {useEffect,useRef,useState,type ReactNode} from "react";
 import {Link,useSearchParams} from "react-router";
 import {authenticateBrowserPasskey} from "../lib/passkey-browser";
-import {hostOperations,instanceProfiles,nodeServices,nodeServiceStates,validAction,type NodeServiceState} from "../lib/collector-operations";
+import {hostOperations,instanceProfiles,isCollectorWorkloadView,nodeServices,nodeServiceStates,validAction,type NodeServiceState} from "../lib/collector-operations";
 import {useUiLanguage} from "../lib/use-ui-language";
 import {ArchiveRetentionFields} from "./ArchiveRetentionFields";
 import CollectorHostAlerts from "./CollectorHostAlerts";
@@ -36,6 +36,8 @@ const sections=[
   ["matrix","ISP Polling Matrix","Polling settings and accepted data"],
   ["nodes","Collector Nodes & Failover","Host health, services and node preferences"],
   ["onboarding","Client ISP Onboarding","Enrollment and installation guides"],
+  ["vms","VM Graphical Manager","Observed CHR service and secure console access"],
+  ["docker","Docker Graphical Manager","Approved workload templates and secure console access"],
   ["backups","Auto-Backup & Restore","Verified backups and recovery tools"],
   ["alerts","Offline Alerts (TG/WA)","Notification channels and delivery evidence"],
   ["retention","Retention & Auto-Cleanup","Storage policy and host maintenance"],
@@ -140,10 +142,11 @@ export async function confirmCollectorAction(action:{op:string;node:string;targe
   const assertion=await authenticateBrowserPasskey(options);
   return send<{id:string;enrollment?:string;enrollment_expires_at?:number;installer_sha256?:string;windows_installer_sha256?:string;download?:string}>({phase:"confirm",challenge:options.challenge,assertion});
 }
-type Props={setup?:ReactNode;backups?:ReactNode;backupUnavailable?:string;contextualLinks?:{ip:boolean;upstream:boolean};hiddenMenuPaths?:string[];deviceControls?:ReactNode;inspector?:ReactNode;canViewCatalog?:boolean;error?:string};
-export default function CollectorHosts({setup,backups,backupUnavailable,contextualLinks,hiddenMenuPaths=[],deviceControls,inspector,canViewCatalog=false,error}:Props){
+type Props={setup?:ReactNode;backups?:ReactNode;backupUnavailable?:string;contextualLinks?:{ip:boolean;upstream:boolean};hiddenMenuPaths?:string[];deviceControls?:ReactNode;inspector?:ReactNode;canViewCatalog?:boolean;canViewWorkloads?:boolean;error?:string};
+export default function CollectorHosts({setup,backups,backupUnavailable,contextualLinks,hiddenMenuPaths=[],deviceControls,inspector,canViewCatalog=false,canViewWorkloads=false,error}:Props){
   const {t}=useUiLanguage(),[search,setSearch]=useSearchParams();
-  const view=collectorView(search),scopeQuery=search.get("isp")??"all",suffix="?isp="+encodeURIComponent(scopeQuery);
+  const selectedView=collectorView(search);
+  const view=!canViewWorkloads&&isCollectorWorkloadView(selectedView)?"matrix":selectedView,scopeQuery=search.get("isp")??"all",suffix="?isp="+encodeURIComponent(scopeQuery);
   const board=usePolling<Board>(endpoint+suffix+(view==="matrix"?"&with=evidence":""));
   const profiles=board.data?.evidence??null;
   const evidenceUnavailable=view==="matrix"&&board.data?.evidence_status==="unavailable";
@@ -263,7 +266,7 @@ export default function CollectorHosts({setup,backups,backupUnavailable,contextu
     </details>
     {view==="matrix"&&!!board.data?.nodes.length&&<section className="ref-collector-inventory" aria-label={t("Collectors")}>{board.data.nodes.map(n=><article className="ref-collector-card" key={n.id}><header><span className="ref-device-symbol"><ReferenceIcon name="server"/></span><div><h3>{n.name}</h3><small>{n.id===control?.primary_node_id?t("Primary"):n.id===control?.backup_node_id?t("Backup"):t("Collector")}</small></div><span className="cw-pill" data-state={!n.enabled?"paused":n.online?"online":"pending"}>{t(!n.enabled?"Revoked":n.online?"Online":n.last_seen_at?"Offline":"Awaiting heartbeat")}</span></header><CollectorHeartbeatCard key={scopeQuery+"/"+n.id} host={n}/><p>{t("Last heartbeat")} · <time>{stamp(n.last_seen_at)}</time></p><footer className="ref-compact-actions"><button type="button" onClick={()=>board.refresh()}>{t("Refresh")}</button><Link to={href("nodes")} onClick={()=>{setNode(n.id);setOp("");setTarget("")}}>{t("Details")}</Link></footer></article>)}</section>}
     <div className="cw-layout"><aside className="cw-rail" data-section-key="collector-navigation"><nav aria-label={t("Collector workspace")}>
-      {sections.map(([key,label])=><Link key={key} to={href(key)} data-menu-key={"collector-view-"+key} aria-current={view===key?"page":undefined}><span className="cw-nav-mark" aria-hidden="true">{key==="matrix"?"▦":key==="nodes"?"◉":key==="onboarding"?"＋":key==="backups"?"↺":key==="alerts"?"◇":key==="retention"?"◷":"⌕"}</span>{t(label)}</Link>)}
+      {sections.filter(([key])=>!isCollectorWorkloadView(key)||(canViewWorkloads&&!hiddenMenuPaths.includes("/network/collector/ubuntu?view="+key))).map(([key,label])=><Link key={key} to={href(key)} data-menu-key={"collector-view-"+key} aria-current={view===key?"page":undefined}><span className="cw-nav-mark" aria-hidden="true">{key==="matrix"?"▦":key==="nodes"?"◉":key==="onboarding"?"＋":key==="backups"?"↺":key==="alerts"?"◇":key==="retention"?"◷":"⌕"}</span>{t(label)}</Link>)}
     </nav>{canViewCatalog&&<Link className="cw-catalog" to="/network/collector" data-menu-key="collector-vendor-profiles">{t("Vendor MIB & device profiles")} <span aria-hidden="true">↗</span></Link>}</aside>
     <div className="cw-main"><header className="cw-section-title"><h2>{t(sections.find(s=>s[0]===view)![1])}</h2><p>{t(sections.find(s=>s[0]===view)![2])}</p></header>
       {(error||board.error||evidenceUnavailable)&&<div className="cw-notice cw-error" role="alert">{t(error||board.error||"Collector evidence is unavailable. Host status is listed separately.")}</div>}
@@ -317,6 +320,24 @@ export default function CollectorHosts({setup,backups,backupUnavailable,contextu
           </>}
         </section>}
       </>}
+      {isCollectorWorkloadView(view)&&<section className="cw-panel" data-section-key={"collector-workload-"+view}>
+        <h3>{t(view==="vms"?"MikroTik CHR service":"Approved Docker templates")}</h3>
+        {hostSelector}
+        {!selected?<p>{t("Select an enrolled host to review its reported workload evidence.")}</p>:<>
+          <p className="cw-note">{t(selected.online?"Online":selected.last_seen_at?"Offline":"Awaiting heartbeat")} · <time>{stamp(selected.last_seen_at)}</time></p>
+          {view==="vms"?selected.online&&installed.includes("chr")
+            ?<p>{t("Observed host service")}: <strong data-field-key="collector-vm-service-state">{t(serviceLabels[serviceState("chr")])}</strong></p>
+            :<p>{t("Current CHR service status is unavailable for this host.")}</p>
+            :selected.online&&instanceProfiles.some(profile=>installed.includes(profile))
+              ?<ul className="cw-list">{instanceProfiles.filter(profile=>installed.includes(profile)).map(profile=><li key={profile}>{t(profile)}</li>)}</ul>
+              :<p>{t("No approved Docker template was reported by this host.")}</p>}
+        </>}
+        <p className="cw-note">{t(view==="vms"
+          ?"A host service heartbeat does not verify guest login, hardware acceleration, VM inventory or hypervisor availability."
+          :"A reported template does not prove a container exists or is running. Docker inventory is not available through this Collector view.")}</p>
+        {!hiddenMenuPaths.includes("/settings/server-console")&&<p><Link data-menu-key={"collector-workload-console-"+view} to="/settings/server-console">{t("Open Server Web Console settings")}</Link></p>}
+        <p className="cw-note">{t("Console access and modules are verified independently for each configured destination. This link does not sign you in or attest any workload.")}</p>
+      </section>}
       {view==="onboarding"&&<>
         {setup&&<section className="cw-panel" data-section-key="collector-existing-host">{setup}</section>}
         <section className="cw-panel" data-section-key="collector-enrollment">{board.data&&<dl className="cw-health" data-section-key="collector-provisioning-state"><div><dt>{t("ISP collection preference")}</dt><dd>{control?t(control.enabled?"ON":"OFF"):t("Unavailable")}</dd></div><div><dt>{t("Enrolled hosts")}</dt><dd>{board.data.health?.enrolled??t("Not reported")}</dd></div><div><dt>{t("Current heartbeats")}</dt><dd>{board.data.health?.online??t("Not reported")}</dd></div><div><dt>{t("Provisioning")}</dt><dd>{t(board.data.health?.enrollment_required?"Enrollment required":"Review host evidence")}</dd></div></dl>}<h3>{t("Add or pair a VPS node")}</h3><p className="cw-note">{t("Enrollment remains pending until the node authenticates and sends its first heartbeat.")}</p>
