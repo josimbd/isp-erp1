@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import {createHash} from "node:crypto";
 import {createRequire} from "node:module";
 import {DatabaseSync} from "node:sqlite";
 import {buildSync} from "esbuild";
@@ -103,4 +104,50 @@ assert.equal(activity.find(x=>x.action==="grant").current[0].operation,"service.
 assert.equal(activity.some(x=>x.subject==="foreign-receipt"),false);
 assert.equal((await read()).audit,null);
 assert.doesNotMatch(JSON.stringify([audits,activity,await read()]),new RegExp(`a{64}|b{64}|${password}`));
+const reportToken="t".repeat(48), installation="fixture-receiver";
+const setup={...env,STORAGE_VAULT_ROOT_KEY:"f".repeat(64),COLLECTOR_AI_TASK_REPORT_ENABLED:"0",
+ COLLECTOR_TELEMETRY_MODE:"receiver-v1",COLLECTOR_TELEMETRY_TENANT:"owner_standalone",
+ COLLECTOR_TELEMETRY_ORIGIN:"https://collector-sandbox.example.com",
+ COLLECTOR_TELEMETRY_READ_TOKEN:"q".repeat(48),COLLECTOR_TELEMETRY_WRITE_TOKEN:"w".repeat(48)};
+let reads=0;
+const realFetch=globalThis.fetch;
+globalThis.fetch=async(url,init)=>{
+ reads++;
+ assert.equal(url.origin,setup.COLLECTOR_TELEMETRY_ORIGIN);
+ assert.equal(init.headers.Authorization,"Bearer "+reportToken);
+ assert.equal(init.redirect,"error");
+ const scope=createHash("sha256").update(["ai-task-report-v1","owner_standalone",installation].join("\0")).digest("hex");
+ return Response.json({counts:{queued:0,running:0,paused:0,review_required:0,succeeded:0,failed:0,cancelled:0},
+  observed_at_ms:Date.now(),total:0,items:[],next_offset:null},{headers:{"X-Collector-AI-Task-Scope":scope}});
+};
+try{
+ const command={op:"report_credential",installation,readToken:reportToken,password};
+ assert.equal((await set({...command,origin:"https://unapproved.example.com"},{environment:setup})).init.status,400);
+ assert.equal((await set(command,{environment:setup})).data.ok,true);
+ const saved=db.prepare("SELECT value FROM settings").get().value;
+ assert.ok(saved.includes("hkdf-v1:"));
+ assert.ok(!saved.includes(reportToken));
+ const off=(await loader(route({environment:setup,activity:true}))).data;
+ assert.equal(off.reportCredentialSaved,true);
+ assert.equal(off.taskReport,null);
+ assert.equal(reads,0);
+ const on={...setup,COLLECTOR_AI_TASK_REPORT_ENABLED:"1"};
+ const snapshot=(await loader(route({environment:on,activity:true}))).data;
+ assert.equal(snapshot.taskReport.total,0);
+ assert.equal(reads,1);
+ assert.ok(!JSON.stringify(snapshot).includes(reportToken));
+ assert.ok(!JSON.stringify(snapshot).includes("hkdf-v1:"));
+ for(const change of [{COLLECTOR_TELEMETRY_ORIGIN:"https://changed-collector.example.com"},{STORAGE_VAULT_ROOT_KEY:"e".repeat(64)}]){
+  const result=(await loader(route({environment:{...on,...change},activity:true}))).data;
+  assert.equal(result.taskReport,null);
+ }
+ assert.equal(reads,1);
+ assert.equal((await set({op:"report_disconnect"},{environment:on})).data.ok,true);
+ const disconnected=(await loader(route({environment:{...on,COLLECTOR_AI_TASK_REPORT_TOKEN:reportToken,
+  COLLECTOR_AI_TASK_REPORT_INSTALLATION:installation},activity:true}))).data;
+ assert.equal(disconnected.taskReport,null);
+ assert.equal(disconnected.reportDisconnected,true);
+ assert.equal(reads,1);
+ assert.ok(!JSON.stringify(db.prepare("SELECT * FROM erp_audit_logs").all()).includes(reportToken));
+}finally{globalThis.fetch=realFetch;}
 console.log("PASS ERP AI settings loader/action: owner and CSRF fence, default kill switch, masked credential registration/rotation/revoke, atomic grant/audit and stale state rejection.");

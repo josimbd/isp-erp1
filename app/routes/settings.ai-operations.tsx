@@ -6,7 +6,7 @@ import {aiClientKinds,aiOperations,aiPresets} from "../lib/ai-operations-policy"
 import {changeAISettings,loadAISettings,loadAISettingsAudit} from "../lib/ai-operations-settings.server";
 import {consolePrivateHeaders,requireConsoleOwner} from "../lib/server-console.server";
 import {readStorageRoutingJson} from "../lib/storage-routing-draft.server";
-import {readCollectorAITaskReport,type CollectorAITaskEnv} from "../lib/collector-telemetry.server";
+import type {CollectorAITaskEnv} from "../lib/collector-telemetry.server";
 import {useUiLanguage} from "../lib/use-ui-language";
 
 const path="/settings/ai-operations";
@@ -15,10 +15,10 @@ export async function loader({context,request}:LoaderFunctionArgs){
   const env=context.cloudflare.env as AuthEnv & CollectorAITaskEnv;
   await requireConsoleOwner(env,request);
   const includeAudit=new URL(request.url).searchParams.get("view")==="activity";
-  const [cfg,audit,taskReport]=await Promise.all([
-    loadAISettings(env),includeAudit?loadAISettingsAudit(env):null,includeAudit?readCollectorAITaskReport(env):null,
+  const [cfg,audit]=await Promise.all([
+    loadAISettings(env,includeAudit),includeAudit?loadAISettingsAudit(env):null,
   ]);
-  return data({...cfg,audit,taskReport},{headers:consolePrivateHeaders});
+  return data({...cfg,audit},{headers:consolePrivateHeaders});
 }
 export async function action({context,request}:ActionFunctionArgs){
   const env=context.cloudflare.env as AuthEnv;
@@ -130,6 +130,23 @@ export default function AIOperationsSettings(){
           {cfg.taskReport.next_offset!==null&&<p>{t("Showing the first 25 records only.")}</p>}
         </>}
         <button type="button" disabled={refresh.state!=="idle"} onClick={()=>void refresh.revalidate()}>{t("Refresh task snapshot")}</button>
+        <details>
+          <summary>{t("Oracle task report connection")}</summary>
+          <p>{t(cfg.reportDisconnected?"ERP task report disconnected.":cfg.reportCredentialSaved?"Read credential saved. Refresh to verify the connection.":"No read credential saved through ERP.")}</p>
+          {!cfg.reportRuntimeAllowed&&<p>{t("The deployment still has Oracle task reports disabled. Saving a credential does not activate the runtime.")}</p>}
+          {!cfg.reportVaultReady&&<p>{t("The server credential vault is unavailable.")}</p>}
+          <form onSubmit={submit} autoComplete="off"><fieldset className="server-console-control" disabled={busy||!cfg.reportVaultReady}>
+            <legend>{t("Save read-only task report credential")}</legend>
+            <input type="hidden" name="op" value="report_credential"/>
+            <label>{t("Oracle receiver installation ID")} <input name="installation" pattern="[a-zA-Z0-9][a-zA-Z0-9_\\-]{0,63}" required maxLength={64}/></label>
+            <label>{t("Dedicated read-only token")} <input name="readToken" type="password" autoComplete="new-password" pattern="[a-zA-Z0-9_\\-]{32,256}" required maxLength={256}/></label>
+            {password}<button type="submit">{t("Save read credential")}</button>
+          </fieldset></form>
+          {!cfg.reportDisconnected&&<form onSubmit={submit}>
+            <input type="hidden" name="op" value="report_disconnect"/>
+            <button type="submit" disabled={busy}>{t("Disconnect task report")}</button>
+          </form>}
+        </details>
         <h3>{t("ERP permission change history")}</h3>
         {!cfg.audit?.length&&<p>{t("No recorded AI access changes.")}</p>}
         {cfg.audit?.map(event=><details key={event.id}>

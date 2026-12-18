@@ -13,7 +13,7 @@ const {outputFiles}=await build({stdin:{resolveDir:process.cwd(),loader:"tsx",co
  const params=new URLSearchParams(location.search);
  const lang=params.get("lang")==="bn"?"bn":"en";
  localStorage.setItem("jupiter-ui-language",lang);
- let cfg={tenant:"fixture-tenant",revision:"0",emergencyStopped:true,gatewayConnected:false,clients:[]};
+ let cfg={tenant:"fixture-tenant",revision:"0",emergencyStopped:true,gatewayConnected:false,clients:[],reportVaultReady:true};
  const tree=<UiLanguageContext.Provider value={lang}><MasterSettingsWorkspace enabled menu={[]}><Outlet/></MasterSettingsWorkspace></UiLanguageContext.Provider>;
  const path="settings/ai-operations";
  const router=createMemoryRouter([{id:"root",path:"/",loader:()=>({platformOwner:params.has("owner"),hiddenMenuPaths:params.has("hidden")?["/"+path]:[]}),element:tree,children:[
@@ -27,6 +27,9 @@ const {outputFiles}=await build({stdin:{resolveDir:process.cwd(),loader:"tsx",co
        if(b.credentialHash!=="f".repeat(64)||b.hours!==24||b.kind!=="codex"||b.password!=="synthetic-fixture-password")throw Error("Registration payload mismatch");
        cfg={...cfg,revision:"1",clients:[{id:"fixture-client",label:b.label,kind:b.kind,active:true,expired:false,
        expiresAt:1999999999999,grants:[]}]};
+     }else if(b.op==="report_credential"){
+       if(b.installation!=="fixture-oracle"||b.readToken!=="x".repeat(48)||b.password!=="synthetic-fixture-password")throw Error("Read credential payload mismatch");
+       cfg={...cfg,revision:"2",reportCredentialSaved:true};
      }else throw Error("Unexpected UI operation");
      return {ok:true,changed:true};
    },element:<Policy/>}
@@ -69,6 +72,17 @@ try{
   await page.getByRole("link",{name:/Activity, Tasks & Audit/}).click();
   await page.getByRole("heading",{name:"ERP permission change history"}).waitFor();
   await page.getByText(/Gateway task feed.*Unknown/).waitFor();
+  if(width===390&&theme==="light"){
+    await page.getByText("Oracle task report connection",{exact:true}).click();
+    const report=page.getByRole("group",{name:"Save read-only task report credential"});
+    await report.getByLabel("Oracle receiver installation ID").fill("fixture-oracle");
+    await report.getByLabel("Dedicated read-only token").fill("x".repeat(48));
+    await report.getByLabel("Current administrator password").fill("synthetic-fixture-password");
+    await report.getByRole("button",{name:"Save read credential"}).click();
+    await page.getByText("Read credential saved. Refresh to verify the connection.",{exact:true}).waitFor();
+    assert.equal(await report.getByLabel("Dedicated read-only token").inputValue(),"");
+    await page.getByText(/Gateway task feed.*Unknown/).waitFor();
+  }
   assert.equal(await page.locator("iframe").count(),0);
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
   assert.deepEqual(errors,[]);

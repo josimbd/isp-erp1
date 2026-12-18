@@ -1,6 +1,9 @@
 import { verifyPassword, type AuthEnv, type StaffSession } from "./auth.server";
 import { installationTenant } from "./installation-identity.server";
 import { platformSettingsOwner } from "./master-settings-access.server";
+import { approvedCollectorAITaskOrigin, readCollectorAITaskReport, type CollectorAITaskEnv } from "./collector-telemetry.server";
+import { consoleOrigin } from "./server-console.server";
+import { decryptMerchant, encryptMerchant } from "./payment-merchant-vault.server";
 import {
   aiClientKinds, aiOperations, aiPresets, isAIGrantMode, isAIOperation, isAIOperationResource, validAIGrant,
   type AIClient, type AIClientKind, type AIGrant, type AIOperation,
@@ -15,8 +18,22 @@ const kind = (x: unknown): x is AIClientKind => aiClientKinds.some(candidate => 
 const obj = (x: unknown): x is Record<string, unknown> =>
   x !== null && typeof x === "object" && !Array.isArray(x);
 const maxClients = 24, maxGrants = 36;
-type Policy = { revision: string; emergencyStopped: boolean; clients: AIClient[] };
+type ReportCredential = {origin:string;installation:string;encrypted_credentials:string;encryption_iv:string};
+type Policy = { revision: string; emergencyStopped: boolean; clients: AIClient[]; reportCredential?:ReportCredential|null };
+type SettingsEnv = AuthEnv & CollectorAITaskEnv & {STORAGE_VAULT_ROOT_KEY?:string};
 const settingKey = (tenant: string) => "security.ai_operations.v1." + tenant;
+const installationID=(x:unknown):x is string=>typeof x==="string"&&/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(x);
+const readToken=(x:unknown):x is string=>typeof x==="string"&&/^[A-Za-z0-9_-]{32,256}$/.test(x);
+const reportScope=(tenant:string,origin:string,installation:string)=>({
+  provider:"ai-task-report-v1",branch_id:0,pop_id:null,environment:tenant,
+  account_name:JSON.stringify([origin,installation]),
+});
+function validReportCredential(x:unknown):x is ReportCredential {
+  return obj(x)&&typeof x.origin==="string"&&consoleOrigin(x.origin)===x.origin&&installationID(x.installation)&&
+    typeof x.encrypted_credentials==="string"&&x.encrypted_credentials.length<=2048&&
+    /^hkdf-v1:[a-f0-9]{64}:[A-Za-z0-9+/]+={0,2}$/.test(x.encrypted_credentials)&&
+    typeof x.encryption_iv==="string"&&/^[a-f0-9]{24}$/.test(x.encryption_iv);
+}
 
 function validClient(client: AIClient) {
   return obj(client) && isAIOperationResource(client.id) && label(client.label) && kind(client.kind) &&
@@ -37,6 +54,7 @@ async function getPolicy(env: AuthEnv) {
     const policy: Policy = JSON.parse(row.value);
     if (!obj(policy) || !isAIOperationResource(policy.revision) || typeof policy.emergencyStopped !== "boolean" ||
         !Array.isArray(policy.clients) || policy.clients.length > maxClients || !policy.clients.every(validClient) ||
+        (policy.reportCredential!==undefined&&policy.reportCredential!==null&&!validReportCredential(policy.reportCredential)) ||
         new Set(policy.clients.map(c => c.id)).size !== policy.clients.length) throw Error();
     return { raw: row.value, key, tenant, policy };
   } catch {
@@ -44,10 +62,29 @@ async function getPolicy(env: AuthEnv) {
   }
 }
 
-export async function loadAISettings(env: AuthEnv) {
-  const { tenant, policy: { revision, emergencyStopped, clients } } = await getPolicy(env);
+export async function loadAISettings(env: SettingsEnv,includeReport=false) {
+  const { tenant, policy: { revision, emergencyStopped, clients,reportCredential } } = await getPolicy(env);
+  let taskReport:Awaited<ReturnType<typeof readCollectorAITaskReport>>=null;
+  if(includeReport&&env.COLLECTOR_AI_TASK_REPORT_ENABLED==="1"){
+    // No stored override preserves the existing runtime configuration. An
+    // explicit disconnect is sticky and does not fall back to that credential.
+    if(reportCredential===undefined)taskReport=await readCollectorAITaskReport(env);
+    else if(reportCredential&&hash(env.STORAGE_VAULT_ROOT_KEY)){
+      try{
+        const entry=await decryptMerchant({...reportScope(tenant,reportCredential.origin,reportCredential.installation),
+          encrypted_credentials:reportCredential.encrypted_credentials,encryption_iv:reportCredential.encryption_iv},
+          env.STORAGE_VAULT_ROOT_KEY);
+        taskReport=await readCollectorAITaskReport({...env,COLLECTOR_AI_TASK_REPORT_INSTALLATION:reportCredential.installation,
+          COLLECTOR_AI_TASK_REPORT_TOKEN:entry.token,COLLECTOR_AI_TASK_REPORT_EXPECTED_ORIGIN:reportCredential.origin});
+      }catch{/* A missing key, failed decryption, or changed collector must not fall back. */}
+    }
+  }
   return {
-    tenant, revision, emergencyStopped, gatewayConnected: false as const,
+    tenant, revision, emergencyStopped, gatewayConnected: false as const,taskReport,
+    reportCredentialSaved:!!reportCredential,
+    reportRuntimeAllowed:env.COLLECTOR_AI_TASK_REPORT_ENABLED==="1",
+    reportVaultReady:hash(env.STORAGE_VAULT_ROOT_KEY),
+    reportDisconnected:reportCredential===null,
     clients: clients.map(({ id, label, kind, active, expiresAt, grants }) => ({
       id, label, kind, active, expiresAt, grants, expired: expiresAt<=Date.now(),
     })),
@@ -81,6 +118,8 @@ const fields = {
   preset: ["id","tenant","server","account","preset","password"],
   stop: [],
   resume: ["password"],
+  report_credential: ["installation","readToken","password"],
+  report_disconnect: [],
 } as const;
 type Command = keyof typeof fields;
 const command = (value:unknown): value is Command => typeof value === "string" && Object.hasOwn(fields,value);
@@ -109,7 +148,7 @@ export async function loadAISettingsAudit(env:AuthEnv){
 }
 
 /** Writes scoped policy and a redacted audit receipt atomically. No transport, command or provider can call this. */
-export async function changeAISettings(env: AuthEnv, actor: StaffSession, input: unknown) {
+export async function changeAISettings(env: SettingsEnv, actor: StaffSession, input: unknown) {
   if (!await platformSettingsOwner(env,actor)) throw fail(403);
   if (!obj(input) || !command(input.op) || typeof input.revision !== "string") throw fail(400);
   const op = input.op, allowed = new Set(["op","revision",...fields[op]]);
@@ -118,9 +157,22 @@ export async function changeAISettings(env: AuthEnv, actor: StaffSession, input:
   if (policy.revision !== input.revision) throw fail(409);
   const now = Date.now();
   const audit: Record<string, unknown> = { previousRevision: policy.revision };
-  const proof = op==="stop" || op==="revoke" ? null : await passwordProof(env,actor,input.password);
+  const proof = op==="stop" || op==="revoke" || op==="report_disconnect" ? null : await passwordProof(env,actor,input.password);
   let subject = "emergency-switch";
-  if (op==="stop" || op==="resume") {
+  if(op==="report_credential"||op==="report_disconnect"){
+    subject="collector-task-report";
+    if(op==="report_disconnect"){
+      if(policy.reportCredential===null)return false;
+      policy.reportCredential=null;
+    }else{
+      if(!installationID(input.installation)||!readToken(input.readToken))throw fail(400);
+      const root=env.STORAGE_VAULT_ROOT_KEY,origin=await approvedCollectorAITaskOrigin(env);
+      if(!hash(root)||!origin)throw fail(503);
+      const envelope=await encryptMerchant({token:input.readToken},root,Object.values(reportScope(tenant,origin,input.installation)));
+      policy.reportCredential={origin,installation:input.installation,...envelope};
+    }
+    audit.reportCredentialSaved=!!policy.reportCredential;
+  } else if (op==="stop" || op==="resume") {
     if (policy.emergencyStopped === (op==="stop")) return false;
     audit.previousStopped = policy.emergencyStopped;
     policy.emergencyStopped = op==="stop";

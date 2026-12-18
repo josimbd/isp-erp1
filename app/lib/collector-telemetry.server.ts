@@ -107,7 +107,15 @@ export type CollectorAITaskEnv=CollectorTelemetryEnv & {
   COLLECTOR_AI_TASK_REPORT_ENABLED?: string;
   COLLECTOR_AI_TASK_REPORT_TOKEN?: string;
   COLLECTOR_AI_TASK_REPORT_INSTALLATION?: string;
+  COLLECTOR_AI_TASK_REPORT_EXPECTED_ORIGIN?: string;
 };
+
+export async function approvedCollectorAITaskOrigin(env:CollectorAITaskEnv){
+  try{
+    const {url}=await destination(env,"GET");
+    return consoleOrigin(url.origin);
+  }catch{return null;}
+}
 
 /** Owner-only caller. Reuse the approved Collector origin, never a URL or secret from the request. */
 export async function readCollectorAITaskReport(env:CollectorAITaskEnv,fetcher=fetch){
@@ -117,7 +125,8 @@ export async function readCollectorAITaskReport(env:CollectorAITaskEnv,fetcher=f
     typeof installation!=="string"||!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(installation))return null;
   try{
     const {url,routingEnv}=await destination(env,"GET");
-    if(!consoleOrigin(url.origin)||[routingEnv.COLLECTOR_TELEMETRY_READ_TOKEN,routingEnv.COLLECTOR_TELEMETRY_WRITE_TOKEN,
+    if(!consoleOrigin(url.origin)||(env.COLLECTOR_AI_TASK_REPORT_EXPECTED_ORIGIN!==undefined&&
+      env.COLLECTOR_AI_TASK_REPORT_EXPECTED_ORIGIN!==url.origin)||[routingEnv.COLLECTOR_TELEMETRY_READ_TOKEN,routingEnv.COLLECTOR_TELEMETRY_WRITE_TOKEN,
       routingEnv.COLLECTOR_TELEMETRY_STANDBY_READ_TOKEN,routingEnv.COLLECTOR_TELEMETRY_STANDBY_WRITE_TOKEN].includes(token))return null;
     const endpoint=new URL("/ai-operations/tasks",url.origin);
     endpoint.searchParams.set("limit","25");
