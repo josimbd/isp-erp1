@@ -124,3 +124,20 @@ within an invocation. This does not assemble large fragments, provision the
 catalog, certify external provider accounts, or change the canonical guard.
 Local test entrypoints: node scripts/test-storage-backup-native-archive.mjs
 verify; node scripts/test-storage-backup-native-archive.mjs restore-preview.
+
+The separate server-only publication entrypoint accepts one already approved
+target and a set of exact, previously staged encrypted records. It checks the
+entire archive with the restore-preview verifier before claiming or uploading
+anything. The isolated journal pins a run-wide digest (scope, destination,
+revision, manifest and every locator) before the first write. Retries must use
+the original staged bytes and destination. Publication requires verified
+immutable body writes and fresh authenticated readback before manifest upload,
+then a new whole-archive preview from the same target. Missing or uncertain
+evidence holds publication; no automatic failover or destination restore.
+Only the winning claim may consume a quota reservation. A reservation callback
+may return false only for definite denial without any consumed reservation;
+an error or unknown reservation outcome leaves the claim held.
+Publication verification is a point-in-time readback, not a cross-object
+transaction or authorization to restore. Its returned catalog is not a durable
+whole-archive completion attestation. No scheduler or UI invokes this helper.
+The `publish` test uses a local SQLite journal and simulated provider HTTP.

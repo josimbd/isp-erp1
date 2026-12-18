@@ -173,6 +173,7 @@ node scripts/test-storage-backup-handoff.mjs readback
 node scripts/test-storage-backup-native-mirror.mjs
 node scripts/test-storage-backup-native-archive.mjs verify
 node scripts/test-storage-backup-native-archive.mjs restore-preview
+node scripts/test-storage-backup-native-archive.mjs publish
 node scripts/test-installation-recovery.mjs backup
 node scripts/test-installation-recovery.mjs restore
 # Cloudflare Ubuntu 24.04 has no root access and omits Chromium shared libraries.

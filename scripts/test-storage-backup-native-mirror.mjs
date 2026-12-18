@@ -75,6 +75,26 @@ function target(resource,failureDomain,{lost=false,allowed=true,tampered=false,k
  const run=()=>mirrorNativeBackupChunk(binding,tenant,source,record,[late.mirror]);
  await Promise.all([run(),run(),run()]);
  assert.equal(late.attempts(),1);
+ assert.equal(late.reservations(),1,"only one concurrent claim may consume quota");
  assert.equal((await run())[0].state,"verified");
+}
+{
+ const {binding}=journal();
+ const target1=target("deferred","external-domain",{allowed:false});
+ const run=()=>mirrorNativeBackupChunk(binding,tenant,source,record,[target1.mirror]);
+ assert.equal((await run())[0].state,"deferred");
+ target1.mirror.reserveWrite=async()=>true;
+ assert.equal((await run())[0].state,"verified","definite no-cost, no-write quota denial can be retried");
+}
+{
+ const {binding}=journal();
+ const target1=target("quota-unknown","external-domain");
+ let reservations=0;
+ target1.mirror.reserveWrite=async()=>{reservations++;throw Error("unknown quota outcome");};
+ const run=()=>mirrorNativeBackupChunk(binding,tenant,source,record,[target1.mirror]);
+ assert.equal((await run())[0].state,"held");
+ assert.equal((await run())[0].state,"held");
+ assert.equal(reservations,1);
+ assert.equal(target1.attempts(),0);
 }
 console.log("PASS native mirror checkpoint: isolated SQLite and sealed fixture, independent immutable destinations, single dispatch, quota and tenant fencing, positive readback only; no live storage used.");

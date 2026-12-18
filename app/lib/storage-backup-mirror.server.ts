@@ -10,7 +10,8 @@ export type ApprovedNativeMirror = {
   failureDomain: string;
   revision: string;
   adapter: Pick<NativeStorageAdapter, "kind" | "put" | "readVerified">;
-  /** Consume a reservation using independently verified quota/permissions; never override a rejection. */
+  /** Reserve checked quota exactly once per claimed attempt. False must mean
+   * definite denial with no reservation or provider write; throw on uncertainty. */
   reserveWrite(encryptedBytes: number): Promise<boolean>;
 };
 type SourceIdentity = { resource: string; failureDomain: string };
@@ -23,19 +24,21 @@ const supported = new Set(["s3_compatible", "supabase_storage", "firebase_firest
 const MAX_MIRRORS = 3;
 const MAX_WIRE_BYTES = 256 * 1024;
 
-/**
- * Mirror one previously authenticated and sealed backup chunk. The caller stages
- * it once and retains it until all destinations verify. Pass only the assigned
- * isolated archive outbox, never the ERP database. This does not certify an
- * entire archive, promote a replica, or authorize a restore.
- */
-export async function mirrorNativeBackupChunk(
-  journal: D1Database,
+/** Pin a reviewed immutable plan in the isolated metadata-only journal. */
+export async function pinNativeMirrorPlan(journal: D1Database, tenant: string, id: string, plan: string) {
+  if (!safeId(tenant) || !safeId(id) || !digest(plan)) throw new Error("Invalid backup mirror plan identity");
+  if (!await canWriteD1Telemetry(journal)) throw new Error("Backup mirror journal exceeds its storage guard");
+  const pinned = await journal.prepare(`INSERT INTO storage_mirror_plan_v1(tenant_id,record_id,plan_digest)
+    VALUES (?,?,?) ON CONFLICT(tenant_id,record_id) DO NOTHING`).bind(tenant, id, plan).run();
+  if (!pinned.success || (await journal.prepare("SELECT plan_digest FROM storage_mirror_plan_v1 WHERE tenant_id=? AND record_id=?")
+    .bind(tenant, id).first<string>("plan_digest")) !== plan) throw new Error("Backup mirror plan does not match its pinned receipt");
+}
+
+/** Check a staged wire envelope and scope before any plan or provider access. */
+export async function validateNativeMirrorRecord(
   installationTenant: string,
-  source: SourceIdentity,
   record: StorageRecord,
-  mirrors: readonly ApprovedNativeMirror[],
-): Promise<Result[]> {
+) {
   const { tenant, family, id, createdAt, expiresAt, digest: wireDigest, wire } = record;
   const locator: StorageRecordLocator = { tenant, family, id, createdAt, expiresAt, digest: wireDigest };
   if (!safeId(installationTenant) || tenant !== installationTenant || !safeId(id) ||
@@ -58,6 +61,10 @@ export async function mirrorNativeBackupChunk(
       Object.entries({ tenant, family, id, createdAt, expiresAt }).some(([key, value]) => sealed[key] !== value)) {
     throw new Error("Invalid encrypted backup mirror envelope");
   }
+  return { locator, bytes };
+}
+
+export function approveNativeMirrorTargets(source: SourceIdentity, mirrors: readonly ApprovedNativeMirror[]) {
   if (!safeId(source.resource) || !safeId(source.failureDomain) || !mirrors.length || mirrors.length > MAX_MIRRORS) {
     throw new Error("Invalid backup mirror plan");
   }
@@ -72,15 +79,30 @@ export async function mirrorNativeBackupChunk(
     resources.add(target.resource);
     domains.add(target.failureDomain);
   }
+  return targets;
+}
+
+/**
+ * Mirror one previously authenticated and sealed backup chunk. The caller stages
+ * it once and retains it until all destinations verify. Pass only the assigned
+ * isolated archive outbox, never the ERP database. This does not certify an
+ * entire archive, promote a replica, or authorize a restore.
+ */
+export async function mirrorNativeBackupChunk(
+  journal: D1Database,
+  installationTenant: string,
+  source: SourceIdentity,
+  record: StorageRecord,
+  mirrors: readonly ApprovedNativeMirror[],
+): Promise<Result[]> {
+  const { locator, bytes } = await validateNativeMirrorRecord(installationTenant, record);
+  const { tenant, id, digest: wireDigest, wire } = record;
+  const targets = approveNativeMirrorTargets(source, mirrors);
   const plan = await sha256(JSON.stringify(["backup-mirror-chunk-v1", locator, source.resource, source.failureDomain,
     targets.map(v => [v.resource, v.failureDomain, v.revision, v.adapter.kind])]));
-  if (!await canWriteD1Telemetry(journal)) throw new Error("Backup mirror journal exceeds its storage guard");
   // Fail closed before sending anything if the schema is missing, the DB is
   // unavailable, or another worker already persisted a different reviewed plan.
-  const pinned = await journal.prepare(`INSERT INTO storage_mirror_plan_v1(tenant_id,record_id,plan_digest)
-    VALUES (?,?,?) ON CONFLICT(tenant_id,record_id) DO NOTHING`).bind(tenant, id, plan).run();
-  if (!pinned.success || (await journal.prepare("SELECT plan_digest FROM storage_mirror_plan_v1 WHERE tenant_id=? AND record_id=?")
-    .bind(tenant, id).first<string>("plan_digest")) !== plan) throw new Error("Backup mirror plan does not match its pinned receipt");
+  await pinNativeMirrorPlan(journal, tenant, id, plan);
 
   async function settle(target: ApprovedNativeMirror): Promise<MirrorState> {
     try {
@@ -110,7 +132,7 @@ export async function mirrorNativeBackupChunk(
       state = "verified"; // Previously persisted evidence, not a fresh availability check.
     } else if (prior === "held") {
       state = await settle(target); // Only exact positive readback, never a second write.
-    } else if (!await canWriteD1Telemetry(journal) || !await target.reserveWrite(bytes).catch(() => false)) {
+    } else if (!await canWriteD1Telemetry(journal)) {
       state = "deferred";
     } else {
       const claim = await journal.prepare(`INSERT INTO storage_mirror_target_v1(tenant_id,record_id,plan_digest,resource,state)
@@ -119,13 +141,24 @@ export async function mirrorNativeBackupChunk(
       state = "held";
       if (claim.success && claim.meta.changes === 1) {
         try {
-          const sent = await target.adapter.put(record);
-          if (sent.state === "verified" && sent.key === storageRecordObjectKey(locator) && sent.digest === wireDigest) {
-            state = await settle(target);
+          const reserved = await target.reserveWrite(bytes);
+          if (reserved === false) {
+            // The only removable claim is our provisional, unspent denial.
+            // Leave verified receipts (including concurrent readback) intact.
+            const released = await journal.prepare(`DELETE FROM storage_mirror_target_v1
+              WHERE tenant_id=? AND record_id=? AND plan_digest=? AND resource=? AND state='held'`)
+              .bind(tenant, id, plan, target.resource).run();
+            if (released.success && released.meta.changes === 1) state = "deferred";
+            else if (await receipt(target) === "verified") state = "verified";
+          } else if (reserved === true) {
+            const sent = await target.adapter.put(record);
+            if (sent.state === "verified" && sent.key === storageRecordObjectKey(locator) && sent.digest === wireDigest) {
+              state = await settle(target);
+            }
           }
         } catch {
-          // Even a timeout may have written the object. Never write again for
-          // this destination. Another independently planned mirror may proceed.
+          // An error may have consumed quota or written the object. Preserve
+          // the claim; retry may verify exact bytes but never reserve or write again.
         }
       }
     }

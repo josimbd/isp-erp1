@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
 import { build } from "esbuild";
 const { outputFiles }=await build({
  stdin:{resolveDir:process.cwd(),contents:`
-  export {inspectNativeBackupArchiveMirror} from "./app/lib/storage-backup-archive.server";
+  export {inspectNativeBackupArchiveMirror,publishNativeBackupArchiveMirror} from "./app/lib/storage-backup-archive.server";
   export {stageNativeBackupChunk,nativeBackupChunkLocator} from "./app/lib/storage-backup-handoff.server";
   export {createNativeStorageAdapter,storageRecordObjectKey} from "./app/lib/storage-provider-native.server.mjs";
   export {writeVerifiedBackupChunk} from "./workers/lib/backup-crypto";
@@ -17,7 +19,7 @@ const tenantId="fixture-tenant";
 const sourceIdentity={resource:"fixture-source",failureDomain:"fixture-source-domain"};
 const ids=["11111111-1111-4111-8111-111111111111","22222222-2222-4222-8222-222222222222"];
 async function syntheticTarget(ref,index){
- const providerStore=new Map(), calls=[], metrics={puts:0};
+ const providerStore=new Map(), calls=[], metrics={puts:0,denyRead:new Set(),loseReply:new Set()};
  const adapter=await m.createNativeStorageAdapter({
   id:ids[index],kind:"supabase_storage",accountRef:ref,resourceRef:"fixture-private",
  },{token:"t".repeat(32)},tenantId,async (url,opts={})=>{
@@ -31,11 +33,25 @@ async function syntheticTarget(ref,index){
    assert.equal(new Headers(opts.headers).get("x-upsert"),"false");
    assert.ok(!providerStore.has(nativeKey));
    providerStore.set(nativeKey,opts.body);
+   if(metrics.loseReply.has(nativeKey))throw Error("fixture lost upload receipt");
    return Response.json({Key:nativeKey});
   }
+  if(metrics.denyRead.has(nativeKey))return new Response(null,{status:404});
   return providerStore.has(nativeKey)?new Response(providerStore.get(nativeKey)):new Response(null,{status:404});
  });
- return {adapter,resource:ref,failureDomain:ref+"-domain",revision:"rev-1",providerStore,calls,metrics};
+ return {adapter,resource:ref,failureDomain:ref+"-domain",revision:"rev-1",providerStore,calls,metrics,async reserveWrite(){return true;}};
+}
+
+function journal(){
+ const db=new DatabaseSync(":memory:");
+ db.exec(readFileSync("migrations/2026-12-19-backup-mirror-receipts.sql","utf8"));
+ const prepare=(sql,bindings=[])=>({
+  bind(...next){return prepare(sql,next)},
+  async all(){return {success:true,results:db.prepare(sql).all(...bindings),meta:{size_after:4096}}},
+  async first(field){const row=db.prepare(sql).get(...bindings);return field?row?.[field]??null:row??null},
+  async run(){return {success:true,meta:{changes:db.prepare(sql).run(...bindings).changes}}},
+ });
+ return {db,binding:{prepare}};
 }
 
 async function fixture(runId,pageOffset=0){
@@ -67,7 +83,7 @@ async function fixture(runId,pageOffset=0){
 }
 
 const mode=process.argv[2];
-assert.ok(["verify","restore-preview"].includes(mode));
+assert.ok(["verify","restore-preview","publish"].includes(mode));
 const a=await syntheticTarget("fixture-primary",0), b=await syntheticTarget("fixture-mirror",1);
 const f=await fixture("run_fixture");
 if(mode==="verify"){
@@ -94,7 +110,7 @@ if(mode==="verify"){
  await assert.rejects(f.inspect(a,"verify"),/integrity/);
  assert.equal(a.metrics.puts+b.metrics.puts,writes);
  console.log("PASS native whole archive: scoped manifest and exact objects on one approved mirror; partial, mixed, tampered, foreign, and moved mirrors rejected; no verification writes.");
-}else{
+}else if(mode==="restore-preview"){
  for(const item of f.stages)await b.adapter.put(item.record);
  b.calls.length=0;
  assert.deepEqual(await f.inspect(b,"preview"),{status:"preview_verified",verifiedTables:1,verifiedRows:1,
@@ -107,4 +123,64 @@ if(mode==="verify"){
  await assert.rejects(invalid.inspect(b,"preview"),/sequence incomplete/);
  assert.equal(b.metrics.puts,writes);
  console.log("PASS native restore preview: authenticated mirrored D1 pages and document chunk check, rejects cryptographically intact but unrestorable page graph; no destination writes.");
+}else{
+ const {db,binding}=journal();
+ const emit=(target=a,manifest=f.stages[0],chunks=f.stages.slice(1),scope=f.scope)=>
+  m.publishNativeBackupArchiveMirror(binding,tenantId,scope,archiveRoot,transportRoot,target,sourceIdentity,manifest,chunks);
+ const [manifestKey,pageKey,documentKey]=f.stages.map(entry=>m.storageRecordObjectKey(entry.locator));
+ await assert.rejects(emit(a,f.stages[0],[f.stages[1]]),/authenticated manifest/);
+ await assert.rejects(emit(a,f.stages[0],f.stages.slice(1),{...f.scope,tenantId:"another-tenant"}),/approved pinned/);
+ await assert.rejects(emit({...a,adapter:{...a.adapter,kind:"cloudflare_r2"}}),/immutable writes/);
+ const invalid=await fixture("run_invalid",1);
+ await assert.rejects(m.publishNativeBackupArchiveMirror(binding,tenantId,invalid.scope,archiveRoot,transportRoot,b,
+  sourceIdentity,invalid.stages[0],invalid.stages.slice(1)),/sequence incomplete/);
+ assert.equal(a.metrics.puts+b.metrics.puts,0);
+ assert.equal(a.calls.length+b.calls.length,0,"preflight rejection never contacts provider");
+ assert.equal(db.prepare("SELECT count(*) AS n FROM storage_mirror_plan_v1").get().n,0);
+ a.metrics.loseReply.add(documentKey);
+ a.metrics.denyRead.add(documentKey);
+ assert.deepEqual(await emit(),{status:"publication_not_verified",phase:"chunks",destinationRestored:false});
+ assert.deepEqual([...a.providerStore.keys()],[pageKey,documentKey]);
+ assert.equal(a.metrics.puts,2);
+ // Recover an ambiguous immutable write only via readback. The older
+ // positive page receipt cannot publish a manifest while page reads fail.
+ a.metrics.denyRead.delete(documentKey);
+ a.metrics.denyRead.add(pageKey);
+ assert.deepEqual(await emit(),{status:"publication_not_verified",phase:"chunk-readback",destinationRestored:false});
+ assert.equal(a.metrics.puts,2);
+ a.metrics.denyRead.clear();
+ const result=await emit();
+ assert.equal(result.status,"publication_verified");
+ assert.deepEqual([...a.providerStore.keys()],[pageKey,documentKey,manifestKey]);
+ assert.deepEqual(await f.inspect(a,"preview",result.catalog),{status:"preview_verified",verifiedTables:1,verifiedRows:1,
+  verifiedDocumentChunks:1,destinationWritten:false,verifiedChunks:2});
+ assert.equal((await emit()).status,"publication_verified");
+ const reordered=f.stages.slice(1).reverse().map(entry=>({
+  record:entry.record, receipt:Object.fromEntries(Object.entries(entry.receipt).reverse()),
+ }));
+ assert.equal((await emit(a,f.stages[0],reordered,{runId:f.scope.runId,installationId:f.scope.installationId,tenantId})).status,
+  "publication_verified","equivalent reconstructed input matches its plan");
+ assert.equal(a.metrics.puts,3,"same exact plan replay never overwrites the body or manifest");
+ await assert.rejects(emit(b),/pinned receipt/);
+ // The same original archive can be sealed again, but the new randomized
+ // export wire is not the exact checkpoint and cannot replace the pinned run.
+ const resealed=await fixture("run_fixture");
+ await assert.rejects(emit(a,resealed.stages[0],resealed.stages.slice(1)),/pinned receipt/);
+ assert.equal(a.metrics.puts,3);
+ assert.equal(b.metrics.puts,0,"a held or published archive cannot switch destinations");
+ const concurrent=await fixture("run_concurrent");
+ const second=()=>m.publishNativeBackupArchiveMirror(binding,tenantId,concurrent.scope,archiveRoot,transportRoot,
+  b,sourceIdentity,concurrent.stages[0],concurrent.stages.slice(1));
+ const secondManifestKey=m.storageRecordObjectKey(concurrent.stages[0].locator);
+ b.metrics.loseReply.add(secondManifestKey);
+ b.metrics.denyRead.add(secondManifestKey);
+ const concurrentResults=await Promise.all([second(),second(),second()]);
+ assert.ok(concurrentResults.some(r=>r.phase==="manifest"),"a missing manifest receipt is not publication proof");
+ assert.ok(concurrentResults.every(r=>r.status==="publication_not_verified"));
+ assert.equal(b.metrics.puts,3,"concurrent invocations share a single claim per object");
+ assert.equal([...b.providerStore.keys()].at(-1),secondManifestKey);
+ b.metrics.denyRead.clear();
+ assert.equal((await second()).status,"publication_verified");
+ assert.equal(b.metrics.puts,3,"uncertain manifest is verified by readback, never re-uploaded");
+ console.log("PASS bounded native archive publication: local preflight, one pinned immutable destination, positive retry readback, manifest last, final preview, no destination restore.");
 }

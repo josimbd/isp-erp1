@@ -2,9 +2,9 @@ import type { BackupObjectReceipt } from "../../workers/lib/backup-crypto";
 import { readAuthenticatedBackupChunk } from "../../workers/lib/backup-crypto";
 import { openScopedArchive, type BackupArchiveScope } from "../../workers/lib/backup-manifest";
 import { previewScopedBackupRestore } from "../../workers/lib/backup-restore-isolated";
-import { readNativeBackupChunk } from "./storage-backup-handoff.server";
-import type { ApprovedNativeMirror } from "./storage-backup-mirror.server";
-import type { StorageRecordLocator } from "./storage-provider-native.server.mjs";
+import { nativeBackupChunkLocator, readNativeBackupChunk } from "./storage-backup-handoff.server";
+import { approveNativeMirrorTargets, mirrorNativeBackupChunk, pinNativeMirrorPlan, validateNativeMirrorRecord, type ApprovedNativeMirror } from "./storage-backup-mirror.server";
+import { sha256, type StorageRecord, type StorageRecordLocator } from "./storage-provider-native.server.mjs";
 
 type Target = Pick<ApprovedNativeMirror, "resource" | "failureDomain" | "revision"> & {
   adapter: Pick<ApprovedNativeMirror["adapter"], "kind" | "readVerified">;
@@ -22,10 +22,97 @@ type PinnedCatalog = {
 };
 const maxChunks = 6;
 const safeId = (value: unknown) => typeof value === "string" && /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(value);
+type StagedEntry = { receipt: BackupObjectReceipt; record: StorageRecord };
 
 function sameReceipt(a: BackupObjectReceipt, b: BackupObjectReceipt) {
   return a.key === b.key && a.format === b.format && a.sha256 === b.sha256 &&
     a.plaintextBytes === b.plaintextBytes && a.ciphertextBytes === b.ciphertextBytes;
+}
+
+/**
+ * Publish a small, already staged archive on one pinned, admitted mirror.
+ * The server owns the immutable inputs and journal. Never stage a fresh
+ * randomized envelope for a retry, accept a destination from form input,
+ * or substitute a different mirror on a hold. No restore is authorized.
+ */
+export async function publishNativeBackupArchiveMirror(
+  journal: D1Database, installationTenant: string, scope: BackupArchiveScope,
+  archiveRoot: string, transportRoot: string, target: ApprovedNativeMirror,
+  source: PinnedCatalog["source"], manifest: StagedEntry, chunks: readonly StagedEntry[],
+) {
+  if (!Array.isArray(chunks) || !chunks.length || chunks.length > maxChunks) {
+    throw new Error("Invalid bounded archive plan");
+  }
+  // Hold a stable value snapshot across awaits (including credentials/quota
+  // callbacks). Avoid a mutable caller changing the inspected records or scope.
+  const boundScope = { ...scope };
+  const boundSource = { ...source };
+  const boundTarget = { ...target, reserveWrite: target.reserveWrite.bind(target), adapter: {
+    kind: target.adapter.kind, put: target.adapter.put.bind(target.adapter),
+    readVerified: target.adapter.readVerified.bind(target.adapter),
+  } };
+  const staged = [...chunks, manifest].map(({ receipt, record }) => ({
+    receipt: { ...receipt }, record: { ...record }, locator: nativeBackupChunkLocator(record),
+  }));
+  const end = staged[staged.length - 1];
+  const body = staged.slice(0, -1).sort((a, b) => a.receipt.key < b.receipt.key ? -1 : a.receipt.key === b.receipt.key ? 0 : 1);
+  const records = new Map(staged.map(entry => [entry.locator.id, entry.record]));
+  const catalog: PinnedCatalog = {
+    scope: boundScope, source: boundSource, resource: boundTarget.resource, failureDomain: boundTarget.failureDomain,
+    revision: boundTarget.revision, kind: boundTarget.adapter.kind,
+    manifest: { receipt: end.receipt, locator: end.locator },
+    chunks: body.map(({ receipt, locator }) => ({ receipt, locator })),
+  };
+  // Prove complete, restorable archive shape from staged encrypted records
+  // before any journal claim or provider I/O.
+  await inspectNativeBackupArchiveMirror(installationTenant, boundScope, archiveRoot, transportRoot, {
+    ...boundTarget, adapter: { kind: boundTarget.adapter.kind, async readVerified(locator) {
+      return records.get(locator.id) ?? null;
+    } },
+  }, catalog, "preview");
+  approveNativeMirrorTargets(boundSource, [boundTarget]);
+  for (const entry of staged) await validateNativeMirrorRecord(installationTenant, entry.record);
+  // Pin the whole run separately from individual objects. Even a newly
+  // authenticated but changed manifest, destination or randomized reseal
+  // cannot replace the previously staged attempt under the same run ID.
+  const runKey = "archive-publication-" + await sha256(JSON.stringify([
+    boundScope.tenantId, boundScope.installationId, boundScope.runId,
+  ]));
+  const planEntry = ({ receipt, locator }: Entry) => [
+    receipt.key, receipt.format, receipt.sha256, receipt.plaintextBytes, receipt.ciphertextBytes,
+    locator.id, locator.tenant, locator.family, locator.digest, locator.createdAt, locator.expiresAt,
+  ];
+  const plan = await sha256(JSON.stringify(["backup-archive-publication-v1",
+    boundSource.resource, boundSource.failureDomain, boundTarget.resource, boundTarget.failureDomain,
+    boundTarget.revision, boundTarget.adapter.kind, planEntry(end), body.map(planEntry),
+  ]));
+  await pinNativeMirrorPlan(journal, installationTenant, runKey, plan);
+  const pending = (phase: "chunks" | "chunk-readback" | "manifest" | "archive-readback") =>
+    ({ status: "publication_not_verified" as const, phase, destinationRestored: false as const });
+
+  // Prior success in the journal alone is insufficient. Freshly and
+  // independently authenticate every body object before publishing manifest.
+  for (const entry of body) {
+    const [receipt] = await mirrorNativeBackupChunk(journal, installationTenant, boundSource, entry.record, [boundTarget]);
+    if (receipt?.state !== "verified") return pending("chunks");
+  }
+  for (const entry of body) {
+    try {
+      const packed = await readNativeBackupChunk(boundTarget.adapter, boundScope, transportRoot, entry.receipt, entry.locator);
+      if (!packed) return pending("chunk-readback");
+      packed.fill(0);
+    } catch {
+      return pending("chunk-readback");
+    }
+  }
+  const [manifestReceipt] = await mirrorNativeBackupChunk(journal, installationTenant, boundSource, end.record, [boundTarget]);
+  if (manifestReceipt?.state !== "verified") return pending("manifest");
+  try {
+    await inspectNativeBackupArchiveMirror(installationTenant, boundScope, archiveRoot, transportRoot, boundTarget, catalog, "preview");
+  } catch {
+    return pending("archive-readback");
+  }
+  return { status: "publication_verified" as const, catalog, destinationRestored: false as const };
 }
 
 /**
