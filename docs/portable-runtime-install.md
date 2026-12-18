@@ -210,3 +210,26 @@ data is changed. This is for a separate authorized receiver host, not a promise
 that a Windows/WSL node can host the receiver or that any real BTRC datagram
 has been delivered. Real connection and retention checks are Awaiting Account /
 Live Verification.
+
+### Offline activation transaction and recovery contract
+
+`tools/portable-installer/update-transaction.py` is an internal transaction
+engine, not an installer command. It was exercised locally with a private
+temporary state directory and real synthetic health subprocesses. It uses a
+single-writer lock and an fsync-backed pending record before changing the
+active image selection. Failed readiness automatically points back to the
+previous image and verifies it through the same trusted adapter. If the process
+dies mid-switch, `recover()` conservatively restores the exact previously
+recorded image; if that image is not healthy or a different image appeared,
+recovery remains pending instead of overwriting unknown state or reporting
+success. No user or app data is touched.
+
+A future production-capable adapter must exclusively own its protected state
+directory and query the exact immutable image/readiness with a monotonic
+deadline. It must fence the unhealthy/previous writers and prove data
+compatibility and user traffic before adoption. The existing start path does
+not yet consume this selection journal, collect its signed admission evidence
+on every transition, or call recovery at boot. Do not use this module to change
+an existing host; sandbox qualification does not prove production activation,
+automatic service reboot recovery, rollback of data migrations or zero
+downtime.
