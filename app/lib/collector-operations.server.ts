@@ -632,14 +632,26 @@ export function hostInstaller(os: string | null = null) {
     },
   });
 }
-function nodeMetrics(metrics:unknown,version:unknown){
+function nodeCapacity(value:unknown){
+  if(!value||typeof value!=="object"||Array.isArray(value))return null;
+  const wire=value as Record<string,unknown>, valid: Record<string,number>={};
+  for(const prefix of ["ram","root_disk"]){
+    const total=wire[prefix+"_total_bytes"],used=wire[prefix+"_used_bytes"];
+    if(typeof total==="number"&&typeof used==="number"&&Number.isSafeInteger(total)&&Number.isSafeInteger(used)&&total>0&&used>=0&&used<=total){
+      valid[prefix+"_total_bytes"]=total;valid[prefix+"_used_bytes"]=used;
+    }
+  }
+  return Object.keys(valid).length?valid:null;
+}
+function nodeMetrics(metrics:unknown,version:unknown,resources:unknown){
   const fields=metrics&&typeof metrics==="object"&&!Array.isArray(metrics)?metrics:{};
   const {platform,...measurements}=fields as {platform?:{name?:unknown;version?:unknown}};
   const sensors=readMetrics(measurements);
   const identity=platform&&typeof platform.name==="string"&&/^[a-zA-Z0-9 ._-]{1,48}$/.test(platform.name)&&
     typeof platform.version==="string"&&/^[a-zA-Z0-9 ._-]{1,48}$/.test(platform.version)
     ?{name:platform.name,version:platform.version}:null;
-  return {...sensors,...(identity?{platform:identity}:{}),...(typeof version==="string"&&/^[a-f0-9]{64}$/.test(version)?{agent_version:version}:{})};
+  const capacity=nodeCapacity(resources);
+  return {...sensors,...(capacity?{resource_capacity:capacity}:{}),...(identity?{platform:identity}:{}),...(typeof version==="string"&&/^[a-f0-9]{64}$/.test(version)?{agent_version:version}:{})};
 }
 export async function hostMachine(request: Request, env: Env) {
   const tenant = await installationTenant(env),
@@ -726,7 +738,7 @@ export async function hostMachine(request: Request, env: Env) {
       WHERE tenant_id=? AND id=? AND token_hash=? AND enabled=1
       AND (last_seen_at IS NULL OR last_seen_at<=datetime('now','-1 minute'))`,
       )
-      .bind(JSON.stringify(nodeMetrics(b.metrics,b.version)), tenant, b.node, digest)
+      .bind(JSON.stringify(nodeMetrics(b.metrics,b.version,b.resource_capacity)), tenant, b.node, digest)
       .run();
     return reply({ accepted: true });
   }
@@ -784,7 +796,7 @@ export async function hostMachine(request: Request, env: Env) {
       .prepare(
         "UPDATE collector_hosts SET capabilities=?,targets=?,metrics=?,last_seen_at=CURRENT_TIMESTAMP WHERE tenant_id=? AND id=? AND enabled=1 AND token_hash=? AND (last_seen_at IS NULL OR last_seen_at<datetime('now','-1 minute') OR capabilities<>? OR targets<>?)",
       )
-      .bind(caps, targets, JSON.stringify(nodeMetrics(b.metrics,b.version)), tenant, b.node, digest, caps, targets),
+      .bind(caps, targets, JSON.stringify(nodeMetrics(b.metrics,b.version,b.resource_capacity)), tenant, b.node, digest, caps, targets),
     db
       .prepare(
         "UPDATE collector_host_actions SET status='expired' WHERE tenant_id=? AND node_id=? AND status IN ('pending','claimed') AND expires_ms<=?",

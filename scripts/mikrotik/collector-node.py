@@ -422,7 +422,7 @@ def run_claim(job, policy, state, submit):
     def report_health():
         while not stopped.wait(60):
             try:
-                submit({"op": "heartbeat", "metrics": host_metrics(), "version": agent_version()})
+                submit({"op": "heartbeat", **host_observation(), "version": agent_version()})
             except (OSError, ValueError, http.client.HTTPException):
                 continue
 
@@ -449,8 +449,8 @@ def forward_release_events(state, submit):
             atomic(cursor,str(seq).encode(),0o600)
 
 
-def host_metrics():
-    metrics = host_health()
+def host_metrics(capacity=None):
+    metrics = host_health(capacity=capacity)
     try:
         release = platform.freedesktop_os_release()
     except (AttributeError, OSError):
@@ -458,6 +458,14 @@ def host_metrics():
     metrics["platform"] = {"name": release.get("NAME", platform.system()),
                            "version": release.get("VERSION_ID", platform.release())}
     return metrics
+
+
+def host_observation():
+    # Appended rather than changing the legacy metrics keys; old ERP versions
+    # can still consume the unchanged CPU/RAM/disk percentage heartbeat.
+    capacity = {}
+    metrics = host_metrics(capacity)
+    return {"metrics": metrics, **({"resource_capacity": capacity} if capacity else {})}
 
 
 def agent_version():
@@ -480,7 +488,7 @@ def cycle(cfg,state):
         else:
             submit(saved)
             receipt.unlink()
-    job=submit({"op":"poll","capabilities":available(policy),"targets":installed_targets(policy),"metrics":host_metrics(),"version":agent_version()}).get("job")
+    job=submit({"op":"poll","capabilities":available(policy),"targets":installed_targets(policy),**host_observation(),"version":agent_version()}).get("job")
     if not job:
         return
     if job["expires_ms"]<=int(time.time()*1000):

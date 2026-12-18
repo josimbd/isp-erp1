@@ -4,7 +4,7 @@ import shutil
 import time
 
 
-def host_health(proc=Path("/proc"), disk_root="/", pause=time.sleep, disk=shutil.disk_usage):
+def host_health(proc=Path("/proc"), disk_root="/", pause=time.sleep, disk=shutil.disk_usage, capacity=None):
     """Report only measured host counters. An unavailable sensor stays absent."""
     def cpu():
         with (proc / "stat").open(encoding="ascii") as handle:
@@ -35,12 +35,16 @@ def host_health(proc=Path("/proc"), disk_root="/", pause=time.sleep, disk=shutil
         total, available = memory["MemTotal:"], memory["MemAvailable:"]
         if total > 0 and 0 <= available <= total:
             metrics["ram_percent"] = round(100 * (total - available) / total, 1)
+            if capacity is not None and total * 1024 <= (1 << 53) - 1:
+                capacity.update(ram_total_bytes=total * 1024, ram_used_bytes=(total - available) * 1024)
     except (OSError, KeyError, ValueError):
         pass
     try:
         usage = disk(disk_root)
         if usage.total > 0 and 0 <= usage.used <= usage.total:
             metrics["disk_percent"] = round(100 * usage.used / usage.total, 1)
+            if capacity is not None and usage.total <= (1 << 53) - 1:
+                capacity.update(root_disk_total_bytes=usage.total, root_disk_used_bytes=usage.used)
     except OSError:
         pass
     try:

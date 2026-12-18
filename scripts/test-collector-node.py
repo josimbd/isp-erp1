@@ -192,7 +192,10 @@ class HostTests(unittest.TestCase):
             (root/"uptime").write_text("400.71 2.55")
             def advance(_):
                 (root/"stat").write_text("cpu 12 0 0 98 0 0 0 0 1000 500\n")
-            result=sensors.host_health(root,pause=advance,disk=lambda _:usage(100,0))
+            capacity={}
+            result=sensors.host_health(root,pause=advance,disk=lambda _:usage(100,0),capacity=capacity)
+            self.assertEqual(capacity,{"ram_total_bytes":1024000,"ram_used_bytes":409600,
+                                       "root_disk_total_bytes":100,"root_disk_used_bytes":0})
             self.assertEqual(result,{"cpu_percent":20.0,"disk_percent":0.0,"ram_percent":40.0,"uptime_seconds":400})
             for p in root.iterdir():p.unlink()
             self.assertEqual(sensors.host_health(root,disk=lambda _:usage(0,0)),{})

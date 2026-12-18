@@ -193,7 +193,11 @@ async function call(fn, body, bearer, otherHeaders = {}) {
   assert.equal((await admin({ ...ping, op: "restart", target: "chr", phase: "challenge" })).status, 409);
   assert.equal((await confirm(ping, await begin(ping))).status, 200);
   sql.exec("UPDATE collector_hosts SET last_seen_at=datetime('now','-5 minutes')");
-  assert.equal((await machine({ op: "heartbeat", metrics: { cpu_percent: 12.5, platform: { name: "Ubuntu", version: "24.04" } } })).status, 200);
+  assert.equal((await machine({ op: "heartbeat", metrics: { cpu_percent: 12.5, platform: { name: "Ubuntu", version: "24.04" } },
+    resource_capacity: {ram_total_bytes: 8192, ram_used_bytes: 0, root_disk_total_bytes: 100, root_disk_used_bytes: 101, token: "never store"} })).status, 200);
+  const measured = JSON.parse(sql.prepare("SELECT metrics FROM collector_hosts WHERE name=? AND tenant_id=?").get("Node A", tenant).metrics);
+  assert.deepEqual(measured.resource_capacity, {ram_total_bytes: 8192, ram_used_bytes: 0});
+  assert.equal(measured.cpu_percent, 12.5);
   assert.deepEqual(JSON.parse(sql.prepare("SELECT metrics FROM collector_hosts").get().metrics).platform,
     {name:"Ubuntu",version:"24.04"});
   assert.equal(

@@ -48,13 +48,21 @@ export function collectorView(search:URLSearchParams):CollectorView{
 }
 // Record only reported samples in the open, scoped view. A duplicate heartbeat adds no point.
 function CollectorHeartbeatCard({host}:{host:Host}){
- const {t}=useUiLanguage(),health=parsed<Record<string,number>|null>(host.metrics,null);
+ const {t,language}=useUiLanguage(),health=parsed<{cpu_percent?:number;ram_percent?:number;disk_percent?:number;resource_capacity?:Record<string,number>}|null>(host.metrics,null);
+ const capacity=host.online?health?.resource_capacity:undefined;
+ const gib=(n:number)=>new Intl.NumberFormat(language==="bn"?"bn-BD":"en-GB",{maximumFractionDigits:1}).format(n/2**30)+" GiB";
+ const capacities=(["ram","root_disk"] as const).flatMap(key=>{
+   const used=capacity?.[key+"_used_bytes"],total=capacity?.[key+"_total_bytes"];
+   return typeof used==="number"&&typeof total==="number"&&Number.isSafeInteger(used)&&Number.isSafeInteger(total)&&used>=0&&total>0&&used<=total
+     ? [{key,used,total}] : [];
+ });
  const cpu=health?.cpu_percent,ram=health?.ram_percent,stamp=host.last_seen_at;
  const [samples,setSamples]=useState<{at:string;v:number}[]>([]);
  useEffect(()=>{if(!host.online||!stamp||typeof cpu!=="number"||!Number.isFinite(cpu)||cpu<0||cpu>100)return;
   setSamples(old=>old.some(p=>p.at===stamp)?old:[...old,{at:stamp,v:cpu}].sort((a,b)=>a.at.localeCompare(b.at)).slice(-16));
  },[cpu,stamp,host.online]);
  return <div className="cw-host-readings">{([["CPU",cpu],["RAM",ram]] as const).map(([label,v])=><span key={label}>{t(label)} <b>{typeof v==="number"&&Number.isFinite(v)&&v>=0&&v<=100?v+"%":"—"}</b></span>)}
+ {capacities.map(({key,used,total})=><span key={key} data-resource-capacity={key}>{t(key==="ram"?"Host RAM":"Root filesystem")} <b>{gib(used)} / {gib(total)}</b></span>)}
  {host.online&&samples.length>=2&&<svg viewBox="0 0 70 20" width="70" height="20" role="img" aria-label={t("CPU history")}><polyline points={samples.map((v,i)=>(1+i*68/(samples.length-1))+","+(19-v.v*.18)).join(" ")} fill="none" stroke="currentColor" strokeWidth="2"/></svg>}</div>;
 }
 function parsed<T>(value:string|null|undefined,fallback:T):T{try{return value?JSON.parse(value) as T:fallback}catch{return fallback}}
