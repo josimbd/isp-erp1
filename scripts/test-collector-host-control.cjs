@@ -212,6 +212,23 @@ async function call(fn, body, bearer, otherHeaders = {}) {
   assert.equal((await machine(ack)).status, 200);
   assert.equal((await machine(ack)).status, 200);
   assert.equal((await machine({ ...ack, ok: false })).status, 409);
+  const servicePoll = async (targets) => (await (await machine({op:"poll",capabilities:["restart","ping"],targets})).json()).job;
+  assert.equal(await servicePoll(["collector"]), null);
+  const service = {op:"restart",node:id,target:"collector"};
+  assert.equal((await confirm(service,await begin(service))).status,200);
+  assert.equal(await servicePoll(["chr"]),null,"A queued action must wait for the exact offered target");
+  const typed = await servicePoll(["collector"]);
+  assert.equal(typed.target,"collector");
+  assert.equal(typed.operation,"restart");
+  assert.equal((await machine({op:"ack",id:typed.id,lease:typed.lease,ok:true,result:"fixture"})).status,200);
+  assert.equal((await confirm(ping,await begin(ping))).status,200);
+  sql.prepare("UPDATE network_devices SET pop_id=2 WHERE id=1").run();
+  assert.equal(await servicePoll([]),null,"A changed POP invalidates a pending diagnostic lease");
+  sql.prepare("UPDATE network_devices SET pop_id=1 WHERE id=1").run();
+  const samePop=await servicePoll([]);
+  assert.equal(samePop.address,"192.0.2.1");
+  assert.equal((await machine({op:"ack",id:samePop.id,lease:samePop.lease,ok:true,result:"fixture"})).status,200);
+
   const sync = { op: "config-sync" };
   assert.equal((await machine(sync, enrollment)).status, 401);
   const activeConfig = await (await machine(sync)).json();

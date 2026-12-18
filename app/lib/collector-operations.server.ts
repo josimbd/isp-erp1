@@ -804,9 +804,26 @@ export async function hostMachine(request: Request, env: Env) {
       .bind(tenant, b.node, now),
     db
       .prepare(
-        `UPDATE collector_host_actions SET status='claimed',lease=? WHERE tenant_id=? AND node_id=? AND id=(SELECT id FROM collector_host_actions WHERE tenant_id=? AND node_id=? AND status='pending' AND operation IN (SELECT value FROM json_each(?)) AND expires_ms>? ORDER BY created_ms LIMIT 1) AND ${fence} RETURNING id,operation,target,expires_ms`,
+        `UPDATE collector_host_actions SET status='claimed',lease=? WHERE tenant_id=? AND node_id=? AND id=(
+          SELECT a.id FROM collector_host_actions a
+          WHERE a.tenant_id=? AND a.node_id=? AND a.status='pending'
+            AND a.operation IN (SELECT value FROM json_each(?)) AND a.expires_ms>?
+            AND (
+              (a.operation IN ('start','stop','restart') AND a.target IN (SELECT value FROM json_each(?))
+                AND a.target IN (SELECT value FROM json_each(?)))
+              OR (a.operation IN ('instance-create','instance-start','instance-stop','instance-remove')
+                AND a.target IN (SELECT value FROM json_each(?)) AND a.target IN (SELECT value FROM json_each(?)))
+              OR (a.operation IN ('ping','traceroute','port-check') AND EXISTS(
+                SELECT 1 FROM network_devices d WHERE CAST(d.id AS TEXT)=a.target AND d.pop_id=? AND ${diagnosticDevice}))
+              OR (a.target='host' AND a.operation IN ('clean-cache','rotate-logs'))
+              OR (?='owner_standalone' AND a.target='host' AND a.operation IN ('deploy-now','vault-sync','vault-restore-drill'))
+            )
+          ORDER BY a.created_ms,a.id LIMIT 1
+        ) AND ${fence} RETURNING id,operation,target,expires_ms`,
       )
-      .bind(lease, tenant, b.node, tenant, b.node, caps, now, tenant, b.node, digest),
+      .bind(lease, tenant, b.node, tenant, b.node, caps, now,
+        JSON.stringify(nodeServices), targets, JSON.stringify(instanceProfiles), targets,
+        node.pop_id, tenant, tenant, b.node, digest),
   ]);
   const job = claims.results[0];
   if (!job) return reply({ job: null });
