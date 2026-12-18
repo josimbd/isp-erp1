@@ -33,12 +33,18 @@ arguments are passed to the runner. A stale lease is marked BLOCKED and is not
 blindly rerun; repeated requests return the same exact commit/suite receipt
 rather than racing or duplicating it. Retained reports/outputs belong only to
 the private service account. A service start runs at most one task.
+The SQLite store admits at most 128 receipts within a 24 MiB database, reserving
+space for pending reports. It blocks new admissions instead of deleting old
+evidence. `status <sha>` returns metadata and per-test results, not log text;
+`--include-local-logs` shows bounded excerpts in a private operator session.
+The excerpt digest covers exact captured bytes, not a complete log if truncated.
+A worker cannot report PASS unless its own claim was finalized in SQLite.
 
 Still required for full scope: owner/tenant-authorized ERP request and receipt
 access through the existing Collector, approved signed receipt transport,
 Start/Cancel/Retry UI, source admission by an owner-reviewed registry, trace and
 artifact handling for canonical/ARM64/CHR in a disposable credential-free
-sandbox, cross-run storage/retention, and integrated QA. Do not show smoke
+sandbox, long-term evidence archiving, and integrated QA. Do not show smoke
 results as canonical / Oracle results, infer that signed packages exist, or use
 this as a production approval gate. Do not install or run it against live
 systems during development.

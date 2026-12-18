@@ -8,6 +8,7 @@ import tarfile
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 
 ROOT=Path(__file__).resolve().parent.parent
 spec=importlib.util.spec_from_file_location("development_runner",ROOT/"scripts/development-qa/runner.py")
@@ -69,6 +70,41 @@ class DevelopmentQueueTest(unittest.TestCase):
         self.connection.execute("UPDATE jobs SET started=?",(int(time.time())-601,))
         self.assertIsNone(runner.claim(self.connection))
         self.assertEqual(self.connection.execute("SELECT status FROM jobs").fetchone()["status"],"blocked")
+
+    def test_receipt_metadata_is_default_and_excerpt_is_opt_in(self):
+        self.assertEqual(self.enqueue(),"queued")
+        self.assertEqual(runner.run_next(self.connection,self.root,self.root,self.approvals),"passed")
+        result=runner.receipt(self.connection,self.sha)
+        full=runner.receipt(self.connection,self.sha,include_local_logs=True)
+        self.assertEqual(result["status"],"passed")
+        self.assertRegex(result["archive_digest"],r"^[a-f0-9]{64}$")
+        for summary,private in zip(result["checks"],full["checks"],strict=True):
+            self.assertNotIn("stdout",summary)
+            self.assertIn("stdout",private)
+            self.assertRegex(summary["stdout_excerpt_sha256"],r"^[a-f0-9]{64}$")
+        self.assertEqual(runner.receipt(self.connection,"1"*40)["status"],"unknown")
+
+    def test_admission_budget_preserves_existing_receipts(self):
+        with patch.object(runner,"MAX_RECEIPTS",0):
+            with self.assertRaisesRegex(ValueError,"evidence storage"):
+                self.enqueue()
+        with patch.object(runner,"MAX_DATABASE",1):
+            with self.assertRaisesRegex(ValueError,"evidence storage"):
+                self.enqueue()
+        self.assertEqual(self.enqueue(),"queued")
+        with patch.object(runner,"MAX_RECEIPTS",0):
+            self.assertEqual(self.enqueue(),"existing")
+        self.assertEqual(self.connection.execute("SELECT count(*) FROM jobs").fetchone()[0],1)
+
+    def test_cannot_return_pass_after_losing_lease(self):
+        self.assertEqual(self.enqueue(),"queued")
+        def check(name,_):
+            self.connection.execute("UPDATE jobs SET status='blocked' WHERE sha=?",(self.sha,))
+            return {"test":name,"result":"passed","exit":0}
+        with patch.object(runner,"check",side_effect=check):
+            with self.assertRaisesRegex(ValueError,"lease changed"):
+                runner.run_next(self.connection,self.root,self.root,self.approvals)
+        self.assertEqual(runner.receipt(self.connection,self.sha)["status"],"blocked")
 
 if __name__=="__main__":
     unittest.main()

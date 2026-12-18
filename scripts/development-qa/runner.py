@@ -39,6 +39,11 @@ MAX_ARCHIVE = 16 * 1024 * 1024
 MAX_MEMBER = 2 * 1024 * 1024
 MAX_OUTPUT = 32 * 1024
 MAX_QUEUE = 16
+MAX_RECEIPTS = 128
+MAX_DATABASE = 24 * 1024 * 1024
+# JSON can expand a captured byte to six ASCII characters. Reserve space for
+# all queued reports before admitting a new job; never delete existing evidence.
+RECEIPT_RESERVE = len(TESTS) * MAX_OUTPUT * 6 + 64 * 1024
 
 def opaque_branch(value):
     return isinstance(value,str) and REF.fullmatch(value) and all(
@@ -62,6 +67,8 @@ def approved(branch,sha,approval_file=APPROVALS):
 def connect(state):
     conn=sqlite3.connect(state/"queue.sqlite3",isolation_level=None,timeout=3)
     conn.row_factory=sqlite3.Row
+    page_size=conn.execute("PRAGMA page_size").fetchone()[0]
+    conn.execute(f"PRAGMA max_page_count={MAX_DATABASE//page_size}")
     conn.executescript(SCHEMA)
     return conn
 
@@ -75,8 +82,13 @@ def enqueue(conn,branch,sha,approval_file=APPROVALS):
                 raise ValueError("Existing receipt binds a different approval")
             result="existing"
         else:
-            if conn.execute("SELECT count(*) FROM jobs WHERE status IN('queued','running')").fetchone()[0]>=MAX_QUEUE:
+            total,active=conn.execute("SELECT count(*),count(CASE WHEN status IN('queued','running') THEN 1 END) FROM jobs").fetchone()
+            if active>=MAX_QUEUE:
                 raise ValueError("Development QA queue is full")
+            page_count=conn.execute("PRAGMA page_count").fetchone()[0]
+            page_size=conn.execute("PRAGMA page_size").fetchone()[0]
+            if total>=MAX_RECEIPTS or page_count*page_size+(active+1)*RECEIPT_RESERVE>MAX_DATABASE:
+                raise ValueError("Development QA evidence storage needs operator review")
             conn.execute("INSERT INTO jobs(sha,suite,branch,archive_digest,created,status) VALUES (?,?,?,?,?,'queued')",
                          (sha,SUITE,branch,digest,int(time.time())))
             result="queued"
@@ -161,7 +173,23 @@ def check(test, cwd):
         excerpt=log.read(MAX_OUTPUT+1)
     return {"test":test,"result":"passed" if code==0 else "failed","exit":code,
             "duration_ms":round((time.monotonic()-t)*1000),"stdout_truncated":len(excerpt)>MAX_OUTPUT,
+            "stdout_excerpt_sha256":hashlib.sha256(excerpt[:MAX_OUTPUT]).hexdigest(),
             "stdout":excerpt[:MAX_OUTPUT].decode("utf-8","replace")}
+
+def receipt(conn,sha,*,include_local_logs=False):
+    if not SHA.fullmatch(sha):
+        raise ValueError("Invalid exact commit")
+    row=conn.execute("SELECT sha,suite,branch,archive_digest,created,started,finished,status,checks FROM jobs WHERE sha=? AND suite=?",
+                     (sha,SUITE)).fetchone()
+    if row is None:
+        return {"status":"unknown","suite":SUITE}
+    result=dict(row)
+    checks=json.loads(result["checks"]) if result["checks"] is not None else []
+    fields={"test","result","reason","exit","duration_ms","stdout_truncated","stdout_excerpt_sha256"}
+    if include_local_logs:
+        fields.add("stdout")
+    result["checks"]=[{key:value for key,value in item.items() if key in fields} for item in checks]
+    return result
 
 def run_next(conn,state,archive_dir=SOURCES,approval_file=APPROVALS):
     task=claim(conn)
@@ -179,9 +207,14 @@ def run_next(conn,state,archive_dir=SOURCES,approval_file=APPROVALS):
     except (ValueError,OSError,tarfile.TarError,KeyError):
         status="blocked"
         results=[{"result":"blocked","reason":"Approved offline source could not be verified or prepared."}]
-    conn.execute("UPDATE jobs SET status=?,finished=?,checks=? WHERE sha=? AND suite=? AND status='running'",
-                 (status,int(time.time()),json.dumps(results),task["sha"],SUITE))
-    return status
+    saved=conn.execute("""UPDATE jobs SET status=?,finished=?,checks=?
+                    WHERE sha=? AND suite=? AND status='running' AND started=? AND archive_digest=?
+                    RETURNING status""",
+                 (status,int(time.time()),json.dumps(results),task["sha"],SUITE,
+                  task["started"],task["archive_digest"])).fetchone()
+    if saved is None:
+        raise ValueError("Development QA lease changed before receipt was stored")
+    return saved["status"]
 
 def main():
     os.umask(0o077)
@@ -193,19 +226,20 @@ def main():
     command.add_parser("run-next")
     show=command.add_parser("status")
     show.add_argument("sha")
+    show.add_argument("--include-local-logs",action="store_true",
+                      help="include bounded private excerpts on the local service account only")
     raw=args.parse_args()
     try:
         with connect(STATE) as conn:
             if raw.command=="enqueue":
                 print(json.dumps({"status":enqueue(conn,raw.branch,raw.sha),"suite":SUITE}))
             elif raw.command=="run-next":
-                print(json.dumps({"status":run_next(conn,STATE) or "idle","suite":SUITE}))
+                status=run_next(conn,STATE) or "idle"
+                print(json.dumps({"status":status,"suite":SUITE}))
+                if status in {"blocked","failed"}:
+                    return 1
             else:
-                if not SHA.fullmatch(raw.sha):
-                    raise ValueError("Invalid exact commit")
-                row=conn.execute("SELECT sha,suite,branch,created,started,finished,status,checks FROM jobs WHERE sha=? AND suite=?",
-                                 (raw.sha,SUITE)).fetchone()
-                print(json.dumps(dict(row) if row else {"status":"unknown","suite":SUITE}))
+                print(json.dumps(receipt(conn,raw.sha,include_local_logs=raw.include_local_logs)))
     except (ValueError,OSError,sqlite3.Error):
         print(json.dumps({"status":"blocked","suite":SUITE}),file=sys.stderr)
         return 1
