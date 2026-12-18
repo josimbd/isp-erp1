@@ -2,7 +2,7 @@ import {DeviceWorkspace} from "./network-devices";
 import {OltSwitchInspector} from "./network-olt-switch";
 import {deviceContext, deviceInventory} from "../lib/device-workspace.server";
 import {inventory} from "../lib/olt-switch-inventory.server";
-import { useLoaderData, useRouteLoaderData, type LoaderFunctionArgs } from "react-router";
+import { data as routeData, useLoaderData, useRouteLoaderData, type LoaderFunctionArgs } from "react-router";
 import OracleSetupCard from "../components/OracleSetupCard";
 import CollectorHosts from "../components/CollectorHosts";
 import { requireCollectorOperator, canManageCollector, type CatalogEnv } from "../lib/collector-profiles.server";
@@ -13,6 +13,9 @@ import NetworkConfigBackups from "../components/NetworkConfigBackups";
 import {hasPermission} from "../lib/auth.server";
 import {upstreamAdmin} from "../lib/upstream-failover.server";
 
+import {platformSettingsOwner} from "../lib/master-settings-access.server";
+import {readCollectorDevelopmentQaReceipt,type CollectorDevelopmentQaEnv} from "../lib/collector-telemetry.server";
+
 export async function loader({ context, request }: LoaderFunctionArgs) {
   const env=context.cloudflare.env as CatalogEnv;
   const staff=await requireCollectorOperator(env,request);
@@ -22,6 +25,12 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
   const contextualLinks={ip:hasPermission(staff,"network.view"),upstream:await upstreamAdmin(env,request).then(()=>true,()=>false)};
   if(search.get("view")==="backups")
     return {canViewCatalog,contextualLinks,panel:null,networkBackups:await networkBackupBoard(env as NetworkBackupEnv,staff)};
+  if(search.get("view")==="inspector"&&search.get("controls")==="qa-receipt"){
+    if(!await platformSettingsOwner(env,staff))
+      throw new Response("Platform settings access required",{status:403,headers:{"Cache-Control":"private, no-store"}});
+    const qaReceipt=await readCollectorDevelopmentQaReceipt(env as CatalogEnv&CollectorDevelopmentQaEnv);
+    return routeData({canViewCatalog,contextualLinks,panel:null,qaReceipt},{headers:{"Cache-Control":"private, no-store"}});
+  }
   const panel=search.get("controls")??(search.get("view")==="inspector"?"inspector":null);
   if(panel==="devices"||panel==="inspector"){
     try{
@@ -39,16 +48,21 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
 
 export default function UbuntuCollector() {
   const data=useLoaderData<typeof loader>();
-  const rootData=useRouteLoaderData("root") as {hiddenMenuPaths?:string[]}|undefined;
+  const rootData=useRouteLoaderData("root") as {hiddenMenuPaths?:string[];platformOwner?:boolean}|undefined;
+  const backups="networkBackups" in data?data.networkBackups:undefined;
+  const devices="devices" in data?data.devices:undefined;
+  const inspector="inspector" in data?data.inspector:undefined;
   return <CollectorHosts
     canViewCatalog={data.canViewCatalog}
+    canViewDevelopmentQa={rootData?.platformOwner===true}
     contextualLinks={rootData?data.contextualLinks:undefined}
     hiddenMenuPaths={rootData?.hiddenMenuPaths}
-    error={data.error}
+    error={"error" in data?data.error:undefined}
+    developmentQaReceipt={"qaReceipt" in data?data.qaReceipt:undefined}
     setup={<OracleSetupCard managed/>}
-    backups={data.networkBackups?.available?<NetworkConfigBackups data={data.networkBackups} autoSchedules/>:undefined}
-    backupUnavailable={data.networkBackups&&!data.networkBackups.available?data.networkBackups.message:undefined}
-    deviceControls={data.devices?<DeviceWorkspace data={data.devices} oracle/>:undefined}
-    inspector={data.inspector?<OltSwitchInspector initial={data.inspector} oracleHost/>:undefined}
+    backups={backups?.available?<NetworkConfigBackups data={backups} autoSchedules/>:undefined}
+    backupUnavailable={backups&&!backups.available?backups.message:undefined}
+    deviceControls={devices?<DeviceWorkspace data={devices} oracle/>:undefined}
+    inspector={inspector?<OltSwitchInspector initial={inspector} oracleHost/>:undefined}
   />;
 }

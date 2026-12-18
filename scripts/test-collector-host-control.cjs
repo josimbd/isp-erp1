@@ -14,7 +14,8 @@ const session = "1".repeat(64),
   origin = "https://erp.example.test";
 let actor = { staffId: 1, role: "super_admin" },
   boundTenant = tenant,
-  uv = true;
+  uv = true,
+  qaNode;
 const db = {
   prepare(q) {
     const statement = sql.prepare(q);
@@ -56,6 +57,7 @@ const mocks = {
       return actor;
     },
   },
+  "./master-settings-access.server": { platformSettingsOwner: (_env, staff) => staff.staffId === 1 && boundTenant === "owner_standalone" },
   "./installation-identity.server": { installationTenant: () => boundTenant },
   "./staff-webauthn.server": {
     configuredPasskeyScope: () => ({ tenantId: boundTenant, origin, rpId: "erp.example.test" }),
@@ -115,7 +117,7 @@ async function call(fn, body, bearer, otherHeaders = {}) {
     body: JSON.stringify(body),
   });
   try {
-    return await fn(req, { DB: db });
+    return await fn(req, { DB: db, COLLECTOR_DEVELOPMENT_QA_CONTROL_NODE: qaNode });
   } catch (e) {
     if (e instanceof Response) return e;
     throw e;
@@ -460,6 +462,48 @@ async function call(fn, body, bearer, otherHeaders = {}) {
   await issueTicket(await digest(session));
   objects.set(folder + "verified.sha256", "0".repeat(64));
   assert.equal((await download()).status, 409);
+  // Exact development QA actions share the real passkey/session fence, hosted
+  // claim, lease and append-only host audit, with no release command admission.
+  const candidate = "a".repeat(40), qaKey = "c".repeat(64);
+  qaNode = crypto.randomUUID();
+  sql.prepare("INSERT INTO collector_hosts(tenant_id,id,name,pop_id,enrollment_until,token_hash,created_by,last_seen_at) VALUES('owner_standalone',?,'QA Oracle',1,0,?,1,CURRENT_TIMESTAMP)").run(qaNode,await digest(qaKey));
+  const qaOps=["qa-start","qa-cancel","qa-retry","qa-resume"];
+  const qaMachine = (b) => call(hostMachine,{node:qaNode,...b},qaKey);
+  const qaPoll=async()=>{const r=await qaMachine({op:"poll",capabilities:qaOps});assert.equal(r.status,200);return (await r.json()).job;};
+  assert.equal(await qaPoll(),null);
+  const qa={op:"qa-start",node:qaNode,target:candidate};
+  assert.equal((await admin({...qa,target:"main",phase:"challenge"})).status,400);
+  assert.equal((await admin({...qa,target:candidate+"\n",phase:"challenge"})).status,400);
+  assert.equal((await admin({...qa,node:crypto.randomUUID(),phase:"challenge"})).status,403);
+  assert.equal((await admin({...qa,phase:"challenge"},{Origin:"https://other.test"})).status,403);
+  actor={...actor,staffId:2};
+  assert.equal((await admin({...qa,phase:"challenge"})).status,403);
+  actor={...actor,staffId:1};
+  boundTenant="one";
+  assert.equal((await admin({...qa,phase:"challenge"})).status,403);
+  boundTenant="owner_standalone";
+  for (const op of qaOps) {
+    const intent={...qa,op};
+    const challenge=await begin(intent);
+    assert.equal((await confirm({...intent,target:"d".repeat(40)},challenge)).status,409);
+    assert.equal((await confirm(intent,challenge)).status,200);
+    assert.equal((await confirm(intent,challenge)).status,409);
+    const pin=qaNode;
+    qaNode=crypto.randomUUID();
+    const unpinned=await call(hostMachine,{node:pin,op:"poll",capabilities:qaOps},qaKey);
+    assert.equal((await unpinned.json()).job,null);
+    qaNode=pin;
+    const job=await qaPoll();
+    assert.equal(job.operation,op);
+    assert.equal(job.target,candidate);
+    assert.equal(await qaPoll(),null);
+    const ack={op:"ack",id:job.id,lease:job.lease,ok:true,result:"qa_queued"};
+    assert.equal((await qaMachine({...ack,result:"arbitrary raw output"})).status,409);
+    assert.equal((await qaMachine(ack)).status,200);
+    assert.equal((await qaMachine(ack)).status,200);
+    assert.deepEqual(sql.prepare("SELECT actor_id,event FROM collector_host_audit WHERE action_id=? ORDER BY seq").all(job.id).map(row=>[row.actor_id,row.event]),[[1,op+".requested"],[1,op+".claimed"],[1,op+".passed"]]);
+  }
+  console.log("PASS QA controls: exact candidate, owner and configured host boundaries, passkey and action binding, exclusive claim, bounded ACK, immutable audit.");
   console.log(
     "PASS renewable enrollment, tenant/POP isolation, session/action-bound UV, busy heartbeat, single claim, ACK replay, revocation, immutable audit, one-time verified vault downloads and ingest evidence.",
   );

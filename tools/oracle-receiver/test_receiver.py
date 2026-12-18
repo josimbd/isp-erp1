@@ -10,6 +10,7 @@ import sqlite3
 import tempfile
 import threading
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 from contextlib import closing
 from email.message import Message
@@ -67,6 +68,53 @@ class ReceiverTests(unittest.TestCase):
             return response.status, response.read().decode()
         finally:
             conn.close()
+
+    def test_development_receipt_requires_dedicated_auth_and_safe_staged_file(self):
+        root=Path(self.temp.name)
+        receipt=root/"signed-development.json"
+        token="d"*40
+        path="/qa/development/receipt"
+        payload={"lane":"development-only","tenant":"fixture","installation":"fixture","candidate":"f"*40,
+                 "attempt":2,"observed_at_ms":int(receiver.time.time()*1000)-1000,
+                 "checks":[{"id":"billing-date-modes","status":"Reused Evidence","evidence_attempt":1},
+                           {"id":"pop-security","status":"FAIL"}]}
+        envelope={"payload":json.dumps(payload),"signature":"a"*128}
+        receipt.write_text(json.dumps(envelope))
+        receipt.chmod(0o640)
+        cfg={"COLLECTOR_DEVELOPMENT_QA_RECEIPT_FILE":str(receipt),
+             "COLLECTOR_DEVELOPMENT_QA_READ_TOKEN":token}
+        def get(auth,route=path):
+            with closing(http.client.HTTPConnection("127.0.0.1",self.server.server_port,timeout=5)) as conn:
+                conn.request("GET",route,headers={"Authorization":"Bearer "+auth})
+                result=conn.getresponse()
+                return result.status,json.loads(result.read()),result.getheader("Cache-Control")
+        actual=os.fstat
+        inode=receipt.stat().st_ino
+        def fstat(fd):
+            info=actual(fd)
+            if info.st_ino!=inode:
+                return info
+            # Fixture ownership only. Mode, symlink, HTTP and credentials are real.
+            return SimpleNamespace(st_mode=info.st_mode,st_size=info.st_size,st_uid=0)
+        with patch.dict(os.environ,{"COLLECTOR_DEVELOPMENT_QA_READ_TOKEN":""}):
+            self.assertEqual(get(token)[0],404)
+        with patch.dict(os.environ,{**cfg,"COLLECTOR_QUERY_TOKEN":token}):
+            self.assertEqual(get(token)[0],404)
+        with patch.dict(os.environ,cfg),patch.object(receiver.os,"fstat",side_effect=fstat):
+            self.assertEqual(get(receiver.TOKEN)[0],401)
+            self.assertEqual(get(token,path+"?file=other")[0],400)
+            self.assertEqual(get(token),(200,envelope,"no-store"))
+            receipt.chmod(0o666)
+            self.assertEqual(get(token)[0],503)
+            receipt.chmod(0o640)
+            link=root/"pointer"
+            link.symlink_to(receipt)
+            with patch.dict(os.environ,{"COLLECTOR_DEVELOPMENT_QA_RECEIPT_FILE":str(link)}):
+                self.assertEqual(get(token)[0],503)
+            receipt.write_text(json.dumps({**envelope,"payload":json.dumps({**payload,"raw_log":"private"})}))
+            self.assertEqual(get(token)[0],503)
+            receipt.write_bytes(b"x"*8193)
+            self.assertEqual(get(token)[0],503)
 
     def test_telemetry_retention_replay_and_scoped_exports(self):
         read_token = "distinct-read-token"

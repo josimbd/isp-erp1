@@ -1136,6 +1136,11 @@ class Handler(BaseHTTPRequestHandler):
         super().setup()
         self.connection.settimeout(READ_TIMEOUT_SECONDS)
 
+    def log_request(self, code="-", size="-"):
+        if getattr(self,"path","").partition("?")[0] == "/qa/development/receipt":
+            return self.log_message('"%s" %s %s',"Development QA receipt",str(code),str(size))
+        return super().log_request(code,size)
+
     def reply(self, status, obj):
         body = json.dumps(obj).encode()
         self.send_response(status)
@@ -1669,10 +1674,82 @@ class Handler(BaseHTTPRequestHandler):
             except OSError:
                 self.close_connection = True
 
+    def development_qa_receipt(self, query):
+        path=os.environ.get("COLLECTOR_DEVELOPMENT_QA_RECEIPT_FILE","")
+        token=os.environ.get("COLLECTOR_DEVELOPMENT_QA_READ_TOKEN","")
+        if not os.path.isabs(path) or not re.fullmatch(r"[A-Za-z0-9_-]{32,256}",token) or token==TOKEN or any(
+                k.startswith("COLLECTOR_") and k.endswith("_TOKEN") and
+                k!="COLLECTOR_DEVELOPMENT_QA_READ_TOKEN" and v==token for k,v in os.environ.items()):
+            return self.reply(404,{"error":"not_found"})
+        auth=self.headers.get_all("Authorization",[])
+        if len(auth)!=1 or not hmac.compare_digest(auth[0].encode(),("Bearer "+token).encode()):
+            return self.reply(401,{"error":"unauthorized"})
+        if query:
+            return self.reply(400,{"error":"invalid_query"})
+        try:
+            with os.fdopen(os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK),"rb") as source:
+                meta=os.fstat(source.fileno())
+                if (not stat.S_ISREG(meta.st_mode) or meta.st_uid!=0 or meta.st_mode&0o022 or
+                    not 0<meta.st_size<=8192):
+                    raise ValueError("Unsafe signed development receipt")
+                raw=source.read(8193)
+            if not 0<len(raw)<=8192:
+                raise ValueError("Invalid signed development receipt size")
+            envelope=json.loads(raw.decode("utf-8"))
+            if (not isinstance(envelope,dict) or set(envelope)!={"payload","signature"} or
+                not isinstance(envelope["payload"],str) or not 0<len(envelope["payload"])<=4096 or
+                not isinstance(envelope["signature"],str) or not re.fullmatch(r"[0-9a-f]{128}",envelope["signature"])):
+                raise ValueError("Invalid signed development receipt")
+            payload=json.loads(envelope["payload"])
+            known_ids={"billing-date-modes","pop-security"}
+            if (not isinstance(payload,dict) or
+                set(payload)-{"development_plan"}!={"lane","tenant","installation","candidate","attempt","observed_at_ms","checks"} or
+                payload["lane"]!="development-only" or
+                not all(isinstance(payload[k],str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}",payload[k])
+                        for k in ("tenant","installation")) or
+                not isinstance(payload["candidate"],str) or not re.fullmatch(r"[0-9a-f]{40}",payload["candidate"]) or
+                type(payload["attempt"]) is not int or not 1<=payload["attempt"]<=128 or
+                type(payload["observed_at_ms"]) is not int or not 0<payload["observed_at_ms"]<=int(time.time()*1000) or
+                not isinstance(payload["checks"],list) or len(payload["checks"])!=len(known_ids)):
+                raise ValueError("Invalid scoped development projection")
+            seen=set()
+            for check in payload["checks"]:
+                if not isinstance(check,dict) or not isinstance(check.get("id"),str) or check["id"] not in known_ids-seen:
+                    raise ValueError("Unknown or duplicate development check")
+                seen.add(check["id"])
+                if check.get("status")=="Reused Evidence":
+                    if (set(check)!={"id","status","evidence_attempt"} or type(check["evidence_attempt"]) is not int or
+                        not 1<=check["evidence_attempt"]<payload["attempt"]):
+                        raise ValueError("Invalid development evidence lineage")
+                elif set(check)!={"id","status"} or check["status"] not in ("Pending","PASS","FAIL","Not Applicable"):
+                    raise ValueError("Invalid development check")
+            if "development_plan" in payload:
+                plan=payload["development_plan"]
+                if (not isinstance(plan,dict) or set(plan)!={"mode","base_sha","module"} or
+                    plan["mode"] not in ("smart","quick","module") or not isinstance(plan["base_sha"],str) or
+                    not re.fullmatch(r"[0-9a-f]{40}",plan["base_sha"]) or plan["base_sha"]==payload["candidate"]):
+                    raise ValueError("Invalid scoped development plan")
+                selected={row["id"] for row in payload["checks"] if row["status"]!="Not Applicable"}
+                field=plan["module"]
+                expected={"billing-date-modes":"billing-date-modes","pop-security-smoke":"pop-security"}
+                if not selected or (plan["mode"]=="module" and
+                    (not isinstance(field,str) or field not in expected or selected!={expected[field]})) or (
+                    plan["mode"]!="module" and field is not None):
+                    raise ValueError("Invalid scoped development plan selection")
+            # The ERP checks the Ed25519 signature and exact installation scope.
+            # Never expose the private QA DB or staging key through this receiver.
+            if len(json.dumps(envelope).encode())>16384:
+                raise ValueError("Invalid serialized development receipt size")
+        except (OSError,ValueError,UnicodeError):
+            return self.reply(503,{"error":"development_receipt_unavailable"})
+        return self.reply(200,envelope)
+
     def do_GET(self):
         route = self.path.partition("?")
         if HISTORY_SNAPSHOT and route[0] not in HISTORY_ENDPOINTS:
             return self.reply(404, {"error": "not_found"})
+        if route[0] == "/qa/development/receipt":
+            return self.development_qa_receipt(route[2])
         if self.path == "/history-snapshot":
             return self.history_snapshot()
         if route[0] == "/session-identity":

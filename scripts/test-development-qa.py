@@ -34,8 +34,13 @@ class DevelopmentQueueTest(unittest.TestCase):
         self.archive=self.root/(self.sha+".tar")
         self.archive.write_bytes(subprocess.check_output(["git","-C",str(ROOT),"archive","--format=tar",self.sha,"--",*sorted(runner.FILES)]))
         self.write_approval()
-    def write_approval(self):
-        self.approvals.write_text(json.dumps({"feat/approved":{"sha":self.sha,"archive_sha256":hashlib.sha256(self.archive.read_bytes()).hexdigest()}}))
+    def write_approval(self,plan=None):
+        entry={"sha":self.sha,"archive_sha256":hashlib.sha256(self.archive.read_bytes()).hexdigest()}
+        if plan is not None:
+            entry["development_plan"]=plan
+        if self.approvals.exists():
+            self.approvals.chmod(0o600)
+        self.approvals.write_text(json.dumps({"feat/approved":entry}))
         self.approvals.chmod(0o444)
     def enqueue(self):
         return runner.enqueue(self.connection,"feat/approved",self.sha,self.approvals)
@@ -60,6 +65,70 @@ class DevelopmentQueueTest(unittest.TestCase):
         self.assertEqual(report["checks"],[])
         self.headroom.return_value=None
         self.assertEqual(runner.run_next(self.connection,self.root,self.root,self.approvals),"passed")
+
+    def test_public_projection_is_minimal_exact_and_distinguishes_pending(self):
+        self.assertEqual(self.enqueue(),"queued")
+        pending=runner.project_development_receipt(self.connection,self.sha,"fixtureTenant","fixtureNode")
+        self.assertEqual([row["status"] for row in pending["checks"]],["Pending","Pending"])
+        self.assertEqual(runner.run_next(self.connection,self.root,self.root,self.approvals),"passed")
+        result=runner.project_development_receipt(self.connection,self.sha,"fixtureTenant","fixtureNode")
+        self.assertEqual(result["candidate"],self.sha)
+        self.assertEqual(result["lane"],"development-only")
+        self.assertEqual([row["status"] for row in result["checks"]],["PASS","PASS"])
+        self.assertEqual(set(result),{"lane","tenant","installation","candidate","attempt","observed_at_ms","checks"})
+        self.assertTrue(all(set(row)=={"id","status"} for row in result["checks"]))
+        with self.assertRaises(ValueError):
+            runner.project_development_receipt(self.connection,self.sha,"../other","fixtureNode")
+        with self.assertRaises(ValueError):
+            runner.project_development_receipt(self.connection,"0"*40,"fixtureTenant","fixtureNode")
+
+    def planned(self,paths,mode="smart",module=None):
+        return {"base_sha":"b"*40,"mode":mode,"module":module,"changed_files":paths}
+
+    def test_approved_plan_executes_only_selected_smoke_and_projects_not_applicable(self):
+        self.write_approval(self.planned(["app/routes/pop.$section.tsx"],"module","pop-security-smoke"))
+        self.assertEqual(self.enqueue(),"queued")
+        pending=runner.project_development_receipt(self.connection,self.sha,"fixtureTenant","fixtureNode")
+        self.assertEqual([row["status"] for row in pending["checks"]],["Not Applicable","Pending"])
+        original=runner.check
+        with patch.object(runner,"check",wraps=original) as run:
+            self.assertEqual(runner.run_next(self.connection,self.root,self.root,self.approvals),"passed")
+        self.assertEqual([c.args[0] for c in run.call_args_list],[runner.TESTS[1]])
+        report=runner.receipt(self.connection,self.sha)
+        self.assertEqual((report["development_mode"],report["tests_expected"]),("module",1))
+        self.assertEqual(report["development_plan"],self.planned(["app/routes/pop.$section.tsx"],"module","pop-security-smoke"))
+        outcome=runner.project_development_receipt(self.connection,self.sha,"fixtureTenant","fixtureNode")
+        self.assertEqual([row["status"] for row in outcome["checks"]],["Not Applicable","PASS"])
+        self.assertEqual(outcome["development_plan"],{"mode":"module","base_sha":"b"*40,"module":"pop-security-smoke"})
+        self.assertNotIn("changed_files",json.dumps(outcome))
+        self.assertFalse((self.root/"qualified").exists())
+
+    def test_approval_change_does_not_retarget_a_queued_or_interrupted_job(self):
+        self.write_approval(self.planned(["app/routes/pop.$section.tsx"],"quick"))
+        self.assertEqual(self.enqueue(),"queued")
+        self.assertEqual(runner.claim(self.connection,owned_worker=True)["status"],"running")
+        self.write_approval(self.planned(["app/lib/billing-eligibility.ts"],"quick"))
+        with patch.object(runner,"check") as run:
+            self.assertEqual(runner.run_next(self.connection,self.root,self.root,self.approvals),"blocked")
+            run.assert_not_called()
+        with self.assertRaisesRegex(ValueError,"plan changed"):
+            runner.retry(self.connection,self.sha,self.approvals)
+
+    def test_unmapped_and_canonical_or_inconsistent_plans_cannot_enter_dev_queue(self):
+        for plan in (self.planned(["app/lib/db.ts"]),self.planned(["scripts/development-qa/runner.py"]),
+                     self.planned(["app/routes/pop.$section.tsx"],"canonical"),
+                     self.planned(["app/routes/pop.$section.tsx"],"module","billing-date-modes"),
+                     self.planned(["app/routes/pop.$section.tsx"],"module",[])):
+            self.write_approval(plan)
+            with self.assertRaises(ValueError):
+                self.enqueue()
+
+    def test_approval_duplicate_fields_fail_closed(self):
+        original=self.approvals.read_text()
+        self.approvals.chmod(0o600)
+        self.approvals.write_text(original[:-1]+',"feat/approved":{}}')
+        with self.assertRaisesRegex(ValueError,"Duplicate"):
+            self.enqueue()
 
     def test_unapproved_ref_and_forged_archive(self):
         with self.assertRaises(ValueError):
@@ -346,6 +415,26 @@ class DevelopmentImpactPlanTest(unittest.TestCase):
             runner.impact_plan(["../unsafe"])
         with self.assertRaises(ValueError):
             runner.impact_git("main","3"*40)
+
+    def test_real_git_diff_selects_exact_known_smoke_case(self):
+        with tempfile.TemporaryDirectory() as directory:
+            repo=Path(directory)
+            def git(*args):
+                return subprocess.check_output(["git","-C",repo,*args],text=True).strip()
+            git("init","-q")
+            git("-c","user.name=fixture","-c","user.email=fixture@example.invalid","commit","--allow-empty","-qm","base")
+            base=git("rev-parse","HEAD")
+            source=repo/"app/lib/billing-eligibility.ts"
+            source.parent.mkdir(parents=True)
+            source.write_text("export const fixture=1;")
+            git("add",str(source))
+            git("-c","user.name=fixture","-c","user.email=fixture@example.invalid","commit","-qm","candidate")
+            candidate=git("rev-parse","HEAD")
+            projected=subprocess.check_output([sys.executable,"-I","-B",runner.__file__,"plan",base,candidate,
+                                               "--archive-sha256","f"*64],cwd=repo,text=True)
+            item=json.loads(projected)
+            self.assertEqual(item["sha"],candidate)
+            self.assertEqual(runner.plan_tests(runner.canonical_plan(item["development_plan"],candidate)),(runner.TESTS[0],))
 
     def test_actual_git_readonly_planning_and_unknown_history(self):
         sha=subprocess.check_output(["git","rev-parse","HEAD"],text=True,cwd=ROOT).strip()

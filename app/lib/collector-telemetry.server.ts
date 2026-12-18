@@ -1,3 +1,4 @@
+import { verifyDevelopmentQaReceipt } from "./development-qa-receipt";
 import { installationTenant } from "./installation-identity.server";
 
 export type CollectorTelemetryEnv = Parameters<typeof installationTenant>[0] & {
@@ -99,6 +100,69 @@ async function destination(env: CollectorTelemetryEnv, method: "GET" | "POST") {
   if (!token || !/^[A-Za-z0-9_-]{32,256}$/.test(token) ||
       env.COLLECTOR_TELEMETRY_READ_TOKEN === env.COLLECTOR_TELEMETRY_WRITE_TOKEN) throw Error("Unconfigured collector credential");
   return { url: new URL("/telemetry", origin), authorization: "Bearer " + token, routingEnv: env };
+}
+
+function qaReceiptOrigin(value:unknown) {
+  // Exact HTTPS DNS origin only. No credentials, URL path, nonstandard listener,
+  // address literals, or referral data. Never fetch or proxy this destination.
+  if(typeof value!=="string"||value.length>262||value.trim()!==value||!/^https:\/\/[a-z0-9.-]+\/?$/i.test(value))return null;
+  let origin:URL;
+  try{origin=new URL(value);}catch{return null;}
+  const host=origin.hostname;
+  if(!/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(host)||
+     /(?:^|\.)(?:localhost|local|internal|lan|home|invalid|test|example|onion)$/.test(host))return null;
+  return origin.origin;
+}
+
+export type CollectorDevelopmentQaEnv=CollectorTelemetryEnv&{COLLECTOR_AI_TASK_REPORT_TOKEN?:string}&{
+  COLLECTOR_DEVELOPMENT_QA_READ_TOKEN?:string;
+  COLLECTOR_DEVELOPMENT_QA_ORIGIN?:string;
+  COLLECTOR_DEVELOPMENT_QA_INSTALLATION?:string;
+  COLLECTOR_DEVELOPMENT_QA_PUBLIC_KEY?:string;
+};
+
+/** Call from owner-gated Collector settings only; nothing here writes D1 or starts jobs. */
+export async function readCollectorDevelopmentQaReceipt(env:CollectorDevelopmentQaEnv,fetcher=fetch){
+  const token=env.COLLECTOR_DEVELOPMENT_QA_READ_TOKEN,
+    expectedOrigin=env.COLLECTOR_DEVELOPMENT_QA_ORIGIN,
+    installation=env.COLLECTOR_DEVELOPMENT_QA_INSTALLATION,pin=env.COLLECTOR_DEVELOPMENT_QA_PUBLIC_KEY;
+  if(!token||!expectedOrigin||!installation||!pin||!/^[A-Za-z0-9_-]{32,256}$/.test(token)||
+    !/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(installation)||!/^[0-9a-f]{64}$/.test(pin))return null;
+  try{
+    const {url,routingEnv}=await destination(env,"GET");
+    const tenant=routingEnv.COLLECTOR_TELEMETRY_TENANT;
+    if(!tenant||qaReceiptOrigin(url.origin)!==expectedOrigin||url.origin!==expectedOrigin||
+      [env.COLLECTOR_AI_TASK_REPORT_TOKEN,env.COLLECTOR_TELEMETRY_READ_TOKEN,env.COLLECTOR_TELEMETRY_WRITE_TOKEN,
+       env.COLLECTOR_TELEMETRY_STANDBY_READ_TOKEN,env.COLLECTOR_TELEMETRY_STANDBY_WRITE_TOKEN,
+       routingEnv.COLLECTOR_TELEMETRY_READ_TOKEN,routingEnv.COLLECTOR_TELEMETRY_WRITE_TOKEN,
+       routingEnv.COLLECTOR_TELEMETRY_STANDBY_READ_TOKEN,routingEnv.COLLECTOR_TELEMETRY_STANDBY_WRITE_TOKEN].includes(token))return null;
+    if(receiverPairs(env).some(p=>[p.readToken,p.writeToken,p.standbyReadToken,p.standbyWriteToken].includes(token)))return null;
+    const response=await fetcher(new URL("/qa/development/receipt",expectedOrigin),
+      {method:"GET",redirect:"error",cache:"no-store",signal:AbortSignal.timeout(5000),
+       headers:{Authorization:"Bearer "+token,Accept:"application/json"}});
+    if(!response.ok||!/^application\/json(?:\s*;|$)/i.test(response.headers.get("Content-Type")??"")){
+      await response.body?.cancel();
+      return null;
+    }
+    const stream=response.body?.getReader();
+    if(!stream)return null;
+    const decoder=new TextDecoder("utf-8",{fatal:true});
+    let raw="",bytes=0,done=false;
+    try{
+      for(;;){
+        const item=await stream.read();
+        if(item.done){done=true;break;}
+        bytes+=item.value.byteLength;
+        if(bytes>16384)return null;
+        raw+=decoder.decode(item.value,{stream:true});
+      }
+      raw+=decoder.decode();
+    }finally{
+      if(!done)await stream.cancel().catch(()=>undefined);
+      stream.releaseLock();
+    }
+    return await verifyDevelopmentQaReceipt(raw,pin,tenant,installation);
+  }catch{return null;}
 }
 
 function standbyDestination(env: CollectorTelemetryEnv, primary: URL, init: RequestInit, write: boolean) {

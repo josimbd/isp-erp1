@@ -1,0 +1,9 @@
+[Unit]
+Description=Drain one approved development QA job per interval
+[Timer]
+Unit=jupiter-development-qa.service
+OnBootSec=90s
+OnUnitInactiveSec=120s
+AccuracySec=15s
+[Install]
+WantedBy=timers.target

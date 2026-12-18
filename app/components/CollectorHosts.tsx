@@ -1,3 +1,4 @@
+import {developmentQaModeLabels,developmentQaModuleLabels,type DevelopmentQaReceipt} from "../lib/development-qa-receipt";
 import CollectorReceiverRetention from "./CollectorReceiverRetention";
 import CollectorTelemetry from "./CollectorTelemetry";
 import {ReferenceIcon,MetricTile} from "./ReferenceDesign";
@@ -5,7 +6,7 @@ import {CollectorSetupGuide} from "./CollectorSetupGuide";
 import {useEffect,useRef,useState,type ReactNode} from "react";
 import {Link,useSearchParams} from "react-router";
 import {authenticateBrowserPasskey} from "../lib/passkey-browser";
-import {hostOperations,instanceProfiles,nodeServices,validAction} from "../lib/collector-operations";
+import {hostOperations,instanceProfiles,nodeServices,validAction,developmentQaOperations,developmentQaActionLabels,exactDevelopmentQaCommit,isDevelopmentQaOperation} from "../lib/collector-operations";
 import {useUiLanguage} from "../lib/use-ui-language";
 import {ArchiveRetentionFields} from "./ArchiveRetentionFields";
 import CollectorHostAlerts from "./CollectorHostAlerts";
@@ -16,7 +17,8 @@ type Host={id:string;name:string;pop_id:number;enabled:number;online:number;enro
 type Named={id:number;name:string};
 type Control={enabled:boolean;version:string|null;primary_node_id:string|null;backup_node_id:string|null;failover_enabled:boolean;offline_after_seconds:number;selected_node_id?:string|null;selection_only?:boolean;automatic_handover_available?:boolean;handover_scope?:"same_pop_read_only_snmp";valid?:boolean};
 type Board={
-  nodes:Host[];actions:{id:string;node_id:string;operation:string;status:string;result:string|null}[];
+  nodes:Host[];actions:{id:string;node_id:string;operation:string;target?:string;status:string;result:string|null}[];
+  developmentQaNode?:string|null;
   releases?:{node_id:string;event:string}[];pops:Named[];devices:(Named&{pop_id:number})[];vaultDownloads:boolean;
   scope?:{selected:string;options:{id:string;label:string}[];multiTenant:boolean};control?:Control;
   health?:{enrollment_required:boolean;enrolled:number;online:number};
@@ -99,11 +101,12 @@ export async function confirmCollectorAction(action:{op:string;node:string;targe
   const assertion=await authenticateBrowserPasskey(options);
   return send<{id:string;enrollment?:string;enrollment_expires_at?:number;installer_sha256?:string;windows_installer_sha256?:string;download?:string}>({phase:"confirm",challenge:options.challenge,assertion});
 }
-type Props={setup?:ReactNode;backups?:ReactNode;backupUnavailable?:string;contextualLinks?:{ip:boolean;upstream:boolean};hiddenMenuPaths?:string[];deviceControls?:ReactNode;inspector?:ReactNode;canViewCatalog?:boolean;error?:string};
-export default function CollectorHosts({setup,backups,backupUnavailable,contextualLinks,hiddenMenuPaths=[],deviceControls,inspector,canViewCatalog=false,error}:Props){
+type Props={developmentQaReceipt?:DevelopmentQaReceipt|null;canViewDevelopmentQa?:boolean;setup?:ReactNode;backups?:ReactNode;backupUnavailable?:string;contextualLinks?:{ip:boolean;upstream:boolean};hiddenMenuPaths?:string[];deviceControls?:ReactNode;inspector?:ReactNode;canViewCatalog?:boolean;error?:string};
+export default function CollectorHosts({developmentQaReceipt,canViewDevelopmentQa=false,setup,backups,backupUnavailable,contextualLinks,hiddenMenuPaths=[],deviceControls,inspector,canViewCatalog=false,error}:Props){
   const {t}=useUiLanguage(),[search,setSearch]=useSearchParams();
   const view=collectorView(search),scopeQuery=search.get("isp")??"all",suffix="?isp="+encodeURIComponent(scopeQuery);
   const board=usePolling<Board>(endpoint+suffix),profiles=usePolling<Evidence>("/api/collector/evidence"+suffix);
+  const [qaCommit,setQaCommit]=useState("");
   const [node,setNode]=useState(""),[op,setOp]=useState(""),[target,setTarget]=useState("");
   const [name,setName]=useState(""),[pop,setPop]=useState(""),[pairing,setPairing]=useState(""),[day,setDay]=useState("");
   const [busy,setBusy]=useState(false),[message,setMessage]=useState("");
@@ -111,7 +114,7 @@ export default function CollectorHosts({setup,backups,backupUnavailable,contextu
   const [windowsReceiver,setWindowsReceiver]=useState(false);
   const [install,setInstall]=useState<{command:string;token:string;expiresAt:number}|null>(null),locked=useRef(false);
   useEffect(()=>{if(!install)return;const timer=window.setTimeout(()=>setInstall(null),Math.max(0,install.expiresAt-Date.now()));return()=>window.clearTimeout(timer)},[install]);
-  useEffect(()=>{setNode("");setOp("");setTarget("");setInstall(null);setMessage("")},[scopeQuery]);
+  useEffect(()=>{setNode("");setOp("");setTarget("");setQaCommit("");setInstall(null);setMessage("")},[scopeQuery]);
   const selected=board.data?.nodes.find(n=>n.id===node),metrics=parsed<Record<string,number>|null>(selected?.metrics,null);
   const caps=array(selected?.capabilities),installed=array(selected?.targets),control=board.data?.control;
   const scope=board.data?.scope,rows=collectorEvidenceRows(profiles.data?.profiles??[]),enabledNodes=board.data?.nodes.filter(n=>n.enabled)??[];
@@ -194,7 +197,10 @@ export default function CollectorHosts({setup,backups,backupUnavailable,contextu
     <label className="cw-field">{t("Target")}<select required value={target} onChange={e=>setTarget(e.target.value)}><option value="">{t("Select target")}</option>{targets(op).map(d=><option key={d.id} value={d.id}>{d.name}</option>)}</select></label>
     <button className="cw-primary" disabled={busy||!viewOperations.some(a=>a===op)||!validAction(op,target)}>{t("Verify passkey and run")}</button>
   </form>:selected&&!selected.online?<p className="cw-note">{t("This host has no current heartbeat. Remote controls become available when it reconnects.")}</p>:null;
-  const actions=(board.data?.actions??[]).filter(a=>!node||a.node_id===node);
+  const actions=(board.data?.actions??[]).filter(a=>(!node||a.node_id===node)&&!isDevelopmentQaOperation(a.operation));
+  const qaNode=board.data?.nodes.find(host=>host.id===board.data?.developmentQaNode&&!!host.enabled&&!!host.online&&!!host.enrolled);
+  const qaCapabilities=array(qaNode?.capabilities);
+  const qaActions=(board.data?.actions??[]).filter(a=>isDevelopmentQaOperation(a.operation));
   return <main className="collector-workspace" data-section-key="ubuntu-collector">
     <header className="cw-header"><div><p className="cw-eyebrow">{t("Network settings")}</p><h1>{t("Collector Management")}</h1><p>{t("Polling, host management, backups and collection evidence in one workspace.")}</p></div>
       <div className="cw-header-tools"><label className="cw-field" data-field-key="collector-isp-scope">{t("ISP scope")}<select aria-label={t("ISP scope")} value={scopeQuery} disabled={!scope} onChange={e=>{const p=new URLSearchParams(search);p.set("isp",e.target.value);setSearch(p)}}>
@@ -311,6 +317,33 @@ export default function CollectorHosts({setup,backups,backupUnavailable,contextu
         <section className="cw-panel" data-section-key="collector-device-controls"><div className="cw-actions"><Link to={href("inspector","devices")} aria-current={search.get("controls")==="devices"?"page":undefined}>{t("Device settings & commands")}</Link><Link to={href("inspector","inspector")} aria-current={search.get("controls")!=="devices"?"page":undefined}>{t("Live Inspector & Controls")}</Link></div>
           {deviceControls??inspector??<p className="cw-note">{t("Open the device inspector to see authorized device controls.")}</p>}
         </section>
+        {canViewDevelopmentQa&&<section className="cw-panel" data-section-key="collector-development-qa-receipt">
+          <h3>{t("Development QA evidence")}</h3>
+          <p>{t("Development only. This does not qualify a release.")}</p>
+          <p>{t("Full QA and Canonical Release QA use the separate approved Oracle process.")}</p>
+          {!!qaNode&&developmentQaOperations.some(op=>qaCapabilities.includes(op))?<div>
+            <p>{t("Only an exact commit already approved on this Oracle host can run. Each operation requires your passkey.")}</p>
+            <label>{t("Approved commit SHA")} <input autoComplete="off" spellCheck={false} maxLength={40}
+              value={qaCommit} onChange={event=>setQaCommit(event.target.value)}/></label>
+            <div className="cw-actions">{developmentQaOperations.filter(op=>qaCapabilities.includes(op)).map(op=>
+              <button key={op} type="button" disabled={busy||!exactDevelopmentQaCommit(qaCommit)}
+                onClick={()=>void perform(op,qaNode.id,qaCommit)}>{t(developmentQaActionLabels[op])}</button>)}</div>
+            <p>{t("Resume continues a queued or recoverable checkpoint. Retry starts a fresh attempt only if the runner permits it.")}</p>
+          </div>:<p>{t("This panel does not start jobs until the approved Oracle host is configured and online.")}</p>}
+          {qaActions.length>0&&<ul>{qaActions.map(a=>isDevelopmentQaOperation(a.operation)&&
+            <li key={a.id}>{t(developmentQaActionLabels[a.operation])} · <code>{a.target}</code> · {
+              t(a.status==="passed"?"Runner acknowledged (not a QA result)":a.status==="failed"?"Not acknowledged":a.status)
+            }{a.result&&<> · <code>{a.result}</code></>}</li>)}</ul>}
+          <Link to={href("inspector","qa-receipt")}>{t("Read signed Oracle development receipt")}</Link>
+          {developmentQaReceipt===null&&<p role="status">{t("No verified development receipt is available.")}</p>}
+          {developmentQaReceipt&&<><p><code>{developmentQaReceipt.candidate}</code> · {t("Attempt")} {developmentQaReceipt.attempt} · <time>{developmentQaReceipt.observedAt}</time></p>
+            {developmentQaReceipt.plan?<dl className="cw-health" aria-label={t("Verified development plan")}>
+              <div><dt>{t("Mode")}</dt><dd>{t(developmentQaModeLabels[developmentQaReceipt.plan.mode])}</dd></div>
+              <div><dt>{t("Base commit")}</dt><dd><code>{developmentQaReceipt.plan.baseSha}</code></dd></div>
+              {developmentQaReceipt.plan.module&&<div><dt>{t("Approved module")}</dt><dd>{t(developmentQaModuleLabels[developmentQaReceipt.plan.module])}</dd></div>}
+            </dl>:<p>{t("No reviewed change plan was reported for this receipt.")}</p>}
+            <ul>{developmentQaReceipt.checks.map(check=><li key={check.id}>{t(check.label)}: <strong>{t(check.status)}</strong>{check.evidenceAttempt!==undefined&&<> · {t("Original attempt")} {check.evidenceAttempt}</>}</li>)}</ul></>}
+        </section>}
         <section className="cw-panel" data-section-key="collector-diagnostics"><h3>{t("Host diagnostics")}</h3>{hostSelector}{maintenance}</section>
         <section className="cw-panel" data-section-key="collector-action-log"><h3>{t("Action receipts")}</h3>{actions.length?<ol className="cw-list">{actions.map(action=><li key={action.id}><div><strong>{t(action.operation)}</strong> <span className="cw-pill" data-state={action.status==="passed"?"online":"pending"}>{t(action.status)}</span></div>{action.result&&<pre>{action.result}</pre>}</li>)}</ol>:<p className="cw-empty">{t("No recorded host actions in this scope.")}</p>}</section>
         {selected&&(caps.includes("deploy-now")||board.data?.releases?.some(entry=>entry.node_id===node))&&<section className="cw-panel" data-section-key="collector-oracle-deployment"><h3>{t("Auto-Deploy")}</h3>{!!selected.online&&caps.includes("deploy-now")&&<button type="button" disabled={busy} onClick={()=>void perform("deploy-now",node,"host")}>{t("Deploy Now")}</button>}<ol className="cw-list">{board.data?.releases?.filter(entry=>entry.node_id===node).map(({event},index)=>{const [,time,sha,stage,outcome,check]=event.split(" ");return <li key={index}><time>{stamp(time)}</time> · <code>{sha?.slice(0,9)}</code> · {t(stage??"")} · <strong>{t(outcome??"")}</strong>{check&&<> · {check}</>}</li>})}</ol></section>}

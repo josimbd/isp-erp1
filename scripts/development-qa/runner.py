@@ -1,4 +1,5 @@
 """Offline development-only smoke queue. Never emits Oracle release evidence."""
+from contextlib import contextmanager
 import argparse
 import fcntl
 import hashlib
@@ -37,6 +38,13 @@ CREATE TABLE IF NOT EXISTS jobs(
     finished INTEGER, status TEXT NOT NULL CHECK(status IN('queued','running','passed','failed','blocked')),
     checks TEXT, PRIMARY KEY(sha,suite)
 );
+CREATE TABLE IF NOT EXISTS job_development_plans(
+    sha TEXT NOT NULL, suite TEXT NOT NULL, plan_json TEXT NOT NULL,
+    PRIMARY KEY(sha,suite)
+);
+CREATE TABLE IF NOT EXISTS qa_control_receipts(
+    action_id TEXT PRIMARY KEY, operation TEXT NOT NULL, sha TEXT NOT NULL, status TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS canceled_jobs(
     sha TEXT NOT NULL, suite TEXT NOT NULL, requested INTEGER NOT NULL,
     PRIMARY KEY(sha,suite)
@@ -70,6 +78,15 @@ RECEIPT_RESERVE = len(TESTS) * MAX_OUTPUT * 6 + 64 * 1024
 # outside these reviewed exact paths. Canonical qualification is not selectable
 # here by a local label or a receipt from this catalog.
 IMPACT_CASES = {
+    "billing-date-modes": (
+        frozenset({TESTS[0],"app/lib/billing-eligibility.ts","app/lib/monthly-billing.server.ts",
+                   "app/routes/api.monthly-billing-settings.tsx","app/routes/billing-run.tsx"}),
+        (TESTS[0],),
+    ),
+    "pop-security-smoke": (
+        frozenset({TESTS[1],"app/routes/pop.$section.tsx"}),
+        (TESTS[1],),
+    ),
     "development-qa": (
         frozenset({"scripts/development-qa/README.md", "scripts/development-qa/runner.py",
                    "scripts/test-development-qa.py"}),
@@ -79,7 +96,7 @@ IMPACT_CASES = {
 QA_MODES = ("smart","quick","module","full","canonical")
 
 def impact_plan(changed, mode="smart", module=None):
-    if mode not in QA_MODES or (module is not None and mode!="module"):
+    if mode not in QA_MODES or (module is not None and (mode!="module" or not isinstance(module,str))):
         raise ValueError("Invalid development QA plan mode")
     if (not isinstance(changed,list) or len(changed)>2048 or
         any(not isinstance(x,str) or not x or len(x)>512 or
@@ -133,20 +150,85 @@ def opaque_branch(value):
     return isinstance(value,str) and REF.fullmatch(value) and all(
         part and not part.startswith(".") and not part.endswith((".", ".lock")) and ".." not in part for part in value.split("/"))
 
-def approved(branch,sha,approval_file=APPROVALS):
-    if not opaque_branch(branch) or not isinstance(sha,str) or not SHA.fullmatch(sha):
-        raise ValueError("Invalid branch or commit")
+
+def canonical_plan(plan, sha):
+    if plan is None:
+        return None
+    if (not isinstance(plan,dict) or set(plan)!={"base_sha","mode","module","changed_files"} or
+        not isinstance(plan["base_sha"],str) or not SHA.fullmatch(plan["base_sha"]) or plan["base_sha"]==sha or
+        plan["mode"] not in ("smart","quick","module") or
+        not isinstance(plan["changed_files"],list) or not 1<=len(plan["changed_files"])<=32):
+        raise ValueError("Bad bounded development plan")
+    outcome=impact_plan(plan["changed_files"],plan["mode"],plan["module"])
+    selected={test["path"] for test in outcome["selected_tests"]}
+    if outcome["required_lane"]!="targeted-development" or not selected or not selected<=set(TESTS):
+        raise ValueError("Plan requires a different QA lane")
+    # Derive execution from reviewed known cases, never from a submitted program,
+    # argument, requested test name or supplied PASS list.
+    return {"base_sha":plan["base_sha"],"mode":plan["mode"],"module":plan["module"],
+            "changed_files":outcome["changed_files"]}
+
+
+def stored_plan(conn,sha):
+    record=conn.execute("SELECT plan_json FROM job_development_plans WHERE sha=? AND suite=?",(sha,SUITE)).fetchone()
+    if record is None:
+        return None
+    return canonical_plan(json.loads(record["plan_json"]),sha)
+
+
+def plan_tests(plan):
+    if plan is None:
+        return TESTS
+    outcome=impact_plan(plan["changed_files"],plan["mode"],plan["module"])
+    selected={row["path"] for row in outcome["selected_tests"]}
+    return tuple(test for test in TESTS if test in selected)
+
+
+def _unique_fields(pairs):
+    exact={}
+    for key,value in pairs:
+        if key in exact:
+            raise ValueError("Duplicate field in approved development catalog")
+        exact[key]=value
+    return exact
+
+
+def approved_catalog(approval_file=APPROVALS):
     with os.fdopen(os.open(approval_file,os.O_RDONLY | os.O_NOFOLLOW),"rb") as handle:
         info=os.fstat(handle.fileno())
         if not stat.S_ISREG(info.st_mode) or info.st_size>65536 or stat.S_IMODE(info.st_mode)&0o022 or (approval_file==APPROVALS and info.st_uid!=0):
             raise ValueError("Installation approval file must be managed and immutable to the queue")
-        raw=json.load(handle)
+        contents=handle.read(65537)
+        if len(contents)>65536:
+            raise ValueError("Approved development catalog too large")
+        raw=json.loads(contents.decode("utf-8"),object_pairs_hook=_unique_fields)
     if not isinstance(raw,dict) or len(raw)>64:
         raise ValueError("Invalid approved source catalog")
+    return raw
+
+
+def approved_entry(branch,sha,approval_file=APPROVALS):
+    if not opaque_branch(branch) or not isinstance(sha,str) or not SHA.fullmatch(sha):
+        raise ValueError("Invalid branch or commit")
+    raw=approved_catalog(approval_file)
     item=raw.get(branch)
-    if not isinstance(item,dict) or set(item)!={"sha","archive_sha256"} or item["sha"]!=sha or not isinstance(item["archive_sha256"],str) or not HASH.fullmatch(item["archive_sha256"]):
+    if not isinstance(item,dict) or set(item) not in ({"sha","archive_sha256"},{"sha","archive_sha256","development_plan"}) or item["sha"]!=sha or not isinstance(item["archive_sha256"],str) or not HASH.fullmatch(item["archive_sha256"]):
         raise ValueError("Branch and exact approved commit do not match")
-    return item["archive_sha256"]
+    raw_plan=item.get("development_plan")
+    if "development_plan" in item and raw_plan is None:
+        raise ValueError("Null development approval plan")
+    return item["archive_sha256"],canonical_plan(raw_plan,sha)
+
+def approved(branch,sha,approval_file=APPROVALS):
+    return approved_entry(branch,sha,approval_file)[0]
+
+
+def approved_job(conn,job,approval_file):
+    digest,plan=approved_entry(job["branch"],job["sha"],approval_file)
+    if digest!=job["archive_digest"] or plan!=stored_plan(conn,job["sha"]):
+        raise ValueError("Pinned development approval or plan changed")
+    return digest,plan
+
 
 def connect(state):
     conn=sqlite3.connect(state/"queue.sqlite3",isolation_level=None,timeout=3)
@@ -167,25 +249,44 @@ def capacity(conn,*,retry=False):
     if total>=MAX_RECEIPTS or page_count*page_size+active*RECEIPT_RESERVE+extra>MAX_DATABASE:
         raise ValueError("Development QA evidence storage needs operator review")
 
+@contextmanager
+def queue_transaction(conn):
+    if conn.in_transaction:
+        conn.execute("SAVEPOINT queue_control")
+        try:
+            yield
+        except BaseException:
+            conn.execute("ROLLBACK TO queue_control")
+            raise
+        finally:
+            conn.execute("RELEASE queue_control")
+    else:
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            yield
+            conn.commit()
+        except BaseException:
+            conn.rollback()
+            raise
+
+
 def enqueue(conn,branch,sha,approval_file=APPROVALS):
-    digest=approved(branch,sha,approval_file)
-    conn.execute("BEGIN IMMEDIATE")
-    try:
+    digest,plan=approved_entry(branch,sha,approval_file)
+    with queue_transaction(conn):
         existing=conn.execute("SELECT branch,archive_digest FROM jobs WHERE sha=? AND suite=?",(sha,SUITE)).fetchone()
         if existing:
-            if existing["branch"]!=branch or existing["archive_digest"]!=digest:
+            if existing["branch"]!=branch or existing["archive_digest"]!=digest or stored_plan(conn,sha)!=plan:
                 raise ValueError("Existing receipt binds a different approval")
             result="existing"
         else:
             capacity(conn)
             conn.execute("INSERT INTO jobs(sha,suite,branch,archive_digest,created,status) VALUES (?,?,?,?,?,'queued')",
                          (sha,SUITE,branch,digest,int(time.time())))
+            if plan is not None:
+                conn.execute("INSERT INTO job_development_plans VALUES (?,?,?)",
+                             (sha,SUITE,json.dumps(plan,sort_keys=True,separators=(",",":"))))
             result="queued"
-        conn.commit()
         return result
-    except Exception:
-        conn.rollback()
-        raise
 
 def claim(conn,*,owned_worker=False):
     now=int(time.time())
@@ -229,8 +330,7 @@ def cancellation(conn,sha):
 def cancel(conn,sha):
     if not SHA.fullmatch(sha):
         raise ValueError("Invalid exact commit")
-    conn.execute("BEGIN IMMEDIATE")
-    try:
+    with queue_transaction(conn):
         job=conn.execute("SELECT status FROM jobs WHERE sha=? AND suite=?",(sha,SUITE)).fetchone()
         if not job or job["status"] not in {"queued","running"}:
             raise ValueError("No active QA attempt to cancel")
@@ -239,11 +339,7 @@ def cancel(conn,sha):
         if job["status"]=="queued":
             conn.execute("UPDATE jobs SET status='blocked',finished=?,checks=? WHERE sha=? AND suite=? AND status='queued'",
                          (now,json.dumps([{"result":"cancelled","reason":"Operator cancelled before execution"}]),sha,SUITE))
-        conn.commit()
         return "cancelled" if job["status"]=="queued" else "cancel_requested"
-    except Exception:
-        conn.rollback()
-        raise
 
 
 def _requeue_locked(conn,job):
@@ -261,19 +357,13 @@ def _requeue_locked(conn,job):
 def retry(conn,sha,approval_file=APPROVALS):
     if not SHA.fullmatch(sha):
         raise ValueError("Invalid exact commit")
-    conn.execute("BEGIN IMMEDIATE")
-    try:
+    with queue_transaction(conn):
         job=conn.execute("SELECT * FROM jobs WHERE sha=? AND suite=?",(sha,SUITE)).fetchone()
         if not job or job["status"] not in {"failed","blocked"}:
             raise ValueError("Retry is limited to completed failed or blocked attempts")
-        if approved(job["branch"],sha,approval_file)!=job["archive_digest"]:
-            raise ValueError("Exact reviewed source changed; retry refused")
+        approved_job(conn,job,approval_file)
         _requeue_locked(conn,job)
-        conn.commit()
         return "queued"
-    except Exception:
-        conn.rollback()
-        raise
 
 def stage_subset(archive_dir, sha, expected_digest, dest):
     # Root stages a small Git-generated tar of this fixed file set, no .git,
@@ -366,7 +456,7 @@ def evidence_context(task):
         return None
     return _digest_record({
         "candidate":task["sha"], "branch":task["branch"], "archive":task["archive_digest"],
-        "suite":SUITE,"fixed_tests":TESTS,"python":sys.version,"python_executable":runtime,
+        "suite":SUITE,"fixed_tests":TESTS,"development_plan":task.get("development_plan"),"python":sys.version,"python_executable":runtime,
         "sqlite":sqlite3.sqlite_version,"os":(os_info.sysname,os_info.release,os_info.machine),
         "local_installation":hashlib.sha256(machine).hexdigest(),
         "runner":hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
@@ -435,12 +525,65 @@ def receipt(conn,sha,*,include_local_logs=False,attempt=None):
     result["attempt"]=latest if attempt is None else attempt
     if "cancel_requested" not in result:
         result["cancel_requested"]=cancellation(conn,sha)
-    result["tests_expected"]=len(TESTS)
+    plan=stored_plan(conn,sha)
+    result["development_mode"]=plan["mode"] if plan is not None else "fixed-smoke"
+    result["development_plan"]=plan
+    result["selected_tests"]=list(plan_tests(plan))
+    result["tests_expected"]=len(result["selected_tests"])
     checks=json.loads(result["checks"]) if result["checks"] is not None else []
     fields={"test","result","reason","exit","duration_ms","stdout_truncated","stdout_excerpt_sha256","evidence_attempt"}
     if include_local_logs:
         fields.add("stdout")
     result["checks"]=[{key:value for key,value in item.items() if key in fields} for item in checks]
+    return result
+
+def project_development_receipt(conn,sha,tenant,installation):
+    """Emit only proof inputs, never logs, credentials, host paths or gate markers."""
+    if not all(isinstance(scope,str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}",scope)
+               for scope in (tenant,installation)):
+        raise ValueError("Invalid development receipt scope")
+    source=receipt(conn,sha)
+    if source["status"] not in {"queued","running","passed","failed","blocked"}:
+        raise ValueError("No development receipt for this exact commit")
+    attempt=source["attempt"]
+    observed=max(x for x in (source["created"],source["started"],source["finished"],source["cancel_requested"]) if x is not None)
+    ids=dict(zip(TESTS,("billing-date-modes","pop-security"),strict=True))
+    selected=set(source["selected_tests"])
+    projected={case:{"id":name,"status":"Pending" if case in selected else "Not Applicable"} for case,name in ids.items()}
+    seen=set()
+    for case in source["checks"]:
+        test=case.get("test")
+        if test not in ids:
+            if test is not None or case.get("result") not in {"blocked","cancelled"}:
+                raise ValueError("Invalid development checkpoint")
+            continue
+        if test in seen or test not in selected:
+            raise ValueError("Duplicate or unselected development checkpoint")
+        seen.add(test)
+        status=case.get("result")
+        code=case.get("exit")
+        if status in {"passed","reused_evidence"}:
+            if type(code) is not int or code!=0:
+                raise ValueError("Invalid successful development checkpoint")
+            if status=="passed":
+                projected[test]["status"]="PASS"
+            else:
+                original=case.get("evidence_attempt")
+                if type(original) is not int or not 0<original<attempt:
+                    raise ValueError("Missing original development evidence")
+                projected[test].update(status="Reused Evidence",evidence_attempt=original)
+        elif status=="failed" and type(code) is int and code!=0:
+            projected[test]["status"]="FAIL"
+        elif status!="cancelled":
+            raise ValueError("Invalid observed development test result")
+    if source["status"]=="passed" and any(projected[test]["status"] not in {"PASS","Reused Evidence"} for test in selected):
+        raise ValueError("Incomplete development checkpoint")
+    result={"lane":"development-only","tenant":tenant,"installation":installation,
+            "candidate":sha,"attempt":attempt,"observed_at_ms":observed*1000,
+            "checks":list(projected.values())}
+    plan=source["development_plan"]
+    if plan is not None:
+        result["development_plan"]={key:plan[key] for key in ("mode","base_sha","module")}
     return result
 
 def resource_headroom(state):
@@ -516,14 +659,15 @@ def _recover_owned_worker(conn,approval_file):
             checked=json.loads(job["checks"]) if job["checks"] is not None else []
         except (TypeError,ValueError):
             checked=None
-        known=isinstance(checked,list) and len(checked)<=len(TESTS) and all(
-            isinstance(case,dict) and case.get("test")==TESTS[i] and
+        selected=plan_tests(stored_plan(conn,sha))
+        known=isinstance(checked,list) and len(checked)<=len(selected) and all(
+            isinstance(case,dict) and case.get("test")==selected[i] and
             case.get("result") in {"passed","failed","reused_evidence","cancelled"}
             for i,case in enumerate(checked))
         can_resume=known and cancellation(conn,sha) is None and prior<MAX_AUTO_RECOVERY_ATTEMPTS
         if can_resume:
             try:
-                can_resume=(approved(job["branch"],sha,approval_file)==job["archive_digest"])
+                approved_job(conn,job,approval_file)
                 capacity(conn,retry=True)
             except (OSError,ValueError):
                 can_resume=False
@@ -562,15 +706,15 @@ def _run_locked(conn,state,archive_dir,approval_file,fd):
         return cancellation(conn,sha) is not None
     results=[]
     try:
-        digest=approved(task["branch"],task["sha"],approval_file)
-        if digest!=task["archive_digest"]:
-            raise ValueError("Source approval changed after enqueue")
+        digest,development_plan=approved_job(conn,task,approval_file)
+        task["development_plan"]=development_plan
+        selected=plan_tests(development_plan)
         with tempfile.TemporaryDirectory(prefix="case-",dir=SCRATCH if state==STATE else state) as tmp:
             stage_subset(archive_dir,task["sha"],digest,Path(tmp))
             # Archival and runtime identities are checked before a prior PASS may be used.
             context=evidence_context(task)
             cached=previous_passes(conn,task,context)
-            for test in TESTS:
+            for test in selected:
                 if cancelled():
                     break
                 found=cached.get(test)
@@ -581,7 +725,7 @@ def _run_locked(conn,state,archive_dir,approval_file,fd):
                                       (json.dumps(results),*params)).rowcount
                 if progress!=1:
                     raise ValueError("Development QA lease changed")
-        status="passed" if len(results)==len(TESTS) and all(
+        status="passed" if len(results)==len(selected) and all(
             i.get("result") in {"passed","reused_evidence"} and type(i.get("exit")) is int and i["exit"]==0
             for i in results) else "failed"
     except (ValueError,OSError,tarfile.TarError,KeyError):
@@ -615,8 +759,13 @@ def main():
     plan.add_argument("candidate")
     plan.add_argument("--mode",choices=QA_MODES,default="smart")
     plan.add_argument("--module")
+    plan.add_argument("--archive-sha256",help="emit a catalog entry for explicit owner review, not an approval")
     for name in ("cancel","retry"):
         command.add_parser(name).add_argument("sha")
+    snapshot=command.add_parser("project-receipt",help="export minimal unsigned development snapshot for separate owner signing")
+    snapshot.add_argument("sha")
+    snapshot.add_argument("tenant")
+    snapshot.add_argument("installation")
     show=command.add_parser("status")
     show.add_argument("sha")
     show.add_argument("--attempt",type=int,help="read a prior immutable attempt")
@@ -625,10 +774,20 @@ def main():
     raw=args.parse_args()
     try:
         if raw.command=="plan":
-            print(json.dumps(impact_git(raw.base,raw.candidate,raw.mode,raw.module),sort_keys=True))
+            value=impact_git(raw.base,raw.candidate,raw.mode,raw.module)
+            if raw.archive_sha256 is not None:
+                if not HASH.fullmatch(raw.archive_sha256):
+                    raise ValueError("Invalid archive digest")
+                candidate_plan={"base_sha":raw.base,"mode":raw.mode,"module":raw.module,"changed_files":value.get("changed_files")}
+                value={"sha":raw.candidate,"archive_sha256":raw.archive_sha256,
+                       "development_plan":canonical_plan(candidate_plan,raw.candidate)}
+            print(json.dumps(value,sort_keys=True))
             return 0
         with connect(STATE) as conn:
-            if raw.command=="enqueue":
+            if raw.command=="project-receipt":
+                print(json.dumps(project_development_receipt(conn,raw.sha,raw.tenant,raw.installation),
+                                 sort_keys=True,separators=(",",":")))
+            elif raw.command=="enqueue":
                 print(json.dumps({"status":enqueue(conn,raw.branch,raw.sha),"suite":SUITE}))
             elif raw.command=="run-next":
                 status=run_next(conn,STATE) or "idle"

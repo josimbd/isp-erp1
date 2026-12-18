@@ -14,6 +14,7 @@ import re
 import secrets
 import shutil
 import socket
+import stat
 import sqlite3
 import subprocess
 import sys
@@ -255,6 +256,57 @@ def approved_address(value, policy):
     raise ValueError("Target outside local diagnostic policy")
 
 
+QA_OPERATIONS = ("qa-start", "qa-cancel", "qa-retry", "qa-resume")
+QA_SOCKET = Path("/run/jupiter-development-qa-control.sock")
+QA_STATUSES = {
+    "queued": "qa_queued", "existing": "qa_existing", "cancelled": "qa_cancelled",
+    "cancel_requested": "qa_cancel_requested", "worker_reconciliation_pending": "qa_resume_queued",
+    "blocked": "qa_rejected",
+}
+
+
+def qa_ready(policy):
+    if policy.get("development_qa_controls") is not True:
+        return False
+    try:
+        value = QA_SOCKET.lstat()
+        return stat.S_ISSOCK(value.st_mode) and stat.S_IMODE(value.st_mode) == 0o660
+    except OSError:
+        return False
+
+
+def qa_control(job):
+    sha, action, operation = job.get("target"), job.get("id"), job.get("operation")
+    if (not isinstance(sha, str) or not re.fullmatch(r"[0-9a-f]{40}", sha)
+            or not isinstance(action, str) or not re.fullmatch(
+                r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", action)
+            or operation not in QA_OPERATIONS):
+        return False, "qa_rejected"
+    request = json.dumps({"id": action, "operation": operation, "sha": sha}).encode() + b"\n"
+    sent = False
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+            client.settimeout(5)
+            client.connect(str(QA_SOCKET))
+            # sendall may fail after a partial send. Reconcile rather than
+            # assuming a request known not to have reached the server.
+            sent = True
+            client.sendall(request)
+            with client.makefile("rb") as response:
+                line = response.readline(129)
+            if not line.endswith(b"\n") or len(line) > 128:
+                return False, "qa_outcome_unknown"
+            value = json.loads(line)
+            if not isinstance(value, dict) or set(value) != {"status"} or not isinstance(value["status"], str):
+                return False, "qa_outcome_unknown"
+            outcome = QA_STATUSES.get(value["status"], "qa_outcome_unknown")
+            if operation == "qa-resume" and outcome == "qa_queued":
+                outcome = "qa_resume_queued"
+            return outcome not in {"qa_rejected", "qa_outcome_unknown"}, outcome
+    except (ValueError, OSError):
+        return False, "qa_outcome_unknown" if sent else "qa_unavailable"
+
+
 def available(policy):
     ops=["start","stop","restart","rotate-logs","clean-cache"]
     if policy.get("diagnostic_networks"):
@@ -267,6 +319,8 @@ def available(policy):
         ops.append("deploy-now")
     if read_ready(policy):
         ops.append("inspector-snmp-read")
+    if qa_ready(policy):
+        ops.extend(QA_OPERATIONS)
     return ops
 
 
@@ -367,6 +421,8 @@ def installed_targets(policy):
 
 def execute(job, policy, state):
     op,target=job["operation"],job["target"]
+    if op in QA_OPERATIONS:
+        return qa_control(job) if qa_ready(policy) else (False, "qa_unavailable")
     if op not in available(policy):
         raise ValueError("Operation unavailable on host")
     if op in ("start","stop","restart") and target in SERVICES:

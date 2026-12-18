@@ -1,6 +1,7 @@
 import type { CollectorTelemetryEnv } from "./collector-telemetry.server";
 import { digestHex, isSameOrigin, readSessionToken, type StaffSession } from "./auth.server";
 import { requireCollectorOperator, type CatalogEnv } from "./collector-profiles.server";
+import { platformSettingsOwner } from "./master-settings-access.server";
 import { installationTenant } from "./installation-identity.server";
 import {
   configuredPasskeyScope,
@@ -10,7 +11,7 @@ import {
   type AssertionWire,
 } from "./staff-webauthn.server";
 import { readNmsIngestBody } from "./nms-ingest-body.server.mjs";
-import { hostOperations, hostCapabilities, instanceProfiles, nodeServices, validAction } from "./collector-operations";
+import { hostOperations, hostCapabilities, instanceProfiles, nodeServices, validAction, isDevelopmentQaOperation } from "./collector-operations";
 import { readMetrics } from "./nms-snmp-secret.server";
 import { parseCollection, collectionKeyPrefix } from "./mikrotik-collection.server";
 import {
@@ -31,6 +32,7 @@ type Env = CatalogEnv & CollectorTelemetryEnv & {
   STAFF_WEBAUTHN_ORIGIN?: string;
   BACKUPS?: R2Bucket;
   COLLECTOR_VAULT_DATABASE_ID?: string;
+  COLLECTOR_DEVELOPMENT_QA_CONTROL_NODE?: string;
 };
 const reply = (data: unknown, status = 200) =>
   Response.json(data, {
@@ -79,7 +81,17 @@ function intent(input: Record<string, unknown>): Intent {
     return { op, node, target, pop: 0 };
   return fail(400, "Unknown action or target");
 }
-async function allowed(env: Env, tenant: string, a: Intent) {
+function qaControlNode(env: Env, tenant: string) {
+  const node = env.COLLECTOR_DEVELOPMENT_QA_CONTROL_NODE;
+  return tenant === "owner_standalone" && node && uuid.test(node) ? node : null;
+}
+async function canControlDevelopmentQa(env: Env, tenant: string, staff: StaffSession) {
+  const node = qaControlNode(env, tenant);
+  return node && await platformSettingsOwner(env, staff) ? node : null;
+}
+async function allowed(env: Env, tenant: string, a: Intent, staff: StaffSession) {
+  if (isDevelopmentQaOperation(a.op) && a.node !== await canControlDevelopmentQa(env, tenant, staff))
+    return fail(403, "Development QA controls require the platform owner and an approved Oracle node.");
   if (tenant!=="owner_standalone"&&["deploy-now","vault-sync","vault-restore-drill","vault-download","pair"].includes(a.op))return fail(403,"Installation owner required");
   if (a.op === "vault-download") {
     if (!env.BACKUPS || !uuid.test(env.COLLECTOR_VAULT_DATABASE_ID ?? "") || tenant !== "owner_standalone")
@@ -126,7 +138,7 @@ async function adminAction(
   b: Record<string, unknown>,
 ) {
   const a = intent(b);
-  await allowed(env, tenant, a);
+  await allowed(env, tenant, a, staff);
   const session = readSessionToken(request),
     scope = configuredPasskeyScope(env, staff.staffId, request);
   if (!scope || scope.tenantId !== tenant || !session)
@@ -446,6 +458,7 @@ export async function hostAdmin(request: Request, env: Env) {
   }
   if (request.method !== "GET") return fail(405, "Unsupported method");
   const db = env.DB, control = await readCollectorControl(db);
+  const qaOwner = tenant === "owner_standalone" && await platformSettingsOwner(env, staff);
   const [nodes, jobs, pops, devices, releases] = await db.batch<Record<string, unknown>>([
     db
       .prepare(
@@ -454,9 +467,9 @@ export async function hostAdmin(request: Request, env: Env) {
       .bind("-" + control.offline_after_seconds + " seconds", "-" + control.offline_after_seconds + " seconds", tenant),
     db
       .prepare(
-        "SELECT id,node_id,operation,target,CASE WHEN status IN ('pending','claimed') AND expires_ms<? THEN 'expired' ELSE status END AS status,result FROM collector_host_actions WHERE tenant_id=? ORDER BY created_ms DESC LIMIT 30",
+        "SELECT id,node_id,operation,target,CASE WHEN status IN ('pending','claimed') AND expires_ms<? THEN 'expired' ELSE status END AS status,result FROM collector_host_actions WHERE tenant_id=? AND (?=1 OR operation NOT IN ('qa-start','qa-cancel','qa-retry','qa-resume')) ORDER BY created_ms DESC LIMIT 30",
       )
-      .bind(Date.now(), tenant),
+      .bind(Date.now(), tenant, Number(qaOwner)),
     db.prepare("SELECT id,name FROM pops WHERE status='active' ORDER BY name"),
     db.prepare(
       `SELECT id,name,pop_id FROM network_devices WHERE pop_id IS NOT NULL AND ${diagnosticDevice} ORDER BY name`,
@@ -477,6 +490,7 @@ export async function hostAdmin(request: Request, env: Env) {
     settings_links: { alerts: "/network/nms?tab=alerts", retention: "/btrc/log-control", backup: "/backup-settings", notifications: "/settings/sms-management" },
     nodes: nodes.results,
     actions: jobs.results,
+    developmentQaNode: qaOwner ? qaControlNode(env, tenant) : null,
     releases: releases.results,
     pops: pops.results,
     devices: devices.results,
@@ -728,9 +742,15 @@ export async function hostMachine(request: Request, env: Env) {
     const state = b.ok ? "passed" : "failed";
     const r = await db
       .prepare(
-        `UPDATE collector_host_actions SET status=?,result=? WHERE tenant_id=? AND node_id=? AND id=? AND status='claimed' AND lease=? AND expires_ms>? AND ${fence}`,
+        `UPDATE collector_host_actions SET status=?,result=? WHERE tenant_id=? AND node_id=? AND id=? AND status='claimed' AND lease=? AND expires_ms>?
+          AND (operation NOT IN ('qa-start','qa-cancel','qa-retry','qa-resume')
+            OR (? IS NOT NULL AND node_id=? AND (
+              (?='passed' AND ? IN ('qa_queued','qa_existing','qa_cancelled','qa_cancel_requested','qa_resume_queued'))
+              OR (?='failed' AND ? IN ('qa_rejected','qa_unavailable','qa_outcome_unknown')))))
+          AND ${fence}`,
       )
-      .bind(state, b.result, tenant, b.node, b.id, b.lease, now, tenant, b.node, digest)
+      .bind(state, b.result, tenant, b.node, b.id, b.lease, now,
+        qaControlNode(env, tenant), qaControlNode(env, tenant), state, b.result, state, b.result, tenant, b.node, digest)
       .run();
     if (!r.meta.changes) {
       const exact = await db
@@ -773,9 +793,12 @@ export async function hostMachine(request: Request, env: Env) {
       .bind(tenant, b.node, now),
     db
       .prepare(
-        `UPDATE collector_host_actions SET status='claimed',lease=? WHERE tenant_id=? AND node_id=? AND id=(SELECT id FROM collector_host_actions WHERE tenant_id=? AND node_id=? AND status='pending' AND operation IN (SELECT value FROM json_each(?)) AND expires_ms>? ORDER BY created_ms LIMIT 1) AND ${fence} RETURNING id,operation,target,expires_ms`,
+        `UPDATE collector_host_actions SET status='claimed',lease=? WHERE tenant_id=? AND node_id=? AND id=(SELECT id FROM collector_host_actions WHERE tenant_id=? AND node_id=? AND status='pending' AND operation IN (SELECT value FROM json_each(?)) AND expires_ms>?
+          AND (operation NOT IN ('qa-start','qa-cancel','qa-retry','qa-resume')
+            OR (node_id=? AND length(target)=40 AND target NOT GLOB '*[^0-9a-f]*'))
+          ORDER BY created_ms LIMIT 1) AND ${fence} RETURNING id,operation,target,expires_ms`,
       )
-      .bind(lease, tenant, b.node, tenant, b.node, caps, now, tenant, b.node, digest),
+      .bind(lease, tenant, b.node, tenant, b.node, caps, now, qaControlNode(env, tenant), tenant, b.node, digest),
   ]);
   const job = claims.results[0];
   if (!job) return reply({ job: null });
