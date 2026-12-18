@@ -39,10 +39,16 @@ evidence. `status <sha>` returns metadata and per-test results, not log text;
 `--include-local-logs` shows bounded excerpts in a private operator session.
 The excerpt digest covers exact captured bytes, not a complete log if truncated.
 A worker cannot report PASS unless its own claim was finalized in SQLite.
+Local operators can request `cancel <sha>`; a running worker stops its
+isolated test process, and an unstarted job is blocked without execution.
+`status <sha>` exposes incremental completed-case receipts without raw output.
+`retry <sha>` is explicit, rechecks the approved SHA and archive identity,
+keeps prior failed/blocked evidence, and cannot repeat a passing attempt.
+Use `status <sha> --attempt N` to inspect an earlier receipt.
 
 Still required for full scope: owner/tenant-authorized ERP request and receipt
 access through the existing Collector, approved signed receipt transport,
-Start/Cancel/Retry UI, source admission by an owner-reviewed registry, trace and
+ERP Start/Cancel/Retry UI, source admission by an owner-reviewed registry, trace and
 artifact handling for canonical/ARM64/CHR in a disposable credential-free
 sandbox, long-term evidence archiving, and integrated QA. Do not show smoke
 results as canonical / Oracle results, infer that signed packages exist, or use

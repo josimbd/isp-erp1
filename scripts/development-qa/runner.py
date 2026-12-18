@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import signal
 import sqlite3
 import stat
 import subprocess
@@ -33,6 +34,16 @@ CREATE TABLE IF NOT EXISTS jobs(
     archive_digest TEXT NOT NULL, created INTEGER NOT NULL, started INTEGER,
     finished INTEGER, status TEXT NOT NULL CHECK(status IN('queued','running','passed','failed','blocked')),
     checks TEXT, PRIMARY KEY(sha,suite)
+);
+CREATE TABLE IF NOT EXISTS canceled_jobs(
+    sha TEXT NOT NULL, suite TEXT NOT NULL, requested INTEGER NOT NULL,
+    PRIMARY KEY(sha,suite)
+);
+CREATE TABLE IF NOT EXISTS job_attempt_history(
+    sha TEXT NOT NULL, suite TEXT NOT NULL, attempt INTEGER NOT NULL,
+    branch TEXT NOT NULL, archive_digest TEXT NOT NULL, created INTEGER NOT NULL,
+    started INTEGER, finished INTEGER, status TEXT NOT NULL, checks TEXT,
+    cancel_requested INTEGER, PRIMARY KEY(sha,suite,attempt)
 );
 """
 MAX_ARCHIVE = 16 * 1024 * 1024
@@ -72,6 +83,17 @@ def connect(state):
     conn.executescript(SCHEMA)
     return conn
 
+def capacity(conn,*,retry=False):
+    total,active=conn.execute("SELECT count(*),count(CASE WHEN status IN('queued','running') THEN 1 END) FROM jobs").fetchone()
+    total+=conn.execute("SELECT count(*) FROM job_attempt_history").fetchone()[0]
+    if active>=MAX_QUEUE:
+        raise ValueError("Development QA queue is full")
+    page_count=conn.execute("PRAGMA page_count").fetchone()[0]
+    page_size=conn.execute("PRAGMA page_size").fetchone()[0]
+    extra=RECEIPT_RESERVE*(2 if retry else 1)
+    if total>=MAX_RECEIPTS or page_count*page_size+active*RECEIPT_RESERVE+extra>MAX_DATABASE:
+        raise ValueError("Development QA evidence storage needs operator review")
+
 def enqueue(conn,branch,sha,approval_file=APPROVALS):
     digest=approved(branch,sha,approval_file)
     conn.execute("BEGIN IMMEDIATE")
@@ -82,13 +104,7 @@ def enqueue(conn,branch,sha,approval_file=APPROVALS):
                 raise ValueError("Existing receipt binds a different approval")
             result="existing"
         else:
-            total,active=conn.execute("SELECT count(*),count(CASE WHEN status IN('queued','running') THEN 1 END) FROM jobs").fetchone()
-            if active>=MAX_QUEUE:
-                raise ValueError("Development QA queue is full")
-            page_count=conn.execute("PRAGMA page_count").fetchone()[0]
-            page_size=conn.execute("PRAGMA page_size").fetchone()[0]
-            if total>=MAX_RECEIPTS or page_count*page_size+(active+1)*RECEIPT_RESERVE>MAX_DATABASE:
-                raise ValueError("Development QA evidence storage needs operator review")
+            capacity(conn)
             conn.execute("INSERT INTO jobs(sha,suite,branch,archive_digest,created,status) VALUES (?,?,?,?,?,'queued')",
                          (sha,SUITE,branch,digest,int(time.time())))
             result="queued"
@@ -112,8 +128,63 @@ def claim(conn):
         row=conn.execute("""UPDATE jobs SET status='running',started=?
             WHERE (sha,suite) IN(SELECT sha,suite FROM jobs WHERE status='queued' ORDER BY created,sha LIMIT 1)
             RETURNING *""",(now,)).fetchone()
+        task={**dict(row),"previous_attempts":attempts(conn,row["sha"])} if row else None
         conn.commit()
-        return row
+        return task
+    except Exception:
+        conn.rollback()
+        raise
+
+def attempts(conn,sha):
+    return conn.execute("SELECT count(*) FROM job_attempt_history WHERE sha=? AND suite=?",(sha,SUITE)).fetchone()[0]
+
+
+def cancellation(conn,sha):
+    row=conn.execute("SELECT requested FROM canceled_jobs WHERE sha=? AND suite=?",(sha,SUITE)).fetchone()
+    return row["requested"] if row else None
+
+
+def cancel(conn,sha):
+    if not SHA.fullmatch(sha):
+        raise ValueError("Invalid exact commit")
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        job=conn.execute("SELECT status FROM jobs WHERE sha=? AND suite=?",(sha,SUITE)).fetchone()
+        if not job or job["status"] not in {"queued","running"}:
+            raise ValueError("No active QA attempt to cancel")
+        now=int(time.time())
+        conn.execute("INSERT OR IGNORE INTO canceled_jobs VALUES (?,?,?)",(sha,SUITE,now))
+        if job["status"]=="queued":
+            conn.execute("UPDATE jobs SET status='blocked',finished=?,checks=? WHERE sha=? AND suite=? AND status='queued'",
+                         (now,json.dumps([{"result":"cancelled","reason":"Operator cancelled before execution"}]),sha,SUITE))
+        conn.commit()
+        return "cancelled" if job["status"]=="queued" else "cancel_requested"
+    except Exception:
+        conn.rollback()
+        raise
+
+
+def retry(conn,sha,approval_file=APPROVALS):
+    if not SHA.fullmatch(sha):
+        raise ValueError("Invalid exact commit")
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        job=conn.execute("SELECT * FROM jobs WHERE sha=? AND suite=?",(sha,SUITE)).fetchone()
+        if not job or job["status"] not in {"failed","blocked"}:
+            raise ValueError("Retry is limited to completed failed or blocked attempts")
+        if approved(job["branch"],sha,approval_file)!=job["archive_digest"]:
+            raise ValueError("Exact reviewed source changed; retry refused")
+        capacity(conn,retry=True)
+        conn.execute("""INSERT INTO job_attempt_history
+            (sha,suite,attempt,branch,archive_digest,created,started,finished,status,checks,cancel_requested)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+            (sha,SUITE,attempts(conn,sha)+1,job["branch"],job["archive_digest"],
+             job["created"],job["started"],job["finished"],job["status"],job["checks"],cancellation(conn,sha)))
+        conn.execute("DELETE FROM canceled_jobs WHERE sha=? AND suite=?",(sha,SUITE))
+        conn.execute("""UPDATE jobs SET status='queued',created=?,started=NULL,finished=NULL,checks=NULL
+                        WHERE sha=? AND suite=?""",(int(time.time()),sha,SUITE))
+        conn.commit()
+        return "queued"
     except Exception:
         conn.rollback()
         raise
@@ -157,33 +228,55 @@ def stage_subset(archive_dir, sha, expected_digest, dest):
             output.write_bytes(data)
             output.chmod(0o400)
 
-def check(test, cwd):
+def check(test, cwd, should_cancel=lambda: False):
     t=time.monotonic()
     # Concrete reviewed argv only; no user-supplied arguments, sockets or shell.
     env={"PATH":"/usr/bin:/bin","HOME":str(cwd),"LANG":"C.UTF-8","TZ":"UTC"}
     with tempfile.TemporaryFile(mode="w+b",dir=cwd) as log:
-        try:
-            # The service also applies LimitFSIZE and the per-run resource budget.
-            p=subprocess.run([sys.executable,"-I","-B",test],cwd=cwd,env=env,stdout=log,
-                   stderr=subprocess.STDOUT,close_fds=True,timeout=30,check=False)
-            code=p.returncode
-        except subprocess.TimeoutExpired:
-            code=124
+        # The service also applies LimitFSIZE and the per-run resource budget.
+        with subprocess.Popen([sys.executable,"-I","-B",test],cwd=cwd,env=env,stdout=log,
+                              stderr=subprocess.STDOUT,close_fds=True,start_new_session=True) as proc:
+            try:
+                while True:
+                    code=125 if should_cancel() else 124 if time.monotonic()-t>=30 else None
+                    if code is not None:
+                        break
+                    try:
+                        code=proc.wait(timeout=0.5)
+                        break
+                    except subprocess.TimeoutExpired:
+                        pass
+            finally:
+                if proc.poll() is None:
+                    try:
+                        os.killpg(proc.pid,signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                    proc.wait()
         log.seek(0)
         excerpt=log.read(MAX_OUTPUT+1)
-    return {"test":test,"result":"passed" if code==0 else "failed","exit":code,
+    return {"test":test,"result":"passed" if code==0 else "cancelled" if code==125 and should_cancel() else "failed","exit":code,
             "duration_ms":round((time.monotonic()-t)*1000),"stdout_truncated":len(excerpt)>MAX_OUTPUT,
             "stdout_excerpt_sha256":hashlib.sha256(excerpt[:MAX_OUTPUT]).hexdigest(),
             "stdout":excerpt[:MAX_OUTPUT].decode("utf-8","replace")}
 
-def receipt(conn,sha,*,include_local_logs=False):
+def receipt(conn,sha,*,include_local_logs=False,attempt=None):
     if not SHA.fullmatch(sha):
         raise ValueError("Invalid exact commit")
-    row=conn.execute("SELECT sha,suite,branch,archive_digest,created,started,finished,status,checks FROM jobs WHERE sha=? AND suite=?",
-                     (sha,SUITE)).fetchone()
+    latest=attempts(conn,sha)+1
+    columns="sha,suite,branch,archive_digest,created,started,finished,status,checks"
+    if attempt is not None and attempt!=latest:
+        row=conn.execute(f"SELECT {columns},cancel_requested FROM job_attempt_history WHERE sha=? AND suite=? AND attempt=?",
+                         (sha,SUITE,attempt)).fetchone()
+    else:
+        row=conn.execute(f"SELECT {columns} FROM jobs WHERE sha=? AND suite=?",(sha,SUITE)).fetchone()
     if row is None:
         return {"status":"unknown","suite":SUITE}
     result=dict(row)
+    result["attempt"]=latest if attempt is None else attempt
+    if "cancel_requested" not in result:
+        result["cancel_requested"]=cancellation(conn,sha)
+    result["tests_expected"]=len(TESTS)
     checks=json.loads(result["checks"]) if result["checks"] is not None else []
     fields={"test","result","reason","exit","duration_ms","stdout_truncated","stdout_excerpt_sha256"}
     if include_local_logs:
@@ -195,6 +288,12 @@ def run_next(conn,state,archive_dir=SOURCES,approval_file=APPROVALS):
     task=claim(conn)
     if task is None:
         return None
+    sha=task["sha"]
+    claim_filter="""WHERE sha=? AND suite=? AND status='running' AND started=? AND archive_digest=?
+                    AND (SELECT count(*) FROM job_attempt_history h WHERE h.sha=jobs.sha AND h.suite=jobs.suite)=?"""
+    params=(sha,SUITE,task["started"],task["archive_digest"],task["previous_attempts"])
+    def cancelled():
+        return cancellation(conn,sha) is not None
     results=[]
     try:
         digest=approved(task["branch"],task["sha"],approval_file)
@@ -202,16 +301,29 @@ def run_next(conn,state,archive_dir=SOURCES,approval_file=APPROVALS):
             raise ValueError("Source approval changed after enqueue")
         with tempfile.TemporaryDirectory(prefix="case-",dir=state) as tmp:
             stage_subset(archive_dir,task["sha"],digest,Path(tmp))
-            results=[check(test,Path(tmp)) for test in TESTS]
-        status="passed" if all(i["exit"]==0 for i in results) else "failed"
+            for test in TESTS:
+                if cancelled():
+                    break
+                results.append(check(test,Path(tmp),cancelled))
+                progress=conn.execute("UPDATE jobs SET checks=? "+claim_filter,
+                                      (json.dumps(results),*params)).rowcount
+                if progress!=1:
+                    raise ValueError("Development QA lease changed")
+        status="passed" if len(results)==len(TESTS) and all(i["exit"]==0 for i in results) else "failed"
     except (ValueError,OSError,tarfile.TarError,KeyError):
         status="blocked"
         results=[{"result":"blocked","reason":"Approved offline source could not be verified or prepared."}]
-    saved=conn.execute("""UPDATE jobs SET status=?,finished=?,checks=?
-                    WHERE sha=? AND suite=? AND status='running' AND started=? AND archive_digest=?
-                    RETURNING status""",
-                 (status,int(time.time()),json.dumps(results),task["sha"],SUITE,
-                  task["started"],task["archive_digest"])).fetchone()
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        if cancelled():
+            status="blocked"
+            results.append({"result":"cancelled","reason":"Operator cancelled development QA"})
+        saved=conn.execute("UPDATE jobs SET status=?,finished=?,checks=? "+claim_filter+" RETURNING status",
+                           (status,int(time.time()),json.dumps(results),*params)).fetchone()
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
     if saved is None:
         raise ValueError("Development QA lease changed before receipt was stored")
     return saved["status"]
@@ -224,8 +336,11 @@ def main():
     submit.add_argument("branch")
     submit.add_argument("sha")
     command.add_parser("run-next")
+    for name in ("cancel","retry"):
+        command.add_parser(name).add_argument("sha")
     show=command.add_parser("status")
     show.add_argument("sha")
+    show.add_argument("--attempt",type=int,help="read a prior immutable attempt")
     show.add_argument("--include-local-logs",action="store_true",
                       help="include bounded private excerpts on the local service account only")
     raw=args.parse_args()
@@ -238,8 +353,11 @@ def main():
                 print(json.dumps({"status":status,"suite":SUITE}))
                 if status in {"blocked","failed"}:
                     return 1
+            elif raw.command in {"cancel","retry"}:
+                status=(cancel if raw.command=="cancel" else retry)(conn,raw.sha)
+                print(json.dumps({"status":status,"suite":SUITE}))
             else:
-                print(json.dumps(receipt(conn,raw.sha,include_local_logs=raw.include_local_logs)))
+                print(json.dumps(receipt(conn,raw.sha,include_local_logs=raw.include_local_logs,attempt=raw.attempt)))
     except (ValueError,OSError,sqlite3.Error):
         print(json.dumps({"status":"blocked","suite":SUITE}),file=sys.stderr)
         return 1

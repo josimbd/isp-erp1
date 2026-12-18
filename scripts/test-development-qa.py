@@ -98,13 +98,62 @@ class DevelopmentQueueTest(unittest.TestCase):
 
     def test_cannot_return_pass_after_losing_lease(self):
         self.assertEqual(self.enqueue(),"queued")
-        def check(name,_):
+        def check(name,_,__):
             self.connection.execute("UPDATE jobs SET status='blocked' WHERE sha=?",(self.sha,))
             return {"test":name,"result":"passed","exit":0}
         with patch.object(runner,"check",side_effect=check):
             with self.assertRaisesRegex(ValueError,"lease changed"):
                 runner.run_next(self.connection,self.root,self.root,self.approvals)
         self.assertEqual(runner.receipt(self.connection,self.sha)["status"],"blocked")
+
+    def test_explicit_retry_preserves_prior_receipt_and_rechecks_approval(self):
+        self.assertEqual(self.enqueue(),"queued")
+        self.assertEqual(runner.cancel(self.connection,self.sha),"cancelled")
+        old=runner.receipt(self.connection,self.sha)
+        self.assertIsNone(runner.run_next(self.connection,self.root,self.root,self.approvals))
+        self.assertEqual(self.enqueue(),"existing")
+        self.assertEqual(runner.retry(self.connection,self.sha,self.approvals),"queued")
+        with self.assertRaisesRegex(ValueError,"completed failed or blocked"):
+            runner.retry(self.connection,self.sha,self.approvals)
+        self.assertEqual(runner.run_next(self.connection,self.root,self.root,self.approvals),"passed")
+        self.assertEqual(runner.receipt(self.connection,self.sha,attempt=1),old)
+        self.assertEqual(runner.receipt(self.connection,self.sha)["attempt"],2)
+        with self.assertRaisesRegex(ValueError,"completed failed or blocked"):
+            runner.retry(self.connection,self.sha,self.approvals)
+
+    def test_running_cancel_cannot_be_reported_as_pass(self):
+        self.assertEqual(self.enqueue(),"queued")
+        observed=[]
+        def check(name,_,is_cancelled):
+            observed.append(name)
+            self.assertEqual(runner.receipt(self.connection,self.sha)["status"],"running")
+            self.assertEqual(runner.cancel(self.connection,self.sha),"cancel_requested")
+            self.assertTrue(is_cancelled())
+            return {"test":name,"result":"passed","exit":0}
+        with patch.object(runner,"check",side_effect=check):
+            self.assertEqual(runner.run_next(self.connection,self.root,self.root,self.approvals),"blocked")
+        self.assertEqual(observed,[runner.TESTS[0]])
+        self.assertEqual(runner.receipt(self.connection,self.sha)["checks"][-1]["result"],"cancelled")
+
+    def test_running_progress_is_visible_without_private_output(self):
+        self.assertEqual(self.enqueue(),"queued")
+        def check(name,_,__):
+            if name==runner.TESTS[1]:
+                interim=runner.receipt(self.connection,self.sha)
+                self.assertEqual(interim["status"],"running")
+                self.assertEqual(interim["tests_expected"],2)
+                self.assertEqual(interim["checks"],[{"test":runner.TESTS[0],"result":"passed","exit":0}])
+            return {"test":name,"result":"passed","exit":0,"stdout":"private fixture"}
+        with patch.object(runner,"check",side_effect=check):
+            self.assertEqual(runner.run_next(self.connection,self.root,self.root,self.approvals),"passed")
+
+    def test_cancellation_terminates_only_the_disposable_test_process(self):
+        case=self.root/"slow-fixture.py"
+        case.write_text("import time\ntime.sleep(20)\n")
+        start=time.monotonic()
+        observed=runner.check(case.name,self.root,lambda:time.monotonic()-start>0.2)
+        self.assertEqual((observed["exit"],observed["result"]),(125,"cancelled"))
+        self.assertLess(observed["duration_ms"],3000)
 
 if __name__=="__main__":
     unittest.main()
