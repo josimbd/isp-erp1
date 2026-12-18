@@ -1,0 +1,44 @@
+# Independent development smoke QA (initial offline lane)
+
+This directory packages a local, unprivileged development-only smoke queue. It is
+not Oracle production QA, Canonical Release QA, PR CI, Build, Uploaded or Live.
+It never writes a qualification/approval marker, requests migrations, uploads
+artifacts or invokes deployment. Existing Oracle HA and production units,
+permissions, timers and deployed paths are unchanged. It is not installed here.
+
+The peer service account/group must be a separately provisioned no-login
+`jupiter-development-qa`. Package the service and runner through an authorized
+maintenance process only. Root owns the installation file and approval catalog
+`/etc/jupiter-development-qa/approved.json` and the read-only archive directory
+`/srv/jupiter-development-qa/sources`; never grant the service account write
+access to those paths or mount credential directories. The service does not
+use a Git token, SSH key, npm profile or Cloudflare token; it has a private
+state directory, process limits and no outbound network. Do not point it at a
+production repository clone or publish gate directory.
+
+Only after reviewing the exact source, stage an uncompressed `git archive` of
+the runner's fixed file set, named `<exact-40-char-sha>.tar`, and approve its
+SHA-256 alongside the reviewed branch and exact SHA. Format:
+
+```json
+{"feat/reviewed":{"sha":"<exact commit SHA>","archive_sha256":"<archive SHA-256>"}}
+```
+
+The worker revalidates approval and SHA-256 at execution, verifies the tar's
+built-in exact Git commit marker, and unpacks only those fixed regular files.
+The only invocations in this lane are existing synthetic Billing-date tests and
+static POP security tests, using reviewed Python entrypoints without a shell.
+No arbitrary repository URL, path, shell command, job configuration or user
+arguments are passed to the runner. A stale lease is marked BLOCKED and is not
+blindly rerun; repeated requests return the same exact commit/suite receipt
+rather than racing or duplicating it. Retained reports/outputs belong only to
+the private service account. A service start runs at most one task.
+
+Still required for full scope: owner/tenant-authorized ERP request and receipt
+access through the existing Collector, approved signed receipt transport,
+Start/Cancel/Retry UI, source admission by an owner-reviewed registry, trace and
+artifact handling for canonical/ARM64/CHR in a disposable credential-free
+sandbox, cross-run storage/retention, and integrated QA. Do not show smoke
+results as canonical / Oracle results, infer that signed packages exist, or use
+this as a production approval gate. Do not install or run it against live
+systems during development.
