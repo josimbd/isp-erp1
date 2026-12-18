@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { build } from "esbuild";
-import { chromium } from "playwright";
+import { createRequire } from "node:module";
+// Some approved runners stage Playwright in a separate tool directory and
+// provide NODE_PATH. Resolve it like the repository's CommonJS browser tests.
+const { chromium } = createRequire(import.meta.url)("playwright");
 
 const asset=(await build({stdin:{loader:"tsx",resolveDir:process.cwd(),contents:`
   import React from "react";
@@ -31,7 +34,7 @@ const asset=(await build({stdin:{loader:"tsx",resolveDir:process.cwd(),contents:
 const css=fs.readFileSync("app/styles/master-settings-workspace.css","utf8")+fs.readFileSync("app/styles/management-workspace.css","utf8");
 const output=process.env.COCKPIT_SCREENSHOTS;
 if(output)fs.mkdirSync(output,{recursive:true});
-const browser=await chromium.launch({executablePath:process.env.CHROMIUM_BINARY||undefined,args:["--no-sandbox","--disable-dev-shm-usage"]});
+const browser=await chromium.launch({executablePath:process.env.CHROMIUM_BINARY||process.env.BROWSER_BIN||undefined,args:["--no-sandbox","--disable-dev-shm-usage"]});
 const selector="#master-group-server";
 async function view(width,theme,flags) {
   const page=await browser.newPage({viewport:{width,height:850}});
