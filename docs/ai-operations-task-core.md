@@ -36,11 +36,27 @@ future handlers, not active capabilities.
 
 ## Checkpoint, fencing and recovery
 
-The owner can pin one distinct fallback worker in the original intent. That
-worker can atomically adopt the exact checkpoint after the original worker
-explicitly stops and yields cleanly. This affordance is single-use, not an
-installed scheduler or proof that a third-party worker is available. No
-heartbeat timeout or unknown outcome qualifies for this handover.
+The owner can pin up to four ordered, distinct fallback workers in the
+original intent. Legacy single-fallback intents remain readable. Before an
+owner handover or fallback claim, the trusted interface must independently
+confirm the incoming worker's readiness, permission for this exact task scope,
+and zero incremental cost. Issue an observation for the exact transfer
+challenge (tenant, installation, canonical intent, outgoing worker and fence,
+checkpoint, incoming worker); it expires after 30 seconds. An observation or
+Principal supplied by a worker/user is not evidence. No outgoing credentials
+or permissions are passed to the next worker. No billable step is admitted.
+
+A fallback can skip an earlier candidate only when a fresh, authorized
+observation positively says that candidate is unavailable. Missing/stale
+evidence is Unknown; an explicit permission requirement is
+Authorization required. A potentially billable ready target blocks rather than
+falling through. Every transfer preserves the same task scope and atomically
+records its sanitized reason, checkpoint/observation pointers, prior/incoming
+workers, selection ordinal and attempt number. Manual handover stops inherited
+automatic chaining; safe fallback may proceed in order only after the current
+worker explicitly stops and yields cleanly. No heartbeat timeout or unknown
+outcome qualifies; there is no installed timer, scheduler, external readiness
+service or third-party account connection in this candidate.
 
 Workers post only receipt IDs or SHA-256 pointers, then either finish with a
 positively observed outcome, explicitly hold unknown work for review, or

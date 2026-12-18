@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 from threading import Barrier
 import unittest
 
-from app.operations_tasks import OperationsTasks, Principal, TaskConflict
+from app.operations_tasks import FallbackBlocked, FallbackObservation, OperationsTasks, Principal, TaskConflict
 
 
 class OperationsTests(unittest.TestCase):
@@ -27,8 +27,15 @@ class OperationsTests(unittest.TestCase):
         return OperationsTasks(db,"tenant-a","test-installation",lambda:self.now)
 
     def submit(self, task, *, kind="backup_verify", module="backup", resources=("bucket-a",),
-               files=(), depends_on=(), worker="worker-a", fallback_worker=None):
-        return self.tasks.submit(self.owner,task,"request-"+task,kind,module,resources,files,depends_on,worker=worker,fallback_worker=fallback_worker)
+               files=(), depends_on=(), worker="worker-a", fallback_worker=None, fallback_workers=()):
+        return self.tasks.submit(self.owner,task,"request-"+task,kind,module,resources,files,depends_on,worker=worker,fallback_worker=fallback_worker,fallback_workers=fallback_workers)
+
+    def snapshot(self,task,candidate,**changes):
+        values=dict(worker=candidate,context_digest=self.tasks.transfer_observation_context(self.owner,task,candidate),
+            observed_at_ms=self.now,readiness="ready",permission="authorized",cost="zero_incremental_cost",
+            evidence="receipt:local-verifier")
+        values.update(changes)
+        return FallbackObservation(**values)
 
     def test_scope_owner_dedup_and_evidence(self):
         self.assertEqual(self.submit("safe-job",resources=("z","a")),"safe-job")
@@ -89,7 +96,10 @@ class OperationsTests(unittest.TestCase):
         with self.assertRaises(TaskConflict): self.tasks.claim(self.other,"competitor")
         with self.assertRaises(TaskConflict): self.tasks.handover(self.owner,"handover","worker-b","receipt:wrong-checkpoint")
         with self.assertRaises(PermissionError): self.tasks.handover(self.other,"handover","worker-b","receipt:clean-checkpoint")
-        adopted=self.tasks.handover(self.owner,"handover","worker-b","receipt:clean-checkpoint",1000)
+        with self.assertRaisesRegex(FallbackBlocked,"unknown"):
+            self.tasks.handover(self.owner,"handover","worker-b","receipt:clean-checkpoint")
+        adopted=self.tasks.handover(self.owner,"handover","worker-b","receipt:clean-checkpoint",1000,
+            observation=self.snapshot("handover","worker-b"))
         self.assertGreater(adopted.generation,new_lease.generation)
         with self.assertRaises(TaskConflict): self.tasks.record_checkpoint(self.worker,new_lease,"receipt:stale")
         self.now=adopted.until_ms
@@ -113,7 +123,8 @@ class OperationsTests(unittest.TestCase):
         with self.assertRaises(TaskConflict): self.tasks.claim_clean_failover(self.other,"clean","receipt:clean")
         self.tasks.yield_clean(self.worker,lease,"receipt:clean")
         with self.assertRaises(TaskConflict): self.tasks.claim_clean_failover(self.other,"clean","receipt:wrong")
-        new=self.tasks.claim_clean_failover(self.other,"clean","receipt:clean")
+        new=self.tasks.claim_clean_failover(self.other,"clean","receipt:clean",
+            observations=[self.snapshot("clean","worker-b")])
         self.assertGreater(new.generation,lease.generation)
         with self.assertRaises(TaskConflict): self.tasks.record_checkpoint(self.worker,lease,"receipt:stale")
         self.tasks.finish(self.other,new,"succeeded","receipt:confirmed")
@@ -126,6 +137,57 @@ class OperationsTests(unittest.TestCase):
         self.now=expiry.until_ms
         with self.assertRaises(TaskConflict): self.tasks.claim_clean_failover(self.other,"expired","receipt:uncertain")
 
+    def test_order_chain_readiness_cost_and_history(self):
+        third=Principal("tenant-a","test-installation","worker","worker-c")
+        fourth=Principal("tenant-a","test-installation","worker","worker-d")
+        self.submit("ordered",fallback_workers=["worker-b","worker-c","worker-d"])
+        with self.assertRaises(TaskConflict): self.submit("ordered",fallback_workers=["worker-c","worker-b","worker-d"])
+        with self.assertRaises(ValueError): self.submit("duplicates",fallback_workers=["worker-b","worker-b"])
+        lease=self.tasks.claim(self.worker,"ordered")
+        self.tasks.yield_clean(self.worker,lease,"receipt:checkpoint-one")
+        third_ready=self.snapshot("ordered","worker-c")
+        for evidence,blocked in [
+            ([], "unknown"),
+            ([self.snapshot("ordered","worker-b",permission="authorization_required")], "authorization_required"),
+            ([self.snapshot("ordered","worker-b",observed_at_ms=self.now-30_001)], "unknown"),
+            ([self.snapshot("ordered","worker-b",observed_at_ms=self.now+1)], "unknown"),
+            ([self.snapshot("ordered","worker-b",cost="nonzero")], "nonzero_cost"),
+            ([self.snapshot("ordered","worker-b",cost="unknown")], "unknown"),
+            ([self.snapshot("ordered","worker-b",evidence="https://invalid/token")], "unknown"),
+            ([self.snapshot("ordered","worker-b",context_digest="f"*64)], "unknown"),
+            ([self.snapshot("ordered","worker-b")], "higher_priority_ready"),
+        ]:
+            with self.assertRaises(FallbackBlocked) as caught:
+                self.tasks.claim_clean_failover(third,"ordered","receipt:checkpoint-one",observations=[*evidence,third_ready])
+            self.assertEqual(caught.exception.code,blocked)
+            self.assertEqual(self.tasks.status(self.owner,"ordered")["state"],"paused")
+            self.assertEqual(self.tasks.transfer_history(self.owner,"ordered"),[])
+        unavailable=self.snapshot("ordered","worker-b",readiness="unavailable",cost="unknown")
+        lease2=self.tasks.claim_clean_failover(third,"ordered","receipt:checkpoint-one",observations=[unavailable,third_ready])
+        self.assertEqual(lease2.generation,2)
+        self.tasks.yield_clean(third,lease2,"receipt:checkpoint-two")
+        with self.assertRaises(FallbackBlocked) as caught:
+            self.tasks.claim_clean_failover(self.other,"ordered","receipt:checkpoint-two",observations=[third_ready])
+        self.assertEqual(caught.exception.code,"unknown")
+        lease3=self.tasks.claim_clean_failover(fourth,"ordered","receipt:checkpoint-two",
+            observations=[self.snapshot("ordered","worker-d")])
+        self.assertEqual(lease3.generation,3)
+        history=self.tasks.transfer_history(self.owner,"ordered")
+        self.assertEqual([(row["attempt"],row["old_worker"],row["new_worker"],row["ordinal"],row["reason"])
+            for row in history],[(1,"worker-a","worker-c",2,"clean_yield"),(2,"worker-c","worker-d",3,"clean_yield")])
+        self.assertEqual(history[0]["skipped"],'[[1,"worker-b","receipt:local-verifier"]]')
+        with self.assertRaises(PermissionError): self.tasks.transfer_history(third,"ordered")
+        self.assertNotIn("https://invalid/token"," ".join(self.db.iterdump()))
+
+    def test_preexisting_single_fallback_port_still_works(self):
+        self.submit("legacy",fallback_worker="worker-b")
+        self.db.execute("DELETE FROM ai_ops_fallback_policy_v1 WHERE task_id='legacy'")
+        self.db.commit()
+        l=self.tasks.claim(self.worker,"legacy")
+        self.tasks.yield_clean(self.worker,l,"receipt:legacy")
+        self.assertEqual(self.tasks.claim_clean_failover(self.other,"legacy","receipt:legacy",
+            observations=[self.snapshot("legacy","worker-b")]).worker,"worker-b")
+
     def test_explicit_uncertainty_holds_without_waiting_for_expiry(self):
         self.submit("first")
         self.submit("next",worker="worker-b")
@@ -136,6 +198,25 @@ class OperationsTests(unittest.TestCase):
         with self.assertRaises(TaskConflict): self.tasks.claim(self.other,"next")
         self.tasks.resolve(self.owner,"first","succeeded","receipt:confirmed-readback")
         self.assertEqual(self.tasks.claim(self.other,"next").worker,"worker-b")
+
+    def test_concurrent_fallback_has_one_transfer_receipt(self):
+        self.submit("race",fallback_workers=["worker-b"])
+        initial=self.tasks.claim(self.worker,"race")
+        self.tasks.yield_clean(self.worker,initial,"receipt:race-checkpoint")
+        evidence=self.snapshot("race","worker-b")
+        gate=Barrier(2)
+        def attempt():
+            with closing(sqlite3.connect(self.path)) as db:
+                store=self.open(db)
+                gate.wait(timeout=5)
+                try:
+                    return store.claim_clean_failover(self.other,"race","receipt:race-checkpoint",observations=[evidence])
+                except FallbackBlocked:
+                    return None
+        with ThreadPoolExecutor(max_workers=2) as workers:
+            a,b=workers.submit(attempt),workers.submit(attempt)
+            self.assertEqual(sum(item is not None for item in (a.result(timeout=10),b.result(timeout=10))),1)
+        self.assertEqual(len(self.tasks.transfer_history(self.owner,"race")),1)
 
     def test_concurrent_workers_cannot_both_acquire_scope(self):
         self.submit("same-a")

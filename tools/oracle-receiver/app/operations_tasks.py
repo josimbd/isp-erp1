@@ -12,6 +12,25 @@ class TaskConflict(Exception):
     """The requested operation cannot safely proceed in the current state."""
 
 
+class FallbackBlocked(TaskConflict):
+    """Safe, machine-readable blocker; never include provider responses."""
+    def __init__(self, code: str):
+        super().__init__("Task transfer blocked: " + code)
+        self.code = code
+
+
+@dataclass(frozen=True)
+class FallbackObservation:
+    """Only the trusted readiness/authorization interface can issue this snapshot."""
+    worker: str
+    context_digest: str
+    observed_at_ms: int
+    readiness: str
+    permission: str
+    cost: str
+    evidence: str
+
+
 @dataclass(frozen=True)
 class Principal:
     """Only construct from the authenticated, trusted installation interface."""
@@ -38,6 +57,9 @@ KINDS = {
 }
 MAX_OPEN = 256
 MAX_TOTAL = 10_000
+MAX_FALLBACKS = 4
+MAX_TRANSFERS = 8
+OBSERVATION_MAX_AGE_MS = 30_000
 ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}\Z")
 FILE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}\Z")
 EVIDENCE = re.compile(r"(?:sha256:[a-f0-9]{64}|receipt:[A-Za-z0-9][A-Za-z0-9_-]{0,63})\Z")
@@ -59,6 +81,17 @@ CREATE TABLE IF NOT EXISTS ai_ops_dependencies_v1 (
  task_id TEXT NOT NULL REFERENCES ai_ops_tasks_v1(id),
  depends_on TEXT NOT NULL REFERENCES ai_ops_tasks_v1(id),
  PRIMARY KEY(task_id,depends_on), CHECK(task_id<>depends_on)
+);
+CREATE TABLE IF NOT EXISTS ai_ops_fallback_policy_v1 (
+ task_id TEXT NOT NULL REFERENCES ai_ops_tasks_v1(id), ordinal INTEGER NOT NULL CHECK(ordinal BETWEEN 1 AND 4),
+ worker TEXT NOT NULL, PRIMARY KEY(task_id,ordinal), UNIQUE(task_id,worker)
+);
+CREATE TABLE IF NOT EXISTS ai_ops_transfer_v1 (
+ task_id TEXT NOT NULL REFERENCES ai_ops_tasks_v1(id), attempt INTEGER NOT NULL CHECK(attempt BETWEEN 1 AND 8),
+ new_fence INTEGER NOT NULL, old_worker TEXT NOT NULL, new_worker TEXT NOT NULL, requested_by TEXT NOT NULL,
+ checkpoint TEXT NOT NULL, observation TEXT NOT NULL, skipped TEXT NOT NULL, observed_at_ms INTEGER NOT NULL,
+ recorded_at_ms INTEGER NOT NULL, ordinal INTEGER, reason TEXT NOT NULL CHECK(reason IN ('owner_transfer','clean_yield')),
+ PRIMARY KEY(task_id,attempt), UNIQUE(task_id,new_fence)
 );
 CREATE INDEX IF NOT EXISTS ai_ops_task_state_v1 ON ai_ops_tasks_v1(state,lease_until_ms,id);
 """
@@ -165,19 +198,27 @@ class OperationsTasks:
             raise ValueError("Lease is outside the bounded interval")
         return value
 
-    def submit(self, actor, task, request_key, kind, module, resources, files=(), depends_on=(), *, worker, fallback_worker=None):
+    def submit(self, actor, task, request_key, kind, module, resources, files=(), depends_on=(), *, worker, fallback_worker=None, fallback_workers=()):
         owner = self._actor(actor, "owner")
         task, key, worker = _id(task), _id(request_key), _id(worker)
         fallback_worker = None if fallback_worker is None else _id(fallback_worker)
-        if fallback_worker == worker:
-            raise ValueError("Fallback must be a different worker")
+        if not isinstance(fallback_workers, (list, tuple)) or len(fallback_workers) > MAX_FALLBACKS or (
+                fallback_worker is not None and fallback_workers):
+            raise ValueError("Invalid ordered fallback policy")
+        workers = [_id(item) for item in fallback_workers]
+        if fallback_worker is not None:
+            workers = [fallback_worker]
+        if worker in workers or len(set(workers)) != len(workers):
+            raise ValueError("Fallback workers must be different and unique")
         scope = _scope(kind, module, resources, files)
         if not isinstance(depends_on, (list, tuple)) or len(depends_on) > 8:
             raise ValueError("Dependency limit exceeded")
         deps = sorted(_id(dep) for dep in depends_on)
         if task in deps or len(set(deps)) != len(deps):
             raise ValueError("Invalid dependency set")
-        manifest = json.dumps([kind, scope, deps, worker, fallback_worker], sort_keys=True, separators=(",", ":"))
+        # A legacy single request keeps its historical fingerprint/idempotency.
+        policy = {"ordered": workers} if fallback_workers else fallback_worker
+        manifest = json.dumps([kind, scope, deps, worker, policy], sort_keys=True, separators=(",", ":"))
         fingerprint = hashlib.sha256(manifest.encode()).hexdigest()
         with self._transaction():
             now = self._clock()
@@ -198,6 +239,8 @@ class OperationsTasks:
                 (id,request_key,fingerprint,kind,scope,state,requested_by,worker,fallback_worker,updated_by,updated_at_ms)
                 VALUES(?,?,?,?,?,'queued',?,?,?,?,?)""", (task,key,fingerprint,kind,json.dumps(scope),owner,worker,fallback_worker,owner,now))
             self.db.executemany("INSERT INTO ai_ops_dependencies_v1 VALUES(?,?)", ((task,dep) for dep in deps))
+            self.db.executemany("INSERT INTO ai_ops_fallback_policy_v1 VALUES(?,?,?)",
+                ((task,index,candidate) for index,candidate in enumerate(workers,1)))
             return task
 
     def claim(self, actor, task, lease_ms=60_000):
@@ -247,34 +290,117 @@ class OperationsTasks:
             self.db.execute("""UPDATE ai_ops_tasks_v1 SET state='paused',lease_until_ms=0,evidence=?,
                 updated_by=?,updated_at_ms=? WHERE id=?""", (evidence,lease.worker,now,lease.task))
 
-    def handover(self, actor, task, worker, checkpoint, lease_ms=60_000):
-        """Owner transfers a cleanly yielded checkpoint atomically without releasing scope."""
-        owner = self._actor(actor, "owner")
-        task, worker, checkpoint, lease_ms = _id(task), _id(worker), _evidence(checkpoint), self._lease_ms(lease_ms)
-        with self._transaction():
-            now = self._clock()
-            row = self._row(task)
-            if row["state"] != "paused" or row["evidence"] != checkpoint:
-                raise TaskConflict("Handover needs the exact clean checkpoint")
-            fence, until = row["fence"] + 1, now + lease_ms
-            self.db.execute("""UPDATE ai_ops_tasks_v1 SET state='running',worker=?,fence=?,lease_until_ms=?,
-                updated_by=?,updated_at_ms=? WHERE id=?""", (worker,fence,until,owner,now,task))
-            return Lease(task,worker,fence,until)
+    def _transfer_context(self, row, candidate):
+        data = json.dumps(["ai-ops-transfer-v1",self.tenant,self.installation,row["id"],
+            row["fingerprint"],row["worker"],row["fence"],row["evidence"],candidate],separators=(",",":"))
+        return hashlib.sha256(data.encode()).hexdigest()
 
-    def claim_clean_failover(self, actor, task, checkpoint, lease_ms=60_000):
-        """Claim only a prior owner-authorized fallback after a positively clean yield."""
-        worker = self._actor(actor, "worker")
-        task, checkpoint, lease_ms = _id(task), _evidence(checkpoint), self._lease_ms(lease_ms)
+    def transfer_observation_context(self, actor, task, candidate):
+        """An authenticated verifier uses this challenge to bind external observations."""
+        self._actor(actor, "owner")
+        candidate = _id(candidate)
+        row = self._row(task)
+        if row["state"] != "paused" or row["worker"] == candidate:
+            raise FallbackBlocked("clean_checkpoint_required")
+        return self._transfer_context(row,candidate)
+
+    def _observation(self, row, candidate, observation, now):
+        if (not isinstance(observation,FallbackObservation) or observation.worker != candidate or
+                observation.context_digest != self._transfer_context(row,candidate) or
+                type(observation.observed_at_ms) is not int or observation.observed_at_ms > now or
+                now - observation.observed_at_ms > OBSERVATION_MAX_AGE_MS):
+            raise FallbackBlocked("unknown")
+        try:
+            _evidence(observation.evidence)
+        except ValueError as exc:
+            raise FallbackBlocked("unknown") from exc
+        if observation.permission == "authorization_required":
+            raise FallbackBlocked("authorization_required")
+        if observation.permission != "authorized" or observation.readiness not in ("ready","unavailable"):
+            raise FallbackBlocked("unknown")
+        if observation.readiness == "unavailable":
+            return "unavailable"
+        if observation.cost == "nonzero":
+            raise FallbackBlocked("nonzero_cost")
+        if observation.cost != "zero_incremental_cost":
+            raise FallbackBlocked("unknown")
+        return "ready"
+
+    def _transfer(self,row,candidate,actor,checkpoint,lease_ms,now,observation,reason,ordinal=None,skipped=()):
+        # Fence starts at one for the initial claim; each atomic transfer adds one.
+        attempt = row["fence"]
+        if not 1 <= attempt <= MAX_TRANSFERS:
+            raise FallbackBlocked("transfer_limit")
+        fence,until = attempt + 1,now + lease_ms
+        self.db.execute("""INSERT INTO ai_ops_transfer_v1(task_id,attempt,new_fence,old_worker,new_worker,
+            requested_by,checkpoint,observation,skipped,observed_at_ms,recorded_at_ms,ordinal,reason)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (row["id"],attempt,fence,row["worker"],candidate,actor,checkpoint,observation.evidence,
+             json.dumps(skipped,separators=(",",":")),observation.observed_at_ms,now,ordinal,reason))
+        self.db.execute("""UPDATE ai_ops_tasks_v1 SET state='running',worker=?,fence=?,lease_until_ms=?,
+            updated_by=?,updated_at_ms=? WHERE id=?""", (candidate,fence,until,actor,now,row["id"]))
+        return Lease(row["id"],candidate,fence,until)
+
+    def handover(self, actor, task, worker, checkpoint, lease_ms=60_000, *, observation=None):
+        """Owner can transfer only to a target with fresh independent authority and readiness."""
+        owner = self._actor(actor, "owner")
+        task,worker,checkpoint,lease_ms = _id(task),_id(worker),_evidence(checkpoint),self._lease_ms(lease_ms)
         with self._transaction():
-            now = self._clock()
-            row = self._row(task)
-            if (row["state"] != "paused" or row["fence"] != 1 or row["evidence"] != checkpoint or
-                    row["fallback_worker"] != worker or row["worker"] == worker):
-                raise TaskConflict("No owner-authorized clean fallback")
-            fence, until = row["fence"] + 1, now + lease_ms
-            self.db.execute("""UPDATE ai_ops_tasks_v1 SET state='running',worker=?,fallback_worker=NULL,fence=?,
-                lease_until_ms=?,updated_by=?,updated_at_ms=? WHERE id=?""", (worker,fence,until,worker,now,task))
-            return Lease(task,worker,fence,until)
+            now,row = self._clock(),self._row(task)
+            if row["state"] != "paused" or row["evidence"] != checkpoint or row["worker"] == worker:
+                raise FallbackBlocked("clean_checkpoint_required")
+            if self._observation(row,worker,observation,now) != "ready":
+                raise FallbackBlocked("unavailable")
+            return self._transfer(row,worker,owner,checkpoint,lease_ms,now,observation,"owner_transfer")
+
+    def claim_clean_failover(self, actor, task, checkpoint, lease_ms=60_000, *, observations=()):
+        """Claim the first conclusively eligible owner-pinned fallback after a clean checkpoint."""
+        worker = self._actor(actor, "worker")
+        task,checkpoint,lease_ms = _id(task),_evidence(checkpoint),self._lease_ms(lease_ms)
+        if not isinstance(observations,(tuple,list)) or len(observations)>MAX_FALLBACKS:
+            raise FallbackBlocked("unknown")
+        snapshots = {}
+        for observation in observations:
+            if not isinstance(observation,FallbackObservation) or not isinstance(observation.worker,str) or observation.worker in snapshots:
+                raise FallbackBlocked("unknown")
+            snapshots[observation.worker] = observation
+        with self._transaction():
+            now,row = self._clock(),self._row(task)
+            if row["state"] != "paused" or row["evidence"] != checkpoint:
+                raise FallbackBlocked("clean_checkpoint_required")
+            after = 0
+            if row["fence"] != 1:
+                previous = self.db.execute("""SELECT ordinal,new_worker FROM ai_ops_transfer_v1
+                    WHERE task_id=? AND new_fence=? AND reason='clean_yield'""",(task,row["fence"])).fetchone()
+                if previous is None or previous["new_worker"] != row["worker"]:
+                    raise FallbackBlocked("authorization_required")
+                after = previous["ordinal"]
+            candidates = self.db.execute("""SELECT ordinal,worker FROM ai_ops_fallback_policy_v1
+                WHERE task_id=? ORDER BY ordinal""",(task,)).fetchall()
+            if not candidates and row["fallback_worker"] is not None:
+                # Pre-existing single fallback rows were not stored in the additive table.
+                candidates = [{"ordinal":1,"worker":row["fallback_worker"]}]
+            skipped = []
+            for candidate in candidates:
+                ordinal,target = candidate["ordinal"],candidate["worker"]
+                if ordinal <= after:
+                    continue
+                observation = snapshots.get(target)
+                if self._observation(row,target,observation,now) == "unavailable":
+                    skipped.append((ordinal,target,observation.evidence))
+                    continue
+                if target != worker:
+                    raise FallbackBlocked("higher_priority_ready")
+                return self._transfer(row,target,worker,checkpoint,lease_ms,now,observation,"clean_yield",ordinal,skipped)
+            raise FallbackBlocked("no_eligible_fallback")
+
+    def transfer_history(self,actor,task):
+        """Owner-only sanitized transfer history; no connections, account tokens or permissions copied."""
+        self._actor(actor,"owner")
+        self._row(task)
+        return [dict(row) for row in self.db.execute("""SELECT attempt,old_worker,new_worker,requested_by,checkpoint,
+            observation,skipped,observed_at_ms,recorded_at_ms,ordinal,reason FROM ai_ops_transfer_v1
+            WHERE task_id=? ORDER BY attempt""",(task,))]
 
     def finish(self, actor, lease, outcome, evidence):
         """Only finalize a positively observed outcome; use hold_for_review on uncertainty."""
