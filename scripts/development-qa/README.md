@@ -56,3 +56,15 @@ sandbox, long-term evidence archiving, and integrated QA. Do not show smoke
 results as canonical / Oracle results, infer that signed packages exist, or use
 this as a production approval gate. Do not install or run it against live
 systems during development.
+
+
+### Local change-impact preview
+
+From a trusted local checkout with both exact commits available, run
+`python3 -I -B scripts/development-qa/runner.py plan <base-sha> <candidate-sha>`.
+Smart is the default. Quick and Module never turn an unmapped path into a pass.
+The initial catalog maps only this development queue's known source and test
+paths; an unmapped path or unverifiable history requests Extended/Full QA.
+Canonical mode always directs the operator to the unchanged Oracle gate.
+This command does not enqueue, run tests, reuse evidence, or produce a
+qualification marker. It is not wired into the ERP or Oracle service yet.

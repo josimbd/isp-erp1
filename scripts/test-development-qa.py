@@ -184,5 +184,44 @@ class DevelopmentQueueTest(unittest.TestCase):
         self.assertEqual((observed["exit"],observed["result"]),(125,"cancelled"))
         self.assertLess(observed["duration_ms"],3000)
 
+
+class DevelopmentImpactPlanTest(unittest.TestCase):
+    def test_smart_selects_reviewed_test_only_and_never_marks_it_passed(self):
+        paths=["scripts/development-qa/runner.py","scripts/test-development-qa.py"]
+        result=runner.impact_plan(paths)
+        self.assertEqual(result["mode"],"smart")
+        self.assertEqual(result["required_lane"],"targeted-development")
+        self.assertEqual(result["selected_tests"],[{"path":paths[1],"reason":"development-qa","status":"pending"}])
+        self.assertFalse(result["release_qualified"])
+
+    def test_unknown_shared_dependency_escalates_even_in_quick_mode(self):
+        for mode in ("smart","quick"):
+            result=runner.impact_plan(["scripts/development-qa/runner.py","app/lib/db.ts"],mode)
+            self.assertEqual(result["required_lane"],"extended-or-full")
+            self.assertEqual(result["unmapped_files"],["app/lib/db.ts"])
+            self.assertFalse(result["release_qualified"])
+
+    def test_full_canonical_and_module_do_not_share_qualification(self):
+        paths=["scripts/development-qa/runner.py"]
+        self.assertEqual(runner.impact_plan(paths,"full")["required_lane"],"extended-or-full")
+        self.assertEqual(runner.impact_plan(paths,"canonical")["required_lane"],"canonical-release")
+        self.assertFalse(runner.impact_plan(paths,"canonical")["release_qualified"])
+        self.assertEqual(runner.impact_plan(paths,"module","wrong")["required_lane"],"extended-or-full")
+        self.assertEqual(runner.impact_plan([],"module","development-qa")["required_lane"],"targeted-development")
+
+    def test_no_diff_and_invalid_diff_never_pass(self):
+        self.assertEqual(runner.impact_plan([])["status"],"not_applicable")
+        with self.assertRaises(ValueError):
+            runner.impact_plan(["../unsafe"])
+        with self.assertRaises(ValueError):
+            runner.impact_git("main","3"*40)
+
+    def test_actual_git_readonly_planning_and_unknown_history(self):
+        sha=subprocess.check_output(["git","rev-parse","HEAD"],text=True,cwd=ROOT).strip()
+        self.assertEqual(runner.impact_git(sha,sha)["status"],"not_applicable")
+        fallback=runner.impact_git("0"*40,sha)
+        self.assertEqual(fallback["required_lane"],"extended-or-full")
+        self.assertFalse(fallback["release_qualified"])
+
 if __name__=="__main__":
     unittest.main()

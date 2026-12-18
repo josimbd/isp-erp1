@@ -57,6 +57,69 @@ MAX_DATABASE = 24 * 1024 * 1024
 # all queued reports before admitting a new job; never delete existing evidence.
 RECEIPT_RESERVE = len(TESTS) * MAX_OUTPUT * 6 + 64 * 1024
 
+# Deliberately limited development catalog. Do not infer absence of impact
+# outside these reviewed exact paths. Canonical qualification is not selectable
+# here by a local label or a receipt from this catalog.
+IMPACT_CASES = {
+    "development-qa": (
+        frozenset({"scripts/development-qa/README.md", "scripts/development-qa/runner.py",
+                   "scripts/test-development-qa.py"}),
+        ("scripts/test-development-qa.py",),
+    ),
+}
+QA_MODES = ("smart","quick","module","full","canonical")
+
+def impact_plan(changed, mode="smart", module=None):
+    if mode not in QA_MODES or (module is not None and mode!="module"):
+        raise ValueError("Invalid development QA plan mode")
+    if (not isinstance(changed,list) or len(changed)>2048 or
+        any(not isinstance(x,str) or not x or len(x)>512 or
+            any(ord(c)<32 or ord(c)==127 for c in x) or
+            any(p in {"",".",".."} for p in x.split("/")) for x in changed)):
+        raise ValueError("Invalid bounded Git diff")
+    files=sorted(set(changed))
+    known={f:name for name,(paths,_) in IMPACT_CASES.items() for f in paths}
+    impacted=sorted({known[f] for f in files if f in known})
+    missing=[f for f in files if f not in known]
+    result={"mode":mode,"changed_files":files,"impacted_modules":impacted,
+            "unmapped_files":missing,"selected_tests":[],"status":"pending",
+            "release_qualified":False}
+    if mode=="canonical":
+        return dict(result,required_lane="canonical-release",reason="Use the unchanged Oracle release entrypoint and its mandatory gate.")
+    if mode=="full" or missing or (mode=="module" and (module not in IMPACT_CASES or any(m!=module for m in impacted))):
+        return dict(result,required_lane="extended-or-full",reason="Impact exceeds the reviewed development catalog.")
+    if mode=="module":
+        impacted=[module]
+        result["impacted_modules"]=impacted
+    if not impacted:
+        return dict(result,required_lane="none",status="not_applicable",reason="No changed paths in the reviewed exact diff.")
+    return dict(result,required_lane="targeted-development",reason="All changes map to reviewed development suites.",
+                selected_tests=[{"path":entry,"reason":name,"status":"pending"}
+                                for name in impacted for entry in IMPACT_CASES[name][1]])
+
+def impact_git(base,candidate,mode="smart",module=None):
+    if not SHA.fullmatch(base) or not SHA.fullmatch(candidate):
+        raise ValueError("Impact planning requires exact commit SHAs")
+    def git(*args):
+        return subprocess.run(["git","--no-pager",*args],check=True,stdout=subprocess.PIPE,
+                              stderr=subprocess.DEVNULL,timeout=15).stdout
+    try:
+        for sha in (base,candidate):
+            if git("rev-parse","--verify",sha+"^{commit}").decode("ascii").strip()!=sha:
+                raise ValueError("Requested SHA is not an exact commit")
+        git("merge-base","--is-ancestor",base,candidate)
+        diff=git("diff","--no-renames","--no-ext-diff","--no-textconv","--name-only","-z",base,candidate,"--")
+        if len(diff)>1024*1024 or (diff and not diff.endswith(b"\0")):
+            raise ValueError("Git diff exceeds offline planning bounds")
+        result=impact_plan(diff[:-1].decode("utf-8").split("\0") if diff else [],mode,module)
+    except (subprocess.SubprocessError,UnicodeError,ValueError):
+        # Incomplete history, invalid path encoding and untrustworthy diffs are
+        # uncertainty, never a green development or release qualification.
+        return {"base_sha":base,"candidate_sha":candidate,"mode":mode,"status":"pending",
+                "required_lane":"canonical-release" if mode=="canonical" else "extended-or-full",
+                "reason":"Exact Git impact could not be established.","release_qualified":False}
+    return dict(result,base_sha=base,candidate_sha=candidate)
+
 def opaque_branch(value):
     return isinstance(value,str) and REF.fullmatch(value) and all(
         part and not part.startswith(".") and not part.endswith((".", ".lock")) and ".." not in part for part in value.split("/"))
@@ -363,6 +426,11 @@ def main():
     submit.add_argument("branch")
     submit.add_argument("sha")
     command.add_parser("run-next")
+    plan=command.add_parser("plan",help="read-only impact plan from the operator's existing Git checkout")
+    plan.add_argument("base")
+    plan.add_argument("candidate")
+    plan.add_argument("--mode",choices=QA_MODES,default="smart")
+    plan.add_argument("--module")
     for name in ("cancel","retry"):
         command.add_parser(name).add_argument("sha")
     show=command.add_parser("status")
@@ -372,6 +440,9 @@ def main():
                       help="include bounded private excerpts on the local service account only")
     raw=args.parse_args()
     try:
+        if raw.command=="plan":
+            print(json.dumps(impact_git(raw.base,raw.candidate,raw.mode,raw.module),sort_keys=True))
+            return 0
         with connect(STATE) as conn:
             if raw.command=="enqueue":
                 print(json.dumps({"status":enqueue(conn,raw.branch,raw.sha),"suite":SUITE}))
