@@ -49,7 +49,7 @@ export async function exportLargeCustomerDocument(
             range: { offset, length },
             onlyIf: { etagMatches: original.etag },
           });
-          if (!part) throw new Error("Document changed during range export");
+          if (!part || !("arrayBuffer" in part)) throw new Error("Document changed during range export");
           const bytes = await part.arrayBuffer();
           if (bytes.byteLength !== length) throw new Error("Incomplete document range");
           return bytes;

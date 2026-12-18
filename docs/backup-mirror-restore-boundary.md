@@ -54,3 +54,27 @@ node scripts/test-backup-isolated.mjs
 node scripts/test-backup-d1-export.mjs
 node scripts/test-backup-d1-verify.mjs
 ```
+
+### Bounded, isolated document drill
+
+The isolated document helper consumes trusted source and destination binding
+identities, an installation-scoped archive key and a document's verified chunk
+receipt. It rejects the same binding, wrong tenant, reordered chunks, or an
+unsafe destination key before attempting writes. The destination is restricted
+to an approved, separate recovery prefix and a bounded (8 MiB) single-object
+drill. Conditional create enforces no overwrite; the helper checks SHA-256
+against returned bytes. A failed or ambiguous verification never deletes or
+overwrites a potentially pre-existing recovery object. It doesn’t authorize a
+production restore; only the trusted caller may supply identities and the
+authenticated receipt. Larger restores still need an independently reviewed
+durable coordinator.
+
+Separate local workerd R2 fixture tests (no Cloudflare account credentials or
+remote resources):
+
+- `node scripts/test-backup-isolated-r2-drill.mjs backup`: source range read,
+  AES-GCM archive publication, ciphertext SHA-256 and no restore.
+- `node scripts/test-backup-isolated-r2-drill.mjs restore`: actual object
+  written to a distinct local repository, SHA-256 read-back, empty document,
+  no overwrite, no cross-tenant read and no mutation of source. It does not
+  qualify remote access, external provider behavior, or production recovery.
