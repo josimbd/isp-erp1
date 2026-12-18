@@ -4,6 +4,7 @@ import hashlib
 import io
 import json
 import platform
+import runpy
 import subprocess
 import sys
 import tarfile
@@ -119,6 +120,38 @@ class UpdateTests(unittest.TestCase):
         self.sign(release)
         with prior.open("ab") as stream: stream.write(b"tampered")
         self.assertNotEqual(self.invoke(policy,"--require-rollback").returncode,0)
+
+    def test_cli_reports_read_only_pending_or_exact_rejected_digest(self):
+        self.sign(self.release)
+        tx=runpy.run_path(str(ENTRY.with_name("update-transaction.py")))
+        state=self.dir/"state"
+        state.mkdir(mode=0o700)
+        old="sha256:"+"f"*64
+        new=self.release["runtime"]["imageId"]
+        with tx["locked"](state) as journal:
+            journal.write(tx["ACTIVE"],{"image":old})
+        flags=["--local-update-state",str(state)]
+        initial=self.invoke(self.policy,*flags)
+        self.assertEqual(initial.returncode,0,initial.stderr)
+        self.assertEqual(json.loads(initial.stdout)["retryDisposition"],"no-retry-hold")
+        with tx["locked"](state) as journal:
+            journal.write(tx["PENDING"],{"from":old,"to":new})
+        pending=self.invoke(self.policy,*flags)
+        self.assertEqual(pending.returncode,2)
+        self.assertEqual(json.loads(pending.stdout)["retryDisposition"],"pending-recovery")
+        class Runtime:
+            def reconcile_and_check(self,digest,_deadline): return digest == old
+        self.assertEqual(tx["recover"](state,Runtime()),"rolled-back")
+        contents=lambda: {p.name:p.read_bytes() for p in state.iterdir()}
+        before=contents()
+        result=self.invoke(self.policy,*flags)
+        self.assertEqual(result.returncode,2)
+        self.assertEqual(json.loads(result.stdout)["retryDisposition"],"rejected-image")
+        self.assertIs(json.loads(result.stdout)["activationAuthorized"],False)
+        self.assertEqual(contents(),before)
+        # Untrusted/malformed local evidence must not silently clear a hold.
+        (state/("rejected-"+new[7:]+".json")).write_text("null")
+        self.assertEqual(self.invoke(self.policy,*flags).returncode,1)
 
 
 if __name__ == "__main__":

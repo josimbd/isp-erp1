@@ -233,3 +233,19 @@ on every transition, or call recovery at boot. Do not use this module to change
 an existing host; sandbox qualification does not prove production activation,
 automatic service reboot recovery, rollback of data migrations or zero
 downtime.
+
+An automatically rolled-back **image digest** remains rejected in that
+installation journal. Re-signing the same image cannot clear the rejection.
+A new immutable image needs fresh signed admission; an invalid/paused manifest
+that never reached activation does not create a rejection receipt. Pending
+recovery still blocks all further attempts. Rejection receipts are written
+before clearing pending so interrupted recovery cannot reopen the failed image.
+Do not remove these receipts to retry a failed rollout.
+
+To inspect the retry disposition with the existing signed verification command,
+add `--local-update-state "$TRUSTED_PRIVATE_JOURNAL"`. It reads existing local
+state without creating a lock or recording a new attempt. Exit 2 with
+`pending-recovery` or `rejected-image` means held; `no-retry-hold` is an advisory
+snapshot, not permission to activate. A missing or malformed supplied journal
+fails the check. Use only the trusted journal of the exact installation
+being checked. No production or boot integration is introduced by this flag.

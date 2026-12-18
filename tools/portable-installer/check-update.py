@@ -5,6 +5,7 @@ import hashlib
 import json
 import platform
 import re
+import runpy
 import subprocess
 import sys
 import tarfile
@@ -85,7 +86,7 @@ def admit(release, policy, now, machine):
     return update
 
 
-def verify(bundle, key, policy_file, backup, now, machine, require_rollback=False):
+def verify(bundle, key, policy_file, backup, now, machine, require_rollback=False, *, local_update_state=None):
     raw = read_small(bundle / "update.json")
     # Key comes from independent operator trust provisioning, never the bundle.
     subprocess.run(["openssl","dgst","-sha256","-verify",str(key),"-signature",str(bundle / "update.sig")],
@@ -102,6 +103,9 @@ def verify(bundle, key, policy_file, backup, now, machine, require_rollback=Fals
         require("rollbackRuntime" in release,"Signed rollback artifact metadata required")
         verify_image(bundle / "rollback-image.tar",release["rollbackRuntime"],release["architecture"])
         result["rollbackArtifactVerified"] = True
+    if local_update_state is not None:
+        transaction = runpy.run_path(str(Path(__file__).with_name("update-transaction.py")))
+        result["retryDisposition"] = transaction["retry_disposition"](local_update_state,manifest["imageId"])
     return result
 
 
@@ -125,9 +129,15 @@ if __name__ == "__main__":
     for name in ("bundle","trusted-key","local-policy","encrypted-backup"):
         p.add_argument("--"+name,required=True,type=Path)
     p.add_argument("--require-rollback",action="store_true")
+    p.add_argument("--local-update-state",type=Path,help="Read-only retry check against trusted private journal")
     a = p.parse_args()
     try:
-        print(json.dumps(verify(a.bundle,a.trusted_key,a.local_policy,a.encrypted_backup,int(time.time()),platform.machine(),a.require_rollback)))
+        inspected = verify(a.bundle,a.trusted_key,a.local_policy,a.encrypted_backup,
+                           int(time.time()),platform.machine(),a.require_rollback,
+                           local_update_state=a.local_update_state)
+        print(json.dumps(inspected))
+        if inspected.get("retryDisposition") in ("pending-recovery","rejected-image"):
+            sys.exit(2)
     except (OSError,ValueError,KeyError,TypeError,IndexError,AttributeError,tarfile.TarError,subprocess.SubprocessError):
         # No internal file location, tenant, license/token or key material in shared logs.
         print("Portable update refused; verify signature, target, schedule, version, pause, backup and artifact.",file=sys.stderr)

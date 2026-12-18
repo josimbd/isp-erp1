@@ -77,6 +77,24 @@ class Journal:
             except FileNotFoundError:
                 pass
 
+    def refusal_name(self, candidate):
+        return "rejected-" + image(candidate)[7:] + ".json"
+
+    def refused(self, candidate):
+        record = self.read(self.refusal_name(candidate), optional=True)
+        if record is None:
+            return False
+        require(type(record) is dict and set(record) == {"candidate", "prior", "outcome"} and
+                record["candidate"] == candidate and image(record["prior"]) != candidate and
+                record["outcome"] == "rolled-back", "Malformed rejection receipt")
+        return True
+
+    def reject(self, pending):
+        candidate = pending["to"]
+        if not self.refused(candidate):
+            self.write(self.refusal_name(candidate), {"candidate":candidate, "prior":pending["from"],
+                                                       "outcome":"rolled-back"})
+
     def forget(self):
         os.unlink(PENDING, dir_fd=self.fd)
         os.fsync(self.fd)
@@ -96,22 +114,38 @@ class Journal:
 
 
 @contextlib.contextmanager
-def locked(state_dir):
+def opened(state_dir):
     fd = os.open(state_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         st = os.fstat(fd)
         require(st.st_uid == os.geteuid() and stat.S_IMODE(st.st_mode) == 0o700,
                 "Update directory is not controlled by its service account")
+        yield Journal(fd)
+    finally:
+        os.close(fd)
+
+
+@contextlib.contextmanager
+def locked(state_dir):
+    with opened(state_dir) as state:
         lock = os.open("update.lock",os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK,
-                       0o600, dir_fd=fd)
+                       0o600, dir_fd=state.fd)
         try:
             check_file(lock, 0o600)
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            yield Journal(fd)
+            yield state
         finally:
             os.close(lock)
-    finally:
-        os.close(fd)
+
+
+def retry_disposition(state_dir, candidate):
+    """Advisory snapshot only; enforcement in apply is under the writer lock."""
+    image(candidate)
+    with opened(state_dir) as state:
+        state.active()
+        if state.pending() is not None:
+            return "pending-recovery"
+        return "rejected-image" if state.refused(candidate) else "no-retry-hold"
 
 
 def budget(seconds):
@@ -130,6 +164,9 @@ def rollback(state, pending, runtime, seconds):
     deadline = budget(seconds)
     require(runtime.reconcile_and_check(baseline,deadline) is True and time.monotonic() < deadline,
             "Rollback health not confirmed; pending recovery retained")
+    # Persist the refusal before removing pending. Any interruption either
+    # leaves recovery pending or leaves this same immutable image fenced.
+    state.reject(pending)
     state.forget()
     return "rolled-back"
 
@@ -159,6 +196,7 @@ def apply(state_dir, baseline, candidate, *, admission, runtime, seconds=15):
     with locked(state_dir) as state:
         require(state.pending() is None, "Pending update must be recovered before advancing")
         require(state.active() == baseline, "Active image changed; stale admission")
+        require(not state.refused(candidate), "Previously rejected image cannot be retried")
         deadline = budget(seconds)
         require(admission(baseline,candidate,deadline) is True and time.monotonic() < deadline,
                 "Update admission withheld before activation")

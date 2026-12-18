@@ -8,6 +8,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 
 source=Path(__file__).resolve().parents[1]/"tools"/"portable-installer"/"update-transaction.py"
 spec=importlib.util.spec_from_file_location("update_transaction",source)
@@ -62,6 +63,30 @@ class TransactionTests(unittest.TestCase):
         self.assertEqual(self.active(),OLD)
         self.assertEqual(runtime.calls,[NEW,OLD])
         self.assertFalse((self.state/tx.PENDING).exists())
+
+    def test_same_rejected_digest_is_fenced_before_readmission(self):
+        runtime=Runtime({NEW:1,OLD:0,UNKNOWN:0})
+        self.assertEqual(self.apply(runtime),"rolled-back")
+        self.assertEqual(tx.retry_disposition(self.state,NEW),"rejected-image")
+        def forbidden(*_args):
+            self.fail("Blocked digest invoked admission")
+        with self.assertRaisesRegex(ValueError,"Previously rejected image"):
+            self.apply(runtime,forbidden)
+        self.assertEqual(runtime.calls,[NEW,OLD])
+        self.assertEqual(tx.apply(self.state,OLD,UNKNOWN,admission=self.approved,runtime=runtime),"activated")
+        self.assertEqual(self.active(),UNKNOWN)
+
+    def test_rejection_receipt_survives_interruption_before_pending_removal(self):
+        runtime=Runtime({NEW:1,OLD:0})
+        with patch.object(tx.Journal,"forget",side_effect=OSError("fixture interrupted commit")):
+            with self.assertRaises(OSError):
+                self.apply(runtime)
+        self.assertEqual(tx.retry_disposition(self.state,NEW),"pending-recovery")
+        path=self.state/("rejected-"+NEW[7:]+".json")
+        old_record=path.read_bytes()
+        self.assertEqual(tx.recover(self.state,runtime),"rolled-back")
+        self.assertEqual(path.read_bytes(),old_record)
+        self.assertEqual(tx.retry_disposition(self.state,NEW),"rejected-image")
 
     def test_failed_rollback_readiness_keeps_pending(self):
         runtime=Runtime({NEW:1,OLD:1})
