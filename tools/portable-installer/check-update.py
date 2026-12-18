@@ -44,8 +44,9 @@ def one(value, pattern):
 
 
 def admit(release, policy, now, machine):
-    exact(release, RELEASE, "signed release manifest")
-    exact(policy, POLICY, "local policy")
+    rollback = type(release) is dict and "rollbackRuntime" in release
+    exact(release, RELEASE | ({"rollbackRuntime"} if rollback else set()), "signed release manifest")
+    exact(policy, POLICY | ({"installedImageId"} if rollback else set()), "local policy")
     require(type(release["schema"]) is int and release["schema"] == 1 and
             type(policy["schema"]) is int and policy["schema"] == 1 and
             release["kind"] == "portable-erp-update", "Unrecognized policy or release kind")
@@ -74,10 +75,17 @@ def admit(release, policy, now, machine):
             and receipt["encrypted"] is True and receipt["restoreQualified"] is True
             and type(receipt["verifiedAt"]) is int and 0 <= now - receipt["verifiedAt"] <= 3600
             and one(receipt["ciphertextSha256"], DIGEST), "A recent compatible encrypted restore-qualified backup is required")
-    return validate_manifest(release["runtime"])
+    update = validate_manifest(release["runtime"])
+    if rollback:
+        prior = validate_manifest(release["rollbackRuntime"])
+        require(prior["imageId"] == policy["installedImageId"] and prior["imageId"] != update["imageId"],
+                "Rollback archive must match the independently recorded installed image")
+        require((prior["uid"],prior["gid"]) == (update["uid"],update["gid"]),
+                "Portable updates cannot change persistent storage identity")
+    return update
 
 
-def verify(bundle, key, policy_file, backup, now, machine):
+def verify(bundle, key, policy_file, backup, now, machine, require_rollback=False):
     raw = read_small(bundle / "update.json")
     # Key comes from independent operator trust provisioning, never the bundle.
     subprocess.run(["openssl","dgst","-sha256","-verify",str(key),"-signature",str(bundle / "update.sig")],
@@ -87,27 +95,39 @@ def verify(bundle, key, policy_file, backup, now, machine):
     manifest = admit(release, policy, now, machine)
     require(backup.is_file() and backup.stat().st_size > 0 and sha_file(backup) == policy["backupReceipt"]["ciphertextSha256"],
             "Encrypted backup bytes differ from the trusted receipt")
-    archive = bundle / "image.tar"
-    require(archive.is_file() and sha_file(archive) == manifest["archiveSha256"],"Image checksum mismatch")
+    verify_image(bundle / "image.tar",manifest,release["architecture"])
+    result = {"status":"staged-verification-only","version":release["version"],
+              "activationAuthorized":False,"automaticRollbackVerified":False}
+    if require_rollback or "rollbackRuntime" in release:
+        require("rollbackRuntime" in release,"Signed rollback artifact metadata required")
+        verify_image(bundle / "rollback-image.tar",release["rollbackRuntime"],release["architecture"])
+        result["rollbackArtifactVerified"] = True
+    return result
+
+
+def verify_image(archive,manifest,architecture):
+    # Read-only evidence, not a reusable authorization. Any eventual activator
+    # must pin a private immutable copy and re-verify at execution time.
+    require(archive.is_file() and not archive.is_symlink()
+            and sha_file(archive) == manifest["archiveSha256"],"Image checksum mismatch")
     assert_untagged_archive(archive, manifest["imageId"])
     with tarfile.open(archive, "r:") as tf:
         with tf.extractfile(tf.getmember("manifest.json")) as f:
             config_name = strict_json(f.read(65537))[0]["Config"]
         with tf.extractfile(tf.getmember(config_name)) as f:
             config = strict_json(f.read(65537))
-    require(config.get("os") == "linux" and config.get("architecture") == release["architecture"],
+    require(config.get("os") == "linux" and config.get("architecture") == architecture,
             "Image config conflicts with signed platform")
-    return {"status":"staged-verification-only","version":release["version"],
-            "activationAuthorized":False,"automaticRollbackVerified":False}
 
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     for name in ("bundle","trusted-key","local-policy","encrypted-backup"):
         p.add_argument("--"+name,required=True,type=Path)
+    p.add_argument("--require-rollback",action="store_true")
     a = p.parse_args()
     try:
-        print(json.dumps(verify(a.bundle,a.trusted_key,a.local_policy,a.encrypted_backup,int(time.time()),platform.machine())))
+        print(json.dumps(verify(a.bundle,a.trusted_key,a.local_policy,a.encrypted_backup,int(time.time()),platform.machine(),a.require_rollback)))
     except (OSError,ValueError,KeyError,TypeError,IndexError,AttributeError,tarfile.TarError,subprocess.SubprocessError):
         # No internal file location, tenant, license/token or key material in shared logs.
         print("Portable update refused; verify signature, target, schedule, version, pause, backup and artifact.",file=sys.stderr)

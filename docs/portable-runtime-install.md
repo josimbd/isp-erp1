@@ -191,3 +191,22 @@ for portable multi-node entitlement, configurable grace, protected recovery
 access after expiry, a signed production ERP runtime, UI download/enrollment,
 BTRC/IPDR or monitoring activation with a real collector, verified uninstall,
 encrypted portable restore, native Windows reboot or Free Tier qualification.
+
+### Optional rollback artifact and receiver prerequisites
+
+Use `--require-rollback` to refuse update qualification without a signed
+`rollbackRuntime` object (same runtime-manifest format) in the release and
+`rollback-image.tar` beside `image.tar`. The trusted local policy must also
+record the exact `installedImageId` from independently verified current
+inventory. The old and new image IDs must be distinct; the signed runtime UID
+and GID must remain unchanged for persistent directory compatibility. This only
+verifies that the prior artifact is available intact for a potential rollback.
+It does not load it, restore a backup, switch containers, or prove app health.
+
+`tools/portable-installer/install-ubuntu.sh --check-btrc` calls the existing
+dedicated Ubuntu BTRC/IPDR receiver **prerequisite** check without invoking its
+apply/install path. No router, listener, firewall, credential, package or log
+data is changed. This is for a separate authorized receiver host, not a promise
+that a Windows/WSL node can host the receiver or that any real BTRC datagram
+has been delivered. Real connection and retention checks are Awaiting Account /
+Live Verification.

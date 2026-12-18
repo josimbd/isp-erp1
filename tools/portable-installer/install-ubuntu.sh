@@ -1,6 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 here="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)"
+if [[ "${1:-}" == "--check-btrc" ]]; then
+  [[ "$#" -eq 1 ]] || { echo 'Usage: install-ubuntu.sh --check-btrc' >&2; exit 2; }
+  # The approved dedicated-receiver preflight is read-only. Deliberately
+  # never call install-receiver.sh, emit secrets, or open a listener.
+  exec bash "$here/../btrc-ha/preflight.sh"
+fi
 if [ "$#" -gt 0 ]; then
   exec python3 "$here/launcher.py" "$@"
 fi

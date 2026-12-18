@@ -54,10 +54,10 @@ class UpdateTests(unittest.TestCase):
         subprocess.run(["openssl","dgst","-sha256","-sign",str(self.key),"-out",
                         str(self.dir/"update.sig"),str(self.manifest)],check=True,capture_output=True)
 
-    def invoke(self, policy):
+    def invoke(self, policy, *flags):
         self.policy_file.write_text(json.dumps(policy))
         return subprocess.run([sys.executable,str(ENTRY),"--bundle",str(self.dir),"--trusted-key",str(self.pub),
-                               "--local-policy",str(self.policy_file),"--encrypted-backup",str(self.backup)],capture_output=True)
+                               "--local-policy",str(self.policy_file),"--encrypted-backup",str(self.backup),*flags],capture_output=True)
 
     def test_signed_preflight_reads_without_activation(self):
         self.sign(self.release)
@@ -95,6 +95,30 @@ class UpdateTests(unittest.TestCase):
         self.backup.write_bytes(old)
         with self.image.open("ab") as f: f.write(b"altered")
         self.assertNotEqual(self.invoke(self.policy).returncode,0)
+
+    def test_exact_signed_old_image_is_required_by_rollback_gate(self):
+        self.sign(self.release)
+        self.assertNotEqual(self.invoke(self.policy,"--require-rollback").returncode,0)
+        prior=self.dir/"rollback-image.tar"
+        raw=json.dumps({"os":"linux","architecture":ARCH,"comment":"distinct prior fixture"}).encode()
+        name=hashlib.sha256(raw).hexdigest()+".json"
+        with tarfile.open(prior,"w") as tar:
+            for path,data in [(name,raw),("manifest.json",json.dumps([{"Config":name,"RepoTags":None,"Layers":[]}]).encode())]:
+                obj=tarfile.TarInfo(path);obj.size=len(data);tar.addfile(obj,io.BytesIO(data))
+        priorManifest=dict(self.release["runtime"],archiveSha256=self.hash(prior),imageId="sha256:"+name[:-5])
+        release=dict(self.release,rollbackRuntime=priorManifest)
+        policy=dict(self.policy,installedImageId=priorManifest["imageId"])
+        self.sign(release)
+        result=self.invoke(policy,"--require-rollback")
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertIs(json.loads(result.stdout)["rollbackArtifactVerified"],True)
+        self.assertIs(json.loads(result.stdout)["automaticRollbackVerified"],False)
+        self.assertNotEqual(self.invoke(dict(policy,installedImageId=self.release["runtime"]["imageId"]),"--require-rollback").returncode,0)
+        self.sign(dict(release,rollbackRuntime=dict(priorManifest,uid=999)))
+        self.assertNotEqual(self.invoke(policy,"--require-rollback").returncode,0)
+        self.sign(release)
+        with prior.open("ab") as stream: stream.write(b"tampered")
+        self.assertNotEqual(self.invoke(policy,"--require-rollback").returncode,0)
 
 
 if __name__ == "__main__":

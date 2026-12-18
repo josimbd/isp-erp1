@@ -34,6 +34,26 @@ class InstallerTests(unittest.TestCase):
             denied=subprocess.run([str(BASE/"install-ubuntu.sh")],env=env,stdin=subprocess.DEVNULL,capture_output=True,text=True)
             self.assertNotEqual(denied.returncode,0)
 
+    def test_btrc_wrapper_only_delegates_to_read_only_preflight(self):
+        with tempfile.TemporaryDirectory() as x:
+            d=Path(x)
+            for cmd in ("systemctl","apt-get","rsyslogd","ip","timedatectl","sudo"):
+                f=d/cmd
+                f.write_text('#!/bin/sh\nprintf "%s\\n" "$0 $*" >> "$CALLS"\nexit 1\n')
+                f.chmod(0o700)
+            calls=d/"calls.log"
+            env={**os.environ,"PATH":x+":"+os.environ["PATH"],"CALLS":str(calls),"BTRC_WG_BIND_IP":""}
+            cli=str(BASE/"install-ubuntu.sh")
+            refused=subprocess.run([cli,"--check-btrc","--apply"],env=env,capture_output=True,text=True)
+            self.assertEqual(refused.returncode,2)
+            self.assertFalse(calls.exists())
+            check=subprocess.run([cli,"--check-btrc"],env=env,capture_output=True,text=True)
+            self.assertEqual(check.returncode,2)
+            self.assertIn("zero configuration changes",check.stdout)
+            self.assertIn("independent receiver verification",check.stdout)
+            observation=calls.read_text().splitlines()
+            self.assertEqual(observation,[str(d/"timedatectl")+" show -p Timezone --value"])
+
     def test_signed_spec_and_tagged_archive_rejection(self):
         cfg=b'{"architecture":"amd64","os":"linux"}\n'
         digest=hashlib.sha256(cfg).hexdigest()
