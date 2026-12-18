@@ -1,6 +1,8 @@
 import {useEffect,useRef,useState,type CSSProperties,type FormEvent} from "react";
 import {useUiLanguage} from "../lib/use-ui-language";
 import {quotaPressure} from "../lib/resource-quota-display";
+import {useLocation} from "react-router";
+import {ManagementWorkspace} from "./ManagementWorkspace";
 
 export type ProviderRoutingState = {
  providers: Array<{id:string;kind:string;label:string;enabled:boolean;revision:string;families:string[];configured:boolean}>;
@@ -45,10 +47,10 @@ function initialForm(p?:Provider){
 
 export default function StorageProviderRoutingPanel({initial}:{initial:ProviderRoutingState}){
  const {t,language}=useUiLanguage();
+ const location=useLocation();
  const [state,setState]=useState(initial);
  const [rules,setRules]=useState(()=>ruleDrafts(initial));
  const [form,setForm]=useState<ReturnType<typeof initialForm>|null>(null);
- const [manageDisabled,setManageDisabled]=useState(false);
  const [toggle,setToggle]=useState<{provider:Provider;password:string}|null>(null);
  const [busy,setBusy]=useState(false);
  const [notice,setNotice]=useState<{error:boolean;text:string}|null>(null);
@@ -57,6 +59,28 @@ export default function StorageProviderRoutingPanel({initial}:{initial:ProviderR
  useEffect(()=>()=>activeRequest.current?.abort(),[]);
  const enabled=state.providers.filter(p=>p.enabled);
  const disabled=state.providers.filter(p=>!p.enabled);
+ const params=new URLSearchParams(location.search);
+ const pane=params.get("storageView");
+ const selected=pane==="provider"?enabled.find(p=>p.id===params.get("storageProvider")):undefined;
+ const mode=pane==="routing"?"routing":pane==="disabled"&&disabled.length?"disabled":selected?"provider":"overview";
+ const active=selected?"storage-provider-"+selected.id:"storage-"+mode;
+ const destination=(view:string,provider?:string)=>{
+  const p=new URLSearchParams(location.search);
+  p.delete("storageProvider");
+  if(view==="overview")p.delete("storageView");else p.set("storageView",view);
+  if(provider)p.set("storageProvider",provider);
+  return location.pathname+(p.size?"?"+p.toString():"");
+ };
+ const views=[
+  {id:"storage-overview",label:t("Storage providers"),to:destination("overview")},
+  ...enabled.map(p=>({id:"storage-provider-"+p.id,label:p.label,to:destination("provider",p.id),
+      description:providerNames[p.kind]??p.kind,status:t(p.configured?"Configured":"Not configured")})),
+  {id:"storage-routing",label:t("Routing priorities"),to:destination("routing")},
+  ...(disabled.length?[{id:"storage-disabled",label:t("Manage disabled providers"),to:destination("disabled")}]:[]),
+ ];
+ useEffect(()=>{
+  setForm(null);setToggle(null);setNotice(null);
+ },[location.search]);
  const displayBytes=(n:number|null)=>n===null?t("Unknown"):new Intl.NumberFormat(language==="bn"?"bn-BD":"en-GB").format(n)+" "+t("bytes");
 
  async function request(data:Record<string,unknown>,accept:(reply:Reply)=>void){
@@ -108,8 +132,8 @@ export default function StorageProviderRoutingPanel({initial}:{initial:ProviderR
   });
  }
  function providerCard(p:Provider){
-  const probe=probes[p.id];
-  const usage=probe?.revision===p.revision?probe:undefined;
+  const observation=probes[p.id];
+  const usage=observation?.revision===p.revision?observation:undefined;
   const pressure=usage?.ok?quotaPressure(usage.usedBytes,usage.limitBytes):null;
   return <article key={p.id} style={group}>
    <div style={row}><strong>{p.label}</strong><span>{providerNames[p.kind]??p.kind}</span>{!p.configured&&<span>{t("Configuration incomplete")}</span>}</div>
@@ -141,8 +165,10 @@ export default function StorageProviderRoutingPanel({initial}:{initial:ProviderR
   <h2 style={{margin:0}}>{t("Dynamic storage routing")}</h2>
   <p style={{margin:0}}>{t("Set a priority for each data type. Unavailable providers and providers at 80% of their verified quota are skipped. Unknown quota does not enable writes.")}</p>
   {initial.queue?<p role="status">{t("Archive queue")}: {t("Queued")} {initial.queue.pending}, {t("In progress")} {initial.queue.dispatching}, {t("Needs review")} {initial.queue.review}, {t("Verified")} {initial.queue.verified}.</p>:null}
-  {!state.ready?<p role="status">{t("Dynamic storage setup is unavailable for this installation.")}</p>:<>
-   <div style={row}><button type="button" disabled={busy} onClick={()=>edit()}>{t("Add storage provider")}</button></div>
+  {!state.ready?<p role="status">{t("Dynamic storage setup is unavailable for this installation.")}</p>:
+  <ManagementWorkspace title={t("Storage provider management")} views={views} active={active}
+    searchLabel={t("Find a provider or section")} emptyLabel={t("No storage sections match")} backLabel={t("Back to storage providers")}>
+   {mode!=="routing"&&<div style={row}><button type="button" disabled={busy} onClick={()=>edit()}>{t("Add storage provider")}</button></div>}
    {notice&&<p role={notice.error?"alert":"status"}>{notice.text}</p>}
    {toggle&&<form style={group} onSubmit={submitToggle}>
     <strong>{t(toggle.provider.enabled?"Disable provider":"Enable provider")}: {toggle.provider.label}</strong>
@@ -165,11 +191,10 @@ export default function StorageProviderRoutingPanel({initial}:{initial:ProviderR
     <label><input type="checkbox" checked={form.free} required onChange={e=>setForm({...form,free:e.target.checked})}/> {t("I confirm this storage account is approved for free-tier use.")}</label>
     <div style={row}><button disabled={busy}>{t("Save provider")}</button><button type="button" disabled={busy} onClick={()=>setForm(null)}>{t("Cancel")}</button></div>
    </form>}
-   <div style={{display:"grid",gap:8}}>
-    {enabled.length?enabled.map(p=>providerCard(p)):<p>{t("No active storage providers.")}</p>}
-    {disabled.length>0&&<details onToggle={e=>setManageDisabled(e.currentTarget.open)}><summary>{t("Manage disabled providers")}</summary>{manageDisabled&&<div style={{display:"grid",gap:8,marginTop:8}}>{disabled.map(p=>providerCard(p))}</div>}</details>}
-   </div>
-   <h3 style={{margin:0}}>{t("Routing priorities")}</h3>
+   {mode==="overview"&&<p>{t(enabled.length?"Select an enabled account to configure it or verify its capacity.":"No active storage providers.")}</p>}
+   {selected&&providerCard(selected)}
+   {mode==="disabled"&&<div style={{display:"grid",gap:8}}>{disabled.map(p=>providerCard(p))}</div>}
+   {mode==="routing"&&<><h3 style={{margin:0}}>{t("Routing priorities")}</h3>
    {Object.entries(routeNames).map(([family,name])=>{
     const rule=rules[family]??{family,providerIds:[],enabled:false,revision:null};
     const options=enabled.filter(p=>p.families.includes(family));
@@ -189,7 +214,7 @@ export default function StorageProviderRoutingPanel({initial}:{initial:ProviderR
      </select></label>
      <div><button type="button" disabled={busy||rule.enabled&&!shown.length} onClick={()=>void request({op:"save_rule",family,providerIds:shown,enabled:rule.enabled,revision:rule.revision},()=>setNotice({error:false,text:t("Routing priority saved.")}))}>{t("Save routing priority")}</button></div>
     </fieldset>;
-   })}
-  </>}
+   })}</>}
+  </ManagementWorkspace>}
  </section>;
 }

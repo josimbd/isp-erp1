@@ -1,6 +1,6 @@
 import {Link,redirect,useLoaderData} from "react-router";
 import { useUiLanguage } from "../lib/use-ui-language";
-import type {LoaderFunctionArgs,ActionFunctionArgs} from "react-router";
+import type {LoaderFunctionArgs,ActionFunctionArgs,ShouldRevalidateFunctionArgs} from "react-router";
 import {getStaffSession,hasPermission,isSameOrigin,type AuthEnv,type StaffSession} from "../lib/auth.server";
 import {D1_STORAGE_GUARD_BYTES,readAccountStorageUsage,readD1BindingBytes,readStorageGovernance} from "../lib/storage-governance.server";
 import {loadStorageRoutingDraft,parseStorageRoutingRequest,saveStorageRoutingDraft} from "../lib/storage-routing-draft.server";
@@ -8,6 +8,7 @@ import StorageRoutingDraftPanel from "../components/StorageRoutingDraftPanel";
 import StorageProviderRoutingPanel from "../components/StorageProviderRoutingPanel";
 import {dynamicStorageAction,loadDynamicStorage,type DynamicStorageEnv} from "../lib/storage-dynamic.server";
 import {testAndSaveProviderCredentials} from "../lib/storage-provider-vault.server";
+import {quotaPressure} from "../lib/resource-quota-display";
 
 async function canManageRouting(env:AuthEnv,session:StaffSession){
  if((session.role!=="admin"&&session.role!=="super_admin")||!hasPermission(session,"backup.manage"))return false;
@@ -19,6 +20,18 @@ async function canManageRouting(env:AuthEnv,session:StaffSession){
   return !branch&&!enterprise;
  }catch{return false;}
 }
+export function shouldRevalidate({currentUrl,nextUrl,formMethod,defaultShouldRevalidate}:ShouldRevalidateFunctionArgs){
+ // A navigation within this already authorized view changes presentation only.
+ // Other URLs, form submissions and explicit refreshes use normal revalidation.
+ if(!formMethod&&currentUrl.origin===nextUrl.origin&&currentUrl.pathname===nextUrl.pathname&&currentUrl.search!==nextUrl.search){
+  const dataSearch=(url:URL)=>JSON.stringify(
+   Array.from(url.searchParams.entries()).filter(([key])=>key!=="storageView"&&key!=="storageProvider"),
+  );
+  if(dataSearch(currentUrl)===dataSearch(nextUrl))return false;
+ }
+ return defaultShouldRevalidate;
+}
+
 export async function loader({context,request}:LoaderFunctionArgs){
  const env=context.cloudflare.env as Env & {CACHE?:KVNamespace;CUSTOMER_DOCUMENTS?:R2Bucket;BACKUPS?:R2Bucket};
  const session=await getStaffSession(env as AuthEnv,request,false,{throwOnError:true}).catch(()=>{
@@ -95,6 +108,7 @@ export default function StorageGovernance(){
    <h2 style={{fontSize:17,margin:"16px 0 8px"}}>{t("Cloudflare account quotas")}</h2>
    {accountUsage?<>
      {([
+       ["Workers daily requests","workers_daily_requests","workers_daily_requests_limit",false],
        ["D1 daily rows read","d1_daily_rows_read","d1_daily_read_limit",false],
        ["D1 daily rows written","d1_daily_rows_written","d1_daily_write_limit",false],
        ["D1 account storage","d1_account_storage_bytes","d1_account_storage_limit_bytes",true],
@@ -104,10 +118,17 @@ export default function StorageGovernance(){
       ] as const).map(([label,used,limit,bytes])=>{
         const value=accountUsage.values[used], cap=accountUsage.values[limit];
         const display=(v:number|null)=>bytes?friendly(v):v===null?t("Not reported"):v.toLocaleString();
-        return <div key={used} style={line}><strong>{t(label)}</strong><span>{display(value)} / {display(cap)}</span></div>;
+        const pressure=quotaPressure(value,cap);
+        return <div key={used} style={line}><strong>{t(label)}</strong>
+         <span>{display(value)} / {display(cap)}{pressure!==null&&pressure>0&&
+          <span data-quota-pressure={pressure} role={pressure>=95?"alert":undefined}> · {pressure}% {t("threshold reached")}</span>}</span>
+        </div>;
       })}
      <p>{t("Observed at")} {new Date(accountUsage.observed_at).toLocaleString("en-GB",{timeZone:"Asia/Dhaka"})}</p>
-   </>:<p>{t("Current D1 and R2 account metrics are unavailable.")}</p>}
+     <p>{t("Reported account cost")}: {accountUsage.billing
+      ? new Intl.NumberFormat(undefined,{style:"currency",currency:"USD",maximumFractionDigits:6}).format(accountUsage.billing.amount_usd_micros/1_000_000)+" · "+accountUsage.billing.period
+      : t("Unknown — verified billing data not connected")}</p>
+   </>:<p>{t("Current Workers, D1, R2 and account billing metrics are unavailable.")}</p>}
   </section>
   <section style={{background:"#fff",border:"1px solid #cbd5e1",borderRadius:12,padding:17}}>
    <h2 style={{fontSize:17,margin:"0 0 12px"}}>{t("Preservation controls")}</h2>

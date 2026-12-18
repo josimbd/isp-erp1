@@ -898,6 +898,7 @@ void (async () => {
       };
       if(name==='../components/StorageRoutingDraftPanel')return {};
       if(name==='../components/StorageProviderRoutingPanel')return {default:()=>null};
+      if(name==='../lib/resource-quota-display')return {quotaPressure:()=>null};
       if(name==='../lib/storage-dynamic.server')return {
         async loadDynamicStorage(){dynamicReads++;throw Error('Read-only viewer must not load dynamic provider configuration');},
         async dynamicStorageAction(){throw Error('Read-only loader must not dispatch dynamic provider actions');},
@@ -908,6 +909,12 @@ void (async () => {
   });
   const env={DB:db,CACHE:{},BACKUPS:{}};
   const load=()=>route.loader({request:new Request('https://erp.jupiterbd.net/storage-governance'),context:{cloudflare:{env}}});
+  const storageUrl=new URL('https://erp.jupiterbd.net/storage-governance');
+  const nextPane=new URL('?storageView=provider&storageProvider=fixture',storageUrl);
+  assert.equal(route.shouldRevalidate({currentUrl:storageUrl,nextUrl:nextPane,defaultShouldRevalidate:true}),false);
+  assert.equal(route.shouldRevalidate({currentUrl:storageUrl,nextUrl:nextPane,formMethod:'POST',defaultShouldRevalidate:true}),true);
+  assert.equal(route.shouldRevalidate({currentUrl:storageUrl,nextUrl:new URL('?isp=another',storageUrl),defaultShouldRevalidate:true}),true);
+  assert.equal(route.shouldRevalidate({currentUrl:storageUrl,nextUrl:storageUrl,defaultShouldRevalidate:true}),true);
   let unavailable;
   try {await load();} catch(error){unavailable=error;}
   assert.ok(unavailable instanceof Response);

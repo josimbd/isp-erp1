@@ -40,6 +40,7 @@ export async function canWriteD1Telemetry(db: Db) {
 }
 
 const usageKeys=[
+  "workers_daily_requests","workers_daily_requests_limit",
   "d1_daily_rows_read","d1_daily_rows_written","d1_daily_read_limit","d1_daily_write_limit",
   "d1_account_storage_bytes","d1_account_storage_limit_bytes",
   "r2_storage_bytes","r2_storage_limit_bytes","r2_class_a_operations","r2_class_a_limit",
@@ -58,7 +59,13 @@ export async function readAccountStorageUsage(db: Db) {
       const value=sample[key];
       return [key, typeof value==="number"&&Number.isSafeInteger(value)&&value>=0?value:null];
     })) as Record<typeof usageKeys[number],number|null>;
-    return {observed_at:sample.observed_at,values};
+    const p=sample.billing;
+    const billing=p?.source==="cloudflare_account_billing"&&p.currency==="USD"&&
+      typeof p.amount_usd_micros==="number"&&Number.isSafeInteger(p.amount_usd_micros)&&p.amount_usd_micros>=0&&
+      typeof p.period==="string"&&/^\d{4}-(0[1-9]|1[0-2])$/.test(p.period)&&
+      p.period===new Date(observed).toISOString().slice(0,7)
+      ?{amount_usd_micros:p.amount_usd_micros as number,period:p.period as string}:null;
+    return {observed_at:sample.observed_at,values,billing};
   }catch{return null;}
 }
 

@@ -244,6 +244,7 @@ FONTCONFIG_EOF
   node scripts/test-client-roster-browser.cjs
   node scripts/test-brand-shell-browser.cjs
   node scripts/test-server-console-browser.mjs
+  node scripts/test-storage-provider-workspace-browser.mjs
 )
 npm run build
 node scripts/test-worker-navigation.mjs

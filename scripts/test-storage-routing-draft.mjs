@@ -119,6 +119,7 @@ runInNewContext(routeCompiled.outputText,{exports:route,require:id=>{
  if(id==="react-router")return {redirect:location=>new Response(null,{status:302,headers:{Location:location}})};
  if(id==="../lib/use-ui-language")return {};
  if(id==="../components/StorageRoutingDraftPanel"||id==="../components/StorageProviderRoutingPanel")return {};
+ if(id==="../lib/resource-quota-display")return {};
  if(id==="../lib/storage-dynamic.server")return {loadDynamicStorage:async()=>({ready:true,providers:[],rules:[]}),dynamicStorageAction:async()=>{dynamicCalls++;return {ok:true};}};
  if(id==="../lib/auth.server")return {
   getStaffSession:async()=>{if(authState.error)throw Error("Session unavailable");return authState.session;},

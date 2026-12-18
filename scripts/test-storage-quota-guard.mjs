@@ -28,8 +28,16 @@ assert.equal(await api.canWriteD1Telemetry({prepare:()=>({all:async()=>{throw ne
 assert.equal(await api.readAccountStorageUsage(binding(1,{observed_at:new Date(0).toISOString()})),null);
 const fresh=await api.readAccountStorageUsage(binding(1,{
   observed_at:new Date().toISOString(),d1_daily_rows_read:0,r2_storage_bytes:123,r2_class_b_operations:-1,
+  workers_daily_requests:70000,workers_daily_requests_limit:100000,
+  billing:{source:"cloudflare_account_billing",currency:"USD",amount_usd_micros:0,period:new Date().toISOString().slice(0,7)},
 }));
 assert.equal(fresh.values.d1_daily_rows_read,0);
 assert.equal(fresh.values.r2_storage_bytes,123);
 assert.equal(fresh.values.r2_class_b_operations,null);
+assert.equal(fresh.values.workers_daily_requests,70000);
+assert.equal(fresh.billing.amount_usd_micros,0);
+for(const billing of [{source:"estimate",currency:"USD",amount_usd_micros:0,period:new Date().toISOString().slice(0,7)},
+ {source:"cloudflare_account_billing",currency:"USD",amount_usd_micros:3,period:"2000-01"}]){
+ assert.equal((await api.readAccountStorageUsage(binding(1,{observed_at:new Date().toISOString(),billing}))).billing,null);
+}
 console.log("PASS D1 measured telemetry guard and D1/R2 account sample validation");
