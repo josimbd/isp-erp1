@@ -153,7 +153,8 @@ async function s3Request(p,c,fetcher,origin,method,key,body){
  const host=new URL(origin).host;
  const uri="/"+awsPart(p.resourceRef)+(key?"/"+key.split("/").map(awsPart).join("/"):"");
  const stamp=new Date().toISOString().replace(/[:-]|\.\d{3}/g,""),day=stamp.slice(0,8),payloadHash=await sha256(body??"");
- const headers={"x-amz-content-sha256":payloadHash,"x-amz-date":stamp,...(method==="PUT"?{"if-none-match":"*"}:{})};
+ const headers={"x-amz-content-sha256":payloadHash,"x-amz-date":stamp,
+  ...(c.sessionToken?{"x-amz-security-token":c.sessionToken}:{}),...(method==="PUT"?{"if-none-match":"*"}:{})};
  const canonicalValues={host,...headers},selected=Object.keys(canonicalValues).sort();
  const canonical=selected.map(k=>k+":"+canonicalValues[k]+"\n").join(""),signed=selected.join(";");
  const scope=day+"/"+p.accountRef+"/s3/aws4_request";
@@ -247,7 +248,8 @@ export async function createNativeStorageAdapter(profile,credentials,tenant,fetc
  }else if(p.kind==="supabase_storage"){
   if(!segment(p.accountRef,64)||!bucket(p.resourceRef))fail("profile");
   const base="https://"+p.accountRef+".supabase.co/storage/v1",token=required(c,"token");
-  const headers={...auth(token),apikey:token};
+  if(c.apiKey!==undefined&&(!safeToken(c.apiKey)||!/^sb_publishable_[A-Za-z0-9_-]+$/.test(c.apiKey)))fail("credentials");
+  const headers={...auth(token),apikey:c.apiKey??token};
   const b=encodeURIComponent(p.resourceRef);
   probe=async()=>{const v=await jsonRequest(fetcher,base+"/bucket/"+b,{headers});return obj(v)&&v.id===p.resourceRef&&v.public===false};
   read=async k=>readText(await request(fetcher,base+"/object/authenticated/"+b+"/"+path(k),{headers},true));
@@ -274,6 +276,7 @@ export async function createNativeStorageAdapter(profile,credentials,tenant,fetc
   };
  }else if(p.kind==="s3_compatible"){
   if(!bucket(p.resourceRef)||!segment(p.accountRef,64)||!segment(c.accessKeyId,128)||!safeToken(c.secretAccessKey))fail("credentials");
+  if(c.sessionToken!==undefined&&(!safeToken(c.sessionToken)||!/^[A-Za-z0-9_=+./-]+$/.test(c.sessionToken)))fail("credentials");
   const origin=admittedOrigin(c.endpoint,p,tenant,archiveAdmissions,p.resourceRef);
   probe=async()=>!!await s3Request(p,c,fetcher,origin,"HEAD","");
   read=async k=>readText(await s3Request(p,c,fetcher,origin,"GET",k));

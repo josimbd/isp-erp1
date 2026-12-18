@@ -101,6 +101,22 @@ const sb=await createNativeStorageAdapter({id,kind:"supabase_storage",accountRef
 assert.equal((await sb.put(backup)).state,"verified");assert.equal(await sb.get(backup),backup.wire);
 const publicBucket=await createNativeStorageAdapter({id,kind:"supabase_storage",accountRef:"fixture",resourceRef:"private-media"},{token:"s".repeat(32)},tenant,async()=>Response.json({id:"private-media",public:true}));
 await assert.rejects(()=>publicBucket.test());
+const scopedUserToken="fixture-storage-user-token",publicApiKey="sb_publishable_fixture_scope_key";
+const scopedSupabase=await createNativeStorageAdapter({id,kind:"supabase_storage",accountRef:"fixture",resourceRef:"private-media"},
+ {token:scopedUserToken,apiKey:publicApiKey},tenant,async(url,init)=>{
+ assert.equal(init.headers.Authorization,"Bearer "+scopedUserToken);
+ assert.equal(init.headers.apikey,publicApiKey);
+ if(url.endsWith("/bucket/private-media"))return Response.json({id:"private-media",public:false});
+ if(init.method==="POST"){
+  assert.equal(init.headers["x-upsert"],"false");
+  sbStore=init.body;return Response.json({Key:"fixture"});
+ }
+ return sbStore===null?new Response("",{status:404}):new Response(sbStore);
+});
+await scopedSupabase.test();
+sbStore=null;
+assert.equal((await scopedSupabase.put(backup)).state,"verified");
+assert.equal(await scopedSupabase.get(backup),backup.wire);
 
 let b2Store=null;
 const b2=await createNativeStorageAdapter({id,kind:"backblaze_b2",resourceRef:"private-media"},{region:"us-east-005",keyId:"fixture-key",applicationKey:"b".repeat(32)},tenant,async(url,init)=>{
@@ -295,6 +311,26 @@ const s3=await createNativeStorageAdapter(s3profile,s3credentials,tenant,async(u
 },s3admitted);
 assert.equal((await s3.put(backup)).state,"verified");
 assert.equal(await s3.get(backup),backup.wire);
+let sessionWire=null, sessionPuts=0;
+const sessionToken="fixture-session-token+/=";
+const temporaryS3=await createNativeStorageAdapter(s3profile,{...s3credentials,sessionToken},tenant,async(url,init)=>{
+ assert.equal(new URL(url).origin,origin);
+ assert.equal(init.headers["x-amz-security-token"],sessionToken);
+ assert.match(init.headers.Authorization,/x-amz-date;x-amz-security-token, Signature=/);
+ if(init.method==="HEAD")return new Response(null);
+ if(init.method==="GET")return new Response(sessionWire,{status:sessionWire===null?404:200});
+ sessionPuts++;
+ assert.equal(init.headers["if-none-match"],"*");
+ if(sessionWire!==null)return new Response(null,{status:412});
+ sessionWire=init.body;
+ return new Response(null);
+},s3admitted);
+await temporaryS3.test();
+assert.equal((await temporaryS3.put(backup)).state,"verified");
+assert.equal((await temporaryS3.put(backup)).duplicate,true);
+assert.equal(await temporaryS3.get(backup),backup.wire);
+assert.equal(sessionPuts,1);
+await assert.rejects(()=>createNativeStorageAdapter(s3profile,{...s3credentials,sessionToken:"fixture-session\nheader-break"},tenant,mustNotFetch,s3admitted),{code:"credentials"});
 
 const customProfile={id,kind:"custom_rest",resourceRef:origin,accountRef:"archive-fixture"};
 const customCredentials={readToken:"r".repeat(32),writeToken:"w".repeat(32)};

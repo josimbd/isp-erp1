@@ -96,8 +96,26 @@ function inputSettings(input:Record<string,unknown>,k:Kind,previous?:Stored):Sto
   out.resourceRef=trim(p.resourceRef,500);
  }
  if(c!==null&&c!==undefined){
-  if(!obj(c)||Object.keys(c).length!==fields[k].length)throw err("Provider credentials required");
+  const optional=k==="s3_compatible"?"sessionToken":k==="supabase_storage"?"apiKey":null;
+  if(!obj(c)||Object.keys(c).some(f=>!fields[k].includes(f)&&f!==optional))throw err("Provider credentials required");
   for(const kf of fields[k])out[kf]=secret(c[kf],kf==="privateKey"?20000:8192);
+  // A new key pair must not inherit the previous session's token.
+  if(k==="s3_compatible"){
+   delete out.sessionToken;
+   if(Object.hasOwn(c,"sessionToken")){
+    const token=secret(c.sessionToken,8192);
+    if(token.length<16||!/^[A-Za-z0-9_=+./-]+$/.test(token))throw err("Invalid credentials");
+    out.sessionToken=token;
+   }
+  }
+  if(k==="supabase_storage"){
+   delete out.apiKey;
+   if(Object.hasOwn(c,"apiKey")){
+    const apiKey=secret(c.apiKey,8192);
+    if(!/^sb_publishable_[A-Za-z0-9_-]+$/.test(apiKey))throw err("Invalid credentials");
+    out.apiKey=apiKey;
+   }
+  }
  }
  if(u!==null&&u!==undefined){
   if(!obj(u))throw err("Usage feed required");

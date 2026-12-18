@@ -52,8 +52,8 @@ Sources: [R2 REST](https://developers.cloudflare.com/api/r2/objects/methods/put/
 2. In an already-approved sandbox, run read-only connection verification,
    write one unique synthetic object, read back both envelope and original
    ciphertext SHA-256, and persist the receipt with target identity and original
-   chunk receipt. The locator needs no duplicate full ciphertext. The current
-   outbox drops the full envelope without storing this complete locator.
+   chunk receipt. The locator needs no duplicate full ciphertext. The durable
+   attempt checkpoint described below retains the complete locator.
 3. Fail over only on a known pre-write failure or quota rejection; reconcile
    the same provider and object on unknown write outcomes. An independently
    selected mirror is an intentional write, not blind ambiguous failover.
