@@ -68,11 +68,12 @@ export function MasterSettingsWorkspace({ menu, enabled, children }: {
   const has=(key:string)=>permissions.includes("*")||permissions.includes(key);
   const tabs=shell?.paymentTabs;
   const hasRow=(href:string)=>rows.some(row=>settingsPath(row.href)===href);
-  const add=(href:string,title:string,show:boolean|undefined,parent?:string,aliases?:readonly string[])=>{
+  const add=(href:string,title:string,show:boolean|undefined,parent?:string,aliases?:readonly string[],titleBn?:string)=>{
     if(!show||!settings.visible(href)||parent&&!hasRow(parent)||rows.some(row=>row.href===href))return;
-    rows.push({href,parents:"",aliases,item:{key:"master:"+href,routeKey:null,icon:"link",label:label(title),visible:true,children:[]}});
+    rows.push({href,parents:"",aliases,item:{key:"master:"+href,routeKey:null,icon:"link",label:label(title,titleBn),visible:true,children:[]}});
   };
   add("/network/collector","Vendor MIB",shell?.vendorMib);
+  add("/settings/server-console","Server Web Console (Cockpit)",shell?.platformOwner,undefined,undefined,"সার্ভার ওয়েব কনসোল (Cockpit)");
   add("/settings/payments/bkash-paybill-v14","bKash PayBill v1.4 Setup",tabs?.mfs,"/settings/payments",
     ["bKash PayBill Outbound API","bKash Pay Bill","বিকাশ পে বিল","বিকাশ পেবিল"]);
   add("/settings/payments?tab=mfs","MFS SMS",tabs?.mfs,"/settings/payments");

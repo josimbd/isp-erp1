@@ -1,0 +1,28 @@
+.ops-manager {
+  --ops-border: var(--erp-border, var(--master-line, currentColor));
+  --ops-panel: var(--erp-card, var(--jos-paper, var(--bg-surface)));
+  --ops-accent: var(--erp-primary, var(--color-primary, currentColor));
+  display:grid; grid-template-columns:minmax(13rem, 19rem) minmax(0, 1fr); gap:1rem; min-width:0;
+}
+.ops-manager-directory, .ops-manager-panel { min-width:0; border:1px solid var(--ops-border); background:var(--ops-panel); border-radius:var(--radius-card, .75rem); padding:.85rem; overflow-wrap:anywhere; }
+.ops-manager-directory { align-self:start; max-block-size:min(60vh, 36rem); overflow:auto; }
+.ops-manager-directory ul { list-style:none; margin:0; padding:0; display:grid; gap:.5rem; }
+.ops-manager-directory .erp-search-bar { width:100%; min-width:0; margin-block-end:.75rem; }
+.ops-manager-directory .erp-search-input { min-width:0; }
+.ops-manager-directory a { padding:.65rem; min-block-size:44px; display:grid; align-content:center; gap:.2rem; border:1px solid var(--ops-border); border-radius:var(--radius-card, .65rem); color:inherit; text-decoration:none; }
+.ops-manager-directory a[aria-current="page"] { border-color:var(--ops-accent); font-weight:700; }
+.ops-manager-directory a:focus-visible, .ops-manager-panel:focus-visible, .ops-manager-back:focus-visible { outline:2px solid var(--ops-accent); outline-offset:2px; }
+.ops-manager-row-title { display:flex; align-items:center; gap:.5rem; }
+.ops-manager-row-title svg { display:block; }
+.ops-manager-status { width:fit-content; padding-inline:.4rem; border:1px solid var(--ops-border); border-radius:1rem; }
+.ops-manager-back { display:none; }
+.server-console h2 { margin-block:0 .75rem; }
+.server-console-control { display:grid; align-items:start; gap:.65rem; justify-items:start; }
+.server-console-control > select { max-inline-size:100%; }
+.server-console-launch { display:inline-flex; align-items:center; min-block-size:44px; overflow-wrap:anywhere; color:var(--ops-accent); text-decoration:underline; text-underline-offset:.2em; }
+@media (max-width:760px) {
+  .ops-manager { grid-template-columns:minmax(0, 1fr); }
+  .ops-manager[data-manager-mobile-pane="list"] .ops-manager-panel,
+  .ops-manager[data-manager-mobile-pane="detail"] .ops-manager-directory { display:none; }
+  .ops-manager-back { display:inline-block; min-block-size:44px; margin-block-end:.75rem; }
+}

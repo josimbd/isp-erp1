@@ -351,3 +351,24 @@ The provider workspace labels the 70%, 85% and 95% storage-capacity thresholds
 using the last verified provider probe; edits to the provider revision invalidate
 the old reading. These notices are not account billing data and do not replace the
 existing admission policy or create metered infrastructure.
+
+
+### Optional owner-only web console
+
+The ERP's Master Settings → Server, Collector, Proxy & Storage → Server Web
+Console (Cockpit) can launch an existing Cockpit installation in a separate
+tab. It does not install, publish, proxy, iframe, or log into Cockpit. ERP
+platform ownership, Cloudflare Access and Cockpit authentication are independent
+controls.
+
+The operator must first confirm that the intended HTTPS hostname is served by
+the existing restricted Access application over the private tunnel, that the
+origin is not exposed publicly, and that unauthorized users are challenged or
+rejected. Only then configure `SERVER_CONSOLE_ALLOWED_ORIGINS` as a
+comma-separated runtime allowlist of those exact HTTPS origins. Do not put a
+port, path, public address literal, credentials or token in it. Select the
+approved destination in the ERP's Configuration panel. An empty allowlist or a
+removed origin disables launch; clearing an ERP destination does not disable
+the separate Access application. The launcher makes no background network
+requests and cannot certify Access or Cockpit login. Keep emergency access
+and verify authorized and unauthorized paths separately before go-live.
