@@ -68,3 +68,21 @@ paths; an unmapped path or unverifiable history requests Extended/Full QA.
 Canonical mode always directs the operator to the unchanged Oracle gate.
 This command does not enqueue, run tests, reuse evidence, or produce a
 qualification marker. It is not wired into the ERP or Oracle service yet.
+
+### Checkpoint evidence on an explicit retry
+
+After approval and the exact archive are revalidated, a retry can reuse a
+bounded successful case from the preceding non-cancelled attempt. The runner
+compares the candidate, staged archive, fixed test list, runner bytes, Python
+executable and runtime, local host identity, OS/kernel and SQLite, and validates the record and log
+checksums. It reports `reused_evidence` and the original attempt number, not
+a new execution. Changed, unreadable, old-format, truncated or malformed
+evidence is not reused. These integrity checks rely on the trusted private
+service state; they are not a release signature or protection against a
+privileged writer. Automatic boot resume and ERP control are not enabled here.
+
+Queue admission checks host disk, available RAM and CPU load before leasing a
+new job. Under pressure or if the metrics are unavailable, the job stays queued
+with a deferred resource reason. These checks supplement the existing
+development unit's CPU, memory and task limits. They are not proof that an
+Oracle host or its critical services have been tested under load.

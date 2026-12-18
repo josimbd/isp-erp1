@@ -53,6 +53,9 @@ MAX_OUTPUT = 32 * 1024
 MAX_QUEUE = 16
 MAX_RECEIPTS = 128
 MAX_DATABASE = 24 * 1024 * 1024
+MIN_FREE_STATE = 96 * 1024 * 1024
+MIN_AVAILABLE_MEMORY = 384 * 1024 * 1024
+MAX_LOAD_PER_CPU = 0.85
 # JSON can expand a captured byte to six ASCII characters. Reserve space for
 # all queued reports before admitting a new job; never delete existing evidence.
 RECEIPT_RESERVE = len(TESTS) * MAX_OUTPUT * 6 + 64 * 1024
@@ -331,6 +334,78 @@ def check(test, cwd, should_cancel=lambda: False, *, execution_lease=None):
             "stdout_excerpt_sha256":hashlib.sha256(excerpt[:MAX_OUTPUT]).hexdigest(),
             "stdout":excerpt[:MAX_OUTPUT].decode("utf-8","replace")}
 
+def _digest_record(value):
+    return hashlib.sha256(json.dumps(value,sort_keys=True,ensure_ascii=True,
+                                     separators=(",",":"),allow_nan=False).encode("ascii")).hexdigest()
+
+
+def evidence_context(task):
+    """Bind local reuse to the reviewed archive and isolated execution contract."""
+    with open(sys.executable,"rb") as binary:
+        runtime=hashlib.file_digest(binary,"sha256").hexdigest()
+    os_info=os.uname()
+    try:
+        with open("/etc/machine-id","rb") as host:
+            machine=host.read(65).strip()
+    except OSError:
+        return None
+    if not re.fullmatch(rb"[a-f0-9]{32}",machine):
+        return None
+    return _digest_record({
+        "candidate":task["sha"], "branch":task["branch"], "archive":task["archive_digest"],
+        "suite":SUITE,"fixed_tests":TESTS,"python":sys.version,"python_executable":runtime,
+        "sqlite":sqlite3.sqlite_version,"os":(os_info.sysname,os_info.release,os_info.machine),
+        "local_installation":hashlib.sha256(machine).hexdigest(),
+        "runner":hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
+        # check() uses an explicitly initialized environment, not the caller's.
+        "contract":"isolated-stdlib-fixtures;PATH=/usr/bin:/bin;LANG=C.UTF-8;TZ=UTC",
+    })
+
+
+def _stamp(result, context):
+    if context is None or result.get("result")!="passed" or type(result.get("exit")) is not int or result["exit"]!=0:
+        return result
+    row={**result,"evidence_context":context}
+    return {**row,"evidence_digest":_digest_record(row)}
+
+
+def previous_passes(conn, task, context):
+    """Only the last non-cancelled attempt; never reuse an unsealed or copied row."""
+    if context is None or task["previous_attempts"]==0:
+        return {}
+    row=conn.execute("""SELECT branch,archive_digest,status,checks,cancel_requested FROM job_attempt_history
+                        WHERE sha=? AND suite=? AND attempt=?""",
+                     (task["sha"],SUITE,task["previous_attempts"])).fetchone()
+    if (not row or row["cancel_requested"] is not None or row["status"] not in {"failed","blocked"} or
+        row["branch"]!=task["branch"] or row["archive_digest"]!=task["archive_digest"] or not row["checks"]):
+        return {}
+    try:
+        receipts=json.loads(row["checks"])
+        if not isinstance(receipts,list) or len(receipts)>len(TESTS)+1:
+            return {}
+        accepted={}
+        for case in receipts:
+            if not isinstance(case,dict):
+                return {}
+            test=case.get("test")
+            if test not in TESTS or test in accepted or case.get("result")!="passed":
+                continue
+            if (case.get("evidence_context")!=context or type(case.get("exit")) is not int or case["exit"]!=0 or
+                case.get("stdout_truncated") is not False or not isinstance(case.get("stdout"),str) or
+                not isinstance(case.get("stdout_excerpt_sha256"),str) or not isinstance(case.get("evidence_digest"),str)):
+                continue
+            original={k:v for k,v in case.items() if k!="evidence_digest"}
+            excerpt=case["stdout"].encode("utf-8")
+            if (len(excerpt)>MAX_OUTPUT or hashlib.sha256(excerpt).hexdigest()!=case["stdout_excerpt_sha256"] or
+                _digest_record(original)!=case["evidence_digest"]):
+                continue
+            accepted[test]={**case,"result":"reused_evidence","evidence_attempt":task["previous_attempts"]}
+        return accepted
+    except (ValueError,TypeError,UnicodeError):
+        # Do not treat malformed or old evidence as success. Re-run only in the
+        # verified offline workspace; this never qualifies a release.
+        return {}
+
 def receipt(conn,sha,*,include_local_logs=False,attempt=None):
     if not SHA.fullmatch(sha):
         raise ValueError("Invalid exact commit")
@@ -349,11 +424,35 @@ def receipt(conn,sha,*,include_local_logs=False,attempt=None):
         result["cancel_requested"]=cancellation(conn,sha)
     result["tests_expected"]=len(TESTS)
     checks=json.loads(result["checks"]) if result["checks"] is not None else []
-    fields={"test","result","reason","exit","duration_ms","stdout_truncated","stdout_excerpt_sha256"}
+    fields={"test","result","reason","exit","duration_ms","stdout_truncated","stdout_excerpt_sha256","evidence_attempt"}
     if include_local_logs:
         fields.add("stdout")
     result["checks"]=[{key:value for key,value in item.items() if key in fields} for item in checks]
     return result
+
+def resource_headroom(state):
+    # These are admission floors, separate from the existing systemd hard limits.
+    # Unknown/malformed host metrics defer the job without consuming its lease.
+    try:
+        disk=os.statvfs(state)
+        if disk.f_bavail*disk.f_frsize<MIN_FREE_STATE:
+            return "disk"
+        with open("/proc/meminfo","rt",encoding="ascii") as handle:
+            raw=handle.read(32768)
+        matches=re.findall(r"^MemAvailable:[ \t]+([0-9]{1,15})[ \t]+kB$",raw,re.MULTILINE)
+        if len(matches)!=1:
+            return "unknown"
+        if int(matches[0])*1024<MIN_AVAILABLE_MEMORY:
+            return "memory"
+        cpus=len(os.sched_getaffinity(0))
+        load=os.getloadavg()[0]
+        if cpus<1 or not 0<=load<float("inf"):
+            return "unknown"
+        if load/cpus>=MAX_LOAD_PER_CPU:
+            return "cpu"
+    except (OSError,ValueError,AttributeError):
+        return "unknown"
+    return None
 
 def run_next(conn,state,archive_dir=SOURCES,approval_file=APPROVALS):
     # SQLite binds receipts to an attempt; the OS lock prevents a second worker
@@ -369,6 +468,12 @@ def run_next(conn,state,archive_dir=SOURCES,approval_file=APPROVALS):
             fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
         except BlockingIOError:
             return None
+        # Avoid an unnecessary metric probe while idle. Both the queue claim
+        # and the resource check happen under the same OS worker lock.
+        if conn.execute("SELECT 1 FROM jobs WHERE status='queued' LIMIT 1").fetchone():
+            blocked=resource_headroom(state)
+            if blocked is not None:
+                return f"deferred_resources_{blocked}"
         return _run_locked(conn,state,archive_dir,approval_file,fd)
     finally:
         os.close(fd)
@@ -391,15 +496,23 @@ def _run_locked(conn,state,archive_dir,approval_file,fd):
             raise ValueError("Source approval changed after enqueue")
         with tempfile.TemporaryDirectory(prefix="case-",dir=state) as tmp:
             stage_subset(archive_dir,task["sha"],digest,Path(tmp))
+            # Archival and runtime identities are checked before a prior PASS may be used.
+            context=evidence_context(task)
+            cached=previous_passes(conn,task,context)
             for test in TESTS:
                 if cancelled():
                     break
-                results.append(check(test,Path(tmp),cancelled,execution_lease=fd))
+                found=cached.get(test)
+                if found is None:
+                    found=_stamp(check(test,Path(tmp),cancelled,execution_lease=fd),context)
+                results.append(found)
                 progress=conn.execute("UPDATE jobs SET checks=? "+claim_filter,
                                       (json.dumps(results),*params)).rowcount
                 if progress!=1:
                     raise ValueError("Development QA lease changed")
-        status="passed" if len(results)==len(TESTS) and all(i["exit"]==0 for i in results) else "failed"
+        status="passed" if len(results)==len(TESTS) and all(
+            i.get("result") in {"passed","reused_evidence"} and type(i.get("exit")) is int and i["exit"]==0
+            for i in results) else "failed"
     except (ValueError,OSError,tarfile.TarError,KeyError):
         status="blocked"
         results=[{"result":"blocked","reason":"Approved offline source could not be verified or prepared."}]

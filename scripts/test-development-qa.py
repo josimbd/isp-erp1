@@ -20,6 +20,11 @@ class DevelopmentQueueTest(unittest.TestCase):
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
+        # Keep unit scheduling deterministic on a shared CPU; headroom decisions
+        # have their own focused tests rather than assuming real host load.
+        resources=patch.object(runner,"resource_headroom",return_value=None)
+        self.headroom=resources.start()
+        self.addCleanup(resources.stop)
         self.root=Path(self.tmp.name)
         self.approvals=self.root/"approved.json"
         self.connection=runner.connect(self.root)
@@ -44,6 +49,17 @@ class DevelopmentQueueTest(unittest.TestCase):
         self.assertTrue(all(x["exit"]==0 and x["duration_ms"]>=0 for x in checks))
         self.assertIsNone(runner.run_next(self.connection,self.root,self.root,self.approvals))
         self.assertFalse((self.root/"qualified").exists())
+    def test_resource_pressure_keeps_existing_job_queued_without_claiming(self):
+        self.assertEqual(self.enqueue(),"queued")
+        self.headroom.return_value="memory"
+        self.assertEqual(runner.run_next(self.connection,self.root,self.root,self.approvals),"deferred_resources_memory")
+        report=runner.receipt(self.connection,self.sha)
+        self.assertEqual(report["status"],"queued")
+        self.assertIsNone(report["started"])
+        self.assertEqual(report["checks"],[])
+        self.headroom.return_value=None
+        self.assertEqual(runner.run_next(self.connection,self.root,self.root,self.approvals),"passed")
+
     def test_unapproved_ref_and_forged_archive(self):
         with self.assertRaises(ValueError):
             runner.enqueue(self.connection,"../main",self.sha,self.approvals)
@@ -150,6 +166,48 @@ class DevelopmentQueueTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"completed failed or blocked"):
             runner.retry(self.connection,self.sha,self.approvals)
 
+    def failed_attempt_with_real_first_pass(self):
+        self.assertEqual(self.enqueue(),"queued")
+        original=runner.check
+        def run(test, cwd, cancelled, **kwargs):
+            if test==runner.TESTS[1]:
+                return {"test":test,"result":"failed","exit":2}
+            return original(test,cwd,cancelled,**kwargs)
+        with patch.object(runner,"check",side_effect=run):
+            self.assertEqual(runner.run_next(self.connection,self.root,self.root,self.approvals),"failed")
+
+    def test_retry_reuses_only_valid_exact_pass(self):
+        self.failed_attempt_with_real_first_pass()
+        self.assertEqual(runner.retry(self.connection,self.sha,self.approvals),"queued")
+        original=runner.check
+        with patch.object(runner,"check",wraps=original) as run:
+            self.assertEqual(runner.run_next(self.connection,self.root,self.root,self.approvals),"passed")
+        self.assertEqual([c.args[0] for c in run.call_args_list],[runner.TESTS[1]])
+        first=runner.receipt(self.connection,self.sha)["checks"][0]
+        self.assertEqual((first["result"],first["evidence_attempt"]),("reused_evidence",1))
+        self.assertNotIn("evidence_digest",first)
+        self.assertEqual(runner.receipt(self.connection,self.sha,attempt=1)["status"],"failed")
+        self.assertFalse((self.root/"qualified").exists())
+
+    def test_changed_environment_invalidates_reuse(self):
+        self.failed_attempt_with_real_first_pass()
+        self.assertEqual(runner.retry(self.connection,self.sha,self.approvals),"queued")
+        original=runner.check
+        with patch.object(runner,"evidence_context",return_value="9"*64), patch.object(runner,"check",wraps=original) as run:
+            self.assertEqual(runner.run_next(self.connection,self.root,self.root,self.approvals),"passed")
+        self.assertEqual([c.args[0] for c in run.call_args_list],list(runner.TESTS))
+
+    def test_corrupt_receipt_cannot_be_reused(self):
+        self.failed_attempt_with_real_first_pass()
+        evidence=json.loads(self.connection.execute("SELECT checks FROM jobs").fetchone()["checks"])
+        evidence[0]["stdout"]+="bad"
+        self.connection.execute("UPDATE jobs SET checks=?",(json.dumps(evidence),))
+        self.assertEqual(runner.retry(self.connection,self.sha,self.approvals),"queued")
+        original=runner.check
+        with patch.object(runner,"check",wraps=original) as run:
+            self.assertEqual(runner.run_next(self.connection,self.root,self.root,self.approvals),"passed")
+        self.assertEqual([c.args[0] for c in run.call_args_list],list(runner.TESTS))
+
     def test_running_cancel_cannot_be_reported_as_pass(self):
         self.assertEqual(self.enqueue(),"queued")
         observed=[]
@@ -183,6 +241,16 @@ class DevelopmentQueueTest(unittest.TestCase):
         observed=runner.check(case.name,self.root,lambda:time.monotonic()-start>0.2)
         self.assertEqual((observed["exit"],observed["result"]),(125,"cancelled"))
         self.assertLess(observed["duration_ms"],3000)
+
+
+class DevelopmentResourceTest(unittest.TestCase):
+    def test_low_disk_fails_admission_before_other_probes(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(runner,"MIN_FREE_STATE",2**90):
+            self.assertEqual(runner.resource_headroom(Path(tmp)),"disk")
+
+    def test_unavailable_state_defers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(runner.resource_headroom(Path(tmp)/"missing"),"unknown")
 
 
 class DevelopmentImpactPlanTest(unittest.TestCase):
