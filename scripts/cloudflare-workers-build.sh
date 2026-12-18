@@ -153,6 +153,10 @@ node scripts/test-new-client-reference-fields.mjs
 node scripts/test-kyc-document-detection.mjs
 node scripts/test-month-end-inactivity.mjs
 python3 -B scripts/test-development-qa.py
+node scripts/test-ai-operations-policy.mjs
+node scripts/test-ai-operations-settings.mjs
+python3 -B scripts/test-collector-activity-ledger.py
+python3 -B tools/oracle-receiver/test_operations_tasks.py
 python3 -B scripts/test-oracle-recovery-storage-preflight.py
 python3 -B scripts/test-portable-installer.py
 python3 -B scripts/test-portable-update.py
@@ -165,6 +169,8 @@ node scripts/test-backup-isolated-r2-drill.mjs restore
 node scripts/test-storage-backup-handoff.mjs backup
 node scripts/test-storage-backup-handoff.mjs readback
 node scripts/test-storage-backup-native-mirror.mjs
+node scripts/test-storage-backup-native-archive.mjs verify
+node scripts/test-storage-backup-native-archive.mjs restore-preview
 node scripts/test-installation-recovery.mjs backup
 node scripts/test-installation-recovery.mjs restore
 # Cloudflare Ubuntu 24.04 has no root access and omits Chromium shared libraries.

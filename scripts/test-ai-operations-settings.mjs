@@ -22,7 +22,8 @@ db.exec(`
  CREATE TABLE staff_auth(staff_id INTEGER,password_hash TEXT,password_salt TEXT,password_iterations INTEGER);
  CREATE TABLE system_logs(level TEXT,category TEXT,message TEXT,staff_id INTEGER,created_at TEXT DEFAULT CURRENT_TIMESTAMP);
  CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT,updated_at TEXT DEFAULT CURRENT_TIMESTAMP);
- CREATE TABLE erp_audit_logs(actor_staff_id INTEGER,action TEXT,module TEXT,entity_type TEXT,entity_id TEXT,before_json TEXT,after_json TEXT);
+ CREATE TABLE erp_audit_logs(id INTEGER PRIMARY KEY,actor_staff_id INTEGER,action TEXT,module TEXT,entity_type TEXT,entity_id TEXT,
+  before_json TEXT,after_json TEXT,created_at TEXT DEFAULT CURRENT_TIMESTAMP);
  INSERT INTO staff VALUES (1,'Owner','fixture','super_admin',1),(2,'Admin','fixture','admin',1),(3,'Scoped','fixture','super_admin',1);
  INSERT INTO staff_branch_scopes VALUES (3);
 `);
@@ -31,6 +32,7 @@ const entry=await hashPassword(password);
 db.prepare("INSERT INTO staff_auth VALUES(1,?,?,?)").run(entry.passwordHash,entry.passwordSalt,entry.iterations);
 function prepare(q,args=[]){
  return {q,args,bind:(...v)=>prepare(q,v),first:async()=>db.prepare(q).get(...args)??null,
+  all:async()=>({success:true,results:db.prepare(q).all(...args)}),
   run:async()=>({success:true,meta:{changes:db.prepare(q).run(...args).changes}})};
 }
 let blockAudit=false,revokedAtWrite=false;
@@ -49,7 +51,7 @@ const DB={prepare,batch:async rows=>{
 const host="https://erp.example.com";
 const env={DB,PAYMENT_POLICY_MODE:"owner_standalone",CACHE:{get:async key=>/^auth:session:0{63}[123]$/.test(key)?
  JSON.stringify({staffId:Number(key.at(-1)),createdAt:100}):null,delete:async()=>{}}};
-const route=({id=1,body,origin=host,environment=env}={})=>({context:{cloudflare:{env:environment}},request:new Request(host+"/settings/ai-operations",{
+const route=({id=1,body,origin=host,environment=env,activity=false}={})=>({context:{cloudflare:{env:environment}},request:new Request(host+"/settings/ai-operations"+(activity?"?view=activity":""),{
  method:body?"POST":"GET",headers:{...(id?{Authorization:"Bearer "+"0".repeat(63)+id}:{}),
  ...(body?{"Content-Type":"application/json",Origin:origin}:{})},body:body?JSON.stringify(body):undefined})});
 const read=async()=> (await loader(route())).data;
@@ -92,5 +94,13 @@ assert.equal((await read()).clients[0].active,false);
 const audits=db.prepare("SELECT * FROM erp_audit_logs").all();
 assert.equal(audits.length,6);
 assert.equal(audits[1].after_json.includes("approval_required"),true);
-assert.doesNotMatch(JSON.stringify([audits,await read()]),new RegExp(`a{64}|b{64}|${password}`));
+db.prepare(`INSERT INTO erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,after_json)
+ VALUES(1,'security.ai_operations.stop','security','ai_operations','foreign-receipt',?)`)
+ .run(JSON.stringify({installation:"different-tenant"}));
+const activity=(await loader(route({activity:true}))).data.audit;
+assert.equal(activity.length,6);
+assert.equal(activity.find(x=>x.action==="grant").current[0].operation,"service.restart");
+assert.equal(activity.some(x=>x.subject==="foreign-receipt"),false);
+assert.equal((await read()).audit,null);
+assert.doesNotMatch(JSON.stringify([audits,activity,await read()]),new RegExp(`a{64}|b{64}|${password}`));
 console.log("PASS ERP AI settings loader/action: owner and CSRF fence, default kill switch, masked credential registration/rotation/revoke, atomic grant/audit and stale state rejection.");

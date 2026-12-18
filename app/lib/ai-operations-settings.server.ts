@@ -21,7 +21,7 @@ const settingKey = (tenant: string) => "security.ai_operations.v1." + tenant;
 function validClient(client: AIClient) {
   return obj(client) && isAIOperationResource(client.id) && label(client.label) && kind(client.kind) &&
     typeof client.active === "boolean" && (client.active ? hash(client.credentialHash) : client.credentialHash === "") &&
-    Number.isSafeInteger(client.expiresAt) && client.expiresAt > 0 &&
+    Number.isSafeInteger(client.expiresAt) && client.expiresAt > 0 && client.expiresAt <= 8.64e15 &&
     isAIOperationResource(client.credentialRevision) &&
     Array.isArray(client.grants) && client.grants.length <= maxGrants &&
     client.grants.every(grant => obj(grant) && validAIGrant(grant));
@@ -49,7 +49,7 @@ export async function loadAISettings(env: AuthEnv) {
   return {
     tenant, revision, emergencyStopped, gatewayConnected: false as const,
     clients: clients.map(({ id, label, kind, active, expiresAt, grants }) => ({
-      id, label, kind, active, expiresAt, grants,
+      id, label, kind, active, expiresAt, grants, expired: expiresAt<=Date.now(),
     })),
   };
 }
@@ -84,6 +84,29 @@ const fields = {
 } as const;
 type Command = keyof typeof fields;
 const command = (value:unknown): value is Command => typeof value === "string" && Object.hasOwn(fields,value);
+
+/** Bounded policy change evidence from the existing ERP audit table, not task telemetry. */
+export async function loadAISettingsAudit(env:AuthEnv){
+  const tenant=await installationTenant(env);
+  const results=await env.DB.prepare(`SELECT id,actor_staff_id,action,entity_id,created_at,after_json
+    FROM erp_audit_logs WHERE module='security' AND entity_type='ai_operations'
+    AND CASE WHEN json_valid(after_json)=1 THEN json_extract(after_json,'$.installation') ELSE NULL END=?
+    ORDER BY id DESC LIMIT 30`).bind(tenant).all<{
+      id:number;actor_staff_id:number;action:string;entity_id:string;created_at:string;after_json:string;
+    }>();
+  if(!results.success)throw fail(503);
+  const receipts=results.results.flatMap(row=>{
+    const action=row.action.startsWith("security.ai_operations.")?row.action.slice("security.ai_operations.".length):null;
+    if(!command(action)||!isAIOperationResource(row.entity_id)||!Number.isSafeInteger(row.id)||
+        !Number.isSafeInteger(row.actor_staff_id)||!/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(row.created_at))return [];
+    const payload=JSON.parse(row.after_json) as Record<string,unknown>;
+    const safeGrants=(list:unknown)=>Array.isArray(list)?list.filter(g=>obj(g)&&validAIGrant(g as AIGrant))
+      .slice(0,maxGrants).map(({tenant,server,account,operation,mode}:AIGrant)=>({tenant,server,account,operation,mode})):[];
+    return [{id:row.id,operatorId:row.actor_staff_id,subject:row.entity_id,action,at:row.created_at,
+      previous:safeGrants(payload.beforeGrants),current:safeGrants(payload.afterGrants)}];
+  });
+  return receipts;
+}
 
 /** Writes scoped policy and a redacted audit receipt atomically. No transport, command or provider can call this. */
 export async function changeAISettings(env: AuthEnv, actor: StaffSession, input: unknown) {

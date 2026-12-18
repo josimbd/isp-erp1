@@ -3,7 +3,7 @@ import type {FormEvent} from "react";
 import type {AuthEnv} from "../lib/auth.server";
 import {ManagementWorkspace} from "../components/ManagementWorkspace";
 import {aiClientKinds,aiOperations,aiPresets} from "../lib/ai-operations-policy";
-import {changeAISettings,loadAISettings} from "../lib/ai-operations-settings.server";
+import {changeAISettings,loadAISettings,loadAISettingsAudit} from "../lib/ai-operations-settings.server";
 import {consolePrivateHeaders,requireConsoleOwner} from "../lib/server-console.server";
 import {readStorageRoutingJson} from "../lib/storage-routing-draft.server";
 import {useUiLanguage} from "../lib/use-ui-language";
@@ -13,7 +13,9 @@ export const headers=()=>consolePrivateHeaders;
 export async function loader({context,request}:LoaderFunctionArgs){
   const env=context.cloudflare.env as AuthEnv;
   await requireConsoleOwner(env,request);
-  return data(await loadAISettings(env),{headers:consolePrivateHeaders});
+  const includeAudit=new URL(request.url).searchParams.get("view")==="activity";
+  return data({...await loadAISettings(env),audit:includeAudit?await loadAISettingsAudit(env):null},
+    {headers:consolePrivateHeaders});
 }
 export async function action({context,request}:ActionFunctionArgs){
   const env=context.cloudflare.env as AuthEnv;
@@ -50,7 +52,7 @@ export default function AIOperationsSettings(){
   const password=<label>{t("Current administrator password")} <input name="password" type="password" autoComplete="current-password" required maxLength={1024}/></label>;
   const digest=<label>{t("Client credential SHA-256 (not the raw token)")} <input name="credentialHash" type="password" autoComplete="new-password" required pattern="[0-9a-f]{64}" maxLength={64}/></label>;
   const lifetime=<label>{t("Credential lifetime in hours")} <input name="hours" type="number" defaultValue={24} min={1} max={720} required/></label>;
-  const identifier="[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}";
+  const identifier="[a-zA-Z0-9][a-zA-Z0-9_\\-]{0,79}";
   const targets=<>
     <label>{t("Tenant ID")} <input name="tenant" defaultValue={cfg.tenant} pattern={identifier} required/></label>
     <label>{t("Enrolled server ID")} <input name="server" pattern={identifier} required/></label>
@@ -76,7 +78,7 @@ export default function AIOperationsSettings(){
         </fieldset></form>
         {!cfg.clients.length&&<p>{t("No AI clients registered.")}</p>}
         {cfg.clients.map(c=><details key={c.id}>
-          <summary>{c.label} · {c.kind} · {t(c.active?"Registered":"Revoked")}</summary>
+          <summary>{c.label} · {c.kind} · {t(!c.active?"Revoked":c.expired?"Expired":"Registered")}</summary>
           <p>{t("Client ID")}: <code>{c.id}</code> · {t("Credential expiry")}: <time>{new Date(c.expiresAt).toISOString()}</time></p>
           {c.grants.length>0&&<ul>{c.grants.map(g=><li key={JSON.stringify([g.tenant,g.server,g.account,g.operation])}>
             {g.tenant} / {g.server} / {g.account}: {g.operation} · {t(g.mode==="approval_required"?"Approval required":g.mode==="automatic"?"Automatic":"Blocked")}
@@ -114,6 +116,18 @@ export default function AIOperationsSettings(){
       {active==="activity"&&<>
         <h2>{views[1].label}</h2>
         <p>{t("Gateway task feed, live sessions, progress and usage: Unknown. No verified activity source is connected.")}</p>
+        <h3>{t("ERP permission change history")}</h3>
+        {!cfg.audit?.length&&<p>{t("No recorded AI access changes.")}</p>}
+        {cfg.audit?.map(event=><details key={event.id}>
+          <summary><time>{event.at} UTC</time> · {event.action} · {t("Staff ID")} {event.operatorId}</summary>
+          <p>{t("Subject")}: <code>{event.subject}</code></p>
+          {event.previous.length>0&&<ul aria-label={t("Previous permissions")}>
+            {event.previous.map((g,i)=><li key={i}>{g.tenant} / {g.server} / {g.account}: {g.operation} · {g.mode}</li>)}
+          </ul>}
+          {event.current.length>0&&<ul aria-label={t("Updated permissions")}>
+            {event.current.map((g,i)=><li key={i}>{g.tenant} / {g.server} / {g.account}: {g.operation} · {g.mode}</li>)}
+          </ul>}
+        </details>)}
         <p><a href="/security-activity">{t("Open existing ERP security activity")}</a></p>
       </>}
       {active==="controls"&&<>
