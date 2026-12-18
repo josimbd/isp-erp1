@@ -174,4 +174,32 @@ await enqueueDynamicBinary(a.env,"backup","testgroup",by,"application/octet-stre
 await enqueueDynamicBinary(a.env,"backup","testgroup",by,"application/octet-stream");
 assert.equal(a.box.prepare("SELECT count(*) AS n FROM storage_dynamic_outbox_v1 WHERE object_id LIKE 'testgroup-p%'").get().n,2);
 assert.equal(a.box.prepare("SELECT count(*) AS n FROM storage_dynamic_outbox_v1 WHERE tenant_id='tenant-b'").get().n,0);
+const scoped=fixture("tenant-scoped");
+const scopeResource={accountRef:"fixture-project",resourceRef:"private-archive"};
+scoped.env.STORAGE_DYNAMIC_ADMISSIONS_JSON=JSON.stringify([{tenant:"tenant-scoped",kind:"supabase_storage",
+ ...scopeResource,usageEndpoint:quotaDom+"mirror"}]);
+const scopedToken="fixture-storage-user-token";
+const publishable="sb_publishable_fixture_dynamic";
+const savedScoped=await call(scoped.env,{op:"save_provider",id:null,revision:null,kind:"supabase_storage",label:"Scoped fixture",
+ profile:scopeResource,credentials:{token:scopedToken,apiKey:publishable},
+ usageProfile:{endpoint:quotaDom+"mirror",token:"fixture-meter-token"},freeTierConfirmed:true,password:authPassword});
+const selectedScoped=savedScoped.state.providers[0];
+for(const value of [scopedToken,publishable]){
+ assert.ok(!JSON.stringify(savedScoped).includes(value));
+ assert.ok(!scoped.db.prepare("SELECT value FROM settings").get().value.includes(value));
+}
+let scopedRequests=0;
+const scopedConnector=async(url,options)=>{
+ if(new URL(url).hostname==="quota.example.com")return provider(url,options);
+ assert.equal(url,"https://fixture-project.supabase.co/storage/v1/bucket/private-archive");
+ assert.equal(options.headers.Authorization,"Bearer "+scopedToken);
+ assert.equal(options.headers.apikey,publishable);
+ scopedRequests++;
+ return Response.json({id:"private-archive",public:false});
+};
+const scopedProbe=await dynamicStorageAction(scoped.env,new Request("https://erp.example.invalid/storage-governance?dynamicStorage=1",{
+ method:"POST",headers:{"content-type":"application/json"},
+ body:JSON.stringify({op:"probe",id:selectedScoped.id,revision:selectedScoped.revision})}),actor,scopedConnector);
+assert.equal(scopedProbe.ok,true);
+assert.equal(scopedRequests,1);
 console.log("PASS dynamic storage: AES-encrypted endpoints/credentials and records, RBAC/tenant fence, strict quota, ordered failover, no retry on ambiguous writes, fragment idempotency.");

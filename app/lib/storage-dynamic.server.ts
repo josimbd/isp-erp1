@@ -19,6 +19,7 @@ const fields:Record<Kind,readonly string[]>={
  firebase_storage:["clientEmail","privateKey"],firebase_firestore:["clientEmail","privateKey"],s3_compatible:["endpoint","accessKeyId","secretAccessKey"],
  backblaze_b2:["region","keyId","applicationKey"],supabase_storage:["token"],custom_rest:["readToken","writeToken"],
 };
+const optionalField=(kind:Kind)=>kind==="s3_compatible"?"sessionToken":kind==="supabase_storage"?"apiKey":null;
 type Vault={encrypted_credentials:string;encryption_iv:string};
 type Profile={id:string;revision:string;kind:Kind;label:string;enabled:boolean;box:Vault};
 type Rule={family:DynamicFamily;enabled:boolean;providerIds:string[];revision:string|null};
@@ -96,7 +97,7 @@ function inputSettings(input:Record<string,unknown>,k:Kind,previous?:Stored):Sto
   out.resourceRef=trim(p.resourceRef,500);
  }
  if(c!==null&&c!==undefined){
-  const optional=k==="s3_compatible"?"sessionToken":k==="supabase_storage"?"apiKey":null;
+  const optional=optionalField(k);
   if(!obj(c)||Object.keys(c).some(f=>!fields[k].includes(f)&&f!==optional))throw err("Provider credentials required");
   for(const kf of fields[k])out[kf]=secret(c[kf],kf==="privateKey"?20000:8192);
   // A new key pair must not inherit the previous session's token.
@@ -163,7 +164,10 @@ async function connect(e:DynamicStorageEnv,t:string,p:Profile,s:Stored,fetcher:t
  const admissions:ArchiveAdmission[]=origin?[{tenant:t,profileId:p.id,kind:p.kind,origin,archive:p.kind==="s3_compatible"?s.resourceRef:s.accountRef}]:[];
  // The native contract is key-addressed, read-back verified, and rejects redirects.
  const profile={id:p.id,kind:p.kind,accountRef:s.accountRef,resourceRef:s.resourceRef,label:p.label,credentialRef:""} as Parameters<typeof createNativeStorageAdapter>[0];
- const adapter=await createNativeStorageAdapter(profile,Object.fromEntries(fields[p.kind].map(k=>[k,s[k]])),t,origin?restricted:fetcher,admissions);
+ const credentials=Object.fromEntries(fields[p.kind].map(k=>[k,s[k]]));
+ const extra=optionalField(p.kind);
+ if(extra&&s[extra]!==undefined)credentials[extra]=s[extra];
+ const adapter=await createNativeStorageAdapter(profile,credentials,t,origin?restricted:fetcher,admissions);
  return {quota,adapter};
 }
 async function verifyActor(e:DynamicStorageEnv,actor:StaffSession,pw:unknown){
