@@ -50,9 +50,9 @@ const receipt = await writeBackupManifest(source.bucket, secret, manifest);
 const mirror = (name, backend, failureDomainId = name + "_domain") => ({
   resourceId: name, failureDomainId, bucket: backend.bucket,
 });
-const mode = process.argv[2];
-assert.ok(["backup", "restore"].includes(mode), "choose backup or restore");
-if (mode === "backup") {
+const mode = process.argv[2] ?? "both";
+assert.ok(["backup", "restore", "both"].includes(mode), "choose backup or restore");
+if (mode === "backup" || mode === "both") {
   const good = store(), broken = store({ corrupt: document.key });
   const targets = [mirror("good", good), mirror("broken", broken)];
   assert.deepEqual(await mirrorVerifiedBackup(scope, root, src, targets, receipt), {
@@ -81,7 +81,7 @@ if (mode === "backup") {
   assert.equal(source.writes.length, 3, "source is never written by mirroring");
   console.log("PASS: backup mirror independent-domain check, ciphertext readback, failure recovery, collision safety, tenant and installation isolation. Synthetic storage only.");
 }
-if (mode === "restore") {
+if (mode === "restore" || mode === "both") {
   const target = store();
   await mirrorVerifiedBackup(scope, root, src, [mirror("target", target)], receipt);
   const readOnly = { get: target.bucket.get };

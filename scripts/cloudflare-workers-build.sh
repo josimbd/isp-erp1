@@ -152,6 +152,14 @@ node scripts/test-jupiter-reference-ui.mjs
 node scripts/test-new-client-reference-fields.mjs
 node scripts/test-kyc-document-detection.mjs
 node scripts/test-month-end-inactivity.mjs
+python3 -B scripts/test-development-qa.py
+python3 -B scripts/test-portable-installer.py
+python3 -B scripts/test-portable-update.py
+node scripts/test-server-console.mjs
+node scripts/test-backup-mirror-restore.mjs backup
+node scripts/test-backup-mirror-restore.mjs restore
+node scripts/test-installation-recovery.mjs backup
+node scripts/test-installation-recovery.mjs restore
 # Cloudflare Ubuntu 24.04 has no root access and omits Chromium shared libraries.
 # Fetch authenticated Ubuntu packages into a temporary user-owned directory.
 # Do not install host packages, relax APT authentication, or skip visual tests.
@@ -235,6 +243,7 @@ FONTCONFIG_EOF
   node scripts/test-olt-switch-browser.cjs
   node scripts/test-client-roster-browser.cjs
   node scripts/test-brand-shell-browser.cjs
+  node scripts/test-server-console-browser.mjs
 )
 npm run build
 node scripts/test-worker-navigation.mjs
