@@ -159,7 +159,7 @@ class HostTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             state=Path(tmp)
             (state/"policy.json").write_text("{}")
-            with patch.object(assembled,"ETC",state),patch.object(assembled,"forward_release_events"),patch.object(assembled,"available",return_value=[]),patch.object(assembled,"installed_targets",return_value=[]),patch.object(assembled,"host_health",return_value={}),patch.object(assembled,"agent_version",return_value="a"*64),patch.object(assembled,"read_cycle",side_effect=AssertionError("read work blocks management")) as reads,patch.object(assembled,"rpc",return_value={"job":None}) as rpc:
+            with patch.object(assembled,"ETC",state),patch.object(assembled,"forward_release_events"),patch.object(assembled,"available",return_value=[]),patch.object(assembled,"observed_service_targets",return_value=([],{})),patch.object(assembled,"host_health",return_value={}),patch.object(assembled,"agent_version",return_value="a"*64),patch.object(assembled,"read_cycle",side_effect=AssertionError("read work blocks management")) as reads,patch.object(assembled,"rpc",return_value={"job":None}) as rpc:
                 assembled.cycle({"key":"synthetic"},state)
             reads.assert_not_called();self.assertEqual(rpc.call_count,1)
             self.assertEqual(rpc.call_args.args[2]["op"],"poll")
@@ -182,6 +182,21 @@ class HostTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     node.execute({**job,**invalid},local,Path("."))
             self.assertEqual(tcp.call_count,1)
+
+    def test_observed_fixed_service_status_does_not_become_container_status(self):
+        values={
+            "jupiterbd-oracle-host.service":(0,"LoadState=loaded\nActiveState=active\n"),
+            "mikrotik-chr.service":(0,"LoadState=loaded\nActiveState=inactive\n"),
+            "jupiter-messaging-bridge.service":(1,"LoadState=not-found\n ActiveState=active\n")
+        }
+        def show(argv,**_):
+            self.assertEqual(argv[1:6],["show","-p","LoadState","-p","ActiveState"])
+            code,stdout=values.get(argv[-1],(1,""))
+            return types.SimpleNamespace(returncode=code,stdout=stdout)
+        with patch.object(node,"command",side_effect=show):
+            targets,status=node.observed_service_targets({})
+            self.assertEqual(targets,["collector","chr"])
+            self.assertEqual(status,{"collector":"active","chr":"inactive"})
 
     def test_measurement_and_missing_counters(self):
         usage=namedtuple("Usage","total used")

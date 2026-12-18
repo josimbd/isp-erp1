@@ -214,6 +214,13 @@ async function call(fn, body, bearer, otherHeaders = {}) {
   assert.equal((await machine({ ...ack, ok: false })).status, 409);
   const servicePoll = async (targets) => (await (await machine({op:"poll",capabilities:["restart","ping"],targets})).json()).job;
   assert.equal(await servicePoll(["collector"]), null);
+  const serviceRead=await machine({op:"poll",capabilities:["restart","ping"],targets:["collector","chr","radius"],
+    service_health:{collector:"active",chr:"not a service state",radius:"active",neighbor:"active"}});
+  assert.equal(serviceRead.status,200);
+  const storedHealth=JSON.parse(sql.prepare("SELECT metrics FROM collector_hosts WHERE name=? AND tenant_id=?").get("Node A", tenant).metrics);
+  assert.deepEqual(storedHealth.service_health,{collector:"active"});
+  assert.equal(await servicePoll(["collector"]),null);
+
   const service = {op:"restart",node:id,target:"collector"};
   assert.equal((await confirm(service,await begin(service))).status,200);
   assert.equal(await servicePoll(["chr"]),null,"A queued action must wait for the exact offered target");

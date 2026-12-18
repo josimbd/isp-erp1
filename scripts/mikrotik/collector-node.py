@@ -359,10 +359,19 @@ def read_worker(cfg,state):
         time.sleep(delay)
 
 
-def installed_targets(policy):
-    services=[key for key,unit in SERVICES.items() if command([SYSTEMCTL,"show","-p","LoadState","--value",unit]).stdout.strip()=="loaded"]
-    slots=[key for key in PROFILES if key in policy.get("slots",[]) and (ETC/"containers.json").is_file()]
-    return services+slots
+def observed_service_targets(policy):
+    states = {}
+    known = {"active", "inactive", "failed", "activating", "deactivating", "reloading", "maintenance"}
+    for key, unit in SERVICES.items():
+        result = command([SYSTEMCTL, "show", "-p", "LoadState", "-p", "ActiveState", unit])
+        if result.returncode:
+            continue
+        properties = dict(line.split("=", 1) for line in result.stdout[:1024].splitlines() if "=" in line)
+        if properties.get("LoadState") == "loaded":
+            state = properties.get("ActiveState")
+            states[key] = state if state in known else "unknown"
+    slots = [key for key in PROFILES if key in policy.get("slots", []) and (ETC/"containers.json").is_file()]
+    return list(states) + slots, states
 
 
 def execute(job, policy, state):
@@ -488,7 +497,8 @@ def cycle(cfg,state):
         else:
             submit(saved)
             receipt.unlink()
-    job=submit({"op":"poll","capabilities":available(policy),"targets":installed_targets(policy),**host_observation(),"version":agent_version()}).get("job")
+    targets, service_health = observed_service_targets(policy)
+    job=submit({"op":"poll","capabilities":available(policy),"targets":targets,"service_health":service_health,**host_observation(),"version":agent_version()}).get("job")
     if not job:
         return
     if job["expires_ms"]<=int(time.time()*1000):

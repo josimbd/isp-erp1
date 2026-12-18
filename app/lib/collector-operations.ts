@@ -1,4 +1,7 @@
 export const nodeServices = ["collector", "chr", "messaging-bridge"] as const;
+export const nodeServiceStates = ["active", "inactive", "failed", "activating", "deactivating", "reloading", "maintenance", "unknown"] as const;
+export type NodeServiceState = (typeof nodeServiceStates)[number];
+
 export const instanceProfiles = ["radius", "syslog", "messaging"] as const;
 export const hostOperations = [
   "start",
