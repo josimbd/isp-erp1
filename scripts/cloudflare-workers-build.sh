@@ -95,6 +95,7 @@ node scripts/test-pay-linked-invoice-scope.mjs
 node scripts/test-approved-payment-receipt.mjs
 python3 scripts/test-daily-collection-branch-scope.py
 node scripts/test-storage-quota-guard.mjs
+node scripts/test-oracle-governance.mjs
 node scripts/test-nms-ingest-body.mjs
 python3 scripts/test-nms-runtime-schema.py
 python3 scripts/test-mobile-unified-login.py

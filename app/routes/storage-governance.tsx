@@ -8,7 +8,8 @@ import StorageRoutingDraftPanel from "../components/StorageRoutingDraftPanel";
 import StorageProviderRoutingPanel from "../components/StorageProviderRoutingPanel";
 import {dynamicStorageAction,loadDynamicStorage,type DynamicStorageEnv} from "../lib/storage-dynamic.server";
 import {testAndSaveProviderCredentials} from "../lib/storage-provider-vault.server";
-import {quotaPressure} from "../lib/resource-quota-display";
+import {oracleUsageFields,quotaPressure} from "../lib/resource-quota-display";
+import {loadOracleGovernance,type OracleGovernanceEnv} from "../lib/oracle-governance.server";
 
 async function canManageRouting(env:AuthEnv,session:StaffSession){
  if((session.role!=="admin"&&session.role!=="super_admin")||!hasPermission(session,"backup.manage"))return false;
@@ -42,14 +43,15 @@ export async function loader({context,request}:LoaderFunctionArgs){
   throw new Response("Storage governance access denied",{status:403});
  const canManage=await canManageRouting(env as AuthEnv,session);
  const databaseEnv=env as typeof env & {PAYMENT_POLICY_DB?:D1Database;COLLECTOR_CATALOG_DB?:D1Database;SAAS_COMMERCE_DB?:D1Database};
- const [report,routing,accountUsage,databases,dynamic]=await Promise.all([
+ const [report,routing,accountUsage,databases,dynamic,oracle]=await Promise.all([
   readStorageGovernance(env.DB),canManage?loadStorageRoutingDraft(env as AuthEnv).catch(()=>null):Promise.resolve(null),
   readAccountStorageUsage(env.DB),Promise.all((["DB","PAYMENT_POLICY_DB","COLLECTOR_CATALOG_DB","SAAS_COMMERCE_DB"] as const).flatMap(name=>{
    const db=databaseEnv[name];return db?[readD1BindingBytes(db).then(bytes=>({name,bytes}))]:[];
   })),
   canManage?loadDynamicStorage(env as DynamicStorageEnv).catch(()=>null):Promise.resolve(null),
+  loadOracleGovernance(env as OracleGovernanceEnv,session),
  ]);
- return {report,canManage,routing,dynamic,accountUsage,databases,d1GuardBytes:D1_STORAGE_GUARD_BYTES,bindings:{d1:Boolean(env.DB),kv:Boolean(env.CACHE),r2_documents:Boolean(env.CUSTOMER_DOCUMENTS),r2_backups:Boolean(env.BACKUPS)}};
+ return {report,canManage,routing,dynamic,accountUsage,databases,showOracleGovernance:oracle.visible,oracleGovernance:oracle.snapshot,d1GuardBytes:D1_STORAGE_GUARD_BYTES,bindings:{d1:Boolean(env.DB),kv:Boolean(env.CACHE),r2_documents:Boolean(env.CUSTOMER_DOCUMENTS),r2_backups:Boolean(env.BACKUPS)}};
 }
 
 export async function action({context,request}:ActionFunctionArgs){
@@ -77,7 +79,7 @@ export async function action({context,request}:ActionFunctionArgs){
 
 export default function StorageGovernance(){
  const {t}=useUiLanguage();
- const {report,bindings,canManage,routing,dynamic,accountUsage,databases,d1GuardBytes}=useLoaderData<typeof loader>();
+ const {report,bindings,canManage,routing,dynamic,accountUsage,databases,showOracleGovernance,oracleGovernance,d1GuardBytes}=useLoaderData<typeof loader>();
  const line:React.CSSProperties={padding:"12px 0",borderBottom:"1px solid #e2e8f0",display:"flex",flexWrap:"wrap",justifyContent:"space-between",gap:12};
  const friendly=(v:number|null)=>v===null?t("Not reported"):new Intl.NumberFormat("en-US").format(v)+" "+t("bytes");
  return <main style={{maxWidth:960,margin:"0 auto",padding:"16px 12px",display:"grid",gap:16}}>
@@ -87,6 +89,19 @@ export default function StorageGovernance(){
   </header>
   {dynamic?<StorageProviderRoutingPanel initial={dynamic}/>:null}
   {routing?<StorageRoutingDraftPanel initial={routing.draft} destinations={routing.destinations} unavailableCatalog={routing.unavailableCatalog}/>:canManage?<p role="status">{t("Storage configuration unavailable. Verify this ERP installation and try again.")}</p>:null}
+  {showOracleGovernance&&<section style={{background:"var(--erp-surface,#fff)",border:"1px solid var(--erp-border,#cbd5e1)",borderRadius:12,padding:17}} data-section-key="oracle-governance">
+   <h2 style={{fontSize:17,margin:"0 0 12px"}}>{t("Oracle Cloud usage and cost")}</h2>
+   {!oracleGovernance?<p>{t("Unknown: a current verified Oracle Cloud export is unavailable.")}</p>:<>
+    <p>{t("Signed reporting snapshot")} · {oracleGovernance.period} · <time dateTime={oracleGovernance.observedAt}>{new Date(oracleGovernance.observedAt).toLocaleString()}</time></p>
+    {oracleUsageFields.map(([name,label,scale])=>{
+     const values=oracleGovernance.values[name],display=(v:number|null)=>v===null?t("Unknown"):(v/scale).toLocaleString();
+     return <div key={name} style={line}><strong>{t(label)}</strong><span>{t("Usage")} {display(values.usage)} · {t("Allowance")} {display(values.allowance)}</span></div>;
+    })}
+    <p>{t("Reported cost estimate")}: {oracleGovernance.billing?new Intl.NumberFormat(undefined,{style:"currency",currency:"USD",maximumFractionDigits:6})
+     .format(oracleGovernance.billing.costUsdMicros/1_000_000):t("Unknown")}</p>
+   </>}
+   <p>{t("Free Tier eligibility and idle reclamation risk are not determined from this snapshot.")}</p>
+  </section>}
   <section style={{background:"#fff",border:"1px solid #cbd5e1",borderRadius:12,padding:17}}>
    <h2 style={{fontSize:17,margin:"0 0 12px"}}>{t("Storage bindings")}</h2>
    {Object.entries({D1:bindings.d1,"KV cache":bindings.kv,"Private R2 customer documents":bindings.r2_documents,"Private R2 backups":bindings.r2_backups}).map(([name,ready])=><div key={name} style={line}>

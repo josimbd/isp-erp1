@@ -120,6 +120,7 @@ runInNewContext(routeCompiled.outputText,{exports:route,require:id=>{
  if(id==="../lib/use-ui-language")return {};
  if(id==="../components/StorageRoutingDraftPanel"||id==="../components/StorageProviderRoutingPanel")return {};
  if(id==="../lib/resource-quota-display")return {};
+ if(id==="../lib/oracle-governance.server")return {loadOracleGovernance:async()=>({visible:false,snapshot:null})};
  if(id==="../lib/storage-dynamic.server")return {loadDynamicStorage:async()=>({ready:true,providers:[],rules:[]}),dynamicStorageAction:async()=>{dynamicCalls++;return {ok:true};}};
  if(id==="../lib/auth.server")return {
   getStaffSession:async()=>{if(authState.error)throw Error("Session unavailable");return authState.session;},
