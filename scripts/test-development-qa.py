@@ -1,3 +1,4 @@
+import fcntl
 import hashlib
 import importlib.util
 import io
@@ -71,6 +72,34 @@ class DevelopmentQueueTest(unittest.TestCase):
         self.assertIsNone(runner.claim(self.connection))
         self.assertEqual(self.connection.execute("SELECT status FROM jobs").fetchone()["status"],"blocked")
 
+    def test_live_worker_cannot_be_reaped_and_stale_checkpoint_is_kept(self):
+        self.assertEqual(self.enqueue(),"queued")
+        self.assertEqual(runner.claim(self.connection)["status"],"running")
+        first={"test":runner.TESTS[0],"result":"passed","exit":0}
+        self.connection.execute("UPDATE jobs SET started=?,checks=?",
+                                (int(time.time())-601,json.dumps([first])))
+        lock=self.root/"worker.lock"
+        lock.touch(mode=0o600)
+        with lock.open("rb+") as held:
+            fcntl.flock(held,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            self.assertIsNone(runner.run_next(self.connection,self.root,self.root,self.approvals))
+            receipt=runner.receipt(self.connection,self.sha)
+            self.assertEqual(receipt["status"],"running")
+            self.assertEqual(receipt["checks"],[first])
+        self.assertIsNone(runner.run_next(self.connection,self.root,self.root,self.approvals))
+        receipt=runner.receipt(self.connection,self.sha)
+        self.assertEqual(receipt["status"],"blocked")
+        self.assertEqual(receipt["checks"][0],first)
+        self.assertEqual(receipt["checks"][1]["result"],"blocked")
+
+    def test_worker_lock_refuses_symlink(self):
+        self.assertEqual(self.enqueue(),"queued")
+        lock=self.root/"worker.lock"
+        lock.symlink_to(self.approvals)
+        with self.assertRaises(OSError):
+            runner.run_next(self.connection,self.root,self.root,self.approvals)
+        self.assertEqual(runner.receipt(self.connection,self.sha)["status"],"queued")
+
     def test_receipt_metadata_is_default_and_excerpt_is_opt_in(self):
         self.assertEqual(self.enqueue(),"queued")
         self.assertEqual(runner.run_next(self.connection,self.root,self.root,self.approvals),"passed")
@@ -98,7 +127,7 @@ class DevelopmentQueueTest(unittest.TestCase):
 
     def test_cannot_return_pass_after_losing_lease(self):
         self.assertEqual(self.enqueue(),"queued")
-        def check(name,_,__):
+        def check(name,_,__,**kwargs):
             self.connection.execute("UPDATE jobs SET status='blocked' WHERE sha=?",(self.sha,))
             return {"test":name,"result":"passed","exit":0}
         with patch.object(runner,"check",side_effect=check):
@@ -124,7 +153,7 @@ class DevelopmentQueueTest(unittest.TestCase):
     def test_running_cancel_cannot_be_reported_as_pass(self):
         self.assertEqual(self.enqueue(),"queued")
         observed=[]
-        def check(name,_,is_cancelled):
+        def check(name,_,is_cancelled,**kwargs):
             observed.append(name)
             self.assertEqual(runner.receipt(self.connection,self.sha)["status"],"running")
             self.assertEqual(runner.cancel(self.connection,self.sha),"cancel_requested")
@@ -137,7 +166,7 @@ class DevelopmentQueueTest(unittest.TestCase):
 
     def test_running_progress_is_visible_without_private_output(self):
         self.assertEqual(self.enqueue(),"queued")
-        def check(name,_,__):
+        def check(name,_,__,**kwargs):
             if name==runner.TESTS[1]:
                 interim=runner.receipt(self.connection,self.sha)
                 self.assertEqual(interim["status"],"running")

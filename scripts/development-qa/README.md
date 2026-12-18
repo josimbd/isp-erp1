@@ -30,8 +30,10 @@ The only invocations in this lane are existing synthetic Billing-date tests and
 static POP security tests, using reviewed Python entrypoints without a shell.
 No arbitrary repository URL, path, shell command, job configuration or user
 arguments are passed to the runner. A stale lease is marked BLOCKED and is not
-blindly rerun; repeated requests return the same exact commit/suite receipt
-rather than racing or duplicating it. Retained reports/outputs belong only to
+blindly rerun; completed per-case receipts remain visible. A private OS lock
+prevents concurrent worker execution, including while the fixed child test
+still holds the lock after worker termination. Repeated requests return the
+same exact commit/suite receipt rather than racing or duplicating it. Retained reports/outputs belong only to
 the private service account. A service start runs at most one task.
 The SQLite store admits at most 128 receipts within a 24 MiB database, reserving
 space for pending reports. It blocks new admissions instead of deleting old

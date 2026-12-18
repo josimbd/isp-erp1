@@ -1,5 +1,6 @@
 """Offline development-only smoke queue. Never emits Oracle release evidence."""
 import argparse
+import fcntl
 import hashlib
 import json
 import os
@@ -120,8 +121,14 @@ def claim(conn):
     # Reconcile it into BLOCKED rather than auto-retrying a possibly completed run.
     conn.execute("BEGIN IMMEDIATE")
     try:
-        conn.execute("UPDATE jobs SET status='blocked', finished=?,checks=? WHERE status='running' AND started<?",
-            (now,json.dumps([{"result":"blocked","reason":"Lease expired; manual evidence review required"}]),now-600))
+        for stale in conn.execute("SELECT sha,suite,checks FROM jobs WHERE status='running' AND started<?",
+                                  (now-600,)).fetchall():
+            evidence=json.loads(stale["checks"]) if stale["checks"] is not None else []
+            if not isinstance(evidence,list) or len(evidence)>len(TESTS) or not all(isinstance(i,dict) for i in evidence):
+                raise ValueError("Invalid development QA checkpoint; operator review required")
+            evidence.append({"result":"blocked","reason":"Lease expired; manual evidence review required"})
+            conn.execute("UPDATE jobs SET status='blocked',finished=?,checks=? WHERE sha=? AND suite=?",
+                         (now,json.dumps(evidence),stale["sha"],stale["suite"]))
         if conn.execute("SELECT 1 FROM jobs WHERE status='running' LIMIT 1").fetchone():
             conn.commit()
             return None
@@ -228,14 +235,15 @@ def stage_subset(archive_dir, sha, expected_digest, dest):
             output.write_bytes(data)
             output.chmod(0o400)
 
-def check(test, cwd, should_cancel=lambda: False):
+def check(test, cwd, should_cancel=lambda: False, *, execution_lease=None):
     t=time.monotonic()
     # Concrete reviewed argv only; no user-supplied arguments, sockets or shell.
     env={"PATH":"/usr/bin:/bin","HOME":str(cwd),"LANG":"C.UTF-8","TZ":"UTC"}
     with tempfile.TemporaryFile(mode="w+b",dir=cwd) as log:
         # The service also applies LimitFSIZE and the per-run resource budget.
         with subprocess.Popen([sys.executable,"-I","-B",test],cwd=cwd,env=env,stdout=log,
-                              stderr=subprocess.STDOUT,close_fds=True,start_new_session=True) as proc:
+                              stderr=subprocess.STDOUT,close_fds=True,start_new_session=True,
+                              pass_fds=() if execution_lease is None else (execution_lease,)) as proc:
             try:
                 while True:
                     code=125 if should_cancel() else 124 if time.monotonic()-t>=30 else None
@@ -285,6 +293,25 @@ def receipt(conn,sha,*,include_local_logs=False,attempt=None):
     return result
 
 def run_next(conn,state,archive_dir=SOURCES,approval_file=APPROVALS):
+    # SQLite binds receipts to an attempt; the OS lock prevents a second worker
+    # from reaping a still-executing attempt, even on a forward wall-clock jump.
+    # Keep this inode, never truncate or unlink it, and pass the open lock to the
+    # fixed test process so worker death cannot immediately permit a second run.
+    fd=os.open(state/"worker.lock",os.O_RDWR|os.O_CREAT|os.O_NOFOLLOW|os.O_NONBLOCK,0o600)
+    try:
+        info=os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink!=1 or info.st_uid!=os.geteuid() or stat.S_IMODE(info.st_mode)!=0o600:
+            raise ValueError("Development QA worker lock is not private")
+        try:
+            fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except BlockingIOError:
+            return None
+        return _run_locked(conn,state,archive_dir,approval_file,fd)
+    finally:
+        os.close(fd)
+
+
+def _run_locked(conn,state,archive_dir,approval_file,fd):
     task=claim(conn)
     if task is None:
         return None
@@ -304,7 +331,7 @@ def run_next(conn,state,archive_dir=SOURCES,approval_file=APPROVALS):
             for test in TESTS:
                 if cancelled():
                     break
-                results.append(check(test,Path(tmp),cancelled))
+                results.append(check(test,Path(tmp),cancelled,execution_lease=fd))
                 progress=conn.execute("UPDATE jobs SET checks=? "+claim_filter,
                                       (json.dumps(results),*params)).rowcount
                 if progress!=1:
