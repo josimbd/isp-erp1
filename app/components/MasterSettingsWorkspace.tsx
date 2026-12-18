@@ -76,6 +76,7 @@ export function MasterSettingsWorkspace({ menu, enabled, children }: {
   add("/network/collector/ubuntu?view=vms","VM Graphical Manager",shell?.platformOwner,undefined,undefined,"ভিএম গ্রাফিক্যাল ম্যানেজার");
   add("/network/collector/ubuntu?view=docker","Docker Graphical Manager",shell?.platformOwner,undefined,undefined,"ডকার গ্রাফিক্যাল ম্যানেজার");
   add("/settings/server-console","Server Web Console (Cockpit)",shell?.platformOwner,undefined,undefined,"সার্ভার ওয়েব কনসোল (Cockpit)");
+  add("/settings/ai-operations","AI & Access Management",shell?.platformOwner,undefined,undefined,"AI ও অ্যাক্সেস ব্যবস্থাপনা");
   add("/settings/payments/bkash-paybill-v14","bKash PayBill v1.4 Setup",tabs?.mfs,"/settings/payments",
     ["bKash PayBill Outbound API","bKash Pay Bill","বিকাশ পে বিল","বিকাশ পেবিল"]);
   add("/settings/payments?tab=mfs","MFS SMS",tabs?.mfs,"/settings/payments");

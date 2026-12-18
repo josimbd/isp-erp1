@@ -5,6 +5,7 @@ export default [
   route("search", "routes/search.tsx"),
   route("settings/network-connectors","routes/settings.network-connectors.tsx"),
   route("settings/server-console","routes/settings.server-console.tsx"),
+  route("settings/ai-operations","routes/settings.ai-operations.tsx"),
   route("settings/disaster-recovery","routes/recovery-console.tsx"),
   route("api/recovery-agent","routes/api.recovery-agent.ts"),
   route("finance/journal","routes/finance-journal.tsx"),
