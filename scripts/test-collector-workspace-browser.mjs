@@ -193,6 +193,8 @@ try{
    const telemetry=one('[data-section-key="collector-local-telemetry"]');
    telemetry.querySelector("button").click();
    await wait(()=>telemetry.textContent.includes("router:7"),"Local telemetry sample missing");
+   check(telemetry.querySelector('[data-network-measurement="latency_ms"]')?.textContent==="4 ms","Verified latency value not rendered");
+   check(telemetry.querySelector('[data-network-measurement="packet_loss"]')?.textContent==="Not reported","Missing packet loss was shown as zero");
    for(const format of ["csv","json"]) {
     check(!!telemetry.querySelector('a[href$="format='+format+'"]'),"Telemetry export link missing");
    }
