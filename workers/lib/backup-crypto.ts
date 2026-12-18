@@ -84,10 +84,10 @@ export async function writeVerifiedBackupChunk(
 
 /** Read ciphertext for an authorized encrypted export without disclosing keys. */
 export async function readVerifiedBackupCiphertext(
-  bucket: R2Bucket,
+  bucket: Pick<R2Bucket, "get">,
   runId: string,
   receipt: BackupObjectReceipt,
-): Promise<Uint8Array> {
+): Promise<Uint8Array<ArrayBuffer>> {
   if (!/^[a-zA-Z0-9_-]{8,128}$/.test(runId) || receipt.format!=="jupiterbd-backup-chunk-v1" ||
       !receipt.key.startsWith("backups/" + runId + "/") || receipt.key.includes("..") ||
       !Number.isSafeInteger(receipt.plaintextBytes) || receipt.plaintextBytes<1 || receipt.plaintextBytes>4*1024*1024 ||
@@ -105,17 +105,27 @@ export async function readVerifiedBackupCiphertext(
 }
 
 /** Used only by a trusted isolated restore/verifier; never expose via HTTP. */
-export async function decryptVerifiedBackupChunk(
-  bucket: R2Bucket,
+export async function readAuthenticatedBackupChunk(
+  bucket: Pick<R2Bucket, "get">,
   secret: string,
   runId: string,
   receipt: BackupObjectReceipt,
-): Promise<Uint8Array> {
+): Promise<{ packed: Uint8Array<ArrayBuffer>; plain: Uint8Array<ArrayBuffer> }> {
   const packed=await readVerifiedBackupCiphertext(bucket,runId,receipt);
   const plain = new Uint8Array(await crypto.subtle.decrypt(
     { name: "AES-GCM", iv: packed.slice(0, 12), additionalData: aad(runId, receipt.key) },
     await objectKey(secret, runId, receipt.key, ["decrypt"]), packed.slice(12)
   ));
   if (plain.byteLength !== receipt.plaintextBytes) throw new Error("Backup plaintext size mismatch");
-  return plain;
+  return { packed, plain };
+}
+
+/** Read-only authenticated decryption; never expose the result via HTTP. */
+export async function decryptVerifiedBackupChunk(
+  bucket: Pick<R2Bucket, "get">,
+  secret: string,
+  runId: string,
+  receipt: BackupObjectReceipt,
+): Promise<Uint8Array<ArrayBuffer>> {
+  return (await readAuthenticatedBackupChunk(bucket, secret, runId, receipt)).plain;
 }

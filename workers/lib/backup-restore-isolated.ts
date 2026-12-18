@@ -1,4 +1,5 @@
-import { decryptVerifiedBackupChunk } from "./backup-crypto";
+import { decryptVerifiedBackupChunk, type BackupObjectReceipt } from "./backup-crypto";
+import { openScopedArchive, type BackupArchiveScope } from "./backup-manifest";
 import type { ChunkedDocumentReceipt } from "./backup-large-documents";
 
 /**
@@ -70,4 +71,73 @@ export async function verifyAndRestoreDocumentToIsolatedBucket(
     try { await upload.abort(); } catch { /* preserve original failure */ }
     throw error;
   }
+}
+
+type RestorePage = {
+  version: 1;
+  table: string;
+  columns: string[];
+  offset: number;
+  nextOffset: number | null;
+  rows: Record<string, unknown>[];
+};
+
+/** Preview a D1 page archive without a restore destination or any writes. */
+export async function previewScopedBackupRestore(
+  bucket: Pick<R2Bucket, "get">, root: string, scope: BackupArchiveScope, receipt: BackupObjectReceipt,
+): Promise<{
+  status: "preview_verified";
+  verifiedTables: number;
+  verifiedRows: number;
+  verifiedDocumentChunks: number;
+  destinationWritten: false;
+}> {
+  const { manifest, secret } = await openScopedArchive(bucket, root, scope, receipt);
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  const pages = new Map<string, Array<{ offset: number; nextOffset: number | null; columnList: string; rows: number }>>();
+  const identifier = /^[A-Za-z_][A-Za-z0-9_]*$/;
+  for (const chunk of manifest.database) {
+    const plain = await decryptVerifiedBackupChunk(bucket, secret, scope.runId, chunk);
+    try {
+      const page = JSON.parse(decoder.decode(plain)) as RestorePage;
+      if (!page || page.version !== 1 || typeof page.table !== "string" || !identifier.test(page.table) ||
+          !Number.isSafeInteger(page.offset) || page.offset < 0 ||
+          chunk.key !== `backups/${scope.runId}/database/${page.table}/${String(page.offset).padStart(14, "0")}.enc` ||
+          !Array.isArray(page.columns) || !page.columns.length ||
+          page.columns.some(c => typeof c !== "string" || !identifier.test(c)) ||
+          new Set(page.columns).size !== page.columns.length ||
+          !Array.isArray(page.rows) || page.rows.length > 500 ||
+          (page.nextOffset !== null && (!Number.isSafeInteger(page.nextOffset) ||
+            page.nextOffset <= page.offset || page.nextOffset !== page.offset + page.rows.length))) {
+        throw new Error("Invalid encrypted D1 restore page");
+      }
+      for (const row of page.rows) {
+        if (!row || typeof row !== "object" || Array.isArray(row) || Object.keys(row).length !== page.columns.length ||
+            page.columns.some(c => !Object.hasOwn(row, c) || !(
+              row[c] === null || typeof row[c] === "string" || typeof row[c] === "boolean" ||
+              (typeof row[c] === "number" && Number.isFinite(row[c]))
+            ))) throw new Error("Invalid D1 restore row");
+      }
+      const table = pages.get(page.table) ?? [];
+      table.push({ offset: page.offset, nextOffset: page.nextOffset,
+        columnList: JSON.stringify(page.columns), rows: page.rows.length });
+      pages.set(page.table, table);
+    } finally {
+      plain.fill(0);
+    }
+  }
+  if (pages.size !== manifest.tableCount) throw new Error("Archive table inventory mismatch");
+  let verifiedRows = 0;
+  for (const table of pages.values()) {
+    table.sort((a, b) => a.offset - b.offset);
+    if (table[0].offset !== 0 || table.some((page, i) => page.columnList !== table[0].columnList ||
+        page.nextOffset !== (table[i + 1]?.offset ?? null))) throw new Error("Archive page sequence incomplete");
+    verifiedRows += table.reduce((total, page) => total + page.rows, 0);
+  }
+  for (const chunk of manifest.documents) {
+    const plain = await decryptVerifiedBackupChunk(bucket, secret, scope.runId, chunk);
+    plain.fill(0);
+  }
+  return { status: "preview_verified", verifiedTables: pages.size, verifiedRows,
+    verifiedDocumentChunks: manifest.documents.length, destinationWritten: false };
 }
