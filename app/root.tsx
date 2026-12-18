@@ -62,7 +62,8 @@ export const meta: MetaFunction = () => [
   { name: "description", content: "JupiterBD ISP Management System" },
 ];
 
-const publicShellPath = (path: string) => ["/login", "/forgot-password", "/internet-expired", "/billing/lookup", "/install"].includes(path) || path === "/client" || path.startsWith("/client/");
+import {isInventoryVerifyPath} from "./lib/inventory-public-path";
+const publicShellPath = (path: string) => ["/login", "/forgot-password", "/internet-expired", "/billing/lookup", "/install"].includes(path) || path === "/client" || path.startsWith("/client/") || isInventoryVerifyPath(path.replace(/\.data$/, ""));
 
 export async function loader({ context, request }: LoaderFunctionArgs) {
   const readAppearance = (db: D1Database) => db.prepare("SELECT value FROM settings WHERE key=?").bind(appearanceKey).first<{value:string}>().then(row => {
@@ -149,6 +150,17 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
   const hiddenEnterpriseRoutes=new Set(["/customers/turbo-boost","/customer-retention"].filter(p=>!enterpriseRoutes.includes(p)));
   if(!showNocDesk) hiddenEnterpriseRoutes.add("/support/noc");
   if(!isAdmin) hiddenEnterpriseRoutes.add("/settings/master");
+  const suiteStatus=isAdmin?await tenantSettingsAdmin(env,session).then(async allowed=>{
+    if(!allowed)return {setup:false,crm:false};
+    const setup=await import("./lib/enterprise-inventory.server").then(async m=>{
+      const tenant=await m.inventorySetupAccess(env);
+      return {tenant,published:await m.readInventorySetup(env.DB,tenant)};
+    });
+    return {setup:setup.published!==undefined,crm:!!setup.published&&hasPermission(session,"inventory.pos.manage")&&
+      await import("./lib/inventory-crm.server").then(m=>m.crmAvailable(env,setup.tenant))};
+  }).catch(()=>({setup:false,crm:false})):{setup:false,crm:false};
+  if(!suiteStatus.setup)hiddenEnterpriseRoutes.add("/settings/enterprise-control");
+  if(!suiteStatus.crm)hiddenEnterpriseRoutes.add("/inventory/customers");
   const routePermission=(context as {routePermission?:(p:string,m:string)=>string|null}).routePermission;
   const menuSource=uiSnapshot||(snapshot?.revision===0?snapshot:null);
   const centralMenu=await centralControls(env).catch(()=>null);

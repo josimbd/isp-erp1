@@ -35,6 +35,7 @@ const studioImports = {
   './components/SettingsWorkspaceNav': { settingsPath: unexpected },
   './lib/master-settings-menu': { masterSettingsNavigation: unexpected },
   './lib/master-settings-groups': require('../app/lib/master-settings-groups.ts'),
+  './lib/inventory-public-path': require('../app/lib/inventory-public-path.ts'),
 };
 const isSmsFixtureImport = name => ['./lib/sms','../lib/sms','~/lib/sms'].includes(name);
 const output = ts.transpileModule(fs.readFileSync(path.resolve('app/root.tsx'), 'utf8'), {

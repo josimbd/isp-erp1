@@ -35,6 +35,14 @@ test-data/
 fixtures-data/
 *.aesgcm
 *.[Ss][Qq][Ll]
+# Additive Enterprise schema source; this exact path is not a data export.
+!/migrations/enterprise/0001_inv_setup.sql
+!/migrations/enterprise/0002_inv_public_tokens.sql
+!/migrations/enterprise/0003_inv_crm.sql
+!/migrations/enterprise/0004_inv_campaign_permission.sql
+!/migrations/enterprise/0005_inv_industry.sql
+!/migrations/enterprise/0006_inv_products.sql
+!/apps/control-plane/migrations/2026-12-19-inv-industry.sql
 *.[Ss][Qq][Ll].*
 *.[Ee][Nn][Cc]
 *.[Ee][Nn][Cc].*

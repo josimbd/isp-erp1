@@ -456,6 +456,8 @@ async function masterClientMembership(request,db,actor,origin){
  return Number(results[0]?.meta?.changes)===1?portalRedirect(location):reply("Record changed or unavailable",409);
 }
 
+import {industryPresets} from './industry-presets.mjs';
+
 export default {
  async fetch(request,env,ctx){
    const origin=controlOrigin(env.MASTER_ORIGIN),clientOrigin=controlOrigin(env.SAAS_CLIENT_ORIGIN),configuredDemo=controlOrigin(env.SAAS_DEMO_ORIGIN);
@@ -473,6 +475,7 @@ export default {
     try{return await manageDemoLinks(request,env,actor,origin,demoOrigin,reply,readBoundedForm)}catch{return reply("Demo settings unavailable or changed",409)}
    }
   if(url.pathname==="/tenants/feature-matrix"){try{return await enterpriseMatrix(request,db,actor,origin,reply,readBoundedForm,esc)}catch{return reply("Feature matrix unavailable",503)}}
+  if(url.pathname==="/tenants/industry-presets"){try{return await industryPresets(request,db,actor,origin,reply,readBoundedForm,esc)}catch{return reply("Industry settings unavailable or invalid",409)}}
   if(url.pathname==="/saas/license-terms"){try{return await ispLicensing(request,env,actor,origin,reply)}catch{return reply("License terms unavailable",409)}}
   if(url.pathname==="/saas/members"){try{return await masterClientMembership(request,db,actor,origin)}catch{return reply("Client account unavailable or record conflict",409)}}
   if(url.pathname==="/saas"){

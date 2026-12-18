@@ -13,5 +13,6 @@
  "client_timeline": "Client 360 timeline",
  "migration_wizard": "Excel and MikroTik migration",
  "field_onu_barcode": "Technician ONU barcode binding",
- "network_config_backup": "Encrypted network configuration backup"
+ "network_config_backup": "Encrypted network configuration backup",
+ "inventory_public_verify": "Public POS invoice verification / পাবলিক POS ইনভয়েস যাচাই"
 }

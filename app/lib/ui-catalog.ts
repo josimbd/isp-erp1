@@ -12,6 +12,11 @@ const allRoutes=new Map<string,{path:string;name:string}>();
 function catalog(items:NavItem[]){for(const item of items){allRoutes.set(routeKey(item.to),{path:item.to,name:item.label});if(item.children)catalog(item.children);}}
 navGroups.forEach(group=>catalog(group.items));
 catalog(networkContextualLinks);
+// Older published layouts can still contain these keys. The staff projection
+// retires their links without invalidating the saved layout or its bookmarks.
+for(const [path,name] of [["/modules/purchase","Purchase"],["/modules/assets","Assets"],["/modules/sales-service","Sales & Service"]]){
+  allRoutes.set(routeKey(path),{path,name});
+}
 // Preserve published widget destinations and existing bookmarks for the existing telemetry URLs.
 for(const tab of mikrotikDestinations.slice(1)){
   allRoutes.set(routeKey(tab.to),{path:tab.to,name:tab.label});
@@ -31,14 +36,13 @@ const contextualLinks = [
   ["/customers/turbo-boost", "Turbo Boost", "clients"],
   ["/customer-retention", "Customer Retention & Win-Back", "clients"],
   ["/finance/reseller-wallets", "Wallet Clawback & Refund", "branch"],
-  ["/finance/journal", "Accounting journal", "billing"],
+  ["/finance/journal", "Accounting journal", "accounting"],
   ["/field/tasks", "Field dispatch", "support"],
   ["/support/noc", "Smart NOC & Live Chat", "support"],
   ["/settings/nocode-studio", "No-Code ERP Master Studio", "settings"],
-  ["/storage-governance", "Storage & Compliance", "settings"],
+  ["/storage-governance", "Storage & Backup", "settings"],
   ["/settings/mobile-presentation", "Mobile app settings", "settings"],
   ["/settings/network-connectors", "Network & Connectors", "settings"],
-  ["/inventory/pos", "External customer POS", "inventory"],
   ["/settings/attendance-shifts", "Shift settings", "hr"],
   ["/settings/disaster-recovery", "Disaster recovery", "reports"],
   ["/btrc/settings", "BTRC settings", "reports"],
@@ -59,6 +63,9 @@ function seedMenu(){
   };
   const visit=(items:NavItem[],prefix:string):UiNavItem[]=>items.map((item,i)=>{
     const key=item.menuKey??prefix+"."+(item.catalogIndex??i);
+    if(item.to==="/modules/inventory"&&item.children){
+      return {key,label:label(item.label,item.bn),icon:"menu",routeKey:null,visible:true,children:visit(item.children,key)};
+    }
     if(item.to==="/network"&&item.children){
       return {key,label:label(item.label),icon:"network",routeKey:null,visible:true,children:networkSections.map(section=>({
         key:section.key,label:label(section.label,section.bn),icon:"menu",routeKey:null,visible:true,
@@ -70,7 +77,7 @@ function seedMenu(){
   const roots=navGroups.flatMap((group,i)=>visit(group.items,"nav"+i));
   const parents:Record<string,string>={
     settings:"/modules/settings",clients:"/customers",branch:"/branches",billing:"/billing/list",
-    support:"/support",inventory:"/modules/inventory",hr:"/modules/hr-payroll",reports:"/modules/reports"
+    support:"/support",inventory:"/modules/inventory",hr:"/modules/hr-payroll",reports:"/modules/reports",accounting:"/modules/accounting"
   };
   for(const [path,name,group] of contextualLinks){
     const parent=roots.find(item=>item.routeKey===routeKey(parents[group]));
@@ -86,6 +93,7 @@ function seedMenu(){
 // Stable capability keys from the former duplicate shortcuts. These are
 // policy aliases only and never create links or dictate placement.
 const retired:Record<string,string[]>={
+ "modules-inventory":["nav0.8","nav0.8.0"],
  "network":["nav0.4"],"network-packet-loss":["nav0.4.4.3"],
  "network-devices":["nav0.4.7"],"modules-mikrotik-telemetry-live":["nav0.4.4.1"],
  "network-collector":["nav0.4.settings","nav0.4"],"network-collector-ubuntu":["nav0.4.settings","nav0.4"],

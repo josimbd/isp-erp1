@@ -1,5 +1,5 @@
 import type {Item as StudioItem} from "../services/zeroCodeEngine.server";
-import {networkMenu,menuAliases,menuNodes,type MenuAliases} from "./sidebar-menu";
+import {inventorySuiteMenu,isRetiredInventoryRoute,networkMenu,menuAliases,menuNodes,type MenuAliases} from "./sidebar-menu";
 import {sidebarTenant,menuState,readMenu,draftMenuWrite,revisionMenuWrite,revisionNavigation} from "./sidebar-store.server";
 import type {PaymentPolicyEnv} from "./payment-tenant-policy.server";
 import {getStaffSession,hasPermission,isSameOrigin,type AuthEnv,type StaffSession} from "./auth.server";
@@ -62,7 +62,11 @@ export async function staffProjection(db:D1Database,staff:StaffSession,{revision
  const mayVisit=(key:string|null)=>{
    if(!key)return false;
    const path=destinations[key]?.path;
-   if(!path||hiddenRoutes.has(path))return false;
+   if(!path||hiddenRoutes.has(path)||isRetiredInventoryRoute(key))return false;
+   if(path==="/inventory/pos")return hasPermission(staff,"inventory.pos.manage");
+   if(path==="/inventory/customers")return ["admin","super_admin"].includes(staff.role)&&hasPermission(staff,"inventory.pos.manage");
+   if(path==="/settings/enterprise-control")return ["admin","super_admin"].includes(staff.role);
+   if(path==="/finance/journal")return hasPermission(staff,"finance.journal.manage");
    if(path===inactivePendingClientsLink.to&&!canUseInactivePending)return false;
    if(path===clientMonitoringLink.to&&!canVisitClientMonitoring(staff.role,staff.permissions))return false;
    if(path==="/settings/nocode-studio")return true;
@@ -133,7 +137,8 @@ export async function staffProjection(db:D1Database,staff:StaffSession,{revision
    });
  }
  const configuredMenu=config.navigation.items.length?(groupedNetwork?config.navigation.items:legacyRouterMenu(config.navigation.items)):defaultMenu();
- const native=networkMenu(configuredMenu,defaultMenu());
+ const defaults=defaultMenu();
+ const native=inventorySuiteMenu(networkMenu(configuredMenu,defaults),defaults);
  const project=studioItems?(await import("../services/zeroCodeEngine.server")).studioMenu:null;
  const base=studioItems&&project?project(studioItems,native,false):native;
  const approved=menu(base);

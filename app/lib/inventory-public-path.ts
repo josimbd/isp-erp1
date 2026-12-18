@@ -1,0 +1,1 @@
+export const isInventoryVerifyPath=(path:string)=>/^\/verify\/[a-f0-9]{64}$/.test(path);

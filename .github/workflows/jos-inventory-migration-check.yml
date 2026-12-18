@@ -6,6 +6,14 @@ on:
     paths:
       - 'migrations/2026-11-10-jos-inventory-foundation.sql'
       - 'migrations/2026-11-10-jos-inventory-branch-rbac.sql'
+      - 'migrations/enterprise/**'
+      - 'apps/control-plane/migrations/*inv-industry.sql'
+      - 'apps/control-plane/industry-presets.mjs'
+      - 'packages/industry-presets/**'
+      - 'app/lib/inventory-industry.server.ts'
+      - 'app/lib/inventory-products.server.ts'
+      - 'scripts/test-enterprise-migrations.py'
+      - 'scripts/test-industry-presets.mjs'
       - '.github/workflows/jos-inventory-migration-check.yml'
   workflow_dispatch:
 permissions:
@@ -25,9 +33,20 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
       - name: Verify preinstalled Python 3
         run: |
           command -v python3 >/dev/null || { echo "::error::Install Python 3 on the approved self-hosted runner before running this workflow"; exit 1; }
           python3 --version
       - name: Validate additive inventory schema without production writes
         run: python3 scripts/test-jos-inventory-migrations.py
+      - name: Validate Enterprise setup schema without production writes
+        run: python3 scripts/test-enterprise-migrations.py
+      - name: Install locked test dependencies
+        run: npm ci --include=optional --no-audit --no-fund
+      - name: Rehearse ERP inventory and separate registry seed in isolated databases
+        run: node scripts/test-industry-presets.mjs

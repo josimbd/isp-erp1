@@ -20,7 +20,27 @@ export type MenuAliases = Record<string, string[]>;
 export function isRetiredSidebarRoute(route:string|null){
   const key=route&&canonicalRoute(route);
   return key==="modules-mikrotik-telemetry-live"||key==="modules-mikrotik-telemetry-setup"||
-    key==="network-ip-management"||key==="settings-upstream-failover";
+    key==="network-ip-management"||key==="settings-upstream-failover"||
+    key==="modules-purchase"||key==="modules-assets"||key==="modules-sales-service";
+}
+export const isRetiredInventoryRoute=(key:string|null)=>key==='modules-purchase'||key==='modules-assets'||key==='modules-sales-service';
+
+/** Adopt missing suite links in published inventory folders without moving saved links or undoing hides. */
+export function inventorySuiteMenu(items:UiNavItem[],defaults:UiNavItem[]):UiNavItem[]{
+ const source=canonicalMenu(items),seed=defaults.find(n=>n.children.some(child=>child.key==='inventory.stock-serials'));
+ if(!seed)return source;
+ const nodes=menuNodes(source);
+ const root=nodes.find(n=>n.key===seed.key)??nodes.find(n=>n.routeKey==='modules-inventory'&&n.children.length>0);
+ if(!root)return source;
+ if(root.routeKey==='modules-inventory'){
+   const stock=seed.children.find(n=>n.key==='inventory.stock-serials');
+   root.routeKey=null;
+   if(stock&&!nodes.some(n=>n.routeKey==='modules-inventory'))root.children.unshift({...stock,visible:root.visible,children:[]});
+ }
+ for(const child of seed.children){
+   if(!menuNodes(source).some(n=>n.key===child.key||n.routeKey===child.routeKey))root.children.push({...child,visible:root.visible&&child.visible,children:[]});
+ }
+ return canonicalMenu(source);
 }
 
 // Rehome the existing network destinations without discarding saved labels, keys,

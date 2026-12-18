@@ -3,6 +3,7 @@ import {routerConfigStamp} from "../app/lib/router-connection-evidence.server";
 import {protectedPlatformRequest} from "../app/lib/master-settings-groups";
 import {noteOverviewFailure} from "../app/lib/overview-failures.server";
 import {commercialGate,requireLicensedAction} from "../app/lib/commercial-license.server";
+import {isInventoryVerifyPath} from "../app/lib/inventory-public-path";
 import {installationGate} from "../app/lib/installation-guard.server";
 import {hardwareAccess,ensureScopeSchema} from "../app/lib/hardware-permissions.server";
 import {hardwareAllowed,deviceRight,hardwareRouteRights} from "../app/lib/hardware-permissions";
@@ -1734,6 +1735,8 @@ export default {
     const gate=await installationGate(env,url.origin);
     if(gate)return securityHeaders(gate);
     const page = documentPath(path);
+    const inventoryVerification=isInventoryVerifyPath(page);
+    if(inventoryVerification&&request.method!=="GET"&&request.method!=="HEAD")return securityHeaders(new Response(null,{status:405,headers:{Allow:"GET, HEAD","Referrer-Policy":"no-referrer"}}));
     if((env as MonitoringEnvironment).ISP_PRODUCT_MODE==="monitoring"){
       const productResponse=await monitoringGate(env as MonitoringEnvironment,request,page);
       if(productResponse)return securityHeaders(productResponse);
@@ -1854,7 +1857,7 @@ export default {
       if (!["GET", "HEAD"].includes(request.method) && !isSameOrigin(request)) {
         return securityHeaders(Response.json({ success: false, error: "Cross-origin request blocked" }, { status: 403 }));
       }
-    } else if (!commercialPaybillOnly && !publicPaths.has(page) && !isPublicInvoice && !(request.method==="GET" && /^\/ui-assets\/a[a-f0-9-]{36}$/.test(path))) {
+    } else if (!commercialPaybillOnly && !publicPaths.has(page) && !isPublicInvoice && !inventoryVerification && !(request.method==="GET" && /^\/ui-assets\/a[a-f0-9-]{36}$/.test(path))) {
       const sessionLocationRequest = path === "/api/session-location";
       let session: StaffSession | null;
       try {
@@ -1964,6 +1967,7 @@ export default {
 
     const response = await requestHandler(request, Object.assign({cloudflare:{env,ctx}}, {verificationRequest:request,routePermission:requiredPermission,commercialPaybillOnly}));
     const secured=securityHeaders(response);
+    if(inventoryVerification){secured.headers.set("Referrer-Policy","no-referrer");secured.headers.set("X-Robots-Tag","noindex, nofollow, noarchive");}
     if((env as AuthEnv).SESSION_GRACE_HMAC_KEY&&!request.headers.has("Authorization")&&request.method==="POST"){
       const cookies=secured.headers.getSetCookie();
       for(const [kind,name] of [["staff","jupiter_session"],["client","jupiter_client_session"]] as const){

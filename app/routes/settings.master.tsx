@@ -1,10 +1,11 @@
-import {platformSettingsOwner,settingsAreaAccess} from "../lib/master-settings-access.server";
+import {platformSettingsOwner,settingsAreaAccess,tenantSettingsAdmin} from "../lib/master-settings-access.server";
 import {settingsTabAccess} from "../lib/payment-settings-access.server";
 import {invoiceBrandPermission} from "../lib/invoice-presentation";
 import {exportPolicy,setExportPolicy} from "../lib/export-guard.server";
 import {canManageLicenses} from "../lib/commercial-license-registry.server";
 import {loginLocationRequired,saveLoginLocation} from "../lib/login-location.server";
 import {enterpriseFeatures,featureEnabled,canManageFeatures,saveFeature} from "../lib/enterprise-controls.server";
+import {inventorySetupAccess,readInventorySetup} from "../lib/enterprise-inventory.server";
 import {isSameOrigin} from "../lib/auth.server";
 import {Form,useFetcher,data as routeData,type ActionFunctionArgs} from "react-router";
 import { useUiLanguage } from "../lib/use-ui-language";
@@ -48,10 +49,12 @@ export async function loader({context,request}:LoaderFunctionArgs) {
     });
   const head=scope==="global" && await canManageFeatures(context.cloudflare.env,session);
   const showLicenses=head && session.role==="super_admin" && await canManageLicenses(env,request,session).catch(()=>false);
+  const showInventorySetup=head&&await tenantSettingsAdmin(env,session)&&await inventorySetupAccess(env)
+    .then(tenant=>readInventorySetup(env.DB,tenant)).then(setup=>setup!==undefined).catch(()=>false);
   const [exportSettings,locationRequired]=head?await Promise.all([exportPolicy(env),loginLocationRequired(env)]):[null,null];
   const exportAlerts=exportSettings?.tenant?(await (context.cloudflare.env as AuthEnv).DB.prepare("SELECT actor_staff_id,created_at FROM erp_audit_logs WHERE action='export.owner_alert' AND entity_id=? ORDER BY id DESC LIMIT 10").bind(exportSettings.tenant).all<{actor_staff_id:number;created_at:string}>()).results:[];
   return {
-    canManageLicenses:showLicenses,loginLocationRequired:locationRequired,exportSettings,exportAlerts,canManageLists:hasPermission(session,"settings.list_layout.manage"),
+    canManageLicenses:showLicenses,showInventorySetup,loginLocationRequired,exportSettings,exportAlerts,canManageLists:hasPermission(session,"settings.list_layout.manage"),
     enterprise:head?(await enterpriseFeatures(context.cloudflare.env)).filter(f=>!f.locked&&(platform||f.enabled)):[],
     canUseTurbo:["customers.view","customers.update","network.mikrotik.manage"].every(p=>hasPermission(session,p))&&await featureEnabled(context.cloudflare.env,"night_boost"),
     canUseRetention:hasPermission(session,"customers.retention.manage")&&await featureEnabled(context.cloudflare.env,"churn_optical"),
@@ -141,6 +144,7 @@ export default function MasterSettings(){
       {data.canManageLicenses&&menuVisible("/settings/software-subscription")&&<Link to="/settings/software-subscription#license-manager">{bn?"লাইসেন্স ম্যানেজার":"License Manager"}</Link>}
     </nav>}
     {master&&<div className="master-settings-controls">
+    {data.showInventorySetup&&<Link to="/settings/enterprise-control" className="master-settings-card" data-menu-key="enterprise-control">{t("Enterprise Control & Setup")}</Link>}
     {typeof data.loginLocationRequired==="boolean"&&<LoginLocationSetting required={data.loginLocationRequired}/>}
     {data.exportSettings&&<details id="report-export-controls"><summary>Report export controls</summary><Form method="post"><input type="hidden" name="intent" value="export-policy"/>
     <label>Mass export lock <select name="mode" defaultValue={data.exportSettings.locked?"on":"off"}><option value="off">OFF</option><option value="on">ON</option></select></label>

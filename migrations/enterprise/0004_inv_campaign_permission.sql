@@ -1,0 +1,2 @@
+INSERT OR IGNORE INTO permissions(permission_key,module,action,description) VALUES
+ ('inventory.campaign.manage','inventory','manage_campaign','Manage promotional SMS and WhatsApp campaigns and CRM marketing consent');

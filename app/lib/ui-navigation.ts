@@ -76,7 +76,7 @@ export const navGroups: { title: string; items: NavItem[] }[] = [
       { to: "/billing/collections", label: "Daily Bill Collection" },
       { to: "/billing/payment-settlements", label: "Payment Settlements" },
     ] },
-    { to: "/modules/hr-payroll", label: "HR & Payroll", icon: "♧", children: [
+    { to: "/modules/hr-payroll", label: "HRM & Payroll", icon: "♧", children: [
       { to: "/modules/hrm-my-attendance", label: "My Mobile Attendance" },
       { to: "/modules/hrm-my-payslips", label: "My Payslips" },
       { to: "/modules/hrm-payroll-payments", label: "Salary Payment Ledger" },
@@ -112,13 +112,13 @@ export const navGroups: { title: string; items: NavItem[] }[] = [
       { to: "/modules/bandwidth-buy", label: "Bandwidth Buy" },
       { to: "/modules/bandwidth-sale", label: "Bandwidth Sale" }
     ] },
-    { to: "/modules/inventory", label: "Inventory", icon: "▦", children: [
-      { to: "/modules/inventory", label: "Inventory Overview" },
-      { to: "/modules/purchase", label: "Purchase" },
-      { to: "/modules/assets", label: "Assets" },
-      { to: "/modules/sales-service", label: "Sales & Service" }
+    { to: "/modules/inventory", label: "Inventory & POS", bn:"ইনভেন্টরি ও POS", icon: "▦", children: [
+      { to: "/inventory/pos", label: "Walk-in & Client Sales", bn:"ওয়াক-ইন ও গ্রাহক বিক্রি", menuKey:"link.inventory-pos" },
+      { to: "/modules/inventory", label: "Stock-In & Serials", bn:"স্টক ও সিরিয়াল", menuKey:"inventory.stock-serials" },
+      { to: "/inventory/customers", label: "Customers & Campaigns", bn:"গ্রাহক ও প্রচারণা", menuKey:"inventory.customer-crm" },
+      { to: "/settings/enterprise-control", label: "Enterprise Control & Setup", bn:"এন্টারপ্রাইজ নিয়ন্ত্রণ ও সেটআপ", menuKey:"inventory.enterprise-setup" }
     ] },
-    { to: "/modules/accounting", label: "Accounting", icon: "৳", children: [
+    { to: "/modules/accounting", label: "Accounting & Ledger", icon: "৳", children: [
       { to: "/modules/accounting", label: "Accounting Overview" },
       { to: "/modules/income", label: "Income" },
       { to: "/modules/expense", label: "Expense" },

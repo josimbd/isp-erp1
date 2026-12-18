@@ -42,6 +42,7 @@ jobs:
           node scripts/test-central-overview.cjs
           node scripts/test-expired-portal.cjs
           node scripts/test-shared-browser-kiosk.mjs
+          node scripts/test-enterprise-contracts.mjs
           python3 scripts/test-package-tariff-flows.py
       - name: Verify HRM weekly-off calendar and isolated migration
         run: npm run test:hrm-weekly-off
