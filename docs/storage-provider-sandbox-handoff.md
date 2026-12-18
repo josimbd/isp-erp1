@@ -84,8 +84,15 @@ authenticated positive readback can settle a prior attempt. Never rotate
 profile credentials to try to recover an uncertain delivery automatically.
 Reconciliation is not deployment or live provider evidence.
 
-This stores one dynamic failover attempt, not multi-provider mirror
-orchestration. Verified locator metadata is not an isolated restore, and
+The dynamic failover ledger stores one attempt. The separate native chunk
+mirror coordinator pins a plan before writing; each independently approved
+destination gets its own one-write claim, fresh quota reservation and exact
+readback. An unknown or altered write holds only that destination and never
+triggers another write to it. No archive ciphertext or credential is stored
+in either receipt table. This coordinator is not scheduled or exposed to
+users yet. Whole-archive completeness and isolated restore are separate.
+
+Verified locator metadata is not an isolated restore, and
 neither the original source snapshot nor custody of the remote bucket is
 certified by this ledger. Existing per-provider quota reservations and
 the 400 MB D1 storage guard are preserved.

@@ -11,7 +11,6 @@ preflight = probe["preflight"]
 Blocked = probe["Blocked"]
 
 
-@unittest.skipIf(os.geteuid() == 0, "must run preflight tests as non-root")
 class RecoveryPreflightTest(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
