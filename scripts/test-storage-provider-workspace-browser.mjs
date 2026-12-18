@@ -32,6 +32,14 @@ try{
     assert.equal(path.pathname,"/storage-governance");
     assert.equal(path.searchParams.get("dynamicStorage"),"1");
     const wire=route.request().postDataJSON();api.push(wire);
+    if(wire.op==="save_provider"){
+     assert.deepEqual(wire,{op:"save_provider",id:null,revision:null,kind:"supabase_storage",label:"Mirror fixture",
+      profile:{accountRef:"fixture-ref",resourceRef:"mirror-fixture"},
+      credentials:{token:"fixture-scoped-user-token",apiKey:"sb_publishable_fixture_test"},
+      usageProfile:{endpoint:"https://usage.example.test/",token:"fixture-meter-token"},
+      password:"fixture-admin-password",freeTierConfirmed:true});
+     return route.fulfill({json:{ok:true}});
+    }
     assert.deepEqual(wire,{op:"probe",id:"enabled",revision:"v1"});
     return route.fulfill({json:{ok:true,usedBytes:85,limitBytes:100,checkedAtMs:Date.now(),source:"Verified quota feed",eligible:false}});
    }
@@ -53,6 +61,8 @@ try{
   await panel.getByRole("button",{name:"Test Connection / Live Usage"}).click();
   await panel.locator('[data-quota-pressure="85"]').waitFor();
   await panel.getByRole("button",{name:"Edit",exact:true}).click();
+  assert.equal(await panel.getByLabel("Access token",{exact:true}).inputValue(),"","saved credential must never populate typed fields");
+  await panel.getByRole("button",{name:"Use advanced JSON"}).click();
   await panel.getByLabel("Credentials (JSON object)").waitFor();
   assert.equal(await panel.getByLabel("Credentials (JSON object)").inputValue(),"","saved credential must never populate the browser");
   await choose("Routing priorities");
@@ -64,6 +74,25 @@ try{
   await panel.getByText("Disabled reserve",{exact:true}).waitFor();
   await panel.getByRole("button",{name:"Enable",exact:true}).waitFor();
   assert.deepEqual(api,[{op:"probe",id:"enabled",revision:"v1"}],"No write on navigation or read-only probe");
+  if(width===1440&&theme==="light"){
+   await panel.getByRole("button",{name:"Add storage provider"}).click();
+   await panel.getByLabel("Access token",{exact:true}).fill("fixture-old-provider-secret");
+   await panel.getByLabel("Provider type").selectOption("supabase_storage");
+   assert.equal(await panel.getByLabel("Scoped user access token",{exact:true}).inputValue(),"","changing provider clears old credentials");
+   await panel.getByLabel("Provider label").fill("Mirror fixture");
+   await panel.getByLabel("Account / project reference").fill("fixture-ref");
+   await panel.getByLabel("Resource reference / storage endpoint").fill("mirror-fixture");
+   await panel.getByLabel("Scoped user access token",{exact:true}).fill("fixture-scoped-user-token");
+   await panel.getByLabel("Project publishable key").fill("sb_publishable_fixture_test");
+   await panel.getByLabel("Quota endpoint (HTTPS)").fill("https://usage.example.test/");
+   await panel.getByLabel("Quota endpoint token").fill("fixture-meter-token");
+   await panel.getByLabel("Current administrator password").fill("fixture-admin-password");
+   await panel.getByRole("checkbox",{name:/approved for free-tier use/}).check();
+   await panel.getByRole("button",{name:"Save provider"}).click();
+   await panel.getByText("Provider settings saved.",{exact:true}).waitFor();
+   assert.deepEqual(api.map(x=>x.op),["probe","save_provider"]);
+   assert.equal(await panel.getByLabel("Scoped user access token",{exact:true}).count(),0);
+  }
   assert.deepEqual(errors,[]);
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
   await page.close();

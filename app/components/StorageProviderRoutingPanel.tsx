@@ -26,6 +26,17 @@ const providerCredentials:Record<string,string>={
  s3_compatible:'{"endpoint":"…","accessKeyId":"…","secretAccessKey":"…"}',
  backblaze_b2:'{"region":"…","keyId":"…","applicationKey":"…"}',supabase_storage:'{"token":"…"}',custom_rest:'{"readToken":"…","writeToken":"…"}',
 };
+type CredentialField={key:string;label:string;optional?:true;multiline?:true};
+const tokenField={key:"token",label:"Access token"};
+const googleFields:CredentialField[]=[{key:"clientEmail",label:"Service account email"},{key:"privateKey",label:"Service account private key (PEM)",multiline:true}];
+const credentialFields:Record<string,CredentialField[]>={
+ cloudflare_r2:[tokenField],cloudflare_d1_backup:[tokenField],cloudflare_kv:[tokenField],
+ firebase_rtdb:googleFields,firebase_storage:googleFields,firebase_firestore:googleFields,
+ s3_compatible:[{key:"endpoint",label:"S3 HTTPS endpoint"},{key:"accessKeyId",label:"Access key ID"},{key:"secretAccessKey",label:"Secret access key"},{key:"sessionToken",label:"Temporary session token",optional:true}],
+ backblaze_b2:[{key:"region",label:"Region"},{key:"keyId",label:"Application key ID"},{key:"applicationKey",label:"Application key"}],
+ supabase_storage:[{key:"token",label:"Scoped user access token"},{key:"apiKey",label:"Project publishable key",optional:true}],
+ custom_rest:[{key:"readToken",label:"Archive read token"},{key:"writeToken",label:"Archive write token"}],
+};
 const routeNames:Record<string,string>={backup:"Encrypted backups",telemetry:"Ping and traffic telemetry",snapshots:"OLT and router snapshots",media:"Invoices and document media"};
 const field:CSSProperties={boxSizing:"border-box",padding:"8px 10px",width:"100%",minWidth:0,borderRadius:7,border:"1px solid var(--surface-border,var(--erp-border,#cbd5e1))",background:"var(--bg-surface,var(--erp-surface,#fff))",color:"inherit"};
 const group:CSSProperties={background:"var(--bg-surface,var(--erp-surface,#fff))",border:"1px solid var(--surface-border,var(--erp-border,#cbd5e1))",borderRadius:12,padding:14,display:"grid",gap:9,minWidth:0};
@@ -42,7 +53,7 @@ function ruleDrafts(state:ProviderRoutingState):Record<string,RouteRule>{
  return Object.fromEntries(state.rules.map(r=>[r.family,{...r,providerIds:[...r.providerIds]}]));
 }
 function initialForm(p?:Provider){
- return {id:p?.id??null,revision:p?.revision??null,label:p?.label??"",kind:p?.kind??"cloudflare_r2",accountRef:"",resourceRef:"",credentials:"",usageEndpoint:"",usageToken:"",password:"",free:false};
+ return {id:p?.id??null,revision:p?.revision??null,label:p?.label??"",kind:p?.kind??"cloudflare_r2",accountRef:"",resourceRef:"",credentials:"",credentialValues:{} as Record<string,string>,advanced:false,usageEndpoint:"",usageToken:"",password:"",free:false};
 }
 
 export default function StorageProviderRoutingPanel({initial}:{initial:ProviderRoutingState}){
@@ -107,13 +118,22 @@ export default function StorageProviderRoutingPanel({initial}:{initial:ProviderR
  function submit(e:FormEvent){
   e.preventDefault();if(!form||busy)return;
   let credentials:Record<string,unknown>|null;
-  try{credentials=objectJSON(form.credentials);}catch{setNotice({error:true,text:t("Credentials must be a valid JSON object.")});return;}
+  if(form.advanced){
+   try{credentials=objectJSON(form.credentials);}catch{setNotice({error:true,text:t("Credentials must be a valid JSON object.")});return;}
+  }else{
+   const descriptors=credentialFields[form.kind]??[];
+   const entered=Object.fromEntries(descriptors.filter(({key})=>form.credentialValues[key]?.trim()).map(({key})=>[key,form.credentialValues[key]]));
+   credentials=Object.keys(entered).length?entered:null;
+   if((!form.id||credentials)&&descriptors.some(({key,optional})=>!optional&&!entered[key])){
+    setNotice({error:true,text:t("Enter all required credential fields to replace the saved credential set.")});return;
+   }
+  }
   const profile=form.accountRef||form.resourceRef||!form.id?{accountRef:form.accountRef.trim(),resourceRef:form.resourceRef.trim()}:null;
   const usageProfile=form.usageEndpoint||form.usageToken||!form.id?{endpoint:form.usageEndpoint.trim(),token:form.usageToken}:null;
   const id=form.id;
   const values={op:"save_provider",id,revision:form.revision,kind:form.kind,label:form.label.trim(),profile,credentials,usageProfile,password:form.password,freeTierConfirmed:form.free};
   void request(values,()=>{setForm(null);if(id)setProbes(prev=>{const next={...prev};delete next[id];return next;});setNotice({error:false,text:t("Provider settings saved.")});});
-  setForm({...form,accountRef:"",resourceRef:"",credentials:"",usageEndpoint:"",usageToken:"",password:""});
+  setForm({...form,accountRef:"",resourceRef:"",credentials:"",credentialValues:{},usageEndpoint:"",usageToken:"",password:""});
  }
  function submitToggle(e:FormEvent){
   e.preventDefault();if(!toggle||busy)return;
@@ -180,10 +200,16 @@ export default function StorageProviderRoutingPanel({initial}:{initial:ProviderR
     <p style={{margin:0}}>{t(form.id?"Leave protected fields blank to keep saved values. Saved endpoints and secrets are never displayed. After saving, enable the provider again.":"Endpoints and credentials are encrypted. Use a free plan with verified limits; do not enter paid credentials. Enable the provider after saving.")}</p>
     <div style={grid}>
      <label style={labelStyle}>{t("Provider label")}<input style={field} required maxLength={80} value={form.label} onChange={e=>setForm({...form,label:e.target.value})}/></label>
-     <label style={labelStyle}>{t("Provider type")}<select style={field} disabled={!!form.id} value={form.kind} onChange={e=>setForm({...form,kind:e.target.value})}>{Object.entries(providerNames).map(([kind,name])=><option key={kind} value={kind}>{t(name)}</option>)}</select></label>
+     <label style={labelStyle}>{t("Provider type")}<select style={field} disabled={!!form.id} value={form.kind} onChange={e=>setForm({...form,kind:e.target.value,credentials:"",credentialValues:{},advanced:false})}>{Object.entries(providerNames).map(([kind,name])=><option key={kind} value={kind}>{t(name)}</option>)}</select></label>
      <label style={labelStyle}>{t("Account / project reference")}<input style={field} type="password" autoComplete="new-password" maxLength={512} value={form.accountRef} onChange={e=>setForm({...form,accountRef:e.target.value})}/></label>
      <label style={labelStyle}>{t("Resource reference / storage endpoint")}<input style={field} type="password" autoComplete="new-password" maxLength={1024} value={form.resourceRef} onChange={e=>setForm({...form,resourceRef:e.target.value})}/></label>
-     <label style={labelStyle}>{t("Credentials (JSON object)")}<input style={field} type="password" autoComplete="new-password" spellCheck={false} maxLength={26000} value={form.credentials} onChange={e=>setForm({...form,credentials:e.target.value})}/><small><code>{providerCredentials[form.kind]}</code>{form.kind==="s3_compatible"&&<> {t("Temporary credentials also require")} <code>sessionToken</code>.</>}{form.kind==="supabase_storage"&&<> {t("For a scoped user token, add the project publishable key as")} <code>apiKey</code>.</>}</small></label>
+     {form.advanced?
+      <label style={labelStyle}>{t("Credentials (JSON object)")}<input style={field} type="password" autoComplete="new-password" spellCheck={false} maxLength={26000} value={form.credentials} onChange={e=>setForm({...form,credentials:e.target.value})}/><small><code>{providerCredentials[form.kind]}</code></small></label>:
+      (credentialFields[form.kind]??[]).map(({key,label,optional,multiline})=><label key={key} style={labelStyle}>{t(label)}{optional&&<small>{t("Optional")}</small>}
+       {multiline?<textarea style={field} rows={3} spellCheck={false} autoComplete="off" maxLength={20000} value={form.credentialValues[key]??""} onChange={e=>setForm({...form,credentialValues:{...form.credentialValues,[key]:e.target.value}})}/>:
+        <input style={field} type="password" autoComplete="new-password" spellCheck={false} maxLength={8192} value={form.credentialValues[key]??""} onChange={e=>setForm({...form,credentialValues:{...form.credentialValues,[key]:e.target.value}})}/>}
+      </label>)}
+     <div><button type="button" aria-pressed={form.advanced} disabled={busy} onClick={()=>setForm({...form,advanced:!form.advanced,credentials:"",credentialValues:{}})}>{t(form.advanced?"Use credential fields":"Use advanced JSON")}</button></div>
      <label style={labelStyle}>{t("Quota endpoint (HTTPS)")}<input style={field} type="password" autoComplete="new-password" maxLength={1024} required={!form.id} value={form.usageEndpoint} onChange={e=>setForm({...form,usageEndpoint:e.target.value})}/></label>
      <label style={labelStyle}>{t("Current administrator password")}<input style={field} required type="password" autoComplete="current-password" value={form.password} onChange={e=>setForm({...form,password:e.target.value})}/></label>
      <label style={labelStyle}>{t("Quota endpoint token")}<input style={field} type="password" autoComplete="new-password" maxLength={8192} required={!form.id} value={form.usageToken} onChange={e=>setForm({...form,usageToken:e.target.value})}/></label>
