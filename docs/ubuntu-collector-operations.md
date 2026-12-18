@@ -332,3 +332,22 @@ own CEF spool, commits each complete record to the same SQLite replay
 queue, then advances its local checkpoint. Source routing to the syslog
 listener is managed by the network. Session-page transactions use a separate
 path.
+
+### Dashboard read budget
+
+The Collector workspace requests the current node board and polling-matrix evidence
+through one authenticated Collector response on the matrix view. Other views do
+not request matrix evidence. The standalone evidence endpoint remains available
+to existing clients and has the same authorization checks. The combined response
+is private and not shared through CDN cache; an unavailable evidence read does
+not fabricate empty or successful telemetry.
+
+The dashboard refresh defaults to 30 seconds; deployment operators may set
+`COLLECTOR_DASHBOARD_POLL_SECONDS` to an integer from 30 to 300. An unavailable
+request backs off, an inactive tab aborts any in-flight read and pauses polling,
+and returning to the visible tab refreshes the snapshot. This changes neither the
+host heartbeat, the telemetry retention/destination, nor Billing/Payment traffic.
+The provider workspace labels the 70%, 85% and 95% storage-capacity thresholds
+using the last verified provider probe; edits to the provider revision invalidate
+the old reading. These notices are not account billing data and do not replace the
+existing admission policy or create metered infrastructure.

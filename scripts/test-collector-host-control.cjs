@@ -348,6 +348,19 @@ async function call(fn, body, bearer, otherHeaders = {}) {
   try { foreign = await collectionEvidence(new Request(origin + "/?isp=other"), { DB: db }); } catch (e) { foreign = e; }
   assert.equal(foreign.status, 403);
   const localBoard = await (await hostAdmin(new Request(origin + "/?isp=all"), { DB: db })).json();
+  const combined = async (scope = "all", refresh) => {
+    try { return await hostAdmin(new Request(origin + "/?with=evidence&isp=" + scope), { DB: db, COLLECTOR_DASHBOARD_POLL_SECONDS: refresh }); }
+    catch (e) { if (e instanceof Response) return e; throw e; }
+  };
+  const withEvidence = await combined("all", "45");
+  assert.equal(withEvidence.headers.get("Cache-Control"), "private, no-store");
+  const bundle = await withEvidence.json();
+  assert.equal(bundle.evidence_status, "available");
+  assert.deepEqual(bundle.evidence.profiles, await evidence());
+  assert.equal(bundle.refresh_seconds, 45);
+  assert.equal((await (await combined("all", "1")).json()).refresh_seconds, 30);
+  assert.equal((await combined("other")).status, 403);
+  assert.equal(Object.hasOwn(localBoard, "evidence"), false);
   assert.equal(localBoard.scope.multiTenant, false);
   assert.equal(localBoard.scope.options.length, 1);
   assert.equal(localBoard.health.enrollment_required, true);

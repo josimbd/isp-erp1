@@ -1,5 +1,6 @@
 import {useEffect,useRef,useState,type CSSProperties,type FormEvent} from "react";
 import {useUiLanguage} from "../lib/use-ui-language";
+import {quotaPressure} from "../lib/resource-quota-display";
 
 export type ProviderRoutingState = {
  providers: Array<{id:string;kind:string;label:string;enabled:boolean;revision:string;families:string[];configured:boolean}>;
@@ -51,7 +52,7 @@ export default function StorageProviderRoutingPanel({initial}:{initial:ProviderR
  const [toggle,setToggle]=useState<{provider:Provider;password:string}|null>(null);
  const [busy,setBusy]=useState(false);
  const [notice,setNotice]=useState<{error:boolean;text:string}|null>(null);
- const [probes,setProbes]=useState<Record<string,QuotaProbe>>({});
+ const [probes,setProbes]=useState<Record<string,QuotaProbe&{revision:string}>>({});
  const activeRequest=useRef<AbortController|null>(null);
  useEffect(()=>()=>activeRequest.current?.abort(),[]);
  const enabled=state.providers.filter(p=>p.enabled);
@@ -103,11 +104,13 @@ export default function StorageProviderRoutingPanel({initial}:{initial:ProviderR
   void request({op:"probe",id:p.id,revision:p.revision},reply=>{
    const v=reply.probe??(typeof reply.ok==="boolean"?{ok:reply.ok,usedBytes:reply.usedBytes??null,limitBytes:reply.limitBytes??null,checkedAtMs:reply.checkedAtMs??null,source:reply.source,eligible:reply.eligible}:null);
    if(!v){setNotice({error:true,text:t("Connection or quota result unavailable.")});return;}
-   setProbes(prev=>({...prev,[p.id]:v}));
+   setProbes(prev=>({...prev,[p.id]:{...v,revision:p.revision}}));
   });
  }
  function providerCard(p:Provider){
-  const usage=probes[p.id];
+  const probe=probes[p.id];
+  const usage=probe?.revision===p.revision?probe:undefined;
+  const pressure=usage?.ok?quotaPressure(usage.usedBytes,usage.limitBytes):null;
   return <article key={p.id} style={group}>
    <div style={row}><strong>{p.label}</strong><span>{providerNames[p.kind]??p.kind}</span>{!p.configured&&<span>{t("Configuration incomplete")}</span>}</div>
    <div style={row}>
@@ -119,7 +122,10 @@ export default function StorageProviderRoutingPanel({initial}:{initial:ProviderR
     <strong>{t(usage.ok?"Connection verified":"Connection or quota unavailable")}</strong>
     <div>{t("Usage / quota")}: {displayBytes(usage.usedBytes)} / {displayBytes(usage.limitBytes)}</div>
     {usage.ok&&<div>{t("Quota source")}: {t(usage.source??"Verified quota feed")}</div>}
-    {usage.ok&&usage.eligible===false&&<div>{t("Not eligible for writes at the current quota.")}</div>}
+    {pressure!==null&&pressure>0&&<p data-quota-pressure={pressure} role={pressure>=95?"alert":undefined}>
+     {t("Storage quota at last verified check")}: <strong>{pressure}% {t("threshold reached")}</strong>
+    </p>}
+    {usage.ok&&usage.eligible===false&&<div>{t("Not eligible for writes at the last verified quota check.")}</div>}
     {usage.checkedAtMs!==null&&<div>{t("Checked")}: {new Date(usage.checkedAtMs).toLocaleString(language==="bn"?"bn-BD":"en-GB")}</div>}
    </div>}
   </article>;

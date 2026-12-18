@@ -20,6 +20,7 @@ type Board={
   releases?:{node_id:string;event:string}[];pops:Named[];devices:(Named&{pop_id:number})[];vaultDownloads:boolean;
   scope?:{selected:string;options:{id:string;label:string}[];multiTenant:boolean};control?:Control;
   health?:{enrollment_required:boolean;enrolled:number;online:number};
+  evidence?:Evidence|null; evidence_status?:"available"|"unavailable"; refresh_seconds?:number;
   reports?:{btrc_href?:string;dis_href?:string};
   settings_links?:{backup?:string;alerts?:string;retention?:string;notifications?:string};
 };
@@ -67,15 +68,47 @@ async function json<T>(path:string,options?:RequestInit):Promise<T>{
   return data as T;
 }
 const stamp=(value:string|null|undefined)=>{if(!value)return "—";const date=new Date(value.includes("T")?value:value.replace(" ","T")+"Z");return Number.isNaN(date.valueOf())?"—":date.toLocaleString()};
+const defaultPollMs=30000;
+function dashboardPollDelay(data:unknown){
+  const seconds=data&&typeof data==="object"&&"refresh_seconds" in data?data.refresh_seconds:undefined;
+  return typeof seconds==="number"&&Number.isSafeInteger(seconds)&&seconds>=30&&seconds<=300?seconds*1000:defaultPollMs;
+}
 function usePolling<T>(path:string){
   const [data,setData]=useState<T|null>(null),[error,setError]=useState(""),[sequence,refresh]=useState(0);
   useEffect(()=>{
-    let active=true;const request=new AbortController();let timer:number|undefined;
+    let active=true,timer:number|undefined,request:AbortController|undefined;
     setData(null);setError("");
-    async function read(){try{const next=await json<T>(path,{signal:request.signal});if(active){setData(next);setError("")}}
-      catch(error){if(active){setData(null);setError(error instanceof Error?error.message:"Collector status unavailable")}}
-      finally{if(active)timer=window.setTimeout(read,30000)}}
-    void read();return()=>{active=false;request.abort();window.clearTimeout(timer)};
+    async function read(){
+      if(!active||document.hidden||request)return;
+      window.clearTimeout(timer);
+      const current=new AbortController();
+      request=current;
+      let nextDelay=defaultPollMs;
+      try{
+        const next=await json<T>(path,{signal:current.signal});
+        if(active&&request===current&&!document.hidden){setData(next);setError("");nextDelay=dashboardPollDelay(next);}
+      }catch(error){
+        if(active&&request===current&&!current.signal.aborted&&!document.hidden){
+          setData(null);setError(error instanceof Error?error.message:"Collector status unavailable");
+          nextDelay=defaultPollMs*2;
+        }
+      }finally{
+        if(request===current){
+          request=undefined;
+          if(active&&!document.hidden)timer=window.setTimeout(read,nextDelay);
+        }
+      }
+    }
+    function stop(){
+      window.clearTimeout(timer);
+      const current=request;
+      request=undefined;
+      current?.abort();
+    }
+    function onVisibility(){if(document.hidden)stop();else void read();}
+    document.addEventListener("visibilitychange",onVisibility);
+    void read();
+    return()=>{active=false;document.removeEventListener("visibilitychange",onVisibility);stop();};
   },[path,sequence]);
   return {data,error,refresh:()=>refresh(v=>v+1)};
 }
@@ -103,7 +136,9 @@ type Props={setup?:ReactNode;backups?:ReactNode;backupUnavailable?:string;contex
 export default function CollectorHosts({setup,backups,backupUnavailable,contextualLinks,hiddenMenuPaths=[],deviceControls,inspector,canViewCatalog=false,error}:Props){
   const {t}=useUiLanguage(),[search,setSearch]=useSearchParams();
   const view=collectorView(search),scopeQuery=search.get("isp")??"all",suffix="?isp="+encodeURIComponent(scopeQuery);
-  const board=usePolling<Board>(endpoint+suffix),profiles=usePolling<Evidence>("/api/collector/evidence"+suffix);
+  const board=usePolling<Board>(endpoint+suffix+(view==="matrix"?"&with=evidence":""));
+  const profiles=board.data?.evidence??null;
+  const evidenceUnavailable=view==="matrix"&&board.data?.evidence_status==="unavailable";
   const [node,setNode]=useState(""),[op,setOp]=useState(""),[target,setTarget]=useState("");
   const [name,setName]=useState(""),[pop,setPop]=useState(""),[pairing,setPairing]=useState(""),[day,setDay]=useState("");
   const [busy,setBusy]=useState(false),[message,setMessage]=useState("");
@@ -114,7 +149,7 @@ export default function CollectorHosts({setup,backups,backupUnavailable,contextu
   useEffect(()=>{setNode("");setOp("");setTarget("");setInstall(null);setMessage("")},[scopeQuery]);
   const selected=board.data?.nodes.find(n=>n.id===node),metrics=parsed<Record<string,number>|null>(selected?.metrics,null);
   const caps=array(selected?.capabilities),installed=array(selected?.targets),control=board.data?.control;
-  const scope=board.data?.scope,rows=collectorEvidenceRows(profiles.data?.profiles??[]),enabledNodes=board.data?.nodes.filter(n=>n.enabled)??[];
+  const scope=board.data?.scope,rows=collectorEvidenceRows(profiles?.profiles??[]),enabledNodes=board.data?.nodes.filter(n=>n.enabled)??[];
   const assignableNodes=enabledNodes.filter(n=>!!n.enrolled&&array(n.capabilities).includes("inspector-snmp-read"));
   const latest=rows.flatMap(p=>p.last_ingest_at?[p.last_ingest_at]:[]).sort().at(-1);
   const targets=(action:string)=>{
@@ -129,7 +164,7 @@ export default function CollectorHosts({setup,backups,backupUnavailable,contextu
   function href(next:CollectorView,controls?:string){const p=new URLSearchParams(search);p.set("view",next);p.delete("controls");if(controls)p.set("controls",controls);return "?"+p}
   async function mutate(body:Record<string,unknown>){
     if(locked.current)return;locked.current=true;setBusy(true);setMessage("");
-    try{await json(endpoint,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({...body,isp:scope?.selected??scopeQuery})});setMessage("Collection settings saved.");board.refresh();profiles.refresh()}
+    try{await json(endpoint,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({...body,isp:scope?.selected??scopeQuery})});setMessage("Collection settings saved.");board.refresh()}
     catch(error){setMessage(error instanceof Error?error.message:"Could not save collection settings.")}
     finally{locked.current=false;setBusy(false)}
   }
@@ -199,7 +234,7 @@ export default function CollectorHosts({setup,backups,backupUnavailable,contextu
     <header className="cw-header"><div><p className="cw-eyebrow">{t("Network settings")}</p><h1>{t("Collector Management")}</h1><p>{t("Polling, host management, backups and collection evidence in one workspace.")}</p></div>
       <div className="cw-header-tools"><label className="cw-field" data-field-key="collector-isp-scope">{t("ISP scope")}<select aria-label={t("ISP scope")} value={scopeQuery} disabled={!scope} onChange={e=>{const p=new URLSearchParams(search);p.set("isp",e.target.value);setSearch(p)}}>
         <option value="all">{t("All authorized ISPs")}</option>{scope?.options.map(option=><option key={option.id} value={option.id}>{option.label}</option>)}</select></label>
-        <button type="button" className="cw-primary" data-menu-key="collector-refresh" onClick={()=>{board.refresh();profiles.refresh()}}>{t("Refresh status")}</button></div>
+        <button type="button" className="cw-primary" data-menu-key="collector-refresh" onClick={()=>{board.refresh()}}>{t("Refresh status")}</button></div>
     </header>
     {scope&&!scope.multiTenant&&<p className="cw-scope" data-section-key="collector-scope-note">{t("Showing the authorized ISP in this installation.")} <strong>{scope.options.find(option=>option.id===scope.selected)?.label??scope.selected}</strong></p>}
     {view==="matrix"&&<><nav className="ref-collector-tabs" aria-label={t("Collector management")}><Link aria-current="page" to={href("matrix")}>{t("Collectors")}</Link><Link to={href("inspector")}>{t("Devices")}</Link><Link to={href("alerts")}>{t("Alerts")}</Link><Link to={href("nodes")}>{t("Settings")}</Link></nav><div className="ref-network-kpis" data-section-key="collector-summary"><MetricTile icon="server" label={t("Total collectors")} value={board.data?.nodes.length??"—"}/><MetricTile icon="online" tone="green" label={t("Online")} value={board.data?.nodes.filter(n=>n.enabled&&n.online).length??"—"}/><MetricTile icon="offline" tone="red" label={t("Offline")} value={board.data?.nodes.filter(n=>n.enabled&&n.last_seen_at&&!n.online).length??"—"}/><MetricTile icon="network" tone="purple" label={t("Devices")} value={board.data?.devices.length??"—"}/></div></>}
@@ -207,9 +242,9 @@ export default function CollectorHosts({setup,backups,backupUnavailable,contextu
     <div className="cw-stats" data-section-key="collector-polling-summary">
       {[
         ["isps","Authorized ISPs",scope?String(scope.options.length):"—","Verified installation scope"],
-        ["polling","Collection ON",profiles.data?String(rows.filter(p=>p.collection_active).length):"—","Enabled profiles in this scope"],
+        ["polling","Collection ON",profiles?String(rows.filter(p=>p.collection_active).length):"—","Enabled profiles in this scope"],
         ["nodes","Online nodes",board.data?String(board.data.health?.online??board.data.nodes.filter(n=>n.enabled&&n.online).length):"—","Based on accepted heartbeats"],
-        ["ingest","Last accepted ingest",latest?stamp(latest):profiles.data?t("No accepted sample"):"—","Collection setting is separate from received data"],
+        ["ingest","Last accepted ingest",latest?stamp(latest):profiles?t("No accepted sample"):"—","Collection setting is separate from received data"],
       ].map(([key,label,value,note])=><section className={"cw-stat cw-stat-"+key} data-section-key={"collector-summary-"+key} key={key}><span>{t(label)}</span><strong>{value}</strong><small>{t(note)}</small></section>)}
     </div>
     </details>
@@ -218,7 +253,7 @@ export default function CollectorHosts({setup,backups,backupUnavailable,contextu
       {sections.map(([key,label])=><Link key={key} to={href(key)} data-menu-key={"collector-view-"+key} aria-current={view===key?"page":undefined}><span className="cw-nav-mark" aria-hidden="true">{key==="matrix"?"▦":key==="nodes"?"◉":key==="onboarding"?"＋":key==="backups"?"↺":key==="alerts"?"◇":key==="retention"?"◷":"⌕"}</span>{t(label)}</Link>)}
     </nav>{canViewCatalog&&<Link className="cw-catalog" to="/network/collector" data-menu-key="collector-vendor-profiles">{t("Vendor MIB & device profiles")} <span aria-hidden="true">↗</span></Link>}</aside>
     <div className="cw-main"><header className="cw-section-title"><h2>{t(sections.find(s=>s[0]===view)![1])}</h2><p>{t(sections.find(s=>s[0]===view)![2])}</p></header>
-      {(error||board.error||profiles.error)&&<div className="cw-notice cw-error" role="alert">{t(error||board.error||profiles.error)}</div>}
+      {(error||board.error||evidenceUnavailable)&&<div className="cw-notice cw-error" role="alert">{t(error||board.error||"Collector evidence is unavailable. Host status is listed separately.")}</div>}
       {message&&<p className="cw-notice" role="status">{t(message)}</p>}
       {!board.data&&!board.error&&<p className="cw-note" role="status">{t("Loading collector status…")}</p>}
       {view==="matrix"&&<>
@@ -235,7 +270,7 @@ export default function CollectorHosts({setup,backups,backupUnavailable,contextu
                 {p.can_toggle&&p.control_kind&&p.control_id!==undefined&&<button type="button" role="switch" aria-label={t("Collection for")+" "+(p.router_name||p.name)} aria-checked={!!p.configured_enabled} data-menu-key={"collector-device-toggle-"+p.control_kind} className="cw-toggle cw-toggle-small" disabled={busy} onClick={()=>void mutate({op:"collection-device",kind:p.control_kind,id:p.control_id,enabled:!p.configured_enabled,expected:p.control_version??null})}><span/>{t(p.configured_enabled?"ON":"OFF")}</button>}
                 {localHref(p.edit_href)&&<Link to={p.edit_href!} data-menu-key="collector-device-edit">{t("Edit")}</Link>}
               </div></td></tr>)}
-          </tbody></table></div>{profiles.data&&!rows.length&&<p className="cw-empty">{t("No devices or collector profiles in this scope.")}</p>}
+          </tbody></table></div>{profiles&&!rows.length&&<p className="cw-empty">{t("No devices or collector profiles in this scope.")}</p>}
         </section>
       </>}
       {view==="nodes"&&<>

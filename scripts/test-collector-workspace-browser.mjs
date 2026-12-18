@@ -100,7 +100,11 @@ window.fetch=async(input,options={})=>{
   }
   if(url.searchParams.get("retention")==="receiver")return response(body||{retention_days:30,max_mib:120,reserve_mib:256});
   if(url.searchParams.get("telemetry")==="ping")return response({family:"ping",rows:[{received_at:"2026-12-11",source:"router:7",event_id:"sample-1",payload:{latency_ms:4}}]});
-  if(!body)return response(board());
+  if(!body){
+   const value=board();
+   if(url.searchParams.get("with")!=="evidence")return response(value);
+   return response({...value,refresh_seconds:30,evidence_status:"available",evidence:{master_enabled:control.enabled,profiles:profiles.flatMap(p=>[{...p,collection_active:control.enabled&&p.configured_enabled}, {...p,last_ingest_at:"2026-12-02 02:03:00",collection_active:control.enabled&&p.configured_enabled}])}});
+  }
   if(body.op==="collection-settings"){
    if(Object.keys(body.settings).length!==5)return response({error:"Only saved control fields may be posted"},400);
    if(body.expected!==control.version)return response({error:"Settings changed. Refresh before saving."},409);
@@ -173,6 +177,19 @@ try{
    const wait=async(fn,label)=>{for(let i=0;i<200;i++){if(fn())return;await new Promise(resolve=>setTimeout(resolve,25))}throw Error(label)};
    const check=(ok,label)=>{if(!ok)throw Error(label)};
    await wait(()=>one('[data-menu-key="collector-master-polling"]')&&one("[data-device-key]")&&one('[data-menu-key="collector-device-toggle-inventory"]'),"Matrix did not load");
+   check(window.requests.filter(r=>r.path==="/api/collector/hosts"&&r.method==="GET"&&new URLSearchParams(r.search).get("with")==="evidence").length===1,"Expected one combined board/evidence request");
+   check(!window.requests.some(r=>r.path==="/api/collector/evidence"),"Companion polling request still ran");
+   const getCount=()=>window.requests.filter(r=>r.path==="/api/collector/hosts"&&r.method==="GET"&&new URLSearchParams(r.search).get("with")==="evidence").length;
+   const beforeHide=getCount();
+   Object.defineProperty(document,"hidden",{configurable:true,value:true});
+   document.dispatchEvent(new Event("visibilitychange"));
+   one('[data-menu-key="collector-refresh"]').click();
+   await new Promise(resolve=>setTimeout(resolve,60));
+   check(getCount()===beforeHide,"Hidden dashboard fetched after refresh");
+   Object.defineProperty(document,"hidden",{configurable:true,value:false});
+   document.dispatchEvent(new Event("visibilitychange"));
+   await wait(()=>getCount()===beforeHide+1&&one('[data-menu-key="collector-master-polling"]')&&one("[data-device-key]"),"Visible dashboard did not fetch exactly once");
+   delete document.hidden;
    const telemetry=one('[data-section-key="collector-local-telemetry"]');
    telemetry.querySelector("button").click();
    await wait(()=>telemetry.textContent.includes("router:7"),"Local telemetry sample missing");

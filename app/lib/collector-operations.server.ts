@@ -31,6 +31,7 @@ type Env = CatalogEnv & CollectorTelemetryEnv & {
   STAFF_WEBAUTHN_ORIGIN?: string;
   BACKUPS?: R2Bucket;
   COLLECTOR_VAULT_DATABASE_ID?: string;
+  COLLECTOR_DASHBOARD_POLL_SECONDS?: string;
 };
 const reply = (data: unknown, status = 200) =>
   Response.json(data, {
@@ -446,6 +447,13 @@ export async function hostAdmin(request: Request, env: Env) {
   }
   if (request.method !== "GET") return fail(405, "Unsupported method");
   const db = env.DB, control = await readCollectorControl(db);
+  const includeEvidence = new URL(request.url).searchParams.get("with") === "evidence";
+  const evidenceRead = includeEvidence
+    ? collectionEvidenceData(env, tenant, scope, control).catch(() => null)
+    : null;
+  const pollSetting = env.COLLECTOR_DASHBOARD_POLL_SECONDS;
+  const refreshSeconds = pollSetting && /^[0-9]{2,3}$/.test(pollSetting) &&
+    Number(pollSetting) >= 30 && Number(pollSetting) <= 300 ? Number(pollSetting) : 30;
   const [nodes, jobs, pops, devices, releases] = await db.batch<Record<string, unknown>>([
     db
       .prepare(
@@ -469,8 +477,11 @@ export async function hostAdmin(request: Request, env: Env) {
   ]);
   const routing = selectCollectorNode(control, nodes.results as CollectorNodeState[]);
   const enrolled = nodes.results.filter(node => node.enabled === 1 && node.enrolled === 1).length;
+  const evidence = await evidenceRead;
   return reply({
     scope,
+    refresh_seconds: refreshSeconds,
+    ...(includeEvidence ? { evidence, evidence_status: evidence ? "available" : "unavailable" } : {}),
     control: { ...control, ...routing },
     health: { enrollment_required: enrolled === 0, enrolled, online: nodes.results.filter(node => node.enabled === 1 && node.enrolled === 1 && node.online === 1).length },
     reports: { btrc_href: "/reports/btrc-ip-log", dis_href: "/reports/btrc-dis" },
@@ -488,6 +499,14 @@ export async function collectionEvidence(request: Request, env: Env) {
   await requireCollectorOperator(env, request);
   const tenant = await installationTenant(env), scope = collectorScope(tenant, new URL(request.url).searchParams.get("isp"));
   const control = await readCollectorControl(env.DB);
+  return reply(await collectionEvidenceData(env, tenant, scope, control));
+}
+async function collectionEvidenceData(
+  env: Env,
+  tenant: string,
+  scope: ReturnType<typeof collectorScope>,
+  control: Awaited<ReturnType<typeof readCollectorControl>>,
+) {
   const samples = [
     "network_ingest_events",
     "network_router_ping_samples",
@@ -571,7 +590,7 @@ export async function collectionEvidence(request: Request, env: Env) {
       WHERE d.tenant_id=? AND d.archived_at IS NULL AND d.id NOT LIKE 'inventory:%' ORDER BY d.name,d.id`).bind(tenant));
   }
   const extraProfiles = inventoryQueries.length ? (await env.DB.batch<ExtraProfile>(inventoryQueries)).flatMap(result => result.results) : [];
-  return reply({
+  return {
     scope, master_enabled: control.enabled,
     profiles: [
       ...routers.results.map((r) => ({
@@ -602,7 +621,7 @@ export async function collectionEvidence(request: Request, env: Env) {
         edit_href: row.kind === "inspector" ? "/network/olt-switch?device=" + encodeURIComponent(row.id) : "/network/devices?device=" + row.id,
       })),
     ],
-  });
+  };
 }
 export function hostInstaller(os: string | null = null) {
   return new Response(os === "windows" ? windowsInstallerSource : agentSource, {
