@@ -5,6 +5,7 @@ export type NativeTestReceipt={state:"verified_read";write_verified:false;applie
 export type ArchiveAdmission={tenant:string;profileId:string;kind:string;origin:string;archive:string};
 export type StorageRecord={tenant:string;family:string;id:string;createdAt:number;expiresAt:number;wire:string;digest:string};
 export type StorageRecordLocator=Omit<StorageRecord,"wire">;
+export function storageRecordObjectKey(locator:StorageRecordLocator):string;
 export type NativeStorageReceipt={state:"verified";key:string;digest:string;duplicate:boolean};
 export type NativeStorageAdapter={kind:string;test():Promise<NativeTestReceipt>;get(record:StorageRecord):Promise<string|null>;readVerified(locator:StorageRecordLocator):Promise<StorageRecord|null>;put(record:StorageRecord):Promise<NativeStorageReceipt>};
 export type NativeProviderProfile=Omit<StorageProviderProfile,"kind"> & {kind:StorageProviderProfile["kind"]|"firebase_storage"|"firebase_firestore"|"cloudflare_kv"|"s3_compatible"|"custom_rest"};

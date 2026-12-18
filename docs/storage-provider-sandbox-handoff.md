@@ -64,3 +64,28 @@ Sources: [R2 REST](https://developers.cloudflare.com/api/r2/objects/methods/put/
 Local tests: node scripts/test-storage-backup-handoff.mjs backup;
 node scripts/test-storage-backup-handoff.mjs readback;
 node scripts/test-storage-provider-native.mjs.
+
+## Durable attempt checkpoint (local candidate)
+
+The additive attempt schema is only for the assigned isolated storage outbox,
+never the ERP database. Run it after the existing dynamic storage outbox schema.
+If it is absent, the dispatch claim transaction rolls back before provider
+writes. The normal dispatch now persists an exact provider/profile revision
+and immutable wire locator in the same local transaction as its one-write
+claim and quota reservation. A successful result retains its locator even
+when the redundant local encrypted envelope is cleared. Nothing backfills
+historical rows.
+
+The server-only reconciliation helper must be called explicitly for one held
+record. It is not scheduled or exposed by a route. It only reads the pinned
+enabled provider, with no mutation of provider resources. Missing, damaged,
+unavailable, or reconfigured destinations stay held; only byte-exact
+authenticated positive readback can settle a prior attempt. Never rotate
+profile credentials to try to recover an uncertain delivery automatically.
+Reconciliation is not deployment or live provider evidence.
+
+This stores one dynamic failover attempt, not multi-provider mirror
+orchestration. Verified locator metadata is not an isolated restore, and
+neither the original source snapshot nor custody of the remote bucket is
+certified by this ledger. Existing per-provider quota reservations and
+the 400 MB D1 storage guard are preserved.

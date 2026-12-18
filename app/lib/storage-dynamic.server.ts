@@ -1,7 +1,7 @@
 import { installationTenant } from "./installation-identity.server";
 import { type AuthEnv, type StaffSession, verifyPassword } from "./auth.server";
 import { encryptMerchant, decryptMerchant } from "./payment-merchant-vault.server";
-import { createNativeStorageAdapter, makeStorageRecord, type StorageRecord, type ArchiveAdmission } from "./storage-provider-native.server.mjs";
+import { createNativeStorageAdapter, makeStorageRecord, storageRecordObjectKey, type StorageRecord, type StorageRecordLocator, type ArchiveAdmission } from "./storage-provider-native.server.mjs";
 import { canWriteD1Telemetry, readD1BindingBytes, D1_TELEMETRY_ADMISSION_BYTES } from "./storage-governance.server";
 import { readStorageRoutingJson } from "./storage-routing-draft.server";
 
@@ -292,6 +292,7 @@ export async function drainDynamicStorage(env:DynamicStorageEnv,fetcher:typeof f
    beforePut:async(p,q)=>{
     if(Date.now()>now+90000||!validDynamicQuota({...q,zeroOverage:true},Date.now())||(await config(env,t)).raw!==raw)return false;
     const size=new TextEncoder().encode(record.wire).length;
+    if(!await canWriteD1Telemetry(db))return false;
     // Trust only a quota observation after our last admitted write. This limits
     // each provider to one write per fresh meter observation (even after timeouts).
     const last=await db.prepare("SELECT attempted_at_ms FROM storage_dynamic_spend_v1 WHERE tenant_id=? AND provider_id=?").bind(t,p.id).first<number>("attempted_at_ms");
@@ -299,17 +300,21 @@ export async function drainDynamicStorage(env:DynamicStorageEnv,fetcher:typeof f
     const claim=await db.batch([
      db.prepare("UPDATE storage_dynamic_outbox_v1 SET state='dispatching',provider_id=?,claim_token=?,claim_until_ms=? WHERE tenant_id=? AND family=? AND object_id=? AND state='pending' AND EXISTS (SELECT 1 FROM storage_dynamic_lock_v1 WHERE tenant_id=? AND nonce=? AND until_ms>?)")
        .bind(p.id,nonce,now+180000,t,job.family,job.object_id,t,nonce,Date.now()),
+     db.prepare(`INSERT INTO storage_dynamic_attempt_v1(tenant_id,family,object_id,provider_id,provider_revision,claim_token,wire_digest,wire_created_at_ms,wire_expires_at_ms)
+       SELECT ?,?,?,?,?,?,?,?,? WHERE changes()=1`).bind(t,job.family,job.object_id,p.id,p.revision,nonce,record.digest,record.createdAt,record.expiresAt),
      db.prepare(`INSERT INTO storage_dynamic_spend_v1(tenant_id,provider_id,attempted_at_ms,reserved_bytes) SELECT ?,?,?,? WHERE changes()=1
        ON CONFLICT(tenant_id,provider_id) DO UPDATE SET attempted_at_ms=excluded.attempted_at_ms,reserved_bytes=excluded.reserved_bytes`)
        .bind(t,p.id,Date.now(),size)
     ]);
-    return claim[0]?.success&&claim[0].meta.changes===1;
+    return claim.length===3&&claim.every(x=>x.success&&x.meta.changes===1);
    }
   });
   if(result.state==="verified"||result.state==="review_required"){
-   const ok=result.state==="verified";
-   await db.prepare("UPDATE storage_dynamic_outbox_v1 SET state=?,verified_key=?,record_json=CASE WHEN ?=1 THEN NULL ELSE record_json END WHERE tenant_id=? AND family=? AND object_id=? AND state='dispatching' AND claim_token=?")
-    .bind(result.state,ok?result.key:null,ok?1:0,t,job.family,job.object_id,nonce).run();
+   const ok=result.state==="verified"&&result.key===storageRecordObjectKey(record);
+   await db.prepare(`UPDATE storage_dynamic_outbox_v1 SET state=?,verified_key=?,record_json=CASE WHEN ?=1 THEN NULL ELSE record_json END
+     WHERE tenant_id=? AND family=? AND object_id=? AND state='dispatching' AND claim_token=?
+     AND EXISTS(SELECT 1 FROM storage_dynamic_attempt_v1 a WHERE a.tenant_id=? AND a.family=? AND a.object_id=? AND a.claim_token=? AND a.provider_id=?)`)
+    .bind(ok?"verified":"review_required",ok?result.key:null,ok?1:0,t,job.family,job.object_id,nonce,t,job.family,job.object_id,nonce,result.id).run();
   }else{
    await db.prepare("UPDATE storage_dynamic_outbox_v1 SET next_ms=? WHERE tenant_id=? AND family=? AND object_id=? AND state='pending'").bind(now+60000,t,job.family,job.object_id).run();
   }
@@ -353,4 +358,66 @@ export async function enqueueDynamicBinary(env:DynamicStorageEnv,family:"backup"
   const prior=await db.prepare("SELECT digest FROM storage_dynamic_group_v1 WHERE tenant_id=? AND family=? AND object_id=?").bind(t,family,id).first<string>("digest");
   if(prior!==whole)throw Error("Storage queue full or fragment conflict");
  }
+}
+
+type DurableStorageAttempt={
+ state:string; provider_id:string; provider_revision:string; claim_token:string; record_json:string|null;
+ wire_digest:string; wire_created_at_ms:number; wire_expires_at_ms:number;
+};
+async function pinnedStorageAttempt(env:DynamicStorageEnv,family:DynamicFamily,id:string){
+ const db=env.STORAGE_DYNAMIC_OUTBOX;
+ if(!db||!dynamicProducerEnabled(env)||!member(dynamicFamilies,family)||typeof id!=="string"||
+    !/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(id))return null;
+ const tenant=await installationTenant(env);
+ await ensureOutbox(db,tenant);
+ const row=await db.prepare(`SELECT o.state,o.record_json,a.provider_id,a.provider_revision,a.claim_token,a.wire_digest,
+     a.wire_created_at_ms,a.wire_expires_at_ms
+   FROM storage_dynamic_outbox_v1 o JOIN storage_dynamic_attempt_v1 a USING(tenant_id,family,object_id)
+   WHERE o.tenant_id=? AND o.family=? AND o.object_id=? AND o.claim_token=a.claim_token AND o.provider_id=a.provider_id`)
+  .bind(tenant,family,id).first<DurableStorageAttempt>();
+ if(!row||!uuid(row.provider_id)||!uuid(row.provider_revision)||!uuid(row.claim_token)||
+    !/^[a-f0-9]{64}$/.test(row.wire_digest)||!safeSize(row.wire_created_at_ms)||!safeSize(row.wire_expires_at_ms))return null;
+ const locator:StorageRecordLocator={tenant,family:wireFamily(family),id,digest:row.wire_digest,
+  createdAt:row.wire_created_at_ms,expiresAt:row.wire_expires_at_ms};
+ return {db,row,tenant,locator};
+}
+
+/** Server-only verified delivery locator. Absent for unpinned historical rows. */
+export async function verifiedDynamicStorageLocator(env:DynamicStorageEnv,family:DynamicFamily,id:string){
+ const pinned=await pinnedStorageAttempt(env,family,id);
+ if(pinned?.row.state!=="verified")return null;
+ return {providerId:pinned.row.provider_id,providerRevision:pinned.row.provider_revision,locator:pinned.locator};
+}
+
+/**
+ * Explicit single-record reconciliation; no scheduler or public action invokes it.
+ * Once dispatch may have started, only exact positive readback can settle it;
+ * unavailable, missing, disabled, moved or changed destinations remain held.
+ */
+export async function reconcileDynamicStorageAttempt(env:DynamicStorageEnv,family:DynamicFamily,id:string,fetcher:typeof fetch=fetch){
+ const pinned=await pinnedStorageAttempt(env,family,id);
+ if(!pinned)return "not_pinned" as const;
+ const {db,row,tenant,locator}=pinned;
+ if(row.state==="verified")return "verified" as const;
+ if(row.state!=="review_required"||!row.record_json)return "held" as const;
+ let expected:StorageRecord;
+ try{expected=JSON.parse(row.record_json);}
+ catch{return "held" as const;}
+ if(!obj(expected)||Object.entries(locator).some(([k,v])=>expected[k as keyof StorageRecord]!==v)||typeof expected.wire!=="string")return "held" as const;
+ const current=await config(env,tenant);
+ const profile=current.value.providers.find(p=>p.id===row.provider_id&&p.enabled&&p.revision===row.provider_revision&&allowed[p.kind]?.includes(family));
+ if(!profile)return "held" as const;
+ try{
+  const {adapter}=await connect(env,tenant,profile,await readBox(env,tenant,profile),fetcher);
+  const actual=await adapter.readVerified(locator);
+  if(!actual||actual.wire!==expected.wire)return "held" as const;
+ }catch{return "held" as const;}
+ if((await config(env,tenant)).raw!==current.raw)return "held" as const;
+ const result=await db.prepare(`UPDATE storage_dynamic_outbox_v1 SET state='verified',verified_key=?,record_json=NULL
+   WHERE tenant_id=? AND family=? AND object_id=? AND state='review_required' AND provider_id=? AND claim_token=?
+   AND record_json=? AND EXISTS(SELECT 1 FROM storage_dynamic_attempt_v1 a WHERE
+    a.tenant_id=? AND a.family=? AND a.object_id=? AND a.provider_id=? AND a.provider_revision=? AND a.claim_token=? AND a.wire_digest=?)`)
+  .bind(storageRecordObjectKey(locator),tenant,family,id,row.provider_id,row.claim_token,row.record_json,
+    tenant,family,id,row.provider_id,row.provider_revision,row.claim_token,row.wire_digest).run();
+ return result.success&&result.meta.changes===1?"verified" as const:"held" as const;
 }

@@ -4,7 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import { build } from "esbuild";
 const {outputFiles}=await build({stdin:{resolveDir:process.cwd(),contents:`export * from './app/lib/storage-dynamic.server.ts'; export { quotaPressure } from './app/lib/resource-quota-display.ts'; export { hashPassword } from './app/lib/auth.server.ts';`},platform:"node",format:"esm",bundle:true,write:false});
 const m=await import("data:text/javascript;base64,"+Buffer.from(outputFiles[0].text).toString("base64"));
-const {validDynamicQuota,canRouteDynamicQuota,dynamicStorageAction,enqueueDynamicStorage,enqueueDynamicBinary,drainDynamicStorage,loadDynamicStorage,deliverDynamic,hashPassword}=m;
+const {validDynamicQuota,canRouteDynamicQuota,dynamicStorageAction,enqueueDynamicStorage,enqueueDynamicBinary,drainDynamicStorage,loadDynamicStorage,deliverDynamic,hashPassword,reconcileDynamicStorageAttempt,verifiedDynamicStorageLocator}=m;
 for(const [used,limit,expected] of [[0,100,0],[69,100,0],[70,100,70],[84,100,70],[85,100,85],[94,100,85],[95,100,95],[125,100,95],[null,100,null],[1,null,null],[-1,100,null],[1,0,null],[1.5,100,null],[Number.MAX_SAFE_INTEGER,Number.MAX_SAFE_INTEGER,95]])assert.equal(m.quotaPressure(used,limit),expected);
 const now=Date.now();
 const meter={usedBytes:40,limitBytes:100,checkedAtMs:now,zeroOverage:true,metrics:[]};
@@ -43,7 +43,7 @@ function d1(db,bytes=3000000){
  function statement(sql,args=[]){return {bind(...a){return statement(sql,a)},async first(k){const row=db.prepare(sql).get(...args);return k?row?.[k]??null:row??null},async all(){return {success:true,results:db.prepare(sql).all(...args),meta:{size_after:bytes}}},async run(){const r=db.prepare(sql).run(...args);return {success:true,meta:{changes:r.changes}}}}}
  return{prepare:statement,async batch(xs){db.exec("BEGIN");try{const out=[];for(const x of xs)out.push(await x.run());db.exec("COMMIT");return out;}catch(e){db.exec("ROLLBACK");throw e;}}};
 }
-function fixture(tenant){
+function fixture(tenant,withLedger=true){
  const db=new DatabaseSync(":memory:"),box=new DatabaseSync(":memory:");
  db.exec(`CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT,updated_at TEXT);
  CREATE TABLE staff(id INTEGER PRIMARY KEY,is_active INTEGER,role TEXT); INSERT INTO staff VALUES(1,1,'admin');
@@ -55,6 +55,7 @@ function fixture(tenant){
  db.prepare("INSERT INTO tenant_installation_state VALUES (?)").run(tenant);
  db.prepare("INSERT INTO staff_auth VALUES(1,?,?,?)").run(cred.passwordHash,cred.passwordSalt,cred.iterations);
  box.exec(readFileSync("migrations/2026-12-18-dynamic-storage-outbox.sql","utf8"));
+ if(withLedger)box.exec(readFileSync("migrations/2026-12-19-dynamic-storage-attempts.sql","utf8"));
  box.prepare("INSERT INTO storage_dynamic_installation_v1 VALUES (?)").run(tenant);
  const env={DB:d1(db),PAYMENT_POLICY_DB:{},PAYMENT_POLICY_TENANT_ID:tenant,PAYMENT_POLICY_MODE:"central_managed",STORAGE_VAULT_ROOT_KEY:"09".repeat(32),STORAGE_DYNAMIC_ROUTING_ENABLED:"1",STORAGE_DYNAMIC_OUTBOX:d1(box)};
  return {env,db,box};
@@ -68,7 +69,8 @@ const provisioning=(tenant)=>[
 a.env.STORAGE_DYNAMIC_ADMISSIONS_JSON=JSON.stringify(provisioning("tenant-a"));
 b.env.STORAGE_DYNAMIC_ADMISSIONS_JSON=JSON.stringify(provisioning("tenant-b"));
 const stored=new Map(),puts=[];
-let constrained=false,ambiguous=false;
+let constrained=false,ambiguous=false,hiddenUpload=null;
+const objectReads=[];
 async function provider(url,opts={}){
  const u=new URL(url);
  assert.equal(opts.redirect,"error");
@@ -81,7 +83,8 @@ async function provider(url,opts={}){
  const bucket=u.pathname.split("/")[7];
  assert.ok(["first-bucket","backup-bucket"].includes(bucket),u.pathname);
  if(!u.pathname.includes("/objects/"))return Response.json({success:true,result:{name:bucket}});
- if(opts.method==="PUT"){puts.push(u.pathname);if(ambiguous)throw Error("lost remote write");stored.set(u.pathname,opts.body);return Response.json({success:true,result:{}});}
+ if(opts.method==="PUT"){puts.push(u.pathname);if(ambiguous){hiddenUpload={key:u.pathname,wire:opts.body};throw Error("lost remote write");}stored.set(u.pathname,opts.body);return Response.json({success:true,result:{}});}
+ objectReads.push(u.pathname);
  const str=stored.get(u.pathname);
  return str===undefined?new Response(null,{status:404}):new Response(str);
 }
@@ -115,6 +118,13 @@ assert.equal(puts.length,1);
 assert.match(puts[0],/backup-bucket.*tenant-a/);
 assert.equal(a.box.prepare("SELECT state FROM storage_dynamic_outbox_v1").get().state,"verified");
 assert.equal(a.box.prepare("SELECT record_json FROM storage_dynamic_outbox_v1").get().record_json,null);
+const verified=await verifiedDynamicStorageLocator(a.env,"backup","event1");
+assert.equal(verified.locator.id,"event1");
+assert.equal(verified.locator.tenant,"tenant-a");
+assert.equal(Object.hasOwn(verified.locator,"wire"),false);
+assert.match(verified.locator.digest,/^[a-f0-9]{64}$/);
+assert.equal(verified.providerId,providerIds[1]);
+assert.equal(await verifiedDynamicStorageLocator(b.env,"backup","event1"),null);
 await enqueueDynamicStorage(a.env,"backup","event2","uncertain delivery");
 ambiguous=true;
 await new Promise(r=>setTimeout(r,5));
@@ -122,6 +132,42 @@ await drainDynamicStorage(a.env,provider);
 assert.equal(a.box.prepare("SELECT state FROM storage_dynamic_outbox_v1 WHERE object_id='event2'").get().state,"review_required");
 assert.equal(puts.length,2);
 await drainDynamicStorage(a.env,provider);
+assert.equal(puts.length,2);
+assert.equal(await verifiedDynamicStorageLocator(a.env,"backup","event2"),null);
+assert.equal(await reconcileDynamicStorageAttempt(b.env,"backup","event2",provider),"not_pinned");
+const held=a.box.prepare("SELECT record_json,provider_id FROM storage_dynamic_outbox_v1 WHERE object_id='event2'").get();
+const pin=a.box.prepare("SELECT * FROM storage_dynamic_attempt_v1 WHERE object_id='event2'").get();
+assert.equal(pin.wire_digest,JSON.parse(held.record_json).digest);
+assert.equal(pin.provider_id,held.provider_id);
+assert.equal(await reconcileDynamicStorageAttempt(a.env,"backup","event2",provider),"held","cache or missing response is not a safe retry signal");
+assert.deepEqual(objectReads.slice(-1),[hiddenUpload.key]);
+stored.set(hiddenUpload.key,"incorrect remote contents");
+assert.equal(await reconcileDynamicStorageAttempt(a.env,"backup","event2",provider),"held");
+assert.equal(a.box.prepare("SELECT record_json FROM storage_dynamic_outbox_v1 WHERE object_id='event2'").get().record_json,held.record_json);
+const oldCfg=a.db.prepare("SELECT value FROM settings").get().value;
+const cfg=JSON.parse(oldCfg);
+cfg.providers.find(p=>p.id===pin.provider_id).revision="77777777-7777-4777-8777-777777777777";
+a.db.prepare("UPDATE settings SET value=?").run(JSON.stringify(cfg));
+stored.set(hiddenUpload.key,hiddenUpload.wire);
+const readsBeforeRotation=objectReads.length;
+assert.equal(await reconcileDynamicStorageAttempt(a.env,"backup","event2",provider),"held","rotated/moved profile does not prove old destination");
+assert.equal(objectReads.length,readsBeforeRotation);
+a.db.prepare("UPDATE settings SET value=?").run(oldCfg);
+const resolutions=await Promise.all([
+ reconcileDynamicStorageAttempt(a.env,"backup","event2",provider),
+ reconcileDynamicStorageAttempt(a.env,"backup","event2",provider),
+]);
+assert.ok(resolutions.includes("verified"));
+assert.equal(await reconcileDynamicStorageAttempt(a.env,"backup","event2",provider),"verified");
+assert.equal((await verifiedDynamicStorageLocator(a.env,"backup","event2")).locator.digest,pin.wire_digest);
+assert.equal(a.box.prepare("SELECT record_json FROM storage_dynamic_outbox_v1 WHERE object_id='event2'").get().record_json,null);
+assert.equal(puts.length,2,"reconciliation never sends again or fails over");
+const beforeMigration=fixture("tenant-a",false);
+beforeMigration.env.STORAGE_DYNAMIC_ADMISSIONS_JSON=a.env.STORAGE_DYNAMIC_ADMISSIONS_JSON;
+beforeMigration.db.prepare("INSERT INTO settings VALUES(?,?,?)").run("storage.dynamic.v1.tenant-a",oldCfg,new Date().toISOString());
+await enqueueDynamicStorage(beforeMigration.env,"backup","migration-gate","do not send before ledger");
+await assert.rejects(()=>drainDynamicStorage(beforeMigration.env,provider),/storage_dynamic_attempt_v1/);
+assert.equal(beforeMigration.box.prepare("SELECT state FROM storage_dynamic_outbox_v1").get().state,"pending","missing ledger rolls back the entire claim");
 assert.equal(puts.length,2);
 const by=new Uint8Array(32_000).fill(6);
 await enqueueDynamicBinary(a.env,"backup","testgroup",by,"application/octet-stream");

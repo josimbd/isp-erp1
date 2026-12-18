@@ -65,12 +65,12 @@ const jsonRequest=async(fetcher,url,init={},missing=false)=>readJson(await reque
 function checkProfile(p,tenant){
  if(!obj(p)||!segment(tenant,64)||!uuid(p.id)||!Object.hasOwn(allow,p.kind))fail("profile");
 }
-function objectKey(r){return "erp-v1/"+r.tenant+"/"+r.family+"/"+r.id+"/"+r.digest+".json"}
+export function storageRecordObjectKey(r){return "erp-v1/"+r.tenant+"/"+r.family+"/"+r.id+"/"+r.digest+".json"}
 function validateLocator(r,tenant,kind){
  if(!obj(r)||r.tenant!==tenant||!allow[kind].includes(r.family)||!segment(r.id,128)||
     typeof r.digest!=="string"||! /^[a-f0-9]{64}$/.test(r.digest))fail("record");
  if(!Number.isSafeInteger(r.createdAt)||r.createdAt<0||r.expiresAt!==retentionExpiry(r.family,r.createdAt))fail("retention");
- return objectKey(r);
+ return storageRecordObjectKey(r);
 }
 async function validateRecord(r,tenant,kind){
  const key=validateLocator(r,tenant,kind);
