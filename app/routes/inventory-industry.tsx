@@ -8,8 +8,8 @@ import {useState} from 'react';
 import '../components/expired-portal.css';
 
 export async function loader({context,request}:LoaderFunctionArgs){
- const env=context.cloudflare.env as AuthEnv,{tenant}=await crmAccess(env,request);
- const catalog=await entitledIndustryCatalog(env,tenant,new URL(request.url).searchParams.get('industry'));
+ const env=context.cloudflare.env as AuthEnv,{tenant,actor}=await crmAccess(env,request);
+ const catalog=await entitledIndustryCatalog(env,tenant,new URL(request.url).searchParams.get('industry'),actor);
  if(!catalog)throw new Response(null,{status:404,headers:crmHeaders});
  const selection=new URL(request.url).searchParams.get('industry');
  const products=catalog.preset?await readPresetProducts(env.DB,tenant,selection??catalog.code):null;
@@ -23,7 +23,7 @@ export async function action({context,request}:ActionFunctionArgs){
  const form=await request.formData(),intent=form.get('intent');
  if(intent==='import-defaults'||intent==='import-products'||intent==='edit-product'||intent==='import-price-sheet'){
    const selection=new URL(request.url).searchParams.get('industry');
-   const catalog=await entitledIndustryCatalog(env,tenant,selection);
+   const catalog=await entitledIndustryCatalog(env,tenant,selection,actor);
    if(!catalog?.preset||catalog.blank)throw new Response(null,{status:404,headers:crmHeaders});
    const code=selection??catalog.code;
    if(intent==='import-products')return data(await importPresetProducts(env.DB,tenant,actor.staffId,code,catalog.preset,form),{headers:crmHeaders});
@@ -38,7 +38,7 @@ export async function action({context,request}:ActionFunctionArgs){
    return data(await importIndustryDefaults(env.DB,tenant,actor.staffId,code,catalog.preset),{headers:crmHeaders});
  }
  if(intent!=='sync')throw new Response(null,{status:400,headers:crmHeaders});
- const assignment=await entitledIndustryCatalog(env,tenant,null);
+ const assignment=await entitledIndustryCatalog(env,tenant,null,actor);
  if(!assignment)throw new Response(null,{status:404,headers:crmHeaders});
  const [saved]=await env.DB.batch([env.DB.prepare(`UPDATE inv_settings SET assigned_industry_code=?,revision=revision+1,updated_at=CURRENT_TIMESTAMP
    WHERE tenant_id=? AND assigned_industry_code IS NOT ?`).bind(assignment.code,tenant,assignment.code),

@@ -21,7 +21,7 @@ async function setupContext(env:AuthEnv,request:Request){
 
 export async function loader({context,request}:LoaderFunctionArgs){
  const env=context.cloudflare.env as AuthEnv,{actor,tenant,setup}=await setupContext(env,request);
- const industryAssigned=!!setup&&hasPermission(actor,"inventory.pos.manage")&&await hasIndustryAssignment(env,tenant).catch(()=>false);
+ const industryAssigned=!!setup&&hasPermission(actor,"inventory.pos.manage")&&await hasIndustryAssignment(env,tenant,actor).catch(()=>false);
  return data({setup,listTypes,catalog:setup?await readInventoryCatalog(env.DB,tenant):null,branding:setup&&hasPermission(actor,invoiceBrandPermission)?await readReceiptBranding(env.DB,tenant):undefined,industryAssigned},{headers});
 }
 
