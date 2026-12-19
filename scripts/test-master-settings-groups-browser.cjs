@@ -54,6 +54,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||"playwright");
    assert.deepEqual((await headings.allTextContents()).map(s=>s.slice(0,2)),["1.","2.","3.","4.","5.","6."]);
    assert.equal(await page.locator('a[href="/settings/software-subscription"]').count(),role==="owner"?1:0);
    assert.equal(await page.locator('a[href="/settings/mobile-presentation"],a[href="/modules/sms"]').count(),0);
+   assert.equal(await page.locator('a[href="/network/collector/ubuntu?view=inspector&controls=qa-receipt"]').count(),role==="owner"?1:0,"QA entry is owner-only");
    const setup=page.locator('a[href="/settings/payments/bkash-paybill-v14"]');
    assert.equal(await setup.count(),role==="tenant-off"?0:1);
    const search=page.locator('#master-settings-menu input[type="search"], #master-settings-menu input[type="text"]').first();

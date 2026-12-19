@@ -1,0 +1,12 @@
+[Unit]
+Description=Opt-in local development QA control socket
+[Socket]
+ListenStream=/run/jupiter-development-qa-control.sock
+SocketUser=jupiter-development-qa
+SocketGroup=jupiter-collector-node
+SocketMode=0660
+Accept=yes
+MaxConnections=1
+RemoveOnStop=yes
+[Install]
+WantedBy=sockets.target

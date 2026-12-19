@@ -1,0 +1,48 @@
+[Unit]
+Description=JupiterBD isolated development smoke QA (not release qualification)
+After=local-fs.target
+StartLimitIntervalSec=600
+StartLimitBurst=3
+
+[Service]
+Type=oneshot
+User=jupiter-development-qa
+Group=jupiter-development-qa
+StateDirectory=jupiter-development-qa
+StateDirectoryMode=0700
+RuntimeDirectory=jupiter-development-qa
+RuntimeDirectoryMode=0700
+UMask=0077
+ExecStart=/usr/bin/python3 -I -B /usr/local/lib/jupiter-development-qa/runner.py run-next
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateDevices=yes
+PrivateTmp=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+CapabilityBoundingSet=
+AmbientCapabilities=
+LockPersonality=yes
+RestrictSUIDSGID=yes
+ProtectKernelLogs=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+InaccessiblePaths=-/opt/jupiterbd -/etc/jupiter-oracle-deploy -/var/lib/jupiter-oracle-publish -/var/lib/jupiter-oracle-qa -/run/credentials -/run/docker.sock -/run/systemd/private -/run/dbus/system_bus_socket -/run/podman/podman.sock
+Nice=10
+CPUWeight=10
+IOWeight=25
+CPUQuota=60%
+MemoryHigh=160M
+MemoryMax=256M
+TasksMax=16
+LimitFSIZE=32M
+TimeoutStartSec=90
+
+# Retry an abnormal worker interruption, not a reported QA test failure.
+Restart=on-abnormal
+RestartSec=20s
+
+[Install]
+WantedBy=multi-user.target

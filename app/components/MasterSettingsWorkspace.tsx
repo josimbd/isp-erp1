@@ -73,6 +73,7 @@ export function MasterSettingsWorkspace({ menu, enabled, children }: {
     rows.push({href,parents:"",aliases,item:{key:"master:"+href,routeKey:null,icon:"link",label:label(title),visible:true,children:[]}});
   };
   add("/network/collector","Vendor MIB",shell?.vendorMib);
+  add("/network/collector/ubuntu?view=inspector&controls=qa-receipt","Development QA Evidence",shell?.platformOwner);
   add("/settings/payments/bkash-paybill-v14","bKash PayBill v1.4 Setup",tabs?.mfs,"/settings/payments",
     ["bKash PayBill Outbound API","bKash Pay Bill","বিকাশ পে বিল","বিকাশ পেবিল"]);
   add("/settings/payments?tab=mfs","MFS SMS",tabs?.mfs,"/settings/payments");
