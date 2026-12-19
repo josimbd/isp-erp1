@@ -40,7 +40,7 @@ export async function entitledIndustryCatalog(env:AuthEnv,tenant:string,requeste
      JOIN saas_tenants t ON t.tenant_id=a.tenant_id AND t.state='active'
      JOIN saas_licenses l ON l.tenant_id=a.tenant_id
      WHERE p.active=1 AND p.code NOT IN('ALL_ACCESS',?) AND l.starts_at_ms<=? AND (l.expires_at_ms IS NULL OR l.expires_at_ms>?)
-     ORDER BY p.title LIMIT 250`).bind(tenant,blankIndustryCode,now,now).all<{code:string;title:string}>()).results:[];
+     ORDER BY p.title LIMIT 250`).bind(tenant,blankIndustryCode,now,now).all<IndustryOption>()).results:[];
    if(!selected)return {code,options,preset:null,blank:false};
    // Re-check assignment in the same query as the data projection. A stale
    // selection (including one made before reassignment) grants no access.
