@@ -5,7 +5,7 @@ import {CollectorSetupGuide} from "./CollectorSetupGuide";
 import {useEffect,useRef,useState,type ReactNode} from "react";
 import {Link,useSearchParams} from "react-router";
 import {authenticateBrowserPasskey} from "../lib/passkey-browser";
-import {hostOperations,instanceProfiles,isCollectorWorkloadView,nodeServices,nodeServiceStates,reportedChrProcess,validAction,type NodeServiceState} from "../lib/collector-operations";
+import {hostOperations,instanceProfiles,isCollectorWorkloadView,nodeServices,nodeServiceStates,reportedChrProcess,reportedSelectedStorage,selectedStoragePressure,validAction,type NodeServiceState} from "../lib/collector-operations";
 import {useUiLanguage} from "../lib/use-ui-language";
 import {ArchiveRetentionFields} from "./ArchiveRetentionFields";
 import CollectorHostAlerts from "./CollectorHostAlerts";
@@ -159,8 +159,9 @@ export default function CollectorHosts({setup,backups,backupUnavailable,contextu
   useEffect(()=>{if(!install)return;const timer=window.setTimeout(()=>setInstall(null),Math.max(0,install.expiresAt-Date.now()));return()=>window.clearTimeout(timer)},[install]);
   useEffect(()=>{setNode("");setOp("");setTarget("");setInstall(null);setMessage("")},[scopeQuery]);
   const selected=board.data?.nodes.find(n=>n.id===node),metrics=parsed<Record<string,number>|null>(selected?.metrics,null);
-  const currentEvidence=selected?.online?parsed<{service_health?:Record<string,NodeServiceState>;workload_inventory?:unknown}|null>(selected.metrics,null):null;
+  const currentEvidence=selected?.online?parsed<{service_health?:Record<string,NodeServiceState>;workload_inventory?:unknown;selected_storage?:unknown}|null>(selected.metrics,null):null;
   const serviceEvidence=currentEvidence?.service_health;
+  const selectedStorage=reportedSelectedStorage(currentEvidence?.selected_storage);
   const chrProcess=serviceEvidence?.chr==="active"?reportedChrProcess(currentEvidence?.workload_inventory):null;
   const serviceState=(target:string)=>nodeServiceStates.find(state=>state===serviceEvidence?.[target])??"unknown";
   const serviceLabels:Record<NodeServiceState,string>={active:"Active",inactive:"Stopped",failed:"Failed",
@@ -178,7 +179,7 @@ export default function CollectorHosts({setup,backups,backupUnavailable,contextu
   };
   const serviceActions=["start","stop","restart"].filter(action=>caps.includes(action));
   const operations=hostOperations.filter(action=>action!=="deploy-now"&&!serviceActions.includes(action)&&caps.includes(action)&&targets(action).length>0);
-  const viewOperations=operations.filter(action=>view==="backups"?action.startsWith("vault-"):view==="retention"?["rotate-logs","clean-cache"].includes(action):view==="inspector"?["ping","traceroute","port-check"].includes(action):view==="nodes"?action.startsWith("instance-"):false);
+  const viewOperations=operations.filter(action=>view==="backups"?action.startsWith("vault-"):view==="retention"?["rotate-logs","clean-cache"].includes(action):view==="inspector"?["ping","traceroute","port-check"].includes(action):view==="nodes"?action.startsWith("instance-"):view==="docker"?["instance-start","instance-stop"].includes(action):false);
   function href(next:CollectorView,controls?:string){const p=new URLSearchParams(search);p.set("view",next);p.delete("controls");if(controls)p.set("controls",controls);return "?"+p}
   async function mutate(body:Record<string,unknown>){
     if(locked.current)return;locked.current=true;setBusy(true);setMessage("");
@@ -242,10 +243,11 @@ export default function CollectorHosts({setup,backups,backupUnavailable,contextu
   }
   const hostSelector=<label className="cw-field" data-field-key="collector-selected-node">{t("Host")}
     <select value={node} onChange={e=>{setNode(e.target.value);setOp("");setTarget("")}}><option value="">{t("Select host")}</option>{enabledNodes.map(n=><option key={n.id} value={n.id}>{n.name}</option>)}</select></label>;
-  const maintenance=selected&&!!selected.online&&viewOperations.length>0?<form className="cw-form" data-section-key="collector-maintenance" onSubmit={e=>{e.preventDefault();void perform(op,node,target)}}>
+  const canSubmitMaintenance=!!selected?.online&&!busy&&viewOperations.some(action=>action===op)&&validAction(op,target)&&targets(op).some(item=>item.id===target);
+  const maintenance=selected&&!!selected.online&&viewOperations.length>0?<form className="cw-form" data-section-key="collector-maintenance" onSubmit={e=>{e.preventDefault();if(canSubmitMaintenance)void perform(op,node,target)}}>
     <label className="cw-field">{t("Operation")}<select required value={viewOperations.includes(op as typeof viewOperations[number])?op:""} onChange={e=>{setOp(e.target.value);setTarget(targets(e.target.value)[0]?.id??"")}}><option value="">{t("Select action")}</option>{viewOperations.map(action=><option key={action} value={action}>{t(action)}</option>)}</select></label>
     <label className="cw-field">{t("Target")}<select required value={target} onChange={e=>setTarget(e.target.value)}><option value="">{t("Select target")}</option>{targets(op).map(d=><option key={d.id} value={d.id}>{d.name}</option>)}</select></label>
-    <button className="cw-primary" disabled={busy||!viewOperations.some(a=>a===op)||!validAction(op,target)}>{t("Verify passkey and run")}</button>
+    <button className="cw-primary" disabled={!canSubmitMaintenance}>{t("Verify passkey and run")}</button>
   </form>:selected&&!selected.online?<p className="cw-note">{t("This host has no current heartbeat. Remote controls become available when it reconnects.")}</p>:null;
   const actions=(board.data?.actions??[]).filter(a=>!node||a.node_id===node);
   return <main className="collector-workspace" data-section-key="ubuntu-collector">
@@ -308,7 +310,10 @@ export default function CollectorHosts({setup,backups,backupUnavailable,contextu
             <button className="cw-primary" disabled={busy}>{t("Save node preferences")}</button>
           </form></section>}
         {board.data&&<section className="cw-panel" data-section-key="collector-node-services"><h3>{t("Host health & services")}</h3>{hostSelector}
-          {selected&&<><p className="cw-note">{t(selected.online?"Online":selected.last_seen_at?"Offline":"Awaiting heartbeat")} · {stamp(selected.last_seen_at)}</p>{selected.os_name&&<p>{selected.os_name} {selected.os_version}</p>}<dl className="cw-health">{[["CPU","cpu_percent"],["RAM","ram_percent"],["Root disk","disk_percent"],["Uptime (seconds)","uptime_seconds"]].map(([label,key])=><div key={key}><dt>{t(label)}</dt><dd>{metrics&&Number.isFinite(metrics[key])?metrics[key].toLocaleString()+(key.endsWith("percent")?"%":""):t("Unavailable")}</dd></div>)}</dl>
+          {selected&&<><p className="cw-note">{t(selected.online?"Online":selected.last_seen_at?"Offline":"Awaiting heartbeat")} · {stamp(selected.last_seen_at)}</p>{selected.os_name&&<p>{selected.os_name} {selected.os_version}</p>}<dl className="cw-health">{[["CPU","cpu_percent"],["RAM","ram_percent"],["Root disk","disk_percent"],["Uptime (seconds)","uptime_seconds"]].map(([label,key])=><div key={key}><dt>{t(label)}</dt><dd>{metrics&&Number.isFinite(metrics[key])?metrics[key].toLocaleString()+(key.endsWith("percent")?"%":""):t("Unavailable")}</dd></div>)}</dl><p className="cw-note" data-field-key="collector-selected-storage">{t("Selected storage")}: {selectedStorage
+              ?<>{new Intl.NumberFormat().format(selectedStorage.used_bytes)} / {new Intl.NumberFormat().format(selectedStorage.total_bytes)} {t("bytes used")} · {t({cap:"90% cap reached",warning:"Above 85% warning threshold",normal:"Below warning threshold"}[selectedStoragePressure(selectedStorage.used_bytes,selectedStorage.total_bytes)])}
+              {selectedStorage.cleanup&&<> · {t("Recent cleanup reported")}: {selectedStorage.cleanup.removed_files} {t("managed log files")}</>}</>
+              :t("Not reported")}</p>
             {nodeServices.filter(service=>installed.includes(service)).map(service=><fieldset className="cw-service" key={service}><legend>{t({chr:"MikroTik CHR",collector:"Ubuntu collector service","messaging-bridge":"WhatsApp / SMS bridge"}[service])}</legend>
               <span className="cw-pill" data-field-key={`collector-service-state-${service}`} data-state={serviceState(service)==="active"?"online":"pending"}>{t(serviceLabels[serviceState(service)])}</span>
               {service==="chr"&&<p className="cw-note">{t("Service status only. Guest login and hardware acceleration are not verified here.")}</p>}
@@ -340,6 +345,7 @@ export default function CollectorHosts({setup,backups,backupUnavailable,contextu
         <p className="cw-note">{t(view==="vms"
           ?"A host service heartbeat does not verify guest login, hardware acceleration, VM inventory or hypervisor availability."
           :"A reported template does not prove a container exists or is running. Docker inventory is not available through this Collector view.")}</p>
+        {view==="docker"&&selected&&maintenance&&<><p className="cw-note">{t("Start or stop an existing approved slot through the passkey-protected queue. A queued request does not prove the container is running.")}</p>{maintenance}</>}
         {!hiddenMenuPaths.includes("/settings/server-console")&&<p><Link data-menu-key={"collector-workload-console-"+view} to="/settings/server-console">{t("Open Server Web Console settings")}</Link></p>}
         <p className="cw-note">{t("Console access and modules are verified independently for each configured destination. This link does not sign you in or attest any workload.")}</p>
       </section>}

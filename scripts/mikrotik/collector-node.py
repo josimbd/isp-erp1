@@ -410,6 +410,64 @@ def observed_chr_workload(policy, service_health, proc_root=Path("/proc")):
         return None
 
 
+def observed_portable_storage(policy):
+    """Read only the bound, root-owned launcher projection; no path or cleanup authority is sent."""
+    import stat
+    from datetime import datetime
+    ident = policy.get("portable_health_installation")
+    if type(ident) is not str or not re.fullmatch(r"[a-f0-9]{32}", ident):
+        return None
+    fds = []
+    def take(path, directory, parent=None):
+        flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK
+        if directory:
+            flags |= os.O_DIRECTORY
+        fd = os.open(path, flags, dir_fd=parent)
+        fds.append(fd)
+        attributes = os.fstat(fd)
+        if attributes.st_uid != 0 or attributes.st_mode & 0o022 or (
+            directory and not stat.S_ISDIR(attributes.st_mode)
+        ) or (not directory and (not stat.S_ISREG(attributes.st_mode)
+                                 or attributes.st_nlink != 1 or not 0 < attributes.st_size <= 4096)):
+            raise ValueError("Untrusted portable storage projection")
+        return fd
+    try:
+        root = take("/run/erp-portable-health", True)
+        installation = take(ident, True, root)
+        fd = take("collector-health.json", False, installation)
+        raw = os.pread(fd, 4097, 0)
+        if len(raw) > 4096:
+            return None
+        data = json.loads(raw)
+        if (type(data) is not dict or set(data) - {"schema","installationRef","observedAt","storage","cleanup"}
+                or type(data.get("schema")) is not int or data["schema"] != 1 or data.get("installationRef") != ident):
+            return None
+        stamp = data.get("observedAt")
+        if type(stamp) is not str or not re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?Z", stamp):
+            return None
+        observed = int(datetime.fromisoformat(stamp[:-1] + "+00:00").timestamp() * 1000)
+        if not 0 <= time.time_ns() // 1_000_000 - observed <= 125_000:
+            return None
+        storage = data.get("storage")
+        if type(storage) is not dict or set(storage) != {"role","total_bytes","used_bytes"} or storage["role"] != "selected":
+            return None
+        used, total = storage["used_bytes"], storage["total_bytes"]
+        if type(used) is not int or type(total) is not int or not 0 <= used <= total < 2**53 or total == 0:
+            return None
+        report = {"observed_at_ms":observed,"total_bytes":total,"used_bytes":used}
+        cleanup = data.get("cleanup")
+        if (type(cleanup) is dict and set(cleanup) == {"receipt","removed_files"}
+                and type(cleanup["receipt"]) is str and re.fullmatch(r"[a-f0-9]{64}", cleanup["receipt"])
+                and type(cleanup["removed_files"]) is int and 1 <= cleanup["removed_files"] <= 128):
+            report["cleanup"] = cleanup
+        return report
+    except (OSError, ValueError, TypeError, OverflowError):
+        return None
+    finally:
+        for fd in reversed(fds):
+            os.close(fd)
+
+
 def execute(job, policy, state):
     op,target=job["operation"],job["target"]
     if op not in available(policy):
@@ -535,8 +593,10 @@ def cycle(cfg,state):
             receipt.unlink()
     targets, service_health = observed_service_targets(policy)
     workloads=observed_chr_workload(policy,service_health)
+    storage=observed_portable_storage(policy)
     job=submit({"op":"poll","capabilities":available(policy),"targets":targets,"service_health":service_health,
-                **({"workload_inventory":workloads} if workloads else {}),**host_observation(),"version":agent_version()}).get("job")
+                **({"workload_inventory":workloads} if workloads else {}),
+                **({"selected_storage":storage} if storage else {}),**host_observation(),"version":agent_version()}).get("job")
     if not job:
         return
     if job["expires_ms"]<=int(time.time()*1000):

@@ -220,6 +220,18 @@ async function call(fn, body, bearer, otherHeaders = {}) {
   const storedHealth=JSON.parse(sql.prepare("SELECT metrics FROM collector_hosts WHERE name=? AND tenant_id=?").get("Node A", tenant).metrics);
   assert.deepEqual(storedHealth.service_health,{collector:"active"});
   assert.equal(storedHealth.workload_inventory,undefined);
+  const storagePoll=async wire=>{
+    sql.exec("UPDATE collector_hosts SET last_seen_at=datetime('now','-5 minutes')");
+    const response=await machine({op:"poll",capabilities:["ping"],selected_storage:wire});
+    assert.equal(response.status,200);
+    return JSON.parse(sql.prepare("SELECT metrics FROM collector_hosts WHERE name=? AND tenant_id=?").get("Node A",tenant).metrics).selected_storage;
+  };
+  const storage={observed_at_ms:Date.now()-10,total_bytes:100,used_bytes:90,cleanup:{receipt:"a".repeat(64),removed_files:3}};
+  assert.deepEqual(await storagePoll({...storage,raw_path:"not persisted"}),storage);
+  assert.equal(await storagePoll({...storage,observed_at_ms:Date.now()-126000}),undefined);
+  assert.equal(await storagePoll({...storage,used_bytes:101}),undefined);
+  assert.deepEqual(await storagePoll({...storage,cleanup:{receipt:"invalid",removed_files:2}}),{
+    observed_at_ms:storage.observed_at_ms,total_bytes:100,used_bytes:90});
   const workloadPoll=async (targets,chr,workload_inventory)=>{
     sql.exec("UPDATE collector_hosts SET last_seen_at=datetime('now','-5 minutes')");
     const response=await machine({op:"poll",capabilities:["restart","ping"],targets,service_health:{chr},workload_inventory});
