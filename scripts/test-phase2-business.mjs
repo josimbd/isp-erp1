@@ -178,6 +178,7 @@ const masterSettings=load("app/routes/settings.master.tsx",{
  "../lib/master-settings-access.server":masterSettingsAccess,
  "../lib/commercial-license-registry.server":{canManageLicenses:async()=>{throw Error("Restricted staff must not load the registry")}},
  "../lib/login-location.server":{loginLocationRequired:async()=>{throw Error("Do not read global settings for restricted staff")}},
+ "../lib/enterprise-inventory.server":{inventorySetupAccess:()=>{throw Error("Restricted staff must not check inventory setup access")},readInventorySetup:()=>{throw Error("Restricted staff must not read inventory setup")}},
  "react":{},"react/jsx-runtime":{},"react-router":{},
  "../lib/payment-settings-access.server":{settingsTabAccess:async()=>({payments:false,mfs:false,roles:false,settlements:false})},
  "../lib/invoice-presentation":{invoiceBrandPermission:"settings.invoice_brand.manage"},
@@ -190,6 +191,7 @@ try {
  const result=await masterSettings.loader({request,context:{cloudflare:{env:{DB:wrap(oldDb)}}}});
  assert.equal(result.sections.length,8);assert.equal(result.canPostJournal,false);
  assert.equal(result.loginLocationRequired,null);assert.equal(result.canManageLicenses,false);
+ assert.equal(result.showInventorySetup,false);
  assert.equal(result.sections.find(x=>x.to==="/settings/customizer").show,false);
  assert.equal(result.sections.find(x=>x.to==="/modules/settings").show,true);
 } finally {oldDb.close();}
