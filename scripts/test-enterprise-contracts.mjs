@@ -207,8 +207,22 @@ function loadRbacRoute(file,modules){
  return route;
 }
 const auth={'../lib/auth.server':{hasPermission,isSameOrigin:()=>true,getStaffSession:async()=>actor}};
+// Keep the actual route policy and its deny response in the RBAC VM; only
+// installation identity and persisted settings are supplied by the fixture.
+let inventoryEnabled=true;
+const inventoryPolicyApi=loadRbacRoute('app/lib/inventory-usage-policy.server.ts',{
+ './installation-identity.server':{installationTenant:async()=> 'first'},
+ './inventory-workspace-scope.server':{},
+ './inventory-workspace-settings.server':{readInventoryWorkspaceSettings:async(_db,tenant)=>{
+   assert.equal(tenant,'first');
+   return {flags:{inventory:inventoryEnabled,industryCatalog:false}};
+ }},
+});
+const inventoryNavigationApi=loadRbacRoute('app/lib/inventory-navigation.ts',{});
+
 const profileId='aaaa0000-0000-0000-0000-000000000000';
 const crmRoute=loadRbacRoute('app/routes/inventory-customers.tsx',{...auth,
+ '../lib/inventory-usage-policy.server':inventoryPolicyApi,
  '../lib/inventory-crm.server':{crmHeaders:{},crmAccess:async()=>{if(!await assertAdmin())throw new Response(null,{status:403});return {tenant:'first',actor};},
    crmCustomer:async()=>({id:profileId,sms_consent:1,whatsapp_consent:1}),crmHistory:async()=>[],createCrmCustomer:async()=>{crmCreates++;return profileId;},updateCrmConsent:async()=>{consentOps++;}},
  '../lib/inventory-campaign.server':{campaignPreview:async()=>{campaignOps++;return {targets:[]};},sendCampaign:async()=>{campaignOps++;return {accepted:0};}},
@@ -227,8 +241,16 @@ actor.permissions.push('inventory.campaign.manage');
 assert.equal((await crmRoute.loader(args(crmPath))).body.allowed,true);
 await crmRoute.action(args(crmPath,{intent:'preview'}));
 assert.equal(campaignOps,1);
+inventoryEnabled=false;
+await assert.rejects(crmRoute.loader(args(crmPath)),{status:404});
+await assert.rejects(crmRoute.action(args(crmPath,{intent:'send'})),{status:404});
+assert.equal(campaignOps,1);
+inventoryEnabled=true;
+
 
 const setupRoute=loadRbacRoute('app/routes/settings.enterprise-control.tsx',{...auth,
+ '../lib/inventory-usage-policy.server':inventoryPolicyApi,
+ '../lib/inventory-navigation':inventoryNavigationApi,
  '../lib/inventory-industry.server':{hasIndustryAssignment:async()=>false},
  '../lib/use-ui-language':{},
  '../lib/master-settings-access.server':{tenantSettingsAdmin:assertAdmin},
