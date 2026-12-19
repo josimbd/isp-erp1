@@ -36,6 +36,7 @@ const studioImports = {
   './lib/master-settings-menu': { masterSettingsNavigation: unexpected },
   './lib/master-settings-groups': require('../app/lib/master-settings-groups.ts'),
   './lib/inventory-public-path': require('../app/lib/inventory-public-path.ts'),
+  './lib/inventory-navigation': require('../app/lib/inventory-navigation.ts'),
 };
 const isSmsFixtureImport = name => ['./lib/sms','../lib/sms','~/lib/sms'].includes(name);
 const output = ts.transpileModule(fs.readFileSync(path.resolve('app/root.tsx'), 'utf8'), {
@@ -202,7 +203,14 @@ let shellPath = '/billing/list', shellData;
 const localSearch = React.createElement('form', {method:'get',action:'/billing/list','aria-label':'Local billing search'},
   React.createElement('input',{name:'q',defaultValue:'local query'}),React.createElement('button',{type:'submit'},'Search billing'));
 const shell = {};
-const navigation=require('../app/lib/ui-navigation.ts');
+const navigation={};
+vm.runInNewContext(transpileFixture('app/lib/ui-navigation.ts'),{
+  exports:navigation,
+  require(name){
+    if(name==='./inventory-navigation.ts')return studioImports['./lib/inventory-navigation'];
+    throw new Error('Unexpected UI navigation dependency: '+name);
+  },
+});
 const shellNavigation={...navigation,navGroups:[]};
 vm.runInNewContext(output, {exports:shell,console,URL,Date,Response,Request,fetch:unexpected,
   require(name) {
@@ -737,6 +745,7 @@ void (async () => {
         hasPermission:(s,p)=>s.permissions.includes(p),
         isSameOrigin:r=>r.headers.get('Origin')==='https://erp.jupiterbd.net',
       };
+      if(name==='./inventory-navigation')return studioImports['./lib/inventory-navigation'];
       if(['./sidebar-menu','./sidebar-store.server','./ui-navigation','./ui-catalog','./bill-receive-design','./ui-contract'].includes(name))return {};
       if(name==='./list-layout.server'||name==='./ui-table.server')return new Proxy({},{get:()=>unexpected});
       throw Error('Unexpected import: '+name);

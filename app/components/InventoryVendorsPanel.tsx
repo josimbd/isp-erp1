@@ -5,10 +5,10 @@ import type {readVendorPurchaseFinance} from "../lib/inventory-vendor-finance.se
 import {useUiLanguage} from "../lib/use-ui-language";
 
 type Ledger=Awaited<ReturnType<typeof readVendorPurchaseFinance>>;
-type Props={base:string;vendors:InventoryVendor[];selected:InventoryVendor|null;search:string;status:"all"|"active"|"inactive";ledger:Ledger|null;ledgerReady:boolean;canFinance:boolean;message?:string};
+type Props={base:string;vendors:InventoryVendor[];selected:InventoryVendor|null;search:string;status:"all"|"active"|"inactive";ledger:Ledger|null;ledgerReady:boolean;canFinance:boolean;showLedger?:boolean;message?:string};
 const money=(n:number|null|undefined)=>n==null?"—":(n/100).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
 
-export function InventoryVendorsPanel({base,vendors,selected,search,status,ledger,ledgerReady,canFinance,message}:Props){
+export function InventoryVendorsPanel({base,vendors,selected,search,status,ledger,ledgerReady,canFinance,showLedger=true,message}:Props){
  const {t}=useUiLanguage();
  const filter=(search?"&q="+encodeURIComponent(search):"")+(status==="all"?"":"&status="+status);
  const target=base+filter+(selected?"&vendor="+encodeURIComponent(selected.id):"");
@@ -68,10 +68,10 @@ export function InventoryVendorsPanel({base,vendors,selected,search,status,ledge
          <button name="intent" value="vendor-edit">{t("Save changes")}</button>
        </Form>
      </details>
-     <h3>{t("Vendor ledger")} · BDT</h3>
+     {showLedger&&<><h3>{t("Vendor ledger")} · BDT</h3>
      {!canFinance?<p>{t("Finance permission is required to view balances and record payments.")}</p>:
       !ledgerReady?<p>{t("Vendor purchase linking has not been enabled on this installation.")}</p>:
-      ledger&&<VendorLedger ledger={ledger} target={target}/>}
+      ledger&&<VendorLedger ledger={ledger} target={target}/>}</>}
    </section>}
  </section>;
 }

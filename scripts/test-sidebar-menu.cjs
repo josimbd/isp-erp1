@@ -69,13 +69,21 @@ const item = (key, routeKey, children = [], visible = true) => ({
 const group = (children) => item("Settings", "modules-settings", children);
 const suite=defaultMenu().find(n=>n.children.some(c=>c.key==='inventory.stock-serials'));
 assert.ok(suite);
-const oldInventory=item(suite.key,'modules-inventory',[item('saved-pos','inventory-pos',[],false),item('old-purchase','modules-purchase')]);
+const oldInventory=item(suite.key,'modules-inventory',[item('saved-pos','inventory-pos',[],false),item('hidden-folder',null,[item('nested-catalog','inventory-industry')],false),item('old-purchase','modules-purchase')]);
 const adopted=inventorySuiteMenu([oldInventory],defaultMenu());
 const suiteNodes=menuNodes(adopted);
 assert.equal(suiteNodes.filter(n=>n.routeKey==='inventory-pos').length,1);
 assert.equal(suiteNodes.find(n=>n.key==='saved-pos').visible,false);
 assert.equal(suiteNodes.filter(n=>n.routeKey==='modules-inventory').length,1);
-assert.ok(suiteNodes.some(n=>n.routeKey==='inventory-customers'));
+assert.equal(destinations["inventory-customers"].path,"/inventory/customers");
+assert.equal(destinations["settings-enterprise-control"].path,"/settings/enterprise-control");
+assert.deepEqual(adopted[0].children.map(n=>n.label.en),[
+ "Overview & Stock","Fast POS","Industry Catalog (25)","Stock-In & Serials","Vendors & Suppliers","Inventory Settings",
+]);
+const visibleInventory=renderToStaticMarkup(React.createElement(MemoryRouter,{initialEntries:["/modules/inventory?tab=vendors"]},
+ React.createElement(PublishedMenu,{items:adopted,lang:"en"})));
+assert.match(visibleInventory,/aria-current="page"[^>]* href="\/modules\/inventory\?tab=vendors"/);
+assert.doesNotMatch(visibleInventory,/tab=pos|tab=catalog|Customers &amp; Campaigns/);
 assert.ok(isRetiredInventoryRoute('modules-purchase'));
 const one = item("one", route),
   two = item("two", route);

@@ -1,3 +1,4 @@
+import {inventoryPanels,inventoryPanelHref} from "./lib/inventory-navigation";
 import {hasStudioTables} from "./lib/ui-fields.server";
 import {StudioWorkspace} from "./components/StudioWorkspace";
 import {MasterSettingsWorkspace,isMasterSettingsLocation} from "./components/MasterSettingsWorkspace";
@@ -162,6 +163,24 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
   if(!suiteStatus.setup)hiddenEnterpriseRoutes.add("/settings/enterprise-control");
   if(!suiteStatus.crm)hiddenEnterpriseRoutes.add("/inventory/customers");
   if(!suiteStatus.vendors)hiddenEnterpriseRoutes.add("/inventory/vendors");
+  const inventoryAccess=isAdmin||hasPermission(session,"inventory.view");
+  const inventory=inventoryAccess?await import("./lib/inventory-workspace-settings.server")
+    .then(async m=>{
+      const tenant=await import("./lib/installation-identity.server").then(x=>x.installationTenant(env as AuthEnv));
+      return {tenant,flags:await m.readInventoryWorkspaceFlags(env.DB,tenant)};
+    }).catch(()=>null):null;
+  const inventoryFlags=inventory?.flags;
+  const settingsAllowed=isAdmin&&hasPermission(session,"inventory.manage")&&await tenantSettingsAdmin(env,session).catch(()=>false);
+  const catalogAvailable=!!inventory&&!!inventoryFlags?.inventory&&!!inventoryFlags.industryCatalog&&isAdmin&&
+    await import("./lib/inventory-industry.server").then(m=>m.hasIndustryAssignment(env as AuthEnv,inventory.tenant,session)).catch(()=>false);
+  for(const panel of inventoryPanels){
+    const allowed=!!inventoryFlags?.inventory&&(panel.id==="settings"?settingsAllowed:
+      panel.id==="catalog"?catalogAvailable:panel.id==="pos"?inventoryFlags.pos&&hasPermission(session,"inventory.pos.manage"):
+      panel.id==="vendors"?suiteStatus.vendors:inventoryAccess);
+    if(!allowed)hiddenEnterpriseRoutes.add(panel.policyPath);
+  }
+  if(!inventoryFlags?.inventory){hiddenEnterpriseRoutes.add("/inventory/items");hiddenEnterpriseRoutes.add("/inventory/customers");}
+
   const routePermission=(context as {routePermission?:(p:string,m:string)=>string|null}).routePermission;
   const menuSource=uiSnapshot||(snapshot?.revision===0?snapshot:null);
   const centralMenu=await centralControls(env).catch(()=>null);
@@ -322,7 +341,8 @@ export default function App() {
     if(href===inactivePendingClientsLink.to&&!(rootData?.sessionPermissions??[]).some(p=>p==="*"||p==="customers.view"))return false;
     if(href===clientMonitoringLink.to&&!canVisitClientMonitoring(rootData?.sessionRole,rootData?.sessionPermissions??[]))return false;
     const hidden = rootData && "hiddenMenuPaths" in rootData ? rootData.hiddenMenuPaths : undefined;
-    return !hidden?.includes(href) && !hidden?.includes(href.split(/[?#]/)[0]);
+    const panel=inventoryPanels.find(item=>inventoryPanelHref(item.id)===href);
+    return panel?!hidden?.includes(panel.policyPath):!hidden?.includes(href)&&!hidden?.includes(href.split(/[?#]/)[0]);
   };
   const hardwareVisible=(path:string)=>{if(!menuVisible(path))return false;if(path==="/network/collector/ubuntu")return !!(rootData&&"collectorOperator" in rootData&&rootData.collectorOperator);if(path==="/network/collector")return !!(rootData&&"vendorMib" in rootData&&rootData.vendorMib);if(["/customers/turbo-boost","/customer-retention"].includes(path))return !!(rootData&&"enterpriseRoutes" in rootData&&rootData.enterpriseRoutes?.includes(path));if(path==="/network/devices")return !!(rootData&&"devicesVisible" in rootData&&rootData.devicesVisible);const rights=hardwareRouteRights(path);return !rights.length||rights.some(r=>rootData&&"hardware" in rootData&&rootData.hardware?.includes(r));};
   const showNocLink=rootData&&"showNocDesk" in rootData&&rootData.showNocDesk&&menuVisible("/support/noc");

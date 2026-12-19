@@ -16,6 +16,12 @@ const load=(path,dependencies)=>{
  return exports;
 };
 let calls=[],vendorQueries=[],vendorLinks=true;
+const flags={inventory:true,pos:true,walkIn:true,vendorLinks:true,serialTracking:true,requireSerial:false,requireMac:false,ispOnly:false,industryCatalog:true,cameraScan:false,photoAutofill:false};
+const settings={revision:0,flags,rules:{warrantyMonths:0,lowStockThreshold:0,receiptFooter:''},categories:[],units:[],hiddenBranchIds:[],hiddenItemIds:[]};
+const policyFixture={inventoryPolicy:async env=>({tenant:env.tenant??'a',settings}),inventoryUnavailable:()=>new Response(null,{status:404}),inventoryItemAllowed:(_settings,item)=>!settings.hiddenItemIds.includes(item.id),inventorySerialRequirement:()=>false,inventoryOpeningRequiresStockIn:()=>false,inventoryProjectionPolicy:()=>({sql:' AND i.id NOT IN (SELECT value FROM json_each(?))',bindings:[JSON.stringify(settings.hiddenItemIds)]}),inventoryExclusionOptions:async()=>({branches:[],items:[]}),blockedByInventoryPolicy:()=>new Response(null,{status:409})};
+const nav=load('app/lib/inventory-navigation.ts',{});
+const policyMocks={'../lib/inventory-usage-policy.server':policyFixture,'../lib/inventory-navigation':nav,'../lib/inventory-workspace-settings.server':{inventoryWorkspaceSettingsAccess:async(env,actor)=>env.global&&actor.permissions.includes('inventory.manage')},'../components/InventoryWorkspaceSettingsPanel':{},'../components/InventoryLabelScanner':{InventoryLabelScanner:()=>null},'../lib/device-barcode':{},'../lib/customer-branch-scope.server':{}};
+
 const testActor={staffId:17,permissions:['inventory.view','inventory.manage','inventory.pos.manage']};
 const auth={getStaffSession:async env=>env.user,hasPermission:(user,permission)=>user.permissions.includes(permission),isSameOrigin:request=>request.headers.get('Origin')===new URL(request.url).origin};
 const env={user:testActor,global:true,tenant:'tenant-fixture',DB:{prepare:sql=>({
@@ -31,7 +37,7 @@ const fixtureRouter={...router,useActionData:()=>undefined,useLoaderData:()=>uiD
  useFetcher:()=>({}),Form:({children,...props})=>React.createElement('form',props,children),
  Link:({to,children,...props})=>React.createElement('a',{...props,href:to},children)};
 let PurchaseView;
-const route=load('app/routes/jos-inventory.tsx',{
+const route=load('app/routes/jos-inventory.tsx',{...policyMocks,
  'react/jsx-runtime':jsxRuntime,'react':React,'react-router':fixtureRouter,'../components/InventoryVendorsPanel':{},'../components/StudioTable':{StudioTable:({children})=>React.createElement('table',null,children)},'../components/UnifiedSearchBar':{UnifiedSearchBar:()=>null},'../lib/use-ui-language':{useUiLanguage:()=>({t:x=>x})},
  '../lib/auth.server':auth,'../lib/inventory-workspace-scope.server':scope,
  '../lib/installation-identity.server':{installationTenant:async env=>env.tenant},
@@ -49,13 +55,13 @@ const route=load('app/routes/jos-inventory.tsx',{
  },
  '../lib/inventory-products.server':{fixedProductField:value=>Math.round(Number(value)*100)},
  '../lib/inventory-manual-product.server':{createManualInventoryProduct:async(_db,target)=>{calls.push(target);return {created:true};}},
- '../lib/storage-routing-draft.server':{storageProviderKinds:['r2','oracle']},'../lib/storage-dynamic.server':{dynamicKinds:['r2','supabase']},
- './inventory-pos':{InventoryPosView:props=>React.createElement(PurchaseView,props),loader:async({request})=>({selected:new URL(request.url).searchParams.get('invoice')?{id:9,kind:'purchase'}:null}),action:async()=>{calls.push('pos');return new Response(null,{status:302,headers:{Location:'/inventory/pos?invoice=9'}});}},
+ './inventory-pos':{InventoryPosView:props=>React.createElement(PurchaseView,props),loader:async({request},kind)=>({kind,selected:new URL(request.url).searchParams.get('invoice')?{id:9,kind:'purchase'}:null}),action:async()=>{calls.push('pos');return new Response(null,{status:302,headers:{Location:'/inventory/pos?invoice=9'}});}},
  './inventory-industry':{loader:async()=>({data:{preset:null,options:[]}}),action:async()=>{calls.push('catalog');return new Response(null,{status:302,headers:{Location:'/inventory/industry?industry=ISP'}});}},
 });
 assert.equal((await route.loader(args())).data.panel,'overview');
-assert.equal((await route.loader(args())).data.storageCount,3);
+assert.ok(!('storageCount' in (await route.loader(args())).data));
 assert.equal((await route.loader(args('?tab=pos'))).data.canSell,true);
+assert.equal((await route.loader(args('?tab=pos'))).data.pos.kind,'sale');
 assert.ok((await route.loader(args('?tab=stock'))).data.manualRef);
 vendorLinks=false;
 const vendorQueryCount=vendorQueries.length;
@@ -63,7 +69,7 @@ const stockWithoutLedger=await route.loader(args('?tab=stock&vendor_q=router'));
 assert.equal(stockWithoutLedger.data.stockVendors,undefined);
 assert.equal(stockWithoutLedger.data.stockVendorLinksUnavailable,true);
 assert.equal(vendorQueries.length,vendorQueryCount);
-assert.ok(stockWithoutLedger.data.pos);
+assert.equal(stockWithoutLedger.data.pos.kind,'purchase');
 vendorLinks=true;
 const stockWithLedger=await route.loader(args('?tab=stock&vendor_q=router'));
 assert.equal(stockWithLedger.data.stockVendorLinksUnavailable,false);
@@ -94,8 +100,8 @@ assert.equal(calls.at(-1),'payable');
 await route.action(args('?tab=vendors&vendor=selected-vendor',{intent:'vendor-pay',purchase_id:'4',amount:'0.50'}));
 assert.equal(calls.at(-1),'payment');
 env.global=false;
-assert.equal((await route.loader(args('?tab=pos'))).data.pos,null);
-assert.equal((await route.loader(args('?tab=catalog'))).data.catalog,null);
+await assert.rejects(route.loader(args('?tab=pos')),{status:404});
+await assert.rejects(route.loader(args('?tab=catalog')),{status:404});
 await assert.rejects(route.action(args('?tab=pos',{kind:'sale'})),{status:403});
 await assert.rejects(route.action(args('?tab=catalog',{intent:'import-products'})),{status:403});
 await assert.rejects(route.action(args('?tab=vendors',{intent:'vendor-edit'})),{status:403});
@@ -125,10 +131,13 @@ const realScope=load('app/lib/inventory-workspace-scope.server.ts',{
  './installation-identity.server':{installationTenant:async env=>env.tenant},
  './master-settings-access.server':{tenantSettingsAdmin:async()=>false},
 });
-const categories=load('app/routes/api.jos-inventory-categories.tsx',{
+const categories=load('app/routes/api.jos-inventory-categories.tsx',{...policyMocks,
  '../lib/auth.server':auth,'../lib/inventory-workspace-scope.server':realScope,
 });
 const catArgs=branch=>({context:{cloudflare:{env:{...env,DB:sqlite,user:testActor}}},request:new Request('https://erp.test/api/jos-inventory/categories?branch_id='+branch)});
+flags.inventory=false;
+assert.equal((await categories.loader(catArgs(2))).status,404);
+flags.inventory=true;
 const allowed=await categories.loader(catArgs(2));
 assert.equal(allowed.status,200);
 assert.deepEqual((await allowed.json()).categories.map(row=>[row.name,row.on_hand]),[['Legacy',1],['This tenant',2]]);
@@ -172,8 +181,8 @@ assert.equal(db.prepare("SELECT count(*) AS count FROM inv_audit_logs WHERE enti
 console.log('Vendor directory: search/status filters, create state, tenant isolation, validation, toggles, stale edits and audit passed');
 
 const stockDb=new DatabaseSync(':memory:');
-stockDb.exec(`CREATE TABLE inventory_items(id INTEGER PRIMARY KEY,name TEXT,category TEXT,unit TEXT,unit_price REAL);
- INSERT INTO inventory_items VALUES(1,'Fixture ONU','Device','Unit',10);
+stockDb.exec(`CREATE TABLE inventory_items(id INTEGER PRIMARY KEY,name TEXT,category TEXT,unit TEXT,unit_price REAL,sku TEXT);
+ INSERT INTO inventory_items(id,name,category,unit,unit_price) VALUES(1,'Fixture ONU','Device','Unit',10);
  CREATE TABLE staff(id INTEGER PRIMARY KEY); INSERT INTO staff VALUES(17);
  CREATE TABLE staff_branch_scopes(staff_id INTEGER);
  CREATE TABLE customers(id INTEGER PRIMARY KEY);
@@ -208,13 +217,13 @@ const stockAdapter={prepare:stockStatement,async batch(statements){
  catch(error){stockDb.exec('ROLLBACK');throw error;}
 }};
 const finance=load('app/lib/inventory-vendor-finance.server.ts',{});
-const realPos=load('app/routes/inventory-pos.tsx',{
+const realPos=load('app/routes/inventory-pos.tsx',{...policyMocks,'../lib/inventory-workspace-scope.server':{inventoryGlobalAccess:async()=>true},
  'react/jsx-runtime':jsxRuntime,'react':React,'react-router':{...fixtureRouter,redirect:location=>new Response(null,{status:302,headers:{Location:location}})},
  '../components/StudioTable':{},'../components/expired-portal.css':{},
  '../lib/auth.server':auth,'../lib/installation-identity.server':{installationTenant:async()=> 'a'},
  '../lib/master-settings-access.server':{tenantSettingsAdmin:async()=>true},
- '../lib/enterprise-inventory.server':{},'../lib/enterprise-public-invoice.server':{},'../lib/inventory-crm.server':{},
- '../lib/inventory-receipt-brand.server':{},'../lib/inventory-products.server':{assertPosProductScope:async()=>{}},
+ '../lib/enterprise-inventory.server':{inventorySetupAccess:async()=> 'a',readInventorySetup:async()=>null},'../lib/enterprise-public-invoice.server':{},'../lib/inventory-crm.server':{crmAvailable:async()=>false},
+ '../lib/inventory-receipt-brand.server':{},'../lib/inventory-products.server':{assertPosProductScope:async()=>{},managedPosItemIds:async()=>[],visiblePosProductMetadata:async()=>[]},
  '../lib/inventory-manual-product.server':{},'../lib/inventory-industry.server':{posIndustryCodes:async()=>[]},
  '../lib/inventory-vendor-directory.server':directory,'../lib/inventory-vendor-finance.server':finance
 });
@@ -263,8 +272,37 @@ const unavailableMarkup=stockMarkup(stockWithoutLedger);
 assert.match(unavailableMarkup,/Saved vendor linking is unavailable/);
 assert.match(unavailableMarkup,/name="name"/);
 assert.doesNotMatch(unavailableMarkup,/name="vendor_id"/);
+env.user=testActor;env.global=true;
+flags.pos=false;
+await assert.rejects(route.loader(args('?tab=pos')),{status:404});
+assert.doesNotMatch(stockMarkup(stockWithLedger),/>Fast POS<\/a>/);
+flags.pos=true;
+flags.industryCatalog=false;
+await assert.rejects(route.loader(args('?tab=catalog')),{status:404});
+await assert.rejects(route.action(args('?tab=catalog',{intent:'import-products'})),{status:404});
+flags.industryCatalog=true;
 const readyMarkup=stockMarkup(stockWithLedger);
 assert.match(readyMarkup,/name="vendor_id"/);
 assert.match(readyMarkup,/>Vendor<\/option>/);
 assert.doesNotMatch(readyMarkup,/Saved vendor linking is unavailable/);
 console.log('Stock-In workspace rendering: explicit manual fallback without schema, active selector with schema passed');
+assert.doesNotMatch(readyMarkup,/Cloud Storage & Quick Setup/);
+assert.match(readyMarkup,/<option value="" disabled="" selected="">Select an authorized branch<\/option>/);
+assert.match(readyMarkup,/<option value="" disabled="" selected="">Select an inventory item<\/option>/);
+assert.match(readyMarkup,/No (?:purchase )?documents recorded in your authorized branches/);
+uiData={...stockWithLedger.data,manualRef:null,pos:{...viewFixture,branches:[],items:[]}};
+const emptyMarkup=renderToStaticMarkup(React.createElement(route.default));
+assert.match(emptyMarkup,/No active branches available/);
+assert.match(emptyMarkup,/No products available; create or import a product first/);
+assert.match(emptyMarkup,/<button disabled="">(?:Post document|Record stock purchase)<\/button>/);
+assert.doesNotMatch(emptyMarkup,/>Add item<\/button>/);
+console.log('Inventory cleanup: no storage banner, explicit Stock-In choices, safe empty form and recent-document prompt passed');
+
+const receiptInsert=stockDb.prepare("INSERT INTO inventory_pos_documents(tenant_id,branch_id,ref,kind,counterparty,actor_id,digest) VALUES(?,2,?,?,?,?,?)");
+for(let n=0;n<52;n++)receiptInsert.run('a','sale-fixture-'+n,'sale','Synthetic sale',17,'fixture');
+receiptInsert.run('b','wrong-tenant','purchase','Unrelated tenant',17,'fixture');
+const readStockArgs={context:{cloudflare:{env:{user:{...testActor,role:'admin'},DB:stockAdapter}}},request:new Request('https://erp.test/modules/inventory?tab=stock')};
+const scopedPurchases=await realPos.loader(readStockArgs,'purchase');
+assert.deepEqual(scopedPurchases.docs.map(doc=>doc.ref),[linked,manual]);
+assert.ok((await realPos.loader(readStockArgs,'sale')).docs.every(doc=>doc.kind==='sale'));
+console.log('Recent receipt scope: older purchases remain visible after 52 newer sales; other tenants excluded');
