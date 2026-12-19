@@ -1735,7 +1735,7 @@ export default {
     const gate=await installationGate(env,url.origin);
     if(gate)return securityHeaders(gate);
     const page = documentPath(path);
-    const inventoryVerification=isInventoryVerifyPath(page);
+    const inventoryVerification=(page.startsWith("/verify/") || page.startsWith("/inventory/verify/"));
     if(inventoryVerification&&request.method!=="GET"&&request.method!=="HEAD")return securityHeaders(new Response(null,{status:405,headers:{Allow:"GET, HEAD","Referrer-Policy":"no-referrer"}}));
     if((env as MonitoringEnvironment).ISP_PRODUCT_MODE==="monitoring"){
       const productResponse=await monitoringGate(env as MonitoringEnvironment,request,page);

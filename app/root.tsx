@@ -63,7 +63,7 @@ export const meta: MetaFunction = () => [
 ];
 
 import {isInventoryVerifyPath} from "./lib/inventory-public-path";
-const publicShellPath = (path: string) => ["/login", "/forgot-password", "/internet-expired", "/billing/lookup", "/install"].includes(path) || path === "/client" || path.startsWith("/client/") || isInventoryVerifyPath(path.replace(/\.data$/, ""));
+const publicShellPath = (path: string) => ["/login", "/forgot-password", "/internet-expired", "/billing/lookup", "/install"].includes(path) || path === "/client" || path.startsWith("/client/") || (path.replace(/\.data$/, "".startsWith("/verify/") || path.replace(/\.data$/, "".startsWith("/inventory/verify/")));
 
 export async function loader({ context, request }: LoaderFunctionArgs) {
   const readAppearance = (db: D1Database) => db.prepare("SELECT value FROM settings WHERE key=?").bind(appearanceKey).first<{value:string}>().then(row => {
