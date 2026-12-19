@@ -113,6 +113,7 @@ export const navGroups: { title: string; items: NavItem[] }[] = [
       { to: "/modules/bandwidth-sale", label: "Bandwidth Sale" }
     ] },
     { to: "/modules/inventory", label: "Inventory & POS", bn:"à¦‡à¦¨à¦­à§‡à¦¨à§à¦Ÿà¦°à¦¿ à¦“ POS", icon: "â–¦", children: [
+      { to: "/inventory/industry", label: "Industry Catalog (25)", bn: "২৫-ইন্ডাস্ট্রি ক্যাটালগ" },
       { to: "/inventory/pos", label: "Walk-in & Client Sales", bn:"à¦“à§Ÿà¦¾à¦•-à¦‡à¦¨ à¦“ à¦—à§à¦°à¦¾à¦¹à¦• à¦¬à¦¿à¦•à§à¦°à¦¿", menuKey:"link.inventory-pos" },
       { to: "/modules/inventory", label: "Stock-In & Serials", bn:"à¦¸à§à¦Ÿà¦• à¦“ à¦¸à¦¿à¦°à¦¿à§Ÿà¦¾à¦²", menuKey:"inventory.stock-serials" },
       { to: "/inventory/customers", label: "Customers & Campaigns", bn:"à¦—à§à¦°à¦¾à¦¹à¦• à¦“ à¦ªà§à¦°à¦šà¦¾à¦°à¦£à¦¾", menuKey:"inventory.customer-crm" },
