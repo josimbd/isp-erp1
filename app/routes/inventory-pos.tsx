@@ -12,6 +12,8 @@ import {readReceiptBranding} from "../lib/inventory-receipt-brand.server";
 import {assertPosProductScope,managedPosItemIds,visiblePosProductMetadata} from "../lib/inventory-products.server";
 import {manualInventoryIndustryCode} from "../lib/inventory-manual-product.server";
 import {posIndustryCodes} from "../lib/inventory-industry.server";
+import {inventoryVendor,type InventoryVendor} from "../lib/inventory-vendor-directory.server";
+import {vendorPurchaseLinkStatement} from "../lib/inventory-vendor-finance.server";
 async function contextFor(env:AuthEnv,request:Request){
  const actor=await getStaffSession(env,request,false,{throwOnError:true});
  if(!actor||!hasPermission(actor,"inventory.pos.manage"))throw new Response("POS permission required",{status:actor?403:401});
@@ -72,7 +74,12 @@ export async function action({request,context}:ActionFunctionArgs){
  if(customerId&&(!/^[a-f0-9-]{36}$/.test(customerId)||!await tenantSettingsAdmin(env,actor)||!await crmAvailable(env,tenant)))throw new Response("CRM customer unavailable",{status:404});
  const customer=customerId?await crmCustomer(env.DB,tenant,customerId):null;
  if(customerId&&!customer)throw new Response("CRM customer unavailable",{status:404});
- const name=customer?.name??String(f.get("name")||"").trim();
+ const vendorId=String(f.get("vendor_id")||"");
+ if(vendorId&&(kind!=="purchase"||!await tenantSettingsAdmin(env,actor)))
+   throw new Response("Vendor purchase permission required",{status:403});
+ const vendor=vendorId?await inventoryVendor(env.DB,tenant,vendorId,true):null;
+ if(vendorId&&!vendor)throw new Response("Active vendor unavailable",{status:404});
+ const name=vendor?.name??customer?.name??String(f.get("name")||"").trim();
  if(!branches.some(b=>b.id===branch)||!["sale","purchase"].includes(kind)||!name||name.length>140||!/^[-a-f0-9]{36}$/i.test(ref))throw new Response("Invalid document",{status:400});
  const ids=f.getAll("item");if(ids.length<1||ids.length>30||["qty","price","serial","mac"].some(k=>f.getAll(k).length!==ids.length))throw new Response("Invalid line count",{status:400});
  const lines=ids.map((id,i)=>{
@@ -88,7 +95,7 @@ export async function action({request,context}:ActionFunctionArgs){
  if(paid!==null&&paid>total)throw new Response("Amount collected cannot exceed the sale total",{status:400});
  const gifts=f.getAll("crm_gift").map(Number),policies=f.getAll("crm_warranty").map(String);
  if((gifts.length||policies.some(Boolean))&&!customerId||gifts.some(index=>!Number.isInteger(index)||index<0||index>=lines.length||lines[index].price!==0)||policies.length&&policies.length!==lines.length||policies.some(id=>id&&!/^[a-f0-9-]{36}$/.test(id)))throw new Response("Gift lines require a selected customer and zero price. Review warranty selections.",{status:400});
- const digest=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(JSON.stringify([branch,kind,name,actor.staffId,lines,...(customerId?[customerId,gifts,policies,paid]:[])])))),b=>b.toString(16).padStart(2,"0")).join("");
+ const digest=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(JSON.stringify([branch,kind,name,actor.staffId,lines,...(customerId?[customerId,gifts,policies,paid]:[]),...(vendor?[vendor.id]:[])])))),b=>b.toString(16).padStart(2,"0")).join("");
  const header=env.DB.prepare("INSERT INTO inventory_pos_documents(tenant_id,branch_id,ref,kind,counterparty,actor_id,digest) VALUES(?,?,?,?,?,?,?)").bind(tenant,branch,ref,kind,name,actor.staffId,digest);
  const entries=lines.map((l,i)=>env.DB.prepare("INSERT INTO inventory_pos_lines(document_id,line_no,item_id,item_name,serial,mac,quantity_milli,unit_price_minor,line_minor) VALUES((SELECT id FROM inventory_pos_documents WHERE tenant_id=? AND ref=?),?,?,(SELECT name FROM inventory_items WHERE id=?),?,?,?,?,?)").bind(tenant,ref,i+1,l.item,l.item,l.serial,l.mac,l.qty,l.price,l.total));
  const association=customerId?[env.DB.prepare(`INSERT INTO inv_customer_sales(tenant_id,customer_id,document_id,amount_minor,paid_minor)
@@ -102,10 +109,11 @@ export async function action({request,context}:ActionFunctionArgs){
      FROM inventory_pos_documents d LEFT JOIN inv_warranty_policies p ON p.tenant_id=d.tenant_id AND p.id=? AND p.status=1
      WHERE d.tenant_id=? AND d.ref=?`).bind(policy,i+1,Number(gift),policy,tenant,ref)];
  }):[];
- try{await env.DB.batch([header,...entries,...association,...details])}catch(e){
+ const vendorLink=vendor?[vendorPurchaseLinkStatement(env.DB,{tenant,vendorId:vendor.id,purchaseRef:ref,branch})]:[];
+ try{await env.DB.batch([header,...entries,...association,...details,...vendorLink])}catch(e){
   const previous=await env.DB.prepare("SELECT id,digest FROM inventory_pos_documents WHERE tenant_id=? AND ref=? AND branch_id=? AND actor_id=?").bind(tenant,ref,branch,actor.staffId).first<{id:number;digest:string}>();
   if(previous?.digest===digest)return redirect("/inventory/pos?invoice="+previous.id);
-  if(/insufficient|serial unavailable|serialized item|UNIQUE constraint|NOT NULL constraint|FOREIGN KEY constraint/i.test(String(e)))return {error:"Check available stock, serial number and invoice reference. No items were posted."};throw e;
+  if(/insufficient|serial unavailable|serialized item|UNIQUE constraint|NOT NULL constraint|FOREIGN KEY constraint|vendor purchase link|active vendor/i.test(String(e)))return {error:"Check available stock, serial number and invoice reference. No items were posted."};throw e;
  }
  const record=await env.DB.prepare("SELECT id FROM inventory_pos_documents WHERE tenant_id=? AND ref=?").bind(tenant,ref).first<{id:number}>();
  return redirect("/inventory/pos?invoice="+record!.id);
@@ -115,9 +123,11 @@ const money=(n:number)=>(n/100).toFixed(2);
 export default function Pos(){
  return <InventoryPosView d={useLoaderData<typeof loader>()} result={useActionData<typeof action>()}/>;
 }
-export function InventoryPosView({d,result,mode,workspace}:{d:Awaited<ReturnType<typeof loader>>;result:ReturnType<typeof useActionData<typeof action>>;mode?:"sale"|"purchase";workspace?:string}){
+export function InventoryPosView({d,result,mode,workspace,vendors}:{d:Awaited<ReturnType<typeof loader>>;result:ReturnType<typeof useActionData<typeof action>>;mode?:"sale"|"purchase";workspace?:string;vendors?:InventoryVendor[]}){
  const [keys,setKeys]=useState([1]),[next,setNext]=useState(2);
  const Root=workspace?"section":"main";
+ const [vendorId,setVendorId]=useState("");
+ const selectedVendor=vendors?.find(v=>v.id===vendorId);
  const formAction=workspace?workspace+(d.selected?"&invoice="+d.selected.id:""):undefined;
  const total=d.lines.reduce((s,l)=>s+l.line_minor,0);
  const finder=useFetcher<typeof action>(),[query,setQuery]=useState(""),[customer,setCustomer]=useState<{id:string;name:string}|null>(null),[kind,setKind]=useState(mode??"sale");
@@ -126,7 +136,10 @@ export function InventoryPosView({d,result,mode,workspace}:{d:Awaited<ReturnType
  {d.selected?<section className="expired-editor" style={d.branding?.primary_color?{borderTop:`4px solid ${d.branding.primary_color}`}:undefined}>
  {d.branding?.logo_asset&&<img alt="Receipt logo" src={`/ui-assets/${d.branding.logo_asset}`} width={120}/>} {d.branding?.header_text&&<p style={{whiteSpace:"pre-wrap"}}>{d.branding.header_text}</p>}
  <h2>{d.selected.kind==="sale"?"Sales invoice":"Purchase receipt"} #{d.selected.id}</h2><p>{d.selected.counterparty} · {d.selected.issued_at} · {d.branches.find(b=>b.id===d.selected!.branch_id)?.name}</p><StudioTable tableId="t1"><thead><tr>{["Item","Serial / MAC","Quantity","Unit price","Amount (BDT)"].map(x=><th key={x}>{x}</th>)}</tr></thead><tbody>{d.lines.map((l,i)=><tr key={i}><td>{l.item_name}</td><td>{[l.serial,l.mac].filter(Boolean).join(" / ")}</td><td>{l.quantity_milli/1000}</td><td>{money(l.unit_price_minor)}</td><td>{money(l.line_minor)}</td></tr>)}</tbody></StudioTable><p>Total · BDT {money(total)}</p>{d.selected.kind==="sale"&&(d.paid==null?<p>Paid / due not recorded for this invoice.</p>:<p>Paid · BDT {money(d.paid)} · Due · BDT {money(total-d.paid)}</p>)}{d.branding?.footer_text&&<p style={{whiteSpace:"pre-wrap"}}>{d.branding.footer_text}</p>}<button onClick={()=>window.print()}>Print</button> <Link to={workspace??"/inventory/pos"}>New transaction</Link></section>:
- <Form method="post" action={formAction} className="expired-editor"><input type="hidden" name="ref" value={d.submitRef}/><div className="expired-grid">{mode?<input type="hidden" name="kind" value={mode}/>:<label>Document<select name="kind" value={kind} onChange={e=>{setKind(e.target.value==="purchase"?"purchase":"sale");setCustomer(null);setQuery("");}}><option value="sale">Sales invoice</option><option value="purchase">Stock purchase</option></select></label>}<label>Branch<select name="branch" required>{d.branches.map(b=><option key={b.id} value={b.id}>{b.name}</option>)}</select></label>{customer?<p>{customer.name} <button type="button" onClick={()=>setCustomer(null)}>Clear customer</button></p>:<label>Buyer or supplier name<input name="name" maxLength={140} required/></label>}</div>
+ <Form method="post" action={formAction} className="expired-editor"><input type="hidden" name="ref" value={d.submitRef}/><div className="expired-grid">{mode?<input type="hidden" name="kind" value={mode}/>:<label>Document<select name="kind" value={kind} onChange={e=>{setKind(e.target.value==="purchase"?"purchase":"sale");setCustomer(null);setQuery("");}}><option value="sale">Sales invoice</option><option value="purchase">Stock purchase</option></select></label>}<label>Branch<select name="branch" required>{d.branches.map(b=><option key={b.id} value={b.id}>{b.name}</option>)}</select></label>{kind==="purchase"&&!!vendors?.length&&<label>Vendor / Supplier<select name="vendor_id" value={selectedVendor?.id??""} onChange={e=>setVendorId(e.target.value)}>
+      <option value="">Enter supplier manually (not linked to vendor ledger)</option>
+      {vendors.map(v=><option key={v.id} value={v.id}>{v.name}</option>)}
+    </select></label>}{customer?<p>{customer.name} <button type="button" onClick={()=>setCustomer(null)}>Clear customer</button></p>:selectedVendor?<p>Supplier: {selectedVendor.name}</p>:<label>Buyer or supplier name<input name="name" maxLength={140} required/></label>}</div>
  {d.crm&&kind==="sale"&&<section data-section-key="inventory-crm-lookup"><Link to="/inventory/customers">Customer CRM</Link>{customer?<input type="hidden" name="crm_customer" value={customer.id}/>:<><label>Find saved customer<input value={query} maxLength={140} onChange={e=>{const value=e.target.value;setQuery(value);if(value.trim().length>=2)void finder.submit({intent:"crm-lookup",query:value},{method:"post",action:formAction});}}/></label>{finder.data&&"crmMatches" in finder.data&&finder.data.crmQuery===query&&<ul>{finder.data.crmMatches.map(row=><li key={row.id}><button type="button" onClick={()=>{setCustomer(row);setQuery("");}}>{row.name} · {row.phone}</button></li>)}</ul>}</>}</section>}
  {keys.map((k,index)=><fieldset key={k} className="expired-grid"><label>Item<select required name="item">{d.items.map(i=><option key={i.id} value={i.id}>{i.name} · {i.sku||i.unit}</option>)}</select></label><label>Quantity<input name="qty" type="number" min=".001" step=".001" defaultValue="1" required/></label><label>Unit price (BDT)<input name="price" type="number" min="0" step=".01" required/></label><label>Serial<input name="serial" maxLength={100}/></label><label>MAC<input name="mac" maxLength={17}/></label>{customer&&<><label><input type="checkbox" name="crm_gift" value={index}/> Gift (set price to zero)</label><label>Warranty<select name="crm_warranty"><option value="">None</option>{d.warranties.map(w=><option key={w.id} value={w.id}>{w.name}</option>)}</select></label></>}{keys.length>1&&<button type="button" onClick={()=>setKeys(keys.filter(v=>v!==k))}>Remove line</button>}</fieldset>)}
  {customer&&<label>Amount collected at sale (BDT; optional CRM record, not a gateway payment)<input name="crm_paid" type="number" min="0" step=".01"/></label>}

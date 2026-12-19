@@ -15,16 +15,30 @@ const load=(path,dependencies)=>{
 let calls=[];
 const testActor={staffId:17,permissions:['inventory.view','inventory.manage','inventory.pos.manage']};
 const auth={getStaffSession:async env=>env.user,hasPermission:(user,permission)=>user.permissions.includes(permission),isSameOrigin:request=>request.headers.get('Origin')===new URL(request.url).origin};
-const env={user:testActor,global:true,tenant:'tenant-fixture',DB:{prepare:sql=>({bind:branch=>({first:async()=>branch===2?{id:2}:null}),first:async()=>({sql})})}};
+const env={user:testActor,global:true,tenant:'tenant-fixture',DB:{prepare:sql=>({
+ bind:(...params)=>({first:async()=>params[0]===2||params[0]==='tenant-fixture'&&params[1]==='selected-vendor'&&params[2]===4?{id:params.at(-1)}:null}),
+ first:async()=>({sql})
+})}};
 const context={cloudflare:{env}};
 const scope={inventoryGlobalAccess:async env=>env.global};
 const args=(query='',form=null,origin='https://erp.test')=>({context,request:new Request('https://erp.test/modules/inventory'+query,form&&{method:'POST',headers:{Origin:origin},body:new URLSearchParams(form)})});
 const router={data:(data,init)=>({data,init})};
 const route=load('app/routes/jos-inventory.tsx',{
- 'react/jsx-runtime':{},'react':{},'react-router':router,'../components/StudioTable':{},'../components/UnifiedSearchBar':{},'../lib/use-ui-language':{},
+ 'react/jsx-runtime':{},'react':{},'react-router':router,'../components/InventoryVendorsPanel':{},'../components/StudioTable':{},'../components/UnifiedSearchBar':{},'../lib/use-ui-language':{},
  '../lib/auth.server':auth,'../lib/inventory-workspace-scope.server':scope,
  '../lib/installation-identity.server':{installationTenant:async env=>env.tenant},
  '../lib/enterprise-inventory.server':{inventorySetupAccess:async env=>env.tenant,readInventorySetup:async()=>({})},
+ '../lib/inventory-vendor-directory.server':{
+  inventoryVendors:async(_db,tenant)=>[{id:tenant,name:'Vendor'}],
+  inventoryVendor:async(_db,tenant,id)=>id==='selected-vendor'?{id,tenant}:null,
+  saveInventoryVendor:async(_db,tenant)=>{calls.push('vendor:'+tenant);return 'Saved';}
+ },
+ '../lib/inventory-vendor-finance.server':{
+  readVendorPurchaseFinance:async()=>({entries:[],totals:{}}),
+  postVendorPurchasePayable:async()=>{calls.push('payable');return {created:true};},
+  postVendorPurchasePayment:async()=>{calls.push('payment');return {created:true};}
+ },
+ '../lib/inventory-products.server':{fixedProductField:value=>Math.round(Number(value)*100)},
  '../lib/inventory-manual-product.server':{createManualInventoryProduct:async(_db,target)=>{calls.push(target);return {created:true};}},
  '../lib/storage-routing-draft.server':{storageProviderKinds:['r2','oracle']},'../lib/storage-dynamic.server':{dynamicKinds:['r2','supabase']},
  './inventory-pos':{loader:async({request})=>({selected:new URL(request.url).searchParams.get('invoice')?{id:9,kind:'purchase'}:null}),action:async()=>{calls.push('pos');return new Response(null,{status:302,headers:{Location:'/inventory/pos?invoice=9'}});}},
@@ -47,11 +61,22 @@ assert.equal(cat.headers.get('Location'),'/modules/inventory?industry=ISP&tab=ca
 assert.equal((await route.action(args('?tab=stock',{intent:'create-manual-product',branch:'2'}))).data.productCreated,true);
 assert.equal(calls.at(-1).tenant,'tenant-fixture');
 assert.equal(calls.at(-1).branch,2);
+assert.equal((await route.loader(args('?tab=vendors&vendor=selected-vendor'))).data.vendorLedger,null);
+await assert.rejects(route.action(args('?tab=vendors&vendor=selected-vendor',{intent:'vendor-pay',purchase_id:'4'})),{status:403});
+assert.equal((await route.action(args('?tab=vendors',{intent:'vendor-create'}))).data.vendorMessage,'Saved');
+testActor.permissions.push('finance.journal.manage');
+assert.ok((await route.loader(args('?tab=vendors&vendor=selected-vendor'))).data.vendorLedger);
+await assert.rejects(route.action(args('?tab=vendors&vendor=other',{intent:'vendor-pay',purchase_id:'4'})),{status:404});
+await route.action(args('?tab=vendors&vendor=selected-vendor',{intent:'vendor-post-payable',purchase_id:'4'}));
+assert.equal(calls.at(-1),'payable');
+await route.action(args('?tab=vendors&vendor=selected-vendor',{intent:'vendor-pay',purchase_id:'4',amount:'0.50'}));
+assert.equal(calls.at(-1),'payment');
 env.global=false;
 assert.equal((await route.loader(args('?tab=pos'))).data.pos,null);
 assert.equal((await route.loader(args('?tab=catalog'))).data.catalog,null);
 await assert.rejects(route.action(args('?tab=pos',{kind:'sale'})),{status:403});
 await assert.rejects(route.action(args('?tab=catalog',{intent:'import-products'})),{status:403});
+await assert.rejects(route.action(args('?tab=vendors',{intent:'vendor-edit'})),{status:403});
 env.user=null;
 await assert.rejects(route.loader(args()),{status:401});
 console.log('Inventory workspace: private tab loaders, scoped dispatch, branch check, CSRF, role denial, receipt and catalog redirect passed');
@@ -88,3 +113,33 @@ assert.deepEqual((await allowed.json()).categories.map(row=>[row.name,row.on_han
 assert.equal((await categories.loader(catArgs(3))).status,403);
 assert.equal((await categories.loader(catArgs('2junk'))).status,400);
 console.log('Inventory categories: numeric branch filtering and legacy/tenant-confined aggregation passed');
+db.exec(readFileSync('migrations/enterprise/0001_inv_setup.sql','utf8'));
+db.exec("INSERT INTO inv_settings(tenant_id,business_name,currency_symbol,timezone,enable_pos_profile,revision) VALUES ('a','A','BDT','UTC',0,1),('b','B','BDT','UTC',0,1)");
+function bindStatement(sql,values=[]){
+ const q=db.prepare(sql);
+ return {bind:(...args)=>bindStatement(sql,args),first:async()=>q.get(...values)??null,all:async()=>({results:q.all(...values)}),
+  execute:()=>({meta:{changes:q.run(...values).changes}})};
+}
+const adapter={prepare:bindStatement,async batch(statements){
+ db.exec('BEGIN');
+ try{const result=statements.map(s=>s.execute());db.exec('COMMIT');return result;}
+ catch(e){db.exec('ROLLBACK');throw e;}
+}};
+const enterprise=load('app/lib/enterprise-inventory.server.ts',{'./enterprise-controls.server':{},'./installation-identity.server':{}});
+const directory=load('app/lib/inventory-vendor-directory.server.ts',{'./enterprise-inventory.server':enterprise});
+const vendorForm=entries=>{const f=new FormData();for(const [k,v] of Object.entries(entries))f.set(k,v);return f;};
+await directory.saveInventoryVendor(adapter,'a',17,vendorForm({intent:'vendor-create',name:'Vendor 100%',phone:'555-100',email:'mail@example.invalid'}));
+await directory.saveInventoryVendor(adapter,'b',17,vendorForm({intent:'vendor-create',name:'Other vendor'}));
+const [first]=await directory.inventoryVendors(adapter,'a','%');
+assert.equal(first.name,'Vendor 100%');
+assert.equal((await directory.inventoryVendors(adapter,'a','other')).length,0);
+assert.equal(await directory.inventoryVendor(adapter,'b',first.id),null);
+await assert.rejects(directory.saveInventoryVendor(adapter,'a',17,vendorForm({intent:'vendor-create',name:'Bad email',email:'bad'})),{status:400});
+const edit={intent:'vendor-edit',vendor_id:first.id,name:'Updated vendor',status:'0',former_name:first.name,former_phone:first.phone,former_email:first.email,former_status:'1'};
+await assert.rejects(directory.saveInventoryVendor(adapter,'b',17,vendorForm(edit)),{status:409});
+await directory.saveInventoryVendor(adapter,'a',17,vendorForm(edit));
+await assert.rejects(directory.saveInventoryVendor(adapter,'a',17,vendorForm(edit)),{status:409});
+assert.equal(await directory.inventoryVendor(adapter,'a',first.id,true),null);
+assert.equal((await directory.inventoryVendor(adapter,'a',first.id)).name,'Updated vendor');
+assert.equal(db.prepare("SELECT count(*) AS count FROM inv_audit_logs WHERE entity_type='vendor'").get().count,3);
+console.log('Vendor directory: search escaping, tenant isolation, validation, stale edits and audit passed');

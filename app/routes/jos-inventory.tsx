@@ -1,4 +1,5 @@
 import { StudioTable } from "../components/StudioTable";
+import { InventoryVendorsPanel } from "../components/InventoryVendorsPanel";
 import { UnifiedSearchBar } from "../components/UnifiedSearchBar";
 import { useEffect, useState } from "react";
 import type { ActionFunctionArgs,LoaderFunctionArgs } from "react-router";
@@ -14,6 +15,9 @@ import {inventorySetupAccess,readInventorySetup} from "../lib/enterprise-invento
 import {createManualInventoryProduct} from "../lib/inventory-manual-product.server";
 import {storageProviderKinds} from "../lib/storage-routing-draft.server";
 import {dynamicKinds} from "../lib/storage-dynamic.server";
+import {inventoryVendor,inventoryVendors,saveInventoryVendor,type InventoryVendor} from "../lib/inventory-vendor-directory.server";
+import {readVendorPurchaseFinance,postVendorPurchasePayable,postVendorPurchasePayment} from "../lib/inventory-vendor-finance.server";
+import {fixedProductField} from "../lib/inventory-products.server";
 
 type Branch = { id: number; name: string; code: string };
 type StockItem = { id: number; name: string; sku: string | null; category: string; unit: string; min_quantity: number; quantity: number; reserved_quantity: number };
@@ -24,7 +28,7 @@ type StockResponse = { success: boolean; branches?: Branch[]; items?: StockItem[
 const workspace="/modules/inventory";
 const privateHeaders={"Cache-Control":"private, no-store"};
 export function headers(){return privateHeaders;}
-const panels=["overview","pos","stock","catalog"] as const;
+const panels=["overview","pos","stock","catalog","vendors"] as const;
 type Panel=typeof panels[number];
 function requestedPanel(request:Request):Panel{
  const value=new URL(request.url).searchParams.get("tab");
@@ -40,11 +44,25 @@ async function access({context,request}:LoaderFunctionArgs|ActionFunctionArgs){
  // Writes here combine inventory, installation setup and document views. Do not
  // convert an ERP branch or POP administrator into an installation-level writer.
  const canSell=admin&&hasPermission(session,"inventory.pos.manage");
- return {env,session,admin,canSell};
+ const canVendors=admin&&hasPermission(session,"inventory.manage");
+ const canVendorFinance=canVendors&&hasPermission(session,"finance.journal.manage");
+ return {env,session,admin,canSell,canVendors,canVendorFinance};
+}
+
+async function vendorLinksReady(env:AuthEnv){
+ return !!await env.DB.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='inv_vendor_purchase_links'").first();
 }
 
 export async function loader(args:LoaderFunctionArgs){
- const {env,session,admin,canSell}=await access(args), panel=requestedPanel(args.request);
+ const {env,session,admin,canSell,canVendors,canVendorFinance}=await access(args), panel=requestedPanel(args.request);
+ const params=new URL(args.request.url).searchParams;
+ const vendorSearch=(params.get("q")??"").trim().slice(0,140);
+ const stockVendorSearch=(params.get("vendor_q")??"").trim().slice(0,140);
+ let vendorDirectory:InventoryVendor[]=[];
+ let selectedVendor:InventoryVendor|null=null;
+ let stockVendors:InventoryVendor[]|undefined;
+ let vendorLedger:Awaited<ReturnType<typeof readVendorPurchaseFinance>>|null=null;
+ let vendorLedgerReady=false;
  const canStorage=admin||hasPermission(session,"backup.view");
  const canSetup=admin;
  const nonCloudKinds=new Set<string>(["oracle_storage","external_storage","prometheus_grafana"]);
@@ -58,6 +76,9 @@ export async function loader(args:LoaderFunctionArgs){
      pos=await readPos(args);
      if(pos.selected&&pos.selected.kind!==(panel==="pos"?"sale":"purchase"))
        throw new Response("Document unavailable in this section",{status:404,headers:privateHeaders});
+     if(panel==="stock"&&canSell&&await vendorLinksReady(env)){
+       stockVendors=await inventoryVendors(env.DB,await installationTenant(env),stockVendorSearch,true);
+     }
      if(panel==="stock"&&hasPermission(session,"inventory.manage")){
        const tenant=await installationTenant(env);
        const ready=await inventorySetupAccess(env).then(()=>readInventorySetup(env.DB,tenant)).catch(()=>null);
@@ -74,7 +95,21 @@ export async function loader(args:LoaderFunctionArgs){
    try{catalog=(await readCatalog(args)).data;}
    catch(error){if(!(error instanceof Response)||![403,404].includes(error.status))throw error;featureUnavailable=true;}
  }
- return data({panel,canSell,canSetup,canStorage,storageCount,pos,catalog,manualRef,featureUnavailable},{headers:privateHeaders});
+ if(panel==="vendors"&&canVendors){
+   const tenant=await inventorySetupAccess(env);
+   if(!await readInventorySetup(env.DB,tenant))featureUnavailable=true;
+   else{
+     [vendorDirectory,vendorLedgerReady]=await Promise.all([inventoryVendors(env.DB,tenant,vendorSearch),vendorLinksReady(env)]);
+     const id=params.get("vendor");
+     if(id){
+       selectedVendor=await inventoryVendor(env.DB,tenant,id);
+       if(!selectedVendor)throw new Response("Vendor unavailable",{status:404,headers:privateHeaders});
+       if(canVendorFinance&&vendorLedgerReady) vendorLedger=await readVendorPurchaseFinance(env.DB,tenant,selectedVendor.id);
+     }
+   }
+ }
+ return data({panel,canSell,canSetup,canStorage,storageCount,pos,catalog,manualRef,featureUnavailable,canVendors,canVendorFinance,
+   vendorDirectory,selectedVendor,stockVendors,vendorSearch,stockVendorSearch,vendorLedger,vendorLedgerReady},{headers:privateHeaders});
 }
 
 function workspaceResult(result:Awaited<ReturnType<typeof postPos>|ReturnType<typeof postCatalog>>,panel:Panel,request:Request){
@@ -92,9 +127,29 @@ function workspaceResult(result:Awaited<ReturnType<typeof postPos>|ReturnType<ty
 export async function action(args:ActionFunctionArgs){
  const {request}=args;
  if(request.method!=="POST"||!isSameOrigin(request))throw new Response("Invalid request",{status:403,headers:privateHeaders});
- const {env,session,admin,canSell}=await access(args),panel=requestedPanel(request);
+ const {env,session,admin,canSell,canVendors,canVendorFinance}=await access(args),panel=requestedPanel(request);
  if((panel==="pos"||panel==="stock")&&!canSell||panel==="catalog"&&!admin||panel==="overview")
    throw new Response("Inventory operation denied",{status:403,headers:privateHeaders});
+ if(panel==="vendors"){
+   if(!canVendors)throw new Response("Inventory vendor permission required",{status:403,headers:privateHeaders});
+   const tenant=await inventorySetupAccess(env);
+   if(!await readInventorySetup(env.DB,tenant))throw new Response("Inventory setup unavailable",{status:409,headers:privateHeaders});
+   const form=await request.formData(),intent=form.get("intent");
+   if(intent==="vendor-create"||intent==="vendor-edit")
+     return data({vendorMessage:await saveInventoryVendor(env.DB,tenant,session.staffId,form)},{headers:privateHeaders});
+   if(intent!=="vendor-post-payable"&&intent!=="vendor-pay")throw new Response("Invalid vendor operation",{status:400,headers:privateHeaders});
+   if(!canVendorFinance)throw new Response("Finance journal permission required",{status:403,headers:privateHeaders});
+   if(!await vendorLinksReady(env))throw new Response("Vendor ledger schema unavailable",{status:409,headers:privateHeaders});
+   const vendorId=new URL(request.url).searchParams.get("vendor")??"",purchaseId=Number(form.get("purchase_id"));
+   if(!Number.isSafeInteger(purchaseId)||purchaseId<1||
+      !await env.DB.prepare("SELECT 1 FROM inv_vendor_purchase_links WHERE tenant_id=? AND vendor_id=? AND purchase_id=?")
+       .bind(tenant,vendorId,purchaseId).first())
+     throw new Response("Linked vendor purchase unavailable",{status:404,headers:privateHeaders});
+   const input={tenant,actor:session.staffId,purchaseId,postedOn:String(form.get("date")??"")};
+   const result=intent==="vendor-post-payable"?await postVendorPurchasePayable(env.DB,input):
+     await postVendorPurchasePayment(env.DB,{...input,amountMinor:fixedProductField(form.get("amount"),2),requestRef:String(form.get("payment_ref")??"").trim()});
+   return data({vendorMessage:result.created?(intent==="vendor-post-payable"?"Payable posted in accounting journal.":"Payment recorded in accounting journal. No funds were sent."):"Already recorded. No duplicate posting was made."},{headers:privateHeaders});
+ }
  if(panel==="catalog")return workspaceResult(await postCatalog(args),panel,request);
  const form=await request.clone().formData(),intent=form.get("intent");
  if(panel==="stock"&&intent==="create-manual-product"){
@@ -122,7 +177,8 @@ function csvCell(value: string | number): string {
 
 export default function JosInventory() {
   const {t}=useUiLanguage();
-  const {panel,canSell,canSetup,canStorage,storageCount,pos,catalog,manualRef,featureUnavailable}=useLoaderData<typeof loader>();
+  const {panel,canSell,canSetup,canStorage,storageCount,pos,catalog,manualRef,featureUnavailable,canVendors,canVendorFinance,
+    vendorDirectory,selectedVendor,stockVendors,vendorSearch,stockVendorSearch,vendorLedger,vendorLedgerReady}=useLoaderData<typeof loader>();
   const feedback=useActionData<typeof action>();
   const posFeedback=feedback&&"error" in feedback?feedback:undefined;
   const catalogFeedback=feedback&&("products" in feedback||"categories" in feedback)?feedback:undefined;
@@ -193,12 +249,15 @@ export default function JosInventory() {
       <div className="flex flex-wrap gap-4">{canStorage&&<Link className="underline" to="/storage-governance">{t("Storage Settings")}</Link>}{canSetup&&<Link className="underline" to="/settings/master">{t("Master Settings")}</Link>}</div>
     </aside>}
     <nav aria-label={t("Inventory sections")} className="flex flex-wrap gap-2 print:hidden">
-      {([["overview","Overview & Stock",true],["pos","Fast POS",canSell],["stock","Stock-In & Serials",true],["catalog","25-Industry Catalog",canSetup]] as const).filter(([, ,allowed])=>allowed).map(([key,label])=>
+      {([["overview","Overview & Stock",true],["pos","Fast POS",canSell],["stock","Stock-In & Serials",true],["catalog","25-Industry Catalog",canSetup],["vendors","Vendors & Suppliers",canVendors]] as const).filter(([, ,allowed])=>allowed).map(([key,label])=>
        <Link key={key} to={panelUrl(key)} aria-current={panel===key?"page":undefined} className="rounded-lg border px-3 py-2 aria-[current=page]:font-bold">{t(label)}</Link>)}
     </nav>
     {featureUnavailable&&<p role="status">{t("This section requires the existing Inventory setup and license.")}</p>}
     {panel==="pos"&&pos&&<InventoryPosView key="sale" d={pos} result={posFeedback} mode="sale" workspace={panelUrl("pos")}/>}
     {panel==="catalog"&&catalog&&<IndustryCatalogView key="catalog" catalog={catalog} imported={catalogFeedback} workspace={panelUrl("catalog")}/>}
+    {panel==="vendors"&&canVendors&&!featureUnavailable&&<InventoryVendorsPanel base={panelUrl("vendors")} vendors={vendorDirectory} selected={selectedVendor} search={vendorSearch}
+      ledger={vendorLedger} ledgerReady={vendorLedgerReady} canFinance={canVendorFinance}
+      message={feedback&&"vendorMessage" in feedback?feedback.vendorMessage:undefined}/>}
     {panel==="stock"&&<>
       {manualRef&&pos&&pos.branches.length>0&&<section className="rounded-xl border p-4 expired-editor">
         <h2 className="font-bold">{t("Create a product")}</h2>
@@ -215,7 +274,14 @@ export default function JosInventory() {
           <button name="intent" value="create-manual-product">{t("Create product")}</button>
         </Form>
       </section>}
-      {pos&&<InventoryPosView key="purchase" d={pos} result={posFeedback} mode="purchase" workspace={panelUrl("stock")}/>}
+      {pos&&!pos.selected&&stockVendors&&<Form method="get" action={workspace} className="expired-grid print:hidden">
+        <input type="hidden" name="tab" value="stock"/>
+        <label>{t("Filter active vendors before starting the purchase")}<input name="vendor_q" type="search" maxLength={140} defaultValue={stockVendorSearch}/></label>
+        <button>{t("Find vendors")}</button>
+        {stockVendorSearch&&<Link to={panelUrl("stock")}>{t("Clear vendor filter")}</Link>}
+      </Form>}
+      {pos&&<InventoryPosView key="purchase" d={pos} result={posFeedback} mode="purchase" vendors={stockVendors}
+        workspace={panelUrl("stock")+(stockVendorSearch?"&vendor_q="+encodeURIComponent(stockVendorSearch):"")}/>}
     </>}
     {(panel==="overview"||panel==="stock")&&<>
     <section className="rounded-xl border bg-white p-4">

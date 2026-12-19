@@ -12,6 +12,7 @@ export default [
   route("api/field-tasks","routes/api.field-tasks.ts"),
   route("inventory/pos","routes/inventory-pos.tsx"),
   route("inventory/customers","routes/inventory-customers.tsx"),
+  route("inventory/vendors","routes/inventory-vendors.tsx"),
   route("inventory/industry","routes/inventory-industry.tsx"),
   route("verify/:token","routes/verify.$token.tsx"),
   route("settings/enterprise-control","routes/settings.enterprise-control.tsx"),

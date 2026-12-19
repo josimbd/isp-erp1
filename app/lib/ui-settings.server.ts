@@ -87,7 +87,7 @@ export async function staffProjection(db:D1Database,staff:StaffSession,{revision
   "network-collector":"network","network-collector-ubuntu":"network","network-vpn-nodes":"network",
   "modules-olts":"fiber","modules-switches":"fiber","modules-sms":"sms","settings-billing-grace":"clients",
   "settings-payments":"billing","settings-invoice-brand":"billing","security-geofence":"hr","finance-reseller-wallets":"branch",
-  "customers-turbo-boost":"clients","customer-retention":"clients","finance-journal":"billing","field-tasks":"support","inventory-pos":"inventory","settings-upstream-failover":"network","settings-attendance-shifts":"hr"
+  "customers-turbo-boost":"clients","customer-retention":"clients","finance-journal":"billing","field-tasks":"support","inventory-pos":"inventory","inventory-vendors":"inventory","settings-upstream-failover":"network","settings-attendance-shifts":"hr"
  };
  type MenuIdentity=Pick<UiNavItem,"key"|"routeKey">;
  function legacyGroupAllowed(n:MenuIdentity){
