@@ -47,3 +47,23 @@ export function reportedChrProcess(value:unknown) {
   const architecture=chrArchitectures.find(candidate=>candidate===chr.architecture);
   return architecture?{runtime:"qemu" as const,architecture}:null;
 }
+
+/** Current evidence only. Reported capacity is not a cleanup receipt. */
+export function reportedSelectedStorage(value:unknown,now=Date.now()){
+ if(!value||typeof value!=="object"||Array.isArray(value))return null;
+ const r=value as Record<string,unknown>,used=r.used_bytes,total=r.total_bytes,at=r.observed_at_ms;
+ if(typeof at!=="number"||!Number.isSafeInteger(at)||at<0||at>now||now-at>125_000||
+  typeof used!=="number"||typeof total!=="number"||!Number.isSafeInteger(used)||!Number.isSafeInteger(total)||total<=0||used<0||used>total)return null;
+ const c=r.cleanup;
+ let cleanup:{receipt:string;removed_files:number}|undefined;
+ if(c&&typeof c==="object"&&!Array.isArray(c)){
+   const {receipt,removed_files}=c as Record<string,unknown>;
+   if(typeof receipt==="string"&&/^[a-f0-9]{64}$/.test(receipt)&&typeof removed_files==="number"&&
+    Number.isSafeInteger(removed_files)&&removed_files>=1&&removed_files<=128)cleanup={receipt,removed_files};
+ }
+ return {observed_at_ms:at,used_bytes:used,total_bytes:total,...(cleanup?{cleanup}:{})};
+}
+export function selectedStoragePressure(used:number,total:number){
+ const u=BigInt(used),t=BigInt(total);
+ return u*10n>=t*9n?"cap":u*20n>t*17n?"warning":"normal";
+}

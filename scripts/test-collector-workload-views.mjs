@@ -17,12 +17,12 @@ const {outputFiles}=await build({stdin:{loader:"tsx",resolveDir:process.cwd(),co
  const chromeMenu=[{key:"collector",routeKey:"network-collector-ubuntu",label:{en:"Collector & Nodes",bn:"কালেক্টর"},visible:true,children:[],icon:"link"}];
  const hidden=hide?["/settings/server-console"]:[];
  const shell={platformOwner:owner,hiddenMenuPaths:hidden};
- const node=(id,online,targets,metrics)=>({id,name:id,online,enabled:1,enrolled:1,pop_id:1,capabilities:"[]",targets:JSON.stringify(targets),metrics:JSON.stringify(metrics),last_seen_at:"2026-12-18 12:00:00"});
- const board={nodes:[node("Online fixture",1,["chr","radius"],{service_health:{chr:"active"},workload_inventory:{chr:{runtime:"qemu",architecture:"x86_64"}}}),node("Offline fixture",0,["chr","syslog"],{service_health:{chr:"active"},workload_inventory:{chr:{runtime:"qemu",architecture:"aarch64"}}}),node("Legacy fixture",1,["chr"],{})],actions:[],pops:[],devices:[],vaultDownloads:false,scope:{selected:"fixture",options:[{id:"fixture",label:"Fixture ISP"}],multiTenant:false}};
+ const node=(id,online,targets,metrics)=>({id,name:id,online,enabled:1,enrolled:1,pop_id:1,capabilities:JSON.stringify(online?["instance-start","instance-stop","instance-create","instance-remove"]:[]),targets:JSON.stringify(targets),metrics:JSON.stringify(metrics),last_seen_at:"2026-12-18 12:00:00"});
+ const board={nodes:[node("Online fixture",1,["chr","radius"],{service_health:{chr:"active"},workload_inventory:{chr:{runtime:"qemu",architecture:"x86_64"}},selected_storage:{observed_at_ms:Date.now(),used_bytes:90,total_bytes:100,cleanup:{receipt:"a".repeat(64),removed_files:2}}}),node("Offline fixture",0,["chr","syslog"],{service_health:{chr:"active"},workload_inventory:{chr:{runtime:"qemu",architecture:"aarch64"}}}),node("Legacy fixture",1,["chr"],{})],actions:[],pops:[],devices:[],vaultDownloads:false,scope:{selected:"fixture",options:[{id:"fixture",label:"Fixture ISP"}],multiTenant:false}};
  window.observedRequests=[];
  window.fetch=async(input,opts)=>{
    const {pathname,searchParams}=new URL(String(input),location.origin);
-   window.observedRequests.push({pathname,method:opts?.method||"GET"});
+   window.observedRequests.push({pathname,method:opts?.method||"GET",...(opts?.body?{body:JSON.parse(opts.body)}:{})});
    if(pathname==="/api/collector/hosts"&&!searchParams.has("with")&&!opts?.method)return Response.json(board);
    return Response.json({error:"Not available in isolated fixture"},{status:404});
  };
@@ -80,19 +80,38 @@ try{
  await dockerHost.selectOption("Online fixture");
  await dockerPane.getByRole("listitem").filter({hasText:"radius"}).waitFor();
  await dockerPane.getByText(/does not prove a container exists or is running/).waitFor();
+ assert.deepEqual(await docker.evaluate(()=>window.observedRequests),[{pathname:"/api/collector/hosts",method:"GET"}]);
+ const maintenance=dockerPane.locator('[data-section-key="collector-maintenance"]');
+ const operation=maintenance.getByLabel("Operation");
+ assert.deepEqual(await operation.locator("option").evaluateAll(options=>options.map(option=>option.value)),["","instance-start","instance-stop"]);
+ await operation.selectOption("instance-start");
+ assert.equal(await maintenance.getByLabel("Target").inputValue(),"radius");
+ await maintenance.getByRole("button",{name:"Verify passkey and run"}).click();
+ await docker.getByText("Not available in isolated fixture").waitFor();
  await dockerHost.selectOption("Offline fixture");
  assert.equal(await dockerPane.getByRole("listitem").count(),0);
  await dockerPane.getByText("No approved Docker template was reported by this host.").waitFor();
  assert.equal(await dockerPane.getByRole("link").count(),0);
  assert.equal(await dockerPane.getByRole("button").count(),0);
  assert.equal(await docker.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
- assert.deepEqual(await docker.evaluate(()=>window.observedRequests),[{pathname:"/api/collector/hosts",method:"GET"}]);
+ assert.deepEqual(await docker.evaluate(()=>window.observedRequests),[{pathname:"/api/collector/hosts",method:"GET"},{pathname:"/api/collector/hosts",method:"POST",body:{op:"instance-start",node:"Online fixture",target:"radius",pop:0,phase:"challenge"}}]);
  assert.deepEqual(dockerErrors,[]);await docker.close();
+
+ const {page:disk,errors:diskErrors}=await fixture("owner&view=nodes");
+ const diskSelect=disk.locator('[data-field-key="collector-selected-node"] select');
+ await diskSelect.locator('option[value="Online fixture"]').waitFor({state:"attached"});
+ await diskSelect.selectOption("Online fixture");
+ const diskEvidence=disk.locator('[data-field-key="collector-selected-storage"]');
+ await diskEvidence.getByText(/90% cap reached/).waitFor();
+ assert.match(await diskEvidence.textContent(),/Recent cleanup reported: 2/);
+ await diskSelect.selectOption("Offline fixture");
+ assert.match(await diskEvidence.textContent(),/Not reported/);
+ assert.deepEqual(diskErrors,[]);await disk.close();
 
  const {page:tenant,errors:tenantErrors}=await fixture("view=vms");
  await tenant.getByRole("heading",{name:"Collector Management"}).waitFor();
  assert.equal(await tenant.locator('[data-section-key="collector-workload-vms"]').count(),0);
  assert.equal(await tenant.locator('a[href*="view=vms"],a[href*="view=docker"]').count(),0);
  assert.deepEqual(tenantErrors,[]);await tenant.close();
- console.log("PASS Chromium: owner-only workload views, fresh vs stale and missing evidence, authorized console link, bounded single GET and no host actions.");
+ console.log("PASS Chromium: owner-only workload views, fresh vs stale and missing evidence, authorized console link, fresh Docker slot operations through one mock passkey challenge, no host action or confirm.");
 }finally{await browser.close();}

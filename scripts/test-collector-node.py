@@ -35,6 +35,40 @@ source=source.replace("# INSERT_SHARED_SNMP_OBSERVER",(ROOT/"oracle-inspector-sn
 exec(compile(source,assembled.__file__,"exec"),assembled.__dict__)
 
 class HostTests(unittest.TestCase):
+    def test_portable_storage_reads_only_bound_fresh_root_projection(self):
+        from datetime import datetime, timezone
+        import stat
+        ident = "a"*32
+        now = datetime.now(timezone.utc)
+        evidence = {"schema":1,"installationRef":ident,"observedAt":now.isoformat().replace("+00:00","Z"),
+                    "storage":{"role":"selected","total_bytes":100,"used_bytes":90},
+                    "cleanup":{"receipt":"d"*64,"removed_files":2}}
+        def attempt(doc, uid=0, permissions=0o644):
+            raw = json.dumps(doc).encode()
+            locations = [types.SimpleNamespace(st_uid=0,st_mode=stat.S_IFDIR|0o755)]*2
+            locations.append(types.SimpleNamespace(st_uid=uid,st_mode=stat.S_IFREG|permissions,st_nlink=1,st_size=len(raw)))
+            with patch.object(node.os,"open",side_effect=[20,21,22]) as opened, patch.object(node.os,"fstat",side_effect=locations),                  patch.object(node.os,"pread",return_value=raw), patch.object(node.os,"close") as close,                  patch.object(node.time,"time_ns",return_value=int(now.timestamp()*1_000_000_000)+1_000_000):
+                result = node.observed_portable_storage({"portable_health_installation":ident})
+                self.assertEqual([call.args[0] for call in opened.call_args_list],["/run/erp-portable-health",ident,"collector-health.json"])
+                self.assertEqual([call.kwargs["dir_fd"] for call in opened.call_args_list],[None,20,21])
+                self.assertTrue(all(call.args[1]&os.O_NOFOLLOW for call in opened.call_args_list))
+                self.assertEqual([call.args[0] for call in close.call_args_list],[22,21,20])
+                return result
+        result = attempt(evidence)
+        self.assertEqual(result["used_bytes"],90)
+        self.assertEqual(result["cleanup"]["removed_files"],2)
+        self.assertNotIn("installationRef",result)
+        self.assertIsNone(attempt(evidence,uid=1000))
+        self.assertIsNone(attempt(evidence,permissions=0o666))
+        self.assertIsNone(attempt({**evidence,"installationRef":"b"*32}))
+        self.assertIsNone(attempt({**evidence,"observedAt":"2020-01-01T00:00:00Z"}))
+        self.assertIsNone(attempt({**evidence,"storage":{"role":"selected","total_bytes":1,"used_bytes":2}}))
+        self.assertNotIn("cleanup",attempt({**evidence,"cleanup":{"receipt":"invalid","removed_files":200}}))
+        with patch.object(node.os,"open",side_effect=OSError("link blocked")) as opened:
+            self.assertIsNone(node.observed_portable_storage({"portable_health_installation":"../bad"}))
+            opened.assert_not_called()
+            self.assertIsNone(node.observed_portable_storage({"portable_health_installation":ident}))
+
     def test_assembled_read_capability_respects_service_and_network_policy(self):
         self.assertTrue(callable(assembled.observe))
         with patch.object(assembled,"command",return_value=types.SimpleNamespace(stdout="active")):
