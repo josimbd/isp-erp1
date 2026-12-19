@@ -14,6 +14,7 @@ on:
       - 'app/lib/inventory-products.server.ts'
       - 'scripts/test-enterprise-migrations.py'
       - 'scripts/test-industry-presets.mjs'
+      - 'scripts/generate-industry-preset-seed.mjs'
       - '.github/workflows/jos-inventory-migration-check.yml'
   workflow_dispatch:
 permissions:
@@ -48,5 +49,5 @@ jobs:
         run: python3 scripts/test-enterprise-migrations.py
       - name: Install locked test dependencies
         run: npm ci --include=optional --no-audit --no-fund
-      - name: Rehearse ERP inventory and separate registry seed in isolated databases
+      - name: Rehearse standalone and central inventory seeds in isolated databases
         run: node scripts/test-industry-presets.mjs

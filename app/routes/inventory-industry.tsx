@@ -1,5 +1,5 @@
 import {data,Form,Link,redirect,useActionData,useLoaderData,useSearchParams,type ActionFunctionArgs,type LoaderFunctionArgs} from 'react-router';
-import {entitledIndustryCatalog,importIndustryDefaults} from '../lib/inventory-industry.server';
+import {entitledIndustryCatalog,importIndustryDefaults,saveStandaloneIndustryPreset} from '../lib/inventory-industry.server';
 import {crmAccess,crmHeaders} from '../lib/inventory-crm.server';
 import {isSameOrigin,type AuthEnv} from '../lib/auth.server';
 import {useUiLanguage} from '../lib/use-ui-language';
@@ -14,13 +14,18 @@ export async function loader({context,request}:LoaderFunctionArgs){
  const selection=new URL(request.url).searchParams.get('industry');
  const products=catalog.preset?await readPresetProducts(env.DB,tenant,selection??catalog.code):null;
  const branches=products?(await env.DB.prepare('SELECT id,name FROM jos_inventory_branches WHERE active=1 ORDER BY name LIMIT 250').all<{id:number;name:string}>()).results:[];
- return data({...catalog,products,branches},{headers:crmHeaders});
+ return data({...catalog,products,branches,editRevision:'editRevision' in catalog?catalog.editRevision:null},{headers:crmHeaders});
 }
 
 export async function action({context,request}:ActionFunctionArgs){
  if(request.method!=='POST'||!isSameOrigin(request))throw new Response(null,{status:403,headers:crmHeaders});
  const env=context.cloudflare.env as AuthEnv,{tenant,actor}=await crmAccess(env,request);
  const form=await request.formData(),intent=form.get('intent');
+ if(intent==='edit-preset'){
+   const selection=new URL(request.url).searchParams.get('industry');
+   await saveStandaloneIndustryPreset(env,tenant,actor,selection,form);
+   return redirect(`/inventory/industry?industry=${encodeURIComponent(selection??'')}`,{headers:crmHeaders});
+ }
  if(intent==='import-defaults'||intent==='import-products'||intent==='edit-product'||intent==='import-price-sheet'){
    const selection=new URL(request.url).searchParams.get('industry');
    const catalog=await entitledIndustryCatalog(env,tenant,selection,actor);
@@ -49,7 +54,7 @@ export async function action({context,request}:ActionFunctionArgs){
 }
 
 export default function IndustryCatalog(){
- const {options,preset,products,branches,blank}=useLoaderData<typeof loader>(),{language,toggle}=useUiLanguage(),imported=useActionData<typeof action>();
+ const {options,preset,products,branches,blank,editRevision}=useLoaderData<typeof loader>(),{language,toggle}=useUiLanguage(),imported=useActionData<typeof action>();
  const [query]=useSearchParams(),selection=query.get('industry');
  const [filter,setFilter]=useState('');
  const formAction=selection?`?industry=${encodeURIComponent(selection)}`:'/inventory/industry';
@@ -62,6 +67,14 @@ export default function IndustryCatalog(){
   <Form method="post"><button name="intent" value="sync">{text('Sync assigned industry to setup','নির্ধারিত শিল্প সেটআপে সংরক্ষণ করুন')}</button></Form>
   {!!options.length&&<nav aria-label={text('Industries','শিল্পের তালিকা')}>{options.map(row=><p key={row.code}><Link to={`?industry=${row.code}`}>{row.title}</Link></p>)}</nav>}
   {preset&&<section className="expired-editor"><h2>{preset.title}</h2>
+    {editRevision!=null&&<details data-section-key="standalone-industry-editor"><summary>{text('Edit standalone preset','স্ট্যান্ডঅ্যালোন প্রিসেট সম্পাদনা')}</summary>
+      <Form method="post" action={formAction} key={`${selection}:${editRevision}`}>
+        <input type="hidden" name="revision" value={editRevision}/>
+        <label>{text('Title','শিরোনাম')}<input name="title" defaultValue={preset.title} maxLength={120} required/></label>
+        <label>{text('Preset JSON','প্রিসেট JSON')}<textarea name="specification" rows={12} maxLength={65000} defaultValue={JSON.stringify({categories:preset.categories,units:preset.units,features:preset.features,warranties:preset.warranties,products:preset.products},null,2)} required/></label>
+        <button name="intent" value="edit-preset">{text('Save preset','প্রিসেট সংরক্ষণ করুন')}</button>
+      </Form>
+    </details>}
     {blank&&<p>{text('Start with an empty catalog. No sample products are installed.','খালি ক্যাটালগ দিয়ে শুরু করুন। কোনো নমুনা পণ্য ইনস্টল করা হয়নি।')}</p>}
     <p>{text('Preview only. These examples are not sellable stock.','শুধু প্রিভিউ। নমুনা পণ্য বিক্রয়যোগ্য স্টক নয়।')}</p>
     <p>{text('Categories','ক্যাটাগরি')}: {preset.categories.join(', ')}</p><p>{text('Units','ইউনিট')}: {preset.units.join(', ')}</p>

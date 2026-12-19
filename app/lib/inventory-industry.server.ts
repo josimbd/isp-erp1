@@ -2,24 +2,25 @@ import type {AuthEnv,StaffSession} from './auth.server';
 import {platformSettingsOwner} from './master-settings-access.server';
 import {parseIndustryPreset,validIndustryCode,blankIndustryCode,type IndustryPreset} from '../../packages/industry-presets/validate.mjs';
 
-export type IndustryEnv=AuthEnv & {CONTROL_DB?:D1Database};
 type IndustryOption={code:string;title:string};
 const emptyPreset=(title:string)=>({title,categories:[],units:[],features:[],warranties:[],products:[]});
+const standalone=(env:AuthEnv,tenant:string)=>env.PAYMENT_POLICY_MODE==='owner_standalone'&&tenant==='owner_standalone'&&!env.PAYMENT_POLICY_TENANT_ID&&!env.PAYMENT_POLICY_DB;
+const standaloneSchemaMissing=(error:unknown)=>/no such table: inv_standalone_industry_presets\b/i.test(String(error));
 
-export async function entitledIndustryCatalog(env:IndustryEnv,tenant:string,requested:string|null,actor?:StaffSession){
+export async function entitledIndustryCatalog(env:AuthEnv,tenant:string,requested:string|null,actor?:StaffSession){
  if(env.PAYMENT_POLICY_MODE==='owner_standalone'){
-   if(tenant!=='owner_standalone'||!actor||!env.CONTROL_DB||env.CONTROL_DB===env.DB||!await platformSettingsOwner(env,actor))return null;
-   const db=env.CONTROL_DB;
+   if(!standalone(env,tenant)||!actor||!await platformSettingsOwner(env,actor))return null;
+   const db=env.DB;
    if(requested!==null&&(!validIndustryCode(requested)||requested==='ALL_ACCESS'))throw new Response(null,{status:404});
    try{
-     const options=(await db.prepare("SELECT code,title FROM inv_industry_presets WHERE active=1 AND code<>'ALL_ACCESS' ORDER BY title LIMIT 250").all<IndustryOption>()).results;
+     const options=(await db.prepare("SELECT code,title FROM inv_standalone_industry_presets WHERE active=1 AND code<>'ALL_ACCESS' ORDER BY title LIMIT 250").all<IndustryOption>()).results;
      if(!options.length)return null;
      if(requested===null)return {code:'ALL_ACCESS',options,preset:null,blank:false};
-     const row=await db.prepare('SELECT title,specification FROM inv_industry_presets WHERE code=? AND active=1').bind(requested).first<{title:string;specification:string}>();
+     const row=await db.prepare('SELECT title,specification,revision FROM inv_standalone_industry_presets WHERE code=? AND active=1').bind(requested).first<{title:string;specification:string;revision:number}>();
      if(!row)throw new Response(null,{status:404});
      const blank=requested===blankIndustryCode;
-     return {code:'ALL_ACCESS',options,preset:blank?emptyPreset(row.title):{title:row.title,...parseIndustryPreset(row.specification)},blank};
-   }catch(error){if(/no such table: inv_industry_presets\b/i.test(String(error)))return null;throw error;}
+     return {code:'ALL_ACCESS',options,preset:blank?emptyPreset(row.title):{title:row.title,...parseIndustryPreset(row.specification)},blank,editRevision:blank?null:row.revision};
+   }catch(error){if(standaloneSchemaMissing(error))return null;throw error;}
  }
  if(env.PAYMENT_POLICY_MODE!=='central_managed'||!env.PAYMENT_POLICY_DB||env.PAYMENT_POLICY_DB===env.DB)return null;
  const db=env.PAYMENT_POLICY_DB,now=Date.now();
@@ -58,7 +59,7 @@ export async function entitledIndustryCatalog(env:IndustryEnv,tenant:string,requ
  }
 }
 
-export async function hasIndustryAssignment(env:IndustryEnv,tenant:string,actor?:StaffSession){
+export async function hasIndustryAssignment(env:AuthEnv,tenant:string,actor?:StaffSession){
  if(env.PAYMENT_POLICY_MODE==='owner_standalone')return !!await entitledIndustryCatalog(env,tenant,null,actor);
  if(env.PAYMENT_POLICY_MODE!=='central_managed'||!env.PAYMENT_POLICY_DB||env.PAYMENT_POLICY_DB===env.DB)return false;
  const now=Date.now();
@@ -69,16 +70,33 @@ export async function hasIndustryAssignment(env:IndustryEnv,tenant:string,actor?
    WHERE a.tenant_id=? AND l.starts_at_ms<=? AND (l.expires_at_ms IS NULL OR l.expires_at_ms>?)`).bind(tenant,now,now).first());
 }
 
-export async function posIndustryCodes(env:IndustryEnv,tenant:string){
+export async function posIndustryCodes(env:AuthEnv,tenant:string){
  // POS staff may sell products the verified owner has already imported. This
  // only returns active preset keys, not the master catalog or import rights.
- if(env.PAYMENT_POLICY_MODE==='owner_standalone'&&tenant==='owner_standalone'&&!env.PAYMENT_POLICY_TENANT_ID&&!env.PAYMENT_POLICY_DB&&env.CONTROL_DB&&env.CONTROL_DB!==env.DB){
-   const {results}=await env.CONTROL_DB.prepare("SELECT code FROM inv_industry_presets WHERE active=1 AND code NOT IN('ALL_ACCESS',?) ORDER BY code LIMIT 250").bind(blankIndustryCode).all<{code:string}>();
-   return results.map(row=>row.code);
+ if(standalone(env,tenant)){
+   try{
+     const {results}=await env.DB.prepare("SELECT code FROM inv_standalone_industry_presets WHERE active=1 AND code NOT IN('ALL_ACCESS',?) ORDER BY code LIMIT 250").bind(blankIndustryCode).all<{code:string}>();
+     return results.map(row=>row.code);
+   }catch(error){if(standaloneSchemaMissing(error))return [];throw error;}
  }
  const catalog=await entitledIndustryCatalog(env,tenant,null);
  if(!catalog||catalog.blank)return [];
  return catalog.code==='ALL_ACCESS'?catalog.options.map(row=>row.code):[catalog.code];
+}
+
+export async function saveStandaloneIndustryPreset(env:AuthEnv,tenant:string,actor:StaffSession,code:string|null,form:FormData){
+ if(!standalone(env,tenant)||!await platformSettingsOwner(env,actor))throw new Response(null,{status:403});
+ if(!validIndustryCode(code)||code==='ALL_ACCESS'||code===blankIndustryCode)throw new Response(null,{status:404});
+ const raw=form.get('title'),title=typeof raw==='string'?raw.trim():'',revision=Number(form.get('revision'));
+ if(!title||title.length>120||/[\p{Cc}\p{Cf}]/u.test(title)||!Number.isSafeInteger(revision)||revision<1)throw new Response('Invalid title or revision',{status:400});
+ let specification:string;
+ try{specification=JSON.stringify(parseIndustryPreset(form.get('specification')));}catch{throw new Response('Invalid preset specification',{status:400});}
+ const [updated]=await env.DB.batch([
+   env.DB.prepare('UPDATE inv_standalone_industry_presets SET title=?,specification=?,revision=revision+1 WHERE code=? AND revision=? AND active=1').bind(title,specification,code,revision),
+   env.DB.prepare(`INSERT INTO inv_audit_logs(id,tenant_id,user_id,action,entity_type,entity_id)
+     SELECT ?,?,?,'edit','standalone_industry_preset',? WHERE changes()=1`).bind(crypto.randomUUID(),tenant,actor.staffId,code),
+ ]);
+ if(updated.meta.changes!==1)throw new Response('Preset changed or unavailable',{status:409});
 }
 
 export async function importIndustryDefaults(db:D1Database,tenant:string,actor:number,code:string,preset:IndustryPreset){

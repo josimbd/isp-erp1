@@ -42,6 +42,7 @@ fixtures-data/
 !/migrations/enterprise/0004_inv_campaign_permission.sql
 !/migrations/enterprise/0005_inv_industry.sql
 !/migrations/enterprise/0006_inv_products.sql
+!/migrations/enterprise/0007_inv_standalone_presets.sql
 !/apps/control-plane/migrations/2026-12-19-inv-industry.sql
 *.[Ss][Qq][Ll].*
 *.[Ee][Nn][Cc]
