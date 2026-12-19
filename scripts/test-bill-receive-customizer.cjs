@@ -47,6 +47,7 @@ async function main(){
   const store=compile('app/lib/sidebar-store.server.ts',{'./sidebar-menu':sidebar,'./ui-catalog':catalog,'./installation-identity.server':{installationTenant:async()=> 'bill-receive-fixture'}});
   const service=compile('app/lib/ui-settings.server.ts',{'./sidebar-menu':sidebar,'./sidebar-store.server':store,'./auth.server':auth,'./ui-navigation':{mikrotikMenuItems:[]},'./ui-catalog':catalog,
     './ui-contract':contract,'./bill-receive-design':bill,
+    './inventory-navigation':compile('app/lib/inventory-navigation.ts'),
     // This customizer actor has no customers.view permission; the sidebar's
     // Client Status grant must not be looked up during this unrelated test.
     './list-layout.server':{readListLayout:()=>assert.fail('Unexpected Client Status policy read')},
