@@ -5,35 +5,51 @@ import type {readVendorPurchaseFinance} from "../lib/inventory-vendor-finance.se
 import {useUiLanguage} from "../lib/use-ui-language";
 
 type Ledger=Awaited<ReturnType<typeof readVendorPurchaseFinance>>;
-type Props={base:string;vendors:InventoryVendor[];selected:InventoryVendor|null;search:string;ledger:Ledger|null;ledgerReady:boolean;canFinance:boolean;message?:string};
+type Props={base:string;vendors:InventoryVendor[];selected:InventoryVendor|null;search:string;status:"all"|"active"|"inactive";ledger:Ledger|null;ledgerReady:boolean;canFinance:boolean;message?:string};
 const money=(n:number|null|undefined)=>n==null?"—":(n/100).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
 
-export function InventoryVendorsPanel({base,vendors,selected,search,ledger,ledgerReady,canFinance,message}:Props){
+export function InventoryVendorsPanel({base,vendors,selected,search,status,ledger,ledgerReady,canFinance,message}:Props){
  const {t}=useUiLanguage();
- const filter=search?"&q="+encodeURIComponent(search):"";
+ const filter=(search?"&q="+encodeURIComponent(search):"")+(status==="all"?"":"&status="+status);
  const target=base+filter+(selected?"&vendor="+encodeURIComponent(selected.id):"");
  const fields=(row?:InventoryVendor)=><>
    <label>{t("Vendor name")}<input name="name" required maxLength={140} defaultValue={row?.name}/></label>
    <label>{t("Phone")}<input name="phone" type="tel" maxLength={40} defaultValue={row?.phone}/></label>
    <label>{t("Email")}<input name="email" type="email" maxLength={254} defaultValue={row?.email}/></label>
  </>;
- return <section className="support-workspace" aria-label={t("Vendors & Suppliers")}>
+ return <section className="support-workspace" aria-label={t("Vendors & Suppliers")} data-section-key="inventory-vendor-directory">
    <h2>{t("Vendors & Suppliers")}</h2>
    {message&&<p role="status">{t(message)}</p>}
    <Form method="get" action="/modules/inventory" className="expired-grid">
      <input type="hidden" name="tab" value="vendors"/>
      <label>{t("Search by vendor name, phone or email")}<input name="q" type="search" maxLength={140} defaultValue={search}/></label>
-     <button>{t("Search")}</button>{search&&<Link to={base}>{t("Clear search")}</Link>}
+     <label>{t("Status")}<select name="status" defaultValue={status}>
+       <option value="all">{t("All")}</option><option value="active">{t("Active")}</option><option value="inactive">{t("Inactive")}</option>
+     </select></label>
+     <button>{t("Search")}</button>{(search||status!=="all")&&<Link to={base}>{t("Clear filters")}</Link>}
    </Form>
    <details className="expired-editor">
      <summary>{t("Add vendor")}</summary>
      <Form method="post" action={target} className="expired-grid">
-       {fields()}<button name="intent" value="vendor-create">{t("Save vendor")}</button>
+       {fields()}
+       <label>{t("Status")}<select name="status" defaultValue="1"><option value="1">{t("Active")}</option><option value="0">{t("Inactive")}</option></select></label>
+       <button name="intent" value="vendor-create">{t("Save vendor")}</button>
      </Form>
    </details>
    <div className="overflow-x-auto">
-     <StudioTable tableId="vendor-directory"><thead><tr>{["Vendor","Phone","Email","Status"].map(col=><th key={col}>{t(col)}</th>)}</tr></thead>
-       <tbody>{vendors.map(row=><tr key={row.id}><td><Link to={base+filter+"&vendor="+encodeURIComponent(row.id)} aria-current={row.id===selected?.id?"true":undefined}>{row.name}</Link></td><td>{row.phone||"—"}</td><td>{row.email||"—"}</td><td>{t(row.status===1?"Active":"Inactive")}</td></tr>)}</tbody>
+     <StudioTable tableId="vendor-directory"><thead><tr>{["Vendor","Phone","Email","Status","Actions"].map(col=><th key={col}>{t(col)}</th>)}</tr></thead>
+       <tbody>{vendors.map(row=><tr key={row.id}>
+         <td><Link to={base+filter+"&vendor="+encodeURIComponent(row.id)} aria-current={row.id===selected?.id?"true":undefined}>{row.name}</Link></td>
+         <td>{row.phone||"—"}</td><td>{row.email||"—"}</td><td>{t(row.status===1?"Active":"Inactive")}</td>
+         <td><Form method="post" action={base+filter}>
+           <input type="hidden" name="vendor_id" value={row.id}/><input type="hidden" name="name" value={row.name}/>
+           <input type="hidden" name="phone" value={row.phone}/><input type="hidden" name="email" value={row.email}/>
+           <input type="hidden" name="status" value={row.status===1?"0":"1"}/>
+           <input type="hidden" name="former_name" value={row.name}/><input type="hidden" name="former_phone" value={row.phone}/>
+           <input type="hidden" name="former_email" value={row.email}/><input type="hidden" name="former_status" value={row.status}/>
+           <button name="intent" value="vendor-edit" aria-label={`${t(row.status===1?"Deactivate":"Activate")} ${row.name}`}>{t(row.status===1?"Deactivate":"Activate")}</button>
+         </Form></td>
+       </tr>)}</tbody>
      </StudioTable>
    </div>
    {!vendors.length&&<p>{t("No vendors found.")}</p>}

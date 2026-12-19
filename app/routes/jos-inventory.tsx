@@ -57,6 +57,8 @@ export async function loader(args:LoaderFunctionArgs){
  const {env,session,admin,canSell,canVendors,canVendorFinance}=await access(args), panel=requestedPanel(args.request);
  const params=new URL(args.request.url).searchParams;
  const vendorSearch=(params.get("q")??"").trim().slice(0,140);
+ const rawVendorStatus=params.get("status");
+ const vendorStatus=rawVendorStatus==="active"||rawVendorStatus==="inactive"?rawVendorStatus:"all";
  const stockVendorSearch=(params.get("vendor_q")??"").trim().slice(0,140);
  let vendorDirectory:InventoryVendor[]=[];
  let selectedVendor:InventoryVendor|null=null;
@@ -76,7 +78,7 @@ export async function loader(args:LoaderFunctionArgs){
      pos=await readPos(args);
      if(pos.selected&&pos.selected.kind!==(panel==="pos"?"sale":"purchase"))
        throw new Response("Document unavailable in this section",{status:404,headers:privateHeaders});
-     if(panel==="stock"&&canSell&&await vendorLinksReady(env)){
+     if(panel==="stock"&&canSell){
        stockVendors=await inventoryVendors(env.DB,await installationTenant(env),stockVendorSearch,true);
      }
      if(panel==="stock"&&hasPermission(session,"inventory.manage")){
@@ -99,17 +101,18 @@ export async function loader(args:LoaderFunctionArgs){
    const tenant=await inventorySetupAccess(env);
    if(!await readInventorySetup(env.DB,tenant))featureUnavailable=true;
    else{
-     [vendorDirectory,vendorLedgerReady]=await Promise.all([inventoryVendors(env.DB,tenant,vendorSearch),vendorLinksReady(env)]);
+     [vendorDirectory,vendorLedgerReady]=await Promise.all([inventoryVendors(env.DB,tenant,vendorSearch,false,vendorStatus),vendorLinksReady(env)]);
      const id=params.get("vendor");
      if(id){
        selectedVendor=await inventoryVendor(env.DB,tenant,id);
-       if(!selectedVendor)throw new Response("Vendor unavailable",{status:404,headers:privateHeaders});
+       if(!selectedVendor||vendorStatus==="active"&&selectedVendor.status!==1||vendorStatus==="inactive"&&selectedVendor.status!==0)
+         throw new Response("Vendor unavailable",{status:404,headers:privateHeaders});
        if(canVendorFinance&&vendorLedgerReady) vendorLedger=await readVendorPurchaseFinance(env.DB,tenant,selectedVendor.id);
      }
    }
  }
  return data({panel,canSell,canSetup,canStorage,storageCount,pos,catalog,manualRef,featureUnavailable,canVendors,canVendorFinance,
-   vendorDirectory,selectedVendor,stockVendors,vendorSearch,stockVendorSearch,vendorLedger,vendorLedgerReady},{headers:privateHeaders});
+   vendorDirectory,selectedVendor,stockVendors,vendorSearch,vendorStatus,stockVendorSearch,vendorLedger,vendorLedgerReady},{headers:privateHeaders});
 }
 
 function workspaceResult(result:Awaited<ReturnType<typeof postPos>|ReturnType<typeof postCatalog>>,panel:Panel,request:Request){
@@ -178,7 +181,7 @@ function csvCell(value: string | number): string {
 export default function JosInventory() {
   const {t}=useUiLanguage();
   const {panel,canSell,canSetup,canStorage,storageCount,pos,catalog,manualRef,featureUnavailable,canVendors,canVendorFinance,
-    vendorDirectory,selectedVendor,stockVendors,vendorSearch,stockVendorSearch,vendorLedger,vendorLedgerReady}=useLoaderData<typeof loader>();
+    vendorDirectory,selectedVendor,stockVendors,vendorSearch,vendorStatus,stockVendorSearch,vendorLedger,vendorLedgerReady}=useLoaderData<typeof loader>();
   const feedback=useActionData<typeof action>();
   const posFeedback=feedback&&"error" in feedback?feedback:undefined;
   const catalogFeedback=feedback&&("products" in feedback||"categories" in feedback)?feedback:undefined;
@@ -255,7 +258,7 @@ export default function JosInventory() {
     {featureUnavailable&&<p role="status">{t("This section requires the existing Inventory setup and license.")}</p>}
     {panel==="pos"&&pos&&<InventoryPosView key="sale" d={pos} result={posFeedback} mode="sale" workspace={panelUrl("pos")}/>}
     {panel==="catalog"&&catalog&&<IndustryCatalogView key="catalog" catalog={catalog} imported={catalogFeedback} workspace={panelUrl("catalog")}/>}
-    {panel==="vendors"&&canVendors&&!featureUnavailable&&<InventoryVendorsPanel base={panelUrl("vendors")} vendors={vendorDirectory} selected={selectedVendor} search={vendorSearch}
+    {panel==="vendors"&&canVendors&&!featureUnavailable&&<InventoryVendorsPanel base={panelUrl("vendors")} vendors={vendorDirectory} selected={selectedVendor} search={vendorSearch} status={vendorStatus}
       ledger={vendorLedger} ledgerReady={vendorLedgerReady} canFinance={canVendorFinance}
       message={feedback&&"vendorMessage" in feedback?feedback.vendorMessage:undefined}/>}
     {panel==="stock"&&<>

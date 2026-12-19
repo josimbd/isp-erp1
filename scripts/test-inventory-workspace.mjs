@@ -12,12 +12,12 @@ const load=(path,dependencies)=>{
  }});
  return exports;
 };
-let calls=[];
+let calls=[],vendorQueries=[],vendorLinks=true;
 const testActor={staffId:17,permissions:['inventory.view','inventory.manage','inventory.pos.manage']};
 const auth={getStaffSession:async env=>env.user,hasPermission:(user,permission)=>user.permissions.includes(permission),isSameOrigin:request=>request.headers.get('Origin')===new URL(request.url).origin};
 const env={user:testActor,global:true,tenant:'tenant-fixture',DB:{prepare:sql=>({
  bind:(...params)=>({first:async()=>params[0]===2||params[0]==='tenant-fixture'&&params[1]==='selected-vendor'&&params[2]===4?{id:params.at(-1)}:null}),
- first:async()=>({sql})
+ first:async()=>sql.includes('inv_vendor_purchase_links')?vendorLinks?{exists:1}:null:{sql}
 })}};
 const context={cloudflare:{env}};
 const scope={inventoryGlobalAccess:async env=>env.global};
@@ -29,7 +29,7 @@ const route=load('app/routes/jos-inventory.tsx',{
  '../lib/installation-identity.server':{installationTenant:async env=>env.tenant},
  '../lib/enterprise-inventory.server':{inventorySetupAccess:async env=>env.tenant,readInventorySetup:async()=>({})},
  '../lib/inventory-vendor-directory.server':{
-  inventoryVendors:async(_db,tenant)=>[{id:tenant,name:'Vendor'}],
+  inventoryVendors:async(_db,tenant,search,activeOnly,status)=>{vendorQueries.push({tenant,search,activeOnly,status});return [{id:tenant,name:'Vendor',status:1}];},
   inventoryVendor:async(_db,tenant,id)=>id==='selected-vendor'?{id,tenant}:null,
   saveInventoryVendor:async(_db,tenant)=>{calls.push('vendor:'+tenant);return 'Saved';}
  },
@@ -48,6 +48,11 @@ assert.equal((await route.loader(args())).data.panel,'overview');
 assert.equal((await route.loader(args())).data.storageCount,3);
 assert.equal((await route.loader(args('?tab=pos'))).data.canSell,true);
 assert.ok((await route.loader(args('?tab=stock'))).data.manualRef);
+vendorLinks=false;
+const stockWithoutLedger=await route.loader(args('?tab=stock&vendor_q=router'));
+assert.deepEqual(stockWithoutLedger.data.stockVendors,[{id:'tenant-fixture',name:'Vendor',status:1}]);
+assert.deepEqual(vendorQueries.at(-1),{tenant:'tenant-fixture',search:'router',activeOnly:true,status:undefined});
+vendorLinks=true;
 assert.ok((await route.loader(args('?tab=catalog'))).data.catalog);
 await assert.rejects(route.loader(args('?tab=pos&invoice=9')),{status:404});
 await assert.rejects(route.action(args('?tab=pos',{kind:'sale'},'https://wrong.test')),{status:403});
@@ -128,18 +133,23 @@ const adapter={prepare:bindStatement,async batch(statements){
 const enterprise=load('app/lib/enterprise-inventory.server.ts',{'./enterprise-controls.server':{},'./installation-identity.server':{}});
 const directory=load('app/lib/inventory-vendor-directory.server.ts',{'./enterprise-inventory.server':enterprise});
 const vendorForm=entries=>{const f=new FormData();for(const [k,v] of Object.entries(entries))f.set(k,v);return f;};
-await directory.saveInventoryVendor(adapter,'a',17,vendorForm({intent:'vendor-create',name:'Vendor 100%',phone:'555-100',email:'mail@example.invalid'}));
-await directory.saveInventoryVendor(adapter,'b',17,vendorForm({intent:'vendor-create',name:'Other vendor'}));
+await directory.saveInventoryVendor(adapter,'a',17,vendorForm({intent:'vendor-create',name:'Vendor 100%',phone:'555-100',email:'mail@example.invalid',status:'0'}));
+await directory.saveInventoryVendor(adapter,'a',17,vendorForm({intent:'vendor-create',name:'Active vendor',status:'1'}));
+await directory.saveInventoryVendor(adapter,'b',17,vendorForm({intent:'vendor-create',name:'Other vendor',status:'1'}));
 const [first]=await directory.inventoryVendors(adapter,'a','%');
 assert.equal(first.name,'Vendor 100%');
 assert.equal((await directory.inventoryVendors(adapter,'a','other')).length,0);
+assert.equal((await directory.inventoryVendors(adapter,'a','',false,'inactive')).length,1);
+assert.equal((await directory.inventoryVendors(adapter,'a','',false,'active')).length,1);
+assert.equal((await directory.inventoryVendors(adapter,'a','',true)).length,1);
 assert.equal(await directory.inventoryVendor(adapter,'b',first.id),null);
-await assert.rejects(directory.saveInventoryVendor(adapter,'a',17,vendorForm({intent:'vendor-create',name:'Bad email',email:'bad'})),{status:400});
-const edit={intent:'vendor-edit',vendor_id:first.id,name:'Updated vendor',status:'0',former_name:first.name,former_phone:first.phone,former_email:first.email,former_status:'1'};
+await assert.rejects(directory.saveInventoryVendor(adapter,'a',17,vendorForm({intent:'vendor-create',name:'Bad email',email:'bad',status:'1'})),{status:400});
+await assert.rejects(directory.saveInventoryVendor(adapter,'a',17,vendorForm({intent:'vendor-create',name:'Bad status',status:'2'})),{status:400});
+const edit={intent:'vendor-edit',vendor_id:first.id,name:'Updated vendor',status:'1',former_name:first.name,former_phone:first.phone,former_email:first.email,former_status:'0'};
 await assert.rejects(directory.saveInventoryVendor(adapter,'b',17,vendorForm(edit)),{status:409});
 await directory.saveInventoryVendor(adapter,'a',17,vendorForm(edit));
 await assert.rejects(directory.saveInventoryVendor(adapter,'a',17,vendorForm(edit)),{status:409});
-assert.equal(await directory.inventoryVendor(adapter,'a',first.id,true),null);
+assert.equal((await directory.inventoryVendor(adapter,'a',first.id,true)).name,'Updated vendor');
 assert.equal((await directory.inventoryVendor(adapter,'a',first.id)).name,'Updated vendor');
-assert.equal(db.prepare("SELECT count(*) AS count FROM inv_audit_logs WHERE entity_type='vendor'").get().count,3);
-console.log('Vendor directory: search escaping, tenant isolation, validation, stale edits and audit passed');
+assert.equal(db.prepare("SELECT count(*) AS count FROM inv_audit_logs WHERE entity_type='vendor'").get().count,4);
+console.log('Vendor directory: search/status filters, create state, tenant isolation, validation, toggles, stale edits and audit passed');
