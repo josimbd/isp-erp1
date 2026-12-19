@@ -69,6 +69,15 @@ export const SMS_GATEWAY_PRESETS = {
   whatsapp_qr_api:"relay", telegram_bot:"telegram", viber:"viber", android_sim_gateway:"relay"
 } as const;
 export type SmsGatewayProvider=keyof typeof SMS_GATEWAY_PRESETS;
+export function selectableSmsGateways<T extends {provider:SmsGatewayProvider;configured:boolean;approved:boolean}>(
+  liveEnabled:boolean, providers:readonly T[]
+):T[]{
+  if(liveEnabled!==true)return [];
+  return providers.filter(row=>row.configured===true&&row.approved===true
+    &&Object.prototype.hasOwnProperty.call(SMS_GATEWAY_PRESETS,row.provider)
+    &&row.provider!=="telegram_bot"&&row.provider!=="viber");
+}
+
 export type SmsTemplateResult={
   message:string;
   characterCount:number;
