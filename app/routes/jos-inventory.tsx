@@ -58,7 +58,7 @@ export async function loader(args:LoaderFunctionArgs){
  const params=new URL(args.request.url).searchParams;
  const vendorSearch=(params.get("q")??"").trim().slice(0,140);
  const rawVendorStatus=params.get("status");
- const vendorStatus=rawVendorStatus==="active"||rawVendorStatus==="inactive"?rawVendorStatus:"all";
+ const vendorStatus:"all"|"active"|"inactive"=rawVendorStatus==="active"||rawVendorStatus==="inactive"?rawVendorStatus:"all";
  const stockVendorSearch=(params.get("vendor_q")??"").trim().slice(0,140);
  let vendorDirectory:InventoryVendor[]=[];
  let selectedVendor:InventoryVendor|null=null;
