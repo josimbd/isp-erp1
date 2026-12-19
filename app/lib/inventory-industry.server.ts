@@ -2,7 +2,7 @@ import type {AuthEnv,StaffSession} from './auth.server';
 import {platformSettingsOwner} from './master-settings-access.server';
 import {parseIndustryPreset,validIndustryCode,blankIndustryCode,type IndustryPreset} from '../../packages/industry-presets/validate.mjs';
 
-type IndustryOption={code:string;title:string};
+type IndustryOption={code:string;title:string;product_count:number};
 const emptyPreset=(title:string)=>({title,categories:[],units:[],features:[],warranties:[],products:[]});
 const standalone=(env:AuthEnv,tenant:string)=>env.PAYMENT_POLICY_MODE==='owner_standalone'&&tenant==='owner_standalone'&&!env.PAYMENT_POLICY_TENANT_ID&&!env.PAYMENT_POLICY_DB;
 const standaloneSchemaMissing=(error:unknown)=>/no such table: inv_standalone_industry_presets\b/i.test(String(error));
@@ -13,7 +13,7 @@ export async function entitledIndustryCatalog(env:AuthEnv,tenant:string,requeste
    const db=env.DB;
    if(requested!==null&&(!validIndustryCode(requested)||requested==='ALL_ACCESS'))throw new Response(null,{status:404});
    try{
-     const options=(await db.prepare("SELECT code,title FROM inv_standalone_industry_presets WHERE active=1 AND code<>'ALL_ACCESS' ORDER BY title LIMIT 250").all<IndustryOption>()).results;
+     const options=(await db.prepare("SELECT code,title,CASE WHEN json_valid(specification) THEN COALESCE(json_array_length(specification,'$.products'),0) ELSE 0 END AS product_count FROM inv_standalone_industry_presets WHERE active=1 AND code<>'ALL_ACCESS' ORDER BY title LIMIT 250").all<IndustryOption>()).results;
      if(!options.length)return null;
      if(requested===null)return {code:'ALL_ACCESS',options,preset:null,blank:false};
      const row=await db.prepare('SELECT title,specification,revision FROM inv_standalone_industry_presets WHERE code=? AND active=1').bind(requested).first<{title:string;specification:string;revision:number}>();
@@ -34,13 +34,13 @@ export async function entitledIndustryCatalog(env:AuthEnv,tenant:string,requeste
    const code=assignment.assigned_industry_code;
    if(requested!==null&&(!validIndustryCode(requested)||(code!=='ALL_ACCESS'&&code!==requested)))throw new Response(null,{status:404});
    const selected=requested??(code==='ALL_ACCESS'?null:code);
-   const options=code==='ALL_ACCESS'?(await db.prepare(`SELECT p.code,p.title FROM inv_industry_presets p
+   const options=code==='ALL_ACCESS'?(await db.prepare(`SELECT p.code,p.title,CASE WHEN json_valid(p.specification) THEN COALESCE(json_array_length(p.specification,'$.products'),0) ELSE 0 END AS product_count FROM inv_industry_presets p
      JOIN inv_tenant_licenses a ON a.tenant_id=? AND a.assigned_industry_code='ALL_ACCESS'
      JOIN inv_industry_presets entitlement ON entitlement.code=a.assigned_industry_code AND entitlement.active=1
      JOIN saas_tenants t ON t.tenant_id=a.tenant_id AND t.state='active'
      JOIN saas_licenses l ON l.tenant_id=a.tenant_id
      WHERE p.active=1 AND p.code NOT IN('ALL_ACCESS',?) AND l.starts_at_ms<=? AND (l.expires_at_ms IS NULL OR l.expires_at_ms>?)
-     ORDER BY p.title LIMIT 250`).bind(tenant,blankIndustryCode,now,now).all<{code:string;title:string}>()).results:[];
+     ORDER BY p.title LIMIT 250`).bind(tenant,blankIndustryCode,now,now).all<IndustryOption>()).results:[];
    if(!selected)return {code,options,preset:null,blank:false};
    // Re-check assignment in the same query as the data projection. A stale
    // selection (including one made before reassignment) grants no access.

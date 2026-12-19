@@ -1,3 +1,4 @@
+import {inventoryGlobalAccess,inventoryProjectionFilter} from "../lib/inventory-workspace-scope.server";
 import type { LoaderFunctionArgs } from "react-router";
 import { getStaffSession, hasPermission, type AuthEnv } from "../lib/auth.server";
 
@@ -6,10 +7,10 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
   const env = context.cloudflare.env as AuthEnv & { DB: D1Database };
   const session = await getStaffSession(env, request);
   if (!session) return Response.json({ success: false, error: "Authentication required" }, { status: 401, headers: { "Cache-Control": "no-store" } });
-  const elevated = session.role === "admin" || session.role === "super_admin";
+  const elevated = await inventoryGlobalAccess(env as AuthEnv,session);
   if (!elevated && !hasPermission(session, "inventory.view")) return Response.json({ success: false, error: "Permission denied" }, { status: 403, headers: { "Cache-Control": "no-store" } });
   const raw = new URL(request.url).searchParams.get("branch_id");
-  if (raw !== null && (!/^[1-9]\\d*$/.test(raw) || !Number.isSafeInteger(Number(raw)))) return Response.json({ success: false, error: "Invalid branch_id" }, { status: 400 });
+  if (raw !== null && (!/^[1-9]\d*$/.test(raw) || !Number.isSafeInteger(Number(raw)))) return Response.json({ success: false, error: "Invalid branch_id" }, { status: 400 });
   const branchId = raw === null ? null : Number(raw);
   try {
     const scope = elevated
@@ -20,11 +21,12 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
     if (branchId !== null && !authorized.includes(branchId)) return Response.json({ success: false, error: "Branch access denied" }, { status: 403 });
     const ids = branchId === null ? authorized : [branchId];
     if (!ids.length) return Response.json({ success: true, categories: [] }, { headers: { "Cache-Control": "no-store" } });
+    const filter=await inventoryProjectionFilter(env,"i");
     const result = await env.DB.prepare(`SELECT i.category AS name, COUNT(DISTINCT i.id) AS products,
       COALESCE(SUM(bs.quantity), 0) AS on_hand, COALESCE(SUM(bs.reserved_quantity), 0) AS reserved
       FROM jos_inventory_branch_stock bs JOIN inventory_items i ON i.id=bs.inventory_item_id
-      WHERE bs.branch_id IN (${ids.map(() => "?").join(",")})
-      GROUP BY i.category ORDER BY i.category LIMIT 500`).bind(...ids).all();
+      WHERE bs.branch_id IN (SELECT value FROM json_each(?))${filter.sql}
+      GROUP BY i.category ORDER BY i.category LIMIT 500`).bind(JSON.stringify(ids),...filter.bindings).all();
     return Response.json({ success: true, categories: result.results }, { headers: { "Cache-Control": "no-store" } });
   } catch {
     return Response.json({ success: false, error: "Inventory category summary unavailable" }, { status: 503, headers: { "Cache-Control": "no-store" } });

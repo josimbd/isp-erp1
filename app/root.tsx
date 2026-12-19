@@ -151,16 +151,17 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
   if(!showNocDesk) hiddenEnterpriseRoutes.add("/support/noc");
   if(!isAdmin) hiddenEnterpriseRoutes.add("/settings/master");
   const suiteStatus=isAdmin?await tenantSettingsAdmin(env,session).then(async allowed=>{
-    if(!allowed)return {setup:false,crm:false};
+    if(!allowed)return {setup:false,crm:false,vendors:false};
     const setup=await import("./lib/enterprise-inventory.server").then(async m=>{
       const tenant=await m.inventorySetupAccess(env);
       return {tenant,published:await m.readInventorySetup(env.DB,tenant)};
     });
-    return {setup:setup.published!==undefined,crm:!!setup.published&&hasPermission(session,"inventory.pos.manage")&&
+    return {setup:setup.published!==undefined,vendors:!!setup.published&&hasPermission(session,"inventory.manage"),crm:!!setup.published&&hasPermission(session,"inventory.pos.manage")&&
       await import("./lib/inventory-crm.server").then(m=>m.crmAvailable(env,setup.tenant))};
-  }).catch(()=>({setup:false,crm:false})):{setup:false,crm:false};
+  }).catch(()=>({setup:false,crm:false,vendors:false})):{setup:false,crm:false,vendors:false};
   if(!suiteStatus.setup)hiddenEnterpriseRoutes.add("/settings/enterprise-control");
   if(!suiteStatus.crm)hiddenEnterpriseRoutes.add("/inventory/customers");
+  if(!suiteStatus.vendors)hiddenEnterpriseRoutes.add("/inventory/vendors");
   const routePermission=(context as {routePermission?:(p:string,m:string)=>string|null}).routePermission;
   const menuSource=uiSnapshot||(snapshot?.revision===0?snapshot:null);
   const centralMenu=await centralControls(env).catch(()=>null);

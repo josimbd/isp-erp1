@@ -54,19 +54,29 @@ export async function action({context,request}:ActionFunctionArgs){
 }
 
 export default function IndustryCatalog(){
- const {options,preset,products,branches,blank,editRevision}=useLoaderData<typeof loader>(),{language,toggle}=useUiLanguage(),imported=useActionData<typeof action>();
+ const catalog=useLoaderData<typeof loader>(),imported=useActionData<typeof action>();
+ return <IndustryCatalogView catalog={catalog} imported={imported}/>;
+}
+
+export function IndustryCatalogView({catalog,imported,workspace}:{catalog:Awaited<ReturnType<typeof loader>>['data'];imported:ReturnType<typeof useActionData<typeof action>>;workspace?:string}){
+ const {options,preset,products,branches,blank,editRevision}=catalog,{language,toggle}=useUiLanguage();
  const [query]=useSearchParams(),selection=query.get('industry');
  const [filter,setFilter]=useState('');
- const formAction=selection?`?industry=${encodeURIComponent(selection)}`:'/inventory/industry';
+ const Root=workspace?'section':'main';
+ const selectionUrl=(code:string)=>workspace?workspace+'&industry='+encodeURIComponent(code):'?industry='+encodeURIComponent(code);
+ const formAction=selection?selectionUrl(selection):workspace??'/inventory/industry';
  const text=(en:string,bn:string)=>language==='bn'?bn:en;
- return <main className="support-workspace" data-section-key="inventory-industry-catalog">
+ return <Root className="support-workspace" data-section-key="inventory-industry-catalog">
   <header><Link to="/settings/enterprise-control">{text('Enterprise Control & Setup','এন্টারপ্রাইজ সেটআপ')}</Link>{' '}
    <button type="button" onClick={toggle} aria-label={text('Switch to Bangla','ইংরেজিতে বদলান')}>বাংলা / English</button>
-   <h1>{text('Industry catalog preview','শিল্পভিত্তিক ক্যাটালগ প্রিভিউ')}</h1>
+   {workspace?<h2>{text('Industry catalog preview','শিল্পভিত্তিক ক্যাটালগ প্রিভিউ')}</h2>:<h1>{text('Industry catalog preview','শিল্পভিত্তিক ক্যাটালগ প্রিভিউ')}</h1>}
+   {workspace&&options.some(row=>row.product_count>0)&&<p>
+     {options.filter(row=>row.product_count>0).length.toLocaleString(language)} {text("industries","শিল্প")} · {options.reduce((n,row)=>n+row.product_count,0).toLocaleString(language)} {text("preset items","প্রিসেট পণ্য")}
+   </p>}
   </header>
-  <Form method="post"><button name="intent" value="sync">{text('Sync assigned industry to setup','নির্ধারিত শিল্প সেটআপে সংরক্ষণ করুন')}</button></Form>
-  {!!options.length&&<nav aria-label={text('Industries','শিল্পের তালিকা')}>{options.map(row=><p key={row.code}><Link to={`?industry=${row.code}`}>{row.title}</Link></p>)}</nav>}
-  {preset&&<section className="expired-editor"><h2>{preset.title}</h2>
+  <Form method="post" action={workspace?formAction:undefined}><button name="intent" value="sync">{text('Sync assigned industry to setup','নির্ধারিত শিল্প সেটআপে সংরক্ষণ করুন')}</button></Form>
+  {!!options.length&&<nav aria-label={text('Industries','শিল্পের তালিকা')}>{options.map(row=><p key={row.code}><Link to={selectionUrl(row.code)}>{row.title}</Link></p>)}</nav>}
+  {preset&&<section className="expired-editor"><h2>{preset.title}</h2><p>{text("Preset products","প্রিসেট পণ্য")}: {preset.products.length.toLocaleString(language)}</p>
     {editRevision!=null&&<details data-section-key="standalone-industry-editor"><summary>{text('Edit standalone preset','স্ট্যান্ডঅ্যালোন প্রিসেট সম্পাদনা')}</summary>
       <Form method="post" action={formAction} key={`${selection}:${editRevision}`}>
         <input type="hidden" name="revision" value={editRevision}/>
@@ -79,7 +89,7 @@ export default function IndustryCatalog(){
     <p>{text('Preview only. These examples are not sellable stock.','শুধু প্রিভিউ। নমুনা পণ্য বিক্রয়যোগ্য স্টক নয়।')}</p>
     <p>{text('Categories','ক্যাটাগরি')}: {preset.categories.join(', ')}</p><p>{text('Units','ইউনিট')}: {preset.units.join(', ')}</p>
     {!!preset.warranties.length&&<p>{text('Warranty policies','ওয়ারেন্টি নীতি')}: {preset.warranties.map(w=>`${w.name} (${w.days})`).join(', ')}</p>}
-    {!blank&&<Form method="post" action={selection?`?industry=${encodeURIComponent(selection)}`:'/inventory/industry'}><button name="intent" value="import-defaults">{text('Add missing categories, units and warranty policies','অনুপস্থিত ক্যাটাগরি, ইউনিট ও ওয়ারেন্টি নীতি যোগ করুন')}</button></Form>}
+    {!blank&&<Form method="post" action={formAction}><button name="intent" value="import-defaults">{text('Add missing categories, units and warranty policies','অনুপস্থিত ক্যাটাগরি, ইউনিট ও ওয়ারেন্টি নীতি যোগ করুন')}</button></Form>}
     {imported&&('products' in imported?<p role="status">{text('Products added','যোগ হওয়া পণ্য')}: {imported.products}</p>:<p role="status">{text('Added categories / units / warranty policies','যোগ হয়েছে: ক্যাটাগরি / ইউনিট / ওয়ারেন্টি নীতি')}: {imported.categories} / {imported.units} / {imported.warranties}</p>)}
     {!!preset.products.length&&<label>{text('Search by product, category, or SKU','পণ্য, ক্যাটাগরি বা SKU দিয়ে খুঁজুন')}<input type="search" value={filter} onChange={e=>setFilter(e.target.value)}/></label>}
     <ul className="expired-grid">{preset.products.filter(row=>[row.name,row.category,row.key].some(value=>value.toLowerCase().includes(filter.trim().toLowerCase()))).map(row=><li key={row.key}>
@@ -112,7 +122,7 @@ export default function IndustryCatalog(){
       </Form>
     </details>)}</section>}
   </section>}
- </main>;
+ </Root>;
 }
 
 function PresetPriceSheet({action,branches,keys}:{action:string;branches:{id:number;name:string}[];keys:string[]}){

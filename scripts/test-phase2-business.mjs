@@ -182,6 +182,7 @@ const masterSettings=load("app/routes/settings.master.tsx",{
  "../lib/payment-settings-access.server":{settingsTabAccess:async()=>({payments:false,mfs:false,roles:false,settlements:false})},
  "../lib/invoice-presentation":{invoiceBrandPermission:"settings.invoice_brand.manage"},
  "../lib/export-guard.server":{},"../lib/enterprise-controls.server":{featureEnabled:async()=>false,canManageFeatures:async()=>false},
+ "../lib/enterprise-inventory.server":{inventorySetupAccess:async()=>{throw Error("Restricted staff must not read inventory setup")},readInventorySetup:async()=>{throw Error("Restricted staff must not read inventory setup")}},
  "../lib/auth.server":{...auth,getStaffSession:async()=>({staffId:2,role:"manager",permissions:["settings.view","finance.journal.manage","ui.publish"]})},
  "../lib/use-ui-language":{},"../components/UnifiedSearchBar":{},"../components/SettingsWorkspaceNav":{}
 });

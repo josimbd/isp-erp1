@@ -116,6 +116,7 @@ export const navGroups: { title: string; items: NavItem[] }[] = [
       { to: "/inventory/industry", label: "Industry Catalog (25)", bn: "২৫-ইন্ডাস্ট্রি ক্যাটালগ" },
       { to: "/inventory/pos", label: "Walk-in & Client Sales", bn:"à¦“à§Ÿà¦¾à¦•-à¦‡à¦¨ à¦“ à¦—à§à¦°à¦¾à¦¹à¦• à¦¬à¦¿à¦•à§à¦°à¦¿", menuKey:"link.inventory-pos" },
       { to: "/modules/inventory", label: "Stock-In & Serials", bn:"à¦¸à§à¦Ÿà¦• à¦“ à¦¸à¦¿à¦°à¦¿à§Ÿà¦¾à¦²", menuKey:"inventory.stock-serials" },
+      { to: "/inventory/vendors", label: "Vendors & Suppliers", bn: "ভেন্ডর ও সরবরাহকারী", menuKey:"inventory.vendors" },
       { to: "/inventory/customers", label: "Customers & Campaigns", bn:"à¦—à§à¦°à¦¾à¦¹à¦• à¦“ à¦ªà§à¦°à¦šà¦¾à¦°à¦£à¦¾", menuKey:"inventory.customer-crm" },
       { to: "/settings/enterprise-control", label: "Enterprise Control & Setup", bn:"à¦à¦¨à§à¦Ÿà¦¾à¦°à¦ªà§à¦°à¦¾à¦‡à¦œ à¦¨à¦¿à§Ÿà¦¨à§à¦¤à§à¦°à¦£ à¦“ à¦¸à§‡à¦Ÿà¦†à¦ª", menuKey:"inventory.enterprise-setup" }
     ] },
