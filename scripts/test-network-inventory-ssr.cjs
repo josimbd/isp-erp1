@@ -988,6 +988,7 @@ async function verifyGlobalNetworkNavigation() {
       if(specifier==='./sidebar-store.server')return new Proxy({},{get:()=>unexpected});
       if(specifier==='./ui-catalog')return catalog;
       if(specifier==='./ui-navigation')return loadLocalTypescript('app/lib/ui-navigation.ts');
+      if(specifier==='./inventory-navigation')return loadLocalTypescript('app/lib/inventory-navigation.ts');
       if(specifier==='./auth.server')return {hasPermission:(session,permission)=>session.permissions.includes('*')||session.permissions.includes(permission)};
       if(specifier==='./ui-contract')return {validateUi:unexpected};
       if(specifier==='./bill-receive-design')return loadLocalTypescript('app/lib/bill-receive-design.ts');

@@ -63,6 +63,7 @@ const settingsDependencies=buildSync({
     export {canManageFeatures} from './app/lib/enterprise-controls.server';
     export {canManageLicenses} from './app/lib/commercial-license-registry.server';
     export {canonicalRoute} from './app/lib/sidebar-menu';
+    export {inventoryPanels,inventoryPanelHref} from './app/lib/inventory-navigation';
   `},
   bundle:true,platform:'node',format:'cjs',write:false,
 }).outputFiles[0].text;
