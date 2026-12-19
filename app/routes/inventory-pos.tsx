@@ -13,7 +13,7 @@ import {assertPosProductScope,managedPosItemIds,visiblePosProductMetadata} from 
 import {manualInventoryIndustryCode} from "../lib/inventory-manual-product.server";
 import {posIndustryCodes} from "../lib/inventory-industry.server";
 import {inventoryVendor,type InventoryVendor} from "../lib/inventory-vendor-directory.server";
-import {vendorPurchaseLinkStatement} from "../lib/inventory-vendor-finance.server";
+import {inventoryVendorLinksReady,vendorPurchaseLinkStatement} from "../lib/inventory-vendor-finance.server";
 async function contextFor(env:AuthEnv,request:Request){
  const actor=await getStaffSession(env,request,false,{throwOnError:true});
  if(!actor||!hasPermission(actor,"inventory.pos.manage"))throw new Response("POS permission required",{status:actor?403:401});
@@ -53,6 +53,7 @@ function fixed(input:unknown,places:number){
  const raw=String(input??"");if(!new RegExp("^\\d{1,9}(?:\\.\\d{1,"+places+"})?$").test(raw))throw new Response("Invalid quantity or price",{status:400});
  const [n,f=""]=raw.split(".");return Number(n)*10**places+Number(f.padEnd(places,"0"));
 }
+const vendorLinkUnavailable="Vendor linking unavailable. No stock was posted. Refresh and enter a supplier manually if needed.";
 export async function action({request,context}:ActionFunctionArgs){
  const env=context.cloudflare.env as AuthEnv,{tenant,actor,branches}=await contextFor(env,request);
  if(!isSameOrigin(request)||request.method!=="POST")throw new Response("Invalid request",{status:403});
@@ -77,6 +78,8 @@ export async function action({request,context}:ActionFunctionArgs){
  const vendorId=String(f.get("vendor_id")||"");
  if(vendorId&&(kind!=="purchase"||!await tenantSettingsAdmin(env,actor)))
    throw new Response("Vendor purchase permission required",{status:403});
+ if(vendorId&&!await inventoryVendorLinksReady(env.DB))
+   return data({error:vendorLinkUnavailable},{status:409,headers:{"Cache-Control":"private, no-store"}});
  const vendor=vendorId?await inventoryVendor(env.DB,tenant,vendorId,true):null;
  if(vendorId&&!vendor)throw new Response("Active vendor unavailable",{status:404});
  const name=vendor?.name??customer?.name??String(f.get("name")||"").trim();
@@ -113,6 +116,8 @@ export async function action({request,context}:ActionFunctionArgs){
  try{await env.DB.batch([header,...entries,...association,...details,...vendorLink])}catch(e){
   const previous=await env.DB.prepare("SELECT id,digest FROM inventory_pos_documents WHERE tenant_id=? AND ref=? AND branch_id=? AND actor_id=?").bind(tenant,ref,branch,actor.staffId).first<{id:number;digest:string}>();
   if(previous?.digest===digest)return redirect("/inventory/pos?invoice="+previous.id);
+  if(vendor&&/no such table:\s*(?:main\.)?inv_vendor_purchase_links\b/i.test(String(e)))
+    return data({error:vendorLinkUnavailable},{status:409,headers:{"Cache-Control":"private, no-store"}});
   if(/insufficient|serial unavailable|serialized item|UNIQUE constraint|NOT NULL constraint|FOREIGN KEY constraint|vendor purchase link|active vendor/i.test(String(e)))return {error:"Check available stock, serial number and invoice reference. No items were posted."};throw e;
  }
  const record=await env.DB.prepare("SELECT id FROM inventory_pos_documents WHERE tenant_id=? AND ref=?").bind(tenant,ref).first<{id:number}>();

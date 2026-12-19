@@ -1,3 +1,7 @@
+export async function inventoryVendorLinksReady(db:D1Database){
+ return !!await db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='inv_vendor_purchase_links'").first();
+}
+
 /** Operations here assume route-level same-origin and granular authorization. */
 const validId=(id:number)=>Number.isSafeInteger(id)&&id>0;
 const validDate=(date:string)=>/^\d{4}-\d\d-\d\d$/.test(date)&&Number.isFinite(Date.parse(date))&&

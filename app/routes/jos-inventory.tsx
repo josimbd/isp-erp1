@@ -16,7 +16,7 @@ import {createManualInventoryProduct} from "../lib/inventory-manual-product.serv
 import {storageProviderKinds} from "../lib/storage-routing-draft.server";
 import {dynamicKinds} from "../lib/storage-dynamic.server";
 import {inventoryVendor,inventoryVendors,saveInventoryVendor,type InventoryVendor} from "../lib/inventory-vendor-directory.server";
-import {readVendorPurchaseFinance,postVendorPurchasePayable,postVendorPurchasePayment} from "../lib/inventory-vendor-finance.server";
+import {inventoryVendorLinksReady,readVendorPurchaseFinance,postVendorPurchasePayable,postVendorPurchasePayment} from "../lib/inventory-vendor-finance.server";
 import {fixedProductField} from "../lib/inventory-products.server";
 
 type Branch = { id: number; name: string; code: string };
@@ -49,10 +49,6 @@ async function access({context,request}:LoaderFunctionArgs|ActionFunctionArgs){
  return {env,session,admin,canSell,canVendors,canVendorFinance};
 }
 
-async function vendorLinksReady(env:AuthEnv){
- return !!await env.DB.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='inv_vendor_purchase_links'").first();
-}
-
 export async function loader(args:LoaderFunctionArgs){
  const {env,session,admin,canSell,canVendors,canVendorFinance}=await access(args), panel=requestedPanel(args.request);
  const params=new URL(args.request.url).searchParams;
@@ -63,6 +59,7 @@ export async function loader(args:LoaderFunctionArgs){
  let vendorDirectory:InventoryVendor[]=[];
  let selectedVendor:InventoryVendor|null=null;
  let stockVendors:InventoryVendor[]|undefined;
+ let stockVendorLinksUnavailable=false;
  let vendorLedger:Awaited<ReturnType<typeof readVendorPurchaseFinance>>|null=null;
  let vendorLedgerReady=false;
  const canStorage=admin||hasPermission(session,"backup.view");
@@ -78,8 +75,9 @@ export async function loader(args:LoaderFunctionArgs){
      pos=await readPos(args);
      if(pos.selected&&pos.selected.kind!==(panel==="pos"?"sale":"purchase"))
        throw new Response("Document unavailable in this section",{status:404,headers:privateHeaders});
-     if(panel==="stock"&&canSell){
-       stockVendors=await inventoryVendors(env.DB,await installationTenant(env),stockVendorSearch,true);
+     if(panel==="stock"&&!pos.selected){
+       stockVendorLinksUnavailable=!await inventoryVendorLinksReady(env.DB);
+       if(!stockVendorLinksUnavailable)stockVendors=await inventoryVendors(env.DB,await installationTenant(env),stockVendorSearch,true);
      }
      if(panel==="stock"&&hasPermission(session,"inventory.manage")){
        const tenant=await installationTenant(env);
@@ -101,7 +99,7 @@ export async function loader(args:LoaderFunctionArgs){
    const tenant=await inventorySetupAccess(env);
    if(!await readInventorySetup(env.DB,tenant))featureUnavailable=true;
    else{
-     [vendorDirectory,vendorLedgerReady]=await Promise.all([inventoryVendors(env.DB,tenant,vendorSearch,false,vendorStatus),vendorLinksReady(env)]);
+     [vendorDirectory,vendorLedgerReady]=await Promise.all([inventoryVendors(env.DB,tenant,vendorSearch,false,vendorStatus),inventoryVendorLinksReady(env.DB)]);
      const id=params.get("vendor");
      if(id){
        selectedVendor=await inventoryVendor(env.DB,tenant,id);
@@ -112,7 +110,7 @@ export async function loader(args:LoaderFunctionArgs){
    }
  }
  return data({panel,canSell,canSetup,canStorage,storageCount,pos,catalog,manualRef,featureUnavailable,canVendors,canVendorFinance,
-   vendorDirectory,selectedVendor,stockVendors,vendorSearch,vendorStatus,stockVendorSearch,vendorLedger,vendorLedgerReady},{headers:privateHeaders});
+   vendorDirectory,selectedVendor,stockVendors,stockVendorLinksUnavailable,vendorSearch,vendorStatus,stockVendorSearch,vendorLedger,vendorLedgerReady},{headers:privateHeaders});
 }
 
 function workspaceResult(result:Awaited<ReturnType<typeof postPos>|ReturnType<typeof postCatalog>>,panel:Panel,request:Request){
@@ -142,7 +140,7 @@ export async function action(args:ActionFunctionArgs){
      return data({vendorMessage:await saveInventoryVendor(env.DB,tenant,session.staffId,form)},{headers:privateHeaders});
    if(intent!=="vendor-post-payable"&&intent!=="vendor-pay")throw new Response("Invalid vendor operation",{status:400,headers:privateHeaders});
    if(!canVendorFinance)throw new Response("Finance journal permission required",{status:403,headers:privateHeaders});
-   if(!await vendorLinksReady(env))throw new Response("Vendor ledger schema unavailable",{status:409,headers:privateHeaders});
+   if(!await inventoryVendorLinksReady(env.DB))throw new Response("Vendor ledger schema unavailable",{status:409,headers:privateHeaders});
    const vendorId=new URL(request.url).searchParams.get("vendor")??"",purchaseId=Number(form.get("purchase_id"));
    if(!Number.isSafeInteger(purchaseId)||purchaseId<1||
       !await env.DB.prepare("SELECT 1 FROM inv_vendor_purchase_links WHERE tenant_id=? AND vendor_id=? AND purchase_id=?")
@@ -181,7 +179,7 @@ function csvCell(value: string | number): string {
 export default function JosInventory() {
   const {t}=useUiLanguage();
   const {panel,canSell,canSetup,canStorage,storageCount,pos,catalog,manualRef,featureUnavailable,canVendors,canVendorFinance,
-    vendorDirectory,selectedVendor,stockVendors,vendorSearch,vendorStatus,stockVendorSearch,vendorLedger,vendorLedgerReady}=useLoaderData<typeof loader>();
+    vendorDirectory,selectedVendor,stockVendors,stockVendorLinksUnavailable,vendorSearch,vendorStatus,stockVendorSearch,vendorLedger,vendorLedgerReady}=useLoaderData<typeof loader>();
   const feedback=useActionData<typeof action>();
   const posFeedback=feedback&&"error" in feedback?feedback:undefined;
   const catalogFeedback=feedback&&("products" in feedback||"categories" in feedback)?feedback:undefined;
@@ -277,6 +275,7 @@ export default function JosInventory() {
           <button name="intent" value="create-manual-product">{t("Create product")}</button>
         </Form>
       </section>}
+      {stockVendorLinksUnavailable&&<p role="status">{t("Saved vendor linking is unavailable. You can still enter a supplier manually; that purchase will not appear in the vendor ledger.")}</p>}
       {pos&&!pos.selected&&stockVendors&&<Form method="get" action={workspace} className="expired-grid print:hidden">
         <input type="hidden" name="tab" value="stock"/>
         <label>{t("Filter active vendors before starting the purchase")}<input name="vendor_q" type="search" maxLength={140} defaultValue={stockVendorSearch}/></label>
