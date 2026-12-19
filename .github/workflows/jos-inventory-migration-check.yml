@@ -12,6 +12,15 @@ on:
       - 'packages/industry-presets/**'
       - 'app/lib/inventory-industry.server.ts'
       - 'app/lib/inventory-products.server.ts'
+      - 'app/lib/inventory-manual-product.server.ts'
+      - 'app/lib/inventory-vendor-directory.server.ts'
+      - 'app/lib/inventory-vendor-finance.server.ts'
+      - 'app/lib/inventory-workspace-scope.server.ts'
+      - 'app/routes/jos-inventory.tsx'
+      - 'app/routes/inventory-pos.tsx'
+      - 'scripts/test-inventory-workspace.mjs'
+      - 'scripts/test-inventory-manual-product.mjs'
+      - 'scripts/test-inventory-vendor-finance.mjs'
       - 'scripts/test-enterprise-migrations.py'
       - 'scripts/test-industry-presets.mjs'
       - 'scripts/generate-industry-preset-seed.mjs'
@@ -51,3 +60,9 @@ jobs:
         run: npm ci --include=optional --no-audit --no-fund
       - name: Rehearse standalone and central inventory seeds in isolated databases
         run: node scripts/test-industry-presets.mjs
+      - name: Verify inventory workspace with and without vendor ledger schema
+        run: node scripts/test-inventory-workspace.mjs
+      - name: Verify manual product and vendor journal idempotency in isolated SQLite
+        run: |
+          node scripts/test-inventory-manual-product.mjs
+          node scripts/test-inventory-vendor-finance.mjs
