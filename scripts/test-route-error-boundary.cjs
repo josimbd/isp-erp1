@@ -207,7 +207,7 @@ const navigation={};
 vm.runInNewContext(transpileFixture('app/lib/ui-navigation.ts'),{
   exports:navigation,
   require(name){
-    if(name==='./inventory-navigation')return studioImports['./lib/inventory-navigation'];
+    if(name==='./inventory-navigation.ts')return studioImports['./lib/inventory-navigation'];
     throw new Error('Unexpected UI navigation dependency: '+name);
   },
 });

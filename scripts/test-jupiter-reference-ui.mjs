@@ -81,6 +81,7 @@ vm.runInNewContext(ts.transpileModule(read("app/components/PublishedUi.tsx"), {
     if (name === "react-router") return {};
     if (name === "../lib/sidebar-menu") return require("../app/lib/sidebar-menu.ts");
     if (name === "../lib/ui-navigation") return require("../app/lib/ui-navigation.ts");
+    if (name === "../lib/inventory-navigation") return require("../app/lib/inventory-navigation.ts");
     if (name.endsWith("/ui-catalog")) return { routeKey: path => path.replace(/^\//, "").replace(/[^a-zA-Z0-9_.:-]/g, "-") };
     throw new Error("Unexpected published-rules dependency: " + name);
   },

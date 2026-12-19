@@ -38,7 +38,7 @@ function loadLocalTypescript(filename) {
       if (!specifier.startsWith('.')) throw new Error('Unexpected language import: ' + specifier);
       const base = path.resolve(path.dirname(absolute), specifier);
       if (base.endsWith('.json')) return {default:JSON.parse(fs.readFileSync(base,'utf8'))};
-      const target = [base + '.ts', base + '.tsx', path.join(base, 'index.ts')].find(file => fs.existsSync(file));
+      const target = (base.endsWith('.ts') || base.endsWith('.tsx') ? [base] : [base + '.ts', base + '.tsx', path.join(base, 'index.ts')]).find(file => fs.existsSync(file));
       assert.ok(target, 'Local language module must exist');
       return loadLocalTypescript(target);
     },

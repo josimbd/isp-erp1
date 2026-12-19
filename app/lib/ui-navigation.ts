@@ -1,4 +1,4 @@
-import {inventoryPanels} from "./inventory-navigation";
+import {inventoryPanels} from "./inventory-navigation.ts";
 
 export type NavItem = { to: string; label: string; bn?:string; menuKey?:string; icon?: string; catalogIndex?:number; end?: boolean; children?: NavItem[] };
 
