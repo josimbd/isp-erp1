@@ -1,3 +1,4 @@
+import {inventoryProjectionFilter} from "../lib/inventory-workspace-scope.server";
 import {studioWritesFor, studioFieldsFor, pageColumnsFor} from "../lib/ui-fields.server";
 import {DynamicCustomFields} from "../components/DynamicCustomFields";
 import { useMemo, useState } from "react";
@@ -12,7 +13,10 @@ export async function loader({context,request}:LoaderFunctionArgs){
  const staff=await getStaffSession(env,request);
  if(!staff)throw new Response("Authentication required",{status:401});
  if(!authorized(staff)&&!hasPermission(staff,"inventory.view"))throw new Response("Inventory permission required",{status:403});
- const items=await env.DB.prepare("SELECT id,name,category,sku,unit,quantity,min_quantity,unit_price,warehouse_location,supplier FROM inventory_items ORDER BY id DESC LIMIT 200").all();
+ const projection=await inventoryProjectionFilter(env,"i");
+ const query=env.DB.prepare(`SELECT i.id,i.name,i.category,i.sku,i.unit,i.quantity,i.min_quantity,i.unit_price,i.warehouse_location,i.supplier
+   FROM inventory_items i WHERE 1=1${projection.sql} ORDER BY i.id DESC LIMIT 200`);
+ const items=await (projection.bindings.length?query.bind(...projection.bindings):query).all();
  
  return {hiddenCols:await pageColumnsFor(env,"/inventory/items"),studio:await studioFieldsFor(env,"inventory"),items:items.results||[],canManage:authorized(staff)};
 }

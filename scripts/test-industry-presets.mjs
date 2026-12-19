@@ -118,6 +118,7 @@ assert.equal(await catalog(standalone,'owner_standalone','ISP',{role:'super_admi
 assert.equal(await catalog(standalone,'shop','ISP',owner),null);
 assert.equal(await catalog({...standalone,PAYMENT_POLICY_DB:standalone.DB},'owner_standalone','ISP',owner),null);
 assert.equal((await catalog(standalone,'owner_standalone',null,owner)).code,'ALL_ACCESS');
+assert.equal((await catalog(standalone,'owner_standalone',null,owner)).options.reduce((n,row)=>n+row.product_count,0),productCount);
 const selectedOwner=(await catalog(standalone,'owner_standalone','ISP',owner));
 assert.equal(selectedOwner.preset.products.length,50);
 assert.equal((await posIndustryCodes(standalone,'owner_standalone')).length,25);
@@ -142,6 +143,7 @@ assert.equal(await catalog(env,'expired','ISP'),null);
 assert.equal(await catalog(env,'unknown','ISP'),null);
 assert.equal(await catalog({...env,DB:registry},'shop',null),null);
 assert.equal((await catalog(env,'all',null)).options.length,25);
+assert.equal((await catalog(env,'all',null)).options.reduce((n,row)=>n+row.product_count,0),productCount-35); // preserves the owner's 15-product ISP preset
 assert.equal((await catalog(env,'blank',null)).preset.products.length,0);
 await assert.rejects(catalog(env,'blank','ISP'),{status:404});
 assert.equal((await catalog(env,'all','GROCERY')).preset.products[0].name,'Basmati rice');

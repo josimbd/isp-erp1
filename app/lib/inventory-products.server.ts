@@ -57,9 +57,9 @@ export async function managedPosItemIds(db:D1Database){
 
 export async function visiblePosProductMetadata(db:D1Database,tenant:string,codes:string[]){
  if(!codes.length)return [];
- try{return (await db.prepare(`SELECT legacy_item_id,image_path,image_url,selling_minor FROM inv_products
+ try{return (await db.prepare(`SELECT legacy_item_id,sku,image_path,image_url,selling_minor FROM inv_products
    WHERE tenant_id=? AND industry_code IN (SELECT value FROM json_each(?)) AND legacy_item_id IS NOT NULL`).bind(tenant,JSON.stringify(codes)).all<{
-   legacy_item_id:number;image_path:string|null;image_url:string|null;selling_minor:number;
+   legacy_item_id:number;sku:string|null;image_path:string|null;image_url:string|null;selling_minor:number;
  }>()).results;}catch(error){if(/no such table: inv_products\b/i.test(String(error)))return [];throw error;}
 }
 
