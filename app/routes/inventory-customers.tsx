@@ -1,3 +1,4 @@
+import {inventoryPolicy,inventoryUnavailable} from "../lib/inventory-usage-policy.server";
 import {useState} from "react";
 import {data,Form,Link,redirect,useActionData,useLoaderData,type ActionFunctionArgs,type LoaderFunctionArgs} from "react-router";
 import {hasPermission,isSameOrigin,type AuthEnv} from "../lib/auth.server";
@@ -10,6 +11,7 @@ const idPattern=/^[a-f0-9-]{36}$/;
 const cash=(amount:number|null)=>amount===null?"Not recorded":(amount/100).toFixed(2);
 export async function loader({context,request}:LoaderFunctionArgs){
  const env=context.cloudflare.env as AuthEnv,{tenant,actor}=await crmAccess(env,request),url=new URL(request.url);
+ if(!(await inventoryPolicy(env)).settings.flags.inventory)throw inventoryUnavailable();
  const id=url.searchParams.get("customer")??"",before=Number(url.searchParams.get("before")??Number.MAX_SAFE_INTEGER);
  const query=(url.searchParams.get("q")??"").slice(0,140),campaign=url.searchParams.get("tab")==="promotional";
  const allowed=canCampaign(actor);
@@ -32,6 +34,7 @@ export async function loader({context,request}:LoaderFunctionArgs){
 export async function action({context,request}:ActionFunctionArgs){
  if(request.method!=="POST"||!isSameOrigin(request))throw new Response(null,{status:403,headers:crmHeaders});
  const env=context.cloudflare.env as AuthEnv,{tenant,actor}=await crmAccess(env,request);
+ if(!(await inventoryPolicy(env)).settings.flags.inventory)throw inventoryUnavailable();
  try{
    const form=await request.formData(),intent=form.get("intent");
    const allowed=canCampaign(actor);

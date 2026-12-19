@@ -1,3 +1,4 @@
+import {inventoryPolicy,inventoryUnavailable,inventoryItemAllowed,inventoryOpeningRequiresStockIn} from "../lib/inventory-usage-policy.server";
 import {inventoryProjectionFilter} from "../lib/inventory-workspace-scope.server";
 import {studioWritesFor, studioFieldsFor, pageColumnsFor} from "../lib/ui-fields.server";
 import {DynamicCustomFields} from "../components/DynamicCustomFields";
@@ -13,6 +14,7 @@ export async function loader({context,request}:LoaderFunctionArgs){
  const staff=await getStaffSession(env,request);
  if(!staff)throw new Response("Authentication required",{status:401});
  if(!authorized(staff)&&!hasPermission(staff,"inventory.view"))throw new Response("Inventory permission required",{status:403});
+ if(!(await inventoryPolicy(env)).settings.flags.inventory)throw inventoryUnavailable();
  const projection=await inventoryProjectionFilter(env,"i");
  const query=env.DB.prepare(`SELECT i.id,i.name,i.category,i.sku,i.unit,i.quantity,i.min_quantity,i.unit_price,i.warehouse_location,i.supplier
    FROM inventory_items i WHERE 1=1${projection.sql} ORDER BY i.id DESC LIMIT 200`);
@@ -26,10 +28,13 @@ export async function action({context,request}:ActionFunctionArgs){
  if(!staff)return Response.json({error:"Authentication required"},{status:401});
  if(!authorized(staff))return Response.json({error:"Inventory manage permission required"},{status:403});
  if(!isSameOrigin(request))return Response.json({error:"Cross-origin request blocked"},{status:403});
+ const {settings}=await inventoryPolicy(env);
+ if(!settings.flags.inventory)throw inventoryUnavailable();
  const f=await request.formData();
  const field=(key:string,max=120)=>String(f.get(key)||"").trim().slice(0,max);
  const name=field("name"),category=field("category"),sku=field("sku",80)||null,unit=field("unit",30)||"pcs",location=field("location"),supplier=field("supplier");
  const quantity=Number(f.get("quantity")),price=Number(f.get("price"));
+ if(!inventoryItemAllowed(settings,{category,unit})||quantity>0&&inventoryOpeningRequiresStockIn(settings,category))return {error:"This item or opening quantity is not allowed by Inventory Settings. Use Stock-In for serialized items."};
  if(!name||!category||!Number.isSafeInteger(quantity)||quantity<0||quantity>100000000||!Number.isFinite(price)||price<0||price>100000000)return {error:"Valid name, category, quantity and price are required."};
  try{
   const studio=await studioWritesFor(env,"inventory",staff.staffId,f,{sql:"SELECT last_insert_rowid() WHERE changes()=1",args:[]});

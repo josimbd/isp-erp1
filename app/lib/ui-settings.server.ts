@@ -1,6 +1,7 @@
 import type {Item as StudioItem} from "../services/zeroCodeEngine.server";
 import {inventorySuiteMenu,isRetiredInventoryRoute,networkMenu,menuAliases,menuNodes,type MenuAliases} from "./sidebar-menu";
 import {sidebarTenant,menuState,readMenu,draftMenuWrite,revisionMenuWrite,revisionNavigation} from "./sidebar-store.server";
+import {inventoryPanels} from "./inventory-navigation";
 import type {PaymentPolicyEnv} from "./payment-tenant-policy.server";
 import {getStaffSession,hasPermission,isSameOrigin,type AuthEnv,type StaffSession} from "./auth.server";
 import {mikrotikMenuItems,networkSections,clientMonitoringLink,canVisitClientMonitoring,inactivePendingClientsLink} from "./ui-navigation";
@@ -63,7 +64,14 @@ export async function staffProjection(db:D1Database,staff:StaffSession,{revision
    if(!key)return false;
    const path=destinations[key]?.path;
    if(!path||hiddenRoutes.has(path)||isRetiredInventoryRoute(key))return false;
-   if(path==="/inventory/pos")return hasPermission(staff,"inventory.pos.manage");
+   const inventory=inventoryPanels.find(panel=>panel.policyPath===path);
+   if(inventory){
+     const inventoryAdmin=staff.role==="admin"||staff.role==="super_admin";
+     if(inventory.id==="overview")return inventoryAdmin||hasPermission(staff,"inventory.view");
+     if(inventory.id==="pos"||inventory.id==="stock")return inventoryAdmin&&hasPermission(staff,"inventory.pos.manage");
+     if(inventory.id==="vendors")return inventoryAdmin&&hasPermission(staff,"inventory.manage");
+     return inventoryAdmin;
+   }
    if(path==="/inventory/customers")return ["admin","super_admin"].includes(staff.role)&&hasPermission(staff,"inventory.pos.manage");
    if(path==="/settings/enterprise-control")return ["admin","super_admin"].includes(staff.role);
    if(path==="/finance/journal")return hasPermission(staff,"finance.journal.manage");

@@ -1,3 +1,5 @@
+import {inventoryPanelHref} from "../lib/inventory-navigation";
+import {inventoryPolicy} from "../lib/inventory-usage-policy.server";
 import {useState} from "react";
 import {data,Form,Link,useActionData,useLoaderData,type ActionFunctionArgs,type LoaderFunctionArgs} from "react-router";
 import {getStaffSession,hasPermission,isSameOrigin,type AuthEnv} from "../lib/auth.server";
@@ -21,8 +23,9 @@ async function setupContext(env:AuthEnv,request:Request){
 
 export async function loader({context,request}:LoaderFunctionArgs){
  const env=context.cloudflare.env as AuthEnv,{actor,tenant,setup}=await setupContext(env,request);
- const industryAssigned=!!setup&&hasPermission(actor,"inventory.pos.manage")&&await hasIndustryAssignment(env,tenant,actor).catch(()=>false);
- return data({setup,listTypes,catalog:setup?await readInventoryCatalog(env.DB,tenant):null,branding:setup&&hasPermission(actor,invoiceBrandPermission)?await readReceiptBranding(env.DB,tenant):undefined,industryAssigned},{headers});
+ const {settings}=await inventoryPolicy(env);
+ const industryAssigned=settings.flags.inventory&&settings.flags.industryCatalog&&!!setup&&hasPermission(actor,"inventory.pos.manage")&&await hasIndustryAssignment(env,tenant,actor).catch(()=>false);
+ return data({canManageInventory:hasPermission(actor,"inventory.manage"),setup,listTypes,catalog:setup?await readInventoryCatalog(env.DB,tenant):null,branding:setup&&hasPermission(actor,invoiceBrandPermission)?await readReceiptBranding(env.DB,tenant):undefined,industryAssigned},{headers});
 }
 
 export async function action({context,request}:ActionFunctionArgs){
@@ -48,8 +51,8 @@ export async function action({context,request}:ActionFunctionArgs){
 
 const names={list:"Master lists",vendor:"Vendors",category:"Categories",warranty:"Warranty policies"} as const;
 export default function EnterpriseControl(){
- const {setup,catalog,listTypes,branding,industryAssigned}=useLoaderData<typeof loader>(),result=useActionData<typeof action>(),{language}=useUiLanguage();
- return <main className="support-workspace" data-section-key="enterprise-control">
+ const {canManageInventory,setup,catalog,listTypes,branding,industryAssigned}=useLoaderData<typeof loader>(),result=useActionData<typeof action>(),{language}=useUiLanguage();
+ return <main className="support-workspace" data-section-key="enterprise-control">{canManageInventory&&<Link to={inventoryPanelHref("settings")}>Inventory Settings</Link>}
    <Link to="/settings/master">Master Settings</Link><h1>Enterprise Control &amp; Setup</h1>
    {result?.saved&&<p role="status">Changes saved.</p>}{result?.error&&<p role="alert">{result.error}</p>}
    <SetupForm key={setup?.revision??0} setup={setup}/>

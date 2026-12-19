@@ -25,21 +25,31 @@ export function isRetiredSidebarRoute(route:string|null){
 }
 export const isRetiredInventoryRoute=(key:string|null)=>key==='modules-purchase'||key==='modules-assets'||key==='modules-sales-service';
 
-/** Adopt missing suite links in published inventory folders without moving saved links or undoing hides. */
+/** Order the six workspace entries while preserving saved visibility and keys. */
 export function inventorySuiteMenu(items:UiNavItem[],defaults:UiNavItem[]):UiNavItem[]{
  const source=canonicalMenu(items),seed=defaults.find(n=>n.children.some(child=>child.key==='inventory.stock-serials'));
  if(!seed)return source;
- const nodes=menuNodes(source);
- const root=nodes.find(n=>n.key===seed.key)??nodes.find(n=>n.routeKey==='modules-inventory'&&n.children.length>0);
+ const root=menuNodes(source).find(n=>n.key===seed.key)??menuNodes(source).find(n=>n.routeKey==='modules-inventory'&&n.children.length>0);
  if(!root)return source;
- if(root.routeKey==='modules-inventory'){
-   const stock=seed.children.find(n=>n.key==='inventory.stock-serials');
-   root.routeKey=null;
-   if(stock&&!nodes.some(n=>n.routeKey==='modules-inventory'))root.children.unshift({...stock,visible:root.visible,children:[]});
+ const oldNodes=menuNodes(root.children);
+ const visible=new Map<UiNavItem,boolean>();
+ function record(items:UiNavItem[],ancestorsOn:boolean){
+   for(const item of items){const shown=ancestorsOn&&item.visible===true;visible.set(item,shown);record(item.children,shown);}
  }
- for(const child of seed.children){
-   if(!menuNodes(source).some(n=>n.key===child.key||n.routeKey===child.routeKey))root.children.push({...child,visible:root.visible&&child.visible,children:[]});
- }
+ record(root.children,root.visible);
+ const external=menuNodes(source).filter(n=>n!==root&&!oldNodes.includes(n));
+ const rootWasStock=root.routeKey==='modules-inventory';
+ root.routeKey=null;
+ root.children=seed.children.flatMap(target=>{
+   const direct=oldNodes.find(n=>n.key===target.key||n.routeKey===target.routeKey||
+     target.key==='inventory.enterprise-setup'&&n.routeKey==='settings-enterprise-control');
+   const saved=direct??(target.routeKey==='modules-inventory'&&rootWasStock
+     ? {...target,visible:root.visible}
+     : undefined);
+   // A saved entry in another group keeps its position and any explicit OFF.
+   if(!saved&&target.routeKey&&external.some(n=>n.routeKey===target.routeKey))return [];
+   return [{...target,key:saved?.key??target.key,visible:root.visible&&(direct?visible.get(direct)===true:saved?.visible??target.visible),children:[]}];
+ });
  return canonicalMenu(source);
 }
 

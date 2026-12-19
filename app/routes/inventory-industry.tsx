@@ -1,3 +1,4 @@
+import {inventoryPolicy,inventoryUnavailable,inventoryItemAllowed,blockedByInventoryPolicy,ispPresetCode,inventoryOpeningRequiresStockIn} from "../lib/inventory-usage-policy.server";
 import {data,Form,Link,redirect,useActionData,useLoaderData,useSearchParams,type ActionFunctionArgs,type LoaderFunctionArgs} from 'react-router';
 import {entitledIndustryCatalog,importIndustryDefaults,saveStandaloneIndustryPreset} from '../lib/inventory-industry.server';
 import {crmAccess,crmHeaders} from '../lib/inventory-crm.server';
@@ -9,34 +10,54 @@ import '../components/expired-portal.css';
 
 export async function loader({context,request}:LoaderFunctionArgs){
  const env=context.cloudflare.env as AuthEnv,{tenant,actor}=await crmAccess(env,request);
- const catalog=await entitledIndustryCatalog(env,tenant,new URL(request.url).searchParams.get('industry'),actor);
- if(!catalog)throw new Response(null,{status:404,headers:crmHeaders});
- const selection=new URL(request.url).searchParams.get('industry');
- const products=catalog.preset?await readPresetProducts(env.DB,tenant,selection??catalog.code):null;
- const branches=products?(await env.DB.prepare('SELECT id,name FROM jos_inventory_branches WHERE active=1 ORDER BY name LIMIT 250').all<{id:number;name:string}>()).results:[];
- return data({...catalog,products,branches,editRevision:'editRevision' in catalog?catalog.editRevision:null},{headers:crmHeaders});
+ const {settings}=await inventoryPolicy(env);
+ if(!settings.flags.inventory||!settings.flags.industryCatalog)throw inventoryUnavailable();
+ const raw=new URL(request.url).searchParams.get('industry');
+ if(settings.flags.ispOnly&&raw&&raw!==ispPresetCode)throw inventoryUnavailable();
+ const selection=raw??(settings.flags.ispOnly?ispPresetCode:null);
+ const catalog=await entitledIndustryCatalog(env,tenant,selection,actor);
+ if(!catalog)throw inventoryUnavailable();
+ const scopedProducts=catalog.preset?await readPresetProducts(env.DB,tenant,selection??catalog.code):null;
+ const products=scopedProducts?.filter(p=>inventoryItemAllowed(settings,{...p,id:p.legacy_item_id,industry_code:selection??catalog.code}))??scopedProducts;
+ const branches=products?(await env.DB.prepare('SELECT id,name FROM jos_inventory_branches WHERE active=1 ORDER BY name LIMIT 250').all<{id:number;name:string}>()).results.filter(b=>!settings.hiddenBranchIds.includes(b.id)):[];
+ const options=settings.flags.ispOnly?catalog.options.filter(option=>option.code===ispPresetCode):catalog.options;
+ const preset=catalog.preset?{...catalog.preset,products:catalog.preset.products.filter(p=>inventoryItemAllowed(settings,{...p,industry_code:selection??catalog.code}))}:null;
+ return data({...catalog,options,preset,products,branches,selection,editRevision:'editRevision' in catalog?catalog.editRevision:null},{headers:crmHeaders});
 }
 
 export async function action({context,request}:ActionFunctionArgs){
  if(request.method!=='POST'||!isSameOrigin(request))throw new Response(null,{status:403,headers:crmHeaders});
  const env=context.cloudflare.env as AuthEnv,{tenant,actor}=await crmAccess(env,request);
+ const {settings}=await inventoryPolicy(env);
+ if(!settings.flags.inventory||!settings.flags.industryCatalog)throw inventoryUnavailable();
+ const raw=new URL(request.url).searchParams.get('industry');
+ if(settings.flags.ispOnly&&raw&&raw!==ispPresetCode)throw inventoryUnavailable();
+ const selected=raw??(settings.flags.ispOnly?ispPresetCode:null);
  const form=await request.formData(),intent=form.get('intent');
+ if(settings.hiddenBranchIds.includes(Number(form.get('branch'))))throw blockedByInventoryPolicy();
  if(intent==='edit-preset'){
-   const selection=new URL(request.url).searchParams.get('industry');
+   const selection=selected;
    await saveStandaloneIndustryPreset(env,tenant,actor,selection,form);
    return redirect(`/inventory/industry?industry=${encodeURIComponent(selection??'')}`,{headers:crmHeaders});
  }
  if(intent==='import-defaults'||intent==='import-products'||intent==='edit-product'||intent==='import-price-sheet'){
-   const selection=new URL(request.url).searchParams.get('industry');
+   const selection=selected;
    const catalog=await entitledIndustryCatalog(env,tenant,selection,actor);
    if(!catalog?.preset||catalog.blank)throw new Response(null,{status:404,headers:crmHeaders});
    const code=selection??catalog.code;
-   if(intent==='import-products')return data(await importPresetProducts(env.DB,tenant,actor.staffId,code,catalog.preset,form),{headers:crmHeaders});
+   const safePreset={...catalog.preset,products:catalog.preset.products.filter(p=>inventoryItemAllowed(settings,{...p,industry_code:code}))};
+   const enforceOpening=(preset:Pick<typeof safePreset,"products">,next:FormData)=>{
+     if(preset.products.some(p=>Number(next.get("opening:"+p.key))>0&&inventoryOpeningRequiresStockIn(settings,p.category)))
+       throw new Response("Import serialized items with zero opening stock, then use Stock-In to record serials.",{status:400,headers:crmHeaders});
+   };
+   if(intent==='import-products'){enforceOpening(safePreset,form);return data(await importPresetProducts(env.DB,tenant,actor.staffId,code,safePreset,form),{headers:crmHeaders});}
    if(intent==='import-price-sheet'){
-     const sheet=parsePresetPriceSheet(form.get('sheet'),catalog.preset,form.get('branch'));
+     const sheet=parsePresetPriceSheet(form.get('sheet'),safePreset,form.get('branch'));
+     enforceOpening(sheet.preset,sheet.form);
      return data(await importPresetProducts(env.DB,tenant,actor.staffId,code,sheet.preset,sheet.form),{headers:crmHeaders});
    }
    if(intent==='edit-product'){
+     if(!inventoryItemAllowed(settings,{category:String(form.get('category')??''),unit:String(form.get('unit')??''),industry_code:code}))throw blockedByInventoryPolicy();
      await editPresetProduct(env.DB,tenant,actor.staffId,code,form);
      return redirect(selection?`/inventory/industry?industry=${encodeURIComponent(selection)}`:'/inventory/industry',{headers:crmHeaders});
    }
@@ -60,7 +81,7 @@ export default function IndustryCatalog(){
 
 export function IndustryCatalogView({catalog,imported,workspace}:{catalog:Awaited<ReturnType<typeof loader>>['data'];imported:ReturnType<typeof useActionData<typeof action>>;workspace?:string}){
  const {options,preset,products,branches,blank,editRevision}=catalog,{language,toggle}=useUiLanguage();
- const [query]=useSearchParams(),selection=query.get('industry');
+ const [query]=useSearchParams(),selection=query.get('industry')??catalog.selection;
  const [filter,setFilter]=useState('');
  const Root=workspace?'section':'main';
  const selectionUrl=(code:string)=>workspace?workspace+'&industry='+encodeURIComponent(code):'?industry='+encodeURIComponent(code);

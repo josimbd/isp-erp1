@@ -699,6 +699,16 @@ dialog.page-help-dialog {padding:0; width:min(640px,calc(100% - 24px)); max-heig
    background:var(--staff-rail-color)!important;
    color:var(--staff-rail-ink)!important;
  }
+ /* Use one ink for the default menu, including open and hovered groups. The
+    published per-item theme and the established active highlight stay intact. */
+ .j-shell[data-jupiter-brand="default"][data-theme] .j-sidebar .j-nav :is(a,summary) {
+   color:var(--staff-rail-ink)!important;
+ }
+ .j-shell[data-jupiter-brand="default"][data-theme] .j-sidebar .j-nav :is(a,summary):hover,
+ .j-shell[data-jupiter-brand="default"][data-theme] .j-sidebar .j-nav details[open]>summary {
+   background:color-mix(in srgb,var(--staff-rail-ink) 12%,var(--staff-rail-color))!important;
+   color:var(--staff-rail-ink)!important;
+ }
  .j-shell[data-jupiter-brand="default"][data-theme] .j-staff-dock {background:linear-gradient(175deg,var(--bg-sidebar),var(--nav-end))!important;color:var(--color-sidebar-text)!important}
  .j-shell[data-jupiter-brand="default"][data-theme] .j-sidebar :is(.j-nav a,.j-nav summary,.j-nav-label,.j-brand-name,.j-brand-sub) {color:var(--color-sidebar-text)!important}
  .j-shell.appearance-shell[data-jupiter-brand="default"][data-theme] :is(.j-sidebar .j-nav a.active,.j-sidebar a[aria-current="page"],.j-staff-dock a.active) {background:var(--brand-gradient)!important;color:#fff!important;border-radius:12px}
@@ -831,6 +841,73 @@ dialog.page-help-dialog {padding:0; width:min(640px,calc(100% - 24px)); max-heig
  .j-shell.appearance-shell[data-jupiter-brand][data-theme]>.j-sidebar .j-mobile-logout button{min-height:40px!important;padding:6px 10px!important;border-radius:7px!important;font-size:13px!important}
 }
 
+/* Fixed-rail presentation only. Keep published route visibility and the
+   existing desktop placement, drawer handlers and focus behavior untouched. */
+@media screen {
+ .j-shell.appearance-shell[data-jupiter-brand][data-theme]>.j-sidebar>.j-nav {
+   --staff-rail-icon-size: 1.125rem;
+   padding-inline: .75rem;
+ }
+ .j-shell.appearance-shell[data-jupiter-brand][data-theme]>.j-sidebar .j-nav :is(a,summary) {
+   gap: .625rem;
+   min-block-size: 2.75rem;
+   padding-block: .625rem;
+   padding-inline: .75rem;
+   line-height: 1.4;
+   font-weight: 650;
+ }
+ .j-shell.appearance-shell[data-jupiter-brand][data-theme]>.j-sidebar .j-nav .j-nav-icon,
+ .j-shell.appearance-shell[data-jupiter-brand][data-theme]>.j-sidebar .j-nav .j-subnav>a:not(:has(>.j-nav-icon))::before {
+   inline-size: var(--staff-rail-icon-size);
+   block-size: var(--staff-rail-icon-size);
+   flex: 0 0 var(--staff-rail-icon-size);
+ }
+ .j-shell.appearance-shell[data-jupiter-brand][data-theme]>.j-sidebar .j-nav .j-nav-icon {
+   color:inherit;
+   font-variant-emoji:text;
+   filter:grayscale(1);
+ }
+ .j-shell.appearance-shell[data-jupiter-brand][data-theme]>.j-sidebar .j-nav .j-subnav {
+   margin-block: .125rem .375rem;
+   margin-inline: .875rem 0;
+   padding-block: .125rem;
+   padding-inline: .5rem 0;
+   border-color:color-mix(in srgb,var(--staff-rail-ink) 32%,transparent);
+ }
+ .j-shell.appearance-shell[data-jupiter-brand][data-theme]>.j-sidebar .j-nav .j-subnav :is(a,summary) {
+   font-weight: 600;
+ }
+ .j-shell.appearance-shell[data-jupiter-brand][data-theme]>.j-sidebar .j-nav a[aria-current="page"] {
+   font-weight: 750;
+ }
+}
+@media screen and (max-width:850px) {
+ .j-shell.appearance-shell[data-jupiter-brand][data-theme]>.j-sidebar .j-nav :is(a,summary),
+ .j-shell.appearance-shell[data-jupiter-brand][data-theme]>.j-sidebar .j-nav .j-subnav :is(a,summary) {
+   min-block-size:2.75rem;
+   padding-block:.5rem!important;
+   font-size:var(--erp-body-size,.875rem)!important;
+   line-height:1.35!important;
+ }
+ .j-shell.appearance-shell[data-jupiter-brand][data-theme]>.j-sidebar .j-nav .j-subnav {
+   margin-block:.125rem .375rem!important;
+   margin-inline:.75rem 0!important;
+   padding-inline:.5rem 0!important;
+ }
+}
+/* Start a new entry when the existing drawer becomes visible; the closed
+   drawer still disappears immediately, including from keyboard navigation. */
+@keyframes staff-rail-drawer-entry {
+ from { translate:-100% 0; }
+ to { translate:0 0; }
+}
+@media screen and (max-width:1100px) and (prefers-reduced-motion:no-preference),
+       screen and (max-device-width:760px) and (prefers-reduced-motion:no-preference) {
+ .j-shell.appearance-shell[data-jupiter-brand]>.j-sidebar.j-sidebar-open {
+   animation:staff-rail-drawer-entry .2s ease-out both;
+ }
+}
+
 /* List design overrides are scoped to the selected list and preview. */
 .list-switch-editor{padding:clamp(10px,2vw,20px);margin-block:12px;border:1px solid var(--jos-line);border-radius:12px;background:var(--jos-paper)}
 .list-switch-editor h2{margin:0;font-size:17px}
@@ -847,3 +924,17 @@ dialog.page-help-dialog {padding:0; width:min(640px,calc(100% - 24px)); max-heig
 .list-switch-editor button:disabled{opacity:.65}
 .list-switch-editor .connection-design-preview{background:var(--jos-canvas,#eff4f9);border:1px solid var(--jos-line);border-radius:10px;padding:16px}
 .list-switch-editor .connection-design-actions{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}
+
+/* Inventory workspace uses existing surface/text tokens in both themes. */
+.inventory-kpis {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,10rem),1fr));gap:.75rem}
+.inventory-kpis article {border:1px solid var(--jos-line);border-radius:.75rem;padding:.875rem;background:var(--jos-paper)}
+.inventory-kpis article p {font-size:1.25rem;font-weight:750;margin:.375rem 0 0}
+.inventory-label-tools {min-width:0;overflow-wrap:anywhere}
+.inventory-label-tools video {display:block;width:min(100%,20rem);height:auto}
+.inventory-fast-pos {display:grid;grid-template-columns:minmax(0,1fr);gap:1rem;align-items:start}
+.inventory-fast-pos>* {min-width:0;margin-block:0}
+@media(min-width:1120px){.inventory-fast-pos:has([data-section-key="pos-visual-catalog"]){grid-template-columns:minmax(0,3fr) minmax(0,2fr)}}
+.inventory-pos-filters {display:flex;flex-wrap:wrap;gap:.375rem;margin-block:.75rem}
+.inventory-pos-filters button[aria-pressed=true]{font-weight:750;border-color:currentColor}
+.inventory-pos-products {list-style:none;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,12rem),1fr));gap:.625rem}
+.inventory-pos-products li {padding:.75rem;border:1px solid var(--jos-line);border-radius:.5rem;overflow-wrap:anywhere}

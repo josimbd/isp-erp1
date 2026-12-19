@@ -12,6 +12,10 @@ const allRoutes=new Map<string,{path:string;name:string}>();
 function catalog(items:NavItem[]){for(const item of items){allRoutes.set(routeKey(item.to),{path:item.to,name:item.label});if(item.children)catalog(item.children);}}
 navGroups.forEach(group=>catalog(group.items));
 catalog(networkContextualLinks);
+// Keep the existing direct destinations for bookmarks, widgets and permissions.
+for(const [path,name] of [["/inventory/customers","Customers & Campaigns"],["/settings/enterprise-control","Enterprise Control & Setup"]])
+  allRoutes.set(routeKey(path),{path,name});
+
 // Older published layouts can still contain these keys. The staff projection
 // retires their links without invalidating the saved layout or its bookmarks.
 for(const [path,name] of [["/modules/purchase","Purchase"],["/modules/assets","Assets"],["/modules/sales-service","Sales & Service"]]){
