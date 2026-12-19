@@ -112,9 +112,9 @@ export const navGroups: { title: string; items: NavItem[] }[] = [
       { to: "/modules/bandwidth-buy", label: "Bandwidth Buy" },
       { to: "/modules/bandwidth-sale", label: "Bandwidth Sale" }
     ] },
-    { to: "/jos-inventory", label: "Inventory & POS", bn:"à¦‡à¦¨à¦­à§‡à¦¨à§à¦Ÿà¦°à¦¿ à¦“ POS", icon: "â–¦", children: [
+    { to: "/modules/inventory", label: "Inventory & POS", bn:"à¦‡à¦¨à¦­à§‡à¦¨à§à¦Ÿà¦°à¦¿ à¦“ POS", icon: "â–¦", children: [
       { to: "/inventory/pos", label: "Walk-in & Client Sales", bn:"à¦“à§Ÿà¦¾à¦•-à¦‡à¦¨ à¦“ à¦—à§à¦°à¦¾à¦¹à¦• à¦¬à¦¿à¦•à§à¦°à¦¿", menuKey:"link.inventory-pos" },
-      { to: "/jos-inventory", label: "Stock-In & Serials", bn:"à¦¸à§à¦Ÿà¦• à¦“ à¦¸à¦¿à¦°à¦¿à§Ÿà¦¾à¦²", menuKey:"inventory.stock-serials" },
+      { to: "/modules/inventory", label: "Stock-In & Serials", bn:"à¦¸à§à¦Ÿà¦• à¦“ à¦¸à¦¿à¦°à¦¿à§Ÿà¦¾à¦²", menuKey:"inventory.stock-serials" },
       { to: "/inventory/customers", label: "Customers & Campaigns", bn:"à¦—à§à¦°à¦¾à¦¹à¦• à¦“ à¦ªà§à¦°à¦šà¦¾à¦°à¦£à¦¾", menuKey:"inventory.customer-crm" },
       { to: "/settings/enterprise-control", label: "Enterprise Control & Setup", bn:"à¦à¦¨à§à¦Ÿà¦¾à¦°à¦ªà§à¦°à¦¾à¦‡à¦œ à¦¨à¦¿à§Ÿà¦¨à§à¦¤à§à¦°à¦£ à¦“ à¦¸à§‡à¦Ÿà¦†à¦ª", menuKey:"inventory.enterprise-setup" }
     ] },

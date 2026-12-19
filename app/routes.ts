@@ -159,6 +159,7 @@ export default [
   route("api/jos-inventory/serials", "routes/api.jos-inventory-serials.tsx"),
   route("api/jos-inventory/categories", "routes/api.jos-inventory-categories.tsx"),
   route("modules/inventory", "routes/jos-inventory.tsx"),
+  route("jos-inventory", "routes/jos-inventory.tsx"),
   route("modules/leave", "routes/hrm-leave.tsx"),
   route("modules/hrm-attendance-report", "routes/hrm-attendance-report.tsx"),
   route("modules/hrm-weekly-offs", "routes/hrm-weekly-offs.tsx"),
