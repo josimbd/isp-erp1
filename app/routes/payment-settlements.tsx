@@ -1,5 +1,6 @@
 import { useUiLanguage } from "../lib/use-ui-language";
 import { SettingsWorkspaceNav } from "../components/SettingsWorkspaceNav";
+import {canViewPaymentSettings} from "../lib/payment-settings-access.server";
 import type {ActionFunctionArgs,LoaderFunctionArgs} from "react-router";
 import {Form,Link,useActionData,useLoaderData} from "react-router";
 import {getStaffSession,hasPermission,isSameOrigin,type AuthEnv} from "../lib/auth.server";
@@ -42,7 +43,7 @@ export async function loader({context,request}:LoaderFunctionArgs){
   "AND sc.branch_id=r.branch_id AND (sc.pop_id IS NULL OR (r.pop_id IS NOT NULL AND sc.pop_id=r.pop_id))))) "+
   "ORDER BY p.created_at DESC,p.id DESC LIMIT 200";
  const rows=await env.DB.prepare(sql).bind(adminSession(session)?1:0,session.staffId).all<SettlementRow>();
- return send({success:true,tab,rows:rows.results||[],canSettle:hasPermission(session,"billing.collect")&&hasPermission(session,"payment.approve_settlement"),
+ return send({success:true,tab,rows:rows.results||[],showPaymentGateways:canViewPaymentSettings(session),canSettle:hasPermission(session,"billing.collect")&&hasPermission(session,"payment.approve_settlement"),
   note:"Payments/invoices remain the source of truth. No PPPoE enable command is issued without verified billing-origin suspension and a safe Router Agent sync."});
 }
 export async function action({context,request}:ActionFunctionArgs){
@@ -68,7 +69,7 @@ export async function action({context,request}:ActionFunctionArgs){
 const cell:React.CSSProperties={textAlign:"left",padding:"10px 12px",borderBottom:"1px solid #e2e8f0",fontSize:12};
 export default function PaymentSettlements(){
   const { t } = useUiLanguage();
- const data=useLoaderData<typeof loader>() as {success:boolean;error?:string;tab:Tab;rows:SettlementRow[];canSettle:boolean;note:string};
+ const data=useLoaderData<typeof loader>() as {success:boolean;error?:string;tab:Tab;rows:SettlementRow[];showPaymentGateways:boolean;canSettle:boolean;note:string};
  const action=useActionData<typeof action>() as {success?:boolean;error?:string;message?:string}|undefined;
  if(!data.success)return <p role="alert">{data.error}</p>;
  const tabsUi:{key:Tab;label:string}[]=[
@@ -76,12 +77,11 @@ export default function PaymentSettlements(){
   {key:"auto",label:"Auto-Settled History"},
   {key:"rejected",label:"Rejected"}
  ];
- return <main style={{maxWidth:1250,margin:"0 auto",color:"#1e293b"}}><SettingsWorkspaceNav visible={{settlements:true}}/>
+ return <main style={{maxWidth:1250,margin:"0 auto",color:"#1e293b"}}><SettingsWorkspaceNav visible={{payments:data.showPaymentGateways,settlements:true}}/>
   <header style={{marginBottom:14}}>
    <p style={{fontSize:12,color:"#64748b"}}>{t("Billing / Payment Settlements")}</p>
    <h1 style={{fontSize:25,margin:"5px 0"}}>{t("Payment Settlements")}</h1>
    <p style={{fontSize:12,color:"#64748b"}}>{data.note}</p>
-   <Link to="/settings/payments" style={{color:"#155e75",fontWeight:700}}>{t("Gateway Settlement Settings")}</Link>
   </header>
   <nav style={{display:"flex",gap:9,margin:"14px 0",flexWrap:"wrap"}}>
     {tabsUi.map(t=><Link key={t.key} to={"/billing/payment-settlements?tab="+t.key}
