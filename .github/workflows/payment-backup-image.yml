@@ -1,11 +1,6 @@
 name: Publish ARM64 Payment Backup Image
 on:
   workflow_dispatch:
-  push:
-    branches: [feat/payment-backup-routeros-container]
-    paths:
-      - 'containers/payment-backup/**'
-      - '.github/workflows/payment-backup-image.yml'
 permissions:
   contents: read
   packages: write

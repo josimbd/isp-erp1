@@ -67,11 +67,12 @@ def load_config():
         q = urllib.parse.parse_qs(u.query)
         if not re.fullmatch(r"[0-9a-f]{64}", (q.get("token") or [""])[0]) or q.get("format") != ["container"]:
             raise ValueError("Invalid container enrollment")
-        status, raw = read_https(url, timeout=15, limit=8192)
+        status, raw = read_https(url, timeout=15, limit=32768)
         if status != 200:
             raise RuntimeError("Enrollment not accepted; renew installer in ERP")
         config = json.loads(raw)
         validate_config(config)
+        config.pop("agentSource", None)
         tunnel_token = config.pop("tunnelToken", "")
         if not re.fullmatch(r"[A-Za-z0-9_+/=-]{32,4096}", tunnel_token):
             raise ValueError("Missing dedicated tunnel credential")
@@ -149,7 +150,7 @@ def main():
         signal.signal(sig, lambda *_: stop.set())
     server = ThreadingHTTPServer(("127.0.0.1", 19777), make_handler(config))
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    proc = subprocess.Popen(["/usr/local/bin/cloudflared", "tunnel", "--no-autoupdate", "run", "--token-file", str(token_file)])
+    proc = subprocess.Popen([os.environ.get("CLOUDFLARED_BINARY", "/usr/local/bin/cloudflared"), "tunnel", "--no-autoupdate", "run", "--token-file", str(token_file)])
     threading.Thread(target=heartbeat, args=(config, stop), daemon=True).start()
     try:
         while not stop.wait(2):

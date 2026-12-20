@@ -66,7 +66,7 @@ assert.deepEqual(await settingsAccess.settingsTabAccess(navEnv(unavailable),{...
 await assert.rejects(settingsAccess.paymentBranchScope(navEnv(unavailable),navStaff),/temporarily unavailable/);
 console.log('PASS optional MFS navigation failure isolation, verified recovery, role and tenant denial, direct scope still fails closed');
 const route=compile('app/routes/settings-payments.tsx',{
- '../components/PaymentsSuitePanels':compile('app/components/PaymentsSuitePanels.tsx',{react:React,'react-router':{}}),
+ '../components/PaymentsSuitePanels':compile('app/components/PaymentsSuitePanels.tsx',{react:React,'react-router':{},'./PaymentBackupInstaller':compile('app/components/PaymentBackupInstaller.tsx',{react:React,'../../containers/payment-backup/bootstrap.py?raw':{default:read('containers/payment-backup/bootstrap.py')}})}),
  '../components/UnifiedSearchBar':compile('app/components/UnifiedSearchBar.tsx',{react:React,'../lib/use-ui-language':{useUiLanguage:()=>({t:value=>value})}}),
  '../components/SettingsWorkspaceNav':{},
  '../lib/payment-settings-access.server':settingsAccess,
