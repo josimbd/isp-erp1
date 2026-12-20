@@ -15,6 +15,11 @@ const kv=new Map();
 const e={DB,CACHE:{get:async(k)=>kv.has(k)?JSON.parse(kv.get(k)):null,put:async(k,v)=>kv.set(k,v)},BKASH_V2_ENVIRONMENT:"sandbox",BKASH_V2_ENABLED:"true",BKASH_V2_BASE_URL:"https://sandbox.example.test/v2/",BKASH_V2_API_HOST:"sandbox.example.test",BKASH_V2_CHECKOUT_HOSTS:"sandbox.example.test",BKASH_V2_CALLBACK_ORIGIN:"https://erp.example.test",BKASH_V2_CREDENTIAL_VAULT_KEY:"a".repeat(64),BKASH_V2_TOKEN_ENCRYPTION_KEY:"b".repeat(64),BKASH_V2_AUTH_STYLE:"bearer"};
 const sandbox={username:"fixture-sandbox",password:"fixture-password",appKey:"fixture-key",appSecret:"fixture-secret"};
 const live={...sandbox,username:"fixture-live"};
+// Save must work before any provider URL/credentials are available.
+const unconfigured={...e,BKASH_V2_BASE_URL:undefined,BKASH_V2_API_HOST:undefined,BKASH_V2_CHECKOUT_HOSTS:undefined};
+assert.equal((await saveCredentials(unconfigured,"a","sandbox",sandbox)).configured,true);
+assert.deepEqual(await readCredentials(unconfigured,"a","sandbox"),sandbox);
+await assert.rejects(profileEnv(unconfigured,"a","sandbox"),/ENVIRONMENT_ENDPOINT_CONFIG_REQUIRED/);
 await saveCredentials(e,"a","sandbox",sandbox);
 await saveCredentials(e,"a","live",live);
 assert.deepEqual(await readCredentials(e,"a","sandbox"),sandbox);
