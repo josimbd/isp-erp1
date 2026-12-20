@@ -19,3 +19,23 @@ db.executescript((root/"migrations"/"2026-12-20-payment-suite.sql").read_text())
 assert not db.execute("SELECT 1 FROM sqlite_schema WHERE name='bkash_v2_live_invoice_active'").fetchone()
 assert db.execute("SELECT 1 FROM sqlite_schema WHERE name='bkash_v2_live_invoice_inflight'").fetchone()
 print("PASS: repeat migration, prior settled order retained, concurrent active orders denied")
+
+# Also exercise the canonical planner on an installation where V2 and suite
+# are both pending in one release, then a repeat and a broken index readback.
+import importlib.util
+spec=importlib.util.spec_from_file_location("fixture_planner",root/"scripts/collector-release-plan.py")
+planner=importlib.util.module_from_spec(spec)
+spec.loader.exec_module(planner)
+planner.RELEASE=(*planner.BKASH_V2,planner.PAYMENT_SUITE)
+cx=sqlite3.connect(":memory:")
+cx.executescript("CREATE TABLE customers(id INTEGER PRIMARY KEY);CREATE TABLE invoices(id INTEGER PRIMARY KEY);CREATE TABLE payment_merchant_accounts(id INTEGER PRIMARY KEY);CREATE TABLE d1_migrations(name TEXT PRIMARY KEY);")
+for statement in planner.plan_statements(cx):
+    cx.execute(statement)
+assert not planner.plan_statements(cx)
+cx.execute("DROP INDEX bkash_v2_live_invoice_inflight")
+try:
+    planner.plan_statements(cx)
+except ValueError:
+    print("PASS: canonical planner replay and damaged replacement fails closed")
+else:
+    raise AssertionError("Missing replacement index accepted")

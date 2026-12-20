@@ -159,7 +159,7 @@ def plan_statements(cx):
                 elif row[0]!=kind.lower() or norm(row[1])!=norm(stmt):
                     raise ValueError("Existing object differs: "+name)
             elif file==PAYMENT_SUITE and stmt=="DROP INDEX IF EXISTS bkash_v2_live_invoice_active;":
-                if cx.execute("SELECT 1 FROM sqlite_schema WHERE type='index' AND name='bkash_v2_live_invoice_active'").fetchone():
+                if not tracked or cx.execute("SELECT 1 FROM sqlite_schema WHERE type='index' AND name='bkash_v2_live_invoice_active'").fetchone():
                     pending.append(stmt)
             elif stmt.startswith("ALTER TABLE hrm_staff_account_controls ADD COLUMN "+COLUMN+" "):
                 columns=cx.execute("PRAGMA table_info(hrm_staff_account_controls)").fetchall()
