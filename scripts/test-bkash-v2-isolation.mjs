@@ -1,3 +1,9 @@
+// Canonical QA invokes test entrypoints with plain Node; TS parameter properties need transformation.
+import {spawnSync as runNode} from "node:child_process";
+if(!process.execArgv.includes("--experimental-transform-types")){
+ const child=runNode(process.execPath,["--experimental-transform-types",...process.execArgv,...process.argv.slice(1)],{stdio:"inherit"});
+ process.exit(child.status??1);
+}
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {DatabaseSync} from "node:sqlite";
@@ -15,7 +21,7 @@ const stub={
 registerHooks({resolve(spec,ctx,next){
  const match=/^\.\/(.+)$/.exec(spec);
  if(match&&stub[match[1]])return {url:"data:text/javascript,"+encodeURIComponent(stub[match[1]]),shortCircuit:true};
- if(match&&["bkash-v2-token.server","bkash-v2-stage-policy.server","bkash-v2-vault.server"].includes(match[1]))return next(spec+".ts",ctx);
+ if(match&&["bkash-v2-token.server","bkash-v2-stage-policy.server","bkash-v2-erp-test-policy.server","bkash-v2-vault.server"].includes(match[1]))return next(spec+".ts",ctx);
  return next(spec,ctx);
 }});
 const {getV2Token,minor}=await import("../app/lib/bkash-v2-token.server.ts");
@@ -23,7 +29,7 @@ const {handleBkashV2Request,verifiedResult}=await import("../app/lib/bkash-v2.se
 const db=new DatabaseSync(":memory:");
 db.exec("PRAGMA foreign_keys=ON; CREATE TABLE customers(id INTEGER PRIMARY KEY,expire_date TEXT); INSERT INTO customers VALUES(1,'2030-01-01'); CREATE TABLE invoices(id INTEGER PRIMARY KEY,status TEXT); INSERT INTO invoices VALUES(1,'unpaid'); CREATE TABLE payments(id INTEGER PRIMARY KEY); CREATE TABLE payment_merchant_accounts(id INTEGER PRIMARY KEY);");
 const migration=readFileSync(new URL("../migrations/2026-12-20-bkash-tokenized-v2.sql",import.meta.url),"utf8");
-db.exec(migration);db.exec(migration);db.exec(readFileSync(new URL("../migrations/2026-12-20-bkash-v2-test001-preview.sql",import.meta.url),"utf8"));db.exec(readFileSync(new URL("../migrations/2026-12-20-bkash-v2-credential-controls.sql",import.meta.url),"utf8"));
+db.exec(migration);db.exec(migration);db.exec(readFileSync(new URL("../scripts/fixtures/2026-12-20-bkash-v2-test001-preview.sql",import.meta.url),"utf8"));db.exec(readFileSync(new URL("../migrations/2026-12-20-bkash-v2-credential-controls.sql",import.meta.url),"utf8"));
 const DB={prepare(sql){return {bind(...args){return {async first(){return db.prepare(sql).get(...args)??null},async all(){return {results:db.prepare(sql).all(...args)}},async run(){return {meta:db.prepare(sql).run(...args)}}}}}},async batch(stmts){db.exec("BEGIN");try{const result=[];for(const stmt of stmts)result.push(await stmt.run());db.exec("COMMIT");return result;}catch(e){db.exec("ROLLBACK");throw e;}}};
 const e={DB,BKASH_V2_ENVIRONMENT:"sandbox",BKASH_V2_ENABLED:"true",BKASH_V2_BASE_URL:"https://sandbox.example.test/v2/",BKASH_V2_API_HOST:"sandbox.example.test",BKASH_V2_CHECKOUT_HOSTS:"checkout.sandbox.example.test",BKASH_V2_CALLBACK_ORIGIN:"https://erp.example.test",BKASH_V2_APP_KEY:"mock-app-key",BKASH_V2_APP_SECRET:"mock-secret",BKASH_V2_USERNAME:"mock-user",BKASH_V2_PASSWORD:"mock-password",BKASH_V2_TOKEN_ENCRYPTION_KEY:"a".repeat(64),BKASH_V2_AUTH_STYLE:"raw",BKASH_V2_EVIDENCE:"true"};
 let calls={grant:0,refresh:0,create:0,execute:0,query:0,search:0,refund:0,status:0},payment,refundRows=[];

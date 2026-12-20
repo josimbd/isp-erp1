@@ -1,3 +1,9 @@
+// Canonical QA invokes test entrypoints with plain Node; TS parameter properties need transformation.
+import {spawnSync as runNode} from "node:child_process";
+if(!process.execArgv.includes("--experimental-transform-types")){
+ const child=runNode(process.execPath,["--experimental-transform-types",...process.execArgv,...process.argv.slice(1)],{stdio:"inherit"});
+ process.exit(child.status??1);
+}
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import {DatabaseSync} from "node:sqlite";

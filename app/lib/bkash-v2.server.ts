@@ -1,3 +1,4 @@
+import {controlTest,testInvoices,requireTest,TEST_SOURCE,type TestEnv} from "./bkash-v2-erp-test-policy.server";
 import {activeMode,profileEnv,saveCredentials,setMode,type VaultEnv} from "./bkash-v2-vault.server";
 import {stageScope,STAGE_TENANT,type Stage,type StageEnv} from "./bkash-v2-stage-policy.server";
 import {getStaffSession,isSameOrigin} from "./auth.server";
@@ -45,7 +46,17 @@ async function liveMerchant(e:V2Env,t:string,s:Settings,customerId:number,invoic
 async function create(e:V2Env,r:Request,t:string,body:Record<string,unknown>){
  const {c,s}=await enabled(e,t);let customerId:number|null=null,invoiceId:number|null=null,merchantId:number|null=null,sandboxInvoice:string|null=null,amount:number;
  if(c.mode==="sandbox"){
-  await admin(e,r);sandboxInvoice=ident(body.invoiceId);
+  const actor=await admin(e,r);
+  if(body.erpTest===true){
+   if(actor.role!=="super_admin"&&actor.role!=="admin")throw new V2Error("OWNER_REQUIRED",403);
+   const selected=await testInvoices(e as TestEnv,t,body.customerCode);
+   const invoice=selected.invoices.find(x=>x.id===positive(body.invoiceId));
+   if(!invoice||minor(body.amount)!==invoice.due)throw new V2Error("INVOICE_AMOUNT_MISMATCH",409);
+   const scope=await getPaymentSettlementScope(e.DB,selected.customerId,null);
+   if(!await permitsV2OrdinaryInvoice(e.DB,0,invoice.id,selected.customerId,scope.branch_id,scope.pop_id))throw new V2Error("V2_TARIFF_WALLET_SCOPE_NOT_APPROVED",403);
+   return launchCheckout(e,t,{customerId:null,invoiceId:null,merchantId:null,sandboxInvoice:"ERP-"+invoice.id,amount:invoice.due},undefined,{customerId:selected.customerId,invoiceId:invoice.id});
+  }
+  sandboxInvoice=ident(body.invoiceId);
   const demo=await one<{customer_code:string;amount_minor:number;paid:number}>(e,"SELECT customer_code,amount_minor,paid FROM bkash_v2_sandbox_invoices WHERE tenant_id=? AND invoice_number=?",t,sandboxInvoice);
   if(!demo||demo.paid||demo.customer_code!==body.customerCode)throw new V2Error("UNPAID_DEMO_INVOICE_REQUIRED",409);
   amount=demo.amount_minor;
@@ -59,12 +70,13 @@ async function create(e:V2Env,r:Request,t:string,body:Record<string,unknown>){
  if(minor(body.amount)!==amount)throw new V2Error("INVOICE_AMOUNT_MISMATCH",409);
  return launchCheckout(e,t,{customerId,invoiceId,merchantId,sandboxInvoice,amount});
 }
-export async function launchCheckout(e:V2Env,t:string,input:{customerId:number|null;invoiceId:number|null;merchantId:number|null;sandboxInvoice:string|null;amount:number},stageOrder?:{stage:Stage;invoiceId:number}){
+export async function launchCheckout(e:V2Env,t:string,input:{customerId:number|null;invoiceId:number|null;merchantId:number|null;sandboxInvoice:string|null;amount:number},stageOrder?:{stage:Stage;invoiceId:number},erpOrder?:{customerId:number;invoiceId:number}){
  const c=cfg(e),{customerId,invoiceId,merchantId,sandboxInvoice,amount}=input;
  if(stageOrder){
   const checked=await stageScope(e as StageEnv);
   if(c.mode!=="sandbox"||t!==STAGE_TENANT||checked.stage_id!==stageOrder.stage.stage_id||!checked.enabled||customerId!==null||invoiceId!==null||merchantId!==null)throw new V2Error("PREVIEW_ONLY",403);
  }else if(t===STAGE_TENANT)throw new V2Error("PREVIEW_ONLY",403);
+ if(erpOrder){if(stageOrder||c.mode!=="sandbox"||sandboxInvoice!=="ERP-"+erpOrder.invoiceId)throw new V2Error("ERP_SANDBOX_ONLY",403);await requireTest(e as TestEnv,t);}
  const existing=await one<Tx>(e,"SELECT * FROM bkash_v2_transactions WHERE tenant_id=? AND environment=? AND ((?='sandbox' AND sandbox_invoice=?) OR (?='live' AND invoice_id=? AND customer_id=?)) AND status<>'retryable'",t,c.mode,c.mode,sandboxInvoice,c.mode,invoiceId,customerId);
  if(existing)return {...display(existing),checkoutUrl:existing.status==="initiated"?existing.checkout_url:null};
  const id=orderId(),nonce=randomKey(),payer=orderId(),now=clock();
@@ -74,6 +86,9 @@ export async function launchCheckout(e:V2Env,t:string,input:{customerId:number|n
   await e.DB.batch([insert,
    e.DB.prepare("INSERT INTO bkash_v2_stage_orders(merchant_invoice_number,stage_id,customer_id,invoice_id,merchant_account_id,created_at_ms) VALUES(?,?,?,?,?,?)").bind(id,x.stage_id,x.customer_id,stageOrder.invoiceId,x.merchant_account_id,now),
    e.DB.prepare("INSERT INTO payment_checkout_attempts(internal_order_id,merchant_account_id,gateway,customer_id,invoice_id,amount_minor,currency,environment,status) VALUES(?,?,'bkash',?,?,?,'BDT','sandbox','draft')").bind(id,x.merchant_account_id,x.customer_id,stageOrder.invoiceId,amount)]);
+ }else if(erpOrder){
+  await e.DB.batch([insert,e.DB.prepare("INSERT INTO bkash_v2_erp_test_orders(merchant_invoice_number,tenant_id,customer_id,invoice_id) SELECT ?,?,?,? WHERE EXISTS(SELECT 1 FROM bkash_v2_erp_test_control s JOIN bkash_v2_mode_control m ON m.tenant_id=s.tenant_id JOIN bkash_v2_erp_test_customers x ON x.tenant_id=s.tenant_id JOIN customers c ON c.id=x.customer_id AND c.client_code=x.client_code COLLATE BINARY WHERE s.tenant_id=? AND s.enabled=1 AND m.enabled=1 AND m.environment='sandbox' AND x.customer_id=? AND c.archived_at IS NULL)").bind(id,t,erpOrder.customerId,erpOrder.invoiceId,t,erpOrder.customerId)]);
+  if(!await one(e,"SELECT 1 FROM bkash_v2_erp_test_orders WHERE merchant_invoice_number=?",id)){await run(e,"UPDATE bkash_v2_transactions SET status='retryable' WHERE merchant_invoice_number=? AND status='creating'",id);throw new V2Error("ERP_SANDBOX_OFF",403);}
  }else if(c.mode==="live"){
   await e.DB.batch([insert,e.DB.prepare("INSERT INTO payment_checkout_attempts(internal_order_id,merchant_account_id,gateway,customer_id,invoice_id,amount_minor,currency,environment,status) VALUES(?,?,'bkash',?,?,?,'BDT','live','draft')").bind(id,merchantId,customerId,invoiceId,amount)]);
  }else await insert.run();
@@ -112,6 +127,13 @@ async function settle(e:V2Env,p:Tx){
   }
   if(await already())await state(e,p,"settled","verified");return;
  }
+ if(p.environment==="sandbox"&&p.sandbox_invoice?.startsWith("ERP-")){
+  await requireTest(e as TestEnv,p.tenant_id);
+  const mapped=await one<{customer_id:number;invoice_id:number}>(e,"SELECT customer_id,invoice_id FROM bkash_v2_erp_test_orders WHERE merchant_invoice_number=? AND tenant_id=?",p.merchant_invoice_number,p.tenant_id);
+  if(!mapped)throw new V2Error("ERP_SANDBOX_ORDER_MISMATCH",403);
+  await processIncomingPayment(e,{checkoutProvider:V2_PROVIDER,erpSandbox:true,gateway:"bkash",invoiceId:mapped.invoice_id,customerId:mapped.customer_id,amount:p.amount_minor/100,transactionId:p.trx_id,verificationSource:TEST_SOURCE,verifiedByServer:true,currency:"BDT",internalOrderId:p.merchant_invoice_number});
+  return;
+ }
  if(p.environment==="sandbox"){
   await e.DB.batch([
    e.DB.prepare("UPDATE bkash_v2_sandbox_invoices SET paid=1 WHERE tenant_id=? AND invoice_number=? AND amount_minor=? AND EXISTS(SELECT 1 FROM bkash_v2_transactions t WHERE t.merchant_invoice_number=? AND t.environment='sandbox' AND t.customer_id IS NULL AND t.invoice_id IS NULL AND t.status='verified')").bind(p.tenant_id,p.sandbox_invoice,p.amount_minor,p.merchant_invoice_number),
@@ -135,7 +157,11 @@ async function completion(e:V2Env,p:Tx,d:Record<string,unknown>,from:string){
  await run(e,"UPDATE bkash_v2_transactions SET trx_id=?,max_refund_minor=MAX(COALESCE(max_refund_minor,0),?),status='verified',updated_at_ms=? WHERE merchant_invoice_number=? AND status=?",trx,cap,clock(),p.merchant_invoice_number,from);
  await settle(e,await find(e,p.tenant_id,p.environment,p.merchant_invoice_number));
 }
+async function guardErpTestOrder(e:V2Env,p:Tx){
+ if(p.environment==="sandbox"&&p.tenant_id!==STAGE_TENANT&&p.sandbox_invoice?.startsWith("ERP-"))await requireTest(e as TestEnv,p.tenant_id);
+}
 export async function query(e:V2Env,p:Tx,allowCancel=false){
+ await guardErpTestOrder(e,p);
  if(p.status==="verified"){await settle(e,p);return;}
  if(!p.payment_id||!["initiated","executing","query_pending","cancel_review","settled"].includes(p.status))throw new V2Error("PAYMENT_ID_NOT_AVAILABLE",409);
  const d=await gateway(e,p.tenant_id,"query",{paymentId:p.payment_id});reject(e,d);
@@ -158,6 +184,7 @@ export async function callback(e:V2Env,r:Request,t:string,nonce:string){
  const p=await one<Tx>(e,"SELECT * FROM bkash_v2_transactions WHERE tenant_id=? AND environment=? AND callback_key=?",t,c.mode,nonce);
  const sig=u.searchParams.get("signature"),status=u.searchParams.get("status");
  if(!p||!sig||sig.length>512||await digest(sig)!==p.signature_hash||u.searchParams.get("paymentID")!==p.payment_id||!["success","failure","cancel"].includes(status||""))throw new V2Error("INVALID_CALLBACK",403);
+ await guardErpTestOrder(e,p);
  if(status==="success"&&await state(e,p,"executing","initiated")){
   try{const d=await gateway(e,t,"execute",{paymentId:p.payment_id});reject(e,d);await completion(e,p,d,"executing");}
   catch(x){
@@ -176,6 +203,7 @@ export async function callback(e:V2Env,r:Request,t:string,nonce:string){
  return new Response(current.status==="settled"?"Payment verified. You may close this page.":c.mode==="sandbox"?"Payment is pending verification or review. Do not pay again.":"Payment is not yet verified. Automatic verification continues. Do not pay again.",{headers:{"Content-Type":"text/plain; charset=utf-8","Cache-Control":"no-store","Referrer-Policy":"no-referrer"}});
 }
 export async function refundStatus(e:V2Env,p:Tx,f:Refund){
+ await guardErpTestOrder(e,p);
  const d=await gateway(e,p.tenant_id,"refundStatus",{trxId:p.trx_id,...(p.tenant_id===STAGE_TENANT?{paymentId:p.payment_id}:{})});reject(e,d);
  if(d.originalTrxId!==p.trx_id||minor(d.originalTrxAmount)!==p.amount_minor||!Array.isArray(d.refundTransactions))throw new V2Error("REFUND_PROOF_MISMATCH",409);
  const prior=new Set<string>(JSON.parse(f.prior_ids));
@@ -187,6 +215,7 @@ export async function refundStatus(e:V2Env,p:Tx,f:Refund){
  await run(e,"UPDATE bkash_v2_refunds SET status='completed',refund_trx_id=?,updated_at_ms=? WHERE approval_id=? AND status IN ('sending','unknown')",ident(x.refundTrxId),clock(),f.approval_id);return true;
 }
 export async function refund(e:V2Env,p:Tx,b:Record<string,unknown>){
+ await guardErpTestOrder(e,p);
  if(p.environment!=="sandbox"||cfg(e).mode!=="sandbox")throw new V2Error("LIVE_REFUND_REVERSAL_NOT_APPROVED",403);
  if(p.status!=="settled"||!p.trx_id||clock()-p.created_at_ms>60*86400000)throw new V2Error("REFUND_NOT_ELIGIBLE",409);
  const id=ident(b.approvalId),amount=minor(b.amount);if(!amount)throw new V2Error("INVALID_AMOUNT");
@@ -229,6 +258,14 @@ export async function handleBkashV2Request(e:V2Env,r:Request){
   const mode=await activeMode(base,t);
   if(op==="create")return json(await create(await profileEnv(base,t,mode),r,t,b));
   const s=await admin(base,r);
+  if(op==="erp-test-control"){
+   if(s.role!=="admin"&&s.role!=="super_admin")throw new V2Error("OWNER_REQUIRED",403);
+   return json(await controlTest({...base,BKASH_V2_ENVIRONMENT:mode} as TestEnv,t,s.staffId,b.enabled===true,b.confirmation));
+  }
+  if(op==="erp-test-invoices"){
+   if(s.role!=="admin"&&s.role!=="super_admin")throw new V2Error("OWNER_REQUIRED",403);
+   return json(await testInvoices({...base,BKASH_V2_ENVIRONMENT:mode} as TestEnv,t,b.customerCode));
+  }
   if(op==="credentials"){
    if(b.environment!=="sandbox"&&b.environment!=="live")throw new V2Error("INVALID_ENVIRONMENT");
    const control=await one<{enabled:number}>(base,"SELECT enabled FROM bkash_v2_mode_control WHERE tenant_id=?",t);
@@ -277,7 +314,7 @@ export async function handleBkashV2Request(e:V2Env,r:Request){
   if(op==="query"){const p=await find(e,t,c.mode,ident(b.merchantInvoiceNumber));await query(e,p);return json(display(await find(e,t,c.mode,p.merchant_invoice_number)));}
   if(op==="search"){
    const trx=ident(b.trxId??b.trxID);
-   if(!await one(e,"SELECT 1 FROM bkash_v2_transactions WHERE tenant_id=? AND environment=? AND trx_id=?",t,c.mode,trx))throw new V2Error("TRANSACTION_NOT_OWNED",404);
+   const p=await one<Tx>(e,"SELECT * FROM bkash_v2_transactions WHERE tenant_id=? AND environment=? AND trx_id=?",t,c.mode,trx);if(!p)throw new V2Error("TRANSACTION_NOT_OWNED",404);await guardErpTestOrder(e,p);
    const d=await gateway(e,t,"search",{trxId:trx});reject(e,d);return json(sanitized(d));
   }
   if(op==="refund"){const p=await find(e,t,c.mode,ident(b.merchantInvoiceNumber));return json(await refund(e,p,b));}

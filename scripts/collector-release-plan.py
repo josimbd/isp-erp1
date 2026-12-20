@@ -10,13 +10,17 @@ from pathlib import Path
 
 MIGRATIONS=Path(__file__).resolve().parents[1]/"migrations"
 STUDIO=("0102_zero_code_master_studio.sql","2026-12-13-zero-code-page-inspector.sql")
+BKASH_V2=('2026-12-20-bkash-tokenized-v2.sql', '2026-12-20-bkash-v2-credential-controls.sql')
 RELEASE=("2026-11-29-staff-session-d1-authority.sql","2026-11-29-staff-passkey-recovery.sql","2026-12-09-collector-host-control.sql",
          "2026-12-02-collector-automation.sql","2026-12-02-mikrotik-agent-operations.sql",
          "2026-12-03-vpn-node-registry.sql","2026-12-03-vpn-node-authorities.sql","2026-12-10-router-verification-clock.sql","2026-12-06-unified-configuration.sql",
-         "2026-12-12-commercial-licenses.sql", *STUDIO)
+         "2026-12-12-commercial-licenses.sql", *STUDIO, *BKASH_V2)
 # These are the explicitly reviewed additions to the installed release bundle.
 # No glob, pending-directory scan or arbitrary migration input expands this set.
 REVIEWED_SHA256={
+    "2026-12-20-bkash-tokenized-v2.sql":"e3e8b55bf70b8230c56785a93b8c66988e8f4d4e94f6667cf151f68dd3147276",
+    "2026-12-20-bkash-v2-credential-controls.sql":"4003806b7ec7336e624be3fb0c1008bd146f5152ceec6b6177ca433ab7000b29",
+
     "2026-12-06-unified-configuration.sql":"73183a55097fe53a1e9d6e5d8565700fae0f1004d208950d7e737b5e7215fe0a",
     "2026-12-02-collector-automation.sql":"f03b7d3ed99e8f86b9e56be8c62513e7a723a928d2e253626b0e292a0caaefea",
     "2026-12-02-mikrotik-agent-operations.sql":"692ca298c050a524828bed775535e6fc5ce91c859fb39a67fee731aaab7943bd",
@@ -28,6 +32,8 @@ REVIEWED_SHA256={
     "2026-12-13-zero-code-page-inspector.sql":"dbbc26c62a0165a5eaabe6e1f7486b2702fc8b1c5e28f1d16830852a262601ff",
 }
 PREREQUISITES={
+    "2026-12-20-bkash-tokenized-v2.sql":{"customers":("id",),"invoices":("id",),"payment_merchant_accounts":("id",)},
+    "2026-12-20-bkash-v2-credential-controls.sql":{"customers":("id",),"invoices":("id",)},
     "2026-12-06-unified-configuration.sql":{"config_options":("id","category","name","code","description","status"),"packages":("id",),"customers":("id","district","upazila")},
     "2026-12-02-collector-automation.sql":{
         "staff":("id",),

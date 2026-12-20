@@ -75,6 +75,11 @@ storage_vault() {
   CLOUDFLARE_ACCOUNT_ID=$(cat "$CREDENTIALS_DIRECTORY/cloudflare-account") \
     python3 -I "$lib/storage-vault.py" "$@"
 }
+v2_secrets() {
+  CLOUDFLARE_API_TOKEN=$(cat "$CREDENTIALS_DIRECTORY/cloudflare-token") \
+  CLOUDFLARE_ACCOUNT_ID=$(cat "$CREDENTIALS_DIRECTORY/cloudflare-account") \
+    python3 -I "$lib/bkash-v2-release-secrets.py" "$@"
+}
 cd "$repo"
 exec 9</run/lock/jupiter-oracle-release.lock
 flock -n 9 || exit 0
@@ -83,6 +88,7 @@ if [[ -e "$pub/submitting" ]]; then
   sha=$(cat "$pub/submitting")
   if [[ "$(live_sha)" == "$sha" ]]; then
     storage_vault verify
+    v2_secrets verify
     stage=live; event passed; save "$pub/deployed" "$sha"; rm -- "$pub/submitting"
   else
     exit 1
@@ -112,6 +118,7 @@ current=$(live_sha)
 [[ $current =~ ^[0-9a-f]{40}$ ]]
 python3 -I "$lib/preflight.py" "$qa/source/build/server/wrangler.json" "$current" "$sha" --before-migrations
 storage_vault check "$CREDENTIALS_DIRECTORY/storage-vault-secrets" "$qa/source/build/server/wrangler.json" >/dev/null
+v2_secrets check "$qa/source/build/server/wrangler.json"
 stage=migrations; event started
 systemctl --no-ask-password start jupiter-oracle-schema.service
 event passed
@@ -120,6 +127,7 @@ stage=preflight
 python3 -I "$lib/preflight.py" "$qa/source/build/server/wrangler.json" "$current" "$sha"
 if [[ "$current" == "$sha" ]]; then
   storage_vault verify
+    v2_secrets verify
   stage=live; event passed; save "$pub/deployed" "$sha"; rm -f -- "$pub/recheck"; exit 0
 fi
 # Wrangler may create temporary files beside its generated configuration.
@@ -133,8 +141,13 @@ cp -R "$qa/source/build" "$package/build"
 # inherited; only first enrollment supplies this private systemd credential.
 storage_mode=$(storage_vault check "$CREDENTIALS_DIRECTORY/storage-vault-secrets" "$package/build/server/wrangler.json")
 storage_args=()
-case "$storage_mode" in
-  upload) storage_args=(--secrets-file "$CREDENTIALS_DIRECTORY/storage-vault-secrets") ;;
+# Retain the existing Storage Vault upload decision. When V2 needs initial
+# enrollment, combine only missing secret bindings in the private artifact
+# directory; existing remote secret values are never read or re-uploaded.
+v2_mode=$(v2_secrets prepare "$package/build/server/wrangler.json" "$package/first-enrollment-secrets.json" "$storage_mode")
+case "$v2_mode" in
+  upload) storage_args=(--secrets-file "$package/first-enrollment-secrets.json") ;;
+  storage) storage_args=(--secrets-file "$CREDENTIALS_DIRECTORY/storage-vault-secrets") ;;
   preserve) ;;
   *) exit 1 ;;
 esac
@@ -149,6 +162,7 @@ stage=verify
 for attempt in {1..8}; do
   if [[ "$(live_sha)" == "$sha" ]]; then
     storage_vault verify
+    v2_secrets verify
     stage=live; event passed; save "$pub/deployed" "$sha"; rm -- "$pub/submitting"; exit 0
   fi
   sleep 5

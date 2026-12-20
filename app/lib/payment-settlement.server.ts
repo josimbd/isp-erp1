@@ -1,3 +1,4 @@
+import {erpTestProofSql,requireTest,TEST_SOURCE,TEST_LEDGER,type TestEnv} from "./bkash-v2-erp-test-policy.server";
 import {stageScope,STAGE_TENANT,type StageEnv} from "./bkash-v2-stage-policy.server";
 import {paymentPortalTenant,readPaymentPolicy,permitsGateway,permitsFeature,permitsMerchantPortal,merchantPortalScopeSql,merchantPortalScopeBindings,type PaymentPolicyEnv} from "./payment-tenant-policy.server";
 /**
@@ -270,6 +271,7 @@ export type VerifiedIncomingPayment={
   verifiedByServer:true;currency:"BDT";internalOrderId:string;
   checkoutProvider?:"BKASH_TOKENIZED_CHECKOUT";
   stagingSandbox?:true;
+  erpSandbox?:true;
 };
 /** Queue renewal only for a provable, acknowledged scheduled billing OFF.
  * The existing versioned queue and authenticated Router Agent ACK remain the
@@ -347,8 +349,11 @@ export async function permitsV2OrdinaryInvoice(db:D1Database,merchant:number,inv
 export async function processIncomingPayment(env:PaymentPolicyEnv,e:VerifiedIncomingPayment){
  const db=env.DB;
  const stage=e.stagingSandbox===true?await stageScope(env as StageEnv):null;
+ const erpTest=e.erpSandbox===true;
+ const testTenant=paymentPortalTenant(env);
+ if(erpTest){if(stage||!testTenant||e.checkoutProvider!=="BKASH_TOKENIZED_CHECKOUT"||e.gateway!=="bkash"||e.verificationSource!==TEST_SOURCE)throw new SettlementError("ERP Sandbox proof required",403);await requireTest(env as TestEnv,testTenant);}
  const policy=await readPaymentPolicy(env);
- if((!stage&&!permitsFeature(policy,"live_mode"))||!permitsFeature(policy,"auto_settlement_renewal"))throw new SettlementError("Central settlement policy denied",403);
+ if((!stage&&!erpTest&&!permitsFeature(policy,"live_mode"))||!permitsFeature(policy,"auto_settlement_renewal"))throw new SettlementError("Central settlement policy denied",403);
  if(!validGateway(e.gateway)||!legalId(e.invoiceId)||!legalId(e.customerId)||!money(e.amount)||
     e.currency!=="BDT"||e.verifiedByServer!==true||
     !/^[A-Za-z0-9._/-]{4,100}$/.test(e.transactionId)||
@@ -359,7 +364,7 @@ export async function processIncomingPayment(env:PaymentPolicyEnv,e:VerifiedInco
  const orderEnvironment=stage?"sandbox":"live";
  // Only a previously verified live order (or isolated TEST-001 preview proof) may be posted. The caller must be
  // the server-owned provider verifier, never a browser or callback directly.
- const order=await db.prepare("SELECT a.id,a.merchant_account_id,m.branch_id,m.pop_id,m.provider FROM payment_checkout_attempts a JOIN payment_merchant_accounts m ON m.id=a.merchant_account_id WHERE a.internal_order_id=? AND a.gateway=? AND a.invoice_id=? AND a.customer_id=? AND a.amount_minor=? AND a.currency='BDT' AND a.environment='"+orderEnvironment+"' AND a.provider_transaction_id=? AND a.status='verified' AND a.verified_at IS NOT NULL AND m.environment='"+orderEnvironment+"' AND m.status='verified' AND m.activation_at_ms IS NOT NULL AND m.activation_at_ms<=? AND (m.expiry_at_ms IS NULL OR m.expiry_at_ms>?)")
+ const order=erpTest?{id:0,merchant_account_id:0,branch_id:0,pop_id:null,provider:"BKASH_TOKENIZED_CHECKOUT"}:await db.prepare("SELECT a.id,a.merchant_account_id,m.branch_id,m.pop_id,m.provider FROM payment_checkout_attempts a JOIN payment_merchant_accounts m ON m.id=a.merchant_account_id WHERE a.internal_order_id=? AND a.gateway=? AND a.invoice_id=? AND a.customer_id=? AND a.amount_minor=? AND a.currency='BDT' AND a.environment='"+orderEnvironment+"' AND a.provider_transaction_id=? AND a.status='verified' AND a.verified_at IS NOT NULL AND m.environment='"+orderEnvironment+"' AND m.status='verified' AND m.activation_at_ms IS NOT NULL AND m.activation_at_ms<=? AND (m.expiry_at_ms IS NULL OR m.expiry_at_ms>?)")
   .bind(e.internalOrderId,e.gateway,e.invoiceId,e.customerId,Math.round(e.amount*100),e.transactionId,Date.now(),Date.now()).first<{id:number;merchant_account_id:number;branch_id:number;pop_id:number|null;provider:string}>();
  if(!order)throw new SettlementError("Verified live order required",409);
  const v2=e.checkoutProvider==="BKASH_TOKENIZED_CHECKOUT";
@@ -368,25 +373,25 @@ export async function processIncomingPayment(env:PaymentPolicyEnv,e:VerifiedInco
  const v2Runtime=env as PaymentPolicyEnv & {BKASH_V2_ENVIRONMENT?:string;BKASH_V2_ENABLED?:string;BKASH_V2_LIVE_APPROVED?:string;BKASH_V2_MERCHANT_ACCOUNT_ID?:string};
  const v2LiveFence="EXISTS(SELECT 1 FROM bkash_v2_settings s JOIN bkash_v2_transactions t ON t.tenant_id=s.tenant_id AND t.environment=s.environment AND t.merchant_account_id=s.merchant_account_id WHERE s.tenant_id=? AND s.environment='live' AND s.enabled=1 AND s.auto_settle=1 AND t.merchant_invoice_number=? AND t.status='verified' AND t.merchant_account_id=? AND t.invoice_id=? AND t.customer_id=? AND t.amount_minor=? AND t.trx_id=?)";
  const v2StageFence="EXISTS(SELECT 1 FROM bkash_v2_stage_control s JOIN bkash_v2_stage_orders o ON o.stage_id=s.stage_id JOIN bkash_v2_transactions t ON t.merchant_invoice_number=o.merchant_invoice_number JOIN customers tc ON tc.id=s.customer_id WHERE s.stage_id=? AND tc.client_code='TEST-001' COLLATE BINARY AND tc.archived_at IS NULL AND tc.branch_id=s.branch_id AND tc.package_id=s.package_id AND NOT EXISTS(SELECT 1 FROM customers other WHERE other.id<>tc.id) AND NOT EXISTS(SELECT 1 FROM payment_merchant_accounts other WHERE other.environment='live') AND o.customer_id=s.customer_id AND o.merchant_account_id=s.merchant_account_id AND t.tenant_id=? AND t.environment='sandbox' AND t.status='verified' AND t.merchant_invoice_number=? AND o.merchant_account_id=? AND o.invoice_id=? AND o.customer_id=? AND t.amount_minor=? AND t.trx_id=?)";
- const v2Fence=stage?v2StageFence:v2LiveFence;
- const v2Bindings=stage?[stage.stage_id,STAGE_TENANT,e.internalOrderId,order.merchant_account_id,e.invoiceId,e.customerId,Math.round(e.amount*100),e.transactionId]:[v2Tenant,e.internalOrderId,order.merchant_account_id,e.invoiceId,e.customerId,Math.round(e.amount*100),e.transactionId];
+ const v2Fence=erpTest?erpTestProofSql:stage?v2StageFence:v2LiveFence;
+ const v2Bindings=erpTest?[testTenant,e.internalOrderId,e.invoiceId,e.customerId,Math.round(e.amount*100),e.transactionId]:stage?[stage.stage_id,STAGE_TENANT,e.internalOrderId,order.merchant_account_id,e.invoiceId,e.customerId,Math.round(e.amount*100),e.transactionId]:[v2Tenant,e.internalOrderId,order.merchant_account_id,e.invoiceId,e.customerId,Math.round(e.amount*100),e.transactionId];
  if(v2){
   if(stage&&stage.merchant_account_id!==order.merchant_account_id)throw new SettlementError("Preview merchant mismatch",403);
-  if(!stage&&(e.gateway!=="bkash"||!v2Tenant||v2Runtime.BKASH_V2_ENVIRONMENT!=="live"||v2Runtime.BKASH_V2_ENABLED!=="true"||v2Runtime.BKASH_V2_LIVE_APPROVED!=="explicit-v2"||Number(v2Runtime.BKASH_V2_MERCHANT_ACCOUNT_ID)!==order.merchant_account_id||e.verificationSource!=="provider-server-verify:bkash-v2"))throw new SettlementError("V2 live proof required",403);
+  if(!stage&&!erpTest&&(e.gateway!=="bkash"||!v2Tenant||v2Runtime.BKASH_V2_ENVIRONMENT!=="live"||v2Runtime.BKASH_V2_ENABLED!=="true"||v2Runtime.BKASH_V2_LIVE_APPROVED!=="explicit-v2"||Number(v2Runtime.BKASH_V2_MERCHANT_ACCOUNT_ID)!==order.merchant_account_id||e.verificationSource!=="provider-server-verify:bkash-v2"))throw new SettlementError("V2 live proof required",403);
   if(!await db.prepare("SELECT 1 AS allowed WHERE "+v2Fence).bind(...v2Bindings).first())throw new SettlementError("V2 verified order or settlement policy missing",403);
  }
  if(!provider||!permitsGateway(policy,provider)||order.provider!==provider)throw new SettlementError("Merchant provider mismatch",403);
  const scope=stage?{allowed:true,branch_id:stage.branch_id,pop_id:null}:await getPaymentSettlementScope(db,e.customerId,null);
- const policyBranch=await merchantReceivesCustomer(db,order.merchant_account_id,scope.branch_id,scope.pop_id);
- if(!policyBranch)
+ const policyBranch=erpTest?null:await merchantReceivesCustomer(db,order.merchant_account_id,scope.branch_id,scope.pop_id);
+ if(!erpTest&&!policyBranch)
   throw new SettlementError("Merchant scope mismatch",403);
- const permission=await db.prepare("SELECT enabled FROM payment_gateway_scopes WHERE provider=? AND branch_id=? AND portal='customer' AND (pop_id IS NULL OR pop_id=?) ORDER BY CASE WHEN pop_id IS NULL THEN 1 ELSE 0 END LIMIT 1").bind(provider,policyBranch,scope.pop_id).first<{enabled:number}>();
- if(permission?.enabled!==1||!await permitsMerchantPortal(env,order.merchant_account_id,"customer_portal",policyBranch,scope.pop_id,null))throw new SettlementError("PayBill disabled for this scope",403);
+ const permission=erpTest?null:await db.prepare("SELECT enabled FROM payment_gateway_scopes WHERE provider=? AND branch_id=? AND portal='customer' AND (pop_id IS NULL OR pop_id=?) ORDER BY CASE WHEN pop_id IS NULL THEN 1 ELSE 0 END LIMIT 1").bind(provider,policyBranch,scope.pop_id).first<{enabled:number}>();
+ if(!erpTest&&(permission?.enabled!==1||!policyBranch||!await permitsMerchantPortal(env,order.merchant_account_id,"customer_portal",policyBranch,scope.pop_id,null)))throw new SettlementError("PayBill disabled for this scope",403);
  if(!v2&&await getSettlementMode(db,e.gateway)!=="auto")throw new SettlementError("Gateway requires manual settlement",409);
  if(v2&&!await permitsV2OrdinaryInvoice(db,order.merchant_account_id,e.invoiceId,e.customerId,scope.branch_id,scope.pop_id))throw new SettlementError("V2 tariff/wallet scope requires separate reviewed integration",409);
  const modeFence=v2?v2Fence+" AND "+v2OrdinaryInvoiceFence:"EXISTS(SELECT 1 FROM payment_gateway_settlement_modes WHERE gateway=? AND settlement_mode='auto')";
  const modeBindings=v2?[...v2Bindings,order.merchant_account_id,scope.branch_id,scope.pop_id,scope.branch_id,scope.pop_id]:[e.gateway];
- const accounts=(await db.prepare("SELECT id FROM finance_accounts WHERE account_name=? COLLATE NOCASE AND status='active' LIMIT 2").bind(e.gateway).all<{id:number}>()).results||[];
+ const accounts=(await db.prepare("SELECT id FROM finance_accounts WHERE account_name=? COLLATE NOCASE AND status='active' LIMIT 2").bind(erpTest?TEST_LEDGER:e.gateway).all<{id:number}>()).results||[];
  if(accounts.length!==1)throw new SettlementError("Unique active finance account required",409);
  const reference=e.transactionId.toLowerCase();
  // A single D1 transaction reserves the existing global reference, inserts
@@ -401,8 +406,8 @@ export async function processIncomingPayment(env:PaymentPolicyEnv,e:VerifiedInco
  try{
   const settlementBatch=await db.batch([
    db.prepare("INSERT INTO payment_reference_registry(normalized_reference,source_type,source_id) VALUES(?,'payment',?)").bind(reference,paymentKey),
-   db.prepare("INSERT INTO payments(invoice_id,customer_id,amount,discount_amount,payment_method,transaction_id,reference,payment_status,approved_at) SELECT i.id,i.customer_id,?,0,?,?,?,'completed',datetime('now') FROM invoices i JOIN customers c ON c.id=i.customer_id WHERE i.id=? AND i.customer_id=? AND i.archived_at IS NULL AND c.archived_at IS NULL AND i.status IN ('unpaid','partial','overdue') AND ROUND((i.amount-COALESCE((SELECT SUM(p.amount+COALESCE(p.discount_amount,0)) FROM payments p WHERE p.invoice_id=i.id AND p.payment_status IN ('completed','pending')),0))*100)>=? AND NOT EXISTS(SELECT 1 FROM payments WHERE lower(trim(transaction_id))=? OR lower(trim(reference))=?) AND EXISTS(SELECT 1 FROM payment_checkout_attempts a JOIN payment_merchant_accounts m ON m.id=a.merchant_account_id WHERE a.id=? AND a.status='verified' AND a.provider_transaction_id=?"+(stage?" AND a.environment='sandbox'":"")+" AND m.status='verified' AND m.environment='"+orderEnvironment+"' AND m.activation_at_ms<=CAST(strftime('%s','now') AS INTEGER)*1000 AND (m.expiry_at_ms IS NULL OR m.expiry_at_ms>CAST(strftime('%s','now') AS INTEGER)*1000) AND m.id=? AND m.branch_id=? AND (m.pop_id IS NULL OR m.pop_id IS ?) AND "+directMerchantFence+" AND "+merchantPortalScopeSql+" AND (SELECT enabled FROM payment_gateway_scopes s WHERE s.provider=m.provider AND s.branch_id=m.branch_id AND s.portal='customer' AND (s.pop_id IS NULL OR s.pop_id IS ?) ORDER BY CASE WHEN s.pop_id IS NULL THEN 1 ELSE 0 END LIMIT 1)=1) AND "+modeFence)
-    .bind(e.amount,e.gateway,paymentKey,e.transactionId,e.invoiceId,e.customerId,Math.round(e.amount*100),reference,reference,order.id,e.transactionId,order.merchant_account_id,policyBranch,scope.pop_id,scope.branch_id,scope.branch_id,scope.branch_id,scope.pop_id,...merchantPortalScopeBindings(env,"customer_portal",null,null),scope.pop_id,...modeBindings),
+   db.prepare("INSERT INTO payments(invoice_id,customer_id,amount,discount_amount,payment_method,transaction_id,reference,payment_status,approved_at) SELECT i.id,i.customer_id,?,0,?,?,?,'completed',datetime('now') FROM invoices i JOIN customers c ON c.id=i.customer_id WHERE i.id=? AND i.customer_id=? AND i.archived_at IS NULL AND c.archived_at IS NULL AND i.status IN ('unpaid','partial','overdue') AND ROUND((i.amount-COALESCE((SELECT SUM(p.amount+COALESCE(p.discount_amount,0)) FROM payments p WHERE p.invoice_id=i.id AND p.payment_status IN ('completed','pending')),0))*100)>=? AND NOT EXISTS(SELECT 1 FROM payments WHERE lower(trim(transaction_id))=? OR lower(trim(reference))=?) AND "+(erpTest?"1=1":"EXISTS(SELECT 1 FROM payment_checkout_attempts a JOIN payment_merchant_accounts m ON m.id=a.merchant_account_id WHERE a.id=? AND a.status='verified' AND a.provider_transaction_id=?"+(stage?" AND a.environment='sandbox'":"")+" AND m.status='verified' AND m.environment='"+orderEnvironment+"' AND m.activation_at_ms<=CAST(strftime('%s','now') AS INTEGER)*1000 AND (m.expiry_at_ms IS NULL OR m.expiry_at_ms>CAST(strftime('%s','now') AS INTEGER)*1000) AND m.id=? AND m.branch_id=? AND (m.pop_id IS NULL OR m.pop_id IS ?) AND "+directMerchantFence+" AND "+merchantPortalScopeSql+" AND (SELECT enabled FROM payment_gateway_scopes s WHERE s.provider=m.provider AND s.branch_id=m.branch_id AND s.portal='customer' AND (s.pop_id IS NULL OR s.pop_id IS ?) ORDER BY CASE WHEN s.pop_id IS NULL THEN 1 ELSE 0 END LIMIT 1)=1)")+" AND "+modeFence)
+    .bind(e.amount,e.gateway,paymentKey,e.transactionId,e.invoiceId,e.customerId,Math.round(e.amount*100),reference,reference,...(erpTest?[]:[order.id,e.transactionId,order.merchant_account_id,policyBranch,scope.pop_id,scope.branch_id,scope.branch_id,scope.branch_id,scope.pop_id,...merchantPortalScopeBindings(env,"customer_portal",null,null),scope.pop_id]),...modeBindings),
    db.prepare("INSERT INTO payment_settlements(payment_id,invoice_id,customer_id,branch_id,pop_id,gateway,settlement_mode,status,amount,currency,transaction_id,verification_source,verified_at,approved_at) VALUES("+paymentLookup+",?,?,?,?,?,'auto','auto_settled',?,'BDT',?,?,datetime('now'),datetime('now'))")
     .bind(paymentKey,e.invoiceId,e.customerId,scope.branch_id,scope.pop_id,e.gateway,e.amount,e.transactionId,e.verificationSource),
    db.prepare("UPDATE invoices SET status=CASE WHEN ROUND("+paid+"*100)>=ROUND(amount*100) THEN 'paid' ELSE 'partial' END, paid_date=CASE WHEN ROUND("+paid+"*100)>=ROUND(amount*100) THEN datetime('now') ELSE NULL END WHERE id=? AND customer_id=?").bind(e.invoiceId,e.customerId),
@@ -420,8 +425,8 @@ export async function processIncomingPayment(env:PaymentPolicyEnv,e:VerifiedInco
            AND i.package_id=customers.package_id AND typeof(p.duration_days)='integer' AND p.duration_days BETWEEN 1 AND 3650)
        AND EXISTS(SELECT 1 FROM payments WHERE transaction_id=? AND customer_id=customers.id AND payment_status='completed')`)
     .bind(e.invoiceId,e.customerId,e.invoiceId,paymentKey),
-   db.prepare("INSERT INTO finance_ledger_entries(account_id,direction,amount,currency,entry_type,reference_type,reference_id,description,created_by) SELECT ?,'in',?,'BDT','customer_payment','payment',CAST("+paymentLookup+" AS TEXT),'Verified provider payment',NULL WHERE NOT EXISTS(SELECT 1 FROM invoice_tariff_settlements t WHERE t.payment_id="+paymentLookup+" AND t.flow='local')").bind(accounts[0].id,e.amount,paymentKey,paymentKey),
-   db.prepare("UPDATE payment_checkout_attempts SET status='settled',updated_at=datetime('now') WHERE id=? AND status='verified'").bind(order.id),
+   db.prepare("INSERT INTO finance_ledger_entries(account_id,direction,amount,currency,entry_type,reference_type,reference_id,description,created_by) SELECT ?,'in',?,'BDT','customer_payment','payment',CAST("+paymentLookup+" AS TEXT),(CASE WHEN ? THEN 'V2 SANDBOX — test money only' ELSE 'Verified provider payment' END),NULL WHERE NOT EXISTS(SELECT 1 FROM invoice_tariff_settlements t WHERE t.payment_id="+paymentLookup+" AND t.flow='local')").bind(accounts[0].id,e.amount,paymentKey,erpTest?1:0,paymentKey),
+   erpTest?db.prepare("UPDATE bkash_v2_transactions SET status='settled',updated_at_ms=? WHERE merchant_invoice_number=? AND status='verified' AND tenant_id=?").bind(Date.now(),e.internalOrderId,testTenant):db.prepare("UPDATE payment_checkout_attempts SET status='settled',updated_at=datetime('now') WHERE id=? AND status='verified'").bind(order.id),
    db.prepare("INSERT INTO erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,after_json) VALUES(NULL,'payment.settlement.auto_settled','payments','payment',CAST("+paymentLookup+" AS TEXT),?)").bind(paymentKey,audit({gateway:e.gateway,amount:e.amount,order_id:order.id,customer_id:e.customerId}))
   ]);
   expiryExtended=Number(settlementBatch[4]?.meta?.changes||0)===1;
@@ -430,7 +435,8 @@ export async function processIncomingPayment(env:PaymentPolicyEnv,e:VerifiedInco
  }
  const invoice=await db.prepare("SELECT status FROM invoices WHERE id=? AND customer_id=?").bind(e.invoiceId,e.customerId).first<{status:string}>();
  let renewal:{state:string;version?:number}={state:"NOT_FULLY_PAID"};
- if(stage){renewal={state:"PREVIEW_NO_NETWORK"};}
+ if(erpTest){renewal={state:"ERP_SANDBOX_NO_NETWORK"};}
+ else if(stage){renewal={state:"PREVIEW_NO_NETWORK"};}
  else if(invoice?.status==="paid"){
   try{renewal=await queueVerifiedPaymentRenewal(db,e.customerId,e.invoiceId,paymentKey,expiryExtended);}
   catch{

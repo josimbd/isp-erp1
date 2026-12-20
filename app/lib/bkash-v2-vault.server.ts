@@ -53,7 +53,7 @@ export async function profileEnv(e:VaultEnv,t:string,m:Mode,withCredentials=true
 export async function setMode(e:VaultEnv,t:string,m:Mode){
  await profileEnv(e,t,m);
  if(await pendingOrders(e,t))throw new V2Error("PENDING_PAYMENT_MODE_SWITCH_BLOCKED",409);
- await run(e,"INSERT INTO bkash_v2_mode_control(tenant_id,environment,enabled,updated_at_ms) VALUES(?,?,0,?) ON CONFLICT(tenant_id) DO UPDATE SET environment=excluded.environment,enabled=0,updated_at_ms=excluded.updated_at_ms",t,m,clock());
+ await e.DB.batch([e.DB.prepare("INSERT INTO bkash_v2_mode_control(tenant_id,environment,enabled,updated_at_ms) VALUES(?,?,0,?) ON CONFLICT(tenant_id) DO UPDATE SET environment=excluded.environment,enabled=0,updated_at_ms=excluded.updated_at_ms").bind(t,m,clock()),e.DB.prepare("UPDATE bkash_v2_erp_test_control SET enabled=0 WHERE tenant_id=?").bind(t)]);
  return {environment:m,enabled:false};
 }
 export async function configuredProfiles(e:VaultEnv,t:string){

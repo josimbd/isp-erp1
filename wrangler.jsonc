@@ -8,7 +8,19 @@
   "vars": {
     "PAYMENT_POLICY_MODE": "owner_standalone",
     "STAFF_SESSION_D1_MODE": "authoritative",
-    "STAFF_WEBAUTHN_ORIGIN": "https://erp.jupiterbd.net"
+    "STAFF_WEBAUTHN_ORIGIN": "https://erp.jupiterbd.net",
+    "BKASH_V2_ENVIRONMENT": "sandbox",
+    "BKASH_V2_ENABLED": "true",
+    "BKASH_V2_BASE_URL": "https://tokenized.sandbox.bka.sh/v2/",
+    "BKASH_V2_API_HOST": "tokenized.sandbox.bka.sh",
+    "BKASH_V2_CHECKOUT_HOSTS": "sandbox.payment.bkash.com,payment.sandbox.bka.sh,sandbox.payment.bka.sh",
+    "BKASH_V2_CALLBACK_ORIGIN": "https://erp.jupiterbd.net",
+    "BKASH_V2_AUTH_STYLE": "bearer",
+    "BKASH_V2_QUERY_PATH": "query/payment",
+    "BKASH_V2_EVIDENCE": "true",
+    "BKASH_V2_ERP_TEST_ALLOWED": "true",
+    "BKASH_V2_ERP_TEST_MAX_ID": "15",
+    "BKASH_V2_ERP_TEST_CUTOFF_UTC": "2026-12-20 13:28:30"
   },
   "previews": {
     "vars": { "PAYMENT_POLICY_MODE": "owner_standalone" },

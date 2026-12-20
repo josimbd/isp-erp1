@@ -1,3 +1,9 @@
+// Canonical QA invokes test entrypoints with plain Node; TS parameter properties need transformation.
+import {spawnSync as runNode} from "node:child_process";
+if(!process.execArgv.includes("--experimental-transform-types")){
+ const child=runNode(process.execPath,["--experimental-transform-types",...process.execArgv,...process.argv.slice(1)],{stdio:"inherit"});
+ process.exit(child.status??1);
+}
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import {DatabaseSync} from "node:sqlite";
@@ -48,7 +54,7 @@ CREATE TABLE customer_connection_control(customer_id,version,requested_pppoe_use
 for(const name of ["2026-11-30-reseller-wallets","2026-12-02-package-network-tariffs"])sql.exec(fs.readFileSync("migrations/"+name+".sql","utf8"));
 
 sql.exec(fs.readFileSync("migrations/2026-12-20-bkash-tokenized-v2.sql","utf8"));
-sql.exec(fs.readFileSync("migrations/2026-12-20-bkash-v2-test001-preview.sql","utf8"));
+sql.exec(fs.readFileSync("scripts/fixtures/2026-12-20-bkash-v2-test001-preview.sql","utf8"));
 const stageId="f".repeat(64);
 sql.exec(`INSERT INTO customers VALUES(1,1,NULL,NULL,0,date('now','+6 hours'),NULL,'TEST-001',1);
  INSERT INTO invoices VALUES(1,1,1,10,'unpaid',NULL,NULL),(2,1,1,10,'unpaid',NULL,NULL);
