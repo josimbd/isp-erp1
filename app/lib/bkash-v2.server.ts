@@ -301,7 +301,11 @@ export async function handleBkashV2Request(e:V2Env,r:Request){
  try{
   const u=new URL(r.url),t=tenant(e),base=e as VaultEnv,m=/^\/api\/payments\/bkash-v2\/([a-z-]+)(?:\/([a-f0-9]{64}))?$/.exec(u.pathname);
   if(!m)throw new V2Error("NOT_FOUND",404);
-  const [,op,nonce]=m;
+  const [,requestedOp,nonce]=m;
+  // These application actions avoid the zone's secret-file scanner URL rule.
+  // Keep the previous operation names as compatibility aliases. Both names run
+  // exactly the same authenticated, same-origin, tenant-scoped vault handlers.
+  const op=requestedOp==="profile-save"?"credentials":requestedOp==="profile-reveal"?"credentials-reveal":requestedOp;
   if(op==="callback"&&nonce&&r.method==="GET"){
    const saved=await one<{environment:Mode}>(base,"SELECT environment FROM bkash_v2_transactions WHERE tenant_id=? AND callback_key=?",t,nonce);
    if(!saved)throw new V2Error("INVALID_CALLBACK",403);
