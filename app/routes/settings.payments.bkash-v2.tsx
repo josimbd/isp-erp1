@@ -6,13 +6,23 @@ import {settingsTabAccess} from "../lib/payment-settings-access.server";
 import {paymentPortalTenant} from "../lib/payment-tenant-policy.server";
 import {one} from "../lib/bkash-v2-token.server";
 
+// Deployment-owned public URL, never a credential or a tenant-supplied URL.
+function isolatedTestUrl(raw:string|undefined,erpOrigin:string):string|null {
+ try {
+  if(!raw)return null;
+  const url=new URL(raw);
+  if(url.protocol!=="https:"||url.username||url.password||url.port||url.search||url.hash||url.pathname!=="/"||url.origin===erpOrigin)return null;
+  return url.href;
+ }catch{return null;}
+}
+
 export async function loader({request,context}:LoaderFunctionArgs){
- const e=context.cloudflare.env as VaultEnv,s=await getStaffSession(e,request);
+ const e=context.cloudflare.env as (VaultEnv & {BKASH_V2_TEST001_URL?:string}),s=await getStaffSession(e,request);
  if(!s||!(await settingsTabAccess(e,s)).mfs)throw new Response("Forbidden",{status:403});
  const tenant=paymentPortalTenant(e);
  let environment:string=e.BKASH_V2_ENVIRONMENT??"unconfigured",enabled=false,migrated=false,profiles={sandbox:{configured:false,updatedAt:null as number|null},live:{configured:false,updatedAt:null as number|null}};
  try{if(!tenant)throw Error();environment=await activeMode(e,tenant);const row=await one<{enabled:number}>(e,"SELECT enabled FROM bkash_v2_settings WHERE tenant_id=? AND environment=?",tenant,environment);const master=await one<{enabled:number}>(e,"SELECT enabled FROM bkash_v2_mode_control WHERE tenant_id=?",tenant);enabled=(master?.enabled??row?.enabled)===1;const cfg=await configuredProfiles(e,tenant);profiles={sandbox:cfg.sandbox,live:cfg.live};migrated=true;}catch{/* no migration applied */}
- return Response.json({environment,enabled,migrated,profiles,liveApproved:e.BKASH_V2_ENVIRONMENT==="live"&&e.BKASH_V2_LIVE_APPROVED==="explicit-v2",runtimeEnabled:e.BKASH_V2_ENABLED==="true",vaultReady:!!e.BKASH_V2_CREDENTIAL_VAULT_KEY},{headers:{"Cache-Control":"private, no-store"}});
+ return Response.json({environment,enabled,migrated,profiles,previewTestUrl:tenant?isolatedTestUrl(e.BKASH_V2_TEST001_URL,new URL(request.url).origin):null,liveApproved:e.BKASH_V2_ENVIRONMENT==="live"&&e.BKASH_V2_LIVE_APPROVED==="explicit-v2",runtimeEnabled:e.BKASH_V2_ENABLED==="true",vaultReady:!!e.BKASH_V2_CREDENTIAL_VAULT_KEY},{headers:{"Cache-Control":"private, no-store"}});
 }
 type Demo={invoiceId:string;customerCode:string;amount:string};
 export default function BkashV2Settings(){
@@ -34,6 +44,12 @@ export default function BkashV2Settings(){
  const button="rounded border px-3 py-2 text-sm disabled:opacity-50";
  return <main className="mx-auto max-w-5xl space-y-4 p-4">
   <header><h1 className="text-xl font-semibold">bKash Tokenized Checkout V2</h1><p>PayBill v1.4 থেকে আলাদা। Without Agreement</p></header>
+  <section className="rounded border p-4 space-y-3" aria-labelledby="test001-heading">
+   <h2 id="test001-heading" className="font-semibold">TEST-001 Sandbox Test</h2>
+   <p>আলাদা Preview ERP ডাটাবেজে TEST-001 সার্চ, টেস্ট ইনভয়েস, bKash checkout, Paid স্ট্যাটাস, রসিদ ও S-3 Request/Response JSON পরীক্ষা করুন। লাইভ গ্রাহক বা বিল পরিবর্তন হবে না।</p>
+   {cfg.previewTestUrl?<a className="inline-flex rounded border px-3 py-2 text-sm font-medium" href={cfg.previewTestUrl} target="_blank" rel="noopener noreferrer">Open TEST-001 Sandbox Test ↗</a>:<p role="status" className="text-sm">Sandbox preview link is not configured. নির্ধারিত আলাদা Preview URL সেট করা হলে এখানে খুলতে পারবেন।</p>}
+   <p className="text-sm">এই টেস্টে পৃথক Sandbox access key প্রয়োজন; ERP-এর লগইন বা Production payment credentials সেখানে পাঠানো হয় না।</p>
+  </section>
   <section className="rounded border p-4 space-y-3">
    <h2 className="font-semibold">Master switch · Environment · Credentials</h2>
    <div className="flex flex-wrap gap-3 items-center">
