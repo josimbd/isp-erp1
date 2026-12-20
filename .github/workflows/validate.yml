@@ -96,6 +96,8 @@ jobs:
       - name: Verify BTRC accounting log source and stale-data diagnostics
         run: node scripts/test-btrc-accounting-source-status.mjs
 
+      - name: Verify TypeScript as part of ERP Build
+        run: npm run typecheck
       - name: Build application
         run: npm run build
       - name: Verify built Worker login and navigation behavior

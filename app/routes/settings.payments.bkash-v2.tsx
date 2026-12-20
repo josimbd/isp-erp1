@@ -1,7 +1,7 @@
 import {testState,testRuntime,type TestEnv} from "../lib/bkash-v2-erp-test-policy.server";
 import {activeMode,configuredProfiles,type VaultEnv} from "../lib/bkash-v2-vault.server";
 import {useState} from "react";
-import {useLoaderData,type LoaderFunctionArgs} from "react-router";
+import {data,useLoaderData,type LoaderFunctionArgs} from "react-router";
 import {getStaffSession} from "../lib/auth.server";
 import {settingsTabAccess} from "../lib/payment-settings-access.server";
 import {paymentPortalTenant} from "../lib/payment-tenant-policy.server";
@@ -16,13 +16,19 @@ export async function loader({request,context}:LoaderFunctionArgs){
  const scopeEnv={...e,BKASH_V2_ENVIRONMENT:environment} as TestEnv;
  const erpTestAllowed=!!tenant&&testRuntime(scopeEnv,tenant)&&(s.role==="admin"||s.role==="super_admin");
  const erpTest=erpTestAllowed?await testState(scopeEnv,tenant!).catch(()=>({enabled:false,count:0,approved:false})):{enabled:false,count:0,approved:false};
- return Response.json({environment,enabled,migrated,profiles,erpTestAllowed,erpTest,liveApproved:e.BKASH_V2_ENVIRONMENT==="live"&&e.BKASH_V2_LIVE_APPROVED==="explicit-v2",runtimeEnabled:e.BKASH_V2_ENABLED==="true",vaultReady:!!e.BKASH_V2_CREDENTIAL_VAULT_KEY},{headers:{"Cache-Control":"private, no-store"}});
+ return data({environment,enabled,migrated,profiles,erpTestAllowed,erpTest,liveApproved:e.BKASH_V2_ENVIRONMENT==="live"&&e.BKASH_V2_LIVE_APPROVED==="explicit-v2",runtimeEnabled:e.BKASH_V2_ENABLED==="true",vaultReady:!!e.BKASH_V2_CREDENTIAL_VAULT_KEY},{headers:{"Cache-Control":"private, no-store"}});
 }
 type Demo={invoiceId:string;customerCode:string;amount:string};
+type InvoiceRow={id:number;invoice_number:string;due:number};
+function invoiceRow(value:unknown):value is InvoiceRow{
+ if(!value||typeof value!=="object")return false;
+ const v=value as Record<string,unknown>;
+ return typeof v.id==="number"&&typeof v.invoice_number==="string"&&typeof v.due==="number";
+}
 export default function BkashV2Settings(){
  const cfg=useLoaderData<typeof loader>(),[enabled,setEnabled]=useState(cfg.enabled),[busy,setBusy]=useState(false),[amount,setAmount]=useState("10.00"),[demo,setDemo]=useState<Demo|null>(null),[order,setOrder]=useState(""),[trx,setTrx]=useState(""),[refundAmount,setRefundAmount]=useState("1.00"),[approvalId,setApprovalId]=useState(""),[output,setOutput]=useState(""),[checkout,setCheckout]=useState(""),[error,setError]=useState("");
  const sandbox=cfg.environment==="sandbox";
- const [erpTest,setErpTest]=useState(cfg.erpTest),[customerCode,setCustomerCode]=useState(""),[invoiceRows,setInvoiceRows]=useState<{id:number;invoice_number:string;due:number}[]>([]),[invoiceId,setInvoiceId]=useState("");
+ const [erpTest,setErpTest]=useState(cfg.erpTest),[customerCode,setCustomerCode]=useState(""),[invoiceRows,setInvoiceRows]=useState<InvoiceRow[]>([]),[invoiceId,setInvoiceId]=useState("");
  const selected=invoiceRows.find(i=>String(i.id)===invoiceId);
  const canTest=sandbox&&enabled&&erpTest.enabled&&cfg.erpTestAllowed;
  const [showSecrets,setShowSecrets]=useState(false);
@@ -30,15 +36,28 @@ export default function BkashV2Settings(){
   setBusy(true);setError("");
   try{
    const res=await fetch("/api/payments/bkash-v2/"+op,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
-   const result=await res.json();setOutput(JSON.stringify(result,null,2));
-   if(!res.ok){setError(result.errorMessageEn||"Request failed");return;}
-   if(op==="settings")setEnabled(result.enabled);
+   const raw:unknown=await res.json();setOutput(JSON.stringify(raw,null,2)??"");
+   const result=raw!==null&&typeof raw==="object"?raw as Record<string,unknown>:{};
+   if(!res.ok){setError(typeof result.errorMessageEn==="string"&&result.errorMessageEn||"Request failed");return;}
+   if(op==="settings"){if(typeof result.enabled!=="boolean")throw Error("Unexpected settings response");setEnabled(result.enabled);}
    if(op==="mode"||op==="credentials")location.reload();
-   if(op==="erp-test-control"){setErpTest(result);setInvoiceRows([]);setInvoiceId("");}
-   if(op==="erp-test-invoices"){setInvoiceRows(result.invoices);setInvoiceId(String(result.invoices[0]?.id??""));}
-   if(op==="query"&&result.trxId)setTrx(result.trxId);
-   if(op==="demo"){setDemo(result);setCheckout("");setOrder("");}
-   if(op==="create"){setOrder(result.merchantInvoiceNumber);setCheckout(result.checkoutUrl||"");}
+   if(op==="erp-test-control"){
+    if(typeof result.enabled!=="boolean"||typeof result.count!=="number"||typeof result.approved!=="boolean")throw Error("Unexpected test control response");
+    setErpTest({enabled:result.enabled,count:result.count,approved:result.approved});setInvoiceRows([]);setInvoiceId("");
+   }
+   if(op==="erp-test-invoices"){
+    if(!Array.isArray(result.invoices)||!result.invoices.every(invoiceRow))throw Error("Unexpected invoice response");
+    setInvoiceRows(result.invoices);setInvoiceId(String(result.invoices[0]?.id??""));
+   }
+   if(op==="query"&&typeof result.trxId==="string"&&result.trxId)setTrx(result.trxId);
+   if(op==="demo"){
+    if(typeof result.invoiceId!=="string"||typeof result.customerCode!=="string"||typeof result.amount!=="string")throw Error("Unexpected demo response");
+    setDemo({invoiceId:result.invoiceId,customerCode:result.customerCode,amount:result.amount});setCheckout("");setOrder("");
+   }
+   if(op==="create"){
+    if(typeof result.merchantInvoiceNumber!=="string")throw Error("Unexpected create response");
+    setOrder(result.merchantInvoiceNumber);setCheckout(typeof result.checkoutUrl==="string"?result.checkoutUrl:"");
+   }
   }catch{setError("Request failed; check payment history before retrying.");}finally{setBusy(false);}
  }
  const button="rounded border px-3 py-2 text-sm disabled:opacity-50";

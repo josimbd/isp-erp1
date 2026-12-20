@@ -78,7 +78,7 @@ launch --verify
 live=$(live_sha)
 recovery=false
 if [[ -z $live ]]; then
-  [[ -n $approved_commit && $(git rev-parse "$commit^1") == a3747c263d65fb70bcb1e554eea41a7442aa3b26 ]]
+  [[ -n $approved_commit && $(git rev-parse "$commit^1") == 796f1b290af298fc80306c921d0a65ebf4318590 ]]
   [[ " ${allowed_live[*]} " == *" 6d10927cd9debb23ad8d3b3e5d237117c017a420 "* ]]
   live=$(recovery_check --check-root)
   [[ $live == cf:adb19b2c-a234-42d0-aed6-6b83757cbb5d ]]
