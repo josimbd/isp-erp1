@@ -1,6 +1,6 @@
 # Owner-authorized, one-release publisher. Oracle timer and Cloudflare auto-build retired.
-# No migrations, D1 mutation, DNS mutation, or other publisher changes.
-name: Publish Payments backup UI (one release)
+# UI-only: no migrations, D1 mutation, secret provisioning, or other publisher changes.
+name: Publish bKash V2 credential UI (one release)
 on:
   push:
     branches: [main]
@@ -20,10 +20,20 @@ jobs:
     env:
       WRANGLER_SEND_METRICS: 'false'
       VITE_JUPITERBD_RELEASE_SHA: ${{ github.sha }}
+      EXPECTED_PRIOR_VERSION: fb5c6ff2-719d-44ea-91f8-baf41b9b48ac
+      EXPECTED_BASE_SHA: 43a12c77a779e075b8807fc19739e7b1e865cf47
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 0
+      - name: Verify this UI-only release scope
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$VITE_JUPITERBD_RELEASE_SHA"
+          git merge-base --is-ancestor "$EXPECTED_BASE_SHA" HEAD
+          expected=$(printf '%s\n' '.github/workflows/payment-backup-ui-release.yml' 'app/routes/settings.payments.bkash-v2.tsx')
+          test "$(git diff --name-only "$EXPECTED_BASE_SHA" HEAD)" = "$expected"
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -34,13 +44,50 @@ jobs:
           npx react-router typegen
           NODE_OPTIONS=--max-old-space-size=4096 npx tsc --noEmit --incremental false
           npm run build
-      - name: Verify public image available
-        run: docker pull --platform linux/arm64 python:3.11-alpine
       - name: Verify exact prior deployment, D1 archive and publish without migration
         env:
           GH_TOKEN: ${{ github.token }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          TUNNEL_ID: 3a1574cc-cd64-4286-a31c-778200a28b0a
-          EXPECTED_PRIOR_VERSION: efe97feb-863d-4679-b00d-33eeb98941e6
-        run: bash scripts/publish-payment-backup-ui.sh
+        run: |
+          set -euo pipefail
+          umask 077
+          test "$CLOUDFLARE_ACCOUNT_ID" = "4cef4754dcb4078128b3ce8bc10269a8"
+          test -n "$CLOUDFLARE_API_TOKEN"
+          api="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID"
+          current() {
+            curl -fsS --max-time 30 -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$api/workers/scripts/isp-erp/deployments" |
+              jq -er '.result.deployments[0].versions | select(length==1 and .[0].percentage==100) | .[0].version_id'
+          }
+          secret_names() {
+            curl -fsS --max-time 30 -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$api/workers/scripts/isp-erp/secrets" |
+              jq -ce 'select(.success==true) | [.result[].name] | sort'
+          }
+          main_sha() {
+            gh api repos/jupiteronlinebd-oss/isp-erp/git/ref/heads/main --jq .object.sha
+          }
+          test "$(main_sha)" = "$VITE_JUPITERBD_RELEASE_SHA"
+          test "$(current)" = "$EXPECTED_PRIOR_VERSION"
+          before=$(secret_names)
+          printf '%s' "$before" | jq -e 'index("BKASH_V2_CREDENTIAL_VAULT_KEY")!=null and index("PAYMENT_SUITE_BACKUP_TUNNEL_TOKEN")!=null' >/dev/null
+          curl -fsS --max-time 30 -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" -H 'Content-Type: application/json' --data '{"sql":"SELECT kind, COUNT(*) AS n FROM bkash_v2_sandbox_history_archive GROUP BY kind"}' "$api/d1/database/12bd8dda-c561-44aa-ba1b-8786ff61e6ae/query" |
+            jq -e '.success and ([.result[0].results[] | select(.kind=="transaction" and .n>=4)]|length==1) and ([.result[0].results[] | select(.kind=="api_log" and .n>=13)]|length==1)' >/dev/null
+          test "$(main_sha)" = "$VITE_JUPITERBD_RELEASE_SHA"
+          test "$(current)" = "$EXPECTED_PRIOR_VERSION"
+          npx wrangler deploy --keep-vars
+          new_version="$(current)"
+          test "$new_version" != "$EXPECTED_PRIOR_VERSION"
+          test "$(secret_names)" = "$before"
+          for domain in erp.jupiterbd.net jupiterbd.net; do
+            verified=false
+            for attempt in 1 2 3 4 5; do
+              headers=$(curl -sS --max-time 20 -D - -o /dev/null "https://$domain/api/dashboard" || true)
+              actual=$(printf '%s\n' "$headers" | tr -d '\r' | awk 'tolower($1)=="x-jupiter-release-sha:" {print $2}')
+              if [ "$actual" = "$VITE_JUPITERBD_RELEASE_SHA" ]; then verified=true; break; fi
+              sleep 5
+            done
+            test "$verified" = true
+          done
+          status=$(curl -sS --max-time 20 -o /dev/null -w '%{http_code}' https://erp.jupiterbd.net/payments/bkash-v2)
+          case "$status" in 200|302|303|307|308) ;; *) exit 1 ;; esac
+          printf '%s\n' "Active Cloudflare Worker version: $new_version (100%)" "Verified release $VITE_JUPITERBD_RELEASE_SHA, vault secret names preserved, /payments/bkash-v2 HTTP $status." >> "$GITHUB_STEP_SUMMARY"
