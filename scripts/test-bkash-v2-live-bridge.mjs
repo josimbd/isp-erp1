@@ -96,9 +96,10 @@ async function pay(invoice,amount,gateway,merchant,tx){
  INSERT INTO payment_checkout_attempts(internal_order_id,merchant_account_id,gateway,invoice_id,customer_id,amount_minor,currency,environment,provider_transaction_id,status,verified_at) VALUES('order-v2',3,'bkash',4,2,10000,'BDT','live','TRX-V2','verified',CURRENT_TIMESTAMP);
  INSERT INTO bkash_v2_settings(tenant_id,environment,enabled,auto_settle,merchant_account_id,updated_at_ms) VALUES('owner_standalone','live',1,1,3,0);
  INSERT INTO bkash_v2_transactions(merchant_invoice_number,tenant_id,environment,merchant_account_id,customer_id,invoice_id,payer_reference,amount_minor,callback_key,status,trx_id,created_at_ms,updated_at_ms) VALUES('order-v2','owner_standalone','live',3,2,4,'random',10000,'nonce','verified','TRX-V2',0,0);`);
- const live={DB:db,PAYMENT_POLICY_MODE:"owner_standalone",BKASH_V2_ENVIRONMENT:"live",BKASH_V2_ENABLED:"true",BKASH_V2_LIVE_APPROVED:"explicit-v2",BKASH_V2_MERCHANT_ACCOUNT_ID:"3"};
+ const live={DB:db,PAYMENT_POLICY_MODE:"owner_standalone",BKASH_V2_ENVIRONMENT:"live",BKASH_V2_ENABLED:"true",BKASH_V2_MERCHANT_ACCOUNT_ID:"3"};
  const incoming={gateway:"bkash",invoiceId:4,customerId:2,amount:100,transactionId:"TRX-V2",verificationSource:"provider-server-verify:bkash-v2",verifiedByServer:true,currency:"BDT",internalOrderId:"order-v2",checkoutProvider:"BKASH_TOKENIZED_CHECKOUT"};
  await assert.rejects(()=>processIncomingPayment({...live,BKASH_V2_ENVIRONMENT:"sandbox"},incoming));
+ await assert.rejects(()=>processIncomingPayment({...live,BKASH_V2_EVIDENCE:"true"},incoming));
  await assert.rejects(()=>processIncomingPayment(live,{...incoming,checkoutProvider:undefined}));
  sql.exec("UPDATE bkash_v2_settings SET auto_settle=0");
  await assert.rejects(()=>processIncomingPayment(live,incoming));
