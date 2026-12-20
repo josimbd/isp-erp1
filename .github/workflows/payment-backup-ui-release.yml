@@ -1,6 +1,6 @@
 # Owner-authorized, one-release publisher. Oracle timer and Cloudflare auto-build retired.
-# UI-only: no migrations, D1 mutation, secret provisioning, or other publisher changes.
-name: Publish bKash V2 credential save and reveal (one release)
+# Scoped V2-only runtime/UI: no migration, DB writes during publishing, secret provisioning or dual publisher.
+name: Publish bKash V2 No-Code configuration (one release)
 on:
   push:
     branches: [main]
@@ -15,7 +15,7 @@ concurrency:
 jobs:
   release:
     if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, Linux, ARM64, oracle-dnsb-log]
     timeout-minutes: 30
     env:
       WRANGLER_SEND_METRICS: 'false'
@@ -28,14 +28,14 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - name: Verify this UI-only release scope
+      - name: Verify exact owner-approved V2 release scope
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$VITE_JUPITERBD_RELEASE_SHA"
           git merge-base --is-ancestor "$EXPECTED_BASE_SHA" HEAD
           git merge-base --is-ancestor "$APPROVED_FIX_SHA" HEAD
-          test "$(git diff --name-only "$APPROVED_FIX_SHA" HEAD)" = ".github/workflows/payment-backup-ui-release.yml"
-          expected=$(printf '%s\n' '.github/workflows/payment-backup-ui-release.yml' 'app/lib/bkash-v2-vault.server.ts' 'app/lib/bkash-v2.server.ts' 'app/routes/settings.payments.bkash-v2.tsx' 'scripts/test-bkash-v2-credential-save-reveal.mjs' 'scripts/test-bkash-v2-profile-preference.mjs')
+          git merge-base --is-ancestor c5d8de6dc1872752476058582c6955cd3c70f551 HEAD
+          expected=$(printf '%s\n' '.github/workflows/payment-backup-ui-release.yml' 'AI_RULES.md' 'app/lib/bkash-v2-token.server.ts' 'app/lib/bkash-v2-vault.server.ts' 'app/lib/bkash-v2.server.ts' 'app/lib/payment-settlement.server.ts' 'app/routes/bkash-v2-checkout.tsx' 'app/routes/settings.payments.bkash-v2.tsx' 'docs/mikrotik-pppoe-installer-freeze.json' 'scripts/test-bkash-v2-credential-save-reveal.mjs' 'scripts/test-bkash-v2-live-bridge.mjs' 'scripts/test-bkash-v2-profile-preference.mjs' 'scripts/test-phase1-api-baseline.mjs')
           test "$(git diff --name-only "$EXPECTED_BASE_SHA" HEAD)" = "$expected"
       - name: Verify publisher access before building
         env:
@@ -59,6 +59,7 @@ jobs:
           node scripts/test-bkash-v2-profile-preference.mjs
           node scripts/test-bkash-v2-isolation.mjs
           node scripts/test-bkash-v2-credential-save-reveal.mjs
+          node scripts/test-bkash-v2-live-bridge.mjs
           npm run build
       - name: Verify exact prior deployment, D1 archive and publish without migration
         env:
