@@ -67,10 +67,7 @@ export async function loader({context,request}:LoaderFunctionArgs) {
     canConfigureConnectors:session.role==="admin"||session.role==="super_admin",
     sections:[
       {title:"General & Tenant Setup",description:"Core installation settings and ISP identity.",to:"/modules/settings",show:admin||hasPermission(session,"settings.manage")||hasPermission(session,"settings.view")},
-      {title:"Payment Gateways",description:"Gateway credentials, provider access and settlement controls.",to:"/settings/payments",show:tabs.payments},
-      {title:"MFS SMS",description:"Incoming provider messages and manual review.",to:"/settings/payments?tab=mfs",show:tabs.mfs},
       {title:"My ISP & Roles",description:"Staff, roles and granular module permissions.",to:"/staff-permissions",show:tabs.roles},
-      {title:"Payment Settlements",description:"Review pending, automatic and rejected settlements.",to:"/billing/payment-settlements",show:tabs.settlements},
       {title:"Appearance & Display",description:"Brand, navigation visibility, icons, dashboard cards and theme.",to:"/settings/customizer",show:studio&&hasPermission(session,"ui.customize")},
       {title:"Billing & Documents",description:"Invoice branding and billing grace-period settings.",to:"/settings/invoice-brand",show:hasPermission(session,invoiceBrandPermission)},
       {title:"Storage & Compliance",description:"Backup, storage governance and BTRC collection settings.",to:"/storage-governance",show:platform&&(tabs.roles||hasPermission(session,"backup.view"))},
@@ -129,8 +126,7 @@ export default function MasterSettings(){
   ] : [];
   const needle = query.trim().toLocaleLowerCase();
   const rows = [...data.sections];
-  const paymentIndex = rows.findIndex(section => section.to === "/settings/payments?tab=mfs");
-  rows.splice(paymentIndex < 0 ? rows.length : paymentIndex + 1, 0, ...smsSections);
+  rows.push(...smsSections);
   const sections = rows.filter(section => section.show && showShortcut(section.to)).map(section => {
     const saved = token(section.to);
     const title = section.to === "/settings/payments" && saved ? saved[language] : t(section.title);

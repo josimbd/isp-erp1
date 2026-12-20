@@ -42,7 +42,10 @@ export default [
   route("billing/invoices/print", "routes/billing-invoices-print.tsx"),
   route("billing/collections", "routes/daily-collection.tsx"),
   route("billing/payment-matching", "routes/payment-matching.tsx"),
-  route("payments", "routes/payments-suite.tsx"),
+  route("payments", "routes/payments-suite.tsx", [
+    route("bkash-v2", "routes/settings.payments.bkash-v2.tsx", {id:"payments-bkash-v2"}),
+    route("bkash-paybill-v14", "routes/settings.payments.bkash-paybill-v14.tsx", {id:"payments-bkash-paybill-v14"}),
+  ]),
   route("pay/expired", "routes/pay-expired.tsx"),
   route("payments/approvals", "routes/payments-approvals.tsx"),
   route("billing/payment-settlements", "routes/payment-settlements.tsx"),

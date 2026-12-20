@@ -597,7 +597,7 @@ export default function App() {
           <div className="j-brand-identity"><div className="j-brand-name">{brand?.companyName||"JupiterBD ERP"}</div><div className="j-brand-sub">{brand?(brand.tagline[uiLanguage]||brand.tagline.en):"Jupiter Online Services"}</div></div>
         </a>
         <nav className="j-nav" onClick={(event) => { if ((event.target as HTMLElement).closest("a")) setDrawerOpen(false); }}>
-          {publishedMenu?<PublishedMenu items={workspace.sidebar} lang={uiLanguage} activeRouteKey={masterActive?"settings-master":undefined}/>:navGroups.map((group) => (
+          {publishedMenu?<PublishedMenu items={workspace.sidebar} lang={uiLanguage} activeRouteKey={masterActive?"settings-master":["/payments/bkash-v2","/payments/bkash-paybill-v14"].includes(location.pathname.replace(/\/$/,""))?"payments":undefined}/>:navGroups.map((group) => (
             <section className="j-nav-group" key={group.title}>
               <div className="j-nav-label">{t(group.title)}</div>
               {group.items.filter(item=>(item.to==="/network"||hardwareVisible(item.to)||(item.to==="/support"&&showNocLink))&&(item.to!=="/modules/sms"||smsEnabled)&&(!["/settings/payments","/payments"].includes(item.to)||sessionPermissions.includes("*")||(sessionPermissions.includes("payment.view")&&(sessionPermissions.includes("payments.settlement.view")||sessionPermissions.includes("payments.settlement.settings"))))).filter(item=>item.label!=="HR & Payroll"
@@ -632,7 +632,7 @@ export default function App() {
                   open={item.label === "Clients"
                     ? location.pathname.startsWith("/customers") || location.pathname === "/modules/client-portal-manage" || (monitoringVisible&&location.pathname===clientMonitoringLink.to)
                     : item.label === "Billing"
-                      ? location.pathname.startsWith("/billing") || location.pathname.startsWith("/payments/") || ["/finance-controls", "/demo-finance"].includes(location.pathname)
+                      ? location.pathname.startsWith("/billing") || (location.pathname.startsWith("/payments/") && !["/payments/bkash-v2","/payments/bkash-paybill-v14"].includes(location.pathname.replace(/\/$/,""))) || ["/finance-controls", "/demo-finance"].includes(location.pathname)
                       : item.label === "Settings"
                         ? location.pathname === item.to || item.children.some(child => location.pathname === child.to || child.children?.some(nested => location.pathname === nested.to)) || location.pathname.startsWith("/settings/") || location.pathname.startsWith("/configuration/")
                         : item.to==="/support"?location.pathname.startsWith("/support"):undefined}
@@ -691,7 +691,7 @@ export default function App() {
                   <span className="j-nav-icon" aria-hidden="true">{item.icon}</span><span className="j-dashboard-nav-label">{dashboardTitle}</span>
                 </a>
               ) : (
-                <NavLink key={item.to} to={item.to} end={item.end}>
+                <NavLink key={item.to} to={item.to} end={item.to==="/payments"&&["/payments/bkash-v2","/payments/bkash-paybill-v14"].includes(location.pathname.replace(/\/$/,""))?false:item.end}>
                   <span className="j-nav-icon">{item.icon}</span>{t(item.label)}
                 </NavLink>
               )

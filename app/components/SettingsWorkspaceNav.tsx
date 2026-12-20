@@ -19,7 +19,7 @@ export function nativeSettingsPath(path: string) {
 export function MasterPanelLink({to, ...props}: Omit<LinkProps, "to"> & {to: string}) {
   const directory = useMasterDirectory();
   const path = settingsPath(to);
-  if (directory && !directory.has(path) && !nativeSettingsPath(path)) {
+  if (directory && !directory.has(path) && !nativeSettingsPath(path) && path!=="/payments"&&!path.startsWith("/payments/")&&path!=="/billing/payment-settlements") {
     const [target, hash] = to.split("#", 2);
     to = target + (target.includes("?") ? "&" : "?") + "workspace=master" + (hash ? "#" + hash : "");
   }
@@ -28,8 +28,8 @@ export function MasterPanelLink({to, ...props}: Omit<LinkProps, "to"> & {to: str
 
 export type SettingsTabVisibility = { payments?: boolean; mfs?: boolean; roles?: boolean; settlements?: boolean };
 const tabs = [
-  { key: "payments", label: "Payment Gateways", to: "/settings/payments" },
-  { key: "mfs", label: "MFS SMS", to: "/settings/payments?tab=mfs" },
+  { key: "payments", label: "Payment Gateways", to: "/payments" },
+  { key: "mfs", label: "MFS SMS", to: "/payments?tab=mfs" },
   { key: "roles", label: "My ISP & Roles", to: "/staff-permissions" },
   { key: "settlements", label: "View Payment Settlements", to: "/billing/payment-settlements" },
 ] as const;
@@ -67,10 +67,10 @@ export function SettingsWorkspaceNav({ visible, paymentView = false }: { visible
   if (!shown.length) return null;
   return <nav aria-label="Settings sections" className="settings-workspace-tabs">
     {shown.map(tab => {
-      const destination = paymentView && tab.key === "roles" ? "/settings/payments?tab=permissions" : tab.to;
+      const destination = paymentView && tab.key === "roles" ? "/payments?tab=permissions" : tab.to;
       const [targetPath, query] = destination.split("?");
       const selected = targetPath === pathname &&
-        (pathname !== "/settings/payments" || currentTab === new URLSearchParams(query).get("tab"));
+        (pathname !== "/payments" || currentTab === new URLSearchParams(query).get("tab"));
       return <MasterPanelLink key={tab.key} to={destination} data-menu-key={menu.token(tab.to)?.key ?? `settings-${tab.key}`}
         aria-current={selected ? "page" : undefined}><span aria-hidden="true">{menu.token(tab.to)?.icon}</span>{tab.key === "roles" ? rolesLabel : tab.label}</MasterPanelLink>;
     })}

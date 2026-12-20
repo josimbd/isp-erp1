@@ -20,7 +20,7 @@ const {SettingsWorkspaceNav} = compile('app/components/SettingsWorkspaceNav.tsx'
   './StudioWorkspace': compile('app/components/StudioWorkspace.tsx', {react:React,'react-router':{},'../lib/use-ui-language':{}}),
   'react-router': {
     useRouteLoaderData: () => ({brand: tenantBrand,hiddenMenuPaths}),
-    useLocation: () => ({pathname: '/settings/payments', search: '?tab=permissions'}),
+    useLocation: () => ({pathname: '/payments', search: '?tab=permissions'}),
     Link: ({to, children, ...props}) => React.createElement('a', {...props, href: to}, children),
   },
 });
@@ -32,7 +32,7 @@ for (const name of ['Fixture North', 'Fixture South', '  ']) {
   const html = renderRolesTab();
   assert.ok(html.includes((name.trim() || 'My ISP') + ' &amp; Roles'));
   assert.match(html, /aria-current="page"/);
-  assert.match(html, /href="\/settings\/payments\?tab=permissions"/);
+  assert.match(html, /href="\/payments\?tab=permissions"/);
   assert.doesNotMatch(html, /MFS SMS/);
 }
 hiddenMenuPaths=["/staff-permissions"];

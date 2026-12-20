@@ -73,8 +73,13 @@ Any AI agent (ChatGPT, Cline, Lovable, Bolt.new, Copilot, Cursor, Windsurf) modi
 - Preserve the Branch -> POP -> Devices (Router / Switch / OLT) hierarchy and Tariff Config (mapping Branch/POP packages to live MikroTik PPPoE Profiles).
 - Enforce Role-Based Access Control (RBAC) and Branch/POP data isolation across all UI pages and API endpoints so non-Super-Admin staff can only access their assigned Branch/POP and permitted actions.
 
+## Module-owned settings navigation (permanent owner rule)
+- Each ERP module owns its complete configuration inside its own top-level menu. Master Settings is for system-wide, tenant, security, and shared administration, not duplicate module settings.
+- For Payments, open the existing provider controls and payment modules directly within /payments; keep legacy settings URLs as compatible redirects. Keep existing authorization, payment vault, D1 data, and routing behavior unchanged.
+- Apply this architecture to future module work without removing or moving unrelated existing settings during an unapproved change.
+
 ## 7. Payments (Auto & Manual Settlement), Notifications & Portals
-- Preserve Settings > Payments supporting both Auto Settlement (instant webhook activation) and Manual Settlement (admin/manager approval queue) across bKash, Nagad, Rocket, SSLCommerz, Manual Send Money, and Cash.
+- Preserve the standalone Payments module supporting both Auto Settlement (instant webhook activation) and Manual Settlement (admin/manager approval queue) across bKash, Nagad, Rocket, SSLCommerz, Manual Send Money, and Cash.
 - Preserve Settings > SMS & WhatsApp dynamic notifications, Reseller Panel (/reseller), Public Quick-Pay (/pay), Customer Portal (/portal), Staff Field Tracking, and External Inventory Sales (for walk-in customers outside regular ISP clients).
 
 ## Safety note for implementation
