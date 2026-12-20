@@ -68,8 +68,8 @@ export async function postV2(e:V2Env,tenant:string,op:Operation,payload:Record<s
  let status:number|null=null,evidence:Record<string,unknown>={outcome:"NO_VALID_RESPONSE"};
  try{
   const path=op==="query"&&c.mode==="sandbox"&&e.BKASH_V2_QUERY_PATH==="payment/status"?"payment/status":paths[op];
-  const r=await fetch(c.base+"/"+path,{method:"POST",headers:{Accept:"application/json","Content-Type":"application/json",...headers},body:JSON.stringify(payload),redirect:"error",signal:controller.signal});
-  status=r.status;const d=await r.json() as Record<string,unknown>;
+  const r=await fetch(c.base+"/"+path,{method:"POST",headers:{Accept:"application/json","Content-Type":"application/json",...headers},body:JSON.stringify(payload),redirect:"manual",signal:controller.signal});
+  status=r.status;if(status>=300&&status<400)throw new V2Error("GATEWAY_REDIRECT_REJECTED",502);const d=await r.json() as Record<string,unknown>;
   if(!d||typeof d!=="object"||Array.isArray(d))throw new V2Error("INVALID_GATEWAY_RESPONSE",502);
   evidence={...sanitized(d),...(!providerOK(d)?providerError(e,d):{})};
   if(!r.ok&&providerOK(d))throw new V2Error("GATEWAY_HTTP_ERROR",502);

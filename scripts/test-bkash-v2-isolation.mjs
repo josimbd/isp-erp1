@@ -28,7 +28,7 @@ const DB={prepare(sql){return {bind(...args){return {async first(){return db.pre
 const e={DB,BKASH_V2_ENVIRONMENT:"sandbox",BKASH_V2_ENABLED:"true",BKASH_V2_BASE_URL:"https://sandbox.example.test/v2/",BKASH_V2_API_HOST:"sandbox.example.test",BKASH_V2_CHECKOUT_HOSTS:"checkout.sandbox.example.test",BKASH_V2_CALLBACK_ORIGIN:"https://erp.example.test",BKASH_V2_APP_KEY:"mock-app-key",BKASH_V2_APP_SECRET:"mock-secret",BKASH_V2_USERNAME:"mock-user",BKASH_V2_PASSWORD:"mock-password",BKASH_V2_TOKEN_ENCRYPTION_KEY:"a".repeat(64),BKASH_V2_AUTH_STYLE:"raw",BKASH_V2_EVIDENCE:"true"};
 let calls={grant:0,refresh:0,create:0,execute:0,query:0,search:0,refund:0,status:0},payment,refundRows=[];
 globalThis.fetch=async (url,init)=>{
- assert.equal(init.redirect,"error");assert.ok(init.signal instanceof AbortSignal);
+ assert.equal(init.redirect,"manual");assert.ok(init.signal instanceof AbortSignal);
  const b=JSON.parse(init.body),path=new URL(url).pathname;
  const respond=x=>Response.json(x);
  if(path.endsWith("grant-token")||path.endsWith("refresh-token")){
