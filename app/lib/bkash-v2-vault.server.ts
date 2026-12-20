@@ -14,7 +14,7 @@ async function readCredentialRecord(e:VaultEnv,t:string,m:Mode):Promise<{credent
 }
 export async function readCredentials(e:VaultEnv,t:string,m:Mode){return (await readCredentialRecord(e,t,m))?.credentials??null;}
 export async function pendingOrders(e:VaultEnv,t:string){return !!await one(e,"SELECT 1 FROM bkash_v2_transactions WHERE tenant_id=? AND status IN('creating','create_unknown','initiated','executing','query_pending','cancel_review','mismatch','verified') UNION ALL SELECT 1 FROM bkash_v2_refunds r JOIN bkash_v2_transactions p ON p.merchant_invoice_number=r.merchant_invoice_number WHERE p.tenant_id=? AND r.status IN('sending','unknown') LIMIT 1",t,t);}
-export async function saveCredentials(e:VaultEnv,t:string,m:Mode,input:Record<string,unknown>){
+export async function saveCredentials(e:VaultEnv,t:string,m:Mode,input:Record<string,unknown>,staffId?:number){
  if(e.BKASH_V2_STAGE_ONLY==="true"&&m!=="sandbox")throw new V2Error("PREVIEW_LIVE_LOCKED",403);
  if(await pendingOrders(e,t))throw new V2Error("PENDING_PAYMENT_CREDENTIAL_CHANGE_BLOCKED",409);
  const v={} as Credentials;
@@ -27,13 +27,22 @@ export async function saveCredentials(e:VaultEnv,t:string,m:Mode,input:Record<st
  // Retain the two-call rate-limit timestamps; never manufacture a fresh budget.
  let scope:string|null=null;
  const dormantLive=m==="live"&&(e.BKASH_V2_ENVIRONMENT!=="live"||e.BKASH_V2_LIVE_APPROVED!=="explicit-v2");
- if(!dormantLive){const profile=await profileEnv(e,t,m,false);
-  scope=await digest(JSON.stringify([m,new URL(profile.BKASH_V2_BASE_URL!).href.replace(/\/$/,"").replace(/\/v2$/,"/v2/tokenized-checkout"),v.username,v.appKey]));
+ // Saving credentials is independent of provider endpoint readiness. A configured
+ // profile is not a verified connection; an absent endpoint must not prevent the
+ // owner from storing credentials. The revision fence in getV2Token remains active.
+ if(!dormantLive){
+  const endpoint=e.BKASH_V2_ENVIRONMENT===m?e.BKASH_V2_BASE_URL:m==="sandbox"?e.BKASH_V2_SANDBOX_BASE_URL:undefined;
+  if(endpoint){try{scope=await digest(JSON.stringify([m,new URL(endpoint).href.replace(/\/$/,"").replace(/\/v2$/,"/v2/tokenized-checkout"),v.username,v.appKey]));}catch{/* invalid endpoint is reported by Connection, not Save */}}
  }
- const writes=[e.DB.prepare("INSERT INTO bkash_v2_credential_vault(tenant_id,environment,ciphertext,iv,updated_at_ms) VALUES(?,?,?,?,?) ON CONFLICT(tenant_id,environment) DO UPDATE SET ciphertext=excluded.ciphertext,iv=excluded.iv,updated_at_ms=excluded.updated_at_ms").bind(t,m,b64(cipher),b64(iv),clock())];
- if(scope)writes.push(e.DB.prepare("UPDATE bkash_v2_token SET ciphertext=NULL,iv=NULL,expires_at_ms=0 WHERE scope=? AND lease_until_ms<=?").bind(scope,clock()));
- await e.DB.batch(writes);
- return {configured:true,unchanged:false};
+ const updatedAt=clock();
+ const writes=[e.DB.prepare("INSERT INTO bkash_v2_credential_vault(tenant_id,environment,ciphertext,iv,updated_at_ms) VALUES(?,?,?,?,?) ON CONFLICT(tenant_id,environment) DO UPDATE SET ciphertext=excluded.ciphertext,iv=excluded.iv,updated_at_ms=excluded.updated_at_ms").bind(t,m,b64(cipher),b64(iv),updatedAt)];
+ if(scope)writes.push(e.DB.prepare("UPDATE bkash_v2_token SET ciphertext=NULL,iv=NULL,expires_at_ms=0 WHERE scope=? AND lease_until_ms<=?").bind(scope,updatedAt));
+ if(staffId!==undefined)writes.push(e.DB.prepare("INSERT INTO erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,after_json) VALUES(?,'payments.bkash_v2.credentials_saved','payments','bkash_v2_profile',?,?)").bind(staffId,t+":"+m,JSON.stringify({environment:m,configured:true,updatedAt})));
+ const results=await e.DB.batch(writes);
+ if(results.some(r=>(r as {success?:boolean}).success===false))throw new V2Error("CREDENTIAL_VAULT_WRITE_UNCONFIRMED",503);
+ const saved=await readCredentialRecord(e,t,m);
+ if(!saved||saved.updatedAt!==updatedAt||!Object.keys(v).every(k=>v[k as keyof Credentials]===saved.credentials[k as keyof Credentials]))throw new V2Error("CREDENTIAL_VAULT_READBACK_UNCONFIRMED",503);
+ return {configured:true,unchanged:false,updatedAt};
 }
 export async function activeMode(e:VaultEnv,t:string):Promise<Mode>{
  const row=await one<{environment:Mode}>(e,"SELECT environment FROM bkash_v2_mode_control WHERE tenant_id=?",t);
