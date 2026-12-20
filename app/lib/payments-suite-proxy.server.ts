@@ -1,6 +1,6 @@
 import {digestHex,safeSecretEqual} from "./auth.server";
 import {paymentPortalTenant} from "./payment-tenant-policy.server";
-import {approvedOrigin,proxyAllowed,suiteSettings,type SuiteEnv} from "./payments-suite-policy.server";
+import {selectedLegacy,proxyAllowed,suiteSettings,type SuiteEnv} from "./payments-suite-policy.server";
 import {openSecret,jsonHeaders} from "./payments-suite-control.server";
 type Node={node_id:string;origin:string;enabled:number;secret_cipher:string;secret_iv:string;enrollment_hash:string|null;enrollment_until:number|null;heartbeat_ms:number|null;last_error:string|null};
 const reply=(s:number,m:string)=>Response.json({message:m},{status:s,headers:jsonHeaders});
@@ -19,20 +19,119 @@ export async function proxyInstaller(e:SuiteEnv,r:Request,id:string){
  if(r.method!=="GET")return reply(405,"GET only");
  const t=paymentPortalTenant(e),token=new URL(r.url).searchParams.get("token")??"";
  if(!t||! /^[a-f0-9-]{36}$/.test(id)||! /^[a-f0-9]{64}$/.test(token))return reply(404,"Not available");
- const n=await node(e,t,id),legacy=approvedOrigin(e.PAYMENT_SUITE_LEGACY_ORIGIN);
+ const n=await node(e,t,id),legacy=await selectedLegacy(e,t);
  if(!n?.enabled||!legacy||!proxyAllowed(e,n.origin)||!n.enrollment_hash||!n.enrollment_until||n.enrollment_until<Date.now()||!safeSecretEqual(await digestHex(token),n.enrollment_hash))return reply(404,"Not available");
  const consumed=await e.DB.prepare("UPDATE payment_suite_proxies SET enrollment_hash=NULL,enrollment_until=NULL WHERE tenant_id=? AND node_id=? AND enrollment_hash=? AND enrollment_until>? AND enabled=1").bind(t,id,n.enrollment_hash,Date.now()).run();
  if(consumed.meta.changes!==1)return reply(404,"Enrollment already used");
  const secret=await openSecret(e,t,id,n.secret_cipher,n.secret_iv),heartbeat=new URL("/api/payments-suite/proxy-heartbeat",r.url).href;
- // Fixed loopback HTTP listener. Administrator must expose it through their
- // own trusted HTTPS reverse proxy; no public unauthenticated forwarding.
- const conf=JSON.stringify({node:id,token:secret,upstream:legacy,heartbeat});
+ // Dedicated hostname TLS vhost; no global firewall or other service changes.
+ const conf=JSON.stringify({node:id,token:secret,upstream:legacy,heartbeat,origin:n.origin});
  const script=`#!/bin/bash
 set -euo pipefail
 umask 077
-command -v python3 >/dev/null
+test "$(id -u)" = 0
 command -v systemctl >/dev/null
-install -d -m 0700 /etc/jupiter-payment-proxy
+command -v ss >/dev/null
+host='${new URL(n.origin).hostname}'
+node_id='${id}'
+dir=/etc/jupiter-payment-proxy
+vhost="/etc/nginx/conf.d/jupiter-payment-proxy-$node_id.conf"
+if ss -ltnp '( sport = :80 or sport = :443 )' | tail -n +2 | grep -v 'nginx' | grep -q LISTEN; then
+ echo 'Port 80/443 is occupied by another service; no changes made.' >&2; exit 1
+fi
+if ! test -e "$dir/config.json" && ss -ltnH '( sport = :19777 )' | grep -q .; then echo "Loopback port 19777 already in use; no changes made." >&2; exit 1; fi
+if test -e /etc/systemd/system/jupiter-payment-proxy.service || test -e "$dir/config.json"; then
+ command -v python3 >/dev/null
+ python3 -c 'import json,sys; c=json.load(open(sys.argv[1])); assert c.get("node")==sys.argv[2] and c.get("origin",sys.argv[3])==sys.argv[3], "Existing proxy identity differs"' "$dir/config.json" "$node_id" '${n.origin}'
+fi
+if command -v nginx >/dev/null; then
+ if nginx -T 2>/dev/null | grep -F "server_name $host" | grep -q . && ! test -f "$vhost"; then echo 'Hostname is already configured; refusing overwrite.' >&2; exit 1; fi
+fi
+packages=""
+command -v python3 >/dev/null || packages="$packages python3"
+command -v nginx >/dev/null || packages="$packages nginx"
+command -v certbot >/dev/null || packages="$packages certbot"
+command -v curl >/dev/null || packages="$packages curl"
+if [ -n "$packages" ]; then apt-get update; DEBIAN_FRONTEND=noninteractive apt-get install -y $packages ca-certificates; fi
+install -d -m 0700 "$dir"
+install -d -m 0755 /var/lib/jupiter-payment-proxy/acme
+# Validate Cloudflare's official CIDRs. No global firewall modifications.
+python3 - "$dir/cloudflare-allow.conf" <<'JUPITER_CIDRS'
+import ipaddress,sys,urllib.request,os
+ranges=[]
+for url,version in [('https://www.cloudflare.com/ips-v4',4),('https://www.cloudflare.com/ips-v6',6)]:
+ with urllib.request.urlopen(url,timeout=15) as r:
+  entries=r.read(16384).decode('ascii').split()
+ if not 2<=len(entries)<=100: raise RuntimeError('Cloudflare range list invalid')
+ for item in entries:
+  net=ipaddress.ip_network(item,strict=True)
+  if net.version!=version or not net.is_global or net.prefixlen<(8 if version==4 else 16): raise RuntimeError('Invalid Cloudflare CIDR')
+  ranges.append('allow '+str(net)+';')
+path=sys.argv[1]
+with open(path+'.tmp','w') as f: f.write(chr(10).join(ranges+['deny all;'])+chr(10))
+os.replace(path+'.tmp',path)
+JUPITER_CIDRS
+if ! test -f "/etc/letsencrypt/live/$host/fullchain.pem"; then
+ cat > "$vhost" <<JUPITER_HTTP
+server {
+ listen 80;
+ server_name $host;
+ access_log off;
+ location ^~ /.well-known/acme-challenge/ {
+  include $dir/cloudflare-allow.conf;
+  root /var/lib/jupiter-payment-proxy/acme;
+  add_header Cache-Control "no-store";
+ }
+ location / { return 404; }
+}
+JUPITER_HTTP
+ nginx -t
+ systemctl enable --now nginx
+ systemctl reload nginx
+ certbot certonly --webroot -w /var/lib/jupiter-payment-proxy/acme --non-interactive --agree-tos --register-unsafely-without-email -d "$host"
+fi
+cat > "$vhost.tmp" <<JUPITER_TLS
+server {
+ listen 80;
+ server_name $host;
+ access_log off;
+ location ^~ /.well-known/acme-challenge/ {
+  include $dir/cloudflare-allow.conf;
+  root /var/lib/jupiter-payment-proxy/acme;
+  add_header Cache-Control "no-store";
+ }
+ location / { return 404; }
+}
+server {
+ listen 443 ssl;
+ server_name $host;
+ ssl_certificate /etc/letsencrypt/live/$host/fullchain.pem;
+ ssl_certificate_key /etc/letsencrypt/live/$host/privkey.pem;
+ ssl_protocols TLSv1.2 TLSv1.3;
+ access_log off;
+ client_max_body_size 16k;
+ location / {
+  include $dir/cloudflare-allow.conf;
+  proxy_pass http://127.0.0.1:19777;
+  proxy_set_header Authorization \\$http_authorization;
+  proxy_set_header Host \\$host;
+  proxy_read_timeout 30s;
+  add_header Cache-Control "no-store" always;
+ }
+}
+JUPITER_TLS
+if test -f "$vhost"; then cp -p "$vhost" "$vhost.previous"; fi
+mv "$vhost.tmp" "$vhost"
+if ! nginx -t; then if test -f "$vhost.previous"; then mv "$vhost.previous" "$vhost"; else rm -f "$vhost"; fi; exit 1; fi
+systemctl enable --now nginx
+systemctl reload nginx
+rm -f "$vhost.previous"
+install -d -m 0755 /etc/letsencrypt/renewal-hooks/deploy
+hook="/etc/letsencrypt/renewal-hooks/deploy/jupiter-payment-proxy-$node_id"
+echo '#!/bin/sh' > "$hook"
+echo 'nginx -t && systemctl reload nginx' >> "$hook"
+chmod 0755 "$hook"
+if systemctl list-unit-files certbot.timer --no-legend | grep -q certbot.timer; then systemctl enable --now certbot.timer; fi
 cat > /etc/jupiter-payment-proxy/config.json <<'JUPITER_CONFIG'
 ${conf}
 JUPITER_CONFIG
@@ -46,6 +145,8 @@ opener=urllib.request.build_opener(NoRedirect())
 def heartbeat():
  while True:
   try:
+   with opener.open(urllib.request.Request(c['origin']+'/health',headers={'Authorization':'Bearer '+c['token']}),timeout=5) as r:
+    if r.status!=200: raise RuntimeError('HTTPS proxy unhealthy')
    with opener.open(urllib.request.Request(c['heartbeat'],data=b'',headers={'Authorization':'Bearer '+c['token'],'X-Proxy-Node':c['node']},method='POST'),timeout=5) as r: r.read(1024)
   except Exception: pass
   time.sleep(60)
@@ -87,13 +188,14 @@ ProtectHome=yes
 WantedBy=multi-user.target
 JUPITER_UNIT
 systemctl daemon-reload
-systemctl enable --now jupiter-payment-proxy.service
-echo 'Proxy listening on localhost:19777. Configure your approved HTTPS reverse proxy to this loopback listener.'
+systemctl enable jupiter-payment-proxy.service
+systemctl restart jupiter-payment-proxy.service
+echo 'Dedicated HTTPS proxy installed. Return to Payments and Test Proxy & Latency; heartbeat requires a successful public HTTPS health response.'
 `;
  return new Response(script,{headers:{...jsonHeaders,"Content-Type":"text/plain; charset=utf-8","X-Content-Type-Options":"nosniff"}});
 }
 export async function forwardLegacy(e:SuiteEnv,t:string,r:Pick<Request,"url"|"headers"|"arrayBuffer">){
- const s=await suiteSettings(e),legacy=approvedOrigin(e.PAYMENT_SUITE_LEGACY_ORIGIN);
+ const s=await suiteSettings(e),legacy=await selectedLegacy(e,t);
  if(!s?.routing_enabled||!legacy||new URL(r.url).origin===legacy)return reply(503,"Legacy routing unavailable");
  const path=new URL(r.url).pathname;if(!["/api/queryBill","/api/payBill","/api/searchTransaction"].includes(path))return reply(404,"Unknown operation");
  let selected:Node|null=null;

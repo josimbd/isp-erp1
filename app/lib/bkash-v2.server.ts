@@ -244,6 +244,45 @@ export async function refund(e:V2Env,p:Tx,b:Record<string,unknown>){
  }
  return one<Refund>(e,"SELECT * FROM bkash_v2_refunds WHERE approval_id=?",id);
 }
+// S-3 evidence is bound to a dedicated synthetic invoice; never refund an ERP order.
+type EvidenceRow={operation:string;request_json:string;response_json:string;http_status:number|null;duration_ms:number;created_at_ms:number};
+async function s3Evidence(e:V2Env,t:string,p:Tx){
+ const rows=await all<EvidenceRow>(e,`SELECT operation,request_json,response_json,http_status,duration_ms,created_at_ms FROM bkash_v2_api_logs WHERE tenant_id=? AND environment='sandbox' AND created_at_ms>=? AND (json_extract(request_json,'$.merchantInvoiceNumber')=? OR json_extract(request_json,'$.paymentId')=? OR json_extract(response_json,'$.paymentId')=? OR json_extract(request_json,'$.trxId')=? OR json_extract(response_json,'$.trxId')=? OR json_extract(response_json,'$.trxID')=? OR json_extract(response_json,'$.originalTrxId')=?) ORDER BY id LIMIT 100`,t,p.created_at_ms,p.merchant_invoice_number,p.payment_id,p.payment_id,p.trx_id,p.trx_id,p.trx_id,p.trx_id);
+ const auth=await all<EvidenceRow>(e,"SELECT operation,request_json,response_json,http_status,duration_ms,created_at_ms FROM bkash_v2_api_logs WHERE tenant_id=? AND environment='sandbox' AND operation IN('grant','refresh') AND created_at_ms<=? AND http_status BETWEEN 200 AND 299 AND json_extract(response_json,'$.id_token')='[REDACTED]' ORDER BY id DESC LIMIT 2",t,p.created_at_ms);
+ const parse=(r:EvidenceRow)=>({operation:r.operation,request:JSON.parse(r.request_json),response:JSON.parse(r.response_json),httpStatus:r.http_status,durationMs:r.duration_ms,at:new Date(r.created_at_ms).toISOString()});
+ const entries=rows.map(parse),authEvidence=auth.map(parse);
+ const operations=["create","execute","query","search","refund","refundStatus"];
+ return {environment:"sandbox",merchantInvoiceNumber:p.merchant_invoice_number,status:p.status,paymentId:p.payment_id,trxId:p.trx_id,authentication:{note:"Most recent sanitized tenant token grant/refresh evidence; cached token is reused and a new grant is never forced. If absent, authentication evidence is not available.",evidence:authEvidence},coverage:operations.map(operation=>({operation,recorded:entries.some(x=>x.operation===operation),httpSuccess:entries.some(x=>x.operation===operation&&x.httpStatus!==null&&x.httpStatus>=200&&x.httpStatus<300&&providerOK(x.response))})),evidence:entries};
+}
+async function s3Order(e:V2Env,t:string,id:unknown){
+ if(cfg(e).mode!=="sandbox"||e.BKASH_V2_EVIDENCE!=="true")throw new V2Error("SANDBOX_EVIDENCE_ONLY",403);
+ const p=await find(e,t,"sandbox",ident(id));
+ if(!p.sandbox_invoice?.startsWith("S3-")||p.customer_id!==null||p.invoice_id!==null||p.merchant_account_id!==null||!await one(e,"SELECT 1 FROM bkash_v2_sandbox_invoices WHERE tenant_id=? AND invoice_number=?",t,p.sandbox_invoice))throw new V2Error("S3_SYNTHETIC_ORDER_REQUIRED",403);
+ return p;
+}
+async function finishS3(e:V2Env,t:string,id:unknown){
+ let p=await s3Order(e,t,id);
+ if(p.status!=="settled"){
+  await query(e,p);
+  p=await s3Order(e,t,id);
+  if(p.status!=="settled")return {needsAuthorization:true,checkoutUrl:p.status==="initiated"&&p.checkout_url?checkoutUrl(e,p.checkout_url):null,report:await s3Evidence(e,t,p)};
+ }
+ if(!p.trx_id)throw new V2Error("S3_TRANSACTION_NOT_VERIFIED",409);
+ // Independently query/search only this synthetic transaction; refund uses a stable
+ // approval ID so an interrupted request cannot send a second refund.
+ await query(e,p);
+ const searched=await gateway(e,t,"search",{trxId:p.trx_id});reject(e,searched);
+ const approvalId="S3-"+p.merchant_invoice_number;
+ const refunded=await refund(e,p,{approvalId,amount:money(p.amount_minor)});
+ if(!refunded)throw new V2Error("S3_REFUND_NOT_CONFIRMED",409);
+ if(refunded.status!=="completed")await refundStatus(e,p,refunded);
+ const done=await one<Refund>(e,"SELECT * FROM bkash_v2_refunds WHERE approval_id=? AND merchant_invoice_number=?",approvalId,p.merchant_invoice_number);
+ if(done?.status==="completed"){
+  const d=await gateway(e,t,"refundStatus",{trxId:p.trx_id});reject(e,d);
+  if(d.originalTrxId!==p.trx_id||minor(d.originalTrxAmount)!==p.amount_minor||!Array.isArray(d.refundTransactions)||!d.refundTransactions.some(x=>x.refundTrxId===done.refund_trx_id&&x.refundTransactionStatus==="Completed"&&minor(x.refundAmount)===done.amount_minor))throw new V2Error("S3_REFUND_STATUS_NOT_CONFIRMED",409);
+ }
+ return {needsAuthorization:false,refundStatus:done?.status??"unknown",report:await s3Evidence(e,t,p)};
+}
 const json=(value:unknown,status=200)=>Response.json(value,{status,headers:{"Cache-Control":"no-store","Referrer-Policy":"no-referrer"}});
 export async function handleBkashV2Request(e:V2Env,r:Request){
  try{
@@ -303,6 +342,16 @@ export async function handleBkashV2Request(e:V2Env,r:Request){
    await run(e,"INSERT INTO bkash_v2_mode_control(tenant_id,environment,enabled,updated_at_ms) VALUES(?,?,1,?) ON CONFLICT(tenant_id) DO UPDATE SET enabled=1,environment=excluded.environment,updated_at_ms=excluded.updated_at_ms",t,c.mode,clock());
    return json({enabled:enable,environment:c.mode});
   }
+  if(op==="sandbox-evidence-start"){
+   if(c.mode!=="sandbox"||e.BKASH_V2_EVIDENCE!=="true")throw new V2Error("SANDBOX_EVIDENCE_ONLY",403);
+   await enabled(e,t);await getV2Token(e,t);
+   const amount=minor(b.amount);if(amount<100||amount>100000)throw new V2Error("DEMO_AMOUNT_LIMIT");
+   const id="S3-"+orderId(),code="DEMO-S3-"+orderId();
+   await run(e,"INSERT INTO bkash_v2_sandbox_invoices(tenant_id,invoice_number,customer_code,amount_minor) VALUES(?,?,?,?)",t,id,code,amount);
+   return json(await launchCheckout(e,t,{customerId:null,invoiceId:null,merchantId:null,sandboxInvoice:id,amount}));
+  }
+  if(op==="sandbox-evidence-finish")return json(await finishS3(e,t,b.merchantInvoiceNumber));
+  if(op==="sandbox-evidence-export")return json(await s3Evidence(e,t,await s3Order(e,t,b.merchantInvoiceNumber)));
   if(op==="demo"){
    if(c.mode!=="sandbox")throw new V2Error("SANDBOX_ONLY",403);await enabled(e,t);
    const id="DEMO-"+orderId(),code="DEMO-"+orderId(),amount=minor(b.amount);

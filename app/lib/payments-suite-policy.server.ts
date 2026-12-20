@@ -3,8 +3,12 @@ import {paymentPortalTenant,type PaymentPolicyEnv} from "./payment-tenant-policy
 export type SuiteEnv=PaymentPolicyEnv & {
  PAYMENT_CREDENTIAL_ENCRYPTION_KEY?:string;
  PAYMENT_SUITE_LEGACY_ORIGIN?:string;
+ PAYMENT_SUITE_LEGACY_ORIGINS?:string;
  PAYMENT_SUITE_PROXY_ORIGINS?:string;
  PAYMENT_SUITE_MERCHANT_VERIFIER?:Fetcher;
+ BKASH_V14_ENVIRONMENT?:string;
+ BKASH_V14_INGRESS?:string;
+ BKASH_V14_MERCHANT_ACCOUNT_ID?:string;
 };
 export type Channel="paybill"|"checkout"|"webhook"|"expired";
 export type SuiteSettings={scope_enabled:number;routing_enabled:number;failover_enabled:number;primary_proxy:string|null;secondary_proxy:string|null;expired_enabled:number;partial_enabled:number;min_minor:number;max_minor:number;notice:string;webhook_enabled:number;webhook_mode:"auto"|"manual";webhook_secret_cipher:string|null;webhook_secret_iv:string|null};
@@ -37,6 +41,21 @@ export async function suiteChannelAllowed(env:SuiteEnv,customerId:number,channel
 }
 export function approvedOrigin(value:string|null|undefined):string|null{
  try{const u=new URL(value??"");if(u.protocol!=="https:"||u.origin!==value||u.username||u.password||u.port||!/^([a-z0-9-]+\.)+[a-z]{2,63}$/i.test(u.hostname)||/\.(local|internal|localhost)$/i.test(u.hostname))return null;return u.origin;}catch{return null;}
+}
+export function legacyOptions(e:SuiteEnv){
+ return [...new Set([e.PAYMENT_SUITE_LEGACY_ORIGIN,...(e.PAYMENT_SUITE_LEGACY_ORIGINS??"").split(",")].map(x=>approvedOrigin(x?.trim())).filter((x):x is string=>!!x))];
+}
+export const legacyKey=(tenant:string)=>"payment_suite_legacy_origin:"+tenant;
+export async function selectedLegacy(e:SuiteEnv,t:string){
+ const options=legacyOptions(e),saved=await e.DB.prepare("SELECT value FROM settings WHERE key=?").bind(legacyKey(t)).first<{value:string}>();
+ // An explicitly saved origin removed from the deployment allowlist fails closed.
+ return saved?options.includes(saved.value)?saved.value:null:options[0]??null;
+}
+export function proxyOptions(e:SuiteEnv){return [...new Set((e.PAYMENT_SUITE_PROXY_ORIGINS??"").split(",").map(x=>approvedOrigin(x.trim())).filter((x):x is string=>!!x))];}
+export async function routingMerchantReady(e:SuiteEnv){
+ const id=Number(e.BKASH_V14_MERCHANT_ACCOUNT_ID),now=Date.now();
+ if(e.BKASH_V14_ENVIRONMENT!=="live"||e.BKASH_V14_INGRESS!=="explicit-v1"||!Number.isSafeInteger(id)||id<1)return false;
+ return !!await e.DB.prepare("SELECT 1 FROM payment_merchant_accounts WHERE id=? AND provider='BKASH_PAYBILL' AND environment='live' AND status='verified' AND activation_at_ms IS NOT NULL AND activation_at_ms<=? AND (expiry_at_ms IS NULL OR expiry_at_ms>?) LIMIT 1").bind(id,now,now).first();
 }
 export function proxyAllowed(env:SuiteEnv,origin:string){return approvedOrigin(origin)===origin&&(env.PAYMENT_SUITE_PROXY_ORIGINS??"").split(",").map(x=>x.trim()).includes(origin);}
 export function minorAmount(value:unknown):number|null{

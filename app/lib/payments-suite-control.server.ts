@@ -2,7 +2,7 @@ import {getStaffSession,hasPermission,isSameOrigin,digestHex,type StaffSession} 
 import {canViewPaymentSettings,paymentBranchScope,canManageMfs} from "./payment-settings-access.server";
 import {paymentPortalTenant,readPaymentPolicy,permitsGateway,permitsFeature} from "./payment-tenant-policy.server";
 import {encryptMerchant,decryptMerchant} from "./payment-merchant-vault.server";
-import {approvedOrigin,proxyAllowed,suiteSettings,minorAmount,defaults,type SuiteEnv} from "./payments-suite-policy.server";
+import {legacyOptions,legacyKey,selectedLegacy,proxyOptions,routingMerchantReady,proxyAllowed,suiteSettings,minorAmount,defaults,type SuiteEnv} from "./payments-suite-policy.server";
 
 export type ProxyRow={node_id:string;name:string;origin:string;enabled:number;heartbeat_ms:number|null;exit_ip:string|null;latency_ms:number|null;last_error:string|null;total_hits:number;success_hits:number;failed_hits:number};
 type ProxySecret=ProxyRow&{secret_cipher:string;secret_iv:string};
@@ -43,10 +43,11 @@ export async function suiteDashboard(e:SuiteEnv,r:Request){
  const proxies=ready&&ctx.manage?(await e.DB.prepare("SELECT node_id,name,origin,enabled,heartbeat_ms,exit_ip,latency_ms,last_error,total_hits,success_hits,failed_hits FROM payment_suite_proxies WHERE tenant_id=? ORDER BY name,node_id").bind(ctx.tenant).all<ProxyRow>()).results:[];
  const queue=ready&&ctx.manage?(await e.DB.prepare("SELECT trx_id,merchant_id,invoice_id,amount_minor,status,detail,updated_ms FROM payment_suite_webhook_queue WHERE tenant_id=? ORDER BY updated_ms DESC LIMIT 100").bind(ctx.tenant).all<{trx_id:string;merchant_id:number;invoice_id:number;amount_minor:number;status:string;detail:string;updated_ms:number}>()).results:[];
  const routing=ready&&ctx.manage?(await e.DB.prepare("SELECT trx_ref,destination,state,updated_ms FROM paybill_routing_log WHERE tenant_id=? ORDER BY updated_ms DESC LIMIT 50").bind(ctx.tenant).all<{trx_ref:string;destination:string;state:string;updated_ms:number}>()).results:[];
- const biz=(await e.DB.prepare("SELECT id,provider,account_name,branch_id,pop_id,environment,status FROM payment_merchant_accounts ORDER BY id DESC LIMIT 100").all<{id:number;provider:string;account_name:string;branch_id:number;pop_id:number|null;environment:string;status:string}>()).results;
- const merchants=biz.filter(m=>permitsGateway(ctx.policy,m.provider)&&(ctx.assigned===null||ctx.assigned.some(x=>x.branch_id===m.branch_id&&(x.pop_id===null||x.pop_id===m.pop_id))));
+ const biz=(await e.DB.prepare("SELECT id,provider,account_name,branch_id,pop_id,environment,status,activation_at_ms,expiry_at_ms FROM payment_merchant_accounts ORDER BY id DESC LIMIT 100").all<{id:number;provider:string;account_name:string;branch_id:number;pop_id:number|null;environment:string;status:string;activation_at_ms:number|null;expiry_at_ms:number|null}>()).results;
+ const allMerchants=biz.filter(m=>permitsGateway(ctx.policy,m.provider)&&(ctx.assigned===null||ctx.assigned.some(x=>x.branch_id===m.branch_id&&(x.pop_id===null||x.pop_id===m.pop_id))));
+ const merchants=allMerchants.filter(m=>m.status==="verified"&&m.activation_at_ms!==null&&m.activation_at_ms<=Date.now()&&(m.expiry_at_ms===null||m.expiry_at_ms>Date.now()));
  const {webhook_secret_cipher,webhook_secret_iv,...safe}=s??defaults;
- return {ready,manage:ctx.manage,edit:ctx.edit,settings:safe,scopes:rows,proxies:proxies.map(p=>({...p,...statusOf(p)})),queue,routing,merchants,webhookSecretReady:!!webhook_secret_cipher&&!!webhook_secret_iv,verifierReady:!!e.PAYMENT_SUITE_MERCHANT_VERIFIER,legacyOrigin:ctx.manage?approvedOrigin(e.PAYMENT_SUITE_LEGACY_ORIGIN):null,origin:new URL(r.url).origin,gateways:{bkash:permitsGateway(ctx.policy,"BKASH_TOKENIZED_CHECKOUT"),paybill:permitsGateway(ctx.policy,"BKASH_PAYBILL"),nagad:permitsGateway(ctx.policy,"nagad"),ssl:permitsGateway(ctx.policy,"sslcommerz")}};
+ return {ready,manage:ctx.manage,edit:ctx.edit,settings:safe,scopes:rows,proxies:proxies.map(p=>({...p,...statusOf(p)})),queue,routing,merchants,webhookSecretReady:!!webhook_secret_cipher&&!!webhook_secret_iv,verifierReady:!!e.PAYMENT_SUITE_MERCHANT_VERIFIER,legacyOrigin:ctx.manage?await selectedLegacy(e,ctx.tenant):null,legacyOptions:ctx.manage?legacyOptions(e):[],proxyOptions:ctx.manage?proxyOptions(e):[],routingReady:ctx.manage&&permitsFeature(ctx.policy,"live_mode")&&permitsGateway(ctx.policy,"BKASH_PAYBILL")&&await routingMerchantReady(e),excludedMerchants:allMerchants.length-merchants.length,origin:new URL(r.url).origin,gateways:{bkash:permitsGateway(ctx.policy,"BKASH_TOKENIZED_CHECKOUT"),paybill:permitsGateway(ctx.policy,"BKASH_PAYBILL"),nagad:permitsGateway(ctx.policy,"nagad"),ssl:permitsGateway(ctx.policy,"sslcommerz")}};
 }
 export async function audit(e:SuiteEnv,a:StaffSession,entity:string,id:string,info:unknown){
  await e.DB.prepare("INSERT INTO erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,after_json) VALUES(?,'payments.suite.updated','payments',?,?,?)").bind(a.staffId,entity,id,JSON.stringify(info)).run();
@@ -57,7 +58,7 @@ export async function mutateSuite(e:SuiteEnv,r:Request){
  if(Number(r.headers.get("content-length")||0)>32768)return fail("Payload too large",413);
  const f=await r.formData(),intent=String(f.get("intent")),flag=(name:string)=>f.get(name)==="on"?1:0;
  const text=(name:string)=>String(f.get(name)??"").trim();
- const db=e.DB;let note="Saved";let install:string|undefined;
+ const db=e.DB;let note="Saved";let install:string|undefined;let ok=true;
  if(intent==="scope"){
   const id=Number(f.get("scope_id")),kind=text("scope_kind");
   if(!Number.isSafeInteger(id)||id<1||!(await scopes(e,t,ctx.assigned)).some(s=>s.id===id&&s.kind===kind))return fail("Scope unavailable",403);
@@ -68,7 +69,13 @@ export async function mutateSuite(e:SuiteEnv,r:Request){
   if(!ctx.manage)return fail("Installation-wide payment administrator required",403);
   await db.prepare("INSERT OR IGNORE INTO payment_suite_settings(tenant_id) VALUES(?)").bind(t).run();
   if(intent==="routing"){
-   if(flag("routing")&&!approvedOrigin(e.PAYMENT_SUITE_LEGACY_ORIGIN))return fail("Approved legacy HTTPS origin not provisioned",409);
+   const old=await selectedLegacy(e,t),requested=text("legacy_origin")||old;
+   if(requested&&!legacyOptions(e).includes(requested))return fail("Choose a deployment-approved HTTPS origin",400);
+   if(flag("routing")&&(!requested||!permitsFeature(ctx.policy,"live_mode")||!permitsGateway(ctx.policy,"BKASH_PAYBILL")||!await routingMerchantReady(e)))return fail("An approved origin and verified, currently valid Live PayBill merchant are required",409);
+   if(requested&&requested!==old){
+    if((await suiteSettings(e))?.routing_enabled||await db.prepare("SELECT 1 FROM payment_suite_proxies WHERE tenant_id=? UNION ALL SELECT 1 FROM paybill_routing_log WHERE tenant_id=? AND destination='legacy' LIMIT 1").bind(t,t).first())return fail("Origin change requires review of existing proxy or legacy payment history",409);
+    await db.prepare("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=datetime('now')").bind(legacyKey(t),requested).run();
+   }
    await db.prepare("UPDATE payment_suite_settings SET routing_enabled=?,updated_at_ms=? WHERE tenant_id=?").bind(flag("routing"),Date.now(),t).run();
   }else if(intent==="scope_master"){
    await db.prepare("UPDATE payment_suite_settings SET scope_enabled=?,updated_at_ms=? WHERE tenant_id=?").bind(flag("scope_enabled"),Date.now(),t).run();
@@ -83,11 +90,21 @@ export async function mutateSuite(e:SuiteEnv,r:Request){
    const settings=await suiteSettings(e);
    if(flag("webhook")&&(!settings?.webhook_secret_cipher||!e.PAYMENT_SUITE_MERCHANT_VERIFIER||!permitsFeature(ctx.policy,"paybill_webhook")))return fail("Verified merchant adapter and secret required",409);
    await db.prepare("UPDATE payment_suite_settings SET webhook_enabled=?,webhook_mode=?,updated_at_ms=? WHERE tenant_id=?").bind(flag("webhook"),mode,Date.now(),t).run();
+  }else if(intent==="webhook_ping"){
+   const {testWebhookPing}=await import("./payments-suite-webhook.server");
+   note=await testWebhookPing(e,t);
   }else if(intent==="proxy_add"){
-   const name=text("name"),origin=text("origin");if(!name||name.length>80||!proxyAllowed(e,origin))return fail("Use an approved public HTTPS proxy origin",400);
+   const name=text("name"),origin=text("origin");if(!name||name.length>80||!proxyAllowed(e,origin)||!await selectedLegacy(e,t))return fail("Choose an approved proxy origin and configured legacy portal",400);
+   if(await db.prepare("SELECT 1 FROM payment_suite_proxies WHERE tenant_id=? AND origin=?").bind(t,origin).first())return fail("This origin already has a proxy; use its installer renewal",409);
    const id=crypto.randomUUID(),secret=randomToken(),enroll=randomToken(),box=await seal(e,t,id,secret);
    await db.prepare("INSERT INTO payment_suite_proxies(tenant_id,node_id,name,origin,enabled,secret_cipher,secret_iv,enrollment_hash,enrollment_until) VALUES(?,?,?,?,1,?,?,?,?)").bind(t,id,name,origin,box.encrypted_credentials,box.encryption_iv,await digestHex(enroll),Date.now()+600000).run();
    install=new URL("/api/proxy-installer/"+id+"?token="+enroll,r.url).href;note="Proxy saved, installer expires in 10 minutes";
+  }else if(intent==="proxy_reinstall"){
+   const id=text("node_id"),p=await db.prepare("SELECT origin,enabled FROM payment_suite_proxies WHERE tenant_id=? AND node_id=?").bind(t,id).first<{origin:string;enabled:number}>();
+   if(!p?.enabled||!proxyAllowed(e,p.origin)||!await selectedLegacy(e,t))return fail("Enabled approved proxy required",409);
+   const enroll=randomToken();
+   await db.prepare("UPDATE payment_suite_proxies SET enrollment_hash=?,enrollment_until=? WHERE tenant_id=? AND node_id=?").bind(await digestHex(enroll),Date.now()+600000,t,id).run();
+   install=new URL("/api/proxy-installer/"+id+"?token="+enroll,r.url).href;note="New single-use installer expires in 10 minutes";
   }else if(intent==="proxy_switch"){
    await db.prepare("UPDATE payment_suite_proxies SET enabled=? WHERE tenant_id=? AND node_id=?").bind(flag("enabled"),t,text("node_id")).run();
   }else if(intent==="proxy_route"){
@@ -102,7 +119,7 @@ export async function mutateSuite(e:SuiteEnv,r:Request){
    try{const result=await fetch(p.origin+"/health",{headers:{Authorization:"Bearer "+await openSecret(e,t,p.node_id,p.secret_cipher,p.secret_iv)},redirect:"error",signal:AbortSignal.timeout(5000)});if(!result.ok)error=result.status===401||result.status===403?"401/403 Invalid Token":result.status+" "+(result.status===502?"Bad Gateway":"HTTP failure");await result.body?.cancel();}
    catch{error=Date.now()-started>=4900?"Connection Timeout >5s":"Connection/TLS failure";}
    await db.prepare("UPDATE payment_suite_proxies SET latency_ms=?,last_error=? WHERE tenant_id=? AND node_id=?").bind(Date.now()-started,error,t,p.node_id).run();
-   note=error??"Connection verified";
+   note=error??"Connection verified";ok=!error;
   }else if(intent==="webhook_approve"){
    if(!hasPermission(ctx.a,"payment.approve_settlement")||!permitsFeature(ctx.policy,"manual_approval"))return fail("Settlement approval permission required",403);
    const {approveWebhook}=await import("./payments-suite-webhook.server");
@@ -110,5 +127,5 @@ export async function mutateSuite(e:SuiteEnv,r:Request){
   }else return fail("Unknown operation");
   await audit(e,ctx.a,"payment_suite",intent,{saved:true});
  }
- return {ok:true,note,install};
+ return {ok,note,install};
 }

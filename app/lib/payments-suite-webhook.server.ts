@@ -48,13 +48,17 @@ export async function approveWebhook(e:SuiteEnv,t:string,trx:string,staffId:numb
 export async function merchantWebhook(e:SuiteEnv,r:Request){
  if(r.method!=="POST")return reply("POST required",405);
  const t=paymentPortalTenant(e),s=await suiteSettings(e);
- if(!t||!s?.webhook_enabled||!s.webhook_secret_cipher||!s.webhook_secret_iv||!e.PAYMENT_SUITE_MERCHANT_VERIFIER)return reply("Webhook unavailable",404);
+ if(!t||!s?.webhook_secret_cipher||!s.webhook_secret_iv)return reply("Webhook unavailable",404);
  try{
   const time=r.headers.get("x-jupiter-timestamp")??"",sig=r.headers.get("x-jupiter-signature")??"";
   if(!/^\d{10}$/.test(time)||Math.abs(Date.now()-Number(time)*1000)>300000||! /^[a-f0-9]{64}$/i.test(sig))return reply("Unauthorized",401);
   const raw=await readBounded(r),secret=await openSecret(e,t,"webhook",s.webhook_secret_cipher,s.webhook_secret_iv);
   if(!safeSecretEqual(sig.toLowerCase(),await signature(secret,time,raw)))return reply("Unauthorized",401);
-  const b=JSON.parse(raw) as Record<string,unknown>,trx=String(b.TrxID??""),code=String(b.customerCode??""),merchant=Number(b.merchantId),invoice=Number(b.invoiceId),amount=minorAmount(b.amount);
+  const b=JSON.parse(raw) as Record<string,unknown>;
+  // A signed, non-monetary health ping is safe while real webhook settlement is OFF.
+  if(b.type==="test_ping"&&Object.keys(b).length===1&&s.webhook_mode==="manual")return reply("Signed test ping verified — no payment or queue entry",200);
+  if(!s.webhook_enabled||!e.PAYMENT_SUITE_MERCHANT_VERIFIER)return reply("Webhook unavailable",404);
+  const trx=String(b.TrxID??""),code=String(b.customerCode??""),merchant=Number(b.merchantId),invoice=Number(b.invoiceId),amount=minorAmount(b.amount);
   if(!/^[A-Za-z0-9._/-]{4,100}$/.test(trx)||! /^[A-Za-z0-9._-]{1,64}$/.test(code)||!Number.isSafeInteger(merchant)||merchant<1||!Number.isSafeInteger(invoice)||invoice<1||amount===null||b.currency!=="BDT")return reply("Invalid claim",400);
   const match=await resolvePaybillCustomerCode(e.DB,code,"reference");
   if(!match.matched||!await suiteChannelAllowed(e,match.customerId,"webhook")||!await e.DB.prepare("SELECT 1 FROM invoices WHERE id=? AND customer_id=? AND archived_at IS NULL").bind(invoice,match.customerId).first())return reply("Payment scope not available",403);
@@ -65,4 +69,13 @@ export async function merchantWebhook(e:SuiteEnv,r:Request){
   try{await settle(e,t,c);await update(e,t,ref,"settled","Provider verified");return reply("Settled");}
   catch{await update(e,t,ref,"review","Verification or settlement not confirmed");return reply("Pending review",202);}
  }catch{return reply("Invalid or unavailable webhook",400);}
+}
+
+export async function testWebhookPing(e:SuiteEnv,t:string){
+ const s=await suiteSettings(e);
+ if(s?.webhook_mode!=="manual"||!s.webhook_secret_cipher||!s.webhook_secret_iv||!await readPaymentPolicy(e).then(p=>permitsFeature(p,"paybill_webhook")))throw new Response("Save a signing secret in Manual Approval mode first",{status:409,headers:jsonHeaders});
+ const secret=await openSecret(e,t,"webhook",s.webhook_secret_cipher,s.webhook_secret_iv),time=String(Math.floor(Date.now()/1000)),body=JSON.stringify({type:"test_ping"});
+ const response=await merchantWebhook(e,new Request("https://webhook-test.invalid/api/webhooks/bkash-merchant",{method:"POST",headers:{"x-jupiter-timestamp":time,"x-jupiter-signature":await signature(secret,time,body),"Content-Type":"application/json"},body}));
+ if(!response.ok)throw new Response("Signed test ping failed",{status:409,headers:jsonHeaders});
+ return "Signed test ping PASS (internal handler; no payment or queue entry). Real settlement remains independently gated.";
 }

@@ -21,7 +21,7 @@ const stub={
 registerHooks({resolve(spec,ctx,next){
  const match=/^\.\/(.+)$/.exec(spec);
  if(match&&stub[match[1]])return {url:"data:text/javascript,"+encodeURIComponent(stub[match[1]]),shortCircuit:true};
- if(match&&["bkash-v2-token.server","bkash-v2-stage-policy.server","bkash-v2-erp-test-policy.server","bkash-v2-vault.server"].includes(match[1]))return next(spec+".ts",ctx);
+ if(match&&["bkash-v2-token.server","bkash-v2-stage-policy.server","bkash-v2-erp-test-policy.server","bkash-v2-vault.server","payments-suite-policy.server"].includes(match[1]))return next(spec+".ts",ctx);
  return next(spec,ctx);
 }});
 const {getV2Token,minor}=await import("../app/lib/bkash-v2-token.server.ts");
@@ -45,19 +45,20 @@ globalThis.fetch=async (url,init)=>{
  assert.equal(init.headers.Authorization,"mock-access-token");assert.equal(init.headers["X-App-Key"],"mock-app-key");
  if(path.endsWith("payment/create")){
   calls.create++;
-  const signature="mock+signature==",paymentId="PID-001";
+  const signature="mock+signature==",paymentId="PID-"+String(calls.create).padStart(3,"0");
+  refundRows=[];
   const cb=status=>b.callbackURL+"?"+new URLSearchParams({paymentID:paymentId,status,signature});
   payment={...b,paymentId,signature,transactionStatus:"Initiated",successCallbackURL:cb("success"),failureCallbackURL:cb("failure"),cancelledCallbackURL:cb("cancel"),bKashURL:"https://checkout.sandbox.example.test/test"};
   return respond(payment);
  }
  if(path.endsWith("payment/execute")){calls.execute++;throw new DOMException("mock timeout","AbortError");}
- if(path.endsWith("query/payment")){calls.query++;return respond({paymentId:payment.paymentId,merchantInvoice:payment.merchantInvoiceNumber,amount:payment.amount,currency:"BDT",intent:"sale",trxId:"TRX-001",transactionStatus:"Completed",maxRefundableAmount:payment.amount});}
- if(path.endsWith("search-transaction")){calls.search++;return respond({trxId:"TRX-001",amount:payment.amount,currency:"BDT"});}
+ if(path.endsWith("query/payment")){calls.query++;return respond({paymentId:payment.paymentId,merchantInvoice:payment.merchantInvoiceNumber,amount:payment.amount,currency:"BDT",intent:"sale",trxId:"TRX-"+String(calls.create).padStart(3,"0"),transactionStatus:"Completed",maxRefundableAmount:payment.amount});}
+ if(path.endsWith("search-transaction")){calls.search++;return respond({trxId:"TRX-"+String(calls.create).padStart(3,"0"),amount:payment.amount,currency:"BDT"});}
  if(path.endsWith("refund/payment/transaction")){
   calls.refund++;refundRows.push({refundTrxId:"REF-"+calls.refund,refundAmount:b.amount,refundTransactionStatus:"Completed",completedTime:new Date().toISOString()});
   throw new DOMException("mock timeout","AbortError");
  }
- if(path.endsWith("refund/payment/status")){calls.status++;return respond({originalTrxId:"TRX-001",originalTrxAmount:payment.amount,refundTransactions:refundRows});}
+ if(path.endsWith("refund/payment/status")){calls.status++;return respond({originalTrxId:"TRX-"+String(calls.create).padStart(3,"0"),originalTrxAmount:payment.amount,refundTransactions:refundRows});}
  throw Error("Unexpected path "+path);
 };
 async function api(op,b={}){const r=await handleBkashV2Request(e,new Request(e.BKASH_V2_CALLBACK_ORIGIN+"/api/payments/bkash-v2/"+op,{method:"POST",headers:{Origin:e.BKASH_V2_CALLBACK_ORIGIN,"Content-Type":"application/json"},body:JSON.stringify(b)}));return {status:r.status,data:await r.json()};}
@@ -98,3 +99,17 @@ assert.throws(()=>minor("1e3"));
 assert.equal((await handleBkashV2Request({...e,BKASH_V2_ENVIRONMENT:"live"},new Request(e.BKASH_V2_CALLBACK_ORIGIN+"/api/payments/bkash-v2/create",{method:"POST",body:"{}"}))).status,403);
 console.log("PASS: idempotent additive migration, atomic token budget/cache/refresh, duplicate checkout, signature rejection, Execute timeout → Query, sandbox invoice only, refund timeout → status, partial/full cap, replay and redacted logs; no provider network or production writes.");
 console.log(JSON.stringify(calls));
+
+// S-3 runner: a separate synthetic invoice; no ERP settlement; stable refund ID.
+assert.equal((await api("sandbox-evidence-export",{merchantInvoiceNumber:order})).status,403);
+assert.equal((await api("sandbox-evidence-start",{amount:"10.00"})).status,503);
+assert.equal(calls.grant+calls.refresh,2); // S-3 must not bypass exhausted token budget.
+db.prepare("UPDATE bkash_v2_token SET expires_at_ms=?").run(Date.now()+1800000); // synthetic cached-token fixture only
+const started=await api("sandbox-evidence-start",{amount:"10.00"});assert.equal(started.status,200,JSON.stringify(started));assert.match(started.data.sandboxInvoice,/^S3-/);
+await handleBkashV2Request(e,new Request(payment.successCallbackURL));
+const finished=await api("sandbox-evidence-finish",{merchantInvoiceNumber:started.data.merchantInvoiceNumber});assert.equal(finished.status,200,JSON.stringify(finished));assert.equal(finished.data.refundStatus,"completed");
+const report=finished.data.report;assert.equal(report.environment,"sandbox");assert.equal(report.merchantInvoiceNumber,started.data.merchantInvoiceNumber);
+assert.ok(report.coverage.every(x=>x.recorded));assert.ok(report.evidence.every(x=>JSON.stringify(x).includes("PID-002")||JSON.stringify(x).includes("TRX-002")||JSON.stringify(x).includes(started.data.merchantInvoiceNumber)));
+const n=calls.refund;assert.equal((await api("sandbox-evidence-finish",{merchantInvoiceNumber:started.data.merchantInvoiceNumber})).status,200);assert.equal(calls.refund,n);
+assert.equal(db.prepare("SELECT status FROM invoices").get().status,"unpaid");assert.equal(db.prepare("SELECT count(*) n FROM payments").get().n,0);
+assert.ok(!JSON.stringify(report).includes("mock-access-token"));console.log("PASS S-3 synthetic-only evidence, callback timeout recovery, idempotent refund and scoped JSON");

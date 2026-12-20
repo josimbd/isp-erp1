@@ -1,6 +1,6 @@
 import {testState,testRuntime,type TestEnv} from "../lib/bkash-v2-erp-test-policy.server";
 import {activeMode,configuredProfiles,type VaultEnv} from "../lib/bkash-v2-vault.server";
-import {useState} from "react";
+import {useEffect,useState} from "react";
 import {data,useLoaderData,type LoaderFunctionArgs} from "react-router";
 import {getStaffSession} from "../lib/auth.server";
 import {settingsTabAccess} from "../lib/payment-settings-access.server";
@@ -32,6 +32,30 @@ export default function BkashV2Settings(){
  const selected=invoiceRows.find(i=>String(i.id)===invoiceId);
  const canTest=sandbox&&enabled&&erpTest.enabled&&cfg.erpTestAllowed;
  const [showSecrets,setShowSecrets]=useState(false);
+ const [s3Order,setS3Order]=useState(""),[s3Status,setS3Status]=useState("");
+ useEffect(()=>{try{const saved=sessionStorage.getItem("jupiter-bkash-s3-order");if(saved)setS3Order(saved);}catch{}},[]);
+ async function runS3(){
+  if(!sandbox||!enabled||busy)return;
+  setBusy(true);setError("");setS3Status("");
+  try{
+   const op=s3Order?"sandbox-evidence-finish":"sandbox-evidence-start";
+   const res=await fetch("/api/payments/bkash-v2/"+op,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(s3Order?{merchantInvoiceNumber:s3Order}:{amount})});
+   const result=await res.json() as Record<string,unknown>;
+   if(!res.ok){setError(String(result.errorMessageEn??"S-3 operation not confirmed; check history before retrying."));return;}
+   if(op==="sandbox-evidence-start"){
+    if(typeof result.merchantInvoiceNumber!=="string"||typeof result.checkoutUrl!=="string")throw Error("Invalid S-3 checkout");
+    setS3Order(result.merchantInvoiceNumber);setOrder(result.merchantInvoiceNumber);setCheckout(result.checkoutUrl);
+    try{sessionStorage.setItem("jupiter-bkash-s3-order",result.merchantInvoiceNumber);}catch{}
+    setS3Status("Open the bKash Sandbox checkout and authorize with the test wallet. Then return here and continue.");
+   }else{
+    const json=JSON.stringify(result.report??result,null,2);
+    setOutput(json);
+    if(result.needsAuthorization){if(typeof result.checkoutUrl==="string")setCheckout(result.checkoutUrl);setS3Status("Sandbox payment is not yet verified. Complete checkout and continue; do not pay twice.");return;}
+    setS3Status("S-3 evidence ready. Refund status: "+String(result.refundStatus??"unknown")+". Check operation coverage before emailing.");
+    try{await navigator.clipboard.writeText(json);setS3Status(v=>v+" JSON copied.");}catch{setS3Status(v=>v+" Use Copy JSON below.");}
+   }
+  }catch{setError("S-3 request not confirmed. Check transaction history; do not repeat an uncertain payment.");}finally{setBusy(false);}
+ }
  async function call(op:string,body:Record<string,unknown>={}){
   setBusy(true);setError("");
   try{
@@ -111,6 +135,12 @@ export default function BkashV2Settings(){
   </section>
   <section className="rounded border p-4 space-y-3">
    <h2 className="font-semibold">History ও S-3 evidence</h2>
+   {sandbox&&<div className="rounded border p-3 space-y-2"><h3 className="font-semibold">S-3 Sandbox test runner</h3><p>Dedicated synthetic invoice only. Runs token connection and Create; bKash checkout requires manual wallet authorization. Continue for Query, Search, Refund and Refund Status; Execute evidence comes from the verified callback. Never updates ERP customer bills and never forces a new Grant Token.</p>
+    <label className="block">S-3 merchant invoice number (resume)<input className="rounded border p-2 w-full" value={s3Order} onChange={ev=>{setS3Order(ev.target.value);try{sessionStorage.setItem("jupiter-bkash-s3-order",ev.target.value);}catch{}}}/></label>
+    <div className="flex flex-wrap gap-2"><button className={button} disabled={busy||!enabled} onClick={()=>{if(s3Order||window.confirm("Create a synthetic Sandbox payment and refund only that test transaction?"))void runS3();}}>{s3Order?"Continue S-3 & Copy Email Evidence":"Run All 6 S-3 Sandbox Tests"}</button><button className={button} disabled={busy||!s3Order} onClick={()=>call("sandbox-evidence-export",{merchantInvoiceNumber:s3Order})}>Export this run JSON</button></div>
+    {checkout&&s3Order&&<a className="block underline" href={checkout} target="_blank" rel="noreferrer">Open bKash Sandbox Checkout</a>}
+    {s3Status&&<p role="status">{s3Status}</p>}
+   </div>}
    <div className="flex flex-wrap gap-2"><button className={button} disabled={busy} onClick={()=>call("history")}>Transaction history</button><button className={button} disabled={busy||!sandbox} onClick={()=>call("logs")}>Sandbox Request / Response JSON</button><button className={button} disabled={!output} onClick={()=>navigator.clipboard.writeText(output).catch(()=>setError("Copy failed; select the JSON manually."))}>Copy JSON</button></div>
    {error&&<p role="alert" className="text-red-600">{error}</p>}{busy&&<p role="status">Processing…</p>}
    {output&&<pre className="max-h-96 overflow-auto whitespace-pre-wrap break-all rounded border p-3 text-xs">{output}</pre>}

@@ -7,6 +7,8 @@
   "observability": { "enabled": true },
   "vars": {
     "PAYMENT_POLICY_MODE": "owner_standalone",
+    "PAYMENT_SUITE_LEGACY_ORIGIN": "https://portal.jupiterbd.net",
+    "PAYMENT_SUITE_PROXY_ORIGINS": "https://payment-proxy.jupiterbd.net",
     "STAFF_SESSION_D1_MODE": "authoritative",
     "STAFF_WEBAUTHN_ORIGIN": "https://erp.jupiterbd.net",
     "BKASH_V2_ENVIRONMENT": "sandbox",
