@@ -24,11 +24,15 @@ export async function encryptMerchant(data:unknown,hex:string,scope:readonly unk
 }
 export type MerchantEnvelope={provider:string;branch_id:number;pop_id:number|null;environment:string;account_name:string;encrypted_credentials:string;encryption_iv:string};
 export async function decryptMerchant(row:MerchantEnvelope,hex:string):Promise<Record<string,string>>{
+ return decryptMerchantScoped(row,hex,[row.provider,row.branch_id,row.pop_id,row.environment,row.account_name]);
+}
+/** Existing global draft envelope, bound to tenant, ID, provider and mode. */
+export async function decryptMerchantScoped(row:Pick<MerchantEnvelope,"encrypted_credentials"|"encryption_iv">,hex:string,scope:readonly unknown[]):Promise<Record<string,string>>{
  // Legacy unbound envelopes must be re-entered by an authorized admin, not
  // silently accepted as verified merchant credentials.
  const parts=row.encrypted_credentials.split(":");
  if(parts.length!==3||parts[0]!=="hkdf-v1")throw new Error("Merchant credentials require secure re-entry");
- const aad=associatedData([row.provider,row.branch_id,row.pop_id,row.environment,row.account_name]);
+ const aad=associatedData(scope);
  const iv=hexBytes(row.encryption_iv,12),salt=hexBytes(parts[1],32);
  const plain=await crypto.subtle.decrypt({name:"AES-GCM",iv,additionalData:aad},await derive(hex,salt,aad,"decrypt"),fromBase64(parts[2]));
  const value:unknown=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(plain));

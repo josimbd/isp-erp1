@@ -71,6 +71,7 @@ const route=compile('app/routes/settings-payments.tsx',{
  '../components/SettingsWorkspaceNav':{},
  '../lib/payment-settings-access.server':settingsAccess,
  '../lib/payment-provider-logo':component,'../lib/payment-logo.server':logo,'../lib/payment-tenant-policy.server':policy,
+ '../lib/payment-global-profile.server':{},
  '../lib/payment-merchant-vault.server':{},'../lib/use-ui-language':{},'react-router':{},react:React,'../lib/auth.server':auth,
  '../lib/payment-settlement.constants':{SETTLEMENT_GATEWAYS:['bkash','nagad','rocket','sslcommerz','cash','manual_send_money'],SETTLEMENT_GATEWAY_LABELS:{}}
 });
