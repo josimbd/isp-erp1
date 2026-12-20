@@ -1,6 +1,6 @@
 import {suiteChannelAllowed,suiteSettings} from "./payments-suite-policy.server";
 import {controlTest,testInvoices,requireTest,TEST_SOURCE,type TestEnv} from "./bkash-v2-erp-test-policy.server";
-import {activeMode,profileEnv,saveCredentials,setMode,type VaultEnv} from "./bkash-v2-vault.server";
+import {activeMode,profileEnv,saveCredentials,setMode,configuredProfiles,saveV2Preference,type VaultEnv} from "./bkash-v2-vault.server";
 import {stageScope,STAGE_TENANT,type Stage,type StageEnv} from "./bkash-v2-stage-policy.server";
 import {getStaffSession,isSameOrigin} from "./auth.server";
 import {getClientSession} from "./client-auth.server";
@@ -27,7 +27,7 @@ export async function checkV2Connection(e:V2Env,environment?:string,merchantId?:
  const t=tenant(e);e=await profileEnv(e as VaultEnv,t,environment==="sandbox"||environment==="live"?environment:await activeMode(e as VaultEnv,t));const c=cfg(e);
  if(environment!==undefined&&environment!==c.mode)throw new V2Error("V2_MODE_MISMATCH",409);
  if(c.mode==="live"&&merchantId!==undefined&&merchantId!==Number(e.BKASH_V2_MERCHANT_ACCOUNT_ID))throw new V2Error("V2_MERCHANT_MISMATCH",403);
- await getV2Token(e,t);return {success:true,message:"Token connection verified; no activation or payment performed",environment:c.mode};
+ const observation:{source:"cached"|"provider"}={source:"cached"};await getV2Token(e,t,v=>{observation.source=v;});return {success:true,message:"Token available; no activation or payment performed",environment:c.mode,source:observation.source};
 }
 async function liveMerchant(e:V2Env,t:string,s:Settings,customerId:number,invoiceId:number){
  const id=positive(e.BKASH_V2_MERCHANT_ACCOUNT_ID);
@@ -311,16 +311,38 @@ export async function handleBkashV2Request(e:V2Env,r:Request){
   }
   if(op==="credentials"){
    if(b.environment!=="sandbox"&&b.environment!=="live")throw new V2Error("INVALID_ENVIRONMENT");
+   const policy=await readPaymentPolicy(base);if(!permitsGateway(policy,V2_PROVIDER)||b.environment==="live"&&!permitsFeature(policy,"live_mode"))throw new V2Error("PAYMENT_POLICY_DENIED",403);
    const control=await one<{enabled:number}>(base,"SELECT enabled FROM bkash_v2_mode_control WHERE tenant_id=?",t);
    const old=await setting(base,t,mode);
    if((control?.enabled??old?.enabled??0)===1)throw new V2Error("TURN_MASTER_OFF_BEFORE_CREDENTIAL_CHANGE",409);
    return json(await saveCredentials(base,t,b.environment,b));
   }
+  if(op==="profile-preference"){
+   if(b.environment!=="sandbox"&&b.environment!=="live"||typeof b.desiredEnabled!=="boolean")throw new V2Error("INVALID_ENVIRONMENT");
+   const policy=await readPaymentPolicy(base);
+   if(!permitsGateway(policy,V2_PROVIDER)||b.environment==="live"&&(!permitsFeature(policy,"live_mode")||base.BKASH_V2_STAGE_ONLY==="true"))throw new V2Error("PAYMENT_POLICY_DENIED",403);
+   if(b.desiredEnabled&&!(await configuredProfiles(base,t))[b.environment].configured)throw new V2Error("ALL_CREDENTIAL_FIELDS_REQUIRED",400);
+   return json(await saveV2Preference(base,t,{environment:b.environment,desiredEnabled:b.desiredEnabled}));
+  }
   if(op==="mode"){
    if(b.environment!=="sandbox"&&b.environment!=="live")throw new V2Error("INVALID_ENVIRONMENT");
    return json(await setMode(base,t,b.environment));
   }
-  if(op==="connection")return json(await checkV2Connection(base,b.environment==="sandbox"||b.environment==="live"?b.environment:mode));
+  if(op==="connection"){
+   const target=b.environment==="sandbox"||b.environment==="live"?b.environment:mode;
+   const policy=await readPaymentPolicy(base);
+   if(!permitsGateway(policy,V2_PROVIDER)||target==="live"&&!permitsFeature(policy,"live_mode"))throw new V2Error("PAYMENT_POLICY_DENIED",403);
+   const revision=await one<{updated_at_ms:number}>(base,"SELECT updated_at_ms FROM bkash_v2_credential_vault WHERE tenant_id=? AND environment=?",t,target);
+   const checkedAt=new Date().toISOString();
+   const audit=async(status:string,source:string,detail:string)=>run(base,"INSERT INTO erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,after_json) VALUES(?,'payments.bkash_v2.connection_test','payments','bkash_v2_profile',?,?)",s.staffId,t+":"+target,JSON.stringify({status,source,checkedAt,detail,revision:revision?.updated_at_ms??null}));
+   try{const result=await checkV2Connection(base,target);
+    // Cached tokens are not new network evidence. Preserve the last actual
+    // provider check; never force a Grant Token or report a fake live probe.
+    const detail=result.source==="provider"?"Provider token response verified":"Valid cached token — no new provider request";
+    await audit(result.source==="provider"?"connected":"cached",result.source,detail);
+    return json({...result,checkedAt,detail});
+   }catch(err){const code=err instanceof V2Error?err.code:"CONNECTION_UNAVAILABLE";await audit("not_connected","none",code).catch(()=>{});throw err;}
+  }
   if(op==="settings"&&b.enabled!==true){
    // OFF blocks new orders only; previously authorized receipts still settle.
    await run(base,"INSERT INTO bkash_v2_mode_control(tenant_id,environment,enabled,updated_at_ms) VALUES(?,?,0,?) ON CONFLICT(tenant_id) DO UPDATE SET enabled=0,updated_at_ms=excluded.updated_at_ms",t,mode,clock());
@@ -333,6 +355,7 @@ export async function handleBkashV2Request(e:V2Env,r:Request){
   e=await profileEnv(base,t,mode);const c=cfg(e);
   if(op==="settings"){
    const enable=b.enabled===true;
+   if(enable)cfg(e);
    let merchantId:number|null=null,auto=0;
    if(c.mode==="live"&&enable){
     if(b.confirmation!=="APPROVE V2 LIVE"||e.BKASH_V2_LIVE_APPROVED!=="explicit-v2")throw new V2Error("LIVE_ACTIVATION_REQUIRES_SEPARATE_OWNER_APPROVAL",403);

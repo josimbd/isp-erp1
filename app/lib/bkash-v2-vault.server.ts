@@ -6,12 +6,13 @@ const b64=(x:ArrayBuffer|Uint8Array)=>btoa(String.fromCharCode(...new Uint8Array
 const unb64=(x:string)=>Uint8Array.from(atob(x),c=>c.charCodeAt(0));
 function key(e:VaultEnv){const k=e.BKASH_V2_CREDENTIAL_VAULT_KEY;if(!k||!/^[a-f0-9]{64}$/i.test(k))throw new V2Error("CREDENTIAL_VAULT_KEY_REQUIRED",503);return crypto.subtle.importKey("raw",Uint8Array.from(k.match(/../g)!,v=>parseInt(v,16)),"AES-GCM",false,["encrypt","decrypt"]);}
 const aad=(t:string,m:Mode)=>enc.encode("bkash-v2-vault:"+t+":"+m);
-export async function readCredentials(e:VaultEnv,t:string,m:Mode):Promise<Credentials|null>{
- const x=await one<{ciphertext:string;iv:string}>(e,"SELECT ciphertext,iv FROM bkash_v2_credential_vault WHERE tenant_id=? AND environment=?",t,m);
+async function readCredentialRecord(e:VaultEnv,t:string,m:Mode):Promise<{credentials:Credentials;updatedAt:number}|null>{
+ const x=await one<{ciphertext:string;iv:string;updated_at_ms:number}>(e,"SELECT ciphertext,iv,updated_at_ms FROM bkash_v2_credential_vault WHERE tenant_id=? AND environment=?",t,m);
  if(!x)return null;
- try{return JSON.parse(dec.decode(await crypto.subtle.decrypt({name:"AES-GCM",iv:unb64(x.iv),additionalData:aad(t,m)},await key(e),unb64(x.ciphertext))));}
+ try{return {credentials:JSON.parse(dec.decode(await crypto.subtle.decrypt({name:"AES-GCM",iv:unb64(x.iv),additionalData:aad(t,m)},await key(e),unb64(x.ciphertext)))),updatedAt:x.updated_at_ms};}
  catch{throw new V2Error("CREDENTIAL_VAULT_DECRYPT_FAILED",503);}
 }
+export async function readCredentials(e:VaultEnv,t:string,m:Mode){return (await readCredentialRecord(e,t,m))?.credentials??null;}
 export async function pendingOrders(e:VaultEnv,t:string){return !!await one(e,"SELECT 1 FROM bkash_v2_transactions WHERE tenant_id=? AND status IN('creating','create_unknown','initiated','executing','query_pending','cancel_review','mismatch','verified') UNION ALL SELECT 1 FROM bkash_v2_refunds r JOIN bkash_v2_transactions p ON p.merchant_invoice_number=r.merchant_invoice_number WHERE p.tenant_id=? AND r.status IN('sending','unknown') LIMIT 1",t,t);}
 export async function saveCredentials(e:VaultEnv,t:string,m:Mode,input:Record<string,unknown>){
  if(e.BKASH_V2_STAGE_ONLY==="true"&&m!=="sandbox")throw new V2Error("PREVIEW_LIVE_LOCKED",403);
@@ -24,12 +25,14 @@ export async function saveCredentials(e:VaultEnv,t:string,m:Mode,input:Record<st
  const iv=crypto.getRandomValues(new Uint8Array(12)),cipher=await crypto.subtle.encrypt({name:"AES-GCM",iv,additionalData:aad(t,m)},await key(e),enc.encode(JSON.stringify(v)));
  // Clear encrypted cached token only when the effective credential identity is unchanged.
  // Retain the two-call rate-limit timestamps; never manufacture a fresh budget.
- const profile=await profileEnv(e,t,m,false);
- const scope=await digest(JSON.stringify([m,new URL(profile.BKASH_V2_BASE_URL!).href.replace(/\/$/,"").replace(/\/v2$/,"/v2/tokenized-checkout"),v.username,v.appKey]));
- await e.DB.batch([
-  e.DB.prepare("INSERT INTO bkash_v2_credential_vault(tenant_id,environment,ciphertext,iv,updated_at_ms) VALUES(?,?,?,?,?) ON CONFLICT(tenant_id,environment) DO UPDATE SET ciphertext=excluded.ciphertext,iv=excluded.iv,updated_at_ms=excluded.updated_at_ms").bind(t,m,b64(cipher),b64(iv),clock()),
-  e.DB.prepare("UPDATE bkash_v2_token SET ciphertext=NULL,iv=NULL,expires_at_ms=0 WHERE scope=? AND lease_until_ms<=?").bind(scope,clock())
- ]);
+ let scope:string|null=null;
+ const dormantLive=m==="live"&&(e.BKASH_V2_ENVIRONMENT!=="live"||e.BKASH_V2_LIVE_APPROVED!=="explicit-v2");
+ if(!dormantLive){const profile=await profileEnv(e,t,m,false);
+  scope=await digest(JSON.stringify([m,new URL(profile.BKASH_V2_BASE_URL!).href.replace(/\/$/,"").replace(/\/v2$/,"/v2/tokenized-checkout"),v.username,v.appKey]));
+ }
+ const writes=[e.DB.prepare("INSERT INTO bkash_v2_credential_vault(tenant_id,environment,ciphertext,iv,updated_at_ms) VALUES(?,?,?,?,?) ON CONFLICT(tenant_id,environment) DO UPDATE SET ciphertext=excluded.ciphertext,iv=excluded.iv,updated_at_ms=excluded.updated_at_ms").bind(t,m,b64(cipher),b64(iv),clock())];
+ if(scope)writes.push(e.DB.prepare("UPDATE bkash_v2_token SET ciphertext=NULL,iv=NULL,expires_at_ms=0 WHERE scope=? AND lease_until_ms<=?").bind(scope,clock()));
+ await e.DB.batch(writes);
  return {configured:true,unchanged:false};
 }
 export async function activeMode(e:VaultEnv,t:string):Promise<Mode>{
@@ -47,7 +50,7 @@ export async function profileEnv(e:VaultEnv,t:string,m:Mode,withCredentials=true
   BKASH_V2_APP_KEY:same?e.BKASH_V2_APP_KEY:undefined,BKASH_V2_APP_SECRET:same?e.BKASH_V2_APP_SECRET:undefined,
   BKASH_V2_USERNAME:same?e.BKASH_V2_USERNAME:undefined,BKASH_V2_PASSWORD:same?e.BKASH_V2_PASSWORD:undefined};
  if(!profile.BKASH_V2_BASE_URL||!profile.BKASH_V2_API_HOST||!profile.BKASH_V2_CHECKOUT_HOSTS)throw new V2Error("ENVIRONMENT_ENDPOINT_CONFIG_REQUIRED",503);
- if(withCredentials){const v=await readCredentials(e,t,m);if(v)Object.assign(profile,{BKASH_V2_USERNAME:v.username,BKASH_V2_PASSWORD:v.password,BKASH_V2_APP_KEY:v.appKey,BKASH_V2_APP_SECRET:v.appSecret});}
+ if(withCredentials){const record=await readCredentialRecord(e,t,m);if(record){const v=record.credentials;Object.assign(profile,{BKASH_V2_CREDENTIAL_UPDATED_AT_MS:record.updatedAt,BKASH_V2_USERNAME:v.username,BKASH_V2_PASSWORD:v.password,BKASH_V2_APP_KEY:v.appKey,BKASH_V2_APP_SECRET:v.appSecret});}}
  return profile;
 }
 export async function setMode(e:VaultEnv,t:string,m:Mode){
@@ -59,4 +62,33 @@ export async function setMode(e:VaultEnv,t:string,m:Mode){
 export async function configuredProfiles(e:VaultEnv,t:string){
  const rows=await all<{environment:Mode;updated_at_ms:number}>(e,"SELECT environment,updated_at_ms FROM bkash_v2_credential_vault WHERE tenant_id=?",t);
  return Object.fromEntries((["sandbox","live"] as const).map(m=>[m,{configured:rows.some(r=>r.environment===m)||(e.BKASH_V2_ENVIRONMENT===m&&!!(e.BKASH_V2_APP_KEY&&e.BKASH_V2_APP_SECRET&&e.BKASH_V2_USERNAME&&e.BKASH_V2_PASSWORD)),updatedAt:rows.find(r=>r.environment===m)?.updated_at_ms??null}]));
+}
+
+/** Latest actual check is bound to the current profile revision. A cached
+ * token alone never establishes a new successful remote connection. */
+export type V2ConnectionObservation={status:"connected"|"not_connected"|"cached";checkedAt:string;providerCheckedAt?:string;detail:string;source:string;revision:number|null};
+export async function v2ConnectionObservations(e:VaultEnv,t:string){
+ const profiles=await configuredProfiles(e,t);
+ const result:Record<Mode,V2ConnectionObservation|null>={sandbox:null,live:null};
+ for(const m of ["sandbox","live"] as const){
+  const rows=await all<{after_json:string}>(e,"SELECT after_json FROM erp_audit_logs WHERE action='payments.bkash_v2.connection_test' AND entity_type='bkash_v2_profile' AND entity_id=? AND json_valid(after_json) ORDER BY id DESC LIMIT 20",t+":"+m);
+  const valid=rows.map(row=>JSON.parse(row.after_json) as V2ConnectionObservation).filter(x=>x.revision===profiles[m].updatedAt);
+  const newest=valid[0];
+  if(newest?.status==="cached"){
+   const lastRemote=valid.find(x=>x.status!=="cached");
+   result[m]=lastRemote?.status==="connected"?{...lastRemote,providerCheckedAt:lastRemote.checkedAt,checkedAt:newest.checkedAt,detail:"Last provider response verified; latest test used cached token"}:newest;
+  }else if(newest)result[m]=newest;
+ }
+ return result;
+}
+
+export type V2ProfilePreference={environment:Mode;desiredEnabled:boolean};
+const preferenceKey=(t:string)=>"payments:bkash-v2:profile-preference:"+t;
+export async function readV2Preference(e:VaultEnv,t:string):Promise<V2ProfilePreference|null>{
+ const v=await e.CACHE.get<V2ProfilePreference>(preferenceKey(t),"json");
+ return v&&(v.environment==="sandbox"||v.environment==="live")&&typeof v.desiredEnabled==="boolean"?v:null;
+}
+export async function saveV2Preference(e:VaultEnv,t:string,p:V2ProfilePreference){
+ await e.CACHE.put(preferenceKey(t),JSON.stringify(p));
+ return p;
 }

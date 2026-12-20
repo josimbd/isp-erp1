@@ -4,7 +4,7 @@ export type V2Env=PaymentPolicyEnv & {
  BKASH_V2_APP_KEY?:string; BKASH_V2_APP_SECRET?:string; BKASH_V2_USERNAME?:string; BKASH_V2_PASSWORD?:string;
  BKASH_V2_TOKEN_ENCRYPTION_KEY?:string; BKASH_V2_API_HOST?:string; BKASH_V2_CHECKOUT_HOSTS?:string;
  BKASH_V2_CALLBACK_ORIGIN?:string; BKASH_V2_AUTH_STYLE?:string; BKASH_V2_LIVE_APPROVED?:string;
- BKASH_V2_MERCHANT_ACCOUNT_ID?:string; BKASH_V2_EVIDENCE?:string; BKASH_V2_QUERY_PATH?:string;
+ BKASH_V2_CREDENTIAL_UPDATED_AT_MS?:number; BKASH_V2_MERCHANT_ACCOUNT_ID?:string; BKASH_V2_EVIDENCE?:string; BKASH_V2_QUERY_PATH?:string;
 };
 export type Mode="sandbox"|"live";
 export const V2_PROVIDER="BKASH_TOKENIZED_CHECKOUT";
@@ -87,7 +87,7 @@ export async function postV2(e:V2Env,tenant:string,op:Operation,payload:Record<s
   }
  }
 }
-type TokenRow={ciphertext:string|null;iv:string|null;expires_at_ms:number;lease_id:string|null;lease_until_ms:number};
+type TokenRow={ciphertext:string|null;iv:string|null;expires_at_ms:number;lease_id:string|null;lease_until_ms:number;call_newer_ms:number};
 type Tokens={access:string;refresh:string|null;refreshUntil:number};
 async function tokenKey(e:V2Env){const v=e.BKASH_V2_TOKEN_ENCRYPTION_KEY!;return crypto.subtle.importKey("raw",Uint8Array.from(v.match(/../g)!,x=>parseInt(x,16)),"AES-GCM",false,["encrypt","decrypt"]);}
 async function openToken(e:V2Env,row:TokenRow,scope:string):Promise<Tokens|null>{
@@ -97,17 +97,21 @@ async function openToken(e:V2Env,row:TokenRow,scope:string):Promise<Tokens|null>
 }
 // D1 is authoritative: conditional UPDATE reserves BOTH lease and hourly budget
 // before any provider call. No KV eventual-consistency lock, no in-memory lock.
-export async function getV2Token(e:V2Env,tenant:string){
+export async function getV2Token(e:V2Env,tenant:string,observe?:(source:"cached"|"provider")=>void){
  const c=cfg(e),scope=await digest(JSON.stringify([c.mode,c.base,c.username,c.appKey])),start=clock();
  await run(e,"INSERT OR IGNORE INTO bkash_v2_token(scope) VALUES(?)",scope);
- const row=await one<TokenRow>(e,"SELECT * FROM bkash_v2_token WHERE scope=?",scope);
+ // An inactive profile may be edited before its endpoint is provisioned.
+ // Invalidate older tokens on first use without resetting either grant budget timestamp.
+ let row=await one<TokenRow>(e,"SELECT * FROM bkash_v2_token WHERE scope=?",scope);
+ if(row?.ciphertext&&e.BKASH_V2_CREDENTIAL_UPDATED_AT_MS!==undefined&&row.call_newer_ms<e.BKASH_V2_CREDENTIAL_UPDATED_AT_MS){await run(e,"UPDATE bkash_v2_token SET ciphertext=NULL,iv=NULL,expires_at_ms=0 WHERE scope=? AND call_newer_ms<? AND lease_until_ms<=? AND ciphertext IS NOT NULL",scope,e.BKASH_V2_CREDENTIAL_UPDATED_AT_MS,start);
+ row=await one<TokenRow>(e,"SELECT * FROM bkash_v2_token WHERE scope=?",scope);}
  if(!row)throw new V2Error("TOKEN_STORE_UNAVAILABLE",503);
  const cached=await openToken(e,row,scope);
- if(cached&&row.expires_at_ms>start+300000)return cached.access;
+ if(cached&&row.expires_at_ms>start+300000&&row.call_newer_ms>=(e.BKASH_V2_CREDENTIAL_UPDATED_AT_MS??0)){observe?.("cached");return cached.access;}
  const lease=crypto.randomUUID(),acquired=await run(e,"UPDATE bkash_v2_token SET lease_id=?,lease_until_ms=?,call_older_ms=call_newer_ms,call_newer_ms=? WHERE scope=? AND lease_until_ms<=? AND call_older_ms<=? AND (expires_at_ms<=? OR ciphertext IS NULL)",lease,start+90000,start,scope,start,start-3600000,start+300000);
  if(acquired.meta.changes!==1){
   const latest=await one<TokenRow>(e,"SELECT * FROM bkash_v2_token WHERE scope=?",scope);
-  if(latest&&latest.expires_at_ms>clock()+35000){const token=await openToken(e,latest,scope);if(token)return token.access;}
+  if(latest&&latest.expires_at_ms>clock()+35000&&latest.call_newer_ms>=(e.BKASH_V2_CREDENTIAL_UPDATED_AT_MS??0)){const token=await openToken(e,latest,scope);if(token){observe?.("cached");return token.access;}}
   throw new V2Error("TOKEN_BUSY_OR_RATE_LIMIT",503);
  }
  try{
@@ -120,7 +124,7 @@ export async function getV2Token(e:V2Env,tenant:string){
   const iv=crypto.getRandomValues(new Uint8Array(12));
   const cipher=await crypto.subtle.encrypt({name:"AES-GCM",iv,additionalData:encoder.encode(scope)},await tokenKey(e),encoder.encode(JSON.stringify(next)));
   const saved=await run(e,"UPDATE bkash_v2_token SET ciphertext=?,iv=?,expires_at_ms=?,lease_id=NULL,lease_until_ms=0 WHERE scope=? AND lease_id=?",b64(cipher),b64(iv),start+ttl*1000,scope,lease);
-  if(saved.meta.changes!==1)throw new V2Error("TOKEN_LEASE_LOST",503);return next.access;
+  if(saved.meta.changes!==1)throw new V2Error("TOKEN_LEASE_LOST",503);observe?.("provider");return next.access;
  }catch(x){await run(e,"UPDATE bkash_v2_token SET lease_id=NULL,lease_until_ms=0 WHERE scope=? AND lease_id=?",scope,lease).catch(()=>{});throw x;}
 }
 export async function gateway(e:V2Env,tenant:string,op:Exclude<Operation,"grant"|"refresh">,payload:Record<string,unknown>){
