@@ -1,6 +1,6 @@
 import {suiteChannelAllowed,suiteSettings} from "./payments-suite-policy.server";
 import {controlTest,testInvoices,requireTest,TEST_SOURCE,type TestEnv} from "./bkash-v2-erp-test-policy.server";
-import {activeMode,profileEnv,saveCredentials,setMode,configuredProfiles,saveV2Preference,type VaultEnv} from "./bkash-v2-vault.server";
+import {activeMode,profileEnv,saveCredentials,readCredentials,setMode,configuredProfiles,saveV2Preference,type VaultEnv} from "./bkash-v2-vault.server";
 import {stageScope,STAGE_TENANT,type Stage,type StageEnv} from "./bkash-v2-stage-policy.server";
 import {getStaffSession,isSameOrigin} from "./auth.server";
 import {getClientSession} from "./client-auth.server";
@@ -315,7 +315,35 @@ export async function handleBkashV2Request(e:V2Env,r:Request){
    const control=await one<{enabled:number}>(base,"SELECT enabled FROM bkash_v2_mode_control WHERE tenant_id=?",t);
    const old=await setting(base,t,mode);
    if((control?.enabled??old?.enabled??0)===1)throw new V2Error("TURN_MASTER_OFF_BEFORE_CREDENTIAL_CHANGE",409);
-   return json(await saveCredentials(base,t,b.environment,b));
+   try{return json(await saveCredentials(base,t,b.environment,b,s.staffId));}
+   catch(x){
+    const code=x instanceof V2Error?x.code:"CREDENTIAL_VAULT_SAVE_FAILED";
+    await run(base,"INSERT INTO erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,after_json) VALUES(?,'payments.bkash_v2.credentials_save_failed','payments','bkash_v2_profile',?,?)",s.staffId,t+":"+b.environment,JSON.stringify({code})).catch(()=>{});
+    throw x instanceof V2Error?x:new V2Error(code,503);
+   }
+  }
+  if(op==="credentials-reveal"){
+   const {hasPermission,verifyPassword}=await import("./auth.server");
+   if(b.environment!=="sandbox"&&b.environment!=="live")throw new V2Error("INVALID_ENVIRONMENT");
+   if(!hasPermission(s,"payment.reveal_secret")||!["admin","super_admin"].includes(s.role))throw new V2Error("REVEAL_PERMISSION_REQUIRED",403);
+   const policy=await readPaymentPolicy(base);if(!permitsGateway(policy,V2_PROVIDER)||b.environment==="live"&&!permitsFeature(policy,"live_mode"))throw new V2Error("PAYMENT_POLICY_DENIED",403);
+   const password=typeof b.adminPassword==="string"?b.adminPassword:"";
+   if(!password||password.length>256)throw new V2Error("ADMIN_PASSWORD_REQUIRED",400);
+   // Use the existing merchant-reveal throttle namespace and re-authentication
+   // policy. Never include the decrypted values or password in any audit record.
+   const throttle="payments:reveal:"+s.staffId,attempts=Number(await base.CACHE.get(throttle)||0);
+   if(!Number.isFinite(attempts)||attempts>=6)throw new V2Error("REVEAL_RATE_LIMIT",429);
+   const auth=await one<{password_hash:string;password_salt:string;iterations:number}>(base,"SELECT a.password_hash,a.password_salt,a.iterations FROM staff_auth a JOIN staff s ON s.id=a.staff_id LEFT JOIN hrm_staff_account_controls c ON c.staff_id=s.id WHERE s.id=? AND s.is_active=1 AND COALESCE(c.login_enabled,1)=1",s.staffId);
+   if(!auth||!await verifyPassword(password,auth.password_hash,auth.password_salt,auth.iterations)){
+    await base.CACHE.put(throttle,String(attempts+1),{expirationTtl:900});
+    await run(base,"INSERT INTO erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,after_json) VALUES(?,'payments.bkash_v2.reveal_denied','payments','bkash_v2_profile',?,?)",s.staffId,t+":"+b.environment,JSON.stringify({reason:"reauth_failed"}));
+    throw new V2Error("ADMIN_PASSWORD_VERIFICATION_FAILED",401);
+   }
+   const credentials=await readCredentials(base,t,b.environment);
+   if(!credentials)throw new V2Error("CREDENTIAL_PROFILE_MISSING",404);
+   await run(base,"INSERT INTO erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,after_json) VALUES(?,'payments.bkash_v2.credentials_revealed','payments','bkash_v2_profile',?,?)",s.staffId,t+":"+b.environment,JSON.stringify({environment:b.environment}));
+   await base.CACHE.delete(throttle);
+   return json({environment:b.environment,credentials});
   }
   if(op==="profile-preference"){
    if(b.environment!=="sandbox"&&b.environment!=="live"||typeof b.desiredEnabled!=="boolean")throw new V2Error("INVALID_ENVIRONMENT");
