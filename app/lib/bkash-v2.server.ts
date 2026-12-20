@@ -1,0 +1,250 @@
+import {getStaffSession,isSameOrigin} from "./auth.server";
+import {getClientSession} from "./client-auth.server";
+import {settingsTabAccess} from "./payment-settings-access.server";
+import {paymentPortalTenant,readPaymentPolicy,permitsFeature,permitsGateway,permitsMerchantPortal} from "./payment-tenant-policy.server";
+import {getPaymentSettlementScope,merchantReceivesCustomer,permitsV2OrdinaryInvoice,processIncomingPayment} from "./payment-settlement.server";
+import {cfg,one,run,all,clock,digest,minor,money,ident,providerOK,providerError,sanitized,gateway,getV2Token,checkoutUrl,V2Error,V2_PROVIDER,type V2Env,type Mode} from "./bkash-v2-token.server";
+
+type Tx={merchant_invoice_number:string;tenant_id:string;environment:Mode;merchant_account_id:number|null;customer_id:number|null;invoice_id:number|null;sandbox_invoice:string|null;payer_reference:string;amount_minor:number;payment_id:string|null;trx_id:string|null;checkout_url:string|null;signature_hash:string|null;callback_key:string;status:string;max_refund_minor:number|null;created_at_ms:number;updated_at_ms:number};
+type Settings={enabled:number;auto_settle:number;merchant_account_id:number|null};
+type Refund={approval_id:string;merchant_invoice_number:string;amount_minor:number;prior_ids:string;status:string;refund_trx_id:string|null;created_at_ms:number};
+const randomKey=()=>Array.from(crypto.getRandomValues(new Uint8Array(32)),x=>x.toString(16).padStart(2,"0")).join("");
+const orderId=()=>"J"+crypto.randomUUID().replace(/-/g,"");
+const positive=(v:unknown)=>{const n=Number(v);if(!Number.isSafeInteger(n)||n<1)throw new V2Error("INVALID_ID");return n;};
+function tenant(e:V2Env){const t=paymentPortalTenant(e);if(!t)throw new V2Error("TENANT_REQUIRED",403);return t;}
+async function admin(e:V2Env,r:Request){const s=await getStaffSession(e,r);if(!s||!(await settingsTabAccess(e,s)).mfs)throw new V2Error("ADMIN_REQUIRED",403);return s;}
+async function setting(e:V2Env,t:string,m:Mode){return one<Settings>(e,"SELECT enabled,auto_settle,merchant_account_id FROM bkash_v2_settings WHERE tenant_id=? AND environment=?",t,m);}
+async function enabled(e:V2Env,t:string){const c=cfg(e),s=await setting(e,t,c.mode);if(s?.enabled!==1)throw new V2Error("V2_SETTINGS_DISABLED",403);return {c,s};}
+async function find(e:V2Env,t:string,m:Mode,id:string){const p=await one<Tx>(e,"SELECT * FROM bkash_v2_transactions WHERE tenant_id=? AND environment=? AND merchant_invoice_number=?",t,m,id);if(!p)throw new V2Error("PAYMENT_NOT_FOUND",404);return p;}
+function display(p:Tx){return {merchantInvoiceNumber:p.merchant_invoice_number,paymentId:p.payment_id,trxId:p.trx_id,amount:money(p.amount_minor),environment:p.environment,status:p.status,invoiceId:p.invoice_id,sandboxInvoice:p.sandbox_invoice};}
+async function state(e:V2Env,p:Tx,next:string,from:string,detail?:{externalCode:string;errorMessageEn:string}){return (await run(e,"UPDATE bkash_v2_transactions SET status=?,external_code=?,error_message_en=?,updated_at_ms=? WHERE merchant_invoice_number=? AND status=?",next,detail?.externalCode??null,detail?.errorMessageEn??null,clock(),p.merchant_invoice_number,from)).meta.changes===1;}
+function reject(e:V2Env,d:Record<string,unknown>){if(!providerOK(d))throw new V2Error("GATEWAY_REJECTED",502,providerError(e,d));}
+export async function checkV2Connection(e:V2Env,environment?:string,merchantId?:number){
+ const c=cfg(e),t=tenant(e);
+ if(environment!==undefined&&environment!==c.mode)throw new V2Error("V2_MODE_MISMATCH",409);
+ if(c.mode==="live"&&merchantId!==undefined&&merchantId!==Number(e.BKASH_V2_MERCHANT_ACCOUNT_ID))throw new V2Error("V2_MERCHANT_MISMATCH",403);
+ await getV2Token(e,t);return {success:true,message:"Token connection verified; no activation or payment performed",environment:c.mode};
+}
+async function liveMerchant(e:V2Env,t:string,s:Settings,customerId:number,invoiceId:number){
+ const id=positive(e.BKASH_V2_MERCHANT_ACCOUNT_ID);
+ if(s.auto_settle!==1||s.merchant_account_id!==id)throw new V2Error("LIVE_SETTLEMENT_DISABLED",403);
+ const policy=await readPaymentPolicy(e);
+ if(!permitsFeature(policy,"live_mode")||!permitsFeature(policy,"auto_settlement_renewal")||!permitsGateway(policy,V2_PROVIDER))throw new V2Error("PAYMENT_POLICY_DENIED",403);
+ const m=await one<{id:number}>(e,"SELECT id FROM payment_merchant_accounts WHERE id=? AND provider=? AND environment='live' AND status='verified' AND activation_at_ms<=? AND (expiry_at_ms IS NULL OR expiry_at_ms>?)",id,V2_PROVIDER,clock(),clock());
+ if(!m)throw new V2Error("VERIFIED_V2_MERCHANT_REQUIRED",403);
+ const scope=await getPaymentSettlementScope(e.DB,customerId,null);
+ const branch=await merchantReceivesCustomer(e.DB,id,scope.branch_id,scope.pop_id);
+ if(!branch||!await permitsMerchantPortal(e,id,"customer_portal",branch,scope.pop_id,null))throw new V2Error("MERCHANT_SCOPE_DENIED",403);
+ const allowed=await one<{enabled:number}>(e,"SELECT enabled FROM payment_gateway_scopes WHERE provider=? AND branch_id=? AND portal='customer' AND (pop_id IS NULL OR pop_id=?) ORDER BY CASE WHEN pop_id IS NULL THEN 1 ELSE 0 END LIMIT 1",V2_PROVIDER,branch,scope.pop_id);
+ if(allowed?.enabled!==1)throw new V2Error("V2_SCOPE_DISABLED",403);
+ if(!await permitsV2OrdinaryInvoice(e.DB,id,invoiceId,customerId,scope.branch_id,scope.pop_id))throw new V2Error("V2_TARIFF_WALLET_SCOPE_NOT_APPROVED",403);
+ return id;
+}
+async function create(e:V2Env,r:Request,t:string,body:Record<string,unknown>){
+ const {c,s}=await enabled(e,t);let customerId:number|null=null,invoiceId:number|null=null,merchantId:number|null=null,sandboxInvoice:string|null=null,amount:number;
+ if(c.mode==="sandbox"){
+  await admin(e,r);sandboxInvoice=ident(body.invoiceId);
+  const demo=await one<{customer_code:string;amount_minor:number;paid:number}>(e,"SELECT customer_code,amount_minor,paid FROM bkash_v2_sandbox_invoices WHERE tenant_id=? AND invoice_number=?",t,sandboxInvoice);
+  if(!demo||demo.paid||demo.customer_code!==body.customerCode)throw new V2Error("UNPAID_DEMO_INVOICE_REQUIRED",409);
+  amount=demo.amount_minor;
+ }else{
+  const client=await getClientSession(e,r,{touch:false,throwOnError:true});if(!client||body.customerCode!==client.clientCode)throw new V2Error("CLIENT_REQUIRED",403);
+  customerId=client.customerId;invoiceId=positive(body.invoiceId);
+  merchantId=await liveMerchant(e,t,s,customerId,invoiceId);
+  const due=await one<{due:number}>(e,"SELECT ROUND((i.amount-COALESCE((SELECT SUM(p.amount+COALESCE(p.discount_amount,0)) FROM payments p WHERE p.invoice_id=i.id AND p.payment_status='completed'),0))*100) AS due FROM invoices i JOIN customers c ON c.id=i.customer_id WHERE i.id=? AND i.customer_id=? AND i.archived_at IS NULL AND c.archived_at IS NULL AND i.status IN ('unpaid','partial','overdue') AND NOT EXISTS(SELECT 1 FROM payments p WHERE p.invoice_id=i.id AND p.payment_status='pending')",invoiceId,customerId);
+  if(!due||!Number.isSafeInteger(due.due)||due.due<=0)throw new V2Error("INVOICE_NOT_PAYABLE",409);amount=due.due;
+ }
+ if(minor(body.amount)!==amount)throw new V2Error("INVOICE_AMOUNT_MISMATCH",409);
+ const existing=await one<Tx>(e,"SELECT * FROM bkash_v2_transactions WHERE tenant_id=? AND environment=? AND ((?='sandbox' AND sandbox_invoice=?) OR (?='live' AND invoice_id=? AND customer_id=?)) AND status<>'retryable'",t,c.mode,c.mode,sandboxInvoice,c.mode,invoiceId,customerId);
+ if(existing)return {...display(existing),checkoutUrl:existing.status==="initiated"?existing.checkout_url:null};
+ const id=orderId(),nonce=randomKey(),payer=orderId(),now=clock();
+ const insert=e.DB.prepare("INSERT INTO bkash_v2_transactions(merchant_invoice_number,tenant_id,environment,merchant_account_id,customer_id,invoice_id,sandbox_invoice,payer_reference,amount_minor,callback_key,status,created_at_ms,updated_at_ms) VALUES(?,?,?,?,?,?,?,?,?,?,'creating',?,?)").bind(id,t,c.mode,merchantId,customerId,invoiceId,sandboxInvoice,payer,amount,nonce,now,now);
+ if(c.mode==="live"){
+  await e.DB.batch([insert,e.DB.prepare("INSERT INTO payment_checkout_attempts(internal_order_id,merchant_account_id,gateway,customer_id,invoice_id,amount_minor,currency,environment,status) VALUES(?,?,'bkash',?,?,?,'BDT','live','draft')").bind(id,merchantId,customerId,invoiceId,amount)]);
+ }else await insert.run();
+ const p=await find(e,t,c.mode,id),callbackURL=c.origin+"/api/payments/bkash-v2/callback/"+nonce;
+ try{
+  const d=await gateway(e,t,"create",{payerReference:payer,callbackURL,amount:money(amount),currency:"BDT",intent:"sale",merchantInvoiceNumber:id});
+  reject(e,d);
+  const paymentId=ident(d.paymentId),signature=d.signature;
+  if(typeof signature!=="string"||!signature||signature.length>512)throw new V2Error("INVALID_CALLBACK_SIGNATURE",502);
+  if(d.merchantInvoiceNumber!==id||minor(d.amount)!==amount||d.currency!=="BDT"||d.intent!=="sale"||d.transactionStatus!=="Initiated")throw new V2Error("CREATE_RESPONSE_MISMATCH",502);
+  for(const [key,status] of [["successCallbackURL","success"],["failureCallbackURL","failure"],["cancelledCallbackURL","cancel"]] as const){
+   const u=new URL(String(d[key]));const expected=new URL(callbackURL);
+   if(u.origin!==expected.origin||u.pathname!==expected.pathname||u.searchParams.get("paymentID")!==paymentId||u.searchParams.get("status")!==status||u.searchParams.get("signature")!==signature)throw new V2Error("CALLBACK_URL_MISMATCH",502);
+  }
+  const checkout=checkoutUrl(e,d.bKashURL??d.bkashURL);
+  const st=await run(e,"UPDATE bkash_v2_transactions SET payment_id=?,signature_hash=?,checkout_url=?,status='initiated',updated_at_ms=? WHERE merchant_invoice_number=? AND status='creating'",paymentId,await digest(signature),checkout,clock(),id);
+  if(st.meta.changes!==1)throw new V2Error("CREATE_STATE_CONFLICT",409);
+  return {...display(await find(e,t,c.mode,id)),checkoutUrl:checkout};
+ }catch(x){await state(e,p,"create_unknown","creating",x instanceof V2Error?x.detail:undefined);throw x;}
+}
+export function verifiedResult(p:Pick<Tx,"payment_id"|"merchant_invoice_number"|"amount_minor">,d:Record<string,unknown>){
+ if(!providerOK(d)||d.transactionStatus!=="Completed"||d.paymentId!==p.payment_id||(d.merchantInvoiceNumber??d.merchantInvoice)!==p.merchant_invoice_number||minor(d.amount)!==p.amount_minor||d.currency!=="BDT"||d.intent!=="sale")throw new V2Error("PAYMENT_PROOF_MISMATCH",409);
+ const trx=ident(d.trxId);if(!/^[A-Za-z0-9._/-]{4,100}$/.test(trx))throw new V2Error("INVALID_TRX",409);return trx;
+}
+async function settle(e:V2Env,p:Tx){
+ if(p.status!=="verified"||!p.trx_id)return;
+ if(p.environment==="sandbox"){
+  await e.DB.batch([
+   e.DB.prepare("UPDATE bkash_v2_sandbox_invoices SET paid=1 WHERE tenant_id=? AND invoice_number=? AND amount_minor=? AND EXISTS(SELECT 1 FROM bkash_v2_transactions t WHERE t.merchant_invoice_number=? AND t.environment='sandbox' AND t.customer_id IS NULL AND t.invoice_id IS NULL AND t.status='verified')").bind(p.tenant_id,p.sandbox_invoice,p.amount_minor,p.merchant_invoice_number),
+   e.DB.prepare("UPDATE bkash_v2_transactions SET status='settled',updated_at_ms=? WHERE merchant_invoice_number=? AND environment='sandbox' AND status='verified' AND EXISTS(SELECT 1 FROM bkash_v2_sandbox_invoices i WHERE i.tenant_id=bkash_v2_transactions.tenant_id AND i.invoice_number=bkash_v2_transactions.sandbox_invoice AND i.paid=1)").bind(clock(),p.merchant_invoice_number)
+  ]);return;
+ }
+ if(cfg(e).mode!=="live"||p.customer_id===null||p.invoice_id===null||p.merchant_account_id!==Number(e.BKASH_V2_MERCHANT_ACCOUNT_ID))throw new V2Error("LIVE_PROOF_REQUIRED",403);
+ // A committed engine settlement is authoritative; crash recovery never posts twice.
+ const already=async()=>one<{id:number}>(e,"SELECT a.id FROM payment_checkout_attempts a JOIN payment_settlements s ON s.invoice_id=a.invoice_id AND s.customer_id=a.customer_id AND s.transaction_id=a.provider_transaction_id JOIN payments py ON py.id=s.payment_id AND py.payment_status='completed' WHERE a.internal_order_id=? AND a.status='settled' AND a.provider_transaction_id=? AND a.merchant_account_id=? AND a.amount_minor=? AND s.verification_source='provider-server-verify:bkash-v2'",p.merchant_invoice_number,p.trx_id,p.merchant_account_id,p.amount_minor);
+ if(!await already()){
+  await run(e,"UPDATE payment_checkout_attempts SET status='verified',provider_transaction_id=?,verified_at=datetime('now'),updated_at=datetime('now') WHERE internal_order_id=? AND merchant_account_id=? AND environment='live' AND status IN ('draft','initiated','pending','verified')",p.trx_id,p.merchant_invoice_number,p.merchant_account_id);
+  try{await processIncomingPayment(e,{checkoutProvider:V2_PROVIDER,gateway:"bkash",invoiceId:p.invoice_id,customerId:p.customer_id,amount:p.amount_minor/100,transactionId:p.trx_id,verificationSource:"provider-server-verify:bkash-v2",verifiedByServer:true,currency:"BDT",internalOrderId:p.merchant_invoice_number});}
+  catch(x){if(!await already())throw x;}
+ }
+ if(await already())await state(e,p,"settled","verified");
+}
+async function completion(e:V2Env,p:Tx,d:Record<string,unknown>,from:string){
+ const trx=verifiedResult(p,d);
+ // Direct refund eligibility defaults to zero until a later Query supplies a cap.
+ const cap=d.maxRefundableAmount===undefined?0:Math.min(p.amount_minor,minor(d.maxRefundableAmount));
+ await run(e,"UPDATE bkash_v2_transactions SET trx_id=?,max_refund_minor=MAX(COALESCE(max_refund_minor,0),?),status='verified',updated_at_ms=? WHERE merchant_invoice_number=? AND status=?",trx,cap,clock(),p.merchant_invoice_number,from);
+ await settle(e,await find(e,p.tenant_id,p.environment,p.merchant_invoice_number));
+}
+async function query(e:V2Env,p:Tx,allowCancel=false){
+ if(p.status==="verified"){await settle(e,p);return;}
+ if(!p.payment_id||!["initiated","executing","query_pending","cancel_review","settled"].includes(p.status))throw new V2Error("PAYMENT_ID_NOT_AVAILABLE",409);
+ const d=await gateway(e,p.tenant_id,"query",{paymentId:p.payment_id});reject(e,d);
+ if(d.transactionStatus==="Completed"){
+  if(p.status==="settled"){
+   if(verifiedResult(p,d)!==p.trx_id)throw new V2Error("TRX_MISMATCH",409);
+   if(d.maxRefundableAmount!==undefined)await run(e,"UPDATE bkash_v2_transactions SET max_refund_minor=COALESCE(max_refund_minor,?) WHERE merchant_invoice_number=?",Math.min(p.amount_minor,minor(d.maxRefundableAmount)),p.merchant_invoice_number);
+  }else await completion(e,p,d,p.status);
+ }else if(allowCancel&&p.status==="cancel_review"&&d.transactionStatus==="Initiated"&&d.paymentId===p.payment_id&&(d.merchantInvoiceNumber??d.merchantInvoice)===p.merchant_invoice_number&&minor(d.amount)===p.amount_minor&&d.currency==="BDT"){
+  // No retry/second checkout unless the provider confirms terminal cancellation.
+  // Initiated alone is not terminal: keep it fenced for staff review.
+ }
+ if(p.environment==="sandbox"&&d.transactionStatus==="Completed"&&d.maxRefundableAmount!==undefined){
+  const cap=Math.min(p.amount_minor,minor(d.maxRefundableAmount));
+  await run(e,"UPDATE bkash_v2_transactions SET max_refund_minor=CASE WHEN COALESCE(max_refund_minor,0)=0 AND NOT EXISTS(SELECT 1 FROM bkash_v2_refunds WHERE merchant_invoice_number=?) THEN ? ELSE max_refund_minor END WHERE merchant_invoice_number=? AND status='settled'",p.merchant_invoice_number,cap,p.merchant_invoice_number);
+ }
+}
+async function callback(e:V2Env,r:Request,t:string,nonce:string){
+ const c=cfg(e),u=new URL(r.url);if(u.origin!==c.origin)throw new V2Error("CALLBACK_ORIGIN_MISMATCH",403);
+ const p=await one<Tx>(e,"SELECT * FROM bkash_v2_transactions WHERE tenant_id=? AND environment=? AND callback_key=?",t,c.mode,nonce);
+ const sig=u.searchParams.get("signature"),status=u.searchParams.get("status");
+ if(!p||!sig||sig.length>512||await digest(sig)!==p.signature_hash||u.searchParams.get("paymentID")!==p.payment_id||!["success","failure","cancel"].includes(status||""))throw new V2Error("INVALID_CALLBACK",403);
+ if(status==="success"&&await state(e,p,"executing","initiated")){
+  try{const d=await gateway(e,t,"execute",{paymentId:p.payment_id});reject(e,d);await completion(e,p,d,"executing");}
+  catch(x){
+   await state(e,p,"query_pending","executing",x instanceof V2Error?x.detail:undefined);
+   const fresh=await find(e,t,c.mode,p.merchant_invoice_number);
+   // Execute timeout, HTTP ambiguity, and provider errors all require Query.
+   try{await query(e,fresh);}catch{/* scheduled recovery; never repeat Execute */}
+  }
+ }else if(status!=="success"&&await state(e,p,"cancel_review","initiated")){
+  try{await query(e,await find(e,t,c.mode,p.merchant_invoice_number),true);}catch{/* fenced for review */}
+ }
+ const current=await find(e,t,c.mode,p.merchant_invoice_number);
+ // No callback parameters, tokens, identifiers, or wallet details in the response page.
+ return new Response(current.status==="settled"?"Payment verified. You may close this page.":"Payment is pending verification or review. Do not pay again.",{headers:{"Content-Type":"text/plain; charset=utf-8","Cache-Control":"no-store","Referrer-Policy":"no-referrer"}});
+}
+async function refundStatus(e:V2Env,p:Tx,f:Refund){
+ const d=await gateway(e,p.tenant_id,"refundStatus",{trxId:p.trx_id});reject(e,d);
+ if(d.originalTrxId!==p.trx_id||minor(d.originalTrxAmount)!==p.amount_minor||!Array.isArray(d.refundTransactions))throw new V2Error("REFUND_PROOF_MISMATCH",409);
+ const prior=new Set<string>(JSON.parse(f.prior_ids));
+ const candidates=d.refundTransactions.filter(x=>x&&typeof x==="object"&&x.refundTransactionStatus==="Completed"&&minor(x.refundAmount)===f.amount_minor&&!prior.has(String(x.refundTrxId)));
+ // Only one outstanding local refund; unknown or externally initiated refunds remain reviewable.
+ if(candidates.length!==1||d.refundTransactions.some(x=>!prior.has(String(x.refundTrxId))&&x!==candidates[0]))return false;
+ const x=candidates[0],completed=Date.parse(String(x.completedTime));
+ if(!Number.isFinite(completed)||completed<f.created_at_ms-60000||completed>clock()+60000)return false;
+ await run(e,"UPDATE bkash_v2_refunds SET status='completed',refund_trx_id=?,updated_at_ms=? WHERE approval_id=? AND status IN ('sending','unknown')",ident(x.refundTrxId),clock(),f.approval_id);return true;
+}
+async function refund(e:V2Env,p:Tx,b:Record<string,unknown>){
+ if(p.environment!=="sandbox"||cfg(e).mode!=="sandbox")throw new V2Error("LIVE_REFUND_REVERSAL_NOT_APPROVED",403);
+ if(p.status!=="settled"||!p.trx_id||clock()-p.created_at_ms>60*86400000)throw new V2Error("REFUND_NOT_ELIGIBLE",409);
+ const id=ident(b.approvalId),amount=minor(b.amount);if(!amount)throw new V2Error("INVALID_AMOUNT");
+ const old=await one<Refund>(e,"SELECT * FROM bkash_v2_refunds WHERE approval_id=?",id);
+ if(old){if(old.merchant_invoice_number!==p.merchant_invoice_number||old.amount_minor!==amount)throw new V2Error("REFUND_KEY_CONFLICT",409);return old;}
+ await query(e,p);
+ const previous=await all<{refund_trx_id:string}>(e,"SELECT refund_trx_id FROM bkash_v2_refunds WHERE merchant_invoice_number=? AND status='completed'",p.merchant_invoice_number);
+ const prior=previous.map(x=>x.refund_trx_id);
+ const remote=await gateway(e,p.tenant_id,"refundStatus",{trxId:p.trx_id});reject(e,remote);
+ if(remote.originalTrxId!==p.trx_id||minor(remote.originalTrxAmount)!==p.amount_minor||!Array.isArray(remote.refundTransactions)||remote.refundTransactions.length!==prior.length||remote.refundTransactions.some(x=>!prior.includes(String(x.refundTrxId))))throw new V2Error("REFUND_HISTORY_REVIEW_REQUIRED",409);
+ const now=clock();
+ await run(e,"INSERT INTO bkash_v2_refunds(approval_id,merchant_invoice_number,amount_minor,prior_ids,status,created_at_ms,updated_at_ms) VALUES(?,?,?,?,'sending',?,?)",id,p.merchant_invoice_number,amount,JSON.stringify(prior),now,now);
+ const f=(await one<Refund>(e,"SELECT * FROM bkash_v2_refunds WHERE approval_id=?",id))!;
+ try{
+  const d=await gateway(e,p.tenant_id,"refund",{trxId:p.trx_id,amount:money(amount),sku:p.merchant_invoice_number,reason:"Sandbox test refund"});reject(e,d);
+  if(d.originalTrxId!==p.trx_id||minor(d.originalTrxAmount)!==p.amount_minor||minor(d.refundAmount)!==amount||d.refundTransactionStatus!=="Completed"||d.currency!=="BDT"||prior.includes(String(d.refundTrxId)))throw new V2Error("REFUND_PROOF_MISMATCH",409);
+  await run(e,"UPDATE bkash_v2_refunds SET status='completed',refund_trx_id=?,updated_at_ms=? WHERE approval_id=? AND status='sending'",ident(d.refundTrxId),clock(),id);
+ }catch(x){
+  const d=x instanceof V2Error?x.detail:undefined;
+  await run(e,"UPDATE bkash_v2_refunds SET status='unknown',external_code=?,error_message_en=?,updated_at_ms=? WHERE approval_id=? AND status='sending'",d?.externalCode??null,d?.errorMessageEn??null,clock(),id);
+  try{await refundStatus(e,p,f);}catch{/* preserve unknown refund and never resend */}
+ }
+ return one<Refund>(e,"SELECT * FROM bkash_v2_refunds WHERE approval_id=?",id);
+}
+const json=(value:unknown,status=200)=>Response.json(value,{status,headers:{"Cache-Control":"no-store","Referrer-Policy":"no-referrer"}});
+export async function handleBkashV2Request(e:V2Env,r:Request){
+ try{
+  const u=new URL(r.url),t=tenant(e),c=cfg(e),m=/^\/api\/payments\/bkash-v2\/([a-z-]+)(?:\/([a-f0-9]{64}))?$/.exec(u.pathname);
+  if(!m)throw new V2Error("NOT_FOUND",404);
+  const [,op,nonce]=m;
+  if(op==="callback"&&nonce&&r.method==="GET")return await callback(e,r,t,nonce);
+  if(nonce||op==="callback")throw new V2Error("NOT_FOUND",404);
+  if(r.method!=="POST"||!isSameOrigin(r))throw new V2Error("SAME_ORIGIN_POST_REQUIRED",403);
+  const raw=await r.text();if(raw.length>8192)throw new V2Error("REQUEST_TOO_LARGE",413);
+  const b=JSON.parse(raw) as Record<string,unknown>;if(!b||typeof b!=="object"||Array.isArray(b))throw new V2Error("INVALID_JSON");
+  if(op==="create")return json(await create(e,r,t,b));
+  const s=await admin(e,r);
+  if(op==="connection")return json(await checkV2Connection(e));
+  if(op==="settings"){
+   const enable=b.enabled===true;
+   let merchantId:number|null=null,auto=0;
+   if(c.mode==="live"&&enable){
+    if(b.confirmation!=="APPROVE V2 LIVE"||e.BKASH_V2_LIVE_APPROVED!=="explicit-v2")throw new V2Error("LIVE_ACTIVATION_REQUIRES_SEPARATE_OWNER_APPROVAL",403);
+    merchantId=positive(e.BKASH_V2_MERCHANT_ACCOUNT_ID);
+    const policy=await readPaymentPolicy(e);
+    if(!permitsFeature(policy,"live_mode")||!permitsFeature(policy,"auto_settlement_renewal")||!permitsGateway(policy,V2_PROVIDER))throw new V2Error("PAYMENT_POLICY_DENIED",403);
+    if(!await one(e,"SELECT 1 FROM payment_merchant_accounts WHERE id=? AND provider=? AND environment='live' AND status='verified' AND activation_at_ms<=? AND (expiry_at_ms IS NULL OR expiry_at_ms>?)",merchantId,V2_PROVIDER,clock(),clock()))throw new V2Error("VERIFIED_V2_MERCHANT_REQUIRED",403);
+    await getV2Token(e,t);auto=1;
+   }
+   await run(e,"INSERT INTO bkash_v2_settings(tenant_id,environment,enabled,auto_settle,merchant_account_id,updated_by,updated_at_ms) VALUES(?,?,?,?,?,?,?) ON CONFLICT(tenant_id,environment) DO UPDATE SET enabled=excluded.enabled,auto_settle=excluded.auto_settle,merchant_account_id=excluded.merchant_account_id,updated_by=excluded.updated_by,updated_at_ms=excluded.updated_at_ms",t,c.mode,enable?1:0,auto,merchantId,s.staffId,clock());
+   return json({enabled:enable,environment:c.mode});
+  }
+  if(op==="demo"){
+   if(c.mode!=="sandbox")throw new V2Error("SANDBOX_ONLY",403);await enabled(e,t);
+   const id="DEMO-"+orderId(),code="DEMO-"+orderId(),amount=minor(b.amount);
+   if(amount<100||amount>100000)throw new V2Error("DEMO_AMOUNT_LIMIT");
+   await run(e,"INSERT INTO bkash_v2_sandbox_invoices(tenant_id,invoice_number,customer_code,amount_minor) VALUES(?,?,?,?)",t,id,code,amount);
+   return json({invoiceId:id,customerCode:code,amount:money(amount)});
+  }
+  if(op==="history")return json(await all(e,"SELECT merchant_invoice_number,environment,invoice_id,sandbox_invoice,amount_minor,payment_id,trx_id,status,external_code,error_message_en,created_at_ms FROM bkash_v2_transactions WHERE tenant_id=? AND environment=? ORDER BY created_at_ms DESC LIMIT 100",t,c.mode));
+  if(op==="logs"){
+   if(c.mode!=="sandbox")throw new V2Error("SANDBOX_ONLY",403);
+   return json(await all(e,"SELECT operation,request_json,response_json,http_status,duration_ms,created_at_ms FROM bkash_v2_api_logs WHERE tenant_id=? ORDER BY id DESC LIMIT 100",t));
+  }
+  if(op==="query"){const p=await find(e,t,c.mode,ident(b.merchantInvoiceNumber));await query(e,p);return json(display(await find(e,t,c.mode,p.merchant_invoice_number)));}
+  if(op==="search"){
+   const trx=ident(b.trxId??b.trxID);
+   if(!await one(e,"SELECT 1 FROM bkash_v2_transactions WHERE tenant_id=? AND environment=? AND trx_id=?",t,c.mode,trx))throw new V2Error("TRANSACTION_NOT_OWNED",404);
+   const d=await gateway(e,t,"search",{trxId:trx});reject(e,d);return json(sanitized(d));
+  }
+  if(op==="refund"){const p=await find(e,t,c.mode,ident(b.merchantInvoiceNumber));return json(await refund(e,p,b));}
+  if(op==="refund-status"){
+   const p=await find(e,t,c.mode,ident(b.merchantInvoiceNumber));
+   const f=await one<Refund>(e,"SELECT * FROM bkash_v2_refunds WHERE approval_id=? AND merchant_invoice_number=?",ident(b.approvalId),p.merchant_invoice_number);
+   if(!f)throw new V2Error("REFUND_NOT_FOUND",404);
+   if(f.status!=="completed")await refundStatus(e,p,f);
+   return json(await one(e,"SELECT * FROM bkash_v2_refunds WHERE approval_id=?",f.approval_id));
+  }
+  throw new V2Error("NOT_FOUND",404);
+ }catch(x){return x instanceof V2Error?json({error:x.code,externalCode:x.detail?.externalCode??x.code,errorMessageEn:x.detail?.errorMessageEn??x.code},x.status):json({error:"V2_REVIEW_REQUIRED",externalCode:"V2_REVIEW_REQUIRED",errorMessageEn:"Operation failed or result is unconfirmed. Check history before retrying."},409);}
+}
+export async function recoverBkashV2(e:V2Env){
+ if(e.BKASH_V2_ENABLED!=="true")return;
+ const c=cfg(e),t=tenant(e);
+ // Bound each cron invocation. Never re-execute or re-refund; only query/status.
+ const rows=await all<Tx>(e,"SELECT * FROM bkash_v2_transactions WHERE tenant_id=? AND environment=? AND status IN ('executing','query_pending','verified') AND updated_at_ms<? ORDER BY updated_at_ms LIMIT 1",t,c.mode,clock()-120000);
+ for(const p of rows)try{await query(e,p);}catch{await run(e,"UPDATE bkash_v2_transactions SET updated_at_ms=? WHERE merchant_invoice_number=? AND status=?",clock(),p.merchant_invoice_number,p.status);}
+ const pending=await one<Refund>(e,"SELECT r.* FROM bkash_v2_refunds r JOIN bkash_v2_transactions p ON p.merchant_invoice_number=r.merchant_invoice_number WHERE p.tenant_id=? AND p.environment=? AND r.status IN ('sending','unknown') AND r.updated_at_ms<? ORDER BY r.updated_at_ms LIMIT 1",t,c.mode,clock()-120000);
+ if(pending)try{await refundStatus(e,await find(e,t,c.mode,pending.merchant_invoice_number),pending);}catch{await run(e,"UPDATE bkash_v2_refunds SET updated_at_ms=? WHERE approval_id=? AND status IN ('sending','unknown')",clock(),pending.approval_id);}
+}

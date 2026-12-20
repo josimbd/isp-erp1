@@ -66,6 +66,47 @@ function verifyTimerApproval(value){
   assert.deepEqual(records[0],timerApproval,"Timer display exception exceeds the exact owner-approved scope");
 }
 
+// Candidate-only owner approval for exactly two V2 integration files.
+const v2Approval={
+  "id": "owner-20261220-bkash-tokenized-v2",
+  "status": "approved-pending-live-confirmation",
+  "owner_approval": "2026-12-20 Asia/Dhaka: owner explicitly approved only two exact V2 candidate hashes after the freeze warning: হ্যাঁ, শুধু এই দুই candidate hash-এর জন্য অনুমোদন",
+  "reason": "Only isolated BKASH_TOKENIZED_CHECKOUT V2 connection test and verified live settlement branch; PayBill v1.4, Nagad and all legacy modes remain fenced.",
+  "previous_baseline": "cee93216c9400c83a67b1cae1428df964b9ad1c6; historical owner-confirmed 2044cc42f499555cc7bee646e24a92b6d878ce38 remains immutable.",
+  "affected_boundaries": [
+    "phase1-additional-bkash-v2-settings",
+    "phase1-additional-bkash-v2-settlement"
+  ],
+  "affected_files": [
+    "app/routes/settings-payments.tsx",
+    "app/lib/payment-settlement.server.ts",
+    "docs/mikrotik-pppoe-installer-freeze.json",
+    "scripts/test-phase1-api-baseline.mjs"
+  ],
+  "approved_changes": [
+    {
+      "path": "app/routes/settings-payments.tsx",
+      "baseline_sha256": "61a56067c9fa1b5244efb0e318d4d4ad043d74af7a4c063c7905eddb86b1090a",
+      "candidate_sha256": "1270b212227aff72b37d041f5849275618284582cf900a739eb77b0302d69844"
+    },
+    {
+      "path": "app/lib/payment-settlement.server.ts",
+      "baseline_sha256": "e56cce4fbd5cc6e78315650dac16be3af4955f1077f3dcbf72b9eecd8b5002cc",
+      "candidate_sha256": "f37505b5836cee0ec88376963bf25441812f9eceff3104e1f8e82f91f6c1f500"
+    }
+  ],
+  "acceptance_evidence": "Local synthetic SQLite/Node V2 isolation tests passed: caching, Execute timeout to Query, partial/full refund timeout recovery, redaction, and no real billing writes. Actual settlement-engine SQLite fixture also passed legacy PayBill/Nagad, V2 ordinary-invoice settlement, replay denial and tariff/wallet scope denial. Full build, exact Oracle QA, actual bKash sandbox validation, production onboarding and post-live acceptance remain pending."
+};
+function verifyV2Approval(value){
+  const paths=v2Approval.approved_changes.map(c=>c.path);
+  const records=value.owner_unfreeze_records.filter(r=>r&&(
+    r.id===v2Approval.id||r.affected_boundaries?.some(b=>v2Approval.affected_boundaries.includes(b))||
+    r.approved_changes?.some(c=>paths.includes(c?.path))||paths.includes(r.approved_change?.path)
+  ));
+  assert.equal(records.length,1,"Exactly one V2-specific approval is required");
+  assert.deepEqual(records[0],v2Approval,"V2 exception exceeds the exact owner-approved scope");
+}
+
 function verify(value,read){
   const accepted=value.owner_confirmed_baseline;
   assert.equal(accepted?.confirmed_live_commit,"2044cc42f499555cc7bee646e24a92b6d878ce38");
@@ -92,12 +133,15 @@ function verify(value,read){
   for(const field of ["owner_warning","owner_approval","reason","previous_baseline","acceptance_evidence"])
     assert.ok(typeof record[field]==="string"&&record[field].trim().length>0,`Missing publisher approval audit field: ${field}`);
   verifyTimerApproval(value);
+  verifyV2Approval(value);
   for(const entry of accepted.additional_frozen_files){
     const publisher=entry.path===approvedChange.path;
     if(publisher)assert.equal(entry.sha256,approvedChange.baseline_sha256,"Historical publisher baseline changed");
     const timer=timerApproval.approved_changes.find(change=>change.path===entry.path);
     if(timer)assert.equal(entry.sha256,timer.baseline_sha256,"Historical timer display baseline changed");
-    const expected=publisher?approvedChange.candidate_sha256:timer?.candidate_sha256??entry.sha256;
+    const v2=v2Approval.approved_changes.find(change=>change.path===entry.path);
+    if(v2)assert.equal(entry.sha256,v2.baseline_sha256,"Historical V2 baseline changed");
+    const expected=publisher?approvedChange.candidate_sha256:timer?.candidate_sha256??v2?.candidate_sha256??entry.sha256;
     assert.equal(hash(read(entry.path).replace(/\r\n/g,"\n")),expected,`Owner-locked Phase 1 baseline changed: ${entry.path}`);
   }
 }
@@ -149,5 +193,17 @@ for(const [index,change] of timerApproval.approved_changes.entries()){
   reject(value=>{timerRecord(value).approved_changes[index].candidate_sha256=hash(read(change.path)+"\n# unapproved timer drift\n");},
     path=>read(path)+(path===change.path?"\n# unapproved timer drift\n":""));
 }
+const v2Record=value=>value.owner_unfreeze_records.find(record=>record.id===v2Approval.id);
+reject(value=>{value.owner_unfreeze_records=value.owner_unfreeze_records.filter(record=>record.id!==v2Approval.id);});
+reject(value=>{value.owner_unfreeze_records.push(structuredClone(v2Record(value)));});
+reject(value=>{v2Record(value).affected_files.push("app/lib/receive-cancel.server.ts");});
+reject(value=>{v2Record(value).status="accepted-live";});
+for(const [index,change] of v2Approval.approved_changes.entries()){
+  reject(value=>{v2Record(value).approved_changes[index].path="app/lib/receive-cancel.server.ts";});
+  reject(value=>{v2Record(value).approved_changes[index].baseline_sha256="0".repeat(64);});
+  reject(value=>{v2Record(value).approved_changes[index].candidate_sha256=hash(read(change.path)+"\n# V2 drift\n");},
+    path=>read(path)+(path===change.path?"\n# V2 drift\n":""));
+}
 verify(manifest,path=>read(path).replace(/\r\n/g,"\n").replace(/\n/g,"\r\n"));
-console.log(`PASS Phase 1 owner-confirmed 2044cc4 baseline: 67 canonical boundaries retained, 11 additional files unchanged, one exact publisher candidate and two exact timer display/test candidates expressly approved; ${rejected} rejection fixtures and CRLF checkout passed. New post-live lifetime acceptance remains pending.`);
+console.log(`PASS Phase 1 owner-confirmed 2044cc4 baseline: 67 canonical boundaries retained, 9 additional files unchanged, one exact publisher candidate, two exact timer display/test candidates and two exact V2 files expressly approved; ${rejected} rejection fixtures and CRLF checkout passed. New post-live lifetime acceptance remains pending.`);
+

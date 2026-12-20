@@ -441,6 +441,36 @@
         }
       ],
       "acceptance_evidence": "Synthetic Chromium visual/equivalence check of the candidate renderer at 360–1904 CSS px in light/dark; exact 1-day and 125-day formats fit the existing 44/48/52/56/96px switch fixtures. Oracle qualification and new post-live owner acceptance remain pending."
+    },
+    {
+      "id": "owner-20261220-bkash-tokenized-v2",
+      "status": "approved-pending-live-confirmation",
+      "owner_approval": "2026-12-20 Asia/Dhaka: owner explicitly approved only two exact V2 candidate hashes after the freeze warning: হ্যাঁ, শুধু এই দুই candidate hash-এর জন্য অনুমোদন",
+      "reason": "Only isolated BKASH_TOKENIZED_CHECKOUT V2 connection test and verified live settlement branch; PayBill v1.4, Nagad and all legacy modes remain fenced.",
+      "previous_baseline": "cee93216c9400c83a67b1cae1428df964b9ad1c6; historical owner-confirmed 2044cc42f499555cc7bee646e24a92b6d878ce38 remains immutable.",
+      "affected_boundaries": [
+        "phase1-additional-bkash-v2-settings",
+        "phase1-additional-bkash-v2-settlement"
+      ],
+      "affected_files": [
+        "app/routes/settings-payments.tsx",
+        "app/lib/payment-settlement.server.ts",
+        "docs/mikrotik-pppoe-installer-freeze.json",
+        "scripts/test-phase1-api-baseline.mjs"
+      ],
+      "approved_changes": [
+        {
+          "path": "app/routes/settings-payments.tsx",
+          "baseline_sha256": "61a56067c9fa1b5244efb0e318d4d4ad043d74af7a4c063c7905eddb86b1090a",
+          "candidate_sha256": "1270b212227aff72b37d041f5849275618284582cf900a739eb77b0302d69844"
+        },
+        {
+          "path": "app/lib/payment-settlement.server.ts",
+          "baseline_sha256": "e56cce4fbd5cc6e78315650dac16be3af4955f1077f3dcbf72b9eecd8b5002cc",
+          "candidate_sha256": "f37505b5836cee0ec88376963bf25441812f9eceff3104e1f8e82f91f6c1f500"
+        }
+      ],
+      "acceptance_evidence": "Local synthetic SQLite/Node V2 isolation tests passed: caching, Execute timeout to Query, partial/full refund timeout recovery, redaction, and no real billing writes. Actual settlement-engine SQLite fixture also passed legacy PayBill/Nagad, V2 ordinary-invoice settlement, replay denial and tariff/wallet scope denial. Full build, exact Oracle QA, actual bKash sandbox validation, production onboarding and post-live acceptance remain pending."
     }
   ],
   "protected": [

@@ -14,7 +14,7 @@ export async function loader({request,context}:LoaderFunctionArgs){
 export default function BkashPaybillSettingsWorkspace(){
  const {show}=useLoaderData<typeof loader>(),{pathname}=useLocation(),{t}=useUiLanguage();
  return <>
-  {show&&pathname.replace(/\/$/,"")==="/settings/payments"&&<nav aria-label={t("bKash PayBill setup")}><Link to="/settings/payments/bkash-paybill-v14">{t("bKash PayBill Outbound API")}</Link></nav>}
+  {show&&[ "/settings/payments", "/settings/payments/bkash-paybill-v14", "/settings/payments/bkash-v2" ].includes(pathname.replace(/\/$/,""))&&<nav aria-label="bKash payment products" className="flex flex-wrap gap-3 py-2"><Link to="/settings/payments/bkash-paybill-v14">{t("bKash PayBill Outbound API")}</Link><Link to="/settings/payments/bkash-v2">bKash Tokenized Checkout V2</Link></nav>}
   <Outlet/>
  </>;
 }

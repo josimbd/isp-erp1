@@ -1747,6 +1747,11 @@ export default {
       const {handleBkashPaybillV14}=await import("../app/lib/bkash-paybill-v14.server");
       return securityHeaders(await handleBkashPaybillV14(env,request));
     }
+    // Isolated V2 ingress; the adapter authenticates each operation itself.
+    if (/^\/api\/payments\/bkash-v2\/(?:[a-z-]+|callback\/[a-f0-9]{64})$/.test(path)) {
+      const {handleBkashV2Request}=await import("../app/lib/bkash-v2.server");
+      return securityHeaders(await handleBkashV2Request(env,request));
+    }
     if (path === "/__manifest") {
       // Older open tabs still ask for lazy route patches after a deployment.
       // Tell their router to load the current document and its bundled manifest.
@@ -1815,7 +1820,7 @@ export default {
     if (path === "/api/mikrotik/agent/ack") return securityHeaders(await handleMikrotikAgentAck(request,env));
     if (path === "/api/mikrotik/agent/accounting") return securityHeaders(await handleMikrotikAgentAccounting(request,env));
     const publicNetworkAccountingIngest = path.match(/^\/api\/network-accounting-ingest\/(\d+)$/);
-    const isClientOnlyPath = page === "/client/jos-ai" || path === "/api/client/expired-portal" || path === "/api/client/support-assistant" || path === "/api/mobile/support-assistant" || page === "/client" || page === "/client/usage" || path === "/api/client/me" || path === "/api/client/logout" || path === "/api/client/nid" || path === "/api/client/location" || path === "/api/mobile/client";
+    const isClientOnlyPath = page === "/client/pay/bkash-v2" || page === "/client/jos-ai" || path === "/api/client/expired-portal" || path === "/api/client/support-assistant" || path === "/api/mobile/support-assistant" || page === "/client" || page === "/client/usage" || path === "/api/client/me" || path === "/api/client/logout" || path === "/api/client/nid" || path === "/api/client/location" || path === "/api/mobile/client";
 
     if (publicPppoeAgent) return securityHeaders(await handlePppoeAgentWebhook(request,env,Number(publicPppoeAgent[1])));
     if (publicPingTargetPull) return securityHeaders(await handleRouterPingTargetPull(request,env,Number(publicPingTargetPull[1])));
@@ -1996,6 +2001,9 @@ export default {
     if(await installationGate(env))return;
     if(event.cron==="*/5 * * * *"&&(env as {STORAGE_DYNAMIC_ROUTING_ENABLED?:string}).STORAGE_DYNAMIC_ROUTING_ENABLED==="1"){
       ctx.waitUntil(import("../app/lib/storage-dynamic.server").then(m=>m.drainDynamicStorage(env)).catch(()=>console.warn("Storage dynamic delivery unavailable")));
+    }
+    if(event.cron==="*/5 * * * *"&&(env as {BKASH_V2_ENABLED?:string}).BKASH_V2_ENABLED==="true"&&(env as MonitoringEnvironment).ISP_PRODUCT_MODE!=="monitoring"){
+      ctx.waitUntil(import("../app/lib/bkash-v2.server").then(m=>m.recoverBkashV2(env)).catch(()=>console.warn("bKash V2 reconciliation unavailable")));
     }
     const collectorAutomation=()=>import("../app/lib/collector-automation.server")
       .then(({runCollectorAutomations})=>runCollectorAutomations(env,event.scheduledTime))
