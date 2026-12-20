@@ -39,7 +39,7 @@ export async function saveCredentials(e:VaultEnv,t:string,m:Mode,input:Record<st
  if(scope)writes.push(e.DB.prepare("UPDATE bkash_v2_token SET ciphertext=NULL,iv=NULL,expires_at_ms=0 WHERE scope=? AND lease_until_ms<=?").bind(scope,updatedAt));
  if(staffId!==undefined)writes.push(e.DB.prepare("INSERT INTO erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,after_json) VALUES(?,'payments.bkash_v2.credentials_saved','payments','bkash_v2_profile',?,?)").bind(staffId,t+":"+m,JSON.stringify({environment:m,configured:true,updatedAt})));
  const results=await e.DB.batch(writes);
- if(results.some(r=>r.success===false))throw new V2Error("CREDENTIAL_VAULT_WRITE_UNCONFIRMED",503);
+ if(results.some(r=>(r as {success?:boolean}).success===false))throw new V2Error("CREDENTIAL_VAULT_WRITE_UNCONFIRMED",503);
  const saved=await readCredentialRecord(e,t,m);
  if(!saved||saved.updatedAt!==updatedAt||!Object.keys(v).every(k=>v[k as keyof Credentials]===saved.credentials[k as keyof Credentials]))throw new V2Error("CREDENTIAL_VAULT_READBACK_UNCONFIRMED",503);
  return {configured:true,unchanged:false,updatedAt};
