@@ -119,6 +119,7 @@ async function pay(invoice,amount,gateway,merchant,tx){
  sql.exec("UPDATE bkash_v2_transactions SET status='settled' WHERE merchant_invoice_number='order-v2'");
  // Real callback -> actual engine. Provider HTTPS calls are mocked, not live.
  sql.exec(fs.readFileSync("migrations/2026-12-20-bkash-v2-credential-controls.sql","utf8"));
+ sql.exec("CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT,updated_at TEXT)");
  const runtime={...live,BKASH_V2_BASE_URL:"https://live.example.test/v2/",BKASH_V2_API_HOST:"live.example.test",BKASH_V2_CHECKOUT_HOSTS:"checkout.example.test",BKASH_V2_CALLBACK_ORIGIN:"https://erp.example.test",BKASH_V2_APP_KEY:"fixture-key",BKASH_V2_APP_SECRET:"fixture-secret",BKASH_V2_USERNAME:"fixture-user",BKASH_V2_PASSWORD:"fixture-password",BKASH_V2_TOKEN_ENCRYPTION_KEY:"a".repeat(64),BKASH_V2_AUTH_STYLE:"raw"};
  let executeCalls=0,queryCalls=0,grantCalls=0,remoteCompleted=false;
  const proof={paymentId:"PID-V2-CB",merchantInvoiceNumber:"order-v2-cb",amount:"100.00",currency:"BDT",intent:"sale",trxId:"TRX-V2-CB",transactionStatus:"Completed"};
