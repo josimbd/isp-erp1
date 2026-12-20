@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import sqlite3
 import subprocess
 import sys
 from urllib.request import Request, urlopen
@@ -39,6 +40,67 @@ REVIEWED_SHA256 = {
     "0102_zero_code_master_studio.sql": "96456eeeebeb50b621edebf91fa9b3995ca2a42659840e3d42b32a32e000d3a7",
     "2026-12-13-zero-code-page-inspector.sql": "dbbc26c62a0165a5eaabe6e1f7486b2702fc8b1c5e28f1d16830852a262601ff",
 }
+
+# One-use recovery only; the historical SQL is never sent to D1.
+# Verify the exact committed blobs and recreate their expected definitions in memory.
+RECOVERY_SCHEMA_SOURCES = {
+    "migrations/2026-12-17-bkash-paybill-v14-review.sql": "a0221ff75c75672b6080922f9f1493ee90b853adf279ea64b0dfad93d5f87d89",
+    "migrations/2026-12-17-bkash-paybill-v14.sql": "bb22edd5cd7305df2c92df437546cb26697436da2473e8bfad507988ae233f7f",
+    "migrations/enterprise/0001_inv_setup.sql": "f366be6496b76c3d20a4ea8e03f839f6aeb7beb8fc26b51dd41e562b7459d50a",
+    "migrations/enterprise/0002_inv_public_tokens.sql": "8ee1503d486bde6535b1fc76c7a9b45a648f74f9bcaf41f2ae6b7f4060214921",
+    "migrations/enterprise/0003_inv_crm.sql": "2052fc47840aef0443203521f0e4a4a6c36fe8d1fa7e3f5e3d348829a995c592",
+    "migrations/enterprise/0004_inv_campaign_permission.sql": "4e91a802b8b3c6321f15f873c59703555ca70acc7ac965e5dd7a285ed551fca9",
+    "migrations/enterprise/0005_inv_industry.sql": "f58758043d3bac95a618a8ad4c4b0b4219e062a19e4f31a79058f076f679770c",
+    "migrations/enterprise/0006_inv_products.sql": "5866a7de15706a9b9852749b606954ea6eb2cffd27d3124c7380467e259bf26f",
+    "migrations/enterprise/0007_inv_standalone_presets.sql": "c7d19e33123e8ebdf550106b85acc780a6ab9dc73aef314f311cbe591e44d77c",
+    "migrations/enterprise/0008_inv_vendor_purchase_links.sql": "abfa7d367d1c79b7d95223f10a832a53d44964e4c3472188ca8c02c08b688de5",
+}
+
+# The original SQL explicitly targets a dedicated archive/local outbox, not ERP DB.
+RECOVERY_OUTBOX_PATH = "migrations/2026-12-18-dynamic-storage-outbox.sql"
+RECOVERY_OUTBOX_SHA256 = "ef08945b048d21dd5197240736dd275f049504a066788c9a87a9f1c31037c960"
+
+def checked_recovery_source(git, new, path, digest):
+    source = subprocess.check_output([*git, "cat-file", "blob", new + ":" + path])
+    if hashlib.sha256(source).hexdigest() != digest:
+        raise ValueError("Recovery migration digest differs: " + path)
+    return source.decode("utf-8")
+
+
+def verify_recovery_schema(path, git, new):
+    # Build expected definitions using only the pinned SQL in a disposable SQLite
+    # database. No ERP customer/permission records are inserted or altered.
+    expected = sqlite3.connect(":memory:")
+    try:
+        expected.execute("CREATE TABLE permissions(permission_key TEXT PRIMARY KEY,module TEXT,action TEXT,description TEXT)")
+        for filename, digest in RECOVERY_SCHEMA_SOURCES.items():
+            expected.executescript(checked_recovery_source(git, new, filename, digest))
+        expected_rows = expected.execute(
+            "SELECT name,type,sql FROM sqlite_schema WHERE sql IS NOT NULL AND name<>'permissions'"
+        ).fetchall()
+        permission_rows = expected.execute(
+            "SELECT permission_key,module,action,description FROM permissions"
+        ).fetchall()
+    finally:
+        expected.close()
+    if not expected_rows or len(permission_rows) != 1:
+        raise ValueError("Recovery expected schema/permission is incomplete")
+    names = [row[0] for row in expected_rows]
+    if not all(re.fullmatch("[a-zA-Z0-9_]+", name) for name in names):
+        raise ValueError("Unsafe recovery schema identifier")
+    quoted = ",".join("'" + name + "'" for name in names)
+    observed = request(path, "SELECT name,type,sql FROM sqlite_schema WHERE name IN (" + quoted + ")")[0]["results"]
+    def definitions(rows):
+        return {name: (kind, sql.replace("\r\n", "\n")) for name, kind, sql in rows}
+    observed_rows = [(r["name"], r["type"], r["sql"]) for r in observed if isinstance(r.get("sql"), str)]
+    if definitions(expected_rows) != definitions(observed_rows) or len(expected_rows) != len(observed_rows):
+        raise ValueError("Recovery historical inventory/PayBill schema differs or is missing")
+    permission = request(path, "SELECT permission_key,module,action,description FROM permissions WHERE permission_key='inventory.campaign.manage'")[0]["results"]
+    keys = ("permission_key", "module", "action", "description")
+    if [tuple(row[k] for k in keys) for row in permission] != permission_rows:
+        raise ValueError("Recovery inventory campaign permission differs or is missing")
+    print("Verified pre-existing Inventory and PayBill schema, triggers, indexes and permission; no historical SQL or ledger writes.", file=sys.stderr)
+
 
 def request(path, sql=None):
     account = os.environ["CLOUDFLARE_ACCOUNT_ID"]
@@ -110,7 +172,8 @@ def main():
     required = set(reviewed)
     checkout=Path(sys.argv[1]).resolve().parents[2]
     old,new=sys.argv[2:4]
-    if old == "cf:adb19b2c-a234-42d0-aed6-6b83757cbb5d":
+    recovery = old == "cf:adb19b2c-a234-42d0-aed6-6b83757cbb5d"
+    if recovery:
         identity = subprocess.check_output([sys.executable, "-I", "/usr/local/lib/jupiter-oracle-deploy/release-identity.py", "--publisher", new], text=True).strip()
         if identity != old:
             raise ValueError("Recovery predecessor identity changed")
@@ -130,11 +193,24 @@ def main():
             raise ValueError("Reviewed migration digest differs: " + name)
     changes=subprocess.check_output([*git,"diff","--no-ext-diff","--no-renames","--name-status",old,new,
                                      "--","migrations/*.sql"],text=True)
+    recovery_scope_seen = set()
     for change in changes.splitlines():
         status, path=change.split("\t",1)
         if status!="A":
             raise ValueError("Changed historical SQL requires migration review: "+path)
+        if recovery and path in RECOVERY_SCHEMA_SOURCES:
+            recovery_scope_seen.add(path)
+            continue
+        if recovery and path == RECOVERY_OUTBOX_PATH:
+            checked_recovery_source(git, new, path, RECOVERY_OUTBOX_SHA256)
+            recovery_scope_seen.add(path)
+            continue
         required.add(Path(path).name)
+    if recovery:
+        if recovery_scope_seen != set(RECOVERY_SCHEMA_SOURCES) | {RECOVERY_OUTBOX_PATH}:
+            raise ValueError("Recovery migration scope differs from the reviewed historical additions")
+        verify_recovery_schema("/d1/database/" + db + "/query", git, new)
+        print("Verified dedicated Storage Outbox migration scope; excluded only from ERP recovery ledger.", file=sys.stderr)
     missing = required - {r["name"] for r in rows["results"]}
     before = sys.argv[4:] == ["--before-migrations"]
     if missing - reviewed or (missing and not before):
@@ -160,3 +236,4 @@ def main():
 if __name__ == "__main__":
     subprocess.run(["/usr/bin/bash", "/usr/local/lib/jupiter-oracle-deploy/design-gate.sh", "publish", sys.argv[3]], check=True)
     main()
+
