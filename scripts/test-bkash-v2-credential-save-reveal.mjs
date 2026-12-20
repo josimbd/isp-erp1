@@ -22,15 +22,19 @@ const kv=new Map(),e={DB,CACHE:{get:async k=>kv.get(k)??null,put:async(k,v)=>kv.
 globalThis.fetch=async()=>{throw Error("unexpected provider network call");};
 async function api(op,body,user="owner",origin="https://erp.example.test"){const r=await handleBkashV2Request(e,new Request("https://erp.example.test/api/payments/bkash-v2/"+op,{method:"POST",headers:{Origin:origin,"x-test-user":user,"Content-Type":"application/json"},body:JSON.stringify(body)}));return {status:r.status,headers:r.headers,data:await r.json()};}
 const values={appKey:"fixture-app-key",appSecret:"fixture-app-secret",username:"fixture-user",password:"fixture-password"};
-const save=await api("credentials",{environment:"sandbox",...values});
+assert.equal((await api("profile-save",{environment:"sandbox",...values},"none")).status,403);
+assert.equal((await api("profile-save",{environment:"sandbox",...values},"owner","https://foreign.example.test")).status,403);
+assert.equal(db.prepare("SELECT count(*) n FROM bkash_v2_credential_vault").get().n,0);
+const save=await api("profile-save",{environment:"sandbox",...values});
 assert.equal(save.status,200);assert.equal(save.data.configured,true);
+assert.equal((await api("credentials",{environment:"sandbox",...values})).data.unchanged,true); // existing caller compatibility
 assert.equal(db.prepare("SELECT count(*) n FROM bkash_v2_credential_vault").get().n,1);
-assert.equal((await api("credentials",{environment:"live",...values})).data.configured,true);
-assert.equal((await api("credentials-reveal",{environment:"sandbox",adminPassword:"fixture-owner-password"},"none")).status,403);
-assert.equal((await api("credentials-reveal",{environment:"sandbox",adminPassword:"fixture-owner-password"},"staff")).status,403);
-assert.equal((await api("credentials-reveal",{environment:"sandbox",adminPassword:"fixture-owner-password"},"owner","https://foreign.example.test")).status,403);
-assert.equal((await api("credentials-reveal",{environment:"sandbox",adminPassword:"incorrect"})).status,401);
-const reveal=await api("credentials-reveal",{environment:"sandbox",adminPassword:"fixture-owner-password"});
+assert.equal((await api("profile-save",{environment:"live",...values})).data.configured,true);
+assert.equal((await api("profile-reveal",{environment:"sandbox",adminPassword:"fixture-owner-password"},"none")).status,403);
+assert.equal((await api("profile-reveal",{environment:"sandbox",adminPassword:"fixture-owner-password"},"staff")).status,403);
+assert.equal((await api("profile-reveal",{environment:"sandbox",adminPassword:"fixture-owner-password"},"owner","https://foreign.example.test")).status,403);
+assert.equal((await api("profile-reveal",{environment:"sandbox",adminPassword:"incorrect"})).status,401);
+const reveal=await api("profile-reveal",{environment:"sandbox",adminPassword:"fixture-owner-password"});
 assert.equal(reveal.status,200); assert.deepEqual(reveal.data.credentials,values);assert.equal(reveal.headers.get("Cache-Control"),"no-store");
 assert.equal(JSON.stringify(db.prepare("SELECT * FROM bkash_v2_credential_vault").all()).includes(values.appSecret),false);
 assert.equal(JSON.stringify(db.prepare("SELECT * FROM erp_audit_logs").all()).includes(values.appSecret),false);
