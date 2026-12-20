@@ -221,7 +221,7 @@ function verify(value,read){
   assert.deepEqual(value.protected.map(entry=>entry.id),accepted.protected_boundary_ids);
   assert.equal(accepted.additional_frozen_files.length,14);
   assert.ok(Array.isArray(value.owner_unfreeze_records),"Missing scoped publisher approval records");
-  const records=value.owner_unfreeze_records.filter(record=>record&&record.id!==v2PublisherApproval.id&&(
+  const records=value.owner_unfreeze_records.filter(record=>record&&record.id!==v2PublisherApproval.id&&record.id!==recoveryPublisherApproval.id&&(
     record.id===approvalId||record.approved_change?.path===approvedChange.path||
     record.affected_files?.includes(approvedChange.path)||record.affected_boundaries?.includes(approvedBoundary)
   ));
