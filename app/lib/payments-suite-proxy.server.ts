@@ -57,16 +57,35 @@ install -d -m 0700 "$dir"
 install -d -m 0755 /var/lib/jupiter-payment-proxy/acme
 # Validate Cloudflare's official CIDRs. No global firewall modifications.
 python3 - "$dir/cloudflare-allow.conf" <<'JUPITER_CIDRS'
-import ipaddress,sys,urllib.request,os
-ranges=[]
-for url,version in [('https://www.cloudflare.com/ips-v4',4),('https://www.cloudflare.com/ips-v6',6)]:
- with urllib.request.urlopen(url,timeout=15) as r:
-  entries=r.read(16384).decode('ascii').split()
- if not 2<=len(entries)<=100: raise RuntimeError('Cloudflare range list invalid')
- for item in entries:
-  net=ipaddress.ip_network(item,strict=True)
-  if net.version!=version or not net.is_global or net.prefixlen<(8 if version==4 else 16): raise RuntimeError('Invalid Cloudflare CIDR')
-  ranges.append('allow '+str(net)+';')
+import ipaddress,sys,subprocess,json,os
+def get(url):
+ # Use curl's normal User-Agent, TLS verification and HTTPS-only transport.
+ r=subprocess.run(['curl','-q','--fail','--silent','--show-error','--proto','=https','--connect-timeout','5','--max-time','15','--retry','2','--retry-max-time','35','--max-filesize','16384',url],capture_output=True,timeout=40)
+ if r.returncode: raise RuntimeError('Cloudflare IP download failed: '+r.stderr.decode('utf-8','replace').strip()[:240])
+ if len(r.stdout)>16384: raise RuntimeError('Cloudflare IP response too large')
+ return r.stdout
+def checked(groups):
+ ranges=[]
+ for entries,version in groups:
+  if not isinstance(entries,list) or not 2<=len(entries)<=100: raise RuntimeError('Cloudflare range list invalid')
+  for item in entries:
+   if not isinstance(item,str): raise RuntimeError('Invalid Cloudflare CIDR type')
+   net=ipaddress.ip_network(item,strict=True)
+   if net.version!=version or not net.is_global or net.prefixlen<(8 if version==4 else 16): raise RuntimeError('Invalid Cloudflare CIDR')
+   ranges.append('allow '+str(net)+';')
+ return ranges
+try:
+ data=json.loads(get('https://api.cloudflare.com/client/v4/ips'))
+ if data.get('success') is not True: raise RuntimeError('Cloudflare IP API rejected request')
+ ranges=checked([(data['result']['ipv4_cidrs'],4),(data['result']['ipv6_cidrs'],6)])
+ print('Cloudflare IP allowlist: official API verified')
+except (RuntimeError,ValueError,KeyError,TypeError,AttributeError,subprocess.TimeoutExpired) as error:
+ print('Cloudflare IP API unavailable, trying official IP lists: '+str(error)[:300],file=sys.stderr)
+ try:
+  ranges=checked([(get('https://www.cloudflare.com/ips-v4').decode('ascii').split(),4),(get('https://www.cloudflare.com/ips-v6').decode('ascii').split(),6)])
+ except (RuntimeError,ValueError,TypeError,subprocess.TimeoutExpired) as fallback:
+  sys.exit('Cloudflare allowlist not installed; both official sources failed: '+str(fallback)[:300])
+ print('Cloudflare IP allowlist: official lists verified')
 path=sys.argv[1]
 with open(path+'.tmp','w') as f: f.write(chr(10).join(ranges+['deny all;'])+chr(10))
 os.replace(path+'.tmp',path)
@@ -136,19 +155,29 @@ cat > /etc/jupiter-payment-proxy/config.json <<'JUPITER_CONFIG'
 ${conf}
 JUPITER_CONFIG
 cat > /etc/jupiter-payment-proxy/agent.py <<'JUPITER_AGENT'
-import json, threading, time, hmac, urllib.request, urllib.error
+import json, threading, time, hmac, urllib.request, urllib.error, subprocess
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 c=json.load(open('/etc/jupiter-payment-proxy/config.json'))
 class NoRedirect(urllib.request.HTTPRedirectHandler):
  def redirect_request(self,*args,**kwargs): return None
 opener=urllib.request.build_opener(NoRedirect())
+def heartbeat_request(url,post=False):
+ # Pass credentials on stdin, never in curl arguments or error logs.
+ headers=['Authorization: Bearer '+c['token'],'Accept: application/json']
+ if post: headers.append('X-Proxy-Node: '+c['node'])
+ args=['curl','-q','--silent','--show-error','--fail','--proto','=https','--connect-timeout','5','--max-time','5','--output','/dev/null','--write-out','%{http_code}','--header','@-']
+ if post: args+=['--request','POST','--data','']
+ result=subprocess.run(args+[url],input=(chr(10).join(headers)+chr(10)).encode('ascii'),capture_output=True,timeout=7)
+ code=result.stdout.decode('ascii','replace').strip()
+ if result.returncode or code!='200':
+  raise RuntimeError('HTTP '+(code if code.isdigit() else 'unknown')+' (curl '+str(result.returncode)+')')
 def heartbeat():
  while True:
   try:
-   with opener.open(urllib.request.Request(c['origin']+'/health',headers={'Authorization':'Bearer '+c['token']}),timeout=5) as r:
-    if r.status!=200: raise RuntimeError('HTTPS proxy unhealthy')
-   with opener.open(urllib.request.Request(c['heartbeat'],data=b'',headers={'Authorization':'Bearer '+c['token'],'X-Proxy-Node':c['node']},method='POST'),timeout=5) as r: r.read(1024)
-  except Exception: pass
+   heartbeat_request(c['origin']+'/health')
+   heartbeat_request(c['heartbeat'],post=True)
+  except (RuntimeError,subprocess.TimeoutExpired) as error:
+   print('Payment proxy heartbeat failed: '+str(error)[:160],flush=True)
   time.sleep(60)
 class Handler(BaseHTTPRequestHandler):
  def log_message(self,*args): pass
