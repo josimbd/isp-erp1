@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "repository": "jupiteronlinebd-oss/isp-erp",
+  "publisher": "github-actions",
+  "recorded_date": "2026-12-20",
+  "source": "Repository owner statement in release conversation; not a remote systemd command independently executed by the assistant",
+  "owner_confirmed_all_oracle_release_services_stopped_and_disabled": true,
+  "timer": {
+    "is_enabled": "disabled",
+    "is_active": "inactive"
+  },
+  "legacy_publisher_must_not_be_reenabled": true
+}

@@ -1,4 +1,4 @@
-# Cost control: owner-managed runners only; no hosted fallback (AI_RULES.md).
+# Owner-approved public-repository standard hosted runner; no production secrets on PRs.
 name: Validate ERP Build
 
 on:
@@ -11,6 +11,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -20,7 +21,7 @@ jobs:
   build:
     # Do not execute fork PR code on a persistent self-hosted machine.
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: [self-hosted, Linux, ARM64, oracle-dnsb-log]
+    runs-on: ubuntu-latest
     defaults:
       run:
         shell: bash
@@ -36,7 +37,7 @@ jobs:
           command -v python3 >/dev/null || { echo "::error::Install Python 3 on the approved self-hosted runner before running this workflow"; exit 1; }
           python3 --version
       - name: Install dependencies
-        run: npm install --include=optional
+        run: npm ci --include=dev --include=optional --no-audit --no-fund
       - name: Verify ERP overview, package scopes, public billing and shared kiosk
         run: |
           node scripts/test-central-overview.cjs

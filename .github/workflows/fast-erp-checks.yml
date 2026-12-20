@@ -1,18 +1,14 @@
-# Cost control: owner-managed runners only; no hosted fallback (AI_RULES.md).
+# Full QA remains manual; Main build is in deploy.yml.
 # Independent fast verification lane; no secrets, deployments or D1 writes.
-name: Fast ERP checks (Oracle ARM64)
+name: Fast ERP checks
 on:
-  push:
-    branches: [main]
-    paths-ignore:
-      - '**/*.md'
-      - 'docs/**'
   pull_request:
     branches: [main]
   workflow_dispatch:
 
 permissions:
   contents: read
+  actions: read
 
 env:
   # Type generation is local; CI must not send Cloudflare telemetry or publish artifacts there.
@@ -24,9 +20,9 @@ concurrency:
 
 jobs:
   erp-build-only:
-    # Exact Main build remains mandatory for the canonical Oracle release gate.
+    # Historical build lane; Main TypeScript + ERP Build now run in deploy.yml.
     if: github.event_name == 'push'
-    runs-on: [self-hosted, Linux, ARM64, oracle-dnsb-log]
+    runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
@@ -46,7 +42,7 @@ jobs:
     # Never execute fork PR code on a persistent owner-managed runner.
     # Owner-approved test phase: run full suites only on explicit workflow dispatch.
     if: github.event_name == 'workflow_dispatch'
-    runs-on: [self-hosted, Linux, ARM64, oracle-dnsb-log]
+    runs-on: ubuntu-latest
     # Actual ARM64 browser run reached the former 15-minute job limit after 110 PASS lines.
     # Leave time for all remaining browser assertions and visual evidence; no checks waived.
     timeout-minutes: 30
@@ -125,7 +121,7 @@ jobs:
     # Never execute fork PR code on a persistent owner-managed runner.
     # Owner-approved test phase: run full suites only on explicit workflow dispatch.
     if: github.event_name == 'workflow_dispatch'
-    runs-on: [self-hosted, Linux, ARM64, oracle-dnsb-log]
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
@@ -201,7 +197,7 @@ jobs:
     # Never execute fork PR code on a persistent owner-managed runner.
     # Owner-approved test phase: run full suites only on explicit workflow dispatch.
     if: github.event_name == 'workflow_dispatch'
-    runs-on: [self-hosted, Linux, ARM64, oracle-dnsb-log]
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
@@ -307,7 +303,7 @@ jobs:
     # Never execute fork PR code on a persistent owner-managed runner.
     # Owner-approved test phase: run full suites only on explicit workflow dispatch.
     if: github.event_name == 'workflow_dispatch'
-    runs-on: [self-hosted, Linux, ARM64, oracle-dnsb-log]
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
