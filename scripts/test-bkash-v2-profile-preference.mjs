@@ -8,7 +8,7 @@ registerHooks({resolve(s,c,n){if(s==="./bkash-v2-token.server")return n(s+".ts",
 const {saveCredentials,readCredentials,profileEnv,readV2Preference,saveV2Preference,setMode,activeMode,saveLiveEndpoint,liveEndpoint,validateLiveEndpoint}=await import("../app/lib/bkash-v2-vault.server.ts");
 const {getV2Token,checkoutUrl}=await import("../app/lib/bkash-v2-token.server.ts");
 const db=new DatabaseSync(":memory:");
-db.exec("CREATE TABLE customers(id INTEGER PRIMARY KEY); CREATE TABLE invoices(id INTEGER PRIMARY KEY); CREATE TABLE payment_merchant_accounts(id INTEGER PRIMARY KEY); CREATE TABLE erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,after_json);");
+db.exec("CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT,updated_at TEXT); CREATE TABLE customers(id INTEGER PRIMARY KEY); CREATE TABLE invoices(id INTEGER PRIMARY KEY); CREATE TABLE payment_merchant_accounts(id INTEGER PRIMARY KEY); CREATE TABLE erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,after_json);");
 for(const f of ["2026-12-20-bkash-tokenized-v2.sql","2026-12-20-bkash-v2-credential-controls.sql"])db.exec(readFileSync(new URL("../migrations/"+f,import.meta.url),"utf8"));
 const DB={prepare(sql){return {bind(...args){return {async first(){return db.prepare(sql).get(...args)??null;},async all(){return {results:db.prepare(sql).all(...args)};},async run(){return {meta:db.prepare(sql).run(...args)};}};}};},async batch(stmts){db.exec("BEGIN");try{const x=[];for(const s of stmts)x.push(await s.run());db.exec("COMMIT");return x;}catch(e){db.exec("ROLLBACK");throw e;}}};
 const kv=new Map();
