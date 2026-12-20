@@ -2,12 +2,16 @@ import {suiteChannelAllowed,suiteSettings} from "../lib/payments-suite-policy.se
 import {useState} from "react";
 import {data,useLoaderData,type LoaderFunctionArgs} from "react-router";
 import {getClientSession} from "../lib/client-auth.server";
-import type {V2Env} from "../lib/bkash-v2-token.server";
+import {one,cfg as providerConfig,type V2Env} from "../lib/bkash-v2-token.server";
+import {activeMode,profileEnv,type VaultEnv} from "../lib/bkash-v2-vault.server";
+import {paymentPortalTenant} from "../lib/payment-tenant-policy.server";
 export async function loader({request,context}:LoaderFunctionArgs){
  const e=context.cloudflare.env as V2Env,client=await getClientSession(e,request,{touch:false,throwOnError:true});
  if(!client)throw new Response("Forbidden",{status:403});
  const controls=await suiteSettings(e);
- const available=await suiteChannelAllowed(e,client.customerId,"checkout")&&e.BKASH_V2_ENVIRONMENT==="live"&&e.BKASH_V2_ENABLED==="true"&&e.BKASH_V2_LIVE_APPROVED==="explicit-v2";
+ let available=false;
+ const tenant=paymentPortalTenant(e);
+ if(tenant&&await suiteChannelAllowed(e,client.customerId,"checkout")){try{const mode=await activeMode(e as VaultEnv,tenant);if(mode==="live"){const profile=await profileEnv(e as VaultEnv,tenant,mode);providerConfig(profile);available=!!await one(e,"SELECT 1 FROM bkash_v2_settings s JOIN bkash_v2_mode_control m ON m.tenant_id=s.tenant_id AND m.environment=s.environment JOIN payment_merchant_accounts a ON a.id=s.merchant_account_id WHERE s.tenant_id=? AND s.environment='live' AND s.enabled=1 AND s.auto_settle=1 AND m.enabled=1 AND a.provider='BKASH_TOKENIZED_CHECKOUT' AND a.environment='live' AND a.status='verified' AND a.activation_at_ms<=? AND (a.expiry_at_ms IS NULL OR a.expiry_at_ms>?)",tenant,Date.now(),Date.now());}}catch{/* Incomplete provider configuration is not an available checkout. */}}
  return data({customerCode:client.clientCode,available,partial:!!controls?.partial_enabled,min:controls?.min_minor??100,max:controls?.max_minor??10000000},{headers:{"Cache-Control":"private, no-store"}});
 }
 export default function V2CustomerCheckout(){
