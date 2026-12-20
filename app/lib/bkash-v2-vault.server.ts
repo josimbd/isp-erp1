@@ -1,5 +1,5 @@
 import {all,one,run,clock,digest,V2Error,type Mode,type V2Env} from "./bkash-v2-token.server";
-export type VaultEnv=V2Env & {BKASH_V2_CREDENTIAL_VAULT_KEY?:string;BKASH_V2_SANDBOX_BASE_URL?:string;BKASH_V2_SANDBOX_API_HOST?:string;BKASH_V2_SANDBOX_CHECKOUT_HOSTS?:string;BKASH_V2_STAGE_ONLY?:string};
+export type VaultEnv=V2Env & {BKASH_V2_CREDENTIAL_VAULT_KEY?:string;BKASH_V2_SANDBOX_BASE_URL?:string;BKASH_V2_SANDBOX_API_HOST?:string;BKASH_V2_SANDBOX_CHECKOUT_HOSTS?:string;BKASH_V2_LIVE_BASE_URL?:string;BKASH_V2_LIVE_API_HOST?:string;BKASH_V2_LIVE_CHECKOUT_HOSTS?:string;BKASH_V2_LIVE_AUTH_STYLE?:string;BKASH_V2_LIVE_QUERY_PATH?:string;BKASH_V2_STAGE_ONLY?:string};
 type Credentials={username:string;password:string;appKey:string;appSecret:string};
 const enc=new TextEncoder(),dec=new TextDecoder();
 const b64=(x:ArrayBuffer|Uint8Array)=>btoa(String.fromCharCode(...new Uint8Array(x)));
@@ -14,6 +14,38 @@ async function readCredentialRecord(e:VaultEnv,t:string,m:Mode):Promise<{credent
 }
 export async function readCredentials(e:VaultEnv,t:string,m:Mode){return (await readCredentialRecord(e,t,m))?.credentials??null;}
 export async function pendingOrders(e:VaultEnv,t:string){return !!await one(e,"SELECT 1 FROM bkash_v2_transactions WHERE tenant_id=? AND status IN('creating','create_unknown','initiated','executing','query_pending','cancel_review','mismatch','verified') UNION ALL SELECT 1 FROM bkash_v2_refunds r JOIN bkash_v2_transactions p ON p.merchant_invoice_number=r.merchant_invoice_number WHERE p.tenant_id=? AND r.status IN('sending','unknown') LIMIT 1",t,t);}
+// Non-secret, tenant-scoped configuration. The default is the owner's
+// supplied V2 onboarding endpoint; it is not a claim of successful connectivity.
+const defaultLiveBase="https://tokenized.pay.bka.sh/v2/tokenized-checkout";
+const liveEndpointKey=(t:string)=>"payments:bkash-v2:live-endpoint:"+t;
+export function validateLiveEndpoint(value:unknown){
+ if(typeof value!=="string"||value.length>2048)throw new V2Error("INVALID_PRODUCTION_ENDPOINT");
+ let u:URL;try{u=new URL(value.trim());}catch{throw new V2Error("INVALID_PRODUCTION_ENDPOINT");}
+ if(u.protocol!=="https:"||u.username||u.password||u.port||u.search||u.hash||!/^(?:[a-z0-9-]+\.)+(?:bka\.sh|bkash\.com)$/.test(u.hostname)||u.hostname.includes("sandbox"))throw new V2Error("UNAPPROVED_PRODUCTION_ENDPOINT");
+ const path=u.pathname.replace(/\/$/,"");if(path!=="/v2"&&path!=="/v2/tokenized-checkout")throw new V2Error("V2_API_PATH_REQUIRED");
+ u.pathname="/v2/tokenized-checkout";return u.href;
+}
+export async function liveEndpoint(e:VaultEnv,t:string){
+ const saved=await e.CACHE?.get<{baseUrl:string}>(liveEndpointKey(t),"json");
+ if(saved){const baseUrl=validateLiveEndpoint(saved.baseUrl);return {baseUrl,apiHost:new URL(baseUrl).hostname,checkoutHosts:"*.bka.sh,*.bkash.com",authStyle:e.BKASH_V2_LIVE_AUTH_STYLE??(e.BKASH_V2_ENVIRONMENT==="live"?e.BKASH_V2_AUTH_STYLE:"bearer")};}
+ // Trusted deployment variables support previously configured installations; the
+ // owner-editable override above must always pass the strict bKash allowlist.
+ const same=e.BKASH_V2_ENVIRONMENT==="live",baseUrl=(same?e.BKASH_V2_BASE_URL:e.BKASH_V2_LIVE_BASE_URL)??defaultLiveBase;
+ return {baseUrl,apiHost:(same?e.BKASH_V2_API_HOST:e.BKASH_V2_LIVE_API_HOST)??new URL(baseUrl).hostname,checkoutHosts:(same?e.BKASH_V2_CHECKOUT_HOSTS:e.BKASH_V2_LIVE_CHECKOUT_HOSTS)??"*.bka.sh,*.bkash.com",authStyle:(same?e.BKASH_V2_AUTH_STYLE:e.BKASH_V2_LIVE_AUTH_STYLE)??"bearer"};
+}
+export async function saveLiveEndpoint(e:VaultEnv,t:string,value:unknown,staffId:number){
+ if(e.BKASH_V2_STAGE_ONLY==="true")throw new V2Error("PREVIEW_SANDBOX_ONLY",403);
+ const baseUrl=validateLiveEndpoint(value),old=await liveEndpoint(e,t);
+ if(baseUrl===old.baseUrl)return {baseUrl,unchanged:true};
+ const control=await one<{enabled:number}>(e,"SELECT enabled FROM bkash_v2_mode_control WHERE tenant_id=?",t);
+ const oldSetting=await one<{enabled:number}>(e,"SELECT enabled FROM bkash_v2_settings WHERE tenant_id=? AND environment='live'",t);
+ if((control?.enabled??oldSetting?.enabled??0)===1||await pendingOrders(e,t))throw new V2Error("TURN_MASTER_OFF_AND_RESOLVE_PENDING_PAYMENTS",409);
+ const previous=await readCredentials(e,t,"live");
+ if(previous){const scope=await digest(JSON.stringify(["live",new URL(old.baseUrl).href.replace(/\/$/,"").replace(/\/v2$/,"/v2/tokenized-checkout"),previous.username,previous.appKey]));const recent=await one(e,"SELECT 1 FROM bkash_v2_token WHERE scope=? AND (lease_until_ms>? OR call_newer_ms>?)",scope,clock(),clock()-3600000);if(recent)throw new V2Error("PROVIDER_TOKEN_RATE_WINDOW_ACTIVE",409);}
+ await e.CACHE.put(liveEndpointKey(t),JSON.stringify({baseUrl}));
+ await run(e,"INSERT INTO erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,after_json) VALUES(?,'payments.bkash_v2.endpoint_saved','payments','bkash_v2_profile',?,?)",staffId,t+":live",JSON.stringify({baseUrl}));
+ return {baseUrl,unchanged:false};
+}
 export async function saveCredentials(e:VaultEnv,t:string,m:Mode,input:Record<string,unknown>,staffId?:number){
  if(e.BKASH_V2_STAGE_ONLY==="true"&&m!=="sandbox")throw new V2Error("PREVIEW_LIVE_LOCKED",403);
  if(await pendingOrders(e,t))throw new V2Error("PENDING_PAYMENT_CREDENTIAL_CHANGE_BLOCKED",409);
@@ -26,12 +58,12 @@ export async function saveCredentials(e:VaultEnv,t:string,m:Mode,input:Record<st
  // Clear encrypted cached token only when the effective credential identity is unchanged.
  // Retain the two-call rate-limit timestamps; never manufacture a fresh budget.
  let scope:string|null=null;
- const dormantLive=m==="live"&&(e.BKASH_V2_ENVIRONMENT!=="live"||e.BKASH_V2_LIVE_APPROVED!=="explicit-v2");
+
  // Saving credentials is independent of provider endpoint readiness. A configured
  // profile is not a verified connection; an absent endpoint must not prevent the
  // owner from storing credentials. The revision fence in getV2Token remains active.
- if(!dormantLive){
-  const endpoint=e.BKASH_V2_ENVIRONMENT===m?e.BKASH_V2_BASE_URL:m==="sandbox"?e.BKASH_V2_SANDBOX_BASE_URL:undefined;
+ {
+  const endpoint=m==="live"?(await liveEndpoint(e,t)).baseUrl:e.BKASH_V2_ENVIRONMENT===m?e.BKASH_V2_BASE_URL:e.BKASH_V2_SANDBOX_BASE_URL;
   if(endpoint){try{scope=await digest(JSON.stringify([m,new URL(endpoint).href.replace(/\/$/,"").replace(/\/v2$/,"/v2/tokenized-checkout"),v.username,v.appKey]));}catch{/* invalid endpoint is reported by Connection, not Save */}}
  }
  const updatedAt=clock();
@@ -49,21 +81,25 @@ export async function activeMode(e:VaultEnv,t:string):Promise<Mode>{
  return row?.environment??(e.BKASH_V2_ENVIRONMENT==="live"?"live":"sandbox");
 }
 export async function profileEnv(e:VaultEnv,t:string,m:Mode,withCredentials=true):Promise<V2Env>{
- if(m==="live"&&(e.BKASH_V2_STAGE_ONLY==="true"||e.BKASH_V2_ENVIRONMENT!=="live"||e.BKASH_V2_LIVE_APPROVED!=="explicit-v2"))throw new V2Error("LIVE_ACTIVATION_LOCKED",403);
- const same=e.BKASH_V2_ENVIRONMENT===m;
+ if(m==="live"&&e.BKASH_V2_STAGE_ONLY==="true")throw new V2Error("PREVIEW_SANDBOX_ONLY",403);
+ const same=e.BKASH_V2_ENVIRONMENT===m,live=m==="live"?await liveEndpoint(e,t):null;
  const profile:V2Env={...e,BKASH_V2_ENVIRONMENT:m,
-  BKASH_V2_BASE_URL:same?e.BKASH_V2_BASE_URL:e.BKASH_V2_SANDBOX_BASE_URL,
-  BKASH_V2_API_HOST:same?e.BKASH_V2_API_HOST:e.BKASH_V2_SANDBOX_API_HOST,
-  BKASH_V2_CHECKOUT_HOSTS:same?e.BKASH_V2_CHECKOUT_HOSTS:e.BKASH_V2_SANDBOX_CHECKOUT_HOSTS,
+  BKASH_V2_BASE_URL:live?.baseUrl??(same?e.BKASH_V2_BASE_URL:e.BKASH_V2_SANDBOX_BASE_URL),
+  BKASH_V2_API_HOST:live?.apiHost??(same?e.BKASH_V2_API_HOST:e.BKASH_V2_SANDBOX_API_HOST),
+  BKASH_V2_CHECKOUT_HOSTS:live?.checkoutHosts??(same?e.BKASH_V2_CHECKOUT_HOSTS:e.BKASH_V2_SANDBOX_CHECKOUT_HOSTS),
   BKASH_V2_EVIDENCE:m==="sandbox"?e.BKASH_V2_EVIDENCE:"false",
+  BKASH_V2_AUTH_STYLE:live?.authStyle??e.BKASH_V2_AUTH_STYLE,
+  BKASH_V2_QUERY_PATH:!same&&m==="live"?e.BKASH_V2_LIVE_QUERY_PATH:e.BKASH_V2_QUERY_PATH,
   BKASH_V2_APP_KEY:same?e.BKASH_V2_APP_KEY:undefined,BKASH_V2_APP_SECRET:same?e.BKASH_V2_APP_SECRET:undefined,
   BKASH_V2_USERNAME:same?e.BKASH_V2_USERNAME:undefined,BKASH_V2_PASSWORD:same?e.BKASH_V2_PASSWORD:undefined};
  if(!profile.BKASH_V2_BASE_URL||!profile.BKASH_V2_API_HOST||!profile.BKASH_V2_CHECKOUT_HOSTS)throw new V2Error("ENVIRONMENT_ENDPOINT_CONFIG_REQUIRED",503);
+ if(m==="live"){const setting=await one<{merchant_account_id:number|null}>(e,"SELECT merchant_account_id FROM bkash_v2_settings WHERE tenant_id=? AND environment='live'",t);profile.BKASH_V2_MERCHANT_ACCOUNT_ID=setting?.merchant_account_id?String(setting.merchant_account_id):e.BKASH_V2_MERCHANT_ACCOUNT_ID;}
  if(withCredentials){const record=await readCredentialRecord(e,t,m);if(record){const v=record.credentials;Object.assign(profile,{BKASH_V2_CREDENTIAL_UPDATED_AT_MS:record.updatedAt,BKASH_V2_USERNAME:v.username,BKASH_V2_PASSWORD:v.password,BKASH_V2_APP_KEY:v.appKey,BKASH_V2_APP_SECRET:v.appSecret});}}
  return profile;
 }
 export async function setMode(e:VaultEnv,t:string,m:Mode){
- await profileEnv(e,t,m);
+ if(m==="live"&&e.BKASH_V2_STAGE_ONLY==="true")throw new V2Error("PREVIEW_SANDBOX_ONLY",403);
+ if(!(await configuredProfiles(e,t))[m].configured)throw new V2Error("V2_NOT_CONFIGURED",503);
  if(await pendingOrders(e,t))throw new V2Error("PENDING_PAYMENT_MODE_SWITCH_BLOCKED",409);
  await e.DB.batch([e.DB.prepare("INSERT INTO bkash_v2_mode_control(tenant_id,environment,enabled,updated_at_ms) VALUES(?,?,0,?) ON CONFLICT(tenant_id) DO UPDATE SET environment=excluded.environment,enabled=0,updated_at_ms=excluded.updated_at_ms").bind(t,m,clock()),e.DB.prepare("UPDATE bkash_v2_erp_test_control SET enabled=0 WHERE tenant_id=?").bind(t)]);
  return {environment:m,enabled:false};
@@ -75,13 +111,14 @@ export async function configuredProfiles(e:VaultEnv,t:string){
 
 /** Latest actual check is bound to the current profile revision. A cached
  * token alone never establishes a new successful remote connection. */
-export type V2ConnectionObservation={status:"connected"|"not_connected"|"cached";checkedAt:string;providerCheckedAt?:string;detail:string;source:string;revision:number|null};
+export type V2ConnectionObservation={status:"connected"|"not_connected"|"cached";checkedAt:string;providerCheckedAt?:string;detail:string;source:string;revision:number|null;endpoint?:string};
 export async function v2ConnectionObservations(e:VaultEnv,t:string){
  const profiles=await configuredProfiles(e,t);
  const result:Record<Mode,V2ConnectionObservation|null>={sandbox:null,live:null};
  for(const m of ["sandbox","live"] as const){
   const rows=await all<{after_json:string}>(e,"SELECT after_json FROM erp_audit_logs WHERE action='payments.bkash_v2.connection_test' AND entity_type='bkash_v2_profile' AND entity_id=? AND json_valid(after_json) ORDER BY id DESC LIMIT 20",t+":"+m);
-  const valid=rows.map(row=>JSON.parse(row.after_json) as V2ConnectionObservation).filter(x=>x.revision===profiles[m].updatedAt);
+  const endpoint=m==="live"?(await liveEndpoint(e,t)).baseUrl:undefined;
+  const valid=rows.map(row=>JSON.parse(row.after_json) as V2ConnectionObservation).filter(x=>x.revision===profiles[m].updatedAt&&(m!=="live"||x.endpoint===endpoint));
   const newest=valid[0];
   if(newest?.status==="cached"){
    const lastRemote=valid.find(x=>x.status!=="cached");
