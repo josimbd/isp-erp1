@@ -235,7 +235,11 @@ export async function forwardLegacy(e:SuiteEnv,t:string,r:Pick<Request,"url"|"he
  if(selected)headers.set("Authorization","Bearer "+await openSecret(e,t,selected.node_id,selected.secret_cipher,selected.secret_iv));
  const body=await r.arrayBuffer();if(body.byteLength>16384)return reply(413,"Payload too large");
  let success=false,reason:string|null=null,started=Date.now();
- try{const out=await fetch((selected?.origin??legacy)+path,{method:"POST",headers,body,redirect:"error",signal:AbortSignal.timeout(30000)});success=out.ok;if(!success)reason=out.status===401||out.status===403?"401/403 Invalid Token":out.status===502?"502 Bad Gateway":"HTTP "+out.status;return new Response(out.body,{status:out.status,headers:{...jsonHeaders,"Content-Type":out.headers.get("Content-Type")??"application/json"}});}
+ try{
+  const out=await fetch((selected?.origin??legacy)+path,{method:"POST",headers,body,redirect:"manual",signal:AbortSignal.timeout(30000)});
+  if(out.status>=300&&out.status<400){reason="HTTP "+out.status+" Redirect rejected";await out.body?.cancel();return reply(503,"Forwarding not confirmed; redirect rejected; do not retry payment blindly");}
+  success=out.ok;if(!success)reason=out.status===401||out.status===403?"401/403 Invalid Token":out.status===502?"502 Bad Gateway":"HTTP "+out.status;return new Response(out.body,{status:out.status,headers:{...jsonHeaders,"Content-Type":out.headers.get("Content-Type")??"application/json"}});
+ }
  catch{reason="Upstream timeout or connection failure";return reply(503,"Forwarding not confirmed; do not retry payment blindly");}
  finally{if(selected)await e.DB.prepare("UPDATE payment_suite_proxies SET total_hits=total_hits+1,success_hits=success_hits+?,failed_hits=failed_hits+?,latency_ms=?,last_error=? WHERE tenant_id=? AND node_id=?").bind(success?1:0,success?0:1,Date.now()-started,reason,t,selected.node_id).run();}
 }

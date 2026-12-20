@@ -116,7 +116,13 @@ export async function mutateSuite(e:SuiteEnv,r:Request){
    const p=await db.prepare("SELECT * FROM payment_suite_proxies WHERE tenant_id=? AND node_id=? AND enabled=1").bind(t,text("node_id")).first<ProxySecret>();
    if(!p||!proxyAllowed(e,p.origin))return fail("Enabled, approved proxy required",409);
    const started=Date.now();let error:string|null=null;
-   try{const result=await fetch(p.origin+"/health",{headers:{Authorization:"Bearer "+await openSecret(e,t,p.node_id,p.secret_cipher,p.secret_iv)},redirect:"error",signal:AbortSignal.timeout(5000)});if(!result.ok)error=result.status===401||result.status===403?"401/403 Invalid Token":result.status+" "+(result.status===502?"Bad Gateway":"HTTP failure");await result.body?.cancel();}
+   try{
+    const result=await fetch(p.origin+"/health",{headers:{Authorization:"Bearer "+await openSecret(e,t,p.node_id,p.secret_cipher,p.secret_iv)},redirect:"manual",signal:AbortSignal.timeout(5000)});
+    if(result.status>=300&&result.status<400)error="HTTP "+result.status+" Redirect rejected";
+    else if(!result.ok)error=result.status===401||result.status===403?"401/403 Invalid Token":result.status+" "+(result.status===502?"Bad Gateway":"HTTP failure");
+    else error=null; // A fresh successful check clears any stale connection error.
+    await result.body?.cancel();
+   }
    catch{error=Date.now()-started>=4900?"Connection Timeout >5s":"Connection/TLS failure";}
    await db.prepare("UPDATE payment_suite_proxies SET latency_ms=?,last_error=? WHERE tenant_id=? AND node_id=?").bind(Date.now()-started,error,t,p.node_id).run();
    note=error??"Connection verified";ok=!error;
