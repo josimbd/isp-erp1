@@ -5,11 +5,15 @@ import {registerHooks} from "node:module";
 // Reuse the existing verified tariff-renewal synthetic SQL fixture, with native
 // TS loading. No production network or customer data.
 registerHooks({resolve(spec,ctx,next){
- if(spec==="./auth.server")return {url:"data:text/javascript,export const hasPermission=()=>false;",shortCircuit:true};
+ if(spec==="./auth.server")return {url:"data:text/javascript,export const hasPermission=()=>false;export const getStaffSession=async()=>null;export const isSameOrigin=()=>false;",shortCircuit:true};
+ if(spec==="./client-auth.server")return {url:"data:text/javascript,export const getClientSession=async()=>null;",shortCircuit:true};
+ if(spec==="./payment-settings-access.server")return {url:"data:text/javascript,export const settingsTabAccess=async()=>({mfs:false});",shortCircuit:true};
  if(spec.startsWith("./")&&!/\.(ts|js|mjs)$/.test(spec))return next(spec+".ts",ctx);
  return next(spec,ctx);
 }});
 const {processIncomingPayment}=await import("../app/lib/payment-settlement.server.ts");
+const {callback,recoverBkashV2}=await import("../app/lib/bkash-v2.server.ts");
+const {digest}=await import("../app/lib/bkash-v2-token.server.ts");
 const sql=new DatabaseSync(":memory:");
 function statement(query,bindings=[]){
  const prepared=()=>sql.prepare(query);
@@ -104,6 +108,46 @@ async function pay(invoice,amount,gateway,merchant,tx){
  await assert.rejects(()=>processIncomingPayment(live,incoming));
  assert.equal(v2Expiry(),expected(30));assert.equal(expiry(),expected(90));assert.equal(sql.prepare("SELECT count(*) n FROM payment_settlements WHERE transaction_id='TRX-V2'").get().n,1);
  assert.equal(sql.prepare("SELECT settlement_mode FROM payment_gateway_settlement_modes WHERE gateway='bkash'").get().settlement_mode,"manual");
+ // The earlier direct engine fixture committed its payment; mirror the real bridge post-settlement acknowledgement.
+ sql.exec("UPDATE bkash_v2_transactions SET status='settled' WHERE merchant_invoice_number='order-v2'");
+ // Real callback -> actual engine. Provider HTTPS calls are mocked, not live.
+ sql.exec(fs.readFileSync("migrations/2026-12-20-bkash-v2-credential-controls.sql","utf8"));
+ const runtime={...live,BKASH_V2_BASE_URL:"https://live.example.test/v2/",BKASH_V2_API_HOST:"live.example.test",BKASH_V2_CHECKOUT_HOSTS:"checkout.example.test",BKASH_V2_CALLBACK_ORIGIN:"https://erp.example.test",BKASH_V2_APP_KEY:"fixture-key",BKASH_V2_APP_SECRET:"fixture-secret",BKASH_V2_USERNAME:"fixture-user",BKASH_V2_PASSWORD:"fixture-password",BKASH_V2_TOKEN_ENCRYPTION_KEY:"a".repeat(64),BKASH_V2_AUTH_STYLE:"raw"};
+ let executeCalls=0,queryCalls=0,grantCalls=0,remoteCompleted=false;
+ const proof={paymentId:"PID-V2-CB",merchantInvoiceNumber:"order-v2-cb",amount:"100.00",currency:"BDT",intent:"sale",trxId:"TRX-V2-CB",transactionStatus:"Completed"};
+ globalThis.fetch=async(url,opt)=>{
+  const path=new URL(url).pathname,body=JSON.parse(opt.body);
+  if(path.endsWith("/auth/grant-token")){grantCalls++;return Response.json({id_token:"local-fixture-token",expires_in:3600,statusCode:"0000"});}
+  if(path.endsWith("/payment/execute")){executeCalls++;return Response.json({...proof,paymentId:body.paymentId,merchantInvoiceNumber:"order-v2-direct",trxId:"TRX-V2-DIRECT"});}
+  if(path.endsWith("/query/payment")){queryCalls++;return Response.json(remoteCompleted?proof:{...proof,transactionStatus:"Initiated",trxId:undefined});}
+  throw Error("Unexpected synthetic provider operation");
+ };
+ const signature="fixture-cb-signature",hash=await digest(signature),nonce="cb-order-nonce";
+ sql.exec("INSERT INTO invoices VALUES(5,2,2,100,'unpaid',NULL,NULL),(6,2,2,100,'unpaid',NULL,NULL)");
+ const seed=(order,invoice,pid,key)=>{
+  sql.prepare("INSERT INTO payment_checkout_attempts(internal_order_id,merchant_account_id,gateway,invoice_id,customer_id,amount_minor,currency,environment,status) VALUES(?,3,'bkash',?,2,10000,'BDT','live','draft')").run(order,invoice);
+  sql.prepare("INSERT INTO bkash_v2_transactions(merchant_invoice_number,tenant_id,environment,merchant_account_id,customer_id,invoice_id,payer_reference,amount_minor,payment_id,signature_hash,callback_key,status,created_at_ms,updated_at_ms) VALUES(?,'owner_standalone','live',3,2,?,'fixture',10000,?,?,?,'initiated',?,?)").run(order,invoice,pid,hash,key,Date.now(),Date.now());
+ };
+ const request=(key,pid,status)=>new Request(runtime.BKASH_V2_CALLBACK_ORIGIN+"/api/payments/bkash-v2/callback/"+key+"?"+new URLSearchParams({paymentID:pid,status,signature}));
+ seed("order-v2-cb",5,"PID-V2-CB",nonce);
+ const failed=await callback(runtime,request(nonce,"PID-V2-CB","failure"),"owner_standalone",nonce);
+ assert.match(await failed.text(),/Automatic verification continues/);
+ assert.equal(sql.prepare("SELECT status FROM bkash_v2_transactions WHERE merchant_invoice_number='order-v2-cb'").get().status,"query_pending");
+ assert.equal(sql.prepare("SELECT status FROM invoices WHERE id=5").get().status,"unpaid");
+ assert.equal(executeCalls,0);assert.equal(queryCalls,1);
+ sql.prepare("UPDATE bkash_v2_transactions SET updated_at_ms=? WHERE merchant_invoice_number='order-v2-cb'").run(Date.now()-180000);
+ remoteCompleted=true;await recoverBkashV2(runtime);
+ assert.equal(sql.prepare("SELECT status FROM invoices WHERE id=5").get().status,"paid");assert.equal(v2Expiry(),expected(60));
+ assert.equal(sql.prepare("SELECT status FROM bkash_v2_transactions WHERE merchant_invoice_number='order-v2-cb'").get().status,"settled");
+ seed("order-v2-direct",6,"PID-V2-DIRECT","direct-nonce");
+ const directResponse=await callback(runtime,request("direct-nonce","PID-V2-DIRECT","success"),"owner_standalone","direct-nonce");
+ assert.match(await directResponse.text(),/^Payment verified/);
+ await callback(runtime,request("direct-nonce","PID-V2-DIRECT","success"),"owner_standalone","direct-nonce");
+ assert.equal(sql.prepare("SELECT status FROM invoices WHERE id=6").get().status,"paid");assert.equal(v2Expiry(),expected(90));
+ assert.equal(executeCalls,1);assert.equal(grantCalls,1);
+ assert.equal(sql.prepare("SELECT count(*) n FROM payment_settlements WHERE transaction_id IN ('TRX-V2-CB','TRX-V2-DIRECT') AND status='auto_settled'").get().n,2);
+ assert.equal(sql.prepare("SELECT count(*) n FROM bkash_v2_transactions WHERE environment='live' AND status='cancel_review'").get().n,0);
+ console.log("PASS Live callback: immediate verified auto settlement, uncertain callback remains unpaid, scheduled Query settles without manual approval, no duplicate Execute, no live Review state");
  console.log("PASS V2 live proof, sandbox deny, legacy provider deny, independent V2 auto switch, mismatch deny, one ledger payment and expiry renewal, replay reject; legacy settlement mode unchanged");
 
 })().catch(e=>{console.error(e);process.exitCode=1;});

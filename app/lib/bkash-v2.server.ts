@@ -79,7 +79,7 @@ export async function launchCheckout(e:V2Env,t:string,input:{customerId:number|n
  }else await insert.run();
  const p=await find(e,t,c.mode,id),callbackURL=c.origin+"/api/payments/bkash-v2/callback/"+nonce;
  try{
-  const d=await gateway(e,t,"create",{...(stageOrder?{mode:"0011"}:{}),payerReference:payer,callbackURL,amount:money(amount),currency:"BDT",intent:"sale",merchantInvoiceNumber:id});
+  const d=await gateway(e,t,"create",{mode:"0011",payerReference:payer,callbackURL,amount:money(amount),currency:"BDT",intent:"sale",merchantInvoiceNumber:id});
   reject(e,d);
   const paymentId=ident(d.paymentId),signature=d.signature;
   if(typeof signature!=="string"||!signature||signature.length>512)throw new V2Error("INVALID_CALLBACK_SIGNATURE",502);
@@ -166,12 +166,14 @@ export async function callback(e:V2Env,r:Request,t:string,nonce:string){
    // Execute timeout, HTTP ambiguity, and provider errors all require Query.
    try{await query(e,fresh);}catch{/* scheduled recovery; never repeat Execute */}
   }
- }else if(status!=="success"&&await state(e,p,"cancel_review","initiated")){
-  try{await query(e,await find(e,t,c.mode,p.merchant_invoice_number),true);}catch{/* fenced for review */}
+ }else if(status!=="success"&&await state(e,p,c.mode==="sandbox"?"cancel_review":"query_pending","initiated")){
+  // Live cancellation/failure is not a success proof. Keep the order fenced;
+  // automatic reconciliation uses Query, never a second Execute or manual approval.
+  try{await query(e,await find(e,t,c.mode,p.merchant_invoice_number),c.mode==="sandbox");}catch{/* automatic live recovery; sandbox review stays fenced */}
  }
  const current=await find(e,t,c.mode,p.merchant_invoice_number);
  // No callback parameters, tokens, identifiers, or wallet details in the response page.
- return new Response(current.status==="settled"?"Payment verified. You may close this page.":"Payment is pending verification or review. Do not pay again.",{headers:{"Content-Type":"text/plain; charset=utf-8","Cache-Control":"no-store","Referrer-Policy":"no-referrer"}});
+ return new Response(current.status==="settled"?"Payment verified. You may close this page.":c.mode==="sandbox"?"Payment is pending verification or review. Do not pay again.":"Payment is not yet verified. Automatic verification continues. Do not pay again.",{headers:{"Content-Type":"text/plain; charset=utf-8","Cache-Control":"no-store","Referrer-Policy":"no-referrer"}});
 }
 export async function refundStatus(e:V2Env,p:Tx,f:Refund){
  const d=await gateway(e,p.tenant_id,"refundStatus",{trxId:p.trx_id,...(p.tenant_id===STAGE_TENANT?{paymentId:p.payment_id}:{})});reject(e,d);
@@ -294,7 +296,12 @@ export async function recoverBkashV2(e:V2Env){
  const t=tenant(e);e=await profileEnv(e as VaultEnv,t,await activeMode(e as VaultEnv,t));const c=cfg(e);
  // Bound each cron invocation. Never re-execute or re-refund; only query/status.
  const rows=await all<Tx>(e,"SELECT * FROM bkash_v2_transactions WHERE tenant_id=? AND environment=? AND status IN ('executing','query_pending','verified') AND updated_at_ms<? ORDER BY updated_at_ms LIMIT 1",t,c.mode,clock()-120000);
- for(const p of rows)try{await query(e,p);}catch{await run(e,"UPDATE bkash_v2_transactions SET updated_at_ms=? WHERE merchant_invoice_number=? AND status=?",clock(),p.merchant_invoice_number,p.status);}
+ for(const p of rows){
+  try{await query(e,p);}catch{/* uncertain results stay fenced */}
+  // Rotate an unresolved order after every check (including an Initiated response)
+  // so it cannot starve other pending payments during automatic reconciliation.
+  await run(e,"UPDATE bkash_v2_transactions SET updated_at_ms=? WHERE merchant_invoice_number=? AND status=?",clock(),p.merchant_invoice_number,p.status);
+ }
  const pending=await one<Refund>(e,"SELECT r.* FROM bkash_v2_refunds r JOIN bkash_v2_transactions p ON p.merchant_invoice_number=r.merchant_invoice_number WHERE p.tenant_id=? AND p.environment=? AND r.status IN ('sending','unknown') AND r.updated_at_ms<? ORDER BY r.updated_at_ms LIMIT 1",t,c.mode,clock()-120000);
  if(pending)try{await refundStatus(e,await find(e,t,c.mode,pending.merchant_invoice_number),pending);}catch{await run(e,"UPDATE bkash_v2_refunds SET updated_at_ms=? WHERE approval_id=? AND status IN ('sending','unknown')",clock(),pending.approval_id);}
 }
