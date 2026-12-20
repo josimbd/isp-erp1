@@ -44,6 +44,7 @@ export default [
   route("billing/payment-matching", "routes/payment-matching.tsx"),
   route("payments", "routes/payments-suite.tsx", [
     route("bkash-v2", "routes/settings.payments.bkash-v2.tsx", {id:"payments-bkash-v2"}),
+    route("nagad-sandbox", "routes/settings.payments.nagad-sandbox.tsx", {id:"payments-nagad-sandbox"}),
     route("bkash-paybill-v14", "routes/settings.payments.bkash-paybill-v14.tsx", {id:"payments-bkash-paybill-v14"}),
   ]),
   route("pay/expired", "routes/pay-expired.tsx"),
@@ -55,6 +56,7 @@ export default [
     route("settings/payments/bkash-v2", "routes/settings.payments.bkash-v2.tsx"),
   ]),
   route("api/payments/bkash-v2/*", "routes/api.payments.bkash-v2.ts"),
+  route("api/payments/nagad-sandbox/*", "routes/api.payments.nagad-sandbox.ts"),
   route("client/pay/bkash-v2", "routes/bkash-v2-checkout.tsx"),
   route("api/bkash-paybill-v14/settings", "routes/api.bkash-paybill-v14.settings.ts"),
   route("settings/software-subscription", "routes/settings-software-subscription.tsx"),

@@ -1,0 +1,14 @@
+import assert from "node:assert/strict";
+import {generateKeyPairSync} from "node:crypto";
+import {normalizeNagadKey,sealNagad,openNagad,nagadChallenge} from "../app/lib/nagad-sandbox-crypto.server.ts";
+const merchant=generateKeyPairSync("rsa",{modulusLength:2048});
+const gateway=generateKeyPairSync("rsa",{modulusLength:2048});
+const priv=k=>normalizeNagadKey(k.privateKey.export({type:"pkcs8",format:"der"}).toString("base64"),"PRIVATE");
+const pub=k=>normalizeNagadKey(k.publicKey.export({type:"spki",format:"der"}).toString("base64"),"PUBLIC");
+const random=nagadChallenge();assert.match(random,/^[0-9A-F]{40}$/);
+const fields={paymentReferenceId:"TESTREFERENCE",random};
+const cipher=sealNagad(fields,priv(gateway),pub(merchant));
+assert.deepEqual(openNagad(cipher,priv(merchant),pub(gateway)),fields);
+assert.throws(()=>openNagad(cipher,priv(merchant),pub(merchant)),/authentication failed/);
+assert.throws(()=>normalizeNagadKey("invalid","PRIVATE"));
+console.log("PASS synthetic Nagad RSA encryption, signature and invalid response denial");

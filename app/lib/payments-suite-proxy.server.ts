@@ -1,4 +1,5 @@
 import agentSource from "../../containers/payment-backup/agent.py?raw";
+import nagadSandboxProxySource from "../../containers/payment-backup/nagad_sandbox.py?raw";
 import {digestHex,safeSecretEqual} from "./auth.server";
 import {paymentPortalTenant} from "./payment-tenant-policy.server";
 import {selectedLegacy,proxyAllowed,tunnelProxyAllowed,suiteSettings,type SuiteEnv} from "./payments-suite-policy.server";
@@ -163,6 +164,7 @@ cat > /etc/jupiter-payment-proxy/agent.py <<'JUPITER_AGENT'
 import json, threading, time, hmac, urllib.request, urllib.error, subprocess
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 c=json.load(open('/etc/jupiter-payment-proxy/config.json'))
+${nagadSandboxProxySource}
 class NoRedirect(urllib.request.HTTPRedirectHandler):
  def redirect_request(self,*args,**kwargs): return None
 opener=urllib.request.build_opener(NoRedirect())
@@ -194,11 +196,13 @@ class Handler(BaseHTTPRequestHandler):
   self.send(200 if self.path=='/health' else 404,b'{}')
  def do_POST(self):
   if not self.auth(): return self.send(401,b'{}')
-  if self.path not in ('/api/queryBill','/api/payBill','/api/searchTransaction'): return self.send(404,b'{}')
+  if self.path not in ('/api/queryBill','/api/payBill','/api/searchTransaction','/nagad-sandbox/api'): return self.send(404,b'{}')
   try:
    size=int(self.headers.get('Content-Length','0'))
    if size<1 or size>16384: return self.send(400,b'{}')
    body=self.rfile.read(size)
+   if len(body)!=size: return self.send(400,b'{}')
+   if self.path=='/nagad-sandbox/api': return self.send(*nagad_sandbox_forward(body))
    req=urllib.request.Request(c['upstream']+self.path,data=body,headers={'Content-Type':self.headers.get('Content-Type','application/json')},method='POST')
    try:
     with opener.open(req,timeout=25) as r: self.send(r.status,r.read(65536))
