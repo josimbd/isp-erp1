@@ -1,3 +1,6 @@
+import {suiteSettings,suiteChannelAllowed} from "./payments-suite-policy.server";
+import {forwardLegacy} from "./payments-suite-proxy.server";
+import {digestHex} from "./auth.server";
 import {decryptMerchant, encryptMerchant} from "./payment-merchant-vault.server";
 import {installationTenant} from "./installation-identity.server";
 import {merchantWithinValidity, permitsFeature, permitsGateway, permitsMerchantPortal, readPaymentPolicy, type PaymentPolicyEnv} from "./payment-tenant-policy.server";
@@ -209,6 +212,8 @@ export async function handleBkashPaybillV14(env:V14Env,request:Request){
   const stats=await env.DB.prepare("INSERT INTO bkash_paybill_v14_ingress_rate(tenant_id,bucket,burst_count) VALUES(?,?,1) ON CONFLICT(tenant_id,bucket) DO UPDATE SET burst_count=burst_count+1 WHERE burst_count<120").bind(tenant,bucket).run();
   if(stats.meta.changes!==1)return error("403","Try again shortly",429,{"Retry-After":"60"});
   await env.DB.prepare("DELETE FROM bkash_paybill_v14_ingress_rate WHERE tenant_id=? AND bucket<?").bind(tenant,bucket-60).run();
+  const routeCfg=live?await suiteSettings(env):null;
+  const copy=routeCfg?.routing_enabled?request.clone():null;
   let b:Record<string,string>;
   try{b=await parseV14Body(request,op);}catch{return error("406","Mandatory field missing or malformed",400);}
   if(authFields.some(k=>!b[k]))return error("406","Mandatory field missing",400);
@@ -222,6 +227,7 @@ export async function handleBkashPaybillV14(env:V14Env,request:Request){
   const key=op==="queryBill"?"":await inboundOrderKey(tenant,m.id,b.TrxId);
   if(op==="searchTransaction"){
    if(!live)return notReady();
+   if(copy&&await env.DB.prepare("SELECT 1 FROM paybill_routing_log WHERE tenant_id=? AND trx_ref=? AND destination=\'legacy\'").bind(tenant,b.TrxId.toLowerCase()).first())return forwardLegacy(env,tenant,copy);
    const known=await verifiedReceipt(env,m,b.TrxId,key);
    return known?success(receiptFields(known.receipt,known.paidAt)):error("404","Transaction not found");
   }
@@ -234,7 +240,27 @@ export async function handleBkashPaybillV14(env:V14Env,request:Request){
   if(op==="payBill"&&!b.Amount)return error("406","Amount required",400);
   if(b.Amount&&minor===null)return error("435","Invalid Amount");
   const c=await scopedCustomer(env,m,b.CustomerNo);
+  if(copy){
+   const raw=b.CustomerNo.trim(),known=await env.DB.prepare("SELECT 1 FROM customers WHERE trim(client_code)=? COLLATE NOCASE OR trim(username)=? COLLATE NOCASE OR replace(replace(replace(trim(phone),' ',''),'-',''),'+','') IN (?,?) UNION ALL SELECT 1 FROM legacy_client_codes WHERE client_code=? COLLATE NOCASE LIMIT 1").bind(raw,raw,raw,raw.startsWith("01")?"88"+raw:raw,raw).first();
+   const match=await resolvePaybillCustomerCode(env.DB,raw);
+   const route=(!c&&!known&&!match.matched&&match.reason==="unknown_code")?"legacy":"local";
+   if(op==="queryBill"&&route==="legacy")return forwardLegacy(env,tenant,copy);
+   if(op==="payBill"){
+    const ref=b.TrxId.toLowerCase(),hash=await digestHex(raw+":"+month+":"+b.Amount);
+    const recorded=await env.DB.prepare("INSERT INTO paybill_routing_log(tenant_id,trx_ref,destination,customer_hash,state,created_ms,updated_ms) VALUES(?,?,?,?,'reserved',?,?) ON CONFLICT DO NOTHING").bind(tenant,ref,route,hash,Date.now(),Date.now()).run();
+    const prior=await env.DB.prepare("SELECT destination,customer_hash FROM paybill_routing_log WHERE tenant_id=? AND trx_ref=?").bind(tenant,ref).first<{destination:string;customer_hash:string}>();
+    if(!prior||prior.destination!==route||prior.customer_hash!==hash)return error("435","Routing conflict; review prior payment",409);
+    if(route==="legacy"){
+     if(!recorded.meta.changes)return error("435","Legacy payment already submitted; search transaction",409);
+     await env.DB.prepare("UPDATE paybill_routing_log SET state='sent',updated_ms=? WHERE tenant_id=? AND trx_ref=?").bind(Date.now(),tenant,ref).run();
+     const response=await forwardLegacy(env,tenant,copy);
+     await env.DB.prepare("UPDATE paybill_routing_log SET state=?,updated_ms=? WHERE tenant_id=? AND trx_ref=?").bind(response.ok?"sent":"unknown",Date.now(),tenant,ref).run();
+     return response;
+    }
+   }
+  }
   if(!c)return error("404","Customer not found");
+  if(!await suiteChannelAllowed(env,c.id,"paybill"))return error("403","Payment channel disabled",403);
   if(op==="payBill"){
    if(!live)return notReady(); // Never post sandbox callbacks into any ledger.
    const existing=await verifiedReceipt(env,m,b.TrxId,key);
@@ -281,6 +307,7 @@ export async function handleBkashPaybillV14(env:V14Env,request:Request){
    if(exact)await settleMatchedProviderPayment(env,input);
   }catch{/* Race, manual-mode gate or existing payment: confirm durable readback. */}
   const posted=await verifiedReceipt(env,m,b.TrxId,key);
+  if(copy&&posted)await env.DB.prepare("UPDATE paybill_routing_log SET state=\'completed\',updated_ms=? WHERE tenant_id=? AND trx_ref=? AND destination=\'local\'").bind(Date.now(),tenant,b.TrxId.toLowerCase()).run();
   return posted&&posted.c.id===c.id&&posted.receipt.amount_minor===quote.minor&&posted.receipt.billing_period===quote.invoice.billing_period
    ?success({...receiptFields(posted.receipt,posted.paidAt),ConsumerName:c.name}):await queueReview(env,review,"settlement_not_confirmed");
  }catch{return notReady();}

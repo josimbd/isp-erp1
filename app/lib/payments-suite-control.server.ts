@@ -1,0 +1,114 @@
+import {getStaffSession,hasPermission,isSameOrigin,digestHex,type StaffSession} from "./auth.server";
+import {canViewPaymentSettings,paymentBranchScope,canManageMfs} from "./payment-settings-access.server";
+import {paymentPortalTenant,readPaymentPolicy,permitsGateway,permitsFeature} from "./payment-tenant-policy.server";
+import {encryptMerchant,decryptMerchant} from "./payment-merchant-vault.server";
+import {approvedOrigin,proxyAllowed,suiteSettings,minorAmount,defaults,type SuiteEnv} from "./payments-suite-policy.server";
+
+export type ProxyRow={node_id:string;name:string;origin:string;enabled:number;heartbeat_ms:number|null;exit_ip:string|null;latency_ms:number|null;last_error:string|null;total_hits:number;success_hits:number;failed_hits:number};
+type ProxySecret=ProxyRow&{secret_cipher:string;secret_iv:string};
+type ScopeRow={kind:"branch"|"pop"|"reseller";id:number;name:string;branch_id:number|null;pop_mode:string|null;enabled:number;paybill:number;checkout:number;webhook:number;expired:number};
+export const jsonHeaders={"Cache-Control":"private, no-store","Referrer-Policy":"no-referrer"};
+const fail=(m:string,status=400):never=>{throw new Response(m,{status,headers:jsonHeaders})};
+export function randomToken(){return Array.from(crypto.getRandomValues(new Uint8Array(32)),x=>x.toString(16).padStart(2,"0")).join("");}
+function rootKey(e:SuiteEnv){const k=e.PAYMENT_CREDENTIAL_ENCRYPTION_KEY;if(!k||! /^[a-f0-9]{64}$/i.test(k))return fail("Payment credential vault unavailable",503);return k;}
+export function secretScope(t:string,id:string){return ["payments-suite",0,null,"live",t+":"+id] as const;}
+export async function seal(e:SuiteEnv,t:string,id:string,token:string){return encryptMerchant({token},rootKey(e),secretScope(t,id));}
+export async function openSecret(e:SuiteEnv,t:string,id:string,cipher:string,iv:string){return (await decryptMerchant({provider:"payments-suite",branch_id:0,pop_id:null,environment:"live",account_name:t+":"+id,encrypted_credentials:cipher,encryption_iv:iv},rootKey(e))).token;}
+export async function access(e:SuiteEnv,r:Request,write=false){
+ const a=await getStaffSession(e,r,false,{throwOnError:true});if(!a||!canViewPaymentSettings(a))return fail("Payment permission required",403);
+ const tenant=paymentPortalTenant(e);if(!tenant)return fail("Tenant unavailable",403);
+ const assigned=await paymentBranchScope(e,a),policy=await readPaymentPolicy(e);
+ const manage=canManageMfs(a,tenant,assigned===null,policy);
+ const edit=hasPermission(a,"payment.configure")&&hasPermission(a,"payments.settlement.settings")&&["admin","super_admin"].includes(a.role)&&permitsFeature(policy,"configure_credentials");
+ if(write&&(!edit||!isSameOrigin(r)))return fail("Payment configuration permission required",403);
+ return {a,tenant,assigned,manage,edit,policy};
+}
+const scopeSql=`SELECT 'branch' AS kind,id,name,id AS branch_id,NULL AS pop_mode FROM branches WHERE archived_at IS NULL
+ UNION ALL SELECT 'pop',id,name,branch_id,pop_mode FROM pops WHERE archived_at IS NULL
+ UNION ALL SELECT 'reseller',id,name,NULL,NULL FROM bw_resellers`;
+export async function scopes(e:SuiteEnv,t:string,assigned:Awaited<ReturnType<typeof paymentBranchScope>>){
+ const items=(await e.DB.prepare(`SELECT s.*,COALESCE(p.enabled,0) AS enabled,COALESCE(p.paybill,0) AS paybill,COALESCE(p.checkout,0) AS checkout,COALESCE(p.webhook,0) AS webhook,COALESCE(p.expired,0) AS expired FROM (${scopeSql}) s LEFT JOIN payment_suite_access p ON p.tenant_id=? AND p.scope_kind=s.kind AND p.scope_id=s.id ORDER BY s.kind,s.name,s.id`).bind(t).all<ScopeRow>()).results;
+ return items.filter(s=>assigned===null||s.branch_id!==null&&assigned.some(a=>a.branch_id===s.branch_id&&(a.pop_id===null||s.kind==="pop"&&a.pop_id===s.id)));
+}
+export function statusOf(p:ProxyRow,now=Date.now()){
+ if(!p.enabled)return {online:false,reason:"Disabled"};
+ if(!p.heartbeat_ms||now-p.heartbeat_ms>120000)return {online:false,reason:"Heartbeat missed >2 min"};
+ if(p.last_error)return {online:false,reason:p.last_error};
+ return {online:true,reason:"Heartbeat current"};
+}
+export async function suiteDashboard(e:SuiteEnv,r:Request){
+ const ctx=await access(e,r),s=await suiteSettings(e);
+ const ready=s!==null;
+ const rows=ready?await scopes(e,ctx.tenant,ctx.assigned):[];
+ const proxies=ready&&ctx.manage?(await e.DB.prepare("SELECT node_id,name,origin,enabled,heartbeat_ms,exit_ip,latency_ms,last_error,total_hits,success_hits,failed_hits FROM payment_suite_proxies WHERE tenant_id=? ORDER BY name,node_id").bind(ctx.tenant).all<ProxyRow>()).results:[];
+ const queue=ready&&ctx.manage?(await e.DB.prepare("SELECT trx_id,merchant_id,invoice_id,amount_minor,status,detail,updated_ms FROM payment_suite_webhook_queue WHERE tenant_id=? ORDER BY updated_ms DESC LIMIT 100").bind(ctx.tenant).all<{trx_id:string;merchant_id:number;invoice_id:number;amount_minor:number;status:string;detail:string;updated_ms:number}>()).results:[];
+ const routing=ready&&ctx.manage?(await e.DB.prepare("SELECT trx_ref,destination,state,updated_ms FROM paybill_routing_log WHERE tenant_id=? ORDER BY updated_ms DESC LIMIT 50").bind(ctx.tenant).all<{trx_ref:string;destination:string;state:string;updated_ms:number}>()).results:[];
+ const biz=(await e.DB.prepare("SELECT id,provider,account_name,branch_id,pop_id,environment,status FROM payment_merchant_accounts ORDER BY id DESC LIMIT 100").all<{id:number;provider:string;account_name:string;branch_id:number;pop_id:number|null;environment:string;status:string}>()).results;
+ const merchants=biz.filter(m=>permitsGateway(ctx.policy,m.provider)&&(ctx.assigned===null||ctx.assigned.some(x=>x.branch_id===m.branch_id&&(x.pop_id===null||x.pop_id===m.pop_id))));
+ const {webhook_secret_cipher,webhook_secret_iv,...safe}=s??defaults;
+ return {ready,manage:ctx.manage,edit:ctx.edit,settings:safe,scopes:rows,proxies:proxies.map(p=>({...p,...statusOf(p)})),queue,routing,merchants,webhookSecretReady:!!webhook_secret_cipher&&!!webhook_secret_iv,verifierReady:!!e.PAYMENT_SUITE_MERCHANT_VERIFIER,legacyOrigin:ctx.manage?approvedOrigin(e.PAYMENT_SUITE_LEGACY_ORIGIN):null,origin:new URL(r.url).origin,gateways:{bkash:permitsGateway(ctx.policy,"BKASH_TOKENIZED_CHECKOUT"),paybill:permitsGateway(ctx.policy,"BKASH_PAYBILL"),nagad:permitsGateway(ctx.policy,"nagad"),ssl:permitsGateway(ctx.policy,"sslcommerz")}};
+}
+export async function audit(e:SuiteEnv,a:StaffSession,entity:string,id:string,info:unknown){
+ await e.DB.prepare("INSERT INTO erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,after_json) VALUES(?,'payments.suite.updated','payments',?,?,?)").bind(a.staffId,entity,id,JSON.stringify(info)).run();
+}
+export async function mutateSuite(e:SuiteEnv,r:Request){
+ const ctx=await access(e,r,true),t=ctx.tenant;
+ if(!await suiteSettings(e))return fail("Payments migration required",503);
+ if(Number(r.headers.get("content-length")||0)>32768)return fail("Payload too large",413);
+ const f=await r.formData(),intent=String(f.get("intent")),flag=(name:string)=>f.get(name)==="on"?1:0;
+ const text=(name:string)=>String(f.get(name)??"").trim();
+ const db=e.DB;let note="Saved";let install:string|undefined;
+ if(intent==="scope"){
+  const id=Number(f.get("scope_id")),kind=text("scope_kind");
+  if(!Number.isSafeInteger(id)||id<1||!(await scopes(e,t,ctx.assigned)).some(s=>s.id===id&&s.kind===kind))return fail("Scope unavailable",403);
+  const values=["enabled","paybill","checkout","webhook","expired"].map(flag);
+  await db.prepare("INSERT INTO payment_suite_access(tenant_id,scope_kind,scope_id,enabled,paybill,checkout,webhook,expired) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(tenant_id,scope_kind,scope_id) DO UPDATE SET enabled=excluded.enabled,paybill=excluded.paybill,checkout=excluded.checkout,webhook=excluded.webhook,expired=excluded.expired").bind(t,kind,id,...values).run();
+  await audit(e,ctx.a,"payment_suite_scope",kind+":"+id,{values});
+ }else{
+  if(!ctx.manage)return fail("Installation-wide payment administrator required",403);
+  await db.prepare("INSERT OR IGNORE INTO payment_suite_settings(tenant_id) VALUES(?)").bind(t).run();
+  if(intent==="routing"){
+   if(flag("routing")&&!approvedOrigin(e.PAYMENT_SUITE_LEGACY_ORIGIN))return fail("Approved legacy HTTPS origin not provisioned",409);
+   await db.prepare("UPDATE payment_suite_settings SET routing_enabled=?,updated_at_ms=? WHERE tenant_id=?").bind(flag("routing"),Date.now(),t).run();
+  }else if(intent==="scope_master"){
+   await db.prepare("UPDATE payment_suite_settings SET scope_enabled=?,updated_at_ms=? WHERE tenant_id=?").bind(flag("scope_enabled"),Date.now(),t).run();
+  }else if(intent==="expired"){
+   const min=minorAmount(text("min")),max=minorAmount(text("max")),notice=text("notice");
+   if(min===null||max===null||min>max||notice.length>1000)return fail("Invalid amount limits or notice");
+   await db.prepare("UPDATE payment_suite_settings SET expired_enabled=?,partial_enabled=?,min_minor=?,max_minor=?,notice=?,updated_at_ms=? WHERE tenant_id=?").bind(flag("expired"),flag("partial"),min,max,notice,Date.now(),t).run();
+  }else if(intent==="webhook"){
+   const mode=text("mode"),secret=text("secret");
+   if(!["auto","manual"].includes(mode)||secret&&secret.length<32||secret.length>256)return fail("Invalid mode or minimum 32-character secret");
+   if(secret){const box=await seal(e,t,"webhook",secret);await db.prepare("UPDATE payment_suite_settings SET webhook_secret_cipher=?,webhook_secret_iv=? WHERE tenant_id=?").bind(box.encrypted_credentials,box.encryption_iv,t).run();}
+   const settings=await suiteSettings(e);
+   if(flag("webhook")&&(!settings?.webhook_secret_cipher||!e.PAYMENT_SUITE_MERCHANT_VERIFIER||!permitsFeature(ctx.policy,"paybill_webhook")))return fail("Verified merchant adapter and secret required",409);
+   await db.prepare("UPDATE payment_suite_settings SET webhook_enabled=?,webhook_mode=?,updated_at_ms=? WHERE tenant_id=?").bind(flag("webhook"),mode,Date.now(),t).run();
+  }else if(intent==="proxy_add"){
+   const name=text("name"),origin=text("origin");if(!name||name.length>80||!proxyAllowed(e,origin))return fail("Use an approved public HTTPS proxy origin",400);
+   const id=crypto.randomUUID(),secret=randomToken(),enroll=randomToken(),box=await seal(e,t,id,secret);
+   await db.prepare("INSERT INTO payment_suite_proxies(tenant_id,node_id,name,origin,enabled,secret_cipher,secret_iv,enrollment_hash,enrollment_until) VALUES(?,?,?,?,1,?,?,?,?)").bind(t,id,name,origin,box.encrypted_credentials,box.encryption_iv,await digestHex(enroll),Date.now()+600000).run();
+   install=new URL("/api/proxy-installer/"+id+"?token="+enroll,r.url).href;note="Proxy saved, installer expires in 10 minutes";
+  }else if(intent==="proxy_switch"){
+   await db.prepare("UPDATE payment_suite_proxies SET enabled=? WHERE tenant_id=? AND node_id=?").bind(flag("enabled"),t,text("node_id")).run();
+  }else if(intent==="proxy_route"){
+   const primary=text("primary")||null,secondary=text("secondary")||null;
+   if(primary&&primary===secondary)return fail("Choose different proxies");
+   for(const id of [primary,secondary])if(id&&!await db.prepare("SELECT 1 FROM payment_suite_proxies WHERE tenant_id=? AND node_id=? AND enabled=1").bind(t,id).first())return fail("Enabled proxy required");
+   await db.prepare("UPDATE payment_suite_settings SET primary_proxy=?,secondary_proxy=?,failover_enabled=?,updated_at_ms=? WHERE tenant_id=?").bind(primary,secondary,flag("failover"),Date.now(),t).run();
+  }else if(intent==="proxy_test"){
+   const p=await db.prepare("SELECT * FROM payment_suite_proxies WHERE tenant_id=? AND node_id=? AND enabled=1").bind(t,text("node_id")).first<ProxySecret>();
+   if(!p||!proxyAllowed(e,p.origin))return fail("Enabled, approved proxy required",409);
+   const started=Date.now();let error:string|null=null;
+   try{const result=await fetch(p.origin+"/health",{headers:{Authorization:"Bearer "+await openSecret(e,t,p.node_id,p.secret_cipher,p.secret_iv)},redirect:"error",signal:AbortSignal.timeout(5000)});if(!result.ok)error=result.status===401||result.status===403?"401/403 Invalid Token":result.status+" "+(result.status===502?"Bad Gateway":"HTTP failure");await result.body?.cancel();}
+   catch{error=Date.now()-started>=4900?"Connection Timeout >5s":"Connection/TLS failure";}
+   await db.prepare("UPDATE payment_suite_proxies SET latency_ms=?,last_error=? WHERE tenant_id=? AND node_id=?").bind(Date.now()-started,error,t,p.node_id).run();
+   note=error??"Connection verified";
+  }else if(intent==="webhook_approve"){
+   if(!hasPermission(ctx.a,"payment.approve_settlement")||!permitsFeature(ctx.policy,"manual_approval"))return fail("Settlement approval permission required",403);
+   const {approveWebhook}=await import("./payments-suite-webhook.server");
+   note=await approveWebhook(e,t,text("trx"),ctx.a.staffId);
+  }else return fail("Unknown operation");
+  await audit(e,ctx.a,"payment_suite",intent,{saved:true});
+ }
+ return {ok:true,note,install};
+}

@@ -1,3 +1,4 @@
+import {suiteChannelAllowed,suiteSettings} from "./payments-suite-policy.server";
 import {controlTest,testInvoices,requireTest,TEST_SOURCE,type TestEnv} from "./bkash-v2-erp-test-policy.server";
 import {activeMode,profileEnv,saveCredentials,setMode,type VaultEnv} from "./bkash-v2-vault.server";
 import {stageScope,STAGE_TENANT,type Stage,type StageEnv} from "./bkash-v2-stage-policy.server";
@@ -63,9 +64,12 @@ async function create(e:V2Env,r:Request,t:string,body:Record<string,unknown>){
  }else{
   const client=await getClientSession(e,r,{touch:false,throwOnError:true});if(!client||body.customerCode!==client.clientCode)throw new V2Error("CLIENT_REQUIRED",403);
   customerId=client.customerId;invoiceId=positive(body.invoiceId);
+  if(!await suiteChannelAllowed(e,customerId,"checkout"))throw new V2Error("CHECKOUT_SCOPE_DISABLED",403);
   merchantId=await liveMerchant(e,t,s,customerId,invoiceId);
   const due=await one<{due:number}>(e,"SELECT ROUND((i.amount-COALESCE((SELECT SUM(p.amount+COALESCE(p.discount_amount,0)) FROM payments p WHERE p.invoice_id=i.id AND p.payment_status='completed'),0))*100) AS due FROM invoices i JOIN customers c ON c.id=i.customer_id WHERE i.id=? AND i.customer_id=? AND i.archived_at IS NULL AND c.archived_at IS NULL AND i.status IN ('unpaid','partial','overdue') AND NOT EXISTS(SELECT 1 FROM payments p WHERE p.invoice_id=i.id AND p.payment_status='pending')",invoiceId,customerId);
   if(!due||!Number.isSafeInteger(due.due)||due.due<=0)throw new V2Error("INVOICE_NOT_PAYABLE",409);amount=due.due;
+  const controls=await suiteSettings(e),requested=minor(body.amount);
+  if(controls?.partial_enabled&&requested!==amount){if(!Number.isSafeInteger(requested)||requested<controls.min_minor||requested>controls.max_minor||requested>amount)throw new V2Error("PARTIAL_AMOUNT_OUTSIDE_LIMITS",409);amount=requested;}
  }
  if(minor(body.amount)!==amount)throw new V2Error("INVOICE_AMOUNT_MISMATCH",409);
  return launchCheckout(e,t,{customerId,invoiceId,merchantId,sandboxInvoice,amount});
@@ -77,7 +81,7 @@ export async function launchCheckout(e:V2Env,t:string,input:{customerId:number|n
   if(c.mode!=="sandbox"||t!==STAGE_TENANT||checked.stage_id!==stageOrder.stage.stage_id||!checked.enabled||customerId!==null||invoiceId!==null||merchantId!==null)throw new V2Error("PREVIEW_ONLY",403);
  }else if(t===STAGE_TENANT)throw new V2Error("PREVIEW_ONLY",403);
  if(erpOrder){if(stageOrder||c.mode!=="sandbox"||sandboxInvoice!=="ERP-"+erpOrder.invoiceId)throw new V2Error("ERP_SANDBOX_ONLY",403);await requireTest(e as TestEnv,t);}
- const existing=await one<Tx>(e,"SELECT * FROM bkash_v2_transactions WHERE tenant_id=? AND environment=? AND ((?='sandbox' AND sandbox_invoice=?) OR (?='live' AND invoice_id=? AND customer_id=?)) AND status<>'retryable'",t,c.mode,c.mode,sandboxInvoice,c.mode,invoiceId,customerId);
+ const existing=await one<Tx>(e,"SELECT * FROM bkash_v2_transactions WHERE tenant_id=? AND environment=? AND ((?='sandbox' AND sandbox_invoice=?) OR (?='live' AND invoice_id=? AND customer_id=?)) AND status<>'retryable' AND (environment<>'live' OR status<>'settled')",t,c.mode,c.mode,sandboxInvoice,c.mode,invoiceId,customerId);
  if(existing)return {...display(existing),checkoutUrl:existing.status==="initiated"?existing.checkout_url:null};
  const id=orderId(),nonce=randomKey(),payer=orderId(),now=clock();
  const insert=e.DB.prepare("INSERT INTO bkash_v2_transactions(merchant_invoice_number,tenant_id,environment,merchant_account_id,customer_id,invoice_id,sandbox_invoice,payer_reference,amount_minor,callback_key,status,created_at_ms,updated_at_ms) VALUES(?,?,?,?,?,?,?,?,?,?,'creating',?,?)").bind(id,t,c.mode,merchantId,customerId,invoiceId,sandboxInvoice,payer,amount,nonce,now,now);

@@ -64,7 +64,7 @@ export const meta: MetaFunction = () => [
 ];
 
 import {isInventoryVerifyPath} from "./lib/inventory-public-path";
-const publicShellPath = (path: string) => ["/login", "/forgot-password", "/internet-expired", "/billing/lookup", "/install"].includes(path) || path === "/client" || path.startsWith("/client/") || (path.replace(/\.data$/, "").startsWith("/verify/") || path.replace(/\.data$/, "").startsWith("/inventory/verify/"));
+const publicShellPath = (path: string) => ["/login", "/forgot-password", "/internet-expired", "/pay/expired", "/billing/lookup", "/install"].includes(path) || path === "/client" || path.startsWith("/client/") || (path.replace(/\.data$/, "").startsWith("/verify/") || path.replace(/\.data$/, "").startsWith("/inventory/verify/"));
 
 export async function loader({ context, request }: LoaderFunctionArgs) {
   const readAppearance = (db: D1Database) => db.prepare("SELECT value FROM settings WHERE key=?").bind(appearanceKey).first<{value:string}>().then(row => {
@@ -94,7 +94,7 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
       // Presentation-only failure: retain default menu and auth/RBAC checks.
     }
   }
-  const brand=uiSnapshot&&!['/internet-expired','/billing/lookup'].includes(pathname)?{...uiSnapshot.config.branding,address:"",helpline:"",publicTheme:uiSnapshot.config.theme}:null;
+  const brand=uiSnapshot&&!['/internet-expired','/pay/expired','/billing/lookup'].includes(pathname)?{...uiSnapshot.config.branding,address:"",helpline:"",publicTheme:uiSnapshot.config.theme}:null;
   if (publicShellPath(pathname) || pathname === "/api/login" || pathname === "/api/bootstrap-admin") {
     const studio = publicShellPath(pathname) ? (await readAppearance(runtime.DB))?.studio : null;
     // Public presentation shares only design tokens, never staff preferences or navigation grants.
@@ -600,7 +600,7 @@ export default function App() {
           {publishedMenu?<PublishedMenu items={workspace.sidebar} lang={uiLanguage} activeRouteKey={masterActive?"settings-master":undefined}/>:navGroups.map((group) => (
             <section className="j-nav-group" key={group.title}>
               <div className="j-nav-label">{t(group.title)}</div>
-              {group.items.filter(item=>(item.to==="/network"||hardwareVisible(item.to)||(item.to==="/support"&&showNocLink))&&(item.to!=="/modules/sms"||smsEnabled)&&(item.to!=="/settings/payments"||sessionPermissions.includes("*")||sessionPermissions.includes("payments.settlement.view"))).filter(item=>item.label!=="HR & Payroll"
+              {group.items.filter(item=>(item.to==="/network"||hardwareVisible(item.to)||(item.to==="/support"&&showNocLink))&&(item.to!=="/modules/sms"||smsEnabled)&&(!["/settings/payments","/payments"].includes(item.to)||sessionPermissions.includes("*")||(sessionPermissions.includes("payment.view")&&(sessionPermissions.includes("payments.settlement.view")||sessionPermissions.includes("payments.settlement.settings"))))).filter(item=>item.label!=="HR & Payroll"
                       ||sessionRole==="admin"||sessionRole==="super_admin"
                       ||sessionPermissions.includes("hrm.view")
                       ||sessionPermissions.includes("hrm.attendance.self")).map((item) => item.to === "/modules/settings" && workspace.master

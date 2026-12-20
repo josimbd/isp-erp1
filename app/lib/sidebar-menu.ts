@@ -195,3 +195,12 @@ export function menuAliases(
     [...aliases].map(([route, keys]) => [route, [...keys]]),
   );
 }
+
+/** Promote existing payment navigation without resurrecting a saved OFF or duplicating it in Settings. */
+export function paymentsSuiteMenu(items:UiNavItem[],defaults:UiNavItem[]):UiNavItem[]{
+ const seed=defaults.find(x=>x.routeKey==="payments");if(!seed)return items;
+ const seedLabel=seed.label;
+ const source=canonicalMenu(items);let saved:UiNavItem|undefined;
+ function strip(nodes:UiNavItem[],visible=true):UiNavItem[]{return nodes.flatMap(n=>{const v=visible&&n.visible;if(n.routeKey==="payments"||n.routeKey==="settings-payments"){if(!saved||n.routeKey==="payments")saved={...n,routeKey:"payments",label:n.routeKey==="settings-payments"&&n.label.en==="Payment Gateways"?seedLabel:n.label,visible:v,children:[]};return strip(n.children,v);}return [{...n,children:strip(n.children,v)}];});}
+ const result=strip(source);if(saved)result.push(saved);else result.push({...seed,visible:false,children:[]});return result;
+}
