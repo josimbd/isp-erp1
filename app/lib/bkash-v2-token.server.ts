@@ -74,6 +74,11 @@ export async function postV2(e:V2Env,tenant:string,op:Operation,payload:Record<s
   evidence={...sanitized(d),...(!providerOK(d)?providerError(e,d):{})};
   if(!r.ok&&providerOK(d))throw new V2Error("GATEWAY_HTTP_ERROR",502);
   return d;
+ }catch(x){
+  if(x instanceof V2Error)throw x;
+  const detail=providerError(e,{externalCode:controller.signal.aborted?"V2_TIMEOUT":"V2_TRANSPORT_ERROR",errorMessageEn:x instanceof Error?x.name+": "+x.message:"No valid HTTPS response"});
+  evidence={...evidence,...detail};
+  throw new V2Error(detail.externalCode,502,detail);
  }finally{
   clearTimeout(timer);
   if(c.mode==="sandbox"&&e.BKASH_V2_EVIDENCE==="true"){

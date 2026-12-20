@@ -94,6 +94,7 @@ export default {async fetch(r:Request,base:StageEnv):Promise<Response>{
    if(!row)throw new V2Error("VERIFIED_RECEIPT_NOT_FOUND",404);return json({sandbox:true,receipt:row});
   }
   const e=await profileEnv(base,STAGE_TENANT,"sandbox");cfg(e);
+  if(op==="transport"){const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),30000);try{const response=await fetch(cfg(e).base+"/auth/grant-token",{method:"HEAD",redirect:"manual",signal:controller.signal});return json({httpsReachable:true,httpStatus:response.status,note:"HEAD only, no Grant POST or credentials"});}catch(x){return json({httpsReachable:false,...providerError(e,{externalCode:"V2_TRANSPORT_ERROR",errorMessageEn:x instanceof Error?x.name+": "+x.message:"Connection failed"})},502);}finally{clearTimeout(timer);}}
   if(op==="connection"){await getV2Token(e,STAGE_TENANT);return json({connected:true,token:"cached or freshly verified; not exposed"});}
   if(op==="create"){
    if(!stage.enabled||b.customerCode!=="TEST-001")throw new V2Error("TEST_001_OR_MASTER_OFF",403);
