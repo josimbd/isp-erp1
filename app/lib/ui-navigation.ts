@@ -132,6 +132,7 @@ export const navGroups: { title: string; items: NavItem[] }[] = [
       {to:"/settings/invoice-brand",catalogIndex:2,label:"Invoice settings"},
       {to:"/settings/billing-grace",catalogIndex:3,label:"Default grace period"},
       {to:"/settings/software-subscription",catalogIndex:4,label:"Software Subscription"},
+      {to:"/settings/payments",catalogIndex:5,label:"Payment Gateways"},
       {to:"/settings/automatic-activity",catalogIndex:6,label:"Automatic Activity"},
       {to:"/modules/configuration",catalogIndex:7,label:"Configuration",children:[
         {to:"/configuration/zone",label:"Zone"},
