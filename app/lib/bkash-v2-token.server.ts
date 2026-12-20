@@ -27,7 +27,7 @@ export function cfg(e:V2Env){
  const mode=e.BKASH_V2_ENVIRONMENT;
  if(mode!=="sandbox"&&mode!=="live")throw new V2Error("V2_MODE_NOT_CONFIGURED",503);
  if(e.BKASH_V2_ENABLED!=="true")throw new V2Error("V2_DISABLED",503);
- if(mode==="live"&&(e.BKASH_V2_LIVE_APPROVED!=="explicit-v2"||e.BKASH_V2_EVIDENCE==="true"))throw new V2Error("V2_LIVE_LOCKED",403);
+ if(mode==="live"&&e.BKASH_V2_EVIDENCE==="true")throw new V2Error("LIVE_SANDBOX_EVIDENCE_MISMATCH",403);
  const base=url(e.BKASH_V2_BASE_URL);
  if(base.hostname!==required(e.BKASH_V2_API_HOST)||(mode==="sandbox")!==base.hostname.includes("sandbox"))throw new V2Error("V2_API_HOST_MISMATCH",503);
  if(base.pathname.replace(/\/$/,"")==="/v2")base.pathname="/v2/tokenized-checkout";
@@ -133,6 +133,6 @@ export async function gateway(e:V2Env,tenant:string,op:Exclude<Operation,"grant"
 export function checkoutUrl(e:V2Env,value:unknown){
  if(typeof value!=="string")throw new V2Error("MISSING_CHECKOUT_URL",502);
  const u=new URL(value),c=cfg(e);
- if(u.protocol!=="https:"||u.username||u.password||u.port||!c.checkoutHosts.includes(u.hostname)||(c.mode==="sandbox")!==u.hostname.includes("sandbox"))throw new V2Error("UNTRUSTED_CHECKOUT_URL",502);
+ if(u.protocol!=="https:"||u.username||u.password||u.port||!c.checkoutHosts.some(h=>h===u.hostname||(c.mode==="live"&&(h==="*.bka.sh"||h==="*.bkash.com")&&u.hostname.endsWith(h.slice(1))&&u.hostname!==h.slice(2)))||(c.mode==="sandbox")!==u.hostname.includes("sandbox"))throw new V2Error("UNTRUSTED_CHECKOUT_URL",502);
  return u.href;
 }

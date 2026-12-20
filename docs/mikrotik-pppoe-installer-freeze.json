@@ -567,6 +567,30 @@
         }
       ],
       "acceptance_evidence": "Candidate uses separate root credential, one release command and verify metadata; canonical QA and deployment receipts remain mandatory."
+    },
+    {
+      "id": "owner-20261221-bkash-v2-runtime-ui-control",
+      "status": "approved-pending-live-confirmation",
+      "owner_approval": "2026-12-21 Asia/Dhaka: explicit approval for payment-settlement.server.ts V2-only runtime guard, separate verified Production endpoint configuration and exact candidate hash exception.",
+      "reason": "Replace hard-coded V2 operator activation flag with isolated Live profile and existing verified-order, merchant scope, settlement-policy and provider-server proof fences. Sandbox evidence cannot be used for Live settlement. Preserve all other paths and historic baseline.",
+      "previous_baseline": "aa455bc0aea7b1e8ca0b7c8d1c70c55ab7ebfcb2",
+      "affected_boundaries": [
+        "phase1-additional-v2-runtime-ui-control"
+      ],
+      "affected_files": [
+        "app/lib/payment-settlement.server.ts",
+        "docs/mikrotik-pppoe-installer-freeze.json",
+        "scripts/test-phase1-api-baseline.mjs"
+      ],
+      "approved_changes": [
+        {
+          "path": "app/lib/payment-settlement.server.ts",
+          "baseline_sha256": "e56cce4fbd5cc6e78315650dac16be3af4955f1077f3dcbf72b9eecd8b5002cc",
+          "previous_candidate_sha256": "454c12b9d3038f2148675d008958ab92eb8bf34cb10ea1d728c31350e1bae932",
+          "candidate_sha256": "c70d488f55fa270e2e9e44c81eff70f6e5edf97d29b7b3e6bee256a001c772a9"
+        }
+      ],
+      "acceptance_evidence": "Synthetic live bridge, legacy bKash/Nagad settlement, Sandbox/evidence denial, independent auto settlement, provider mismatch/replay denial and encrypted credential save/reveal tests passed. Real provider and deployment verification pending."
     }
   ],
   "protected": [

@@ -96,9 +96,10 @@ async function pay(invoice,amount,gateway,merchant,tx){
  INSERT INTO payment_checkout_attempts(internal_order_id,merchant_account_id,gateway,invoice_id,customer_id,amount_minor,currency,environment,provider_transaction_id,status,verified_at) VALUES('order-v2',3,'bkash',4,2,10000,'BDT','live','TRX-V2','verified',CURRENT_TIMESTAMP);
  INSERT INTO bkash_v2_settings(tenant_id,environment,enabled,auto_settle,merchant_account_id,updated_at_ms) VALUES('owner_standalone','live',1,1,3,0);
  INSERT INTO bkash_v2_transactions(merchant_invoice_number,tenant_id,environment,merchant_account_id,customer_id,invoice_id,payer_reference,amount_minor,callback_key,status,trx_id,created_at_ms,updated_at_ms) VALUES('order-v2','owner_standalone','live',3,2,4,'random',10000,'nonce','verified','TRX-V2',0,0);`);
- const live={DB:db,PAYMENT_POLICY_MODE:"owner_standalone",BKASH_V2_ENVIRONMENT:"live",BKASH_V2_ENABLED:"true",BKASH_V2_LIVE_APPROVED:"explicit-v2",BKASH_V2_MERCHANT_ACCOUNT_ID:"3"};
+ const live={DB:db,PAYMENT_POLICY_MODE:"owner_standalone",BKASH_V2_ENVIRONMENT:"live",BKASH_V2_ENABLED:"true",BKASH_V2_MERCHANT_ACCOUNT_ID:"3"};
  const incoming={gateway:"bkash",invoiceId:4,customerId:2,amount:100,transactionId:"TRX-V2",verificationSource:"provider-server-verify:bkash-v2",verifiedByServer:true,currency:"BDT",internalOrderId:"order-v2",checkoutProvider:"BKASH_TOKENIZED_CHECKOUT"};
  await assert.rejects(()=>processIncomingPayment({...live,BKASH_V2_ENVIRONMENT:"sandbox"},incoming));
+ await assert.rejects(()=>processIncomingPayment({...live,BKASH_V2_EVIDENCE:"true"},incoming));
  await assert.rejects(()=>processIncomingPayment(live,{...incoming,checkoutProvider:undefined}));
  sql.exec("UPDATE bkash_v2_settings SET auto_settle=0");
  await assert.rejects(()=>processIncomingPayment(live,incoming));
@@ -118,6 +119,7 @@ async function pay(invoice,amount,gateway,merchant,tx){
  sql.exec("UPDATE bkash_v2_transactions SET status='settled' WHERE merchant_invoice_number='order-v2'");
  // Real callback -> actual engine. Provider HTTPS calls are mocked, not live.
  sql.exec(fs.readFileSync("migrations/2026-12-20-bkash-v2-credential-controls.sql","utf8"));
+ sql.exec("CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT,updated_at TEXT)");
  const runtime={...live,BKASH_V2_BASE_URL:"https://live.example.test/v2/",BKASH_V2_API_HOST:"live.example.test",BKASH_V2_CHECKOUT_HOSTS:"checkout.example.test",BKASH_V2_CALLBACK_ORIGIN:"https://erp.example.test",BKASH_V2_APP_KEY:"fixture-key",BKASH_V2_APP_SECRET:"fixture-secret",BKASH_V2_USERNAME:"fixture-user",BKASH_V2_PASSWORD:"fixture-password",BKASH_V2_TOKEN_ENCRYPTION_KEY:"a".repeat(64),BKASH_V2_AUTH_STYLE:"raw"};
  let executeCalls=0,queryCalls=0,grantCalls=0,remoteCompleted=false;
  const proof={paymentId:"PID-V2-CB",merchantInvoiceNumber:"order-v2-cb",amount:"100.00",currency:"BDT",intent:"sale",trxId:"TRX-V2-CB",transactionStatus:"Completed"};

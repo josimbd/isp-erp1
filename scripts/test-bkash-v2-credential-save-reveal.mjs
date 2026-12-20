@@ -12,13 +12,13 @@ const stub={
  "payment-tenant-policy.server":'export const paymentPortalTenant=()=>"fixture"; export const readPaymentPolicy=async()=>new Set(); export const permitsFeature=()=>true; export const permitsGateway=()=>true; export const permitsMerchantPortal=async()=>false;',
  "payment-settlement.server":'export const getPaymentSettlementScope=async()=>{throw Error("unexpected settlement")}; export const merchantReceivesCustomer=async()=>false; export const permitsV2OrdinaryInvoice=async()=>false; export const processIncomingPayment=async()=>{throw Error("unexpected settlement")};'
 };
-registerHooks({resolve(s,c,n){const m=/^\.\/(.+)$/.exec(s);if(m&&stub[m[1]])return {url:"data:text/javascript,"+encodeURIComponent(stub[m[1]]),shortCircuit:true};if(m&&["bkash-v2-token.server","bkash-v2-stage-policy.server","bkash-v2-erp-test-policy.server","bkash-v2-vault.server","payments-suite-policy.server"].includes(m[1]))return n(s+".ts",c);return n(s,c);}});
+registerHooks({resolve(s,c,n){const m=/^\.\/(.+)$/.exec(s);if(m&&stub[m[1]])return {url:"data:text/javascript,"+encodeURIComponent(stub[m[1]]),shortCircuit:true};if(m&&["bkash-v2-token.server","bkash-v2-stage-policy.server","bkash-v2-erp-test-policy.server","bkash-v2-vault.server","payments-suite-policy.server","payment-merchant-vault.server"].includes(m[1]))return n(s+".ts",c);return n(s,c);}});
 const {handleBkashV2Request}=await import("../app/lib/bkash-v2.server.ts");
 const db=new DatabaseSync(":memory:");
-db.exec("CREATE TABLE customers(id INTEGER PRIMARY KEY); CREATE TABLE invoices(id INTEGER PRIMARY KEY); CREATE TABLE payment_merchant_accounts(id INTEGER PRIMARY KEY); CREATE TABLE staff(id INTEGER PRIMARY KEY,is_active); INSERT INTO staff VALUES(1,1); CREATE TABLE staff_auth(staff_id,password_hash,password_salt,iterations); INSERT INTO staff_auth VALUES(1,'fixture-hash','fixture-salt',1); CREATE TABLE hrm_staff_account_controls(staff_id,login_enabled); CREATE TABLE erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,after_json);");
+db.exec("CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT,updated_at TEXT); CREATE TABLE customers(id INTEGER PRIMARY KEY); CREATE TABLE invoices(id INTEGER PRIMARY KEY); CREATE TABLE payment_merchant_accounts(id INTEGER PRIMARY KEY,provider,account_name,branch_id,pop_id,environment,status,activation_at_ms,expiry_at_ms,encrypted_credentials,encryption_iv,updated_by,updated_at); CREATE TABLE staff(id INTEGER PRIMARY KEY,is_active); INSERT INTO staff VALUES(1,1); CREATE TABLE staff_auth(staff_id,password_hash,password_salt,iterations); INSERT INTO staff_auth VALUES(1,'fixture-hash','fixture-salt',1); CREATE TABLE hrm_staff_account_controls(staff_id,login_enabled); CREATE TABLE erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,after_json);");
 for(const f of ["2026-12-20-bkash-tokenized-v2.sql","2026-12-20-bkash-v2-credential-controls.sql"])db.exec(readFileSync(new URL("../migrations/"+f,import.meta.url),"utf8"));
 const DB={prepare(sql){return {bind(...args){return {async first(){return db.prepare(sql).get(...args)??null;},async all(){return {results:db.prepare(sql).all(...args)};},async run(){return {success:true,meta:db.prepare(sql).run(...args)};}};}};},async batch(stmts){db.exec("BEGIN");try{const x=[];for(const s of stmts)x.push(await s.run());db.exec("COMMIT");return x;}catch(e){db.exec("ROLLBACK");throw e;}}};
-const kv=new Map(),e={DB,CACHE:{get:async k=>kv.get(k)??null,put:async(k,v)=>kv.set(k,v),delete:async k=>kv.delete(k)},BKASH_V2_ENVIRONMENT:"sandbox",BKASH_V2_ENABLED:"true",BKASH_V2_CREDENTIAL_VAULT_KEY:"a".repeat(64)};
+const kv=new Map(),e={DB,CACHE:{get:async k=>kv.get(k)??null,put:async(k,v)=>kv.set(k,v),delete:async k=>kv.delete(k)},BKASH_V2_ENVIRONMENT:"sandbox",BKASH_V2_ENABLED:"true",BKASH_V2_CREDENTIAL_VAULT_KEY:"a".repeat(64),BKASH_V2_TOKEN_ENCRYPTION_KEY:"b".repeat(64),PAYMENT_CREDENTIAL_ENCRYPTION_KEY:"c".repeat(64),BKASH_V2_CALLBACK_ORIGIN:"https://erp.example.test"};
 globalThis.fetch=async()=>{throw Error("unexpected provider network call");};
 async function api(op,body,user="owner",origin="https://erp.example.test"){const r=await handleBkashV2Request(e,new Request("https://erp.example.test/api/payments/bkash-v2/"+op,{method:"POST",headers:{Origin:origin,"x-test-user":user,"Content-Type":"application/json"},body:JSON.stringify(body)}));return {status:r.status,headers:r.headers,data:await r.json()};}
 const values={appKey:"fixture-app-key",appSecret:"fixture-app-secret",username:"fixture-user",password:"fixture-password"};
@@ -37,3 +37,26 @@ assert.equal(JSON.stringify(db.prepare("SELECT * FROM erp_audit_logs").all()).in
 assert.equal(JSON.stringify(db.prepare("SELECT * FROM erp_audit_logs").all()).includes("fixture-owner-password"),false);
 assert.equal(db.prepare("SELECT count(*) n FROM bkash_v2_mode_control").get().n,0);
 console.log("PASS encrypted save before endpoint configuration, separate profiles, exact readback, unauthorized/cross-origin/wrong-password reveal rejection, authorized no-store reveal and secret-free audit; no activation or provider calls.");
+
+// Live verification is explicitly owner-driven, with matching encrypted merchant
+// scope. A wrong branch merchant context cannot be activated by another valid token.
+const {encryptMerchant}=await import("../app/lib/payment-merchant-vault.server.ts");
+const provider="BKASH_TOKENIZED_CHECKOUT",name="Fixture account",scope=[provider,1,null,"live",name];
+const merchantValues={apiKey:values.appKey,apiSecret:values.appSecret,apiUsername:values.username,apiPassword:values.password};
+const mismatch=await encryptMerchant({...merchantValues,apiKey:"other-merchant"},e.PAYMENT_CREDENTIAL_ENCRYPTION_KEY,scope);
+const exact=await encryptMerchant(merchantValues,e.PAYMENT_CREDENTIAL_ENCRYPTION_KEY,scope);
+for(const [id,record] of [[1,mismatch],[2,exact]])db.prepare("INSERT INTO payment_merchant_accounts(id,provider,account_name,branch_id,pop_id,environment,status,activation_at_ms,expiry_at_ms,encrypted_credentials,encryption_iv) VALUES(?,?,?,1,NULL,'live','draft',0,NULL,?,?)").run(id,provider,name,record.encrypted_credentials,record.encryption_iv);
+let calls=0;globalThis.fetch=async(url)=>{calls++;assert.equal(new URL(url).hostname,"tokenized.pay.bka.sh");return Response.json({statusCode:"0000",id_token:"fixture-live-token",refresh_token:"fixture-refresh",expires_in:3600});};
+assert.equal((await api("verify-live-merchant",{merchantAccountId:1})).status,409);assert.equal(calls,0);
+assert.equal((await api("verify-live-merchant",{merchantAccountId:2})).data.status,"verified");assert.equal(calls,1);
+assert.equal(db.prepare("SELECT status FROM payment_merchant_accounts WHERE id=1").get().status,"draft");
+assert.equal(db.prepare("SELECT status FROM payment_merchant_accounts WHERE id=2").get().status,"verified");
+assert.equal(db.prepare("SELECT count(*) n FROM bkash_v2_mode_control").get().n,0);
+assert.equal((await api("mode",{environment:"live"})).data.enabled,false);
+assert.equal((await api("settings",{enabled:true,confirmation:"APPROVE V2 LIVE",merchantAccountId:1})).status,403);
+assert.equal((await api("settings",{enabled:true,confirmation:"APPROVE V2 LIVE",merchantAccountId:2})).data.enabled,true);assert.equal(calls,1);
+assert.equal((await api("production-endpoint",{baseUrl:"https://other.pay.bka.sh/v2/"})).status,409);
+assert.equal((await api("settings",{enabled:false})).data.enabled,false);
+assert.equal((await api("production-endpoint",{baseUrl:"https://other.pay.bka.sh/v2/"})).status,409); // don't reset token-rate window
+assert.equal((await api("mode",{environment:"sandbox"})).data.enabled,false);
+console.log("PASS owner-selected Live mode, matching encrypted merchant verification, actual mock token check, no implicit activation, safe endpoint change and token budget.");
