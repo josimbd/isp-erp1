@@ -1,22 +1,37 @@
 import {testState,testRuntime,type TestEnv} from "../lib/bkash-v2-erp-test-policy.server";
 import {activeMode,configuredProfiles,type VaultEnv} from "../lib/bkash-v2-vault.server";
 import {useEffect,useRef,useState} from "react";
-import {data,useLoaderData,type LoaderFunctionArgs} from "react-router";
+import {data,useFetcher,useLoaderData,useRevalidator,type LoaderFunctionArgs} from "react-router";
 import {getStaffSession} from "../lib/auth.server";
 import {settingsTabAccess} from "../lib/payment-settings-access.server";
 import {paymentPortalTenant} from "../lib/payment-tenant-policy.server";
-import {one} from "../lib/bkash-v2-token.server";
+import {all,one} from "../lib/bkash-v2-token.server";
 
+type HistoryRun={merchant_invoice_number:string;sandbox_invoice:string;amount_minor:number;status:string;trx_id:string|null;created_at_ms:number};
+type ArchiveRecord={kind:"transaction"|"api_log";source_ref:string;record_json:string;created_at_ms:number};
+type HistoryLog={id:number;operation:string;request_json:string;response_json:string;http_status:number|null;duration_ms:number;created_at_ms:number};
+const pageSize=20;
+function pageOffset(value:string|null){const n=Number(value??0);return Number.isSafeInteger(n)&&n>=0&&n<=1000000?n:0;}
+async function storedSandboxHistory(e:VaultEnv,t:string,request:Request){
+ const q=new URL(request.url).searchParams,runOffset=pageOffset(q.get("runs")),logOffset=pageOffset(q.get("logs"));
+ const [runs,logs]=await Promise.all([
+  all<HistoryRun>(e,"SELECT merchant_invoice_number,sandbox_invoice,amount_minor,status,trx_id,created_at_ms FROM bkash_v2_transactions WHERE tenant_id=? AND environment='sandbox' AND sandbox_invoice LIKE 'S3-%' AND customer_id IS NULL AND invoice_id IS NULL AND merchant_account_id IS NULL ORDER BY created_at_ms DESC,merchant_invoice_number DESC LIMIT ? OFFSET ?",t,pageSize+1,runOffset),
+  all<HistoryLog>(e,"SELECT id,operation,request_json,response_json,http_status,duration_ms,created_at_ms FROM bkash_v2_api_logs WHERE tenant_id=? AND environment='sandbox' ORDER BY id DESC LIMIT ? OFFSET ?",t,pageSize+1,logOffset)
+ ]);
+ return {runs:runs.slice(0,pageSize),logs:logs.slice(0,pageSize),runOffset,logOffset,moreRuns:runs.length>pageSize,moreLogs:logs.length>pageSize};
+}
 export async function loader({request,context}:LoaderFunctionArgs){
  const e=context.cloudflare.env as (VaultEnv & {BKASH_V2_TEST001_URL?:string}),s=await getStaffSession(e,request);
  if(!s||!(await settingsTabAccess(e,s)).mfs)throw new Response("Forbidden",{status:403});
  const tenant=paymentPortalTenant(e);
  let environment:string=e.BKASH_V2_ENVIRONMENT??"unconfigured",enabled=false,migrated=false,profiles={sandbox:{configured:false,updatedAt:null as number|null},live:{configured:false,updatedAt:null as number|null}};
  try{if(!tenant)throw Error();environment=await activeMode(e,tenant);const row=await one<{enabled:number}>(e,"SELECT enabled FROM bkash_v2_settings WHERE tenant_id=? AND environment=?",tenant,environment);const master=await one<{enabled:number}>(e,"SELECT enabled FROM bkash_v2_mode_control WHERE tenant_id=?",tenant);enabled=(master?.enabled??row?.enabled)===1;const cfg=await configuredProfiles(e,tenant);profiles={sandbox:cfg.sandbox,live:cfg.live};migrated=true;}catch{/* no migration applied */}
+ const history=tenant&&environment==="sandbox"?await storedSandboxHistory(e,tenant,request).catch(()=>null):null;
+ const archive=tenant&&environment==="sandbox"?await all<ArchiveRecord>(e,"SELECT kind,source_ref,record_json,created_at_ms FROM bkash_v2_sandbox_history_archive WHERE tenant_id=? AND source='preview_sandbox' ORDER BY kind DESC,created_at_ms DESC,source_ref LIMIT 100",tenant).catch(()=>null):null;
  const scopeEnv={...e,BKASH_V2_ENVIRONMENT:environment} as TestEnv;
  const erpTestAllowed=!!tenant&&testRuntime(scopeEnv,tenant)&&(s.role==="admin"||s.role==="super_admin");
  const erpTest=erpTestAllowed?await testState(scopeEnv,tenant!).catch(()=>({enabled:false,count:0,approved:false})):{enabled:false,count:0,approved:false};
- return data({environment,enabled,migrated,profiles,erpTestAllowed,erpTest,liveApproved:e.BKASH_V2_ENVIRONMENT==="live"&&e.BKASH_V2_LIVE_APPROVED==="explicit-v2",runtimeEnabled:e.BKASH_V2_ENABLED==="true",vaultReady:!!e.BKASH_V2_CREDENTIAL_VAULT_KEY},{headers:{"Cache-Control":"private, no-store"}});
+ return data({environment,enabled,migrated,profiles,history,archive,erpTestAllowed,erpTest,liveApproved:e.BKASH_V2_ENVIRONMENT==="live"&&e.BKASH_V2_LIVE_APPROVED==="explicit-v2",runtimeEnabled:e.BKASH_V2_ENABLED==="true",vaultReady:!!e.BKASH_V2_CREDENTIAL_VAULT_KEY},{headers:{"Cache-Control":"private, no-store"}});
 }
 type Demo={invoiceId:string;customerCode:string;amount:string};
 type InvoiceRow={id:number;invoice_number:string;due:number};
@@ -28,6 +43,11 @@ function invoiceRow(value:unknown):value is InvoiceRow{
 export default function BkashV2Settings(){
  const cfg=useLoaderData<typeof loader>(),[enabled,setEnabled]=useState(cfg.enabled),[busy,setBusy]=useState(false),[amount,setAmount]=useState("10.00"),[demo,setDemo]=useState<Demo|null>(null),[order,setOrder]=useState(""),[trx,setTrx]=useState(""),[refundAmount,setRefundAmount]=useState("1.00"),[approvalId,setApprovalId]=useState(""),[output,setOutput]=useState(""),[checkout,setCheckout]=useState(""),[error,setError]=useState("");
  const sandbox=cfg.environment==="sandbox";
+ const historyFetcher=useFetcher<typeof loader>(),revalidator=useRevalidator();
+ const history=historyFetcher.data?historyFetcher.data.history:cfg.history;
+ function loadHistory(runs:number,logs:number){void historyFetcher.load("/payments/bkash-v2?"+new URLSearchParams({runs:String(runs),logs:String(logs)}));}
+ const historyBusy=historyFetcher.state!=="idle";
+
  const [erpTest,setErpTest]=useState(cfg.erpTest),[customerCode,setCustomerCode]=useState(""),[invoiceRows,setInvoiceRows]=useState<InvoiceRow[]>([]),[invoiceId,setInvoiceId]=useState("");
  const selected=invoiceRows.find(i=>String(i.id)===invoiceId);
  const canTest=sandbox&&enabled&&erpTest.enabled&&cfg.erpTestAllowed;
@@ -58,7 +78,7 @@ export default function BkashV2Settings(){
     setS3Status("S-3 evidence ready. Refund status: "+String(result.refundStatus??"unknown")+". Check operation coverage before emailing.");
     try{await navigator.clipboard.writeText(json);setS3Status(v=>v+" JSON copied.");}catch{setS3Status(v=>v+" Use Copy JSON below.");}
    }
-  }catch{s3Popup.current?.close();s3Popup.current=null;setError("S-3 request not confirmed. Check transaction history; do not repeat an uncertain payment.");}finally{setBusy(false);}
+  }catch{s3Popup.current?.close();s3Popup.current=null;setError("S-3 request not confirmed. Check transaction history; do not repeat an uncertain payment.");}finally{setBusy(false);void revalidator.revalidate();}
  }
  async function call(op:string,body:Record<string,unknown>={}){
   setBusy(true);setError("");
@@ -87,7 +107,7 @@ export default function BkashV2Settings(){
     if(typeof result.merchantInvoiceNumber!=="string")throw Error("Unexpected create response");
     setOrder(result.merchantInvoiceNumber);setCheckout(typeof result.checkoutUrl==="string"?result.checkoutUrl:"");
    }
-  }catch{setError("Request failed; check payment history before retrying.");}finally{setBusy(false);}
+  }catch{setError("Request failed; check payment history before retrying.");}finally{setBusy(false);if(["create","demo","query","search","refund","refund-status","connection"].includes(op))void revalidator.revalidate();}
  }
  const button="rounded border px-3 py-2 text-sm disabled:opacity-50";
  return <main className="pg-v2-workspace mx-auto max-w-5xl space-y-4 p-4">
@@ -99,7 +119,7 @@ export default function BkashV2Settings(){
      {(["sandbox","live"] as const).map(mode=><label key={mode}><input type="radio" name="bkash-v2-environment" checked={cfg.environment===mode} disabled={busy||!cfg.migrated||mode==="live"&&!cfg.liveApproved} onChange={()=>void call("mode",{environment:mode})}/>{mode==="sandbox"?"Sandbox":"Live / Production"+(!cfg.liveApproved?" (Locked)":"")}</label>)}
     </fieldset>
     <label className="block">Gateway Type<select className="block w-full rounded border p-2" defaultValue="without"><option value="without">bKash Tokenized API (Without Agreement)</option><option value="with" disabled>With Agreement (not enabled)</option></select></label>
-    {(["sandbox","live"] as const).map(mode=><details key={mode} open={mode===cfg.environment} className="rounded border p-3"><summary className="font-semibold cursor-pointer">{mode==="sandbox"?"Sandbox credentials":"Production credentials"} · {cfg.profiles[mode].configured?"Configured":"Missing"}</summary><form className="pg-field-grid grid gap-2 mt-2" autoComplete="off" onSubmit={ev=>{ev.preventDefault();const data=Object.fromEntries(new FormData(ev.currentTarget));void call("credentials",{...data,environment:mode});}}>
+    {(["sandbox","live"] as const).map(mode=><details key={mode} open={mode===cfg.environment} className="rounded border p-3"><summary className="font-semibold cursor-pointer">{mode==="sandbox"?"Sandbox credentials":"Production credentials"} · {cfg.profiles[mode].configured?"Configured":"Missing"}</summary>{cfg.profiles[mode].configured?<p className="pg-muted">Saved credentials retained. No re-entry needed for Test Connection. {cfg.profiles[mode].updatedAt&&<>Updated: {new Date(cfg.profiles[mode].updatedAt!).toISOString().slice(0,10)}</>}</p>:<p className="pg-muted">{cfg.migrated?"No saved credential profile in this ERP environment.":"Credential status unavailable; check storage readiness."}</p>}<form className="pg-field-grid grid gap-2 mt-2" autoComplete="off" onSubmit={ev=>{ev.preventDefault();const data=Object.fromEntries(new FormData(ev.currentTarget));void call("credentials",{...data,environment:mode});}}>
      {([["appKey","App Key"],["appSecret","App Secret"],["username","Username"],["password","Password"]] as const).map(([k,label])=><label key={k} className="block text-sm">{label}<input required name={k} className="block w-full rounded border p-2" autoComplete="new-password" spellCheck={false} autoCapitalize="none" type={showSecrets?"text":"password"} disabled={mode==="live"&&!cfg.liveApproved}/></label>)}
      <div className="pg-full-field flex flex-wrap gap-2"><button type="button" className={button} onClick={()=>setShowSecrets(v=>!v)}>{showSecrets?"Hide":"Show"} typed values</button>
      <button type="submit" className={button+" pg-primary"} disabled={busy||enabled||!cfg.vaultReady||!cfg.migrated||mode==="live"&&!cfg.liveApproved}>Save encrypted credentials</button>
@@ -152,6 +172,28 @@ export default function BkashV2Settings(){
     {checkout&&s3Order&&<a className="block underline" href={checkout} target="_blank" rel="noreferrer">Open bKash Sandbox Checkout</a>}
     {s3Status&&<p role="status">{s3Status}</p>}<button className={button} disabled={!s3Report} onClick={()=>navigator.clipboard.writeText(s3Report).catch(()=>setError("Copy failed; select the report manually."))}>Copy S-3 Report</button><button className={button} disabled={busy||!s3Order} onClick={()=>{if(window.confirm("Start a separate test run? Keep the previous invoice number for evidence; do not repeat an uncertain payment.")){setS3Order("");setS3Report("");setCheckout("");setS3Status("");try{sessionStorage.removeItem("jupiter-bkash-s3-order");}catch{}}}}>New S-3 Run</button>
    </div>}
+   {sandbox&&<section className="pg-panel space-y-3" aria-label="Saved Sandbox evidence">
+    <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-semibold">Saved S-3 Test History</h3><button className={button} disabled={historyBusy} onClick={()=>loadHistory(0,0)}>Refresh history</button></div>
+    {!history?<p role="status">Saved history unavailable. Check the database connection and try Refresh history.</p>:<>
+     <div className="pg-sv-table overflow-auto"><table><thead><tr><th>Date (UTC)</th><th>Merchant invoice</th><th>Amount</th><th>Status</th><th>TrxID</th><th>Report</th></tr></thead><tbody>
+      {history.runs.map(r=><tr key={r.merchant_invoice_number}><td>{new Date(r.created_at_ms).toISOString().replace("T"," ").slice(0,19)}</td><td>{r.merchant_invoice_number}</td><td>৳{(r.amount_minor/100).toFixed(2)}</td><td>{r.status}</td><td>{r.trx_id??"—"}</td><td><button className={button} disabled={busy} onClick={()=>{setS3Order(r.merchant_invoice_number);setOrder(r.merchant_invoice_number);setCheckout("");setS3Report("");try{sessionStorage.setItem("jupiter-bkash-s3-order",r.merchant_invoice_number);}catch{}void call("sandbox-evidence-export",{merchantInvoiceNumber:r.merchant_invoice_number});}}>View report</button></td></tr>)}
+      {!history.runs.length&&<tr><td colSpan={6}>No saved S-3 runs in this ERP database.</td></tr>}
+     </tbody></table></div>
+     <div className="flex gap-2"><button className={button} disabled={historyBusy||!history.runOffset} onClick={()=>loadHistory(Math.max(0,history.runOffset-pageSize),history.logOffset)}>Previous runs</button><button className={button} disabled={historyBusy||!history.moreRuns} onClick={()=>loadHistory(history.runOffset+pageSize,history.logOffset)}>Next runs</button></div>
+     <h3 className="font-semibold">Saved Sandbox API Request / Response JSON</h3>
+     {!history.logs.length&&<p>No saved API evidence in this ERP database.</p>}
+     {history.logs.map(log=><details key={log.id} className="rounded border p-2"><summary className="cursor-pointer">{log.operation} · HTTP {log.http_status??"—"} · {log.duration_ms} ms · {new Date(log.created_at_ms).toISOString().replace("T"," ").slice(0,19)}</summary><div className="grid gap-2"><div><strong>Request JSON</strong><pre className="max-h-48 overflow-auto whitespace-pre-wrap break-all text-xs">{log.request_json}</pre></div><div><strong>Response JSON</strong><pre className="max-h-48 overflow-auto whitespace-pre-wrap break-all text-xs">{log.response_json}</pre></div><button className={button} onClick={()=>navigator.clipboard.writeText(JSON.stringify({operation:log.operation,request:JSON.parse(log.request_json),response:JSON.parse(log.response_json),httpStatus:log.http_status,durationMs:log.duration_ms},null,2)).catch(()=>setError("Copy failed; select JSON manually."))}>Copy API JSON</button></div></details>)}
+     <div className="flex gap-2"><button className={button} disabled={historyBusy||!history.logOffset} onClick={()=>loadHistory(history.runOffset,Math.max(0,history.logOffset-pageSize))}>Previous logs</button><button className={button} disabled={historyBusy||!history.moreLogs} onClick={()=>loadHistory(history.runOffset,history.logOffset+pageSize)}>Next logs</button></div>
+    </>}
+   </section>}
+   {sandbox&&<section className="pg-panel space-y-2" aria-label="Imported Preview Sandbox examples">
+    <h3 className="font-semibold">Imported Preview History — Read-only</h3>
+    <p className="pg-muted">Historical Sandbox examples, not completed S-3 runs or production payments. No checkout, Execute, Refund or settlement actions are available for these records.</p>
+    {cfg.archive===null?<p>Archive unavailable.</p>:!cfg.archive.length?<p>No imported Preview records.</p>:<>
+     <p>{cfg.archive.filter(x=>x.kind==="transaction").length} historical transactions · {cfg.archive.filter(x=>x.kind==="api_log").length} sanitized API evidence records</p>
+     {cfg.archive.map(row=><details key={row.kind+":"+row.source_ref} className="rounded border p-2"><summary className="cursor-pointer">{row.kind==="transaction"?"Sandbox transaction":"API evidence"} · {new Date(row.created_at_ms).toISOString().replace("T"," ").slice(0,19)} · {row.source_ref}</summary><pre className="max-h-80 overflow-auto whitespace-pre-wrap break-all text-xs">{JSON.stringify(JSON.parse(row.record_json),null,2)}</pre><button className={button} onClick={()=>navigator.clipboard.writeText(JSON.stringify(JSON.parse(row.record_json),null,2)).catch(()=>setError("Copy failed; select JSON manually."))}>Copy example JSON</button></details>)}
+    </>}
+   </section>}
    <div className="flex flex-wrap gap-2"><button className={button} disabled={busy} onClick={()=>call("history")}>Transaction history</button><button className={button} disabled={busy||!sandbox} onClick={()=>call("logs")}>Sandbox Request / Response JSON</button><button className={button} disabled={!output} onClick={()=>navigator.clipboard.writeText(output).catch(()=>setError("Copy failed; select the JSON manually."))}>Copy JSON</button></div>
    {error&&<p role="alert" className="text-red-600">{error}</p>}{busy&&<p role="status">Processing…</p>}
    {output&&<pre className="max-h-96 overflow-auto whitespace-pre-wrap break-all rounded border p-3 text-xs">{output}</pre>}

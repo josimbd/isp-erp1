@@ -254,8 +254,8 @@ async function s3Evidence(e:V2Env,t:string,p:Tx){
  const operations=["create","execute","query","search","refund","refundStatus"];
  return {environment:"sandbox",merchantInvoiceNumber:p.merchant_invoice_number,status:p.status,paymentId:p.payment_id,trxId:p.trx_id,authentication:{note:"Most recent sanitized tenant token grant/refresh evidence; cached token is reused and a new grant is never forced. If absent, authentication evidence is not available.",evidence:authEvidence},coverage:operations.map(operation=>({operation,recorded:entries.some(x=>x.operation===operation),httpSuccess:entries.some(x=>x.operation===operation&&x.httpStatus!==null&&x.httpStatus>=200&&x.httpStatus<300&&providerOK(x.response))})),evidence:entries};
 }
-async function s3Order(e:V2Env,t:string,id:unknown){
- if(cfg(e).mode!=="sandbox"||e.BKASH_V2_EVIDENCE!=="true")throw new V2Error("SANDBOX_EVIDENCE_ONLY",403);
+async function s3Order(e:V2Env,t:string,id:unknown,readOnly=false){
+ if((readOnly?e.BKASH_V2_ENVIRONMENT:cfg(e).mode)!=="sandbox"||e.BKASH_V2_EVIDENCE!=="true")throw new V2Error("SANDBOX_EVIDENCE_ONLY",403);
  const p=await find(e,t,"sandbox",ident(id));
  if(!p.sandbox_invoice?.startsWith("S3-")||p.customer_id!==null||p.invoice_id!==null||p.merchant_account_id!==null||!await one(e,"SELECT 1 FROM bkash_v2_sandbox_invoices WHERE tenant_id=? AND invoice_number=?",t,p.sandbox_invoice))throw new V2Error("S3_SYNTHETIC_ORDER_REQUIRED",403);
  return p;
@@ -326,6 +326,10 @@ export async function handleBkashV2Request(e:V2Env,r:Request){
    await run(base,"INSERT INTO bkash_v2_mode_control(tenant_id,environment,enabled,updated_at_ms) VALUES(?,?,0,?) ON CONFLICT(tenant_id) DO UPDATE SET enabled=0,updated_at_ms=excluded.updated_at_ms",t,mode,clock());
    return json({environment:mode,enabled:false});
   }
+  if(op==="sandbox-evidence-export"){
+   const historyEnv={...base,BKASH_V2_ENVIRONMENT:mode};
+   return json(await s3Evidence(historyEnv,t,await s3Order(historyEnv,t,b.merchantInvoiceNumber,true)));
+  }
   e=await profileEnv(base,t,mode);const c=cfg(e);
   if(op==="settings"){
    const enable=b.enabled===true;
@@ -351,7 +355,7 @@ export async function handleBkashV2Request(e:V2Env,r:Request){
    return json(await launchCheckout(e,t,{customerId:null,invoiceId:null,merchantId:null,sandboxInvoice:id,amount}));
   }
   if(op==="sandbox-evidence-finish")return json(await finishS3(e,t,b.merchantInvoiceNumber));
-  if(op==="sandbox-evidence-export")return json(await s3Evidence(e,t,await s3Order(e,t,b.merchantInvoiceNumber)));
+
   if(op==="demo"){
    if(c.mode!=="sandbox")throw new V2Error("SANDBOX_ONLY",403);await enabled(e,t);
    const id="DEMO-"+orderId(),code="DEMO-"+orderId(),amount=minor(b.amount);

@@ -24,7 +24,7 @@ export const suitePanelStyles=`
 .pg-page .pg-sv-notice{border:1px solid var(--pg-border);border-left:3px solid currentColor;border-radius:6px;padding:7px;font-size:12px;overflow-wrap:anywhere}.pg-page .pg-sv-copy{display:flex;align-items:center;gap:6px;padding:6px;background:var(--pg-tint);border:1px solid var(--pg-border);border-radius:6px;flex-wrap:wrap}.pg-page .pg-sv-copy code{flex:1;min-width:0;overflow-wrap:anywhere;font-size:11px}.pg-page .pg-sv-copy button{flex:none}.pg-page .pg-sv-code{overflow-wrap:anywhere}
 .pg-page .pg-sv-table{overflow:auto;border:1px solid var(--pg-border);border-radius:6px}.pg-page .pg-sv-table table{width:100%;border-collapse:collapse;font-size:12px}.pg-page .pg-sv-table th,.pg-page .pg-sv-table td{text-align:left;padding:7px;border-bottom:1px solid var(--pg-border);vertical-align:top;overflow-wrap:anywhere}.pg-page .pg-sv-table th{background:#1e293b;color:white;white-space:nowrap}.pg-page .pg-sv-table tr:last-child td{border-bottom:0}.pg-page .pg-sv-metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}.pg-page .pg-sv-metrics>div{border:1px solid var(--pg-border);border-radius:6px;padding:6px;overflow-wrap:anywhere}.pg-page .pg-sv-metrics strong{display:block;margin-top:2px}
 .pg-page .pg-sv-secret{display:flex;gap:4px}.pg-page .pg-sv-secret input{flex:1;min-width:0;width:100%}.pg-page .pg-sv-secret button{flex:none}.pg-page .pg-sv-notice-text{min-height:80px!important}
-.pg-page .pg-sv-link{color:var(--pg-blue);font-weight:700;text-decoration:none}.pg-page .pg-sv-link:hover{text-decoration:underline}
+.pg-page .pg-channel-dialog{width:min(96vw,1020px);max-width:1020px}.pg-page .pg-channel-dialog table{min-width:690px}.pg-page .pg-channel-dialog th:not(:first-child),.pg-page .pg-channel-dialog td:not(:first-child){text-align:center;vertical-align:middle}.pg-page .pg-channel-dialog th label{display:flex;align-items:center;justify-content:center;gap:5px;white-space:nowrap;color:white}.pg-page .pg-channel-dialog td{padding:5px 9px;white-space:nowrap;vertical-align:middle}.pg-page .pg-channel-dialog td:first-child span{display:inline-block;max-width:260px;overflow:hidden;text-overflow:ellipsis;vertical-align:middle}.pg-page .pg-channel-dialog .pg-muted{white-space:nowrap}.pg-page .pg-sv-link{color:var(--pg-blue);font-weight:700;text-decoration:none}.pg-page .pg-sv-link:hover{text-decoration:underline}
 `;
 function Panel({title,children}:{title:string;children:ReactNode}){return <section className="pg-panel pg-sv-stack"><h3>{title}</h3>{children}</section>}
 function Toggle({name,on,label}:{name:string;on:boolean;label:string}){return <label className="pg-sv-switch"><span>{label}</span><input name={name} defaultChecked={on} type="checkbox" role="switch"/><span className="pg-sv-track" aria-hidden="true"><i/></span></label>}
@@ -33,18 +33,48 @@ function Copy({value,label="Copy"}:{value:string;label?:string}){const [status,s
 function Save({disabled,children="Save & Update"}:{disabled:boolean;children?:ReactNode}){return <footer className="pg-actions"><button type="submit" className="pg-primary" disabled={disabled}>{children}</button></footer>}
 function Table({headers,children}:{headers:string[];children:ReactNode}){return <div className="pg-sv-table"><table><thead><tr>{headers.map(h=><th key={h} scope="col">{h}</th>)}</tr></thead><tbody>{children}</tbody></table></div>}
 const channels=[["paybill","PayBill"],["checkout","Online Checkout"],["webhook","Merchant Webhook"],["expired","Expire / Custom Pay"]] as const;
-function ChannelAccessRow({x,blocked}:{x:SuiteSnapshot["scopes"][number];blocked:boolean}){
- const fetcher=useFetcher<SuiteResult>(),id="channel-"+x.kind+"-"+x.id,disabled=blocked||fetcher.state!=="idle";
- return <tr><td>{x.name}<small className="block pg-muted">{x.kind}</small></td><td><input aria-label={x.name+" master"} form={id} name="enabled" type="checkbox" defaultChecked={!!x.enabled} disabled={disabled}/></td>{channels.map(([name,label])=><td key={name}><input aria-label={x.name+" "+label} form={id} name={name} type="checkbox" defaultChecked={!!x[name]} disabled={disabled}/></td>)}<td><fetcher.Form id={id} action="/payments" method="post"><input type="hidden" name="intent" value="scope"/><input type="hidden" name="scope_kind" value={x.kind}/><input type="hidden" name="scope_id" value={x.id}/><button className="pg-primary" disabled={disabled}>Save &amp; Update</button></fetcher.Form>{fetcher.data&&!fetcher.data.ok&&<small role="alert">{fetcher.data.note}</small>}</td></tr>;
-}
+const accessColumns=[["enabled","Master"],...channels] as const;
+type AccessField=typeof accessColumns[number][0];
+type AccessScope=SuiteSnapshot["scopes"][number];
+type AccessDraft=Partial<Record<AccessField,boolean>>;
+const accessKey=(x:AccessScope)=>x.kind+":"+x.id;
 export function ChannelAccessDialog({d,channel}:{d:SuiteSnapshot;channel:"checkout"|"paybill"|"webhook"}){
  const [open,setOpen]=useState(false),[query,setQuery]=useState(""),[branch,setBranch]=useState("");
- const dialog=useRef<HTMLDialogElement>(null),navigation=useNavigation();
+ const [drafts,setDrafts]=useState<Record<string,AccessDraft>>({}),[progress,setProgress]=useState({running:false,done:0,total:0,note:"",failed:false});
+ const dialog=useRef<HTMLDialogElement>(null),navigation=useNavigation(),batch=useFetcher<SuiteResult>();
+ const pending=useRef<{key:string;form:FormData}[]>([]),current=useRef<{key:string;form:FormData}|null>(null),last=useRef<SuiteResult|undefined>(undefined);
  useEffect(()=>{if(open&&dialog.current&&!dialog.current.open)dialog.current.showModal();},[open]);
- const close=()=>{dialog.current?.close();setOpen(false);};
+ useEffect(()=>{
+  if(!progress.running||batch.state!=="idle"||!batch.data||batch.data===last.current)return;
+  last.current=batch.data;
+  if(!batch.data.ok){pending.current=[];current.current=null;setProgress(p=>({...p,running:false,failed:true,note:"Stopped: "+(batch.data?.note??"Save failed")+". Remaining changes are not saved."}));return;}
+  const key=current.current?.key;
+  if(key)setDrafts(prev=>{const next={...prev};delete next[key];return next;});
+  const next=pending.current.shift();current.current=next??null;
+  setProgress(p=>({...p,done:p.done+1,running:!!next,note:next?"Saving permissions…":"All changes saved"}));
+  if(next)void batch.submit(next.form,{method:"post",action:"/payments"});
+ },[progress.running,batch.state,batch.data,batch.submit]);
  const rows=d.scopes.filter(x=>(!branch||String(x.branch_id)===branch)&&(x.name.toLowerCase().includes(query.toLowerCase())||String(x.id).includes(query)));
- const blocked=!d.ready||!d.edit||navigation.state!=="idle";
- return <><button type="button" onClick={()=>{setQuery("");setBranch("");setOpen(true);}}>Manage {channels.find(c=>c[0]===channel)?.[1]} POP access</button>{open&&<dialog ref={dialog} className="pg-scope-dialog" onCancel={e=>{e.preventDefault();close();}} aria-label="Branch / POP payment access"><h3>Branch / POP payment access</h3><p className="pg-muted">Channel permissions are shared across providers. Both Master access and the channel must be ON. Changes take effect only after saving, within existing access policy.</p><div className="pg-field-grid"><label>Search<input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Name or ID"/></label><label>Branch filter<select value={branch} onChange={e=>setBranch(e.target.value)}><option value="">All authorized branches</option>{d.scopes.filter(x=>x.kind==="branch").map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</select></label></div><div className="pg-scope-options pg-sv-table"><table><thead><tr><th>Branch / POP / Reseller</th><th>Master</th>{channels.map(([name,label])=><th key={name}>{label}</th>)}<th>Action</th></tr></thead><tbody>{rows.map(x=><ChannelAccessRow key={x.kind+":"+x.id+":"+[x.enabled,x.paybill,x.checkout,x.webhook,x.expired].join(":")} x={x} blocked={blocked}/>)}{!rows.length&&<tr><td colSpan={7}>No authorized entries</td></tr>}</tbody></table></div><button type="button" onClick={close}>Close</button></dialog>}</>;
+ const value=(x:AccessScope,k:AccessField)=>drafts[accessKey(x)]?.[k]??!!x[k];
+ const changed=d.scopes.filter(x=>accessColumns.some(([k])=>value(x,k)!==!!x[k]));
+ const blocked=!d.ready||!d.edit||navigation.state!=="idle"||progress.running||batch.state!=="idle";
+ const close=()=>{if(progress.running)return;if(changed.length&&!window.confirm("Discard unsaved permission changes?"))return;dialog.current?.close();setOpen(false);};
+ const change=(items:AccessScope[],k:AccessField,v:boolean)=>{setDrafts(prev=>{const next={...prev};for(const x of items)next[accessKey(x)]={...next[accessKey(x)],[k]:v};return next;});setProgress(p=>({...p,note:"",failed:false}));};
+ function save(){
+  if(blocked||!changed.length)return;
+  const items=changed.map(x=>{const form=new FormData();form.set("intent","scope");form.set("scope_kind",x.kind);form.set("scope_id",String(x.id));for(const [k] of accessColumns)if(value(x,k))form.set(k,"on");return {key:accessKey(x),form};});
+  last.current=batch.data;current.current=items[0];pending.current=items.slice(1);
+  setProgress({running:true,done:0,total:items.length,note:"Saving permissions…",failed:false});
+  void batch.submit(items[0].form,{method:"post",action:"/payments"});
+ }
+ return <><button type="button" onClick={()=>{setQuery("");setBranch("");setDrafts({});setProgress({running:false,done:0,total:0,note:"",failed:false});setOpen(true);}}>Manage {channels.find(c=>c[0]===channel)?.[1]} POP access</button>
+ {open&&<dialog ref={dialog} className="pg-scope-dialog pg-channel-dialog" onCancel={e=>{e.preventDefault();close();}} aria-label="Branch / POP payment access">
+  <h3>Branch / POP payment access</h3><p className="pg-muted">Master and channel must both be ON. Select All applies to visible rows; filtering keeps unsaved changes.</p>
+  <div className="pg-field-grid"><label>Search<input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Name or ID"/></label><label>Branch filter<select value={branch} onChange={e=>setBranch(e.target.value)}><option value="">All authorized branches</option>{d.scopes.filter(x=>x.kind==="branch").map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</select></label></div>
+  <div className="pg-scope-options pg-sv-table"><table><thead><tr><th>Branch / POP / Reseller</th>{accessColumns.map(([k,label])=>{const some=rows.some(x=>value(x,k)),all=!!rows.length&&rows.every(x=>value(x,k));return <th key={k}><label><input type="checkbox" aria-label={"Select all visible "+label} checked={all} ref={el=>{if(el)el.indeterminate=some&&!all;}} disabled={blocked||!rows.length} onChange={e=>change(rows,k,e.target.checked)}/>{label}</label></th>})}</tr></thead>
+  <tbody>{rows.map(x=><tr key={accessKey(x)}><td title={x.name}><span>{x.name}</span> <small className="pg-muted">{x.kind}</small></td>{accessColumns.map(([k,label])=><td key={k}><input aria-label={x.name+" "+label} type="checkbox" checked={value(x,k)} disabled={blocked} onChange={e=>change([x],k,e.target.checked)}/></td>)}</tr>)}{!rows.length&&<tr><td colSpan={6}>No authorized entries</td></tr>}</tbody></table></div>
+  <div className="pg-sv-row"><span role="status" className={progress.failed?"pg-sv-bad":"pg-muted"}>{progress.note?progress.note+" · "+progress.done+"/"+progress.total:changed.length+" unsaved changes"}</span><div className="pg-sv-row"><button type="button" disabled={progress.running} onClick={close}>Close</button><button type="button" className="pg-primary" disabled={blocked||!changed.length} onClick={save}>Save &amp; Update</button></div></div>
+ </dialog>}</>;
 }
 function ScopeForms({d,disabled}:{d:SuiteSnapshot;disabled:boolean}){
  const batch=useFetcher<SuiteResult>(),container=useRef<HTMLDivElement>(null),pending=useRef<FormData[]>([]),last=useRef<SuiteResult|undefined>(undefined);
