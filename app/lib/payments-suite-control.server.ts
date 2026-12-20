@@ -104,6 +104,7 @@ export async function mutateSuite(e:SuiteEnv,r:Request){
    await db.prepare("UPDATE payment_suite_proxies SET latency_ms=?,last_error=? WHERE tenant_id=? AND node_id=?").bind(Date.now()-started,error,t,p.node_id).run();
    note=error??"Connection verified";
   }else if(intent==="webhook_approve"){
+   if(!hasPermission(ctx.a,"payment.approve_settlement")||!permitsFeature(ctx.policy,"manual_approval"))return fail("Settlement approval permission required",403);
    const {approveWebhook}=await import("./payments-suite-webhook.server");
    note=await approveWebhook(e,t,text("trx"),ctx.a.staffId);
   }else return fail("Unknown operation");

@@ -1742,6 +1742,7 @@ export default {
       const productResponse=await monitoringGate(env as MonitoringEnvironment,request,page);
       if(productResponse)return securityHeaders(productResponse);
     }
+    if(path==="/bkash-v2-checkout"&&["GET","HEAD"].includes(request.method))return securityHeaders(Response.redirect(new URL("/client/pay/bkash-v2",url.origin),302));
     if(path==="/api/webhooks/bkash-merchant") {
       const {merchantWebhook}=await import("../app/lib/payments-suite-webhook.server");
       return securityHeaders(await merchantWebhook(env,request));

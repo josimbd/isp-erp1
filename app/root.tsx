@@ -64,7 +64,7 @@ export const meta: MetaFunction = () => [
 ];
 
 import {isInventoryVerifyPath} from "./lib/inventory-public-path";
-const publicShellPath = (path: string) => ["/login", "/forgot-password", "/internet-expired", "/billing/lookup", "/install"].includes(path) || path === "/client" || path.startsWith("/client/") || (path.replace(/\.data$/, "").startsWith("/verify/") || path.replace(/\.data$/, "").startsWith("/inventory/verify/"));
+const publicShellPath = (path: string) => ["/login", "/forgot-password", "/internet-expired", "/pay/expired", "/billing/lookup", "/install"].includes(path) || path === "/client" || path.startsWith("/client/") || (path.replace(/\.data$/, "").startsWith("/verify/") || path.replace(/\.data$/, "").startsWith("/inventory/verify/"));
 
 export async function loader({ context, request }: LoaderFunctionArgs) {
   const readAppearance = (db: D1Database) => db.prepare("SELECT value FROM settings WHERE key=?").bind(appearanceKey).first<{value:string}>().then(row => {
@@ -94,7 +94,7 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
       // Presentation-only failure: retain default menu and auth/RBAC checks.
     }
   }
-  const brand=uiSnapshot&&!['/internet-expired','/billing/lookup'].includes(pathname)?{...uiSnapshot.config.branding,address:"",helpline:"",publicTheme:uiSnapshot.config.theme}:null;
+  const brand=uiSnapshot&&!['/internet-expired','/pay/expired','/billing/lookup'].includes(pathname)?{...uiSnapshot.config.branding,address:"",helpline:"",publicTheme:uiSnapshot.config.theme}:null;
   if (publicShellPath(pathname) || pathname === "/api/login" || pathname === "/api/bootstrap-admin") {
     const studio = publicShellPath(pathname) ? (await readAppearance(runtime.DB))?.studio : null;
     // Public presentation shares only design tokens, never staff preferences or navigation grants.

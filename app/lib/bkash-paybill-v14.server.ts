@@ -254,7 +254,7 @@ export async function handleBkashPaybillV14(env:V14Env,request:Request){
      if(!recorded.meta.changes)return error("435","Legacy payment already submitted; search transaction",409);
      await env.DB.prepare("UPDATE paybill_routing_log SET state='sent',updated_ms=? WHERE tenant_id=? AND trx_ref=?").bind(Date.now(),tenant,ref).run();
      const response=await forwardLegacy(env,tenant,copy);
-     await env.DB.prepare("UPDATE paybill_routing_log SET state=?,updated_ms=? WHERE tenant_id=? AND trx_ref=?").bind(response.ok?"completed":"unknown",Date.now(),tenant,ref).run();
+     await env.DB.prepare("UPDATE paybill_routing_log SET state=?,updated_ms=? WHERE tenant_id=? AND trx_ref=?").bind(response.ok?"sent":"unknown",Date.now(),tenant,ref).run();
      return response;
     }
    }
@@ -307,6 +307,7 @@ export async function handleBkashPaybillV14(env:V14Env,request:Request){
    if(exact)await settleMatchedProviderPayment(env,input);
   }catch{/* Race, manual-mode gate or existing payment: confirm durable readback. */}
   const posted=await verifiedReceipt(env,m,b.TrxId,key);
+  if(copy&&posted)await env.DB.prepare("UPDATE paybill_routing_log SET state=\'completed\',updated_ms=? WHERE tenant_id=? AND trx_ref=? AND destination=\'local\'").bind(Date.now(),tenant,b.TrxId.toLowerCase()).run();
   return posted&&posted.c.id===c.id&&posted.receipt.amount_minor===quote.minor&&posted.receipt.billing_period===quote.invoice.billing_period
    ?success({...receiptFields(posted.receipt,posted.paidAt),ConsumerName:c.name}):await queueReview(env,review,"settlement_not_confirmed");
  }catch{return notReady();}
