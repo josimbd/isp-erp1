@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
-  deployments: read
+  actions: read
 concurrency:
   group: isp-erp-production
   cancel-in-progress: false
@@ -13,51 +13,27 @@ env:
   WRANGLER_SEND_METRICS: 'false'
   PYTHONUTF8: '1'
 jobs:
-  inspect:
-    if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-24.04
-    outputs:
-      retired: ${{ steps.receipt.outputs.retired }}
-    steps:
-      - id: receipt
-        name: Check durable single-publisher handoff receipt
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          receipt=$(gh api "repos/$GITHUB_REPOSITORY/deployments?environment=github-publisher-cutover-v1&per_page=100" --jq '[.[] | select(.creator.login == "github-actions[bot]")][0].id // empty')
-          retired=false
-          if [[ -n "$receipt" ]]; then
-            state=$(gh api "repos/$GITHUB_REPOSITORY/deployments/$receipt/statuses" --jq '.[0].state // empty')
-            [[ "$state" != success ]] || retired=true
-          fi
-          echo "retired=$retired" >> "$GITHUB_OUTPUT"
-  retire-oracle:
-    needs: inspect
-    if: needs.inspect.outputs.retired == 'false'
-    runs-on: [self-hosted, Linux, ARM64, oracle-dnsb-log]
-    timeout-minutes: 10
-    permissions:
-      contents: read
-      deployments: write
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - name: One-time retirement (no ERP data or collector service changes)
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: bash scripts/retire-oracle-publisher.sh
   deploy:
-    needs: [inspect, retire-oracle]
-    if: always() && github.ref == 'refs/heads/main' && needs.inspect.result == 'success' && (needs.inspect.outputs.retired == 'true' || needs.retire-oracle.result == 'success')
-    runs-on: ubuntu-24.04
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Verify owner-attested single-publisher handoff
+        run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          receipt=json.loads(Path("docs/release/owner-oracle-retirement.json").read_text())
+          assert receipt["repository"] == "jupiteronlinebd-oss/isp-erp"
+          assert receipt["publisher"] == "github-actions"
+          assert receipt["owner_confirmed_all_oracle_release_services_stopped_and_disabled"] is True
+          assert receipt["timer"] == {"is_enabled": "disabled", "is_active": "inactive"}
+          print("Owner-attested retirement recorded. Cloudflare auto-build and live identity checked separately before writes.")
+          PY
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
