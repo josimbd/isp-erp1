@@ -92,7 +92,7 @@ echo 'Proxy listening on localhost:19777. Configure your approved HTTPS reverse 
 `;
  return new Response(script,{headers:{...jsonHeaders,"Content-Type":"text/plain; charset=utf-8","X-Content-Type-Options":"nosniff"}});
 }
-export async function forwardLegacy(e:SuiteEnv,t:string,r:Request){
+export async function forwardLegacy(e:SuiteEnv,t:string,r:Pick<Request,"url"|"headers"|"arrayBuffer">){
  const s=await suiteSettings(e),legacy=approvedOrigin(e.PAYMENT_SUITE_LEGACY_ORIGIN);
  if(!s?.routing_enabled||!legacy||new URL(r.url).origin===legacy)return reply(503,"Legacy routing unavailable");
  const path=new URL(r.url).pathname;if(!["/api/queryBill","/api/payBill","/api/searchTransaction"].includes(path))return reply(404,"Unknown operation");
