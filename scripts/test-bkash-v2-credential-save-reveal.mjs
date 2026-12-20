@@ -1,0 +1,39 @@
+// Synthetic endpoint regression: no provider network, no production database.
+import {spawnSync} from "node:child_process";
+if(!process.execArgv.includes("--experimental-transform-types"))process.exit(spawnSync(process.execPath,["--experimental-transform-types",...process.execArgv,...process.argv.slice(1)],{stdio:"inherit"}).status??1);
+import assert from "node:assert/strict";
+import {DatabaseSync} from "node:sqlite";
+import {registerHooks} from "node:module";
+import {readFileSync} from "node:fs";
+const stub={
+ "auth.server":'export const getStaffSession=async(e,r)=>r.headers.get("x-test-user")==="none"?null:{staffId:1,role:"admin",permissions:r.headers.get("x-test-user")==="owner"?["payment.reveal_secret"]:[]}; export const isSameOrigin=r=>r.headers.get("Origin")===new URL(r.url).origin; export const hasPermission=(s,p)=>s.permissions.includes(p); export const verifyPassword=async(p)=>p==="fixture-owner-password";',
+ "client-auth.server":'export const getClientSession=async()=>null;',
+ "payment-settings-access.server":'export const settingsTabAccess=async()=>({mfs:true});',
+ "payment-tenant-policy.server":'export const paymentPortalTenant=()=>"fixture"; export const readPaymentPolicy=async()=>new Set(); export const permitsFeature=()=>true; export const permitsGateway=()=>true; export const permitsMerchantPortal=async()=>false;',
+ "payment-settlement.server":'export const getPaymentSettlementScope=async()=>{throw Error("unexpected settlement")}; export const merchantReceivesCustomer=async()=>false; export const permitsV2OrdinaryInvoice=async()=>false; export const processIncomingPayment=async()=>{throw Error("unexpected settlement")};'
+};
+registerHooks({resolve(s,c,n){const m=/^\.\/(.+)$/.exec(s);if(m&&stub[m[1]])return {url:"data:text/javascript,"+encodeURIComponent(stub[m[1]]),shortCircuit:true};if(m&&["bkash-v2-token.server","bkash-v2-stage-policy.server","bkash-v2-erp-test-policy.server","bkash-v2-vault.server","payments-suite-policy.server"].includes(m[1]))return n(s+".ts",c);return n(s,c);}});
+const {handleBkashV2Request}=await import("../app/lib/bkash-v2.server.ts");
+const db=new DatabaseSync(":memory:");
+db.exec("CREATE TABLE customers(id INTEGER PRIMARY KEY); CREATE TABLE invoices(id INTEGER PRIMARY KEY); CREATE TABLE payment_merchant_accounts(id INTEGER PRIMARY KEY); CREATE TABLE staff(id INTEGER PRIMARY KEY,is_active); INSERT INTO staff VALUES(1,1); CREATE TABLE staff_auth(staff_id,password_hash,password_salt,iterations); INSERT INTO staff_auth VALUES(1,'fixture-hash','fixture-salt',1); CREATE TABLE hrm_staff_account_controls(staff_id,login_enabled); CREATE TABLE erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,after_json);");
+for(const f of ["2026-12-20-bkash-tokenized-v2.sql","2026-12-20-bkash-v2-credential-controls.sql"])db.exec(readFileSync(new URL("../migrations/"+f,import.meta.url),"utf8"));
+const DB={prepare(sql){return {bind(...args){return {async first(){return db.prepare(sql).get(...args)??null;},async all(){return {results:db.prepare(sql).all(...args)};},async run(){return {success:true,meta:db.prepare(sql).run(...args)};}};}};},async batch(stmts){db.exec("BEGIN");try{const x=[];for(const s of stmts)x.push(await s.run());db.exec("COMMIT");return x;}catch(e){db.exec("ROLLBACK");throw e;}}};
+const kv=new Map(),e={DB,CACHE:{get:async k=>kv.get(k)??null,put:async(k,v)=>kv.set(k,v),delete:async k=>kv.delete(k)},BKASH_V2_ENVIRONMENT:"sandbox",BKASH_V2_ENABLED:"true",BKASH_V2_CREDENTIAL_VAULT_KEY:"a".repeat(64)};
+globalThis.fetch=async()=>{throw Error("unexpected provider network call");};
+async function api(op,body,user="owner",origin="https://erp.example.test"){const r=await handleBkashV2Request(e,new Request("https://erp.example.test/api/payments/bkash-v2/"+op,{method:"POST",headers:{Origin:origin,"x-test-user":user,"Content-Type":"application/json"},body:JSON.stringify(body)}));return {status:r.status,headers:r.headers,data:await r.json()};}
+const values={appKey:"fixture-app-key",appSecret:"fixture-app-secret",username:"fixture-user",password:"fixture-password"};
+const save=await api("credentials",{environment:"sandbox",...values});
+assert.equal(save.status,200);assert.equal(save.data.configured,true);
+assert.equal(db.prepare("SELECT count(*) n FROM bkash_v2_credential_vault").get().n,1);
+assert.equal((await api("credentials",{environment:"live",...values})).data.configured,true);
+assert.equal((await api("credentials-reveal",{environment:"sandbox",adminPassword:"fixture-owner-password"},"none")).status,403);
+assert.equal((await api("credentials-reveal",{environment:"sandbox",adminPassword:"fixture-owner-password"},"staff")).status,403);
+assert.equal((await api("credentials-reveal",{environment:"sandbox",adminPassword:"fixture-owner-password"},"owner","https://foreign.example.test")).status,403);
+assert.equal((await api("credentials-reveal",{environment:"sandbox",adminPassword:"incorrect"})).status,401);
+const reveal=await api("credentials-reveal",{environment:"sandbox",adminPassword:"fixture-owner-password"});
+assert.equal(reveal.status,200); assert.deepEqual(reveal.data.credentials,values);assert.equal(reveal.headers.get("Cache-Control"),"no-store");
+assert.equal(JSON.stringify(db.prepare("SELECT * FROM bkash_v2_credential_vault").all()).includes(values.appSecret),false);
+assert.equal(JSON.stringify(db.prepare("SELECT * FROM erp_audit_logs").all()).includes(values.appSecret),false);
+assert.equal(JSON.stringify(db.prepare("SELECT * FROM erp_audit_logs").all()).includes("fixture-owner-password"),false);
+assert.equal(db.prepare("SELECT count(*) n FROM bkash_v2_mode_control").get().n,0);
+console.log("PASS encrypted save before endpoint configuration, separate profiles, exact readback, unauthorized/cross-origin/wrong-password reveal rejection, authorized no-store reveal and secret-free audit; no activation or provider calls.");
