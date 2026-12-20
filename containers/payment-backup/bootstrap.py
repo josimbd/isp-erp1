@@ -16,7 +16,7 @@ def store(path, value, mode=0o600):
     os.replace(tmp,path)
 if not binary.exists() or hashlib.sha256(binary.read_bytes()).hexdigest() != digests[arch]:
     url = "https://github.com/cloudflare/cloudflared/releases/download/2026.12.2/cloudflared-linux-"+suffix
-    with urllib.request.urlopen(url, timeout=120) as r: content=r.read(100_000_001)
+    with urllib.request.urlopen(urllib.request.Request(url,headers={"User-Agent":"JupiterBD-PaymentBackup/1.0"}), timeout=120) as r: content=r.read(100_000_001)
     if len(content)>100_000_000 or hashlib.sha256(content).hexdigest()!=digests[arch]: raise SystemExit("Cloudflared integrity check failed")
     store(binary,content,0o700)
 if not (data/"proxy.json").exists():
@@ -27,7 +27,7 @@ if not (data/"proxy.json").exists():
         def redirect_request(self,*args,**kwargs): return None
     opener=urllib.request.build_opener(NoRedirect(),urllib.request.HTTPSHandler(context=ssl.create_default_context()))
     try:
-        with opener.open(url,timeout=20) as r: info=json.loads(r.read(32769))
+        with opener.open(urllib.request.Request(url,headers={"User-Agent":"JupiterBD-PaymentBackup/1.0"}),timeout=20) as r: info=json.loads(r.read(32769))
         source=info.pop("agentSource"); token=info.pop("tunnelToken")
         if not re.fullmatch(r"[A-Za-z0-9_+/=-]{32,4096}",token) or len(source)>20000: raise ValueError()
         compile(source,"agent.py","exec")

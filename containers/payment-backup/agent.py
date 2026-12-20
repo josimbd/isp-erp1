@@ -34,7 +34,7 @@ def https_url(value, origin_only=False):
     return value.rstrip("/") if origin_only else value
 
 def read_https(url, headers=None, data=None, timeout=5, limit=MAX_RESPONSE):
-    req = urllib.request.Request(https_url(url), headers=headers or {}, data=data)
+    req = urllib.request.Request(https_url(url), headers={"User-Agent":"JupiterBD-PaymentBackup/1.0", **(headers or {})}, data=data)
     try:
         with OPENER.open(req, timeout=timeout) as response:
             body = response.read(limit + 1)

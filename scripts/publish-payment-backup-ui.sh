@@ -6,6 +6,10 @@ export WRANGLER_SEND_METRICS=false
 export VITE_JUPITERBD_RELEASE_SHA="${VITE_JUPITERBD_RELEASE_SHA:?Set exact release SHA}"
 test "$(git rev-parse HEAD)" = "$VITE_JUPITERBD_RELEASE_SHA"
 test "$(gh api repos/jupiteronlinebd-oss/isp-erp/git/ref/heads/main --jq .object.sha)" = "$VITE_JUPITERBD_RELEASE_SHA"
+if [ "${GITHUB_ACTIONS:-false}" != true ]; then
+  # Never race a queued/running GitHub publisher. Do not rerun Actions while this command runs.
+  test "$(gh run list --repo jupiteronlinebd-oss/isp-erp --workflow payment-backup-ui-release.yml --limit 30 --json status --jq '[.[]|select(.status!="completed")]|length')" = 0
+fi
 export TUNNEL_ID=3a1574cc-cd64-4286-a31c-778200a28b0a
 export EXPECTED_PRIOR_VERSION=efe97feb-863d-4679-b00d-33eeb98941e6
 set -euo pipefail
