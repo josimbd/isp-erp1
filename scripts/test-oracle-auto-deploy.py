@@ -708,7 +708,7 @@ class ReviewedMigrationTests(unittest.TestCase):
                "2026-12-03-vpn-node-registry.sql","2026-12-03-vpn-node-authorities.sql","2026-12-10-router-verification-clock.sql","2026-12-06-unified-configuration.sql",
                "2026-12-12-commercial-licenses.sql",
                "0102_zero_code_master_studio.sql","2026-12-13-zero-code-page-inspector.sql",
-               "2026-12-20-bkash-tokenized-v2.sql","2026-12-20-bkash-v2-credential-controls.sql")
+               "2026-12-20-bkash-tokenized-v2.sql","2026-12-20-bkash-v2-credential-controls.sql","2026-12-20-payment-suite.sql")
     TOOLS=("scripts/collector-release-plan.py","scripts/mikrotik/collector-vault.py",
            "scripts/oracle-deploy/migrate.py")
     DATABASE="11111111-1111-1111-1111-111111111111"

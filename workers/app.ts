@@ -1621,6 +1621,7 @@ function requiredPermission(path: string, method: string): string | null {
   if (path === "/settings/upstream-failover") return "network.nms.devices.manage";
   if (path === "/settings/mobile-presentation") return "ui.brand.assets";
   if (path === "/settings/expired-access") return "payments.settlement.settings";
+  if (path === "/payments") return method === "GET" || method === "HEAD" ? "payments.settlement.view" : "payments.settlement.settings";
   if (path === "/settings/payments") return method === "GET" || method === "HEAD" ? "payments.settlement.view" : "payments.settlement.settings";
   if (path === "/api/payments/cancel") return "payments.refund";
   if (path === "/payments/approvals" || path === "/api/payments/approvals") return "payments.approve";
@@ -1741,6 +1742,19 @@ export default {
       const productResponse=await monitoringGate(env as MonitoringEnvironment,request,page);
       if(productResponse)return securityHeaders(productResponse);
     }
+    if(path==="/api/webhooks/bkash-merchant") {
+      const {merchantWebhook}=await import("../app/lib/payments-suite-webhook.server");
+      return securityHeaders(await merchantWebhook(env,request));
+    }
+    if(path==="/api/payments-suite/proxy-heartbeat") {
+      const {proxyHeartbeat}=await import("../app/lib/payments-suite-proxy.server");
+      return securityHeaders(await proxyHeartbeat(env,request));
+    }
+    const paymentProxyInstaller=path.match(/^\/api\/proxy-installer\/([a-f0-9-]{36})$/);
+    if(paymentProxyInstaller){
+      const {proxyInstaller}=await import("../app/lib/payments-suite-proxy.server");
+      return securityHeaders(await proxyInstaller(env,request,paymentProxyInstaller[1]));
+    }
     // The new v1.4 ingress independently checks exact origin, encrypted merchant
     // credentials and verified settlement; do not bypass existing route guards.
     if (path === "/api/queryBill" || path === "/api/payBill" || path === "/api/searchTransaction") {
@@ -1770,6 +1784,7 @@ export default {
     // Both heartbeat actions authenticate and renew only the caller’s own session.
     // Only the exact POST evidence resource route has independent device authentication.
     const publicPaths = new Set([...(path==="/api/recovery-agent"&&request.method==="POST"?[path]:[]),...(path==="/api/upstream-agent"&&["GET","POST"].includes(request.method)?[path]:[]),...(path==="/api/mobile/presentation"&&request.method==="GET"?[path]:[]),...(page==="/billing/lookup"&&["GET","HEAD","POST"].includes(request.method)?[page]:[]),...(path==="/api/support/consent-diagnostics"&&request.method==="GET"&&(env as Env & {ERP_SUPPORT_MODE?:string}).ERP_SUPPORT_MODE==="consent-diagnostics-v1"?[path]:[]),...(page==="/install"&&["GET","HEAD"].includes(request.method)&&(env as Env & {ERP_INSTALL_MODE?:string}).ERP_INSTALL_MODE==="isolated-d1-v1"?["/install"]:[]),...(page==="/internet-expired"&&["GET","HEAD"].includes(request.method)?["/internet-expired"]:[]),"/api/session-heartbeat","/api/client/session-heartbeat","/api/portal/login","/login", "/api/login", "/api/mobile/unified-login", "/api/bootstrap-admin", "/client/login", "/client/register", "/forgot-password", "/api/client/login", "/api/password-reset/request", "/api/password-reset/complete", "/api/nms/ingest", "/api/nms/agent-config",...(path==="/api/mfs-personal-webhook"&&request.method==="POST"?["/api/mfs-personal-webhook"]:[])]);
+    if(page==="/pay/expired"&&["GET","HEAD"].includes(request.method)) publicPaths.add(page);
     if(path==="/api/collector/olt-telemetry" && request.method==="POST") publicPaths.add(path); // Per-device bearer authentication in the collector route.
     if(path==="/api/collector/node" && request.method==="POST") publicPaths.add(path); // Enrolled node or single-use POP enrollment credential.
     if(path==="/downloads/collector-node.py" && request.method==="GET") publicPaths.add(path); // Fixed shipped source; contains no node or enrollment credential.

@@ -11,13 +11,15 @@ from pathlib import Path
 MIGRATIONS=Path(__file__).resolve().parents[1]/"migrations"
 STUDIO=("0102_zero_code_master_studio.sql","2026-12-13-zero-code-page-inspector.sql")
 BKASH_V2=('2026-12-20-bkash-tokenized-v2.sql', '2026-12-20-bkash-v2-credential-controls.sql')
+PAYMENT_SUITE="2026-12-20-payment-suite.sql"
 RELEASE=("2026-11-29-staff-session-d1-authority.sql","2026-11-29-staff-passkey-recovery.sql","2026-12-09-collector-host-control.sql",
          "2026-12-02-collector-automation.sql","2026-12-02-mikrotik-agent-operations.sql",
          "2026-12-03-vpn-node-registry.sql","2026-12-03-vpn-node-authorities.sql","2026-12-10-router-verification-clock.sql","2026-12-06-unified-configuration.sql",
-         "2026-12-12-commercial-licenses.sql", *STUDIO, *BKASH_V2)
+         "2026-12-12-commercial-licenses.sql", *STUDIO, *BKASH_V2, PAYMENT_SUITE)
 # These are the explicitly reviewed additions to the installed release bundle.
 # No glob, pending-directory scan or arbitrary migration input expands this set.
 REVIEWED_SHA256={
+    "2026-12-20-payment-suite.sql":"bb977952bbe5072c5443bd8684974baebd49cefcaca28f371cd9f780a288173e",
     "2026-12-20-bkash-tokenized-v2.sql":"e3e8b55bf70b8230c56785a93b8c66988e8f4d4e94f6667cf151f68dd3147276",
     "2026-12-20-bkash-v2-credential-controls.sql":"4003806b7ec7336e624be3fb0c1008bd146f5152ceec6b6177ca433ab7000b29",
 
@@ -138,6 +140,7 @@ def verify_studio_templates(cx, tracked):
 def plan_statements(cx):
     output=[]
     studio_ledger=set()
+    suite_tracked=PAYMENT_SUITE in RELEASE and bool(cx.execute("SELECT 1 FROM d1_migrations WHERE name=?",(PAYMENT_SUITE,)).fetchone())
     for file in RELEASE:
         pending=[]
         check_prerequisites(cx,file)
@@ -150,9 +153,14 @@ def plan_statements(cx):
                 kind,name=m.groups()
                 row=cx.execute("SELECT type,sql FROM sqlite_schema WHERE name=? COLLATE NOCASE",(name,)).fetchone()
                 if not row:
+                    if name=="bkash_v2_live_invoice_active" and file==BKASH_V2[0] and suite_tracked:
+                        continue  # Exact replacement is verified by the tracked suite migration below.
                     pending.append(stmt)
                 elif row[0]!=kind.lower() or norm(row[1])!=norm(stmt):
                     raise ValueError("Existing object differs: "+name)
+            elif file==PAYMENT_SUITE and stmt=="DROP INDEX IF EXISTS bkash_v2_live_invoice_active;":
+                if cx.execute("SELECT 1 FROM sqlite_schema WHERE type='index' AND name='bkash_v2_live_invoice_active'").fetchone():
+                    pending.append(stmt)
             elif stmt.startswith("ALTER TABLE hrm_staff_account_controls ADD COLUMN "+COLUMN+" "):
                 columns=cx.execute("PRAGMA table_info(hrm_staff_account_controls)").fetchall()
                 if not columns:

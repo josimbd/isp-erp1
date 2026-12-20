@@ -12,6 +12,7 @@ const allRoutes=new Map<string,{path:string;name:string}>();
 function catalog(items:NavItem[]){for(const item of items){allRoutes.set(routeKey(item.to),{path:item.to,name:item.label});if(item.children)catalog(item.children);}}
 navGroups.forEach(group=>catalog(group.items));
 catalog(networkContextualLinks);
+allRoutes.set(routeKey("/settings/payments"),{path:"/settings/payments",name:"Payment Gateways"});
 // Keep the existing direct destinations for bookmarks, widgets and permissions.
 for(const [path,name] of [["/inventory/customers","Customers & Campaigns"],["/settings/enterprise-control","Enterprise Control & Setup"]])
   allRoutes.set(routeKey(path),{path,name});
@@ -61,7 +62,7 @@ for(const [path,name] of contextualLinks) allRoutes.set(routeKey(path),{path,nam
 export const destinations=Object.fromEntries(allRoutes);
 function seedMenu(){
   const categoryIcons:Record<string,string>={
-    "/":"home","/customers":"people","/billing/list":"money","/modules/hr-payroll":"people",
+    "/":"home","/payments":"money","/customers":"people","/billing/list":"money","/modules/hr-payroll":"people",
     "/network":"network","/branches":"network","/support":"support","/modules/bandwidth-buy":"chart",
     "/modules/inventory":"menu","/modules/accounting":"money","/modules/reports":"chart","/modules/settings":"settings"
   };
@@ -102,7 +103,7 @@ const retired:Record<string,string[]>={
  "network-devices":["nav0.4.7"],"modules-mikrotik-telemetry-live":["nav0.4.4.1"],
  "network-collector":["nav0.4.settings","nav0.4"],"network-collector-ubuntu":["nav0.4.settings","nav0.4"],
  "network-ip-management":["nav0.4.settings","nav0.4"],"settings-upstream-failover":["nav0.4.settings","nav0.4"],
- "settings-payments":["nav0.11.14","nav0.12"],"settings-customizer":["nav0.11.15"],
+ "payments":["nav0.11.5","nav0.11.14","nav0.12"],"settings-payments":["nav0.11.14","nav0.12"],"settings-customizer":["nav0.11.15"],
  "security-geofence":["nav0.11.16"],settings:["nav0.11.17"],"settings-master":["nav0.11.0","nav0.11.17"],"configuration-package":["nav0.11.18"],
  "modules-mikrotik":["nav0.11.19","nav0.13","nav0.4.4.0"],"settings-billing-grace":["nav0.11.20"],
  "modules-olts":["nav0.14","nav0.4.5.4"],"modules-switches":["nav0.4.6.0"],

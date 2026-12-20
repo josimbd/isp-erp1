@@ -25,8 +25,10 @@ REVIEWED = (
     "2026-12-13-zero-code-page-inspector.sql",
     "2026-12-20-bkash-tokenized-v2.sql",
     "2026-12-20-bkash-v2-credential-controls.sql",
+    "2026-12-20-payment-suite.sql",
 )
 REVIEWED_SHA256 = {
+    "2026-12-20-payment-suite.sql": "bb977952bbe5072c5443bd8684974baebd49cefcaca28f371cd9f780a288173e",
     "2026-12-20-bkash-tokenized-v2.sql": "e3e8b55bf70b8230c56785a93b8c66988e8f4d4e94f6667cf151f68dd3147276",
     "2026-12-20-bkash-v2-credential-controls.sql": "4003806b7ec7336e624be3fb0c1008bd146f5152ceec6b6177ca433ab7000b29",
 
@@ -231,6 +233,10 @@ def main():
         request("/d1/database/"+db+"/query",
                 "SELECT domain,id,customer_name,key_hash,expiry_date,status,revision,created_at,updated_at FROM commercial_licenses LIMIT 0")
         verify_studio_readback("/d1/database/"+db+"/query")
+        request("/d1/database/"+db+"/query","SELECT s.scope_enabled,a.paybill,p.node_id,l.destination,w.trx_ref FROM payment_suite_settings s,payment_suite_access a,payment_suite_proxies p,paybill_routing_log l,payment_suite_webhook_queue w LIMIT 0")
+        indexes=request("/d1/database/"+db+"/query","SELECT name FROM sqlite_schema WHERE type=\'index\' AND name IN (\'bkash_v2_live_invoice_active\',\'bkash_v2_live_invoice_inflight\')")[0]["results"]
+        if indexes != [{"name":"bkash_v2_live_invoice_inflight"}]:
+            raise ValueError("V2 live invoice in-flight index replacement not verified")
         request("/d1/database/"+db+"/query","SELECT t.scope,p.merchant_invoice_number,v.ciphertext,m.environment,c.enabled,x.client_code,o.invoice_id FROM bkash_v2_token t,bkash_v2_transactions p,bkash_v2_credential_vault v,bkash_v2_mode_control m,bkash_v2_erp_test_control c,bkash_v2_erp_test_customers x,bkash_v2_erp_test_orders o LIMIT 0")
 
 if __name__ == "__main__":

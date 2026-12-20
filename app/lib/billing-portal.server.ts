@@ -1,3 +1,4 @@
+import {suiteChannelAllowed} from "./payments-suite-policy.server";
 import {digestHex,isSameOrigin,type AuthEnv} from "./auth.server";
 import {readPaymentPolicy,permitsFeature,permitsGateway,merchantPortalScopeSql,merchantPortalScopeBindings} from "./payment-tenant-policy.server";
 import type {Audience} from "./expired-portal-scope.server";
@@ -35,7 +36,8 @@ export async function approvedPayBills(env:BillingPortalEnv,customer:number,audi
     AND (m.expiry_at_ms IS NULL OR m.expiry_at_ms>?) AND (SELECT enabled FROM payment_gateway_scopes s WHERE s.provider=m.provider AND s.branch_id=m.branch_id AND s.portal=?
     AND (s.pop_id IS NULL OR s.pop_id=?) ORDER BY CASE WHEN s.pop_id IS NULL THEN 1 ELSE 0 END LIMIT 1)=1 AND ${merchantPortalScopeSql}
     ORDER BY (m.pop_id IS NOT NULL) DESC,m.id`).bind(a.branch,a.reseller?null:a.pop,now,now,gatewayPortal,a.reseller?null:a.pop,...merchantPortalScopeBindings(env,portal,a.reseller?null:a.pop,a.reseller)).all<{id:number;provider:string}>();
-  const approved=rows.results.filter(r=>permitsGateway(policy,r.provider));if(!approved.length)return [];
+  const [paybill,checkout]=await Promise.all([suiteChannelAllowed(env,customer,"paybill"),suiteChannelAllowed(env,customer,"checkout")]);
+  const approved=rows.results.filter(r=>permitsGateway(policy,r.provider)&&(r.provider.toUpperCase().includes("PAYBILL")?paybill:checkout));if(!approved.length)return [];
   const links=await env.DB.prepare("SELECT merchant_id,hosted_url,approved_origin FROM billing_hosted_links WHERE tenant_id=?").bind(tenant).all<{merchant_id:number;hosted_url:string;approved_origin:string}>().catch(()=>({results:[]}));
   const urls=new Map(links.results.map(r=>[r.merchant_id,r]));
   return approved.map(r=>({provider:r.provider,url:safePayLink(env,r.provider,urls.get(r.id)?.hosted_url,urls.get(r.id)?.approved_origin)}));
