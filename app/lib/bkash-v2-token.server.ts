@@ -66,13 +66,13 @@ type Operation=keyof typeof paths;
 export async function postV2(e:V2Env,tenant:string,op:Operation,payload:Record<string,unknown>,headers:Record<string,string>){
  const c=cfg(e),start=clock(),controller=new AbortController(),timer=setTimeout(()=>controller.abort(),30000);
  let status:number|null=null,evidence:Record<string,unknown>={outcome:"NO_VALID_RESPONSE"};
+ const path=op==="query"&&c.mode==="sandbox"&&e.BKASH_V2_QUERY_PATH==="payment/status"?"payment/status":paths[op];
  try{
-  const path=op==="query"&&c.mode==="sandbox"&&e.BKASH_V2_QUERY_PATH==="payment/status"?"payment/status":paths[op];
   const r=await fetch(c.base+"/"+path,{method:"POST",headers:{Accept:"application/json","Content-Type":"application/json",...headers},body:JSON.stringify(payload),redirect:"manual",signal:controller.signal});
   status=r.status;if(status>=300&&status<400)throw new V2Error("GATEWAY_REDIRECT_REJECTED",502);const d=await r.json() as Record<string,unknown>;
   if(!d||typeof d!=="object"||Array.isArray(d))throw new V2Error("INVALID_GATEWAY_RESPONSE",502);
   evidence={...sanitized(d),...(!providerOK(d)?providerError(e,d):{})};
-  if(!r.ok&&providerOK(d))throw new V2Error("GATEWAY_HTTP_ERROR",502);
+  if(!r.ok&&providerOK(d)){const detail={externalCode:"HTTP_"+r.status,errorMessageEn:"Gateway returned HTTP "+r.status};evidence={...evidence,...detail};throw new V2Error("GATEWAY_HTTP_ERROR",502,detail);}
   return d;
  }catch(x){
   if(x instanceof V2Error)throw x;
@@ -83,7 +83,7 @@ export async function postV2(e:V2Env,tenant:string,op:Operation,payload:Record<s
   clearTimeout(timer);
   if(c.mode==="sandbox"&&e.BKASH_V2_EVIDENCE==="true"){
    // Evidence failure must never change the result of a monetary side effect.
-   try{await run(e,"INSERT INTO bkash_v2_api_logs(tenant_id,environment,operation,request_json,response_json,http_status,duration_ms,created_at_ms) VALUES(?,'sandbox',?,?,?,?,?,?)",tenant,op,JSON.stringify({...sanitized(payload),headers:{authorization:"[REDACTED]",username:"[REDACTED]",password:"[REDACTED]"} }),JSON.stringify(evidence),status,clock()-start,clock());}catch{/* admin can see missing evidence; no payment retry */}
+   try{await run(e,"INSERT INTO bkash_v2_api_logs(tenant_id,environment,operation,request_json,response_json,http_status,duration_ms,created_at_ms) VALUES(?,'sandbox',?,?,?,?,?,?)",tenant,op,JSON.stringify({...sanitized(payload),endpoint:c.base+"/"+path,headers:{authorization:"[REDACTED]","x-app-key":"[REDACTED]",username:"[REDACTED]",password:"[REDACTED]"} }),JSON.stringify(evidence),status,clock()-start,clock());}catch{/* admin can see missing evidence; no payment retry */}
   }
  }
 }

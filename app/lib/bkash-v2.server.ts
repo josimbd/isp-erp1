@@ -173,8 +173,8 @@ export async function callback(e:V2Env,r:Request,t:string,nonce:string){
  // No callback parameters, tokens, identifiers, or wallet details in the response page.
  return new Response(current.status==="settled"?"Payment verified. You may close this page.":"Payment is pending verification or review. Do not pay again.",{headers:{"Content-Type":"text/plain; charset=utf-8","Cache-Control":"no-store","Referrer-Policy":"no-referrer"}});
 }
-async function refundStatus(e:V2Env,p:Tx,f:Refund){
- const d=await gateway(e,p.tenant_id,"refundStatus",{trxId:p.trx_id});reject(e,d);
+export async function refundStatus(e:V2Env,p:Tx,f:Refund){
+ const d=await gateway(e,p.tenant_id,"refundStatus",{trxId:p.trx_id,...(p.tenant_id===STAGE_TENANT?{paymentId:p.payment_id}:{})});reject(e,d);
  if(d.originalTrxId!==p.trx_id||minor(d.originalTrxAmount)!==p.amount_minor||!Array.isArray(d.refundTransactions))throw new V2Error("REFUND_PROOF_MISMATCH",409);
  const prior=new Set<string>(JSON.parse(f.prior_ids));
  const candidates=d.refundTransactions.filter(x=>x&&typeof x==="object"&&x.refundTransactionStatus==="Completed"&&minor(x.refundAmount)===f.amount_minor&&!prior.has(String(x.refundTrxId)));
@@ -184,7 +184,7 @@ async function refundStatus(e:V2Env,p:Tx,f:Refund){
  if(!Number.isFinite(completed)||completed<f.created_at_ms-60000||completed>clock()+60000)return false;
  await run(e,"UPDATE bkash_v2_refunds SET status='completed',refund_trx_id=?,updated_at_ms=? WHERE approval_id=? AND status IN ('sending','unknown')",ident(x.refundTrxId),clock(),f.approval_id);return true;
 }
-async function refund(e:V2Env,p:Tx,b:Record<string,unknown>){
+export async function refund(e:V2Env,p:Tx,b:Record<string,unknown>){
  if(p.environment!=="sandbox"||cfg(e).mode!=="sandbox")throw new V2Error("LIVE_REFUND_REVERSAL_NOT_APPROVED",403);
  if(p.status!=="settled"||!p.trx_id||clock()-p.created_at_ms>60*86400000)throw new V2Error("REFUND_NOT_ELIGIBLE",409);
  const id=ident(b.approvalId),amount=minor(b.amount);if(!amount)throw new V2Error("INVALID_AMOUNT");
@@ -193,13 +193,13 @@ async function refund(e:V2Env,p:Tx,b:Record<string,unknown>){
  await query(e,p);
  const previous=await all<{refund_trx_id:string}>(e,"SELECT refund_trx_id FROM bkash_v2_refunds WHERE merchant_invoice_number=? AND status='completed'",p.merchant_invoice_number);
  const prior=previous.map(x=>x.refund_trx_id);
- const remote=await gateway(e,p.tenant_id,"refundStatus",{trxId:p.trx_id});reject(e,remote);
+ const remote=await gateway(e,p.tenant_id,"refundStatus",{trxId:p.trx_id,...(p.tenant_id===STAGE_TENANT?{paymentId:p.payment_id}:{})});reject(e,remote);
  if(remote.originalTrxId!==p.trx_id||minor(remote.originalTrxAmount)!==p.amount_minor||!Array.isArray(remote.refundTransactions)||remote.refundTransactions.length!==prior.length||remote.refundTransactions.some(x=>!prior.includes(String(x.refundTrxId))))throw new V2Error("REFUND_HISTORY_REVIEW_REQUIRED",409);
  const now=clock();
  await run(e,"INSERT INTO bkash_v2_refunds(approval_id,merchant_invoice_number,amount_minor,prior_ids,status,created_at_ms,updated_at_ms) VALUES(?,?,?,?,'sending',?,?)",id,p.merchant_invoice_number,amount,JSON.stringify(prior),now,now);
  const f=(await one<Refund>(e,"SELECT * FROM bkash_v2_refunds WHERE approval_id=?",id))!;
  try{
-  const d=await gateway(e,p.tenant_id,"refund",{trxId:p.trx_id,amount:money(amount),sku:p.merchant_invoice_number,reason:"Sandbox test refund"});reject(e,d);
+  const d=await gateway(e,p.tenant_id,"refund",{trxId:p.trx_id,...(p.tenant_id===STAGE_TENANT?{paymentId:p.payment_id}:{}),amount:money(amount),sku:p.merchant_invoice_number,reason:"Sandbox test refund"});reject(e,d);
   if(d.originalTrxId!==p.trx_id||minor(d.originalTrxAmount)!==p.amount_minor||minor(d.refundAmount)!==amount||d.refundTransactionStatus!=="Completed"||d.currency!=="BDT"||prior.includes(String(d.refundTrxId)))throw new V2Error("REFUND_PROOF_MISMATCH",409);
   await run(e,"UPDATE bkash_v2_refunds SET status='completed',refund_trx_id=?,updated_at_ms=? WHERE approval_id=? AND status='sending'",ident(d.refundTrxId),clock(),id);
  }catch(x){
