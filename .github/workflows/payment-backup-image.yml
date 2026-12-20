@@ -1,0 +1,31 @@
+name: Publish ARM64 Payment Backup Image
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+  packages: write
+concurrency:
+  group: payment-backup-ghcr
+  cancel-in-progress: false
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Test Python source
+        run: python3 -m py_compile containers/payment-backup/agent.py
+      - name: Build ARM64 image and publish immutable tag
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          echo "$GHCR_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          trap 'docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
+          IMAGE="ghcr.io/${{ github.repository_owner }}/payment-backup-arm64"
+          if docker buildx imagetools inspect "$IMAGE:v1.0.0" >/dev/null 2>&1; then echo "Version already exists; refusing overwrite"; exit 1; fi
+          docker buildx build --platform linux/arm64 --provenance=false --sbom=false --push \
+            -t "$IMAGE:v1.0.0" -t "$IMAGE:${{ github.sha }}" containers/payment-backup
+          docker buildx imagetools inspect "ghcr.io/${{ github.repository_owner }}/payment-backup-arm64:${{ github.sha }}"

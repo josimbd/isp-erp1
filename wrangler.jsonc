@@ -8,7 +8,9 @@
   "vars": {
     "PAYMENT_POLICY_MODE": "owner_standalone",
     "PAYMENT_SUITE_LEGACY_ORIGIN": "https://portal.jupiterbd.net",
-    "PAYMENT_SUITE_PROXY_ORIGINS": "https://payment-proxy.jupiterbd.net",
+    "PAYMENT_SUITE_PROXY_ORIGINS": "https://payment-proxy.jupiterbd.net,https://backup-proxy.jupiterbd.net",
+    "PAYMENT_SUITE_TUNNEL_PROXY_ORIGINS": "https://backup-proxy.jupiterbd.net",
+    "PAYMENT_SUITE_BACKUP_IMAGE": "python:3.11-alpine",
     "STAFF_SESSION_D1_MODE": "authoritative",
     "STAFF_WEBAUTHN_ORIGIN": "https://erp.jupiterbd.net",
     "BKASH_V2_ENVIRONMENT": "sandbox",

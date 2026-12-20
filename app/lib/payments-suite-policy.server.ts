@@ -5,6 +5,9 @@ export type SuiteEnv=PaymentPolicyEnv & {
  PAYMENT_SUITE_LEGACY_ORIGIN?:string;
  PAYMENT_SUITE_LEGACY_ORIGINS?:string;
  PAYMENT_SUITE_PROXY_ORIGINS?:string;
+ PAYMENT_SUITE_TUNNEL_PROXY_ORIGINS?:string;
+ PAYMENT_SUITE_BACKUP_IMAGE?:string;
+ PAYMENT_SUITE_BACKUP_TUNNEL_TOKEN?:string;
  PAYMENT_SUITE_MERCHANT_VERIFIER?:Fetcher;
  BKASH_V14_ENVIRONMENT?:string;
  BKASH_V14_INGRESS?:string;
@@ -57,6 +60,8 @@ export async function routingMerchantReady(e:SuiteEnv){
  if(e.BKASH_V14_ENVIRONMENT!=="live"||e.BKASH_V14_INGRESS!=="explicit-v1"||!Number.isSafeInteger(id)||id<1)return false;
  return !!await e.DB.prepare("SELECT 1 FROM payment_merchant_accounts WHERE id=? AND provider='BKASH_PAYBILL' AND environment='live' AND status='verified' AND activation_at_ms IS NOT NULL AND activation_at_ms<=? AND (expiry_at_ms IS NULL OR expiry_at_ms>?) LIMIT 1").bind(id,now,now).first();
 }
+export function tunnelProxyAllowed(e:SuiteEnv,origin:string){return proxyAllowed(e,origin)&&(e.PAYMENT_SUITE_TUNNEL_PROXY_ORIGINS??"").split(",").map(x=>x.trim()).includes(origin);}
+export function backupImage(e:SuiteEnv){const image=e.PAYMENT_SUITE_BACKUP_IMAGE??"";if(image==="python:3.11-alpine")return image;return /^ghcr\.io\/[a-z0-9-]+\/[a-z0-9-]+:v[0-9]+\.[0-9]+\.[0-9]+$/.test(image)?image:null;}
 export function proxyAllowed(env:SuiteEnv,origin:string){return approvedOrigin(origin)===origin&&(env.PAYMENT_SUITE_PROXY_ORIGINS??"").split(",").map(x=>x.trim()).includes(origin);}
 export function minorAmount(value:unknown):number|null{
  if(typeof value!=="string"||!/^\d{1,8}(\.\d{1,2})?$/.test(value))return null;

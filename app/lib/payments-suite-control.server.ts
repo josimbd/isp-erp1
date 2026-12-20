@@ -2,7 +2,7 @@ import {getStaffSession,hasPermission,isSameOrigin,digestHex,type StaffSession} 
 import {canViewPaymentSettings,paymentBranchScope,canManageMfs} from "./payment-settings-access.server";
 import {paymentPortalTenant,readPaymentPolicy,permitsGateway,permitsFeature} from "./payment-tenant-policy.server";
 import {encryptMerchant,decryptMerchant} from "./payment-merchant-vault.server";
-import {legacyOptions,legacyKey,selectedLegacy,proxyOptions,routingMerchantReady,proxyAllowed,suiteSettings,minorAmount,defaults,type SuiteEnv} from "./payments-suite-policy.server";
+import {legacyOptions,legacyKey,selectedLegacy,proxyOptions,routingMerchantReady,proxyAllowed,tunnelProxyAllowed,backupImage,suiteSettings,minorAmount,defaults,type SuiteEnv} from "./payments-suite-policy.server";
 
 export type ProxyRow={node_id:string;name:string;origin:string;enabled:number;heartbeat_ms:number|null;exit_ip:string|null;latency_ms:number|null;last_error:string|null;total_hits:number;success_hits:number;failed_hits:number};
 type ProxySecret=ProxyRow&{secret_cipher:string;secret_iv:string};
@@ -47,7 +47,7 @@ export async function suiteDashboard(e:SuiteEnv,r:Request){
  const allMerchants=biz.filter(m=>permitsGateway(ctx.policy,m.provider)&&(ctx.assigned===null||ctx.assigned.some(x=>x.branch_id===m.branch_id&&(x.pop_id===null||x.pop_id===m.pop_id))));
  const merchants=allMerchants.filter(m=>m.status==="verified"&&m.activation_at_ms!==null&&m.activation_at_ms<=Date.now()&&(m.expiry_at_ms===null||m.expiry_at_ms>Date.now()));
  const {webhook_secret_cipher,webhook_secret_iv,...safe}=s??defaults;
- return {ready,manage:ctx.manage,edit:ctx.edit,settings:safe,scopes:rows,proxies:proxies.map(p=>({...p,...statusOf(p)})),queue,routing,merchants,webhookSecretReady:!!webhook_secret_cipher&&!!webhook_secret_iv,verifierReady:!!e.PAYMENT_SUITE_MERCHANT_VERIFIER,legacyOrigin:ctx.manage?await selectedLegacy(e,ctx.tenant):null,legacyOptions:ctx.manage?legacyOptions(e):[],proxyOptions:ctx.manage?proxyOptions(e):[],routingReady:ctx.manage&&permitsFeature(ctx.policy,"live_mode")&&permitsGateway(ctx.policy,"BKASH_PAYBILL")&&await routingMerchantReady(e),excludedMerchants:allMerchants.length-merchants.length,origin:new URL(r.url).origin,gateways:{bkash:permitsGateway(ctx.policy,"BKASH_TOKENIZED_CHECKOUT"),paybill:permitsGateway(ctx.policy,"BKASH_PAYBILL"),nagad:permitsGateway(ctx.policy,"nagad"),ssl:permitsGateway(ctx.policy,"sslcommerz")}};
+ return {ready,manage:ctx.manage,edit:ctx.edit,settings:safe,scopes:rows,proxies:proxies.map(p=>({...p,...statusOf(p)})),queue,routing,merchants,webhookSecretReady:!!webhook_secret_cipher&&!!webhook_secret_iv,verifierReady:!!e.PAYMENT_SUITE_MERCHANT_VERIFIER,legacyOrigin:ctx.manage?await selectedLegacy(e,ctx.tenant):null,legacyOptions:ctx.manage?legacyOptions(e):[],backupImage:ctx.manage?backupImage(e):null,proxyOptions:ctx.manage?proxyOptions(e):[],routingReady:ctx.manage&&permitsFeature(ctx.policy,"live_mode")&&permitsGateway(ctx.policy,"BKASH_PAYBILL")&&await routingMerchantReady(e),excludedMerchants:allMerchants.length-merchants.length,origin:new URL(r.url).origin,gateways:{bkash:permitsGateway(ctx.policy,"BKASH_TOKENIZED_CHECKOUT"),paybill:permitsGateway(ctx.policy,"BKASH_PAYBILL"),nagad:permitsGateway(ctx.policy,"nagad"),ssl:permitsGateway(ctx.policy,"sslcommerz")}};
 }
 export async function audit(e:SuiteEnv,a:StaffSession,entity:string,id:string,info:unknown){
  await e.DB.prepare("INSERT INTO erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,after_json) VALUES(?,'payments.suite.updated','payments',?,?,?)").bind(a.staffId,entity,id,JSON.stringify(info)).run();
@@ -96,15 +96,17 @@ export async function mutateSuite(e:SuiteEnv,r:Request){
   }else if(intent==="proxy_add"){
    const name=text("name"),origin=text("origin");if(!name||name.length>80||!proxyAllowed(e,origin)||!await selectedLegacy(e,t))return fail("Choose an approved proxy origin and configured legacy portal",400);
    if(await db.prepare("SELECT 1 FROM payment_suite_proxies WHERE tenant_id=? AND origin=?").bind(t,origin).first())return fail("This origin already has a proxy; use its installer renewal",409);
+   if(tunnelProxyAllowed(e,origin)&&(!backupImage(e)||!e.PAYMENT_SUITE_BACKUP_TUNNEL_TOKEN))return fail("Dedicated backup image or tunnel is not configured",503);
    const id=crypto.randomUUID(),secret=randomToken(),enroll=randomToken(),box=await seal(e,t,id,secret);
    await db.prepare("INSERT INTO payment_suite_proxies(tenant_id,node_id,name,origin,enabled,secret_cipher,secret_iv,enrollment_hash,enrollment_until) VALUES(?,?,?,?,1,?,?,?,?)").bind(t,id,name,origin,box.encrypted_credentials,box.encryption_iv,await digestHex(enroll),Date.now()+600000).run();
-   install=new URL("/api/proxy-installer/"+id+"?token="+enroll,r.url).href;note="Proxy saved, installer expires in 10 minutes";
+   install=new URL("/api/proxy-installer/"+id+"?token="+enroll+(tunnelProxyAllowed(e,origin)?"&format=container":""),r.url).href;note="Proxy saved, installer expires in 10 minutes";
   }else if(intent==="proxy_reinstall"){
    const id=text("node_id"),p=await db.prepare("SELECT origin,enabled FROM payment_suite_proxies WHERE tenant_id=? AND node_id=?").bind(t,id).first<{origin:string;enabled:number}>();
    if(!p?.enabled||!proxyAllowed(e,p.origin)||!await selectedLegacy(e,t))return fail("Enabled approved proxy required",409);
+   if(tunnelProxyAllowed(e,p.origin)&&(!backupImage(e)||!e.PAYMENT_SUITE_BACKUP_TUNNEL_TOKEN))return fail("Dedicated backup image or tunnel is not configured",503);
    const enroll=randomToken();
    await db.prepare("UPDATE payment_suite_proxies SET enrollment_hash=?,enrollment_until=? WHERE tenant_id=? AND node_id=?").bind(await digestHex(enroll),Date.now()+600000,t,id).run();
-   install=new URL("/api/proxy-installer/"+id+"?token="+enroll,r.url).href;note="New single-use installer expires in 10 minutes";
+   install=new URL("/api/proxy-installer/"+id+"?token="+enroll+(tunnelProxyAllowed(e,p.origin)?"&format=container":""),r.url).href;note="New single-use installer expires in 10 minutes";
   }else if(intent==="proxy_switch"){
    await db.prepare("UPDATE payment_suite_proxies SET enabled=? WHERE tenant_id=? AND node_id=?").bind(flag("enabled"),t,text("node_id")).run();
   }else if(intent==="proxy_route"){

@@ -1,0 +1,46 @@
+# Owner-authorized, one-release publisher. Oracle timer and Cloudflare auto-build retired.
+# No migrations, D1 mutation, DNS mutation, or other publisher changes.
+name: Publish Payments backup UI (one release)
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/payment-backup-ui-release.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: isp-erp-production
+  cancel-in-progress: false
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      WRANGLER_SEND_METRICS: 'false'
+      VITE_JUPITERBD_RELEASE_SHA: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --include=dev --include=optional --no-audit --no-fund
+      - name: Mandatory TypeScript and ERP Build
+        run: |
+          npm run typegen
+          npx react-router typegen
+          NODE_OPTIONS=--max-old-space-size=4096 npx tsc --noEmit --incremental false
+          npm run build
+      - name: Verify public image available
+        run: docker pull --platform linux/arm64 python:3.11-alpine
+      - name: Verify exact prior deployment, D1 archive and publish without migration
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          TUNNEL_ID: 3a1574cc-cd64-4286-a31c-778200a28b0a
+          EXPECTED_PRIOR_VERSION: efe97feb-863d-4679-b00d-33eeb98941e6
+        run: bash scripts/publish-payment-backup-ui.sh

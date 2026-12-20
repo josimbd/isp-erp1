@@ -1,6 +1,7 @@
+import agentSource from "../../containers/payment-backup/agent.py?raw";
 import {digestHex,safeSecretEqual} from "./auth.server";
 import {paymentPortalTenant} from "./payment-tenant-policy.server";
-import {selectedLegacy,proxyAllowed,suiteSettings,type SuiteEnv} from "./payments-suite-policy.server";
+import {selectedLegacy,proxyAllowed,tunnelProxyAllowed,suiteSettings,type SuiteEnv} from "./payments-suite-policy.server";
 import {openSecret,jsonHeaders} from "./payments-suite-control.server";
 type Node={node_id:string;origin:string;enabled:number;secret_cipher:string;secret_iv:string;enrollment_hash:string|null;enrollment_until:number|null;heartbeat_ms:number|null;last_error:string|null};
 const reply=(s:number,m:string)=>Response.json({message:m},{status:s,headers:jsonHeaders});
@@ -19,13 +20,17 @@ export async function proxyInstaller(e:SuiteEnv,r:Request,id:string){
  if(r.method!=="GET")return reply(405,"GET only");
  const t=paymentPortalTenant(e),token=new URL(r.url).searchParams.get("token")??"";
  if(!t||! /^[a-f0-9-]{36}$/.test(id)||! /^[a-f0-9]{64}$/.test(token))return reply(404,"Not available");
- const n=await node(e,t,id),legacy=await selectedLegacy(e,t);
+ const n=await node(e,t,id),legacy=await selectedLegacy(e,t),format=new URL(r.url).searchParams.get("format");
  if(!n?.enabled||!legacy||!proxyAllowed(e,n.origin)||!n.enrollment_hash||!n.enrollment_until||n.enrollment_until<Date.now()||!safeSecretEqual(await digestHex(token),n.enrollment_hash))return reply(404,"Not available");
+ if((format==="container")!==tunnelProxyAllowed(e,n.origin)||format!==null&&format!=="container")return reply(404,"Installer mode unavailable");
+ const tunnelToken=format==="container"?e.PAYMENT_SUITE_BACKUP_TUNNEL_TOKEN:null;
+ if(format==="container"&&(!tunnelToken||! /^[A-Za-z0-9_+/=-]{32,4096}$/.test(tunnelToken)))return reply(503,"Dedicated tunnel not configured");
  const consumed=await e.DB.prepare("UPDATE payment_suite_proxies SET enrollment_hash=NULL,enrollment_until=NULL WHERE tenant_id=? AND node_id=? AND enrollment_hash=? AND enrollment_until>? AND enabled=1").bind(t,id,n.enrollment_hash,Date.now()).run();
  if(consumed.meta.changes!==1)return reply(404,"Enrollment already used");
  const secret=await openSecret(e,t,id,n.secret_cipher,n.secret_iv),heartbeat=new URL("/api/payments-suite/proxy-heartbeat",r.url).href;
  // Dedicated hostname TLS vhost; no global firewall or other service changes.
  const conf=JSON.stringify({node:id,token:secret,upstream:legacy,heartbeat,origin:n.origin});
+ if(format==="container")return new Response(JSON.stringify({node:id,token:secret,upstream:legacy,heartbeat,origin:n.origin,tunnelToken,agentSource}),{headers:{...jsonHeaders,"Content-Type":"application/json","X-Content-Type-Options":"nosniff"}});
  const script=`#!/bin/bash
 set -euo pipefail
 umask 077
