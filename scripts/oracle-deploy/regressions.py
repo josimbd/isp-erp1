@@ -7,6 +7,24 @@ import sys
 
 root = Path.cwd()
 phase = sys.argv[1]
+if phase not in {"pre", "post"}:
+    raise SystemExit("Unknown regression phase")
+# Only the root-installed, pinned release bundle can select Build-Only.
+mode_file = Path("/usr/local/lib/jupiter-oracle-deploy/release-mode")
+mode = "FULL_QA"
+if Path(__file__).resolve().parent == mode_file.parent and mode_file.exists():
+    if mode_file.is_symlink() or mode_file.stat().st_uid != 0 or mode_file.stat().st_mode & 0o022:
+        raise SystemExit("Unsafe release-mode ownership or permissions")
+    mode = mode_file.read_text(encoding="ascii").strip()
+if mode not in {"FULL_QA", "BUILD_ONLY"}:
+    raise SystemExit("Unknown release-mode")
+if mode == "BUILD_ONLY":
+    print("OWNER-APPROVED BUILD_ONLY: lengthy " + phase + " regressions SKIPPED; not a Full QA pass.", flush=True)
+    if phase == "pre":
+        subprocess.run(["node", "scripts/test-phase1-api-baseline.mjs"], check=True)
+        subprocess.run([os.environ.get("ORACLE_SCHEMA_PYTHON", sys.executable),
+                        "-I", "scripts/test-white-label-schema.py"], check=True)
+    sys.exit(0)
 after_build = {"test-worker-navigation.mjs", "test-portable-runtime.mjs",
                "test-client-registration.mjs", "test-client-import-browser.mjs"}
 schema_test = "test-white-label-schema.py"

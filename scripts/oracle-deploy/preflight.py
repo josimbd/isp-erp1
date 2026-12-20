@@ -22,8 +22,13 @@ REVIEWED = (
     "2026-12-12-commercial-licenses.sql",
     "0102_zero_code_master_studio.sql",
     "2026-12-13-zero-code-page-inspector.sql",
+    "2026-12-20-bkash-tokenized-v2.sql",
+    "2026-12-20-bkash-v2-credential-controls.sql",
 )
 REVIEWED_SHA256 = {
+    "2026-12-20-bkash-tokenized-v2.sql": "e3e8b55bf70b8230c56785a93b8c66988e8f4d4e94f6667cf151f68dd3147276",
+    "2026-12-20-bkash-v2-credential-controls.sql": "4003806b7ec7336e624be3fb0c1008bd146f5152ceec6b6177ca433ab7000b29",
+
     "2026-12-06-unified-configuration.sql": "73183a55097fe53a1e9d6e5d8565700fae0f1004d208950d7e737b5e7215fe0a",
     "2026-12-02-collector-automation.sql": "f03b7d3ed99e8f86b9e56be8c62513e7a723a928d2e253626b0e292a0caaefea",
     "2026-12-02-mikrotik-agent-operations.sql": "692ca298c050a524828bed775535e6fc5ce91c859fb39a67fee731aaab7943bd",
@@ -142,6 +147,7 @@ def main():
         request("/d1/database/"+db+"/query",
                 "SELECT domain,id,customer_name,key_hash,expiry_date,status,revision,created_at,updated_at FROM commercial_licenses LIMIT 0")
         verify_studio_readback("/d1/database/"+db+"/query")
+        request("/d1/database/"+db+"/query","SELECT t.scope,p.merchant_invoice_number,v.ciphertext,m.environment,c.enabled,x.client_code,o.invoice_id FROM bkash_v2_token t,bkash_v2_transactions p,bkash_v2_credential_vault v,bkash_v2_mode_control m,bkash_v2_erp_test_control c,bkash_v2_erp_test_customers x,bkash_v2_erp_test_orders o LIMIT 0")
 
 if __name__ == "__main__":
     subprocess.run(["/usr/bin/bash", "/usr/local/lib/jupiter-oracle-deploy/design-gate.sh", "publish", sys.argv[3]], check=True)

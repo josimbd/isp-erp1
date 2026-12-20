@@ -23,9 +23,29 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  erp-build-only:
+    # Exact Main build remains mandatory for the canonical Oracle release gate.
+    if: github.event_name == 'push'
+    runs-on: [self-hosted, Linux, ARM64, oracle-dnsb-log]
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install locked dependencies
+        run: npm ci --include=dev --include=optional --no-audit --no-fund
+      - name: Verify owner-confirmed source freeze
+        run: node scripts/test-phase1-api-baseline.mjs
+      - name: ERP Build
+        run: npm run build
+      - name: Build-Only qualification (heavy suites not run)
+        run: echo 'Owner-approved test-phase Build-Only; no full QA claim.' >> "$GITHUB_STEP_SUMMARY"
+
   client-roster-browser:
     # Never execute fork PR code on a persistent owner-managed runner.
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    # Owner-approved test phase: run full suites only on explicit workflow dispatch.
+    if: github.event_name == 'workflow_dispatch'
     runs-on: [self-hosted, Linux, ARM64, oracle-dnsb-log]
     # Actual ARM64 browser run reached the former 15-minute job limit after 110 PASS lines.
     # Leave time for all remaining browser assertions and visual evidence; no checks waived.
@@ -103,7 +123,8 @@ jobs:
           fi
   security-and-billing:
     # Never execute fork PR code on a persistent owner-managed runner.
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    # Owner-approved test phase: run full suites only on explicit workflow dispatch.
+    if: github.event_name == 'workflow_dispatch'
     runs-on: [self-hosted, Linux, ARM64, oracle-dnsb-log]
     timeout-minutes: 15
     steps:
@@ -178,7 +199,8 @@ jobs:
 
   network-and-mobile:
     # Never execute fork PR code on a persistent owner-managed runner.
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    # Owner-approved test phase: run full suites only on explicit workflow dispatch.
+    if: github.event_name == 'workflow_dispatch'
     runs-on: [self-hosted, Linux, ARM64, oracle-dnsb-log]
     timeout-minutes: 15
     steps:
@@ -283,7 +305,8 @@ jobs:
 
   dashboard-and-billing-regressions:
     # Never execute fork PR code on a persistent owner-managed runner.
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    # Owner-approved test phase: run full suites only on explicit workflow dispatch.
+    if: github.event_name == 'workflow_dispatch'
     runs-on: [self-hosted, Linux, ARM64, oracle-dnsb-log]
     timeout-minutes: 15
     steps:

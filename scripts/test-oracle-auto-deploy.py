@@ -61,6 +61,14 @@ class DeployTests(unittest.TestCase):
                     [[ -z "$VAULT_APPEARS_AFTER_CHECK" ]] || touch "$FIXTURE/vault-appeared"
                 elif [[ "$2" == *storage-vault.py && "$3" == verify ]]; then
                     [[ -z "$MISSING_PUBLISHED_VAULT" ]]
+                elif [[ "$2" == *bkash-v2-release-secrets.py && "$3" == check ]]; then
+                    [[ -z "$BAD_V2" ]]
+                elif [[ "$2" == *bkash-v2-release-secrets.py && "$3" == prepare ]]; then
+                    if [[ -n "$ENROLL_V2" ]]; then touch "$5"; echo upload
+                    elif [[ "$6" == upload ]]; then echo storage
+                    else echo preserve; fi
+                elif [[ "$2" == *bkash-v2-release-secrets.py && "$3" == verify ]]; then
+                    [[ -z "$MISSING_PUBLISHED_V2" ]]
                 fi''',
             "sleep":"true", "sync":"true",
         }
@@ -140,6 +148,20 @@ class DeployTests(unittest.TestCase):
         self.assertIn("--keep-vars",args)
         self.assertFalse(list((self.root/"pub").glob("artifact.*")))
         self.assertEqual(self.calls().count("publish"),1)
+    def test_v2_secret_enrollment_uses_the_single_canonical_upload(self):
+        result=self.invoke(ENROLL_V2="1",REMOTE_VAULT="1")
+        self.assertEqual(result.returncode,0,result.stderr)
+        args=(self.root/"publish-args").read_text().splitlines()
+        self.assertEqual(args.count("--secrets-file"),1)
+        self.assertTrue(args[args.index("--secrets-file")+1].endswith("/first-enrollment-secrets.json"))
+        self.assertEqual(self.calls().count("publish"),1)
+        self.assertFalse(list((self.root/"pub").glob("artifact.*")))
+
+    def test_invalid_v2_secrets_abort_before_schema(self):
+        self.assertNotEqual(self.invoke(BAD_V2="1").returncode,0)
+        self.assertEqual(self.calls(),["qa"])
+        self.assertFalse((self.root/"pub/submitting").exists())
+
     def test_storage_remote_appearance_is_rechecked_before_submission(self):
         for env in ({"REMOTE_VAULT":"1"},{"VAULT_APPEARS_AFTER_CHECK":"1"}):
             with self.subTest(env=env):
@@ -685,7 +707,8 @@ class ReviewedMigrationTests(unittest.TestCase):
     ADDITIONS=("2026-12-02-collector-automation.sql","2026-12-02-mikrotik-agent-operations.sql",
                "2026-12-03-vpn-node-registry.sql","2026-12-03-vpn-node-authorities.sql","2026-12-10-router-verification-clock.sql","2026-12-06-unified-configuration.sql",
                "2026-12-12-commercial-licenses.sql",
-               "0102_zero_code_master_studio.sql","2026-12-13-zero-code-page-inspector.sql")
+               "0102_zero_code_master_studio.sql","2026-12-13-zero-code-page-inspector.sql",
+               "2026-12-20-bkash-tokenized-v2.sql","2026-12-20-bkash-v2-credential-controls.sql")
     TOOLS=("scripts/collector-release-plan.py","scripts/mikrotik/collector-vault.py",
            "scripts/oracle-deploy/migrate.py")
     DATABASE="11111111-1111-1111-1111-111111111111"
@@ -724,6 +747,8 @@ class ReviewedMigrationTests(unittest.TestCase):
             CREATE TABLE staff(id INTEGER PRIMARY KEY);
             CREATE TABLE pops(id INTEGER PRIMARY KEY);
             CREATE TABLE customers(id INTEGER PRIMARY KEY,district TEXT,upazila TEXT);
+            CREATE TABLE invoices(id INTEGER PRIMARY KEY);
+            CREATE TABLE payment_merchant_accounts(id INTEGER PRIMARY KEY);
             CREATE TABLE packages(id INTEGER PRIMARY KEY);
             CREATE TABLE config_options(id INTEGER PRIMARY KEY,category TEXT,name TEXT,code TEXT,description TEXT,status TEXT);
             CREATE TABLE erp_mikrotik_routers(id INTEGER PRIMARY KEY,updated_at TEXT);

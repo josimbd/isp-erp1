@@ -48,6 +48,8 @@ f03b7d3ed99e8f86b9e56be8c62513e7a723a928d2e253626b0e292a0caaefea 2026-12-02-coll
 619358acdd4cd8c4ca77fd7420d7b3d5ea480ef4a2bf2f54f91b5f44effa9017 2026-12-12-commercial-licenses.sql
 96456eeeebeb50b621edebf91fa9b3995ca2a42659840e3d42b32a32e000d3a7 0102_zero_code_master_studio.sql
 dbbc26c62a0165a5eaabe6e1f7486b2702fc8b1c5e28f1d16830852a262601ff 2026-12-13-zero-code-page-inspector.sql
+e3e8b55bf70b8230c56785a93b8c66988e8f4d4e94f6667cf151f68dd3147276 2026-12-20-bkash-tokenized-v2.sql
+4003806b7ec7336e624be3fb0c1008bd146f5152ceec6b6177ca433ab7000b29 2026-12-20-bkash-v2-credential-controls.sql
 REVIEWED_SQL
 }
 stage="verifying reviewed migration digests"
@@ -106,6 +108,10 @@ stage="dedicated storage vault key"
 CLOUDFLARE_API_TOKEN=$(cat "$etc/cloudflare-token") \
 CLOUDFLARE_ACCOUNT_ID=$(cat "$etc/cloudflare-account") \
   python3 -I "$src/scripts/oracle-deploy/storage-vault.py" provision
+stage="dedicated V2 encryption keys"
+CLOUDFLARE_API_TOKEN=$(cat "$etc/cloudflare-token") \
+CLOUDFLARE_ACCOUNT_ID=$(cat "$etc/cloudflare-account") \
+  python3 -I "$src/scripts/oracle-deploy/bkash-v2-release-secrets.py" provision
 stage="installing release tools"
 echo "Oracle installer: installing release tools"
 # The QA account creates its own virtual environment. Ubuntu ships ensurepip
@@ -120,7 +126,11 @@ fi
 install -m 0644 "$src/scripts/oracle-auto-deploy.sh" "$lib/"
 install -m 0644 "$src/scripts/oracle-deploy/design-gate.sh" "$lib/"
 install -m 0644 "$src/scripts/oracle-deploy/repository.sh" "$lib/"
-for file in preflight.py events.py regressions.py storage-vault.py; do install -m 0644 "$src/scripts/oracle-deploy/$file" "$lib/"; done
+for file in preflight.py events.py regressions.py storage-vault.py bkash-v2-release-secrets.py; do install -m 0644 "$src/scripts/oracle-deploy/$file" "$lib/"; done
+# This policy file is covered by the exact archive pin and installed only by root.
+release_mode=$(cat "$src/scripts/oracle-deploy/release-mode")
+[[ "$release_mode" == FULL_QA || "$release_mode" == BUILD_ONLY ]]
+install -o root -g root -m 0644 "$src/scripts/oracle-deploy/release-mode" "$lib/release-mode"
 install -m 0755 "$src/scripts/oracle-deploy/git-askpass.sh" "$lib/"
 printf '%s\n' "$sha" | install -m 0644 /dev/stdin "$lib/baseline"
 version=$(node -p 'require(process.argv[1]).packages["node_modules/wrangler"].version' "$src/package-lock.json")
@@ -139,7 +149,7 @@ for file in scripts/collector-release-plan.py scripts/mikrotik/collector-vault.p
   migrations/2026-12-02-collector-automation.sql migrations/2026-12-02-mikrotik-agent-operations.sql \
   migrations/2026-12-03-vpn-node-registry.sql migrations/2026-12-03-vpn-node-authorities.sql migrations/2026-12-10-router-verification-clock.sql migrations/2026-12-06-unified-configuration.sql \
   migrations/2026-12-12-commercial-licenses.sql migrations/0102_zero_code_master_studio.sql \
-  migrations/2026-12-13-zero-code-page-inspector.sql; do
+  migrations/2026-12-13-zero-code-page-inspector.sql migrations/2026-12-20-bkash-tokenized-v2.sql migrations/2026-12-20-bkash-v2-credential-controls.sql; do
   install -d -m 0755 "$bundle" "$bundle/scripts" "$bundle/$(dirname "$file")"
   git -c safe.directory="$repo" -C "$repo" cat-file blob "$sha:$file" > "$bundle/$file.new"
   chmod 0644 "$bundle/$file.new"

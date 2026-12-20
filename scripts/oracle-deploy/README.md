@@ -2,6 +2,10 @@
 
 The Oracle timer checks the repository origin configured in `/opt/jupiterbd/isp-erp` every minute. The owner checkout and running Collector are independent of the disposable QA checkout. The timer and the Super Admin **Deploy Now** button take the same host lock. The QA account fetches the exact main commit, installs the locked dependencies, runs typecheck, the regression entrypoints and a production web build. Checks that require the compiled Worker or browser assets run after the build. The publisher rechecks main and performs one live Wrangler deployment using the built configuration and existing production variables. The release receipt is the matching SHA from the ERP domain.
 
+## Temporary test-phase Build-Only mode (owner approved 2026-12-20)
+
+The exact pinned release-mode file is installed root-owned. BUILD_ONLY runs the normal exact SHA build and compact freeze/schema checks, but skips long pre/post regression suites with an explicit log message. The existing QA receipt means successful qualification under the installed policy, not that full regressions passed. GitHub requires the original PR Build and an actual exact Main build. All migration, preflight, secrets, publisher lock and release receipt checks are unchanged. FULL_QA restores the original regression runner; restore the four automatic GitHub job conditions at the same time through an owner-approved policy release. Manual dispatch of Fast ERP checks still runs the full suites.
+
 ## First installation
 
 Pass the public Cloudflare account ID as `install.sh COMMIT --account-id ACCOUNT_ID` to skip entering it at the terminal. The installer displays the chosen account and prompts privately for any missing tokens.

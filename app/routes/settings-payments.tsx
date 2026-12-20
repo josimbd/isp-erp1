@@ -178,6 +178,13 @@ export async function action({context,request}:ActionFunctionArgs){
   if(!row)return response({success:false,error:"Merchant account unavailable"},404);
   if(!permitsGateway(policy,row.provider)||(row.environment==="live"&&!permitsFeature(policy,"live_mode")))return response({success:false,error:"Merchant denied by central policy"},403);
   if(!paymentScopeAllows(await paymentBranchScope(env,s),row.branch_id,row.pop_id))return response({success:false,error:"Branch/POP permission required"},403);
+  if(row.provider==="BKASH_TOKENIZED_CHECKOUT"){
+   if(row.status==="disabled")return response({success:false,error:"Merchant account disabled"},409);
+   const {checkV2Connection}=await import("../lib/bkash-v2.server");
+   const {V2Error}=await import("../lib/bkash-v2-token.server");
+   try{return response(await checkV2Connection(env,row.environment,id));}
+   catch(error){return error instanceof V2Error?response({success:false,error:error.code,...error.detail},error.status):response({success:false,error:"V2 connection unavailable"},503);}
+  }
   const runtime=context.cloudflare.env as AuthEnv & {PAYMENT_CREDENTIAL_ENCRYPTION_KEY?:string;BKASH_CHECKOUT_SANDBOX_GRANT_URL?:string;BKASH_CHECKOUT_LIVE_GRANT_URL?:string};
   try{
    if(!runtime.PAYMENT_CREDENTIAL_ENCRYPTION_KEY)return response({success:false,error:"Encryption secret unavailable"},503);
