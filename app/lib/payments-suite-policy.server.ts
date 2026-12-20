@@ -1,3 +1,4 @@
+import {getPaymentSettlementScope} from "./payment-settlement.server";
 import {paymentPortalTenant,type PaymentPolicyEnv} from "./payment-tenant-policy.server";
 export type SuiteEnv=PaymentPolicyEnv & {
  PAYMENT_CREDENTIAL_ENCRYPTION_KEY?:string;
@@ -18,9 +19,11 @@ export async function suiteChannelAllowed(env:SuiteEnv,customerId:number,channel
  const s=await suiteSettings(env);
  // Existing installations without the additive suite migration retain earlier behavior.
  if(!s||!s.scope_enabled)return true;
- const c=await env.DB.prepare("SELECT branch_id,pop_id FROM customers WHERE id=? AND archived_at IS NULL").bind(customerId).first<{branch_id:number|null;pop_id:number|null}>();
- if(!c)return false;
- const affiliate=await env.DB.prepare("SELECT reseller_id FROM expired_portal_reseller_customers WHERE tenant_id=? AND customer_id=?").bind(tenant,customerId).first<{reseller_id:number}>();
+ const customer=await env.DB.prepare("SELECT id FROM customers WHERE id=? AND archived_at IS NULL").bind(customerId).first();
+ if(!customer)return false;
+ const c=await getPaymentSettlementScope(env.DB,customerId,null);
+ const affiliate=await env.DB.prepare("SELECT a.reseller_id,r.status FROM expired_portal_reseller_customers a LEFT JOIN bw_resellers r ON r.id=a.reseller_id WHERE a.tenant_id=? AND a.customer_id=?").bind(tenant,customerId).first<{reseller_id:number;status:string}>();
+ if(affiliate&&affiliate.status!=="active")return false;
  const scopes:[string,number][]=[];
  if(c.branch_id)scopes.push(["branch",c.branch_id]);
  if(c.pop_id)scopes.push(["pop",c.pop_id]);

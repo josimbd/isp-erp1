@@ -12,7 +12,7 @@ export async function proxyHeartbeat(e:SuiteEnv,r:Request){
  const row=await node(e,t,id);
  if(!row?.enabled||!safeSecretEqual(token,await openSecret(e,t,id,row.secret_cipher,row.secret_iv)))return reply(401,"Unauthorized");
  const ip=r.headers.get("CF-Connecting-IP")??"";
- await e.DB.prepare("UPDATE payment_suite_proxies SET heartbeat_ms=?,exit_ip=? WHERE tenant_id=? AND node_id=? AND enabled=1").bind(Date.now(),/^[a-f0-9:.]{1,45}$/i.test(ip)?ip:null,t,id).run();
+ await e.DB.prepare("UPDATE payment_suite_proxies SET heartbeat_ms=?,exit_ip=? WHERE tenant_id=? AND node_id=? AND enabled=1 AND (heartbeat_ms IS NULL OR heartbeat_ms<?)").bind(Date.now(),/^[a-f0-9:.]{1,45}$/i.test(ip)?ip:null,t,id,Date.now()-30000).run();
  return reply(200,"Heartbeat received");
 }
 export async function proxyInstaller(e:SuiteEnv,r:Request,id:string){
