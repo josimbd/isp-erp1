@@ -110,6 +110,14 @@ def main():
     required = set(reviewed)
     checkout=Path(sys.argv[1]).resolve().parents[2]
     old,new=sys.argv[2:4]
+    if old == "cf:adb19b2c-a234-42d0-aed6-6b83757cbb5d":
+        identity = subprocess.check_output([sys.executable, "-I", "/usr/local/lib/jupiter-oracle-deploy/release-identity.py", "--publisher", new], text=True).strip()
+        if identity != old:
+            raise ValueError("Recovery predecessor identity changed")
+        # Recorded ancestor for conservative migration-history comparison only;
+        # never represent it as the active Worker's source SHA.
+        old = "6d10927cd9debb23ad8d3b3e5d237117c017a420"
+        print("Recovery ancestry comparison uses recorded Oracle ancestor; Cloudflare version verified.", file=sys.stderr)
     if not all(re.fullmatch("[a-f0-9]{40}",sha) for sha in (old,new)):
         raise ValueError("Unverified live or candidate revision")
     git=["git","-c","safe.directory="+str(checkout),"-C",str(checkout)]

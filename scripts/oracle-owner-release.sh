@@ -56,9 +56,9 @@ for prior in "${predecessors[@]}"; do
 done
 [[ $(owner_design_fingerprint "$PWD" "$commit") == "$expected" ]]
 launcher=$(git rev-parse "$commit:scripts/oracle-pinned-release.sh")
-[[ $launcher == 70c9b6e806c091bf768825f2814f7ef508ef8524 ]]
+[[ $launcher == 5a4880eb8b14a12b56e583d5966d5cb5102b112b ]]
 sum=$(git cat-file blob "$launcher" | sha256sum)
-[[ ${sum%% *} == 398d563be96b41890231c1f5cfa7d82c5a74b27400fcd022a4ae8f5c5598dd9e ]]
+[[ ${sum%% *} == 8550f685886f1cfc98b5b387f9d50ce9209016fa5940743a49156b47aaddb42b ]]
 launch() {
   git cat-file blob "$launcher" | bash -s -- "$commit" "$archive" 4cef4754dcb4078128b3ce8bc10269a8 "$1"
 }
@@ -68,13 +68,27 @@ live_sha() {
     -H 'Cache-Control: no-cache' https://erp.jupiterbd.net/api/dashboard |
     tr -d '\r' | awk '/^HTTP\//{code=$2;sha=""} tolower($1)=="x-jupiter-release-sha:"{sha=$2} END{if(code ~ /^[23][0-9][0-9]$/ || code==401 || code==403) print sha}'
 }
+recovery_check() {
+  local helper_digest
+  helper_digest=$(git cat-file blob "$commit:scripts/oracle-deploy/release-identity.py" | sha256sum) || return 1
+  [[ ${helper_digest%% *} == 3f04975f7135f0d5bc79222e62d5205fb6f6273a069d7e80601c1cc1cfc23b65 ]] || return 1
+  git cat-file blob "$commit:scripts/oracle-deploy/release-identity.py" | sudo /usr/bin/python3 -I - "$1" "$commit"
+}
 launch --verify
 live=$(live_sha)
+recovery=false
+if [[ -z $live ]]; then
+  [[ -n $approved_commit && $(git rev-parse "$commit^1") == a3747c263d65fb70bcb1e554eea41a7442aa3b26 ]]
+  [[ " ${allowed_live[*]} " == *" 6d10927cd9debb23ad8d3b3e5d237117c017a420 "* ]]
+  live=$(recovery_check --check-root)
+  [[ $live == cf:adb19b2c-a234-42d0-aed6-6b83757cbb5d ]]
+  recovery=true
+fi
 known_live=false
 for prior in "$commit" "${allowed_live[@]}"; do
   if [[ $prior == "$live" ]]; then known_live=true; break; fi
 done
-if [[ $known_live != true ]]; then
+if [[ $known_live != true && $recovery != true ]]; then
   echo 'Production is on a different release. Review its approval before proceeding.' >&2; exit 1
 fi
 previous_design_commit=${approved_commit:-$live}
@@ -108,6 +122,17 @@ if run.get("status") != "completed" or run.get("conclusion") != "success":
 print("Main push CI passed:", run["html_url"])
 ' "$commit"
 [[ $(main_sha) == "$commit" ]]
+if [[ $recovery == true ]]; then
+  [[ "$(recovery_check --arm)" == "$live" ]]
+fi
+owner_current_identity() {
+  local current
+  current=$(live_sha) || return 1
+  if [[ -z $current && $recovery == true ]]; then
+    current=$(recovery_check --check-armed-root) || return 1
+  fi
+  printf '%s\n' "$current"
+}
 # Pause scheduled starts while authorizing the new design and refreshing installed tools.
 # The canonical installer enables its timer after installing the verified migration bundle.
 umask 077
@@ -164,7 +189,7 @@ if (not receipt or receipt.get("code") != "canonical_deploy_request_completed"
     raise SystemExit("Pinned installer or deployment service failed. Inspect its journal.")
 CHECK_INSTALL_RECEIPT
   pub=/var/lib/jupiter-oracle-publish
-  [[ $(main_sha) == "$commit" && $(live_sha) == "$live" &&
+  [[ $(main_sha) == "$commit" && $(owner_current_identity) == "$live" &&
      $(sudo cat "$pub/attempt") == "$commit" && $(sudo cat "$pub/request") == "$commit" &&
      $(sudo cat /var/lib/jupiter-oracle-qa/qualified 2>/dev/null || true) != "$commit" ]]
   sudo test ! -e "$pub/submitting"
@@ -175,4 +200,5 @@ fi
 [[ $(cat /usr/local/share/jupiter-owner-design/approved.sha256) == "$expected" &&
    $(sudo cat /var/lib/jupiter-oracle-qa/qualified) == "$commit" &&
    $(sudo cat /var/lib/jupiter-oracle-publish/deployed) == "$commit" && $(live_sha) == "$commit" ]]
-printf 'Verified Oracle QA, migration/publisher completion and live Worker %s.\n' "$commit"
+if [[ $recovery == true ]]; then recovery_check --consume; fi
+printf 'Verified Oracle build qualification, migration/publisher completion and live Worker %s.\n' "$commit"

@@ -57,7 +57,7 @@ const timerApproval={
 };
 function verifyTimerApproval(value){
   const timerPaths=timerApproval.approved_changes.map(change=>change.path);
-  const records=value.owner_unfreeze_records.filter(record=>record&&record.id!==v2PublisherApproval.id&&(
+  const records=value.owner_unfreeze_records.filter(record=>record&&record.id!==v2PublisherApproval.id&&record.id!==recoveryPublisherApproval.id&&(
     record.id===timerApproval.id||record.affected_boundaries?.includes(timerApproval.affected_boundaries[0])||
     (Array.isArray(record.approved_changes)&&record.approved_changes.some(change=>timerPaths.includes(change?.path)))||
     timerPaths.includes(record.approved_change?.path)
@@ -169,6 +169,30 @@ const v2PublisherApproval={
   ],
   "acceptance_evidence": "Candidate uses separate root credential, one release command and verify metadata; canonical QA and deployment receipts remain mandatory."
 };
+const recoveryPublisherApproval={
+  "id": "owner-20261220-one-use-release-identity-recovery",
+  "status": "approved-pending-live-confirmation",
+  "owner_approval": "2026-12-20 Asia/Dhaka: owner explicitly approved one-time fixed Cloudflare deployment/version identity recovery; no general missing-header exception.",
+  "reason": "Recover currently serving Worker with empty release SHA via exact version pin; preserve canonical publisher, all data, migrations and final SHA verification.",
+  "previous_baseline": "a3747c263d65fb70bcb1e554eea41a7442aa3b26",
+  "affected_boundaries": [
+    "phase1-additional-release-identity-recovery"
+  ],
+  "affected_files": [
+    "scripts/oracle-auto-deploy.sh",
+    "docs/mikrotik-pppoe-installer-freeze.json",
+    "scripts/test-phase1-api-baseline.mjs"
+  ],
+  "approved_changes": [
+    {
+      "path": "scripts/oracle-auto-deploy.sh",
+      "baseline_sha256": "1889aa66138e947c6e35b5e97f7cb797a15a7e4ad6512647f89b92dde2e5c754",
+      "previous_candidate_sha256": "2087617b5f0023722231be69a5f90cd3fb0f7bb7435710ef4b62c7b4f90422be",
+      "candidate_sha256": "435bbd2757bbc4767e312ff2bdc8bd1c5c5691036344daaff2291201d9275368"
+    }
+  ],
+  "acceptance_evidence": "Exact Cloudflare predecessor pin, root one-use target-bound authorization, real new compiled and live SHA required; runtime deployment not yet verified."
+};
 function verifyV2Approval(value){
   const paths=v2Approval.approved_changes.map(c=>c.path);
   const records=value.owner_unfreeze_records.filter(r=>r&&r.id!==previewApproval.id&&r.id!==erpTestApproval.id&&(
@@ -217,6 +241,10 @@ function verify(value,read){
   assert.equal(newPublisherRecords.length,1,"Exactly one V2 publisher approval");
   assert.deepEqual(newPublisherRecords[0],v2PublisherApproval,"V2 publisher must match exact approved candidate");
   assert.equal(v2PublisherApproval.approved_changes[0].previous_candidate_sha256,approvedChange.candidate_sha256);
+  const recoveryRecords=value.owner_unfreeze_records.filter(r=>r&&(r.id===recoveryPublisherApproval.id||r.affected_boundaries?.includes(recoveryPublisherApproval.affected_boundaries[0])));
+  assert.equal(recoveryRecords.length,1,"Exactly one scoped identity recovery approval");
+  assert.deepEqual(recoveryRecords[0],recoveryPublisherApproval,"Identity recovery approval must be exact");
+  assert.equal(recoveryPublisherApproval.approved_changes[0].previous_candidate_sha256,v2PublisherApproval.approved_changes[0].candidate_sha256);
   verifyTimerApproval(value);
   verifyV2Approval(value);
   for(const entry of accepted.additional_frozen_files){
@@ -230,7 +258,7 @@ function verify(value,read){
     if(preview)assert.equal(entry.sha256,preview.baseline_sha256,"Historical TEST-001 baseline changed");
     const erpTest=erpTestApproval.approved_changes.find(change=>change.path===entry.path);
     if(erpTest)assert.equal(entry.sha256,erpTest.baseline_sha256,"Historical ERP Sandbox baseline changed");
-    const expected=publisher?v2PublisherApproval.approved_changes[0].candidate_sha256:timer?.candidate_sha256??erpTest?.candidate_sha256??preview?.candidate_sha256??v2?.candidate_sha256??entry.sha256;
+    const expected=publisher?recoveryPublisherApproval.approved_changes[0].candidate_sha256:timer?.candidate_sha256??erpTest?.candidate_sha256??preview?.candidate_sha256??v2?.candidate_sha256??entry.sha256;
     assert.equal(hash(read(entry.path).replace(/\r\n/g,"\n")),expected,`Owner-locked Phase 1 baseline changed: ${entry.path}`);
   }
 }
@@ -311,6 +339,10 @@ reject(value=>{value.owner_unfreeze_records.push(structuredClone(v2PublisherReco
 reject(value=>{v2PublisherRecord(value).approved_changes[0].candidate_sha256="0".repeat(64);});
 reject(value=>{v2PublisherRecord(value).approved_changes[0].previous_candidate_sha256="0".repeat(64);});
 reject(value=>{v2PublisherRecord(value).affected_files.push("app/routes/settings-payments.tsx");});
+const recoveryRecord=value=>value.owner_unfreeze_records.find(r=>r.id===recoveryPublisherApproval.id);
+reject(value=>{value.owner_unfreeze_records=value.owner_unfreeze_records.filter(r=>r.id!==recoveryPublisherApproval.id);});
+reject(value=>{value.owner_unfreeze_records.push(structuredClone(recoveryRecord(value)));});
+reject(value=>{recoveryRecord(value).approved_changes[0].candidate_sha256="0".repeat(64);});
 verify(manifest,path=>read(path).replace(/\r\n/g,"\n").replace(/\n/g,"\r\n"));
 console.log(`PASS Phase 1 owner-confirmed 2044cc4 baseline: 67 canonical boundaries retained, 9 additional files unchanged, one exact publisher candidate, two exact timer display/test candidates and two exact V2 files expressly approved; ${rejected} rejection fixtures and CRLF checkout passed. New post-live lifetime acceptance remains pending.`);
 

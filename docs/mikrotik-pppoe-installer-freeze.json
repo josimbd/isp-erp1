@@ -167,6 +167,30 @@
   ],
   "owner_unfreeze_records": [
     {
+      "id": "owner-20261220-one-use-release-identity-recovery",
+      "status": "approved-pending-live-confirmation",
+      "owner_approval": "2026-12-20 Asia/Dhaka: owner explicitly approved one-time fixed Cloudflare deployment/version identity recovery; no general missing-header exception.",
+      "reason": "Recover currently serving Worker with empty release SHA via exact version pin; preserve canonical publisher, all data, migrations and final SHA verification.",
+      "previous_baseline": "a3747c263d65fb70bcb1e554eea41a7442aa3b26",
+      "affected_boundaries": [
+        "phase1-additional-release-identity-recovery"
+      ],
+      "affected_files": [
+        "scripts/oracle-auto-deploy.sh",
+        "docs/mikrotik-pppoe-installer-freeze.json",
+        "scripts/test-phase1-api-baseline.mjs"
+      ],
+      "approved_changes": [
+        {
+          "path": "scripts/oracle-auto-deploy.sh",
+          "baseline_sha256": "1889aa66138e947c6e35b5e97f7cb797a15a7e4ad6512647f89b92dde2e5c754",
+          "previous_candidate_sha256": "2087617b5f0023722231be69a5f90cd3fb0f7bb7435710ef4b62c7b4f90422be",
+          "candidate_sha256": "435bbd2757bbc4767e312ff2bdc8bd1c5c5691036344daaff2291201d9275368"
+        }
+      ],
+      "acceptance_evidence": "Exact Cloudflare predecessor pin, root one-use target-bound authorization, real new compiled and live SHA required; runtime deployment not yet verified."
+    },
+    {
       "owner_approval": "2026-12-06 (Asia/Dhaka). Owner replied 'ok kor' to the explicit warning that the scoped ON/OFF pending-spinner CSS edit in app/components/customer-connection-control.css is frozen and requires new Scoped Unfreeze Approval before QA/release. This authorizes only this spinner geometry correction and its reviewed candidate hash, not unrelated control behavior or a post-live lifetime lock.",
       "reason": "Keep the rotating pending spinner inside the physical white knob, particularly the 14px thumb used by the compact 44x20 switch. Limit the spinner's CSS width and height to min(10px, calc(var(--connection-pill-knob) - 6px)). Preserve ON/OFF words, state, permission, queue/ACK, observed-status timer, billing, and RouterOS/Agent scripts.",
       "previous_baseline": "shared-connection-control-style sha256 097cbe7be3c2ac8140aa355f92f10b25fd71969be3d6c58068429ddb1b4caabc retained in the historical owner_confirmed_baseline; prior PR #990 candidate 8c93ff3a5a80485b1b6188f1c2c6630f5666b59c",

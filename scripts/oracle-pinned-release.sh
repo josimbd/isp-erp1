@@ -62,8 +62,19 @@ live_sha() {
   curl --proto '=https' -sS --max-time 20 -H 'Cache-Control: no-cache' -D - -o /dev/null https://erp.jupiterbd.net/api/dashboard |
     tr -d '\r' | awk '/^HTTP\//{code=$2; sha=""} tolower($1)=="x-jupiter-release-sha:"{sha=$2} END{if(code ~ /^[23][0-9][0-9]$/ || code==401 || code==403) print sha}'
 }
+recovery_check() {
+  local helper_digest
+  helper_digest=$(git cat-file blob "$sha:scripts/oracle-deploy/release-identity.py" | sha256sum) || return 1
+  [[ ${helper_digest%% *} == 3f04975f7135f0d5bc79222e62d5205fb6f6273a069d7e80601c1cc1cfc23b65 ]] || return 1
+  git cat-file blob "$sha:scripts/oracle-deploy/release-identity.py" | sudo /usr/bin/python3 -I - "$1" "$sha"
+}
 live=$(live_sha)
-[[ $live =~ ^[0-9a-f]{40}$ ]] || { echo "A valid live release header is unavailable. Stopped." >&2; exit 1; }
+if [[ -z $live ]]; then
+  live=$(recovery_check --check-armed-root)
+  [[ $live == cf:adb19b2c-a234-42d0-aed6-6b83757cbb5d ]]
+else
+  [[ $live =~ ^[0-9a-f]{40}$ ]] || { echo "A valid live release header is unavailable. Stopped." >&2; exit 1; }
+fi
 if [[ $live != "$sha" ]]; then
   # Copy into a fresh root-owned directory and recheck both bytes before execution.
   sudo /bin/bash -c '

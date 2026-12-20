@@ -66,6 +66,18 @@ if [[ ${1:-} == qa ]]; then
   stage=build; event started; npm run build
   stage=smoke; event started; python3 -I "$lib/regressions.py" post
   [[ -s build/server/wrangler.json && -s build/server/index.js ]]
+  # Refuse to publish a compiled Worker without the exact identity embedded.
+  python3 -I - "$sha" <<'VERIFY_BUILT_RELEASE'
+from pathlib import Path
+import sys
+sha=sys.argv[1].encode()
+for path in Path("build/server").rglob("*.js"):
+    data=path.read_bytes()
+    if sha in data and b"x-jupiter-release-sha" in data.lower():
+        break
+else:
+    raise SystemExit("Compiled Worker release header identity missing")
+VERIFY_BUILT_RELEASE
   save "$qa/qualified" "$sha"
   event passed
   exit 0
@@ -114,8 +126,21 @@ save "$pub/recheck" "$(($(date +%s) + 3600))"
 export CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID
 CLOUDFLARE_API_TOKEN=$(cat "$CREDENTIALS_DIRECTORY/cloudflare-token")
 CLOUDFLARE_ACCOUNT_ID=$(cat "$CREDENTIALS_DIRECTORY/cloudflare-account")
-current=$(live_sha)
-[[ $current =~ ^[0-9a-f]{40}$ ]]
+current_identity() {
+  local value
+  value=$(live_sha) || return 1
+  if [[ -z $value ]]; then
+    value=$(python3 -I "$lib/release-identity.py" --publisher "$sha") || return 1
+    [[ $value == cf:adb19b2c-a234-42d0-aed6-6b83757cbb5d ]] || return 1
+  else
+    [[ $value =~ ^[0-9a-f]{40}$ ]] || return 1
+  fi
+  printf '%s\n' "$value"
+}
+current=$(current_identity)
+if [[ $current == cf:* ]]; then
+  echo "Owner-approved exact Cloudflare predecessor recovery: $current" >&2
+fi
 python3 -I "$lib/preflight.py" "$qa/source/build/server/wrangler.json" "$current" "$sha" --before-migrations
 storage_vault check "$CREDENTIALS_DIRECTORY/storage-vault-secrets" "$qa/source/build/server/wrangler.json" >/dev/null
 v2_secrets check "$qa/source/build/server/wrangler.json"
@@ -123,7 +148,7 @@ stage=migrations; event started
 systemctl --no-ask-password start jupiter-oracle-schema.service
 event passed
 stage=preflight
-[[ "$(live_sha)" == "$current" && "$(remote_head)" == "$sha" ]]
+[[ "$(current_identity)" == "$current" && "$(remote_head)" == "$sha" ]]
 python3 -I "$lib/preflight.py" "$qa/source/build/server/wrangler.json" "$current" "$sha"
 if [[ "$current" == "$sha" ]]; then
   storage_vault verify
@@ -136,7 +161,7 @@ fi
 package=$(mktemp -d "$pub/artifact.XXXXXXXX")
 trap 'rm -rf -- "$package"' EXIT
 cp -R "$qa/source/build" "$package/build"
-[[ "$(remote_head)" == "$sha" && "$(live_sha)" == "$current" ]]
+[[ "$(remote_head)" == "$sha" && "$(current_identity)" == "$current" ]]
 # Re-read remote metadata just before intent/upload. Existing secrets are
 # inherited; only first enrollment supplies this private systemd credential.
 storage_mode=$(storage_vault check "$CREDENTIALS_DIRECTORY/storage-vault-secrets" "$package/build/server/wrangler.json")
@@ -151,6 +176,7 @@ case "$v2_mode" in
   preserve) ;;
   *) exit 1 ;;
 esac
+[[ "$(remote_head)" == "$sha" && "$(current_identity)" == "$current" ]]
 rm -f -- "$pub/recheck"
 stage=publish; event started
 save "$pub/submitting" "$sha"
