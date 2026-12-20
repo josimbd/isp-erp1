@@ -398,11 +398,16 @@ export async function handleBkashV2Request(e:V2Env,r:Request){
    const profile=await profileEnv(base,t,"live"),id=positive(b.merchantAccountId);
    const row=await matchingLiveMerchant(profile,id,true);
    const observation:{source:"provider"|"cached"}={source:"cached"};await getV2Token(profile,t,v=>{observation.source=v;});
+   const auditJson=JSON.stringify({environment:"live",source:observation.source,paymentEnabled:false});
    if(row.status==="draft"){
-    const changed=await run(base,"UPDATE payment_merchant_accounts SET status='verified',updated_by=?,updated_at=datetime('now') WHERE id=? AND provider=? AND environment='live' AND status='draft' AND encrypted_credentials=? AND encryption_iv=? AND activation_at_ms<=? AND (expiry_at_ms IS NULL OR expiry_at_ms>?)",s.staffId,id,V2_PROVIDER,row.encrypted_credentials,row.encryption_iv,clock(),clock());
-    if(changed.meta.changes!==1)throw new V2Error("V2_MERCHANT_CHANGED_RECHECK",409);
-   }
-   await run(base,"INSERT INTO erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,after_json) VALUES(?,'payments.bkash_v2.merchant_verified','payments','merchant_account',?,?)",s.staffId,String(id),JSON.stringify({environment:"live",source:observation.source,paymentEnabled:false}));
+    const revision=profile.BKASH_V2_CREDENTIAL_UPDATED_AT_MS;
+    if(revision===undefined)throw new V2Error("SAVE_ENCRYPTED_PROFILE_FIRST",409);
+    const results=await base.DB.batch([
+     base.DB.prepare("UPDATE payment_merchant_accounts SET status='verified',updated_by=?,updated_at=datetime('now') WHERE id=? AND provider=? AND environment='live' AND status='draft' AND encrypted_credentials=? AND encryption_iv=? AND activation_at_ms<=? AND (expiry_at_ms IS NULL OR expiry_at_ms>?) AND EXISTS(SELECT 1 FROM bkash_v2_credential_vault WHERE tenant_id=? AND environment='live' AND updated_at_ms=?)").bind(s.staffId,id,V2_PROVIDER,row.encrypted_credentials,row.encryption_iv,clock(),clock(),t,revision),
+     base.DB.prepare("INSERT INTO erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,after_json) SELECT ?,'payments.bkash_v2.merchant_verified','payments','merchant_account',?,? WHERE changes()=1").bind(s.staffId,String(id),auditJson)
+    ]);
+    if(results[0].meta.changes!==1||results[1].meta.changes!==1)throw new V2Error("V2_MERCHANT_CHANGED_RECHECK",409);
+   }else await run(base,"INSERT INTO erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,after_json) VALUES(?,'payments.bkash_v2.merchant_verified','payments','merchant_account',?,?)",s.staffId,String(id),auditJson);
    return json({success:true,merchantAccountId:id,status:"verified",source:observation.source,message:"Matching merchant connection verified; payment remains disabled"});
   }
   if(op==="settings"&&b.enabled!==true){
