@@ -97,14 +97,43 @@ const v2Approval={
   ],
   "acceptance_evidence": "Local synthetic SQLite/Node V2 isolation tests passed: caching, Execute timeout to Query, partial/full refund timeout recovery, redaction, and no real billing writes. Actual settlement-engine SQLite fixture also passed legacy PayBill/Nagad, V2 ordinary-invoice settlement, replay denial and tariff/wallet scope denial. Full build, exact Oracle QA, actual bKash sandbox validation, production onboarding and post-live acceptance remain pending."
 };
+const previewApproval={
+  "id": "owner-20261220-bkash-v2-test001-preview",
+  "status": "approved-pending-live-confirmation",
+  "owner_approval": "2026-12-20 Asia/Dhaka: explicit approval after freeze warning: হ্যাঁ, শুধু TEST-001 Preview-only settlement ও exact hash অনুমোদন",
+  "reason": "Preview-only V2 provider-verified TEST-001 settlement through existing ERP engine; exact DB marker and customer isolation, no network queue, live mode and all legacy flows unchanged.",
+  "previous_baseline": "7ee45636028e81f5c3e1c814b343add500e251eb; original lifetime baseline 2044cc42f499555cc7bee646e24a92b6d878ce38 remains immutable.",
+  "affected_boundaries": [
+    "phase1-additional-bkash-v2-test001-preview"
+  ],
+  "affected_files": [
+    "app/lib/payment-settlement.server.ts",
+    "docs/mikrotik-pppoe-installer-freeze.json",
+    "scripts/test-phase1-api-baseline.mjs"
+  ],
+  "approved_changes": [
+    {
+      "path": "app/lib/payment-settlement.server.ts",
+      "baseline_sha256": "e56cce4fbd5cc6e78315650dac16be3af4955f1077f3dcbf72b9eecd8b5002cc",
+      "previous_candidate_sha256": "f37505b5836cee0ec88376963bf25441812f9eceff3104e1f8e82f91f6c1f500",
+      "candidate_sha256": "63b23634d4612dd95ee5b6ba09c03e512450ea610ea98f60be08964eb892b478"
+    }
+  ],
+  "acceptance_evidence": "Local real settlement engine SQLite fixture: marker, sandbox-only proof, TEST-001 and exact invoice, other-customer denial, no network queue, Paid, one receipt/ledger and expiry, replay denial. Existing PayBill/Nagad and original V2 live bridge synthetic regressions pass. Main/Production activation and actual bKash validation not authorized by this record."
+};
 function verifyV2Approval(value){
   const paths=v2Approval.approved_changes.map(c=>c.path);
-  const records=value.owner_unfreeze_records.filter(r=>r&&(
+  const records=value.owner_unfreeze_records.filter(r=>r&&r.id!==previewApproval.id&&(
     r.id===v2Approval.id||r.affected_boundaries?.some(b=>v2Approval.affected_boundaries.includes(b))||
     r.approved_changes?.some(c=>paths.includes(c?.path))||paths.includes(r.approved_change?.path)
   ));
   assert.equal(records.length,1,"Exactly one V2-specific approval is required");
   assert.deepEqual(records[0],v2Approval,"V2 exception exceeds the exact owner-approved scope");
+  const previewRecords=value.owner_unfreeze_records.filter(r=>r&&(r.id===previewApproval.id||r.affected_boundaries?.includes(previewApproval.affected_boundaries[0])));
+  assert.equal(previewRecords.length,1,"Exactly one TEST-001 preview approval");
+  assert.deepEqual(previewRecords[0],previewApproval,"TEST-001 preview scope exceeds owner approval");
+  assert.equal(previewApproval.approved_changes[0].previous_candidate_sha256,v2Approval.approved_changes.find(c=>c.path===previewApproval.approved_changes[0].path)?.candidate_sha256);
+
 }
 
 function verify(value,read){
@@ -141,7 +170,9 @@ function verify(value,read){
     if(timer)assert.equal(entry.sha256,timer.baseline_sha256,"Historical timer display baseline changed");
     const v2=v2Approval.approved_changes.find(change=>change.path===entry.path);
     if(v2)assert.equal(entry.sha256,v2.baseline_sha256,"Historical V2 baseline changed");
-    const expected=publisher?approvedChange.candidate_sha256:timer?.candidate_sha256??v2?.candidate_sha256??entry.sha256;
+    const preview=previewApproval.approved_changes.find(change=>change.path===entry.path);
+    if(preview)assert.equal(entry.sha256,preview.baseline_sha256,"Historical TEST-001 baseline changed");
+    const expected=publisher?approvedChange.candidate_sha256:timer?.candidate_sha256??preview?.candidate_sha256??v2?.candidate_sha256??entry.sha256;
     assert.equal(hash(read(entry.path).replace(/\r\n/g,"\n")),expected,`Owner-locked Phase 1 baseline changed: ${entry.path}`);
   }
 }
@@ -204,6 +235,12 @@ for(const [index,change] of v2Approval.approved_changes.entries()){
   reject(value=>{v2Record(value).approved_changes[index].candidate_sha256=hash(read(change.path)+"\n# V2 drift\n");},
     path=>read(path)+(path===change.path?"\n# V2 drift\n":""));
 }
+const previewRecord=value=>value.owner_unfreeze_records.find(record=>record.id===previewApproval.id);
+reject(value=>{value.owner_unfreeze_records=value.owner_unfreeze_records.filter(record=>record.id!==previewApproval.id);});
+reject(value=>{value.owner_unfreeze_records.push(structuredClone(previewRecord(value)));});
+reject(value=>{previewRecord(value).approved_changes[0].candidate_sha256="0".repeat(64);});
+reject(value=>{previewRecord(value).approved_changes[0].previous_candidate_sha256="0".repeat(64);});
+reject(value=>{previewRecord(value).affected_files.push("app/routes/settings-payments.tsx");});
 verify(manifest,path=>read(path).replace(/\r\n/g,"\n").replace(/\n/g,"\r\n"));
 console.log(`PASS Phase 1 owner-confirmed 2044cc4 baseline: 67 canonical boundaries retained, 9 additional files unchanged, one exact publisher candidate, two exact timer display/test candidates and two exact V2 files expressly approved; ${rejected} rejection fixtures and CRLF checkout passed. New post-live lifetime acceptance remains pending.`);
 

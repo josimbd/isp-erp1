@@ -1,0 +1,62 @@
+import {all,one,run,clock,digest,V2Error,type Mode,type V2Env} from "./bkash-v2-token.server";
+export type VaultEnv=V2Env & {BKASH_V2_CREDENTIAL_VAULT_KEY?:string;BKASH_V2_SANDBOX_BASE_URL?:string;BKASH_V2_SANDBOX_API_HOST?:string;BKASH_V2_SANDBOX_CHECKOUT_HOSTS?:string;BKASH_V2_STAGE_ONLY?:string};
+type Credentials={username:string;password:string;appKey:string;appSecret:string};
+const enc=new TextEncoder(),dec=new TextDecoder();
+const b64=(x:ArrayBuffer|Uint8Array)=>btoa(String.fromCharCode(...new Uint8Array(x)));
+const unb64=(x:string)=>Uint8Array.from(atob(x),c=>c.charCodeAt(0));
+function key(e:VaultEnv){const k=e.BKASH_V2_CREDENTIAL_VAULT_KEY;if(!k||!/^[a-f0-9]{64}$/i.test(k))throw new V2Error("CREDENTIAL_VAULT_KEY_REQUIRED",503);return crypto.subtle.importKey("raw",Uint8Array.from(k.match(/../g)!,v=>parseInt(v,16)),"AES-GCM",false,["encrypt","decrypt"]);}
+const aad=(t:string,m:Mode)=>enc.encode("bkash-v2-vault:"+t+":"+m);
+export async function readCredentials(e:VaultEnv,t:string,m:Mode):Promise<Credentials|null>{
+ const x=await one<{ciphertext:string;iv:string}>(e,"SELECT ciphertext,iv FROM bkash_v2_credential_vault WHERE tenant_id=? AND environment=?",t,m);
+ if(!x)return null;
+ try{return JSON.parse(dec.decode(await crypto.subtle.decrypt({name:"AES-GCM",iv:unb64(x.iv),additionalData:aad(t,m)},await key(e),unb64(x.ciphertext))));}
+ catch{throw new V2Error("CREDENTIAL_VAULT_DECRYPT_FAILED",503);}
+}
+export async function pendingOrders(e:VaultEnv,t:string){return !!await one(e,"SELECT 1 FROM bkash_v2_transactions WHERE tenant_id=? AND status IN('creating','create_unknown','initiated','executing','query_pending','cancel_review','mismatch','verified') UNION ALL SELECT 1 FROM bkash_v2_refunds r JOIN bkash_v2_transactions p ON p.merchant_invoice_number=r.merchant_invoice_number WHERE p.tenant_id=? AND r.status IN('sending','unknown') LIMIT 1",t,t);}
+export async function saveCredentials(e:VaultEnv,t:string,m:Mode,input:Record<string,unknown>){
+ if(e.BKASH_V2_STAGE_ONLY==="true"&&m!=="sandbox")throw new V2Error("PREVIEW_LIVE_LOCKED",403);
+ if(await pendingOrders(e,t))throw new V2Error("PENDING_PAYMENT_CREDENTIAL_CHANGE_BLOCKED",409);
+ const v={} as Credentials;
+ for(const k of ["username","password","appKey","appSecret"] as const){const x=input[k];if(typeof x!=="string"||!x.trim()||x.length>1024)throw new V2Error("ALL_CREDENTIAL_FIELDS_REQUIRED");v[k]=x;}
+ const prev=await readCredentials(e,t,m);
+ if(prev&&Object.keys(v).every(k=>v[k as keyof Credentials]===prev[k as keyof Credentials]))return {configured:true,unchanged:true};
+ const active=await one(e,"SELECT 1 FROM bkash_v2_token WHERE lease_until_ms>? LIMIT 1",clock());if(active)throw new V2Error("TOKEN_CALL_IN_PROGRESS",409);
+ const iv=crypto.getRandomValues(new Uint8Array(12)),cipher=await crypto.subtle.encrypt({name:"AES-GCM",iv,additionalData:aad(t,m)},await key(e),enc.encode(JSON.stringify(v)));
+ // Clear encrypted cached token only when the effective credential identity is unchanged.
+ // Retain the two-call rate-limit timestamps; never manufacture a fresh budget.
+ const profile=await profileEnv(e,t,m,false);
+ const scope=await digest(JSON.stringify([m,new URL(profile.BKASH_V2_BASE_URL!).href.replace(/\/$/,"").replace(/\/v2$/,"/v2/tokenized-checkout"),v.username,v.appKey]));
+ await e.DB.batch([
+  e.DB.prepare("INSERT INTO bkash_v2_credential_vault(tenant_id,environment,ciphertext,iv,updated_at_ms) VALUES(?,?,?,?,?) ON CONFLICT(tenant_id,environment) DO UPDATE SET ciphertext=excluded.ciphertext,iv=excluded.iv,updated_at_ms=excluded.updated_at_ms").bind(t,m,b64(cipher),b64(iv),clock()),
+  e.DB.prepare("UPDATE bkash_v2_token SET ciphertext=NULL,iv=NULL,expires_at_ms=0 WHERE scope=? AND lease_until_ms<=?").bind(scope,clock())
+ ]);
+ return {configured:true,unchanged:false};
+}
+export async function activeMode(e:VaultEnv,t:string):Promise<Mode>{
+ const row=await one<{environment:Mode}>(e,"SELECT environment FROM bkash_v2_mode_control WHERE tenant_id=?",t);
+ return row?.environment??(e.BKASH_V2_ENVIRONMENT==="live"?"live":"sandbox");
+}
+export async function profileEnv(e:VaultEnv,t:string,m:Mode,withCredentials=true):Promise<V2Env>{
+ if(m==="live"&&(e.BKASH_V2_STAGE_ONLY==="true"||e.BKASH_V2_ENVIRONMENT!=="live"||e.BKASH_V2_LIVE_APPROVED!=="explicit-v2"))throw new V2Error("LIVE_ACTIVATION_LOCKED",403);
+ const same=e.BKASH_V2_ENVIRONMENT===m;
+ const profile:V2Env={...e,BKASH_V2_ENVIRONMENT:m,
+  BKASH_V2_BASE_URL:same?e.BKASH_V2_BASE_URL:e.BKASH_V2_SANDBOX_BASE_URL,
+  BKASH_V2_API_HOST:same?e.BKASH_V2_API_HOST:e.BKASH_V2_SANDBOX_API_HOST,
+  BKASH_V2_CHECKOUT_HOSTS:same?e.BKASH_V2_CHECKOUT_HOSTS:e.BKASH_V2_SANDBOX_CHECKOUT_HOSTS,
+  BKASH_V2_EVIDENCE:m==="sandbox"?e.BKASH_V2_EVIDENCE:"false",
+  BKASH_V2_APP_KEY:same?e.BKASH_V2_APP_KEY:undefined,BKASH_V2_APP_SECRET:same?e.BKASH_V2_APP_SECRET:undefined,
+  BKASH_V2_USERNAME:same?e.BKASH_V2_USERNAME:undefined,BKASH_V2_PASSWORD:same?e.BKASH_V2_PASSWORD:undefined};
+ if(!profile.BKASH_V2_BASE_URL||!profile.BKASH_V2_API_HOST||!profile.BKASH_V2_CHECKOUT_HOSTS)throw new V2Error("ENVIRONMENT_ENDPOINT_CONFIG_REQUIRED",503);
+ if(withCredentials){const v=await readCredentials(e,t,m);if(v)Object.assign(profile,{BKASH_V2_USERNAME:v.username,BKASH_V2_PASSWORD:v.password,BKASH_V2_APP_KEY:v.appKey,BKASH_V2_APP_SECRET:v.appSecret});}
+ return profile;
+}
+export async function setMode(e:VaultEnv,t:string,m:Mode){
+ await profileEnv(e,t,m);
+ if(await pendingOrders(e,t))throw new V2Error("PENDING_PAYMENT_MODE_SWITCH_BLOCKED",409);
+ await run(e,"INSERT INTO bkash_v2_mode_control(tenant_id,environment,enabled,updated_at_ms) VALUES(?,?,0,?) ON CONFLICT(tenant_id) DO UPDATE SET environment=excluded.environment,enabled=0,updated_at_ms=excluded.updated_at_ms",t,m,clock());
+ return {environment:m,enabled:false};
+}
+export async function configuredProfiles(e:VaultEnv,t:string){
+ const rows=await all<{environment:Mode;updated_at_ms:number}>(e,"SELECT environment,updated_at_ms FROM bkash_v2_credential_vault WHERE tenant_id=?",t);
+ return Object.fromEntries((["sandbox","live"] as const).map(m=>[m,{configured:rows.some(r=>r.environment===m)||(e.BKASH_V2_ENVIRONMENT===m&&!!(e.BKASH_V2_APP_KEY&&e.BKASH_V2_APP_SECRET&&e.BKASH_V2_USERNAME&&e.BKASH_V2_PASSWORD)),updatedAt:rows.find(r=>r.environment===m)?.updated_at_ms??null}]));
+}

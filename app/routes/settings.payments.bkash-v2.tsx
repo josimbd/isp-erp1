@@ -1,23 +1,24 @@
+import {activeMode,configuredProfiles,type VaultEnv} from "../lib/bkash-v2-vault.server";
 import {useState} from "react";
 import {useLoaderData,type LoaderFunctionArgs} from "react-router";
 import {getStaffSession} from "../lib/auth.server";
 import {settingsTabAccess} from "../lib/payment-settings-access.server";
 import {paymentPortalTenant} from "../lib/payment-tenant-policy.server";
-import {one,type V2Env} from "../lib/bkash-v2-token.server";
+import {one} from "../lib/bkash-v2-token.server";
 
 export async function loader({request,context}:LoaderFunctionArgs){
- const e=context.cloudflare.env as V2Env,s=await getStaffSession(e,request);
+ const e=context.cloudflare.env as VaultEnv,s=await getStaffSession(e,request);
  if(!s||!(await settingsTabAccess(e,s)).mfs)throw new Response("Forbidden",{status:403});
  const tenant=paymentPortalTenant(e);
- const environment=e.BKASH_V2_ENVIRONMENT==="sandbox"?"sandbox":e.BKASH_V2_ENVIRONMENT==="live"?"live":"unconfigured";
- let enabled=false,migrated=false;
- try{const row=await one<{enabled:number}>(e,"SELECT enabled FROM bkash_v2_settings WHERE tenant_id=? AND environment=?",tenant,environment);enabled=row?.enabled===1;migrated=true;}catch{/* no migration applied */}
- return Response.json({environment,enabled,migrated,liveApproved:e.BKASH_V2_LIVE_APPROVED==="explicit-v2",runtimeEnabled:e.BKASH_V2_ENABLED==="true",configured:!!(e.BKASH_V2_BASE_URL&&e.BKASH_V2_APP_KEY&&e.BKASH_V2_APP_SECRET&&e.BKASH_V2_USERNAME&&e.BKASH_V2_PASSWORD&&e.BKASH_V2_TOKEN_ENCRYPTION_KEY)},{headers:{"Cache-Control":"private, no-store"}});
+ let environment:string=e.BKASH_V2_ENVIRONMENT??"unconfigured",enabled=false,migrated=false,profiles={sandbox:{configured:false,updatedAt:null as number|null},live:{configured:false,updatedAt:null as number|null}};
+ try{if(!tenant)throw Error();environment=await activeMode(e,tenant);const row=await one<{enabled:number}>(e,"SELECT enabled FROM bkash_v2_settings WHERE tenant_id=? AND environment=?",tenant,environment);const master=await one<{enabled:number}>(e,"SELECT enabled FROM bkash_v2_mode_control WHERE tenant_id=?",tenant);enabled=(master?.enabled??row?.enabled)===1;const cfg=await configuredProfiles(e,tenant);profiles={sandbox:cfg.sandbox,live:cfg.live};migrated=true;}catch{/* no migration applied */}
+ return Response.json({environment,enabled,migrated,profiles,liveApproved:e.BKASH_V2_ENVIRONMENT==="live"&&e.BKASH_V2_LIVE_APPROVED==="explicit-v2",runtimeEnabled:e.BKASH_V2_ENABLED==="true",vaultReady:!!e.BKASH_V2_CREDENTIAL_VAULT_KEY},{headers:{"Cache-Control":"private, no-store"}});
 }
 type Demo={invoiceId:string;customerCode:string;amount:string};
 export default function BkashV2Settings(){
  const cfg=useLoaderData<typeof loader>(),[enabled,setEnabled]=useState(cfg.enabled),[busy,setBusy]=useState(false),[amount,setAmount]=useState("10.00"),[demo,setDemo]=useState<Demo|null>(null),[order,setOrder]=useState(""),[trx,setTrx]=useState(""),[refundAmount,setRefundAmount]=useState("1.00"),[approvalId,setApprovalId]=useState(""),[output,setOutput]=useState(""),[checkout,setCheckout]=useState(""),[error,setError]=useState("");
  const sandbox=cfg.environment==="sandbox";
+ const [showSecrets,setShowSecrets]=useState(false);
  async function call(op:string,body:Record<string,unknown>={}){
   setBusy(true);setError("");
   try{
@@ -25,6 +26,7 @@ export default function BkashV2Settings(){
    const result=await res.json();setOutput(JSON.stringify(result,null,2));
    if(!res.ok){setError(result.errorMessageEn||"Request failed");return;}
    if(op==="settings")setEnabled(result.enabled);
+   if(op==="mode"||op==="credentials")location.reload();
    if(op==="demo"){setDemo(result);setCheckout("");setOrder("");}
    if(op==="create"){setOrder(result.merchantInvoiceNumber);setCheckout(result.checkoutUrl||"");}
   }catch{setError("Request failed; check payment history before retrying.");}finally{setBusy(false);}
@@ -33,18 +35,23 @@ export default function BkashV2Settings(){
  return <main className="mx-auto max-w-5xl space-y-4 p-4">
   <header><h1 className="text-xl font-semibold">bKash Tokenized Checkout V2</h1><p>PayBill v1.4 থেকে আলাদা। Without Agreement</p></header>
   <section className="rounded border p-4 space-y-3">
-   <h2 className="font-semibold">Environment ও সংযোগ</h2>
+   <h2 className="font-semibold">Master switch · Environment · Credentials</h2>
    <div className="flex flex-wrap gap-3 items-center">
-    <span className="rounded border px-3 py-2">Sandbox {sandbox?"●":"○"}</span>
-    <span className="rounded border px-3 py-2">Production {cfg.environment==="live"?"●":"○"} {cfg.liveApproved?"":"(Locked)"}</span>
-    <span>Runtime: {cfg.runtimeEnabled?"On":"Off"} · Credentials: {cfg.configured?"Configured":"Missing"} · Migration: {cfg.migrated?"Ready":"Missing"}</span>
+    <button className={button} disabled={busy||!cfg.migrated||!cfg.runtimeEnabled} onClick={()=>{if(enabled||sandbox)void call("settings",{enabled:!enabled});else if(window.prompt("Only after written owner approval, type APPROVE V2 LIVE")==="APPROVE V2 LIVE")void call("settings",{enabled:true,confirmation:"APPROVE V2 LIVE"});}}>Master {enabled?"ON":"OFF"}</button>
+    <label>Environment <select className="rounded border p-2" value={cfg.environment} disabled={busy||!cfg.migrated} onChange={ev=>{const environment=ev.target.value;if(environment==="sandbox"||cfg.liveApproved)void call("mode",{environment});}}><option value="sandbox">Sandbox</option><option value="live" disabled={!cfg.liveApproved}>Live / Production {!cfg.liveApproved?"(Locked)":""}</option></select></label>
+    <button className={button} disabled={busy||!cfg.runtimeEnabled} onClick={()=>call("connection",{environment:cfg.environment})}>One-click Test Connection</button>
    </div>
-   <p>Environment Cloudflare binding দিয়ে বদলাতে হবে; Production activation আলাদা অনুমোদন ও bKash onboarding ছাড়া বন্ধ।</p>
-   <div className="flex flex-wrap gap-2">
-    <button className={button} disabled={busy||!sandbox||!cfg.migrated||!cfg.runtimeEnabled} onClick={()=>call("settings",{enabled:!enabled})}>{enabled?"Sandbox বন্ধ করুন":"Sandbox চালু করুন"}</button>
-    <button className={button} disabled={busy||sandbox||cfg.environment!=="live"||!cfg.liveApproved||!cfg.migrated||!cfg.runtimeEnabled} onClick={()=>{if(enabled)void call("settings",{enabled:false});else if(window.prompt("Only after written owner approval and bKash production onboarding, type APPROVE V2 LIVE")==="APPROVE V2 LIVE")void call("settings",{enabled:true,confirmation:"APPROVE V2 LIVE"});}}>{!sandbox&&enabled?"Production বন্ধ করুন":"Production চালু করুন"}</button>
-    <button className={button} disabled={busy||!cfg.runtimeEnabled} onClick={()=>call("connection")}>Test connection / cached token</button>
+   <p>Master OFF নতুন পেমেন্ট বন্ধ করে; আগের অনুমোদিত পেমেন্ট যাচাই ও settlement চলবে। মোড পরিবর্তনের আগে pending payment নিষ্পত্তি করতে হবে। নতুন মোড Master OFF থাকে।</p>
+   <div className="grid gap-3 md:grid-cols-2">
+    {(["sandbox","live"] as const).map(mode=><form key={mode} className="space-y-2 rounded border p-3" onSubmit={ev=>{ev.preventDefault();const data=Object.fromEntries(new FormData(ev.currentTarget));void call("credentials",{...data,environment:mode});}}>
+     <h3 className="font-semibold">{mode==="sandbox"?"Sandbox credentials":"Production credentials"} · {cfg.profiles[mode].configured?"Configured":"Missing"}</h3>
+     {(["username","password","appKey","appSecret"] as const).map(k=><label key={k} className="block text-sm">{k}<input required name={k} className="block w-full rounded border p-2" autoComplete="off" type={showSecrets?"text":"password"} disabled={mode==="live"&&!cfg.liveApproved}/></label>)}
+     <button type="button" className={button} onClick={()=>setShowSecrets(v=>!v)}>{showSecrets?"Hide":"Show"} typed values</button>
+     <button type="submit" className={button} disabled={busy||enabled||!cfg.vaultReady||!cfg.migrated||mode==="live"&&!cfg.liveApproved}>Save encrypted credentials</button>
+     <button type="button" className={button} disabled={busy||mode==="live"&&!cfg.liveApproved} onClick={()=>call("connection",{environment:mode})}>Test connection</button>
+    </form>)}
    </div>
+   <p>নতুন credential save করার আগে Master OFF করুন। Saved secret কখনো browser-এ plaintext ফেরত আসে না। Production credentials আলাদা onboarding এবং release অনুমোদন ছাড়া ব্যবহার হবে না।</p>
   </section>
   {sandbox&&<section className="rounded border p-4 space-y-3">
    <h2 className="font-semibold">Synthetic Sandbox invoice</h2><p>এখানে কোনো প্রকৃত গ্রাহকের ইনভয়েস বা মেয়াদ পরিবর্তন হবে না।</p>

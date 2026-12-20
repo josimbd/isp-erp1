@@ -4,7 +4,7 @@ export type V2Env=PaymentPolicyEnv & {
  BKASH_V2_APP_KEY?:string; BKASH_V2_APP_SECRET?:string; BKASH_V2_USERNAME?:string; BKASH_V2_PASSWORD?:string;
  BKASH_V2_TOKEN_ENCRYPTION_KEY?:string; BKASH_V2_API_HOST?:string; BKASH_V2_CHECKOUT_HOSTS?:string;
  BKASH_V2_CALLBACK_ORIGIN?:string; BKASH_V2_AUTH_STYLE?:string; BKASH_V2_LIVE_APPROVED?:string;
- BKASH_V2_MERCHANT_ACCOUNT_ID?:string; BKASH_V2_EVIDENCE?:string;
+ BKASH_V2_MERCHANT_ACCOUNT_ID?:string; BKASH_V2_EVIDENCE?:string; BKASH_V2_QUERY_PATH?:string;
 };
 export type Mode="sandbox"|"live";
 export const V2_PROVIDER="BKASH_TOKENIZED_CHECKOUT";
@@ -53,7 +53,7 @@ export function providerError(e:V2Env,o:Record<string,unknown>){
  const raw=String(o.externalCode??o.statusCode??o.errorCode??"UNKNOWN").slice(0,40);
  return {externalCode:/^[a-zA-Z0-9_-]+$/.test(raw)?raw:"UNKNOWN",errorMessageEn:message};
 }
-const safeKeys=["paymentId","paymentID","trxId","trxID","originalTrxId","originalTrxAmount","refundTrxId","amount","refundAmount","currency","intent","merchantInvoiceNumber","merchantInvoice","transactionStatus","refundTransactionStatus","maxRefundableAmount","statusCode","externalCode","expires_in","token_type","paymentCreateTime","paymentExecuteTime","completedTime","verificationStatus","creditedAmount","couponAmount"];
+const safeKeys=["mode","paymentId","paymentID","trxId","trxID","originalTrxId","originalTrxAmount","refundTrxId","amount","refundAmount","currency","intent","merchantInvoiceNumber","merchantInvoice","transactionStatus","refundTransactionStatus","maxRefundableAmount","statusCode","externalCode","expires_in","token_type","paymentCreateTime","paymentExecuteTime","completedTime","verificationStatus","creditedAmount","couponAmount"];
 export function sanitized(o:Record<string,unknown>,depth=0):Record<string,unknown>{
  const out:Record<string,unknown>={};
  for(const k of safeKeys){const v=o[k];if((typeof v==="string"||typeof v==="number")&&String(v).length<=255)out[k]=v;}
@@ -67,7 +67,8 @@ export async function postV2(e:V2Env,tenant:string,op:Operation,payload:Record<s
  const c=cfg(e),start=clock(),controller=new AbortController(),timer=setTimeout(()=>controller.abort(),30000);
  let status:number|null=null,evidence:Record<string,unknown>={outcome:"NO_VALID_RESPONSE"};
  try{
-  const r=await fetch(c.base+"/"+paths[op],{method:"POST",headers:{Accept:"application/json","Content-Type":"application/json",...headers},body:JSON.stringify(payload),redirect:"error",signal:controller.signal});
+  const path=op==="query"&&c.mode==="sandbox"&&e.BKASH_V2_QUERY_PATH==="payment/status"?"payment/status":paths[op];
+  const r=await fetch(c.base+"/"+path,{method:"POST",headers:{Accept:"application/json","Content-Type":"application/json",...headers},body:JSON.stringify(payload),redirect:"error",signal:controller.signal});
   status=r.status;const d=await r.json() as Record<string,unknown>;
   if(!d||typeof d!=="object"||Array.isArray(d))throw new V2Error("INVALID_GATEWAY_RESPONSE",502);
   evidence={...sanitized(d),...(!providerOK(d)?providerError(e,d):{})};
