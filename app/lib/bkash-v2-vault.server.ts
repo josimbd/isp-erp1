@@ -26,8 +26,8 @@ export function validateLiveEndpoint(value:unknown){
  u.pathname="/v2/tokenized-checkout";return u.href;
 }
 export async function liveEndpoint(e:VaultEnv,t:string){
- const saved=await e.CACHE?.get<{baseUrl:string}>(liveEndpointKey(t),"json");
- if(saved){const baseUrl=validateLiveEndpoint(saved.baseUrl);return {baseUrl,apiHost:new URL(baseUrl).hostname,checkoutHosts:"*.bka.sh,*.bkash.com",authStyle:e.BKASH_V2_LIVE_AUTH_STYLE??(e.BKASH_V2_ENVIRONMENT==="live"?e.BKASH_V2_AUTH_STYLE:"bearer")};}
+ const saved=await one<{value:string}>(e,"SELECT value FROM settings WHERE key=?",liveEndpointKey(t));
+ if(saved){const baseUrl=validateLiveEndpoint(saved.value);return {baseUrl,apiHost:new URL(baseUrl).hostname,checkoutHosts:"*.bka.sh,*.bkash.com",authStyle:e.BKASH_V2_LIVE_AUTH_STYLE??(e.BKASH_V2_ENVIRONMENT==="live"?e.BKASH_V2_AUTH_STYLE:"bearer")};}
  // Trusted deployment variables support previously configured installations; the
  // owner-editable override above must always pass the strict bKash allowlist.
  const same=e.BKASH_V2_ENVIRONMENT==="live",baseUrl=(same?e.BKASH_V2_BASE_URL:e.BKASH_V2_LIVE_BASE_URL)??defaultLiveBase;
@@ -40,10 +40,10 @@ export async function saveLiveEndpoint(e:VaultEnv,t:string,value:unknown,staffId
  const control=await one<{enabled:number}>(e,"SELECT enabled FROM bkash_v2_mode_control WHERE tenant_id=?",t);
  const oldSetting=await one<{enabled:number}>(e,"SELECT enabled FROM bkash_v2_settings WHERE tenant_id=? AND environment='live'",t);
  if((control?.enabled??oldSetting?.enabled??0)===1||await pendingOrders(e,t))throw new V2Error("TURN_MASTER_OFF_AND_RESOLVE_PENDING_PAYMENTS",409);
- const previous=await readCredentials(e,t,"live");
+ const previous=await readCredentials(e,t,"live")??(e.BKASH_V2_ENVIRONMENT==="live"&&e.BKASH_V2_USERNAME&&e.BKASH_V2_APP_KEY?{username:e.BKASH_V2_USERNAME,appKey:e.BKASH_V2_APP_KEY}:null);
  if(previous){const scope=await digest(JSON.stringify(["live",new URL(old.baseUrl).href.replace(/\/$/,"").replace(/\/v2$/,"/v2/tokenized-checkout"),previous.username,previous.appKey]));const recent=await one(e,"SELECT 1 FROM bkash_v2_token WHERE scope=? AND (lease_until_ms>? OR call_newer_ms>?)",scope,clock(),clock()-3600000);if(recent)throw new V2Error("PROVIDER_TOKEN_RATE_WINDOW_ACTIVE",409);}
- await e.CACHE.put(liveEndpointKey(t),JSON.stringify({baseUrl}));
- await run(e,"INSERT INTO erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,after_json) VALUES(?,'payments.bkash_v2.endpoint_saved','payments','bkash_v2_profile',?,?)",staffId,t+":live",JSON.stringify({baseUrl}));
+ await e.DB.batch([e.DB.prepare("INSERT INTO settings(key,value,updated_at) VALUES(?,?,datetime('now')) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at").bind(liveEndpointKey(t),baseUrl),e.DB.prepare("INSERT INTO erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,after_json) VALUES(?,'payments.bkash_v2.endpoint_saved','payments','bkash_v2_profile',?,?)").bind(staffId,t+":live",JSON.stringify({baseUrl}))]);
+ if((await liveEndpoint(e,t)).baseUrl!==baseUrl)throw new V2Error("PRODUCTION_ENDPOINT_SAVE_UNCONFIRMED",503);
  return {baseUrl,unchanged:false};
 }
 export async function saveCredentials(e:VaultEnv,t:string,m:Mode,input:Record<string,unknown>,staffId?:number){
@@ -62,10 +62,10 @@ export async function saveCredentials(e:VaultEnv,t:string,m:Mode,input:Record<st
  // Saving credentials is independent of provider endpoint readiness. A configured
  // profile is not a verified connection; an absent endpoint must not prevent the
  // owner from storing credentials. The revision fence in getV2Token remains active.
- {
+ try{
   const endpoint=m==="live"?(await liveEndpoint(e,t)).baseUrl:e.BKASH_V2_ENVIRONMENT===m?e.BKASH_V2_BASE_URL:e.BKASH_V2_SANDBOX_BASE_URL;
-  if(endpoint){try{scope=await digest(JSON.stringify([m,new URL(endpoint).href.replace(/\/$/,"").replace(/\/v2$/,"/v2/tokenized-checkout"),v.username,v.appKey]));}catch{/* invalid endpoint is reported by Connection, not Save */}}
- }
+  if(endpoint)scope=await digest(JSON.stringify([m,new URL(endpoint).href.replace(/\/$/,"").replace(/\/v2$/,"/v2/tokenized-checkout"),v.username,v.appKey]));
+ }catch{/* invalid endpoint is reported by Connection, not Save */}
  const updatedAt=clock();
  const writes=[e.DB.prepare("INSERT INTO bkash_v2_credential_vault(tenant_id,environment,ciphertext,iv,updated_at_ms) VALUES(?,?,?,?,?) ON CONFLICT(tenant_id,environment) DO UPDATE SET ciphertext=excluded.ciphertext,iv=excluded.iv,updated_at_ms=excluded.updated_at_ms").bind(t,m,b64(cipher),b64(iv),updatedAt)];
  if(scope)writes.push(e.DB.prepare("UPDATE bkash_v2_token SET ciphertext=NULL,iv=NULL,expires_at_ms=0 WHERE scope=? AND lease_until_ms<=?").bind(scope,updatedAt));
