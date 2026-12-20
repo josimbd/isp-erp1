@@ -126,7 +126,7 @@ fi
 install -m 0644 "$src/scripts/oracle-auto-deploy.sh" "$lib/"
 install -m 0644 "$src/scripts/oracle-deploy/design-gate.sh" "$lib/"
 install -m 0644 "$src/scripts/oracle-deploy/repository.sh" "$lib/"
-for file in preflight.py events.py regressions.py storage-vault.py bkash-v2-release-secrets.py; do install -m 0644 "$src/scripts/oracle-deploy/$file" "$lib/"; done
+for file in preflight.py events.py regressions.py storage-vault.py bkash-v2-release-secrets.py release-identity.py; do install -m 0644 "$src/scripts/oracle-deploy/$file" "$lib/"; done
 # This policy file is covered by the exact archive pin and installed only by root.
 release_mode=$(cat "$src/scripts/oracle-deploy/release-mode")
 [[ "$release_mode" == FULL_QA || "$release_mode" == BUILD_ONLY ]]
