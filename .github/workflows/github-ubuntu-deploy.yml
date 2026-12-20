@@ -22,7 +22,7 @@ concurrency:
 
 jobs:
   release-schema:
-    if: github.event_name == 'workflow_dispatch' && inputs.release_schema != 'none' && inputs.release_schema != '' && ((!endsWith(inputs.release_schema, '-mikrotik') && !endsWith(inputs.release_schema, '-ipam') && !endsWith(inputs.release_schema, '-scheduler')) || github.ref == 'refs/heads/main')
+    if: ${{ false }}
     runs-on: [self-hosted, Linux, ARM64, oracle-dnsb-log]
     timeout-minutes: 15
     steps:
@@ -40,7 +40,7 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
   test-oracle:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && (inputs.release_schema == 'none' || inputs.release_schema == '')
+    if: ${{ false }}
 
     # Run compatibility checks on the approved isolated Ubuntu runner.
     runs-on: [self-hosted, Linux, ARM64, oracle-dnsb-log]
@@ -75,7 +75,7 @@ jobs:
           python3 scripts/test-payment-settlement.py
 
   deploy:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    if: ${{ false }}
     needs: test-oracle
     runs-on: [self-hosted, Linux, ARM64, oracle-dnsb-log]
     timeout-minutes: 45

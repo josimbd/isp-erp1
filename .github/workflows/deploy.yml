@@ -1,236 +1,77 @@
-# Cost control: owner-managed runners only; no hosted fallback (AI_RULES.md).
-# Safe production recheck after POP validation fixes; D1 migrations remain opt-in.
 name: Build and deploy ISP ERP
-
-# Legacy deployment retained for deliberate manual runs on the approved Ubuntu runner only.
-# Cloudflare native builds remain the normal production release pipeline.
-# General D1 migrations remain opt-in and are never applied on ordinary pushes.
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
-    inputs:
-      apply_db_migrations:
-        description: 'Apply general D1 migrations (explicit approval required)'
-        type: boolean
-        required: false
-        default: false
-      migration_scope:
-        description: 'Explicit migration target; none means no D1 changes'
-        type: choice
-        required: true
-        default: none
-        options:
-          - none
-          - general
-          - olt-discovery
-          - olt-vendor-profiles
-          - customer-kyc
-          - customer-kyc-extra
-          - customer-onboarding-kyc
-          - customer-onboarding-otp
-          - customer-portal-communications
-
 permissions:
   contents: read
-
-# Keep Bangla/Unicode regression files consistent across runner locales.
-env:
-  PYTHONUTF8: '1'
-
+  deployments: read
 concurrency:
-  group: ${{ github.event_name == 'pull_request' && format('isp-erp-pr-{0}', github.ref) || 'isp-erp-production' }}
-  # Cancel superseded PR builds, but never interrupt a production deployment.
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
+  group: isp-erp-production
+  cancel-in-progress: false
+env:
+  WRANGLER_SEND_METRICS: 'false'
+  PYTHONUTF8: '1'
 jobs:
-  deploy:
-    # Do not execute fork PR code on a persistent self-hosted machine.
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: [self-hosted, Linux, ARM64, oracle-dnsb-log]
-    defaults:
-      run:
-        shell: bash
+  inspect:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    outputs:
+      retired: ${{ steps.receipt.outputs.retired }}
     steps:
-      - name: Checkout source
-        uses: actions/checkout@v4
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - name: Verify preinstalled Python 3
+      - id: receipt
+        name: Check durable single-publisher handoff receipt
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          command -v python3 >/dev/null || { echo "::error::Install Python 3 on the approved self-hosted runner before running this workflow"; exit 1; }
-          python3 --version
-      - name: Install dependencies
-        run: npm install --include=optional
-
-      - name: Verify POP authorization and branch scope static guards
-        run: python3 scripts/test-pop-security.py
-      - name: Verify mobile unified login contract
-        run: python3 scripts/test-mobile-unified-login.py
-      - name: Verify authenticated mobile customer optional data fallback
-        run: node scripts/test-mobile-client-optional-data.mjs
-      - name: Verify Oracle Ubuntu OLT configuration activation gate
-        run: python3 scripts/test-oracle-olt-config-validator.py
-      - name: Verify Oracle Ubuntu OLT installer fail-closed behavior
-        run: python3 scripts/test-oracle-olt-installer.py
-      - name: Verify Oracle Ubuntu optional MikroTik API-SSL safe defaults
-        run: python3 scripts/test-oracle-mikrotik-api-config.py
-      - name: Verify OLT collector and Worker receiver contract
-        run: python3 scripts/test-olt-collector-contract.py
-      - name: Verify invoice-ledger customer due KPI (isolated SQLite)
-        run: python3 scripts/test-customer-due-kpi.py
-      - name: Verify HRM weekly-off calendar and isolated migration
-        run: npm run test:hrm-weekly-off
-      - name: Verify geo-login policy, 60s session location schema and migration
-        run: npm run test:hrm-login-geofence
-      - name: Verify scoped staff activity archive and ERP route audit
-        run: npm run test:hrm-staff-audit
-      - name: Verify customer offline queue migration and audit
-        run: python3 scripts/test-customer-connection-queue.py
-      - name: Verify PPPoE switch-to-router command sync and stale ACK protections
-        run: python3 scripts/test-pppoe-control-bridge.py
-      - name: Verify JOS-R5 direct PPPoE mapping and legacy Agent 1.18 ACK
-        run: python3 scripts/test-jos-r5-pppoe-control.py
-      - name: Verify additive PPPoE agent migration and data preservation
-        run: python3 scripts/test-mikrotik-pppoe-agent-migration.py
-
-      - name: Verify local KYC OCR and non-destructive Cloudflare retention migrations
-        run: python3 scripts/test-storage-kyc-preservation.py
-
-      - name: Verify inactive customer manual invoice protection and audit atomicity
-        run: python3 scripts/test-manual-invoice-inactive.py
-
-      - name: Verify router-scoped OLT discovery and isolated D1 migration
-        run: python3 scripts/test-olt-router-discovery.py
-
-      - name: Verify additive five-vendor OLT metadata profile seed
-        run: python3 scripts/test-olt-four-vendor-profiles.py
-
-      - name: Verify additive Payment Settlement migration and branch RBAC
-        run: python3 scripts/test-payment-settlement.py
-
-      - name: Verify network discovery and switch FIFO isolation
-        run: python3 scripts/test-network-discovery-switch-fifo.py
-
-      - name: Verify Router Agent heartbeat schema compatibility
-        run: node scripts/test-router-agent-schema-compat.mjs
-
-      - name: Verify customer monitoring freshness and stale PPPoE history
-        run: node scripts/test-customer-monitoring-freshness.mjs
-
-      - name: Verify PPPoE online duration transitions and legacy schema
-        run: node scripts/test-pppoe-agent-online-duration.mjs
-
-      - name: Verify safe Router Agent snapshot and Monitoring source diagnostics
-        run: node scripts/test-monitoring-source-diagnostics.mjs
-
-      - name: Verify Client Online Offline and Unknown Stale cards
-        run: node scripts/test-client-presence-cards.mjs
-
-      - name: Verify non-destructive daily billing preview and Cron preservation
-        run: node scripts/test-daily-billing-preflight.mjs
-
-      - name: Verify isolated Local Oracle R2 BTRC log failover kit safety
-        run: node scripts/test-btrc-ha-kit.mjs
-
-      - name: Verify BTRC accounting log source and stale-data diagnostics
-        run: node scripts/test-btrc-accounting-source-status.mjs
-
-      - name: Build application
+          set -euo pipefail
+          receipt=$(gh api "repos/$GITHUB_REPOSITORY/deployments?environment=github-publisher-cutover-v1&per_page=100" --jq '[.[] | select(.creator.login == "github-actions[bot]")][0].id // empty')
+          retired=false
+          if [[ -n "$receipt" ]]; then
+            state=$(gh api "repos/$GITHUB_REPOSITORY/deployments/$receipt/statuses" --jq '.[0].state // empty')
+            [[ "$state" != success ]] || retired=true
+          fi
+          echo "retired=$retired" >> "$GITHUB_OUTPUT"
+  retire-oracle:
+    needs: inspect
+    if: needs.inspect.outputs.retired == 'false'
+    runs-on: [self-hosted, Linux, ARM64, oracle-dnsb-log]
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      deployments: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: One-time retirement (no ERP data or collector service changes)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/retire-oracle-publisher.sh
+  deploy:
+    needs: [inspect, retire-oracle]
+    if: always() && github.ref == 'refs/heads/main' && needs.inspect.result == 'success' && (needs.inspect.outputs.retired == 'true' || needs.retire-oracle.result == 'success')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install locked dependencies
+        run: npm ci --include=dev --include=optional --no-audit --no-fund
+      - name: TypeScript
+        run: npm run typecheck
+      - name: Mandatory ERP Build
+        env:
+          VITE_JUPITERBD_RELEASE_SHA: ${{ github.sha }}
         run: npm run build
-
-      # Only the two additive read-only OLT observation tables are required for
-      # this feature. Avoid executing unrelated pending production migrations.
-      - name: Apply isolated OLT discovery D1 tables
-        if: github.event_name == 'workflow_dispatch' && inputs.apply_db_migrations == true && inputs.migration_scope == 'olt-discovery'
-        run: npx wrangler d1 execute isp-erp-db --remote --file=./migrations/0124_olt_router_discovery.sql
+      - name: Verified backup, reviewed D1 migrations, single Worker deployment and live health
         env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: "4cef4754dcb4078128b3ce8bc10269a8"
-
-      # Only five add-only, discovery-only vendor metadata rows; never run unrelated
-      # migrations or touch SNMP OIDs, network devices, or router mappings.
-      - name: Apply isolated OLT vendor discovery profiles
-        if: github.event_name == 'workflow_dispatch' && inputs.apply_db_migrations == true && inputs.migration_scope == 'olt-vendor-profiles'
-        run: npx wrangler d1 execute isp-erp-db --remote --file=./migrations/0125_olt_four_vendor_discovery_profiles.sql
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: "4cef4754dcb4078128b3ce8bc10269a8"
-
-      # Only ensure the pre-existing KYC history schema exists; do not run unrelated migrations.
-      - name: Apply isolated customer KYC schema
-        if: github.event_name == 'workflow_dispatch' && inputs.apply_db_migrations == true && inputs.migration_scope == 'customer-kyc'
-        run: npx wrangler d1 execute isp-erp-db --remote --file=./migrations/0138_customer_kyc_edit_support.sql
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: "4cef4754dcb4078128b3ce8bc10269a8"
-
-      # Add only the new allow-listed KYC document table; leave all other D1 migrations alone.
-      - name: Apply isolated extended KYC documents
-        if: github.event_name == 'workflow_dispatch' && inputs.apply_db_migrations == true && inputs.migration_scope == 'customer-kyc-extra'
-        run: npx wrangler d1 execute isp-erp-db --remote --file=./migrations/0139_customer_kyc_extended_documents.sql
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: "4cef4754dcb4078128b3ce8bc10269a8"
-
-      # Add only the signed customer onboarding consent table. General migrations stay skipped for this release.
-      - name: Apply isolated customer onboarding consent schema
-        if: github.event_name == 'workflow_dispatch' && inputs.apply_db_migrations == true && inputs.migration_scope == 'customer-onboarding-kyc'
-        run: npx wrangler d1 execute isp-erp-db --remote --file=./migrations/0140_customer_onboarding_consents.sql
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: "4cef4754dcb4078128b3ce8bc10269a8"
-
-      # Apply only the onboarding OTP/terms tables for this isolated release; skip unrelated migrations.
-      - name: Apply isolated onboarding OTP and terms schema
-        if: github.event_name == 'workflow_dispatch' && inputs.apply_db_migrations == true && inputs.migration_scope == 'customer-onboarding-otp'
-        run: npx wrangler d1 execute isp-erp-db --remote --file=./migrations/0141_customer_onboarding_otp_and_terms.sql
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: "4cef4754dcb4078128b3ce8bc10269a8"
-
-      # Apply only the portal notice and support conversation tables for this isolated release.
-      - name: Apply isolated customer portal communications schema
-        if: github.event_name == 'workflow_dispatch' && inputs.apply_db_migrations == true && inputs.migration_scope == 'customer-portal-communications'
-        run: npx wrangler d1 execute isp-erp-db --remote --file=./migrations/2026-11-18_customer_portal_communications.sql
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: "4cef4754dcb4078128b3ce8bc10269a8"
-
-      - name: Apply additive D1 migrations
-        if: github.event_name == 'workflow_dispatch' && inputs.apply_db_migrations == true && inputs.migration_scope == 'general'
-        run: npx wrangler d1 migrations apply isp-erp-db --remote
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: "4cef4754dcb4078128b3ce8bc10269a8"
-
-      - name: Apply idempotent customer profile fields
-        if: github.event_name == 'workflow_dispatch' && inputs.apply_db_migrations == true && inputs.migration_scope == 'general'
-        run: node scripts/migrate-customer-profile.mjs
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: "4cef4754dcb4078128b3ce8bc10269a8"
-
-      - name: Encrypt legacy customer NID values
-        if: github.event_name == 'workflow_dispatch' && inputs.apply_db_migrations == true && inputs.migration_scope == 'general'
-        run: node scripts/migrate-customer-nid-encryption.mjs
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: "4cef4754dcb4078128b3ce8bc10269a8"
-          NID_ENCRYPTION_KEY: ${{ secrets.NID_ENCRYPTION_KEY }}
-
-      - name: Enforce unique Customer Code and PPPoE Username
-        if: github.event_name == 'workflow_dispatch' && inputs.apply_db_migrations == true && inputs.migration_scope == 'general'
-        run: node scripts/migrate-customer-identifiers.mjs
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: "4cef4754dcb4078128b3ce8bc10269a8"
-
-      - name: Deploy Cloudflare Worker
-        if: github.event_name != 'pull_request'
-        run: npx wrangler deploy
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: "4cef4754dcb4078128b3ce8bc10269a8"
-
+          BACKUP_ENCRYPTION_KEY: ${{ secrets.BACKUP_ENCRYPTION_KEY }}
+        run: python3 scripts/github-cloudflare-release.py

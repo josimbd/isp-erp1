@@ -1,12 +1,7 @@
-# Cost control: owner-managed runners only; no hosted fallback (AI_RULES.md).
+# Full QA remains manual on the owner-managed host; Main build is in deploy.yml.
 # Independent fast verification lane; no secrets, deployments or D1 writes.
 name: Fast ERP checks (Oracle ARM64)
 on:
-  push:
-    branches: [main]
-    paths-ignore:
-      - '**/*.md'
-      - 'docs/**'
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -24,7 +19,7 @@ concurrency:
 
 jobs:
   erp-build-only:
-    # Exact Main build remains mandatory for the canonical Oracle release gate.
+    # Historical build lane; Main TypeScript + ERP Build now run in deploy.yml.
     if: github.event_name == 'push'
     runs-on: [self-hosted, Linux, ARM64, oracle-dnsb-log]
     timeout-minutes: 20
