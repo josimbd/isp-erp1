@@ -105,3 +105,85 @@ assert.equal(library.find(row=>row.id==="due_reminder").bn,"Existing fixture");
 assert.equal(library.find(row=>row.id==="due_reminder").enabled,true);
 assert.equal(shared.SMS_OFFICIAL_ENDPOINTS.khudebarta_v2,undefined);
 console.log("PASS: 21 Bengali defaults, existing setting preservation, Unicode/GSM count, no unverified Khudebarta destination");
+
+
+// Khudebarta native provider contract, synthetic inputs only. No live network.
+const khudeSql=new DatabaseSync(":memory:");
+khudeSql.exec("CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT,updated_at TEXT);CREATE TABLE system_logs(level TEXT,category TEXT,message TEXT,staff_id INTEGER,created_at TEXT DEFAULT (datetime('now')));INSERT INTO settings VALUES('sms_module_enabled','1',datetime('now'));");
+const khudeDb={prepare(q){const stmt=khudeSql.prepare(q);let args=[];return {bind(...v){args=v;return this},async first(){return stmt.get(...args)??null},async run(){return {success:true,meta:stmt.run(...args)}}}},async batch(ops){for(const op of ops)await op.run()}};
+let providerResponse={Status:"0",Text:"ACCEPTD",Message_ID:"7001"},khudeCalls=[];
+const khudeVault=load("app/lib/sms-vault.server.ts",{Headers,crypto:globalThis.crypto,btoa,
+ require:(p)=>p==="./sms"?shared:p==="./payment-merchant-vault.server"?{
+   encryptMerchant:async(value,_key,scope)=>({encrypted_credentials:JSON.stringify({value,scope}),encryption_iv:"synthetic"}),
+   decryptMerchant:async(row)=>JSON.parse(row.encrypted_credentials).value
+ }:assert.fail("Unexpected module: "+p),
+ fetch:async(url,init)=>{khudeCalls.push({url,init});return {ok:true,json:async()=>providerResponse}}
+});
+const khudeCtx={db:khudeDb,tenantId:"owner_standalone",rootSecret:"f".repeat(64),approvedEndpoints:{}};
+const khudeProvider="khudebarta_v2",khudeFields={apiKey:"synthetic-key",apiSecret:"synthetic-secret",senderId:"FIXTURE"};
+await assert.rejects(khudeVault.updateSmsGatewayCredentials(khudeCtx,khudeProvider,{apiKey:"synthetic-key"},"",1),/Missing SMS gateway field/);
+await khudeVault.updateSmsGatewayCredentials(khudeCtx,khudeProvider,khudeFields,"",1);
+assert.equal(await khudeVault.smsGatewayConfigured(khudeCtx,khudeProvider),true);
+assert.equal(await khudeVault.smsGatewayEnabled(khudeCtx,khudeProvider),false);
+await assert.rejects(khudeVault.setSmsGatewayEnabled(khudeCtx,khudeProvider,true,1),/Unapproved/);
+assert.equal((await khudeVault.sendSmsViaVault(khudeCtx,khudeProvider,"01700000000","synthetic")).skipped,true);
+assert.equal(khudeCalls.length,0);
+const khudeHttps={...khudeCtx,approvedEndpoints:{khudebarta_v2:"https://gateway.example.com/sendtext"}};
+const khudeHttp={...khudeCtx,approvedEndpoints:{khudebarta_v2:"http://gateway.example.com/sendtext"}};
+await assert.rejects(khudeVault.setSmsGatewayEnabled(khudeHttp,khudeProvider,true,1),/Unapproved/);
+await assert.rejects(khudeVault.setSmsGatewayEnabled(khudeHttps,khudeProvider,true,1),/Save the approved/);
+await khudeVault.updateSmsGatewayCredentials(khudeHttps,khudeProvider,{},khudeHttps.approvedEndpoints.khudebarta_v2,1);
+assert.equal(await khudeVault.smsGatewayEnabled(khudeHttps,khudeProvider),false);
+providerResponse={statusInfo:{statusCode:"0",errordescription:"ACCEPTD",availablebalance:"12.25"}};
+assert.equal(await khudeVault.refreshSmsGatewayBalance(khudeHttps,khudeProvider),12.25);
+assert.equal(new URL(khudeCalls.at(-1).url).pathname,"/api/v3/balance");
+assert.deepEqual(JSON.parse(khudeCalls.at(-1).init.body),{apikey:"synthetic-key",secretkey:"synthetic-secret"});
+providerResponse={statusInfo:{statusCode:"109",errordescription:"REJECTD",availablebalance:"0"}};
+await assert.rejects(khudeVault.refreshSmsGatewayBalance(khudeHttps,khudeProvider),/Balance unavailable/);
+await khudeVault.setSmsGatewayEnabled(khudeHttps,khudeProvider,true,1);
+providerResponse={Status:"0",Text:"ACCEPTD",Message_ID:"7001"};
+const khudeResult=await khudeVault.sendSmsViaVault(khudeHttps,khudeProvider,"01700000000","synthetic ইউনিকোড");
+assert.equal(khudeResult.success,true);assert.equal(khudeResult.providerMessageId,"7001");
+assert.equal(new URL(khudeCalls.at(-1).url).pathname,"/sendtext");
+assert.equal(khudeCalls.at(-1).init.redirect,"error");
+assert.deepEqual(JSON.parse(khudeCalls.at(-1).init.body),{apikey:"synthetic-key",secretkey:"synthetic-secret",callerID:"FIXTURE",toUser:"8801700000000",messageContent:"synthetic ইউনিকোড"});
+providerResponse={Status:"0",Text:"ACCEPTD",Message_ID:"-1"};
+assert.equal((await khudeVault.sendSmsViaVault(khudeHttps,khudeProvider,"01700000000","fixture")).success,false);
+providerResponse={Status:"-1",Text:"REJECTD",Message_ID:"-1"};
+assert.equal((await khudeVault.sendSmsViaVault(khudeHttps,khudeProvider,"01700000000","fixture")).error,"Gateway rejected message");
+for(const [status,text,expected] of [["0","DELIVRD","delivered"],["4","SENT","sent"],["2","PENDING","pending"],["1","REJECTD","failed"]]){
+ providerResponse={Status:status,Text:text,Message_ID:"7001"};
+ assert.equal(await khudeVault.checkKhudebartaDelivery(khudeHttps,"7001",khudeResult.providerProfileId),expected);
+ assert.equal(new URL(khudeCalls.at(-1).url).pathname,"/getstatus");
+}
+providerResponse={Status:"0",Text:"DELIVRD",Message_ID:"7002"};
+await assert.rejects(khudeVault.checkKhudebartaDelivery(khudeHttps,"7001",khudeResult.providerProfileId),/identity unconfirmed/);
+const beforeKhude=khudeCalls.length;
+await assert.rejects(khudeVault.checkKhudebartaDelivery(khudeHttps,"7001","changed-profile"),/profile changed/);
+const changedEndpoint={...khudeCtx,approvedEndpoints:{khudebarta_v2:"https://other.example.com/sendtext"}};
+assert.equal((await khudeVault.sendSmsViaVault(changedEndpoint,khudeProvider,"01700000000","fixture")).success,false);
+await assert.rejects(khudeVault.updateSmsGatewayCredentials(khudeHttps,khudeProvider,{apiSecret:"synthetic-replacement"},"",1),/Turn the gateway OFF/);
+assert.equal(khudeCalls.length,beforeKhude);
+await khudeVault.setSmsGatewayEnabled(khudeHttps,khudeProvider,false,1);
+assert.equal((await khudeVault.sendSmsViaVault(khudeHttps,khudeProvider,"01700000000","fixture")).skipped,true);
+assert.equal(khudeCalls.length,beforeKhude);
+console.log("PASS: Khudebarta encrypted OFF draft, explicit approved TLS binding, JSON POST, strict acceptance and DLR match, balance, no credentials in URL, changed-profile/endpoint and OFF guards");
+
+const report=read("app/routes/api.sms-logs.tsx");
+const reportUnion=report.match(/const union=\x60([\s\S]*?)\x60;/)?.[1];
+assert.ok(reportUnion);
+const reportKpi=report.match(/const kpi=await env\.DB\.prepare\(\x60([\s\S]*?)\x60\)/)?.[1].replace('$'+'{union}',reportUnion);
+assert.ok(reportKpi);
+const reportSql=new DatabaseSync(":memory:");
+reportSql.exec("CREATE TABLE system_logs(id INTEGER,category TEXT,message TEXT,created_at TEXT);CREATE TABLE invoice_notifications(id INTEGER,channel TEXT,status TEXT,detail TEXT,created_at TEXT);CREATE TABLE invoice_notification_queue(id INTEGER,channel TEXT,status TEXT,created_at TEXT);CREATE TABLE notification_outbox(id INTEGER,channel TEXT,status TEXT,support_tenant TEXT,support_stage TEXT,created_at TEXT,sent_at TEXT)");
+const insertReport=reportSql.prepare("INSERT INTO system_logs VALUES(?,'sms',?,datetime('now'))");
+insertReport.run(1,JSON.stringify({status:"accepted",transport:"vault",provider:"khudebarta_v2",provider_message_id:"7001",provider_profile_id:"fixture",delivery_status:"failed"}));
+insertReport.run(2,JSON.stringify({status:"accepted",transport:"vault",provider:"khudebarta_v2",provider_message_id:"7002",provider_profile_id:"fixture",delivery_status:"delivered"}));
+insertReport.run(3,JSON.stringify({status:"rejected",transport:"vault",provider:"khudebarta_v2"}));
+insertReport.run(4,"malformed");
+const reportCounts=reportSql.prepare(reportKpi).get();
+assert.equal(reportCounts.today,2);assert.equal(reportCounts.monthly,2);assert.equal(reportCounts.failed,2);
+const reportRows=reportSql.prepare("SELECT id,delivery_status,can_refresh FROM ("+reportUnion+") ORDER BY id").all();
+assert.equal(reportRows[0].delivery_status,"failed");assert.equal(reportRows[0].can_refresh,1);
+assert.equal(reportRows[2].can_refresh,0);assert.equal(reportRows[3].can_refresh,0);
+console.log("PASS: Khudebarta accepted submissions and failed delivery counts remain separate; malformed legacy rows are safe");

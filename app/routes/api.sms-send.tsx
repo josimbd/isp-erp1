@@ -4,7 +4,7 @@ import { STAFF_CUSTOMER_SCOPE_SQL } from "../lib/customer-branch-scope.server";
 import { listActionGranted, listForStaff, readListLayout } from "../lib/list-layout.server";
 import { mergeTable, tableSettings } from "../lib/ui-table.server";
 import { getSmsConfig, isSmsModuleEnabled, sendSms, renderSmsTemplate, SMS_GATEWAY_PRESETS, readSmsTemplateLibrary, smsTemplateKey, type SmsGatewayProvider, type SmsLibraryTemplate } from "../lib/sms";
-import { revealSmsGatewayCredentials, sendSmsViaVault, smsGatewayConfigured, smsGatewayEnabled, setSmsGatewayEnabled, updateSmsGatewayCredentials, refreshSmsGatewayBalance, type SmsVaultContext } from "../lib/sms-vault.server";
+import { revealSmsGatewayCredentials, sendSmsViaVault, smsGatewayConfigured, smsGatewayEnabled, setSmsGatewayEnabled, updateSmsGatewayCredentials, refreshSmsGatewayBalance, checkKhudebartaDelivery, type SmsVaultContext } from "../lib/sms-vault.server";
 import {retentionAccess,retentionPreview} from "../lib/customer-retention.server";
 
 const json=(body:unknown,status=200)=>Response.json(body,{status,headers:{"Cache-Control":"no-store"}});
@@ -51,7 +51,7 @@ export async function action(input:ActionFunctionArgs){
   if(!body||typeof body!=="object"||Array.isArray(body))return json({success:false,error:"Invalid request."},400);
 
   const mode=String(body.action??new URL(input.request.url).searchParams.get("action")??"individual");
-  if(mode==="template-save"||mode==="template-toggle"||(mode==="balance-save"||mode==="balance-refresh")||mode==="custom"||mode==="reveal"||mode==="profile-save"||mode==="profile-toggle"||mode==="test"||mode==="bulk"||mode==="scheduled"||mode==="individual"&&("provider" in body||"template" in body)){
+  if(mode==="template-save"||mode==="template-toggle"||(mode==="balance-save"||mode==="balance-refresh")||mode==="delivery-refresh"||mode==="custom"||mode==="reveal"||mode==="profile-save"||mode==="profile-toggle"||mode==="test"||mode==="bulk"||mode==="scheduled"||mode==="individual"&&("provider" in body||"template" in body)){
     try{return await suiteAction(input,body,mode);}
     catch(error){if(error instanceof Response)return error;return json({success:false,error:"SMS operation unavailable."},503);}
   }
@@ -133,6 +133,25 @@ async function suiteAction(input:ActionFunctionArgs,body:Record<string,unknown>,
     ]);
     return json({success:true});
   }
+  if(mode==="delivery-refresh"){
+    if(!admin)return json({success:false,error:"Administrator permission required."},403);
+    const id=body.id;
+    if(typeof id!=="number"||!Number.isSafeInteger(id)||id<1)return json({success:false,error:"Invalid SMS log."},400);
+    const selected=providerSelection(env,"khudebarta_v2");
+    const row=await env.DB.prepare("SELECT message FROM system_logs WHERE category='sms' AND id=?").bind(id).first<{message:string}>();
+    if(!row)return json({success:false,error:"SMS log unavailable."},404);
+    let record:Record<string,unknown>;try{record=JSON.parse(row.message);}catch{return json({success:false,error:"Delivery report unavailable."},400);}
+    if(!record||record.provider!=="khudebarta_v2"||record.transport!=="vault"||record.status!=="accepted"||typeof record.provider_message_id!=="string"||typeof record.provider_profile_id!=="string")return json({success:false,error:"No tracked Khudebarta submission."},400);
+    if(record.delivery_status==="delivered"||record.delivery_status==="failed")return json({success:true});
+    const claim=await env.DB.prepare("INSERT INTO system_logs(level,category,message,staff_id) SELECT 'info','sms-delivery',?,? WHERE (SELECT count(*) FROM system_logs WHERE category='sms-delivery' AND staff_id=? AND created_at>=datetime('now','-30 seconds'))=0").bind(JSON.stringify({action:"delivery_refresh",id}),actor.staffId,actor.staffId).run();
+    if(!claim.meta.changes)return json({success:false,error:"Wait 30 seconds before refreshing delivery."},429);
+    try{
+      const delivery=await checkKhudebartaDelivery(selected.ctx,record.provider_message_id,record.provider_profile_id);
+      const update=await env.DB.prepare("UPDATE system_logs SET message=? WHERE id=? AND category='sms' AND message=?").bind(JSON.stringify({...record,delivery_status:delivery}),id,row.message).run();
+      if(!update.meta.changes)return json({success:false,error:"Delivery log changed; refresh the report."},409);
+      return json({success:true});
+    }catch{return json({success:false,error:"Delivery report unavailable or gateway profile changed."},503);}
+  }
   if(mode==="reveal"||mode==="profile-save"||mode==="profile-toggle"){
     if(!admin)return json({success:false,error:"Administrator permission required."},403);
     const selected=providerSelection(env,body.provider);
@@ -158,7 +177,7 @@ async function suiteAction(input:ActionFunctionArgs,body:Record<string,unknown>,
       for(const key of fields){const value=(source as Record<string,unknown>)[key];if(typeof value==="string"&&value.trim())patch[key]=value.trim();}
       const endpoint=String(body.endpoint||"").trim(); 
       try{await updateSmsGatewayCredentials(selected.ctx,selected.provider,patch,endpoint,actor.staffId);}
-      catch{return json({success:false,error:"Check required credentials and approved HTTPS endpoint."},400);}
+      catch{return json({success:false,error:selected.provider==="khudebarta_v2"?"Check API Key, Secret Key and Sender ID; turn the gateway OFF before changing an active profile.":"Check required credentials and approved HTTPS endpoint."},400);}
       return json({success:true,provider:selected.provider});
     }
     if(mode==="profile-toggle"){
@@ -168,7 +187,8 @@ async function suiteAction(input:ActionFunctionArgs,body:Record<string,unknown>,
       return json({success:true,provider:selected.provider});
     }
     const credentials=await revealSmsGatewayCredentials(selected.ctx,selected.provider,actor.staffId);
-    return json({success:true,provider:selected.provider,credentials});
+    const {approvedEndpoint:_binding,profileId:_identity,...visibleCredentials}=credentials;
+    return json({success:true,provider:selected.provider,credentials:visibleCredentials});
   }
   if(!hasPermission(actor,"customers.view")||!hasPermission(actor,"billing.create_invoice"))
     return json({success:false,error:"Message permission required."},403);
@@ -209,7 +229,7 @@ async function suiteAction(input:ActionFunctionArgs,body:Record<string,unknown>,
       if(!claim.meta.changes){results.push({status:"already_claimed",success:false});continue;}
       const outcome=await sendSmsViaVault(selected.ctx,selected.provider,phone,message,requestId);
       const status=outcome.success?"accepted":outcome.skipped?"skipped_off":/^(?:Gateway HTTP 4\d\d|Gateway rejected message)$/.test(outcome.error||"")?"rejected":"unknown";
-      await env.DB.prepare("UPDATE system_logs SET level=?,message=? WHERE id=? AND staff_id=?").bind(outcome.success?"info":"warning",JSON.stringify({...audit,status}),claim.meta.last_row_id,actor.staffId).run();
+      await env.DB.prepare("UPDATE system_logs SET level=?,message=? WHERE id=? AND staff_id=?").bind(outcome.success?"info":"warning",JSON.stringify({...audit,status,...(outcome.providerMessageId&&outcome.providerProfileId?{provider_message_id:outcome.providerMessageId,provider_profile_id:outcome.providerProfileId}:{})}),claim.meta.last_row_id,actor.staffId).run();
       results.push({status,success:outcome.success});
     }
     return json({success:results.length===numbers.length&&results.every(r=>r.success),results,unattempted:numbers.length-results.length});
@@ -290,9 +310,9 @@ async function sendIndividual(input:ActionFunctionArgs,body:Record<string,unknow
     if(retention){
       try{const fresh=await retentionAccess(input.context.cloudflare.env,input.request);consentCurrent=(await retentionPreview(input.context.cloudflare.env,fresh,id)).smsAllowed;}catch{consentCurrent=false;}
     }
-    const outcome=!consentCurrent?{success:false,skipped:true,error:"Retention consent or access changed"}:selected?await sendSmsViaVault(selected.ctx,selected.provider,a.phone,message,requestId):await sendSms(a.db,a.phone,message),status=outcome.success?"accepted":outcome.skipped?"skipped_off":/^(?:(?:Gateway )?HTTP 4\d\d|Gateway rejected message)$/.test(outcome.error||"")?"rejected":"unknown";
+    const outcome:import("../lib/sms").SmsResult=!consentCurrent?{success:false,skipped:true,error:"Retention consent or access changed"}:selected?await sendSmsViaVault(selected.ctx,selected.provider,a.phone,message,requestId):await sendSms(a.db,a.phone,message),status=outcome.success?"accepted":outcome.skipped?"skipped_off":/^(?:(?:Gateway )?HTTP 4\d\d|Gateway rejected message)$/.test(outcome.error||"")?"rejected":"unknown";
     await a.db.prepare("UPDATE system_logs SET level=?,message=? WHERE id=? AND staff_id=? AND entity_id=?")
-      .bind(outcome.success?"info":"warning",JSON.stringify({...audit,status}),claim.meta.last_row_id,a.actor.staffId,id).run();
+      .bind(outcome.success?"info":"warning",JSON.stringify({...audit,status,...(outcome.providerMessageId&&outcome.providerProfileId?{provider_message_id:outcome.providerMessageId,provider_profile_id:outcome.providerProfileId}:{})}),claim.meta.last_row_id,a.actor.staffId,id).run();
     return json({success:outcome.success,customer_id:id,status,message:outcome.success?"Message submitted to the SMS gateway.":undefined,error:outcome.success?undefined:outcome.skipped?"SMS module is disabled.":"Delivery could not be confirmed. Check the gateway before sending again."},outcome.success?200:outcome.skipped?403:502);
   }catch(error){if(error instanceof Response)return error;throw error;}
 }

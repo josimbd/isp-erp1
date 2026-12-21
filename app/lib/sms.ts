@@ -2,7 +2,7 @@ export interface SmsConfig { apiUrl: string; apiKey: string; senderId: string; }
 
 export const SMS_MODULE_SETTING = "sms_module_enabled";
 export const SMS_DISABLED_RESULT = { success: false, skipped: true, error: "SMS module is disabled" } as const;
-export type SmsResult = { success: boolean; skipped?: boolean; error?: string };
+export type SmsResult = { success: boolean; skipped?: boolean; error?: string; providerMessageId?:string; providerProfileId?:string };
 
 /** Settings are installation-scoped; only the explicit persisted value 1 enables delivery. */
 export async function isSmsModuleEnabled(db: D1Database): Promise<boolean> {
@@ -147,7 +147,7 @@ export const SMS_PROVIDER_HINTS:Readonly<Partial<Record<SmsGatewayProvider,strin
  alpha_sms:"api_key · sender_id · to · msg",
  telegram_bot:"bot token · verified chat ID",
  meta_whatsapp_cloud:"Graph API · account-specific phone number ID · access token",
- khudebarta_v2:"Provider-issued HTTPS API v2.0 contract required"
+ khudebarta_v2:"JSON POST · apikey · secretkey · callerID · toUser · messageContent · verified HTTPS required"
 };
 export type SmsLibraryTemplate={id:string;name:string;enabled:boolean;language:"bn"|"en";bn:string;en:string};
 const template=(id:string,name:string,bn:string):SmsLibraryTemplate=>({id,name,bn,en:"",enabled:false,language:"bn"});
