@@ -114,7 +114,11 @@ export async function nagadVerify(c:Credentials,ip:string,expected:{orderId:stri
  if(!validOrder(expected.orderId))return fail("NAGAD_INVALID_ORDER");
  const answer=await call(c,ip,"/verify/payment/"+encodeURIComponent(ref(expected.paymentReferenceId)),undefined,transport);
  if(answer.merchantId!==c.merchantId||answer.orderId!==expected.orderId||answer.paymentRefId!==expected.paymentReferenceId||nagadAmountMinor(answer.amount)!==expected.amountMinor||(answer.currencyCode!=null&&answer.currencyCode!=="050")||(answer.currency!=null&&answer.currency!=="BDT")||(c.merchantNumber&&answer.merchantMobileNo!==c.merchantNumber))return fail("NAGAD_VERIFICATION_MISMATCH");
- if(answer.status!=="Success"||answer.statusCode!=null&&answer.statusCode!=="00_000_00")return fail("NAGAD_PAYMENT_NOT_SUCCESS");
+ if(answer.status!=="Success"){
+  if(["Cancelled","Aborted"].includes(String(answer.status)))return fail("NAGAD_PAYMENT_TERMINAL_"+answer.status);
+  return fail("NAGAD_PAYMENT_NOT_SUCCESS");
+ }
+ if(answer.statusCode!=null&&answer.statusCode!=="00_000_00")return fail("NAGAD_PAYMENT_NOT_SUCCESS");
  const transactionId=answer.issuerPaymentRefNo;
  if(typeof transactionId!=="string"||! /^[A-Za-z0-9]{8,20}$/.test(transactionId))return fail("NAGAD_INVALID_TRANSACTION");
  return {transactionId,amountMinor:expected.amountMinor,merchantId:c.merchantId,orderId:expected.orderId,paymentReferenceId:expected.paymentReferenceId};
