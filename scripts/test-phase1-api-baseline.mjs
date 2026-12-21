@@ -217,14 +217,38 @@ const v2RuntimeApproval={
   ],
   "acceptance_evidence": "Synthetic live bridge, legacy bKash/Nagad settlement, Sandbox/evidence denial, independent auto settlement, provider mismatch/replay denial and encrypted credential save/reveal tests passed. Real provider and deployment verification pending."
 };
+const paymentUiApproval={
+  "id": "owner-20261221-payment-profile-ui-scopes",
+  "status": "approved-pending-live-confirmation",
+  "owner_approval": "2026-12-21 Asia/Dhaka: হ্যাঁ, শুধু এই scoped পরিবর্তন ও candidate hash",
+  "reason": "Scoped global profile D1 read/write UI, re-authenticated reveal, selected environment, and explicit legacy/extended scope synchronization. No settlement engine or PayBill implementation changes.",
+  "source_commit": "a822cda284cf53aa5d7107e1174f2e968529c7f7",
+  "affected_files": [
+    "app/routes/settings-payments.tsx",
+    "docs/mikrotik-pppoe-installer-freeze.json",
+    "scripts/test-phase1-api-baseline.mjs"
+  ],
+  "approved_changes": [
+    {
+      "path": "app/routes/settings-payments.tsx",
+      "baseline_sha256": "61a56067c9fa1b5244efb0e318d4d4ad043d74af7a4c063c7905eddb86b1090a",
+      "previous_candidate_sha256": "740eaaaa6ea632862123a4a05d55bc845a447fe48be15f341273556424e47921",
+      "candidate_sha256": "25779ad660ba6dde1f8dc168592581c7cb9191e37a59b9e98e1721264434c6db"
+    }
+  ],
+  "acceptance_evidence": "Targeted synthetic profile and bKash isolation checks passed; release verification pending."
+};
 function verifyV2Approval(value){
   const paths=v2Approval.approved_changes.map(c=>c.path);
-  const records=value.owner_unfreeze_records.filter(r=>r&&r.id!==previewApproval.id&&r.id!==erpTestApproval.id&&r.id!==v2RuntimeApproval.id&&(
+  const records=value.owner_unfreeze_records.filter(r=>r&&r.id!==previewApproval.id&&r.id!==erpTestApproval.id&&r.id!==v2RuntimeApproval.id&&r.id!==paymentUiApproval.id&&(
     r.id===v2Approval.id||r.affected_boundaries?.some(b=>v2Approval.affected_boundaries.includes(b))||
     r.approved_changes?.some(c=>paths.includes(c?.path))||paths.includes(r.approved_change?.path)
   ));
   assert.equal(records.length,1,"Exactly one V2-specific approval is required");
   assert.deepEqual(records[0],v2Approval,"V2 exception exceeds the exact owner-approved scope");
+  const uiRecords=value.owner_unfreeze_records.filter(r=>r?.id===paymentUiApproval.id);
+  assert.equal(uiRecords.length,1,"Exactly one scoped Payments UI approval");
+  assert.deepEqual(uiRecords[0],paymentUiApproval);
   const previewRecords=value.owner_unfreeze_records.filter(r=>r&&(r.id===previewApproval.id||r.affected_boundaries?.includes(previewApproval.affected_boundaries[0])));
   assert.equal(previewRecords.length,1,"Exactly one TEST-001 preview approval");
   assert.deepEqual(previewRecords[0],previewApproval,"TEST-001 preview scope exceeds owner approval");
@@ -288,7 +312,9 @@ function verify(value,read){
     if(erpTest)assert.equal(entry.sha256,erpTest.baseline_sha256,"Historical ERP Sandbox baseline changed");
     const v2Runtime=v2RuntimeApproval.approved_changes.find(change=>change.path===entry.path);
     if(v2Runtime)assert.equal(entry.sha256,v2Runtime.baseline_sha256,"Historical V2 runtime baseline changed");
-    const expected=publisher?recoveryPublisherApproval.approved_changes[0].candidate_sha256:timer?.candidate_sha256??v2Runtime?.candidate_sha256??erpTest?.candidate_sha256??preview?.candidate_sha256??v2?.candidate_sha256??entry.sha256;
+    const paymentUi=paymentUiApproval.approved_changes.find(change=>change.path===entry.path);
+    if(paymentUi)assert.equal(entry.sha256,paymentUi.baseline_sha256);
+    const expected=paymentUi?.candidate_sha256??(publisher?recoveryPublisherApproval.approved_changes[0].candidate_sha256:timer?.candidate_sha256??v2Runtime?.candidate_sha256??erpTest?.candidate_sha256??preview?.candidate_sha256??v2?.candidate_sha256??entry.sha256);
     assert.equal(hash(read(entry.path).replace(/\r\n/g,"\n")),expected,`Owner-locked Phase 1 baseline changed: ${entry.path}`);
   }
 }

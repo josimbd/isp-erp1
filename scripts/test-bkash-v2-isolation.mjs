@@ -21,7 +21,7 @@ const stub={
 registerHooks({resolve(spec,ctx,next){
  const match=/^\.\/(.+)$/.exec(spec);
  if(match&&stub[match[1]])return {url:"data:text/javascript,"+encodeURIComponent(stub[match[1]]),shortCircuit:true};
- if(match&&["bkash-v2-token.server","bkash-v2-stage-policy.server","bkash-v2-erp-test-policy.server","bkash-v2-vault.server","payments-suite-policy.server"].includes(match[1]))return next(spec+".ts",ctx);
+ if(match&&["bkash-v2-token.server","bkash-v2-stage-policy.server","bkash-v2-erp-test-policy.server","bkash-v2-vault.server","payments-suite-policy.server","payment-provider-transport.server"].includes(match[1]))return next(spec+".ts",ctx);
  return next(spec,ctx);
 }});
 const {getV2Token,minor,postV2,validCachedV2TokenInfo}=await import("../app/lib/bkash-v2-token.server.ts");

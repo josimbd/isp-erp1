@@ -1,4 +1,4 @@
-import {data,useLoaderData,type LoaderFunctionArgs,type ActionFunctionArgs} from "react-router";
+import {data,useLoaderData,type LoaderFunctionArgs,type ActionFunctionArgs,type ShouldRevalidateFunction} from "react-router";
 import {loader as gatewayLoader,action as gatewayAction,PaymentGatewaysWorkspace} from "./settings-payments";
 import {suiteDashboard,mutateSuite,jsonHeaders} from "../lib/payments-suite-control.server";
 import {isSameOrigin} from "../lib/auth.server";
@@ -7,6 +7,13 @@ import type {SuiteSnapshot} from "../components/PaymentsSuitePanels";
 
 // The original Gateway UI is mounted here; both existing authorization paths
 // remain authoritative. An unavailable optional module cannot break the original gateway UI.
+// Switching already-authorized panels must not re-run the expensive gateway
+// and proxy dashboard loaders. Explicit revalidation and mutations still do.
+export const shouldRevalidate:ShouldRevalidateFunction=({currentUrl,nextUrl,formMethod,defaultShouldRevalidate})=>{
+ const within=(u:URL)=>u.pathname==="/payments"||u.pathname.startsWith("/payments/");
+ if(!formMethod&&within(currentUrl)&&within(nextUrl)&&currentUrl.href!==nextUrl.href)return false;
+ return defaultShouldRevalidate;
+};
 export async function loader(args:LoaderFunctionArgs){
  const original=await gatewayLoader(args);
  const gateway=await original.json() as {success:boolean};

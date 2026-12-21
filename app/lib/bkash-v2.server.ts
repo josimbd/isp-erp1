@@ -32,7 +32,7 @@ export async function checkV2Connection(e:V2Env,environment?:string,merchantId?:
 // The selected branch account must represent the same encrypted credential
 // identity as the global V2 profile, not simply another merchant with a valid token.
 async function matchingLiveMerchant(e:V2Env,id:number,allowDraft=false){
- const row=await one<import("./payment-merchant-vault.server").MerchantEnvelope & {id:number;status:string;activation_at_ms:number;expiry_at_ms:number|null}>(e,"SELECT id,provider,account_name,branch_id,pop_id,environment,status,activation_at_ms,expiry_at_ms,encrypted_credentials,encryption_iv FROM payment_merchant_accounts WHERE id=? AND provider=? AND environment='live' AND status IN('draft','verified') AND activation_at_ms<=? AND (expiry_at_ms IS NULL OR expiry_at_ms>?)",id,V2_PROVIDER,clock(),clock());
+ const row=await one<import("./payment-merchant-vault.server").MerchantEnvelope & {id:number;status:string;activation_at_ms:number|null;expiry_at_ms:number|null}>(e,"SELECT id,provider,account_name,branch_id,pop_id,environment,status,activation_at_ms,expiry_at_ms,encrypted_credentials,encryption_iv FROM payment_merchant_accounts WHERE id=? AND provider=? AND environment='live' AND status IN('draft','verified') AND (activation_at_ms<=? OR (?=1 AND status='draft' AND activation_at_ms IS NULL)) AND (expiry_at_ms IS NULL OR expiry_at_ms>?)",id,V2_PROVIDER,clock(),allowDraft?1:0,clock());
  if(!row||(!allowDraft&&row.status!=="verified"))throw new V2Error("VERIFIED_V2_MERCHANT_REQUIRED",403);
  const key=(e as V2Env & {PAYMENT_CREDENTIAL_ENCRYPTION_KEY?:string}).PAYMENT_CREDENTIAL_ENCRYPTION_KEY;
  if(!key)throw new V2Error("MERCHANT_CREDENTIAL_VAULT_REQUIRED",503);
@@ -407,7 +407,7 @@ export async function handleBkashV2Request(e:V2Env,r:Request){
     const revision=profile.BKASH_V2_CREDENTIAL_UPDATED_AT_MS;
     if(revision===undefined)throw new V2Error("SAVE_ENCRYPTED_PROFILE_FIRST",409);
     const results=await base.DB.batch([
-     base.DB.prepare("UPDATE payment_merchant_accounts SET status='verified',updated_by=?,updated_at=datetime('now') WHERE id=? AND provider=? AND environment='live' AND status='draft' AND encrypted_credentials=? AND encryption_iv=? AND activation_at_ms<=? AND (expiry_at_ms IS NULL OR expiry_at_ms>?) AND EXISTS(SELECT 1 FROM bkash_v2_credential_vault WHERE tenant_id=? AND environment='live' AND updated_at_ms=?)").bind(s.staffId,id,V2_PROVIDER,row.encrypted_credentials,row.encryption_iv,clock(),clock(),t,revision),
+     base.DB.prepare("UPDATE payment_merchant_accounts SET status='verified',activation_at_ms=COALESCE(activation_at_ms,?),updated_by=?,updated_at=datetime('now') WHERE id=? AND provider=? AND environment='live' AND status='draft' AND encrypted_credentials=? AND encryption_iv=? AND (activation_at_ms IS NULL OR activation_at_ms<=?) AND (expiry_at_ms IS NULL OR expiry_at_ms>?) AND EXISTS(SELECT 1 FROM bkash_v2_credential_vault WHERE tenant_id=? AND environment='live' AND updated_at_ms=?)").bind(clock(),s.staffId,id,V2_PROVIDER,row.encrypted_credentials,row.encryption_iv,clock(),clock(),t,revision),
      base.DB.prepare("INSERT INTO erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,after_json) SELECT ?,'payments.bkash_v2.merchant_verified','payments','merchant_account',?,? WHERE changes()=1").bind(s.staffId,String(id),auditJson)
     ]);
     if(results[0].meta.changes!==1||results[1].meta.changes!==1)throw new V2Error("V2_MERCHANT_CHANGED_RECHECK",409);

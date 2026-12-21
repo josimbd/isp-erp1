@@ -55,6 +55,7 @@ export default [
     route("settings/payments/bkash-v2", "routes/settings.payments.bkash-v2.tsx"),
   ]),
   route("api/payments/bkash-v2/*", "routes/api.payments.bkash-v2.ts"),
+  route("api/payments/provider-profile/:op", "routes/api.payments.provider-profile.ts"),
   route("client/pay/bkash-v2", "routes/bkash-v2-checkout.tsx"),
   route("api/bkash-paybill-v14/settings", "routes/api.bkash-paybill-v14.settings.ts"),
   route("settings/software-subscription", "routes/settings-software-subscription.tsx"),

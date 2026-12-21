@@ -1,8 +1,20 @@
 import {paymentPortalTenant,readPaymentPolicy,permitsGateway,permitsFeature} from "./payment-tenant-policy.server";
 import {digestHex,safeSecretEqual} from "./auth.server";
-import {processIncomingPayment,resolvePaybillCustomerCode,getSettlementMode} from "./payment-settlement.server";
+import {processIncomingPayment,resolvePaybillCustomerCode,getSettlementMode,getPaymentSettlementScope} from "./payment-settlement.server";
 import {suiteSettings,suiteChannelAllowed,minorAmount,type SuiteEnv} from "./payments-suite-policy.server";
 import {openSecret,jsonHeaders} from "./payments-suite-control.server";
+import {profileEnv,configuredProfiles} from "./bkash-v2-vault.server";
+import {cfg,gateway,providerOK,minor} from "./bkash-v2-token.server";
+import {parseProviderObject} from "./payment-provider-transport.server";
+// Search is an investigative aid only. The direct Make Payment merchant/reference
+// proof contract is not established by the Tokenized Checkout documentation.
+export async function searchReviewAvailable(e:SuiteEnv,t:string){
+ try{
+  const policy=await readPaymentPolicy(e);
+  if(!permitsFeature(policy,"paybill_webhook")||!permitsFeature(policy,"live_mode")||!permitsGateway(policy,"BKASH_TOKENIZED_CHECKOUT")||!permitsGateway(policy,"BKASH_PAYBILL")||!(await configuredProfiles(e,t)).live.configured)return false;
+  return cfg(await profileEnv(e,t,"live")).mode==="live";
+ }catch{return false;}
+}
 type Claim={trx_id:string;merchant_id:number;customer_code:string;customer_id:number;invoice_id:number;amount_minor:number};
 const reply=(message:string,status=200)=>Response.json({message},{status,headers:jsonHeaders});
 async function readBounded(r:Request|Response){
@@ -27,7 +39,7 @@ async function settle(e:SuiteEnv,t:string,c:Claim){
  const proof={tenantId:t,merchantId:c.merchant_id,transactionId:c.trx_id,customerId:c.customer_id,customerCode:c.customer_code,invoiceId:c.invoice_id,amountMinor:c.amount_minor,currency:"BDT"};
  const res=await e.PAYMENT_SUITE_MERCHANT_VERIFIER.fetch(new Request("https://merchant-verifier.invalid/verify",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(proof),redirect:"error",signal:AbortSignal.timeout(30000)}));
  if(!res.ok)throw Error("Independent provider verification unavailable");
- const check=JSON.parse(await readBounded(res)) as Record<string,unknown>;
+ const check=parseProviderObject(await readBounded(res)).data;
  if(check.verified!==true||check.transactionStatus!=="Completed"||Object.entries(proof).some(([k,v])=>check[k]!==v))throw Error("Provider proof mismatch");
  // Do not override the canonical gateway mode: the distinct manual queue
  // requires admin approval AND the existing canonical engine's auto-post permission.
@@ -42,6 +54,23 @@ async function update(e:SuiteEnv,t:string,ref:string,status:string,detail:string
 export async function approveWebhook(e:SuiteEnv,t:string,trx:string,staffId:number){
  const ref=trx.toLowerCase(),c=await e.DB.prepare("SELECT trx_id,merchant_id,customer_code,customer_id,invoice_id,amount_minor FROM payment_suite_webhook_queue WHERE tenant_id=? AND trx_ref=? AND status IN ('pending','review','received')").bind(t,ref).first<Claim>();
  if(!c)return "No pending matching transaction";
+ if(!e.PAYMENT_SUITE_MERCHANT_VERIFIER){
+  let detail="Independent merchant/reference verification unavailable; no bill posted";
+  try{
+   const settings=await suiteSettings(e);
+   if(!settings?.webhook_enabled||settings.webhook_mode!=="manual"||!await searchReviewAvailable(e,t)||!await suiteChannelAllowed(e,c.customer_id,"webhook"))throw Error("Review disabled");
+   const scope=await getPaymentSettlementScope(e.DB,c.customer_id,null);
+   const account=await e.DB.prepare("SELECT 1 FROM payment_merchant_accounts WHERE id=? AND provider='BKASH_PAYBILL' AND environment='live' AND status<>'disabled' AND branch_id=? AND (pop_id IS NULL OR pop_id=?)").bind(c.merchant_id,scope.branch_id,scope.pop_id).first();
+   if(!account)throw Error("Merchant scope mismatch");
+   const result=await gateway(await profileEnv(e,t,"live"),t,"search",{trxId:c.trx_id});
+   const matched=providerOK(result)&&(result.trxID??result.trxId)===c.trx_id&&result.transactionStatus==="Completed"&&result.currency==="BDT"&&minor(result.amount)===c.amount_minor;
+   detail=matched?"Search matched TrxID, amount, currency and Completed; direct merchant/reference proof still required; no bill posted":"Search did not confirm required transaction fields; no bill posted";
+  }catch{detail="Search unavailable or scope mismatch; independent verification required; no bill posted";}
+  await update(e,t,ref,"review",detail);
+  await e.DB.prepare("INSERT INTO erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,after_json) VALUES(?,'payments.webhook.search_review','payments','merchant_webhook',?,?)").bind(staffId,ref,JSON.stringify({detail,settled:false})).run();
+  return detail;
+ }
+
  try{await settle(e,t,c);await update(e,t,ref,"settled","Verified and approved");await e.DB.prepare("INSERT INTO erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,after_json) VALUES(?,'payments.webhook.approved','payments','merchant_webhook',?,?)").bind(staffId,ref,JSON.stringify({status:"settled"})).run();return "Verified settlement completed";}
  catch{await update(e,t,ref,"review","Verification or settlement not confirmed");return "Review retained; verification or settlement not confirmed";}
 }
@@ -57,7 +86,7 @@ export async function merchantWebhook(e:SuiteEnv,r:Request){
   const b=JSON.parse(raw) as Record<string,unknown>;
   // A signed, non-monetary health ping is safe while real webhook settlement is OFF.
   if(b.type==="test_ping"&&Object.keys(b).length===1&&s.webhook_mode==="manual")return reply("Signed test ping verified — no payment or queue entry",200);
-  if(!s.webhook_enabled||!e.PAYMENT_SUITE_MERCHANT_VERIFIER)return reply("Webhook unavailable",404);
+  if(!s.webhook_enabled||(!e.PAYMENT_SUITE_MERCHANT_VERIFIER&&(s.webhook_mode!=="manual"||!await searchReviewAvailable(e,t))))return reply("Webhook unavailable",404);
   const trx=String(b.TrxID??""),code=String(b.customerCode??""),merchant=Number(b.merchantId),invoice=Number(b.invoiceId),amount=minorAmount(b.amount);
   if(!/^[A-Za-z0-9._/-]{4,100}$/.test(trx)||! /^[A-Za-z0-9._-]{1,64}$/.test(code)||!Number.isSafeInteger(merchant)||merchant<1||!Number.isSafeInteger(invoice)||invoice<1||amount===null||b.currency!=="BDT")return reply("Invalid claim",400);
   const match=await resolvePaybillCustomerCode(e.DB,code,"reference");
