@@ -233,7 +233,7 @@ const paymentUiApproval={
       "path": "app/routes/settings-payments.tsx",
       "baseline_sha256": "61a56067c9fa1b5244efb0e318d4d4ad043d74af7a4c063c7905eddb86b1090a",
       "previous_candidate_sha256": "740eaaaa6ea632862123a4a05d55bc845a447fe48be15f341273556424e47921",
-      "candidate_sha256": "301019c8051d03a168f9598f62dfab16e6fd7fb0a2f397a9bbe100267c327833"
+      "candidate_sha256": "25779ad660ba6dde1f8dc168592581c7cb9191e37a59b9e98e1721264434c6db"
     }
   ],
   "acceptance_evidence": "Targeted synthetic profile and bKash isolation checks passed; release verification pending."
