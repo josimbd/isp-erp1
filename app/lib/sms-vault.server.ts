@@ -1,4 +1,4 @@
-import { isSmsModuleEnabled, SMS_DISABLED_RESULT, SMS_GATEWAY_PRESETS, SMS_OFFICIAL_ENDPOINTS, type SmsGatewayProvider, type SmsResult } from "./sms";
+import { isSmsModuleEnabled, smsVaultLiveAllowed, SMS_DISABLED_RESULT, SMS_GATEWAY_PRESETS, SMS_OFFICIAL_ENDPOINTS, SMS_PENDING_NATIVE_CONTRACT, SMS_PORTAL_PRESETS, SMS_SERVICE_LABELS, smsServiceAvailable, smsServiceDefault, smsMessagingProvider, type SmsService, type SmsGatewayControls, type SmsGatewayProvider, type SmsResult } from "./sms";
 import { encryptMerchant, decryptMerchant } from "./payment-merchant-vault.server";
 
 /** Outbound messaging only. MFS receipt listeners never use this vault.
@@ -10,6 +10,8 @@ export type SmsVaultContext={
   db:D1Database;
   tenantId:string;
   rootSecret:string;
+  /** Trusted deployment setting; explicit 0 always prevents delivery. */
+  deploymentLiveSetting?:string;
   /** Exact HTTPS endpoint, independently provisioned per provider. */
   approvedEndpoints:Readonly<Partial<Record<SmsGatewayProvider,string>>>;
 };
@@ -20,6 +22,48 @@ function smsVaultKey(ctx:SmsVaultContext,provider:SmsGatewayProvider){
   if(!/^[a-z0-9][a-z0-9_-]{0,63}$/.test(ctx.tenantId)||!smsProvider(provider)||!/^[a-f0-9]{64}$/i.test(ctx.rootSecret))
     throw new Error("SMS vault context unavailable");
   return "sms_vault:"+ctx.tenantId+":"+provider;
+}
+function smsPortalKey(ctx:SmsVaultContext,provider:SmsGatewayProvider){return smsVaultKey(ctx,provider)+":portal";}
+function smsServiceKey(ctx:SmsVaultContext,provider:SmsGatewayProvider,service:SmsService){return smsVaultKey(ctx,provider)+":service:"+service;}
+function validPortalUrl(raw:string){
+ if(!raw)return "";
+ return validateSmsEndpoint(raw).href; // HTTPS, no credentials/query/fragment/private hostname.
+}
+function sendService(provider:SmsGatewayProvider,credentials:SmsGatewayCredentials):SmsService{
+ return smsMessagingProvider(provider)?"messaging":credentials.smsType==="masking"?"masking":"non_masking";
+}
+export async function smsGatewayServiceEnabled(ctx:SmsVaultContext,provider:SmsGatewayProvider,service:SmsService){
+ if(!smsServiceAvailable(provider,service))return false;
+ const row=await ctx.db.prepare("SELECT value FROM settings WHERE key=?").bind(smsServiceKey(ctx,provider,service)).first<{value:string}>();
+ return row?row.value==="1":smsServiceDefault(provider,service);
+}
+export async function readSmsGatewayControls(ctx:SmsVaultContext,provider:SmsGatewayProvider):Promise<SmsGatewayControls>{
+ const ids=Object.keys(SMS_SERVICE_LABELS) as SmsService[];
+ const keys=[smsPortalKey(ctx,provider),...ids.map(id=>smsServiceKey(ctx,provider,id))];
+ const {results}=await ctx.db.prepare("SELECT key,value FROM settings WHERE key IN ("+keys.map(()=>"?").join(",")+")").bind(...keys).all<{key:string;value:string}>();
+ const rows=Object.fromEntries((results||[]).map(row=>[row.key,row.value]));
+ let portal="";try{portal=validPortalUrl(rows[keys[0]]??SMS_PORTAL_PRESETS[provider]??"");}catch{/* malformed stored portal stays hidden */}
+ const services=Object.fromEntries(ids.map(id=>{
+   const available=smsServiceAvailable(provider,id),value=rows[smsServiceKey(ctx,provider,id)];
+   return [id,{available,enabled:available&&(value===undefined?smsServiceDefault(provider,id):value==="1")}];
+ })) as SmsGatewayControls["services"];
+ let activeService:SmsService|null=null;
+ try{activeService=sendService(provider,await openSmsGatewayCredentials(ctx,provider));}catch{/* Unconfigured or unreadable vault: no active send option. */}
+ return {portal,services,activeService};
+}
+export async function saveSmsGatewayPortal(ctx:SmsVaultContext,provider:SmsGatewayProvider,raw:string,staffId:number){
+ const url=validPortalUrl(raw.trim());
+ await ctx.db.batch([
+  ctx.db.prepare("INSERT INTO settings(key,value,updated_at) VALUES(?,?,datetime('now')) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at").bind(smsPortalKey(ctx,provider),url),
+  ctx.db.prepare("INSERT INTO system_logs(level,category,message,staff_id) VALUES('info','sms-settings',?,?)").bind(JSON.stringify({action:"portal_saved",provider,tenant:ctx.tenantId}),staffId)
+ ]);
+}
+export async function setSmsGatewayService(ctx:SmsVaultContext,provider:SmsGatewayProvider,service:SmsService,enabled:boolean,staffId:number){
+ if(!Object.hasOwn(SMS_SERVICE_LABELS,service)||enabled&&!smsServiceAvailable(provider,service))throw new Error("Service adapter unavailable");
+ await ctx.db.batch([
+  ctx.db.prepare("INSERT INTO settings(key,value,updated_at) VALUES(?,?,datetime('now')) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at").bind(smsServiceKey(ctx,provider,service),enabled?"1":"0"),
+  ctx.db.prepare("INSERT INTO system_logs(level,category,message,staff_id) VALUES('info','sms-settings',?,?)").bind(JSON.stringify({action:"service_switch",provider,service,enabled,tenant:ctx.tenantId}),staffId)
+ ]);
 }
 function smsVaultScope(ctx:SmsVaultContext,provider:SmsGatewayProvider){
   return {provider:"sms:"+provider,branch_id:0,pop_id:null,environment:"outbound",account_name:ctx.tenantId};
@@ -40,14 +84,14 @@ async function readSmsVaultEnvelope(ctx:SmsVaultContext,provider:SmsGatewayProvi
 /** Server-only persistence. Caller must enforce admin re-authentication and RBAC.
  * The audit entry and encrypted upsert are atomic. No plaintext in settings or logs.
  */
-export async function saveSmsGatewayCredentials(ctx:SmsVaultContext,provider:SmsGatewayProvider,credentials:SmsGatewayCredentials,staffId:number,initialOff=false){
+export async function saveSmsGatewayCredentials(ctx:SmsVaultContext,provider:SmsGatewayProvider,credentials:SmsGatewayCredentials,staffId:number,initialOff=false,resetOff=false){
   if(!Number.isSafeInteger(staffId)||staffId<1)throw new Error("Invalid audit actor");
   validateSmsCredentials(credentials);
   const key=smsVaultKey(ctx,provider),scope=smsVaultScope(ctx,provider);
   const envelope=await encryptMerchant(credentials,ctx.rootSecret,[scope.provider,scope.branch_id,scope.pop_id,scope.environment,scope.account_name]);
   await ctx.db.batch([
     ctx.db.prepare("INSERT INTO settings(key,value,updated_at) VALUES(?,?,datetime('now')) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at").bind(key,JSON.stringify(envelope)),
-    ...(initialOff?[ctx.db.prepare("INSERT OR IGNORE INTO settings(key,value,updated_at) VALUES(?,'0',datetime('now'))").bind(key+":enabled")]:[]),
+    ...(resetOff?[ctx.db.prepare("INSERT INTO settings(key,value,updated_at) VALUES(?,'0',datetime('now')) ON CONFLICT(key) DO UPDATE SET value='0',updated_at=excluded.updated_at").bind(key+":enabled")]:initialOff?[ctx.db.prepare("INSERT OR IGNORE INTO settings(key,value,updated_at) VALUES(?,'0',datetime('now'))").bind(key+":enabled")]:[]),
     ctx.db.prepare("INSERT INTO system_logs(level,category,message,staff_id) VALUES('info','sms-settings',?,?)").bind(JSON.stringify({action:"gateway_vault_saved",tenant:ctx.tenantId,provider}),staffId)
   ]);
 }
@@ -83,14 +127,69 @@ function requiredSmsField(c:SmsGatewayCredentials,key:string):string{
   return value;
 }
 function smsBasic(user:string,secret:string){return "Basic "+btoa(user+":"+secret);}
+// Khudebarta portal SMS API v5.4.0 describes JSON but no verified HTTPS origin.
+const KHUDE_NATIVE="khudebarta_json";
+const PENDING_NATIVE="pending_native";
+const BULK24_NATIVE="bulk24_post";
+function validatePendingProfile(provider:SmsGatewayProvider,c:SmsGatewayCredentials){
+  if(c.smsType!=="masking"&&c.smsType!=="non_masking")throw new Error("Select SMS type");
+  if(provider==="sms_bangladesh"){
+    requiredSmsField(c,"apiKey");requiredSmsField(c,"apiSecret");
+    if(c.smsType==="masking")requiredSmsField(c,"senderId");
+  }else if(provider==="bulk24_sms_bd"){
+    requiredSmsField(c,"accountSid");requiredSmsField(c,"apiKey");
+  }else throw new Error("Unsupported draft gateway");
+}
+function bulk24Json(c:SmsGatewayCredentials){
+  return {customer_id:requiredSmsField(c,"accountSid"),api_key:requiredSmsField(c,"apiKey")};
+}
+function bulk24Endpoint(ctx:SmsVaultContext,c:SmsGatewayCredentials){
+  const endpoint=approvedSmsEndpoint(ctx,"bulk24_sms_bd");
+  if(c.transport!==BULK24_NATIVE||endpoint.href!==SMS_OFFICIAL_ENDPOINTS.bulk24_sms_bd||c.approvedEndpoint!==endpoint.href)throw new Error("Save the official 24BulkSMSBD profile first");
+  validatePendingProfile("bulk24_sms_bd",c);
+  return endpoint;
+}
+function khudeAuthentication(c:SmsGatewayCredentials){
+  return {apikey:requiredSmsField(c,"apiKey"),secretkey:requiredSmsField(c,"apiSecret")};
+}
+function khudeEndpoint(ctx:SmsVaultContext,c:SmsGatewayCredentials){
+  const endpoint=approvedSmsEndpoint(ctx,"khudebarta_v2");
+  if(c.transport!==KHUDE_NATIVE||endpoint.pathname!=="/sendtext"||c.approvedEndpoint!==endpoint.href||
+     !/^[a-f0-9-]{36}$/i.test(c.profileId||""))throw new Error("Save the approved Khudebarta HTTPS profile first");
+  return endpoint;
+}
+function khudeJson(body:Record<string,string>){
+  return {method:"POST",headers:new Headers({"Content-Type":"application/json","Accept":"application/json"}),body:JSON.stringify(body),redirect:"error",signal:AbortSignal.timeout(10_000)} satisfies RequestInit;
+}
+function khudeAccepted(value:unknown):string|undefined{
+  if(!value||typeof value!=="object")return;
+  const row=value as Record<string,unknown>;
+  if((row.Status==="0"||row.Status===0)&&row.Text==="ACCEPTD"&&typeof row.Message_ID==="string"&&/^[1-9][0-9]{0,31}$/.test(row.Message_ID))return row.Message_ID;
+}
+function khudeRejected(value:unknown):boolean{
+  if(!value||typeof value!=="object")return false;
+  const row=value as Record<string,unknown>;
+  return row.Text==="REJECTD"&&/^-?[1-9][0-9]{0,5}$/.test(String(row.Status));
+}
 /** Native adapters are candidate contracts until provider acceptance tests pass.
  * Regional/QR/SIM presets intentionally use a tenant-approved normalized HTTPS
  * relay, not guessed proprietary APIs. No automatic failover after uncertain I/O.
  */
 function makeSmsGatewayRequest(ctx:SmsVaultContext,provider:SmsGatewayProvider,c:SmsGatewayCredentials,to:string,message:string,notificationId?:string){
+  if(SMS_PENDING_NATIVE_CONTRACT[provider])throw new Error("Provider contract not verified; sending remains OFF");
   const url=approvedSmsEndpoint(ctx,provider);
   const headers=new Headers({"Content-Type":"application/json","Accept":"application/json"});
   let body:string;
+  if(provider==="bulk24_sms_bd"&&c.transport===BULK24_NATIVE){
+    const endpoint=bulk24Endpoint(ctx,c);
+    endpoint.pathname=c.smsType==="masking"?"/api/sendMaskingApi":"/api/smsSendApi";
+    headers.set("Content-Type","application/x-www-form-urlencoded");
+    body=new URLSearchParams({...bulk24Json(c),mobile_no:to.replace(/^8801/,"01"),message}).toString();
+    return {url:endpoint,init:{method:"POST",headers,body,redirect:"error",signal:AbortSignal.timeout(10_000)} satisfies RequestInit};
+  }
+  if(provider==="khudebarta_v2"&&c.transport===KHUDE_NATIVE){
+    return {url:khudeEndpoint(ctx,c),init:khudeJson({...khudeAuthentication(c),callerID:requiredSmsField(c,"senderId"),toUser:to,messageContent:message})};
+  }
   // Existing encrypted relay profiles are never silently reinterpreted.
   // Explicitly saving a default-only profile sets the encrypted transport flag.
   if(c.transport==="official"){
@@ -191,22 +290,35 @@ function smsOfficialRejected(provider:SmsGatewayProvider,value:unknown):boolean{
  * The trusted caller owns recipient authorization and idempotency.
  */
 export async function sendSmsViaVault(ctx:SmsVaultContext,provider:SmsGatewayProvider,phone:string,message:string,notificationId?:string):Promise<SmsResult>{
-  if(!await isSmsModuleEnabled(ctx.db)||!await smsGatewayEnabled(ctx,provider))return SMS_DISABLED_RESULT;
+  if(!await isSmsModuleEnabled(ctx.db)||!await smsGatewayEnabled(ctx,provider)||!await smsVaultLiveAllowed(ctx.db,ctx.deploymentLiveSetting))return {...SMS_DISABLED_RESULT,error:"Live SMS delivery or gateway is OFF"};
   let to=String(phone||"").replace(/\D/g,"");
   if(/^01[3-9]\d{8}$/.test(to))to="88"+to;
   if(!/^[1-9]\d{7,14}$/.test(to)||!message.trim()||message.length>640)return {success:false,error:"Invalid SMS recipient or message"};
   try{
     if(provider==="telegram_bot"||provider==="viber")return {success:false,error:"Verified recipient mapping required"};
     const credentials=await openSmsGatewayCredentials(ctx,provider);
+    const service=sendService(provider,credentials);
+    if(!await smsGatewayServiceEnabled(ctx,provider,service))return {...SMS_DISABLED_RESULT,error:"Selected gateway service is OFF"};
     const request=makeSmsGatewayRequest(ctx,provider,credentials,to,message,notificationId);
     if(notificationId && (provider==="android_sim_gateway"||provider==="whatsapp_qr_api")){
       if(!/^[a-zA-Z0-9._:-]{1,128}$/.test(notificationId))return {success:false,error:"Invalid notification identity"};
       request.init.headers.set("Idempotency-Key",notificationId);
     }
-    if(!await isSmsModuleEnabled(ctx.db)||!await smsGatewayEnabled(ctx,provider))return SMS_DISABLED_RESULT;
+    if(!await isSmsModuleEnabled(ctx.db)||!await smsGatewayEnabled(ctx,provider)||!await smsGatewayServiceEnabled(ctx,provider,service)||!await smsVaultLiveAllowed(ctx.db,ctx.deploymentLiveSetting))return {...SMS_DISABLED_RESULT,error:"Live SMS delivery or gateway service is OFF"};
     const response=await fetch(request.url.href,request.init);
+    if(provider==="bulk24_sms_bd"&&credentials.transport===BULK24_NATIVE){
+      // POST is documented; successful receipt and DLR schema are not. A real
+      // owner-confirmed submission can be tested but never declared accepted or retried.
+      let providerResponseShape:"json_object"|"json_array"|"other"="other";
+      try{const value:unknown=await response.json();if(Array.isArray(value))providerResponseShape="json_array";else if(value&&typeof value==="object")providerResponseShape="json_object";}catch{/* no raw provider response */}
+      return {success:false,error:"Gateway acceptance unconfirmed",providerHttpStatus:response.status,providerResponseShape};
+    }
     if(!response.ok)return {success:false,error:"Gateway HTTP "+response.status};
     const data:unknown=await response.json();
+    if(provider==="khudebarta_v2"&&credentials.transport===KHUDE_NATIVE){
+      const messageId=khudeAccepted(data);
+      return messageId?{success:true,providerMessageId:messageId,providerProfileId:credentials.profileId}:{success:false,error:khudeRejected(data)?"Gateway rejected message":"Gateway acceptance unconfirmed"};
+    }
     return smsProviderAccepted(provider,data,credentials.transport==="official")?{success:true}:{success:false,error:credentials.transport==="official"&&smsOfficialRejected(provider,data)?"Gateway rejected message":"Gateway acceptance unconfirmed"};
   }catch{return {success:false,error:"Gateway configuration or delivery unconfirmed"};}
 }
@@ -236,7 +348,7 @@ export async function smsGatewayEnabled(ctx:SmsVaultContext,provider:SmsGatewayP
  return row===null||row.value==="1";
 }
 export async function setSmsGatewayEnabled(ctx:SmsVaultContext,provider:SmsGatewayProvider,enabled:boolean,staffId:number){
- if(enabled){approvedSmsEndpoint(ctx,provider);if(!await smsGatewayConfigured(ctx,provider))throw new Error("Gateway not configured");
+ if(enabled){if(SMS_PENDING_NATIVE_CONTRACT[provider])throw new Error("Provider contract not verified");approvedSmsEndpoint(ctx,provider);if(!await smsGatewayConfigured(ctx,provider))throw new Error("Gateway not configured");
   makeSmsGatewayRequest(ctx,provider,await openSmsGatewayCredentials(ctx,provider),"0","configuration check","configuration-check");}
  await ctx.db.batch([
  ctx.db.prepare("INSERT INTO settings(key,value,updated_at) VALUES(?,?,datetime('now')) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at").bind(smsVaultKey(ctx,provider)+":enabled",enabled?"1":"0"),
@@ -246,11 +358,50 @@ export async function setSmsGatewayEnabled(ctx:SmsVaultContext,provider:SmsGatew
 /** The caller has reauthenticated. Blank fields retain existing values;
  * the URL must match the independently approved provider destination. */
 export async function updateSmsGatewayCredentials(ctx:SmsVaultContext,provider:SmsGatewayProvider,patch:SmsGatewayCredentials,endpoint:string,staffId:number){
+ const configured=provider==="khudebarta_v2"||provider==="bulk24_sms_bd"||SMS_PENDING_NATIVE_CONTRACT[provider]?Boolean(await readSmsVaultEnvelope(ctx,provider)):await smsGatewayConfigured(ctx,provider);
+ const previous:SmsGatewayCredentials=configured?await openSmsGatewayCredentials(ctx,provider):{};
+ const credentials={...previous,...patch};
+ if(provider==="bulk24_sms_bd"&&(!configured||previous.transport===BULK24_NATIVE)){
+   const official=SMS_OFFICIAL_ENDPOINTS[provider]!;
+   const approved=smsGatewayEndpoint(ctx,provider);
+   if(approved!==official||endpoint&&new URL(endpoint).href!==official)throw new Error("Official HTTPS endpoint required");
+   validatePendingProfile(provider,credentials);
+   credentials.transport=BULK24_NATIVE;credentials.approvedEndpoint=official;
+   const unchanged=previous.approvedEndpoint===official&&["accountSid","apiKey","smsType"].every(key=>previous[key]===credentials[key]);
+   if(configured&&!unchanged&&await smsGatewayEnabled(ctx,provider))throw new Error("Turn the gateway OFF before changing the profile");
+   makeSmsGatewayRequest(ctx,provider,credentials,"0","configuration check");
+   await saveSmsGatewayCredentials(ctx,provider,credentials,staffId,!configured,!unchanged);
+   return;
+ }
+ if(SMS_PENDING_NATIVE_CONTRACT[provider]){
+   // Owner approved credential-only OFF drafts. Do not overwrite any existing
+   // non-draft profile or silently reinterpret it as a native provider.
+   if(configured&&previous.transport!==PENDING_NATIVE)throw new Error("Existing profile must be preserved");
+   const official=SMS_OFFICIAL_ENDPOINTS[provider];
+   if(!official||endpoint&&new URL(endpoint).href!==official)throw new Error("Endpoint not approved");
+   validatePendingProfile(provider,credentials);
+   credentials.transport=PENDING_NATIVE;
+   await saveSmsGatewayCredentials(ctx,provider,credentials,staffId,!configured,true);
+   return;
+ }
+ // Unconfigured Khudebarta can save an encrypted draft while OFF. Existing
+ // relay profiles are never reinterpreted. Rebind only on reauthenticated Save.
+ if(provider==="khudebarta_v2"&&(!configured||previous.transport===KHUDE_NATIVE)){
+   const approved=smsGatewayEndpoint(ctx,provider);
+   if(endpoint&&(!approved||new URL(endpoint).href!==approved))throw new Error("Endpoint not approved");
+   khudeAuthentication(credentials);requiredSmsField(credentials,"senderId");
+   if(approved&&new URL(approved).pathname!=="/sendtext")throw new Error("Khudebarta HTTPS sendtext endpoint required");
+   credentials.transport=KHUDE_NATIVE;
+   credentials.approvedEndpoint=approved;
+   const unchanged=previous.approvedEndpoint===approved&&["apiKey","apiSecret","senderId","smsType"].every(key=>previous[key]===credentials[key]);
+   credentials.profileId=unchanged&&previous.profileId?previous.profileId:crypto.randomUUID();
+   if(configured&&!unchanged&&await smsGatewayEnabled(ctx,provider))throw new Error("Turn the gateway OFF before changing the profile");
+   if(approved)makeSmsGatewayRequest(ctx,provider,credentials,"0","configuration check","configuration-check");
+   await saveSmsGatewayCredentials(ctx,provider,credentials,staffId,!configured,!unchanged);
+   return;
+ }
  const approved=approvedSmsEndpoint(ctx,provider);
  if(endpoint&&new URL(endpoint).href!==approved.href)throw new Error("Endpoint not approved");
- const configured=await smsGatewayConfigured(ctx,provider);
- const previous=configured?await openSmsGatewayCredentials(ctx,provider):{};
- const credentials={...previous,...patch};
  // New native profiles require explicit Save; do not touch an existing relay
  // if its independently approved URL still exists.
  if(!ctx.approvedEndpoints[provider]&&SMS_OFFICIAL_ENDPOINTS[provider])credentials.transport="official";
@@ -274,6 +425,18 @@ export async function smsGatewayConnectionConfirmed(ctx:SmsVaultContext,provider
 /** Alpha's documented non-sending balance endpoint. Credentials travel in the
  * form body, not the URL; unsupported responses fail closed to manual balance. */
 export async function refreshSmsGatewayBalance(ctx:SmsVaultContext,provider:SmsGatewayProvider){
+ if(provider==="khudebarta_v2"){
+   const credentials=await openSmsGatewayCredentials(ctx,provider);
+   const endpoint=khudeEndpoint(ctx,credentials);
+   // Balance check is non-sending, including for a saved OFF native profile.
+   const result=await fetch(new URL("/api/v3/balance",endpoint).href,khudeJson(khudeAuthentication(credentials)));
+   if(!result.ok)throw new Error("Balance unavailable");
+   const data=await result.json() as {statusInfo?:{statusCode?:unknown;errordescription?:unknown;availablebalance?:unknown}};
+   const row=data.statusInfo;
+   if(!row||!(row.statusCode==="0"||row.statusCode===0)||row.errordescription!=="ACCEPTD"||
+      !(typeof row.availablebalance==="string"||typeof row.availablebalance==="number")||!/^\d{1,9}(?:\.\d{1,4})?$/.test(String(row.availablebalance)))throw new Error("Balance unavailable");
+   return Number(row.availablebalance);
+ }
  if(provider!=="alpha_sms"||!await smsGatewayEnabled(ctx,provider))throw new Error("Live balance not supported");
  const credentials=await openSmsGatewayCredentials(ctx,provider),endpoint=approvedSmsEndpoint(ctx,provider);
  if(credentials.transport!=="official"||endpoint.href!==SMS_OFFICIAL_ENDPOINTS[provider])throw new Error("Live balance requires the official gateway");
@@ -283,4 +446,37 @@ export async function refreshSmsGatewayBalance(ctx:SmsVaultContext,provider:SmsG
  const data=await result.json() as {error?:unknown;data?:{balance?:unknown}};
  if(data.error!==0||!(typeof data.data?.balance==="string"||typeof data.data?.balance==="number")||!/^\d{1,9}(?:\.\d{1,4})?$/.test(String(data.data.balance)))throw new Error("Balance unavailable");
  return Number(data.data.balance);
+}
+
+/** Query only a caller-authorized submission tied to this unchanged native
+ * encrypted profile. Never accept an arbitrary provider URL or ID from UI. */
+export async function checkKhudebartaDelivery(ctx:SmsVaultContext,messageId:string,profileId:string):Promise<"delivered"|"sent"|"pending"|"failed">{
+ if(!/^[1-9][0-9]{0,31}$/.test(messageId)||!profileId)throw new Error("Invalid delivery identity");
+ const credentials=await openSmsGatewayCredentials(ctx,"khudebarta_v2"),endpoint=khudeEndpoint(ctx,credentials);
+ if(credentials.profileId!==profileId)throw new Error("Gateway profile changed");
+ const result=await fetch(new URL("/getstatus",endpoint).href,khudeJson({...khudeAuthentication(credentials),messageid:messageId}));
+ if(!result.ok)throw new Error("Delivery report unavailable");
+ const row=await result.json() as {Status?:unknown;Text?:unknown;Message_ID?:unknown};
+ if(row.Message_ID!==messageId)throw new Error("Delivery identity unconfirmed");
+ switch(String(row.Status)+":"+String(row.Text)){
+   case "0:DELIVRD":return "delivered";
+   case "4:SENT":return "sent";
+   case "2:PENDING":return "pending";
+   case "1:REJECTD":return "failed";
+   default:throw new Error("Delivery report unavailable");
+ }
+}
+
+/** 24BulkSMSBD documents POST balance with customer_id and api_key. No
+ * positive response format is published. A non-sending probe reports only
+ * whether the HTTP service responded; never claims authentication/balance. */
+export async function probeBulk24Gateway(ctx:SmsVaultContext):Promise<{httpStatus:number;responseShape:"json_object"|"json_array"|"other"}>{
+ const provider="bulk24_sms_bd";
+ const credentials=await openSmsGatewayCredentials(ctx,provider);
+ const endpoint=bulk24Endpoint(ctx,credentials);
+ const body=new URLSearchParams(bulk24Json(credentials));
+ const response=await fetch(new URL("/api/balance",endpoint).href,{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded","Accept":"application/json"},body,redirect:"error",signal:AbortSignal.timeout(10000)});
+ let responseShape:"json_object"|"json_array"|"other"="other";
+ try{const value:unknown=await response.json();if(Array.isArray(value))responseShape="json_array";else if(value&&typeof value==="object")responseShape="json_object";}catch{/* Unknown body, no raw response retained. */}
+ return {httpStatus:response.status,responseShape};
 }
