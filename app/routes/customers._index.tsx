@@ -39,10 +39,11 @@ import { CustomerStatusToggle } from "../components/customer-status-toggle";
 import { ClientSecretToggle } from "../components/ClientSecretToggle";
 import { useUiLanguage } from "../lib/use-ui-language";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
+import {useStaffListRefresh} from "../components/use-staff-list-refresh";
 import "../styles/customers.css";
 import "../styles/customer-workspace.css";
-import { Form, Link, useLoaderData, useNavigate, useRevalidator } from "react-router";
+import { Form, Link, useLoaderData, useNavigate, useRevalidator, useNavigation } from "react-router";
 import type { LoaderFunctionArgs } from "react-router";
 import { CUSTOMER_DIRECTORY_ROUTER_MATCH_SQL, getCustomersPaginated } from "../lib/db";
 import { getCustomerPresenceCounts } from "../lib/customer-presence-summary";
@@ -316,12 +317,8 @@ const { allowedSort, preferenceOwner, listView, data, search, status, inactivePe
     : allStatusChoices;
   const navigate=useNavigate();
   const revalidator = useRevalidator();
-  useEffect(() => {
-    const timer = window.setInterval(() => {
-      if (document.visibilityState === "visible") revalidator.revalidate();
-    }, 30_000);
-    return () => window.clearInterval(timer);
-  }, [revalidator]);
+  const navigation=useNavigation();
+  useStaffListRefresh({revalidator,navigation,root:'[data-billing-reference-workspace="clients"]',revision:data});
   const canSelect = canBulk || canSync || canNotify || canBillingView;
   const receiveAction = listView.items.find(item => item.id === "receive");
   const mayCollect = Boolean(canPay && canViewPayments && receiveAction);

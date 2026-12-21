@@ -24,10 +24,11 @@ import { ClientNetworkDetails, ClientRemoteIpLink, ClientTrafficSparkline } from
 import { BrandIcon, PaymentMethodBadge } from "../components/BrandIcon";
 import { loadClientConnectionHistory, loadClientNetworkObservations } from "../lib/online-client-monitoring.server";
 import { VERIFIED_CUSTOMER_ONU_SQL } from "../lib/verified-customer-onu.server";
+import {useStaffListRefresh} from "../components/use-staff-list-refresh";
 import { useUiLanguage } from "../lib/use-ui-language";
 import { Form, Link, useLoaderData, useSearchParams, useRevalidator, useNavigation } from "react-router";
 import type { LoaderFunctionArgs } from "react-router";
-import { useEffect, useState, type ComponentPropsWithoutRef } from "react";
+import { useState, type ComponentPropsWithoutRef } from "react";
 import { getStaffSession, hasPermission, type AuthEnv } from "../lib/auth.server";
 import { getSmsConfig } from "../lib/sms";
 import { STAFF_CUSTOMER_SCOPE_SQL } from "../lib/customer-branch-scope.server";
@@ -320,12 +321,7 @@ export default function BillingListPage(){
   const d=useLoaderData<typeof loader>(); const [params]=useSearchParams(); const [expanded,setExpanded]=useState(false); const [mobileFilters,setMobileFilters]=useState(false),[openCards,setOpenCards]=useState<number[]>([]); const [selected,setSelected]=useState<number[]>([]); const [selectionNotice,setSelectionNotice]=useState(""); const [bulkBusy,setBulkBusy]=useState(false); const [bulkBox,setBulkBox]=useState(""); const [bulkStaff,setBulkStaff]=useState(""); const [extendDays,setExtendDays]=useState("30"); const [bulkTargetStatus,setBulkTargetStatus]=useState(""); const [bulkProfile,setBulkProfile]=useState(""); const [bulkDistrict,setBulkDistrict]=useState(""); const [bulkUpazila,setBulkUpazila]=useState(""); const revalidator=useRevalidator();
   const [bulkMode,setBulkMode]=useState("");
   const navigation=useNavigation();
-  useEffect(()=>{
-    let stopped=false,inFlight=false;
-    const refresh=async()=>{if(stopped||document.visibilityState!=="visible"||navigation.state!=="idle"||revalidator.state!=="idle"||inFlight||bulkBusy)return;inFlight=true;try{await revalidator.revalidate();}finally{inFlight=false;}};
-    const timer=window.setInterval(()=>{void refresh().catch(()=>{});},30_000);
-    return()=>{stopped=true;window.clearInterval(timer);};
-  },[navigation.state,revalidator,bulkBusy]);
+  useStaffListRefresh({revalidator,navigation,root:'[data-billing-reference-workspace="billing"]',revision:d.rows,busy:bulkBusy});
 
   const urlFor=(p:number)=>{const x=new URLSearchParams(params);x.set("page",String(p));return "/billing/list?"+x.toString();};
   const pageItems=(()=>{if(d.pages<=7)return Array.from({length:d.pages},(_,i)=>i+1);const items=[1];const start=Math.max(2,d.page-1);const end=Math.min(d.pages-1,d.page+1);if(start>2)items.push(0);for(let p=start;p<=end;p++)items.push(p);if(end<d.pages-1)items.push(0);items.push(d.pages);return items;})();

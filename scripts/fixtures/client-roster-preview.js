@@ -322,6 +322,7 @@ const revalidate=()=>{
   if(next){const rows=routeData[page==='customers'?'data':page==='billing'?'rows':'clients'];const r=rows?.find(r=>r.id===next.id);if(r)Object.assign(r,{connection_status:next.status,live_status:next.status,last_checked_at:next.at});}
   revalidationSnapshot={state:'idle',revision:revalidationSnapshot.revision+1};window.__fixtureRevalidationState='idle';for(const listener of revalidationListeners)listener();resolve()};if(next)window.__finishObservation=finish;else setTimeout(finish,0)});
 };
+window.__fixtureRefresh=revalidate;
 const useFixtureRevalidator=()=>{const snapshot=React.useSyncExternalStore(React.useCallback(listener=>{revalidationListeners.add(listener);return()=>revalidationListeners.delete(listener)},[]),()=>revalidationSnapshot,()=>revalidationSnapshot);return React.useMemo(()=>({...snapshot,revalidate}),[snapshot]);};
 const Router={
  Link:link,NavLink:navLink,Form:({children,navigate,reloadDocument,...props})=>React.createElement('form',{...props,onSubmit:event=>{

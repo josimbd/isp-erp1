@@ -346,6 +346,24 @@ async function checkRestoredClientColumns(browser,origin){
         throw new Error(view+" desktop grid bootstrap failed "+width+" "+theme+" "+JSON.stringify(diagnostic),{cause:error});
        }
       }
+      // A real loading/idle React revalidation must retain the shared desktop
+      // grid slots and the same visible row layout, in either theme.
+      if(view!=="left"){
+       const stable=await page.evaluate(async()=>{
+        const snapshot=()=>{
+         const table=document.querySelector("[data-staff-list-root] table.client-roster-table");
+         const row=table?.querySelector("tbody tr[data-client-id]");
+         const rect=element=>{const b=element.getBoundingClientRect();return [Math.round(b.x),Math.round(b.width)]};
+         return {grid:table?.dataset.personalGrid||null,template:table?.style.getPropertyValue("--staff-grid-template")||"",id:row?.dataset.clientId||null,scroll:table?.closest(".client-roster-wrap")?.scrollLeft||0,header:Array.from(table?.tHead?.rows[0]?.cells||[]).map(cell=>[cell.dataset.staffCol||null,...rect(cell)]),row:Array.from(row?.cells||[]).map(cell=>[cell.dataset.staffCol||null,...rect(cell)])};
+        };
+        const before=snapshot(),count=window.__revalidations;
+        await window.__fixtureRefresh();
+        await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+        return {before,after:snapshot(),calls:window.__revalidations-count};
+       });
+       assert.equal(stable.calls,1,view+" one fixture revalidation");
+       assert.deepEqual(stable.after,stable.before,view+" refresh retains columns and row geometry at "+width+" "+theme);
+      }
       const result=await page.evaluate(view=>{
        const root=view==="left"?document.querySelector("[data-billing-reference-list=left]"):document.querySelector("[data-staff-list-root]");
        const quick=root.querySelector(".billing-reference-quickbar");

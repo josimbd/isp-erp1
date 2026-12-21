@@ -539,6 +539,7 @@ vm.runInNewContext(ts.transpileModule(source,{compilerOptions:{module:ts.ModuleK
     if(name.endsWith('/StaffLedgerCells'))return {StaffLedgerCells:()=>null,StaffLedgerProvider:({children})=>children,RosterPhoto:({name,className})=>React.createElement("span",{className},name)};
     if(name.endsWith('/StaffSummaryCards'))return {StaffSummaryCards:({children})=>children};
     if(name.endsWith('/StaffListTools'))return {StaffListTools:()=>null};
+    if(name.endsWith('/use-staff-list-refresh'))return {useStaffListRefresh:()=>{}};
     if(name.endsWith('/ReferenceDesign'))return {ReferenceIcon:()=>null};
     if(name.endsWith('/ConfiguredBillingStatus'))return {ConfiguredBillingStatus:()=>null};
     if(name.endsWith('/BillingStatusAction'))return {BillingStatusAction:()=>null};

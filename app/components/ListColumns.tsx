@@ -1,5 +1,5 @@
 import {useLocalSettingsControls} from "./StudioWorkspace";
-import { Children, cloneElement, isValidElement, useEffect, useRef, useState, type ComponentPropsWithoutRef, type CSSProperties, type ReactElement, type ReactNode } from "react";
+import { Children, cloneElement, isValidElement, useEffect, useLayoutEffect, useRef, useState, type ComponentPropsWithoutRef, type CSSProperties, type ReactElement, type ReactNode } from "react";
 import { Link } from "react-router";
 import { createPortal } from "react-dom";
 import { columnNames,rosterActionIds,type ListLayout,type ListName,type ListItem,type Place } from "../lib/list-layout";
@@ -92,7 +92,7 @@ export function ListColumns({list,view,scope}:{list:ListName;view:ListView;scope
   const ledgerIds=new Set((list==="billing"?[0,1,2,3,4,5,6,8,9,10,11,12,13,14,15,16,17,18,19]:[0,1,2,3,4,5,6,8,11,12,13,14,15,16,17,18,19,22,23]).map(n=>"c"+n));
   const base=view.items.filter(i=>i.place==="column"&&i.showByDefault===false&&!(defaultLedger&&ledgerIds.has(i.id))).map(i=>i.id);
   const [hidden,setHidden]=useState(base);
-  useEffect(()=>{try{const value:unknown=JSON.parse(localStorage.getItem(key)||"null");setHidden(Array.isArray(value)?value.filter(v=>typeof v==="string"):base);}catch{setHidden(base);}},[key]);
+  useLayoutEffect(()=>{try{const value:unknown=JSON.parse(localStorage.getItem(key)||"null");setHidden(Array.isArray(value)?value.filter(v=>typeof v==="string"):base);}catch{setHidden(base);}},[key]);
   function update(next:string[]){setHidden(next);try{localStorage.setItem(key,JSON.stringify(next));}catch{}}
   const fields=view.items.filter(i=>i.place==="column");
   const hiddenFields=fields.filter(i=>hidden.includes(i.id));
