@@ -3,16 +3,17 @@
  * No customer ledger or credentials are exposed through this transport.
  */
 import {createPrivateKey, createPublicKey, randomBytes, publicEncrypt, privateDecrypt, constants, sign, verify, type KeyObject} from "node:crypto";
-import {parseProviderObject} from "./payment-provider-transport.server";
+import {parseProviderObject,malformedResponsePreview} from "./payment-provider-transport.server";
 import {NAGAD_BASE,type NagadMode} from "./nagad-checkout.constants";
 export {NAGAD_BASE,type NagadMode} from "./nagad-checkout.constants";
 export class NagadError extends Error {
- constructor(public readonly code:string){super(code);}
+ constructor(public readonly code:string,public readonly diagnostic?:string){super(code);}
+ get display(){return this.diagnostic?this.code+" · "+this.diagnostic:this.code;}
 }
 const bytes=(s:string)=>Uint8Array.from(atob(s),x=>x.charCodeAt(0));
 const b64=(v:Uint8Array)=>btoa(String.fromCharCode(...v));
 const hex=(v:Uint8Array)=>Array.from(v,x=>x.toString(16).padStart(2,"0")).join("");
-const fail=(code:string):never=>{throw new NagadError(code);};
+const fail=(code:string,diagnostic?:string):never=>{throw new NagadError(code,diagnostic);};
 function key(value:string,kind:"private"|"public"):KeyObject{
  try{
   const trimmed=value.trim();
@@ -79,16 +80,27 @@ async function call(c:Credentials,ip:string,path:string,body?:Record<string,unkn
  try{
   const result=await transport(c.base+path,{method:body?"POST":"GET",redirect:"manual",signal:controller.signal,headers:{"X-KM-IP-V4":ipHeader(ip),"X-KM-Client-Type":"PC_WEB","X-KM-Api-Version":"v-0.2.0",Accept:"application/json",...(body?{"Content-Type":"application/json"}:{})},...(body?{body:JSON.stringify(body)}:{})});
   const raw=await result.text();
+  // The shared parser escapes raw controls INSIDE string values without
+  // changing authenticated payment statuses, amounts, IDs or signatures.
+  let parsed:Record<string,unknown>|undefined;
+  try{parsed=parseProviderObject(raw).data;}catch{/* diagnostic below */}
+  const providerCode=[parsed?.errorCode,parsed?.externalCode,parsed?.statusCode].map(String).find(x=>/^(?:[0-9]{1,8}(?:_[0-9]{1,8}){0,2}|INVALID_REQUEST|BAD_REQUEST|UNAUTHORIZED|FORBIDDEN|NOT_FOUND|INVALID_SIGNATURE|INTERNAL_SERVER_ERROR)$/.test(x));
+  const type=raw.trimStart().startsWith("<")?"HTML":parsed?"JSON":"non-JSON";
+  const diagnostic="HTTP "+result.status+" · "+type+(providerCode?" · Provider code: "+providerCode:"");
+  // Malformed JSON/HTML may contain unknown secrets, so never emit literal
+  // text or arbitrary provider messages. Only syntax/control positions in
+  // the first 200 source chars are represented in the diagnostic.
+  const preview=()=>diagnostic+" · Redacted preview (first "+Math.min(raw.length,200)+" chars): "+malformedResponsePreview(raw).prefix.slice(0,520);
   if(!result.ok){
-   // Accept only known diagnostic codes emitted by our restricted proxy.
    if(result.status===502&&transport!==fetch){
-    try{const code=parseProviderObject(raw).data.error;
-     if(typeof code==="string"&&/^NAGAD_PROXY_(DNS|CONNECT|TIMEOUT|TLS|SOURCE_BIND|REDIRECT|RECEIVE|TLS_CERT|RESPONSE_SIZE|TRANSPORT|TRANSPORT_ERROR)$/.test(code))return fail(code);
-    }catch(error){if(error instanceof NagadError)throw error;}
+    const code=parsed?.error;
+    if(typeof code==="string"&&/^NAGAD_PROXY_(DNS|CONNECT|TIMEOUT|TLS|SOURCE_BIND|REDIRECT|RECEIVE|TLS_CERT|RESPONSE_SIZE|TRANSPORT|TRANSPORT_ERROR)$/.test(code))return fail(code,diagnostic);
    }
-   return fail("NAGAD_HTTP_"+result.status);
+   return fail("NAGAD_HTTP_"+result.status,parsed?diagnostic:preview());
   }
-  try{return parseProviderObject(raw).data;}catch{return fail("NAGAD_INVALID_JSON");}
+  if(!parsed)return fail("NAGAD_INVALID_JSON",preview());
+  if(body&&providerCode&&(path.startsWith("/check-out/initialize/")&&(!parsed.sensitiveData||!parsed.signature)||path.startsWith("/check-out/complete/")&&!parsed.callBackUrl))return fail("NAGAD_PROVIDER_REJECTED",diagnostic);
+  return parsed;
  }catch(error){if(error instanceof NagadError)throw error;return fail(controller.signal.aborted?"NAGAD_TIMEOUT":"NAGAD_TRANSPORT_ERROR");}
  finally{clearTimeout(timer);}
 }

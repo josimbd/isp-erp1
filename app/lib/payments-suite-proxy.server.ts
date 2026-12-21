@@ -22,7 +22,7 @@ export async function proxyInstaller(e:SuiteEnv,r:Request,id:string){
  const t=paymentPortalTenant(e),token=new URL(r.url).searchParams.get("token")??"";
  if(!t||! /^[a-f0-9-]{36}$/.test(id)||! /^[a-f0-9]{64}$/.test(token))return reply(404,"Not available");
  const n=await node(e,t,id),legacy=await selectedLegacy(e,t),format=new URL(r.url).searchParams.get("format");
- if(!n?.enabled||!legacy||!proxyAllowed(e,n.origin)||!n.enrollment_hash||!n.enrollment_until||n.enrollment_until<Date.now()||!safeSecretEqual(await digestHex(token),n.enrollment_hash))return reply(404,"Not available");
+ if(!n?.enabled||!legacy||!await (await import("./payment-gateway-relay.server")).relayNodeAllowed(e,t,n.origin)||!n.enrollment_hash||!n.enrollment_until||n.enrollment_until<Date.now()||!safeSecretEqual(await digestHex(token),n.enrollment_hash))return reply(404,"Not available");
  if((format==="container")!==tunnelProxyAllowed(e,n.origin)||format!==null&&format!=="container"&&format!=="nagad-upgrade")return reply(404,"Installer mode unavailable");
  const tunnelToken=format==="container"?e.PAYMENT_SUITE_BACKUP_TUNNEL_TOKEN:null;
  if(format==="container"&&(!tunnelToken||! /^[A-Za-z0-9_+/=-]{32,4096}$/.test(tunnelToken)))return reply(503,"Dedicated tunnel not configured");
@@ -77,7 +77,7 @@ echo "Nagad-only proxy upgrade installed. Return to ERP and Test Connection. Exi
   return new Response(script,{headers:{...jsonHeaders,"Content-Type":"text/plain; charset=utf-8","X-Content-Type-Options":"nosniff"}});
  }
  // Dedicated hostname TLS vhost; no global firewall or other service changes.
- const conf=JSON.stringify({node:id,token:secret,upstream:legacy,heartbeat,origin:n.origin});
+ const conf=JSON.stringify({node:id,token:secret,upstream:legacy,heartbeat,origin:n.origin,relayOnly:!proxyAllowed(e,n.origin)});
  if(format==="container")return new Response(JSON.stringify({node:id,token:secret,upstream:legacy,heartbeat,origin:n.origin,tunnelToken,agentSource}),{headers:{...jsonHeaders,"Content-Type":"application/json","X-Content-Type-Options":"nosniff"}});
  const script=`#!/bin/bash
 set -euo pipefail
@@ -250,10 +250,12 @@ class Handler(BaseHTTPRequestHandler):
     size=int(self.headers.get('Content-Length','0'))
     if size<1 or size>16384: return self.send(400,b'{}')
     from nagad_egress import handle
-    status,body=handle(self.path,self.rfile.read(size))
+    raw=self.rfile.read(size)
+    if c.get('relayOnly') and (self.path!='/api/nagad/request' or json.loads(raw).get('mode')!='relay'): return self.send(404,b'{}')
+    status,body=handle(self.path,raw)
     return self.send(status,body)
    except Exception: return self.send(502,b'{}')
-  if self.path not in ('/api/queryBill','/api/payBill','/api/searchTransaction'): return self.send(404,b'{}')
+  if c.get('relayOnly') or self.path not in ('/api/queryBill','/api/payBill','/api/searchTransaction'): return self.send(404,b'{}')
   try:
    size=int(self.headers.get('Content-Length','0'))
    if size<1 or size>16384: return self.send(400,b'{}')

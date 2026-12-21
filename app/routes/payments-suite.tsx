@@ -30,7 +30,7 @@ export async function action(args:ActionFunctionArgs){
  let form:FormData;
  try{form=await request.clone().formData();}catch{return data({ok:false,note:"Payment configuration unavailable",install:undefined},{status:400,headers:jsonHeaders});}
  const intent=String(form.get("intent")??"");
- const suiteIntent=["routing","scope_master","proxy_add","proxy_route","proxy_test","proxy_switch","proxy_reinstall","proxy_nagad_upgrade","nagad_egress","expired","webhook","webhook_ping","webhook_approve"].includes(intent)||(intent==="scope"&&form.has("scope_id"));
+ const suiteIntent=["routing","scope_master","proxy_add","proxy_route","proxy_test","proxy_switch","proxy_rename","proxy_reinstall","proxy_nagad_upgrade","nagad_egress","expired","webhook","webhook_ping","webhook_approve"].includes(intent)||(intent==="scope"&&form.has("scope_id"));
  if(!suiteIntent)return gatewayAction(args);
  try{return data(await mutateSuite(context.cloudflare.env as SuiteEnv,request),{headers:jsonHeaders});}
  catch(err){if(err instanceof Response)return data({ok:false,note:await err.text(),install:undefined},{status:err.status,headers:jsonHeaders});return data({ok:false,note:"Payment configuration unavailable",install:undefined},{status:503,headers:jsonHeaders});}
