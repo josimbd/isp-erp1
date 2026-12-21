@@ -71,6 +71,22 @@ console.log("PASS: reference logo, live V3 dashboard, preserved create/edit form
 // data-list-col markers on grouped fields/avatar/traffic must not gain padding.
 const publishedExports = {};
 const require = createRequire(import.meta.url);
+// Reference appearance fixture resolves the real locale catalog in isolation.
+// Native Node ESM cannot resolve the Vite directory import ../locales.
+function loadThemeFixture(path, deps = {}) {
+  const exports = {};
+  vm.runInNewContext(ts.transpileModule(read(path), {
+    fileName: path, compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText, { exports, require(name) {
+    if (!Object.hasOwn(deps, name)) throw new Error("Unexpected theme fixture dependency: " + name);
+    return deps[name];
+  }}, { filename: path });
+  return exports;
+}
+const messages = loadThemeFixture("app/locales/index.ts", {
+  "./en": loadThemeFixture("app/locales/en.ts"), "./bn": loadThemeFixture("app/locales/bn.ts"),
+});
+const sidebar = loadThemeFixture("app/lib/sidebar-menu.ts", {"../locales": messages});
 vm.runInNewContext(ts.transpileModule(read("app/components/PublishedUi.tsx"), {
   fileName: "PublishedUi.tsx",
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX },
@@ -79,7 +95,7 @@ vm.runInNewContext(ts.transpileModule(read("app/components/PublishedUi.tsx"), {
   require(name) {
     if (name === "react/jsx-runtime") return require(name);
     if (name === "react-router") return {};
-    if (name === "../lib/sidebar-menu") return require("../app/lib/sidebar-menu.ts");
+    if (name === "../lib/sidebar-menu") return sidebar;
     if (name === "../lib/ui-navigation") return require("../app/lib/ui-navigation.ts");
     if (name === "../lib/inventory-navigation") return require("../app/lib/inventory-navigation.ts");
     if (name.endsWith("/ui-catalog")) return { routeKey: path => path.replace(/^\//, "").replace(/[^a-zA-Z0-9_.:-]/g, "-") };

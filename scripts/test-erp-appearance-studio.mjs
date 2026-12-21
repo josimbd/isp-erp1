@@ -80,7 +80,8 @@ for(const width of [44,51,56,70,96]) for(const height of [20,22,26,32,40]) {
   assert.ok(maxCircle+6<=height && maxCircle+8+2.4*maxFont<=width);
 }
 const brand=a.appearanceTokens(defaults,"light");
-assert.deepEqual([brand["--bg-sidebar"],brand["--nav-end"],brand["--bg-app"],brand["--bg-surface"],brand["--surface-border"],brand["--radius-card"]],["#10233F","#13294B","#F3F6FA","#FFFFFF","#E2E8F0","0.75rem"]);
+assert.deepEqual([brand["--bg-sidebar"],brand["--nav-end"],brand["--bg-app"],brand["--bg-surface"],brand["--surface-border"],brand["--radius-card"]],["#10233F","#13294B","#F8FAFC","#FFFFFF","#E2E8F0","0.75rem"]);
+assert.equal(a.appearanceTokens(defaults,"dark")["--bg-app"],"#0F172A","Dark workspace stays unchanged");
 const whiteLabel=a.appearanceTokens({...defaults,primary:"#116622",accent:"#992200",sidebarTheme:"light"},"light");
 assert.equal(whiteLabel["--bg-sidebar"],"#FFFFFF");
 assert.deepEqual([whiteLabel["--color-primary"],whiteLabel["--color-accent"]],["#116622","#992200"]);
