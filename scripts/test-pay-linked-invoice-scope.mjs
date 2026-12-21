@@ -42,7 +42,7 @@ function statement(sql,bindings=[]){
 
 const staff={role:"admin",staffId:1,name:"Cashier", permissions:["payments.view"]};
 const scopeSource=readFileSync("app/lib/customer-branch-scope.server.ts","utf8").replace("export const ","const ");
-const routeSlice=s.match(/^const PAGE_SIZES = [^]*?(?=^const money=)/m)?.[0];
+const routeSlice=s.match(/^const PAGE_SIZES = [^]*?^export async function loader\([^\n]+\{\r?\n[^]*?^}\r?$/m)?.[0];
 assert.ok(routeSlice,"Extract the actual Daily Collection loader without its TSX view");
 const directorySource=readFileSync("app/lib/payment-staff.server.ts","utf8").replaceAll("export ","");
 const code=stripTypeScriptTypes(scopeSource+"\n"+directorySource+"\n"+routeSlice.replace("export async function loader","async function loader"));

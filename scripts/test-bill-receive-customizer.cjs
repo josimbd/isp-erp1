@@ -43,7 +43,8 @@ DB.prepare=(sql)=>{const prepared=original(sql);return {...prepared,...prepared.
 async function main(){
   const generated=await import('../app/lib/ui-schema.generated.js');
   const contract=compile('app/lib/ui-contract.ts',{'./ui-schema.generated.js':{...generated,__esModule:true},'./ui-catalog':catalog,'./bill-receive-design':bill});
-  const sidebar=compile('app/lib/sidebar-menu.ts');
+  const locales=compile('app/locales/index.ts',{'./en':compile('app/locales/en.ts'),'./bn':compile('app/locales/bn.ts')});
+  const sidebar=compile('app/lib/sidebar-menu.ts',{'../locales':locales});
   const store=compile('app/lib/sidebar-store.server.ts',{'./sidebar-menu':sidebar,'./ui-catalog':catalog,'./installation-identity.server':{installationTenant:async()=> 'bill-receive-fixture'}});
   const service=compile('app/lib/ui-settings.server.ts',{'./sidebar-menu':sidebar,'./sidebar-store.server':store,'./auth.server':auth,'./ui-navigation':{mikrotikMenuItems:[]},'./ui-catalog':catalog,
     './ui-contract':contract,'./bill-receive-design':bill,

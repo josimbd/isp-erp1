@@ -62,6 +62,9 @@ vm.runInNewContext(source,{exports,Request,Response,URL,URLSearchParams,Intl,Dat
    if(id.endsWith("payment-referenced-months"))return metadataExports;
    if(id.endsWith("BillingStatusAction"))return {QuickCollectDialog:props=>React.createElement("span",{"data-shared-customer":props.customerId})};
    if(id.endsWith("customer-branch-scope.server"))return {};
+   // Isolate the unrelated administrative Nagad sandbox UI; never load its
+   // provider interactions while testing the real collection ledger and prefill.
+   if(id==="../components/NagadSandboxRunner")return {SandboxCollectionHistory:()=>React.createElement("span",{"data-sandbox-history":"fixture"})};
    if(id.endsWith("/UnifiedSearchBar"))return require("./unified-search-fixture.cjs");
       throw Error("Unexpected dependency "+id);
  }});
@@ -77,11 +80,11 @@ const linked=renderToStaticMarkup(React.createElement(exports.default));
 assert.match(linked,/Second account/);
 assert.match(linked,/data-shared-customer="2"/);
 assert.match(linked,/TWO/);
-assert.doesNotMatch(linked,/First account|Collection Ledger|receive-form/i);
+assert.doesNotMatch(linked,/First account|Collection Ledger|receive-form|data-sandbox-history/i);
 staff.permissions=["payments.view"];
 data=await load(2);
 const viewer=renderToStaticMarkup(React.createElement(exports.default));
-assert.doesNotMatch(viewer,/data-shared-customer|class="receive-form"/);
+assert.doesNotMatch(viewer,/data-shared-customer|class="receive-form"|data-sandbox-history/);
 staff.permissions=["*"];
 data=await load(3);
 const paid=renderToStaticMarkup(React.createElement(exports.default));
@@ -130,6 +133,17 @@ for(const [period,periodValue,from,to] of [['daily','2026-11-14','2026-11-14','2
  assert.equal(data.sourceTotals.reduce((total,row)=>total+Number(row.received),0),Number(data.summary.received),'Channel summary matches filtered completed collection');
  assert.equal(data.invoices.length,0,'No global unpaid invoice preload; exact selected customer loader retains issue-date fallback');
  const html=renderToStaticMarkup(React.createElement(exports.default));
+ assert.equal(data.canViewSandbox,true,"Authorized unlinked admin may view sandbox history");
+ assert.match(html,/data-sandbox-history="fixture"/);
+ if(period==="daily"){
+  const authorized=data;
+  staff.permissions=["payments.view"];
+  try{
+   data=await ledger(filters);
+   assert.equal(data.canViewSandbox,false,"Admin without configure and settlement settings permissions cannot view sandbox history");
+   assert.doesNotMatch(renderToStaticMarkup(React.createElement(exports.default)),/data-sandbox-history/);
+  }finally{staff.permissions=["*"];data=authorized;}
+ }
  const forms=Array.from(html.matchAll(/<form\b[^>]*>[\s\S]*?<\/form>/g),match=>match[0]);
  const localForms=forms.filter(form=>/type="search"/.test(form));
  assert.equal(localForms.length,1);

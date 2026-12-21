@@ -545,6 +545,7 @@ vm.runInNewContext(ts.transpileModule(source,{compilerOptions:{module:ts.ModuleK
     if(name.endsWith('/ConfiguredBillingStatus'))return {ConfiguredBillingStatus:()=>null};
     if(name.endsWith('/BillingStatusAction'))return {BillingStatusAction:()=>null};
     if(name.endsWith('/customer-connection-control'))return {...connectionComponents,CustomerConnectionControl:props=>React.createElement('span',{'data-observed-control':props.observedStatus||'unknown','data-control-presentation':props.presentation},React.createElement(connectionComponents.CustomerConnectionControl,props)),CustomerConnectionBulkControl:()=>null};
+    if(name.endsWith('/billing-status'))return {directoryStatusFilters,directoryStatusOptions};
     if(name.startsWith('../lib/')||name.endsWith('.css'))return {};
     if(name.endsWith('/BillingReferenceListFrame'))return billingReferenceComponents;
     if(name.endsWith('/UnifiedSearchBar'))return require('./unified-search-fixture.cjs');
