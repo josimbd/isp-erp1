@@ -1,3 +1,4 @@
+import nagadEgressSource from "../../containers/payment-backup/nagad_egress.py?raw";
 import agentSource from "../../containers/payment-backup/agent.py?raw";
 import {digestHex,safeSecretEqual} from "./auth.server";
 import {paymentPortalTenant} from "./payment-tenant-policy.server";
@@ -22,12 +23,59 @@ export async function proxyInstaller(e:SuiteEnv,r:Request,id:string){
  if(!t||! /^[a-f0-9-]{36}$/.test(id)||! /^[a-f0-9]{64}$/.test(token))return reply(404,"Not available");
  const n=await node(e,t,id),legacy=await selectedLegacy(e,t),format=new URL(r.url).searchParams.get("format");
  if(!n?.enabled||!legacy||!proxyAllowed(e,n.origin)||!n.enrollment_hash||!n.enrollment_until||n.enrollment_until<Date.now()||!safeSecretEqual(await digestHex(token),n.enrollment_hash))return reply(404,"Not available");
- if((format==="container")!==tunnelProxyAllowed(e,n.origin)||format!==null&&format!=="container")return reply(404,"Installer mode unavailable");
+ if((format==="container")!==tunnelProxyAllowed(e,n.origin)||format!==null&&format!=="container"&&format!=="nagad-upgrade")return reply(404,"Installer mode unavailable");
  const tunnelToken=format==="container"?e.PAYMENT_SUITE_BACKUP_TUNNEL_TOKEN:null;
  if(format==="container"&&(!tunnelToken||! /^[A-Za-z0-9_+/=-]{32,4096}$/.test(tunnelToken)))return reply(503,"Dedicated tunnel not configured");
  const consumed=await e.DB.prepare("UPDATE payment_suite_proxies SET enrollment_hash=NULL,enrollment_until=NULL WHERE tenant_id=? AND node_id=? AND enrollment_hash=? AND enrollment_until>? AND enabled=1").bind(t,id,n.enrollment_hash,Date.now()).run();
  if(consumed.meta.changes!==1)return reply(404,"Enrollment already used");
  const secret=await openSecret(e,t,id,n.secret_cipher,n.secret_iv),heartbeat=new URL("/api/payments-suite/proxy-heartbeat",r.url).href;
+ if(format==="nagad-upgrade"){
+  const script=`#!/bin/bash
+set -euo pipefail
+umask 077
+test "$(id -u)" = 0
+dir=/etc/jupiter-payment-proxy
+test -f "$dir/config.json" && test -f "$dir/agent.py"
+python3 -c 'import json,sys; c=json.load(open(sys.argv[1])); assert c["node"]==sys.argv[2] and c["origin"]==sys.argv[3]' "$dir/config.json" '${id}' '${n.origin}'
+backup=$(mktemp -d "$dir/nagad-upgrade.XXXXXX")
+cp -p "$dir/agent.py" "$backup/agent.py"
+if test -f "$dir/nagad_egress.py"; then cp -p "$dir/nagad_egress.py" "$backup/nagad_egress.py"; fi
+cat > "$backup/helper.py" <<'JUPITER_NAGAD_HELPER'
+${nagadEgressSource}
+JUPITER_NAGAD_HELPER
+python3 - "$dir/agent.py" "$backup/agent.next" <<'JUPITER_NAGAD_PATCH'
+import sys
+from pathlib import Path
+src=Path(sys.argv[1]).read_text()
+marker="  if self.path not in ('/api/queryBill','/api/payBill','/api/searchTransaction'): return self.send(404,b'{}')"
+addition="""  if self.path in ('/api/nagad/egress','/api/nagad/request'):
+   try:
+    size=int(self.headers.get('Content-Length','0'))
+    if size<1 or size>16384: return self.send(400,b'{}')
+    from nagad_egress import handle
+    status,body=handle(self.path,self.rfile.read(size))
+    return self.send(status,body)
+   except Exception: return self.send(502,b'{}')
+"""
+if addition not in src:
+ if src.count(marker)!=1: raise SystemExit("Unrecognized legacy agent; unchanged")
+ src=src.replace(marker,addition+marker)
+compile(src,sys.argv[2],"exec")
+Path(sys.argv[2]).write_text(src)
+JUPITER_NAGAD_PATCH
+python3 -m py_compile "$backup/helper.py"
+install -m 0600 "$backup/helper.py" "$dir/nagad_egress.py"
+install -m 0600 "$backup/agent.next" "$dir/agent.py"
+if ! systemctl restart jupiter-payment-proxy.service || ! systemctl is-active --quiet jupiter-payment-proxy.service; then
+ install -m 0600 "$backup/agent.py" "$dir/agent.py"
+ if test -f "$backup/nagad_egress.py"; then install -m 0600 "$backup/nagad_egress.py" "$dir/nagad_egress.py"; fi
+ systemctl restart jupiter-payment-proxy.service
+ exit 1
+fi
+echo "Nagad-only proxy upgrade installed. Return to ERP and Test Connection. Existing PayBill paths, SSL/firewall and token are unchanged."
+`;
+  return new Response(script,{headers:{...jsonHeaders,"Content-Type":"text/plain; charset=utf-8","X-Content-Type-Options":"nosniff"}});
+ }
  // Dedicated hostname TLS vhost; no global firewall or other service changes.
  const conf=JSON.stringify({node:id,token:secret,upstream:legacy,heartbeat,origin:n.origin});
  if(format==="container")return new Response(JSON.stringify({node:id,token:secret,upstream:legacy,heartbeat,origin:n.origin,tunnelToken,agentSource}),{headers:{...jsonHeaders,"Content-Type":"application/json","X-Content-Type-Options":"nosniff"}});
@@ -159,6 +207,9 @@ if systemctl list-unit-files certbot.timer --no-legend | grep -q certbot.timer; 
 cat > /etc/jupiter-payment-proxy/config.json <<'JUPITER_CONFIG'
 ${conf}
 JUPITER_CONFIG
+cat > /etc/jupiter-payment-proxy/nagad_egress.py <<'JUPITER_NAGAD_HELPER'
+${nagadEgressSource}
+JUPITER_NAGAD_HELPER
 cat > /etc/jupiter-payment-proxy/agent.py <<'JUPITER_AGENT'
 import json, threading, time, hmac, urllib.request, urllib.error, subprocess
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -194,6 +245,14 @@ class Handler(BaseHTTPRequestHandler):
   self.send(200 if self.path=='/health' else 404,b'{}')
  def do_POST(self):
   if not self.auth(): return self.send(401,b'{}')
+  if self.path in ('/api/nagad/egress','/api/nagad/request'):
+   try:
+    size=int(self.headers.get('Content-Length','0'))
+    if size<1 or size>16384: return self.send(400,b'{}')
+    from nagad_egress import handle
+    status,body=handle(self.path,self.rfile.read(size))
+    return self.send(status,body)
+   except Exception: return self.send(502,b'{}')
   if self.path not in ('/api/queryBill','/api/payBill','/api/searchTransaction'): return self.send(404,b'{}')
   try:
    size=int(self.headers.get('Content-Length','0'))

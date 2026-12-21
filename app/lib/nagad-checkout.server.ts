@@ -72,14 +72,15 @@ export async function startNagad(e:Env,customer:number,invoice:number,clientIPv4
  if(reserved.meta.changes!==1)return error("NAGAD_EXISTING_PAYMENT_OR_DUE_CHANGED");
  let completeSent=false;
  try{
-  const initialized=await nagadInitialize(c,clientIPv4,id);
+  const route=await (await import("./nagad-proxy.server")).nagadProxyRoute(e,t,clientIPv4,"live");
+  const initialized=await nagadInitialize(c,route.ip,id,route.transport);
   const detail:Detail={merchantId:c.merchantId,paymentReferenceId:initialized.paymentReferenceId,credentialDigest:await merchantDigest(row),clientIPv4,nonce:callbackNonce};
   await e.DB.batch([
    e.DB.prepare("INSERT INTO settings(key,value,updated_at) VALUES(?,?,datetime('now'))").bind(key,JSON.stringify(detail)),
    e.DB.prepare("UPDATE payment_checkout_attempts SET status='pending',updated_at=datetime('now') WHERE internal_order_id=? AND status='draft'").bind(id)
   ]);
   completeSent=true;
-  const checkoutUrl=await nagadComplete(c,clientIPv4,id,due,initialized,origin+"/api/payments/nagad/callback/"+callbackNonce);
+  const checkoutUrl=await nagadComplete(c,route.ip,id,due,initialized,origin+"/api/payments/nagad/callback/"+callbackNonce,route.transport);
   await e.DB.prepare("UPDATE payment_checkout_attempts SET status='initiated',updated_at=datetime('now') WHERE internal_order_id=? AND status='pending'").bind(id).run();
   return checkoutUrl;
  }catch(error){
@@ -104,7 +105,7 @@ export async function finishNagad(e:Env,callback:URL,providedNonce:string){
  // The callback status is never evidence of payment. Only the independent
  // HTTPS verify endpoint can promote a live attempt.
  let result:Awaited<ReturnType<typeof nagadVerify>>;
- try{result=await nagadVerify(c,detail.clientIPv4,{orderId:id,paymentReferenceId:detail.paymentReferenceId,amountMinor:order.amount_minor});}
+ try{const route=await (await import("./nagad-proxy.server")).nagadProxyRoute(e,t,detail.clientIPv4,"live");result=await nagadVerify(c,route.ip,{orderId:id,paymentReferenceId:detail.paymentReferenceId,amountMinor:order.amount_minor},route.transport);}
  catch(err){
   // Only a matching HTTPS Verify response proving Cancelled/Aborted may
   // release an unverified attempt. Never downgrade a verified or settled one.

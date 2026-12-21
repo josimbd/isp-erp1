@@ -269,9 +269,33 @@ const nagadApproval={
   ],
   "acceptance_evidence": "Synthetic RSA protocol tests passed; production provider and release verification pending."
 };
+const nagadEgressApproval={
+  "id": "owner-20261221-nagad-egress-proxy",
+  "status": "approved-pending-live-confirmation",
+  "owner_approval": "2026-12-21 Asia/Dhaka: হ্যাঁ, Nagad-only proxy extension ও scoped hash অনুমোদন",
+  "reason": "Nagad-only proxy-backed signed connection test and static IPv4 pool form. No bKash, PayBill, settlement, vault or other frozen changes.",
+  "source_commit": "4d9c47905d7685386326b70aa6d0f48901ea7e48",
+  "affected_boundaries": [
+    "phase1-nagad-egress-proxy"
+  ],
+  "affected_files": [
+    "app/routes/settings-payments.tsx",
+    "docs/mikrotik-pppoe-installer-freeze.json",
+    "scripts/test-phase1-api-baseline.mjs"
+  ],
+  "approved_changes": [
+    {
+      "path": "app/routes/settings-payments.tsx",
+      "baseline_sha256": "61a56067c9fa1b5244efb0e318d4d4ad043d74af7a4c063c7905eddb86b1090a",
+      "previous_candidate_sha256": "84c51ce41709e4d71e631f0bccd703fa07125c7e5290f719b838bd6b09408fad",
+      "candidate_sha256": "9bcbb405ef71a28c3cbff14baacaab1cb5f02113d8701fd1e2cb845285b63ba2"
+    }
+  ],
+  "acceptance_evidence": "Synthetic source-bound transport and existing checkout regression checks; actual upgraded host and provider connection verification pending."
+};
 function verifyV2Approval(value){
   const paths=v2Approval.approved_changes.map(c=>c.path);
-  const records=value.owner_unfreeze_records.filter(r=>r&&r.id!==previewApproval.id&&r.id!==erpTestApproval.id&&r.id!==v2RuntimeApproval.id&&r.id!==paymentUiApproval.id&&r.id!==nagadApproval.id&&(
+  const records=value.owner_unfreeze_records.filter(r=>r&&r.id!==previewApproval.id&&r.id!==erpTestApproval.id&&r.id!==v2RuntimeApproval.id&&r.id!==paymentUiApproval.id&&r.id!==nagadApproval.id&&r.id!==nagadEgressApproval.id&&(
     r.id===v2Approval.id||r.affected_boundaries?.some(b=>v2Approval.affected_boundaries.includes(b))||
     r.approved_changes?.some(c=>paths.includes(c?.path))||paths.includes(r.approved_change?.path)
   ));
@@ -285,6 +309,10 @@ function verifyV2Approval(value){
   assert.deepEqual(nagadRecords[0],nagadApproval);
   assert.equal(nagadApproval.approved_changes[0].previous_candidate_sha256,paymentUiApproval.approved_changes[0].candidate_sha256);
   assert.equal(nagadApproval.approved_changes[1].previous_candidate_sha256,v2RuntimeApproval.approved_changes[0].candidate_sha256);
+  const egressRecords=value.owner_unfreeze_records.filter(r=>r&&(r.id===nagadEgressApproval.id||r.affected_boundaries?.includes(nagadEgressApproval.affected_boundaries[0])));
+  assert.equal(egressRecords.length,1,"Exactly one owner-approved Nagad egress candidate");
+  assert.deepEqual(egressRecords[0],nagadEgressApproval);
+  assert.equal(nagadEgressApproval.approved_changes[0].previous_candidate_sha256,nagadApproval.approved_changes[0].candidate_sha256);
   const previewRecords=value.owner_unfreeze_records.filter(r=>r&&(r.id===previewApproval.id||r.affected_boundaries?.includes(previewApproval.affected_boundaries[0])));
   assert.equal(previewRecords.length,1,"Exactly one TEST-001 preview approval");
   assert.deepEqual(previewRecords[0],previewApproval,"TEST-001 preview scope exceeds owner approval");
@@ -352,7 +380,9 @@ function verify(value,read){
     if(paymentUi)assert.equal(entry.sha256,paymentUi.baseline_sha256);
     const nagad=nagadApproval.approved_changes.find(change=>change.path===entry.path);
     if(nagad)assert.equal(entry.sha256,nagad.baseline_sha256);
-    const expected=nagad?.candidate_sha256??paymentUi?.candidate_sha256??(publisher?recoveryPublisherApproval.approved_changes[0].candidate_sha256:timer?.candidate_sha256??v2Runtime?.candidate_sha256??erpTest?.candidate_sha256??preview?.candidate_sha256??v2?.candidate_sha256??entry.sha256);
+    const egress=nagadEgressApproval.approved_changes.find(change=>change.path===entry.path);
+    if(egress)assert.equal(entry.sha256,egress.baseline_sha256);
+    const expected=egress?.candidate_sha256??nagad?.candidate_sha256??paymentUi?.candidate_sha256??(publisher?recoveryPublisherApproval.approved_changes[0].candidate_sha256:timer?.candidate_sha256??v2Runtime?.candidate_sha256??erpTest?.candidate_sha256??preview?.candidate_sha256??v2?.candidate_sha256??entry.sha256);
     assert.equal(hash(read(entry.path).replace(/\r\n/g,"\n")),expected,`Owner-locked Phase 1 baseline changed: ${entry.path}`);
   }
 }
