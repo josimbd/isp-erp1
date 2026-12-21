@@ -45,7 +45,7 @@ settings.webhook_mode="auto";
 assert.equal((await webhook.merchantWebhook(env,delivery())).status,404);
 assert.equal(settlements,0);
 let captured=null;
-const route=compile("app/routes/api.payments.provider-profile.ts",{"./settings-payments":{paymentSettingsAction:async (a,form)=>{captured=form;return Response.json({success:true});}},"../lib/auth.server":{isSameOrigin:r=>r.headers.get("Origin")===new URL(r.url).origin}});
+const route=compile("app/routes/api.payments.provider-profile.ts",{"./settings-payments":{action:async a=>{captured=a.profileForm;return Response.json({success:true});}},"../lib/auth.server":{isSameOrigin:r=>r.headers.get("Origin")===new URL(r.url).origin}});
 const request=(origin,op,values)=>route.action({request:new Request("https://test.invalid/api/payments/provider-profile/"+op,{method:"POST",headers:{"content-type":"application/json",Origin:origin},body:JSON.stringify(values)}),params:{op}});
 assert.equal((await request("https://other.invalid","profile-save",{provider:"nagad"})).status,403);
 assert.equal((await request("https://test.invalid","profile-save",{provider:"bkash"})).status,400);
