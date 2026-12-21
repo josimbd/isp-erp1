@@ -92,3 +92,35 @@ assert.equal(shared.renderSmsTemplate("^".repeat(81),{}).parts,2);
 assert.equal(shared.renderSmsTemplate("অ".repeat(71),{}).parts,2);
 assert.throws(()=>shared.renderSmsTemplate("{{missing}}",{}),/Missing SMS template variable/);
 console.log("PASS: SMS client template helper is isolated from credential vault and dispatch exports");
+
+const {selectableSmsGateways}=shared;
+const providerFixture=[
+ {provider:"ssl_wireless",configured:true,approved:true},
+ {provider:"custom_bd_http",configured:false,approved:true},
+ {provider:"twilio",configured:true,approved:false},
+ {provider:"telegram_bot",configured:true,approved:true},
+ {provider:"viber",configured:true,approved:true},
+ {provider:"unknown",configured:true,approved:true},
+];
+assert.deepEqual(Array.from(selectableSmsGateways(false,providerFixture)),[]);
+assert.deepEqual(Array.from(selectableSmsGateways(true,providerFixture),row=>row.provider),["ssl_wireless"]);
+
+let staffFixture=null,switchFixture=false,switchReads=0;
+const legacy=load("app/routes/sms-management.tsx",{Response,require(name){
+  if(name==="react-router")return {redirect:(target,init)=>new Response(null,{...init,status:302,headers:{...init.headers,Location:target}})};
+  if(name==="../lib/auth.server")return {getStaffSession:async()=>staffFixture,hasPermission:(_actor,key)=>key==="roles.manage"&&staffFixture.manage===true};
+  if(name==="../lib/sms")return {isSmsModuleEnabled:async()=>{switchReads++;return switchFixture;}};
+  throw Error("Unexpected dependency "+name);
+}});
+const legacyArgs={request:new Request("https://fixture.invalid/settings/sms-management"),context:{cloudflare:{env:{DB:db}}}};
+await assert.rejects(legacy.loader(legacyArgs),{status:401});
+staffFixture={role:"staff",manage:true};
+assert.equal((await legacy.loader(legacyArgs)).headers.get("Location"),"/modules/settings");
+assert.equal(switchReads,0);
+staffFixture={role:"admin",manage:true};
+assert.equal((await legacy.loader(legacyArgs)).headers.get("Location"),"/modules/settings");
+switchFixture=true;
+const redirected=await legacy.loader(legacyArgs);
+assert.equal(redirected.headers.get("Location"),"/modules/sms");
+assert.equal(redirected.headers.get("Cache-Control"),"private, no-store");
+console.log("PASS: legacy SMS alias has no fake data; server authorization and OFF gate stay in force; send picker admits only configured and approved live gateways.");

@@ -2,7 +2,7 @@ import {useLocalSettingsControls} from "../components/StudioWorkspace";
 import {InventoryDeviceForm} from "../components/DeviceForm";
 import {hardwareAccess} from "../lib/hardware-permissions.server";
 import {hardwareAllowed,deviceRight} from "../lib/hardware-permissions";
-import { isSmsModuleEnabled, SMS_MODULE_SETTING, renderSmsTemplate, SMS_GATEWAY_PRESETS, type SmsGatewayProvider } from "../lib/sms";
+import { isSmsModuleEnabled, SMS_MODULE_SETTING, renderSmsTemplate, selectableSmsGateways, SMS_GATEWAY_PRESETS, type SmsGatewayProvider } from "../lib/sms";
 import { smsGatewayConfigured, type SmsVaultContext } from "../lib/sms-vault.server";
 import {CollectionPresetField,RouterCollectionSettings} from "../components/RouterCollectionSettings";
 import { NetworkLocationFields, type NetworkLocationOptions } from "../components/NetworkLocationFields";
@@ -850,7 +850,9 @@ function SmsMessagingPanel({providers:status=[],vaultAvailable=false,liveEnabled
  const [logs,setLogs]=useState<unknown>(null);
  const [schedule,setSchedule]=useState("");
  const labels:Record<SmsGatewayProvider,string>={ssl_wireless:"SSL Wireless",bulksmsbd:"BulkSMSBD",greenweb:"GreenWeb",elitbuzz:"ElitBuzz",mimsms:"MimSMS",alpha_sms:"Alpha SMS",adn_digital:"ADN Digital",custom_bd_http:"Custom BD HTTP",twilio:"Twilio",vonage:"Vonage",infobip:"Infobip",meta_whatsapp_cloud:"Meta WhatsApp Cloud",whatsapp_qr_api:"WhatsApp QR API",telegram_bot:"Telegram Bot",viber:"Viber",android_sim_gateway:"Android SIM Gateway"};
- const selected=status.find(row=>row.provider===provider),ready=Boolean(liveEnabled&&selected?.configured&&selected.approved&&!["telegram_bot","viber"].includes(provider));
+ const selected=status.find(row=>row.provider===provider);
+ const readyProviders=selectableSmsGateways(liveEnabled,status);
+ const ready=readyProviders.some(row=>row.provider===provider);
  const chips=["client_name","pppoe_id","bill_amount","due_date","payment_link"];
  const sample:Record<string,string>={customer_name:"Sample client",customer_code:"C001",client_name:"Sample client",pppoe_id:"sample",bill_amount:"500",due_date:"2026-12-01",payment_link:"[payment link]"};
  // API currently resolves customer_name and customer_code only; other chips
@@ -865,7 +867,7 @@ function SmsMessagingPanel({providers:status=[],vaultAvailable=false,liveEnabled
  const ids=recipients.split(/[\s,;]+/).filter(Boolean).map(Number);
  const validIds=ids.length>0&&ids.every(id=>Number.isSafeInteger(id)&&id>0)&&new Set(ids).size===ids.length;
  const send=async(action:"reveal"|"test"|"individual"|"bulk")=>{
-  if(busy)return;
+  if(busy||(action!=="reveal"&&!ready))return;
   setBusy(true);setNotice("");setRevealed(null);
   try{
    const data=action==="reveal"?{action,provider,password}:{action,provider,request_id:crypto.randomUUID(),customer_id:ids[0],customer_ids:ids,template:canonical};
@@ -881,7 +883,7 @@ function SmsMessagingPanel({providers:status=[],vaultAvailable=false,liveEnabled
  useEffect(()=>{if(!revealed)return;const timer=window.setTimeout(()=>setRevealed(null),30000);return()=>window.clearTimeout(timer);},[revealed]);
  const loadLogs=async()=>{setBusy(true);setNotice("");try{const r=await fetch("/api/sms-logs",{credentials:"same-origin",cache:"no-store"});if(!r.ok)throw new Error("Delivery logs unavailable");setLogs(await r.json());}catch{setNotice("Delivery logs unavailable");}finally{setBusy(false);}};
  return <section style={{width:"100%",minWidth:0}}>
-  <h1 style={{margin:"4px 0 12px",fontSize:22}}>SMS &amp; Messaging</h1>
+  <h1 style={{margin:"4px 0 12px",fontSize:22}}>Messaging &amp; SMS</h1>
   <nav aria-label="SMS sections" style={{display:"flex",flexWrap:"wrap",gap:6,position:"sticky",top:0,zIndex:2,background:"var(--surface,#fff)",padding:8,borderBottom:"1px solid var(--line,#dce6ed)"}}>{(configuring?["SMS Gateways","Send SMS","Auto Triggers & Templates","Delivery Logs"]:["Send SMS","Delivery Logs"]).map(name=><button key={name} type="button" aria-pressed={tab===name} onClick={()=>setTab(name)} style={{padding:"9px 12px",border:"1px solid var(--line,#cbd5e1)",borderRadius:7,background:tab===name?"var(--erp-accent,#0088cc)":"var(--surface,#fff)",color:tab===name?"white":"inherit",fontWeight:600}}>{name}</button>)}</nav>
   {notice&&<p role="status">{notice}</p>}
   {tab==="SMS Gateways"?<div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(min(100%,340px),1fr))",gap:12,marginTop:12}}>
@@ -903,6 +905,7 @@ function SmsMessagingPanel({providers:status=[],vaultAvailable=false,liveEnabled
     <label>Authorized test customer ID<input value={recipients} onChange={e=>setRecipients(e.target.value)} style={field}/></label><label>Test message<textarea value={message} onChange={e=>setMessage(e.target.value)} style={field}/></label>
     <button type="button" disabled={!ready||busy||!validIds||ids.length!==1||!message.trim()||unsupported||!!previewError} onClick={()=>{if(window.confirm("Submit a real test message to the selected customer?"))void send("test");}}>Send Test SMS</button>
    </div></div>:tab==="Delivery Logs"?<div style={{...panel,marginTop:12}}><h2>Delivery Logs</h2><button type="button" disabled={busy} onClick={()=>void loadLogs()}>Load delivery logs</button>{logs!==null&&<pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{JSON.stringify(logs,null,2)}</pre>}</div>:<div style={{...panel,marginTop:12}}><h2>{tab}</h2>
+   {tab==="Send SMS"&&(readyProviders.length?<label>Active gateway<select value={ready?provider:""} onChange={e=>{const next=readyProviders.find(row=>row.provider===e.target.value);if(next)setProvider(next.provider);}} style={field}><option value="" disabled>Select an active gateway</option>{readyProviders.map(row=><option key={row.provider} value={row.provider}>{labels[row.provider]}</option>)}</select></label>:<p role="status">No active gateway is available.</p>)}
    {tab==="Auto Triggers & Templates"?<p>Template preview. Persistent templates and automatic trigger configuration are not enabled yet.</p>:<><label>Send mode<select value={mode} onChange={e=>setMode(e.target.value)} style={field}><option value="individual">Individual</option><option value="bulk">Bulk (up to 5 customer IDs)</option><option value="scheduled">Scheduled</option></select></label><label>Customer IDs (comma-separated)<textarea value={recipients} onChange={e=>setRecipients(e.target.value)} style={field}/></label>{mode==="scheduled"&&<label>Schedule time<input type="datetime-local" value={schedule} onChange={e=>setSchedule(e.target.value)} style={field}/></label>}</>}
    <div style={{display:"flex",gap:5,flexWrap:"wrap",marginTop:10}}>{chips.map(key=><button key={key} type="button" onClick={()=>setMessage(v=>v+" {{"+key+"}}")}>{"{"+key+"}"}</button>)}</div>
    <label>বাংলা / English message<textarea value={message} onChange={e=>setMessage(e.target.value)} rows={6} maxLength={640} style={field}/></label>

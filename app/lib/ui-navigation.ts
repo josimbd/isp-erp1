@@ -146,7 +146,7 @@ export const navGroups: { title: string; items: NavItem[] }[] = [
         {to:"/configuration/upazila",label:"Upazila"}
       ]},
       {to:"/modules/vas",catalogIndex:8,label:"VAS"},
-      {to:"/modules/sms",catalogIndex:9,label:"SMS Service"},
+      {to:"/modules/sms",catalogIndex:9,label:"Messaging & SMS"},
       {to:"/portal-notices",catalogIndex:10,label:"Customer Portal Notices"},
       {to:"/staff-permissions",catalogIndex:11,label:"Staff & Permissions"},
       {to:"/security-activity",catalogIndex:12,label:"Security Activity"},
