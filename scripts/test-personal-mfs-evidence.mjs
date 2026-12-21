@@ -6,6 +6,8 @@ import {webcrypto,createHash,timingSafeEqual} from "node:crypto";
 import {MFS_PROVIDERS,normalizeMfsMobile,officialMfsSender,parseMfsReceipt} from "../app/lib/mfs-personal-parser.mjs";
 
 globalThis.crypto??=webcrypto;
+// This evidence fixture must never contact payment providers or other external services.
+globalThis.fetch=async()=>{throw Error("Unexpected external fetch in isolated Personal MFS evidence fixture")};
 const read=p=>fs.readFileSync(new URL("../"+p,import.meta.url),"utf8");
 const compile=(path,imports={})=>{
  const code=ts.transpileModule(read(path),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
@@ -22,7 +24,13 @@ const auth={
 };
 const policy=compile("app/lib/payment-tenant-policy.server.ts");
 const vault=compile("app/lib/payment-merchant-vault.server.ts");
-const settlement=compile("app/lib/payment-settlement.server.ts",{"./auth.server":auth,"./customer-connection.server":{},"./payment-settlement.constants":{SETTLEMENT_GATEWAYS:["bkash","nagad","rocket","sslcommerz","cash","manual_send_money"]},"./payment-tenant-policy.server":policy});
+// Load the real settlement policy dependencies without opening network or router access.
+const transport=compile("app/lib/payment-provider-transport.server.ts");
+const token=compile("app/lib/bkash-v2-token.server.ts",{"./payment-provider-transport.server.ts":transport});
+const erpTestPolicy=compile("app/lib/bkash-v2-erp-test-policy.server.ts",{"./bkash-v2-token.server":token,"./payment-tenant-policy.server":policy});
+const stagePolicy=compile("app/lib/bkash-v2-stage-policy.server.ts",{"./bkash-v2-token.server":token});
+const settlementConstants=compile("app/lib/payment-settlement.constants.ts");
+const settlement=compile("app/lib/payment-settlement.server.ts",{"./auth.server":auth,"./customer-connection.server":{linkedCustomerRouter:()=>{throw Error("Unexpected router access in isolated Personal MFS evidence fixture")}},"./payment-settlement.constants":settlementConstants,"./payment-tenant-policy.server":policy,"./bkash-v2-erp-test-policy.server":erpTestPolicy,"./bkash-v2-stage-policy.server":stagePolicy});
 const {ingestMfsPersonal,manageMfs,loadMfsManagement,classifyMfsEvidence}=compile("app/lib/mfs-personal-evidence.server.ts",{"./auth.server":auth,"./payment-tenant-policy.server":policy,"./payment-merchant-vault.server":vault,"./payment-settlement.server":settlement,"./mfs-personal-parser.mjs":parser});
 
 let checks=0;const eq=(a,b)=>{assert.deepEqual(a,b);checks++};

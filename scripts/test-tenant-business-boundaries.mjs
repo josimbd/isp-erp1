@@ -22,7 +22,14 @@ function loadTs(path,imports={}){
 const auth=loadTs("app/lib/auth.server.ts");
 const clients=loadTs("app/lib/client-auth.server.ts",{"./auth.server":auth});
 const policy=loadTs("app/lib/payment-tenant-policy.server.ts");
+// Load the real settlement policies in the same network-free fixture context.
+const transport=loadTs("app/lib/payment-provider-transport.server.ts");
+const token=loadTs("app/lib/bkash-v2-token.server.ts",{"./payment-provider-transport.server.ts":transport});
+const erpTestPolicy=loadTs("app/lib/bkash-v2-erp-test-policy.server.ts",{"./bkash-v2-token.server":token,"./payment-tenant-policy.server":policy});
+const stagePolicy=loadTs("app/lib/bkash-v2-stage-policy.server.ts",{"./bkash-v2-token.server":token});
 const payment=loadTs("app/lib/payment-settlement.server.ts",{
+ "./bkash-v2-erp-test-policy.server":erpTestPolicy,
+ "./bkash-v2-stage-policy.server":stagePolicy,
  "./auth.server":auth,
  "./payment-tenant-policy.server":policy,
  "./customer-connection.server":{linkedCustomerRouter:()=>{throw Error("No settlement/router actions in this test")}},
