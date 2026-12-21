@@ -9,7 +9,7 @@ function load(p,ctx={}) {
   const transpiled=ts.transpileModule(read(p),{reportDiagnostics:true,compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}});
   assert.deepEqual(transpiled.diagnostics,[]);
   const exports={};
-  runInNewContext(transpiled.outputText,{exports,URL,AbortSignal,...ctx});
+  runInNewContext(transpiled.outputText,{exports,URL,URLSearchParams,AbortSignal,...ctx});
   return exports;
 }
 const sql=new DatabaseSync(":memory:");
