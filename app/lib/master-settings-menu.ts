@@ -14,7 +14,21 @@ export function masterSettingsNavigation(items: UiNavItem[]) {
   const sections: UiNavItem[] = [];
   const seen = new Set<string>();
   const enabled = (nodes: UiNavItem[]): UiNavItem[] => nodes.filter(n => n.visible).map(n => ({ ...n, children: enabled(n.children) }));
-  const visible = enabled(items);
+  const enabledMenu = enabled(items);
+  // Adopted No-Code Studio rows can still place the original SMS entry under
+  // Settings. Promote only the already-authorized, visible entry before the
+  // Master Settings partition drops its old location. Never seed a missing/OFF
+  // entry or lift one out of a denied/hidden ancestor.
+  const sms = menuNodes(enabledMenu).find(n => n.routeKey === "modules-sms");
+  const withoutSms = (nodes: UiNavItem[]): UiNavItem[] => nodes
+    .filter(n => n.routeKey !== "modules-sms")
+    .map(n => ({ ...n, children: withoutSms(n.children) }));
+  const smsLabel = sms?.label.en === "SMS Service"
+    ? defaultMenu().find(n => n.routeKey === "modules-sms")?.label ?? sms.label
+    : sms?.label;
+  const visible = sms && smsLabel
+    ? [...withoutSms(enabledMenu), { ...sms, label: smsLabel }]
+    : enabledMenu;
   const master = menuNodes(visible).find(n => n.routeKey === "settings-master");
   if (!master) return { sidebar: visible, master, sections };
 
@@ -32,6 +46,7 @@ export function masterSettingsNavigation(items: UiNavItem[]) {
   }
   function partition(nodes: UiNavItem[]): UiNavItem[] {
     return nodes.flatMap(node => {
+      if (node.routeKey === "modules-sms") return [node];
       if (isFolder(node)) {
         if (node.routeKey) sections.push(...section({ ...node, children: [] }));
         sections.push(...node.children.flatMap(section));
