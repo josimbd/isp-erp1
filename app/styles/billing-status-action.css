@@ -266,3 +266,37 @@
 .quick-collect-content .invoice-month-chip{background:var(--receive-wash);border-color:var(--receive-cyan);color:var(--receive-link)}
 .quick-collect-content .invoice-month-open{background:var(--receive-paper);color:var(--receive-link);border-color:transparent}
 .quick-collect-content .quick-collect-sticky button:not(.quick-collect-secondary){background:var(--receive-purple);border-color:var(--receive-purple)}
+
+/* The modal header uses the same live brand token as the staff shell. */
+.j-shell[data-theme] .quick-collect-content>header {
+ background:var(--color-primary,var(--jos-action))!important;
+ color:var(--color-on-primary,var(--jos-action-text))!important;
+ border-bottom:0;
+}
+.j-shell[data-theme] .quick-collect-content>header :is(h2,small,.quick-collect-close) {
+ color:var(--color-on-primary,var(--jos-action-text))!important;
+}
+.j-shell[data-theme] .quick-collect-content>header .quick-collect-close {
+ background:transparent!important;border-color:currentColor;
+}
+.invoice-month-tags .invoice-month-tag-box {gap:5px;padding:4px;border-radius:7px;min-height:36px}
+.invoice-month-tags .invoice-month-chip-list {min-width:0;overflow-x:auto;scrollbar-width:thin}
+.quick-collect-content .invoice-month-chip {border-radius:5px;white-space:nowrap;min-height:27px}
+.invoice-month-popover {max-height:min(188px,32dvh);overscroll-behavior:contain;border-radius:8px;gap:2px;z-index:40}
+.quick-collect-content .invoice-month-popover .invoice-month-option {
+ display:grid;grid-template-columns:16px minmax(0,1fr) auto;gap:7px;align-items:center;
+ width:100%;min-height:32px;text-align:start;padding:5px 7px;border:0;border-radius:5px;
+ background:var(--receive-paper);color:var(--receive-ink);font-size:12px;
+}
+.quick-collect-content .invoice-month-popover .invoice-month-option:is(:hover,[aria-pressed=true]) {
+ background:var(--receive-wash);color:var(--receive-ink);
+}
+.invoice-month-check {display:grid;place-items:center;width:15px;height:15px;border-radius:4px;border:1px solid var(--receive-line)}
+.invoice-month-option[aria-pressed=true] .invoice-month-check {
+ background:var(--color-primary,var(--jos-action));color:var(--color-on-primary,var(--jos-action-text));border-color:transparent;
+}
+.quick-collect-content .invoice-month-popover .invoice-month-option b {white-space:nowrap;font-weight:600}
+.quick-collect-content .invoice-month-popover .invoice-month-done {
+ position:sticky;bottom:0;min-height:30px;border-radius:5px;justify-self:stretch;
+ background:var(--color-primary,var(--jos-action));color:var(--color-on-primary,var(--jos-action-text));
+}

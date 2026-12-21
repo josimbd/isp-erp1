@@ -146,3 +146,19 @@
 .collection .transfer-dialog .modal-head button{min-height:30px;padding:3px 10px}
 .collection .tabs a.tab{display:inline-flex;align-items:center;text-decoration:none}
 .collection .tabs .tab-loading{font-size:11px;align-self:center;white-space:nowrap;color:#64748b}
+
+/* Shared brand surface; transfer remains the existing verified settlement action. */
+.j-shell[data-theme] .collection :is(.transfer-dialog,.receive-card) .modal-head {
+ background:var(--color-primary,var(--jos-action))!important;
+ color:var(--color-on-primary,var(--jos-action-text))!important;
+ padding:10px 14px;border-radius:6px;
+}
+.j-shell[data-theme] .collection :is(.transfer-dialog,.receive-card) .modal-head :is(h2,button) {
+ color:var(--color-on-primary,var(--jos-action-text))!important;
+}
+.j-shell[data-theme] .collection :is(.transfer-dialog,.receive-card) .modal-head button {
+ background:transparent!important;border:1px solid currentColor;min-width:32px;
+}
+.collection .transfer-payment-summary {display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px;padding:10px;border:1px solid var(--jos-line);border-radius:6px;background:var(--jos-wash);overflow-wrap:anywhere}
+.collection .transfer-payment-actions {display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;margin-top:12px}
+.collection .transfer-payment-actions button:first-child {background:var(--color-primary,var(--jos-action));color:var(--color-on-primary,var(--jos-action-text));border-color:transparent}
