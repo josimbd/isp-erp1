@@ -157,5 +157,28 @@ async function pay(invoice,amount,gateway,merchant,tx){
  assert.equal(sql.prepare("SELECT count(*) n FROM bkash_v2_transactions WHERE environment='live' AND status='cancel_review'").get().n,0);
  console.log("PASS Live callback: immediate verified auto settlement, uncertain callback remains unpaid, scheduled Query settles without manual approval, no duplicate Execute, no live Review state");
  console.log("PASS V2 live proof, sandbox deny, legacy provider deny, independent V2 auto switch, mismatch deny, one ledger payment and expiry renewal, replay reject; legacy settlement mode unchanged");
+ // Nagad online checkout uses the same atomic ledger/renewal engine, but
+ // cannot use a PayBill or sandbox proof.
+ sql.exec(`INSERT INTO payment_merchant_accounts VALUES(4,'NAGAD_CHECKOUT',1,NULL,'live','verified',0,NULL);
+ INSERT INTO payment_gateway_scopes VALUES('NAGAD_CHECKOUT',1,'customer',NULL,1);
+ INSERT INTO invoices VALUES(7,2,2,100,'unpaid',NULL,NULL);
+ INSERT INTO payment_checkout_attempts(internal_order_id,merchant_account_id,gateway,invoice_id,customer_id,amount_minor,currency,environment,provider_transaction_id,status,verified_at) VALUES('nagad-checkout-order',4,'nagad',7,2,10000,'BDT','live','NAGADTEST1','verified',CURRENT_TIMESTAMP);`);
+ const nagad={gateway:"nagad",checkoutProvider:"NAGAD_CHECKOUT",invoiceId:7,customerId:2,amount:100,transactionId:"NAGADTEST1",internalOrderId:"nagad-checkout-order",verificationSource:"provider-server-verify:nagad-checkout",verifiedByServer:true,currency:"BDT"};
+ const nagadEnv={DB:db,PAYMENT_POLICY_MODE:"owner_standalone"};
+ await assert.rejects(()=>processIncomingPayment(nagadEnv,{...nagad,verificationSource:"provider-server-verify:fixture"}));
+ await assert.rejects(()=>processIncomingPayment(nagadEnv,{...nagad,checkoutProvider:undefined}));
+ await assert.rejects(()=>processIncomingPayment(nagadEnv,{...nagad,amount:99}));
+ sql.exec("UPDATE payment_checkout_attempts SET environment='sandbox' WHERE internal_order_id='nagad-checkout-order'");
+ await assert.rejects(()=>processIncomingPayment(nagadEnv,nagad));
+ sql.exec("UPDATE payment_checkout_attempts SET environment='live' WHERE internal_order_id='nagad-checkout-order'; UPDATE payment_gateway_scopes SET enabled=0 WHERE provider='NAGAD_CHECKOUT'");
+ await assert.rejects(()=>processIncomingPayment(nagadEnv,nagad));
+ sql.exec("UPDATE payment_gateway_scopes SET enabled=1 WHERE provider='NAGAD_CHECKOUT'");
+ assert.equal((await processIncomingPayment(nagadEnv,nagad)).invoice_status,"paid");
+ const expiryAfter=sql.prepare("SELECT expire_date FROM customers WHERE id=2").get().expire_date;
+ await assert.rejects(()=>processIncomingPayment(nagadEnv,nagad));
+ assert.equal(sql.prepare("SELECT expire_date FROM customers WHERE id=2").get().expire_date,expiryAfter);
+ assert.equal(sql.prepare("SELECT COUNT(*) n FROM payment_settlements WHERE invoice_id=7").get().n,1);
+ console.log("PASS Nagad dedicated live proof, sandbox/PayBill/amount/scope denial, one paid invoice and duplicate renewal protection");
+
 
 })().catch(e=>{console.error(e);process.exitCode=1;});
