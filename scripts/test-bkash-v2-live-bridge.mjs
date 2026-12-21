@@ -18,7 +18,7 @@ registerHooks({resolve(spec,ctx,next){
  return next(spec,ctx);
 }});
 const {processIncomingPayment}=await import("../app/lib/payment-settlement.server.ts");
-const {callback,recoverBkashV2}=await import("../app/lib/bkash-v2.server.ts");
+const {callback,recoverBkashV2,launchCheckout}=await import("../app/lib/bkash-v2.server.ts");
 const {digest}=await import("../app/lib/bkash-v2-token.server.ts");
 const sql=new DatabaseSync(":memory:");
 function statement(query,bindings=[]){
@@ -43,7 +43,7 @@ CREATE TABLE invoices(id INTEGER PRIMARY KEY,customer_id,package_id,amount,statu
 CREATE TABLE payments(id INTEGER PRIMARY KEY,invoice_id,customer_id,amount,discount_amount,payment_method,transaction_id UNIQUE,reference,payment_status,approved_at);
 CREATE TABLE payment_reference_registry(normalized_reference PRIMARY KEY,source_type,source_id);
 CREATE TABLE payment_settlements(id INTEGER PRIMARY KEY,payment_id INTEGER NOT NULL UNIQUE,invoice_id INTEGER NOT NULL,customer_id INTEGER NOT NULL,branch_id INTEGER,pop_id INTEGER,gateway,settlement_mode,status,amount,currency,transaction_id,verification_source,verified_at,approved_at);
-CREATE TABLE payment_checkout_attempts(id INTEGER PRIMARY KEY,internal_order_id,merchant_account_id,gateway,invoice_id,customer_id,amount_minor INTEGER,currency,environment,provider_transaction_id,status,verified_at,updated_at);
+CREATE TABLE payment_checkout_attempts(id INTEGER PRIMARY KEY,internal_order_id NOT NULL,merchant_account_id,gateway,invoice_id,customer_id,amount_minor INTEGER,currency,environment,provider_transaction_id,status,verified_at,updated_at);
 CREATE TABLE payment_merchant_accounts(id INTEGER PRIMARY KEY,provider,branch_id,pop_id,environment,status,activation_at_ms,expiry_at_ms);
 INSERT INTO payment_merchant_accounts VALUES(1,'BKASH_PAYBILL',1,NULL,'live','verified',0,NULL),(2,'NAGAD_PAYBILL',1,2,'live','verified',0,NULL);
 CREATE TABLE payment_gateway_scopes(provider,branch_id,portal,pop_id,enabled);INSERT INTO payment_gateway_scopes VALUES('BKASH_PAYBILL',1,'customer',NULL,1),('NAGAD_PAYBILL',1,'customer',2,1);
@@ -157,5 +157,87 @@ async function pay(invoice,amount,gateway,merchant,tx){
  assert.equal(sql.prepare("SELECT count(*) n FROM bkash_v2_transactions WHERE environment='live' AND status='cancel_review'").get().n,0);
  console.log("PASS Live callback: immediate verified auto settlement, uncertain callback remains unpaid, scheduled Query settles without manual approval, no duplicate Execute, no live Review state");
  console.log("PASS V2 live proof, sandbox deny, legacy provider deny, independent V2 auto switch, mismatch deny, one ledger payment and expiry renewal, replay reject; legacy settlement mode unchanged");
+ // Nagad online checkout uses the same atomic ledger/renewal engine, but
+ // cannot use a PayBill or sandbox proof.
+ sql.exec(`INSERT INTO payment_merchant_accounts VALUES(4,'NAGAD_CHECKOUT',1,NULL,'live','verified',0,NULL);
+ INSERT INTO payment_gateway_scopes VALUES('NAGAD_CHECKOUT',1,'customer',NULL,1);
+ INSERT INTO invoices VALUES(7,2,2,100,'unpaid',NULL,NULL);
+ INSERT INTO payment_checkout_attempts(internal_order_id,merchant_account_id,gateway,invoice_id,customer_id,amount_minor,currency,environment,provider_transaction_id,status,verified_at) VALUES('nagad-checkout-order',4,'nagad',7,2,10000,'BDT','live','NAGADTEST1','verified',CURRENT_TIMESTAMP);`);
+ const nagad={gateway:"nagad",checkoutProvider:"NAGAD_CHECKOUT",invoiceId:7,customerId:2,amount:100,transactionId:"NAGADTEST1",internalOrderId:"nagad-checkout-order",verificationSource:"provider-server-verify:nagad-checkout",verifiedByServer:true,currency:"BDT"};
+ const nagadEnv={DB:db,PAYMENT_POLICY_MODE:"owner_standalone"};
+ await assert.rejects(()=>processIncomingPayment(nagadEnv,{...nagad,verificationSource:"provider-server-verify:fixture"}));
+ await assert.rejects(()=>processIncomingPayment(nagadEnv,{...nagad,checkoutProvider:undefined}));
+ await assert.rejects(()=>processIncomingPayment(nagadEnv,{...nagad,amount:99}));
+ sql.exec("UPDATE payment_checkout_attempts SET environment='sandbox' WHERE internal_order_id='nagad-checkout-order'");
+ await assert.rejects(()=>processIncomingPayment(nagadEnv,nagad));
+ sql.exec("UPDATE payment_checkout_attempts SET environment='live' WHERE internal_order_id='nagad-checkout-order'; UPDATE payment_gateway_scopes SET enabled=0 WHERE provider='NAGAD_CHECKOUT'");
+ await assert.rejects(()=>processIncomingPayment(nagadEnv,nagad));
+ sql.exec("UPDATE payment_gateway_scopes SET enabled=1 WHERE provider='NAGAD_CHECKOUT'");
+ assert.equal((await processIncomingPayment(nagadEnv,nagad)).invoice_status,"paid");
+ const expiryAfter=sql.prepare("SELECT expire_date FROM customers WHERE id=2").get().expire_date;
+ await assert.rejects(()=>processIncomingPayment(nagadEnv,nagad));
+ assert.equal(sql.prepare("SELECT expire_date FROM customers WHERE id=2").get().expire_date,expiryAfter);
+ assert.equal(sql.prepare("SELECT COUNT(*) n FROM payment_settlements WHERE invoice_id=7").get().n,1);
+ console.log("PASS Nagad dedicated live proof, sandbox/PayBill/amount/scope denial, one paid invoice and duplicate renewal protection");
+ sql.exec("INSERT INTO invoices VALUES(8,2,2,100,'unpaid',NULL,NULL); INSERT INTO payment_checkout_attempts(internal_order_id,merchant_account_id,gateway,invoice_id,customer_id,amount_minor,currency,environment,status) VALUES('nagad-in-progress',4,'nagad',8,2,10000,'BDT','live','pending')");
+ const beforeCount=sql.prepare("SELECT COUNT(*) n FROM bkash_v2_transactions").get().n;
+ await assert.rejects(()=>launchCheckout(runtime,"owner_standalone",{customerId:2,invoiceId:8,merchantId:3,sandboxInvoice:null,amount:10000}),/NAGAD_PAYMENT_ALREADY_PENDING/);
+ assert.equal(sql.prepare("SELECT COUNT(*) n FROM bkash_v2_transactions").get().n,beforeCount);
+ console.log("PASS Nagad pending order blocks bKash live reservation atomically");
+ // Full real Nagad adapter -> vault -> scoped attempt -> callback -> settlement,
+ // using generated RSA keys and an in-memory provider. No network.
+ const {generateKeyPairSync,privateDecrypt,publicEncrypt,constants,sign,verify}=await import("node:crypto");
+ const {saveGlobalProfile,checkGlobalProfile,useGlobalMode}=await import("../app/lib/payment-global-profile.server.ts");
+ const {encryptMerchant}=await import("../app/lib/payment-merchant-vault.server.ts");
+ const {nagadAvailable,startNagad,finishNagad}=await import("../app/lib/nagad-checkout.server.ts");
+ const keys=()=>generateKeyPairSync("rsa",{modulusLength:2048});
+ const named=keys(),pg=keys(),values={merchantId:"123456789012345",merchantPrivateKey:named.privateKey.export({type:"pkcs8",format:"pem"}),gatewayPublicKey:pg.publicKey.export({type:"spki",format:"pem"})};
+ const cipherKey="b".repeat(64),ngEnv={...nagadEnv,PAYMENT_CREDENTIAL_ENCRYPTION_KEY:cipherKey};
+ sql.exec(`ALTER TABLE payment_merchant_accounts ADD COLUMN account_name TEXT;
+ ALTER TABLE payment_merchant_accounts ADD COLUMN api_base_url TEXT;
+ ALTER TABLE payment_merchant_accounts ADD COLUMN encrypted_credentials TEXT;
+ ALTER TABLE payment_merchant_accounts ADD COLUMN encryption_iv TEXT;
+ ALTER TABLE erp_audit_logs ADD COLUMN id INTEGER;
+ INSERT INTO invoices VALUES(9,2,2,100,'unpaid',NULL,NULL);`);
+ const box=await encryptMerchant(values,cipherKey,["NAGAD_CHECKOUT",1,null,"live","fixture"]);
+ sql.prepare("UPDATE payment_merchant_accounts SET account_name='fixture',encrypted_credentials=?,encryption_iv=? WHERE id=4").run(box.encrypted_credentials,box.encryption_iv);
+ let lastOrder="",lastRef="",lastCb="",providerSucceeded=false,verifyCount=0;
+ globalThis.fetch=async(url,options)=>{
+  assert.equal(options.redirect,"manual");assert.ok(url.startsWith("https://api.mynagad.com/api/dfs/"));
+  if(options.method==="POST"){
+   const body=JSON.parse(options.body);
+   const raw=privateDecrypt({key:pg.privateKey,padding:constants.RSA_PKCS1_PADDING},Buffer.from(body.sensitiveData,"base64"));
+   assert.equal(verify("RSA-SHA1",raw,named.publicKey,Buffer.from(body.signature,"base64")),true);
+   const plain=JSON.parse(raw);assert.equal(plain.merchantId,values.merchantId);
+   if(url.includes("/initialize/")){
+    lastOrder=plain.orderId;lastRef="NAGADREF"+lastOrder;
+    const reply=Buffer.from(JSON.stringify({paymentReferenceId:lastRef,random:"F".repeat(40),acceptDateTime:body.dateTime}));
+    return Response.json({sensitiveData:publicEncrypt({key:named.publicKey,padding:constants.RSA_PKCS1_PADDING},reply).toString("base64"),signature:sign("RSA-SHA1",reply,pg.privateKey).toString("base64")});
+   }
+   assert.equal(plain.orderId,lastOrder);assert.equal(plain.amount,"100.00");assert.equal(plain.currencyCode,"050");lastCb=body.merchantCallbackURL;return Response.json({callBackUrl:"https://pay.mynagad.com/test-checkout"});
+  }
+  verifyCount++;return Response.json({merchantId:values.merchantId,orderId:lastOrder,paymentRefId:lastRef,amount:"100.00",status:providerSucceeded?"Success":"InProgress",statusCode:"00_000_00",issuerPaymentRefNo:"NGSYNTH123"});
+ };
+ const profile=await saveGlobalProfile(ngEnv,"owner_standalone",{id:"",provider:"nagad",environment:"live",accountName:"synthetic",desiredEnabled:true,values},1);
+ assert.equal(await nagadAvailable(ngEnv,2),false);
+ assert.equal((await checkGlobalProfile(ngEnv,"owner_standalone",profile.id,"nagad","live",1,"203.0.113.10")).connection.status,"connected");
+ await useGlobalMode(ngEnv,"owner_standalone",profile.id,"nagad","live",1);
+ assert.equal(await nagadAvailable(ngEnv,2),true);
+ assert.equal(await startNagad(ngEnv,2,9,"203.0.113.10","https://erp.example.test"),"https://pay.mynagad.com/test-checkout");
+ await assert.rejects(()=>startNagad(ngEnv,2,9,"203.0.113.10","https://erp.example.test"),/NAGAD_EXISTING_PAYMENT_OR_DUE_CHANGED/);
+ const url=new URL(lastCb);url.searchParams.set("order_id",lastOrder);url.searchParams.set("payment_ref_id",lastRef);url.searchParams.set("merchant",values.merchantId);url.searchParams.set("status","Success");
+ const callbackNonce=url.pathname.split("/").at(-1);
+ await assert.rejects(()=>finishNagad(ngEnv,url,"0".repeat(64)),/NAGAD_CALLBACK_MISMATCH/);
+ await assert.rejects(()=>finishNagad(ngEnv,url,callbackNonce),/NAGAD_PAYMENT_NOT_SUCCESS/);
+ assert.equal(sql.prepare("SELECT status FROM invoices WHERE id=9").get().status,"unpaid");
+ providerSucceeded=true;assert.equal((await finishNagad(ngEnv,url,callbackNonce)).settled,true);
+ assert.equal(sql.prepare("SELECT status FROM invoices WHERE id=9").get().status,"paid");
+ assert.equal((await finishNagad(ngEnv,url,callbackNonce)).settled,true);
+ assert.equal(verifyCount,2);
+ assert.equal(sql.prepare("SELECT COUNT(*) n FROM payment_settlements WHERE invoice_id=9").get().n,1);
+ console.log("PASS Nagad encrypted profile, genuine synthetic signed handshake, portal checkout, callback verification, fake status denial and idempotent settlement");
+
+
+
 
 })().catch(e=>{console.error(e);process.exitCode=1;});

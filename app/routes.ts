@@ -57,6 +57,8 @@ export default [
   route("api/payments/bkash-v2/*", "routes/api.payments.bkash-v2.ts"),
   route("api/payments/provider-profile/:op", "routes/api.payments.provider-profile.ts"),
   route("client/pay/bkash-v2", "routes/bkash-v2-checkout.tsx"),
+  route("client/pay/nagad", "routes/nagad-checkout.tsx"),
+  route("api/payments/nagad/callback/:nonce", "routes/api.payments.nagad-callback.ts"),
   route("api/bkash-paybill-v14/settings", "routes/api.bkash-paybill-v14.settings.ts"),
   route("settings/software-subscription", "routes/settings-software-subscription.tsx"),
   route("api/support/consent","routes/api.support-consent.ts"),

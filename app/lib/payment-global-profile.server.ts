@@ -1,4 +1,5 @@
 import {encryptMerchant,decryptMerchantScoped,type MerchantEnvelope} from "./payment-merchant-vault.server";
+import {nagadCredentials,nagadInitialize,nagadOrderId,NagadError,type NagadMode} from "./nagad-checkout-provider.server";
 import type {AuthEnv} from "./auth.server";
 export type ConnectionState={status:"connected"|"not_connected";checkedAt:string;detail:string};
 export type GlobalMerchantDraft={id:string;provider:string;accountName:string;environment:string;createdAt:string;updatedAt?:string;desiredEnabled?:boolean;connection?:ConnectionState;configured?:boolean};
@@ -11,13 +12,13 @@ type StoredProfile={metadata:GlobalMerchantDraft;box:Pick<MerchantEnvelope,"encr
 export async function globalMode(env:GlobalEnv,tenant:string,provider:string){
  const row=await env.DB.prepare("SELECT value FROM settings WHERE key=?").bind(modeKey(tenant,provider)).first<{value:string}>();
  if(!row)return null;
- const value=JSON.parse(row.value) as {environment:string;updatedAt:string};
+ const value=JSON.parse(row.value) as {environment:string;updatedAt:string;profileId?:string};
  return value.environment==="sandbox"||value.environment==="live"?value:null;
 }
 export async function useGlobalMode(env:GlobalEnv,tenant:string,id:string,provider:string,environment:string,staffId:number){
  const profile=await loadGlobalProfile(env,tenant,id,provider,environment);
  if(missingGlobalFields(provider,profile.values).length)throw Error("CREDENTIALS_REQUIRED");
- const value={environment,updatedAt:new Date().toISOString()};
+ const value={environment,updatedAt:new Date().toISOString(),...(["nagad","NAGAD_CHECKOUT"].includes(provider)?{profileId:id}:{})};
  await env.DB.batch([env.DB.prepare("INSERT INTO settings(key,value,updated_at) VALUES(?,?,datetime('now')) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at").bind(modeKey(tenant,provider),JSON.stringify(value)),env.DB.prepare("INSERT INTO erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,after_json) VALUES(?,'payments.global_profile.mode_selected','payments','global_merchant_profile',?,?)").bind(staffId,id,JSON.stringify({provider,environment,activation:false}))]);
  return value;
 }
@@ -56,6 +57,7 @@ export async function saveGlobalProfile(env:GlobalEnv,tenant:string,input:{id:st
  const previous=input.id?await loadGlobalProfile(env,tenant,input.id,input.provider,input.environment):null;
  const values={...previous?.values,...Object.fromEntries(Object.entries(input.values).filter(([,v])=>v.trim()))};
  if(missingGlobalFields(input.provider,values).length)throw Error("CREDENTIALS_REQUIRED");
+ if(["nagad","NAGAD_CHECKOUT"].includes(input.provider))nagadCredentials(values,input.environment as NagadMode);
  const now=new Date().toISOString();
  const metadata:GlobalMerchantDraft={id:previous?.metadata.id??crypto.randomUUID(),provider:input.provider,environment:input.environment,accountName:input.accountName,createdAt:previous?.metadata.createdAt??now,updatedAt:now,desiredEnabled:input.desiredEnabled,configured:true};
  const encrypted=await encryptMerchant(values,secret,scope(tenant,metadata));
@@ -65,12 +67,19 @@ export async function saveGlobalProfile(env:GlobalEnv,tenant:string,input:{id:st
  if(saved.metadata.updatedAt!==now||JSON.stringify(saved.values)!==JSON.stringify(values))throw Error("Profile save not confirmed");
  return metadata;
 }
-export async function checkGlobalProfile(env:GlobalEnv,tenant:string,id:string,provider:string,environment:string,staffId:number){
+export async function checkGlobalProfile(env:GlobalEnv,tenant:string,id:string,provider:string,environment:string,staffId:number,clientIPv4?:string){
  const current=await loadGlobalProfile(env,tenant,id,provider,environment);
  const missing=missingGlobalFields(provider,current.values);
  // No outbound provider API is installed for these global configuration profiles.
  // An inbound PayBill/webhook requires a real authenticated delivery, not a health guess.
  const connection:ConnectionState={status:"not_connected",checkedAt:new Date().toISOString(),detail:missing.length?"আগে Credentials দিন — required fields are missing.":"Configuration saved — provider connection pending. No authenticated remote connection test is available for this profile."};
+ if(!missing.length&&["nagad","NAGAD_CHECKOUT"].includes(provider)){
+  try{
+   const c=nagadCredentials(current.values,environment as NagadMode);
+   await nagadInitialize(c,clientIPv4??"",nagadOrderId());
+   Object.assign(connection,{status:"connected",detail:"Nagad signed Initialize response verified. No amount submitted and no payment initiated."});
+  }catch(error){connection.detail=error instanceof NagadError?error.code:"NAGAD_CONNECTION_FAILED";}
+ }
  const metadata={...current.metadata,configured:!missing.length,connection};
  // Store the observation separately from the encrypted profile; never rewrite the
  // credentials or desired mode based on a test (including a negative result).

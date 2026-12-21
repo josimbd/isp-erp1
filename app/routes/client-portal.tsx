@@ -1,3 +1,4 @@
+import {nagadAvailable} from "../lib/nagad-checkout.server";
 import {androidDownloadLink} from "../lib/android-download.server";
 import {PaymentProviderLogo} from "../lib/payment-provider-logo";
 import {logoSources} from "../lib/payment-logo.server";
@@ -60,8 +61,9 @@ export async function loader({ request, context }: LoaderFunctionArgs) {
   const approved=(await approvedPayBills(env,session.customerId).catch(()=>[])).filter(m=>["BKASH_PAYBILL","NAGAD_PAYBILL"].includes(m.provider));
   const paymentProviders=[...new Set(approved.map(row=>row.provider))];
   const hosted=Object.fromEntries(paymentProviders.map(provider=>[provider,approved.find(r=>r.provider===provider&&r.url)?.url??null]));
+  const nagadCheckout=await nagadAvailable(env,session.customerId);
   const paymentLogos=await logoSources(env,paymentProviders);
-  return {androidDownload:await androidDownloadLink(context.cloudflare.env,request).catch(()=>null),paymentLogos,paymentProviders,hosted,customer,audit,canViewUsageGraph:!graphAccess||Number(graphAccess.is_enabled)===1,announcements,tickets,ticketMessages};
+  return {androidDownload:await androidDownloadLink(context.cloudflare.env,request).catch(()=>null),paymentLogos,paymentProviders,hosted,nagadCheckout,customer,audit,canViewUsageGraph:!graphAccess||Number(graphAccess.is_enabled)===1,announcements,tickets,ticketMessages};
 }
 export async function action({request,context}:ActionFunctionArgs){
   const headers={"Cache-Control":"no-store"};
@@ -84,7 +86,7 @@ export async function action({request,context}:ActionFunctionArgs){
 }
 export default function ClientPortalPage() {
     const { t } = useUiLanguage();
-const {androidDownload,paymentLogos,paymentProviders,hosted,customer,audit,canViewUsageGraph,announcements,tickets,ticketMessages}=useLoaderData<typeof loader>();
+const {androidDownload,paymentLogos,paymentProviders,hosted,nagadCheckout,customer,audit,canViewUsageGraph,announcements,tickets,ticketMessages}=useLoaderData<typeof loader>();
   const chatFetcher=useFetcher<any>();
   const revalidator=useRevalidator();
   const [drafts,setDrafts]=useState<Record<number,string>>({});
@@ -173,7 +175,8 @@ const {androidDownload,paymentLogos,paymentProviders,hosted,customer,audit,canVi
         </section>
         <section id="billing-payment" style={{background:"#fff",border:"1px solid #dbe3eb",borderRadius:10,padding:16,overflow:"hidden"}}>
           <h2 style={{fontSize:16}}>{t("Billing & Payment")}</h2>
-          {paymentProviders.length===0&&<p style={{fontSize:12}}>{t("Online payment is not available. Contact support for verified payment instructions.")}</p>}
+          {nagadCheckout&&<p style={{marginBottom:12}}><a href="/client/pay/nagad" className="inline-block rounded bg-orange-600 px-4 py-2 font-semibold text-white">Pay with Nagad Checkout</a></p>}
+          {!nagadCheckout&&paymentProviders.length===0&&<p style={{fontSize:12}}>{t("Online payment is not available. Contact support for verified payment instructions.")}</p>}
           {paymentProviders.length>0&&<div style={{marginBottom:14}}><h2 style={{fontSize:16}}>{t("Available PayBill providers")}</h2>{paymentProviders.map(p=><p key={p} style={{display:"flex",alignItems:"center",gap:8}}><PaymentProviderLogo provider={p} src={paymentLogos[p]} size={32}/>{hosted[p]?<a href={hosted[p]!} target="_blank" rel="noopener noreferrer">{p==="BKASH_PAYBILL"?"Pay with bKash":"Pay with Nagad"}</a>:(p==="BKASH_PAYBILL"?"bKash PayBill":"Nagad PayBill")}</p>)}<small>{t("Use your client code in the provider app.")}</small></div>}
           <h2 style={{fontSize:16,margin:"0 0 5px"}}>{t("Support Chat")}</h2><p style={{fontSize:12,color:"#64748b",margin:"0 0 12px"}}>{t("Reply to your currently open support tickets. Messages are visible to you and authorized support staff.")}</p>
           {tickets.length?(tickets as any[]).map((ticket:any)=>{const conversation=messagesByTicket[Number(ticket.id)]||[];return <article key={ticket.id} style={{border:"1px solid #e3eaf0",borderRadius:9,padding:11,marginTop:9}}><div style={{display:"flex",justifyContent:"space-between",gap:8,flexWrap:"wrap"}}><strong>{ticket.ticket_number||`Ticket #${ticket.id}`} · {ticket.subject}</strong><span style={{fontSize:11,color:"#64748b"}}>{t(String(ticket.status))}</span></div><div style={{display:"grid",gap:7,margin:"10px 0"}}>{conversation.length?conversation.map((entry:any)=><div key={entry.id} style={{padding:8,borderRadius:7,background:entry.sender_type==="customer"?"#edf7fc":"#f3f5f8",fontSize:12}}><b>{entry.sender_name}</b><small style={{float:"right",color:"#718096"}}>{String(entry.created_at||"").replace("T"," ").slice(0,16)}</small><div style={{whiteSpace:"pre-wrap",marginTop:4}}>{entry.body}</div></div>):<div style={{fontSize:12,color:"#718096"}}>{t("No replies yet.")}</div>}</div><chatFetcher.Form method="post" action="/client" style={{display:"flex",gap:8,flexWrap:"wrap"}}><input type="hidden" name="intent" value="reply"/><input type="hidden" name="ticket_id" value={ticket.id}/><textarea aria-label={t("Message to support")} name="message" maxLength={2000} required value={drafts[Number(ticket.id)]||""} onChange={event=>setDrafts(current=>({...current,[Number(ticket.id)]:event.target.value}))} placeholder={t("Write a message")} style={{flex:"1 1 220px",minWidth:0,padding:10,border:"1px solid #cbd5e1",borderRadius:7}}/><button disabled={chatFetcher.state!=="idle"} style={{padding:"9px 12px",border:0,borderRadius:7,background:"#21465e",color:"#fff",fontWeight:700}}>{chatFetcher.state!=="idle"?t("Sending…"):t("Send reply")}</button></chatFetcher.Form>{chatFetcher.data?.error&&<p role="alert" style={{fontSize:12,color:"#b42318"}}>{t(chatFetcher.data.error)}</p>}</article>;}):<div style={{padding:10,background:"#f8fafc",borderRadius:7,fontSize:12,color:"#64748b"}}>{t("There are no active tickets. Contact support to open a ticket.")}</div>}
