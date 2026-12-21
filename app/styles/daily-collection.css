@@ -138,3 +138,11 @@
 
 .collection .collection-channel-totals{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:8px}
 .collection .collection-channel-totals .stat{min-width:0;display:flex;flex-direction:column;align-items:flex-start;gap:3px;padding:8px}
+.collection .collection-channel-totals{display:flex;align-items:center;gap:6px;overflow-x:auto;white-space:nowrap;margin:0 0 9px;padding:3px 0;scrollbar-width:thin}
+.collection .collection-channel-pill{display:inline-flex;align-items:center;gap:4px;flex:0 0 auto;font-size:11px;border:1px solid var(--jos-line,#dce5ec);border-radius:999px;padding:2px 6px;background:var(--jos-wash,#f8fafc)}
+.collection .collection-channel-pill .collection-source-badge{margin:0;max-width:none;white-space:nowrap;font-size:10px;padding:2px 5px}
+.collection .transfer-dialog .modal-head{background:var(--jos-mast,#24465e);color:#fff;padding:8px 12px;border-radius:5px}
+.collection .transfer-dialog .modal-head h2{margin:0;color:#fff}
+.collection .transfer-dialog .modal-head button{min-height:30px;padding:3px 10px}
+.collection .tabs a.tab{display:inline-flex;align-items:center;text-decoration:none}
+.collection .tabs .tab-loading{font-size:11px;align-self:center;white-space:nowrap;color:#64748b}

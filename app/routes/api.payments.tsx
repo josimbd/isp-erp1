@@ -24,6 +24,28 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
   const adminScope = session.role === "admin" || session.role === "super_admin";
   const scopeSql = adminScope ? "" : " AND " + STAFF_CUSTOMER_SCOPE_SQL;
   const scopeArgs = adminScope ? [] : [session.staffId];
+ // Collection search deliberately avoids loading the full client roster, network,
+ // payment counts, styling settings, and unrelated dashboard data.
+ if(url.searchParams.get("view")==="collection-customers"){
+   if(!hasPermission(session,"customers.view")||(!hasPermission(session,"payments.create")&&!hasPermission(session,"payments.unmatched.assign")))throw new Response("Customer lookup permission required",{status:403});
+   const term=(url.searchParams.get("q")||"").trim().slice(0,80);
+   if(term.length<2)return Response.json({success:true,data:[]},{headers:{"Cache-Control":"private, no-store"}});
+   const pattern="%"+term+"%";
+   const {results}=await db.prepare(`SELECT c.id,c.client_code,c.name,c.username,c.phone,c.mobile_number,c.expire_date,p.name AS package_name
+     FROM customers c LEFT JOIN packages p ON p.id=c.package_id WHERE c.archived_at IS NULL
+     AND (c.client_code LIKE ? OR c.username LIKE ? OR c.name LIKE ? OR c.phone LIKE ? OR c.mobile_number LIKE ?) ${adminScope?"":" AND "+STAFF_CUSTOMER_SCOPE_SQL}
+     ORDER BY CASE WHEN lower(c.client_code)=lower(?) OR lower(c.username)=lower(?) THEN 0 ELSE 1 END,c.name,c.id LIMIT 12`).bind(pattern,pattern,pattern,pattern,pattern,...scopeArgs,term,term).all();
+   return Response.json({success:true,data:results},{headers:{"Cache-Control":"private, no-store"}});
+ }
+ if(url.searchParams.get("view")==="transfer-invoices"){
+   const initialCustomerId=Number(url.searchParams.get("customer_id"));
+   if(!Number.isSafeInteger(initialCustomerId)||initialCustomerId<1)throw new Response("Customer unavailable",{status:404});
+   if(!hasPermission(session,"payments.unmatched.assign")||!adminScope)throw new Response("Transfer permission required",{status:403});
+   const {results:invoices}=await db.prepare(`SELECT i.id,i.customer_id,i.invoice_number,i.amount,i.status,COALESCE(i.billing_period,substr(i.issue_date,1,7)) AS billing_period,
+    COALESCE((SELECT SUM(p.amount+p.discount_amount) FROM payments p WHERE p.invoice_id=i.id AND p.payment_status IN ('completed','pending')),0) AS received
+    FROM invoices i JOIN customers c ON c.id=i.customer_id AND c.archived_at IS NULL WHERE i.customer_id=? AND i.archived_at IS NULL AND i.status IN ('unpaid','partial','overdue') ORDER BY i.due_date,i.id LIMIT 100`).bind(initialCustomerId).all();
+   return Response.json({customer_id:initialCustomerId,invoices},{headers:{"Cache-Control":"private, no-store"}});
+ }
   const where: string[] = adminScope ? [] : [STAFF_CUSTOMER_SCOPE_SQL];
   const args: (string | number)[] = [...scopeArgs];
   if (from && /^\d{4}-\d{2}-\d{2}$/.test(from)) { where.push("date(p.payment_date) >= date(?)"); args.push(from); }
@@ -74,6 +96,15 @@ export async function action({ context, request }: ActionFunctionArgs) {
   if (licenseBlock) return licenseBlock;
   if (request.method !== "POST") return Response.json({ success:false,error:"Method not allowed" }, { status:405 });
   if (!isSameOrigin(request)) return Response.json({success:false,error:"Same-origin request required"},{status:403});
+  if(request.url.includes("?")&&new URL(request.url).searchParams.get("view")==="webhook-transfer"){
+ const env=context.cloudflare.env as AuthEnv;
+ const a=await getStaffSession(env,request);
+ if(!a||a.role!=="super_admin"||!hasPermission(a,"payments.view")||!hasPermission(a,"payments.unmatched.view")||!hasPermission(a,"payments.unmatched.assign")||!hasPermission(a,"payment.approve_settlement"))return Response.json({ok:false,note:"Transfer permission required"},{status:403});
+ const form=await request.clone().formData().catch(()=>null);
+ if(form?.get("intent")!=="webhook_approve")return Response.json({ok:false,note:"Invalid transfer"},{status:400});
+ try{const {mutateSuite}=await import("../lib/payments-suite-control.server");return Response.json(await mutateSuite(env,request),{headers:{"Cache-Control":"no-store"}});}
+ catch(e){return Response.json({ok:false,note:e instanceof Response?await e.text():"Verification unavailable; no bill posting confirmed"},{status:e instanceof Response?e.status:503});}
+  }
   if (!(request.headers.get("Content-Type") || "").toLowerCase().includes("application/json")) {
     return Response.json({ success:false,error:"JSON request body required" }, { status:415 });
   }
@@ -168,6 +199,7 @@ export async function action({ context, request }: ActionFunctionArgs) {
     return Response.json({success:false,error:"Selected customer and payment account do not match."},{status:409});
   }
   if (!customer) {
+    if(input.intent==="collect_months")return Response.json({success:false,error:"Customer unavailable"},{status:404});
     if (reference) {
       const exists = await db.prepare("SELECT id FROM payment_reference_registry WHERE normalized_reference=lower(trim(?))").bind(reference).first();
       if (exists) return Response.json({success:false,error:"This transaction reference has already been recorded"},{status:409});
@@ -191,6 +223,43 @@ export async function action({ context, request }: ActionFunctionArgs) {
   if (!adminScope) {
     const allowed = await db.prepare("SELECT c.id FROM customers c WHERE c.id=? AND " + STAFF_CUSTOMER_SCOPE_SQL).bind(customer.id, session.staffId).first();
     if (!allowed) return Response.json({success:false,error:"Customer not found"},{status:404});
+  }
+
+  // Explicit multi-invoice cash collection: one atomic D1 batch, existing
+  // pending-payment/approval workflow, no provider settlement or renewal bypass.
+  if(input.intent==="collect_months"){
+    const reject=(error:string,status=400)=>Response.json({success:false,error},{status,headers:{"Cache-Control":"no-store"}});
+    if(method!=="cash"||discount!==0||referencedMonths.length||input.linked_customer_id!==customer.id)
+      return reject("Multi-month collection requires the exact customer, cash and no discount");
+    const raw=input.invoice_allocations;
+    if(!Array.isArray(raw)||raw.length<2||raw.length>12)return reject("Select 2–12 payable invoices");
+    const allocations=raw.map(x=>({id:Number(x?.invoice_id),cents:Number(x?.expected_remaining_paisa)}));
+    if(allocations.some(x=>!Number.isSafeInteger(x.id)||x.id<1||!Number.isSafeInteger(x.cents)||x.cents<1)||new Set(allocations.map(x=>x.id)).size!==allocations.length)
+      return reject("Invalid or duplicate invoice selection");
+    const total=allocations.reduce((sum,x)=>sum+x.cents,0);
+    if(!Number.isSafeInteger(total)||Math.abs(amount*100-total)>0.00001)return reject("Received amount must equal the selected invoice balances");
+    const rows=(await db.prepare(`SELECT i.id,i.amount,i.status,COALESCE(i.billing_period,substr(i.issue_date,1,7)) AS period,
+      COALESCE((SELECT SUM(p.amount+p.discount_amount) FROM payments p WHERE p.invoice_id=i.id AND p.payment_status IN ('completed','pending')),0) AS reserved
+      FROM invoices i WHERE i.customer_id=? AND i.archived_at IS NULL AND i.status IN ('unpaid','partial','overdue') AND i.id IN (SELECT value FROM json_each(?))`)
+      .bind(customer.id,JSON.stringify(allocations.map(x=>x.id))).all<{id:number;amount:number;status:string;period:string;reserved:number}>()).results;
+    if(rows.length!==allocations.length||new Set(rows.map(x=>x.period)).size!==rows.length)return reject("Select one eligible invoice per month",409);
+    const byId=new Map(rows.map(x=>[x.id,x]));
+    if(allocations.some(x=>Math.round((Number(byId.get(x.id)?.amount)-Number(byId.get(x.id)?.reserved))*100)!==x.cents))return reject("Invoice balance changed. Reload and review the collection.",409);
+    if(rows.some(x=>Math.round(Number(x.amount)*100)!==allocations.find(a=>a.id===x.id)?.cents)&&!notes)return reject("Enter a remark for previously partially paid invoices");
+    const group=crypto.randomUUID(),receiptIds:string[]=[],statements:D1PreparedStatement[]=[];
+    for(const [index,item] of allocations.entries()){
+      const row=byId.get(item.id)!,id=crypto.randomUUID(),receipt=index===0?reference:"";
+      receiptIds.push(id);
+      statements.push(db.prepare(`INSERT INTO payments(invoice_id,customer_id,amount,advance_amount,discount_amount,payment_method,transaction_id,reference,notes,payment_status,payment_date,entry_by,received_by,entered_customer_code,payer_name,payer_phone)
+        VALUES ((SELECT id FROM invoices WHERE id=? AND customer_id=? AND archived_at IS NULL AND status IN ('unpaid','partial','overdue') AND amount=? AND COALESCE((SELECT SUM(amount+discount_amount) FROM payments WHERE invoice_id=invoices.id AND payment_status IN ('completed','pending')),0)=?),?,?,0,0,'cash',?,?,?,'pending',?,?,?,?,?,?)`)
+        .bind(item.id,customer.id,row.amount,row.reserved,customer.id,item.cents/100,id,receipt||null,notes||null,paymentDate,session.staffId,receiverId,customerCode,payerName||null,payerPhone||null));
+      if(receipt)statements.push(db.prepare("INSERT INTO payment_reference_registry(normalized_reference,source_type,source_id) VALUES(lower(trim(?)),'payment',?)").bind(receipt,id));
+      statements.push(db.prepare("INSERT INTO erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,after_json) VALUES(?,?,?,?,?,?)")
+        .bind(session.staffId,"payment.created","payments","payment",id,JSON.stringify({collection_group:group,customer_id:customer.id,invoice_id:item.id,billing_period:row.period,amount:item.cents/100,method:"cash",reference:receipt,entry_by:session.staffId,received_by:receiverId,payment_date:paymentDate})));
+    }
+    try{await db.batch(statements);}
+    catch(error){return reject(/constraint|unique/i.test(String(error))?"Invoice balance or receipt reference changed. No collection saved.":"Collection could not be confirmed. Check collection history before retrying.",/constraint|unique/i.test(String(error))?409:500);}
+    return Response.json({success:true,message:"All selected invoices submitted for approval",receipt_id:receiptIds[0],receipt_ids:receiptIds,applied:total/100,advance:0,due:0},{status:201,headers:{"Cache-Control":"no-store"}});
   }
 
   if (!Number.isSafeInteger(invoiceId) || invoiceId <= 0) return Response.json({success:false,error:"Select an invoice belonging to the Customer Code"},{status:400});

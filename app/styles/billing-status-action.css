@@ -243,3 +243,17 @@
   color:var(--receive-link);
   border:1px solid var(--receive-card-line);
 }
+
+/* Actual invoice month tags keep the receive dialog at a stable height. */
+.invoice-month-tags{position:relative;display:grid;gap:4px;margin:0 0 8px;min-width:0;font-size:12px}
+.invoice-month-tags>strong{color:var(--receive-muted);font-weight:700}
+.invoice-month-tag-box{display:flex;align-items:center;min-height:36px;border:1px solid var(--receive-line);border-radius:5px;background:var(--receive-paper);padding:3px;gap:4px}
+.invoice-month-chip-list{display:flex;align-items:center;gap:4px;min-width:0;flex:1;overflow-x:auto;white-space:nowrap;scrollbar-width:thin}
+.quick-collect-content .invoice-month-chip,.quick-collect-content .invoice-month-open{flex-shrink:0;border:1px solid var(--receive-line);border-radius:4px;background:var(--receive-wash);color:var(--receive-heading);font-size:11px;font-weight:600;padding:3px 7px;min-height:26px;line-height:1.2;cursor:pointer}
+.quick-collect-content .invoice-month-open{font-size:19px;padding:2px 8px}
+.invoice-month-popover{position:absolute;z-index:25;top:100%;left:0;right:0;display:grid;max-height:210px;overflow:auto;background:var(--receive-paper);border:1px solid var(--receive-line);border-radius:6px;box-shadow:0 6px 20px #0003;padding:5px}
+.quick-collect-content .invoice-month-popover label{display:flex;align-items:center;gap:7px;margin:0;padding:5px 7px;min-height:30px;cursor:pointer}
+.quick-collect-content .invoice-month-popover label:hover{background:var(--receive-wash)}
+.quick-collect-content .invoice-month-popover input[type=checkbox]{width:16px;min-height:16px;flex:0 0 16px}
+.invoice-month-popover label b{margin-inline-start:auto}
+.quick-collect-content .invoice-month-popover>button{min-height:30px;justify-self:end;padding:4px 12px}

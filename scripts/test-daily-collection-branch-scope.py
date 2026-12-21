@@ -21,9 +21,9 @@ assert "conflicting_device.router_id<>scoped_router.id" in predicate
 # All collection/invoice/payment reads must apply the same predicate before aggregation.
 assert "const scopedWhere=[...where,...(adminScope?[]:[staffCustomerScopeSql])]" in route
 assert "const scopedArgs=[...args,...scopeArgs]" in route
-assert route.count("$" + "{clause}") == 4, "count, page rows, totals, method totals"
+assert route.count("$" + "{clause}") == 3, "page rows, summary count and grouped channel/method totals"
 assert "const dueStatement=" in route and '" AND "+staffCustomerScopeSql' in route
-assert "const invoicesStatement=" in route and "invoicesStatement.bind(...scopeArgs)" in route
+assert 'const invoices:unknown[]=[]' in route and 'view")==="transfer-invoices"' in Path("app/routes/api.payments.tsx").read_text("utf8")
 assert "bind(initialCustomerId,...scopeArgs)" in route
 assert "staffStatement.bind(...scopeArgs)" in route and "zonesStatement.bind(...scopeArgs)" in route
 assert "const scopeArgs=adminScope?[]:[session.staffId]" in route

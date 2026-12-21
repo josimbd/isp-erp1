@@ -1,11 +1,11 @@
 import {STAFF_CUSTOMER_SCOPE_SQL} from "./customer-branch-scope.server";
 type Tab="paybill"|"webhook";
-type Scope={tab:Tab;url:URL;actorId:number;admin:boolean;allowUnmatched:boolean;from:string;to:string;
+type Scope={webhookTenant?:string;paymentSource?:string;tab:Tab;url:URL;actorId:number;admin:boolean;allowUnmatched:boolean;from:string;to:string;
  status:string;method:string;q:string;username:string;paymentId:string|null;filterCustomerId:string|null;month:string|null;zone:string;
  receivedBy:string[];approvedBy:string[];entryBy:string[]};
-type DriverRow={kind:"payment"|"unmatched";id:number;payment_date:string;payment_method:string;transaction_reference:string|null;
+type DriverRow={kind:"payment"|"unmatched"|"webhook";id:number;payment_date:string;payment_method:string;transaction_reference:string|null;
  receipt_number:string|null;client_code:string|null;customer_name:string|null;amount:number;payment_status:string;status:string|null;
- settlement_status:string|null;approved_at:string|null;wallet:string|null;channel:"paybill"|"unknown";recorded_at:string|null;
+ settlement_status:string|null;approved_at:string|null;wallet:string|null;channel:"paybill"|"webhook"|"unknown";recorded_at:string|null;
  updated_at:string|null;payment_source:string;pop_name:string|null;reseller_name:string|null};
 const idFilter=(url:URL,key:string)=>{
  const values=url.searchParams.getAll(key),v=values[0]||"";
@@ -42,13 +42,13 @@ export async function readProviderPaymentHistory(db:D1Database,s:Scope){
  const paymentFrom=s.url.searchParams.get("payment_from")||"",channel=s.url.searchParams.get("channel")||"";
  if(paymentFrom&&!/^[a-z][a-z0-9_-]{0,39}$/.test(paymentFrom)||channel&&!["paybill","webhook","unknown"].includes(channel))
   throw new Response("Invalid payment source filter",{status:400});
- const paymentSource=s.url.searchParams.get("source")||"";
+ const paymentSource=s.paymentSource??s.url.searchParams.get("source")??"";
  if(paymentSource&&!paymentSourceKeys.some(k=>k===paymentSource))throw new Response("Invalid payment source filter",{status:400});
  const kind=s.url.searchParams.get("provider_export"),exportAll=kind==="csv"||kind==="print";
  const size=Number(s.url.searchParams.get("limit")),limit=[10,25,50,100].includes(size)?size:25;
  const askPage=Math.max(1,Number.parseInt(s.url.searchParams.get("page")||"",10)||1);
  const names=new Set((await db.prepare(`SELECT name FROM sqlite_master WHERE type='table' AND name IN
- ('payment_checkout_attempts','payment_merchant_accounts','erp_audit_logs','pops','bw_resellers','expired_portal_reseller_customers','reseller_wallet_installation','payment_reference_registry')`).all<{name:string}>()).results.map(x=>x.name));
+ ('payment_checkout_attempts','payment_merchant_accounts','erp_audit_logs','pops','bw_resellers','expired_portal_reseller_customers','reseller_wallet_installation','payment_reference_registry','payment_suite_webhook_queue')`).all<{name:string}>()).results.map(x=>x.name));
  const has=(...keys:string[])=>keys.every(k=>names.has(k));
  const resellerReady=has("bw_resellers","expired_portal_reseller_customers","reseller_wallet_installation"),popReady=has("pops");
  const resellerJoin=resellerReady?`LEFT JOIN reseller_wallet_installation install ON install.singleton=1
@@ -94,10 +94,15 @@ export async function readProviderPaymentHistory(db:D1Database,s:Scope){
  1,u.created_at,u.updated_at,NULL,NULL,u.created_by,NULL,NULL,${resellerFields}
  FROM unmatched_payments u LEFT JOIN customers c ON c.id=u.assigned_customer_id AND c.archived_at IS NULL ${resellerJoin}
  WHERE u.status IN ('unmatched','assigned_pending','resolved') AND lower(trim(u.payment_method)) IN ('bkash','nagad') ${alreadyCounted}`:""}
+ ${s.webhookTenant&&s.admin&&s.allowUnmatched&&s.tab==="webhook"&&has("payment_suite_webhook_queue")?`UNION ALL SELECT 'webhook',w.rowid,c.id,w.invoice_id,NULL,
+ datetime(w.created_ms/1000,'unixepoch','+6 hours'),'bkash',w.trx_id,w.customer_code,w.customer_code,c.name,c.username,c.phone,c.assigned_to,NULL,
+ w.amount_minor/100.0,'pending',NULL,NULL,w.status,NULL,'webhook','merchant_webhook',0,datetime(w.created_ms/1000,'unixepoch'),datetime(w.updated_ms/1000,'unixepoch'),NULL,NULL,NULL,NULL,NULL,${resellerFields}
+ FROM payment_suite_webhook_queue w LEFT JOIN customers c ON c.id=w.customer_id AND c.archived_at IS NULL ${resellerJoin}
+ WHERE w.tenant_id=? AND w.status IN ('received','pending','review')`:""}
  ), lane AS (SELECT * FROM records WHERE paybill_tab=${s.tab==="paybill"?1:0})`;
- const scope=s.admin?[]:[s.actorId],clauses:string[]=[],bind:(number|string)[]=[];
+ const scope=s.admin?(s.webhookTenant&&s.allowUnmatched&&s.tab==="webhook"&&has("payment_suite_webhook_queue")?[s.webhookTenant]:[]):[s.actorId],clauses:string[]=[],bind:(number|string)[]=[];
  const eq=(field:string,val:string|number|null)=>{if(val!==null&&val!==""){clauses.push(field+"=?");bind.push(val);}};
- eq("pop_id",pop?Number(pop):null);eq("reseller_id",reseller?Number(reseller):null);eq("payment_method",paymentFrom||s.method);eq("channel",channel);eq("payment_source",paymentSource);
+ eq("pop_id",pop?Number(pop):null);eq("reseller_id",reseller?Number(reseller):null);if(!paymentFrom&&s.method==="bank_all")clauses.push("payment_method IN ('bank','bank_transfer')");else eq("payment_method",paymentFrom||s.method);eq("channel",channel);eq("payment_source",paymentSource);
  if(["completed","pending","failed","refunded","rejected","reversed","unmatched","assigned_pending","resolved"].includes(s.status))eq("payment_status",s.status);
  if(s.paymentId){eq("kind","payment");eq("id",Number(s.paymentId));}
  eq("customer_id",s.filterCustomerId?Number(s.filterCustomerId):null);eq("invoice_month",s.month);
