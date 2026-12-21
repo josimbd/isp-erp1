@@ -1,7 +1,7 @@
 import type { CollectorTelemetryEnv } from "./collector-telemetry.server";
 import {agentOnline} from "./mikrotik-cascade.server";
 import type {workspacePolicy} from "./mikrotik-workspace.server";
-import type {RouterCardData,SubscriberCounts,LinkStatus} from "./router-card";
+import {routerOverallOnline,routerTimestamp,type RouterCardData,type SubscriberCounts,type LinkStatus} from "./router-card";
 import type {CollectionPolicy} from "./mikrotik-collection.server";
 import {directConnectionState,legacyModeEvidenceSql,routerConfigBoundary,routerEvidenceColumns,type LegacyModeEvidence} from "./router-connection-evidence.server";
 
@@ -19,7 +19,7 @@ const AGENT_SUMMARY_MAX_AGE_MS=120000;
 // heartbeat horizon. The separate 45-second command and session fences stay
 // in agentOnline; selecting a faster card refresh must not shorten liveness.
 const HEARTBEAT_MAX_AGE_MS=120000;
-const ms=(s?:string|null)=>s?Date.parse(s.includes("T")?s:s.replace(" ","T")+"Z"):NaN;
+const ms=routerTimestamp;
 function newest(...dates:(string|null|undefined)[]){return dates.filter((s):s is string=>Number.isFinite(ms(s))&&ms(s)<=Date.now()).sort((a,b)=>ms(b)-ms(a))[0]??null}
 export async function readRouterCard(db:D1Database,tenant:string,id:number,source:Source,collection:CollectionPolicy,mayViewCounts:boolean,evidenceColumns?:Awaited<ReturnType<typeof routerEvidenceColumns>>,env?:CollectorTelemetryEnv):Promise<RouterCardData>{
   const {policy,legacy}=source;
@@ -141,6 +141,6 @@ export async function readRouterCard(db:D1Database,tenant:string,id:number,sourc
       }
     }
   }
-  const online=Object.values(states).includes("Active")||heartbeatFresh(telemetry?.seen)?true:seen||Object.values(states).includes("Offline")?false:null;
+  const online=routerOverallOnline(states,heartbeatFresh(telemetry?.seen));
   return {states,online,seen:policy.metrics.includes("poll")?seen:null,metrics:data,counts,countsBasis};
 }

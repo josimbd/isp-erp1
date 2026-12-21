@@ -1,4 +1,5 @@
 import {transports} from "./mikrotik-workspace";
+import {routerTimestamp} from "./router-card";
 
 export type RouterPingReading={target_key:string;target_label:string|null;latency_ms:number|null;packet_loss:number|null;status:string;observed_at?:string|null};
 export type RouterTrafficReading={rx_bps:number;tx_bps:number;observed_at?:string|null};
@@ -8,7 +9,7 @@ export type RouterActionFeedback={tone:"success"|"error"|"info";title:string;det
 
 export function observationTime(value:string|null|undefined):number|null{
   if(typeof value!=="string"||!value)return null;
-  const ms=Date.parse(value.includes("T")?value:value.replace(" ","T")+"Z");
+  const ms=routerTimestamp(value);
   return Number.isFinite(ms)?ms:null;
 }
 export function observationAge(value:string|null|undefined,now:number|null):string{

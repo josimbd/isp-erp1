@@ -3,7 +3,7 @@
 // synthetic; deterministic milliseconds reproduce settings/response races.
 const assert=require("node:assert/strict"),fs=require("node:fs"),path=require("node:path"),vm=require("node:vm"),ts=require("typescript");
 module.exports=async function connectionEvidenceCases(sql,db,env,tenant){
- const {legacyPolicy}=require("../app/lib/mikrotik-workspace.ts"),{routerConnectionState}=require("../app/lib/router-card.ts");
+ const {legacyPolicy}=require("../app/lib/mikrotik-workspace.ts"),{routerConnectionState,routerOverallOnline,routerTimestamp}=require("../app/lib/router-card.ts");
  const cascade=require("../app/lib/mikrotik-cascade.server.ts"),workspace=require("../app/lib/mikrotik-workspace.server.ts");
  const base=Math.floor(Date.now()/1000)*1000-2000,at=milliseconds=>new Date(base+milliseconds).toISOString();
  let clock=base+600,onRead=()=>{};
@@ -30,6 +30,13 @@ module.exports=async function connectionEvidenceCases(sql,db,env,tenant){
  const request=()=>action({request:new Request("https://fixture.invalid/api/mikrotik/workspace",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({op:"test",router_id:1})}),context:{cloudflare:{env}}});
  const health=mode=>sql.prepare("SELECT checked_at,status FROM mikrotik_sync_health WHERE tenant_id=? AND router_id=1 AND mode=?").get(tenant,mode);
  const state=(observation,boundary=at(500))=>routerConnectionState([observation],{notBefore:boundary,now:base+1000}).status;
+ assert.equal(routerTimestamp("2026-01-01T12:34:56"),routerTimestamp("2026-01-01T12:34:56Z"),"Legacy timezone-less ISO timestamp is UTC");
+ assert.equal(routerConnectionState([{at:at(600),verified:false}],{now:base+301000}).status,"Standby","An expired failure is not current Offline evidence");
+ assert.equal(routerConnectionState([{at:at(600),verified:true}],{now:base+301000}).status,"Standby","An expired success is not current Online evidence");
+ assert.equal(routerOverallOnline({api:"Standby",outbound_agent:"Offline"}),null,"An unknown direct path must not be conflated with an offline agent");
+ assert.equal(routerOverallOnline({api:"Active",outbound_agent:"Offline"}),true,"An authenticated API receipt independently certifies the router");
+ assert.equal(routerOverallOnline({api_ssl:"Offline",direct_rest:"Offline"}),false);
+ assert.equal(routerOverallOnline({},false),null);
  for(const mode of ["api","api_ssl","direct_rest"]){
   policy.routes.forEach(route=>route.enabled=route.key===mode);
   clock=base+600;onRead=()=>{clock=Math.max(clock,base+900);};

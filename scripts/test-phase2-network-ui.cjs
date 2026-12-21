@@ -14,6 +14,10 @@ assert.equal(display.trafficSeries({traffic:{rx_bps:3,tx_bps:0}}).length,0,"A mi
 const zero=render(h(RouterTelemetryPanel,{data:{traffic:{rx_bps:0,tx_bps:0,observed_at:readings.traffic.observed_at},history:[],pings:[]}}));
 assert.equal((zero.match(/0 bps/g)||[]).length,2,"Real zero is displayed, distinct from missing data");
 const telemetry=render(h(RouterTelemetryPanel,{data:readings}));assert.match(telemetry,/Measured receive and transmit traffic from 12 observations/);assert.match(telemetry,/248\.64 Mbps/);assert.match(telemetry,/Fixture Upstream/);
+const missed=render(h(RouterTelemetryPanel,{graph:false,data:{pings:[{target_key:"fixture",target_label:"Fixture target",latency_ms:null,packet_loss:null,status:"unknown",observed_at:null}]}}));
+assert.match(missed,/Not measured/);assert.match(missed,/API connection latency is not ping/);
+const lost=render(h(RouterTelemetryPanel,{graph:false,data:{pings:[{target_key:"fixture",target_label:"Fixture target",latency_ms:null,packet_loss:100,status:"offline",observed_at:"2026-12-01T15:24:50Z"}]}}));
+assert.match(lost,/No reply/);assert.match(lost,/100% loss/);assert.match(lost,/2026-12-01 15:24:50 UTC/);assert.match(lost,/Router-reported ICMP sample/);
 const longTarget="speedtest.cache.fixture.example.invalid";
 const longPing=render(h(RouterTelemetryPanel,{graph:false,data:{pings:[{...readings.pings[0],target_label:longTarget}]}}));
 assert(longPing.includes("<span>"+longTarget+"</span>"),"The full configured Ping target remains visible text");

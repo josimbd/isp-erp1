@@ -109,10 +109,13 @@ export function RouterTrafficPreview({id,scope,data,failed=false,ping=true,graph
 
 function PingReading({reading}:{reading:RouterPingReading}){
   const available=reading.latency_ms!==null,loss=reading.packet_loss;
+  const recorded=observationTime(reading.observed_at)!==null;
+  const explanation=recorded?"Router-reported ICMP sample": "No recent ICMP sample; API connection latency is not ping.";
   const status=loss!==null&&loss>=100?"error":loss!==null&&loss>0?"warning":available?"success":"unknown";
-  return <li data-health={status} title={(reading.target_label||reading.target_key)+" · "+reading.status+(loss===null?"":" · "+loss+"% packet loss")}>
-    <span>{reading.target_label||reading.target_key}</span><strong>{available?reading.latency_ms!.toLocaleString(undefined,{maximumFractionDigits:2})+" ms":"—"}</strong>
+  return <li data-health={status} title={(reading.target_label||reading.target_key)+" · "+reading.status+(loss===null?"":" · "+loss+"% packet loss")+" · "+explanation}>
+    <span>{reading.target_label||reading.target_key}</span><strong>{available?reading.latency_ms!.toLocaleString(undefined,{maximumFractionDigits:2})+" ms":recorded&&loss===100?"No reply":"Not measured"}</strong>
     {loss!==null&&loss>0&&<small>{loss}% loss</small>}
+    {recorded&&<small className="router-ping-source-time" title={explanation}><time dateTime={new Date(observationTime(reading.observed_at)!).toISOString()}>{new Date(observationTime(reading.observed_at)!).toISOString().replace("T"," ").replace(/\.\d+Z$/," UTC")}</time></small>}
   </li>;
 }
 
@@ -135,7 +138,7 @@ export function RouterTelemetryPanel({data,failed=false,ping=true,graph=true,tra
       </svg>:<div className="router-chart-empty">{failed?"Traffic readings unavailable.":data?.traffic?"Waiting for another measured sample.":data?"Waiting for a recent traffic report.":"Loading traffic readings…"}</div>}
       <div className="router-sample-meta"><span>{stale?"Last measured sample":stamp!==null?"Measured sample":"Source timestamp unavailable"}</span>{stamp!==null&&<RouterObservationAge at={traffic?.observed_at}/>}</div>
     </>}
-    {ping&&<div className="router-ping-readings" data-menu-key="network.router.ping-readings"><h4>Ping &amp; packet loss</h4>{data?.pings?.length?<ul>{data.pings.map(reading=><PingReading key={reading.target_key} reading={reading}/>)}</ul>:<p role="status">{failed?"Ping readings unavailable.":data?"No enabled ping targets reported.":"Loading ping readings…"}</p>}</div>}
+    {ping&&<div className="router-ping-readings" data-menu-key="network.router.ping-readings"><h4>Ping &amp; packet loss</h4>{data?.pings?.length?<ul>{data.pings.map(reading=><PingReading key={reading.target_key} reading={reading}/>)}</ul>:<p role="status">{failed?"Ping readings unavailable.":data?"Not measured: no enabled target or recent ICMP sample.":"Loading ping readings…"}</p>}</div>}
   </section>;
 }
 
@@ -151,6 +154,6 @@ export function RouterPingSummary({routers}:{routers:{id:number;name:string;read
   if(!targets.size)return null;
   return <section className="router-ping-summary" aria-label="Multi-target ping summary" data-section-key="network.ping.summary"><div><span className="router-eyebrow">Network pulse</span><h2>Multi-target ping</h2><small>From the routers in this view</small></div><ul>{[...targets].map(([key,target])=>{
     const low=Math.min(...target.values),high=Math.max(...target.values),format=(v:number)=>v.toLocaleString(undefined,{maximumFractionDigits:1});
-    return <li key={key} data-health={target.loss===100?"error":(target.loss??0)>0?"warning":target.values.length?"success":"unknown"} title={target.names.join(", ")}><span>{target.label}</span><strong>{target.values.length?(low===high?format(low):format(low)+"–"+format(high))+" ms":"—"}</strong><small>{target.values.length}/{target.reported} reporting{target.loss!==null&&target.loss>0?" · "+target.loss+"% max loss":""}</small></li>;
+    return <li key={key} data-health={target.loss===100?"error":(target.loss??0)>0?"warning":target.values.length?"success":"unknown"} title={target.names.join(", ")}><span>{target.label}</span><strong>{target.values.length?(low===high?format(low):format(low)+"–"+format(high))+" ms":target.loss===100?"No reply":"Not measured"}</strong><small>{target.values.length}/{target.reported} reporting{target.loss!==null&&target.loss>0?" · "+target.loss+"% max loss":""}</small></li>;
   })}</ul></section>;
 }
