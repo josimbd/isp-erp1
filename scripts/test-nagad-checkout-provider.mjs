@@ -55,3 +55,6 @@ assert.throws(()=>n.nagadCheckoutUrl("https://api.mynagad.com/pay","sandbox"),/N
 await assert.rejects(n.nagadInitialize(c,ip,id,async()=>Response.json({error:"NAGAD_PROXY_DNS"},{status:502})),/NAGAD_PROXY_DNS/);
 assert.throws(()=>n.nagadAmountMinor("10.001"),/NAGAD_INVALID_AMOUNT/);
 console.log("PASS Nagad v3.3 initialize, signed response, complete, verify, mismatch, status, redirect and host rejection (synthetic; no remote provider).");
+await assert.rejects(n.nagadInitialize(c,ip,id,async()=>new Response('<html>secret-token-should-never-appear</html>',{status:200})),e=>e.code==="NAGAD_INVALID_JSON"&&e.diagnostic.includes("HTTP 200")&&e.diagnostic.includes("HTML")&&!e.diagnostic.includes("secret-token"));
+await assert.rejects(n.nagadInitialize(c,ip,id,async()=>new Response('{"statusCode":"00_0000_001","message":"error\ntext","key":"private-secret"}',{status:400})),e=>e.code==="NAGAD_HTTP_400"&&e.diagnostic.includes("00_0000_001")&&!e.diagnostic.includes("private-secret"));
+console.log("PASS Nagad redacted HTML diagnostics, HTTP and provider-code evidence, raw newline recovery.");

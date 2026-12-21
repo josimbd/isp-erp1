@@ -9,6 +9,8 @@ const fields=new Set(["provider","environment","global_id","desired_enabled","ac
 export async function action(args:ActionFunctionArgs){
  const req=args.request,name=args.params.op??"";
  if(["sandbox-history","sandbox-start","sandbox-verify","sandbox-collection-history"].includes(name))return nagadSandboxAction(args.context.cloudflare.env as GlobalEnv,req,name);
+ if(["relay-list","relay-save","relay-test","relay-node-challenge","relay-node-verify"].includes(name))return (await import("../lib/payment-gateway-relay.server")).relayAction(args.context.cloudflare.env as GlobalEnv,req,name);
+ if(name==="nagad-audit")return (await import("../lib/nagad-api-audit.server")).nagadAuditAction(args.context.cloudflare.env as GlobalEnv,req);
  const op=Object.hasOwn(ops,name)?ops[name]:undefined;
  if(!op||req.method!=="POST")return fail("POST required",405);
  if(!isSameOrigin(req))return fail("Same origin required",403);

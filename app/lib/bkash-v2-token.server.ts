@@ -88,7 +88,12 @@ export async function postV2(e:V2Env,tenant:string,op:Operation,payload:Record<s
  let status:number|null=null,evidence:Record<string,unknown>={outcome:"NO_VALID_RESPONSE"};
  const path=op==="query"&&c.mode==="sandbox"&&e.BKASH_V2_QUERY_PATH==="payment/status"?"payment/status":paths[op];
  try{
-  const r=await fetch(c.base+"/"+path,{method:"POST",headers:{Accept:"application/json","Content-Type":"application/json",...headers},body:JSON.stringify(payload),redirect:"manual",signal:controller.signal});
+  const request:RequestInit={method:"POST",headers:{Accept:"application/json","Content-Type":"application/json",...headers},body:JSON.stringify(payload),redirect:"manual",signal:controller.signal};
+  // Preserve the direct transport unless the owner explicitly opts in for
+  // this environment. Preview-only tests never consult production relay data.
+  const relayRow=tenant==="v2-preview-test001"?null:await one<{value:string}>(e,"SELECT value FROM settings WHERE key=?","payment-relay:profiles:"+tenant).catch(error=>{if(error instanceof Error&&/no such table.*settings/i.test(error.message))return null;throw error;});
+  const relayEnabled=relayRow&&JSON.parse(relayRow.value).some((p:{provider:string;environment:string;enabled:boolean})=>p.provider==="bkash"&&p.environment===c.mode&&p.enabled===true);
+  const r=relayEnabled?await (await import("./payment-gateway-relay.server")).gatewayRelayFetch(e,tenant,"bkash",c.mode,c.base+"/"+path,request):await fetch(c.base+"/"+path,request);
   status=r.status;if(status>=300&&status<400)throw new V2Error("GATEWAY_REDIRECT_REJECTED",502);
   const raw=await r.text();
   let parsed:ReturnType<typeof parseGatewayResponse>;

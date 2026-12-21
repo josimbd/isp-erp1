@@ -1,5 +1,5 @@
 import {encryptMerchant,decryptMerchantScoped,type MerchantEnvelope} from "./payment-merchant-vault.server";
-import {normalizedNagadKeys,nagadCredentials,nagadInitialize,nagadOrderId,NagadError,type NagadMode} from "./nagad-checkout-provider.server";
+import {normalizedNagadKeys,nagadCredentials,NagadError,type NagadMode} from "./nagad-checkout-provider.server";
 import type {AuthEnv} from "./auth.server";
 export type ConnectionState={status:"connected"|"not_connected";checkedAt:string;detail:string};
 export type GlobalMerchantDraft={id:string;provider:string;accountName:string;environment:string;createdAt:string;updatedAt?:string;desiredEnabled?:boolean;connection?:ConnectionState;configured?:boolean};
@@ -76,10 +76,9 @@ export async function checkGlobalProfile(env:GlobalEnv,tenant:string,id:string,p
  if(!missing.length&&["nagad","NAGAD_CHECKOUT"].includes(provider)){
   try{
    const c=nagadCredentials(current.values,environment as NagadMode);
-   const route=await (await import("./nagad-proxy.server")).nagadProxyRoute(env,tenant,clientIPv4??"",environment as NagadMode);
-   await nagadInitialize(c,route.ip,nagadOrderId(),route.transport);
+   await (await import("./nagad-api-audit.server")).nagadConnectionCheck(env,tenant,environment as NagadMode,c,clientIPv4??"");
    Object.assign(connection,{status:"connected",detail:"Nagad signed Initialize response verified. No amount submitted and no payment initiated."});
-  }catch(error){connection.detail=error instanceof NagadError?error.code:"NAGAD_CONNECTION_FAILED";}
+  }catch(error){connection.detail=error instanceof NagadError?error.display:"NAGAD_CONNECTION_FAILED";}
  }
  const metadata={...current.metadata,configured:!missing.length,connection};
  // Store the observation separately from the encrypted profile; never rewrite the

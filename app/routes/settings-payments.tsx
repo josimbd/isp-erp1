@@ -1,6 +1,6 @@
 import {NagadSandboxRunner} from "../components/NagadSandboxRunner";
 import {paymentBranchScope,canViewPaymentSettings,canManageMfs} from "../lib/payment-settings-access.server";
-import {nagadCredentials,nagadInitialize,nagadOrderId,NagadError} from "../lib/nagad-checkout-provider.server";
+import {nagadCredentials,NagadError} from "../lib/nagad-checkout-provider.server";
 import {NAGAD_BASE,type NagadMode} from "../lib/nagad-checkout.constants";
 import {parseProviderObject} from "../lib/payment-provider-transport.server";
 import type {V2ConnectionObservation} from "../lib/bkash-v2-vault.server";
@@ -264,14 +264,13 @@ export async function action({context,request,profileForm}:ActionFunctionArgs & 
     if(nagad){
      try{
       const c=nagadCredentials({...credentials,apiBase:row.api_base_url??""},row.environment as NagadMode);
-      const route=await (await import("../lib/nagad-proxy.server")).nagadProxyRoute(runtime,paymentPortalTenant(runtime)??"",request.headers.get("CF-Connecting-IP")??"",row.environment as NagadMode);
-      await nagadInitialize(c,route.ip,nagadOrderId(),route.transport);
+      await (await import("../lib/nagad-api-audit.server")).nagadConnectionCheck(runtime,paymentPortalTenant(runtime)??"",row.environment as NagadMode,c,request.headers.get("CF-Connecting-IP")??"");
       // Only a genuine signed response promotes this exact encrypted merchant.
       const result=await env.DB.prepare("UPDATE payment_merchant_accounts SET status='verified',activation_at_ms=COALESCE(activation_at_ms,?),updated_at=datetime('now') WHERE id=? AND provider=? AND environment=? AND encrypted_credentials=? AND encryption_iv=? AND status IN ('draft','verified') AND (expiry_at_ms IS NULL OR expiry_at_ms>?)").bind(Date.now(),id,row.provider,row.environment,row.encrypted_credentials,row.encryption_iv,Date.now()).run();
       if(result.meta.changes!==1)return response({success:false,error:"Merchant changed or expired during verification"},409);
       await auditReadiness("nagad_signed_initialize_verified");
       return response({success:true,message:"Connected — Nagad signed Initialize verified. No payment charged."});
-     }catch(error){await auditReadiness("nagad_connection_failed");return response({success:false,error:error instanceof NagadError?error.code:"Nagad verification unavailable"},502);}
+     }catch(error){await auditReadiness("nagad_connection_failed");return response({success:false,error:error instanceof NagadError?error.display:"Nagad verification unavailable"},502);}
     }
     await auditReadiness(paybill?"paybill_credentials_present":nagad?"rsa_key_format_valid":"credential_fields_present");
     return response({success:false,error:"Local credential readiness passed; remote provider verification is not configured. Provider connection pending."},503);
