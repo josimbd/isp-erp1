@@ -3,7 +3,31 @@ import type {AuthEnv} from "./auth.server";
 export type ConnectionState={status:"connected"|"not_connected";checkedAt:string;detail:string};
 export type GlobalMerchantDraft={id:string;provider:string;accountName:string;environment:string;createdAt:string;updatedAt?:string;desiredEnabled?:boolean;connection?:ConnectionState;configured?:boolean};
 export const globalPrefix=(tenant:string)=>"payments:global-draft:v1:"+tenant+":";
-type GlobalEnv=AuthEnv & {PAYMENT_CREDENTIAL_ENCRYPTION_KEY?:string};
+export type GlobalEnv=AuthEnv & {PAYMENT_CREDENTIAL_ENCRYPTION_KEY?:string};
+const vaultPrefix=(t:string)=>"payments:global-vault:v2:"+t+":";
+const vaultKey=(t:string,id:string,provider:string,environment:string)=>vaultPrefix(t)+provider+":"+environment+":"+id;
+const modeKey=(t:string,p:string)=>"payments:global-mode:v2:"+t+":"+p;
+type StoredProfile={metadata:GlobalMerchantDraft;box:Pick<MerchantEnvelope,"encrypted_credentials"|"encryption_iv">};
+export async function globalMode(env:GlobalEnv,tenant:string,provider:string){
+ const row=await env.DB.prepare("SELECT value FROM settings WHERE key=?").bind(modeKey(tenant,provider)).first<{value:string}>();
+ if(!row)return null;
+ const value=JSON.parse(row.value) as {environment:string;updatedAt:string};
+ return value.environment==="sandbox"||value.environment==="live"?value:null;
+}
+export async function useGlobalMode(env:GlobalEnv,tenant:string,id:string,provider:string,environment:string,staffId:number){
+ const profile=await loadGlobalProfile(env,tenant,id,provider,environment);
+ if(missingGlobalFields(provider,profile.values).length)throw Error("CREDENTIALS_REQUIRED");
+ const value={environment,updatedAt:new Date().toISOString()};
+ await env.DB.batch([env.DB.prepare("INSERT INTO settings(key,value,updated_at) VALUES(?,?,datetime('now')) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at").bind(modeKey(tenant,provider),JSON.stringify(value)),env.DB.prepare("INSERT INTO erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,after_json) VALUES(?,'payments.global_profile.mode_selected','payments','global_merchant_profile',?,?)").bind(staffId,id,JSON.stringify({provider,environment,activation:false}))]);
+ return value;
+}
+export async function listGlobalProfiles(env:GlobalEnv,tenant:string){
+ const [saved,legacy]=await Promise.all([env.DB.prepare("SELECT value FROM settings WHERE substr(key,1,?)=? ORDER BY updated_at DESC LIMIT 250").bind(vaultPrefix(tenant).length,vaultPrefix(tenant)).all<{value:string}>(),env.CACHE.list<GlobalMerchantDraft>({prefix:globalPrefix(tenant),limit:100}).catch(()=>({keys:[] as {metadata?:GlobalMerchantDraft}[]}))]);
+ const rows=new Map<string,GlobalMerchantDraft>();
+ for(const k of legacy.keys)if(k.metadata)rows.set(k.metadata.id,k.metadata);
+ for(const r of saved.results){const m=(JSON.parse(r.value) as StoredProfile).metadata;if(m?.id)rows.set(m.id,m);}
+ return [...rows.values()];
+}
 const scope=(t:string,m:GlobalMerchantDraft)=>["global-draft",t,m.id,m.provider,m.environment,m.accountName];
 export function requiredGlobalFields(provider:string):string[]{
  if(["bkash","BKASH_TOKENIZED_CHECKOUT"].includes(provider))return ["apiUsername","apiPassword","apiKey","apiSecret"];
@@ -18,12 +42,13 @@ export function requiredGlobalFields(provider:string):string[]{
 export function missingGlobalFields(provider:string,values:Record<string,string>){return requiredGlobalFields(provider).filter(k=>!values[k]?.trim());}
 export async function loadGlobalProfile(env:GlobalEnv,tenant:string,id:string,provider:string,environment:string){
  if(!/^[a-f0-9-]{36}$/.test(id))throw Error("Invalid saved profile");
- const key=globalPrefix(tenant)+id;
- const row=await env.CACHE.getWithMetadata<GlobalMerchantDraft>(key);
- const m=row.metadata;
- if(!m||!row.value||m.id!==id||m.provider!==provider||m.environment!==environment)throw Error("Saved profile unavailable");
+ const key=vaultKey(tenant,id,provider,environment);
+ const saved=await env.DB.prepare("SELECT value FROM settings WHERE key=?").bind(key).first<{value:string}>();
+ let m:GlobalMerchantDraft|undefined,box:StoredProfile["box"]|undefined;
+ if(saved){const row=JSON.parse(saved.value) as StoredProfile;m=row.metadata;box=row.box;}
+ else{const row=await env.CACHE.getWithMetadata<GlobalMerchantDraft>(globalPrefix(tenant)+id);m=row.metadata??undefined;box=row.value?JSON.parse(row.value):undefined;}
+ if(!m||!box||m.id!==id||m.provider!==provider||m.environment!==environment)throw Error("Saved profile unavailable");
  const secret=env.PAYMENT_CREDENTIAL_ENCRYPTION_KEY;if(!secret)throw Error("Vault unavailable");
- const box=JSON.parse(row.value) as Pick<MerchantEnvelope,"encrypted_credentials"|"encryption_iv">;
  return {metadata:m,values:await decryptMerchantScoped(box,secret,scope(tenant,m)),box,key};
 }
 export async function saveGlobalProfile(env:GlobalEnv,tenant:string,input:{id:string;provider:string;environment:string;accountName:string;desiredEnabled:boolean;values:Record<string,string>},staffId:number){
@@ -35,8 +60,9 @@ export async function saveGlobalProfile(env:GlobalEnv,tenant:string,input:{id:st
  const metadata:GlobalMerchantDraft={id:previous?.metadata.id??crypto.randomUUID(),provider:input.provider,environment:input.environment,accountName:input.accountName,createdAt:previous?.metadata.createdAt??now,updatedAt:now,desiredEnabled:input.desiredEnabled,configured:true};
  const encrypted=await encryptMerchant(values,secret,scope(tenant,metadata));
  // Explicit save only, no merchant activation, scope, settlement or proxy mutation.
- await env.CACHE.put(globalPrefix(tenant)+metadata.id,JSON.stringify(encrypted),{metadata});
- await env.DB.prepare("INSERT INTO erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,after_json) VALUES(?,'payments.global_profile.saved','payments','global_merchant_profile',?,?)").bind(staffId,metadata.id,JSON.stringify({provider:metadata.provider,environment:metadata.environment,desiredEnabled:metadata.desiredEnabled})).run();
+ await env.DB.batch([env.DB.prepare("INSERT INTO settings(key,value,updated_at) VALUES(?,?,datetime('now')) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at").bind(vaultKey(tenant,metadata.id,metadata.provider,metadata.environment),JSON.stringify({metadata,box:encrypted})),env.DB.prepare("INSERT INTO erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,after_json) VALUES(?,'payments.global_profile.saved','payments','global_merchant_profile',?,?)").bind(staffId,metadata.id,JSON.stringify({provider:metadata.provider,environment:metadata.environment,desiredEnabled:metadata.desiredEnabled}))]);
+ const saved=await loadGlobalProfile(env,tenant,metadata.id,metadata.provider,metadata.environment);
+ if(saved.metadata.updatedAt!==now||JSON.stringify(saved.values)!==JSON.stringify(values))throw Error("Profile save not confirmed");
  return metadata;
 }
 export async function checkGlobalProfile(env:GlobalEnv,tenant:string,id:string,provider:string,environment:string,staffId:number){
