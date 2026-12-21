@@ -16,7 +16,12 @@ const deny=()=>{throw Error("Commercial payment fell through to ISP engine")};
 const policy=load("app/lib/payment-tenant-policy.server.ts");
 const verifier=load("app/lib/payment-provider-verification.server.ts");
 const vault=load("app/lib/payment-merchant-vault.server.ts");
-const engine=load("app/lib/payment-settlement.server.ts",{"./payment-tenant-policy.server":policy,"./auth.server":{hasPermission:deny},"./customer-connection.server":{linkedCustomerRouter:deny},"./payment-settlement.constants":load("app/lib/payment-settlement.constants.ts")});
+// Keep the strict isolated compiler aligned with settlement's real policy dependencies.
+const transport=load("app/lib/payment-provider-transport.server.ts");
+const token=load("app/lib/bkash-v2-token.server.ts",{"./payment-provider-transport.server.ts":transport});
+const erpTestPolicy=load("app/lib/bkash-v2-erp-test-policy.server.ts",{"./bkash-v2-token.server":token,"./payment-tenant-policy.server":policy});
+const stagePolicy=load("app/lib/bkash-v2-stage-policy.server.ts",{"./bkash-v2-token.server":token});
+const engine=load("app/lib/payment-settlement.server.ts",{"./bkash-v2-erp-test-policy.server":erpTestPolicy,"./bkash-v2-stage-policy.server":stagePolicy,"./payment-tenant-policy.server":policy,"./auth.server":{hasPermission:deny},"./customer-connection.server":{linkedCustomerRouter:deny},"./payment-settlement.constants":load("app/lib/payment-settlement.constants.ts")});
 const limited={...engine,resolvePaybillOutstandingInvoices:deny,resolvePaybillCustomerCode:deny,getPaymentSettlementScope:deny};
 const adapter=load("app/lib/saas-paybill.server.ts",{"./payment-settlement.server":limited});
 const common={"../lib/payment-tenant-policy.server":policy,"../lib/payment-merchant-vault.server":vault,"../lib/payment-settlement.server":limited,"../lib/saas-paybill.server":adapter};
