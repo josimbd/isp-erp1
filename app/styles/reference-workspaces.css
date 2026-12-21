@@ -13,16 +13,16 @@
 @layer staff-list-headings {
  @media screen {
   :is(.j-shell[data-jupiter-brand],.monitor-shell) {
-   --billing-reference-header-paper:#1e293b;
-   --billing-reference-header-ink:#fff;
-   --staff-column-rule:#435065;
-   --staff-column-edge:#26b9d1;
+   --billing-reference-header-paper:color-mix(in srgb,var(--color-primary,#0088cc) 5%,var(--bg-surface,#fff));
+   --billing-reference-header-ink:var(--color-text-main,#1e293b);
+   --staff-column-rule:var(--surface-border,#dbe5ee);
+   --staff-column-edge:var(--surface-border,#cbd5e1);
   }
   :is(.j-shell[data-jupiter-brand],.monitor-shell)[data-theme="dark"] {
-   --billing-reference-header-paper:#86d2e5;
-   --billing-reference-header-ink:#0a2236;
-   --staff-column-rule:#60adbf;
-   --staff-column-edge:#2ca1bc;
+   --billing-reference-header-paper:#27364a;
+   --billing-reference-header-ink:#e2e8f0;
+   --staff-column-rule:#42536a;
+   --staff-column-edge:#42536a;
   }
   :is(.j-shell[data-jupiter-brand],.monitor-shell) table:not(.quick-collect-dialog *, .jos-invoice *, .pg-page *) > thead {
    &, & > tr, & > tr > :is(th,td) {

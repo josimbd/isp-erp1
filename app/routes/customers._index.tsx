@@ -547,7 +547,7 @@ const { allowedSort, preferenceOwner, listView, data, search, status, inactivePe
           {statusChoices.map(option=><option key={option.value} value={option.value}>{option.label||option.value}</option>)}
         </select>}
         
-        <ListColumns list="clients" view={listView}/></BillingReferenceFilterControls></nav>
+        <ListColumns list="clients" view={listView} owner={preferenceOwner}/></BillingReferenceFilterControls></nav>
       <div className="client-workspace-context">
         <span>{t("Matching clients")}: <strong>{total.toLocaleString("en-BD")}</strong>{activeFilters.length>0&&<> · {activeFilters.length} {t("filters")}</>}</span>
         {canFilterConnection&&<Link data-menu-key="client-summary-unknown" to={directoryPath+"?connection_status=unknown"} title={t("Unverified or stale")}>{t("Unknown / Stale Clients")}: {stats.presence.available?stats.presence.unknown?.toLocaleString("en-BD")||"—":"—"}</Link>}

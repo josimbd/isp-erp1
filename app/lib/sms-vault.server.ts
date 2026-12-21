@@ -129,7 +129,7 @@ function smsProviderAccepted(provider:SmsGatewayProvider,value:unknown):boolean{
  * The trusted caller owns recipient authorization and idempotency.
  */
 export async function sendSmsViaVault(ctx:SmsVaultContext,provider:SmsGatewayProvider,phone:string,message:string,notificationId?:string):Promise<SmsResult>{
-  if(!await isSmsModuleEnabled(ctx.db))return SMS_DISABLED_RESULT;
+  if(!await isSmsModuleEnabled(ctx.db)||!await smsGatewayEnabled(ctx,provider))return SMS_DISABLED_RESULT;
   let to=String(phone||"").replace(/\D/g,"");
   if(/^01[3-9]\d{8}$/.test(to))to="88"+to;
   if(!/^[1-9]\d{7,14}$/.test(to)||!message.trim()||message.length>640)return {success:false,error:"Invalid SMS recipient or message"};
@@ -141,7 +141,7 @@ export async function sendSmsViaVault(ctx:SmsVaultContext,provider:SmsGatewayPro
       if(!/^[a-zA-Z0-9._:-]{1,128}$/.test(notificationId))return {success:false,error:"Invalid notification identity"};
       request.init.headers.set("Idempotency-Key",notificationId);
     }
-    if(!await isSmsModuleEnabled(ctx.db))return SMS_DISABLED_RESULT;
+    if(!await isSmsModuleEnabled(ctx.db)||!await smsGatewayEnabled(ctx,provider))return SMS_DISABLED_RESULT;
     const response=await fetch(request.url.href,request.init);
     if(!response.ok)return {success:false,error:"Gateway HTTP "+response.status};
     const data:unknown=await response.json();
@@ -166,3 +166,29 @@ export async function revealSmsGatewayCredentials(
   return credentials;
 }
 
+
+/** Absence preserves previously configured gateways; explicit OFF blocks all
+ * selected-gateway sends, without modifying the encrypted credential envelope. */
+export async function smsGatewayEnabled(ctx:SmsVaultContext,provider:SmsGatewayProvider){
+ const row=await ctx.db.prepare("SELECT value FROM settings WHERE key=?").bind(smsVaultKey(ctx,provider)+":enabled").first<{value:string}>();
+ return row===null||row.value==="1";
+}
+export async function setSmsGatewayEnabled(ctx:SmsVaultContext,provider:SmsGatewayProvider,enabled:boolean,staffId:number){
+ if(enabled){approvedSmsEndpoint(ctx,provider);if(!await smsGatewayConfigured(ctx,provider))throw new Error("Gateway not configured");}
+ await ctx.db.batch([
+ ctx.db.prepare("INSERT INTO settings(key,value,updated_at) VALUES(?,?,datetime('now')) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at").bind(smsVaultKey(ctx,provider)+":enabled",enabled?"1":"0"),
+ ctx.db.prepare("INSERT INTO system_logs(level,category,message,staff_id) VALUES('info','sms-settings',?,?)").bind(JSON.stringify({action:"gateway_switch",provider,enabled}),staffId)
+ ]);
+}
+/** The caller has reauthenticated. Blank fields retain existing values;
+ * the URL must match the independently approved provider destination. */
+export async function updateSmsGatewayCredentials(ctx:SmsVaultContext,provider:SmsGatewayProvider,patch:SmsGatewayCredentials,endpoint:string,staffId:number){
+ const approved=approvedSmsEndpoint(ctx,provider);
+ if(endpoint&&new URL(endpoint).href!==approved.href)throw new Error("Endpoint not approved");
+ const previous=await smsGatewayConfigured(ctx,provider)?await openSmsGatewayCredentials(ctx,provider):{};
+ const credentials={...previous,...patch};
+ validateSmsCredentials(credentials);
+ // Validate the actual adapter contract without contacting the provider.
+ makeSmsGatewayRequest(ctx,provider,credentials,"8801000000000","configuration check");
+ await saveSmsGatewayCredentials(ctx,provider,credentials,staffId);
+}

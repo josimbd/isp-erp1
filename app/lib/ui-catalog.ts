@@ -62,7 +62,7 @@ for(const [path,name] of contextualLinks) allRoutes.set(routeKey(path),{path,nam
 export const destinations=Object.fromEntries(allRoutes);
 function seedMenu(){
   const categoryIcons:Record<string,string>={
-    "/":"home","/payments":"money","/customers":"people","/billing/list":"money","/modules/hr-payroll":"people",
+    "/":"home","/payments":"money","/modules/sms":"support","/customers":"people","/billing/list":"money","/modules/hr-payroll":"people",
     "/network":"network","/branches":"network","/support":"support","/modules/bandwidth-buy":"chart",
     "/modules/inventory":"menu","/modules/accounting":"money","/modules/reports":"chart","/modules/settings":"settings"
   };

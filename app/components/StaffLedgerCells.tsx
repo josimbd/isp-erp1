@@ -32,10 +32,19 @@ export function StaffLedgerProvider({list,owner,view,fields,children,showPresenc
  for(const key of networkFields||[])sources.push({key,label:t(ledgerNetworkLabels[key]),field:"c"+(list==="billing"?18:19)});
  const [params,setParams]=useSearchParams();
  const wanted=[...new Set(Object.entries(groups).filter(([dst])=>sources.some(s=>s.key===dst)).flatMap(([,keys])=>keys).filter(k=>networkFields?.includes(k as NetworkField)))].sort().join(",");
- useEffect(()=>{if(!storage||!owner||storage!=="jupiter.ledger-groups.v1."+location.host+"."+encodeURIComponent(owner)+"."+list||(params.get("ledger_info")||"")===wanted)return;const q=new URLSearchParams(params);if(wanted)q.set("ledger_info",wanted);else q.delete("ledger_info");setParams(q,{replace:true,preventScrollReset:true})},[storage,owner,list,params,setParams,wanted]);
+ useEffect(()=>{if(!storage||!owner||storage!=="jupiter.ledger-groups.v2."+location.host+"."+encodeURIComponent(owner)+".shared"||(params.get("ledger_info")||"")===wanted)return;const q=new URLSearchParams(params);if(wanted)q.set("ledger_info",wanted);else q.delete("ledger_info");setParams(q,{replace:true,preventScrollReset:true})},[storage,owner,list,params,setParams,wanted]);
  const valid=(v:unknown):Combined=>{if(!v||typeof v!=="object")return {};const pairs:Combined={};for(const [dst,src] of Object.entries(v)){if(!ledgerColumns.some(c=>c[0]===dst)||!Array.isArray(src))continue;pairs[dst]=[...new Set(src.filter((k):k is string=>typeof k==="string"&&k!==dst&&([...ledgerColumns,...extras].some(c=>c[0]===k)||Object.hasOwn(ledgerNetworkLabels,k))))];}return pairs};
- useEffect(()=>{const k=owner?"jupiter.ledger-groups.v1."+location.host+"."+encodeURIComponent(owner)+"."+list:"";let saved:Combined={};try{if(k)saved=valid(JSON.parse(localStorage.getItem(k)||"{}"))}catch{}setStorage(k);setGroups(saved)},[list,owner]);
- const update=(value:Combined)=>{const next=valid(value);setGroups(next);try{if(storage)localStorage.setItem(storage,JSON.stringify(next))}catch{}};
+ useEffect(()=>{const k=owner?"jupiter.ledger-groups.v2."+location.host+"."+encodeURIComponent(owner)+".shared":"";let saved:Combined={};try{if(k){
+    const old="jupiter.ledger-groups.v1."+location.host+"."+encodeURIComponent(owner||"")+".";
+    if(!localStorage.getItem(k))localStorage.setItem(k,JSON.stringify(valid(JSON.parse(localStorage.getItem(old+"monitoring")||"{}"))));
+    saved=valid(JSON.parse(localStorage.getItem(k)||"{}"));
+    for(const name of ["clients","billing","monitoring"])localStorage.removeItem(old+name);
+   }}catch{}setStorage(k);setGroups(saved);
+   const sync=()=>{try{if(k)setGroups(valid(JSON.parse(localStorage.getItem(k)||"{}")))}catch{}};
+   const changed=(e:StorageEvent)=>{if(e.key===k)sync();};
+   window.addEventListener("storage",changed);window.addEventListener("jupiter-shared-ledger-groups",sync);
+   return()=>{window.removeEventListener("storage",changed);window.removeEventListener("jupiter-shared-ledger-groups",sync);};},[list,owner]);
+ const update=(value:Combined)=>{const next=valid(value);setGroups(next);try{if(storage){localStorage.setItem(storage,JSON.stringify(next));window.dispatchEvent(new Event("jupiter-shared-ledger-groups"));}}catch{}};
  const active=useRef<number|null>(null),[pending,setPending]=useState<number|null>(null),[failed,setFailed]=useState<number|null>(null);
  const visible=showPresence&&sources.some(s=>s.key==="presence" );
  const read=async(id:number)=>{

@@ -203,6 +203,7 @@ sqlite.exec("SAVEPOINT ledger_sort_sample");
 try{
  const values=[1200,630,100,500,1500,20,900,75,700,1000,500,2200,10];
  for(const [i,fee] of values.entries())sqlite.prepare("INSERT INTO customers(id,name,client_code,phone,status,billing_status,assigned_to,package_id,box_id,mikrotik_router_id,monthly_bill,created_at) SELECT ?,?,?,phone,status,billing_status,assigned_to,package_id,box_id,mikrotik_router_id,?,created_at FROM customers WHERE id=1").run(15000+i,"Fixture Grid Sort "+i,"GRID-"+i,fee);
+ for(const [i,fee] of values.entries())sqlite.prepare("INSERT INTO invoices(id,customer_id,amount,status,billing_period,issue_date) VALUES(?,?,?,'unpaid',?,?)").run(15000+i,15000+i,fee,period,period+"-01");
  for(const dir of ["asc","desc"]){const q="?q=Fixture%20Grid%20Sort&sort=monthly&dir="+dir+"&limit=10&page=";const a=await call(q+"1"),b=await call(q+"2");assert.equal(a.total,values.length);assert.deepEqual([...a.rows,...b.rows].map(c=>c.monthly_bill),[...values].sort((x,y)=>dir==="asc"?x-y:y-x),"Numeric monthly bill order spans pages, with repeated values");}
 }finally{sqlite.exec("ROLLBACK TO ledger_sort_sample; RELEASE ledger_sort_sample")}
 const periodView=await call();
@@ -225,7 +226,7 @@ assert.deepEqual(sortedIds((await call('?payment_method=bkash')).rows),[3],'Pend
 assert.deepEqual(sortedIds((await call('?payment_method=bank')).rows),[12],'Bank includes the supported bank_transfer ledger value');
 const oldPeriod=await call('?period=2000-01&payment_status=due');
 assert.deepEqual(sortedIds(oldPeriod.rows),[1]);assert.equal(oldPeriod.periodSummary.total_bills,1);assert.equal(oldPeriod.periodSummary.due,445);assert.equal(oldPeriod.periodSummary.collected,50);
-const noBills=await call('?period=2099-12');assert.equal(noBills.periodSummary.total_bills,0);assert.ok(noBills.rows.every(row=>row.period_payment_status==='no-invoice'));
+const noBills=await call('?period=2099-12');assert.equal(noBills.periodSummary.total_bills,0);assert.equal(noBills.rows.length,0,'No billed customers in a month without invoices');
 principal=actor(100,['billing.view','payments.view']);
 const withReceipt=await call();assert.equal(withReceipt.rows.find(row=>row.id===3).period_receipt_payment_id,3);
 assert.ok(periodView.rows.every(row=>!("pending_collection_count" in row)));
@@ -267,8 +268,8 @@ assert.equal(edgeMonth.rows.find(row=>row.id===3).period_payment_status,'paid','
 assert.equal(edgeMonth.rows.find(row=>row.id===9).period_payment_status,'unpaid','Pending amount does not settle the invoice');
 assert.deepEqual(sortedIds((await call('?period=2099-11&payment_status=paid')).rows),[1,3]);
 assert.deepEqual(sortedIds((await call('?period=2099-11&payment_status=billed')).rows),[1,3,9]);
-assert.deepEqual(sortedIds((await call('?period=2099-11&payment_status=no-invoice')).rows),north.filter(id=>![1,3,9].includes(id)));
-assert.ok(edgeMonth.rows.every(row=>(row.period_payment_status==='no-invoice')===(row.period_invoice_count===0)));
+assert.deepEqual(sortedIds((await call('?period=2099-11&payment_status=no-invoice')).rows),[],'No invoice is an informational summary, not a Billing List row');
+assert.deepEqual(sortedIds(edgeMonth.rows),[1,3,9]);
 assert.equal(edgeMonth.periodSummary.paid_clients+edgeMonth.periodSummary.unpaid_clients+edgeMonth.periodSummary.partial_clients+edgeMonth.periodSummary.no_invoice_clients,north.length);
 sqlite.exec('DELETE FROM payments WHERE id IN (902,903); DELETE FROM invoices WHERE id IN (901,902,903);');
 console.log('PASS V4 Billing month: invoice-period balances/receipts, real status counts, completed-method filters, later settlement, receipt authorization and column alias redaction.');
@@ -610,11 +611,13 @@ console.log('PASS actual Billing header: primary actions, real export formats, o
 
 pageData={...noBills,listView:headerView,rows:noBills.rows.filter(row=>row.id===1)};
 const noInvoiceHtml=renderToStaticMarkup(React.createElement(pageExports.default));
-assert.match(noInvoiceHtml,/All clients <b>6<\/b>/);
+assert.match(noInvoiceHtml,/Billed clients <b>0<\/b>/);
 assert.match(noInvoiceHtml,/data-menu-key="billing-billed-month"[^>]*>Billed this month <b>0<\/b>/);
 assert.match(noInvoiceHtml,/data-menu-key="billing-no-invoice"[^>]*>No Invoice <b>6<\/b>/);
-assert.match(noInvoiceHtml,/<span title="No invoice for Dec 2099" class="bl-payment-line is-unbilled">No Invoice<\/span>/,'Compact row label keeps the exact selected-month context');
-assert.match(noInvoiceHtml,/<small class="bl-package-charge" data-list-col="c11" title="Monthly package charge" aria-label="Monthly package charge: ৳1,001">Package: ৳1,001<\/small>/,'Configured charge stays distinct and accessible without repeating a long label in every row');
+assert.doesNotMatch(noInvoiceHtml,/data-client-id=/,"No rows when there are no bills");
+pageData={...periodView,listView:headerView,rows:periodView.rows.filter(row=>row.id===1).map(row=>({...row,period_payment_status:"no-invoice",period_invoice_count:0}))};
+const billedHtml=renderToStaticMarkup(React.createElement(pageExports.default));
+assert.match(billedHtml,/<small class="bl-package-charge" data-list-col="c11" title="Monthly package charge" aria-label="Monthly package charge: ৳1,001">Package: ৳1,001<\/small>/,'Configured charge stays distinct and accessible without repeating a long label in every row');
 pageData={...pageData,listView:{...headerView,items:headerView.items.filter(item=>item.id!=='c11')}};
 assert.doesNotMatch(renderToStaticMarkup(React.createElement(pageExports.default)),/<small class="bl-package-charge"/,'A denied Monthly Bill field cannot reappear under the payment group');
 pageData={...pageData,canFilterPayment:false};

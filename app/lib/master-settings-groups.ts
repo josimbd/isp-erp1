@@ -32,12 +32,12 @@ export const masterGroupTargets:Readonly<Record<MasterGroupId,readonly string[]>
  billing:["/settings/payments","/settings/payments/bkash-paybill-v14","/settings/payments#nagad","/settings/payments?tab=mfs","/billing/payment-settlements","/settings/invoice-brand","/settings/billing-grace","/settings/automatic-activity","/finance/reseller-wallets","/finance/journal"],
  server:["/settings/network-connectors","/network/collector/ubuntu","/storage-governance","/btrc/settings","/backup-settings","/settings/disaster-recovery"],
  network:["/settings/upstream-failover","/network/collector","/configuration/zone","/configuration/sub-zone","/configuration/box","/configuration/district","/configuration/upazila","/configuration/package","/configuration/protocol-type","/configuration/connection-type","/configuration/client-type","/configuration/billing-status","/network/ip-management"],
- notifications:["/modules/sms","/settings/sms-management","/settings/list-layout/clients","/settings/list-layout/billing","/settings/master#report-export-controls"],
+ notifications:["/settings/list-layout/clients","/settings/list-layout/billing","/settings/master#report-export-controls"],
  staff:["/staff-permissions","/settings/attendance-shifts","/security-geofence","/settings/master#login-location","/security-activity","/field/tasks","/settings/customizer?tab=menu","/settings/nocode-studio?tab=menu","/settings/nocode-studio?tab=card","/settings/nocode-studio?tab=inspect","/settings/nocode-studio?tab=field","/modules/settings#appearance-display","/settings/nocode-studio?tab=theme","/settings/nocode-studio?tab=text","/settings/nocode-studio"],
 };
 export function groupMasterRows<T extends {href:string}>(rows:readonly T[]){
  const byHref=new Map<string,T>();
- for(const row of rows)if(!isMobileSettingsLink(row.href)&&!byHref.has(row.href))byHref.set(row.href,row);
+ for(const row of rows)if(!isMobileSettingsLink(row.href)&&!["/modules/sms","/settings/sms-management"].includes(row.href.split(/[?#]/,1)[0])&&!byHref.has(row.href))byHref.set(row.href,row);
  if(byHref.has("/settings"))byHref.delete("/modules/settings");
  const known=new Set(Object.values(masterGroupTargets).flat());
  return masterGroups.map(group=>({...group,rows:[

@@ -63,7 +63,7 @@ export async function notifyPaymentConfirm(db: D1Database, name: string, phone: 
 
 // Client-safe provider identifiers; a preset is not evidence of provider acceptance.
 export const SMS_GATEWAY_PRESETS = {
-  ssl_wireless:"relay", bulksmsbd:"relay", greenweb:"relay", elitbuzz:"relay",
+  ssl_wireless:"relay", bulksmsbd:"relay", greenweb:"relay", elitbuzz:"relay", robi_mreach:"relay", grameenphone:"relay", banglalink:"relay",
   mimsms:"relay", alpha_sms:"relay", adn_digital:"relay", custom_bd_http:"relay",
   twilio:"twilio", vonage:"vonage", infobip:"infobip", meta_whatsapp_cloud:"meta",
   whatsapp_qr_api:"relay", telegram_bot:"telegram", viber:"viber", android_sim_gateway:"relay"
@@ -112,4 +112,15 @@ export function renderSmsTemplate(template:string,variables:Readonly<Record<stri
     }
   }
   return {message,characterCount:Array.from(message).length,encoding:gsm?"GSM-7":"UCS-2",encodedUnits,parts};
+}
+
+export const SMS_EVENT_TEMPLATES = ["new_connection","monthly_bill","due_reminder","payment_confirmation","auto_expire","ticket_update"] as const;
+export type SmsEventTemplate=typeof SMS_EVENT_TEMPLATES[number];
+export type SmsTemplateSetting={enabled:boolean;language:"bn"|"en";bn:string;en:string};
+export async function readSmsEventTemplate(db:D1Database,event:SmsEventTemplate):Promise<SmsTemplateSetting|null>{
+ const row=await db.prepare("SELECT value FROM settings WHERE key=?").bind("sms_event_template:"+event).first<{value:string}>();
+ if(!row)return null;
+ const value=JSON.parse(row.value);
+ if(!value||typeof value.enabled!=="boolean"||!["bn","en"].includes(value.language)||typeof value.bn!=="string"||typeof value.en!=="string")throw new Error("Invalid SMS event configuration");
+ return value;
 }

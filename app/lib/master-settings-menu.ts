@@ -23,6 +23,7 @@ export function masterSettingsNavigation(items: UiNavItem[]) {
   const masterEntry = { ...master, children: [] };
   function section(node: UiNavItem): UiNavItem[] {
     const children = node.children.flatMap(section);
+    if(node.routeKey==="modules-sms"||node.routeKey==="settings-sms-management")return children;
     if (!node.routeKey || node.routeKey === "settings-master" || isRetiredSidebarRoute(node.routeKey) || seen.has(node.routeKey)) {
       return children.length && !node.routeKey ? [{ ...node, children }] : children;
     }

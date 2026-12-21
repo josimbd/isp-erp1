@@ -135,3 +135,19 @@
   .license-tools .erp-search-bar { max-width:none; }
 }
 @media print { .license-manager dialog { display:none; } }
+
+/* SMS uses the same Appearance Studio surfaces as the Payments workspace. */
+.sms-workspace{display:grid;gap:12px;min-width:0;color:var(--color-text-main);max-width:100%}
+.sms-tabs,.sms-actions{display:flex;gap:8px;flex-wrap:wrap}
+.sms-workspace button,.sms-workspace input:not([type=checkbox]),.sms-workspace select,.sms-workspace textarea{border:1px solid var(--surface-border);background:var(--bg-surface);color:var(--color-text-main);border-radius:7px;padding:8px;min-width:0;box-sizing:border-box;font:inherit}
+.sms-workspace button{cursor:pointer;font-weight:600}.sms-workspace button:disabled{opacity:.55;cursor:not-allowed}
+.sms-workspace button[aria-pressed=true]{border-color:var(--color-primary);background:color-mix(in srgb,var(--color-primary) 10%,var(--bg-surface))}
+.sms-gateway-grid{display:grid;grid-template-columns:minmax(180px,260px) minmax(0,1fr);gap:12px}
+.sms-card{display:grid;gap:10px;align-content:start;background:var(--bg-surface);border:1px solid var(--surface-border);border-radius:var(--radius-card);padding:14px;min-width:0}
+.sms-card h2,.sms-card h3,.sms-card p{margin:0}.sms-provider{display:flex;align-items:center;justify-content:space-between;gap:8px;text-align:start}
+.sms-form-grid,.sms-template-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.sms-workspace label{display:grid;gap:4px;min-width:0}.sms-workspace label.sms-inline{display:flex;align-items:center;gap:6px}
+.sms-badge{border:1px solid var(--surface-border);border-radius:999px;padding:2px 6px;font-size:11px;white-space:nowrap}
+.sms-table-scroll{overflow:auto;max-width:100%;max-height:340px}.sms-table-scroll table{width:100%;border-collapse:collapse}.sms-table-scroll th,.sms-table-scroll td{padding:7px;text-align:start;border-bottom:1px solid var(--surface-border)}
+.sms-workspace code{overflow-wrap:anywhere}.sms-recipient-picker{display:grid;gap:8px}
+@media(max-width:760px){.sms-gateway-grid,.sms-template-grid,.sms-form-grid{grid-template-columns:minmax(0,1fr)}.sms-tabs button{flex:1 1 42%}}

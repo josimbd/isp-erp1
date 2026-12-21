@@ -1,3 +1,4 @@
+import {translateText} from "../locales";
 import type { UiNavItem } from "./ui-types";
 
 // Menu identities only. Bookmarks still reach the original HTTP routes, queries and fragments.
@@ -150,7 +151,9 @@ export function canonicalMenu(items: UiNavItem[]): UiNavItem[] {
     inherited: boolean,
   ) {
     for (const entry of nodes) {
-      const source=entry.routeKey?{...entry,routeKey:canonicalRoute(entry.routeKey)}:entry;
+      const bn=entry.label.bn;
+      const corrected=/à[¦§]/.test(bn)||bn===entry.label.en?translateText(entry.label.en,"bn"):bn;
+      const source={...entry,label:{...entry.label,bn:corrected},routeKey:entry.routeKey?canonicalRoute(entry.routeKey):entry.routeKey};
       let node =
         byKey.get(source.key) ||
         (source.routeKey ? byRoute.get(source.routeKey) : undefined);
@@ -203,4 +206,21 @@ export function paymentsSuiteMenu(items:UiNavItem[],defaults:UiNavItem[]):UiNavI
  const source=canonicalMenu(items);let saved:UiNavItem|undefined;
  function strip(nodes:UiNavItem[],visible=true):UiNavItem[]{return nodes.flatMap(n=>{const v=visible&&n.visible;if(n.routeKey==="payments"||n.routeKey==="settings-payments"){if(!saved||n.routeKey==="payments")saved={...n,routeKey:"payments",label:n.routeKey==="settings-payments"&&n.label.en==="Payment Gateways"?seedLabel:n.label,visible:v,children:[]};return strip(n.children,v);}return [{...n,children:strip(n.children,v)}];});}
  const result=strip(source);if(saved)result.push(saved);else result.push({...seed,visible:false,children:[]});return result;
+}
+
+/** Keep the previous resource key/ancestor deny and published label overrides.
+ * A missing SMS entry in an explicitly saved menu is not permission to show it. */
+export function smsSuiteMenu(items:UiNavItem[],defaults:UiNavItem[]):UiNavItem[]{
+ const seed=defaults.find(n=>n.routeKey==="modules-sms");if(!seed)return items;
+ let saved:UiNavItem|undefined;
+ const strip=(nodes:UiNavItem[],parentOn=true):UiNavItem[]=>nodes.flatMap(n=>{
+  const visible=parentOn&&n.visible;
+  if(n.routeKey==="modules-sms"){
+   if(!saved)saved={...n,visible,label:n.label.en==="SMS Service"?seed.label:n.label,icon:seed.icon,children:[]};
+   return strip(n.children,visible);
+  }
+  return [{...n,children:strip(n.children,visible)}];
+ });
+ const result=strip(canonicalMenu(items));if(saved)result.push(saved);else result.push({...seed,visible:false,children:[]});
+ return result;
 }

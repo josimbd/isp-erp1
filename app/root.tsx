@@ -227,7 +227,7 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
       ? [destinations[item.routeKey].path] : []))] : [];
   const smsModuleEnabled = await isSmsModuleEnabled(env.DB);
   const canManageSms = isAdmin && hasPermission(session, "roles.manage");
-  if ((!smsModuleEnabled || !canManageSms) && !hiddenMenuPaths.includes("/modules/sms")) hiddenMenuPaths.push("/modules/sms");
+  if ((!canManageSms) && !hiddenMenuPaths.includes("/modules/sms")) hiddenMenuPaths.push("/modules/sms");
   for(const to of hiddenEnterpriseRoutes)if(!hiddenMenuPaths.includes(to))hiddenMenuPaths.push(to);
   const collectorManager = platformOwner && await import("./lib/collector-profiles.server").then(m=>m.canManageCollector(env as AuthEnv,session));
   const vendorMib=platformOwner||(isAdmin&&await tenantSettingsAdmin(env,session)&&await import("./lib/collector-profiles.server").then(async m=>await m.canSelectPreset(env,session,"OLT")||await m.canSelectPreset(env,session,"SWITCH")).catch(()=>false));
@@ -333,7 +333,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
 
 export default function App() {
   const rootData=useLoaderData<typeof loader>();
-  const smsEnabled=Boolean(rootData && "smsModuleEnabled" in rootData && rootData.smsModuleEnabled===true);
+  const smsEnabled=Boolean(rootData && "canManageSms" in rootData && rootData.canManageSms===true);
   const menuTokens = rootData && "menuTokens" in rootData ? rootData.menuTokens : undefined;
   const menuToken = (path:string) => menuTokens?.[path] ?? menuTokens?.[path.split(/[?#]/)[0]];
   const menuVisible = (href:string) => {
