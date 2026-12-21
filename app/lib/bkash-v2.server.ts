@@ -107,7 +107,10 @@ export async function launchCheckout(e:V2Env,t:string,input:{customerId:number|n
   await e.DB.batch([insert,e.DB.prepare("INSERT INTO bkash_v2_erp_test_orders(merchant_invoice_number,tenant_id,customer_id,invoice_id) SELECT ?,?,?,? WHERE EXISTS(SELECT 1 FROM bkash_v2_erp_test_control s JOIN bkash_v2_mode_control m ON m.tenant_id=s.tenant_id JOIN bkash_v2_erp_test_customers x ON x.tenant_id=s.tenant_id JOIN customers c ON c.id=x.customer_id AND c.client_code=x.client_code COLLATE BINARY WHERE s.tenant_id=? AND s.enabled=1 AND m.enabled=1 AND m.environment='sandbox' AND x.customer_id=? AND c.archived_at IS NULL)").bind(id,t,erpOrder.customerId,erpOrder.invoiceId,t,erpOrder.customerId)]);
   if(!await one(e,"SELECT 1 FROM bkash_v2_erp_test_orders WHERE merchant_invoice_number=?",id)){await run(e,"UPDATE bkash_v2_transactions SET status='retryable' WHERE merchant_invoice_number=? AND status='creating'",id);throw new V2Error("ERP_SANDBOX_OFF",403);}
  }else if(c.mode==="live"){
-  await e.DB.batch([insert,e.DB.prepare("INSERT INTO payment_checkout_attempts(internal_order_id,merchant_account_id,gateway,customer_id,invoice_id,amount_minor,currency,environment,status) VALUES(?,?,'bkash',?,?,?,'BDT','live','draft')").bind(id,merchantId,customerId,invoiceId,amount)]);
+  // Nagad and bKash must never reserve the same live invoice concurrently.
+  // The existing NOT NULL order ID constraint rolls the whole batch back.
+  try{await e.DB.batch([insert,e.DB.prepare("INSERT INTO payment_checkout_attempts(internal_order_id,merchant_account_id,gateway,customer_id,invoice_id,amount_minor,currency,environment,status) VALUES(CASE WHEN EXISTS(SELECT 1 FROM payment_checkout_attempts WHERE gateway='nagad' AND environment='live' AND invoice_id=? AND status IN('draft','pending','initiated','verified','review')) THEN NULL ELSE ? END,?,'bkash',?,?,?,'BDT','live','draft')").bind(invoiceId,id,merchantId,customerId,invoiceId,amount)]);}
+  catch(err){if(await one(e,"SELECT 1 FROM payment_checkout_attempts WHERE gateway='nagad' AND environment='live' AND invoice_id=? AND status IN('draft','pending','initiated','verified','review')",invoiceId))throw new V2Error("NAGAD_PAYMENT_ALREADY_PENDING",409);throw err;}
  }else await insert.run();
  const p=await find(e,t,c.mode,id),callbackURL=c.origin+"/api/payments/bkash-v2/callback/"+nonce;
  try{
