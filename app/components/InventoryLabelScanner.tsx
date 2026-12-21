@@ -1,5 +1,5 @@
 import {useEffect,useRef,useState} from "react";
-import {inventoryDetector,parseInventoryLabel,readInventorySticker,type InventoryLabel} from "../lib/inventory-label.client";
+import {inventoryScanner,parseInventoryLabel,readInventorySticker,type InventoryLabel} from "../lib/inventory-label.client";
 
 export function InventoryLabelScanner({camera,photo,onApply}:{camera:boolean;photo:boolean;onApply:(label:InventoryLabel)=>void}){
  const video=useRef<HTMLVideoElement>(null),file=useRef<HTMLInputElement>(null),capture=useRef<HTMLInputElement>(null);
@@ -11,8 +11,9 @@ export function InventoryLabelScanner({camera,photo,onApply}:{camera:boolean;pho
  async function start(){
    close(); const current=lease.current;
    try{
-     const detector=inventoryDetector();
-     if(!detector||!navigator.mediaDevices?.getUserMedia){setStatus("Live barcode scanning is not supported on this browser. Enter the code manually or use label OCR if enabled.");return;}
+     if(!navigator.mediaDevices?.getUserMedia){setStatus("Camera access is unavailable. Enter the code manually or use a label photo if enabled.");return;}
+     const detector=await inventoryScanner();
+     if(current!==lease.current)return;
      const cameraFeed=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:"environment"}},audio:false});
      if(current!==lease.current||!video.current){cameraFeed.getTracks().forEach(t=>t.stop());return;}
      stream.current=cameraFeed;video.current.srcObject=cameraFeed;
@@ -28,7 +29,7 @@ export function InventoryLabelScanner({camera,photo,onApply}:{camera:boolean;pho
            add({...parseInventoryLabel(rawValue),code:rawValue});
          }
        }catch{/* Frames can be unavailable while the camera adjusts. */}
-       if(current===lease.current)loop.current=window.setTimeout(tick,220);
+       if(current===lease.current)loop.current=window.setTimeout(tick,350);
      };
      void tick();
    }catch{if(current===lease.current){close();setStatus("Could not start the camera. Check permission or enter the code manually.");}}
