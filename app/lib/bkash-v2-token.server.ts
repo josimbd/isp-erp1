@@ -138,24 +138,57 @@ export async function validCachedV2TokenInfo(e:V2Env){
  const token=await openToken(e,row,scope);
  return token&&usableToken(token.access)&&row.expires_at_ms>clock()?{expiresAtMs:row.expires_at_ms}:null;
 }
+// Shared by grant and refresh, including connection tests and all checkout callers.
+// A failed or ambiguous provider attempt consumes its reservation too. The
+// spacing exceeds the lease lifetime, preventing bursts after a failed leader.
+const AUTH_LEASE_MS=90000,AUTH_MIN_SPACING_MS=120000,AUTH_WAIT_MS=35000;
 export async function getV2Token(e:V2Env,tenant:string,observe?:(source:"cached"|"provider",expiresAtMs:number)=>void,purpose:"payment"|"connection"="payment"){
- const c=cfg(e),scope=await tokenScope(c),start=clock(),minValidity=purpose==="connection"?0:300000;
+ const c=cfg(e),scope=await tokenScope(c),minValidity=purpose==="connection"?0:300000,revision=e.BKASH_V2_CREDENTIAL_UPDATED_AT_MS??0;
+ const read=()=>one<TokenRow>(e,"SELECT * FROM bkash_v2_token WHERE scope=?",scope);
+ const busy=()=>new V2Error("TOKEN_BUSY_OR_RATE_LIMIT",503);
+ const reuse=async(row:TokenRow|null,min:number)=>{
+  if(!row||row.call_newer_ms<revision||row.expires_at_ms<=clock()+min)return null;
+  const token=await openToken(e,row,scope);
+  if(!token||!usableToken(token.access)||row.expires_at_ms<=clock()+min)return null;
+  observe?.("cached",row.expires_at_ms);return token.access;
+ };
+ // Followers never acquire or retry an auth reservation in this request. A
+ // leader may succeed, fail, or crash; only later requests can acquire again.
+ const follow=async(row:TokenRow|null)=>{
+  const deadline=clock()+AUTH_WAIT_MS;
+  let delay=250;
+  while(row&&row.lease_id&&row.lease_until_ms>clock()){
+   if(clock()>=deadline)throw busy();
+   await new Promise<void>(resolve=>setTimeout(resolve,Math.min(deadline-clock(),delay+Math.floor(Math.random()*100))));
+   row=await read();
+   delay=Math.min(1000,delay*2);
+  }
+  const token=await reuse(row,purpose==="connection"?0:35000);
+  if(token!==null)return token;
+  throw busy();
+ };
  await run(e,"INSERT OR IGNORE INTO bkash_v2_token(scope) VALUES(?)",scope);
- // An inactive profile may be edited before its endpoint is provisioned.
- // Invalidate older tokens on first use without resetting either grant budget timestamp.
- let row=await one<TokenRow>(e,"SELECT * FROM bkash_v2_token WHERE scope=?",scope);
- if(row?.ciphertext&&e.BKASH_V2_CREDENTIAL_UPDATED_AT_MS!==undefined&&row.call_newer_ms<e.BKASH_V2_CREDENTIAL_UPDATED_AT_MS){await run(e,"UPDATE bkash_v2_token SET ciphertext=NULL,iv=NULL,expires_at_ms=0 WHERE scope=? AND call_newer_ms<? AND lease_until_ms<=? AND ciphertext IS NOT NULL",scope,e.BKASH_V2_CREDENTIAL_UPDATED_AT_MS,start);
- row=await one<TokenRow>(e,"SELECT * FROM bkash_v2_token WHERE scope=?",scope);}
- if(!row)throw new V2Error("TOKEN_STORE_UNAVAILABLE",503);
- const cached=await openToken(e,row,scope);
- if(cached&&usableToken(cached.access)&&row.expires_at_ms>clock()+minValidity&&row.call_newer_ms>=(e.BKASH_V2_CREDENTIAL_UPDATED_AT_MS??0)){observe?.("cached",row.expires_at_ms);return cached.access;}
- const lease=crypto.randomUUID(),acquired=await run(e,"UPDATE bkash_v2_token SET lease_id=?,lease_until_ms=?,call_older_ms=call_newer_ms,call_newer_ms=? WHERE scope=? AND lease_until_ms<=? AND call_older_ms<=? AND (expires_at_ms<=? OR ciphertext IS NULL)",lease,start+90000,start,scope,start,start-3600000,clock()+minValidity);
- if(acquired.meta.changes!==1){
-  const latest=await one<TokenRow>(e,"SELECT * FROM bkash_v2_token WHERE scope=?",scope);
-  if(latest&&latest.expires_at_ms>clock()+(purpose==="connection"?0:35000)&&latest.call_newer_ms>=(e.BKASH_V2_CREDENTIAL_UPDATED_AT_MS??0)){const token=await openToken(e,latest,scope);if(token&&usableToken(token.access)&&latest.expires_at_ms>clock()){observe?.("cached",latest.expires_at_ms);return token.access;}}
-  throw new V2Error("TOKEN_BUSY_OR_RATE_LIMIT",503);
+ // Invalidate older tokens without resetting either grant budget timestamp.
+ let row=await read();
+ if(row?.ciphertext&&row.call_newer_ms<revision){
+  await run(e,"UPDATE bkash_v2_token SET ciphertext=NULL,iv=NULL,expires_at_ms=0 WHERE scope=? AND call_newer_ms<? AND lease_until_ms<=? AND ciphertext IS NOT NULL",scope,revision,clock());
+  row=await read();
  }
+ if(!row)throw new V2Error("TOKEN_STORE_UNAVAILABLE",503);
+ const valid=await reuse(row,minValidity);
+ if(valid!==null)return valid;
+ if(row.lease_id&&row.lease_until_ms>clock())return follow(row);
+ const cached=row.call_newer_ms>=revision?await openToken(e,row,scope):null;
+ const start=clock(),lease=crypto.randomUUID();
+ // Compare the observed generation, reserve the shared rolling-hour budget
+ // and minimum spacing atomically on the authoritative D1 row.
+ const acquired=await run(e,"UPDATE bkash_v2_token SET lease_id=?,lease_until_ms=?,call_older_ms=call_newer_ms,call_newer_ms=? WHERE scope=? AND lease_until_ms<=? AND call_newer_ms=? AND call_newer_ms<=? AND call_older_ms<=? AND (expires_at_ms<=? OR ciphertext IS NULL)",lease,start+AUTH_LEASE_MS,start,scope,start,row.call_newer_ms,start-AUTH_MIN_SPACING_MS,start-3600000,start+minValidity);
+ if(acquired.meta.changes!==1)return follow(await read());
  try{
+  // A stalled former leader must not dispatch after its lease expires or
+  // without enough time remaining for the 30-second transport timeout.
+  const owner=await read();
+  if(owner?.lease_id!==lease||owner.lease_until_ms<=clock()+35000)throw new V2Error("TOKEN_LEASE_LOST",503);
   const op=usableToken(cached?.refresh)&&cached!.refreshUntil>start?"refresh":"grant";
   const b:Record<string,unknown>={app_key:c.appKey,app_secret:c.appSecret};if(op==="refresh")b.refresh_token=cached!.refresh;
   const d=await postV2(e,tenant,op,b,{username:c.username,password:c.password});
@@ -165,7 +198,7 @@ export async function getV2Token(e:V2Env,tenant:string,observe?:(source:"cached"
   const next={access:d.id_token,refresh:usableToken(d.refresh_token)?d.refresh_token:cached?.refresh??null,refreshUntil:usableToken(d.refresh_token)?start+27*86400000:cached?.refreshUntil??0};
   const iv=crypto.getRandomValues(new Uint8Array(12));
   const cipher=await crypto.subtle.encrypt({name:"AES-GCM",iv,additionalData:encoder.encode(scope)},await tokenKey(e),encoder.encode(JSON.stringify(next)));
-  const saved=await run(e,"UPDATE bkash_v2_token SET ciphertext=?,iv=?,expires_at_ms=?,lease_id=NULL,lease_until_ms=0 WHERE scope=? AND lease_id=?",b64(cipher),b64(iv),start+ttl*1000,scope,lease);
+  const saved=await run(e,"UPDATE bkash_v2_token SET ciphertext=?,iv=?,expires_at_ms=?,lease_id=NULL,lease_until_ms=0 WHERE scope=? AND lease_id=? AND lease_until_ms>?",b64(cipher),b64(iv),start+ttl*1000,scope,lease,clock());
   if(saved.meta.changes!==1)throw new V2Error("TOKEN_LEASE_LOST",503);observe?.("provider",start+ttl*1000);return next.access;
  }catch(x){await run(e,"UPDATE bkash_v2_token SET lease_id=NULL,lease_until_ms=0 WHERE scope=? AND lease_id=?",scope,lease).catch(()=>{});throw x;}
 }

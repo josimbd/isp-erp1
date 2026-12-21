@@ -66,7 +66,7 @@ globalThis.fetch=async (url,init)=>{
 async function api(op,b={}){const r=await handleBkashV2Request(e,new Request(e.BKASH_V2_CALLBACK_ORIGIN+"/api/payments/bkash-v2/"+op,{method:"POST",headers:{Origin:e.BKASH_V2_CALLBACK_ORIGIN,"Content-Type":"application/json"},body:JSON.stringify(b)}));return {status:r.status,data:await r.json()};}
 assert.equal((await api("settings",{enabled:true})).status,200);
 const attempts=await Promise.allSettled([getV2Token(e,"test"),getV2Token(e,"test"),getV2Token(e,"test")]);
-assert.ok(attempts.some(x=>x.status==="fulfilled"));assert.equal(calls.grant,1);
+assert.ok(attempts.every(x=>x.status==="fulfilled"&&x.value==="mock-access-token"));assert.equal(calls.grant,1);
 assert.equal(await getV2Token(e,"test"),"mock-access-token");assert.equal(calls.grant,1);
 assert.ok(!JSON.stringify(db.prepare("SELECT * FROM bkash_v2_token").all()).includes("mock-access-token"));
 const demo=(await api("demo",{amount:"10.00"})).data;
@@ -96,6 +96,8 @@ for(let i=0;i<25;i++){
 }
 assert.equal(calls.grant,1);assert.equal(calls.refresh,0);
 assert.deepEqual(await validCachedV2TokenInfo(e),{expiresAtMs:nearExpiry});
+// Simulate the minimum auth interval elapsing without consuming a provider call.
+db.prepare("UPDATE bkash_v2_token SET call_newer_ms=call_newer_ms-121000").run();
 assert.equal(await getV2Token(e,"test"),"mock-access-token");assert.equal(calls.refresh,1);
 db.prepare("UPDATE bkash_v2_token SET expires_at_ms=0").run();
 await assert.rejects(()=>getV2Token(e,"test",undefined,"connection"),/TOKEN_BUSY_OR_RATE_LIMIT/);assert.equal(calls.grant+calls.refresh,2);assert.equal(await validCachedV2TokenInfo(e),null);
