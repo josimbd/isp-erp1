@@ -24,7 +24,7 @@ registerHooks({resolve(spec,ctx,next){
  if(match&&["bkash-v2-token.server","bkash-v2-stage-policy.server","bkash-v2-erp-test-policy.server","bkash-v2-vault.server","payments-suite-policy.server"].includes(match[1]))return next(spec+".ts",ctx);
  return next(spec,ctx);
 }});
-const {getV2Token,minor}=await import("../app/lib/bkash-v2-token.server.ts");
+const {getV2Token,minor,postV2,validCachedV2TokenInfo}=await import("../app/lib/bkash-v2-token.server.ts");
 const {handleBkashV2Request,verifiedResult}=await import("../app/lib/bkash-v2.server.ts");
 const db=new DatabaseSync(":memory:");
 db.exec("PRAGMA foreign_keys=ON; CREATE TABLE customers(id INTEGER PRIMARY KEY,expire_date TEXT); INSERT INTO customers VALUES(1,'2030-01-01'); CREATE TABLE invoices(id INTEGER PRIMARY KEY,status TEXT); INSERT INTO invoices VALUES(1,'unpaid'); CREATE TABLE payments(id INTEGER PRIMARY KEY); CREATE TABLE payment_merchant_accounts(id INTEGER PRIMARY KEY);");
@@ -40,7 +40,9 @@ globalThis.fetch=async (url,init)=>{
  if(path.endsWith("grant-token")||path.endsWith("refresh-token")){
   const grant=path.endsWith("grant-token");calls[grant?"grant":"refresh"]++;
   if(!grant)assert.equal(b.refresh_token,"mock-refresh-token");
-  return respond({id_token:"mock-access-token",refresh_token:"mock-refresh-token",expires_in:3600,statusCode:"0000"});
+  // Literal CR/LF makes the Sandbox auth response invalid JSON. The provider
+  // token is a wrapped bearer value, not a payment proof or retry signal.
+  return new Response('{"statusCode":"0000","expires_in":3600,"id_token":"mock-access-\ntoken","refresh_token":"mock-refresh-\r\n token"}',{status:200,headers:{"Content-Type":"application/json"}});
  }
  assert.equal(init.headers.Authorization,"mock-access-token");assert.equal(init.headers["X-App-Key"],"mock-app-key");
  if(path.endsWith("payment/create")){
@@ -87,10 +89,16 @@ assert.equal((await api("refund",{merchantInvoiceNumber:order,approvalId:"refund
 assert.equal((await api("refund",{merchantInvoiceNumber:order,approvalId:"refund-b",amount:"8.00"})).status,409);assert.equal(calls.refund,1);
 assert.equal((await api("refund",{merchantInvoiceNumber:order,approvalId:"refund-c",amount:"7.00"})).data.status,"completed");assert.equal(calls.refund,2);
 assert.throws(()=>verifiedResult({payment_id:"PID-001",merchant_invoice_number:order,amount_minor:1000},{paymentId:"PID-001",merchantInvoice:order,amount:"9.99",currency:"BDT",intent:"sale",transactionStatus:"Completed",trxId:"TRX-001"}));
-db.prepare("UPDATE bkash_v2_token SET expires_at_ms=?").run(Date.now()+120000);
+const nearExpiry=Date.now()+120000;
+db.prepare("UPDATE bkash_v2_token SET expires_at_ms=?").run(nearExpiry);
+for(let i=0;i<25;i++){
+ assert.equal(await getV2Token(e,"test",(source,expiry)=>{assert.equal(source,"cached");assert.equal(expiry,nearExpiry);},"connection"),"mock-access-token");
+}
+assert.equal(calls.grant,1);assert.equal(calls.refresh,0);
+assert.deepEqual(await validCachedV2TokenInfo(e),{expiresAtMs:nearExpiry});
 assert.equal(await getV2Token(e,"test"),"mock-access-token");assert.equal(calls.refresh,1);
 db.prepare("UPDATE bkash_v2_token SET expires_at_ms=0").run();
-await assert.rejects(()=>getV2Token(e,"test"),/TOKEN_BUSY_OR_RATE_LIMIT/);assert.equal(calls.grant+calls.refresh,2);
+await assert.rejects(()=>getV2Token(e,"test",undefined,"connection"),/TOKEN_BUSY_OR_RATE_LIMIT/);assert.equal(calls.grant+calls.refresh,2);assert.equal(await validCachedV2TokenInfo(e),null);
 const logs=(await api("logs")).data;const serialized=JSON.stringify(logs);
 for(const secret of ["mock-app-key","mock-secret","mock-user","mock-password","mock-access-token","mock-refresh-token","mock+signature"])assert.ok(!serialized.includes(secret),secret);
 assert.ok(logs.some(x=>x.operation==="execute"));assert.ok(logs.some(x=>x.operation==="refundStatus"));
@@ -113,3 +121,34 @@ assert.ok(report.coverage.every(x=>x.recorded));assert.ok(report.evidence.every(
 const n=calls.refund;assert.equal((await api("sandbox-evidence-finish",{merchantInvoiceNumber:started.data.merchantInvoiceNumber})).status,200);assert.equal(calls.refund,n);
 assert.equal(db.prepare("SELECT status FROM invoices").get().status,"unpaid");assert.equal(db.prepare("SELECT count(*) n FROM payments").get().n,0);
 assert.ok(!JSON.stringify(report).includes("mock-access-token"));console.log("PASS S-3 synthetic-only evidence, callback timeout recovery, idempotent refund and scoped JSON");
+
+// Raw controls are escaped, not deleted. All decoded monetary fields retain
+// exact values. Only successful Sandbox auth can unfold a bearer token.
+const originalFetch=globalThis.fetch;
+const malformed='{"statusCode":"0000","id_token":"secret-\nfixture","expires_in":3600}';
+try{
+ globalThis.fetch=async()=>new Response(malformed,{status:200});
+ const fixed=await postV2(e,"test","grant",{},{});assert.equal(fixed.id_token,"secret-fixture");
+ assert.equal((await postV2(e,"test","query",{},{})).id_token,"secret-\nfixture");
+ const live={...e,BKASH_V2_ENVIRONMENT:"live",BKASH_V2_BASE_URL:"https://live.example.test/v2/",BKASH_V2_API_HOST:"live.example.test",BKASH_V2_CHECKOUT_HOSTS:"checkout.live.example.test",BKASH_V2_EVIDENCE:"false"};
+ assert.equal((await postV2(live,"test","grant",{},{})).id_token,"secret-\nfixture");
+ // Every C0 control in a text value is recovered losslessly.
+ const controls=Array.from({length:32},(_,i)=>String.fromCharCode(i)).join("");
+ globalThis.fetch=async()=>new Response('{"statusCode":"0000","statusMessage":"'+controls+'","id_token":"plain-token","expires_in":3600}',{status:200});
+ assert.equal((await postV2(e,"test","grant",{},{})).statusMessage,controls);
+ globalThis.fetch=async()=>new Response('{"paymentId":"PID-001","merchantInvoice":"'+order+'","amount":"10.00","currency":"BDT","intent":"sale","transactionStatus":"Completed\n","trxId":"TRX-001"}',{status:200});
+ const corrupt=await postV2(e,"test","query",{},{});
+ assert.equal(corrupt.transactionStatus,"Completed\n");
+ assert.throws(()=>verifiedResult({payment_id:"PID-001",merchant_invoice_number:order,amount_minor:1000},corrupt));
+ for(const b of ['{"statusCode":"9999","id_token":"secret-\nfixture","expires_in":3600}','{"id_token":"secret-\nfixture","expires_in":3600}','{"statusCode":"0000","id_token":"secret-\nfixture!","expires_in":3600}','{"status\nCode":"0000","id_token":"plain-token"}','{"statusCode":"0000","id_token":"plain-token",\u0000"expires_in":3600}','{"statusCode":"0000","id_token":"plain-token","statusMessage":"bad\n"','<html>maintenance</html>']){
+  globalThis.fetch=async()=>new Response(b,{status:200});
+  await assert.rejects(()=>postV2(e,"test","grant",{},{}),/V2_INVALID_GATEWAY_JSON|V2_INVALID_TOKEN_FORMAT/);
+ }
+ globalThis.fetch=async()=>new Response('{"secret-key":"opaque-sensitive-value","password":"fixture-private-password","statusMessage":"invalid\n'+("extra-secret".repeat(30)),{status:200});
+ await assert.rejects(()=>postV2(e,"test","grant",{},{}),/V2_INVALID_GATEWAY_JSON/);
+ const diagnostic=JSON.parse(db.prepare("SELECT response_json FROM bkash_v2_api_logs ORDER BY id DESC LIMIT 1").get().response_json).malformedResponsePreview;
+ assert.equal(diagnostic.sourceChars,200);assert.equal(diagnostic.truncated,true);assert.ok(diagnostic.prefix.includes("[REDACTED]"));assert.ok(diagnostic.prefix.includes("\\u000a"));
+ for(const secret of ["secret-key","opaque-sensitive-value","fixture-private-password","extra-secret"])assert.ok(!diagnostic.prefix.includes(secret));
+ const evidence=JSON.stringify(db.prepare("SELECT response_json FROM bkash_v2_api_logs").all());assert.ok(evidence.includes("SANDBOX_AUTH_TOKEN_LINEBREAK_NORMALIZED"));assert.ok(evidence.includes("jsonControlsEscaped"));assert.ok(!evidence.includes("secret-fixture"));assert.ok(!evidence.includes("mock-access-token"));
+ console.log("PASS C0 JSON string-value recovery, strict malformed structure and payment proof, explicit provider success for unfolded tokens, redacted evidence and original token budget.");
+}finally{globalThis.fetch=originalFetch;}
