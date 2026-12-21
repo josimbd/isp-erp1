@@ -1,5 +1,5 @@
 import type {ActionFunctionArgs} from "react-router";
-import {paymentSettingsAction} from "./settings-payments";
+import {action as paymentSettingsAction} from "./settings-payments";
 import {isSameOrigin} from "../lib/auth.server";
 const fail=(error:string,status=400)=>Response.json({success:false,error},{status,headers:{"Cache-Control":"no-store"}});
 const ops:Record<string,string>={"profile-save":"merchant","profile-reveal":"global_reveal","profile-mode":"global_mode","profile-test":"global_connection"};
@@ -17,5 +17,5 @@ export async function action(args:ActionFunctionArgs){
  for(const [k,v] of Object.entries(values)){if(fields.has(k)){if(typeof v!=="string"||v.length>8192)return fail("Invalid profile field");form.set(k,v);}}
  if(["bkash","BKASH_TOKENIZED_CHECKOUT"].includes(String(form.get("provider"))))return fail("Use the dedicated bKash V2 profile");
  form.set("intent",op);form.set("branch_id","");
- return paymentSettingsAction(args,form);
+ return paymentSettingsAction({...args,profileForm:form});
 }
