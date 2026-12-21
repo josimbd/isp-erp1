@@ -6,16 +6,34 @@ export const UPAY_SANDBOX_BASE="https://uat-pg.upay.systems";
 export type UpayMode="sandbox"|"live";
 export class UpayError extends Error {constructor(public readonly code:string){super(code);}}
 const reject=(code:string):never=>{throw new UpayError(code);};
-export type UpayCredentials={merchantId:string;apiKey:string;merchantCode:string;merchantName:string;merchantMobile:string;merchantCity:string;merchantCategory:string};
+export const UPAY_CREDENTIAL_FIELDS=["merchantId","apiKey","merchantCode","merchantName","merchantMobile","merchantCity","merchantCategory"] as const;
+export type UpayCredentials={apiBaseUrl:string;merchantId:string;apiKey:string;merchantCode:string;merchantName:string;merchantMobile:string;merchantCity:string;merchantCategory:string};
 export type UpayEvidence={at:string;step:string;method:"GET"|"POST";request:Record<string,unknown>;httpStatus:number|null;response:Record<string,unknown>;outcome:string};
 const text=(v:unknown,max:number)=>typeof v==="string"&&v.trim()===v&&v.length>0&&v.length<=max&&!/[\x00-\x1f\x7f]/.test(v);
 const id=(v:unknown):v is string=>typeof v==="string"&&/^[A-Za-z0-9_-]{1,100}$/.test(v);
-export function upayAuthCredentials(values:Record<string,string>,mode:UpayMode):UpayCredentials{
- if(mode!=="sandbox")return reject("UPAY_PRODUCTION_ENDPOINT_NOT_CONFIRMED");
- const c={merchantId:values.merchantId,apiKey:values.apiKey,merchantCode:values.merchantCode??"",merchantName:values.merchantName??"",merchantMobile:values.merchantMobile??"",merchantCity:values.merchantCity??"",merchantCategory:values.merchantCategory??""};
+// The provider guide names an HTTPS origin, not a path. Normalize before storage
+// and again immediately before sending secrets. UAT calls may only reach that
+// exact approved host. A typed Production URL is configuration, not approval.
+export function upayBaseUrl(value:unknown,mode:UpayMode):string{
+ if(value!==undefined&&typeof value!=="string")return reject("UPAY_INVALID_BASE_URL");
+ const raw=(typeof value==="string"?value:"").trim().replace(/\/+$/,"");
+ if(!raw)return mode==="sandbox"?UPAY_SANDBOX_BASE:"";
+ if(raw.length>500||/[\x00-\x20\x7f\\]/.test(raw)||!/^https:\/\/[A-Za-z0-9.-]+$/i.test(raw))return reject("UPAY_INVALID_BASE_URL");
+ let u:URL;try{u=new URL(raw);}catch{return reject("UPAY_INVALID_BASE_URL");}
+ if(u.protocol!=="https:"||u.username||u.password||u.port||u.pathname!=="/"||u.search||u.hash)return reject("UPAY_INVALID_BASE_URL");
+ if(mode==="sandbox"&&u.origin!==UPAY_SANDBOX_BASE)return reject("UPAY_UNAPPROVED_SANDBOX_URL");
+ return u.origin;
+}
+export function upayProfileCredentials(values:Record<string,string>,mode:UpayMode):UpayCredentials{
+ const field=(k:typeof UPAY_CREDENTIAL_FIELDS[number])=>(values[k]??"").trim();
+ const c={apiBaseUrl:upayBaseUrl(values.apiBaseUrl,mode),merchantId:field("merchantId"),apiKey:field("apiKey"),merchantCode:field("merchantCode"),merchantName:field("merchantName"),merchantMobile:field("merchantMobile"),merchantCity:field("merchantCity"),merchantCategory:field("merchantCategory")};
  if(!id(c.merchantId)||!text(c.apiKey,4096))return reject("UPAY_CREDENTIALS_REQUIRED");
  if(c.merchantCode&&!text(c.merchantCode,100)||c.merchantName&&!text(c.merchantName,150)||c.merchantMobile&&!/^01\d{9}$/.test(c.merchantMobile)||c.merchantCity&&!text(c.merchantCity,100)||c.merchantCategory&&!text(c.merchantCategory,100))return reject("UPAY_INVALID_MERCHANT_METADATA");
  return c;
+}
+export function upayAuthCredentials(values:Record<string,string>,mode:UpayMode):UpayCredentials{
+ if(mode!=="sandbox")return reject("UPAY_PRODUCTION_ENDPOINT_NOT_CONFIRMED");
+ return upayProfileCredentials(values,mode);
 }
 export function upayCredentials(values:Record<string,string>,mode:UpayMode):UpayCredentials{
  const c=upayAuthCredentials(values,mode);
@@ -61,11 +79,12 @@ function responseEvidence(o:Record<string,unknown>,c:UpayCredentials,expected?:E
  return result;
 }
 async function call(transport:Transport,c:UpayCredentials,step:string,path:string,body:Record<string,unknown>|null,requestEvidence:Record<string,unknown>,token:string|null,code:string,logs:UpayEvidence[],expected?:Expected){
- const method=body?"POST":"GET",entry:UpayEvidence={at:new Date().toISOString(),step,method,request:{endpoint:UPAY_SANDBOX_BASE+path,...requestEvidence,...(token?{authorization:"UPAY [REDACTED]"}:{})},httpStatus:null,response:{},outcome:"failed"};
+ const endpoint=upayBaseUrl(c.apiBaseUrl,"sandbox")+path;
+ const method=body?"POST":"GET",entry:UpayEvidence={at:new Date().toISOString(),step,method,request:{endpoint,...requestEvidence,...(token?{authorization:"UPAY [REDACTED]"}:{})},httpStatus:null,response:{},outcome:"failed"};
  logs.push(entry);
  try{
   if(token&&!/^[\x21-\x7e]{1,8192}$/.test(token))return reject("UPAY_INVALID_TOKEN");
-  const res=await transport(UPAY_SANDBOX_BASE+path,{method,headers:{Accept:"application/json",...(body?{"Content-Type":"application/json"}:{}),...(token?{Authorization:"UPAY "+token}:{})},...(body?{body:JSON.stringify(body)}:{}),redirect:"manual",signal:AbortSignal.timeout(30000)});
+  const res=await transport(endpoint,{method,headers:{Accept:"application/json",...(body?{"Content-Type":"application/json"}:{}),...(token?{Authorization:"UPAY "+token}:{})},...(body?{body:JSON.stringify(body)}:{}),redirect:"manual",signal:AbortSignal.timeout(30000)});
   entry.httpStatus=res.status;
   if(res.status>=300&&res.status<400)return reject("UPAY_REDIRECT_REJECTED");
   const raw=await res.text();

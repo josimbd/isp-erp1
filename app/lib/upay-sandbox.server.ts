@@ -4,7 +4,7 @@ import {paymentBranchScope} from "./payment-settings-access.server";
 import {paymentPortalTenant,permitsFeature,permitsGateway,readPaymentPolicy} from "./payment-tenant-policy.server";
 import {listGlobalProfiles,loadGlobalProfile,saveGlobalProfile,type GlobalMerchantDraft} from "./payment-global-profile.server";
 import {encryptMerchant,decryptMerchantScoped} from "./payment-merchant-vault.server";
-import {upayAuthCredentials,upayCredentials,upayCheckoutUrl,upayAuth,upayInit,upayStatus,upayMoney,upayError,UpayError,UPAY_PROVIDER,UPAY_SANDBOX_BASE,type UpayEvidence,type UpayMode} from "./upay-provider.server";
+import {UPAY_CREDENTIAL_FIELDS,upayBaseUrl,upayProfileCredentials,upayAuthCredentials,upayCredentials,upayCheckoutUrl,upayAuth,upayInit,upayStatus,upayMoney,upayError,UpayError,UPAY_PROVIDER,UPAY_SANDBOX_BASE,type UpayEvidence,type UpayMode} from "./upay-provider.server";
 import {controlDefault,readUpay,upayControl,upayControlKey,upayPrefix,upayRunKey,upayOrderId,validUpayId,upayCohortCount,upayCohortAvailable,upayTestInvoices,UPAY_TEST_LEDGER,type UpayEnv,type UpayControl,type UpayRun} from "./upay-sandbox-model.server";
 const response=(value:unknown,status=200)=>Response.json(value,{status,headers:{"Cache-Control":"private, no-store","Referrer-Policy":"no-referrer"}});
 const err=(code:string):never=>{throw new UpayError(code)};
@@ -30,8 +30,16 @@ async function snapshot(e:UpayEnv,t:string){
  const all=(await listGlobalProfiles(e,t)).filter(p=>p.provider===UPAY_PROVIDER&&(p.environment==="sandbox"||p.environment==="live"));
  const profiles=await Promise.all(all.map(async p=>{
   const observation=(await readUpay<Connection>(e,connectionKey(t,p.id)))?.value;
-  let configured=false,checkoutReady=false;try{const saved=(await profile(e,t,p.id,p.environment as UpayMode)).values;upayAuthCredentials(saved,"sandbox");configured=true;upayCredentials(saved,"sandbox");checkoutReady=true;}catch{}
-  return {...p,configured,checkoutReady,connection:configured&&observation?.revision===revision(p)?observation:undefined};
+  let configured=false,checkoutReady=false,apiBaseUrl=p.environment==="sandbox"?UPAY_SANDBOX_BASE:"";
+  let fieldConfigured:Record<string,boolean>={};
+  try{
+   const saved=(await profile(e,t,p.id,p.environment as UpayMode)).values;
+   fieldConfigured=Object.fromEntries(UPAY_CREDENTIAL_FIELDS.map(k=>[k,!!saved[k]?.trim()]));
+   apiBaseUrl=upayBaseUrl(saved.apiBaseUrl,p.environment as UpayMode);
+   const credentials=upayProfileCredentials(saved,p.environment as UpayMode);
+   configured=true;checkoutReady=UPAY_CREDENTIAL_FIELDS.every(k=>!!credentials[k])&&!!apiBaseUrl;
+  }catch{/* Preserve encrypted profile and expose only safe field-presence flags. */}
+  return {...p,configured,checkoutReady,apiBaseUrl,fieldConfigured,connection:configured&&observation?.revision===revision(p)?observation:undefined};
  }));
  return {control,profiles,cohortCount:await upayCohortCount(e,t)};
 }
@@ -129,7 +137,22 @@ async function verify(e:UpayEnv,t:string,id:unknown){
  return publicRun(e,t,r);
 }
 function mode(v:unknown):UpayMode{if(v!=="sandbox"&&v!=="live")return err("UPAY_INVALID_ENVIRONMENT");return v;}
-function value(body:Record<string,unknown>,name:string,max=150){const x=body[name];if(x===undefined)return "";if(typeof x!=="string"||x.length>max||/[\x00-\x1f\x7f]/.test(x))return err("UPAY_INVALID_FIELD");return x.trim();}
+function value(body:Record<string,unknown>,name:string,max=150){
+ const x=body[name];if(x===undefined)return "";
+ if(typeof x!=="string")return err("UPAY_INVALID_FIELD");
+ const clean=x.trim();if(clean.length>max||/[\x00-\x1f\x7f]/.test(clean))return err("UPAY_INVALID_FIELD");return clean;
+}
+function selectedControl(previous:UpayControl,environment:UpayMode,p:GlobalMerchantDraft):UpayControl{
+ // Re-selecting the exact same verified revision must not turn payments OFF.
+ if(previous.environment===environment&&previous.profileId===p.id&&previous.revision===revision(p))return previous;
+ return {environment,profileId:p.id,revision:revision(p),enabled:false,erpEnabled:false};
+}
+async function writeControl(e:UpayEnv,t:string,previous:UpayControl,next:UpayControl){
+ const priorRaw=await readUpay<UpayControl>(e,upayControlKey(t));
+ if(JSON.stringify(priorRaw?.value??controlDefault)!==JSON.stringify(previous))return err("UPAY_CONTROL_CHANGED");
+ const changed=priorRaw?await e.DB.prepare("UPDATE settings SET value=?,updated_at=datetime('now') WHERE key=? AND value=?").bind(JSON.stringify(next),upayControlKey(t),priorRaw.raw).run():await e.DB.prepare("INSERT OR IGNORE INTO settings(key,value,updated_at) VALUES(?,?,datetime('now'))").bind(upayControlKey(t),JSON.stringify(next)).run();
+ if(changed.meta.changes!==1)return err("UPAY_CONTROL_CHANGED");
+}
 export async function upayAction(e:UpayEnv,request:Request,op:string){
  try{
   if(request.method!=="POST"||!isSameOrigin(request))return response({error:"Same origin POST required"},403);
@@ -151,16 +174,18 @@ export async function upayAction(e:UpayEnv,request:Request,op:string){
    const control=await upayControl(e,t);
    if(control.enabled&&environment===control.environment)return err("UPAY_DISABLE_BEFORE_EDIT");
    const existing=body.profileId?await profile(e,t,body.profileId,environment):null;
-   const values={...existing?.values,...Object.fromEntries(["merchantId","apiKey","merchantCode","merchantName","merchantMobile","merchantCity","merchantCategory"].map(k=>[k,value(body,k,k==="apiKey"?4096:150)]).filter(([,v])=>v))};
-   // Both modes use the same documented merchant fields, but no Live secret
-   // leaves the vault until the institution confirms its Production URL.
-   upayAuthCredentials(values,"sandbox");
-   await saveGlobalProfile(e,t,{id:existing?.metadata.id??"",provider:UPAY_PROVIDER,environment,accountName:values.merchantName||"upay merchant",desiredEnabled:false,values},s.staffId);
-   return response({...await snapshot(e,t),message:"Encrypted profile saved."});
+   const values={...existing?.values,...Object.fromEntries(UPAY_CREDENTIAL_FIELDS.map(k=>[k,value(body,k,k==="apiKey"?4096:150)]).filter(([,v])=>v))};
+   // Normalize every merchant field, including older saved credentials, and keep
+   // the editable endpoint in the same scoped encrypted vault.
+   const apiBaseUrl=upayBaseUrl(body.apiBaseUrl===undefined?values.apiBaseUrl:body.apiBaseUrl,environment);
+   const credentials=upayProfileCredentials({...values,apiBaseUrl},environment);
+   const saved=await saveGlobalProfile(e,t,{id:existing?.metadata.id??"",provider:UPAY_PROVIDER,environment,accountName:credentials.merchantName||"upay merchant",desiredEnabled:false,values:{...values,...credentials}},s.staffId);
+   return response({...await snapshot(e,t),savedProfileId:saved.id,message:"Encrypted profile saved. Test Connection is ready."});
   }
   if(op==="upay-test"){
    const environment=mode(body.environment),p=await profile(e,t,body.profileId,environment);
    if(environment==="live"&&!permitsFeature(policy,"live_mode"))return err("UPAY_LIVE_POLICY_DENIED");
+   const previous=await upayControl(e,t);
    const steps:UpayEvidence[]=[];const connection:Connection={status:"not_connected",checkedAt:now(),detail:"UPAY_PRODUCTION_ENDPOINT_NOT_CONFIRMED",revision:revision(p.metadata),steps};
    if(environment==="sandbox"){
     await claim(e,upayPrefix(t)+"connection-gate:"+p.metadata.id);
@@ -168,7 +193,18 @@ export async function upayAction(e:UpayEnv,request:Request,op:string){
     catch(error){connection.detail=upayError(error);}
    }
    await put(e,connectionKey(t,p.metadata.id),connection);await audit(e,s.staffId,"connection_test",p.metadata.id,{environment,status:connection.status,checkedAt:connection.checkedAt,detail:connection.detail});await e.DB.prepare("INSERT INTO erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,after_json) VALUES(?,'payments.global_profile.connection_test','payments','global_merchant_profile',?,?)").bind(s.staffId,p.metadata.id,JSON.stringify({provider:UPAY_PROVIDER,environment,revision:connection.revision,connection:{status:connection.status,checkedAt:connection.checkedAt,detail:connection.detail}})).run();
-   return response({...await snapshot(e,t),message:connection.detail});
+   let message=connection.detail;
+   if(connection.status==="connected"){
+    // A successful authenticated MAS2001 selects the exact tested profile.
+    // Never activate a profile edited or switched by another request meanwhile.
+    const current=await profile(e,t,p.metadata.id,environment);
+    if(revision(current.metadata)!==connection.revision)return err("UPAY_PROFILE_CHANGED_RETEST");
+    const next=selectedControl(previous,environment,current.metadata);
+    await writeControl(e,t,previous,next);
+    await audit(e,s.staffId,"upay-test-selected",next.profileId,next);
+    message="Connected · selected environment is active. "+(next.enabled?"Payment remains enabled.":"Payment can now be enabled after all checkout fields are configured.");
+   }else if(connection.detail==="UPAY_DVE4001")message="UPAY_DVE4001 — provider rejected the data. Check Merchant ID and Merchant Key against the issued upay credentials.";
+   return response({...await snapshot(e,t),message});
   }
   if(op==="upay-mode"||op==="upay-master"||op==="upay-erp-control"){
    const previous=await upayControl(e,t);
@@ -177,10 +213,11 @@ export async function upayAction(e:UpayEnv,request:Request,op:string){
     const environment=mode(body.environment);
     if(environment==="live"&&!permitsFeature(policy,"live_mode"))return err("UPAY_LIVE_POLICY_DENIED");
     const p=await profile(e,t,body.profileId,environment);
-    next={environment,profileId:p.metadata.id,revision:revision(p.metadata),enabled:false,erpEnabled:false};
+    next=selectedControl(previous,environment,p.metadata);
    }else if(op==="upay-master"){
     if(body.enabled!==true&&body.enabled!==false)return err("UPAY_INVALID_SWITCH");
     if(body.enabled){
+     if((body.profileId!==undefined&&body.profileId!==previous.profileId)||(body.environment!==undefined&&body.environment!==previous.environment))return err("UPAY_SELECT_TESTED_PROFILE");
      if(previous.environment!=="sandbox")return err("UPAY_PRODUCTION_ENDPOINT_NOT_CONFIRMED");
      const p=await profile(e,t,previous.profileId,"sandbox"),observation=(await readUpay<Connection>(e,connectionKey(t,p.metadata.id)))?.value;
      upayCredentials(p.values,"sandbox");
@@ -196,10 +233,7 @@ export async function upayAction(e:UpayEnv,request:Request,op:string){
     next={...previous,erpEnabled:body.enabled};
    }
    // Preserve the prior provider data; only upay-specific control is changed.
-   const priorRaw=await readUpay<UpayControl>(e,upayControlKey(t));
-   if(JSON.stringify(priorRaw?.value??controlDefault)!==JSON.stringify(previous))return err("UPAY_CONTROL_CHANGED");
-   const changed=priorRaw?await e.DB.prepare("UPDATE settings SET value=?,updated_at=datetime('now') WHERE key=? AND value=?").bind(JSON.stringify(next),upayControlKey(t),priorRaw.raw).run():await e.DB.prepare("INSERT OR IGNORE INTO settings(key,value,updated_at) VALUES(?,?,datetime('now'))").bind(upayControlKey(t),JSON.stringify(next)).run();
-   if(changed.meta.changes!==1)return err("UPAY_CONTROL_CHANGED");
+   await writeControl(e,t,previous,next);
    await audit(e,s.staffId,op,next.profileId||"upay",next);
    return response({...await snapshot(e,t),message:"upay control updated."});
   }
