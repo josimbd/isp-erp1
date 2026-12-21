@@ -1,13 +1,14 @@
 // Synthetic visual-test data and router/network boundaries; no production access.
 const search=new URLSearchParams(location.search),requestedPage=window.__previewPage||search.get('page'),compactNetwork=requestedPage==='network-control',page=compactNetwork?'monitoring':['billing','monitoring','left','scheduler','daily','print','router-settings',...(brandPagesFixture?['master','configuration','analyzer','vpn','network','collector','dashboard']:[])].includes(requestedPage)?requestedPage:'customers',mode=search.get('theme')==='dark'?'dark':'light';
 const connectionStatusScenario=search.get('scenario')==='connection-status'||window.__previewScenario==='connection-status';
-const videoScenario=search.get('scenario')==='video',language=videoScenario||search.get('language')==='bn'?'bn':'en';
+const persistLanguage=search.get('persistLanguage')==='1';
+const videoScenario=search.get('scenario')==='video',language=videoScenario?'bn':persistLanguage?(/(?:^|;\s*)jupiter-ui-language=en(?:;|$)/.test(document.cookie)?'en':'bn'):(search.get('language')==='bn'?'bn':'en');
 const billingParityScenario=page==='billing'&&search.get('layout')==='billing-stamped',expandedRosterScenario=videoScenario||billingParityScenario;
 const operationalColumns=page==='billing'&&search.get('scenario')==='operational-columns';
 const readOnlyMonitoring=page==='monitoring'&&search.get('permissions')==='read-only';
 const hiddenBillingMonitoring=page==='monitoring'&&search.get('permissions')==='billing-hidden';
 const savedState=__savedRosterStates[page==='billing'?'billing':'clients']?.[videoScenario?'video':search.get('layout')]?.[search.get('permissions')==='fields-denied'?'denied':'authorized'];
-try{localStorage.setItem('jupiter-dashboard-theme',mode);localStorage.setItem('jupiter-ui-language',language);document.cookie=`jupiter-language=${language}; Path=/`;}catch{}
+try{localStorage.setItem('jupiter-dashboard-theme',mode);if(!persistLanguage){localStorage.setItem('jupiter-ui-language',language);document.cookie=`jupiter-language=${language}; Path=/`;}}catch{}
 const configType=search.get('category')==='package'?'package':'billing-status';
 const routePath=page==='master'?'/settings/master':page==='network'?'/network/devices':page==='collector'?'/network/collector/ubuntu':page==='configuration'?'/configuration/'+configType:page==='vpn'?'/network/vpn-nodes':page==='analyzer'||page==='dashboard'?'/':page==='router-settings'?'/modules/mikrotik':page==='scheduler'?'/customers/scheduler':page==='billing'?'/billing/list':page==='left'?'/customers/left':page==='monitoring'?'/network/online-clients':page==='daily'?'/billing/collections':page==='print'?'/billing/invoices/print':'/customers';
 const DataContext=React.createContext(null);
