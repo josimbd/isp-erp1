@@ -223,6 +223,10 @@ const paymentUiApproval={
   "owner_approval": "2026-12-21 Asia/Dhaka: হ্যাঁ, শুধু এই scoped পরিবর্তন ও candidate hash",
   "reason": "Scoped global profile D1 read/write UI, re-authenticated reveal, selected environment, and explicit legacy/extended scope synchronization. No settlement engine or PayBill implementation changes.",
   "source_commit": "a822cda284cf53aa5d7107e1174f2e968529c7f7",
+  "previous_baseline": "a822cda284cf53aa5d7107e1174f2e968529c7f7; previous settings-payments.tsx SHA-256 740eaaaa6ea632862123a4a05d55bc845a447fe48be15f341273556424e47921. Immutable historical owner-confirmed baseline 2044cc42f499555cc7bee646e24a92b6d878ce38 retained.",
+  "affected_boundaries": [
+    "phase1-payment-profile-ui-scopes"
+  ],
   "affected_files": [
     "app/routes/settings-payments.tsx",
     "docs/mikrotik-pppoe-installer-freeze.json",
@@ -244,6 +248,7 @@ const nagadApproval={
   "owner_approval": "2026-12-21 Asia/Dhaka: হ্যাঁ, শুধু Nagad-specific extension ও exact hash অনুমোদন",
   "reason": "Nagad v3.3 encrypted credential form, signed handshake and live verified checkout proof only. No PayBill, bKash, or baseline release guard changes.",
   "source_commit": "a769b329a6d935e8e91d74d92f6cf324a09edef0",
+  "previous_baseline": "a769b329a6d935e8e91d74d92f6cf324a09edef0; previous settings-payments.tsx SHA-256 25779ad660ba6dde1f8dc168592581c7cb9191e37a59b9e98e1721264434c6db and payment-settlement.server.ts SHA-256 c70d488f55fa270e2e9e44c81eff70f6e5edf97d29b7b3e6bee256a001c772a9. Historical owner-confirmed baseline unchanged.",
   "affected_boundaries": [
     "phase1-nagad-checkout-provider"
   ],
@@ -275,6 +280,7 @@ const nagadEgressApproval={
   "owner_approval": "2026-12-21 Asia/Dhaka: হ্যাঁ, Nagad-only proxy extension ও scoped hash অনুমোদন",
   "reason": "Nagad-only proxy-backed signed connection test and static IPv4 pool form. No bKash, PayBill, settlement, vault or other frozen changes.",
   "source_commit": "4d9c47905d7685386326b70aa6d0f48901ea7e48",
+  "previous_baseline": "4d9c47905d7685386326b70aa6d0f48901ea7e48; previous settings-payments.tsx SHA-256 84c51ce41709e4d71e631f0bccd703fa07125c7e5290f719b838bd6b09408fad. Historical owner-confirmed baseline unchanged.",
   "affected_boundaries": [
     "phase1-nagad-egress-proxy"
   ],
@@ -299,6 +305,7 @@ const nagadAuditApproval={
   "owner_approval": "2026-12-21 Asia/Dhaka: Nagad-এর প্রতিটি Test Connection, Initialize, Complete ও Verify কলের secret-মুক্ত Request/Response লগ সেভ হয়",
   "reason": "Nagad-only branch merchant connection delegates to audited signed Initialize; safe error diagnostic. Existing frozen baseline and other payment/settlement behavior preserved.",
   "source_commit": "b18eec636f10a7845761a2ded24ea012c9427294",
+  "previous_baseline": "4fb421724adc408faedd4a80dbe87b39997af53b; previous settings-payments.tsx SHA-256 9bcbb405ef71a28c3cbff14baacaab1cb5f02113d8701fd1e2cb845285b63ba2. The existing immediate source_commit b18eec636f10a7845761a2ded24ea012c9427294 is distinct from that prior approved candidate. Historical owner-confirmed baseline unchanged.",
   "affected_boundaries": [
     "phase1-nagad-api-audit"
   ],
@@ -374,6 +381,37 @@ const uniformApproval={
   ],
   "acceptance_evidence": "Exact mandatory ERP checks and focused provider/runtime regression before live publication; no existing database or settlement mutation."
 };
+const vaultApproval={
+  "id": "owner-20261222-payment-merchant-vault-exact",
+  "status": "approved-pending-live-confirmation",
+  "owner_warning": "Existing PR #1048 adds a global draft decrypt helper scoped by tenant, provider and mode; legacy branch/POP decryption scope remains unchanged. Incorrect scope or an unauthorized candidate could compromise credential isolation. Targeted vault tests, exact guarded build and live identity verification required; rollback retains previous live version.",
+  "owner_approval": "2026-12-22 Asia/Dhaka: হ্যাঁ, শুধু এই exact hash exception ও gated Live অনুমোদন",
+  "reason": "Record the exact existing PR #1048 merchant-vault source candidate only. Preserve historical accepted source hash and all other boundaries. No source, credential, database or MikroTik changes.",
+  "source_commit": "1fa52fe5c9c8e095e62ea8aa9986c01fe2b66fff",
+  "previous_baseline": "Owner-confirmed live commit 2044cc42f499555cc7bee646e24a92b6d878ce38; historical app/lib/payment-merchant-vault.server.ts SHA-256 902487ff513d5ca81aa64bed221875438967c444ff6eba441ed81a1fe5b7dd3c retained.",
+  "affected_boundaries": [
+    "phase1-additional-payment-merchant-vault"
+  ],
+  "affected_files": [
+    "app/lib/payment-merchant-vault.server.ts",
+    "docs/mikrotik-pppoe-installer-freeze.json",
+    "scripts/test-phase1-api-baseline.mjs"
+  ],
+  "approved_changes": [
+    {
+      "path": "app/lib/payment-merchant-vault.server.ts",
+      "baseline_sha256": "902487ff513d5ca81aa64bed221875438967c444ff6eba441ed81a1fe5b7dd3c",
+      "candidate_sha256": "dfcf9d4e34ed4243fd04350c59a56b8f061332237c127111c3aeac6345f44968"
+    }
+  ],
+  "acceptance_evidence": "Normalized SHA-256 matches owner-confirmed baseline, PR #1048 merged source and current Main. Local Node 24 exact Phase 1 guard (86 rejection fixtures and CRLF) and synthetic exact-vault tests passed: global tenant/profile/provider/environment/account scope, legacy branch/POP compatibility, wrong-key/cross-scope denial and invalid envelope rejection. Exact PR/Main and canonical Node 22 build, independent live verification and post-live owner acceptance still required."
+};
+function verifyVaultApproval(value){
+  const change=vaultApproval.approved_changes[0];
+  const records=value.owner_unfreeze_records.filter(r=>r&&(r.id===vaultApproval.id||r.affected_boundaries?.includes(vaultApproval.affected_boundaries[0])||r.affected_files?.includes(change.path)||r.approved_changes?.some(c=>c?.path===change.path)||r.approved_change?.path===change.path));
+  assert.equal(records.length,1,"Exactly one owner-approved merchant vault candidate");
+  assert.deepEqual(records[0],vaultApproval,"Merchant vault exception exceeds exact owner-approved scope");
+}
 function verifyV2Approval(value){
   const paths=v2Approval.approved_changes.map(c=>c.path);
   const records=value.owner_unfreeze_records.filter(r=>r&&r.id!==previewApproval.id&&r.id!==erpTestApproval.id&&r.id!==v2RuntimeApproval.id&&r.id!==paymentUiApproval.id&&r.id!==nagadApproval.id&&r.id!==nagadEgressApproval.id&&r.id!==nagadAuditApproval.id&&r.id!==upayApproval.id&&r.id!==uniformApproval.id&&(
@@ -454,6 +492,7 @@ function verify(value,read){
   assert.equal(recoveryPublisherApproval.approved_changes[0].previous_candidate_sha256,v2PublisherApproval.approved_changes[0].candidate_sha256);
   verifyTimerApproval(value);
   verifyV2Approval(value);
+  verifyVaultApproval(value);
   for(const entry of accepted.additional_frozen_files){
     const publisher=entry.path===approvedChange.path;
     if(publisher)assert.equal(entry.sha256,approvedChange.baseline_sha256,"Historical publisher baseline changed");
@@ -479,7 +518,9 @@ function verify(value,read){
     if(upay)assert.equal(entry.sha256,upay.baseline_sha256);
     const uniform=uniformApproval.approved_changes.find(change=>change.path===entry.path);
     if(uniform)assert.equal(entry.sha256,uniform.baseline_sha256);
-    const expected=uniform?.candidate_sha256??upay?.candidate_sha256??audit?.candidate_sha256??egress?.candidate_sha256??nagad?.candidate_sha256??paymentUi?.candidate_sha256??(publisher?recoveryPublisherApproval.approved_changes[0].candidate_sha256:timer?.candidate_sha256??v2Runtime?.candidate_sha256??erpTest?.candidate_sha256??preview?.candidate_sha256??v2?.candidate_sha256??entry.sha256);
+    const vault=vaultApproval.approved_changes.find(change=>change.path===entry.path);
+    if(vault)assert.equal(entry.sha256,vault.baseline_sha256,"Historical merchant vault baseline changed");
+    const expected=vault?.candidate_sha256??uniform?.candidate_sha256??upay?.candidate_sha256??audit?.candidate_sha256??egress?.candidate_sha256??nagad?.candidate_sha256??paymentUi?.candidate_sha256??(publisher?recoveryPublisherApproval.approved_changes[0].candidate_sha256:timer?.candidate_sha256??v2Runtime?.candidate_sha256??erpTest?.candidate_sha256??preview?.candidate_sha256??v2?.candidate_sha256??entry.sha256);
     assert.equal(hash(read(entry.path).replace(/\r\n/g,"\n")),expected,`Owner-locked Phase 1 baseline changed: ${entry.path}`);
   }
 }
@@ -567,6 +608,15 @@ reject(value=>{recoveryRecord(value).approved_changes[0].candidate_sha256="0".re
 const v2RuntimeRecord=value=>value.owner_unfreeze_records.find(r=>r.id===v2RuntimeApproval.id);
 reject(value=>{value.owner_unfreeze_records=value.owner_unfreeze_records.filter(r=>r.id!==v2RuntimeApproval.id);});
 reject(value=>{v2RuntimeRecord(value).approved_changes[0].candidate_sha256="0".repeat(64);});
+const vaultRecord=value=>value.owner_unfreeze_records.find(r=>r.id===vaultApproval.id);
+reject(value=>{value.owner_unfreeze_records=value.owner_unfreeze_records.filter(r=>r.id!==vaultApproval.id);});
+reject(value=>{value.owner_unfreeze_records.push(structuredClone(vaultRecord(value)));});
+reject(value=>{value.owner_unfreeze_records.push({id:"unapproved-vault",affected_files:[vaultApproval.approved_changes[0].path]});});
+reject(value=>{vaultRecord(value).approved_changes[0].baseline_sha256="0".repeat(64);});
+reject(value=>{vaultRecord(value).approved_changes[0].candidate_sha256="0".repeat(64);});
+reject(value=>{vaultRecord(value).affected_boundaries.push("unapproved-boundary");});
+reject(value=>{vaultRecord(value).affected_files.push("app/lib/payment-settlement.server.ts");});
+reject(value=>{vaultRecord(value).status="accepted-live";});
 verify(manifest,path=>read(path).replace(/\r\n/g,"\n").replace(/\n/g,"\r\n"));
-console.log(`PASS Phase 1 owner-confirmed 2044cc4 baseline: 67 canonical boundaries retained, 9 additional files unchanged, one exact publisher candidate, two exact timer display/test candidates and two exact V2 files expressly approved; ${rejected} rejection fixtures and CRLF checkout passed. New post-live lifetime acceptance remains pending.`);
+console.log(`PASS Phase 1 owner-confirmed 2044cc4 baseline: 67 canonical boundaries retained; 14 additional files verified against historical or explicitly approved exact candidate hashes, including merchant vault; ${rejected} rejection fixtures and CRLF checkout passed. New post-live lifetime acceptance remains pending.`);
 
