@@ -151,7 +151,7 @@ runInNewContext(ts.transpileModule(readFileSync('app/lib/inventory-campaign.serv
 }).outputText,{exports:campaignApi,crypto,TextEncoder,Response,Uint8Array,require(name){
   if(name==='./enterprise-inventory.server')return exports;
   if(name==='./sms')return {isSmsModuleEnabled:async()=>true};
-  if(name==='./sms-vault.server')return {smsGatewayConfigured:async()=>true,sendSmsViaVault:async(_ctx,provider,phone)=>{assert.equal(provider,'custom_bd_http');assert.equal(phone,'+14155550100');sends++;return {success:true};}};
+  if(name==='./sms-vault.server')return {smsGatewayConfigured:async()=>true,smsGatewayEnabled:async()=>true,setSmsGatewayEnabled:async()=>{throw Error('Unexpected gateway state change')},updateSmsGatewayCredentials:async()=>{throw Error('Unexpected gateway credential update')},sendSmsViaVault:async(_ctx,provider,phone)=>{assert.equal(provider,'custom_bd_http');assert.equal(phone,'+14155550100');sends++;return {success:true};}};
   throw new Error(name);
 }});
 const f={channel:'sms',audience:'product',product:'42',provider:'custom_bd_http',message:'Fixture offer',campaign:crypto.randomUUID()};

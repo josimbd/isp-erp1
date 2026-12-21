@@ -83,9 +83,9 @@ console.log("PASS: strict persisted ON, OFF/unknown/DB failure/final-check race 
 
 // Regression: the browser-facing template helper cannot resolve a server-only vault.
 const sharedSms=read("app/lib/sms.ts"), vaultSms=read("app/lib/sms-vault.server.ts");
-assert.doesNotMatch(sharedSms,/payment-merchant-vault|sms-vault\.server|export\s+async\s+function\s+(?:saveSmsGatewayCredentials|revealSmsGatewayCredentials|sendSmsViaVault|smsGatewayConfigured)\b/);
+assert.doesNotMatch(sharedSms,/payment-merchant-vault|sms-vault\.server|export\s+async\s+function\s+(?:saveSmsGatewayCredentials|revealSmsGatewayCredentials|sendSmsViaVault|smsGatewayConfigured|setSmsGatewayEnabled|smsGatewayEnabled|updateSmsGatewayCredentials)\b/);
 assert.match(vaultSms,/from "\.\/payment-merchant-vault\.server"/);
-for(const name of ["saveSmsGatewayCredentials","revealSmsGatewayCredentials","sendSmsViaVault","smsGatewayConfigured"])assert.ok(vaultSms.includes("export async function "+name+"("));
+for(const name of ["saveSmsGatewayCredentials","revealSmsGatewayCredentials","sendSmsViaVault","smsGatewayConfigured","setSmsGatewayEnabled","smsGatewayEnabled","updateSmsGatewayCredentials"])assert.ok(vaultSms.includes("export async function "+name+"("));
 const shared=load("app/lib/sms.ts",{fetch:()=>{throw Error("Template rendering must not send")}});
 assert.equal(shared.renderSmsTemplate("Hello {{name}}",{name:"Sample"}).message,"Hello Sample");
 assert.equal(shared.renderSmsTemplate("^".repeat(81),{}).parts,2);
