@@ -56,8 +56,13 @@ const unexpected = () => { throw new Error('SSR must not call a server/device AP
 const smsFixture = Object.freeze({
   SMS_MODULE_SETTING: 'sms_module_enabled',
   SMS_GATEWAY_PRESETS: Object.freeze({ssl_wireless:'relay',bulksmsbd:'relay',greenweb:'relay',elitbuzz:'relay',mimsms:'relay',alpha_sms:'relay',adn_digital:'relay',custom_bd_http:'relay',twilio:'twilio',vonage:'vonage',infobip:'infobip',meta_whatsapp_cloud:'meta',whatsapp_qr_api:'relay',telegram_bot:'telegram',viber:'viber',android_sim_gateway:'relay'}),
+  SMS_EVENT_TEMPLATES: Object.freeze(['new_connection','monthly_bill','due_reminder','payment_confirmation','auto_expire','ticket_update']),
+  readSmsEventTemplate: unexpected,
   isSmsModuleEnabled: async () => false,
   smsGatewayConfigured: async () => false,
+  smsGatewayEnabled: async () => false,
+  setSmsGatewayEnabled: unexpected,
+  updateSmsGatewayCredentials: unexpected,
   revealSmsGatewayCredentials: unexpected,
   saveSmsGatewayCredentials: unexpected,
   renderSmsTemplate: unexpected,
@@ -114,7 +119,9 @@ vm.runInNewContext(output, {
   exports: exported,
   require: routeRequire = function(specifier) {
     if (specifier === 'react' || specifier === 'react/jsx-runtime') return require(specifier);
-    if (specifier === 'react-router') return { useParams: () => routeParams, useLoaderData: () => routeData };
+    // This route's stylesheet is a side-effect-only import; SSR checks markup here.
+    if (specifier === '../styles/settings-workspace.css') return {};
+    if (specifier === 'react-router') return { useParams: () => routeParams, useLoaderData: () => routeData, Form: unexpected, redirect: unexpected, useRevalidator: unexpected };
     if (specifier === '../lib/sms' || specifier === '~/lib/sms' || specifier === '../lib/sms-vault.server') return smsFixture;
     if (specifier === '../lib/use-ui-language') return {
       useUiLanguage: () => useRealLanguage ? loadLocalTypescript('app/lib/use-ui-language.ts').useUiLanguage()
@@ -134,6 +141,7 @@ vm.runInNewContext(output, {
     if (specifier === '../lib/mikrotik-router-agent-installer') return { buildMikrotikRouterAgentInstaller: unexpected };
     if (specifier === '../lib/auth.server') return {
       getStaffSession: async () => loaderSession,
+      isSameOrigin: unexpected,
       hasPermission: (session, permission) => session.permissions.includes('*') || session.permissions.includes(permission),
     };
     throw new Error('Unexpected import: ' + specifier);

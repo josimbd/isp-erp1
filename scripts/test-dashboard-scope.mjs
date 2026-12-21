@@ -26,7 +26,12 @@ async function load(file){
   if(mock){const module=new vm.SyntheticModule(Object.keys(mock),function(){for(const [k,v] of Object.entries(mock))this.setExport(k,v);},{context,identifier:absolute});modules.set(absolute,module);return module;}
   const module=new vm.SourceTextModule(stripTypeScriptTypes(fs.readFileSync(absolute,'utf8'),{mode:'strip'}),{context,identifier:absolute});
   modules.set(absolute,module);
-  await module.link((specifier,owner)=>load(path.resolve(path.dirname(owner.identifier),specifier+'.ts')));
+  await module.link((specifier,owner)=>{
+    const base=path.resolve(path.dirname(owner.identifier),specifier);
+    const target=[base,base+'.ts',base+'.tsx',path.join(base,'index.ts')].find(candidate=>fs.existsSync(candidate)&&fs.statSync(candidate).isFile());
+    if(!target)throw Error("Unresolved dashboard fixture dependency: "+specifier+" from "+owner.identifier);
+    return load(target);
+  });
   return module;
 }
 for(const [file,names] of [
