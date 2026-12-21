@@ -98,12 +98,13 @@ export async function approveWebhook(e:SuiteEnv,t:string,trx:string,staffId:numb
 }
 export async function merchantWebhook(e:SuiteEnv,r:Request){
  if(r.method!=="POST")return reply("POST required",405);
- const t=paymentPortalTenant(e),s=await suiteSettings(e);
- if(!t||!s?.webhook_secret_cipher||!s.webhook_secret_iv)return reply("Webhook unavailable",404);
+ const t=paymentPortalTenant(e),s=await suiteSettings(e),keyId=r.headers.get("x-jupiter-key-id");
+ if(!t||!s||(!keyId&&(!s.webhook_secret_cipher||!s.webhook_secret_iv)))return reply("Webhook unavailable",404);
  try{
   const time=r.headers.get("x-jupiter-timestamp")??"",sig=r.headers.get("x-jupiter-signature")??"";
   if(!/^\d{10}$/.test(time)||Math.abs(Date.now()-Number(time)*1000)>300000||! /^[a-f0-9]{64}$/i.test(sig))return reply("Unauthorized",401);
-  const raw=await readBounded(r),secret=await openSecret(e,t,"webhook",s.webhook_secret_cipher,s.webhook_secret_iv);
+  const raw=await readBounded(r),secret=keyId?await (await import("./payment-integration-keys.server")).webhookIntegrationSecret(e,t,keyId):await openSecret(e,t,"webhook",s.webhook_secret_cipher!,s.webhook_secret_iv!);
+  if(!secret)return reply("Unauthorized",401);
   if(!safeSecretEqual(sig.toLowerCase(),await signature(secret,time,raw)))return reply("Unauthorized",401);
   const b=JSON.parse(raw) as Record<string,unknown>;
   // A signed, non-monetary health ping is safe while real webhook settlement is OFF.

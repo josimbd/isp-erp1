@@ -8,10 +8,19 @@ const pair=()=>generateKeyPairSync("rsa",{modulusLength:2048});
 const merchant=pair(),gateway=pair(),wrong=pair();
 const credentials={merchantId:"123456789012345",merchantNumber:"01700000000",merchantPrivateKey:merchant.privateKey.export({format:"pem",type:"pkcs8"}),gatewayPublicKey:gateway.publicKey.export({format:"pem",type:"spki"})};
 const c=n.nagadCredentials(credentials,"sandbox"),id=n.nagadOrderId(),ip="203.0.113.45",reference="sampleReference123456",challenge="A".repeat(40);
+for(const [privateType,publicType] of [["pkcs8","spki"],["pkcs1","pkcs1"]]){
+ const raw={...credentials,merchantPrivateKey:merchant.privateKey.export({format:"der",type:privateType}).toString("base64"),gatewayPublicKey:gateway.publicKey.export({format:"der",type:publicType}).toString("base64")};
+ const canonical=n.normalizedNagadKeys(raw,"sandbox");
+ assert.match(canonical.merchantPrivateKey,/^-----BEGIN PRIVATE KEY-----/);
+ assert.match(canonical.gatewayPublicKey,/^-----BEGIN PUBLIC KEY-----/);
+ assert.deepEqual(n.normalizedNagadKeys({...raw,...canonical},"sandbox"),canonical);
+}
+assert.throws(()=>n.normalizedNagadKeys({...credentials,merchantPrivateKey:"NotAK3y"},"sandbox"),/NAGAD_INVALID_RSA_KEY/);
 let count=0,wrongSignature=false,wrongAmount=false,wrongStatus=false;
 const reply=async(url,options)=>{
  count++;
  assert.equal(options.redirect,"manual");assert.ok(options.signal);
+ assert.equal(options.headers["X-KM-IP-V4"],ip);assert.equal(options.headers["X-KM-Client-Type"],"PC_WEB");assert.equal(options.headers["X-KM-Api-Version"],"v-0.2.0");
  assert.ok(url.startsWith(n.NAGAD_BASE.sandbox+"/"));
  if(options.method==="POST"){
   const body=JSON.parse(options.body);

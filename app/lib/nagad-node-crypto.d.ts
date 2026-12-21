@@ -7,8 +7,8 @@ declare module "node:crypto" {
   asymmetricKeyDetails?:{modulusLength?:number};
   export(options:{format:"der";type:"pkcs8"|"spki"}):Bytes;
  }
- export function createPrivateKey(key:string|{key:Bytes;format:"der";type:"pkcs8"}):KeyObject;
- export function createPublicKey(key:string|{key:Bytes;format:"der";type:"spki"}):KeyObject;
+ export function createPrivateKey(key:string|{key:Bytes;format:"der";type:"pkcs8"|"pkcs1"}):KeyObject;
+ export function createPublicKey(key:string|{key:Bytes;format:"der";type:"spki"|"pkcs1"}):KeyObject;
  export const constants:{RSA_PKCS1_PADDING:number};
  export function randomBytes(size:number):Bytes;
  export function publicEncrypt(options:{key:KeyObject;padding:number},data:Bytes):Bytes;

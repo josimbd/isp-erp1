@@ -22,7 +22,8 @@ function key(value:string,kind:"private"|"public"):KeyObject{
    const base64=trimmed.replace(/\s/g,"");
    if(!/^[A-Za-z0-9+/]+={0,2}$/.test(base64)||base64.length>8192) return fail("NAGAD_INVALID_KEY");
    const der=bytes(base64);
-   result=kind==="private"?createPrivateKey({key:der,format:"der",type:"pkcs8"}):createPublicKey({key:der,format:"der",type:"spki"});
+   try{result=kind==="private"?createPrivateKey({key:der,format:"der",type:"pkcs8"}):createPublicKey({key:der,format:"der",type:"spki"});}
+   catch{result=kind==="private"?createPrivateKey({key:der,format:"der",type:"pkcs1"}):createPublicKey({key:der,format:"der",type:"pkcs1"});}
   }
   if(result.asymmetricKeyType!=="rsa"||(result.asymmetricKeyDetails?.modulusLength??0)<2048) return fail("NAGAD_INVALID_RSA_KEY");
   return result;
@@ -36,6 +37,13 @@ export function nagadCredentials(values:Record<string,string>,mode:NagadMode){
  // Nagad's email also names the sandbox origin alone; canonicalize ONLY that exact origin.
  if(base!==NAGAD_BASE[mode]&&!(mode==="sandbox"&&base==="http://sandbox.mynagad.com:10080"))return fail("NAGAD_UNAPPROVED_ENDPOINT");
  return {merchantId,merchantNumber,mode,base:NAGAD_BASE[mode],privateKey:key(values.merchantPrivateKey??"","private"),publicKey:key(values.gatewayPublicKey??"","public")};
+}
+// Canonicalize only on explicit Nagad credential save. Existing encrypted rows
+// are not rewritten; both historical raw DER and PEM are accepted when read.
+export function normalizedNagadKeys(values:Record<string,string>,mode:NagadMode){
+ const c=nagadCredentials(values,mode);
+ const pem=(k:KeyObject,type:"pkcs8"|"spki",label:string)=>"-----BEGIN "+label+"-----\n"+b64(k.export({format:"der",type})).match(/.{1,64}/g)!.join("\n")+"\n-----END "+label+"-----";
+ return {merchantPrivateKey:pem(c.privateKey,"pkcs8","PRIVATE KEY"),gatewayPublicKey:pem(c.publicKey,"spki","PUBLIC KEY")};
 }
 type Credentials=ReturnType<typeof nagadCredentials>;
 type Transport=typeof fetch;

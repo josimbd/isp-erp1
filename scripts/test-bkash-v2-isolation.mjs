@@ -60,7 +60,7 @@ globalThis.fetch=async (url,init)=>{
   calls.refund++;refundRows.push({refundTrxId:"REF-"+calls.refund,refundAmount:b.amount,refundTransactionStatus:"Completed",completedTime:new Date().toISOString()});
   throw new DOMException("mock timeout","AbortError");
  }
- if(path.endsWith("refund/payment/status")){calls.status++;return respond({originalTrxId:"TRX-"+String(calls.create).padStart(3,"0"),originalTrxAmount:payment.amount,refundTransactions:refundRows});}
+ if(path.endsWith("refund/payment/status")){assert.deepEqual(b,{paymentID:payment.paymentId});calls.status++;return respond({originalTrxId:"TRX-"+String(calls.create).padStart(3,"0"),originalTrxAmount:payment.amount,refundTransactions:refundRows});}
  throw Error("Unexpected path "+path);
 };
 async function api(op,b={}){const r=await handleBkashV2Request(e,new Request(e.BKASH_V2_CALLBACK_ORIGIN+"/api/payments/bkash-v2/"+op,{method:"POST",headers:{Origin:e.BKASH_V2_CALLBACK_ORIGIN,"Content-Type":"application/json"},body:JSON.stringify(b)}));return {status:r.status,data:await r.json()};}

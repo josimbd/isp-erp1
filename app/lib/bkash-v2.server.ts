@@ -222,9 +222,11 @@ export async function callback(e:V2Env,r:Request,t:string,nonce:string){
  // No callback parameters, tokens, identifiers, or wallet details in the response page.
  return new Response(current.status==="settled"?"Payment verified. You may close this page.":c.mode==="sandbox"?"Payment is pending verification or review. Do not pay again.":"Payment is not yet verified. Automatic verification continues. Do not pay again.",{headers:{"Content-Type":"text/plain; charset=utf-8","Cache-Control":"no-store","Referrer-Policy":"no-referrer"}});
 }
+// V2 refund status looks up the original payment ID, not the transaction ID.
+const refundStatusPayload=(p:Tx)=>({paymentID:ident(p.payment_id)});
 export async function refundStatus(e:V2Env,p:Tx,f:Refund){
  await guardErpTestOrder(e,p);
- const d=await gateway(e,p.tenant_id,"refundStatus",{trxId:p.trx_id,...(p.tenant_id===STAGE_TENANT?{paymentId:p.payment_id}:{})});reject(e,d);
+ const d=await gateway(e,p.tenant_id,"refundStatus",refundStatusPayload(p));reject(e,d);
  if(d.originalTrxId!==p.trx_id||minor(d.originalTrxAmount)!==p.amount_minor||!Array.isArray(d.refundTransactions))throw new V2Error("REFUND_PROOF_MISMATCH",409);
  const prior=new Set<string>(JSON.parse(f.prior_ids));
  const candidates=d.refundTransactions.filter(x=>x&&typeof x==="object"&&x.refundTransactionStatus==="Completed"&&minor(x.refundAmount)===f.amount_minor&&!prior.has(String(x.refundTrxId)));
@@ -244,7 +246,7 @@ export async function refund(e:V2Env,p:Tx,b:Record<string,unknown>){
  await query(e,p);
  const previous=await all<{refund_trx_id:string}>(e,"SELECT refund_trx_id FROM bkash_v2_refunds WHERE merchant_invoice_number=? AND status='completed'",p.merchant_invoice_number);
  const prior=previous.map(x=>x.refund_trx_id);
- const remote=await gateway(e,p.tenant_id,"refundStatus",{trxId:p.trx_id,...(p.tenant_id===STAGE_TENANT?{paymentId:p.payment_id}:{})});reject(e,remote);
+ const remote=await gateway(e,p.tenant_id,"refundStatus",refundStatusPayload(p));reject(e,remote);
  if(remote.originalTrxId!==p.trx_id||minor(remote.originalTrxAmount)!==p.amount_minor||!Array.isArray(remote.refundTransactions)||remote.refundTransactions.length!==prior.length||remote.refundTransactions.some(x=>!prior.includes(String(x.refundTrxId))))throw new V2Error("REFUND_HISTORY_REVIEW_REQUIRED",409);
  const now=clock();
  await run(e,"INSERT INTO bkash_v2_refunds(approval_id,merchant_invoice_number,amount_minor,prior_ids,status,created_at_ms,updated_at_ms) VALUES(?,?,?,?,'sending',?,?)",id,p.merchant_invoice_number,amount,JSON.stringify(prior),now,now);
@@ -263,7 +265,7 @@ export async function refund(e:V2Env,p:Tx,b:Record<string,unknown>){
 // S-3 evidence is bound to a dedicated synthetic invoice; never refund an ERP order.
 type EvidenceRow={operation:string;request_json:string;response_json:string;http_status:number|null;duration_ms:number;created_at_ms:number};
 async function s3Evidence(e:V2Env,t:string,p:Tx){
- const rows=await all<EvidenceRow>(e,`SELECT operation,request_json,response_json,http_status,duration_ms,created_at_ms FROM bkash_v2_api_logs WHERE tenant_id=? AND environment='sandbox' AND created_at_ms>=? AND (json_extract(request_json,'$.merchantInvoiceNumber')=? OR json_extract(request_json,'$.paymentId')=? OR json_extract(response_json,'$.paymentId')=? OR json_extract(request_json,'$.trxId')=? OR json_extract(response_json,'$.trxId')=? OR json_extract(response_json,'$.trxID')=? OR json_extract(response_json,'$.originalTrxId')=?) ORDER BY id LIMIT 100`,t,p.created_at_ms,p.merchant_invoice_number,p.payment_id,p.payment_id,p.trx_id,p.trx_id,p.trx_id,p.trx_id);
+ const rows=await all<EvidenceRow>(e,`SELECT operation,request_json,response_json,http_status,duration_ms,created_at_ms FROM bkash_v2_api_logs WHERE tenant_id=? AND environment='sandbox' AND created_at_ms>=? AND (json_extract(request_json,'$.merchantInvoiceNumber')=? OR json_extract(request_json,'$.paymentId')=? OR json_extract(request_json,'$.paymentID')=? OR json_extract(response_json,'$.paymentId')=? OR json_extract(request_json,'$.trxId')=? OR json_extract(response_json,'$.trxId')=? OR json_extract(response_json,'$.trxID')=? OR json_extract(response_json,'$.originalTrxId')=?) ORDER BY id LIMIT 100`,t,p.created_at_ms,p.merchant_invoice_number,p.payment_id,p.payment_id,p.payment_id,p.trx_id,p.trx_id,p.trx_id,p.trx_id);
  const auth=await all<EvidenceRow>(e,"SELECT operation,request_json,response_json,http_status,duration_ms,created_at_ms FROM bkash_v2_api_logs WHERE tenant_id=? AND environment='sandbox' AND operation IN('grant','refresh') AND created_at_ms<=? AND http_status BETWEEN 200 AND 299 AND json_extract(response_json,'$.id_token')='[REDACTED]' ORDER BY id DESC LIMIT 2",t,p.created_at_ms);
  const parse=(r:EvidenceRow)=>({operation:r.operation,request:JSON.parse(r.request_json),response:JSON.parse(r.response_json),httpStatus:r.http_status,durationMs:r.duration_ms,at:new Date(r.created_at_ms).toISOString()});
  const entries=rows.map(parse),authEvidence=auth.map(parse);
@@ -294,7 +296,7 @@ async function finishS3(e:V2Env,t:string,id:unknown){
  if(refunded.status!=="completed")await refundStatus(e,p,refunded);
  const done=await one<Refund>(e,"SELECT * FROM bkash_v2_refunds WHERE approval_id=? AND merchant_invoice_number=?",approvalId,p.merchant_invoice_number);
  if(done?.status==="completed"){
-  const d=await gateway(e,t,"refundStatus",{trxId:p.trx_id});reject(e,d);
+  const d=await gateway(e,t,"refundStatus",refundStatusPayload(p));reject(e,d);
   if(d.originalTrxId!==p.trx_id||minor(d.originalTrxAmount)!==p.amount_minor||!Array.isArray(d.refundTransactions)||!d.refundTransactions.some(x=>x.refundTrxId===done.refund_trx_id&&x.refundTransactionStatus==="Completed"&&minor(x.refundAmount)===done.amount_minor))throw new V2Error("S3_REFUND_STATUS_NOT_CONFIRMED",409);
  }
  return {needsAuthorization:false,refundStatus:done?.status??"unknown",report:await s3Evidence(e,t,p)};
