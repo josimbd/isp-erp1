@@ -1,5 +1,5 @@
 import {encryptMerchant,decryptMerchantScoped,type MerchantEnvelope} from "./payment-merchant-vault.server";
-import {nagadCredentials,nagadInitialize,nagadOrderId,NagadError,type NagadMode} from "./nagad-checkout-provider.server";
+import {normalizedNagadKeys,nagadCredentials,nagadInitialize,nagadOrderId,NagadError,type NagadMode} from "./nagad-checkout-provider.server";
 import type {AuthEnv} from "./auth.server";
 export type ConnectionState={status:"connected"|"not_connected";checkedAt:string;detail:string};
 export type GlobalMerchantDraft={id:string;provider:string;accountName:string;environment:string;createdAt:string;updatedAt?:string;desiredEnabled?:boolean;connection?:ConnectionState;configured?:boolean};
@@ -57,7 +57,7 @@ export async function saveGlobalProfile(env:GlobalEnv,tenant:string,input:{id:st
  const previous=input.id?await loadGlobalProfile(env,tenant,input.id,input.provider,input.environment):null;
  const values={...previous?.values,...Object.fromEntries(Object.entries(input.values).filter(([,v])=>v.trim()))};
  if(missingGlobalFields(input.provider,values).length)throw Error("CREDENTIALS_REQUIRED");
- if(["nagad","NAGAD_CHECKOUT"].includes(input.provider))nagadCredentials(values,input.environment as NagadMode);
+ if(["nagad","NAGAD_CHECKOUT"].includes(input.provider))Object.assign(values,normalizedNagadKeys(values,input.environment as NagadMode));
  const now=new Date().toISOString();
  const metadata:GlobalMerchantDraft={id:previous?.metadata.id??crypto.randomUUID(),provider:input.provider,environment:input.environment,accountName:input.accountName,createdAt:previous?.metadata.createdAt??now,updatedAt:now,desiredEnabled:input.desiredEnabled,configured:true};
  const encrypted=await encryptMerchant(values,secret,scope(tenant,metadata));

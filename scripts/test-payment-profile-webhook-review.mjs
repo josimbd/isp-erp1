@@ -25,6 +25,7 @@ const webhook=compile("app/lib/payments-suite-webhook.server.ts",{
  "./payment-settlement.server":{processIncomingPayment:async()=>{settlements++;if(!allowSettlement)throw Error("Must not settle");},resolvePaybillCustomerCode:async(_db,code)=>code.toUpperCase()==="TEST-1"?{matched:true,customerId:1,customerCode:"TEST-1"}:{matched:false},getSettlementMode:async()=>"auto",getPaymentSettlementScope:async()=>({branch_id:1,pop_id:null})},
  "./payments-suite-policy.server":{suiteSettings:async()=>settings,suiteChannelAllowed:async()=>true,minorAmount:x=>Math.round(Number(x)*100)},
  "./payments-suite-control.server":{openSecret:async()=>secret,jsonHeaders:{"Cache-Control":"no-store"}},
+ "./payment-integration-keys.server":{webhookIntegrationSecret:async(_e,_t,id)=>id==="valid-token"?secret:null},
  "./bkash-v2-vault.server":{profileEnv:async()=>({}),configuredProfiles:async()=>({live:{configured:true}})},
  "./bkash-v2-token.server":gateway,
  "./payment-provider-transport.server":compile("app/lib/payment-provider-transport.server.ts")
@@ -78,6 +79,14 @@ assert.equal((await signedClaim(base,verifier(true))).status,202);
 assert.equal(queue.status,"review");assert.equal(settlements,1);
 assert.match(await webhook.approveWebhook(verifier(true),"tenant-a",base.TrxID,1,{code:"TEST-1",invoice:2}),/completed/);
 assert.equal(queue.status,"settled");assert.equal(settlements,2);
+// An alternative signing token, even with a correct HMAC, cannot bypass
+// the verified provider requirement or legacy fallback on a revoked key.
+settings.webhook_mode="manual";queue=null;
+const tokenClaim=keyId=>new Request("https://test.invalid/api/webhooks/bkash-merchant",{method:"POST",headers:{"x-jupiter-timestamp":t,"x-jupiter-signature":sig,"x-jupiter-key-id":keyId},body});
+assert.equal((await webhook.merchantWebhook(env,tokenClaim("revoked"))).status,401);
+assert.equal(queue,null);
+assert.equal((await webhook.merchantWebhook(env,tokenClaim("valid-token"))).status,202);
+assert.equal(queue.status,"pending");assert.equal(settlements,2);
 let captured=null;
 const route=compile("app/routes/api.payments.provider-profile.ts",{"./settings-payments":{action:async a=>{captured=a.profileForm;return Response.json({success:true});}},"../lib/auth.server":{isSameOrigin:r=>r.headers.get("Origin")===new URL(r.url).origin}});
 const request=(origin,op,values)=>route.action({request:new Request("https://test.invalid/api/payments/provider-profile/"+op,{method:"POST",headers:{"content-type":"application/json",Origin:origin},body:JSON.stringify(values)}),params:{op}});
