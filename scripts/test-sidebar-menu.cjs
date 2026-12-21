@@ -50,7 +50,7 @@ function load(file) {
 const app = (file) => load(path.resolve("app", file));
 const { defaultMenu, defaultUi, destinations, capability } =
   app("lib/ui-catalog.ts");
-const { canonicalMenu, canonicalRoute, menuNodes,networkMenu,inventorySuiteMenu,isRetiredInventoryRoute } = app("lib/sidebar-menu.ts");
+const { canonicalMenu, canonicalRoute, menuNodes,networkMenu,inventorySuiteMenu,isRetiredInventoryRoute,smsSuiteMenu } = app("lib/sidebar-menu.ts");
 const { PublishedMenu } = app("components/PublishedUi.tsx");
 const { NetworkWorkspaceNav } = app("components/NetworkManagementNav.tsx");
 const { UiEditor } = app("components/UiEditor.tsx");
@@ -99,6 +99,17 @@ function unique(items) {
   assert.equal(nodes.length, new Set(nodes.map((n) => n.key)).size);
 }
 const defaults = defaultMenu();
+const sms=defaults.find(n=>n.routeKey==="modules-sms");
+assert.ok(sms,"SMS is a standalone root menu");
+assert.equal(menuNodes(defaults).filter(n=>n.routeKey==="modules-sms").length,1);
+const legacySms=[{key:"legacy-settings",label:{en:"Settings",bn:"সেটিংস"},icon:"",routeKey:null,visible:false,children:[{...sms,visible:true}]}];
+const promoted=smsSuiteMenu(legacySms,defaults);
+assert.equal(promoted.filter(n=>n.routeKey==="modules-sms").length,1);
+assert.equal(promoted.find(n=>n.routeKey==="modules-sms").visible,false,"Hidden ancestor remains OFF");
+assert.equal(menuNodes(promoted).filter(n=>n.routeKey==="modules-sms").length,1);
+assert.equal(smsSuiteMenu([],defaults).find(n=>n.routeKey==="modules-sms").visible,false,"A saved menu cannot gain permissions");
+assert.ok(sms.label.bn.includes("এসএমএস"));
+
 unique(defaults);
 const {masterSettingsNavigation} = app("lib/master-settings-menu.ts");
 {

@@ -686,8 +686,8 @@ dialog.page-help-dialog {padding:0; width:min(640px,calc(100% - 24px)); max-heig
  .j-shell[data-jupiter-brand="default"][data-theme] :is(.j-content,.jbd-dashboard) {background-color:var(--bg-app)!important}
  /* Staff chrome shares the saved Appearance Studio primary, including a light sidebar preference. */
  .j-shell[data-jupiter-brand] {
-   --staff-rail-color:var(--color-primary);
-   --staff-rail-ink:var(--color-on-primary);
+   --staff-rail-color:color-mix(in srgb,var(--color-primary) 5%,var(--bg-surface,#fff));
+   --staff-rail-ink:var(--color-text-main,#1e293b);
  }
  .j-shell.appearance-shell[data-jupiter-brand][data-theme] > .j-sidebar,
  .j-shell.appearance-shell[data-jupiter-brand][data-theme] > .j-sidebar > :is(.j-brand,.j-nav,.j-mobile-logout,.j-side-foot),
@@ -707,7 +707,7 @@ dialog.page-help-dialog {padding:0; width:min(640px,calc(100% - 24px)); max-heig
  }
  .j-shell[data-jupiter-brand="default"][data-theme] .j-staff-dock {background:var(--staff-rail-color)!important;color:var(--staff-rail-ink)!important}
  .j-shell[data-jupiter-brand][data-theme] .j-sidebar :is(.j-nav a,.j-nav summary,.j-nav-label,.j-brand-name,.j-brand-sub) {color:var(--staff-rail-ink)!important}
- .j-shell.appearance-shell[data-jupiter-brand="default"][data-theme] :is(.j-sidebar .j-nav a.active,.j-sidebar a[aria-current="page"],.j-staff-dock a.active) {background:var(--brand-gradient)!important;color:#fff!important;border-radius:12px}
+ .j-shell.appearance-shell[data-jupiter-brand="default"][data-theme] :is(.j-sidebar .j-nav a.active,.j-sidebar a[aria-current="page"],.j-staff-dock a.active) {background:color-mix(in srgb,var(--color-primary) 13%,var(--staff-rail-color))!important;color:var(--staff-rail-ink)!important;box-shadow:inset 3px 0 var(--color-primary)!important;border-radius:12px}
  .j-shell.appearance-shell[data-jupiter-brand][data-theme] .j-content .jbd-dashboard .jbd-command-bar {background:var(--staff-rail-color)!important;color:var(--staff-rail-ink)!important}
  .j-shell.appearance-shell[data-jupiter-brand][data-theme] .j-main>.j-topbar {position:sticky!important;top:0;z-index:95}
  .j-shell[data-jupiter-brand][data-theme] :is(.central-overview>.jbd-panel-head,[data-brand-hero="true"],.bl-blue,.mk-w-primary,.vn-primary,.cw-primary,.nt-primary,[data-brand-primary]) {background:var(--brand-gradient)!important;color:#fff!important;border-radius:var(--radius-card)}

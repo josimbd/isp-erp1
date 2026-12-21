@@ -23,7 +23,7 @@
    StaffListTools measures them and sets data-personal-grid. Otherwise
    the legacy <=1200px card rule hides the header, every measured column
    has zero width, and Monitoring can never initialize its desktop grid. */
-.j-shell[data-jupiter-brand] [data-staff-list-root] table[data-flat-ledger=true]>thead{display:block!important;width:100%}
+.j-shell[data-jupiter-brand] [data-staff-list-root] table[data-flat-ledger=true][data-personal-grid=true]>thead{display:block!important;width:100%}
 .j-shell[data-jupiter-brand] [data-staff-list-root] [data-personal-grid=true] :is(thead,tbody){display:block!important;width:100%}
 .j-shell[data-jupiter-brand] [data-staff-list-root] [data-personal-grid=true] tr:has(>[data-staff-col]):not([data-ref-expanded=true]){display:grid!important;grid-template-columns:var(--staff-grid-template)!important;align-items:stretch!important;min-width:100%;width:100%}
 .j-shell[data-jupiter-brand] [data-staff-list-root] [data-personal-grid=true] tr>[data-staff-col]{grid-column:var(--staff-slot)!important;grid-row:1!important;min-width:0!important;width:auto!important;align-content:center;box-sizing:border-box;border-inline-end:1px solid var(--ref-line,#e2e8f0)!important}
@@ -610,7 +610,7 @@ unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U
 }
 
 @media screen and (min-width:1000px){
- .j-shell.appearance-shell[data-jupiter-brand] .j-content :is(#monitoring-list-table,#billing-list-table)[data-flat-ledger=true][data-personal-grid=true]{
+ .j-shell.appearance-shell[data-jupiter-brand] .j-content :is(#monitoring-list-table,#billing-list-table,#customer-list-table)[data-flat-ledger=true][data-personal-grid=true]{
   /* All visible cells share the same row edge, including the status controls. */
   & > :is(thead,tbody) > tr:not([data-ref-expanded=true]) > [data-staff-col]{
    align-self:stretch!important;
@@ -633,4 +633,39 @@ unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U
 /* Keep live numeric counters at consistent digit widths across the shared lists. */
 [data-billing-reference-master="billing"] :is([data-staff-kpis],.billing-reference-pills,.client-roster-table,.staff-list-tools) {
  font-variant-numeric:tabular-nums;
+}
+
+/* Before hydration the ledger is a real table, not an unmeasured one-track grid.
+   Only the already-rendered authorized cells participate. */
+@media screen and (min-width:1000px) {
+ .j-shell.appearance-shell[data-jupiter-brand] .j-content [data-staff-list-root] :is(#billing-list-table,#monitoring-list-table,#customer-list-table)[data-flat-ledger=true]:not([data-personal-grid=true]) {
+  display:table!important;table-layout:auto!important;width:100%!important;min-width:100%!important;
+  border-collapse:separate;border-spacing:0;
+  & > thead {display:table-header-group!important;width:auto!important}
+  & > tbody {display:table-row-group!important;width:auto!important}
+  & > :is(thead,tbody) > tr:not([data-ref-expanded=true]) {display:table-row!important;width:auto!important;min-width:0!important}
+  & > :is(thead,tbody)>tr:not([data-ref-expanded=true]) > :is(.staff-ledger-cell,.roster-select,[data-roster-group=control],[data-roster-group=status],[data-roster-group=actions]) {
+   display:table-cell!important;position:relative!important;inset:auto!important;
+   width:auto!important;min-width:64px!important;max-width:none!important;
+   white-space:nowrap!important;overflow-wrap:normal!important;word-break:normal!important;
+   vertical-align:middle!important;padding-inline:6px!important;
+  }
+  & > :is(thead,tbody)>tr>.roster-select {min-width:32px!important;width:32px!important}
+  & > :is(thead,tbody)>tr>[data-roster-group=control] {min-width:108px!important}
+  & > :is(thead,tbody)>tr>[data-roster-group=status] {min-width:108px!important}
+  & > :is(thead,tbody)>tr>[data-ledger-key=name] {min-width:140px!important}
+ }
+ /* Each pinned cell stays in its own measured grid track. The row surface
+    is opaque but never covers neighbouring columns or the action menu. */
+ .j-shell.appearance-shell[data-jupiter-brand] .j-content [data-staff-list-root] :is(#billing-list-table,#monitoring-list-table,#customer-list-table)[data-flat-ledger=true][data-personal-grid=true] {
+  & > :is(thead,tbody)>tr:not([data-ref-expanded=true]) > [data-staff-pinned]:not([data-staff-col-hidden=true]) {
+   position:sticky!important;inset-inline-start:0;inset-inline-end:auto;z-index:2;
+   white-space:nowrap!important;overflow-wrap:normal!important;word-break:normal!important;
+   box-shadow:1px 0 var(--surface-border,var(--ref-line,#e2e8f0));
+  }
+  & > :is(thead,tbody)>tr:not([data-ref-expanded=true]) > [data-staff-first][data-staff-pinned]:not([data-staff-col-hidden=true]) {inset-inline-start:var(--staff-sticky-offset,0px)!important}
+  & > thead>tr>th[data-staff-pinned] {z-index:4;background:var(--billing-reference-header-paper)!important}
+  & > tbody>tr:not([data-ref-expanded=true])>td[data-staff-pinned]:not([data-list-paper]) {background:var(--staff-paper,var(--ref-white,#fff))!important}
+  & > :is(thead,tbody)>tr>[data-staff-first] :is(.ledger-name-text,.staff-ledger-name,.staff-sort) {white-space:nowrap!important;overflow-wrap:normal!important;word-break:normal!important}
+ }
 }

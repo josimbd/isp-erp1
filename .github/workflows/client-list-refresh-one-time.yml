@@ -18,7 +18,7 @@ concurrency:
 
 jobs:
   cross-list-browser:
-    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'fix/shared-client-list-refresh-stability'
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'fix/shared-monitoring-theme-sms'
     runs-on: [self-hosted, Linux, ARM64, oracle-dnsb-log]
     timeout-minutes: 30
     env:
@@ -43,4 +43,6 @@ jobs:
         run: |
           node scripts/test-online-clients-monitoring.mjs
           node scripts/test-billing-list-scope.mjs
-          node scripts/test-billing-reference-cross-list-browser.cjs
+          node scripts/test-sidebar-menu.cjs
+          node scripts/test-sms-master-switch.mjs
+          node scripts/test-shared-monitoring-theme-browser.cjs

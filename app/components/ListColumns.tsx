@@ -82,18 +82,50 @@ export function GroupedListCells({list,view,row,children,groups}:{list:ListName;
   })}</>;
 }
 
-export function ListColumns({list,view,scope}:{list:ListName;view:ListView;scope?:"monitoring"}) {
+// Column ids differ between the invoice and customer layouts. Store semantic
+// fields, never numeric ids, so the same choice follows the signed-in staff member.
+const sharedColumnKeys:Record<ListName,readonly string[]>={
+ clients:["code","username","name","mobile","zone","clientType","connectionType","address","package","profile","mac","expiry","monthly","received","vat","due","advance","paymentDate","server","presence","clientStatus","remaining","billingStatus","control","action"],
+ billing:["code","username","name","mobile","zone","clientType","connectionType","address","package","speed","expiry","monthly","received","vat","due","advance","paymentDate","server","presence","billingStatus"]
+};
+const sharedColumnEvent="jupiter-shared-source-columns";
+export function ListColumns({list,view,scope,owner}:{list:ListName;view:ListView;scope?:"monitoring";owner?:string}) {
   const {t}=useUiLanguage();
   const configuring=useLocalSettingsControls();
   const displayScope=scope||list;
-  const key="jupiter-list-columns:v4:"+displayScope+":"+view.revision;
+  const key=owner?"jupiter-list-columns:v5:"+encodeURIComponent(owner):"jupiter-list-columns:v4:"+displayScope+":"+view.revision;
+  const semantic=(id:string)=>sharedColumnKeys[list][Number(id.slice(1))];
+  const sourceId=(name:string)=>{const i=sharedColumnKeys[list].indexOf(name);return i<0?null:"c"+i;};
   // The published defaults for customized layouts and saved personal choices remain authoritative.
   const defaultLedger=view.revision===0&&(!view.rosterOrder||view.rosterOrder==="reference");
   const ledgerIds=new Set((list==="billing"?[0,1,2,3,4,5,6,8,9,10,11,12,13,14,15,16,17,18,19]:[0,1,2,3,4,5,6,8,11,12,13,14,15,16,17,18,19,22,23]).map(n=>"c"+n));
   const base=view.items.filter(i=>i.place==="column"&&i.showByDefault===false&&!(defaultLedger&&ledgerIds.has(i.id))).map(i=>i.id);
   const [hidden,setHidden]=useState(base);
-  useLayoutEffect(()=>{try{const value:unknown=JSON.parse(localStorage.getItem(key)||"null");setHidden(Array.isArray(value)?value.filter(v=>typeof v==="string"):base);}catch{setHidden(base);}},[key]);
-  function update(next:string[]){setHidden(next);try{localStorage.setItem(key,JSON.stringify(next));}catch{}}
+  useLayoutEffect(()=>{
+    const apply=()=>{try{
+      const raw=localStorage.getItem(key);
+      const value:unknown=JSON.parse(raw||"null");
+      if(owner){
+        const defaults=["address","profile","mac","remaining","speed"];
+        const saved=Array.isArray(value)?value.filter((v):v is string=>typeof v==="string"):defaults;
+        setHidden(saved.map(sourceId).filter((v):v is string=>v!==null));
+        if(!raw)localStorage.setItem(key,JSON.stringify(defaults));
+        // These unscoped legacy preferences must never override the shared staff profile.
+        for(const old of Object.keys(localStorage))if(/^jupiter-list-columns:v4:(clients|billing|monitoring):\d+$/.test(old))localStorage.removeItem(old);
+      }else setHidden(Array.isArray(value)?value.filter(v=>typeof v==="string"):base);
+    }catch{setHidden(base);}};
+    const changed=(e:StorageEvent)=>{if(e.key===key)apply();};
+    apply();window.addEventListener("storage",changed);window.addEventListener(sharedColumnEvent,apply);
+    return()=>{window.removeEventListener("storage",changed);window.removeEventListener(sharedColumnEvent,apply);};
+  },[key,list,view.revision]);
+  function update(next:string[]){setHidden(next);try{
+    if(owner){
+      const saved:unknown=JSON.parse(localStorage.getItem(key)||"[]");
+      const other=Array.isArray(saved)?saved.filter(v=>typeof v==="string"&&sourceId(v)===null):[];
+      localStorage.setItem(key,JSON.stringify([...other,...next.map(semantic).filter(Boolean)]));
+      window.dispatchEvent(new Event(sharedColumnEvent));
+    }else localStorage.setItem(key,JSON.stringify(next));
+  }catch{}}
   const fields=view.items.filter(i=>i.place==="column");
   const hiddenFields=fields.filter(i=>hidden.includes(i.id));
   // A revalidation can restore an Inspector column without replacing any of the old headers.
@@ -102,7 +134,7 @@ export function ListColumns({list,view,scope}:{list:ListName;view:ListView;scope
   const visibleGroups=fields.filter(i=>!hidden.includes(i.id)).map(i=>`[data-roster-fields~="${i.id}"]`).join(",");
   const groupScope=`.client-roster-table [data-roster-list="${displayScope}"][data-roster-fields]`;
   const visibilityCss=[
-    hiddenFields.map(i=>`[data-list-col="${i.id}"]{display:none!important}`).join("\n"),
+    hiddenFields.map(i=>`[data-list-col="${i.id}"],:is(#billing-list-table,#customer-list-table,#monitoring-list-table):is(#billing-list-table,#customer-list-table,#monitoring-list-table) [data-list-col="${i.id}"]{display:none!important}`).join("\n"),
     hiddenFields.map(i=>`.client-remote-username[data-remote-columns~="${i.id}"]>.client-remote-fallback{display:inline!important}`).join("\n"),
     hiddenSelector?`.client-roster-table .roster-extra:not(:has(.roster-field:not(:is(${hiddenSelector})))){display:none}`:"",
     `${groupScope}${visibleGroups?`:not(:is(${visibleGroups}))`:""}{display:none!important}`,

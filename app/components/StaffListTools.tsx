@@ -11,8 +11,9 @@ import "../styles/shared-staff-lists.css";
 
 type Column={key:string;label:string};
 type Prefs={order:string[];hidden:string[];widths:Record<string,number>};
-const empty=():Prefs=>({order:[],hidden:[],widths:{}});
-const readPrefs=(key:string):Prefs=>{try{const v=JSON.parse(localStorage.getItem(key)||"null");const safe=(a:unknown)=>Array.isArray(a)?[...new Set(a.filter((v):v is string=>typeof v==="string"&&/^[a-z0-9-]{1,55}$/i.test(v)))].slice(0,70):[];return {order:safe(v?.order),hidden:safe(v?.hidden),widths:Object.fromEntries(Object.entries(v?.widths||{}).filter(([k,n])=>/^[a-z0-9-]{1,55}$/i.test(k)&&Number.isInteger(n)&&Number(n)>=36&&Number(n)<=600).map(([key,n])=>[key,clamp(Number(n),key)]))}}catch{return empty()}};
+const empty=():Prefs=>({order:[],hidden:["ledger-clientType","ledger-connectionType","ledger-received","ledger-vat","ledger-advance","ledger-paymentDate"],widths:{}});
+const profileEvent="jupiter-shared-ledger-profile";
+const readPrefs=(key:string):Prefs=>{try{const v=JSON.parse(localStorage.getItem(key)||"null");if(!v)return empty();const safe=(a:unknown)=>Array.isArray(a)?[...new Set(a.filter((v):v is string=>typeof v==="string"&&/^[a-z0-9-]{1,55}$/i.test(v)))].slice(0,70):[];return {order:safe(v?.order),hidden:safe(v?.hidden),widths:Object.fromEntries(Object.entries(v?.widths||{}).filter(([k,n])=>/^[a-z0-9-]{1,55}$/i.test(k)&&Number.isInteger(n)&&Number(n)>=36&&Number(n)<=600).map(([key,n])=>[key,clamp(Number(n),key)]))}}catch{return empty()}};
 function columnKey(el:HTMLElement){return el.dataset.ledgerKey?"ledger-"+el.dataset.ledgerKey:el.dataset.rosterGroup||(el.classList.contains("roster-select")?"select":el.classList.contains("ref-client-presence")?"presence":Array.from(el.classList).find(c=>c.startsWith("ref-invoice-")&&c!=="ref-invoice-cell")||"")}
 // Keep the complete default ledger within the same desktop width budget.
 // The control fits a 96px switch with inset space. Keep room for the
@@ -45,7 +46,27 @@ export function StaffListTools({list,tableId,owner,limit=100,title,allowedSort,s
  useEffect(()=>setChoices([]),[dest,list,owner]);
  const setWidth=(k:string,n:number)=>save({...prefs,widths:{...prefs.widths,[k]:clamp(n,k)}});
 
- useLayoutEffect(()=>{const key=owner?"jupiter.staff-grid.v1."+location.host+"."+encodeURIComponent(owner)+"."+list:"";setStoreKey(key);setPrefs(key?readPrefs(key):empty())},[owner,list]);
+ useLayoutEffect(()=>{
+  const table=document.getElementById(tableId),isLedger=table?.dataset.flatLedger!=="false";
+  if(!owner){setStoreKey("");setPrefs(empty());return;}
+  const suffix=location.host+"."+encodeURIComponent(owner);
+  const legacy="jupiter.staff-grid.v1."+suffix+".";
+  const key="jupiter.staff-grid.v2."+suffix+"."+(isLedger?"shared":"invoice");
+  setStoreKey(key);
+  try{
+   if(!localStorage.getItem(key)){
+    const initial=isLedger&&localStorage.getItem(legacy+"monitoring")?readPrefs(legacy+"monitoring"):empty();
+    localStorage.setItem(key,JSON.stringify(initial));
+   }
+   // Retire only this staff/tenant's obsolete UI preference keys. Never
+   // delete server data, database backups, or a different staff profile.
+   if(isLedger)for(const name of ["clients","billing","monitoring"])localStorage.removeItem(legacy+name);
+  }catch{}
+  const apply=()=>setPrefs(readPrefs(key));apply();
+  const changed=(event:StorageEvent)=>{if(event.key===key)apply();};
+  window.addEventListener("storage",changed);window.addEventListener(profileEvent,apply);
+  return()=>{window.removeEventListener("storage",changed);window.removeEventListener(profileEvent,apply);};
+ },[owner,tableId]);
  useLayoutEffect(()=>{
   const section=root.current?.closest("[data-staff-list-root]");if(!section)return;
   let frame=0;const media=window.matchMedia("(min-width:1000px)");
@@ -61,7 +82,7 @@ export function StaffListTools({list,tableId,owner,limit=100,title,allowedSort,s
    if(!existingGrid){
     table.dataset.measuredVisibility=visibility;table.dataset.measuredHeaders=headerSignature;
     delete table.dataset.personalGrid;
-    for(const el of table.querySelectorAll<HTMLElement>("[data-staff-col]")){delete el.dataset.staffCol;delete el.dataset.staffFirst;el.style.removeProperty("--staff-slot");delete el.dataset.staffColHidden}
+    for(const el of table.querySelectorAll<HTMLElement>("[data-staff-col]")){delete el.dataset.staffCol;delete el.dataset.staffFirst;delete el.dataset.staffPinned;el.style.removeProperty("--staff-slot");delete el.dataset.staffColHidden}
    }
    for(const row of Array.from(table.tBodies[0]?.rows||[])){const id=Number(row.dataset.clientId);if(Number.isSafeInteger(id)&&id>0&&!row.style.getPropertyValue("--staff-row-h"))row.style.setProperty("--staff-row-h",String(Math.round((id*137.508)%360)))}
    if(!media.matches){if(heads.current.size){heads.current.clear();setEpoch(e=>e+1)}return;}
@@ -79,6 +100,7 @@ export function StaffListTools({list,tableId,owner,limit=100,title,allowedSort,s
    const gridMin=gridMinimum(visible,prefs.widths);
    if(table.style.getPropertyValue("--staff-grid-min")!==gridMin)table.style.setProperty("--staff-grid-min",gridMin);
    const firstData=visible.find(k=>k!=="select");
+   table.style.setProperty("--staff-sticky-offset",visible[0]==="select"?(prefs.widths.select?clamp(prefs.widths.select,"select"):preferredWidth("select"))+"px":"0px");
    const slots=new Map(visible.map((key,i)=>[key,i+1]));
    for(const row of Array.from(table.rows)){
     if(row.dataset.refExpanded==="true"||row.cells.length===1&&row.cells[0].colSpan>1)continue;
@@ -86,6 +108,7 @@ export function StaffListTools({list,tableId,owner,limit=100,title,allowedSort,s
      const key=columnKey(el);if(!known.has(key))continue;
      if(el.dataset.staffCol!==key)el.dataset.staffCol=key;
      el.toggleAttribute("data-staff-first",key===firstData);
+     el.toggleAttribute("data-staff-pinned",key===firstData||key==="select"&&visible[0]==="select");
      const slot=slots.get(key);
      if(slot){
       if(el.style.getPropertyValue("--staff-slot")!==String(slot))el.style.setProperty("--staff-slot",String(slot));
@@ -121,7 +144,7 @@ export function StaffListTools({list,tableId,owner,limit=100,title,allowedSort,s
  const finish=(event:PointerEvent)=>{grip.removeEventListener("pointermove",move);grip.removeEventListener("pointerup",finish);grip.removeEventListener("pointercancel",finish);if(event.type==="pointercancel"){table.style.setProperty("--staff-grid-template",previous);table.style.setProperty("--staff-grid-min",previousMin)}else setWidth(c.key,width)};
  grip.addEventListener("pointermove",move);grip.addEventListener("pointerup",finish);grip.addEventListener("pointercancel",finish)}}/></span>,th,c.key+"-head")]});
  const configuring=useLocalSettingsControls();
- const save=(v:Prefs)=>{setPrefs(v);try{if(storeKey)localStorage.setItem(storeKey,JSON.stringify(v))}catch{/* Local settings are optional. */}};
+ const save=(v:Prefs)=>{setPrefs(v);try{if(storeKey){localStorage.setItem(storeKey,JSON.stringify(v));window.dispatchEvent(new Event(profileEvent));}}catch{/* Local settings are optional. */}};
  const move=(from:string,to:string)=>{const order=columns.map(c=>c.key),a=order.indexOf(from),b=order.indexOf(to);if(a<0||b<0||a===b)return;order.splice(a,1);order.splice(b,0,from);save({...prefs,order})};
  return <div className="staff-list-tools" ref={root} data-head-generation={epoch} data-menu-key={list+"-table-controls"}>{headerTools}<strong>{t(title)}</strong>{selectionAction}<div>
  <label>{t("Show")} <select aria-label={t("Show entries")} value={String(limit)} onChange={e=>{updateQuery({limit:e.target.value})}}>{(list==="monitoring"?[10,25,50,100]:[10,25,50,100,250,500,1000,"all"]).map(n=><option key={n} value={String(n)}>{n==="all"?t("All"):n}</option>)}</select> {t("entries")}</label>

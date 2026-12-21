@@ -116,18 +116,14 @@ export default function MasterSettings(){
     if(!master&&hash==="#login-location")void navigate("/settings/master#login-location",{replace:true});
   },[master,hash,navigate]);
   const [query,setQuery] = useState("");
-  const {visible:menuVisible,token,canManageSms,smsEnabled,smsTool,smsHref} = useSettingsMenu();
+  const {visible:menuVisible,token,smsHref} = useSettingsMenu();
   const directory=useMasterDirectory();
   const index=Boolean(master && directory);
   const showShortcut=(to:string) => menuVisible(to) && !(index && directory?.has(settingsPath(to)) && !/[?#]/.test(to));
-  const smsSections = !master && canManageSms ? [
-    {title:`${t("SMS")} · ${t("ON / OFF")}`,description:`${t("Status")} · ${smsEnabled ? "ON" : "OFF"}`,to:"/modules/settings#master-sms",show:true},
-    {title:token("/modules/sms")?.[language] || smsTool?.[language] || t("SMS Service"),description:`${t("Gateway")} · ${t("Automatic SMS")}`,to:"/modules/sms",show:!!smsEnabled},
-  ] : [];
   const needle = query.trim().toLocaleLowerCase();
   const rows = [...data.sections];
-  rows.push(...smsSections);
-  const sections = rows.filter(section => section.show && showShortcut(section.to)).map(section => {
+
+  const sections = rows.filter(section => section.show && !["/modules/sms","/settings/sms-management"].includes(section.to.split(/[?#]/,1)[0]) && showShortcut(section.to)).map(section => {
     const saved = token(section.to);
     const title = section.to === "/settings/payments" && saved ? saved[language] : t(section.title);
     return {...section,name:section.to === "/staff-permissions" ? rolesLabel : title,aliases:[saved?.en,saved?.bn]};

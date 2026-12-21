@@ -157,7 +157,7 @@ export function appearanceTokens(config: AppearanceStudioConfig, mode: Mode): Re
     "--color-on-primary": primaryLuminance > 0.179 ? "#000000" : "#FFFFFF",
     "--color-accent": c.accent,
     "--color-text-main": dark && c.text.toUpperCase() === DEFAULT_APPEARANCE_CONFIG.text ? "#E2E8F0" : c.text,
-    "--bg-app": dark ? "#0F172A" : "#F3F6FA",
+    "--bg-app": dark ? "#0F172A" : "#F8FAFC",
     "--bg-surface": dark ? "#17243A" : "#FFFFFF",
     "--bg-sidebar": dark ? "#0F172A" : darkSidebar ? "#10233F" : "#FFFFFF",
     "--nav-end": dark ? "#17243A" : darkSidebar ? "#13294B" : "#F3F6FA",

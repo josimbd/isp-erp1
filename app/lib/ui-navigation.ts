@@ -12,58 +12,58 @@ export const mikrotikDestinations = [
 export const mikrotikMenuItems=mikrotikDestinations.filter(link=>"catalogIndex" in link);
 
 type NetworkLink = {key:string;to:string;label:string;bn:string};
-export const inactivePendingClientsLink:NetworkLink={key:"nav0.1.inactive-pending",to:"/customers/inactive-pending",label:"Pending & Inactive List",bn:"à¦…à¦ªà§‡à¦•à§à¦·à¦®à¦¾à¦£ à¦“ à¦¨à¦¿à¦·à§à¦•à§à¦°à¦¿à§Ÿ à¦—à§à¦°à¦¾à¦¹à¦• à¦¤à¦¾à¦²à¦¿à¦•à¦¾"};
-export const clientMonitoringLink:NetworkLink={key:"nav0.4.3",to:"/network/online-clients",label:"Client Monitoring List",bn:"à¦—à§à¦°à¦¾à¦¹à¦• à¦®à¦¨à¦¿à¦Ÿà¦°à¦¿à¦‚ à¦¤à¦¾à¦²à¦¿à¦•à¦¾"};
+export const inactivePendingClientsLink:NetworkLink={key:"nav0.1.inactive-pending",to:"/customers/inactive-pending",label:"Pending & Inactive List",bn:"অপেক্ষমাণ ও নিষ্ক্রিয় গ্রাহক তালিকা"};
+export const clientMonitoringLink:NetworkLink={key:"nav0.4.3",to:"/network/online-clients",label:"Client Monitoring List",bn:"গ্রাহক মনিটরিং তালিকা"};
 // The Worker requires network.view and the page loader also checks client access.
 export function canVisitClientMonitoring(role:string|null|undefined,permissions:readonly string[]){
   return Boolean(role)&&(permissions.includes("*")||permissions.includes("network.view")&&
     (role==="admin"||role==="super_admin"||permissions.includes("customers.view")||permissions.includes("customers.list")));
 }
 export const networkSections:{key:string;label:string;bn:string;items:NetworkLink[]}[]=[
-  {key:"nav0.4.graphs",label:"Graphs",bn:"à¦—à§à¦°à¦¾à¦«",items:[
-    {key:"nav0.4.1.0",to:"/network/traffic-graphs",label:"Traffic graphs",bn:"à¦Ÿà§à¦°à¦¾à¦«à¦¿à¦• à¦—à§à¦°à¦¾à¦«"},
-    {key:"nav0.4.1",to:"/network/traffic-analytics",label:"Traffic analytics",bn:"à¦Ÿà§à¦°à¦¾à¦«à¦¿à¦• à¦¬à¦¿à¦¶à§à¦²à§‡à¦·à¦£"},
+  {key:"nav0.4.graphs",label:"Graphs",bn:"গ্রাফ",items:[
+    {key:"nav0.4.1.0",to:"/network/traffic-graphs",label:"Traffic graphs",bn:"ট্রাফিক গ্রাফ"},
+    {key:"nav0.4.1",to:"/network/traffic-analytics",label:"Traffic analytics",bn:"ট্রাফিক বিশ্লেষণ"},
     clientMonitoringLink
   ]},
-  {key:"nav0.4.ping",label:"Ping",bn:"à¦ªà¦¿à¦‚",items:[
-    {key:"nav0.4.4.2",to:"/network/packet-loss",label:"Packet loss & ping targets",bn:"à¦ªà§à¦¯à¦¾à¦•à§‡à¦Ÿ à¦²à¦¸ à¦“ à¦ªà¦¿à¦‚ à¦Ÿà¦¾à¦°à§à¦—à§‡à¦Ÿ"}
+  {key:"nav0.4.ping",label:"Ping",bn:"পিং",items:[
+    {key:"nav0.4.4.2",to:"/network/packet-loss",label:"Packet loss & ping targets",bn:"প্যাকেট লস ও পিং টার্গেট"}
   ]},
-  {key:"nav0.4.monitoring",label:"Monitoring",bn:"à¦®à¦¨à¦¿à¦Ÿà¦°à¦¿à¦‚",items:[
-    {key:"nav0.4.5.1",to:"/network/olt-dashboard",label:"OLT Manager",bn:"OLT à¦®à§à¦¯à¦¾à¦¨à§‡à¦œà¦¾à¦°"},
-    {key:"nav0.4.5.2",to:"/network/olt-snmp-monitoring",label:"OLT optical signals",bn:"OLT à¦…à¦ªà¦Ÿà¦¿à¦•à§à¦¯à¦¾à¦² à¦¸à¦¿à¦—à¦¨à§à¦¯à¦¾à¦²"},
-    {key:"nav0.4.5.0",to:"/network/nms",label:"Live NMS & ONU health",bn:"à¦²à¦¾à¦‡à¦­ NMS à¦“ ONU à¦¹à§‡à¦²à¦¥"}
+  {key:"nav0.4.monitoring",label:"Monitoring",bn:"মনিটরিং",items:[
+    {key:"nav0.4.5.1",to:"/network/olt-dashboard",label:"OLT Manager",bn:"OLT ম্যানেজার"},
+    {key:"nav0.4.5.2",to:"/network/olt-snmp-monitoring",label:"OLT optical signals",bn:"OLT অপটিক্যাল সিগন্যাল"},
+    {key:"nav0.4.5.0",to:"/network/nms",label:"Live NMS & ONU health",bn:"লাইভ NMS ও ONU হেলথ"}
   ]},
-  {key:"nav0.4.maps",label:"FTTH GIS Map",bn:"FTTH GIS à¦®à§à¦¯à¦¾à¦ª",items:[
-    {key:"nav0.4.5.5",to:"/network/ftth-gis",label:"GIS map & fiber routes",bn:"GIS à¦®à§à¦¯à¦¾à¦ª à¦“ à¦«à¦¾à¦‡à¦¬à¦¾à¦° à¦°à§à¦Ÿ"},
-    {key:"nav0.4.0",to:"/network",label:"Network diagram",bn:"à¦¨à§‡à¦Ÿà¦“à§Ÿà¦¾à¦°à§à¦• à¦¡à¦¾à§Ÿà¦¾à¦—à§à¦°à¦¾à¦®"},
-    {key:"nav0.4.5.3.0",to:"/network/router-topology",label:"Router topology",bn:"à¦°à¦¾à¦‰à¦Ÿà¦¾à¦° à¦Ÿà¦ªà§‹à¦²à¦œà¦¿"}
+  {key:"nav0.4.maps",label:"FTTH GIS Map",bn:"FTTH GIS ম্যাপ",items:[
+    {key:"nav0.4.5.5",to:"/network/ftth-gis",label:"GIS map & fiber routes",bn:"GIS ম্যাপ ও ফাইবার রুট"},
+    {key:"nav0.4.0",to:"/network",label:"Network diagram",bn:"নেটওয়ার্ক ডায়াগ্রাম"},
+    {key:"nav0.4.5.3.0",to:"/network/router-topology",label:"Router topology",bn:"রাউটার টপোলজি"}
   ]},
-  {key:"nav0.4.devices",label:"All Devices",bn:"à¦¸à¦¬ à¦¡à¦¿à¦­à¦¾à¦‡à¦¸",items:[
-    {key:"nav0.4.7",to:"/network/devices",label:"All devices",bn:"à¦¸à¦¬ à¦¡à¦¿à¦­à¦¾à¦‡à¦¸"},
-    {key:"nav0.4.4",to:"/modules/mikrotik",label:"MikroTik routers",bn:"MikroTik à¦°à¦¾à¦‰à¦Ÿà¦¾à¦°"},
-    {key:"nav0.4.6",to:"/modules/switches",label:"Switch inventory",bn:"à¦¸à§à¦‡à¦š à¦¤à¦¾à¦²à¦¿à¦•à¦¾"},
-    {key:"nav0.4.5",to:"/modules/olts",label:"OLT devices",bn:"OLT à¦¡à¦¿à¦­à¦¾à¦‡à¦¸"},
-    {key:"nav0.4.5.7",to:"/network/olt-switch",label:"Ports & ONU inspector",bn:"à¦ªà§‹à¦°à§à¦Ÿ à¦“ ONU à¦ªà¦°à¦¿à¦¦à¦°à§à¦¶à¦¨"},
-    {key:"nav0.4.5.3",to:"/network/olt-router-discovery",label:"Discovery",bn:"à¦¡à¦¿à¦¸à¦•à¦­à¦¾à¦°à¦¿"},
-    {key:"network.vpn-nodes",to:"/network/vpn-nodes",label:"VPN Nodes",bn:"VPN à¦¨à§‹à¦¡"}
+  {key:"nav0.4.devices",label:"All Devices",bn:"সব ডিভাইস",items:[
+    {key:"nav0.4.7",to:"/network/devices",label:"All devices",bn:"সব ডিভাইস"},
+    {key:"nav0.4.4",to:"/modules/mikrotik",label:"MikroTik routers",bn:"MikroTik রাউটার"},
+    {key:"nav0.4.6",to:"/modules/switches",label:"Switch inventory",bn:"সুইচ তালিকা"},
+    {key:"nav0.4.5",to:"/modules/olts",label:"OLT devices",bn:"OLT ডিভাইস"},
+    {key:"nav0.4.5.7",to:"/network/olt-switch",label:"Ports & ONU inspector",bn:"পোর্ট ও ONU পরিদর্শন"},
+    {key:"nav0.4.5.3",to:"/network/olt-router-discovery",label:"Discovery",bn:"ডিসকভারি"},
+    {key:"network.vpn-nodes",to:"/network/vpn-nodes",label:"VPN Nodes",bn:"VPN নোড"}
   ]}
 ];
 // Network engines live in Settings; their operating views stay in the five workspaces.
 export const networkEngineSettings:NetworkLink[]=[
-  {key:"ubuntu-collector",to:"/network/collector/ubuntu",label:"Collector",bn:"à¦•à¦¾à¦²à§‡à¦•à§à¦Ÿà¦°"},
-  {key:"vendor-mib",to:"/network/collector",label:"Vendor MIB",bn:"à¦­à§‡à¦¨à§à¦¡à¦° MIB"}
+  {key:"ubuntu-collector",to:"/network/collector/ubuntu",label:"Collector",bn:"কালেক্টর"},
+  {key:"vendor-mib",to:"/network/collector",label:"Vendor MIB",bn:"ভেন্ডর MIB"}
 ];
 // Context links retain their existing menu identities and policies; Collector
 // renders them inside its relevant views rather than adding sidebar entries.
 export const networkContextualLinks:NetworkLink[]=[
-  {key:"nav0.4.2",to:"/network/ip-management",label:"IP management",bn:"IP à¦¬à§à¦¯à¦¬à¦¸à§à¦¥à¦¾à¦ªà¦¨à¦¾"},
-  {key:"link.settings-upstream-failover",to:"/settings/upstream-failover",label:"Upstream failover",bn:"à¦†à¦ªà¦¸à§à¦Ÿà§à¦°à¦¿à¦® à¦«à§‡à¦‡à¦²à¦“à¦­à¦¾à¦°"}
+  {key:"nav0.4.2",to:"/network/ip-management",label:"IP management",bn:"IP ব্যবস্থাপনা"},
+  {key:"link.settings-upstream-failover",to:"/settings/upstream-failover",label:"Upstream failover",bn:"আপস্ট্রিম ফেইলওভার"}
 ];
 
 export const navGroups: { title: string; items: NavItem[] }[] = [
   { title: "MAIN MENU", items: [
-    { to: "/", label: "Dashboard", icon: "âŒ‚", end: true },
-    { to: "/customers", label: "Clients", icon: "â™™", children: [
+    { to: "/", label: "Dashboard", icon: "⌂", end: true },
+    { to: "/customers", label: "Clients", icon: "♙", children: [
       { to: "/customers/requests", label: "New Request" },
       { to: "/customers/new", label: "Add New Client" },
       { to: "/customers", label: "Client List" },
@@ -73,12 +73,12 @@ export const navGroups: { title: string; items: NavItem[] }[] = [
       { to: "/modules/client-portal-manage", label: "Portal Manage" },
       { to:inactivePendingClientsLink.to,label:inactivePendingClientsLink.label,bn:inactivePendingClientsLink.bn,menuKey:inactivePendingClientsLink.key,end:true }
     ] },
-    { to: "/billing/list", label: "Billing", icon: "à§³", children: [
+    { to: "/billing/list", label: "Billing", icon: "৳", children: [
       { to: "/billing/list", label: "Billing List" },
       { to: "/billing/collections", label: "Daily Bill Collection" },
       { to: "/billing/payment-settlements", label: "Payment Settlements" },
     ] },
-    { to: "/modules/hr-payroll", label: "HRM & Payroll", icon: "â™§", children: [
+    { to: "/modules/hr-payroll", label: "HRM & Payroll", icon: "♧", children: [
       { to: "/modules/hrm-my-attendance", label: "My Mobile Attendance" },
       { to: "/modules/hrm-my-payslips", label: "My Payslips" },
       { to: "/modules/hrm-payroll-payments", label: "Salary Payment Ledger" },
@@ -94,8 +94,8 @@ export const navGroups: { title: string; items: NavItem[] }[] = [
       { to: "/modules/events", label: "Events & Holidays" },
       { to: "/modules/affiliation", label: "Affiliation" }
     ] },
-    { to: "/network", label: "Network", icon: "âŒ˜", children: networkSections.flatMap(section=>section.items) },
-    { to: "/branches", label: "Branch & POPs", icon: "â–¥", children: [
+    { to: "/network", label: "Network", icon: "⌘", children: networkSections.flatMap(section=>section.items) },
+    { to: "/branches", label: "Branch & POPs", icon: "▥", children: [
       {to:"/branches",label:"Branch"},
       {to:"/pop/package",label:"Branch Package"},
       {to:"/pop/tariff-config",label:"Package Tariff Matrix"},
@@ -117,17 +117,17 @@ export const navGroups: { title: string; items: NavItem[] }[] = [
     { to: "/modules/inventory", label: "Inventory & POS", bn:"ইনভেন্টরি ও POS", icon:"▦", children:
       inventoryPanels.map(panel=>({to:panel.policyPath,label:panel.label,bn:panel.bn,menuKey:panel.menuKey,end:true}))
     },
-    { to: "/modules/accounting", label: "Accounting & Ledger", icon: "à§³", children: [
+    { to: "/modules/accounting", label: "Accounting & Ledger", icon: "৳", children: [
       { to: "/modules/accounting", label: "Accounting Overview" },
       { to: "/modules/income", label: "Income" },
       { to: "/modules/expense", label: "Expense" },
       { to: "/modules/daily-account", label: "Daily Account" }
     ] },
-    { to: "/modules/reports", label: "Report", icon: "â–¥" },
+    { to: "/modules/reports", label: "Report", icon: "▥" },
     { to: "/modules/settings", label: "Settings", icon: "âš™", children: [
       // Preserve the original menu IDs used by published layouts and role grants.
       {to:"/settings",label:"General Settings"},
-      {to:"/settings/master",label:"Master Settings",bn:"à¦®à¦¾à¦¸à§à¦Ÿà¦¾à¦° à¦¸à§‡à¦Ÿà¦¿à¦‚à¦¸",menuKey:"settings.master"},
+      {to:"/settings/master",label:"Master Settings",bn:"মাস্টার সেটিংস",menuKey:"settings.master"},
       {to:"/settings/customizer",catalogIndex:1,label:"Menu Organizer"},
       {to:"/settings/invoice-brand",catalogIndex:2,label:"Invoice settings"},
       {to:"/settings/billing-grace",catalogIndex:3,label:"Default grace period"},
@@ -146,7 +146,6 @@ export const navGroups: { title: string; items: NavItem[] }[] = [
         {to:"/configuration/upazila",label:"Upazila"}
       ]},
       {to:"/modules/vas",catalogIndex:8,label:"VAS"},
-      {to:"/modules/sms",catalogIndex:9,label:"SMS Service"},
       {to:"/portal-notices",catalogIndex:10,label:"Customer Portal Notices"},
       {to:"/staff-permissions",catalogIndex:11,label:"Staff & Permissions"},
       {to:"/security-activity",catalogIndex:12,label:"Security Activity"},
@@ -156,6 +155,7 @@ export const navGroups: { title: string; items: NavItem[] }[] = [
       ...networkEngineSettings.map(link=>({...link,menuKey:link.key})),
     ] },
     {to:"/payments",label:"Payments",icon:"৳",menuKey:"payments.workspace",end:true},
+    {to:"/modules/sms",label:"SMS",bn:"এসএমএস",icon:"✉",menuKey:"nav0.11.9",end:true},
 
   ]},
 ];

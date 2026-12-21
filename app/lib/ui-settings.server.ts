@@ -1,5 +1,5 @@
 import type {Item as StudioItem} from "../services/zeroCodeEngine.server";
-import {inventorySuiteMenu,isRetiredInventoryRoute,networkMenu,paymentsSuiteMenu,menuAliases,menuNodes,type MenuAliases} from "./sidebar-menu";
+import {inventorySuiteMenu,isRetiredInventoryRoute,networkMenu,paymentsSuiteMenu,smsSuiteMenu,menuAliases,menuNodes,type MenuAliases} from "./sidebar-menu";
 import {sidebarTenant,menuState,readMenu,draftMenuWrite,revisionMenuWrite,revisionNavigation} from "./sidebar-store.server";
 import {inventoryPanels} from "./inventory-navigation";
 import type {PaymentPolicyEnv} from "./payment-tenant-policy.server";
@@ -146,7 +146,7 @@ export async function staffProjection(db:D1Database,staff:StaffSession,{revision
  }
  const configuredMenu=config.navigation.items.length?(groupedNetwork?config.navigation.items:legacyRouterMenu(config.navigation.items)):defaultMenu();
  const defaults=defaultMenu();
- const native=paymentsSuiteMenu(inventorySuiteMenu(networkMenu(configuredMenu,defaults),defaults),defaults);
+ const native=smsSuiteMenu(paymentsSuiteMenu(inventorySuiteMenu(networkMenu(configuredMenu,defaults),defaults),defaults),defaults);
  const project=studioItems?(await import("../services/zeroCodeEngine.server")).studioMenu:null;
  const base=studioItems&&project?project(studioItems,native,false):native;
  const approved=menu(base);
