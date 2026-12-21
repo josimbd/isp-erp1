@@ -11,6 +11,12 @@ const stubs={
 };
 registerHooks({resolve(spec,ctx,next){if(stubs[spec])return {url:"data:text/javascript,"+encodeURIComponent(stubs[spec]),shortCircuit:true};if(spec.startsWith("./")&&!/\.(ts|js|mjs)$/.test(spec))return next(spec+".ts",ctx);return next(spec,ctx)}});
 const {upayAction}=await import("../app/lib/upay-sandbox.server.ts");
+const {upayBaseUrl,upayProfileCredentials}=await import("../app/lib/upay-provider.server.ts");
+const {loadGlobalProfile}=await import("../app/lib/payment-global-profile.server.ts");
+assert.equal(upayBaseUrl("  https://uat-pg.upay.systems////  ","sandbox"),"https://uat-pg.upay.systems");
+assert.equal(upayBaseUrl(undefined,"sandbox"),"https://uat-pg.upay.systems");
+assert.throws(()=>upayBaseUrl("https://uat-pg.upay.systems.evil.test/","sandbox"),/UPAY_UNAPPROVED_SANDBOX_URL/);
+for(const url of ["http://uat-pg.upay.systems","https://uat-pg.upay.systems:443","https://uat-pg.upay.systems/payment","https://uat-pg.upay.systems?secret=value","https://someuser@uat-pg.upay.systems"])assert.throws(()=>upayBaseUrl(url,"sandbox"),/UPAY_INVALID_BASE_URL/);
 const {processUpaySandboxPayment}=await import("../app/lib/payment-settlement.server.ts");
 const {upayRunKey,upayControlKey}=await import("../app/lib/upay-sandbox-model.server.ts");
 const sql=new DatabaseSync(":memory:");
@@ -65,10 +71,11 @@ const advance=()=>{offset+=121000};
 const values={merchantId:"1234567",apiKey:"fixture-PRIVATE-merchant-key",merchantCode:"UPAY",merchantName:"Synthetic merchant",merchantMobile:"01700000000",merchantCity:"Dhaka",merchantCategory:"Merchant"};
 const calls=[],orders=new Map;let responseFault="";
 globalThis.fetch=async(url,init)=>{
- const u=new URL(url);assert.equal(u.origin,"https://uat-pg.upay.systems");assert.equal(init.redirect,"manual");assert.ok(init.signal);
+ const u=new URL(url);assert.equal(u.origin,"https://uat-pg.upay.systems");assert.ok(!u.pathname.includes("//"));assert.equal(init.redirect,"manual");assert.ok(init.signal);
  calls.push(u.pathname);
  if(u.pathname==="/payment/merchant-auth/"){
   assert.deepEqual(JSON.parse(init.body),{merchant_id:values.merchantId,merchant_key:values.apiKey});
+  if(responseFault==="data")return Response.json({code:"DVE4001",message:"Data Validation Error"},{status:400});
   if(responseFault==="malformed")return new Response('<html>'+values.apiKey+'</html>');
   return Response.json({code:"MAS2001",data:{merchant_id:values.merchantId,token:"fixture-SECRET-token"}});
  }
@@ -86,12 +93,18 @@ async function call(op,body={},headers={}){
 }
 assert.equal((await call("upay-state",{},{"x-user":"none"})).status,403);
 assert.equal((await call("upay-state",{},{Origin:"https://evil.example.test"})).status,403);
-let s=await call("upay-profile-save",{environment:"sandbox",...values});assert.equal(s.status,200,JSON.stringify(s));const profile=s.profiles[0].id;
+const padded=Object.fromEntries(Object.entries(values).map(([k,v])=>[k," \t"+v+"\u00a0\n"]));
+const bad=await call("upay-profile-save",{environment:"sandbox",apiBaseUrl:"https://example.invalid",...padded});assert.equal(bad.status,409);assert.equal(calls.length,0);
+let s=await call("upay-profile-save",{environment:"sandbox",apiBaseUrl:"  https://uat-pg.upay.systems////  ",...padded});assert.equal(s.status,200,JSON.stringify(s));const profile=s.savedProfileId;
+assert.equal(profile,s.profiles[0].id);assert.equal(s.profiles[0].apiBaseUrl,"https://uat-pg.upay.systems");assert.equal(s.profiles[0].configured,true);assert.equal(s.profiles[0].checkoutReady,true);assert.equal(Object.values(s.profiles[0].fieldConfigured).filter(Boolean).length,7);
+const stored=await loadGlobalProfile(e,"owner_standalone",profile,"UPAY_CHECKOUT","sandbox");assert.deepEqual(stored.values,{...values,apiBaseUrl:"https://uat-pg.upay.systems"});
 assert.ok(!JSON.stringify(s).includes(values.apiKey));assert.ok(!JSON.stringify(sql.prepare("SELECT * FROM settings").all()).includes(values.apiKey));
-s=await call("upay-mode",{environment:"sandbox",profileId:profile});assert.equal(s.control.enabled,false);
-assert.equal((await call("upay-master",{enabled:true})).status,409);
-s=await call("upay-test",{environment:"sandbox",profileId:profile});assert.equal(s.profiles[0].connection.status,"connected",JSON.stringify(s));
-s=await call("upay-master",{enabled:true});assert.equal(s.control.enabled,true,JSON.stringify(s));
+assert.equal(s.control.profileId,"");assert.equal((await call("upay-master",{enabled:true})).status,409);
+responseFault="data";s=await call("upay-test",{environment:"sandbox",profileId:profile});assert.equal(s.profiles[0].connection.status,"not_connected");assert.equal(s.control.profileId,"");assert.match(s.message,/DVE4001/);
+advance();responseFault="";s=await call("upay-test",{environment:"sandbox",profileId:profile});assert.equal(s.profiles[0].connection.status,"connected",JSON.stringify(s));assert.equal(s.control.profileId,profile);assert.equal(s.control.environment,"sandbox");assert.equal(s.control.enabled,false);assert.equal(s.control.revision,s.profiles[0].updatedAt);
+assert.equal((await call("upay-master",{enabled:true,environment:"live",profileId:profile})).status,409);
+s=await call("upay-master",{enabled:true,environment:"sandbox",profileId:profile});assert.equal(s.control.enabled,true,JSON.stringify(s));
+s=await call("upay-mode",{environment:"sandbox",profileId:profile});assert.equal(s.control.enabled,true);
 assert.equal((await call("upay-profile-save",{environment:"sandbox",profileId:profile,...values})).status,409);
 const synthetic=(await call("upay-start",{kind:"synthetic"})).run;assert.ok(synthetic.checkoutUrl);assert.equal(synthetic.amount,"10.00");assert.equal(sql.prepare("SELECT count(*) n FROM payments").get().n,0);
 assert.equal((await call("upay-start",{kind:"synthetic"})).status,409);
@@ -116,7 +129,7 @@ assert.equal((await call("upay-verify",{txnId:erp.txnId})).run.status,"settled")
 advance();const second=(await call("upay-start",{kind:"erp",customerCode:"TEST-B",invoiceId:3})).run;assert.ok(second.checkoutUrl);
 await call("upay-master",{enabled:false});const n=calls.length;assert.equal((await call("upay-verify",{txnId:second.txnId})).status,409);assert.equal(calls.length,n);
 assert.equal(sql.prepare("SELECT status FROM invoices WHERE id=3").get().status,"unpaid");
-const live=await call("upay-profile-save",{environment:"live",...values,apiKey:"fixture-live-key"});const liveId=live.profiles.find(x=>x.environment==="live").id;
+const live=await call("upay-profile-save",{environment:"live",apiBaseUrl:"https://production.example.invalid////",...values,apiKey:"fixture-live-key"});assert.equal(live.profiles.find(x=>x.environment==="live").apiBaseUrl,"https://production.example.invalid");const liveId=live.profiles.find(x=>x.environment==="live").id;
 await call("upay-mode",{environment:"live",profileId:liveId});
 const liveTest=await call("upay-test",{environment:"live",profileId:liveId});assert.equal(liveTest.profiles.find(p=>p.id===liveId).connection.status,"not_connected");assert.equal(calls.length,n);
 assert.equal((await call("upay-master",{enabled:true})).status,409);assert.equal((await call("upay-start",{kind:"synthetic"})).status,409);
@@ -124,4 +137,4 @@ const hist=await call("upay-history");assert.equal(hist.runs.length,3);
 for(const row of hist.runs){const {checkoutUrl,...report}=row;for(const secret of [values.apiKey,"fixture-SECRET-token",values.merchantMobile,"/checkout/private-"])assert.ok(!JSON.stringify(report).includes(secret),secret);}
 const raw=JSON.stringify(sql.prepare("SELECT * FROM settings").all());assert.ok(!raw.includes(values.apiKey)&&!raw.includes("fixture-SECRET-token")&&!raw.includes("/checkout/private-"));
 assert.equal(sql.prepare("SELECT count(*) n FROM customer_connection_control").get().n,0);
-console.log("PASS upay encrypted separate environment profiles, real mock merchant-auth/init/status, strict response checks, synthetic isolation, approved cohort, exact payment, receipt, isolated ledger, expiry, replay/disabled/Live denial, sanitized recoverable history; no real provider calls or production data");
+console.log("PASS normalized editable HTTPS base, exact saved ID, trim + seven field flags, DVE4001 rejection, MAS2001 auto-select and idempotent mode, encrypted separate environment profiles, real mock merchant-auth/init/status, strict response checks, synthetic isolation, approved cohort, exact payment, receipt, isolated ledger, expiry, replay/disabled/Live denial, sanitized recoverable history; no real provider calls or production data");
