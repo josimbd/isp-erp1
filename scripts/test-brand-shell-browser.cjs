@@ -3,7 +3,18 @@ const {chromium}=require("playwright"),{buildPreview}=require("./client-roster-p
 const fs=require("node:fs"),os=require("node:os"),path=require("node:path"),http=require("node:http"),assert=require("node:assert/strict");
 // Check the surfaces that actually paint the sidebar. A matching parent alone
 // can hide different fills on the logo strip, scrollable menu or footer.
-async function checkShellShade(page,theme,label,expected="rgb(0, 136, 204)"){
+// Expected colours are calculated from the approved base palette and weights, not read from the shell CSS.
+async function expectedChrome(page,theme,primary="#0088CC") {
+ return page.evaluate(({theme,primary})=>{
+  const probe=document.createElement("span");probe.hidden=true;document.body.append(probe);
+  const normalize=value=>{probe.style.backgroundColor=value;return getComputedStyle(probe).backgroundColor;};
+  const surface=theme==="dark"?"#17243A":"#FFFFFF",rail=`color-mix(in srgb,${primary} 5%,${surface})`;
+  const expected={rail:normalize(rail),active:normalize(`color-mix(in srgb,${primary} 13%,${rail})`),ink:normalize(theme==="dark"?"#E2E8F0":"#1E293B")};
+  probe.remove();return expected;
+ },{theme,primary});
+}
+async function checkShellShade(page,theme,label,primary="#0088CC"){
+ const {rail:expected}=await expectedChrome(page,theme,primary);
  const surfaces=await page.locator(".j-shell[data-jupiter-brand]").evaluate(shell=>{
   const parts=[":scope>.j-main>.j-topbar",":scope>.j-sidebar",":scope>.j-sidebar>.j-brand",":scope>.j-sidebar>.j-nav",":scope>.j-sidebar>.j-side-foot"];
   if(getComputedStyle(shell.querySelector(":scope>.j-sidebar>.j-mobile-logout")).display!=="none")parts.push(":scope>.j-sidebar>.j-mobile-logout");
@@ -302,21 +313,25 @@ await choice.getByRole("button",{name:/Move right/}).click();await menu.click();
     return {bg:css(".j-content").backgroundColor,dock:css(".j-staff-dock").position,dockVisible:css(".j-staff-dock").display!=="none",top:css(".j-topbar").position,overflow:document.documentElement.scrollWidth-innerWidth};
    });
    await checkShellShade(page,"light",view+" "+width);
-   assert.equal(metrics.bg,"rgb(243, 246, 250)");
+   assert.equal(metrics.bg,"rgb(248, 250, 252)");
    assert.equal(metrics.dockVisible,width===360);assert.equal(metrics.top,"sticky");if(metrics.overflow>1)console.error(view,width,await page.evaluate(()=>[...document.querySelectorAll(".j-content *")].filter(e=>e.getBoundingClientRect().right>innerWidth+2).slice(0,12).map(e=>[e.tagName,e.className,Math.round(e.getBoundingClientRect().width)])));assert.ok(metrics.overflow<=1,view+" "+width+" "+JSON.stringify(metrics));
    if(width===360)assert.equal(metrics.dock,"fixed");
    if(view==="customers"){
-    // Primary drives all chrome backgrounds; accent remains the active-link gradient.
+    // The approved default chrome and active menu use soft primary tints, not a gradient.
     const active=page.locator('.j-sidebar a[aria-current="page"]').first();
-    const gradient=()=>active.evaluate(el=>getComputedStyle(el).backgroundImage);
-    assert.match(await gradient(),/0, 136, 204/);assert.match(await gradient(),/122, 35, 130/);
+    async function checkActive(primary){
+     const expected=await expectedChrome(page,"light",primary);
+     const seen=await active.evaluate(el=>{const css=getComputedStyle(el);return {paper:css.backgroundColor,ink:css.color,image:css.backgroundImage,shadow:css.boxShadow};});
+     assert.equal(seen.paper,expected.active);assert.equal(seen.ink,expected.ink);assert.equal(seen.image,"none");assert.match(seen.shadow,/inset/);
+    }
+    await checkActive("#0088CC");
     const original=await page.locator(".j-shell").evaluate(s=>{
      const style=s.getAttribute("style");
      s.style.setProperty("--color-primary","#117733");s.style.setProperty("--color-accent","#aa3300");
      s.style.setProperty("--bg-sidebar","#15324b");return style;
     });
-    assert.match(await gradient(),/17, 119, 51/);assert.match(await gradient(),/170, 51, 0/);
-    await checkShellShade(page,"light",view+" custom primary "+width,"rgb(17, 119, 51)");
+    await checkActive("#117733");
+    await checkShellShade(page,"light",view+" custom primary "+width,"#117733");
     await page.locator(".j-shell").evaluate((s,style)=>style===null?s.removeAttribute("style"):s.setAttribute("style",style),original);
    }
    if(["customers","billing","monitoring"].includes(view)){

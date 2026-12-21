@@ -470,9 +470,10 @@ async function checkRestoredClientColumns(browser,origin){
          if(!visible(th))continue;
          const style=getComputedStyle(th),label=th.textContent.trim();
          const dark=document.querySelector(".j-shell").dataset.theme==="dark";
-         const paper=dark?"rgb(134, 210, 229)":"rgb(30, 41, 59)";
-         const ink=dark?"rgb(10, 34, 54)":"rgb(255, 255, 255)";
-         if(style.backgroundColor!==paper||style.color!==ink||style.backgroundImage!=="none")
+         // Explicit expected #1069 table palette; retain the independent contrast checks below.
+         const paper=dark?"#27364a":"color-mix(in srgb,#0088cc 5%,#ffffff)";
+         const ink=dark?"#e2e8f0":"#1e293b";
+         if(JSON.stringify(rgba(style.backgroundColor))!==JSON.stringify(rgba(paper))||JSON.stringify(rgba(style.color))!==JSON.stringify(rgba(ink))||style.backgroundImage!=="none")
           failures.push({label,paper:style.backgroundColor,ink:style.color,image:style.backgroundImage});
          if(label&&parseFloat(style.fontSize)>0)inspect(th,style,label,7);
          const pseudo=getComputedStyle(th,"::before");

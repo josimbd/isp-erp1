@@ -674,6 +674,16 @@ async function checkSavedCollection(page,name,label){
 async function paletteMetrics(page) {
   return page.evaluate(()=>{const shell=document.querySelector('.j-shell'),active=document.querySelector('.j-sidebar a[aria-current="page"]');return{reference:shell.dataset.listReference||null,header:getComputedStyle(document.querySelector('.j-topbar')).backgroundColor,headerImage:getComputedStyle(document.querySelector('.j-topbar')).backgroundImage,canvas:getComputedStyle(document.querySelector('.j-content')).backgroundColor,action:getComputedStyle(shell).getPropertyValue('--jos-action').trim(),active:active?{text:active.textContent,color:getComputedStyle(active).color,background:getComputedStyle(active).backgroundImage==='none'?getComputedStyle(active).backgroundColor:getComputedStyle(active).backgroundImage}:null};});
 }
+// Resolve independently specified #1069 palette colours using Chromium CSS serialization.
+async function expectedDefaultPalette(page,theme){
+ return page.evaluate(theme=>{
+  const probe=document.createElement("span");probe.hidden=true;document.body.append(probe);
+  const normalize=value=>{probe.style.backgroundColor=value;return getComputedStyle(probe).backgroundColor;};
+  const rail=`color-mix(in srgb,#0088CC 5%,${theme==="dark"?"#17243A":"#FFFFFF"})`;
+  const result={rail:normalize(rail),active:normalize(`color-mix(in srgb,#0088CC 13%,${rail})`),ink:normalize(theme==="dark"?"#E2E8F0":"#1E293B")};
+  probe.remove();return result;
+ },theme);
+}
 // Check actual solid surfaces for both themes, including a published tenant sidebar.
 async function assertMatchingHeader(page,palette,expected){
   const sidebar=await page.locator('.j-sidebar').evaluate(el=>{
@@ -1500,11 +1510,12 @@ async function main() {
         }
         if (width > 1000) assert.ok(Math.max(...measured.rowHeights) <= 95, 'Default desktop rows remain compact at95px or less');
         const palette=await paletteMetrics(page);
-        await assertMatchingHeader(page,palette,theme==='light'?'rgb(16, 35, 63)':'rgb(15, 23, 42)');
+        const approved=await expectedDefaultPalette(page,theme);
+        await assertMatchingHeader(page,palette,approved.rail);
         if(theme==='light'){
-          assert.equal(palette.reference,'true');assert.equal(palette.canvas,'rgb(243, 246, 250)');
+          assert.equal(palette.reference,'true');assert.equal(palette.canvas,'rgb(248, 250, 252)');
           assert.ok(palette.active,'Fixture NavLink must mark the actual current sidebar destination');
-          assert.equal(palette.active.color,'rgb(255, 255, 255)');assert.match(palette.active.background,/0, 136, 204/);assert.match(palette.active.background,/122, 35, 130/);
+          assert.equal(palette.active.color,approved.ink);assert.equal(palette.active.background,approved.active);
         }
         // Geometry and observed status are checked in the full row, after checking collapsed controls above.
         await openRosterDetails(page);
@@ -2035,8 +2046,9 @@ async function main() {
         const palette=await paletteMetrics(page);all.push({name:'customers',width:1440,theme:'light',published,palette,errors});
         await page.screenshot({path:path.join(output,label+'.png'),fullPage:true});
         assert.deepEqual(errors,[]);
-        await assertMatchingHeader(page,palette,published==='default'?'rgb(16, 35, 63)':'rgb(226, 238, 229)');
-        if(published==='default'){assert.equal(palette.reference,'true');assert.equal(palette.canvas,'rgb(243, 246, 250)');assert.match(palette.active.background,/0, 136, 204/);assert.match(palette.active.background,/122, 35, 130/);}
+        const approved=await expectedDefaultPalette(page,'light');
+        await assertMatchingHeader(page,palette,published==='default'?approved.rail:'rgb(226, 238, 229)');
+        if(published==='default'){assert.equal(palette.reference,'true');assert.equal(palette.canvas,'rgb(248, 250, 252)');assert.equal(palette.active.background,approved.active);assert.equal(palette.active.color,approved.ink);}
         else{assert.equal(palette.reference,null);assert.equal(palette.canvas,'rgb(237, 245, 239)');assert.equal(palette.action,'#276749');assert.equal(palette.active.background,'rgb(39, 103, 73)');}
       }catch(error){reportBrowserCheck('failed',label);failures.push(label+': '+error.message+(errors.length?'\nApplication errors: '+errors.join(' | '):''));all.push({name:'customers',width:1440,theme:'light',published,errors});await page.screenshot({path:path.join(output,label+'-failure.png'),fullPage:true}).catch(()=>{});}
       finally{await page.close();}
