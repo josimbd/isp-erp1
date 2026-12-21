@@ -27,7 +27,7 @@ export async function checkV2Connection(e:V2Env,environment?:string,merchantId?:
  const t=tenant(e);e=await profileEnv(e as VaultEnv,t,environment==="sandbox"||environment==="live"?environment:await activeMode(e as VaultEnv,t));const c=cfg(e);
  if(environment!==undefined&&environment!==c.mode)throw new V2Error("V2_MODE_MISMATCH",409);
  if(c.mode==="live"&&merchantId!==undefined&&merchantId!==Number(e.BKASH_V2_MERCHANT_ACCOUNT_ID))throw new V2Error("V2_MERCHANT_MISMATCH",403);
- const observation:{source:"cached"|"provider"}={source:"cached"};await getV2Token(e,t,v=>{observation.source=v;});return {success:true,message:"Token available; no activation or payment performed",environment:c.mode,source:observation.source};
+ const observation:{source:"cached"|"provider";expiresAtMs:number}={source:"cached",expiresAtMs:0};await getV2Token(e,t,(source,expiresAtMs)=>Object.assign(observation,{source,expiresAtMs}),"connection");return {success:true,message:"Token available; no activation or payment performed",environment:c.mode,...observation};
 }
 // The selected branch account must represent the same encrypted credential
 // identity as the global V2 profile, not simply another merchant with a valid token.
@@ -384,12 +384,12 @@ export async function handleBkashV2Request(e:V2Env,r:Request){
    if(!permitsGateway(policy,V2_PROVIDER)||target==="live"&&!permitsFeature(policy,"live_mode"))throw new V2Error("PAYMENT_POLICY_DENIED",403);
    const revision=await one<{updated_at_ms:number}>(base,"SELECT updated_at_ms FROM bkash_v2_credential_vault WHERE tenant_id=? AND environment=?",t,target);
    const checkedAt=new Date().toISOString(),endpoint=target==="live"?(await liveEndpoint(base,t)).baseUrl:undefined;
-   const audit=async(status:string,source:string,detail:string)=>run(base,"INSERT INTO erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,after_json) VALUES(?,'payments.bkash_v2.connection_test','payments','bkash_v2_profile',?,?)",s.staffId,t+":"+target,JSON.stringify({status,source,checkedAt,detail,revision:revision?.updated_at_ms??null,endpoint}));
+   const audit=async(status:string,source:string,detail:string,expiresAtMs?:number)=>run(base,"INSERT INTO erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,after_json) VALUES(?,'payments.bkash_v2.connection_test','payments','bkash_v2_profile',?,?)",s.staffId,t+":"+target,JSON.stringify({status,source,checkedAt,detail,expiresAtMs,revision:revision?.updated_at_ms??null,endpoint}));
    try{const result=await checkV2Connection(base,target);
     // Cached tokens are not new network evidence. Preserve the last actual
     // provider check; never force a Grant Token or report a fake live probe.
     const detail=result.source==="provider"?"Provider token response verified":"Valid cached token — no new provider request";
-    await audit(result.source==="provider"?"connected":"cached",result.source,detail);
+    await audit("connected",result.source,detail,result.expiresAtMs);
     return json({...result,checkedAt,detail});
    }catch(err){const code=err instanceof V2Error?err.code:"CONNECTION_UNAVAILABLE";await audit("not_connected","none",code).catch(()=>{});throw err;}
   }

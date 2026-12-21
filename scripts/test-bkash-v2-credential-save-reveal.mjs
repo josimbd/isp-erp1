@@ -13,9 +13,10 @@ const stub={
  "payment-settlement.server":'export const getPaymentSettlementScope=async()=>{throw Error("unexpected settlement")}; export const merchantReceivesCustomer=async()=>false; export const permitsV2OrdinaryInvoice=async()=>false; export const processIncomingPayment=async()=>{throw Error("unexpected settlement")};'
 };
 registerHooks({resolve(s,c,n){const m=/^\.\/(.+)$/.exec(s);if(m&&stub[m[1]])return {url:"data:text/javascript,"+encodeURIComponent(stub[m[1]]),shortCircuit:true};if(m&&["bkash-v2-token.server","bkash-v2-stage-policy.server","bkash-v2-erp-test-policy.server","bkash-v2-vault.server","payments-suite-policy.server","payment-merchant-vault.server"].includes(m[1]))return n(s+".ts",c);return n(s,c);}});
+const {v2ConnectionObservations}=await import("../app/lib/bkash-v2-vault.server.ts");
 const {handleBkashV2Request}=await import("../app/lib/bkash-v2.server.ts");
 const db=new DatabaseSync(":memory:");
-db.exec("CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT,updated_at TEXT); CREATE TABLE customers(id INTEGER PRIMARY KEY); CREATE TABLE invoices(id INTEGER PRIMARY KEY); CREATE TABLE payment_merchant_accounts(id INTEGER PRIMARY KEY,provider,account_name,branch_id,pop_id,environment,status,activation_at_ms,expiry_at_ms,encrypted_credentials,encryption_iv,updated_by,updated_at); CREATE TABLE staff(id INTEGER PRIMARY KEY,is_active); INSERT INTO staff VALUES(1,1); CREATE TABLE staff_auth(staff_id,password_hash,password_salt,iterations); INSERT INTO staff_auth VALUES(1,'fixture-hash','fixture-salt',1); CREATE TABLE hrm_staff_account_controls(staff_id,login_enabled); CREATE TABLE erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,after_json);");
+db.exec("CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT,updated_at TEXT); CREATE TABLE customers(id INTEGER PRIMARY KEY); CREATE TABLE invoices(id INTEGER PRIMARY KEY); CREATE TABLE payment_merchant_accounts(id INTEGER PRIMARY KEY,provider,account_name,branch_id,pop_id,environment,status,activation_at_ms,expiry_at_ms,encrypted_credentials,encryption_iv,updated_by,updated_at); CREATE TABLE staff(id INTEGER PRIMARY KEY,is_active); INSERT INTO staff VALUES(1,1); CREATE TABLE staff_auth(staff_id,password_hash,password_salt,iterations); INSERT INTO staff_auth VALUES(1,'fixture-hash','fixture-salt',1); CREATE TABLE hrm_staff_account_controls(staff_id,login_enabled); CREATE TABLE erp_audit_logs(id INTEGER PRIMARY KEY AUTOINCREMENT,actor_staff_id,action,module,entity_type,entity_id,after_json);");
 for(const f of ["2026-12-20-bkash-tokenized-v2.sql","2026-12-20-bkash-v2-credential-controls.sql"])db.exec(readFileSync(new URL("../migrations/"+f,import.meta.url),"utf8"));
 const DB={prepare(sql){return {bind(...args){return {async first(){return db.prepare(sql).get(...args)??null;},async all(){return {results:db.prepare(sql).all(...args)};},async run(){return {success:true,meta:db.prepare(sql).run(...args)};}};}};},async batch(stmts){db.exec("BEGIN");try{const x=[];for(const s of stmts)x.push(await s.run());db.exec("COMMIT");return x;}catch(e){db.exec("ROLLBACK");throw e;}}};
 const kv=new Map(),e={DB,CACHE:{get:async k=>kv.get(k)??null,put:async(k,v)=>kv.set(k,v),delete:async k=>kv.delete(k)},BKASH_V2_ENVIRONMENT:"sandbox",BKASH_V2_ENABLED:"true",BKASH_V2_CREDENTIAL_VAULT_KEY:"a".repeat(64),BKASH_V2_TOKEN_ENCRYPTION_KEY:"b".repeat(64),PAYMENT_CREDENTIAL_ENCRYPTION_KEY:"c".repeat(64),BKASH_V2_CALLBACK_ORIGIN:"https://erp.example.test"};
@@ -53,6 +54,18 @@ for(const [id,record] of [[1,mismatch],[2,exact]])db.prepare("INSERT INTO paymen
 let calls=0;globalThis.fetch=async(url)=>{calls++;assert.equal(new URL(url).hostname,"tokenized.pay.bka.sh");return Response.json({statusCode:"0000",id_token:"fixture-live-token",refresh_token:"fixture-refresh",expires_in:3600});};
 assert.equal((await api("verify-live-merchant",{merchantAccountId:1})).status,409);assert.equal(calls,0);
 assert.equal((await api("verify-live-merchant",{merchantAccountId:2})).data.status,"verified");assert.equal(calls,1);
+const fullExpiry=db.prepare("SELECT expires_at_ms FROM bkash_v2_token").get().expires_at_ms;
+const shortExpiry=Date.now()+60000;
+db.prepare("UPDATE bkash_v2_token SET expires_at_ms=?").run(shortExpiry);
+for(let i=0;i<25;i++){const test=await api("connection",{environment:"live"});assert.equal(test.status,200,JSON.stringify(test));assert.equal(test.data.source,"cached");assert.equal(test.data.expiresAtMs,shortExpiry);}
+assert.equal(calls,1);
+const cached=(await v2ConnectionObservations(e,"fixture")).live;
+assert.equal(cached.status,"connected");assert.equal(cached.source,"cached");assert.equal(cached.expiresAtMs,shortExpiry);
+assert.match(cached.detail,/no new provider request/);
+db.prepare("UPDATE bkash_v2_token SET expires_at_ms=0").run();
+assert.equal((await v2ConnectionObservations(e,"fixture")).live.status,"not_connected");
+db.prepare("UPDATE bkash_v2_token SET expires_at_ms=?").run(fullExpiry);
+console.log("PASS 25 Test Connection clicks on a valid near-expiry cache, green cached status, expiry clears status, no repeated Grant or Refresh.");
 assert.equal(db.prepare("SELECT status FROM payment_merchant_accounts WHERE id=1").get().status,"draft");
 assert.equal(db.prepare("SELECT status FROM payment_merchant_accounts WHERE id=2").get().status,"verified");
 assert.equal(db.prepare("SELECT count(*) n FROM bkash_v2_mode_control").get().n,0);
@@ -64,3 +77,12 @@ assert.equal((await api("settings",{enabled:false})).data.enabled,false);
 assert.equal((await api("production-endpoint",{baseUrl:"https://other.pay.bka.sh/v2/"})).status,409); // don't reset token-rate window
 assert.equal((await api("mode",{environment:"sandbox"})).data.enabled,false);
 console.log("PASS owner-selected Live mode, matching encrypted merchant verification, actual mock token check, no implicit activation, safe endpoint change and token budget.");
+
+// Same-scope credential edits invalidate the cached token but preserve budget.
+const budget=db.prepare("SELECT call_newer_ms,call_older_ms FROM bkash_v2_token").get();
+assert.equal((await api("profile-save",{environment:"live",...values,password:"changed-fixture-password"})).status,200);
+assert.equal(db.prepare("SELECT expires_at_ms FROM bkash_v2_token").get().expires_at_ms,0);
+assert.deepEqual(db.prepare("SELECT call_newer_ms,call_older_ms FROM bkash_v2_token").get(),budget);
+assert.notEqual((await v2ConnectionObservations(e,"fixture")).live?.status,"connected");
+assert.equal(calls,1);
+console.log("PASS changed credentials invalidate cache and connection status without resetting the rate budget.");

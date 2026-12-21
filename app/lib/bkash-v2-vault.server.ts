@@ -1,4 +1,4 @@
-import {all,one,run,clock,digest,V2Error,type Mode,type V2Env} from "./bkash-v2-token.server";
+import {all,one,run,clock,digest,validCachedV2TokenInfo,V2Error,type Mode,type V2Env} from "./bkash-v2-token.server";
 export type VaultEnv=V2Env & {BKASH_V2_CREDENTIAL_VAULT_KEY?:string;BKASH_V2_SANDBOX_BASE_URL?:string;BKASH_V2_SANDBOX_API_HOST?:string;BKASH_V2_SANDBOX_CHECKOUT_HOSTS?:string;BKASH_V2_LIVE_BASE_URL?:string;BKASH_V2_LIVE_API_HOST?:string;BKASH_V2_LIVE_CHECKOUT_HOSTS?:string;BKASH_V2_LIVE_AUTH_STYLE?:string;BKASH_V2_LIVE_QUERY_PATH?:string;BKASH_V2_STAGE_ONLY?:string};
 type Credentials={username:string;password:string;appKey:string;appSecret:string};
 const enc=new TextEncoder(),dec=new TextDecoder();
@@ -109,9 +109,8 @@ export async function configuredProfiles(e:VaultEnv,t:string){
  return Object.fromEntries((["sandbox","live"] as const).map(m=>[m,{configured:rows.some(r=>r.environment===m)||(e.BKASH_V2_ENVIRONMENT===m&&!!(e.BKASH_V2_APP_KEY&&e.BKASH_V2_APP_SECRET&&e.BKASH_V2_USERNAME&&e.BKASH_V2_PASSWORD)),updatedAt:rows.find(r=>r.environment===m)?.updated_at_ms??null}]));
 }
 
-/** Latest actual check is bound to the current profile revision. A cached
- * token alone never establishes a new successful remote connection. */
-export type V2ConnectionObservation={status:"connected"|"not_connected"|"cached";checkedAt:string;providerCheckedAt?:string;detail:string;source:string;revision:number|null;endpoint?:string};
+/** Connection status distinguishes a valid encrypted cache from a new remote check. */
+export type V2ConnectionObservation={status:"connected"|"not_connected"|"cached";checkedAt:string;providerCheckedAt?:string;expiresAtMs?:number;detail:string;source:string;revision:number|null;endpoint?:string};
 export async function v2ConnectionObservations(e:VaultEnv,t:string){
  const profiles=await configuredProfiles(e,t);
  const result:Record<Mode,V2ConnectionObservation|null>={sandbox:null,live:null};
@@ -120,10 +119,14 @@ export async function v2ConnectionObservations(e:VaultEnv,t:string){
   const endpoint=m==="live"?(await liveEndpoint(e,t)).baseUrl:undefined;
   const valid=rows.map(row=>JSON.parse(row.after_json) as V2ConnectionObservation).filter(x=>x.revision===profiles[m].updatedAt&&(m!=="live"||x.endpoint===endpoint));
   const newest=valid[0];
-  if(newest?.status==="cached"){
-   const lastRemote=valid.find(x=>x.status!=="cached");
-   result[m]=lastRemote?.status==="connected"?{...lastRemote,providerCheckedAt:lastRemote.checkedAt,checkedAt:newest.checkedAt,detail:"Last provider response verified; latest test used cached token"}:newest;
-  }else if(newest)result[m]=newest;
+  const cache=profiles[m].configured?await profileEnv(e,t,m).then(validCachedV2TokenInfo).catch(()=>null):null;
+  const lastRemote=valid.find(x=>x.source==="provider"&&x.status==="connected");
+  if(cache){
+   const remote=newest?.source==="provider"&&newest.status==="connected";
+   result[m]={status:"connected",source:remote?"provider":"cached",checkedAt:newest?.checkedAt??"",providerCheckedAt:lastRemote?.checkedAt,expiresAtMs:cache.expiresAtMs,detail:remote?"Provider token response verified":"Valid cached token — no new provider request",revision:profiles[m].updatedAt,endpoint};
+  }else if(newest){
+   result[m]=newest.status==="connected"||newest.status==="cached"?{...newest,status:"not_connected",detail:"Cached token expired or unavailable — Test Connection to renew",providerCheckedAt:lastRemote?.checkedAt}:newest;
+  }
  }
  return result;
 }
