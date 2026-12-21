@@ -113,3 +113,15 @@ test('evidence-backed payment source classification and channel filter',async()=
  sql.exec("UPDATE payment_merchant_accounts SET provider='NAGAD_PAYBILL' WHERE id=1; UPDATE payment_checkout_attempts SET gateway='nagad' WHERE provider_transaction_id='TX-9'; UPDATE payment_settlements SET gateway='nagad' WHERE payment_id=9;");
  assert.equal(classify(9),'nagad_paybill');
 });
+
+test("tenant-scoped Requested direct webhook rows appear only for authorized review",async()=>{
+ const {sql,read}=fixture();
+ sql.exec(`CREATE TABLE payment_suite_webhook_queue(tenant_id TEXT,trx_ref TEXT,trx_id TEXT,merchant_id INTEGER,customer_id INTEGER,invoice_id INTEGER,amount_minor INTEGER,customer_code TEXT,status TEXT,detail TEXT,created_ms INTEGER,updated_ms INTEGER);
+ INSERT INTO payment_suite_webhook_queue VALUES('owner','trx1','TRX1',1,0,0,10000,'MISSING','review','review',1796256000000,1796256000000),('foreign','trx2','TRX2',1,0,0,10000,'MISSING','pending','review',1796256000000,1796256000000),('owner','trx3','TRX3',1,1,4,10000,'C-1','settled','done',1796256000000,1796256000000);`);
+ const options={tab:"webhook",admin:true,allowUnmatched:true,webhookTenant:"owner"};
+ const rows=(await read("source=merchant_webhook",options)).rows;
+ assert.equal(rows.length,1);assert.equal(rows[0].kind,"webhook");assert.equal(rows[0].transaction_reference,"TRX1");assert.equal(rows[0].payment_status,"pending");assert.equal(rows[0].amount,100);
+ assert.equal((await read("source=merchant_webhook",{...options,webhookTenant:undefined})).total,0);
+ assert.equal((await read("source=merchant_webhook",{...options,admin:false})).total,0);
+ assert.equal((await read("source=merchant_webhook",{...options,tab:"paybill"})).total,0);
+});

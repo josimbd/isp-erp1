@@ -337,3 +337,25 @@ assert.deepEqual(storedInvoiceTotals(),{paid_amount:30.15,due_amount:70,status:"
 assert.equal((await review({payment_id:8002})).success,true);
 assert.deepEqual(storedInvoiceTotals(),{paid_amount:100.15,due_amount:0,status:"paid"});
 console.log("PASS stored invoice totals after approval, including previous credit, decimals and discount.");
+
+// Multi-month collection is atomic and retains normal approval semantics.
+db.exec(`ALTER TABLE invoices ADD COLUMN issue_date TEXT;
+ INSERT INTO invoices(id,customer_id,amount,status,billing_period) VALUES(901,1,300,'unpaid','2026-10'),(902,1,450,'unpaid','2026-11');`);
+const months={intent:"collect_months",invoice_allocations:[{invoice_id:901,expected_remaining_paisa:30000},{invoice_id:902,expected_remaining_paisa:45000}]};
+const beforeMonths=counts();
+assert.equal((await pay(749,{...months,reference:"MONTHS-BAD"})).status,400);
+assert.deepEqual(counts(),beforeMonths);
+assert.equal((await pay(750,{...months,payment_method:"bkash"})).status,400);
+assert.deepEqual(counts(),beforeMonths);
+assert.equal((await pay(750,{...months,invoice_allocations:[{invoice_id:901,expected_remaining_paisa:30000},{invoice_id:901,expected_remaining_paisa:45000}]})).status,400);
+assert.deepEqual(counts(),beforeMonths);
+db.exec("CREATE TRIGGER multi_fail BEFORE INSERT ON payments WHEN NEW.invoice_id=902 BEGIN SELECT RAISE(ABORT,'simulated constraint'); END");
+assert.equal((await pay(750,{...months,reference:"MONTHS-ROLLBACK"})).status,409);
+assert.deepEqual(counts(),beforeMonths);
+db.exec("DROP TRIGGER multi_fail");
+const multi=await pay(750,{...months,reference:"MONTHS-OK"});
+assert.equal(multi.status,201);assert.equal(multi.applied,750);assert.equal(multi.receipt_ids.length,2);
+assert.deepEqual(db.prepare("SELECT invoice_id,amount,payment_status FROM payments WHERE invoice_id IN (901,902) ORDER BY invoice_id").all().map(x=>[x.invoice_id,x.amount,x.payment_status]),[[901,300,"pending"],[902,450,"pending"]]);
+assert.equal(db.prepare("SELECT count(*) AS n FROM payment_reference_registry WHERE normalized_reference='months-ok'").get().n,1);
+assert.equal((await pay(750,{...months})).status,409);
+console.log("PASS atomic multi-month cash allocation, exact totals, duplicate rejection, pending approval and rollback.");

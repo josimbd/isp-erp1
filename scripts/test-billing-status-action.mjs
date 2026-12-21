@@ -20,6 +20,7 @@ const compileFixture = (source) => ts.transpileModule(fs.readFileSync(source, "u
   fileName: source, compilerOptions: {module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}, reportDiagnostics:true,
 });
 const referencedMonthsCompiled=compileFixture("app/components/ReferencedMonthsField.tsx");
+const invoiceMonthTagsCompiled=compileFixture("app/components/InvoiceMonthTags.tsx");
 const referencedMonthsLogic=compileFixture("app/lib/payment-referenced-months.ts");
 assert.equal(referencedMonthsCompiled.diagnostics?.length || 0, 0);
 
@@ -78,6 +79,8 @@ function fixture({ status = 201, body = { success: true, receipt_id: "test-payme
     if(name==="../lib/payment-referenced-months")return monthsLogic;
     throw new Error("Unexpected month field import "+name);
   }});
+  const tagsExports={};
+  vm.runInNewContext(invoiceMonthTagsCompiled.outputText,{exports:tagsExports,require(name){if(name==="react")return react;if(name==="react/jsx-runtime")return {jsx,jsxs:jsx};throw Error(name);}});
   vm.runInNewContext(compiled.outputText, {
     exports, URL, document: { activeElement: { focus() {} }, querySelector:()=>({}) }, Intl, Date, Number,
     fetch(url, options) { calls.push({ url, options }); return new Promise((resolve, rejectPromise) => posts.push(() => reject ? rejectPromise(new Error("uncertain response")) : resolve(Response.json(body, { status })))); },
@@ -90,6 +93,7 @@ function fixture({ status = 201, body = { success: true, receipt_id: "test-payme
       if (name === "../lib/customer-updates") return { publishCustomerUpdate(customerId,change) { published.push({customerId,change}); } };
       if (name === "./BrandIcon") return brandExports;
       if (name === "./ReferencedMonthsField") return monthsExports;
+      if (name === "./InvoiceMonthTags") return tagsExports;
       if (name === "./bill-receive-appearance") return {useBillReceiveAppearance:()=>({text:()=>undefined,style:{}})};
       if (name === "../lib/use-ui-language") return { useUiLanguage: () => ({ t: value => language==="bn"&&["Cash","Nagad"].includes(value)?"নগদ":value, language }) };
       if (name.endsWith(".css")) return {};
@@ -356,6 +360,13 @@ const allMonths = fixture().mount("QuickCollectDialog", { period: undefined }); 
 assert.equal(find(allMonths.tree, node => node.props?.["data-collection-invoice"] !== undefined)?.props.value, "11", "Customers may collect an outstanding invoice from any month");
 assert.match(text(allMonths.tree), /Due Amount/);
 assert.equal(nodes(allMonths.tree).some(node => node.type === "option" && node.props.value === 12), false, "all-month collection still excludes another customer");
+const tagSelector=find(allMonths.tree,node=>typeof node.type==="function"&&node.type.name==="InvoiceMonthTags");
+assert.ok(tagSelector);assert.equal(tagSelector.props.choices.some(x=>x.id===12),false);
+tagSelector.props.onChange([11,13]);await allMonths.flush();
+assert.equal(cashInput(allMonths).props.value,"1449.00");
+assert.equal(cashInput(allMonths).props.readOnly,true);
+assert.equal(find(allMonths.tree,node=>node.props?.["data-collection-method"]!==undefined).props.disabled,true);
+
 
 for (const [status, action] of [["unpaid", "Pay Now"], ["partial", "Pay Remaining"], ["no-invoice", "Open Collection"]]) {
   const row = fixture().mount("BillingStatusAction", { status, style: { color:"#123456", background:"#abcdef" } });

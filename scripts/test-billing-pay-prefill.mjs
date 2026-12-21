@@ -50,7 +50,7 @@ vm.runInNewContext(source,{exports,Request,Response,URL,URLSearchParams,Intl,Dat
  require(id){
    if(id.endsWith(".css"))return {};
    if(id==="react"||id==="react/jsx-runtime")return require(id);
-   if(id==="react-router")return {Form:props=>React.createElement("form",props),Link:({to,children})=>React.createElement("a",{href:to},children),useLoaderData:()=>data,useNavigate:()=>()=>{},useRevalidator:()=>({})};
+   if(id==="react-router")return {Form:props=>React.createElement("form",props),Link:({to,children})=>React.createElement("a",{href:to},children),useLoaderData:()=>data,useNavigate:()=>()=>{},useNavigation:()=>({state:"idle"}),useRevalidator:()=>({})};
    if(id.endsWith("auth.server"))return {getStaffSession:async()=>staff,hasPermission:(session,permission)=>session.permissions.includes("*")||session.permissions.includes(permission)};
    if(id.endsWith("use-ui-language"))return {useUiLanguage:()=>({t:value=>value,word:()=>undefined,language:"en"})};
    if(id==="../components/use-preference-menu")return {usePreferenceMenu:()=>({ref:{current:null},close(){}})};
@@ -128,7 +128,7 @@ for(const [period,periodValue,from,to] of [['daily','2026-11-14','2026-11-14','2
  assert.equal(data.initialCustomer,null);assert.equal(data.total,1);
  assert.equal(data.sourceTotals.find(row=>row.payment_source==='cash_manual')?.transactions,1);
  assert.equal(data.sourceTotals.reduce((total,row)=>total+Number(row.received),0),Number(data.summary.received),'Channel summary matches filtered completed collection');
- assert.ok(data.invoices.length>0&&data.invoices.every(invoice=>invoice.billing_period==='2020-01'),'Unlinked invoice picker uses the same issue-date fallback');
+ assert.equal(data.invoices.length,0,'No global unpaid invoice preload; exact selected customer loader retains issue-date fallback');
  const html=renderToStaticMarkup(React.createElement(exports.default));
  const forms=Array.from(html.matchAll(/<form\b[^>]*>[\s\S]*?<\/form>/g),match=>match[0]);
  const localForms=forms.filter(form=>/type="search"/.test(form));
