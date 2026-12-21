@@ -1,3 +1,4 @@
+import {parseProviderObject,ProviderJsonError,malformedResponsePreview} from "./payment-provider-transport.server.ts";
 import type {PaymentPolicyEnv} from "./payment-tenant-policy.server";
 export type V2Env=PaymentPolicyEnv & {
  BKASH_V2_ENVIRONMENT?:string; BKASH_V2_ENABLED?:string; BKASH_V2_BASE_URL?:string;
@@ -63,56 +64,11 @@ export function sanitized(o:Record<string,unknown>,depth=0):Record<string,unknow
 }
 const paths={grant:"auth/grant-token",refresh:"auth/refresh-token",create:"payment/create",execute:"payment/execute",query:"query/payment",search:"general/search-transaction",refund:"refund/payment/transaction",refundStatus:"refund/payment/status"} as const;
 type Operation=keyof typeof paths;
-// Escape literal JSON string-value controls without deleting or changing their
-// decoded value. Never repair keys, structure, numbers, or existing escapes.
-// In particular, do not turn "Completed\n" into the payment status "Completed".
-function escapeRawJsonControls(raw:string):{text:string;repaired:boolean}{
- let out="",inString=false,escaped=false,stringRepaired=false,repaired=false;
- for(let i=0;i<raw.length;i++){
-  const ch=raw[i];
-  if(!inString){if(ch==='"'){inString=true;stringRepaired=false;}out+=ch;continue;}
-  if(escaped){out+=ch;escaped=false;continue;}
-  if(ch==="\\"){out+=ch;escaped=true;continue;}
-  if(ch==='"'){
-   if(stringRepaired&&/^\s*:/.test(raw.slice(i+1)))throw new V2Error("V2_INVALID_GATEWAY_JSON",502);
-   out+=ch;inString=false;continue;
-  }
-  if(ch.charCodeAt(0)<32){out+="\\u"+ch.charCodeAt(0).toString(16).padStart(4,"0");stringRepaired=true;repaired=true;continue;}
-  out+=ch;
- }
- return {text:out,repaired};
-}
-// A malformed body cannot be reliably field-redacted. Preserve only syntax
-// and escaped control-code positions from the first 200 characters; mask
-// ALL substrings (including names, unknown fields and unquoted literals).
-function malformedResponsePreview(raw:string){
- let preview="",quoted=false,escaped=false,masked=false;
- const mask=()=>{if(!masked)preview+="[REDACTED]";masked=true;};
- for(const ch of raw.slice(0,200)){
-  if(ch.charCodeAt(0)<32){preview+="\\u"+ch.charCodeAt(0).toString(16).padStart(4,"0");masked=false;escaped=false;continue;}
-  if(quoted){
-   if(escaped){mask();escaped=false;continue;}
-   if(ch==="\\"){mask();escaped=true;continue;}
-   if(ch==='"'){preview+=ch;quoted=false;masked=false;continue;}
-   mask();continue;
-  }
-  if(ch==='"'){preview+=ch;quoted=true;masked=false;continue;}
-  if("{}[],: ".includes(ch)){preview+=ch;masked=false;continue;}
-  mask();
- }
- return {prefix:preview,sourceChars:Math.min(raw.length,200),truncated:raw.length>200};
-}
 function parseGatewayResponse(raw:string,allowSandboxTokenUnfold:boolean):{data:Record<string,unknown>;normalized:boolean;escapedControls:boolean}{
- let decoded:unknown,normalized=false,escapedControls=false;
- try{decoded=JSON.parse(raw);}catch{
-  if(raw.length>65536)throw new V2Error("V2_INVALID_GATEWAY_JSON",502);
-  const fixed=escapeRawJsonControls(raw);
-  if(!fixed.repaired)throw new V2Error("V2_INVALID_GATEWAY_JSON",502);
-  try{decoded=JSON.parse(fixed.text);}catch{throw new V2Error("V2_INVALID_GATEWAY_JSON",502);}
-  escapedControls=true;
- }
- if(!decoded||typeof decoded!=="object"||Array.isArray(decoded))throw new V2Error("INVALID_GATEWAY_RESPONSE",502);
- const data=decoded as Record<string,unknown>;
+ let normalized=false;
+ let parsed:ReturnType<typeof parseProviderObject>;
+ try{parsed=parseProviderObject(raw);}catch(error){throw new V2Error(error instanceof ProviderJsonError&&error.message==="INVALID_GATEWAY_RESPONSE"?"INVALID_GATEWAY_RESPONSE":"V2_INVALID_GATEWAY_JSON",502);}
+ const {data,escapedControls}=parsed;
  if(allowSandboxTokenUnfold){
   for(const k of ["id_token","refresh_token"] as const){
    const value=data[k];if(typeof value!=="string"||!/[\r\n\t]/.test(value))continue;
@@ -139,7 +95,7 @@ export async function postV2(e:V2Env,tenant:string,op:Operation,payload:Record<s
   try{parsed=parseGatewayResponse(raw,c.mode==="sandbox"&&(op==="grant"||op==="refresh"));}
   catch(x){if(!(x instanceof V2Error))throw x;const detail={externalCode:x.code,errorMessageEn:"Gateway returned malformed JSON or an invalid token format (HTTP "+status+")."};evidence={...evidence,...detail,...(x.code==="V2_INVALID_GATEWAY_JSON"||x.code==="INVALID_GATEWAY_RESPONSE"?{malformedResponsePreview:malformedResponsePreview(raw)}:{})};throw new V2Error(x.code,502,detail);}
   const d=parsed.data;
-  evidence={...sanitized(d),...(parsed.escapedControls?{jsonControlsEscaped:true}:{}),...(parsed.normalized?{responseFormat:"SANDBOX_AUTH_TOKEN_LINEBREAK_NORMALIZED"}:{}),...(!providerOK(d)?providerError(e,d):{})};
+  evidence={outcome:r.ok&&providerOK(d)?"PROVIDER_RESPONSE_OK":"PROVIDER_RESPONSE_REJECTED",...sanitized(d),...(parsed.escapedControls?{jsonControlsEscaped:true}:{}),...(parsed.normalized?{responseFormat:"SANDBOX_AUTH_TOKEN_LINEBREAK_NORMALIZED"}:{}),...(!providerOK(d)?providerError(e,d):{})};
   if(!r.ok&&providerOK(d)){const detail={externalCode:"HTTP_"+r.status,errorMessageEn:"Gateway returned HTTP "+r.status};evidence={...evidence,...detail};throw new V2Error("GATEWAY_HTTP_ERROR",502,detail);}
   return d;
  }catch(x){
@@ -152,6 +108,11 @@ export async function postV2(e:V2Env,tenant:string,op:Operation,payload:Record<s
   if(c.mode==="sandbox"&&e.BKASH_V2_EVIDENCE==="true"){
    // Evidence failure must never change the result of a monetary side effect.
    try{await run(e,"INSERT INTO bkash_v2_api_logs(tenant_id,environment,operation,request_json,response_json,http_status,duration_ms,created_at_ms) VALUES(?,'sandbox',?,?,?,?,?,?)",tenant,op,JSON.stringify({...sanitized(payload),endpoint:c.base+"/"+path,headers:{authorization:"[REDACTED]","x-app-key":"[REDACTED]",username:"[REDACTED]",password:"[REDACTED]"} }),JSON.stringify(evidence),status,clock()-start,clock());}catch{/* admin can see missing evidence; no payment retry */}
+  }else if(c.mode==="live"){
+   // The existing S-3 table expressly permits sandbox only. Keep production
+   // evidence compact and separate: never store token strings, payloads,
+   // payer details or raw provider text in the general audit trail.
+   try{await run(e,"INSERT INTO erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,after_json) VALUES(NULL,'payments.bkash_v2.api_call','payments','bkash_v2_profile',?,?)",tenant+":live",JSON.stringify({environment:c.mode,operation:op,httpStatus:status,outcome:evidence.outcome,providerCode:/^\d{1,12}$/.test(String(evidence.externalCode??evidence.statusCode??""))?String(evidence.externalCode??evidence.statusCode):null,durationMs:clock()-start}));}catch{/* no retry of monetary side effects */}
   }
  }
 }
