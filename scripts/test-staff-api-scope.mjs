@@ -11,6 +11,8 @@ import { DatabaseSync } from 'node:sqlite';
 let principal = null;
 let notificationCalls = 0;
 let smsGatewayReady = false;
+let smsVaultConfigured = false;
+let smsVaultEnabledReads = 0;
 let smsOutcome = {success:true};
 const sentMessages = [];
 const root = process.cwd();
@@ -29,9 +31,9 @@ const mocks = {
   'commercial-license.server.ts': {requireLicensedAction:async()=>null},
   'pppoe-secret.server.ts': {encryptPppoeSecret: async () => {throw new Error('Unexpected credential write');}},
   'nid-encryption.server.ts': {encryptNid: async () => {throw new Error('Unexpected NID write');}},
-  'sms.ts': {SMS_GATEWAY_PRESETS: Object.freeze({ssl_wireless:"relay",bulksmsbd:"relay",greenweb:"relay",elitbuzz:"relay",mimsms:"relay",alpha_sms:"relay",adn_digital:"relay",custom_bd_http:"relay",twilio:"twilio",vonage:"vonage",infobip:"infobip",meta_whatsapp_cloud:"meta",whatsapp_qr_api:"relay",telegram_bot:"telegram",viber:"viber",android_sim_gateway:"relay"}),revealSmsGatewayCredentials: async () => {throw new Error('Unexpected credential disclosure');},renderSmsTemplate: () => {throw new Error('Unexpected template rendering in legacy staff scope fixture');},sendSmsViaVault: async () => {throw new Error('Unexpected encrypted gateway dispatch');},smsGatewayConfigured: async () => false,isSmsModuleEnabled: async () => sqlite.prepare("SELECT value FROM settings WHERE key='sms_module_enabled'").get()?.value === '1',sendSms: async (_db,phone,message) => {notificationCalls++; sentMessages.push({phone,message}); return smsOutcome;},getSmsConfig: async () => ({apiUrl:smsGatewayReady?'https://gateway.example.invalid/send':null})},
+  'sms.ts': {SMS_GATEWAY_PRESETS: Object.freeze({ssl_wireless:"relay",bulksmsbd:"relay",greenweb:"relay",elitbuzz:"relay",mimsms:"relay",alpha_sms:"relay",adn_digital:"relay",custom_bd_http:"relay",twilio:"twilio",vonage:"vonage",infobip:"infobip",meta_whatsapp_cloud:"meta",whatsapp_qr_api:"relay",telegram_bot:"telegram",viber:"viber",android_sim_gateway:"relay"}),renderSmsTemplate: () => {throw new Error('Unexpected template rendering in legacy staff scope fixture');},isSmsModuleEnabled: async () => sqlite.prepare("SELECT value FROM settings WHERE key='sms_module_enabled'").get()?.value === '1',sendSms: async (_db,phone,message) => {notificationCalls++; sentMessages.push({phone,message}); return smsOutcome;},getSmsConfig: async () => ({apiUrl:smsGatewayReady?'https://gateway.example.invalid/send':null})},
   'customer-retention.server.ts': {retentionAccess:async()=>{throw Error('Unexpected retention action in legacy SMS fixture')},retentionPreview:async()=>{throw Error('Unexpected retention preview in legacy SMS fixture')}},
-  'sms-vault.server.ts': {revealSmsGatewayCredentials: async () => {throw new Error('Unexpected credential disclosure');},sendSmsViaVault: async () => {throw new Error('Unexpected encrypted gateway dispatch');},smsGatewayConfigured: async () => false},
+  'sms-vault.server.ts': {revealSmsGatewayCredentials: async () => {throw new Error('Unexpected credential disclosure');},sendSmsViaVault: async () => {throw new Error('Unexpected encrypted gateway dispatch');},smsGatewayConfigured: async () => smsVaultConfigured,smsGatewayEnabled: async () => {smsVaultEnabledReads++;return false;},setSmsGatewayEnabled: async () => {throw new Error('Unexpected gateway state change');},updateSmsGatewayCredentials: async () => {throw new Error('Unexpected gateway credential update');}},
   'email.ts': {sendInvoiceEmail: async () => {notificationCalls++; return {success:true};}},
 };
 function loaderDeclaration(original,name="loader") {
@@ -471,6 +473,25 @@ assert.equal((await smsApi.loader(args('/api/sms-send?customer_id=1'))).status,4
 assert.equal((await smsApi.action(args('/api/sms-send','POST',message()))).status,403,'Master OFF denies send');
 assert.equal(notificationCalls,callsBefore);
 sqlite.prepare("INSERT INTO settings VALUES('sms_module_enabled','1')").run();
+// A configured but OFF encrypted gateway must never send, and legacy staff
+// scope must never mutate gateway settings. All vault functions remain stubs.
+const suiteArgs=body=>{
+  const input=args('/api/sms-send','POST',{provider:'custom_bd_http',...body});
+  Object.assign(input.context.cloudflare.env,{PAYMENT_POLICY_MODE:'owner_standalone',SMS_VAULT_ROOT_KEY:'00'.repeat(32),SMS_APPROVED_ENDPOINTS_JSON:'{}',SMS_VAULT_LIVE_ENABLED:'1'});
+  return input;
+};
+const beforeSuiteWrites=writes;
+assert.equal((await smsApi.action(suiteArgs({action:'profile-toggle',enabled:true,password:'fixture'}))).status,403);
+assert.equal((await smsApi.action(suiteArgs({action:'profile-save',credentials:{apiKey:'fixture'},endpoint:'https://fixture.invalid'}))).status,403);
+principal=actor(100,'admin',['*']);
+smsVaultConfigured=true;
+assert.equal((await smsApi.action(suiteArgs({action:'test',...message()}))).status,503,'Configured but disabled vault gateway must not dispatch');
+assert.equal(smsVaultEnabledReads,1,'Gateway ON/OFF must be evaluated after configuration');
+assert.equal((await smsApi.action(suiteArgs({action:'profile-toggle',enabled:true}))).status,400,'Gateway changes require current password');
+smsVaultConfigured=false;
+principal=actor();
+assert.equal(notificationCalls,callsBefore);
+assert.equal(writes,beforeSuiteWrites,'Denied gateway operations do not mutate fixture DB');
 composer=await (await smsApi.loader(args('/api/sms-send?customer_id=1'))).json();
 assert.equal(composer.phone,null,'Message composer cannot recover a denied phone');
 for(const list of ['clients','billing']){
