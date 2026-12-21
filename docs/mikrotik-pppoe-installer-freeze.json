@@ -751,567 +751,72 @@
     }
   ],
   "protected": [
-    {
-      "id": "canonical-installer",
-      "path": "app/lib/mikrotik-router-agent-installer.ts",
-      "kind": "file",
-      "sha256": "f31688795bc59b7a0f036d887617d15f8664ddddb83a0d732589d4fe9a615b45"
-    },
-    {
-      "id": "one-line-generator",
-      "path": "app/lib/mikrotik-fetch-installer.ts",
-      "kind": "file",
-      "sha256": "3505cc5feb84e8337d0255130073d9ac5a663903994607f45b05069ca5fc3377"
-    },
-    {
-      "id": "one-line-download-handler",
-      "path": "app/lib/mikrotik-installer.server.ts",
-      "kind": "file",
-      "sha256": "9aa6f07bb4844d4de985dd2aa9d1246a87a8e3c61077aefee1f5a99c4105125f"
-    },
-    {
-      "id": "one-line-interface",
-      "path": "app/components/MikrotikOneLineInstaller.tsx",
-      "kind": "file",
-      "sha256": "4746c24fe2c40f17bfc283cb14836ef72949d3f5e95ddb5c04f7071346bf3053"
-    },
-    {
-      "id": "legacy-pppoe-installer",
-      "path": "app/lib/mikrotik-pppoe-agent-template.ts",
-      "kind": "file",
-      "sha256": "b61e4f5b91086a9707b2fb0937844b24696b87eb683fba0ce6300292a2b04119"
-    },
-    {
-      "id": "legacy-pppoe-server",
-      "path": "app/lib/pppoe-agent.server.ts",
-      "kind": "file",
-      "sha256": "f264e16ab457ed81362fa14b7b6dd32d08b9c30b1219c3359b93067dec1b4640"
-    },
-    {
-      "id": "typed-operation-schema",
-      "path": "app/lib/mikrotik-agent-operations-schema.server.ts",
-      "kind": "file",
-      "sha256": "eb059330b20b8c2f5ea11133c19301028afc281bb3fd523606ca739a5afafeb3"
-    },
-    {
-      "id": "agent-batch-protocol",
-      "path": "workers/lib/mikrotik-agent-batch.ts",
-      "kind": "file",
-      "sha256": "a8efefedeae3bd0ba54ae528c0807ebceea2bdd9d0deb3123e675e42e6de76a4"
-    },
-    {
-      "id": "agent-batch-schema",
-      "path": "migrations/2026-12-02-mikrotik-agent-batch-sync.sql",
-      "kind": "file",
-      "sha256": "8434b7af900fbee6357dbe07a52587acc9ec8142b796f1cf5f227155053528a8"
-    },
-    {
-      "id": "canonical-monitor-base",
-      "path": "app/lib/mikrotik-telemetry-source.ts",
-      "kind": "typescript-declarations",
-      "names": [
-        "buildMikrotikTelemetrySource"
-      ],
-      "sha256": "a401eb30c627ea4a79e8ee9394eec7d86b2202733c1c140e4abedb7a69990cf1"
-    },
-    {
-      "id": "agent-authentication",
-      "path": "workers/lib/mikrotik-agent.ts",
-      "kind": "typescript-declarations",
-      "names": [
-        "AgentIdentity",
-        "toHex",
-        "outboundEnabled",
-        "createMikrotikAgentToken",
-        "hashMikrotikToken",
-        "routerAgentUnauthorizedHeaders",
-        "missingOptionalAgentSchema",
-        "authenticateMikrotikAgentRequest",
-        "issueMikrotikAgentToken"
-      ],
-      "sha256": "41b8a5ef1b1ec6390461e6371cb9cc61998102f2e586f5d5914e6db3062912ee"
-    },
-    {
-      "id": "agent-typed-operations",
-      "path": "workers/lib/mikrotik-agent.ts",
-      "kind": "typescript-declarations",
-      "names": [
-        "prepareMikrotikAgentCommand",
-        "enqueueMikrotikAgentCommand",
-        "AgentOperation",
-        "operationCapabilityKey",
-        "mikrotikOperationReadiness",
-        "operationPermissionSql",
-        "operationAuthoritySql",
-        "operationEnvironment",
-        "operationReply",
-        "enqueueMikrotikAgentOperation",
-        "reconcileAfterAgentOperation",
-        "endAgentOperation",
-        "claimAgentOperation",
-        "acknowledgeAgentOperation"
-      ],
-      "sha256": "dc251c1ff9168026c470d3546123e53b29aba17950133b06250dd963b091661b"
-    },
-    {
-      "id": "agent-poll-and-receipt",
-      "path": "workers/lib/mikrotik-agent.ts",
-      "kind": "typescript-declarations",
-      "names": [
-        "handleMikrotikAgentPoll",
-        "parseRouterOsUptimeSeconds",
-        "parseAgentSessionUptime",
-        "recordAgentSessionIncarnations",
-        "handleMikrotikAgentAck"
-      ],
-      "sha256": "db682b61d42952074dda8c80a7e882882fcd796e6757d5ba72b266df1cdeaa5d"
-    },
-    {
-      "id": "agent-inventory-publication",
-      "path": "app/lib/mikrotik-workspace.server.ts",
-      "kind": "typescript-declarations",
-      "names": [
-        "InventoryKind",
-        "InventoryObject",
-        "recordMikrotikAgentInventory"
-      ],
-      "sha256": "80bcf01031720b974b61abe22039f45806c235c76a48c2ae2ed59c4eae686345"
-    },
-    {
-      "id": "legacy-command-contract",
-      "path": "app/lib/customer-connection.server.ts",
-      "kind": "typescript-declarations",
-      "names": [
-        "DesiredConnection",
-        "validPositive",
-        "validState",
-        "pullConnectionCommands",
-        "acknowledgeConnectionCommand"
-      ],
-      "sha256": "47d29a5e1d1591cd6e991eba150f4598ba8ed43a9c11a2d4dc73098ece3fc5d7"
-    },
-    {
-      "id": "worker-route-identifiers",
-      "path": "workers/app.ts",
-      "kind": "typescript-declarations",
-      "names": [
-        "publicPppoeAgent",
-        "publicMikrotikInstaller"
-      ],
-      "sha256": "d7056a45689c886f2cc8fa3173261e366237001708b2b271e66f08c4d0c6e8cb"
-    },
-    {
-      "id": "worker-agent-routes",
-      "path": "workers/app.ts",
-      "kind": "typescript-if",
-      "conditions": [
-        "publicMikrotikInstaller",
-        "path===\"/api/mikrotik/tasks/poll\"||path===\"/api/mikrotik/tasks/ack\"",
-        "path === \"/api/mikrotik/agent/poll\"",
-        "path === \"/api/mikrotik/agent/ack\"",
-        "publicPppoeAgent"
-      ],
-      "sha256": "bb591991247ee319a34b7e709c77de2de823139350da0e2a4cda38eb5918b755"
-    },
-    {
-      "id": "legacy-owner-reference",
-      "path": "AI_RULES.md",
-      "kind": "markdown-fences",
-      "language": "routeros",
-      "count": 2,
-      "sha256": "d7b8a560a2df530ddc34372a43bee13df8b29a1fa82b5d5b216e27aecd46d27c"
-    },
-    {
-      "id": "owner-freeze-policy",
-      "path": "AI_RULES.md",
-      "kind": "text-region",
-      "start": "<!-- BEGIN owner-approved PPPoE installer lifetime freeze -->",
-      "end": "<!-- END owner-approved PPPoE installer lifetime freeze -->",
-      "sha256": "3b2d37e88953eda36e48aa9755805006f3fb2cd298a499b2e7ce4d488d0a279b"
-    },
-    {
-      "id": "freeze-guard",
-      "path": "scripts/test-mikrotik-pppoe-freeze.mjs",
-      "kind": "file",
-      "sha256": "d83a7ae152e3bd1816acc062c4e299103b668caec8fcf06cd96d745c12bcfa6b"
-    },
-    {
-      "id": "shared-connection-control",
-      "path": "app/components/customer-connection-control.tsx",
-      "kind": "typescript-declarations",
-      "names": [
-        "State",
-        "Control",
-        "AgentStatus",
-        "Read",
-        "connectionStatusBadge",
-        "CustomerConnectionControl"
-      ],
-      "sha256": "e1df9c915daee243d3df5b19af61b84c9a27ba109d436e3208204d5e7eecee15"
-    },
-    {
-      "id": "shared-connection-control-style",
-      "path": "app/components/customer-connection-control.css",
-      "kind": "file",
-      "sha256": "ec02b31dd0d49884ec6869a097219b725fb7c6651d70867f1ff9c1fa6a81cb89"
-    },
-    {
-      "id": "customer-zone-selection",
-      "path": "app/routes/customers.$customerId.edit.tsx",
-      "kind": "typescript-declarations",
-      "names": [
-        "CustomerLocationSelection",
-        "locationOptionId",
-        "readCustomerLocation"
-      ],
-      "sha256": "cf76963c534be7ce0979c66483ca9420c49ebf119687f6b5f2f396c8a98b009c"
-    },
-    {
-      "id": "connection-control-style-import",
-      "path": "app/components/customer-connection-control.tsx",
-      "kind": "text-region",
-      "start": "// BEGIN owner-freeze: connection-control-style-import",
-      "end": "// END owner-freeze: connection-control-style-import",
-      "sha256": "21fed438a8d8cdf1065b6759e33b60bc13e6d07bf6f69f9c71aeb4f528b413cd"
-    },
-    {
-      "id": "client-list-control-import",
-      "path": "app/routes/customers._index.tsx",
-      "kind": "text-region",
-      "start": "// BEGIN owner-freeze: client-list-control-import",
-      "end": "// END owner-freeze: client-list-control-import",
-      "sha256": "fe97fdfc1f16415b392d9bcbb4283e25c9caf29416295b701e01b98272476fd0"
-    },
-    {
-      "id": "client-list-observed-badge",
-      "path": "app/routes/customers._index.tsx",
-      "kind": "text-region",
-      "start": "{/* BEGIN owner-freeze: client-list-observed-badge */}",
-      "end": "{/* END owner-freeze: client-list-observed-badge */}",
-      "sha256": "cfa42ac62838f8c4cf42b87b959c84e515fe27fca0cda7c85907c052723e7f23"
-    },
-    {
-      "id": "client-list-internet-control",
-      "path": "app/routes/customers._index.tsx",
-      "kind": "text-region",
-      "start": "{/* BEGIN owner-freeze: client-list-internet-control */}",
-      "end": "{/* END owner-freeze: client-list-internet-control */}",
-      "sha256": "42cac028115ad114caa21488a392dcece983bd2b46261c629e03bb012136759a"
-    },
-    {
-      "id": "billing-list-control-import",
-      "path": "app/routes/billing-list.tsx",
-      "kind": "text-region",
-      "start": "// BEGIN owner-freeze: billing-list-control-import",
-      "end": "// END owner-freeze: billing-list-control-import",
-      "sha256": "20dee5051ea4a6b0e9356e20054b5335e18d12a3fe95ac083da681ff966927c1"
-    },
-    {
-      "id": "billing-list-internet-control",
-      "path": "app/routes/billing-list.tsx",
-      "kind": "text-region",
-      "start": "{/* BEGIN owner-freeze: billing-list-internet-control */}",
-      "end": "{/* END owner-freeze: billing-list-internet-control */}",
-      "sha256": "cacd99a065539f4eea323988c8d44e8990cc18ad8aface0c0e8f15b13129625b"
-    },
-    {
-      "id": "billing-list-observed-badge",
-      "path": "app/routes/billing-list.tsx",
-      "kind": "text-region",
-      "start": "{/* BEGIN owner-freeze: billing-list-observed-badge */}",
-      "end": "{/* END owner-freeze: billing-list-observed-badge */}",
-      "sha256": "8ab9f7a80b1c45fc07ca946d9d45a11de94967f2eb12b973f38a2f346eacc906"
-    },
-    {
-      "id": "monitoring-list-control-import",
-      "path": "app/routes/network-online-clients.tsx",
-      "kind": "text-region",
-      "start": "// BEGIN owner-freeze: monitoring-list-control-import",
-      "end": "// END owner-freeze: monitoring-list-control-import",
-      "sha256": "ca515eeb999f5abe7d7291e9073268a31e29b2822f46ef484d3a50f81a71a728"
-    },
-    {
-      "id": "monitoring-compact-internet-control",
-      "path": "app/routes/network-online-clients.tsx",
-      "kind": "text-region",
-      "start": "{/* BEGIN owner-freeze: monitoring-compact-internet-control */}",
-      "end": "{/* END owner-freeze: monitoring-compact-internet-control */}",
-      "sha256": "ddddc515d73b1e66bca0756a89cad49e4407f1a5899332b13fb6ffd2ce230780"
-    },
-    {
-      "id": "monitoring-list-internet-control",
-      "path": "app/routes/network-online-clients.tsx",
-      "kind": "text-region",
-      "start": "{/* BEGIN owner-freeze: monitoring-list-internet-control */}",
-      "end": "{/* END owner-freeze: monitoring-list-internet-control */}",
-      "sha256": "6c88e7dccf5bdbdf37a111597ae0315b570981ea50969072f004ca6550080ade"
-    },
-    {
-      "id": "customer-zone-loader",
-      "path": "app/routes/customers.$customerId.edit.tsx",
-      "kind": "text-region",
-      "start": "// BEGIN owner-freeze: customer-zone-loader",
-      "end": "// END owner-freeze: customer-zone-loader",
-      "sha256": "c0c607cb0c59e36b50769778e4a770670d25fdd495f14d4a25cb73e0136d2aef"
-    },
-    {
-      "id": "customer-zone-submission",
-      "path": "app/routes/customers.$customerId.edit.tsx",
-      "kind": "text-region",
-      "start": "// BEGIN owner-freeze: customer-zone-submission",
-      "end": "// END owner-freeze: customer-zone-submission",
-      "sha256": "227d3910187230463bae8a831575e8fe8a315c5e4cbda761bf22392dfd26a24f"
-    },
-    {
-      "id": "customer-zone-validation",
-      "path": "app/routes/customers.$customerId.edit.tsx",
-      "kind": "text-region",
-      "start": "// BEGIN owner-freeze: customer-zone-validation",
-      "end": "// END owner-freeze: customer-zone-validation",
-      "sha256": "8e3d846fa86e5154058f3f64bf8c2eccd3fe10c90a6efc88ea521f4e2b7c8598"
-    },
-    {
-      "id": "customer-zone-change",
-      "path": "app/routes/customers.$customerId.edit.tsx",
-      "kind": "text-region",
-      "start": "// BEGIN owner-freeze: customer-zone-change",
-      "end": "// END owner-freeze: customer-zone-change",
-      "sha256": "c104360a82e733200fe6f22dc21f7e7898d213b8a187c2a9af93865cc86844e9"
-    },
-    {
-      "id": "customer-zone-commit",
-      "path": "app/routes/customers.$customerId.edit.tsx",
-      "kind": "text-region",
-      "start": "// BEGIN owner-freeze: customer-zone-commit",
-      "end": "// END owner-freeze: customer-zone-commit",
-      "sha256": "2d13e1a8305044df68f349c56180f0a2096d9f9f1af7c773486755890fbe6ba2"
-    },
-    {
-      "id": "customer-zone-draft",
-      "path": "app/routes/customers.$customerId.edit.tsx",
-      "kind": "text-region",
-      "start": "// BEGIN owner-freeze: customer-zone-draft",
-      "end": "// END owner-freeze: customer-zone-draft",
-      "sha256": "2c61f7fa9b511890a04a53eb7f80511ef29968037144e5c00ffecbbc45f607f5"
-    },
-    {
-      "id": "customer-zone-fields",
-      "path": "app/routes/customers.$customerId.edit.tsx",
-      "kind": "text-region",
-      "start": "// BEGIN owner-freeze: customer-zone-fields",
-      "end": "// END owner-freeze: customer-zone-fields",
-      "sha256": "1935306a135597ea77fb89f980dcdba83f383e59d1dc55a30ec550e23a009d62"
-    },
-    {
-      "id": "customer-zone-roundtrip-test",
-      "path": "scripts/test-customer-nid-form-actions.mjs",
-      "kind": "text-region",
-      "start": "// BEGIN owner-freeze: customer-zone-roundtrip-test",
-      "end": "// END owner-freeze: customer-zone-roundtrip-test",
-      "sha256": "cd26f343ada2daacb2e9d6445a70ef6de28b902b2edd31620a8f9ca0e2450303"
-    },
-    {
-      "id": "customer-zone-scope-test",
-      "path": "scripts/test-customer-nid-form-actions.mjs",
-      "kind": "text-region",
-      "start": "// BEGIN owner-freeze: customer-zone-scope-test",
-      "end": "// END owner-freeze: customer-zone-scope-test",
-      "sha256": "06d8e337b822c3ea2edd045384a68961cecbe3be9cc28b57426cc9017fa0660f"
-    },
-    {
-      "id": "customer-zone-component-test",
-      "path": "scripts/test-customer-nid-form-actions.mjs",
-      "kind": "text-region",
-      "start": "// BEGIN owner-freeze: customer-zone-component-test",
-      "end": "// END owner-freeze: customer-zone-component-test",
-      "sha256": "a94c292bfb61396a793e7631b7069aa0da1fbfdfdeff1f60f4fa75ff0754f300"
-    },
-    {
-      "id": "monitoring-observed-badge",
-      "path": "app/routes/network-online-clients.tsx",
-      "kind": "typescript-declarations",
-      "names": [
-        "statusBadge"
-      ],
-      "sha256": "884aac39707e9712d99dc7ef929626b5e59b40b83a113d0c97cde36815bdf75e"
-    },
-    {
-      "id": "billing-observed-presence",
-      "path": "app/routes/billing-list.tsx",
-      "kind": "typescript-declarations",
-      "names": [
-        "observedPresence"
-      ],
-      "sha256": "ab7ac6da09d7ad4909853d5720b865c2371aed64432c915c66408c5b2c831ac7"
-    },
-    {
-      "id": "connection-control-regressions",
-      "path": "scripts/test-customer-connection-polling.mjs",
-      "kind": "file",
-      "sha256": "27f29bb2126c4f2cac5d09cbc0f6c420541b1bdc24f37dc2315f6ac63ab9be83"
-    },
-    {
-      "id": "connection-control-browser-regressions",
-      "path": "scripts/test-client-roster-browser.cjs",
-      "kind": "typescript-declarations",
-      "names": [
-        "assertConnectionFill",
-        "assertPillGeometry",
-        "assertConnectionBadges",
-        "checkConnectionPills",
-        "checkDirectConnectionToggle"
-      ],
-      "sha256": "6b1155158c41fc9fc3687e13678fb20e2efe575d84e3dc62adcff9e803c0a8e8"
-    },
-    {
-      "id": "routeros-native-regression",
-      "path": "scripts/test-r5-monitor-import.py",
-      "kind": "file",
-      "sha256": "570e24e9cc27858087c7d623f6b3a4b81f2a030d0fd207ba5911308991028464"
-    },
-    {
-      "id": "connection-roster-legacy-exclusion-1",
-      "path": "app/styles/client-roster.css",
-      "kind": "text-region",
-      "start": "/* BEGIN owner-freeze: connection-roster-legacy-exclusion-1 */",
-      "end": "/* END owner-freeze: connection-roster-legacy-exclusion-1 */",
-      "sha256": "af33f057a15ea4f879f383603b3d444ff8513f23307acc889b0842aa196d7cf4"
-    },
-    {
-      "id": "connection-roster-legacy-exclusion-2",
-      "path": "app/styles/client-roster.css",
-      "kind": "text-region",
-      "start": "/* BEGIN owner-freeze: connection-roster-legacy-exclusion-2 */",
-      "end": "/* END owner-freeze: connection-roster-legacy-exclusion-2 */",
-      "sha256": "89a289fbd030682e2698e312ca2f5bb4c589dc43ad0a35a1fef6299a174b9355"
-    },
-    {
-      "id": "connection-roster-legacy-exclusion-3",
-      "path": "app/styles/client-roster.css",
-      "kind": "text-region",
-      "start": "/* BEGIN owner-freeze: connection-roster-legacy-exclusion-3 */",
-      "end": "/* END owner-freeze: connection-roster-legacy-exclusion-3 */",
-      "sha256": "8348c494ad3c01f0b313f10b7e447b7faf57d247079558793ef039ed62487a12"
-    },
-    {
-      "id": "connection-monitoring-typography-1",
-      "path": "app/components/network-management-nav.css",
-      "kind": "text-region",
-      "start": "/* BEGIN owner-freeze: connection-monitoring-typography-1 */",
-      "end": "/* END owner-freeze: connection-monitoring-typography-1 */",
-      "sha256": "1bd176abbefe0ee4af88fad0ffc473724184fba70d0324dcea75b0a627b782d8"
-    },
-    {
-      "id": "connection-monitoring-typography-2",
-      "path": "app/components/network-management-nav.css",
-      "kind": "text-region",
-      "start": "/* BEGIN owner-freeze: connection-monitoring-typography-2 */",
-      "end": "/* END owner-freeze: connection-monitoring-typography-2 */",
-      "sha256": "8717928754050cd857f30cb57c8447a0efbbbaf3bfe04bb5cad0a526bc77e48f"
-    },
-    {
-      "id": "connection-monitoring-typography-3",
-      "path": "app/components/network-management-nav.css",
-      "kind": "text-region",
-      "start": "/* BEGIN owner-freeze: connection-monitoring-typography-3 */",
-      "end": "/* END owner-freeze: connection-monitoring-typography-3 */",
-      "sha256": "063da1e3ec424497b09ad3e868f2425c6bbf4febafcf0db2fea3753565916e36"
-    },
-    {
-      "id": "monitoring-compact-control-browser-check",
-      "path": "scripts/test-client-roster-browser.cjs",
-      "kind": "text-region",
-      "start": "// BEGIN owner-freeze: monitoring-compact-control-browser-check",
-      "end": "// END owner-freeze: monitoring-compact-control-browser-check",
-      "sha256": "cf6a95b4c4c889475c5def4f2feb16f9fc8198aa9a963fea8234acbfd119e633"
-    },
-    {
-      "id": "list-control-browser-check",
-      "path": "scripts/test-client-roster-browser.cjs",
-      "kind": "text-region",
-      "start": "// BEGIN owner-freeze: list-control-browser-check",
-      "end": "// END owner-freeze: list-control-browser-check",
-      "sha256": "e3d4fb89441bd150dc104fdcd100bfb0dcad51628474c9e2a5df64ad6e35ae02"
-    },
-    {
-      "id": "list-control-direct-click-browser-check",
-      "path": "scripts/test-client-roster-browser.cjs",
-      "kind": "text-region",
-      "start": "// BEGIN owner-freeze: list-control-direct-click-browser-check",
-      "end": "// END owner-freeze: list-control-direct-click-browser-check",
-      "sha256": "54c18cd88401303cd94b4d557ed5731d7607a4b3da4caba38618f5a2f5f28144"
-    },
-    {
-      "id": "billing-online-control-test",
-      "path": "scripts/test-billing-list-scope.mjs",
-      "kind": "text-region",
-      "start": "// BEGIN owner-freeze: billing-online-control-test",
-      "end": "// END owner-freeze: billing-online-control-test",
-      "sha256": "f0f878d850382d336386245faad8502ba667168f94706240d085624b7d113bd7"
-    },
-    {
-      "id": "billing-offline-badge-test",
-      "path": "scripts/test-billing-list-scope.mjs",
-      "kind": "text-region",
-      "start": "// BEGIN owner-freeze: billing-offline-badge-test",
-      "end": "// END owner-freeze: billing-offline-badge-test",
-      "sha256": "9c55686bfe83216f47adec2afd782fcc7d2951f5b6bc943e6bfd9c1e9f15ddbb"
-    },
-    {
-      "id": "billing-unknown-badge-test",
-      "path": "scripts/test-billing-list-scope.mjs",
-      "kind": "text-region",
-      "start": "// BEGIN owner-freeze: billing-unknown-badge-test",
-      "end": "// END owner-freeze: billing-unknown-badge-test",
-      "sha256": "de55222eb780b70b6da42ead563885704913289a2aced75733234d7658b0f306"
-    },
-    {
-      "id": "billing-observed-privacy-test",
-      "path": "scripts/test-billing-list-scope.mjs",
-      "kind": "text-region",
-      "start": "// BEGIN owner-freeze: billing-observed-privacy-test",
-      "end": "// END owner-freeze: billing-observed-privacy-test",
-      "sha256": "99668554b2d3b94011f4e0786fd17cb0127dd1179bec0b5db3d7714de3914a87"
-    },
-    {
-      "id": "monitoring-shared-control-test",
-      "path": "scripts/test-online-clients-monitoring.mjs",
-      "kind": "text-region",
-      "start": "// BEGIN owner-freeze: monitoring-shared-control-test",
-      "end": "// END owner-freeze: monitoring-shared-control-test",
-      "sha256": "3e856673d563f1a0cc7d14ce2d4efc616ee23b522df0bad98e5bd2139e2c5c0d"
-    },
-    {
-      "id": "canonical-upgrade-regressions",
-      "path": "scripts/test-router-agent-upgrade.mjs",
-      "kind": "file",
-      "sha256": "56559174c83275a020b8f258e5af3ad68abab794522274777d55418a01bc759c"
-    },
-    {
-      "id": "typed-operation-regressions",
-      "path": "scripts/test-mikrotik-agent-operations.mjs",
-      "kind": "file",
-      "sha256": "5b78e6b1c54cf7084eaeda079487688a7423e57249bea6ac552c01b63182aa7b"
-    },
-    {
-      "id": "one-line-installer-regressions",
-      "path": "scripts/test-mikrotik-fetch-installer.mjs",
-      "kind": "file",
-      "sha256": "a581de9242f16a45e88227deae0467b4d402378b9e3cc26a64ab21378ff850aa"
-    },
-    {
-      "id": "agent-schema-compat-regressions",
-      "path": "scripts/test-router-agent-schema-compat.mjs",
-      "kind": "file",
-      "sha256": "d6608f6c9db2918413183652d49e38e0d22e4c342afb35043a54495d3af557c2"
-    },
-    {
-      "id": "connection-monitoring-compact-badge-exclusion",
-      "path": "app/routes/network-online-clients.tsx",
-      "kind": "text-region",
-      "start": "/* BEGIN owner-freeze: connection-monitoring-compact-badge-exclusion */",
-      "end": "/* END owner-freeze: connection-monitoring-compact-badge-exclusion */",
-      "sha256": "7c70d62b664338ebf9cfa198ba0c397280b6c68a4f24572a5671608c16194298"
-    }
+    {"id":"canonical-installer","path":"app/lib/mikrotik-router-agent-installer.ts","kind":"file","sha256":"f31688795bc59b7a0f036d887617d15f8664ddddb83a0d732589d4fe9a615b45"},
+    {"id":"one-line-generator","path":"app/lib/mikrotik-fetch-installer.ts","kind":"file","sha256":"3505cc5feb84e8337d0255130073d9ac5a663903994607f45b05069ca5fc3377"},
+    {"id":"one-line-download-handler","path":"app/lib/mikrotik-installer.server.ts","kind":"file","sha256":"9aa6f07bb4844d4de985dd2aa9d1246a87a8e3c61077aefee1f5a99c4105125f"},
+    {"id":"one-line-interface","path":"app/components/MikrotikOneLineInstaller.tsx","kind":"file","sha256":"4746c24fe2c40f17bfc283cb14836ef72949d3f5e95ddb5c04f7071346bf3053"},
+    {"id":"legacy-pppoe-installer","path":"app/lib/mikrotik-pppoe-agent-template.ts","kind":"file","sha256":"b61e4f5b91086a9707b2fb0937844b24696b87eb683fba0ce6300292a2b04119"},
+    {"id":"legacy-pppoe-server","path":"app/lib/pppoe-agent.server.ts","kind":"file","sha256":"f264e16ab457ed81362fa14b7b6dd32d08b9c30b1219c3359b93067dec1b4640"},
+    {"id":"typed-operation-schema","path":"app/lib/mikrotik-agent-operations-schema.server.ts","kind":"file","sha256":"eb059330b20b8c2f5ea11133c19301028afc281bb3fd523606ca739a5afafeb3"},
+    {"id":"agent-batch-protocol","path":"workers/lib/mikrotik-agent-batch.ts","kind":"file","sha256":"a8efefedeae3bd0ba54ae528c0807ebceea2bdd9d0deb3123e675e42e6de76a4"},
+    {"id":"agent-batch-schema","path":"migrations/2026-12-02-mikrotik-agent-batch-sync.sql","kind":"file","sha256":"8434b7af900fbee6357dbe07a52587acc9ec8142b796f1cf5f227155053528a8"},
+    {"id":"canonical-monitor-base","path":"app/lib/mikrotik-telemetry-source.ts","kind":"typescript-declarations","names":["buildMikrotikTelemetrySource"],"sha256":"a401eb30c627ea4a79e8ee9394eec7d86b2202733c1c140e4abedb7a69990cf1"},
+    {"id":"agent-authentication","path":"workers/lib/mikrotik-agent.ts","kind":"typescript-declarations","names":["AgentIdentity","toHex","outboundEnabled","createMikrotikAgentToken","hashMikrotikToken","routerAgentUnauthorizedHeaders","missingOptionalAgentSchema","authenticateMikrotikAgentRequest","issueMikrotikAgentToken"],"sha256":"41b8a5ef1b1ec6390461e6371cb9cc61998102f2e586f5d5914e6db3062912ee"},
+    {"id":"agent-typed-operations","path":"workers/lib/mikrotik-agent.ts","kind":"typescript-declarations","names":["prepareMikrotikAgentCommand","enqueueMikrotikAgentCommand","AgentOperation","operationCapabilityKey","mikrotikOperationReadiness","operationPermissionSql","operationAuthoritySql","operationEnvironment","operationReply","enqueueMikrotikAgentOperation","reconcileAfterAgentOperation","endAgentOperation","claimAgentOperation","acknowledgeAgentOperation"],"sha256":"dc251c1ff9168026c470d3546123e53b29aba17950133b06250dd963b091661b"},
+    {"id":"agent-poll-and-receipt","path":"workers/lib/mikrotik-agent.ts","kind":"typescript-declarations","names":["handleMikrotikAgentPoll","parseRouterOsUptimeSeconds","parseAgentSessionUptime","recordAgentSessionIncarnations","handleMikrotikAgentAck"],"sha256":"db682b61d42952074dda8c80a7e882882fcd796e6757d5ba72b266df1cdeaa5d"},
+    {"id":"agent-inventory-publication","path":"app/lib/mikrotik-workspace.server.ts","kind":"typescript-declarations","names":["InventoryKind","InventoryObject","recordMikrotikAgentInventory"],"sha256":"80bcf01031720b974b61abe22039f45806c235c76a48c2ae2ed59c4eae686345"},
+    {"id":"legacy-command-contract","path":"app/lib/customer-connection.server.ts","kind":"typescript-declarations","names":["DesiredConnection","validPositive","validState","pullConnectionCommands","acknowledgeConnectionCommand"],"sha256":"47d29a5e1d1591cd6e991eba150f4598ba8ed43a9c11a2d4dc73098ece3fc5d7"},
+    {"id":"worker-route-identifiers","path":"workers/app.ts","kind":"typescript-declarations","names":["publicPppoeAgent","publicMikrotikInstaller"],"sha256":"d7056a45689c886f2cc8fa3173261e366237001708b2b271e66f08c4d0c6e8cb"},
+    {"id":"worker-agent-routes","path":"workers/app.ts","kind":"typescript-if","conditions":["publicMikrotikInstaller","path===\"/api/mikrotik/tasks/poll\"||path===\"/api/mikrotik/tasks/ack\"","path === \"/api/mikrotik/agent/poll\"","path === \"/api/mikrotik/agent/ack\"","publicPppoeAgent"],"sha256":"bb591991247ee319a34b7e709c77de2de823139350da0e2a4cda38eb5918b755"},
+    {"id":"legacy-owner-reference","path":"AI_RULES.md","kind":"markdown-fences","language":"routeros","count":2,"sha256":"d7b8a560a2df530ddc34372a43bee13df8b29a1fa82b5d5b216e27aecd46d27c"},
+    {"id":"owner-freeze-policy","path":"AI_RULES.md","kind":"text-region","start":"<!-- BEGIN owner-approved PPPoE installer lifetime freeze -->","end":"<!-- END owner-approved PPPoE installer lifetime freeze -->","sha256":"3b2d37e88953eda36e48aa9755805006f3fb2cd298a499b2e7ce4d488d0a279b"},
+    {"id":"freeze-guard","path":"scripts/test-mikrotik-pppoe-freeze.mjs","kind":"file","sha256":"d83a7ae152e3bd1816acc062c4e299103b668caec8fcf06cd96d745c12bcfa6b"},
+    {"id":"shared-connection-control","path":"app/components/customer-connection-control.tsx","kind":"typescript-declarations","names":["State","Control","AgentStatus","Read","connectionStatusBadge","CustomerConnectionControl"],"sha256":"e1df9c915daee243d3df5b19af61b84c9a27ba109d436e3208204d5e7eecee15"},
+    {"id":"shared-connection-control-style","path":"app/components/customer-connection-control.css","kind":"file","sha256":"ec02b31dd0d49884ec6869a097219b725fb7c6651d70867f1ff9c1fa6a81cb89"},
+    {"id":"customer-zone-selection","path":"app/routes/customers.$customerId.edit.tsx","kind":"typescript-declarations","names":["CustomerLocationSelection","locationOptionId","readCustomerLocation"],"sha256":"cf76963c534be7ce0979c66483ca9420c49ebf119687f6b5f2f396c8a98b009c"},
+    {"id":"connection-control-style-import","path":"app/components/customer-connection-control.tsx","kind":"text-region","start":"// BEGIN owner-freeze: connection-control-style-import","end":"// END owner-freeze: connection-control-style-import","sha256":"21fed438a8d8cdf1065b6759e33b60bc13e6d07bf6f69f9c71aeb4f528b413cd"},
+    {"id":"client-list-control-import","path":"app/routes/customers._index.tsx","kind":"text-region","start":"// BEGIN owner-freeze: client-list-control-import","end":"// END owner-freeze: client-list-control-import","sha256":"fe97fdfc1f16415b392d9bcbb4283e25c9caf29416295b701e01b98272476fd0"},
+    {"id":"client-list-observed-badge","path":"app/routes/customers._index.tsx","kind":"text-region","start":"{/* BEGIN owner-freeze: client-list-observed-badge */}","end":"{/* END owner-freeze: client-list-observed-badge */}","sha256":"cfa42ac62838f8c4cf42b87b959c84e515fe27fca0cda7c85907c052723e7f23"},
+    {"id":"client-list-internet-control","path":"app/routes/customers._index.tsx","kind":"text-region","start":"{/* BEGIN owner-freeze: client-list-internet-control */}","end":"{/* END owner-freeze: client-list-internet-control */}","sha256":"42cac028115ad114caa21488a392dcece983bd2b46261c629e03bb012136759a"},
+    {"id":"billing-list-control-import","path":"app/routes/billing-list.tsx","kind":"text-region","start":"// BEGIN owner-freeze: billing-list-control-import","end":"// END owner-freeze: billing-list-control-import","sha256":"20dee5051ea4a6b0e9356e20054b5335e18d12a3fe95ac083da681ff966927c1"},
+    {"id":"billing-list-internet-control","path":"app/routes/billing-list.tsx","kind":"text-region","start":"{/* BEGIN owner-freeze: billing-list-internet-control */}","end":"{/* END owner-freeze: billing-list-internet-control */}","sha256":"cacd99a065539f4eea323988c8d44e8990cc18ad8aface0c0e8f15b13129625b"},
+    {"id":"billing-list-observed-badge","path":"app/routes/billing-list.tsx","kind":"text-region","start":"{/* BEGIN owner-freeze: billing-list-observed-badge */}","end":"{/* END owner-freeze: billing-list-observed-badge */}","sha256":"8ab9f7a80b1c45fc07ca946d9d45a11de94967f2eb12b973f38a2f346eacc906"},
+    {"id":"monitoring-list-control-import","path":"app/routes/network-online-clients.tsx","kind":"text-region","start":"// BEGIN owner-freeze: monitoring-list-control-import","end":"// END owner-freeze: monitoring-list-control-import","sha256":"ca515eeb999f5abe7d7291e9073268a31e29b2822f46ef484d3a50f81a71a728"},
+    {"id":"monitoring-compact-internet-control","path":"app/routes/network-online-clients.tsx","kind":"text-region","start":"{/* BEGIN owner-freeze: monitoring-compact-internet-control */}","end":"{/* END owner-freeze: monitoring-compact-internet-control */}","sha256":"ddddc515d73b1e66bca0756a89cad49e4407f1a5899332b13fb6ffd2ce230780"},
+    {"id":"monitoring-list-internet-control","path":"app/routes/network-online-clients.tsx","kind":"text-region","start":"{/* BEGIN owner-freeze: monitoring-list-internet-control */}","end":"{/* END owner-freeze: monitoring-list-internet-control */}","sha256":"6c88e7dccf5bdbdf37a111597ae0315b570981ea50969072f004ca6550080ade"},
+    {"id":"customer-zone-loader","path":"app/routes/customers.$customerId.edit.tsx","kind":"text-region","start":"// BEGIN owner-freeze: customer-zone-loader","end":"// END owner-freeze: customer-zone-loader","sha256":"c0c607cb0c59e36b50769778e4a770670d25fdd495f14d4a25cb73e0136d2aef"},
+    {"id":"customer-zone-submission","path":"app/routes/customers.$customerId.edit.tsx","kind":"text-region","start":"// BEGIN owner-freeze: customer-zone-submission","end":"// END owner-freeze: customer-zone-submission","sha256":"227d3910187230463bae8a831575e8fe8a315c5e4cbda761bf22392dfd26a24f"},
+    {"id":"customer-zone-validation","path":"app/routes/customers.$customerId.edit.tsx","kind":"text-region","start":"// BEGIN owner-freeze: customer-zone-validation","end":"// END owner-freeze: customer-zone-validation","sha256":"8e3d846fa86e5154058f3f64bf8c2eccd3fe10c90a6efc88ea521f4e2b7c8598"},
+    {"id":"customer-zone-change","path":"app/routes/customers.$customerId.edit.tsx","kind":"text-region","start":"// BEGIN owner-freeze: customer-zone-change","end":"// END owner-freeze: customer-zone-change","sha256":"c104360a82e733200fe6f22dc21f7e7898d213b8a187c2a9af93865cc86844e9"},
+    {"id":"customer-zone-commit","path":"app/routes/customers.$customerId.edit.tsx","kind":"text-region","start":"// BEGIN owner-freeze: customer-zone-commit","end":"// END owner-freeze: customer-zone-commit","sha256":"2d13e1a8305044df68f349c56180f0a2096d9f9f1af7c773486755890fbe6ba2"},
+    {"id":"customer-zone-draft","path":"app/routes/customers.$customerId.edit.tsx","kind":"text-region","start":"// BEGIN owner-freeze: customer-zone-draft","end":"// END owner-freeze: customer-zone-draft","sha256":"2c61f7fa9b511890a04a53eb7f80511ef29968037144e5c00ffecbbc45f607f5"},
+    {"id":"customer-zone-fields","path":"app/routes/customers.$customerId.edit.tsx","kind":"text-region","start":"// BEGIN owner-freeze: customer-zone-fields","end":"// END owner-freeze: customer-zone-fields","sha256":"1935306a135597ea77fb89f980dcdba83f383e59d1dc55a30ec550e23a009d62"},
+    {"id":"customer-zone-roundtrip-test","path":"scripts/test-customer-nid-form-actions.mjs","kind":"text-region","start":"// BEGIN owner-freeze: customer-zone-roundtrip-test","end":"// END owner-freeze: customer-zone-roundtrip-test","sha256":"cd26f343ada2daacb2e9d6445a70ef6de28b902b2edd31620a8f9ca0e2450303"},
+    {"id":"customer-zone-scope-test","path":"scripts/test-customer-nid-form-actions.mjs","kind":"text-region","start":"// BEGIN owner-freeze: customer-zone-scope-test","end":"// END owner-freeze: customer-zone-scope-test","sha256":"06d8e337b822c3ea2edd045384a68961cecbe3be9cc28b57426cc9017fa0660f"},
+    {"id":"customer-zone-component-test","path":"scripts/test-customer-nid-form-actions.mjs","kind":"text-region","start":"// BEGIN owner-freeze: customer-zone-component-test","end":"// END owner-freeze: customer-zone-component-test","sha256":"a94c292bfb61396a793e7631b7069aa0da1fbfdfdeff1f60f4fa75ff0754f300"},
+    {"id":"monitoring-observed-badge","path":"app/routes/network-online-clients.tsx","kind":"typescript-declarations","names":["statusBadge"],"sha256":"884aac39707e9712d99dc7ef929626b5e59b40b83a113d0c97cde36815bdf75e"},
+    {"id":"billing-observed-presence","path":"app/routes/billing-list.tsx","kind":"typescript-declarations","names":["observedPresence"],"sha256":"ab7ac6da09d7ad4909853d5720b865c2371aed64432c915c66408c5b2c831ac7"},
+    {"id":"connection-control-regressions","path":"scripts/test-customer-connection-polling.mjs","kind":"file","sha256":"27f29bb2126c4f2cac5d09cbc0f6c420541b1bdc24f37dc2315f6ac63ab9be83"},
+    {"id":"connection-control-browser-regressions","path":"scripts/test-client-roster-browser.cjs","kind":"typescript-declarations","names":["assertConnectionFill","assertPillGeometry","assertConnectionBadges","checkConnectionPills","checkDirectConnectionToggle"],"sha256":"6b1155158c41fc9fc3687e13678fb20e2efe575d84e3dc62adcff9e803c0a8e8"},
+    {"id":"routeros-native-regression","path":"scripts/test-r5-monitor-import.py","kind":"file","sha256":"570e24e9cc27858087c7d623f6b3a4b81f2a030d0fd207ba5911308991028464"},
+    {"id":"connection-roster-legacy-exclusion-1","path":"app/styles/client-roster.css","kind":"text-region","start":"/* BEGIN owner-freeze: connection-roster-legacy-exclusion-1 */","end":"/* END owner-freeze: connection-roster-legacy-exclusion-1 */","sha256":"af33f057a15ea4f879f383603b3d444ff8513f23307acc889b0842aa196d7cf4"},
+    {"id":"connection-roster-legacy-exclusion-2","path":"app/styles/client-roster.css","kind":"text-region","start":"/* BEGIN owner-freeze: connection-roster-legacy-exclusion-2 */","end":"/* END owner-freeze: connection-roster-legacy-exclusion-2 */","sha256":"89a289fbd030682e2698e312ca2f5bb4c589dc43ad0a35a1fef6299a174b9355"},
+    {"id":"connection-roster-legacy-exclusion-3","path":"app/styles/client-roster.css","kind":"text-region","start":"/* BEGIN owner-freeze: connection-roster-legacy-exclusion-3 */","end":"/* END owner-freeze: connection-roster-legacy-exclusion-3 */","sha256":"8348c494ad3c01f0b313f10b7e447b7faf57d247079558793ef039ed62487a12"},
+    {"id":"connection-monitoring-typography-1","path":"app/components/network-management-nav.css","kind":"text-region","start":"/* BEGIN owner-freeze: connection-monitoring-typography-1 */","end":"/* END owner-freeze: connection-monitoring-typography-1 */","sha256":"1bd176abbefe0ee4af88fad0ffc473724184fba70d0324dcea75b0a627b782d8"},
+    {"id":"connection-monitoring-typography-2","path":"app/components/network-management-nav.css","kind":"text-region","start":"/* BEGIN owner-freeze: connection-monitoring-typography-2 */","end":"/* END owner-freeze: connection-monitoring-typography-2 */","sha256":"8717928754050cd857f30cb57c8447a0efbbbaf3bfe04bb5cad0a526bc77e48f"},
+    {"id":"connection-monitoring-typography-3","path":"app/components/network-management-nav.css","kind":"text-region","start":"/* BEGIN owner-freeze: connection-monitoring-typography-3 */","end":"/* END owner-freeze: connection-monitoring-typography-3 */","sha256":"063da1e3ec424497b09ad3e868f2425c6bbf4febafcf0db2fea3753565916e36"},
+    {"id":"monitoring-compact-control-browser-check","path":"scripts/test-client-roster-browser.cjs","kind":"text-region","start":"// BEGIN owner-freeze: monitoring-compact-control-browser-check","end":"// END owner-freeze: monitoring-compact-control-browser-check","sha256":"cf6a95b4c4c889475c5def4f2feb16f9fc8198aa9a963fea8234acbfd119e633"},
+    {"id":"list-control-browser-check","path":"scripts/test-client-roster-browser.cjs","kind":"text-region","start":"// BEGIN owner-freeze: list-control-browser-check","end":"// END owner-freeze: list-control-browser-check","sha256":"e3d4fb89441bd150dc104fdcd100bfb0dcad51628474c9e2a5df64ad6e35ae02"},
+    {"id":"list-control-direct-click-browser-check","path":"scripts/test-client-roster-browser.cjs","kind":"text-region","start":"// BEGIN owner-freeze: list-control-direct-click-browser-check","end":"// END owner-freeze: list-control-direct-click-browser-check","sha256":"54c18cd88401303cd94b4d557ed5731d7607a4b3da4caba38618f5a2f5f28144"},
+    {"id":"billing-online-control-test","path":"scripts/test-billing-list-scope.mjs","kind":"text-region","start":"// BEGIN owner-freeze: billing-online-control-test","end":"// END owner-freeze: billing-online-control-test","sha256":"f0f878d850382d336386245faad8502ba667168f94706240d085624b7d113bd7"},
+    {"id":"billing-offline-badge-test","path":"scripts/test-billing-list-scope.mjs","kind":"text-region","start":"// BEGIN owner-freeze: billing-offline-badge-test","end":"// END owner-freeze: billing-offline-badge-test","sha256":"9c55686bfe83216f47adec2afd782fcc7d2951f5b6bc943e6bfd9c1e9f15ddbb"},
+    {"id":"billing-unknown-badge-test","path":"scripts/test-billing-list-scope.mjs","kind":"text-region","start":"// BEGIN owner-freeze: billing-unknown-badge-test","end":"// END owner-freeze: billing-unknown-badge-test","sha256":"de55222eb780b70b6da42ead563885704913289a2aced75733234d7658b0f306"},
+    {"id":"billing-observed-privacy-test","path":"scripts/test-billing-list-scope.mjs","kind":"text-region","start":"// BEGIN owner-freeze: billing-observed-privacy-test","end":"// END owner-freeze: billing-observed-privacy-test","sha256":"99668554b2d3b94011f4e0786fd17cb0127dd1179bec0b5db3d7714de3914a87"},
+    {"id":"monitoring-shared-control-test","path":"scripts/test-online-clients-monitoring.mjs","kind":"text-region","start":"// BEGIN owner-freeze: monitoring-shared-control-test","end":"// END owner-freeze: monitoring-shared-control-test","sha256":"3e856673d563f1a0cc7d14ce2d4efc616ee23b522df0bad98e5bd2139e2c5c0d"},
+    {"id":"canonical-upgrade-regressions","path":"scripts/test-router-agent-upgrade.mjs","kind":"file","sha256":"56559174c83275a020b8f258e5af3ad68abab794522274777d55418a01bc759c"},
+    {"id":"typed-operation-regressions","path":"scripts/test-mikrotik-agent-operations.mjs","kind":"file","sha256":"5b78e6b1c54cf7084eaeda079487688a7423e57249bea6ac552c01b63182aa7b"},
+    {"id":"one-line-installer-regressions","path":"scripts/test-mikrotik-fetch-installer.mjs","kind":"file","sha256":"a581de9242f16a45e88227deae0467b4d402378b9e3cc26a64ab21378ff850aa"},
+    {"id":"agent-schema-compat-regressions","path":"scripts/test-router-agent-schema-compat.mjs","kind":"file","sha256":"d6608f6c9db2918413183652d49e38e0d22e4c342afb35043a54495d3af557c2"},
+    {"id":"connection-monitoring-compact-badge-exclusion","path":"app/routes/network-online-clients.tsx","kind":"text-region","start":"/* BEGIN owner-freeze: connection-monitoring-compact-badge-exclusion */","end":"/* END owner-freeze: connection-monitoring-compact-badge-exclusion */","sha256":"7c70d62b664338ebf9cfa198ba0c397280b6c68a4f24572a5671608c16194298"}
   ]
 }
