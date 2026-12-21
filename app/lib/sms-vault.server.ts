@@ -1,4 +1,4 @@
-import { isSmsModuleEnabled, SMS_DISABLED_RESULT, SMS_GATEWAY_PRESETS, type SmsGatewayProvider, type SmsResult } from "./sms";
+import { isSmsModuleEnabled, SMS_DISABLED_RESULT, SMS_GATEWAY_PRESETS, SMS_OFFICIAL_ENDPOINTS, type SmsGatewayProvider, type SmsResult } from "./sms";
 import { encryptMerchant, decryptMerchant } from "./payment-merchant-vault.server";
 
 /** Outbound messaging only. MFS receipt listeners never use this vault.
@@ -40,13 +40,14 @@ async function readSmsVaultEnvelope(ctx:SmsVaultContext,provider:SmsGatewayProvi
 /** Server-only persistence. Caller must enforce admin re-authentication and RBAC.
  * The audit entry and encrypted upsert are atomic. No plaintext in settings or logs.
  */
-export async function saveSmsGatewayCredentials(ctx:SmsVaultContext,provider:SmsGatewayProvider,credentials:SmsGatewayCredentials,staffId:number){
+export async function saveSmsGatewayCredentials(ctx:SmsVaultContext,provider:SmsGatewayProvider,credentials:SmsGatewayCredentials,staffId:number,initialOff=false){
   if(!Number.isSafeInteger(staffId)||staffId<1)throw new Error("Invalid audit actor");
   validateSmsCredentials(credentials);
   const key=smsVaultKey(ctx,provider),scope=smsVaultScope(ctx,provider);
   const envelope=await encryptMerchant(credentials,ctx.rootSecret,[scope.provider,scope.branch_id,scope.pop_id,scope.environment,scope.account_name]);
   await ctx.db.batch([
     ctx.db.prepare("INSERT INTO settings(key,value,updated_at) VALUES(?,?,datetime('now')) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at").bind(key,JSON.stringify(envelope)),
+    ...(initialOff?[ctx.db.prepare("INSERT OR IGNORE INTO settings(key,value,updated_at) VALUES(?,'0',datetime('now'))").bind(key+":enabled")]:[]),
     ctx.db.prepare("INSERT INTO system_logs(level,category,message,staff_id) VALUES('info','sms-settings',?,?)").bind(JSON.stringify({action:"gateway_vault_saved",tenant:ctx.tenantId,provider}),staffId)
   ]);
 }
@@ -59,9 +60,17 @@ async function openSmsGatewayCredentials(ctx:SmsVaultContext,provider:SmsGateway
 export async function smsGatewayConfigured(ctx:SmsVaultContext,provider:SmsGatewayProvider):Promise<boolean>{
   try{return Boolean(await readSmsVaultEnvelope(ctx,provider));}catch{return false;}
 }
+export function smsGatewayEndpoint(ctx:SmsVaultContext,provider:SmsGatewayProvider):string{
+  const raw=ctx.approvedEndpoints[provider]||SMS_OFFICIAL_ENDPOINTS[provider]||"";
+  if(!raw)return "";
+  try{return validateSmsEndpoint(raw).href;}catch{return "";}
+}
 function approvedSmsEndpoint(ctx:SmsVaultContext,provider:SmsGatewayProvider):URL{
-  const raw=ctx.approvedEndpoints[provider];
+  const raw=smsGatewayEndpoint(ctx,provider);
   if(!raw)throw new Error("Unapproved SMS endpoint");
+  return validateSmsEndpoint(raw);
+}
+function validateSmsEndpoint(raw:string):URL{
   const url=new URL(raw);
   if(url.protocol!=="https:"||url.username||url.password||url.hash||url.search||url.port&&url.port!=="443"||
      !url.hostname.includes(".")||/^[\d.]+$/.test(url.hostname)||/\.(localhost|local|internal|test|invalid)$/.test(url.hostname))
@@ -78,10 +87,37 @@ function smsBasic(user:string,secret:string){return "Basic "+btoa(user+":"+secre
  * Regional/QR/SIM presets intentionally use a tenant-approved normalized HTTPS
  * relay, not guessed proprietary APIs. No automatic failover after uncertain I/O.
  */
-function makeSmsGatewayRequest(ctx:SmsVaultContext,provider:SmsGatewayProvider,c:SmsGatewayCredentials,to:string,message:string){
+function makeSmsGatewayRequest(ctx:SmsVaultContext,provider:SmsGatewayProvider,c:SmsGatewayCredentials,to:string,message:string,notificationId?:string){
   const url=approvedSmsEndpoint(ctx,provider);
   const headers=new Headers({"Content-Type":"application/json","Accept":"application/json"});
   let body:string;
+  // Existing encrypted relay profiles are never silently reinterpreted.
+  // Explicitly saving a default-only profile sets the encrypted transport flag.
+  if(c.transport==="official"){
+    if(url.href!==SMS_OFFICIAL_ENDPOINTS[provider])throw new Error("Official destination changed");
+    headers.set("Content-Type","application/x-www-form-urlencoded");
+    switch(provider){
+      case "ssl_wireless":body=new URLSearchParams({api_token:requiredSmsField(c,"apiKey"),sid:requiredSmsField(c,"senderId"),msisdn:to,sms:message,csms_id:notificationId||crypto.randomUUID()}).toString();break;
+      case "bulksmsbd":body=new URLSearchParams({api_key:requiredSmsField(c,"apiKey"),senderid:requiredSmsField(c,"senderId"),number:to,message,type:"text"}).toString();break;
+      case "greenweb":url.search="?json";body=new URLSearchParams({token:requiredSmsField(c,"apiKey"),to,message}).toString();break;
+      case "alpha_sms":body=new URLSearchParams({api_key:requiredSmsField(c,"apiKey"),sender_id:c.senderId||"",to,msg:message}).toString();break;
+      case "meta_whatsapp_cloud":
+        if(!/^v[1-9][0-9]*\.[0-9]+$/.test(requiredSmsField(c,"apiVersion"))||!/^\d{5,24}$/.test(requiredSmsField(c,"receiverId")))throw new Error("Invalid Graph account configuration");
+        url.pathname="/"+c.apiVersion+"/"+c.receiverId+"/messages";
+        headers.set("Authorization","Bearer "+requiredSmsField(c,"apiKey"));
+        headers.set("Content-Type","application/json");
+        body=JSON.stringify({messaging_product:"whatsapp",to,type:"text",text:{body:message}});break;
+      case "telegram_bot":
+        if(!/^[0-9]+:[A-Za-z0-9_-]+$/.test(requiredSmsField(c,"apiKey")))throw new Error("Invalid bot token");
+        url.pathname="/bot"+c.apiKey+"/sendMessage";
+        headers.set("Content-Type","application/json");
+        body=JSON.stringify({chat_id:requiredSmsField(c,"chatId"),text:message});break;
+      default:throw new Error("Unsupported official contract");
+    }
+    return {url,init:{method:"POST",headers,body,redirect:"error",signal:AbortSignal.timeout(10_000)} satisfies RequestInit};
+  }
+  // Missing deployment approval never turns an older relay into a native profile.
+  if(!ctx.approvedEndpoints[provider])throw new Error("Save the official gateway configuration first");
   switch(SMS_GATEWAY_PRESETS[provider]){
     case "twilio":
       headers.set("Authorization",smsBasic(requiredSmsField(c,"accountSid"),requiredSmsField(c,"apiKey")));
@@ -110,7 +146,20 @@ function makeSmsGatewayRequest(ctx:SmsVaultContext,provider:SmsGatewayProvider,c
   }
   return {url,init:{method:"POST",headers,body,redirect:"error",signal:AbortSignal.timeout(10_000)} satisfies RequestInit};
 }
-function smsProviderAccepted(provider:SmsGatewayProvider,value:unknown):boolean{
+function smsProviderAccepted(provider:SmsGatewayProvider,value:unknown,official=false):boolean{
+  if(official){
+    if(!value||typeof value!=="object")return false;
+    const row=value as Record<string,unknown>;
+    switch(provider){
+      case "ssl_wireless":{const item=Array.isArray(row.smsinfo)?row.smsinfo[0]:null;return row.status==="SUCCESS"&&item?.sms_status==="SUCCESS"&&typeof item.reference_id==="string"&&item.reference_id.length>0;}
+      case "bulksmsbd":return Number(row.response_code)===202;
+      case "greenweb":return Array.isArray(value)&&value.length===1&&value[0]?.status==="SENT";
+      case "alpha_sms":{const data=row.data as {request_id?:unknown}|undefined;return row.error===0&&!!data&&((typeof data.request_id==="string"&&data.request_id.length>0)||(typeof data.request_id==="number"&&Number.isSafeInteger(data.request_id)&&data.request_id>0));}
+      case "meta_whatsapp_cloud":{const item=Array.isArray(row.messages)?row.messages[0]:null;return !!item&&typeof item.id==="string"&&item.id.length>0;}
+      case "telegram_bot":return row.ok===true;
+      default:return false;
+    }
+  }
   if(!value||typeof value!=="object")return false;
   const v=value as Record<string,unknown>;
   const first=Array.isArray(v.messages)?v.messages[0]:null;
@@ -124,6 +173,19 @@ function smsProviderAccepted(provider:SmsGatewayProvider,value:unknown):boolean{
     case "relay":return v.accepted===true&&typeof v.message_id==="string"&&v.message_id.length>0;
   }
 }
+/** Only explicit provider rejections are classified as failed. An unknown
+ * or malformed response remains unconfirmed, not an automatic retry. */
+function smsOfficialRejected(provider:SmsGatewayProvider,value:unknown):boolean{
+ if(!value||typeof value!=="object")return false;
+ const row=value as Record<string,unknown>;
+ switch(provider){
+  case "ssl_wireless":return row.status==="FAILED"||Array.isArray(row.smsinfo)&&["INVALID","BLOCKED","DUPLICATE"].includes(String(row.smsinfo[0]?.sms_status));
+  case "bulksmsbd":return [1002,1003,1005,1006,1007,1011,1012,1013,1014,1015].includes(Number(row.response_code));
+  case "greenweb":return Array.isArray(value)&&value.length===1&&value[0]?.status==="FAILED";
+  case "alpha_sms":return typeof row.error==="number"&&row.error>0;
+  default:return false;
+ }
+}
 /** Explicit server-side opt-in to a selected encrypted gateway.
  * Existing sendSms callers retain their legacy contract until securely wired.
  * The trusted caller owns recipient authorization and idempotency.
@@ -136,7 +198,7 @@ export async function sendSmsViaVault(ctx:SmsVaultContext,provider:SmsGatewayPro
   try{
     if(provider==="telegram_bot"||provider==="viber")return {success:false,error:"Verified recipient mapping required"};
     const credentials=await openSmsGatewayCredentials(ctx,provider);
-    const request=makeSmsGatewayRequest(ctx,provider,credentials,to,message);
+    const request=makeSmsGatewayRequest(ctx,provider,credentials,to,message,notificationId);
     if(notificationId && (provider==="android_sim_gateway"||provider==="whatsapp_qr_api")){
       if(!/^[a-zA-Z0-9._:-]{1,128}$/.test(notificationId))return {success:false,error:"Invalid notification identity"};
       request.init.headers.set("Idempotency-Key",notificationId);
@@ -145,7 +207,7 @@ export async function sendSmsViaVault(ctx:SmsVaultContext,provider:SmsGatewayPro
     const response=await fetch(request.url.href,request.init);
     if(!response.ok)return {success:false,error:"Gateway HTTP "+response.status};
     const data:unknown=await response.json();
-    return smsProviderAccepted(provider,data)?{success:true}:{success:false,error:"Gateway acceptance unconfirmed"};
+    return smsProviderAccepted(provider,data,credentials.transport==="official")?{success:true}:{success:false,error:credentials.transport==="official"&&smsOfficialRejected(provider,data)?"Gateway rejected message":"Gateway acceptance unconfirmed"};
   }catch{return {success:false,error:"Gateway configuration or delivery unconfirmed"};}
 }
 
@@ -174,7 +236,8 @@ export async function smsGatewayEnabled(ctx:SmsVaultContext,provider:SmsGatewayP
  return row===null||row.value==="1";
 }
 export async function setSmsGatewayEnabled(ctx:SmsVaultContext,provider:SmsGatewayProvider,enabled:boolean,staffId:number){
- if(enabled){approvedSmsEndpoint(ctx,provider);if(!await smsGatewayConfigured(ctx,provider))throw new Error("Gateway not configured");}
+ if(enabled){approvedSmsEndpoint(ctx,provider);if(!await smsGatewayConfigured(ctx,provider))throw new Error("Gateway not configured");
+  makeSmsGatewayRequest(ctx,provider,await openSmsGatewayCredentials(ctx,provider),"0","configuration check","configuration-check");}
  await ctx.db.batch([
  ctx.db.prepare("INSERT INTO settings(key,value,updated_at) VALUES(?,?,datetime('now')) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at").bind(smsVaultKey(ctx,provider)+":enabled",enabled?"1":"0"),
  ctx.db.prepare("INSERT INTO system_logs(level,category,message,staff_id) VALUES('info','sms-settings',?,?)").bind(JSON.stringify({action:"gateway_switch",provider,enabled}),staffId)
@@ -185,10 +248,39 @@ export async function setSmsGatewayEnabled(ctx:SmsVaultContext,provider:SmsGatew
 export async function updateSmsGatewayCredentials(ctx:SmsVaultContext,provider:SmsGatewayProvider,patch:SmsGatewayCredentials,endpoint:string,staffId:number){
  const approved=approvedSmsEndpoint(ctx,provider);
  if(endpoint&&new URL(endpoint).href!==approved.href)throw new Error("Endpoint not approved");
- const previous=await smsGatewayConfigured(ctx,provider)?await openSmsGatewayCredentials(ctx,provider):{};
+ const configured=await smsGatewayConfigured(ctx,provider);
+ const previous=configured?await openSmsGatewayCredentials(ctx,provider):{};
  const credentials={...previous,...patch};
+ // New native profiles require explicit Save; do not touch an existing relay
+ // if its independently approved URL still exists.
+ if(!ctx.approvedEndpoints[provider]&&SMS_OFFICIAL_ENDPOINTS[provider])credentials.transport="official";
+ else if(credentials.transport==="official"&&approved.href!==SMS_OFFICIAL_ENDPOINTS[provider])delete credentials.transport;
  validateSmsCredentials(credentials);
  // Validate the actual adapter contract without contacting the provider.
- makeSmsGatewayRequest(ctx,provider,credentials,"8801000000000","configuration check");
- await saveSmsGatewayCredentials(ctx,provider,credentials,staffId);
+ makeSmsGatewayRequest(ctx,provider,credentials,"0","configuration check","configuration-check");
+ await saveSmsGatewayCredentials(ctx,provider,credentials,staffId,!configured);
+}
+
+/** Connection evidence is a successful, tracked submission after the last
+ * credential save. It is not delivery confirmation or a provider health probe. */
+export async function smsGatewayConnectionConfirmed(ctx:SmsVaultContext,provider:SmsGatewayProvider){
+ const row=await ctx.db.prepare(`SELECT 1 AS connected FROM system_logs s JOIN settings cfg ON cfg.key=?
+ WHERE s.category='sms' AND s.created_at>cfg.updated_at
+ AND json_extract(CASE WHEN json_valid(s.message) THEN s.message ELSE '{}' END,'$.provider')=?
+ AND json_extract(CASE WHEN json_valid(s.message) THEN s.message ELSE '{}' END,'$.status')='accepted' LIMIT 1`).bind(smsVaultKey(ctx,provider),provider).first();
+ return !!row;
+}
+
+/** Alpha's documented non-sending balance endpoint. Credentials travel in the
+ * form body, not the URL; unsupported responses fail closed to manual balance. */
+export async function refreshSmsGatewayBalance(ctx:SmsVaultContext,provider:SmsGatewayProvider){
+ if(provider!=="alpha_sms"||!await smsGatewayEnabled(ctx,provider))throw new Error("Live balance not supported");
+ const credentials=await openSmsGatewayCredentials(ctx,provider),endpoint=approvedSmsEndpoint(ctx,provider);
+ if(credentials.transport!=="official"||endpoint.href!==SMS_OFFICIAL_ENDPOINTS[provider])throw new Error("Live balance requires the official gateway");
+ const url=new URL("/user/balance/",endpoint);
+ const result=await fetch(url,{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded","Accept":"application/json"},body:new URLSearchParams({api_key:requiredSmsField(credentials,"apiKey")}),redirect:"error",signal:AbortSignal.timeout(10000)});
+ if(!result.ok)throw new Error("Balance unavailable");
+ const data=await result.json() as {error?:unknown;data?:{balance?:unknown}};
+ if(data.error!==0||!(typeof data.data?.balance==="string"||typeof data.data?.balance==="number")||!/^\d{1,9}(?:\.\d{1,4})?$/.test(String(data.data.balance)))throw new Error("Balance unavailable");
+ return Number(data.data.balance);
 }
