@@ -127,3 +127,11 @@
     grid-template-columns: repeat(6, minmax(0, 1fr));
   }
 }
+
+/* Channel badges use the staff theme foreground/surface and a soft accent. */
+.collection .collection-source-badge{display:inline-flex;align-items:center;margin:3px 0;padding:3px 7px;border:1px solid currentColor;border-radius:999px;font-size:11px;font-weight:700;line-height:1.3;white-space:normal;max-width:165px;color:var(--jos-ink,#475569);background:color-mix(in srgb,currentColor 7%,transparent)}
+.collection .source-bkash_pgw,.collection .source-bkash_paybill{color:#c02687}
+.collection .source-nagad_pgw,.collection .source-nagad_paybill{color:#c2410c}
+.collection .source-merchant_webhook{color:#0284c7}
+.collection .source-cash_manual{color:#15803d}
+.collection .source-sandbox{color:#b45309}

@@ -41,7 +41,7 @@ export async function suiteDashboard(e:SuiteEnv,r:Request){
  const ready=s!==null;
  const rows=ready?await scopes(e,ctx.tenant,ctx.assigned):[];
  const proxies=ready&&ctx.manage?(await e.DB.prepare("SELECT node_id,name,origin,enabled,heartbeat_ms,exit_ip,latency_ms,last_error,total_hits,success_hits,failed_hits FROM payment_suite_proxies WHERE tenant_id=? ORDER BY name,node_id").bind(ctx.tenant).all<ProxyRow>()).results:[];
- const queue=ready&&ctx.manage?(await e.DB.prepare("SELECT trx_id,merchant_id,invoice_id,amount_minor,status,detail,updated_ms FROM payment_suite_webhook_queue WHERE tenant_id=? ORDER BY updated_ms DESC LIMIT 100").bind(ctx.tenant).all<{trx_id:string;merchant_id:number;invoice_id:number;amount_minor:number;status:string;detail:string;updated_ms:number}>()).results:[];
+ const queue=ready&&ctx.manage?(await e.DB.prepare("SELECT trx_id,merchant_id,customer_code,customer_id,invoice_id,amount_minor,status,detail,updated_ms FROM payment_suite_webhook_queue WHERE tenant_id=? ORDER BY updated_ms DESC LIMIT 100").bind(ctx.tenant).all<{trx_id:string;merchant_id:number;customer_code:string;customer_id:number;invoice_id:number;amount_minor:number;status:string;detail:string;updated_ms:number}>()).results:[];
  const routing=ready&&ctx.manage?(await e.DB.prepare("SELECT trx_ref,destination,state,updated_ms FROM paybill_routing_log WHERE tenant_id=? ORDER BY updated_ms DESC LIMIT 50").bind(ctx.tenant).all<{trx_ref:string;destination:string;state:string;updated_ms:number}>()).results:[];
  const biz=(await e.DB.prepare("SELECT id,provider,account_name,branch_id,pop_id,environment,status,activation_at_ms,expiry_at_ms FROM payment_merchant_accounts ORDER BY id DESC LIMIT 100").all<{id:number;provider:string;account_name:string;branch_id:number;pop_id:number|null;environment:string;status:string;activation_at_ms:number|null;expiry_at_ms:number|null}>()).results;
  const allMerchants=biz.filter(m=>permitsGateway(ctx.policy,m.provider)&&(ctx.assigned===null||ctx.assigned.some(x=>x.branch_id===m.branch_id&&(x.pop_id===null||x.pop_id===m.pop_id))));
@@ -131,7 +131,9 @@ export async function mutateSuite(e:SuiteEnv,r:Request){
   }else if(intent==="webhook_approve"){
    if(!hasPermission(ctx.a,"payment.approve_settlement")||!permitsFeature(ctx.policy,"manual_approval"))return fail("Settlement approval permission required",403);
    const {approveWebhook}=await import("./payments-suite-webhook.server");
-   note=await approveWebhook(e,t,text("trx"),ctx.a.staffId);
+   const code=text("customer_code"),invoice=Number(text("invoice_id")||0);
+   if(code.length>64||!Number.isSafeInteger(invoice)||invoice<0||(!code&&invoice))return fail("Valid Customer Code and optional invoice required");
+   note=await approveWebhook(e,t,text("trx"),ctx.a.staffId,code?{code,invoice}:undefined);
   }else return fail("Unknown operation");
   await audit(e,ctx.a,"payment_suite",intent,{saved:true});
  }

@@ -25,6 +25,20 @@ async function signature(secret:string,time:string,body:string){
  const enc=new TextEncoder(),key=await crypto.subtle.importKey("raw",enc.encode(secret),{name:"HMAC",hash:"SHA-256"},false,["sign"]);
  return Array.from(new Uint8Array(await crypto.subtle.sign("HMAC",key,enc.encode(time+"."+body))),x=>x.toString(16).padStart(2,"0")).join("");
 }
+// Resolve only a real, non-archived customer and an eligible invoice. With no
+// invoice supplied, require a unique exact outstanding balance (never guess).
+async function matchTarget(e:SuiteEnv,code:string,invoice:number,amount:number){
+ if(!code)return null;
+ const match=await resolvePaybillCustomerCode(e.DB,code,"reference");
+ if(!match.matched||match.customerCode.trim().toLowerCase()!==code.trim().toLowerCase()||!await suiteChannelAllowed(e,match.customerId,"webhook"))return null;
+ if(invoice){
+  const found=await e.DB.prepare("SELECT 1 FROM invoices WHERE id=? AND customer_id=? AND archived_at IS NULL AND status IN ('unpaid','partial','overdue')").bind(invoice,match.customerId).first();
+  return found?{customer_id:match.customerId,invoice_id:invoice,customer_code:match.customerCode}:null;
+ }
+ const rows=(await e.DB.prepare(`SELECT i.id FROM invoices i WHERE i.customer_id=? AND i.archived_at IS NULL AND i.status IN ('unpaid','partial','overdue')
+ AND ROUND((i.amount-COALESCE((SELECT SUM(p.amount+COALESCE(p.discount_amount,0)) FROM payments p WHERE p.invoice_id=i.id AND p.payment_status IN ('completed','pending')),0))*100)=? LIMIT 2`).bind(match.customerId,amount).all<{id:number}>()).results;
+ return rows.length===1?{customer_id:match.customerId,invoice_id:rows[0].id,customer_code:match.customerCode}:null;
+}
 async function settle(e:SuiteEnv,t:string,c:Claim){
  const s=await suiteSettings(e),policy=await readPaymentPolicy(e);
  if(!s?.webhook_enabled||!e.PAYMENT_SUITE_MERCHANT_VERIFIER||!permitsFeature(policy,"paybill_webhook")||!permitsFeature(policy,"live_mode")||!permitsFeature(policy,"auto_settlement_renewal")||!permitsGateway(policy,"BKASH_PAYBILL")||!await suiteChannelAllowed(e,c.customer_id,"webhook"))throw Error("Webhook settlement disabled");
@@ -51,9 +65,17 @@ async function settle(e:SuiteEnv,t:string,c:Claim){
 async function update(e:SuiteEnv,t:string,ref:string,status:string,detail:string){
  await e.DB.prepare("UPDATE payment_suite_webhook_queue SET status=?,detail=?,updated_ms=? WHERE tenant_id=? AND trx_ref=? AND status<>'settled'").bind(status,detail,Date.now(),t,ref).run();
 }
-export async function approveWebhook(e:SuiteEnv,t:string,trx:string,staffId:number){
- const ref=trx.toLowerCase(),c=await e.DB.prepare("SELECT trx_id,merchant_id,customer_code,customer_id,invoice_id,amount_minor FROM payment_suite_webhook_queue WHERE tenant_id=? AND trx_ref=? AND status IN ('pending','review','received')").bind(t,ref).first<Claim>();
- if(!c)return "No pending matching transaction";
+export async function approveWebhook(e:SuiteEnv,t:string,trx:string,staffId:number,target?:{code:string;invoice:number}){
+ const ref=trx.toLowerCase(),original=await e.DB.prepare("SELECT trx_id,merchant_id,customer_code,customer_id,invoice_id,amount_minor FROM payment_suite_webhook_queue WHERE tenant_id=? AND trx_ref=? AND status IN ('pending','review','received')").bind(t,ref).first<Claim>();
+ if(!original)return "No pending matching transaction";
+ let c=original;
+ if(target){
+  const selected=await matchTarget(e,target.code,target.invoice,original.amount_minor);
+  if(!selected)return "Requested — select a valid Customer Code and eligible invoice";
+  c={...original,...selected};
+ }
+ if(!c.customer_id||!c.invoice_id)return "Requested — select Customer Code and invoice before verification";
+
  if(!e.PAYMENT_SUITE_MERCHANT_VERIFIER){
   let detail="Independent merchant/reference verification unavailable; no bill posted";
   try{
@@ -71,7 +93,7 @@ export async function approveWebhook(e:SuiteEnv,t:string,trx:string,staffId:numb
   return detail;
  }
 
- try{await settle(e,t,c);await update(e,t,ref,"settled","Verified and approved");await e.DB.prepare("INSERT INTO erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,after_json) VALUES(?,'payments.webhook.approved','payments','merchant_webhook',?,?)").bind(staffId,ref,JSON.stringify({status:"settled"})).run();return "Verified settlement completed";}
+ try{await settle(e,t,c);await e.DB.prepare("UPDATE payment_suite_webhook_queue SET customer_id=?,invoice_id=?,status='settled',detail=?,updated_ms=? WHERE tenant_id=? AND trx_ref=? AND status<>'settled'").bind(c.customer_id,c.invoice_id,"Verified and approved",Date.now(),t,ref).run();await e.DB.prepare("INSERT INTO erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,after_json) VALUES(?,'payments.webhook.approved','payments','merchant_webhook',?,?)").bind(staffId,ref,JSON.stringify({status:"settled",originalReference:original.customer_code,customerId:c.customer_id,invoiceId:c.invoice_id})).run();return "Verified settlement completed";}
  catch{await update(e,t,ref,"review","Verification or settlement not confirmed");return "Review retained; verification or settlement not confirmed";}
 }
 export async function merchantWebhook(e:SuiteEnv,r:Request){
@@ -87,16 +109,25 @@ export async function merchantWebhook(e:SuiteEnv,r:Request){
   // A signed, non-monetary health ping is safe while real webhook settlement is OFF.
   if(b.type==="test_ping"&&Object.keys(b).length===1&&s.webhook_mode==="manual")return reply("Signed test ping verified — no payment or queue entry",200);
   if(!s.webhook_enabled||(!e.PAYMENT_SUITE_MERCHANT_VERIFIER&&(s.webhook_mode!=="manual"||!await searchReviewAvailable(e,t))))return reply("Webhook unavailable",404);
-  const trx=String(b.TrxID??""),code=String(b.customerCode??""),merchant=Number(b.merchantId),invoice=Number(b.invoiceId),amount=minorAmount(b.amount);
-  if(!/^[A-Za-z0-9._/-]{4,100}$/.test(trx)||! /^[A-Za-z0-9._-]{1,64}$/.test(code)||!Number.isSafeInteger(merchant)||merchant<1||!Number.isSafeInteger(invoice)||invoice<1||amount===null||b.currency!=="BDT")return reply("Invalid claim",400);
-  const match=await resolvePaybillCustomerCode(e.DB,code,"reference");
-  if(!match.matched||!await suiteChannelAllowed(e,match.customerId,"webhook")||!await e.DB.prepare("SELECT 1 FROM invoices WHERE id=? AND customer_id=? AND archived_at IS NULL").bind(invoice,match.customerId).first())return reply("Payment scope not available",403);
-  const ref=trx.toLowerCase(),c={trx_id:trx,merchant_id:merchant,customer_code:match.customerCode,customer_id:match.customerId,invoice_id:invoice,amount_minor:amount};
-  const inserted=await e.DB.prepare("INSERT INTO payment_suite_webhook_queue(tenant_id,trx_ref,trx_id,merchant_id,customer_id,invoice_id,amount_minor,customer_code,status,detail,created_ms,updated_ms) VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING").bind(t,ref,trx,merchant,c.customer_id,invoice,amount,c.customer_code,s.webhook_mode==="manual"?"pending":"received","Authenticated delivery; independent verification required",Date.now(),Date.now()).run();
-  if(!inserted.meta.changes){const old=await e.DB.prepare("SELECT trx_id,merchant_id,customer_id,invoice_id,amount_minor,status FROM payment_suite_webhook_queue WHERE tenant_id=? AND trx_ref=?").bind(t,ref).first<Claim&{status:string}>();if(!old||old.trx_id!==trx||old.merchant_id!==merchant||old.customer_id!==c.customer_id||old.invoice_id!==invoice||old.amount_minor!==amount)return reply("Reference conflict",409);return reply(old.status,old.status==="settled"?200:202);}
-  if(s.webhook_mode==="manual")return reply("Pending approval",202);
+  const trx=String(b.TrxID??""),rawCode=b.customerCode??b.Reference??b.reference??"",merchant=Number(b.merchantId),invoice=Number(b.invoiceId??0),amount=minorAmount(b.amount);
+  if(!/^[A-Za-z0-9._/-]{4,100}$/.test(trx)||typeof rawCode!=="string"||rawCode.length>64||/[\x00-\x1f\x7f]/.test(rawCode)||!Number.isSafeInteger(merchant)||merchant<1||!Number.isSafeInteger(invoice)||invoice<0||amount===null||b.currency!=="BDT")return reply("Invalid claim",400);
+  const code=rawCode.trim(),ref=trx.toLowerCase();
+  // A signed retry must not rematch a now-paid invoice or create another entry.
+  const readExisting=()=>e.DB.prepare("SELECT trx_id,merchant_id,customer_code,customer_id,invoice_id,amount_minor,status FROM payment_suite_webhook_queue WHERE tenant_id=? AND trx_ref=?").bind(t,ref).first<Claim&{status:string}>();
+  const replay=(old:Claim&{status:string})=>old.trx_id!==trx||old.merchant_id!==merchant||old.customer_code!==code||old.amount_minor!==amount||(invoice&&old.invoice_id&&invoice!==old.invoice_id)?reply("Reference conflict",409):reply(old.status==="settled"?"Settled":"Requested",old.status==="settled"?200:202);
+  const old=await readExisting();
+  if(old)return replay(old);
+  const match=await matchTarget(e,code,invoice,amount);
+  // Zero IDs mean "not assigned", never a synthetic customer/invoice. The existing
+  // queue has NOT NULL integer columns without foreign keys; no migration needed.
+  const c={trx_id:trx,merchant_id:merchant,customer_code:code,customer_id:match?.customer_id??0,invoice_id:match?.invoice_id??0,amount_minor:amount};
+  const detail=!code?"Requested — missing Customer Code":!match?"Requested — Reference or invoice not matched":"Authenticated delivery; independent verification required";
+  const inserted=await e.DB.prepare("INSERT INTO payment_suite_webhook_queue(tenant_id,trx_ref,trx_id,merchant_id,customer_id,invoice_id,amount_minor,customer_code,status,detail,created_ms,updated_ms) VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING").bind(t,ref,trx,merchant,c.customer_id,c.invoice_id,amount,code,!match?"review":s.webhook_mode==="manual"?"pending":"received",detail,Date.now(),Date.now()).run();
+  if(!inserted.meta.changes){const winner=await readExisting();return winner?replay(winner):reply("Requested",202);}
+  if(!match||s.webhook_mode==="manual")return reply("Requested",202);
+  c.customer_code=match.customer_code;
   try{await settle(e,t,c);await update(e,t,ref,"settled","Provider verified");return reply("Settled");}
-  catch{await update(e,t,ref,"review","Verification or settlement not confirmed");return reply("Pending review",202);}
+  catch{await update(e,t,ref,"review","Verification or settlement not confirmed");return reply("Requested",202);}
  }catch{return reply("Invalid or unavailable webhook",400);}
 }
 

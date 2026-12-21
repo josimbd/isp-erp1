@@ -10,7 +10,7 @@ function load(file){
  new Function('require','exports','module',ts.transpileModule(readFileSync(new URL('../app/lib/'+file+'.ts',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText)(path=>load(path.slice(2)),mod.exports,mod);
  return mod.exports;
 }
-const {readProviderPaymentHistory:history,providerHistoryCsv:csv}=load('provider-payment-history.server');
+const {readProviderPaymentHistory:history,providerHistoryCsv:csv,paymentSourceSql}=load('provider-payment-history.server');
 function fixture(){
  const sql=new DatabaseSync(':memory:');
  sql.exec(`
@@ -96,4 +96,20 @@ test('duplicate history evidence does not hide a receipt that still needs review
  assert.equal((await show()).rows.find(x=>x.kind==='unmatched')?.id,50);
  sql.exec("UPDATE unmatched_payments SET status='resolved' WHERE id=50");
  assert.equal((await show()).rows.some(x=>x.kind==='unmatched'),false);
+});
+
+test('evidence-backed payment source classification and channel filter',async()=>{
+ const {sql,read}=fixture();
+ const classify=id=>sql.prepare(`SELECT ${paymentSourceSql(true)} AS source FROM payments p JOIN payment_settlements s ON s.payment_id=p.id WHERE p.id=?`).get(id).source;
+ assert.equal(classify(1),'bkash_paybill');
+ assert.equal(classify(3),'unknown');
+ sql.exec("UPDATE payment_settlements SET verification_source='provider-server-verify:bkash-v2' WHERE payment_id=4; UPDATE payment_settlements SET gateway='nagad',verification_source='provider-server-verify:nagad-checkout' WHERE payment_id=5; UPDATE payment_settlements SET verification_source='provider-server-verify:merchant-webhook' WHERE payment_id=6; UPDATE payment_settlements SET verification_source='provider-server-verify:bkash-v2-erp-test' WHERE payment_id=7;");
+ assert.equal(classify(4),'bkash_pgw');assert.equal(classify(5),'nagad_pgw');assert.equal(classify(6),'merchant_webhook');assert.equal(classify(7),'sandbox');
+ const filtered=await read('source=merchant_webhook',{tab:'webhook'});
+ assert.equal(filtered.total,1);assert.equal(filtered.rows[0].id,6);assert.equal(filtered.rows[0].payment_source,'merchant_webhook');
+ const scoped=await read('source=merchant_webhook',{tab:'webhook',actorId:8});assert.equal(scoped.total,0);
+ sql.exec("UPDATE payment_settlements SET verified_at=NULL WHERE payment_id=8; UPDATE payments SET payment_method='cash' WHERE id=8");
+ assert.equal(classify(8),'cash_manual');
+ sql.exec("UPDATE payment_merchant_accounts SET provider='NAGAD_PAYBILL' WHERE id=1; UPDATE payment_checkout_attempts SET gateway='nagad' WHERE provider_transaction_id='TX-9'; UPDATE payment_settlements SET gateway='nagad' WHERE payment_id=9;");
+ assert.equal(classify(9),'nagad_paybill');
 });
