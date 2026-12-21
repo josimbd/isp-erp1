@@ -5,15 +5,23 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
-import { stripTypeScriptTypes, createRequire } from 'node:module';
+import { createRequire } from 'node:module';
 import { DatabaseSync } from 'node:sqlite';
 
+const ts = createRequire(import.meta.url)('typescript');
 const context = vm.createContext({ Response, Request, Headers, URL, Date, crypto, TextEncoder, TextDecoder, Uint8Array, console, setTimeout, atob, btoa });
 const modules = new Map();
 function sourceModule(file) {
   const absolute = path.resolve(file);
   if (modules.has(absolute)) return modules.get(absolute);
-  const module = new vm.SourceTextModule(stripTypeScriptTypes(fs.readFileSync(absolute, 'utf8'), { mode: 'strip' }), { context, identifier: absolute });
+  // Transpile the real server module graph, including TypeScript parameter properties.
+  const source = ts.transpileModule(fs.readFileSync(absolute, 'utf8'), {
+    fileName: absolute,
+    compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
+    reportDiagnostics: true,
+  });
+  assert.equal(source.diagnostics?.length || 0, 0, 'TypeScript syntax in ' + absolute);
+  const module = new vm.SourceTextModule(source.outputText, { context, identifier: absolute });
   modules.set(absolute, module);
   return module;
 }
@@ -23,7 +31,10 @@ async function load(file) {
   // installation policy and must not race two recursive link operations.
   if(module.status==='unlinked')await module.link((specifier, parent) => {
     const target = path.resolve(path.dirname(parent.identifier), specifier);
-    return sourceModule(fs.existsSync(target + '.ts') ? target + '.ts' : target + '.tsx');
+    assert.ok(specifier.startsWith('.'), 'Unexpected external dependency: ' + specifier);
+    const resolved = [target, target + '.ts', target + '.tsx', target + '.mjs', path.join(target, 'index.ts'), path.join(target, 'index.tsx')].find(candidate => fs.existsSync(candidate) && fs.statSync(candidate).isFile());
+    assert.ok(resolved, 'Cannot resolve ' + specifier + ' from ' + parent.identifier);
+    return sourceModule(resolved);
   });
   return module;
 }
@@ -41,7 +52,6 @@ const masterSettingsGroups = await load('app/lib/master-settings-groups.ts'); aw
 // Use the full real Worker boundary as well as the real route. Only the final
 // framework dispatcher and unused platform/router dependencies are doubles.
 // This catches a login handler that is correct but unreachable before sign-in.
-const ts = createRequire(import.meta.url)('typescript');
 const workerSource = fs.readFileSync('workers/app.ts', 'utf8')
   .replaceAll('import.meta.env', '({MODE:"test",VITE_JUPITERBD_RELEASE_SHA:""})');
 const workerCode = ts.transpileModule(workerSource, { fileName: 'workers/app.ts', compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
