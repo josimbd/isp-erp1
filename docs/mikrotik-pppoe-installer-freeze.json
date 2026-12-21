@@ -723,6 +723,31 @@
         }
       ],
       "acceptance_evidence": "Owner explicitly approved two exact candidates. Targeted synthetic merchant authorization/init/status, profile security, approved-cohort proof and idempotent billing checks; exact build and live verification required before any final freeze."
+    },
+    {
+      "id": "owner-20261221-uniform-provider-panels",
+      "status": "approved-pending-live-confirmation",
+      "owner_warning": "Only provider UI/loader and exact candidate exception; existing billing, settlement, vault encryption and PayBill guards unchanged. Unsupported remote verification remains pending.",
+      "owner_approval": "2026-12-21 Asia/Dhaka: হ্যাঁ, শুধু scoped UI ও exact hash অনুমোদন; হ্যাঁ, real verification ছাড়া Connected নয়",
+      "reason": "Uniform saved-field presence, revision-bound connection status, local sandbox readiness and isolated SSLCommerz sandbox controls.",
+      "previous_baseline": "53038d077c3eb6d2df3c4ad6cec32e0edd76b1aa; previous upay approval preserved.",
+      "affected_boundaries": [
+        "phase1-additional-uniform-provider-panels"
+      ],
+      "affected_files": [
+        "app/routes/settings-payments.tsx",
+        "docs/mikrotik-pppoe-installer-freeze.json",
+        "scripts/test-phase1-api-baseline.mjs"
+      ],
+      "approved_changes": [
+        {
+          "path": "app/routes/settings-payments.tsx",
+          "baseline_sha256": "61a56067c9fa1b5244efb0e318d4d4ad043d74af7a4c063c7905eddb86b1090a",
+          "previous_candidate_sha256": "6d183a51914fb5a2249851f26c27144dd37961c599d893f5c718767ec779c34c",
+          "candidate_sha256": "13d72a004b9b180a6b8ea51fe0fc0e3e13fd683c2c40799c6f799f6b9bbd2c17"
+        }
+      ],
+      "acceptance_evidence": "Exact mandatory ERP checks and focused provider/runtime regression before live publication; no existing database or settlement mutation."
     }
   ],
   "protected": [

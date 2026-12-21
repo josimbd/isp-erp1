@@ -130,11 +130,11 @@ export default function BkashPayBillV14Settings() {
           <form method="post" autoComplete="off" onSubmit={save}>
             <fieldset disabled={busy}>
               <legend>{label("Adapter credentials", "অ্যাডাপ্টার ক্রেডেনশিয়াল")}</legend>
-              <label htmlFor="bkash-paybill-v14-username">UserName</label>
+              <label htmlFor="bkash-paybill-v14-username">UserName{status.configured&&<span className="pg-badge pg-sv-good" style={{marginInlineStart:6}}>Configured</span>}</label>
               <input id="bkash-paybill-v14-username" name="username" autoComplete="off" autoCapitalize="none" spellCheck={false} maxLength={128} required />
-              <label htmlFor="bkash-paybill-v14-password">Password</label>
+              <label htmlFor="bkash-paybill-v14-password">Password{status.configured&&<span className="pg-badge pg-sv-good" style={{marginInlineStart:6}}>Configured</span>}</label>
               <input id="bkash-paybill-v14-password" name="password" type="password" autoComplete="new-password" minLength={8} maxLength={256} required />
-              <label htmlFor="bkash-paybill-v14-key">keyValue</label>
+              <label htmlFor="bkash-paybill-v14-key">keyValue{status.configured&&<span className="pg-badge pg-sv-good" style={{marginInlineStart:6}}>Configured</span>}</label>
               <input id="bkash-paybill-v14-key" name="keyValue" type="password" autoComplete="new-password" minLength={8} maxLength={256} required />
               <p>{label("Saved values are never shown here. To replace them, re-enter all three fields.", "সেভ করা তথ্য এখানে দেখানো হয় না। বদলাতে তিনটি ঘরই আবার পূরণ করুন।")}</p>
               <button type="submit">
