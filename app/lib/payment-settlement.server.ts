@@ -269,7 +269,7 @@ export type VerifiedIncomingPayment={
   gateway:SettlementGateway;invoiceId:number;customerId:number;amount:number;
   transactionId:string;senderNumber?:string;verificationSource:string;
   verifiedByServer:true;currency:"BDT";internalOrderId:string;
-  checkoutProvider?:"BKASH_TOKENIZED_CHECKOUT";
+  checkoutProvider?:"BKASH_TOKENIZED_CHECKOUT"|"NAGAD_CHECKOUT";
   stagingSandbox?:true;
   erpSandbox?:true;
 };
@@ -368,7 +368,9 @@ export async function processIncomingPayment(env:PaymentPolicyEnv,e:VerifiedInco
   .bind(e.internalOrderId,e.gateway,e.invoiceId,e.customerId,Math.round(e.amount*100),e.transactionId,Date.now(),Date.now()).first<{id:number;merchant_account_id:number;branch_id:number;pop_id:number|null;provider:string}>();
  if(!order)throw new SettlementError("Verified live order required",409);
  const v2=e.checkoutProvider==="BKASH_TOKENIZED_CHECKOUT";
- const provider=v2?"BKASH_TOKENIZED_CHECKOUT":e.gateway==="bkash"?"BKASH_PAYBILL":e.gateway==="nagad"?"NAGAD_PAYBILL":null;
+ const nagadCheckout=e.checkoutProvider==="NAGAD_CHECKOUT";
+ if(nagadCheckout&&(stage||erpTest||e.gateway!=="nagad"||e.verificationSource!=="provider-server-verify:nagad-checkout"||!["nagad","NAGAD_CHECKOUT"].includes(order.provider)))throw new SettlementError("Nagad verified live checkout proof required",403);
+ const provider=v2?"BKASH_TOKENIZED_CHECKOUT":nagadCheckout?order.provider:e.gateway==="bkash"?"BKASH_PAYBILL":e.gateway==="nagad"?"NAGAD_PAYBILL":null;
  const v2Tenant=v2?paymentPortalTenant(env):null;
  const v2Runtime=env as PaymentPolicyEnv & {BKASH_V2_ENVIRONMENT?:string;BKASH_V2_ENABLED?:string;BKASH_V2_EVIDENCE?:string;BKASH_V2_MERCHANT_ACCOUNT_ID?:string};
  const v2LiveFence="EXISTS(SELECT 1 FROM bkash_v2_settings s JOIN bkash_v2_transactions t ON t.tenant_id=s.tenant_id AND t.environment=s.environment AND t.merchant_account_id=s.merchant_account_id WHERE s.tenant_id=? AND s.environment='live' AND s.enabled=1 AND s.auto_settle=1 AND t.merchant_invoice_number=? AND t.status='verified' AND t.merchant_account_id=? AND t.invoice_id=? AND t.customer_id=? AND t.amount_minor=? AND t.trx_id=?)";
@@ -388,9 +390,9 @@ export async function processIncomingPayment(env:PaymentPolicyEnv,e:VerifiedInco
  const permission=erpTest?null:await db.prepare("SELECT enabled FROM payment_gateway_scopes WHERE provider=? AND branch_id=? AND portal='customer' AND (pop_id IS NULL OR pop_id=?) ORDER BY CASE WHEN pop_id IS NULL THEN 1 ELSE 0 END LIMIT 1").bind(provider,policyBranch,scope.pop_id).first<{enabled:number}>();
  if(!erpTest&&(permission?.enabled!==1||!policyBranch||!await permitsMerchantPortal(env,order.merchant_account_id,"customer_portal",policyBranch,scope.pop_id,null)))throw new SettlementError("PayBill disabled for this scope",403);
  if(!v2&&await getSettlementMode(db,e.gateway)!=="auto")throw new SettlementError("Gateway requires manual settlement",409);
- if(v2&&!await permitsV2OrdinaryInvoice(db,order.merchant_account_id,e.invoiceId,e.customerId,scope.branch_id,scope.pop_id))throw new SettlementError("V2 tariff/wallet scope requires separate reviewed integration",409);
- const modeFence=v2?v2Fence+" AND "+v2OrdinaryInvoiceFence:"EXISTS(SELECT 1 FROM payment_gateway_settlement_modes WHERE gateway=? AND settlement_mode='auto')";
- const modeBindings=v2?[...v2Bindings,order.merchant_account_id,scope.branch_id,scope.pop_id,scope.branch_id,scope.pop_id]:[e.gateway];
+ if((v2||nagadCheckout)&&!await permitsV2OrdinaryInvoice(db,order.merchant_account_id,e.invoiceId,e.customerId,scope.branch_id,scope.pop_id))throw new SettlementError("V2 tariff/wallet scope requires separate reviewed integration",409);
+ const modeFence=v2?v2Fence+" AND "+v2OrdinaryInvoiceFence:"EXISTS(SELECT 1 FROM payment_gateway_settlement_modes WHERE gateway=? AND settlement_mode='auto')"+(nagadCheckout?" AND "+v2OrdinaryInvoiceFence:"");
+ const modeBindings=v2?[...v2Bindings,order.merchant_account_id,scope.branch_id,scope.pop_id,scope.branch_id,scope.pop_id]:nagadCheckout?[e.gateway,order.merchant_account_id,scope.branch_id,scope.pop_id,scope.branch_id,scope.pop_id]:[e.gateway];
  const accounts=(await db.prepare("SELECT id FROM finance_accounts WHERE account_name=? COLLATE NOCASE AND status='active' LIMIT 2").bind(erpTest?TEST_LEDGER:e.gateway).all<{id:number}>()).results||[];
  if(accounts.length!==1)throw new SettlementError("Unique active finance account required",409);
  const reference=e.transactionId.toLowerCase();
