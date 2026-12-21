@@ -3,7 +3,7 @@ import { getStaffSession, hasPermission, isSameOrigin, verifyPassword, type Auth
 import { STAFF_CUSTOMER_SCOPE_SQL } from "../lib/customer-branch-scope.server";
 import { listActionGranted, listForStaff, readListLayout } from "../lib/list-layout.server";
 import { mergeTable, tableSettings } from "../lib/ui-table.server";
-import { getSmsConfig, isSmsModuleEnabled, sendSms, renderSmsTemplate, SMS_GATEWAY_PRESETS, SMS_PENDING_NATIVE_CONTRACT, SMS_SERVICE_LABELS, type SmsService, readSmsTemplateLibrary, smsTemplateKey, type SmsGatewayProvider, type SmsLibraryTemplate } from "../lib/sms";
+import { getSmsConfig, isSmsModuleEnabled, SMS_VAULT_LIVE_SETTING, smsVaultLiveAllowed, smsVaultLiveLocked, sendSms, renderSmsTemplate, SMS_GATEWAY_PRESETS, SMS_PENDING_NATIVE_CONTRACT, SMS_SERVICE_LABELS, type SmsService, readSmsTemplateLibrary, smsTemplateKey, type SmsGatewayProvider, type SmsLibraryTemplate } from "../lib/sms";
 import { revealSmsGatewayCredentials, sendSmsViaVault, smsGatewayConfigured, smsGatewayEnabled, setSmsGatewayEnabled, updateSmsGatewayCredentials, refreshSmsGatewayBalance, checkKhudebartaDelivery, probeBulk24Gateway, saveSmsGatewayPortal, setSmsGatewayService, smsGatewayServiceEnabled, type SmsVaultContext } from "../lib/sms-vault.server";
 import {retentionAccess,retentionPreview} from "../lib/customer-retention.server";
 
@@ -51,7 +51,7 @@ export async function action(input:ActionFunctionArgs){
   if(!body||typeof body!=="object"||Array.isArray(body))return json({success:false,error:"Invalid request."},400);
 
   const mode=String(body.action??new URL(input.request.url).searchParams.get("action")??"individual");
-  if(mode==="template-save"||mode==="template-toggle"||(mode==="balance-save"||mode==="balance-refresh")||mode==="delivery-refresh"||mode==="gateway-probe"||mode==="gateway-controls"||mode==="custom"||mode==="reveal"||mode==="profile-save"||mode==="profile-toggle"||mode==="test"||mode==="bulk"||mode==="scheduled"||mode==="individual"&&("provider" in body||"template" in body)){
+  if(mode==="template-save"||mode==="template-toggle"||(mode==="balance-save"||mode==="balance-refresh")||mode==="delivery-refresh"||mode==="gateway-probe"||mode==="gateway-controls"||mode==="live-toggle"||mode==="custom"||mode==="reveal"||mode==="profile-save"||mode==="profile-toggle"||mode==="test"||mode==="bulk"||mode==="scheduled"||mode==="individual"&&("provider" in body||"template" in body)){
     try{return await suiteAction(input,body,mode);}
     catch(error){if(error instanceof Response)return error;return json({success:false,error:"SMS operation unavailable."},503);}
   }
@@ -78,7 +78,7 @@ function providerSelection(env:SmsSuiteEnv,raw:unknown):SelectedVault{
     const value=(parsed as Record<string,unknown>)[key];
     if(typeof value==="string")approvedEndpoints[key]=value;
   }
-  return {ctx:{db:env.DB,tenantId:"owner_standalone",rootSecret:env.SMS_VAULT_ROOT_KEY!,approvedEndpoints},provider:raw as SmsGatewayProvider};
+  return {ctx:{db:env.DB,tenantId:"owner_standalone",rootSecret:env.SMS_VAULT_ROOT_KEY!,approvedEndpoints,deploymentLiveSetting:env.SMS_VAULT_LIVE_ENABLED},provider:raw as SmsGatewayProvider};
 }
 async function suiteAction(input:ActionFunctionArgs,body:Record<string,unknown>,mode:string):Promise<Response>{
   const env=input.context.cloudflare.env as SmsSuiteEnv;
@@ -86,7 +86,7 @@ async function suiteAction(input:ActionFunctionArgs,body:Record<string,unknown>,
   if(!actor)return json({success:false,error:"Authentication required."},401);
   if(env.PAYMENT_POLICY_MODE!=="owner_standalone"||env.PAYMENT_POLICY_TENANT_ID||env.PAYMENT_POLICY_DB)
     return json({success:false,error:"Isolated installation required."},403);
-  if(!["reveal","profile-save","profile-toggle","template-save","template-toggle","balance-save","balance-refresh","gateway-probe","gateway-controls"].includes(mode)&&!await isSmsModuleEnabled(env.DB))return json({success:false,skipped:true,error:"SMS module is disabled."},403);
+  if(!["reveal","profile-save","profile-toggle","template-save","template-toggle","balance-save","balance-refresh","gateway-probe","gateway-controls","live-toggle"].includes(mode)&&!await isSmsModuleEnabled(env.DB))return json({success:false,skipped:true,error:"SMS module is disabled."},403);
   const admin=(actor.role==="admin"||actor.role==="super_admin")&&hasPermission(actor,"roles.manage");
   if(mode==="template-save"||mode==="template-toggle"){
     if(!admin)return json({success:false,error:"Administrator permission required."},403);
@@ -179,14 +179,14 @@ async function suiteAction(input:ActionFunctionArgs,body:Record<string,unknown>,
       return json({success:true});
     }catch{return json({success:false,error:"Delivery report unavailable or gateway profile changed."},503);}
   }
-  if(mode==="reveal"||mode==="profile-save"||mode==="profile-toggle"){
+  if(mode==="reveal"||mode==="profile-save"||mode==="profile-toggle"||mode==="live-toggle"){
     if(!admin)return json({success:false,error:"Administrator permission required."},403);
-    const selected=providerSelection(env,body.provider);
+    const selected=providerSelection(env,mode==="live-toggle"?"khudebarta_v2":body.provider);
     const password=body.password;
     if(typeof password!=="string"||!password.length||password.length>1024)return json({success:false,error:"Current password required."},400);
     // Atomic admission prevents parallel password attempts bypassing the limit.
     const claim=await env.DB.prepare("INSERT INTO system_logs(level,category,message,staff_id) SELECT 'info','sms-reauth',?,? WHERE (SELECT COUNT(*) FROM system_logs WHERE category='sms-reauth' AND staff_id=? AND created_at>=datetime('now','-10 minutes'))<5")
-      .bind(JSON.stringify({action:mode+"_attempt",provider:selected.provider}),actor.staffId,actor.staffId).run();
+      .bind(JSON.stringify({action:mode+"_attempt",...(mode==="live-toggle"?{tenant:selected.ctx.tenantId}:{provider:selected.provider})}),actor.staffId,actor.staffId).run();
     if(Number(claim.meta.changes)!==1)return json({success:false,error:"Too many re-authentication attempts."},429);
     const row=await env.DB.prepare("SELECT a.* FROM staff_auth a JOIN staff s ON s.id=a.staff_id WHERE a.staff_id=? AND s.is_active=1").bind(actor.staffId).first<Record<string,unknown>>();
     const iterations=row?.password_iterations??row?.iterations;
@@ -196,6 +196,15 @@ async function suiteAction(input:ActionFunctionArgs,body:Record<string,unknown>,
     const current=await getStaffSession(env,input.request);
     if(!current||current.staffId!==actor.staffId||!(current.role==="admin"||current.role==="super_admin")||!hasPermission(current,"roles.manage"))
       return json({success:false,error:"Authorization changed."},403);
+    if(mode==="live-toggle"){
+      if(typeof body.enabled!=="boolean")return json({success:false,error:"Invalid Live SMS switch."},400);
+      if(body.enabled&&smsVaultLiveLocked(env.SMS_VAULT_LIVE_ENABLED))return json({success:false,error:"Live delivery is locked OFF by deployment policy."},403);
+      await env.DB.batch([
+        env.DB.prepare("INSERT INTO settings(key,value,updated_at) VALUES(?,?,datetime('now')) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at").bind(SMS_VAULT_LIVE_SETTING,body.enabled?"1":"0"),
+        env.DB.prepare("INSERT INTO system_logs(level,category,message,staff_id) VALUES('info','sms-settings',?,?)").bind(JSON.stringify({action:"live_toggle",tenant:selected.ctx.tenantId,enabled:body.enabled}),actor.staffId)
+      ]);
+      return json({success:true,enabled:body.enabled});
+    }
     if(mode==="profile-save"){
       const fields=["apiKey","apiSecret","senderId","accountSid","chatId","receiverId","apiVersion","smsType"];
       const source=body.credentials;
@@ -229,8 +238,9 @@ async function suiteAction(input:ActionFunctionArgs,body:Record<string,unknown>,
     if((mode==="test"||mode==="custom")&&!admin)return json({success:false,error:"Administrator permission required."},403);
     selected=providerSelection(env,body.provider);
     if(SMS_PENDING_NATIVE_CONTRACT[selected.provider])return json({success:false,error:SMS_PENDING_NATIVE_CONTRACT[selected.provider]},503);
-    if(env.SMS_VAULT_LIVE_ENABLED!=="1"||!await smsGatewayConfigured(selected.ctx,selected.provider)||!await smsGatewayEnabled(selected.ctx,selected.provider))
+    if(!await smsVaultLiveAllowed(env.DB,env.SMS_VAULT_LIVE_ENABLED)||!await smsGatewayConfigured(selected.ctx,selected.provider)||!await smsGatewayEnabled(selected.ctx,selected.provider))
       return json({success:false,error:"Encrypted gateway is not enabled for sending."},503);
+    if(body.consent_confirmed!==true)return json({success:false,error:"Recipient consent confirmation required."},403);
   }
   if(mode==="custom"){
     if(!admin||!selected||body.consent_confirmed!==true)return json({success:false,error:"Administrator and recipient consent confirmation required."},403);
@@ -250,7 +260,7 @@ async function suiteAction(input:ActionFunctionArgs,body:Record<string,unknown>,
       const phone=numbers[i]!;
       const digest=Array.from(new Uint8Array(await crypto.subtle.sign("HMAC",hmac,new TextEncoder().encode(JSON.stringify([selected.provider,phone,message])))),x=>x.toString(16).padStart(2,"0")).join("");
       const requestId=batchId+":"+i;
-      const audit={action:"custom_sms",request_id:requestId,message_hash:digest,phone:"***"+phone.slice(-4),provider:selected.provider,transport:"vault",status:"sending"};
+      const audit={action:"custom_sms",request_id:requestId,message_hash:digest,phone:"***"+phone.slice(-4),provider:selected.provider,transport:"vault",consent_confirmed:true,status:"sending"};
       const claim=await env.DB.prepare(`INSERT INTO system_logs(level,category,message,entity_type,staff_id) SELECT 'info','sms',?,'custom',? WHERE
         EXISTS(SELECT 1 FROM settings WHERE key='sms_module_enabled' AND value='1') AND NOT EXISTS(SELECT 1 FROM system_logs WHERE category='sms' AND json_extract(CASE WHEN json_valid(message) THEN message ELSE '{}' END,'$.request_id')=?)
         AND (SELECT COUNT(*) FROM system_logs WHERE category='sms' AND staff_id=? AND created_at>=datetime('now','-1 minute'))<30`).bind(JSON.stringify(audit),actor.staffId,requestId,actor.staffId).run();
@@ -321,7 +331,7 @@ async function sendIndividual(input:ActionFunctionArgs,body:Record<string,unknow
     const requestPath="json_extract(CASE WHEN json_valid(message) THEN message ELSE '{}' END,'$.request_id')";
     const existing=await a.db.prepare(`SELECT entity_id,staff_id,message FROM system_logs WHERE category='sms' AND ${requestPath}=? LIMIT 1`).bind(requestId).first<{entity_id:number;staff_id:number;message:string}>();
     if(existing){const state=JSON.parse(existing.message);if(existing.entity_id!==id||existing.staff_id!==a.actor.staffId||state.message_hash!==hash)return json({success:false,error:"Message request has already been used."},409);return json({success:state.status==="accepted",customer_id:id,status:state.status,error:state.status==="accepted"?undefined:"This message was already submitted. Check its status before sending again."},state.status==="accepted"?200:409);}
-    const audit={action:"customer_sms",request_id:requestId,message_hash:hash,phone:"***"+a.phone.slice(-4),status:"sending",transport:selected?"vault":"legacy",...(selected?{provider:selected.provider}:{}),...(retention?{purpose:"retention",tenant:retention.tenant}:{})};
+    const audit={action:"customer_sms",request_id:requestId,message_hash:hash,phone:"***"+a.phone.slice(-4),status:"sending",transport:selected?"vault":"legacy",...(selected?{provider:selected.provider,consent_confirmed:true}:{}),...(retention?{purpose:"retention",tenant:retention.tenant}:{})};
     // The claim and scope/contact recheck are one SQLite statement. A repeated
     // browser request cannot submit the same message to the gateway twice.
     const claim=await a.db.prepare(`INSERT INTO system_logs(level,category,message,entity_type,entity_id,staff_id)

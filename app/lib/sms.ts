@@ -1,6 +1,18 @@
 export interface SmsConfig { apiUrl: string; apiKey: string; senderId: string; }
 
 export const SMS_MODULE_SETTING = "sms_module_enabled";
+export const SMS_VAULT_LIVE_SETTING = "sms_vault_live_enabled";
+/** Explicit deployment kill-switch always vetoes owner-controlled delivery. */
+export function smsVaultLiveLocked(deploymentSetting?:string):boolean {
+  return deploymentSetting!==undefined&&deploymentSetting!==""&&deploymentSetting!=="1";
+}
+export async function smsVaultLiveAllowed(db:D1Database,deploymentSetting?:string):Promise<boolean> {
+  if(smsVaultLiveLocked(deploymentSetting))return false;
+  try {
+    const row=await db.prepare("SELECT value FROM settings WHERE key=?").bind(SMS_VAULT_LIVE_SETTING).first<{value:string|null}>();
+    return row?row.value==="1":deploymentSetting==="1";
+  } catch {return false;}
+}
 export const SMS_DISABLED_RESULT = { success: false, skipped: true, error: "SMS module is disabled" } as const;
 export type SmsResult = { success: boolean; skipped?: boolean; error?: string; providerMessageId?:string; providerProfileId?:string; providerHttpStatus?:number; providerResponseShape?:"json_object"|"json_array"|"other" };
 

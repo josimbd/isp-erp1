@@ -1,4 +1,4 @@
-import { isSmsModuleEnabled, SMS_DISABLED_RESULT, SMS_GATEWAY_PRESETS, SMS_OFFICIAL_ENDPOINTS, SMS_PENDING_NATIVE_CONTRACT, SMS_PORTAL_PRESETS, SMS_SERVICE_LABELS, smsServiceAvailable, smsServiceDefault, smsMessagingProvider, type SmsService, type SmsGatewayControls, type SmsGatewayProvider, type SmsResult } from "./sms";
+import { isSmsModuleEnabled, smsVaultLiveAllowed, SMS_DISABLED_RESULT, SMS_GATEWAY_PRESETS, SMS_OFFICIAL_ENDPOINTS, SMS_PENDING_NATIVE_CONTRACT, SMS_PORTAL_PRESETS, SMS_SERVICE_LABELS, smsServiceAvailable, smsServiceDefault, smsMessagingProvider, type SmsService, type SmsGatewayControls, type SmsGatewayProvider, type SmsResult } from "./sms";
 import { encryptMerchant, decryptMerchant } from "./payment-merchant-vault.server";
 
 /** Outbound messaging only. MFS receipt listeners never use this vault.
@@ -10,6 +10,8 @@ export type SmsVaultContext={
   db:D1Database;
   tenantId:string;
   rootSecret:string;
+  /** Trusted deployment setting; explicit 0 always prevents delivery. */
+  deploymentLiveSetting?:string;
   /** Exact HTTPS endpoint, independently provisioned per provider. */
   approvedEndpoints:Readonly<Partial<Record<SmsGatewayProvider,string>>>;
 };
@@ -288,7 +290,7 @@ function smsOfficialRejected(provider:SmsGatewayProvider,value:unknown):boolean{
  * The trusted caller owns recipient authorization and idempotency.
  */
 export async function sendSmsViaVault(ctx:SmsVaultContext,provider:SmsGatewayProvider,phone:string,message:string,notificationId?:string):Promise<SmsResult>{
-  if(!await isSmsModuleEnabled(ctx.db)||!await smsGatewayEnabled(ctx,provider))return SMS_DISABLED_RESULT;
+  if(!await isSmsModuleEnabled(ctx.db)||!await smsGatewayEnabled(ctx,provider)||!await smsVaultLiveAllowed(ctx.db,ctx.deploymentLiveSetting))return {...SMS_DISABLED_RESULT,error:"Live SMS delivery or gateway is OFF"};
   let to=String(phone||"").replace(/\D/g,"");
   if(/^01[3-9]\d{8}$/.test(to))to="88"+to;
   if(!/^[1-9]\d{7,14}$/.test(to)||!message.trim()||message.length>640)return {success:false,error:"Invalid SMS recipient or message"};
@@ -302,7 +304,7 @@ export async function sendSmsViaVault(ctx:SmsVaultContext,provider:SmsGatewayPro
       if(!/^[a-zA-Z0-9._:-]{1,128}$/.test(notificationId))return {success:false,error:"Invalid notification identity"};
       request.init.headers.set("Idempotency-Key",notificationId);
     }
-    if(!await isSmsModuleEnabled(ctx.db)||!await smsGatewayEnabled(ctx,provider)||!await smsGatewayServiceEnabled(ctx,provider,service))return SMS_DISABLED_RESULT;
+    if(!await isSmsModuleEnabled(ctx.db)||!await smsGatewayEnabled(ctx,provider)||!await smsGatewayServiceEnabled(ctx,provider,service)||!await smsVaultLiveAllowed(ctx.db,ctx.deploymentLiveSetting))return {...SMS_DISABLED_RESULT,error:"Live SMS delivery or gateway service is OFF"};
     const response=await fetch(request.url.href,request.init);
     if(provider==="bulk24_sms_bd"&&credentials.transport===BULK24_NATIVE){
       // POST is documented; successful receipt and DLR schema are not. A real
