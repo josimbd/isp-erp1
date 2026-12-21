@@ -257,3 +257,12 @@
 .quick-collect-content .invoice-month-popover input[type=checkbox]{width:16px;min-height:16px;flex:0 0 16px}
 .invoice-month-popover label b{margin-inline-start:auto}
 .quick-collect-content .invoice-month-popover>button{min-height:30px;justify-self:end;padding:4px 12px}
+
+/* Jupiter brand: line the compact dialog up with the existing company blue and
+   purple tokens without changing tenant-configured colors or the bill engine. */
+.quick-collect-dialog{--receive-heading:var(--bill-receive-accent,#7a2382)}
+.quick-collect-content>header{border-bottom:3px solid var(--receive-cyan)}
+.quick-collect-content .invoice-month-tag-box{border-color:var(--receive-cyan);border-radius:5px}
+.quick-collect-content .invoice-month-chip{background:var(--receive-wash);border-color:var(--receive-cyan);color:var(--receive-link)}
+.quick-collect-content .invoice-month-open{background:var(--receive-paper);color:var(--receive-link);border-color:transparent}
+.quick-collect-content .quick-collect-sticky button:not(.quick-collect-secondary){background:var(--receive-purple);border-color:var(--receive-purple)}

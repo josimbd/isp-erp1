@@ -596,7 +596,7 @@ vm.runInNewContext(ts.transpileModule(fs.readFileSync("app/routes/daily-collecti
    if(name==="../lib/payment-referenced-months")return metadataExports;
    if(name==="../lib/customer-updates")return {publishCustomerUpdate(){}};
    if(name==="../lib/ui-settings.server")return {requirePrint:async()=>{}};
-   if(["react","react-router","react/jsx-runtime","../components/BillingStatusAction","../components/BillReceiveButton","../components/use-preference-menu","../lib/use-ui-language","../locales"].includes(name)||name.endsWith(".css"))return {};
+   if(["react","react-router","react/jsx-runtime","../components/BillingStatusAction","../components/BillReceiveButton","../components/NagadSandboxRunner","../components/use-preference-menu","../lib/use-ui-language","../locales"].includes(name)||name.endsWith(".css"))return {};
    if(name.endsWith("/UnifiedSearchBar"))return sharedSearch;
       throw new Error("Unexpected collection import "+name);
  }

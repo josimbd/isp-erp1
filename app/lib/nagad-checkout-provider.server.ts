@@ -78,8 +78,16 @@ async function call(c:Credentials,ip:string,path:string,body?:Record<string,unkn
  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),30000);
  try{
   const result=await transport(c.base+path,{method:body?"POST":"GET",redirect:"manual",signal:controller.signal,headers:{"X-KM-IP-V4":ipHeader(ip),"X-KM-Client-Type":"PC_WEB","X-KM-Api-Version":"v-0.2.0",Accept:"application/json",...(body?{"Content-Type":"application/json"}:{})},...(body?{body:JSON.stringify(body)}:{})});
-  if(!result.ok)return fail("NAGAD_HTTP_"+result.status);
   const raw=await result.text();
+  if(!result.ok){
+   // Accept only known diagnostic codes emitted by our restricted proxy.
+   if(result.status===502&&transport!==fetch){
+    try{const code=parseProviderObject(raw).data.error;
+     if(typeof code==="string"&&/^NAGAD_PROXY_(DNS|CONNECT|TIMEOUT|TLS|SOURCE_BIND|REDIRECT|RECEIVE|TLS_CERT|RESPONSE_SIZE|TRANSPORT|TRANSPORT_ERROR)$/.test(code))return fail(code);
+    }catch(error){if(error instanceof NagadError)throw error;}
+   }
+   return fail("NAGAD_HTTP_"+result.status);
+  }
   try{return parseProviderObject(raw).data;}catch{return fail("NAGAD_INVALID_JSON");}
  }catch(error){if(error instanceof NagadError)throw error;return fail(controller.signal.aborted?"NAGAD_TIMEOUT":"NAGAD_TRANSPORT_ERROR");}
  finally{clearTimeout(timer);}
@@ -108,6 +116,7 @@ export function nagadCheckoutUrl(value:unknown,mode:NagadMode){
  const host=url.hostname.toLowerCase();
  const nagadHost=host==="mynagad.com"||host.endsWith(".mynagad.com");
  if(!nagadHost||url.username||url.password||url.hash||url.protocol!=="https:"||url.port)return fail("NAGAD_INVALID_CHECKOUT_URL");
+ if(mode==="sandbox"&&host!=="sandbox.mynagad.com"&&!host.endsWith(".sandbox.mynagad.com"))return fail("NAGAD_ENVIRONMENT_MISMATCH");
  if(mode==="live"&&(/sandbox|staging|test/.test(host)))return fail("NAGAD_ENVIRONMENT_MISMATCH");
  return url.toString();
 }

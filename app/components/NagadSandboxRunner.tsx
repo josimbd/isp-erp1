@@ -1,0 +1,46 @@
+import {useState} from "react";
+type Step={at:string;step:string;method:string;request:Record<string,unknown>;httpStatus:number|null;response:unknown};
+type Run={provider:string;environment:string;orderId:string;amount:string;currency:string;createdAt:string;updatedAt:string;status:string;paymentReferenceId?:string;trxId?:string;error?:string;steps:Step[];settlement:string;checkoutUrl?:string};
+type HistoryRow={orderId:string;amountMinor:number;status:string;trxId?:string;createdAt:number};
+async function sandboxCall<T>(op:string,body:Record<string,unknown>={}):Promise<T>{
+ const res=await fetch("/api/payments/provider-profile/"+op,{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify(body),cache:"no-store"});
+ const data=await res.json() as T & {error?:string};if(!res.ok||data.error)throw new Error(data.error||"Request failed");return data;
+}
+function localDate(date:string|number){return new Intl.DateTimeFormat("en-GB",{timeZone:"Asia/Dhaka",dateStyle:"short",timeStyle:"short"}).format(new Date(date));}
+function statusText(s:string){return s.replaceAll("_"," ");}
+function badgeClass(s:string){return ["settled","verified","completed"].includes(s)?"ng-verified":["failed","cancelled","cancel_review","create_unknown"].includes(s)?"ng-failed":"ng-pending";}
+export function NagadSandboxRunner(){
+ const [runs,setRuns]=useState<Run[]>([]),[profiles,setProfiles]=useState<{id:string;name:string}[]>([]),[profile,setProfile]=useState(""),[selected,setSelected]=useState(""),[busy,setBusy]=useState(false),[notice,setNotice]=useState(""),[loaded,setLoaded]=useState(false);
+ const current=runs.find(x=>x.orderId===selected);
+ async function refresh(){const data=await sandboxCall<{runs:Run[];profiles:{id:string;name:string}[]}>("sandbox-history");setRuns(data.runs);setProfiles(data.profiles);setProfile(v=>data.profiles.some(p=>p.id===v)?v:data.profiles[0]?.id??"");setSelected(v=>data.runs.some(r=>r.orderId===v)?v:data.runs[0]?.orderId??"");setLoaded(true);}
+ async function perform(op:"sandbox-history"|"sandbox-start"|"sandbox-verify"){
+  setBusy(true);setNotice("");
+  try{
+   if(op==="sandbox-history"){await refresh();return;}
+   const {run}=await sandboxCall<{run:Run}>(op,op==="sandbox-start"?{profileId:profile}:{orderId:selected});
+   setRuns(old=>[run,...old.filter(r=>r.orderId!==run.orderId)]);setSelected(run.orderId);
+   setNotice(run.error??(run.status==="checkout_ready"?"Checkout ready. Open Nagad checkout, then return here to Verify payment.":run.status==="verified"?"Sandbox payment verified. No ERP bill changed.":statusText(run.status)));
+  }catch(e){setNotice(e instanceof Error?e.message:"Sandbox request failed");}finally{setBusy(false);}
+ }
+ const json=current?JSON.stringify((({checkoutUrl,...sanitized})=>sanitized)(current),null,2):"";
+ return <section className="pg-panel ng-sandbox" aria-label="Nagad Sandbox Test Runner"><style>{styles}</style>
+  <div className="ng-head"><div><h3>Nagad Sandbox Test Runner</h3><p className="pg-muted">৳10.00 · Initialize → Complete → Checkout → Verify. Test only; never settles an ERP invoice.</p></div><span className="ng-badge ng-pending">SANDBOX</span></div>
+  <div className="ng-actions"><button type="button" disabled={busy} onClick={()=>void perform("sandbox-history")}>{loaded?"Refresh history":"Load Sandbox profile & history"}</button>
+  {loaded&&<><label>Saved Sandbox profile <select value={profile} onChange={e=>setProfile(e.target.value)} disabled={busy}><option value="">Select profile</option>{profiles.map(p=><option value={p.id} key={p.id}>{p.name}</option>)}</select></label><button className="pg-primary" type="button" disabled={busy||!profile} onClick={()=>void perform("sandbox-start")}>Run ৳10 Sandbox Test</button></>}
+  {busy&&<span role="status">Working…</span>}</div>
+  {notice&&<p role="status" className="ng-notice">{notice}</p>}
+  {loaded&&<><h3>Saved Sandbox history</h3><div className="ng-table"><table><thead><tr><th>Date (BDT)</th><th>Order ID</th><th>Amount</th><th>Status</th><th>TrxID</th><th>Report</th></tr></thead><tbody>{runs.map(run=><tr key={run.orderId}><td>{localDate(run.createdAt)}</td><td>{run.orderId}</td><td>৳{run.amount}</td><td><span className={"ng-badge "+badgeClass(run.status)}>{statusText(run.status)}</span></td><td>{run.trxId??"—"}</td><td><button type="button" aria-pressed={selected===run.orderId} onClick={()=>setSelected(run.orderId)}>View</button></td></tr>)}{!runs.length&&<tr><td colSpan={6}>No saved Nagad Sandbox runs.</td></tr>}</tbody></table></div></>}
+  {current&&<div className="ng-report"><div className="ng-actions">{current.checkoutUrl&&<a href={current.checkoutUrl} target="_blank" rel="noopener noreferrer" className="pg-sv-link">Open Nagad Sandbox Checkout ↗</a>}<button type="button" disabled={busy||!current.paymentReferenceId||!["checkout_ready","review","verifying"].includes(current.status)} onClick={()=>void perform("sandbox-verify")}>Verify payment</button><button type="button" disabled={!json} onClick={()=>void navigator.clipboard.writeText(json).then(()=>setNotice("Sanitized JSON copied."),()=>setNotice("Copy blocked. Select the JSON below."))}>Copy Nagad Report (JSON)</button></div><details><summary>Sanitized API Request / Response JSON ({current.steps.length} calls)</summary><pre>{json}</pre></details></div>}
+ </section>;
+}
+export function SandboxCollectionHistory(){
+ const [open,setOpen]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(""),[data,setData]=useState<{bkash:HistoryRow[];nagad:HistoryRow[];archive:HistoryRow[]}|null>(null);
+ async function load(){setOpen(true);setBusy(true);setError("");try{setData(await sandboxCall("sandbox-collection-history"));}catch(e){setError(e instanceof Error?e.message:"History unavailable");}finally{setBusy(false);}}
+ const rows=data?[...data.bkash.map(r=>({...r,provider:"bKash PGW",origin:"Current Sandbox"})),...data.nagad.map(r=>({...r,provider:"Nagad PGW",origin:"Current Sandbox"})),...data.archive.map(r=>({...r,provider:"bKash PGW",origin:"Imported Preview"}))].sort((a,b)=>b.createdAt-a.createdAt):[];
+ return <section className="sandbox-collection-history provider-screen-only" aria-label="Sandbox test payment history"><style>{styles}</style><div className="ng-head"><div><strong>Sandbox Test Payments</strong><p className="muted">Read-only provider tests and imported history; excluded from real collection totals.</p></div><button type="button" disabled={busy} onClick={()=>open?setOpen(false):void load()}>{open?"Hide test history":"Show test history"}</button></div>{open&&<>{busy&&<p role="status">Loading…</p>}{error&&<p role="alert">{error}</p>}{data&&<div className="ng-table"><table><thead><tr><th>Date (BDT)</th><th>Provider</th><th>Order ID</th><th>Amount</th><th>Status</th><th>TrxID</th><th>Source</th></tr></thead><tbody>{rows.map((r,i)=><tr key={r.origin+":"+r.orderId+":"+i}><td>{localDate(r.createdAt)}</td><td>{r.provider}</td><td>{r.orderId}</td><td>৳{(Number(r.amountMinor)/100).toFixed(2)}</td><td><span className={"ng-badge "+badgeClass(r.status)}>{statusText(r.status)}</span></td><td>{r.trxId??"—"}</td><td>{r.origin}</td></tr>)}{!rows.length&&<tr><td colSpan={7}>No test transactions found.</td></tr>}</tbody></table></div>}<div className="ng-actions"><a href="/payments?provider=bkash">bKash evidence</a><a href="/payments?provider=nagad">Nagad evidence</a></div></>}</section>;
+}
+const styles=`
+.ng-sandbox,.sandbox-collection-history{margin:12px 0;min-width:0}.sandbox-collection-history{border:1px solid var(--jos-line,#d6e0eb);padding:10px 12px;border-radius:9px}
+.ng-head,.ng-actions{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px}.ng-head p{margin:3px 0}.ng-actions{justify-content:flex-start;margin:8px 0}.ng-actions label{display:flex;align-items:center;gap:6px}.ng-actions select{max-width:240px}.ng-notice{padding:8px;border:1px solid currentColor;border-radius:6px;overflow-wrap:anywhere}
+.ng-table{width:100%;max-height:290px;overflow:auto;border:1px solid var(--pg-border,var(--jos-line,#d6e0eb));border-radius:6px}.ng-table table{width:100%;border-collapse:collapse;font-size:12px}.ng-table :is(th,td){text-align:left;padding:7px 9px;white-space:nowrap;border-bottom:1px solid var(--pg-border,var(--jos-line,#d6e0eb))}.ng-table th{background:#1e293b;color:white;position:sticky;top:0;z-index:1}.ng-badge{display:inline-block;border-radius:999px;padding:3px 8px;font-weight:700;font-size:11px}.ng-verified{background:#dcfce7;color:#166534}.ng-failed{background:#fee2e2;color:#991b1b}.ng-pending{background:#fff0c4;color:#854d0e}.ng-report pre{max-height:280px;overflow:auto;font-size:12px;white-space:pre-wrap;overflow-wrap:anywhere;border:1px solid var(--pg-border,#d6e0eb);padding:10px;border-radius:6px}.ng-report summary{cursor:pointer;font-weight:600}.ng-actions a{text-decoration:underline}.sandbox-collection-history button{padding:6px 12px;border:1px solid var(--jos-line,#cbd5e1);border-radius:6px;background:var(--jos-wash,#e5f3fb);color:var(--jos-action,#075985);font-weight:600}.ng-table button{padding:4px 9px}.ng-actions button:disabled{opacity:.5}
+@media(max-width:600px){.ng-head,.ng-actions{align-items:stretch}.ng-actions label{flex-wrap:wrap}.ng-table{max-height:260px}}`;

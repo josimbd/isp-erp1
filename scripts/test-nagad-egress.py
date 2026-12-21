@@ -37,6 +37,18 @@ class Egress(unittest.TestCase):
         with patch.object(m,"curl_bound",side_effect=OSError("uncertain")) as c:
             self.assertEqual(self.call("/api/nagad/request",self.request())[0],502)
             self.assertEqual(c.call_count,1)
+    def test_provider_reachability_before_order(self):
+        def probe(ip,url,**kw):
+            if "ipify" in url: return 200,(ip or self.pool[-1]).encode()
+            if "sandbox" in url: raise m.TransportError("DNS")
+            if kw.get("bind",True): raise m.TransportError("TIMEOUT")
+            return 200,b"{}"
+        with patch.object(m,"curl_bound",side_effect=probe):
+            status,body=self.call("/api/nagad/egress",{"ips":self.pool,"mode":"live"})
+            self.assertEqual((status,json.loads(body)),(200,{"ip":self.pool[-1],"bind":"default"}))
+            status,body=self.call("/api/nagad/egress",{"ips":self.pool,"mode":"sandbox"})
+            self.assertEqual(status,503)
+            self.assertEqual({x["reason"] for x in json.loads(body)["checks"]},{"DNS"})
     def test_default_fail_closed(self):
         with patch.object(m,"curl_bound",return_value=(200,b"8.8.8.8")) as c:
             self.assertEqual(self.call("/api/nagad/request",self.request(bind="default"))[0],502)
