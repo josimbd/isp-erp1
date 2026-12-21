@@ -1,3 +1,5 @@
+import {nagadSandboxAction} from "../lib/nagad-sandbox.server";
+import type {GlobalEnv} from "../lib/payment-global-profile.server";
 import type {ActionFunctionArgs} from "react-router";
 import {action as paymentSettingsAction} from "./settings-payments";
 import {isSameOrigin} from "../lib/auth.server";
@@ -5,7 +7,9 @@ const fail=(error:string,status=400)=>Response.json({success:false,error},{statu
 const ops:Record<string,string>={"profile-save":"merchant","profile-reveal":"global_reveal","profile-mode":"global_mode","profile-test":"global_connection"};
 const fields=new Set(["provider","environment","global_id","desired_enabled","account_name","merchant_id","merchant_number","api_base_url","api_username","api_password","api_key","api_secret","authorization_token","credit_short_code","merchant_private_key","merchant_public_key","gateway_public_key","store_password","verification_mode","webhook_url","admin_password"]);
 export async function action(args:ActionFunctionArgs){
- const req=args.request,name=args.params.op??"",op=Object.hasOwn(ops,name)?ops[name]:undefined;
+ const req=args.request,name=args.params.op??"";
+ if(["sandbox-history","sandbox-start","sandbox-verify","sandbox-collection-history"].includes(name))return nagadSandboxAction(args.context.cloudflare.env as GlobalEnv,req,name);
+ const op=Object.hasOwn(ops,name)?ops[name]:undefined;
  if(!op||req.method!=="POST")return fail("POST required",405);
  if(!isSameOrigin(req))return fail("Same origin required",403);
  if(!req.headers.get("content-type")?.startsWith("application/json")||!req.body)return fail("JSON required");

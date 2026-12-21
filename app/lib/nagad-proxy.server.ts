@@ -30,16 +30,23 @@ export async function nagadProxyRoute(e:SuiteEnv,t:string,client:string,mode:Nag
  if(!ips.length){if(!validIPv4(client))return fail("NAGAD_CLIENT_IPV4_REQUIRED");return {ip:client,transport:undefined as typeof fetch|undefined};}
  const settings=await suiteSettings(e);if(!settings?.primary_proxy)return fail("NAGAD_PROXY_PRIMARY_REQUIRED");
  const nodes=[settings.primary_proxy,...(settings.failover_enabled&&settings.secondary_proxy?[settings.secondary_proxy]:[])];
- let needsUpgrade=false;
+ let needsUpgrade=false, upstreamUnreachable=false, upstreamDns=false;
  for(const id of nodes){
   const p=await e.DB.prepare("SELECT node_id,origin,secret_cipher,secret_iv,enabled,heartbeat_ms,last_error FROM payment_suite_proxies WHERE tenant_id=? AND node_id=?").bind(t,id).first<Proxy>();
   if(!p?.enabled||!p.heartbeat_ms||Date.now()-p.heartbeat_ms>120000||!proxyAllowed(e,p.origin))continue;
   try{
    const token=await (await import("./payments-suite-control.server")).openSecret(e,t,p.node_id,p.secret_cipher,p.secret_iv),headers={"Authorization":"Bearer "+token,"Content-Type":"application/json"};
    // Health probe only, before any payment request. Never retry an uncertain payment on another address.
-   const probe=await fetch(p.origin+"/api/nagad/egress",{method:"POST",headers,body:JSON.stringify({ips}),redirect:"manual",signal:AbortSignal.timeout(25000)});
+   const probe=await fetch(p.origin+"/api/nagad/egress",{method:"POST",headers,body:JSON.stringify({ips,mode}),redirect:"manual",signal:AbortSignal.timeout(25000)});
    if(probe.status===404){needsUpgrade=true;continue;}
-   if(!probe.ok)continue;
+   if(!probe.ok){
+    const detail=await probe.json().catch(()=>null) as {error?:string;checks?:{reason?:string}[]}|null;
+    if(detail?.error==="NAGAD_PROXY_UPSTREAM_UNREACHABLE"){
+     upstreamUnreachable=true;
+     if(Array.isArray(detail.checks)&&detail.checks.some(c=>c?.reason==="DNS")&&detail.checks.every(c=>["DNS","EGRESS_MISMATCH","SOURCE_BIND","UNREACHABLE"].includes(c?.reason??"")))upstreamDns=true;
+    }
+    continue;
+   }
    const data=await probe.json() as {ip?:string;bind?:string};if(!data.ip||!ips.includes(data.ip)||!["bound","default"].includes(data.bind??""))continue;
    const egress=data.ip,ip=publicIPv4(client)?client:egress;
    const transport:typeof fetch=async(input,init)=>{
@@ -53,5 +60,5 @@ export async function nagadProxyRoute(e:SuiteEnv,t:string,client:string,mode:Nag
    return {ip,transport};
   }catch(error){if(error instanceof NagadError)throw error;}
  }
- return fail(needsUpgrade?"NAGAD_PROXY_UPGRADE_REQUIRED":"NAGAD_PROXY_EGRESS_UNVERIFIED");
+ return fail(needsUpgrade?"NAGAD_PROXY_UPGRADE_REQUIRED":upstreamDns?"NAGAD_PROXY_DNS_UNRESOLVED":upstreamUnreachable?"NAGAD_PROXY_UPSTREAM_UNREACHABLE":"NAGAD_PROXY_EGRESS_UNVERIFIED");
 }

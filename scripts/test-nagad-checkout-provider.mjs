@@ -51,5 +51,7 @@ await assert.rejects(n.nagadInitialize(c,ip,id,async()=>new Response(null,{statu
 assert.throws(()=>n.nagadCredentials({...credentials,apiBase:"https://evil.test"},"live"),/NAGAD_UNAPPROVED_ENDPOINT/);
 assert.throws(()=>n.nagadCheckoutUrl("https://mynagad.com.evil.test/pay","live"),/NAGAD_INVALID_CHECKOUT_URL/);
 assert.throws(()=>n.nagadCheckoutUrl("https://sandbox.mynagad.com/pay","live"),/NAGAD_ENVIRONMENT_MISMATCH/);
+assert.throws(()=>n.nagadCheckoutUrl("https://api.mynagad.com/pay","sandbox"),/NAGAD_ENVIRONMENT_MISMATCH/);
+await assert.rejects(n.nagadInitialize(c,ip,id,async()=>Response.json({error:"NAGAD_PROXY_DNS"},{status:502})),/NAGAD_PROXY_DNS/);
 assert.throws(()=>n.nagadAmountMinor("10.001"),/NAGAD_INVALID_AMOUNT/);
 console.log("PASS Nagad v3.3 initialize, signed response, complete, verify, mismatch, status, redirect and host rejection (synthetic; no remote provider).");
