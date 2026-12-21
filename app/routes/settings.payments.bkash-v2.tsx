@@ -32,7 +32,7 @@ export async function loader({request,context}:LoaderFunctionArgs){
  const erpTestAllowed=!!tenant&&testRuntime(scopeEnv,tenant)&&(s.role==="admin"||s.role==="super_admin");
  const erpTest=erpTestAllowed?await testState(scopeEnv,tenant!).catch(()=>({enabled:false,count:0,approved:false})):{enabled:false,count:0,approved:false};
  const connections=tenant&&migrated?await v2ConnectionObservations(e,tenant).catch(()=>({sandbox:null,live:null})):{sandbox:null,live:null};
- const liveMerchants=tenant&&migrated?await all<{id:number;account_name:string;status:string}>(e,"SELECT id,account_name,status FROM payment_merchant_accounts WHERE provider='BKASH_TOKENIZED_CHECKOUT' AND environment='live' AND status IN('draft','verified') AND activation_at_ms<=? AND (expiry_at_ms IS NULL OR expiry_at_ms>?) ORDER BY account_name,id",Date.now(),Date.now()).catch(()=>[]):[];
+ const liveMerchants=tenant&&migrated?await all<{id:number;account_name:string;status:string}>(e,"SELECT id,account_name,status FROM payment_merchant_accounts WHERE provider='BKASH_TOKENIZED_CHECKOUT' AND environment='live' AND status IN('draft','verified') AND (activation_at_ms<=? OR (status='draft' AND activation_at_ms IS NULL)) AND (expiry_at_ms IS NULL OR expiry_at_ms>?) ORDER BY account_name,id",Date.now(),Date.now()).catch(()=>[]):[];
  const selectedLiveMerchant=tenant&&migrated?await one<{merchant_account_id:number|null}>(e,"SELECT merchant_account_id FROM bkash_v2_settings WHERE tenant_id=? AND environment='live'",tenant).catch(()=>null):null;
  const productionBase=tenant?await liveEndpoint(e,tenant).then(v=>v.baseUrl).catch(()=>""):"";
  const preference=tenant&&migrated?await readV2Preference(e,tenant).catch(()=>null):null;
