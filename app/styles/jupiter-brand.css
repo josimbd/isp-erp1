@@ -684,14 +684,10 @@ dialog.page-help-dialog {padding:0; width:min(640px,calc(100% - 24px)); max-heig
 @media screen {
  .j-shell[data-jupiter-brand][data-theme] { --brand-positive-bg:#d1fae5; --brand-positive-ink:#065f46; --brand-negative-bg:#ffe4e6; --brand-negative-ink:#9f1239; --brand-warning-bg:#fef3c7; --brand-warning-ink:#92400e; }
  .j-shell[data-jupiter-brand="default"][data-theme] :is(.j-content,.jbd-dashboard) {background-color:var(--bg-app)!important}
- /* The rail, logo, menu, footer and header share the selected sidebar shade at every width. */
+ /* Staff chrome shares the saved Appearance Studio primary, including a light sidebar preference. */
  .j-shell[data-jupiter-brand] {
-   --staff-rail-color:var(--bg-sidebar);
-   --staff-rail-ink:var(--color-sidebar-text);
- }
- .j-shell[data-jupiter-brand="tenant"] {
-   --staff-rail-color:var(--erp-sidebar,var(--bg-sidebar));
-   --staff-rail-ink:var(--erp-sidebarText,var(--color-sidebar-text));
+   --staff-rail-color:var(--color-primary);
+   --staff-rail-ink:var(--color-on-primary);
  }
  .j-shell.appearance-shell[data-jupiter-brand][data-theme] > .j-sidebar,
  .j-shell.appearance-shell[data-jupiter-brand][data-theme] > .j-sidebar > :is(.j-brand,.j-nav,.j-mobile-logout,.j-side-foot),
@@ -701,17 +697,18 @@ dialog.page-help-dialog {padding:0; width:min(640px,calc(100% - 24px)); max-heig
  }
  /* Use one ink for the default menu, including open and hovered groups. The
     published per-item theme and the established active highlight stay intact. */
- .j-shell[data-jupiter-brand="default"][data-theme] .j-sidebar .j-nav :is(a,summary) {
+ .j-shell[data-jupiter-brand][data-theme] .j-sidebar .j-nav :is(a,summary) {
    color:var(--staff-rail-ink)!important;
  }
- .j-shell[data-jupiter-brand="default"][data-theme] .j-sidebar .j-nav :is(a,summary):hover,
- .j-shell[data-jupiter-brand="default"][data-theme] .j-sidebar .j-nav details[open]>summary {
+ .j-shell[data-jupiter-brand][data-theme] .j-sidebar .j-nav :is(a,summary):hover,
+ .j-shell[data-jupiter-brand][data-theme] .j-sidebar .j-nav details[open]>summary {
    background:color-mix(in srgb,var(--staff-rail-ink) 12%,var(--staff-rail-color))!important;
    color:var(--staff-rail-ink)!important;
  }
- .j-shell[data-jupiter-brand="default"][data-theme] .j-staff-dock {background:linear-gradient(175deg,var(--bg-sidebar),var(--nav-end))!important;color:var(--color-sidebar-text)!important}
- .j-shell[data-jupiter-brand="default"][data-theme] .j-sidebar :is(.j-nav a,.j-nav summary,.j-nav-label,.j-brand-name,.j-brand-sub) {color:var(--color-sidebar-text)!important}
+ .j-shell[data-jupiter-brand="default"][data-theme] .j-staff-dock {background:var(--staff-rail-color)!important;color:var(--staff-rail-ink)!important}
+ .j-shell[data-jupiter-brand][data-theme] .j-sidebar :is(.j-nav a,.j-nav summary,.j-nav-label,.j-brand-name,.j-brand-sub) {color:var(--staff-rail-ink)!important}
  .j-shell.appearance-shell[data-jupiter-brand="default"][data-theme] :is(.j-sidebar .j-nav a.active,.j-sidebar a[aria-current="page"],.j-staff-dock a.active) {background:var(--brand-gradient)!important;color:#fff!important;border-radius:12px}
+ .j-shell.appearance-shell[data-jupiter-brand][data-theme] .j-content .jbd-dashboard .jbd-command-bar {background:var(--staff-rail-color)!important;color:var(--staff-rail-ink)!important}
  .j-shell.appearance-shell[data-jupiter-brand][data-theme] .j-main>.j-topbar {position:sticky!important;top:0;z-index:95}
  .j-shell[data-jupiter-brand][data-theme] :is(.central-overview>.jbd-panel-head,[data-brand-hero="true"],.bl-blue,.mk-w-primary,.vn-primary,.cw-primary,.nt-primary,[data-brand-primary]) {background:var(--brand-gradient)!important;color:#fff!important;border-radius:var(--radius-card)}
  .j-shell[data-jupiter-brand][data-theme] .central-overview>.jbd-panel-head {padding:12px 16px}

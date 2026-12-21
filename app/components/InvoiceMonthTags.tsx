@@ -11,9 +11,9 @@ export function InvoiceMonthTags({choices,selected,onChange,bn}:{choices:Choice[
    {!picked.length&&<span>{bn?"মাস বাছুন":"Select months"}</span>}</div>
    <button type="button" data-month-open="" className="invoice-month-open" aria-label={bn?"মাসের তালিকা":"Select months"} aria-expanded={open} onClick={()=>setOpen(x=>!x)}>⌄</button>
   </div>
-  {open&&<div className="invoice-month-popover" role="group" aria-label="Payable invoice months">
-   {choices.map(x=>{const checked=selected.includes(x.id),samePeriod=picked.some(p=>p.period===x.period&&p.id!==x.id);return <label key={x.id}><input type="checkbox" checked={checked} disabled={!checked&&(selected.length>=12||samePeriod||x.due===0&&selected.length>0||picked.some(p=>p.due===0))} onChange={()=>onChange(checked?selected.filter(id=>id!==x.id):[...selected,x.id])}/><span>{x.label}</span><b>৳{x.due.toFixed(2)}</b></label>})}
-   <button type="button" onClick={()=>setOpen(false)}>{bn?"সম্পন্ন":"Done"}</button>
+  {open&&<div className="invoice-month-popover" role="group" aria-label={bn?"পরিশোধযোগ্য মাস":"Payable invoice months"}>
+   {choices.map(x=>{const checked=selected.includes(x.id),samePeriod=picked.some(p=>p.period===x.period&&p.id!==x.id);return <button className="invoice-month-option" type="button" key={x.id} aria-pressed={checked} disabled={!checked&&(selected.length>=12||samePeriod||x.due===0&&selected.length>0||picked.some(p=>p.due===0))} onClick={()=>onChange(checked?selected.filter(id=>id!==x.id):[...selected,x.id])}><span className="invoice-month-check" aria-hidden="true">{checked?"✓":""}</span><span>{x.label}</span><b>৳{x.due.toFixed(2)}</b></button>})}
+   <button className="invoice-month-done" type="button" onClick={()=>{setOpen(false);ref.current?.querySelector<HTMLButtonElement>("button[data-month-open]")?.focus();}}>{bn?"সম্পন্ন":"Done"}</button>
   </div>}
  </div>;
 }
