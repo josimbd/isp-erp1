@@ -46,8 +46,9 @@ export async function suiteDashboard(e:SuiteEnv,r:Request){
  const biz=(await e.DB.prepare("SELECT id,provider,account_name,branch_id,pop_id,environment,status,activation_at_ms,expiry_at_ms FROM payment_merchant_accounts ORDER BY id DESC LIMIT 100").all<{id:number;provider:string;account_name:string;branch_id:number;pop_id:number|null;environment:string;status:string;activation_at_ms:number|null;expiry_at_ms:number|null}>()).results;
  const allMerchants=biz.filter(m=>permitsGateway(ctx.policy,m.provider)&&(ctx.assigned===null||ctx.assigned.some(x=>x.branch_id===m.branch_id&&(x.pop_id===null||x.pop_id===m.pop_id))));
  const merchants=allMerchants.filter(m=>m.status==="verified"&&m.activation_at_ms!==null&&m.activation_at_ms<=Date.now()&&(m.expiry_at_ms===null||m.expiry_at_ms>Date.now()));
+ const nagadEgress=ctx.manage?await (await import("./nagad-proxy.server")).nagadPool(e,ctx.tenant):[];
  const {webhook_secret_cipher,webhook_secret_iv,...safe}=s??defaults;
- return {ready,manage:ctx.manage,edit:ctx.edit,settings:safe,scopes:rows,proxies:proxies.map(p=>({...p,...statusOf(p)})),queue,routing,merchants,webhookSecretReady:!!webhook_secret_cipher&&!!webhook_secret_iv,verifierReady:!!e.PAYMENT_SUITE_MERCHANT_VERIFIER,searchReviewReady:ctx.manage&&await (await import("./payments-suite-webhook.server")).searchReviewAvailable(e,ctx.tenant),legacyOrigin:ctx.manage?await selectedLegacy(e,ctx.tenant):null,legacyOptions:ctx.manage?legacyOptions(e):[],backupImage:ctx.manage?backupImage(e):null,proxyOptions:ctx.manage?proxyOptions(e):[],routingReady:ctx.manage&&permitsFeature(ctx.policy,"live_mode")&&permitsGateway(ctx.policy,"BKASH_PAYBILL")&&await routingMerchantReady(e),excludedMerchants:allMerchants.length-merchants.length,origin:new URL(r.url).origin,gateways:{bkash:permitsGateway(ctx.policy,"BKASH_TOKENIZED_CHECKOUT"),paybill:permitsGateway(ctx.policy,"BKASH_PAYBILL"),nagad:permitsGateway(ctx.policy,"nagad"),ssl:permitsGateway(ctx.policy,"sslcommerz")}};
+ return {nagadEgress,ready,manage:ctx.manage,edit:ctx.edit,settings:safe,scopes:rows,proxies:proxies.map(p=>({...p,...statusOf(p)})),queue,routing,merchants,webhookSecretReady:!!webhook_secret_cipher&&!!webhook_secret_iv,verifierReady:!!e.PAYMENT_SUITE_MERCHANT_VERIFIER,searchReviewReady:ctx.manage&&await (await import("./payments-suite-webhook.server")).searchReviewAvailable(e,ctx.tenant),legacyOrigin:ctx.manage?await selectedLegacy(e,ctx.tenant):null,legacyOptions:ctx.manage?legacyOptions(e):[],backupImage:ctx.manage?backupImage(e):null,proxyOptions:ctx.manage?proxyOptions(e):[],routingReady:ctx.manage&&permitsFeature(ctx.policy,"live_mode")&&permitsGateway(ctx.policy,"BKASH_PAYBILL")&&await routingMerchantReady(e),excludedMerchants:allMerchants.length-merchants.length,origin:new URL(r.url).origin,gateways:{bkash:permitsGateway(ctx.policy,"BKASH_TOKENIZED_CHECKOUT"),paybill:permitsGateway(ctx.policy,"BKASH_PAYBILL"),nagad:permitsGateway(ctx.policy,"nagad"),ssl:permitsGateway(ctx.policy,"sslcommerz")}};
 }
 export async function audit(e:SuiteEnv,a:StaffSession,entity:string,id:string,info:unknown){
  await e.DB.prepare("INSERT INTO erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,after_json) VALUES(?,'payments.suite.updated','payments',?,?,?)").bind(a.staffId,entity,id,JSON.stringify(info)).run();
@@ -83,6 +84,12 @@ export async function mutateSuite(e:SuiteEnv,r:Request){
    const min=minorAmount(text("min")),max=minorAmount(text("max")),notice=text("notice");
    if(min===null||max===null||min>max||notice.length>1000)return fail("Invalid amount limits or notice");
    await db.prepare("UPDATE payment_suite_settings SET expired_enabled=?,partial_enabled=?,min_minor=?,max_minor=?,notice=?,updated_at_ms=? WHERE tenant_id=?").bind(flag("expired"),flag("partial"),min,max,notice,Date.now(),t).run();
+  }else if(intent==="nagad_egress"){
+   if(!permitsGateway(ctx.policy,"NAGAD_CHECKOUT"))return fail("Nagad configuration denied",403);
+   const {parseNagadPool,nagadPoolKey}=await import("./nagad-proxy.server");
+   const ips=parseNagadPool(text("ips"));
+   await db.prepare("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=datetime('now')").bind(nagadPoolKey(t),ips.join("\n")).run();
+   note="Nagad IPv4 pool saved; run Test Connection to verify live egress";
   }else if(intent==="webhook"){
    const mode=text("mode"),secret=text("secret");
    if(!["auto","manual"].includes(mode)||secret&&secret.length<32||secret.length>256)return fail("Invalid mode or minimum 32-character secret");
@@ -100,13 +107,14 @@ export async function mutateSuite(e:SuiteEnv,r:Request){
    const id=crypto.randomUUID(),secret=randomToken(),enroll=randomToken(),box=await seal(e,t,id,secret);
    await db.prepare("INSERT INTO payment_suite_proxies(tenant_id,node_id,name,origin,enabled,secret_cipher,secret_iv,enrollment_hash,enrollment_until) VALUES(?,?,?,?,1,?,?,?,?)").bind(t,id,name,origin,box.encrypted_credentials,box.encryption_iv,await digestHex(enroll),Date.now()+600000).run();
    install=new URL("/api/proxy-installer/"+id+"?token="+enroll+(tunnelProxyAllowed(e,origin)?"&format=container":""),r.url).href;note="Proxy saved, installer expires in 10 minutes";
-  }else if(intent==="proxy_reinstall"){
+  }else if(intent==="proxy_reinstall"||intent==="proxy_nagad_upgrade"){
    const id=text("node_id"),p=await db.prepare("SELECT origin,enabled FROM payment_suite_proxies WHERE tenant_id=? AND node_id=?").bind(t,id).first<{origin:string;enabled:number}>();
    if(!p?.enabled||!proxyAllowed(e,p.origin)||!await selectedLegacy(e,t))return fail("Enabled approved proxy required",409);
    if(tunnelProxyAllowed(e,p.origin)&&(!backupImage(e)||!e.PAYMENT_SUITE_BACKUP_TUNNEL_TOKEN))return fail("Dedicated backup image or tunnel is not configured",503);
+   if(intent==="proxy_nagad_upgrade"&&tunnelProxyAllowed(e,p.origin))return fail("Nagad Ubuntu upgrade requires a source-bound Ubuntu proxy",409);
    const enroll=randomToken();
    await db.prepare("UPDATE payment_suite_proxies SET enrollment_hash=?,enrollment_until=? WHERE tenant_id=? AND node_id=?").bind(await digestHex(enroll),Date.now()+600000,t,id).run();
-   install=new URL("/api/proxy-installer/"+id+"?token="+enroll+(tunnelProxyAllowed(e,p.origin)?"&format=container":""),r.url).href;note="New single-use installer expires in 10 minutes";
+   install=new URL("/api/proxy-installer/"+id+"?token="+enroll+(intent==="proxy_nagad_upgrade"?"&format=nagad-upgrade":tunnelProxyAllowed(e,p.origin)?"&format=container":""),r.url).href;note="New single-use installer expires in 10 minutes";
   }else if(intent==="proxy_switch"){
    await db.prepare("UPDATE payment_suite_proxies SET enabled=? WHERE tenant_id=? AND node_id=?").bind(flag("enabled"),t,text("node_id")).run();
   }else if(intent==="proxy_route"){

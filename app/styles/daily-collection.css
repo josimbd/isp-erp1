@@ -135,3 +135,6 @@
 .collection .source-merchant_webhook{color:#0284c7}
 .collection .source-cash_manual{color:#15803d}
 .collection .source-sandbox{color:#b45309}
+
+.collection .collection-channel-totals{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:8px}
+.collection .collection-channel-totals .stat{min-width:0;display:flex;flex-direction:column;align-items:flex-start;gap:3px;padding:8px}

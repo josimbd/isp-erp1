@@ -76,7 +76,8 @@ export async function checkGlobalProfile(env:GlobalEnv,tenant:string,id:string,p
  if(!missing.length&&["nagad","NAGAD_CHECKOUT"].includes(provider)){
   try{
    const c=nagadCredentials(current.values,environment as NagadMode);
-   await nagadInitialize(c,clientIPv4??"",nagadOrderId());
+   const route=await (await import("./nagad-proxy.server")).nagadProxyRoute(env,tenant,clientIPv4??"",environment as NagadMode);
+   await nagadInitialize(c,route.ip,nagadOrderId(),route.transport);
    Object.assign(connection,{status:"connected",detail:"Nagad signed Initialize response verified. No amount submitted and no payment initiated."});
   }catch(error){connection.detail=error instanceof NagadError?error.code:"NAGAD_CONNECTION_FAILED";}
  }

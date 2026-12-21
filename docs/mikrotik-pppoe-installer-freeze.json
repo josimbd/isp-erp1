@@ -643,6 +643,30 @@
         }
       ],
       "acceptance_evidence": "Synthetic RSA protocol tests passed; production provider and release verification pending."
+    },
+    {
+      "id": "owner-20261221-nagad-egress-proxy",
+      "status": "approved-pending-live-confirmation",
+      "owner_approval": "2026-12-21 Asia/Dhaka: হ্যাঁ, Nagad-only proxy extension ও scoped hash অনুমোদন",
+      "reason": "Nagad-only proxy-backed signed connection test and static IPv4 pool form. No bKash, PayBill, settlement, vault or other frozen changes.",
+      "source_commit": "4d9c47905d7685386326b70aa6d0f48901ea7e48",
+      "affected_boundaries": [
+        "phase1-nagad-egress-proxy"
+      ],
+      "affected_files": [
+        "app/routes/settings-payments.tsx",
+        "docs/mikrotik-pppoe-installer-freeze.json",
+        "scripts/test-phase1-api-baseline.mjs"
+      ],
+      "approved_changes": [
+        {
+          "path": "app/routes/settings-payments.tsx",
+          "baseline_sha256": "61a56067c9fa1b5244efb0e318d4d4ad043d74af7a4c063c7905eddb86b1090a",
+          "previous_candidate_sha256": "84c51ce41709e4d71e631f0bccd703fa07125c7e5290f719b838bd6b09408fad",
+          "candidate_sha256": "9bcbb405ef71a28c3cbff14baacaab1cb5f02113d8701fd1e2cb845285b63ba2"
+        }
+      ],
+      "acceptance_evidence": "Synthetic source-bound transport and existing checkout regression checks; actual upgraded host and provider connection verification pending."
     }
   ],
   "protected": [
