@@ -63,15 +63,83 @@ export function sanitized(o:Record<string,unknown>,depth=0):Record<string,unknow
 }
 const paths={grant:"auth/grant-token",refresh:"auth/refresh-token",create:"payment/create",execute:"payment/execute",query:"query/payment",search:"general/search-transaction",refund:"refund/payment/transaction",refundStatus:"refund/payment/status"} as const;
 type Operation=keyof typeof paths;
+// Escape literal JSON string-value controls without deleting or changing their
+// decoded value. Never repair keys, structure, numbers, or existing escapes.
+// In particular, do not turn "Completed\n" into the payment status "Completed".
+function escapeRawJsonControls(raw:string):{text:string;repaired:boolean}{
+ let out="",inString=false,escaped=false,stringRepaired=false,repaired=false;
+ for(let i=0;i<raw.length;i++){
+  const ch=raw[i];
+  if(!inString){if(ch==='"'){inString=true;stringRepaired=false;}out+=ch;continue;}
+  if(escaped){out+=ch;escaped=false;continue;}
+  if(ch==="\\"){out+=ch;escaped=true;continue;}
+  if(ch==='"'){
+   if(stringRepaired&&/^\s*:/.test(raw.slice(i+1)))throw new V2Error("V2_INVALID_GATEWAY_JSON",502);
+   out+=ch;inString=false;continue;
+  }
+  if(ch.charCodeAt(0)<32){out+="\\u"+ch.charCodeAt(0).toString(16).padStart(4,"0");stringRepaired=true;repaired=true;continue;}
+  out+=ch;
+ }
+ return {text:out,repaired};
+}
+// A malformed body cannot be reliably field-redacted. Preserve only syntax
+// and escaped control-code positions from the first 200 characters; mask
+// ALL substrings (including names, unknown fields and unquoted literals).
+function malformedResponsePreview(raw:string){
+ let preview="",quoted=false,escaped=false,masked=false;
+ const mask=()=>{if(!masked)preview+="[REDACTED]";masked=true;};
+ for(const ch of raw.slice(0,200)){
+  if(ch.charCodeAt(0)<32){preview+="\\u"+ch.charCodeAt(0).toString(16).padStart(4,"0");masked=false;escaped=false;continue;}
+  if(quoted){
+   if(escaped){mask();escaped=false;continue;}
+   if(ch==="\\"){mask();escaped=true;continue;}
+   if(ch==='"'){preview+=ch;quoted=false;masked=false;continue;}
+   mask();continue;
+  }
+  if(ch==='"'){preview+=ch;quoted=true;masked=false;continue;}
+  if("{}[],: ".includes(ch)){preview+=ch;masked=false;continue;}
+  mask();
+ }
+ return {prefix:preview,sourceChars:Math.min(raw.length,200),truncated:raw.length>200};
+}
+function parseGatewayResponse(raw:string,allowSandboxTokenUnfold:boolean):{data:Record<string,unknown>;normalized:boolean;escapedControls:boolean}{
+ let decoded:unknown,normalized=false,escapedControls=false;
+ try{decoded=JSON.parse(raw);}catch{
+  if(raw.length>65536)throw new V2Error("V2_INVALID_GATEWAY_JSON",502);
+  const fixed=escapeRawJsonControls(raw);
+  if(!fixed.repaired)throw new V2Error("V2_INVALID_GATEWAY_JSON",502);
+  try{decoded=JSON.parse(fixed.text);}catch{throw new V2Error("V2_INVALID_GATEWAY_JSON",502);}
+  escapedControls=true;
+ }
+ if(!decoded||typeof decoded!=="object"||Array.isArray(decoded))throw new V2Error("INVALID_GATEWAY_RESPONSE",502);
+ const data=decoded as Record<string,unknown>;
+ if(allowSandboxTokenUnfold){
+  for(const k of ["id_token","refresh_token"] as const){
+   const value=data[k];if(typeof value!=="string"||!/[\r\n\t]/.test(value))continue;
+   // Only Sandbox auth bearer tokens may have formatting folds removed;
+   // require explicit provider success and a safe, nonempty token grammar.
+   const token=value.replace(/[\r\n\t ]/g,"");
+   if(!token||!/^[A-Za-z0-9._~+/\-]+=*$/.test(token))throw new V2Error("V2_INVALID_TOKEN_FORMAT",502);
+   data[k]=token;normalized=true;
+  }
+  if(normalized&&(!providerOK(data)||String(data.statusCode??data.externalCode??"")!=="0000"))throw new V2Error("V2_INVALID_GATEWAY_JSON",502);
+ }
+ return {data,normalized,escapedControls};
+}
+const usableToken=(value:unknown):value is string=>typeof value==="string"&&/^[\x21-\x7e]+$/.test(value);
 export async function postV2(e:V2Env,tenant:string,op:Operation,payload:Record<string,unknown>,headers:Record<string,string>){
  const c=cfg(e),start=clock(),controller=new AbortController(),timer=setTimeout(()=>controller.abort(),30000);
  let status:number|null=null,evidence:Record<string,unknown>={outcome:"NO_VALID_RESPONSE"};
  const path=op==="query"&&c.mode==="sandbox"&&e.BKASH_V2_QUERY_PATH==="payment/status"?"payment/status":paths[op];
  try{
   const r=await fetch(c.base+"/"+path,{method:"POST",headers:{Accept:"application/json","Content-Type":"application/json",...headers},body:JSON.stringify(payload),redirect:"manual",signal:controller.signal});
-  status=r.status;if(status>=300&&status<400)throw new V2Error("GATEWAY_REDIRECT_REJECTED",502);const d=await r.json() as Record<string,unknown>;
-  if(!d||typeof d!=="object"||Array.isArray(d))throw new V2Error("INVALID_GATEWAY_RESPONSE",502);
-  evidence={...sanitized(d),...(!providerOK(d)?providerError(e,d):{})};
+  status=r.status;if(status>=300&&status<400)throw new V2Error("GATEWAY_REDIRECT_REJECTED",502);
+  const raw=await r.text();
+  let parsed:ReturnType<typeof parseGatewayResponse>;
+  try{parsed=parseGatewayResponse(raw,c.mode==="sandbox"&&(op==="grant"||op==="refresh"));}
+  catch(x){if(!(x instanceof V2Error))throw x;const detail={externalCode:x.code,errorMessageEn:"Gateway returned malformed JSON or an invalid token format (HTTP "+status+")."};evidence={...evidence,...detail,...(x.code==="V2_INVALID_GATEWAY_JSON"||x.code==="INVALID_GATEWAY_RESPONSE"?{malformedResponsePreview:malformedResponsePreview(raw)}:{})};throw new V2Error(x.code,502,detail);}
+  const d=parsed.data;
+  evidence={...sanitized(d),...(parsed.escapedControls?{jsonControlsEscaped:true}:{}),...(parsed.normalized?{responseFormat:"SANDBOX_AUTH_TOKEN_LINEBREAK_NORMALIZED"}:{}),...(!providerOK(d)?providerError(e,d):{})};
   if(!r.ok&&providerOK(d)){const detail={externalCode:"HTTP_"+r.status,errorMessageEn:"Gateway returned HTTP "+r.status};evidence={...evidence,...detail};throw new V2Error("GATEWAY_HTTP_ERROR",502,detail);}
   return d;
  }catch(x){
@@ -97,8 +165,15 @@ async function openToken(e:V2Env,row:TokenRow,scope:string):Promise<Tokens|null>
 }
 // D1 is authoritative: conditional UPDATE reserves BOTH lease and hourly budget
 // before any provider call. No KV eventual-consistency lock, no in-memory lock.
-export async function getV2Token(e:V2Env,tenant:string,observe?:(source:"cached"|"provider")=>void){
- const c=cfg(e),scope=await digest(JSON.stringify([c.mode,c.base,c.username,c.appKey])),start=clock();
+function tokenScope(c:ReturnType<typeof cfg>){return digest(JSON.stringify([c.mode,c.base,c.username,c.appKey]));}
+export async function validCachedV2TokenInfo(e:V2Env){
+ const scope=await tokenScope(cfg(e)),row=await one<TokenRow>(e,"SELECT * FROM bkash_v2_token WHERE scope=?",scope);
+ if(!row||row.expires_at_ms<=clock()||row.call_newer_ms<(e.BKASH_V2_CREDENTIAL_UPDATED_AT_MS??0))return null;
+ const token=await openToken(e,row,scope);
+ return token&&usableToken(token.access)&&row.expires_at_ms>clock()?{expiresAtMs:row.expires_at_ms}:null;
+}
+export async function getV2Token(e:V2Env,tenant:string,observe?:(source:"cached"|"provider",expiresAtMs:number)=>void,purpose:"payment"|"connection"="payment"){
+ const c=cfg(e),scope=await tokenScope(c),start=clock(),minValidity=purpose==="connection"?0:300000;
  await run(e,"INSERT OR IGNORE INTO bkash_v2_token(scope) VALUES(?)",scope);
  // An inactive profile may be edited before its endpoint is provisioned.
  // Invalidate older tokens on first use without resetting either grant budget timestamp.
@@ -107,24 +182,25 @@ export async function getV2Token(e:V2Env,tenant:string,observe?:(source:"cached"
  row=await one<TokenRow>(e,"SELECT * FROM bkash_v2_token WHERE scope=?",scope);}
  if(!row)throw new V2Error("TOKEN_STORE_UNAVAILABLE",503);
  const cached=await openToken(e,row,scope);
- if(cached&&row.expires_at_ms>start+300000&&row.call_newer_ms>=(e.BKASH_V2_CREDENTIAL_UPDATED_AT_MS??0)){observe?.("cached");return cached.access;}
- const lease=crypto.randomUUID(),acquired=await run(e,"UPDATE bkash_v2_token SET lease_id=?,lease_until_ms=?,call_older_ms=call_newer_ms,call_newer_ms=? WHERE scope=? AND lease_until_ms<=? AND call_older_ms<=? AND (expires_at_ms<=? OR ciphertext IS NULL)",lease,start+90000,start,scope,start,start-3600000,start+300000);
+ if(cached&&usableToken(cached.access)&&row.expires_at_ms>clock()+minValidity&&row.call_newer_ms>=(e.BKASH_V2_CREDENTIAL_UPDATED_AT_MS??0)){observe?.("cached",row.expires_at_ms);return cached.access;}
+ const lease=crypto.randomUUID(),acquired=await run(e,"UPDATE bkash_v2_token SET lease_id=?,lease_until_ms=?,call_older_ms=call_newer_ms,call_newer_ms=? WHERE scope=? AND lease_until_ms<=? AND call_older_ms<=? AND (expires_at_ms<=? OR ciphertext IS NULL)",lease,start+90000,start,scope,start,start-3600000,clock()+minValidity);
  if(acquired.meta.changes!==1){
   const latest=await one<TokenRow>(e,"SELECT * FROM bkash_v2_token WHERE scope=?",scope);
-  if(latest&&latest.expires_at_ms>clock()+35000&&latest.call_newer_ms>=(e.BKASH_V2_CREDENTIAL_UPDATED_AT_MS??0)){const token=await openToken(e,latest,scope);if(token){observe?.("cached");return token.access;}}
+  if(latest&&latest.expires_at_ms>clock()+(purpose==="connection"?0:35000)&&latest.call_newer_ms>=(e.BKASH_V2_CREDENTIAL_UPDATED_AT_MS??0)){const token=await openToken(e,latest,scope);if(token&&usableToken(token.access)&&latest.expires_at_ms>clock()){observe?.("cached",latest.expires_at_ms);return token.access;}}
   throw new V2Error("TOKEN_BUSY_OR_RATE_LIMIT",503);
  }
  try{
-  const op=cached?.refresh&&cached.refreshUntil>start?"refresh":"grant";
+  const op=usableToken(cached?.refresh)&&cached!.refreshUntil>start?"refresh":"grant";
   const b:Record<string,unknown>={app_key:c.appKey,app_secret:c.appSecret};if(op==="refresh")b.refresh_token=cached!.refresh;
   const d=await postV2(e,tenant,op,b,{username:c.username,password:c.password});
   const ttl=Number(d.expires_in);
-  if(!providerOK(d)||typeof d.id_token!=="string"||!d.id_token||!Number.isFinite(ttl)||ttl<=60)throw new V2Error("TOKEN_REJECTED",502,providerError(e,d));
-  const next={access:d.id_token,refresh:typeof d.refresh_token==="string"&&d.refresh_token?d.refresh_token:cached?.refresh??null,refreshUntil:typeof d.refresh_token==="string"&&d.refresh_token?start+27*86400000:cached?.refreshUntil??0};
+  if(!providerOK(d)||!usableToken(d.id_token)||!Number.isFinite(ttl)||ttl<=60)throw new V2Error("TOKEN_REJECTED",502,providerError(e,d));
+  if(d.refresh_token!==undefined&&d.refresh_token!==null&&d.refresh_token!==""&&!usableToken(d.refresh_token))throw new V2Error("V2_INVALID_TOKEN_FORMAT",502);
+  const next={access:d.id_token,refresh:usableToken(d.refresh_token)?d.refresh_token:cached?.refresh??null,refreshUntil:usableToken(d.refresh_token)?start+27*86400000:cached?.refreshUntil??0};
   const iv=crypto.getRandomValues(new Uint8Array(12));
   const cipher=await crypto.subtle.encrypt({name:"AES-GCM",iv,additionalData:encoder.encode(scope)},await tokenKey(e),encoder.encode(JSON.stringify(next)));
   const saved=await run(e,"UPDATE bkash_v2_token SET ciphertext=?,iv=?,expires_at_ms=?,lease_id=NULL,lease_until_ms=0 WHERE scope=? AND lease_id=?",b64(cipher),b64(iv),start+ttl*1000,scope,lease);
-  if(saved.meta.changes!==1)throw new V2Error("TOKEN_LEASE_LOST",503);observe?.("provider");return next.access;
+  if(saved.meta.changes!==1)throw new V2Error("TOKEN_LEASE_LOST",503);observe?.("provider",start+ttl*1000);return next.access;
  }catch(x){await run(e,"UPDATE bkash_v2_token SET lease_id=NULL,lease_until_ms=0 WHERE scope=? AND lease_id=?",scope,lease).catch(()=>{});throw x;}
 }
 export async function gateway(e:V2Env,tenant:string,op:Exclude<Operation,"grant"|"refresh">,payload:Record<string,unknown>){
