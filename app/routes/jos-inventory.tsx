@@ -1,3 +1,4 @@
+import {syncInventoryLocations,transferInventoryStock,assignInventoryDevice} from "../lib/inventory-stock-operations.server";
 import {InventoryLabelScanner} from "../components/InventoryLabelScanner";
 import {InventoryWorkspaceSettingsPanel} from "../components/InventoryWorkspaceSettingsPanel";
 import {inventoryPanelHref,inventoryPanels,inventoryWorkspace,type InventoryPanel} from "../lib/inventory-navigation";
@@ -116,7 +117,7 @@ export async function loader(args:LoaderFunctionArgs){
  }
  return data({panel,canSell,canSetup,pos,catalog,manualRef,featureUnavailable,canVendors,canVendorFinance,canSettings,exclusionOptions,
    policy:panel==="settings"?settings:{flags:settings.flags,rules:settings.rules,categories:settings.categories,units:settings.units},
-   vendorDirectory,selectedVendor,stockVendors,stockVendorLinksUnavailable,vendorSearch,vendorStatus,stockVendorSearch,vendorLedger,vendorLedgerReady},{headers:privateHeaders});
+   vendorDirectory,selectedVendor,stockVendors,stockVendorLinksUnavailable,vendorSearch,vendorStatus,stockVendorSearch,vendorLedger,vendorLedgerReady,stockOperationRefs:panel==="stock"&&canVendors?{transfer:crypto.randomUUID(),assign:crypto.randomUUID()}:null},{headers:privateHeaders});
 }
 
 function workspaceResult(result:Awaited<ReturnType<typeof postPos>|ReturnType<typeof postCatalog>>,panel:Panel,request:Request){
@@ -138,6 +139,11 @@ export async function action(args:ActionFunctionArgs){
  if(panel==="settings"){
    if(!canSettings)throw inventoryUnavailable();
    const form=await request.formData();
+   if(form.get("intent")==="sync-inventory-locations"){
+     if(!settings.flags.inventory)throw inventoryUnavailable();
+     await inventorySetupAccess(env);
+     return data({locationSync:await syncInventoryLocations(env.DB,tenant,session.staffId)},{headers:privateHeaders});
+   }
    const options=form.get("intent")==="inventory-exclusions-save"?await inventoryExclusionOptions(env):null;
    await saveInventoryWorkspaceSettings(env.DB,tenant,session.staffId,form,options?{branchIds:options.branches.map(b=>b.id),itemIds:options.items.map(i=>i.id)}:undefined);
    return data({settingsSaved:true},{headers:privateHeaders});
@@ -169,6 +175,15 @@ export async function action(args:ActionFunctionArgs){
  if(panel==="catalog")return workspaceResult(await postCatalog(args),panel,request);
  if(Number(request.headers.get("content-length")||0)>262144)throw new Response("Inventory request exceeds the upload limit",{status:413,headers:privateHeaders});
  const form=await request.clone().formData(),intent=form.get("intent");
+ if(panel==="stock"&&(intent==="transfer-stock"||intent==="assign-device")){
+   if(!canVendors||!hasPermission(session,"inventory.manage"))throw inventoryUnavailable();
+   await inventorySetupAccess(env);
+   const scope={env,tenant,actor:session.staffId,policy:settings};
+   try{
+     const created=intent==="transfer-stock"?await transferInventoryStock(env.DB,scope,form):await assignInventoryDevice(env.DB,scope,form);
+     return data({stockOperationMessage:created?(intent==="transfer-stock"?"Stock transferred.":"Device assigned to client."):"Already recorded; no duplicate stock movement."},{headers:privateHeaders});
+   }catch(error){if(error instanceof Response&&[400,404,409].includes(error.status))return data({stockOperationMessage:await error.text()||"Operation unavailable"},{status:error.status,headers:privateHeaders});throw error;}
+ }
  if(panel==="stock"&&intent==="create-manual-product"){
    if(!hasPermission(session,"inventory.manage"))throw new Response("Inventory management permission required",{status:403,headers:privateHeaders});
    const tenant=await installationTenant(env);
@@ -196,7 +211,7 @@ function csvCell(value: string | number): string {
 export default function JosInventory() {
   const {t}=useUiLanguage();
   const {panel,canSell,canSetup,pos,catalog,manualRef,featureUnavailable,canVendors,canVendorFinance,policy,canSettings,exclusionOptions,
-    vendorDirectory,selectedVendor,stockVendors,stockVendorLinksUnavailable,vendorSearch,vendorStatus,stockVendorSearch,vendorLedger,vendorLedgerReady}=useLoaderData<typeof loader>();
+    vendorDirectory,selectedVendor,stockVendors,stockVendorLinksUnavailable,vendorSearch,vendorStatus,stockVendorSearch,vendorLedger,vendorLedgerReady,stockOperationRefs}=useLoaderData<typeof loader>();
   const feedback=useActionData<typeof action>();
   const posFeedback=feedback&&"error" in feedback?feedback:undefined;
   const catalogFeedback=feedback&&("products" in feedback||"categories" in feedback)?feedback:undefined;
@@ -246,7 +261,7 @@ export default function JosInventory() {
       .catch(err => { if (!controller.signal.aborted) { setSerials([]); setSerialError(err instanceof Error ? err.message : "Serial registry unavailable"); } })
       .finally(()=>{if(!controller.signal.aborted)setSerialLoading(false);});
     return () => controller.abort();
-  }, [branch,panel,receiptId,policy.flags.serialTracking]);
+  }, [branch,panel,receiptId,policy.flags.serialTracking,stockOperationRefs?.transfer]);
   const visibleItems = items.filter(i => (!categoryFilter||i.category===categoryFilter)&&(!lowOnly || i.quantity - i.reserved_quantity <= (policy.rules.lowStockThreshold||i.min_quantity)) && (!search.trim() || [i.name, i.sku || "", i.category].some(v => v.toLowerCase().includes(search.trim().toLowerCase()))));
   function exportCsv() {
     const rows = [
@@ -270,7 +285,14 @@ export default function JosInventory() {
         (id==="pos"?canSell&&policy.flags.pos:id==="catalog"?canSetup:id==="vendors"?canVendors:true)).map(({id,label})=>
        <Link key={id} to={panelUrl(id)} aria-current={panel===id?"page":undefined} className="rounded-lg border px-3 py-2 aria-[current=page]:font-bold">{t(label)}</Link>)}
     </nav>
-    {panel==="settings"&&canSettings&&"revision" in policy&&<InventoryWorkspaceSettingsPanel settings={policy} action={panelUrl("settings")} exclusionOptions={exclusionOptions}/>}
+    {panel==="settings"&&canSettings&&"revision" in policy&&<>
+      {policy.flags.inventory&&<section className="support-workspace" data-section-key="inventory-location-sync">
+       <h2>{t("Branch / POP / Reseller locations")}</h2><p>{t("Sync existing active ERP locations and new branches or POPs into Inventory without changing their stock or access grants.")}</p>
+       <Form method="post" action={panelUrl("settings")}><button name="intent" value="sync-inventory-locations">{t("Sync inventory locations")}</button></Form>
+       {feedback&&"locationSync" in feedback&&<p role="status">{t("Locations synced.")} {feedback.locationSync}</p>}
+      </section>}
+      <InventoryWorkspaceSettingsPanel settings={policy} action={panelUrl("settings")} exclusionOptions={exclusionOptions}/>
+    </>}
     {feedback&&"settingsSaved" in feedback&&<p role="status">{t("Inventory settings saved.")}</p>}
     {featureUnavailable&&<p role="status">{t("This section requires the existing Inventory setup and license.")}</p>}
     {panel==="pos"&&pos&&<InventoryPosView key="sale" d={pos} result={posFeedback} workspacePolicy={policy} mode="sale" workspace={panelUrl("pos")}/>}
@@ -279,6 +301,21 @@ export default function JosInventory() {
       ledger={vendorLedger} ledgerReady={vendorLedgerReady} canFinance={canVendorFinance} showLedger={policy.flags.vendorLinks}
       message={feedback&&"vendorMessage" in feedback?feedback.vendorMessage:undefined}/>}
     {panel==="stock"&&<>
+      {stockOperationRefs&&pos&&!pos.selected&&!!pos.branches?.length&&!!pos.items?.length&&(policy.flags.stockTransfer||policy.flags.serialTracking&&policy.flags.subscriberDeviceLink)&&
+       <section className="support-workspace" data-section-key="inventory-stock-operations">
+        <h2>{t("Stock transfer & client device assignment")}</h2>
+        {feedback&&"stockOperationMessage" in feedback&&<p role="status">{t(feedback.stockOperationMessage)}</p>}
+        {([{kind:"transfer-stock",ref:stockOperationRefs.transfer,title:"Transfer stock",enabled:policy.flags.stockTransfer},{kind:"assign-device",ref:stockOperationRefs.assign,title:"Assign serialized device",enabled:policy.flags.serialTracking&&policy.flags.subscriberDeviceLink}] as const).filter(op=>op.enabled).map(op=>
+          <Form key={op.ref} method="post" action={panelUrl("stock")} className="expired-grid">
+           <h3>{t(op.title)}</h3><input type="hidden" name="ref" value={op.ref}/>
+           <label>{t("From inventory location")}<select name="from" required defaultValue=""><option value="">{t("Choose location")}</option>{pos.branches.map(b=><option key={b.id} value={b.id}>{b.name}</option>)}</select></label>
+           {op.kind==="transfer-stock"?<><label>{t("Destination POP / Reseller / Branch")}<select name="to" required defaultValue=""><option value="">{t("Choose location")}</option>{pos.branches.map(b=><option key={b.id} value={b.id}>{b.name}</option>)}</select></label><label>{t("Quantity")}<input name="quantity" type="number" defaultValue="1" min=".001" max="1000000" step=".001" required/></label></>:<label>{t("Customer Code")}<input name="customer_code" maxLength={100} required/></label>}
+           <label>{t("Product")}<select name="item" required defaultValue=""><option value="">{t("Select product")}</option>{pos.items.map(i=><option value={i.id} key={i.id}>{i.name}{i.sku?" · "+i.sku:""}</option>)}</select></label>
+           {policy.flags.serialTracking?<label>{t("Serial Number")}<input name="serial" maxLength={100} required={op.kind==="assign-device"}/></label>:<input type="hidden" name="serial" value=""/>}
+           <label><input type="checkbox" name="confirm" value="1" required/> {t(op.kind==="transfer-stock"?"Confirm immediate stock transfer":"Confirm device assignment (no payment or network change)")}</label>
+           <button name="intent" value={op.kind}>{t(op.title)}</button>
+          </Form>)}
+       </section>}
       {manualRef&&pos&&pos.branches.length>0&&<section className="rounded-xl border p-4 expired-editor">
         <h2 className="font-bold">{t("Create a product")}</h2>
         {feedback&&"productCreated" in feedback&&<p role="status">{t(feedback.productCreated?"Product created. Use Stock purchase to add units and serials.":"This submission is already recorded.")}</p>}

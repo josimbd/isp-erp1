@@ -16,11 +16,11 @@ const load=(path,dependencies)=>{
  return exports;
 };
 let calls=[],vendorQueries=[],vendorLinks=true;
-const flags={inventory:true,pos:true,walkIn:true,vendorLinks:true,serialTracking:true,requireSerial:false,requireMac:false,ispOnly:false,industryCatalog:true,cameraScan:false,photoAutofill:false};
+const flags={inventory:true,pos:true,walkIn:true,vendorLinks:true,serialTracking:true,requireSerial:false,requireMac:false,ispOnly:false,industryCatalog:true,cameraScan:false,photoAutofill:false,stockTransfer:true,subscriberDeviceLink:true};
 const settings={revision:0,flags,rules:{warrantyMonths:0,lowStockThreshold:0,receiptFooter:''},categories:[],units:[],hiddenBranchIds:[],hiddenItemIds:[]};
 const policyFixture={inventoryPolicy:async env=>({tenant:env.tenant??'a',settings}),inventoryUnavailable:()=>new Response(null,{status:404}),inventoryItemAllowed:(_settings,item)=>!settings.hiddenItemIds.includes(item.id),inventorySerialRequirement:()=>false,inventoryOpeningRequiresStockIn:()=>false,inventoryProjectionPolicy:()=>({sql:' AND i.id NOT IN (SELECT value FROM json_each(?))',bindings:[JSON.stringify(settings.hiddenItemIds)]}),inventoryExclusionOptions:async()=>({branches:[],items:[]}),blockedByInventoryPolicy:()=>new Response(null,{status:409})};
 const nav=load('app/lib/inventory-navigation.ts',{});
-const policyMocks={'../lib/inventory-usage-policy.server':policyFixture,'../lib/inventory-navigation':nav,'../lib/inventory-workspace-settings.server':{inventoryWorkspaceSettingsAccess:async(env,actor)=>env.global&&actor.permissions.includes('inventory.manage')},'../components/InventoryWorkspaceSettingsPanel':{},'../components/InventoryLabelScanner':{InventoryLabelScanner:()=>null},'../lib/device-barcode':{},'../lib/customer-branch-scope.server':{}};
+const policyMocks={'../lib/inventory-stock-operations.server':{},'../lib/inventory-usage-policy.server':policyFixture,'../lib/inventory-navigation':nav,'../lib/inventory-workspace-settings.server':{inventoryWorkspaceSettingsAccess:async(env,actor)=>env.global&&actor.permissions.includes('inventory.manage')},'../components/InventoryWorkspaceSettingsPanel':{},'../components/InventoryLabelScanner':{InventoryLabelScanner:()=>null},'../lib/device-barcode':{},'../lib/customer-branch-scope.server':{}};
 
 const testActor={staffId:17,permissions:['inventory.view','inventory.manage','inventory.pos.manage']};
 const auth={getStaffSession:async env=>env.user,hasPermission:(user,permission)=>user.permissions.includes(permission),isSameOrigin:request=>request.headers.get('Origin')===new URL(request.url).origin};
@@ -185,7 +185,7 @@ stockDb.exec(`CREATE TABLE inventory_items(id INTEGER PRIMARY KEY,name TEXT,cate
  INSERT INTO inventory_items(id,name,category,unit,unit_price) VALUES(1,'Fixture ONU','Device','Unit',10);
  CREATE TABLE staff(id INTEGER PRIMARY KEY); INSERT INTO staff VALUES(17);
  CREATE TABLE staff_branch_scopes(staff_id INTEGER);
- CREATE TABLE customers(id INTEGER PRIMARY KEY);
+ CREATE TABLE customers(id INTEGER PRIMARY KEY,name TEXT,archived_at TEXT); INSERT INTO customers VALUES(29,'Test subscriber',NULL);
  CREATE TABLE erp_audit_logs(id INTEGER PRIMARY KEY,actor_staff_id INTEGER,action TEXT,module TEXT,entity_type TEXT,entity_id TEXT,after_json TEXT);
  CREATE TABLE finance_ledger_entries(id INTEGER PRIMARY KEY,direction TEXT,amount REAL,currency TEXT,entry_type TEXT,reference_type TEXT,reference_id TEXT,created_at TEXT,
  UNIQUE(reference_type,reference_id,direction));
@@ -259,6 +259,20 @@ assert.equal(count('jos_inventory_serial_units'),2);
 assert.equal(count('jos_inventory_stock_ledger'),2);
 assert.equal(count('inv_vendor_purchase_links'),1);
 assert.equal(stockDb.prepare('SELECT vendor_id FROM inv_vendor_purchase_links').get().vendor_id,activeId);
+
+testActor.permissions.push('customers.view');
+const saleRef='33333333-3333-4333-8333-333333333333';
+const sale=()=>realPos.action({
+ context:{cloudflare:{env:{user:{...testActor,role:'admin'},DB:stockAdapter}}},
+ request:new Request('https://erp.test/modules/inventory?tab=pos',{
+ method:'POST',headers:{Origin:'https://erp.test'},
+ body:new URLSearchParams({ref:saleRef,kind:'sale',branch:'2',subscriber_id:'29',item:'1',qty:'1',price:'10',serial:'MANUAL-ONU',mac:''})})
+});
+assert.equal((await sale()).status,302);
+assert.equal(stockDb.prepare("SELECT client_id FROM jos_inventory_serial_units WHERE serial_number='MANUAL-ONU'").get().client_id,29);
+assert.equal((await sale()).status,302);
+assert.equal(stockDb.prepare("SELECT count(*) n FROM jos_inventory_audit WHERE action='pos_client_assignment'").get().n,1);
+console.log('PASS serial POS sale links selected ISP subscriber and duplicate receipt does not reassign.');
 console.log('Stock-In POS action: absent schema fail-closed, manual purchase, active vendor linking, tenant/status isolation and receipt retry passed');
 
 PurchaseView=realPos.InventoryPosView;

@@ -5,7 +5,7 @@ import type {InventoryWorkspaceSettings} from "../lib/inventory-workspace-settin
 const featureLabels={
  inventory:"Inventory & POS",pos:"Fast POS",walkIn:"Walk-in sales",
  vendorLinks:"Vendor-linked purchases",serialTracking:"Serial / MAC tracking",requireSerial:"Require serial for applicable equipment",
- requireMac:"Require MAC for applicable equipment",ispOnly:"ISP-only inventory",industryCatalog:"Industry Catalog",cameraScan:"Camera scan",photoAutofill:"Photo autofill",
+ requireMac:"Require MAC for applicable equipment",ispOnly:"ISP-only inventory",industryCatalog:"Industry Catalog",cameraScan:"Camera scan",photoAutofill:"Photo autofill",stockTransfer:"Stock transfers",subscriberDeviceLink:"Client device assignment",
 } as const;
 
 export function InventoryWorkspaceSettingsPanel({settings,action,exclusionOptions}:{settings:InventoryWorkspaceSettings;action:string;exclusionOptions?:{branches:{id:number;name:string}[];items:{id:number;name:string}[]}}){

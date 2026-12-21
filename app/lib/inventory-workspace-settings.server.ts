@@ -3,7 +3,7 @@ import {inventoryGlobalAccess} from "./inventory-workspace-scope.server";
 import {cleanField} from "./enterprise-inventory.server";
 import {installationTenant} from "./installation-identity.server";
 
-const standardFlags={inventory:true,pos:true,walkIn:true,vendorLinks:true,serialTracking:true,requireSerial:false,requireMac:false,ispOnly:false,industryCatalog:true,cameraScan:false,photoAutofill:false};
+const standardFlags={inventory:true,pos:true,walkIn:true,vendorLinks:true,serialTracking:true,requireSerial:false,requireMac:false,ispOnly:false,industryCatalog:true,cameraScan:false,photoAutofill:false,stockTransfer:true,subscriberDeviceLink:true};
 type Flags=typeof standardFlags;
 type Unit={id:string;name:string;active:boolean};
 type Category=Unit&{isp:boolean;serialized:boolean};
@@ -27,7 +27,10 @@ function validSettings(settings:Policy){
 }
 function parse(value:string|null){
  if(value===null)return defaults();
- try{const settings=JSON.parse(value) as Policy;if(validSettings(settings))return settings;}
+ try{const settings=JSON.parse(value) as Policy;
+  // Only newly introduced flags have defaults on previously saved settings.
+  if(settings?.flags){if(settings.flags.stockTransfer===undefined)settings.flags.stockTransfer=true;if(settings.flags.subscriberDeviceLink===undefined)settings.flags.subscriberDeviceLink=true;}
+  if(validSettings(settings))return settings;}
  catch{/* invalid stored configuration fails closed */}
  throw new Response("Inventory settings unavailable",{status:503});
 }

@@ -223,17 +223,18 @@ assert.match(html,/<a\b[^>]*href="\/billing\/list"[^>]*>Billing List<\/a>/);
 for(const target of ["/settings/list-layout/clients","/settings/list-layout/billing"]){
   assert.equal(hrefs.filter(h=>h===target).length,1);
 }
-assert.equal(hrefs.filter((h) => h === destinations[route].path).length, 1);
+assert.equal(hrefs.filter((h) => h === destinations.payments.path).length, 1);
+assert.equal(hrefs.filter((h) => h === destinations[route].path).length, 0);
 assert.equal(html.split('data-menu-key="nav0.11"').length-1,1);
 assert.equal(html.includes('data-menu-key="nav0.4.settings"'),false,"Network has no Settings subgroup");
 const settings=defaults.find(n=>n.routeKey==="modules-settings");
 assert.deepEqual(settings.children.filter(n=>["network-collector","network-collector-ubuntu"].includes(n.routeKey)).map(n=>n.label.en),["Collector","Vendor MIB"]);
 assert.equal(hrefs.filter((href) => href === "/reports/btrc-dis").length, 1);
 const settingsPage = renderToStaticMarkup(
-  React.createElement(MemoryRouter, { initialEntries: ["/settings/payments"] },
+  React.createElement(MemoryRouter, { initialEntries: ["/payments"] },
     React.createElement(PublishedMenu, { items: defaults, lang: "en" })),
 );
-assert.match(settingsPage, /<details[^>]* open=""[^>]*><summary[^>]*>[^<]*(?:<span[^>]*>[^<]*<\/span>)Settings<\/summary>/);
+assert.match(settingsPage, /<a[^>]*aria-current="page"[^>]*href="\/payments"/);
 assert.doesNotMatch(settingsPage, /<summary[^>]*>(?:(?!<\/summary>)[\s\S])*?<a\b/);
 for (const [path,groupName] of [["/staff-permissions","Settings"],["/modules/reports","Report"]]) {
   const markup=renderToStaticMarkup(React.createElement(MemoryRouter,{initialEntries:[path]},React.createElement(PublishedMenu,{items:defaults,lang:"en"})));
@@ -498,23 +499,23 @@ async function main() {
         actor,
         s,
         (p) =>
-          p === destinations[route].path
+          p === destinations.payments.path
             ? "payments.settlement.view"
             : "settings.manage",
         controls,
       );
     const off = await project(await sidebarPublication(a));
     assert.ok(
-      !menuNodes(off.navigation.items).some((n) => n.routeKey === route),
+      !menuNodes(off.navigation.items).some((n) => n.routeKey === "payments"),
     );
     const on = await project(oneA);
     assert.equal(
-      menuNodes(on.navigation.items).filter((n) => n.routeKey === route).length,
+      menuNodes(on.navigation.items).filter((n) => n.routeKey === "payments").length,
       1,
     );
     const locked = await project(oneA, { "menu.nav0.11.14": "locked" });
     assert.ok(
-      !menuNodes(locked.navigation.items).some((n) => n.routeKey === route),
+      !menuNodes(locked.navigation.items).some((n) => n.routeKey === "payments"),
     );
   }
   await request(a, "restore", layout, 2, 0, { restore: 1 });
@@ -536,7 +537,7 @@ async function main() {
     () => "payments.settlement.view",
   );
   assert.ok(
-    !menuNodes(blocked.navigation.items).some((n) => n.routeKey === route),
+    !menuNodes(blocked.navigation.items).some((n) => n.routeKey === "payments"),
   );
   console.log(
     "PASS sidebar seed, rendered links, organizer choices, subgroup merge, OFF/ON and retired-key RBAC across four roles, isolated drafts, publication, cache and restore.",

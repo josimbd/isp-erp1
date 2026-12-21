@@ -6,6 +6,30 @@ export function inventoryDetector(){
  const Detector=(globalThis as typeof globalThis&{BarcodeDetector?:new()=>{detect:(source:ImageBitmapSource)=>Promise<ScanResult[]>}}).BarcodeDetector;
  return Detector?new Detector():null;
 }
+/** Native scanner where available; a bundled, lazy-loaded ZXing decoder
+ * handles mobile browsers that do not expose BarcodeDetector. Frames stay
+ * entirely on the device. Do not request the camera until the user taps Start. */
+export async function inventoryScanner(){
+ let native:ReturnType<typeof inventoryDetector>=null;
+ try{native=inventoryDetector();}catch{/* unsupported native implementation */}
+ if(native)return {detect:(source:HTMLVideoElement|HTMLCanvasElement)=>native!.detect(source)};
+ const z=await import("@zxing/library");
+ const decoder=new z.MultiFormatReader();
+ decoder.setHints(new Map([[z.DecodeHintType.POSSIBLE_FORMATS,[z.BarcodeFormat.QR_CODE,z.BarcodeFormat.CODE_128,z.BarcodeFormat.CODE_39,z.BarcodeFormat.EAN_13,z.BarcodeFormat.EAN_8,z.BarcodeFormat.UPC_A,z.BarcodeFormat.UPC_E,z.BarcodeFormat.DATA_MATRIX,z.BarcodeFormat.ITF]]]));
+ const canvas=document.createElement("canvas"),ctx=canvas.getContext("2d",{willReadFrequently:true});
+ if(!ctx)throw Error("Barcode decoder unavailable");
+ return {async detect(source:HTMLVideoElement|HTMLCanvasElement):Promise<ScanResult[]>{
+   const w="videoWidth" in source?source.videoWidth:source.width,h="videoHeight" in source?source.videoHeight:source.height;
+   if(!w||!h)return [];
+   const scale=Math.min(1,1280/Math.max(w,h));
+   canvas.width=Math.max(1,Math.round(w*scale));canvas.height=Math.max(1,Math.round(h*scale));
+   ctx.drawImage(source,0,0,canvas.width,canvas.height);
+   const rgba=ctx.getImageData(0,0,canvas.width,canvas.height).data,gray=new Uint8ClampedArray(canvas.width*canvas.height);
+   for(let i=0,j=0;j<gray.length;i+=4,j++)gray[j]=(rgba[i]+2*rgba[i+1]+rgba[i+2])>>2;
+   try{return [{rawValue:decoder.decodeWithState(new z.BinaryBitmap(new z.HybridBinarizer(new z.RGBLuminanceSource(gray,canvas.width,canvas.height)))).getText()}];}
+   catch{return [];}
+ }};
+}
 export function parseInventoryLabel(raw:string,confidence=100):InventoryLabel{
  if(!Number.isFinite(confidence)||confidence<70||raw.length>4096)return {};
  const seen=new Map<"serial"|"mac"|"model",Set<string>>();
@@ -34,7 +58,7 @@ export async function readInventorySticker(file:File,signal:AbortSignal):Promise
    ctx.drawImage(bitmap,0,0,canvas.width,canvas.height);
    let decoded:InventoryLabel={};
    try{
-     const result=await inventoryDetector()?.detect(canvas);
+     const result=await (await inventoryScanner()).detect(canvas);
      if(result?.length===1&&result[0].rawValue.length<=280)decoded={...parseInventoryLabel(result[0].rawValue),code:result[0].rawValue};
    }catch{/* Text OCR remains available independently. */}
    if(signal.aborted)return {};

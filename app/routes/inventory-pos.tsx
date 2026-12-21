@@ -159,8 +159,19 @@ export async function action({request,context}:ActionFunctionArgs){
  const subscriberAudit=subscriber?[env.DB.prepare(`INSERT INTO inv_audit_logs(id,tenant_id,user_id,action,entity_type,entity_id)
    SELECT ?,?,?,'post','pos_isp_subscriber',CAST(d.id AS TEXT)||':'||? FROM inventory_pos_documents d WHERE d.tenant_id=? AND d.ref=?`)
    .bind(crypto.randomUUID(),tenant,actor.staffId,String(subscriber.id),tenant,ref)]:[];
+ // A serialized POS sale to an explicitly selected subscriber is also a
+ // stock assignment. Never create or modify the customer's live network device.
+ const subscriberDevices=subscriber&&settings.flags.serialTracking&&settings.flags.subscriberDeviceLink
+  ?lines.flatMap(l=>l.serial?[
+    env.DB.prepare(`UPDATE jos_inventory_serial_units SET client_id=?,updated_at=CURRENT_TIMESTAMP
+      WHERE inventory_item_id=? AND branch_id=? AND serial_number=? AND status='sold' AND client_id IS NULL
+      AND EXISTS(SELECT 1 FROM customers WHERE id=? AND archived_at IS NULL)`).bind(subscriber.id,l.item,branch,l.serial,subscriber.id),
+    env.DB.prepare(`INSERT INTO jos_inventory_audit(actor_staff_id,branch_id,action,entity_type,entity_id,details_json)
+      VALUES(?,?,'pos_client_assignment','inventory_serial',CASE WHEN changes()=1 THEN (SELECT CAST(id AS TEXT) FROM jos_inventory_serial_units WHERE inventory_item_id=? AND branch_id=? AND serial_number=? AND client_id=?) ELSE NULL END,?)`)
+      .bind(actor.staffId,branch,l.item,branch,l.serial,subscriber.id,JSON.stringify({customerId:subscriber.id,reference:ref}))
+  ]:[]):[];
  const vendorLink=vendor?[vendorPurchaseLinkStatement(env.DB,{tenant,vendorId:vendor.id,purchaseRef:ref,branch})]:[];
- try{await env.DB.batch([header,...entries,...defaultWarranty,...association,...details,...subscriberAudit,...vendorLink])}catch(e){
+ try{await env.DB.batch([header,...entries,...defaultWarranty,...association,...details,...subscriberAudit,...subscriberDevices,...vendorLink])}catch(e){
   const previous=await env.DB.prepare("SELECT id,digest FROM inventory_pos_documents WHERE tenant_id=? AND ref=? AND branch_id=? AND actor_id=?").bind(tenant,ref,branch,actor.staffId).first<{id:number;digest:string}>();
   if(previous?.digest===digest)return redirect("/inventory/pos?invoice="+previous.id);
   if(vendor&&/no such table:\s*(?:main\.)?inv_vendor_purchase_links\b/i.test(String(e)))
