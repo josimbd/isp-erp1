@@ -70,6 +70,7 @@ export async function startNagad(e:Env,customer:number,invoice:number,clientIPv4
  // automatically creates a second charge. Existing open provider attempts block.
  const reserved=await e.DB.prepare("INSERT INTO payment_checkout_attempts(internal_order_id,merchant_account_id,gateway,customer_id,invoice_id,amount_minor,currency,environment,status) SELECT ?,?,'nagad',i.customer_id,i.id,?,'BDT','live','draft' FROM invoices i WHERE i.id=? AND i.customer_id=? AND i.archived_at IS NULL AND i.status IN('unpaid','partial','overdue') AND ROUND((i.amount-COALESCE((SELECT SUM(p.amount+COALESCE(p.discount_amount,0)) FROM payments p WHERE p.invoice_id=i.id AND p.payment_status='completed'),0))*100)=? AND NOT EXISTS(SELECT 1 FROM payments p WHERE p.invoice_id=i.id AND p.payment_status='pending') AND NOT EXISTS(SELECT 1 FROM payment_checkout_attempts a WHERE a.invoice_id=i.id AND a.environment='live' AND a.status IN('draft','initiated','pending','verified','review'))").bind(id,row.id,due,invoice,customer,due).run();
  if(reserved.meta.changes!==1)return error("NAGAD_EXISTING_PAYMENT_OR_DUE_CHANGED");
+ let completeSent=false;
  try{
   const initialized=await nagadInitialize(c,clientIPv4,id);
   const detail:Detail={merchantId:c.merchantId,paymentReferenceId:initialized.paymentReferenceId,credentialDigest:await merchantDigest(row),clientIPv4,nonce:callbackNonce};
@@ -77,12 +78,13 @@ export async function startNagad(e:Env,customer:number,invoice:number,clientIPv4
    e.DB.prepare("INSERT INTO settings(key,value,updated_at) VALUES(?,?,datetime('now'))").bind(key,JSON.stringify(detail)),
    e.DB.prepare("UPDATE payment_checkout_attempts SET status='pending',updated_at=datetime('now') WHERE internal_order_id=? AND status='draft'").bind(id)
   ]);
+  completeSent=true;
   const checkoutUrl=await nagadComplete(c,clientIPv4,id,due,initialized,origin+"/api/payments/nagad/callback/"+callbackNonce);
   await e.DB.prepare("UPDATE payment_checkout_attempts SET status='initiated',updated_at=datetime('now') WHERE internal_order_id=? AND status='pending'").bind(id).run();
   return checkoutUrl;
  }catch(error){
-  // A timeout at either step can leave a remote order; retain for review.
-  await e.DB.prepare("UPDATE payment_checkout_attempts SET status='review',updated_at=datetime('now') WHERE internal_order_id=? AND status IN('draft','pending','initiated')").bind(id).run().catch(()=>{});
+  // Initialize alone cannot collect money. Once Place Order is sent, an uncertain result remains reserved.
+  await e.DB.prepare("UPDATE payment_checkout_attempts SET status=?,updated_at=datetime('now') WHERE internal_order_id=? AND status IN('draft','pending','initiated')").bind(completeSent?"review":"failed",id).run().catch(()=>{});
   throw error;
  }
 }
@@ -101,7 +103,16 @@ export async function finishNagad(e:Env,callback:URL,providedNonce:string){
  if(await merchantDigest(row)!==detail.credentialDigest||c.merchantId!==detail.merchantId)return error("NAGAD_MERCHANT_CHANGED_REVIEW");
  // The callback status is never evidence of payment. Only the independent
  // HTTPS verify endpoint can promote a live attempt.
- const result=await nagadVerify(c,detail.clientIPv4,{orderId:id,paymentReferenceId:detail.paymentReferenceId,amountMinor:order.amount_minor});
+ let result:Awaited<ReturnType<typeof nagadVerify>>;
+ try{result=await nagadVerify(c,detail.clientIPv4,{orderId:id,paymentReferenceId:detail.paymentReferenceId,amountMinor:order.amount_minor});}
+ catch(err){
+  // Only a matching HTTPS Verify response proving Cancelled/Aborted may
+  // release an unverified attempt. Never downgrade a verified or settled one.
+  if(err instanceof NagadError&&["NAGAD_PAYMENT_TERMINAL_Cancelled","NAGAD_PAYMENT_TERMINAL_Aborted"].includes(err.code)){
+   await e.DB.prepare("UPDATE payment_checkout_attempts SET status='cancelled',updated_at=datetime('now') WHERE id=? AND status IN('pending','initiated','review') AND provider_transaction_id IS NULL").bind(order.id).run();
+  }
+  throw err;
+ }
  if(order.provider_transaction_id&&order.provider_transaction_id!==result.transactionId)return error("NAGAD_TRANSACTION_MISMATCH");
  if(!await suiteChannelAllowed(e,order.customer_id,"checkout"))return error("NAGAD_SCOPE_DISABLED");
  const changed=await e.DB.prepare("UPDATE payment_checkout_attempts SET status='verified',provider_transaction_id=?,verified_at=datetime('now'),updated_at=datetime('now') WHERE id=? AND status IN('pending','initiated','review','verified') AND (provider_transaction_id IS NULL OR provider_transaction_id=?)").bind(result.transactionId,order.id,result.transactionId).run();
