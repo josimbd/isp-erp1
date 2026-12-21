@@ -267,14 +267,14 @@
 .quick-collect-content .invoice-month-open{background:var(--receive-paper);color:var(--receive-link);border-color:transparent}
 .quick-collect-content .quick-collect-sticky button:not(.quick-collect-secondary){background:var(--receive-purple);border-color:var(--receive-purple)}
 
-/* The modal header uses the same live brand token as the staff shell. */
+/* Keep the Bill Receive accent and its contrasting text together in both themes. */
 .j-shell[data-theme] .quick-collect-content>header {
- background:var(--color-primary,var(--jos-action))!important;
- color:var(--color-on-primary,var(--jos-action-text))!important;
+ background:var(--receive-purple)!important;
+ color:var(--receive-on-accent)!important;
  border-bottom:0;
 }
 .j-shell[data-theme] .quick-collect-content>header :is(h2,small,.quick-collect-close) {
- color:var(--color-on-primary,var(--jos-action-text))!important;
+ color:var(--receive-on-accent)!important;
 }
 .j-shell[data-theme] .quick-collect-content>header .quick-collect-close {
  background:transparent!important;border-color:currentColor;

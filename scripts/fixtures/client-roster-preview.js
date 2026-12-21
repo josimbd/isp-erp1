@@ -300,10 +300,36 @@ window.fetch=async(url,options={})=>{
   const id=Number(u.searchParams.get('customer_id')),r=rows.find(x=>x.id===id);
   return Response.json({success:true,customer_id:id,optical_state:'fresh',optical:{olt_name:'Fixture OLT',pon_port_key:'0/1',onu_key:'4',serial_number:'FIXTURE-ONU-04',mac_address:'02:00:00:00:00:04',distance_m:1200,rx_power_dbm:-18.4,tx_power_dbm:2.1,status:'online',last_seen_at:new Date().toISOString()},traffic:{download_bps:r?.live_traffic?.download_bps??null,upload_bps:r?.live_traffic?.upload_bps??null,sampled_at:new Date().toISOString(),state:'fresh',history:r?.live_traffic?.rate_history||[]}});
  }
+ if(u.pathname==='/api/payments'&&method==='GET'&&u.searchParams.get('view')==='collection-customers'){
+  const allowed=key=>rootData.sessionPermissions.includes('*')||rootData.sessionPermissions.includes(key);
+  if(!allowed('customers.view')||!(allowed('payments.create')||allowed('payments.unmatched.assign')))
+   return Response.json({success:false},{status:403});
+  const term=(u.searchParams.get('q')||'').trim().slice(0,80).toLowerCase();
+  const data=term.length<2?[]:rows.filter(row=>!row.archived_at&&[row.client_code,row.username,row.name,row.phone,row.mobile_number]
+   .some(value=>String(value||'').toLowerCase().includes(term))).slice(0,12)
+   .map(({id,client_code,name,username,phone,mobile_number,expire_date,package_name})=>({id,client_code,name,username,phone,mobile_number,expire_date,package_name}));
+  return Response.json({success:true,data});
+ }
  if(u.pathname==='/api/payments'&&method==='POST')return Response.json({success:true,receipt_id:'fixture-pending-entry',applied:600,advance:0,due:0},{status:201});
  return Response.json({success:true,data:[],required:false});
 };
-const link=({to,children,end,className,preventScrollReset,...props})=>React.createElement('a',{...props,onClick:event=>{props.onClick?.(event);if(event.currentTarget.closest('.bl-quickbar,[data-connection-card]')&&event.currentTarget.getAttribute('aria-disabled')!=='true'&&!event.metaKey&&!event.ctrlKey&&typeof to==='string'){event.preventDefault();const target=new URL(to,'https://fixture.invalid');setTableQuery(target.searchParams)}},href:typeof to==='string'?to:to.pathname,className:typeof className==='function'?className({isActive:false,isPending:false}):className},children);
+function navigateCollection(to){
+ if(page!=='daily'||typeof to!=='string'||!to.startsWith('/billing/collections?'))return;
+ const next=new URL(to,'https://fixture.invalid').searchParams;
+ for(const flag of ['collection-staff','provider-history','history-dictionary','theme','language'])
+  if(search.has(flag))next.set(flag,search.get(flag));
+ setTableQuery(next);
+}
+const link=({to,children,end,className,preventScrollReset,prefetch,...props})=>React.createElement('a',{...props,onClick:event=>{
+ props.onClick?.(event);
+ if(event.defaultPrevented||event.metaKey||event.ctrlKey||event.shiftKey||event.altKey||event.button!==0||
+    event.currentTarget.getAttribute('aria-disabled')==='true'||typeof to!=='string')return;
+ if(page==='daily'&&event.currentTarget.closest('.collection .tabs')){
+  event.preventDefault();navigateCollection(to);
+ }else if(event.currentTarget.closest('.bl-quickbar,[data-connection-card]')){
+  event.preventDefault();setTableQuery(new URL(to,'https://fixture.invalid').searchParams);
+ }
+},href:typeof to==='string'?to:to.pathname,className:typeof className==='function'?className({isActive:false,isPending:false}):className},children);
 const navLink=({to,children,end,className,...props})=>{
  const href=typeof to==='string'?to:to.pathname,target=new URL(href,'https://fixture.invalid').pathname;
  const active=routePath===target||(!end&&target!=='/'&&routePath.startsWith(target+'/'));
@@ -333,7 +359,7 @@ const Router={
    setTableQuery(params);
   }
  }},children),
- useLoaderData:()=>React.useContext(DataContext),useParams:()=>page==='router-settings'?{module:'mikrotik'}:{},useOutletContext:()=>({dashboardTitle:"Dashboard",roleLabel:"Administrator"}),useActionData:()=>undefined,useRouteLoaderData:()=>rootData,useLocation:()=>routeLocation,useSearchParams:()=>[new URLSearchParams(useTableQuery()),setTableQuery],useNavigate:()=>to=>{if(page==='daily'&&typeof to==='string'&&to.startsWith('/billing/collections')){const next=new URL(to,'https://fixture.invalid').searchParams;for(const flag of ['collection-staff','provider-history','history-dictionary','theme','language'])if(search.has(flag))next.set(flag,search.get(flag));setTableQuery(next)}},useNavigation:()=>({state:'idle'}),useRevalidator:useFixtureRevalidator,useRouteError:()=>null,isRouteErrorResponse:()=>false,
+ useLoaderData:()=>React.useContext(DataContext),useParams:()=>page==='router-settings'?{module:'mikrotik'}:{},useOutletContext:()=>({dashboardTitle:"Dashboard",roleLabel:"Administrator"}),useActionData:()=>undefined,useRouteLoaderData:()=>rootData,useLocation:()=>routeLocation,useSearchParams:()=>[new URLSearchParams(useTableQuery()),setTableQuery],useNavigate:()=>navigateCollection,useNavigation:()=>({state:'idle'}),useRevalidator:useFixtureRevalidator,useRouteError:()=>null,isRouteErrorResponse:()=>false,
  Outlet:()=>{const q=useTableQuery(),{revision}=useFixtureRevalidator();const data=React.useMemo(()=>fixtureRouteData(routeData,q),[q,revision]);return React.createElement(DataContext.Provider,{value:data},React.createElement(Route))},
  Meta:()=>React.createElement('title',null,'JupiterBD — local UI fixture'),Links:()=>React.createElement('style',{'data-fixture-styles':true},styleText),Scripts:()=>null,ScrollRestoration:()=>null,
  useFetcher:()=>{

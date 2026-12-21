@@ -1132,7 +1132,7 @@ async function checkCollectionStaff(page,origin) {
     await control.getByRole('button',{name:'Done',exact:true}).click();
   }
   for(const [label,tab] of tabs){
-    await page.getByRole('button',{name:label,exact:true}).click();
+    await page.locator('.collection .tabs').getByRole('link',{name:label,exact:true}).click();
     await page.waitForURL(url=>url.searchParams.get('tab')===tab);
     assert.deepEqual(await values(form,'received_by'),receivedIds,'Switching tabs retains all three receivers, including unapplied edits');
     assert.deepEqual(await values(form,'approved_by'),['21']);
@@ -1145,7 +1145,7 @@ async function checkCollectionStaff(page,origin) {
     await page.reload();
     assert.deepEqual(await values(form,'received_by'),receivedIds,'Copied GET URL restores every staff ID');
   }
-  await page.getByRole('button',{name:'Collected Bills',exact:true}).click();
+  await page.locator('.collection .tabs').getByRole('link',{name:'Collected Bills',exact:true}).click();
   const search=page.locator('.list-search');
   const pageSize=page.locator('form').filter({has:page.locator('select[name="limit"]')});
   for(const otherForm of [search,pageSize]){
@@ -1204,11 +1204,11 @@ async function checkDailyReviewDialogs(page,origin,theme) {
 async function checkProviderHistory(page,origin,width,theme) {
   await page.setViewportSize({width,height:900});
   await page.goto(origin+'/?page=daily&provider-history=1&theme='+theme);
-  await page.getByRole('button',{name:'Paybill Payments',exact:true}).click();
+  await page.locator('.collection .tabs').getByRole('link',{name:'Paybill Payments',exact:true}).click();
   const table=page.getByRole('table',{name:'Paybill Payment History'});
   assert.match(await page.locator('.provider-panel > p.muted').first().innerText(),/Paybill history matching the current filters/);
   assert.equal(await table.locator('tbody tr').count(),2);
-  for(const name of ['Reseller','Assigned Staff','POP','Payment Status','Payment From','Show entries'])
+  for(const name of ['Reseller','Assigned Staff','POP','Payment Status','PAYMENT METHOD','Show entries'])
     assert.equal(await page.getByRole('combobox',{name,exact:true}).count(),1);
   assert.match(await page.getByRole('link',{name:'Export CSV'}).getAttribute('href'),/provider_export=csv/);
   assert.match(await page.getByRole('link',{name:'Print / PDF'}).getAttribute('href'),/provider_export=print/);
@@ -1235,7 +1235,7 @@ async function checkProviderHistory(page,origin,width,theme) {
   const dialog=page.getByRole('dialog',{name:'Transaction Details'});
   assert.match(await dialog.innerText(),/FIXTURE-PAYBILL-001/);
   await dialog.getByRole('button',{name:'Close'}).click();
-  await page.getByRole('button',{name:'Webhook Payments'}).click();
+  await page.locator('.collection .tabs').getByRole('link',{name:'Webhook Payments',exact:true}).click();
   assert.equal(await page.locator('.provider-panel [role=status]').innerText(),'No collection records found.');
   const empty=await page.locator('.history-empty').boundingBox();
   assert.ok(empty && empty.x>=0 && empty.x+empty.width<=width+1,'Empty state stays inside the page');
@@ -1245,7 +1245,7 @@ async function checkProviderHistory(page,origin,width,theme) {
     assert.ok(bottomGap<=32,'An empty panel fills the available page height');
   }
   await page.goto(origin+'/?page=daily&theme='+theme+'&language=bn&history-dictionary=1');
-  await page.locator('.collection .tabs button').last().click();
+  await page.locator('.collection .tabs a[href*="tab=paybill"]').click();
   assert.equal(await page.locator('.provider-panel > p.muted').first().innerText(),'পরীক্ষার পেমেন্ট বিবরণ','Keep the stored description override');
   assert.equal(await page.locator('.history-empty').innerText(),'কোনো আদায়ের রেকর্ড পাওয়া যায়নি।');
 }
