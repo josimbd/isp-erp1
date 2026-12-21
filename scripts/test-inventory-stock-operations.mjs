@@ -1,0 +1,87 @@
+import assert from "node:assert/strict";
+import {DatabaseSync} from "node:sqlite";
+import {readFileSync} from "node:fs";
+import {runInNewContext} from "node:vm";
+import ts from "typescript";
+const sql=new DatabaseSync(":memory:");
+sql.exec(`PRAGMA foreign_keys=ON;
+ CREATE TABLE inventory_items(id INTEGER PRIMARY KEY,name TEXT,category TEXT,unit TEXT);
+ CREATE TABLE customers(id INTEGER PRIMARY KEY,client_code TEXT,archived_at TEXT);
+ CREATE TABLE staff(id INTEGER PRIMARY KEY);
+ CREATE TABLE branches(id INTEGER PRIMARY KEY,name TEXT,status TEXT,archived_at TEXT);
+ CREATE TABLE pops(id INTEGER PRIMARY KEY,name TEXT,branch_id INTEGER,pop_mode TEXT,status TEXT,archived_at TEXT);
+ CREATE TABLE inv_products(legacy_item_id INTEGER,tenant_id TEXT,industry_code TEXT);
+ CREATE TABLE inv_audit_logs(id TEXT PRIMARY KEY,tenant_id TEXT,user_id INTEGER,action TEXT,entity_type TEXT,entity_id TEXT);
+ CREATE TABLE payments(id INTEGER PRIMARY KEY,amount INTEGER);
+ INSERT INTO payments VALUES(1,999);
+ INSERT INTO staff VALUES(1),(2);
+ INSERT INTO customers VALUES(1,'C-001',NULL),(2,'C-002','2026-01-01');
+ INSERT INTO branches VALUES(1,'Main','active',NULL),(2,'Second','active',NULL),(3,'Archive','inactive',NULL);
+ INSERT INTO pops VALUES(10,'POP A',1,'own','active',NULL),(11,'Reseller B',2,'mac_reseller','active',NULL),(12,'BW C',2,'bw_reseller','active',NULL),(13,'Inactive',3,'own','active',NULL);
+ INSERT INTO inventory_items VALUES(1,'Cable','Fiber','m'),(2,'ONU','Equipment','pcs'),(3,'Foreign','Equipment','pcs');
+ INSERT INTO inv_products VALUES(3,'other','ISP');`);
+for(const name of ["2026-11-10-jos-inventory-foundation.sql","2026-11-10-jos-inventory-branch-rbac.sql"])sql.exec(readFileSync(new URL("../migrations/"+name,import.meta.url),"utf8"));
+const DB={prepare(query){const stmt=sql.prepare(query),make=args=>({bind:(...v)=>make(v),first:async()=>stmt.get(...args)??null,all:async()=>({results:stmt.all(...args)}),run:async()=>({success:true,meta:stmt.run(...args)})});return make([]);},async batch(stmts){sql.exec("BEGIN");try{const out=[];for(const s of stmts)out.push(await s.run());sql.exec("COMMIT");return out;}catch(error){sql.exec("ROLLBACK");throw error;}}};
+const policy={flags:{inventory:true,stockTransfer:true,subscriberDeviceLink:true,serialTracking:true},hiddenBranchIds:[],hiddenItemIds:[],categories:[{name:"Equipment",active:true,serialized:true}],units:[]};
+const mocks={
+ "./inventory-usage-policy.server":{inventoryItemAllowed:(p,x)=>!p.hiddenItemIds.includes(x.id),inventorySerialRequirement:(p,c)=>p.flags.serialTracking&&c==="Equipment",inventoryProjectionPolicy:()=>({sql:"",bindings:[]}),inventoryPolicy:async()=>({tenant:"red",settings:policy})},
+ "./inventory-workspace-scope.server":{inventoryGlobalAccess:async(_e,s)=>s.global,inventoryProjectionFilter:async()=>({sql:" AND NOT EXISTS(SELECT 1 FROM inv_products p WHERE p.legacy_item_id=i.id AND p.tenant_id<>?)",bindings:["red"]})},
+ "./auth.server":{hasPermission:(s,p)=>s.permissions.includes(p)},
+ "./inventory-products.server":{assertPosProductScope:async()=>{}},
+ "./inventory-manual-product.server":{manualInventoryIndustryCode:"MANUAL"},
+ "./inventory-industry.server":{posIndustryCodes:async()=>["ISP"]},
+};
+const exports={};
+const source=ts.transpileModule(readFileSync("app/lib/inventory-stock-operations.server.ts","utf8"),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
+runInNewContext(source,{exports,require:name=>{assert.ok(name in mocks,name);return mocks[name];},Response,crypto,JSON,FormData});
+const {syncInventoryLocations,transferInventoryStock,assignInventoryDevice,customerInventoryDevices}=exports;
+const ctx={env:{DB},tenant:"red",actor:1,policy};
+sql.exec("INSERT INTO jos_inventory_branches(name,code,active) VALUES('Old warehouse','legacy',1)");
+assert.equal(await syncInventoryLocations(DB,"red",1),5);
+assert.equal(await syncInventoryLocations(DB,"red",1),0);
+assert.equal(sql.prepare("SELECT name FROM jos_inventory_branches WHERE code='legacy'").get().name,"Old warehouse");
+const location=code=>sql.prepare("SELECT id FROM jos_inventory_branches WHERE code=?").get(code).id;
+const from=location("erp:branch:1"),pop=location("erp:pop:10"),reseller=location("erp:pop:11");
+assert.equal(sql.prepare("SELECT parent_id FROM jos_inventory_branches WHERE id=?").get(pop).parent_id,from);
+sql.prepare("INSERT INTO jos_inventory_branch_stock(branch_id,inventory_item_id,quantity,reserved_quantity) VALUES(?,1,10,3),(?,2,2,0)").run(from,from);
+sql.prepare("INSERT INTO jos_inventory_serial_units(inventory_item_id,serial_number,status,branch_id) VALUES(2,'FIXTURE-ONU-001','in_stock',?),(2,'FIXTURE-ONU-002','in_stock',?)").run(from,from);
+const form=fields=>{const f=new FormData();for(const [k,v] of Object.entries(fields))f.set(k,String(v));return f;};
+const transfer=(overrides={})=>form({ref:crypto.randomUUID(),confirm:1,from,to:reseller,item:1,quantity:"4",serial:"",...overrides});
+const count=()=>sql.prepare("SELECT COUNT(*) n FROM jos_inventory_stock_ledger").get().n;
+const stock=(branch,item)=>sql.prepare("SELECT quantity FROM jos_inventory_branch_stock WHERE branch_id=? AND inventory_item_id=?").get(branch,item)?.quantity;
+const move=transfer();
+assert.equal(await transferInventoryStock(DB,ctx,move),true);
+assert.equal(await transferInventoryStock(DB,ctx,move),false);
+assert.equal(stock(from,1),6);assert.equal(stock(reseller,1),4);assert.equal(count(),2);
+await assert.rejects(transferInventoryStock(DB,ctx,transfer({quantity:"4"})),{status:409});
+assert.equal(stock(from,1),6);assert.equal(count(),2);
+await assert.rejects(transferInventoryStock(DB,ctx,transfer({from,to:from})),{status:400});
+await assert.rejects(transferInventoryStock(DB,ctx,transfer({item:3})),{status:404});
+await assert.rejects(transferInventoryStock(DB,ctx,transfer({item:2,quantity:1})),{status:400});
+await assert.rejects(transferInventoryStock(DB,ctx,transfer({item:2,serial:"FIXTURE-ONU-001",quantity:2})),{status:400});
+const serialMove=transfer({item:2,serial:"FIXTURE-ONU-001",quantity:1});
+assert.equal(await transferInventoryStock(DB,ctx,serialMove),true);
+assert.equal(await transferInventoryStock(DB,ctx,serialMove),false);
+assert.equal(stock(from,2),1);assert.equal(stock(reseller,2),1);
+assert.equal(sql.prepare("SELECT branch_id FROM jos_inventory_serial_units WHERE serial_number='FIXTURE-ONU-001'").get().branch_id,reseller);
+const assign=form({from:reseller,item:2,serial:"FIXTURE-ONU-001",customer_code:"C-001",ref:crypto.randomUUID(),confirm:1});
+assert.equal(await assignInventoryDevice(DB,ctx,assign),true);assert.equal(await assignInventoryDevice(DB,ctx,assign),false);
+assert.equal(stock(reseller,2),0);
+const device=sql.prepare("SELECT client_id,status FROM jos_inventory_serial_units WHERE serial_number='FIXTURE-ONU-001'").get();
+assert.equal(device.client_id,1);assert.equal(device.status,"assigned");
+assert.equal((await customerInventoryDevices({DB},{global:true,permissions:["inventory.view"],staffId:1},1)).length,1);
+assert.equal((await customerInventoryDevices({DB},{global:false,permissions:["inventory.view"],staffId:2},1)).length,0);
+assert.equal(await customerInventoryDevices({DB},{global:true,permissions:[],staffId:1},1),null);
+policy.flags.subscriberDeviceLink=false;assert.equal(await customerInventoryDevices({DB},{global:true,permissions:["inventory.view"],staffId:1},1),null);
+await assert.rejects(assignInventoryDevice(DB,ctx,assign),{status:404});
+policy.flags.stockTransfer=false;await assert.rejects(transferInventoryStock(DB,ctx,transfer()),{status:404});
+policy.flags.stockTransfer=true;
+sql.exec("INSERT INTO pops VALUES(14,'New MAC',1,'mac_reseller','active',NULL)");
+assert.equal(await syncInventoryLocations(DB,"red",1),1);
+assert.equal(stock(from,1),6);assert.equal(stock(reseller,1),4);
+sql.exec("UPDATE pops SET status='inactive' WHERE id=11");
+assert.equal(await syncInventoryLocations(DB,"red",1),1);
+assert.equal(sql.prepare("SELECT active FROM jos_inventory_branches WHERE id=?").get(reseller).active,0);
+assert.equal(stock(reseller,1),4);
+assert.equal(sql.prepare("SELECT amount FROM payments WHERE id=1").get().amount,999);
+console.log("PASS location sync/idempotency, new POP/reseller, preserved legacy stock, reserved stock denial, tenant guard, serialized transfer, client assignment, replay, strict controls and profile scope; no payment changes.");
