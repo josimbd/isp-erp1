@@ -147,8 +147,7 @@ export async function loader({context,request}:LoaderFunctionArgs){
   canEdit:permitsFeature(policy,"configure_credentials")&&hasPermission(s,"payment.configure")&&hasPermission(s,"payments.settlement.settings")&&(s.role==="admin"||s.role==="super_admin"),
   note:"Auto applies only after server-to-server merchant verification; it never trusts a redirect or customer-entered TrxID."});
 }
-export async function action(args:ActionFunctionArgs){return paymentSettingsAction(args);}
-export async function paymentSettingsAction({context,request}:ActionFunctionArgs,suppliedForm?:FormData){
+export async function action({context,request,profileForm}:ActionFunctionArgs & {profileForm?:FormData}){
  if(request.method!=="POST")return response({success:false,error:"POST required"},405);
  if(!isSameOrigin(request))return response({success:false,error:"Same origin required"},403);
  const env=context.cloudflare.env as AuthEnv,s=await getStaffSession(env,request);
@@ -156,7 +155,7 @@ export async function paymentSettingsAction({context,request}:ActionFunctionArgs
  if(!hasPermission(s,"payment.configure")||!hasPermission(s,"payments.settlement.settings")||!["admin","super_admin"].includes(s.role))
   return response({success:false,error:"Admin settlement settings permission required"},403);
  if(Number(request.headers.get("content-length")||0)>3*1024*1024)return response({success:false,error:"Request too large"},413);
- const form=suppliedForm??await request.formData();
+ const form=profileForm??await request.formData();
  const intent=String(form.get("intent")||"settlement");
  const policy=await readPaymentPolicy(env);
  if(!permitsFeature(policy,"configure_credentials"))return response({success:false,error:"Central payment configuration permission required"},403);
