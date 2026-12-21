@@ -35,7 +35,7 @@ export function requiredGlobalFields(provider:string):string[]{
  if(["BKASH_PAYBILL","NAGAD_PAYBILL"].includes(provider))return ["apiKey","authorizationToken","creditShortCode"];
  if(["nagad","NAGAD_CHECKOUT"].includes(provider))return ["merchantId","merchantPrivateKey","gatewayPublicKey"];
  if(provider==="sslcommerz")return ["merchantId","storePassword"];
- if(provider==="UPAY_CHECKOUT")return ["merchantId","apiKey","apiSecret"];
+ if(provider==="UPAY_CHECKOUT")return ["merchantId","apiKey"]; // upay v1.1.1 authenticates with merchant_id + merchant_key only
  if(provider==="rocket")return ["merchantId","apiKey","apiPassword"];
  if(provider==="merchant_webhook")return ["merchantId","authorizationToken"];
  return ["merchantId","apiKey","apiSecret"];

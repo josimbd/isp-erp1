@@ -67,6 +67,7 @@ await assert.rejects(settingsAccess.paymentBranchScope(navEnv(unavailable),navSt
 console.log('PASS optional MFS navigation failure isolation, verified recovery, role and tenant denial, direct scope still fails closed');
 const route=compile('app/routes/settings-payments.tsx',{
  '../components/NagadSandboxRunner':{},
+ '../components/UpayPaymentPanel':compile('app/components/UpayPaymentPanel.tsx',{react:React,'react-router':{}}),
  '../components/PaymentsSuitePanels':compile('app/components/PaymentsSuitePanels.tsx',{react:React,'react-router':{},'./GatewayRelayPanel':compile('app/components/GatewayRelayPanel.tsx',{react:React}),'./PaymentIntegrationKeys':compile('app/components/PaymentIntegrationKeys.tsx',{react:React}),'./PaymentBackupInstaller':compile('app/components/PaymentBackupInstaller.tsx',{react:React,'../../containers/payment-backup/bootstrap.py?raw':{default:read('containers/payment-backup/bootstrap.py')}})}),
  '../components/UnifiedSearchBar':compile('app/components/UnifiedSearchBar.tsx',{react:React,'../lib/use-ui-language':{useUiLanguage:()=>({t:value=>value})}}),
  '../components/SettingsWorkspaceNav':{},

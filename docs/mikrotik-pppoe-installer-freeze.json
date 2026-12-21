@@ -691,6 +691,38 @@
         }
       ],
       "acceptance_evidence": "Owner requested scoped Nagad API log table and diagnostic. Exact candidate targeted regression and live verification required."
+    },
+    {
+      "id": "owner-20261221-upay-sandbox-workspace",
+      "status": "approved-pending-live-confirmation",
+      "owner_warning": "Scoped upay-only Payments UI and verified test-cohort invoice/receipt/ledger/expiry integration; legacy settlement schema must remain intact; provider verification and no-network sandbox required. Production endpoint not confirmed.",
+      "owner_approval": "2026-12-21 Asia/Dhaka: দুটিই অনুমোদন: upay UI + অনুমোদিত test cohort settlement ও exact hash",
+      "reason": "Mount upay-specific encrypted profiles, UAT provider controls, sanitized test history and a separate verified test-cohort settlement extension; no changes to bKash/Nagad/PayBill or existing D1 schema.",
+      "previous_baseline": "0a5a3370239a45882f52388f23bbaef16837200c; historical owner-confirmed source hashes remain unchanged.",
+      "affected_boundaries": [
+        "phase1-additional-upay-sandbox-workspace"
+      ],
+      "affected_files": [
+        "app/routes/settings-payments.tsx",
+        "app/lib/payment-settlement.server.ts",
+        "docs/mikrotik-pppoe-installer-freeze.json",
+        "scripts/test-phase1-api-baseline.mjs"
+      ],
+      "approved_changes": [
+        {
+          "path": "app/routes/settings-payments.tsx",
+          "baseline_sha256": "61a56067c9fa1b5244efb0e318d4d4ad043d74af7a4c063c7905eddb86b1090a",
+          "previous_candidate_sha256": "b274b5dc0240638efbd0070008fd4582249c5fb0c599b8e2aa6173abcbf30cf9",
+          "candidate_sha256": "6d183a51914fb5a2249851f26c27144dd37961c599d893f5c718767ec779c34c"
+        },
+        {
+          "path": "app/lib/payment-settlement.server.ts",
+          "baseline_sha256": "e56cce4fbd5cc6e78315650dac16be3af4955f1077f3dcbf72b9eecd8b5002cc",
+          "previous_candidate_sha256": "b29e4a9f61806272054aff7758209792f4c4ef1f48f23a839e76df6d48214347",
+          "candidate_sha256": "672bdd5d7c719957211635c79840b50365b7d5163958322416976be2542055ea"
+        }
+      ],
+      "acceptance_evidence": "Owner explicitly approved two exact candidates. Targeted synthetic merchant authorization/init/status, profile security, approved-cohort proof and idempotent billing checks; exact build and live verification required before any final freeze."
     }
   ],
   "protected": [
