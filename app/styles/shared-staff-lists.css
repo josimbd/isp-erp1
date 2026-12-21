@@ -663,7 +663,7 @@ unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U
    white-space:nowrap!important;overflow-wrap:normal!important;word-break:normal!important;
    box-shadow:1px 0 var(--surface-border,var(--ref-line,#e2e8f0));
   }
-  & > :is(thead,tbody)>tr:not([data-ref-expanded=true]) > [data-staff-first] {inset-inline-start:var(--staff-sticky-offset,0px)}
+  & > :is(thead,tbody)>tr:not([data-ref-expanded=true]) > [data-staff-first][data-staff-pinned]:not([data-staff-col-hidden=true]) {inset-inline-start:var(--staff-sticky-offset,0px)!important}
   & > thead>tr>th[data-staff-pinned] {z-index:4;background:var(--billing-reference-header-paper)!important}
   & > tbody>tr:not([data-ref-expanded=true])>td[data-staff-pinned]:not([data-list-paper]) {background:var(--staff-paper,var(--ref-white,#fff))!important}
   & > :is(thead,tbody)>tr>[data-staff-first] :is(.ledger-name-text,.staff-ledger-name,.staff-sort) {white-space:nowrap!important;overflow-wrap:normal!important;word-break:normal!important}
