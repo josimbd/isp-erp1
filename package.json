@@ -22,7 +22,9 @@
     "test:hrm-private-staff": "node scripts/test-hrm-private-staff.mjs && python3 scripts/test-hrm-employee-migrations.py",
     "test:hrm-login-geofence": "node scripts/test-hrm-login-geofence.mjs && python3 scripts/test-hrm-login-geofence-migration.py",
     "test:hrm-staff-audit": "node scripts/test-hrm-erp-route-audit.mjs && python3 scripts/test-hrm-security-archive-migration.py",
-    "prebuild": "node scripts/copy-ocr-assets.mjs && npm run test:payment-logo",
+    "qa:fixtures": "node --experimental-vm-modules scripts/qa-fixture-preflight.mjs",
+    "test:qa-fixtures": "node --experimental-vm-modules scripts/test-qa-fixture-preflight.mjs",
+    "prebuild": "npm run qa:fixtures -- --ci-build --json && node scripts/copy-ocr-assets.mjs && npm run test:payment-logo",
     "test:payment-logo": "node scripts/test-payment-logo-security.mjs",
     "test:portable": "node scripts/test-portable-runtime.mjs"
   },
