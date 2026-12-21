@@ -12,11 +12,13 @@ const {renderToStaticMarkup}=require('react-dom/server');
 let principal=null,routeData,effects=[],refreshes=0,resolveRefresh;
 const navigation={state:'idle'};
 const revalidator={state:'idle',revalidate:()=>{refreshes++;return new Promise(resolve=>{resolveRefresh=resolve;});}};
-let interval,cleared=0;
+let interval,cleared=0,clockOffset=0,openMenu=false;
+class TestDate extends Date{static now(){return Date.now()+clockOffset}}
 let currentLocation={hash:'',search:''};
 const listeners=new Map();
-const document={visibilityState:'visible',addEventListener:(event,fn)=>listeners.set(event,fn),removeEventListener:(event,fn)=>{assert.equal(listeners.get(event),fn);listeners.delete(event);}};
-const window={setInterval(fn,ms){assert.equal(ms,30_000);interval=fn;return 7;},clearInterval(id){assert.equal(id,7);cleared++;}};
+const root={querySelector:()=>openMenu?{}:null,contains:()=>false,isConnected:true};
+const document={visibilityState:'visible',activeElement:null,querySelector:selector=>selector==='.ocm-page'?root:null,addEventListener:(event,fn)=>listeners.set(event,fn),removeEventListener:(event,fn)=>{assert.equal(listeners.get(event),fn);listeners.delete(event);}};
+const window={scrollY:0,addEventListener:(event,fn)=>listeners.set('window:'+event,fn),removeEventListener:(event,fn)=>{assert.equal(listeners.get('window:'+event),fn);listeners.delete('window:'+event);},setInterval(fn,ms){assert.equal(ms,30_000);interval=fn;return 7;},clearInterval(id){assert.equal(id,7);cleared++;}};
 const modules=new Map();
 let receiverPresence=null;
 function load(file){
@@ -25,7 +27,7 @@ function load(file){
   const exported={};modules.set(file,exported);
   const javascript=ts.transpileModule(fs.readFileSync(file,'utf8'),{fileName:file,compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}}).outputText;
   vm.runInNewContext(javascript,{
-    exports:exported,Date,URL,URLSearchParams,Response,Request,Intl,TextEncoder,console,window,document,
+    exports:exported,Date:TestDate,URL,URLSearchParams,Response,Request,Intl,TextEncoder,console,window,document,
     require(specifier){
       if(specifier.endsWith('.css'))return {};
       if(specifier.endsWith('/collector-telemetry.server'))return {
@@ -583,15 +585,18 @@ routeData=previewData;
 effects=[];renderPage();
 const cleanup=effects[0]();
 assert.equal(listeners.has('visibilitychange'),true);
-const tick=async()=>{interval();await new Promise(setImmediate);};
+const tick=async()=>{clockOffset+=30_000;interval();await new Promise(setImmediate);};
 document.visibilityState='hidden';await tick();assert.equal(refreshes,0);
 document.visibilityState='visible';navigation.state='loading';await tick();assert.equal(refreshes,0);
 navigation.state='idle';revalidator.state='loading';await tick();assert.equal(refreshes,0);
-revalidator.state='idle';await tick();assert.equal(refreshes,1);
+revalidator.state='idle';openMenu=true;await tick();assert.equal(refreshes,0,'Do not refresh during row/column menu interaction');
+openMenu=false;await tick();assert.equal(refreshes,1);
 await tick();assert.equal(refreshes,1,'Do not overlap a pending refresh');
 resolveRefresh();await new Promise(setImmediate);await tick();assert.equal(refreshes,2);
-resolveRefresh();await new Promise(setImmediate);cleanup();assert.equal(cleared,1);assert.equal(listeners.size,0);
+resolveRefresh();await new Promise(setImmediate);document.visibilityState='visible';listeners.get('visibilitychange')();await new Promise(setImmediate);assert.equal(refreshes,2,'Visibility event does not trigger a duplicate refresh inside the interval');
+cleanup();assert.equal(cleared,1);assert.equal(listeners.size,0);
 await tick();assert.equal(refreshes,2,'No refresh after unmount');
+clockOffset=0;
 
 // Full 100-row page plus authorized OLT mapping stays below D1 bind limits.
 for(let id=100;id<205;id++)customer(id);

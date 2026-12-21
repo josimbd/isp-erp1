@@ -4,6 +4,7 @@ import {allowedLedgerNetwork,ledgerFieldOn} from "../lib/ledger-network";
 import {fillLedgerNetwork} from "../lib/ledger-network.server";
 import {RosterPhoto,StaffLedgerCells,StaffLedgerProvider} from "../components/StaffLedgerCells";
 import {StaffSummaryCards} from "../components/StaffSummaryCards";
+import {useStaffListRefresh} from "../components/use-staff-list-refresh";
 import { StaffListTools } from "../components/StaffListTools";
 import { BillingReferenceActions, BillingReferenceAddClient, BillingReferenceQuickFilters, BillingReferenceFilterControls, listConnectionStyle, billingReferenceWorkspaceAttrs } from "../components/BillingReferenceListFrame";
 import { UnifiedSearchBar } from "../components/UnifiedSearchBar";
@@ -347,18 +348,7 @@ export default function OnlineClientMonitoring(){
  const [selected,setSelected]=useState<number[]>([]),[copyNotice,setCopyNotice]=useState("");
  const defaultCompactColumns=["router","olt","switch","optical","traffic"];
  const [compactColumns,setCompactColumns]=useState<string[]>(defaultCompactColumns);
- useEffect(()=>{
-   let stopped=false,inFlight=false;
-   const refresh=async()=>{
-     if(stopped||document.visibilityState!=="visible"||revalidator.state!=="idle"||navigation.state!=="idle"||inFlight)return;
-     inFlight=true;
-     try{await revalidator.revalidate();}catch{/* React Router owns loader error presentation. */}
-     finally{inFlight=false;}
-   };
-   const timer=window.setInterval(()=>{void refresh();},30_000);
-   document.addEventListener("visibilitychange",refresh);
-   return()=>{stopped=true;window.clearInterval(timer);document.removeEventListener("visibilitychange",refresh);};
- },[revalidator,navigation.state]);
+ useStaffListRefresh({revalidator,navigation,root:".ocm-page",revision:clients});
  useEffect(()=>{setSelected(previous=>canInternet?previous.filter(id=>clients.some(client=>client.id===id)):[]);},[clients,canInternet]);
  const copy=async(value:string)=>{try{await navigator.clipboard.writeText(value);setCopyNotice(tr("Copied"));}catch{setCopyNotice(tr("Copy unavailable"));}};
  const ipState=(value:ClientNetworkObservation["ip_state"]|undefined)=>tr(value==="live"?"Fresh PPPoE sample":value==="stale"?"Stale accounting":value==="ambiguous"?"Multiple active sessions":value==="offline"?"Session no longer current":value==="unavailable"?"Accounting unavailable":"Waiting for accounting");

@@ -34,7 +34,8 @@ const gridMinimum=(columns:string[],widths:Prefs["widths"])=>columns.reduce((sum
 const sortKeys:Record<string,string>={identity:"name",contact:"zone",package:"package",presence:"presence",network:"server",payment:"expire",control:"presence",status:"state","ref-invoice-code":"code","ref-invoice-month":"month","ref-invoice-amount":"amount","ref-invoice-received":"received","ref-invoice-due":"due","ref-invoice-state":"state","ref-invoice-date":"date"};
 export function StaffListTools({list,tableId,owner,limit=100,title,allowedSort,selectionAction}:{selectionAction?:ReactNode;list:"clients"|"billing"|"monitoring";tableId:string;owner?:string;allowedSort?:Record<string,boolean>;limit?:string|number;title:string}){
  const menu=usePreferenceMenu();
- const {t}=useUiLanguage(),root=useRef<HTMLDivElement>(null),[columns,setColumns]=useState<Column[]>([]),[prefs,setPrefs]=useState<Prefs>(empty),[storeKey,setStoreKey]=useState(""),drag=useRef(""),heads=useRef(new Map<string,HTMLTableCellElement>()),[epoch,setEpoch]=useState(0);
+ const {t,language}=useUiLanguage(),root=useRef<HTMLDivElement>(null),[columns,setColumns]=useState<Column[]>([]),[prefs,setPrefs]=useState<Prefs>(empty),[storeKey,setStoreKey]=useState(""),drag=useRef(""),heads=useRef(new Map<string,HTMLTableCellElement>()),[epoch,setEpoch]=useState(0);
+ const translate=useRef(t),syncGrid=useRef<(()=>void)|null>(null),lastColumnSignature=useRef("");translate.current=t;
  const [search,setSearch]=useSearchParams(),params={sort:search.get("sort"),dir:search.get("dir"),column:search.get("sort_column")};
  const updateQuery=(values:Record<string,string>)=>{const next=new URLSearchParams(search);next.delete("page");for(const [k,v] of Object.entries(values))next.set(k,v);setSearch(next,{replace:true,preventScrollReset:true})};
  const {sources,groups,update:updateGroups}=useLedgerGroups(),[destChoice,setDestChoice]=useState("name"),[choices,setChoices]=useState<string[]>([]);
@@ -44,30 +45,31 @@ export function StaffListTools({list,tableId,owner,limit=100,title,allowedSort,s
  useEffect(()=>setChoices([]),[dest,list,owner]);
  const setWidth=(k:string,n:number)=>save({...prefs,widths:{...prefs.widths,[k]:clamp(n,k)}});
 
- useEffect(()=>{const key=owner?"jupiter.staff-grid.v1."+location.host+"."+encodeURIComponent(owner)+"."+list:"";setStoreKey(key);setPrefs(key?readPrefs(key):empty())},[owner,list]);
+ useLayoutEffect(()=>{const key=owner?"jupiter.staff-grid.v1."+location.host+"."+encodeURIComponent(owner)+"."+list:"";setStoreKey(key);setPrefs(key?readPrefs(key):empty())},[owner,list]);
  useLayoutEffect(()=>{
   const section=root.current?.closest("[data-staff-list-root]");if(!section)return;
   let frame=0;const media=window.matchMedia("(min-width:1000px)");
-  const render=()=>{frame=0;const table=document.getElementById(tableId) as HTMLTableElement|null;if(!table||!table.tHead?.rows.length)return;
+  const render=()=>{const table=document.getElementById(tableId) as HTMLTableElement|null;if(!table||!table.tHead?.rows.length)return;
    // Keep a live desktop grid in place while React refreshes its rows. Tearing
    // down every slot before measuring forces a full layout and shifts actions
    // on wide Billing ledgers, especially when connection status revalidates.
    // The visibility menu changes the set of source headers, independently of
    // personal widths/order. Re-measure on that change, never on a row refresh.
    const visibility=section.querySelector<HTMLElement>("[data-column-visibility]")?.dataset.columnVisibility||"";
-   const existingGrid=table.dataset.measuredVisibility===visibility&&media.matches&&table.dataset.personalGrid==="true"&&heads.current.size>0&&Array.from(heads.current.values()).every(th=>table.contains(th));
+   const headerSignature=Array.from(table.tHead.rows[0].cells).map(columnKey).join("|");
+   const existingGrid=table.dataset.measuredHeaders===headerSignature&&table.dataset.measuredVisibility===visibility&&media.matches&&table.dataset.personalGrid==="true"&&heads.current.size>0&&Array.from(heads.current.values()).every(th=>table.contains(th));
    if(!existingGrid){
-    table.dataset.measuredVisibility=visibility;
+    table.dataset.measuredVisibility=visibility;table.dataset.measuredHeaders=headerSignature;
     delete table.dataset.personalGrid;
     for(const el of table.querySelectorAll<HTMLElement>("[data-staff-col]")){delete el.dataset.staffCol;delete el.dataset.staffFirst;el.style.removeProperty("--staff-slot");delete el.dataset.staffColHidden}
    }
    for(const row of Array.from(table.tBodies[0]?.rows||[])){const id=Number(row.dataset.clientId);if(Number.isSafeInteger(id)&&id>0&&!row.style.getPropertyValue("--staff-row-h"))row.style.setProperty("--staff-row-h",String(Math.round((id*137.508)%360)))}
    if(!media.matches){if(heads.current.size){heads.current.clear();setEpoch(e=>e+1)}return;}
    const flat=table.dataset.flatLedger==="true";
-   const base=(existingGrid?Array.from(heads.current.values()):Array.from(table.tHead.rows[0].cells)).map(th=>({th,key:columnKey(th),label:(th.querySelector("summary")?.textContent||Array.from(th.childNodes).filter(n=>!(n instanceof Element&&n.classList.contains("staff-head-tools"))).map(n=>n.textContent).join("")||t("Select")).replace(/[↕↑↓]/g,"").trim(),box:th.getBoundingClientRect()})).filter(x=>x.key&&(existingGrid||x.box.width>.5)).sort((a,b)=>flat?ledgerOrder.indexOf(a.key)-ledgerOrder.indexOf(b.key):a.box.x-b.box.x);
+   const base=(existingGrid?Array.from(heads.current.values()):Array.from(table.tHead.rows[0].cells)).map(th=>({th,key:columnKey(th),label:(th.querySelector("summary")?.textContent||Array.from(th.childNodes).filter(n=>!(n instanceof Element&&n.classList.contains("staff-head-tools"))).map(n=>n.textContent).join("")||translate.current("Select")).replace(/[↕↑↓]/g,"").trim(),box:existingGrid?null:th.getBoundingClientRect()})).filter(x=>x.key&&(existingGrid||(x.box?.width??0)>.5)).sort((a,b)=>flat?ledgerOrder.indexOf(a.key)-ledgerOrder.indexOf(b.key):(a.box?.x??0)-(b.box?.x??0));
    const nextHeads=new Map(base.map(x=>[x.key,x.th] as const));if(nextHeads.size!==heads.current.size||base.some(x=>heads.current.get(x.key)!==x.th)){heads.current=nextHeads;setEpoch(e=>e+1)}
    const ids=base.map(c=>c.key),known=new Set(ids);const seq=[...prefs.order.filter(k=>known.has(k)),...ids.filter(k=>!prefs.order.includes(k))];
-   const listCols=seq.map(key=>({key,label:flat&&key==="control"?"M.Status":flat&&key==="status"?"B.Status":base.find(x=>x.key===key)!.label}));setColumns(prev=>JSON.stringify(prev)===JSON.stringify(listCols)?prev:listCols);
+   const listCols=seq.map(key=>({key,label:flat&&key==="control"?"M.Status":flat&&key==="status"?"B.Status":base.find(x=>x.key===key)!.label}));const signature=JSON.stringify(listCols);if(lastColumnSignature.current!==signature){lastColumnSignature.current=signature;setColumns(listCols)}
    let visible=seq.filter(k=>!prefs.hidden.includes(k));if(!visible.length)visible=seq;
    if(!visible.length){table.style.removeProperty("--staff-grid-min");table.style.removeProperty("--staff-grid-template");return;}
    table.toggleAttribute("data-dense-ledger",flat&&visible.length>=15);
@@ -94,11 +96,19 @@ export function StaffListTools({list,tableId,owner,limit=100,title,allowedSort,s
     }
    }
   };
-  const schedule=()=>{if(!frame)frame=requestAnimationFrame(render)};
-  const mo=new MutationObserver(list=>{if(list.some(m=>m.type==="attributes"||Array.from(m.addedNodes).concat(Array.from(m.removedNodes)).some(n=>n instanceof Element&&(/^(TABLE|TR|TH|TD|THEAD|TBODY|STYLE)$/.test(n.tagName)||!!n.querySelector("table")))))schedule()});
-  mo.observe(section,{childList:true,subtree:true,attributes:true,attributeFilter:["data-ref-expanded","data-column-visibility"]});section.addEventListener("change",schedule);window.addEventListener("resize",schedule);schedule();
-  return()=>{mo.disconnect();section.removeEventListener("change",schedule);window.removeEventListener("resize",schedule);cancelAnimationFrame(frame)};
- },[prefs,tableId,t]);
+  const schedule=()=>{if(!frame)frame=requestAnimationFrame(()=>{frame=0;render()})};
+  // Commit new slots before paint, including rows inserted during revalidation.
+  // MutationObserver also handles descendant-only updates (column preferences)
+  // in the microtask before rendering; resize is the only frame-deferred work.
+  syncGrid.current=render;
+  const mo=new MutationObserver(list=>{if(list.some(m=>m.type==="attributes"||Array.from(m.addedNodes).concat(Array.from(m.removedNodes)).some(n=>n instanceof Element&&(/^(TABLE|TR|TH|TD|THEAD|TBODY|STYLE)$/.test(n.tagName)||!!n.querySelector("table")))))render()});
+  mo.observe(section,{childList:true,subtree:true,attributes:true,attributeFilter:["data-ref-expanded","data-column-visibility"]});section.addEventListener("change",schedule);window.addEventListener("resize",schedule);
+  return()=>{syncGrid.current=null;mo.disconnect();section.removeEventListener("change",schedule);window.removeEventListener("resize",schedule);cancelAnimationFrame(frame)};
+ },[prefs,tableId,language]);
+ // React layout effects run after the DOM commit, before the browser paints.
+ // A router revalidation must not wait for requestAnimationFrame to position
+ // newly mounted cells; unchanged rows retain their existing grid slots.
+ useLayoutEffect(()=>{syncGrid.current?.()});
  const sortAlias=(k:string)=>k.startsWith("ledger-")?(k==="ledger-vat"?"":k.slice(7)):k==="payment"&&list==="billing"?"due":sortKeys[k];
  const headerTools=columns.flatMap(c=>{const th=heads.current.get(c.key);if(!th||c.key==="select"||c.key==="actions"||prefs.hidden.includes(c.key))return [];const alias=sortAlias(c.key),canSort=alias&&(!allowedSort||allowedSort[alias]),current=canSort&&params.sort===alias&&(!params.column||params.column===c.key),dir=current&&params.dir==="asc"?"desc":"asc";
  const description=t("Sort")+" · "+c.label;

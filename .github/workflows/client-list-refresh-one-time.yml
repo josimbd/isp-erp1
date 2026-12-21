@@ -1,0 +1,46 @@
+name: Shared client list refresh verification
+
+# Owner-approved one-time UI qualification. No publisher, secrets or migrations.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'app/components/use-staff-list-refresh.ts'
+      - '.github/workflows/client-list-refresh-one-time.yml'
+      - 'scripts/test-billing-reference-cross-list-browser.cjs'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: shared-client-list-refresh-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  cross-list-browser:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'fix/shared-client-list-refresh-stability'
+    runs-on: [self-hosted, Linux, ARM64, oracle-dnsb-log]
+    timeout-minutes: 30
+    env:
+      CI: 'true'
+      WRANGLER_SEND_METRICS: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install locked application dependencies and isolated browser tools
+        run: |
+          npm ci --include=dev --include=optional --no-audit --no-fund
+          tools_dir=$(mktemp -d "$RUNNER_TEMP/jupiter-list-browser.XXXXXXXX")
+          npm install --prefix "$tools_dir" --no-save --ignore-scripts --no-audit --no-fund playwright@1.62.1
+          printf 'NODE_PATH=%s\n' "$tools_dir/node_modules" >> "$GITHUB_ENV"
+          "$tools_dir/node_modules/.bin/playwright" install chromium
+      - name: Refresh stability and shared presentation
+        run: |
+          node scripts/test-online-clients-monitoring.mjs
+          node scripts/test-billing-list-scope.mjs
+          node scripts/test-billing-reference-cross-list-browser.cjs

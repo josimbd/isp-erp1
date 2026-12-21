@@ -1,5 +1,5 @@
 import {usePreferenceMenu} from "./use-preference-menu";
-import {Children,cloneElement,isValidElement,useEffect,useState,type CSSProperties,type ReactElement} from "react";
+import {Children,cloneElement,isValidElement,useLayoutEffect,useState,type CSSProperties,type ReactElement} from "react";
 import {useUiLanguage} from "../lib/use-ui-language";
 import {useRouteLoaderData} from "react-router";
 import {useMasterDirectory} from "./SettingsWorkspaceNav";
@@ -20,7 +20,7 @@ export function StaffSummaryCards({children,owner,list}:{children:ReactElement<a
  const configuring=useLocalSettingsControls();
  const showEditor=configuring && (!Array.isArray(shell?.studioTools) || (shell.studioTools.length>0 && master!==null));
  const {t}=useUiLanguage(),[prefs,setPrefs]=useState<Choices>({}),[store,setStore]=useState(""),[selected,setSelected]=useState("");
- useEffect(()=>{const key=owner?"jupiter.staff-cards.v1."+location.host+"."+encodeURIComponent(owner)+"."+list:"";setStore(key);setPrefs(key?restore(key):{});setSelected("")},[owner,list]);
+ useLayoutEffect(()=>{const key=owner?"jupiter.staff-cards.v1."+location.host+"."+encodeURIComponent(owner)+"."+list:"";setStore(key);setPrefs(key?restore(key):{});setSelected("")},[owner,list]);
  const save=(next:Choices)=>{setPrefs(next);try{if(store)localStorage.setItem(store,JSON.stringify(next))}catch{}};
  const change=(id:string,patch:Choice)=>save({...prefs,[id]:{...prefs[id],...patch}});
  const cards=Children.toArray(children.props.children).filter(isValidElement).map(el=>{const node=el as ReactElement<any>,p=node.props;return {node,id:String(p["data-menu-key"]||p["data-status"]||""),name:String(p["data-card-title"]||p["data-status"]||""),optional:!!p["data-optional-card"],guard:p["data-menu-key"]}}).filter(c=>c.id&&c.name);
