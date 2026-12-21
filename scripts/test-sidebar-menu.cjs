@@ -122,6 +122,22 @@ const {masterSettingsNavigation} = app("lib/master-settings-menu.ts");
   assert.deepEqual(menuNodes(workspace.sidebar).map(n=>n.key),[home.key,"operations"]);
   assert.deepEqual(menuNodes(workspace.sections).map(n=>n.key),["Settings","first","saved-group","second","moved"]);
   assert.equal(customSettings[0].children.length,4);
+  // Studio adoption retains the old Settings parent even after the native
+  // SMS entry moved to the sidebar. Preserve its identity and actual grants.
+  const studioSms={...sms,label:{en:"SMS Service",bn:"SMS সেবা"}};
+  const payment=item("payments.workspace","payments");
+  const adoptedSms=masterSettingsNavigation([group([home,studioSms]),payment]);
+  assert.deepEqual(adoptedSms.sidebar.map(n=>n.routeKey),["settings-master","payments","modules-sms"]);
+  assert.equal(adoptedSms.sidebar.at(-1).key,sms.key);
+  assert.deepEqual(adoptedSms.sidebar.at(-1).label,sms.label);
+  assert.ok(!menuNodes(adoptedSms.sections).some(n=>n.routeKey==="modules-sms"));
+  assert.equal(menuNodes(adoptedSms.sidebar).filter(n=>n.routeKey==="modules-sms").length,1);
+  const deniedSms=masterSettingsNavigation([group([home,{...studioSms,visible:false}]),payment]);
+  assert.ok(!menuNodes(deniedSms.sidebar).some(n=>n.routeKey==="modules-sms"));
+  const hiddenParent=masterSettingsNavigation([group([home,{...group([studioSms]),visible:false}]),payment]);
+  assert.ok(!menuNodes(hiddenParent.sidebar).some(n=>n.routeKey==="modules-sms"));
+  const noSms=masterSettingsNavigation([group([home]),payment]);
+  assert.ok(!menuNodes(noSms.sidebar).some(n=>n.routeKey==="modules-sms"));
   const off = masterSettingsNavigation([group([one,{...home,visible:false}])]);
   assert.equal(off.master,undefined);
   assert.deepEqual(menuNodes(off.sidebar).map(n=>n.key),["Settings","one"]);
