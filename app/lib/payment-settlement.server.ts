@@ -346,6 +346,16 @@ const v2OrdinaryInvoiceFence="NOT EXISTS(SELECT 1 FROM tariff_merchant_owners WH
 export async function permitsV2OrdinaryInvoice(db:D1Database,merchant:number,invoice:number,customer:number,branch:number|null,pop:number|null){
  return !!await db.prepare("SELECT 1 FROM invoices i WHERE i.id=? AND i.customer_id=? AND "+v2OrdinaryInvoiceFence).bind(invoice,customer,merchant,branch,pop,branch,pop).first();
 }
+/** Separate upay UAT-only extension; no legacy gateway or settlement mode changes. */
+export async function processUpaySandboxPayment(env:PaymentPolicyEnv,t:string,id:string){
+ const {readUpay,upayRunKey,validUpayId}=await import("./upay-sandbox-model.server");
+ if(!validUpayId(id))throw new SettlementError("Invalid upay test reference",400);
+ const proof=await readUpay<import("./upay-sandbox-model.server").UpayRun>(env,upayRunKey(t,id));
+ if(!proof||proof.value.kind!=="erp"||!proof.value.customerId||!proof.value.invoiceId)throw new SettlementError("Verified upay Sandbox order required",403);
+ const scope=await getPaymentSettlementScope(env.DB,proof.value.customerId,null);
+ if(!scope.allowed)throw new SettlementError("Upay test customer unavailable",403);
+ return (await import("./upay-erp-test.server")).settleVerifiedUpaySandbox(env,t,id,v2OrdinaryInvoiceFence,[0,scope.branch_id,scope.pop_id,scope.branch_id,scope.pop_id]);
+}
 export async function processIncomingPayment(env:PaymentPolicyEnv,e:VerifiedIncomingPayment){
  const db=env.DB;
  const stage=e.stagingSandbox===true?await stageScope(env as StageEnv):null;

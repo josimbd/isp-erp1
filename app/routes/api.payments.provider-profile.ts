@@ -8,6 +8,7 @@ const ops:Record<string,string>={"profile-save":"merchant","profile-reveal":"glo
 const fields=new Set(["provider","environment","global_id","desired_enabled","account_name","merchant_id","merchant_number","api_base_url","api_username","api_password","api_key","api_secret","authorization_token","credit_short_code","merchant_private_key","merchant_public_key","gateway_public_key","store_password","verification_mode","webhook_url","admin_password"]);
 export async function action(args:ActionFunctionArgs){
  const req=args.request,name=args.params.op??"";
+ if(name.startsWith("upay-"))return (await import("../lib/upay-sandbox.server")).upayAction(args.context.cloudflare.env as import("../lib/upay-sandbox-model.server").UpayEnv,req,name);
  if(["sandbox-history","sandbox-start","sandbox-verify","sandbox-collection-history"].includes(name))return nagadSandboxAction(args.context.cloudflare.env as GlobalEnv,req,name);
  if(["relay-list","relay-save","relay-test","relay-node-challenge","relay-node-verify"].includes(name))return (await import("../lib/payment-gateway-relay.server")).relayAction(args.context.cloudflare.env as GlobalEnv,req,name);
  if(name==="nagad-audit")return (await import("../lib/nagad-api-audit.server")).nagadAuditAction(args.context.cloudflare.env as GlobalEnv,req);

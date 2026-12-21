@@ -317,9 +317,41 @@ const nagadAuditApproval={
   ],
   "acceptance_evidence": "Owner requested scoped Nagad API log table and diagnostic. Exact candidate targeted regression and live verification required."
 };
+const upayApproval={
+  "id": "owner-20261221-upay-sandbox-workspace",
+  "status": "approved-pending-live-confirmation",
+  "owner_warning": "Scoped upay-only Payments UI and verified test-cohort invoice/receipt/ledger/expiry integration; legacy settlement schema must remain intact; provider verification and no-network sandbox required. Production endpoint not confirmed.",
+  "owner_approval": "2026-12-21 Asia/Dhaka: দুটিই অনুমোদন: upay UI + অনুমোদিত test cohort settlement ও exact hash",
+  "reason": "Mount upay-specific encrypted profiles, UAT provider controls, sanitized test history and a separate verified test-cohort settlement extension; no changes to bKash/Nagad/PayBill or existing D1 schema.",
+  "previous_baseline": "0a5a3370239a45882f52388f23bbaef16837200c; historical owner-confirmed source hashes remain unchanged.",
+  "affected_boundaries": [
+    "phase1-additional-upay-sandbox-workspace"
+  ],
+  "affected_files": [
+    "app/routes/settings-payments.tsx",
+    "app/lib/payment-settlement.server.ts",
+    "docs/mikrotik-pppoe-installer-freeze.json",
+    "scripts/test-phase1-api-baseline.mjs"
+  ],
+  "approved_changes": [
+    {
+      "path": "app/routes/settings-payments.tsx",
+      "baseline_sha256": "61a56067c9fa1b5244efb0e318d4d4ad043d74af7a4c063c7905eddb86b1090a",
+      "previous_candidate_sha256": "b274b5dc0240638efbd0070008fd4582249c5fb0c599b8e2aa6173abcbf30cf9",
+      "candidate_sha256": "6d183a51914fb5a2249851f26c27144dd37961c599d893f5c718767ec779c34c"
+    },
+    {
+      "path": "app/lib/payment-settlement.server.ts",
+      "baseline_sha256": "e56cce4fbd5cc6e78315650dac16be3af4955f1077f3dcbf72b9eecd8b5002cc",
+      "previous_candidate_sha256": "b29e4a9f61806272054aff7758209792f4c4ef1f48f23a839e76df6d48214347",
+      "candidate_sha256": "672bdd5d7c719957211635c79840b50365b7d5163958322416976be2542055ea"
+    }
+  ],
+  "acceptance_evidence": "Owner explicitly approved two exact candidates. Targeted synthetic merchant authorization/init/status, profile security, approved-cohort proof and idempotent billing checks; exact build and live verification required before any final freeze."
+};
 function verifyV2Approval(value){
   const paths=v2Approval.approved_changes.map(c=>c.path);
-  const records=value.owner_unfreeze_records.filter(r=>r&&r.id!==previewApproval.id&&r.id!==erpTestApproval.id&&r.id!==v2RuntimeApproval.id&&r.id!==paymentUiApproval.id&&r.id!==nagadApproval.id&&r.id!==nagadEgressApproval.id&&r.id!==nagadAuditApproval.id&&(
+  const records=value.owner_unfreeze_records.filter(r=>r&&r.id!==previewApproval.id&&r.id!==erpTestApproval.id&&r.id!==v2RuntimeApproval.id&&r.id!==paymentUiApproval.id&&r.id!==nagadApproval.id&&r.id!==nagadEgressApproval.id&&r.id!==nagadAuditApproval.id&&r.id!==upayApproval.id&&(
     r.id===v2Approval.id||r.affected_boundaries?.some(b=>v2Approval.affected_boundaries.includes(b))||
     r.approved_changes?.some(c=>paths.includes(c?.path))||paths.includes(r.approved_change?.path)
   ));
@@ -340,6 +372,10 @@ function verifyV2Approval(value){
   const nagadAuditRecords=value.owner_unfreeze_records.filter(r=>r&&(r.id===nagadAuditApproval.id||r.affected_boundaries?.includes(nagadAuditApproval.affected_boundaries[0])));
   assert.equal(nagadAuditRecords.length,1);assert.deepEqual(nagadAuditRecords[0],nagadAuditApproval);
   assert.equal(nagadAuditApproval.approved_changes[0].previous_candidate_sha256,nagadEgressApproval.approved_changes[0].candidate_sha256);
+  const upayRecords=value.owner_unfreeze_records.filter(r=>r&&(r.id===upayApproval.id||r.affected_boundaries?.includes(upayApproval.affected_boundaries[0])));
+  assert.equal(upayRecords.length,1,"Exactly one upay scoped approval");assert.deepEqual(upayRecords[0],upayApproval);
+  assert.equal(upayApproval.approved_changes[0].previous_candidate_sha256,nagadAuditApproval.approved_changes[0].candidate_sha256);
+  assert.equal(upayApproval.approved_changes[1].previous_candidate_sha256,nagadApproval.approved_changes[1].candidate_sha256);
   const previewRecords=value.owner_unfreeze_records.filter(r=>r&&(r.id===previewApproval.id||r.affected_boundaries?.includes(previewApproval.affected_boundaries[0])));
   assert.equal(previewRecords.length,1,"Exactly one TEST-001 preview approval");
   assert.deepEqual(previewRecords[0],previewApproval,"TEST-001 preview scope exceeds owner approval");
@@ -411,7 +447,9 @@ function verify(value,read){
     if(egress)assert.equal(entry.sha256,egress.baseline_sha256);
     const audit=nagadAuditApproval.approved_changes.find(change=>change.path===entry.path);
     if(audit)assert.equal(entry.sha256,audit.baseline_sha256);
-    const expected=audit?.candidate_sha256??egress?.candidate_sha256??nagad?.candidate_sha256??paymentUi?.candidate_sha256??(publisher?recoveryPublisherApproval.approved_changes[0].candidate_sha256:timer?.candidate_sha256??v2Runtime?.candidate_sha256??erpTest?.candidate_sha256??preview?.candidate_sha256??v2?.candidate_sha256??entry.sha256);
+    const upay=upayApproval.approved_changes.find(change=>change.path===entry.path);
+    if(upay)assert.equal(entry.sha256,upay.baseline_sha256);
+    const expected=upay?.candidate_sha256??audit?.candidate_sha256??egress?.candidate_sha256??nagad?.candidate_sha256??paymentUi?.candidate_sha256??(publisher?recoveryPublisherApproval.approved_changes[0].candidate_sha256:timer?.candidate_sha256??v2Runtime?.candidate_sha256??erpTest?.candidate_sha256??preview?.candidate_sha256??v2?.candidate_sha256??entry.sha256);
     assert.equal(hash(read(entry.path).replace(/\r\n/g,"\n")),expected,`Owner-locked Phase 1 baseline changed: ${entry.path}`);
   }
 }
