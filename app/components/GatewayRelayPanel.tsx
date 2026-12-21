@@ -4,7 +4,7 @@ import type {RelayProfile} from "../lib/payment-gateway-relay.server";
 type Health={reachable:boolean;checkedAt:number;ip?:string;http?:number;latencyMs?:number;error?:string};
 type Approval={origin:string;challenge:string;verified:boolean};
 type Data={profiles:RelayProfile[];approvals:Approval[];health:(Health|null)[]};
-const providers=[["bkash","bKash Tokenized V2"],["nagad","Nagad"],["bkash_paybill","bKash PayBill"],["nagad_paybill","Nagad PayBill"],["sslcommerz","SSLCommerz"],["upay","upay"],["rocket","Rocket"]];
+const providers=[["bkash","bKash Tokenized V2"],["nagad","Nagad"],["bkash_paybill","bKash PayBill"],["nagad_paybill","Nagad PayBill"],["sslcommerz","SSLCommerz"],["upay","upay"],["rocket","Rocket"],["merchant_webhook","Merchant Webhook"]];
 type Result={ok:boolean;error?:string;note?:string;profiles?:RelayProfile[];approvals?:Approval[];health?:Health|(Health|null)[]};
 async function call(op:string,payload:Record<string,unknown>={}):Promise<Result>{
  const r=await fetch("/api/payments/provider-profile/relay-"+op,{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload),cache:"no-store"});

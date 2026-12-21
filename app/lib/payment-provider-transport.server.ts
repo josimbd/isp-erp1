@@ -51,3 +51,25 @@ export function parseProviderObject(raw:string):{data:Record<string,unknown>;esc
  if(!decoded||typeof decoded!=="object"||Array.isArray(decoded))throw new ProviderJsonError("INVALID_GATEWAY_RESPONSE");
  return {data:decoded as Record<string,unknown>,escapedControls};
 }
+
+// Provider prose is untrusted. Preserve ordinary diagnostic text, but remove
+// credentials from both the request and response, URLs, identifiers and
+// opaque strings. Never serialize arbitrary response fields.
+export function safeProviderMessage(value:unknown,secrets:unknown[]=[]):string|undefined{
+ if(typeof value!=="string"||!value)return undefined;
+ if(value.length>8192)return "[REDACTED: oversized provider message]";
+ let msg=value.normalize("NFKC");
+ const replace=(v:string)=>{if(v)msg=msg.split(v).join("[REDACTED]");};
+ for(const v of secrets.filter((x):x is string=>typeof x==="string"&&!!x).sort((a,b)=>b.length-a.length)){
+  replace(v.normalize("NFKC"));try{replace(encodeURIComponent(v));}catch{/* malformed unicode is never allowed to break provider success */}replace(JSON.stringify(v).slice(1,-1));
+ }
+ msg=msg.replace(/-----BEGIN [^-]+-----[\s\S]*?(?:-----END [^-]+-----|$)/gi,"[REDACTED]")
+ .replace(/https?:\/\/[^\s"'<>]+/gi,"[REDACTED URL]")
+ .replace(/\b(?:bearer|basic|upay)\s+[A-Za-z0-9._~+\/=-]{8,}/gi,"[REDACTED AUTH]")
+ .replace(/(?:"?(?:password|passwd|secret|token|api[_ -]?key|merchant[_ -]?key|private[_ -]?key|authorization|pin|otp|signature|sensitiveData)"?\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s,;}]+)/gi,"[REDACTED]")
+ .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi,"[REDACTED EMAIL]")
+ .replace(/\b(?:\d[ -]?){8,}\b/g,"[REDACTED NUMBER]")
+ .replace(/[A-Za-z0-9_~+\/=-]{24,}(?:\.[A-Za-z0-9_~+\/=-]+)*/g,"[REDACTED OPAQUE]")
+ .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g," ");
+ return msg;
+}

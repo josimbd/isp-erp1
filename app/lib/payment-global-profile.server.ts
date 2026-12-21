@@ -1,8 +1,8 @@
 import {encryptMerchant,decryptMerchantScoped,type MerchantEnvelope} from "./payment-merchant-vault.server";
 import {normalizedNagadKeys,nagadCredentials,NagadError,type NagadMode} from "./nagad-checkout-provider.server";
 import type {AuthEnv} from "./auth.server";
-export type ConnectionState={status:"connected"|"not_connected";checkedAt:string;detail:string};
-export type GlobalMerchantDraft={id:string;provider:string;accountName:string;environment:string;createdAt:string;updatedAt?:string;desiredEnabled?:boolean;connection?:ConnectionState;configured?:boolean};
+export type ConnectionState={status:"connected"|"not_connected";checkedAt:string;detail:string;report?:unknown};
+export type GlobalMerchantDraft={id:string;provider:string;accountName:string;environment:string;createdAt:string;updatedAt?:string;desiredEnabled?:boolean;connection?:ConnectionState;configured?:boolean;fieldConfigured?:Record<string,boolean>};
 export const globalPrefix=(tenant:string)=>"payments:global-draft:v1:"+tenant+":";
 export type GlobalEnv=AuthEnv & {PAYMENT_CREDENTIAL_ENCRYPTION_KEY?:string};
 const vaultPrefix=(t:string)=>"payments:global-vault:v2:"+t+":";
@@ -22,11 +22,15 @@ export async function useGlobalMode(env:GlobalEnv,tenant:string,id:string,provid
  await env.DB.batch([env.DB.prepare("INSERT INTO settings(key,value,updated_at) VALUES(?,?,datetime('now')) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at").bind(modeKey(tenant,provider),JSON.stringify(value)),env.DB.prepare("INSERT INTO erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,after_json) VALUES(?,'payments.global_profile.mode_selected','payments','global_merchant_profile',?,?)").bind(staffId,id,JSON.stringify({provider,environment,activation:false}))]);
  return value;
 }
-export async function listGlobalProfiles(env:GlobalEnv,tenant:string){
+export async function listGlobalProfiles(env:GlobalEnv,tenant:string,withPresence=false){
  const [saved,legacy]=await Promise.all([env.DB.prepare("SELECT value FROM settings WHERE substr(key,1,?)=? ORDER BY updated_at DESC LIMIT 250").bind(vaultPrefix(tenant).length,vaultPrefix(tenant)).all<{value:string}>(),env.CACHE.list<GlobalMerchantDraft>({prefix:globalPrefix(tenant),limit:100}).catch(()=>({keys:[] as {metadata?:GlobalMerchantDraft}[]}))]);
  const rows=new Map<string,GlobalMerchantDraft>();
  for(const k of legacy.keys)if(k.metadata)rows.set(k.metadata.id,k.metadata);
- for(const r of saved.results){const m=(JSON.parse(r.value) as StoredProfile).metadata;if(m?.id)rows.set(m.id,m);}
+ for(const r of saved.results){const stored=JSON.parse(r.value) as StoredProfile,m=stored.metadata;if(m?.id){
+  if(withPresence){try{if(!env.PAYMENT_CREDENTIAL_ENCRYPTION_KEY)throw Error();const values=await decryptMerchantScoped(stored.box,env.PAYMENT_CREDENTIAL_ENCRYPTION_KEY,scope(tenant,m));rows.set(m.id,{...m,...presence(m.provider,values)});}catch{rows.set(m.id,{...m,configured:false,fieldConfigured:{}});}}
+  else rows.set(m.id,m);
+ }} 
+ if(withPresence)for(const [id,m] of rows)if(!m.fieldConfigured)rows.set(id,{...m,...await globalProfilePresence(env,tenant,m)});
  return [...rows.values()];
 }
 const scope=(t:string,m:GlobalMerchantDraft)=>["global-draft",t,m.id,m.provider,m.environment,m.accountName];
@@ -51,6 +55,13 @@ export async function loadGlobalProfile(env:GlobalEnv,tenant:string,id:string,pr
  if(!m||!box||m.id!==id||m.provider!==provider||m.environment!==environment)throw Error("Saved profile unavailable");
  const secret=env.PAYMENT_CREDENTIAL_ENCRYPTION_KEY;if(!secret)throw Error("Vault unavailable");
  return {metadata:m,values:await decryptMerchantScoped(box,secret,scope(tenant,m)),box,key};
+}
+function presence(provider:string,values:Record<string,string>){return {configured:!missingGlobalFields(provider,values).length,fieldConfigured:Object.fromEntries(Object.entries(values).map(([key,value])=>[key,!!value?.trim()]))};}
+// Only presence booleans cross the loader boundary; no ciphertext or plaintext.
+export async function globalProfilePresence(env:GlobalEnv,tenant:string,profile:GlobalMerchantDraft){
+ try{const {values}=await loadGlobalProfile(env,tenant,profile.id,profile.provider,profile.environment);
+  return presence(profile.provider,values);
+ }catch{return {configured:false,fieldConfigured:{}};}
 }
 export async function saveGlobalProfile(env:GlobalEnv,tenant:string,input:{id:string;provider:string;environment:string;accountName:string;desiredEnabled:boolean;values:Record<string,string>},staffId:number){
  const secret=env.PAYMENT_CREDENTIAL_ENCRYPTION_KEY;if(!secret)throw Error("Vault unavailable");
@@ -79,6 +90,13 @@ export async function checkGlobalProfile(env:GlobalEnv,tenant:string,id:string,p
    await (await import("./nagad-api-audit.server")).nagadConnectionCheck(env,tenant,environment as NagadMode,c,clientIPv4??"");
    Object.assign(connection,{status:"connected",detail:"Nagad signed Initialize response verified. No amount submitted and no payment initiated."});
   }catch(error){connection.detail=error instanceof NagadError?error.display:"NAGAD_CONNECTION_FAILED";}
+ }
+ if(!missing.length&&provider==="sslcommerz"){
+  const ssl=await import("./sslcommerz-sandbox.server");
+  const {report}=await ssl.sslProbe(env,tenant,environment as "sandbox"|"live",current.values,ssl.sslReference(),"query");
+  connection.report=report;
+  if(report.status==="connection_verified"){connection.status="connected";connection.detail="Authenticated SSLCOMMERZ transaction query acknowledged; no payment initiated.";}
+  else connection.detail="SSLCommerz authenticated query not confirmed. See connection JSON.";
  }
  const metadata={...current.metadata,configured:!missing.length,connection};
  // Store the observation separately from the encrypted profile; never rewrite the

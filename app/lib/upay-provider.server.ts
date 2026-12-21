@@ -1,6 +1,6 @@
 // upay Merchant PGW v1.1.1. Only the documented UAT origin is approved.
 // A Production endpoint must be confirmed separately; never infer it from UAT.
-import {parseProviderObject,malformedResponsePreview} from "./payment-provider-transport.server";
+import {parseProviderObject,malformedResponsePreview,safeProviderMessage} from "./payment-provider-transport.server";
 export const UPAY_PROVIDER="UPAY_CHECKOUT";
 export const UPAY_SANDBOX_BASE="https://uat-pg.upay.systems";
 export type UpayMode="sandbox"|"live";
@@ -57,8 +57,10 @@ export const upayError=(e:unknown)=>e instanceof UpayError?e.code:"UPAY_UNAVAILA
 type Transport=(url:string,init:RequestInit)=>Promise<Response>;
 type Expected={txnId:string;invoiceId:string;amountMinor:number;sessionId?:string};
 const safeStatus=new Set(["success","pending","expired","failed","cancelled","initiated","processing"]);
-function responseEvidence(o:Record<string,unknown>,c:UpayCredentials,expected?:Expected){
- const result:Record<string,unknown>={code:safeCode(o.code)};
+function responseEvidence(o:Record<string,unknown>,c:UpayCredentials,expected?:Expected,token?:string|null){
+ const data=o.data&&typeof o.data==="object"?o.data as Record<string,unknown>:{};
+ const message=safeProviderMessage(o.message,[...Object.values(c),token,...Object.values(data).filter(x=>typeof x==="string")]);
+ const result:Record<string,unknown>={code:safeCode(o.code),...(message?{message}:{})};
  if(o.data&&typeof o.data==="object"&&!Array.isArray(o.data)){
   const d=o.data as Record<string,unknown>,v:Record<string,unknown>={};
   if("merchant_id" in d)v.merchant_id=d.merchant_id===c.merchantId?"[MATCHED MERCHANT]":"[REDACTED]";
@@ -90,7 +92,7 @@ async function call(transport:Transport,c:UpayCredentials,step:string,path:strin
   const raw=await res.text();
   let parsed:ReturnType<typeof parseProviderObject>;
   try{parsed=parseProviderObject(raw);}catch{entry.response={diagnostic:malformedResponsePreview(raw)};return reject("UPAY_INVALID_JSON");}
-  const o=parsed.data;entry.response={...responseEvidence(o,c,expected),...(parsed.escapedControls?{jsonControlsEscaped:true}:{})};
+  const o=parsed.data;entry.response={...responseEvidence(o,c,expected,token),...(parsed.escapedControls?{jsonControlsEscaped:true}:{})};
   if(!res.ok||o.code!==code)return reject("UPAY_"+(safeCode(o.code)==="UNKNOWN"?"HTTP_"+res.status:safeCode(o.code)));
   entry.outcome="provider_response_ok";return obj(o.data);
  }catch(error){entry.outcome="failed";entry.response={...entry.response,error:upayError(error)};throw error instanceof UpayError?error:new UpayError("UPAY_TRANSPORT_ERROR");}
