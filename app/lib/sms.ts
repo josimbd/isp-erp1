@@ -2,7 +2,7 @@ export interface SmsConfig { apiUrl: string; apiKey: string; senderId: string; }
 
 export const SMS_MODULE_SETTING = "sms_module_enabled";
 export const SMS_DISABLED_RESULT = { success: false, skipped: true, error: "SMS module is disabled" } as const;
-export type SmsResult = { success: boolean; skipped?: boolean; error?: string; providerMessageId?:string; providerProfileId?:string };
+export type SmsResult = { success: boolean; skipped?: boolean; error?: string; providerMessageId?:string; providerProfileId?:string; providerHttpStatus?:number; providerResponseShape?:"json_object"|"json_array"|"other" };
 
 /** Settings are installation-scoped; only the explicit persisted value 1 enables delivery. */
 export async function isSmsModuleEnabled(db: D1Database): Promise<boolean> {
@@ -64,7 +64,7 @@ export async function notifyPaymentConfirm(db: D1Database, name: string, phone: 
 // Client-safe provider identifiers; a preset is not evidence of provider acceptance.
 export const SMS_GATEWAY_PRESETS = {
   khudebarta_v2:"relay", ssl_wireless:"relay", bulksmsbd:"relay", greenweb:"relay", elitbuzz:"relay", robi_mreach:"relay", grameenphone:"relay", banglalink:"relay",
-  mimsms:"relay", alpha_sms:"relay", adn_digital:"relay", custom_bd_http:"relay",
+  mimsms:"relay", alpha_sms:"relay", adn_digital:"relay", sms_bangladesh:"relay", bulk24_sms_bd:"relay", custom_bd_http:"relay",
   twilio:"twilio", vonage:"vonage", infobip:"infobip", meta_whatsapp_cloud:"meta",
   whatsapp_qr_api:"relay", telegram_bot:"telegram", viber:"viber", android_sim_gateway:"relay"
 } as const;
@@ -138,7 +138,9 @@ export const SMS_OFFICIAL_ENDPOINTS:Readonly<Partial<Record<SmsGatewayProvider,s
  greenweb:"https://api.bdbulksms.net/api.php",
  alpha_sms:"https://api.sms.net.bd/sendsms",
  telegram_bot:"https://api.telegram.org/",
- meta_whatsapp_cloud:"https://graph.facebook.com/"
+ meta_whatsapp_cloud:"https://graph.facebook.com/",
+ sms_bangladesh:"https://panel.smsbangladesh.com/api",
+ bulk24_sms_bd:"https://www.24bulksmsbd.com/api/smsSendApi"
 };
 export const SMS_PROVIDER_HINTS:Readonly<Partial<Record<SmsGatewayProvider,string>>>={
  ssl_wireless:"api_token · sid · msisdn · sms · csms_id",
@@ -147,8 +149,52 @@ export const SMS_PROVIDER_HINTS:Readonly<Partial<Record<SmsGatewayProvider,strin
  alpha_sms:"api_key · sender_id · to · msg",
  telegram_bot:"bot token · verified chat ID",
  meta_whatsapp_cloud:"Graph API · account-specific phone number ID · access token",
- khudebarta_v2:"JSON POST · apikey · secretkey · callerID · toUser · messageContent · verified HTTPS required"
+ khudebarta_v2:"JSON POST · apikey · secretkey · callerID · toUser · messageContent · verified HTTPS required",
+ sms_bangladesh:"user · password · from (masking) · to · text; secure body authentication pending",
+ bulk24_sms_bd:"POST · customer_id · api_key · mobile_no · message; masking via provider account. Unverified response is not delivery proof."
 };
+/** Provider-specific readiness, not a permanent activation policy. No invented success schemas or secret-bearing GET URLs. */
+export const SMS_PENDING_NATIVE_CONTRACT:Readonly<Partial<Record<SmsGatewayProvider,string>>>={
+ sms_bangladesh:"Provider supports GET with credentials in the URL. Secure POST/body confirmation required by owner."
+};
+/** Official public provider sites/portals. Generic QR/SIM/custom gateways
+ * have no universal portal: the operator can save its own HTTPS link. */
+export const SMS_PORTAL_PRESETS:Readonly<Partial<Record<SmsGatewayProvider,string>>>={
+ khudebarta_v2:"https://portal.khudebarta.com/Softifybd/",
+ sms_bangladesh:"https://panel.smsbangladesh.com/",
+ bulk24_sms_bd:"https://www.24bulksmsbd.com/user_dashboard",
+ ssl_wireless:"https://ismsplus.sslwireless.com/",
+ bulksmsbd:"https://www.bulksmsbd.com/",
+ greenweb:"https://sms.greenweb.com.bd/",
+ elitbuzz:"https://elitbuzz-bd.com/bulk-sms/",
+ mimsms:"https://sms.mimsms.com/",
+ alpha_sms:"https://sms.dev.alpha.net.bd/login/",
+ adn_digital:"https://adndiginet.com/products/sms",
+ robi_mreach:"https://www.robi.com.bd/",
+ grameenphone:"https://www.grameenphone.com/business-products/corporate-messaging",
+ banglalink:"https://www.banglalink.net/business/business-solution",
+ twilio:"https://console.twilio.com/",
+ vonage:"https://dashboard.nexmo.com/",
+ infobip:"https://www.infobip.com/",
+ meta_whatsapp_cloud:"https://business.facebook.com/",
+ telegram_bot:"https://t.me/BotFather",
+ viber:"https://partners.viber.com/"
+};
+export const SMS_SERVICE_LABELS={non_masking:"Non-Masking SMS",masking:"Masking / Brand Sender",voice:"Voice Call / OBD",otp:"OTP / Priority API",balance:"Live Balance Sync",dlr:"Delivery Report (DLR)",messaging:"Messaging"} as const;
+export type SmsService=keyof typeof SMS_SERVICE_LABELS;
+export type SmsGatewayControls={portal:string;services:Record<SmsService,{available:boolean;enabled:boolean}>;activeService:SmsService|null};
+export function smsMessagingProvider(provider:SmsGatewayProvider){return ["meta_whatsapp_cloud","whatsapp_qr_api","telegram_bot","viber"].includes(provider);}
+export function smsServiceAvailable(provider:SmsGatewayProvider,service:SmsService){
+ if(service==="voice"||service==="otp")return false; // No verified Voice/priority adapter yet.
+ if(service==="balance")return provider==="alpha_sms"||provider==="khudebarta_v2";
+ if(service==="dlr")return provider==="khudebarta_v2";
+ if(SMS_PENDING_NATIVE_CONTRACT[provider])return false;
+ if(service==="messaging")return smsMessagingProvider(provider);
+ return !smsMessagingProvider(provider)&&(service!=="masking"||provider!=="android_sim_gateway");
+}
+export function smsServiceDefault(provider:SmsGatewayProvider,service:SmsService){
+ return smsServiceAvailable(provider,service)&&service!=="balance";
+}
 export type SmsLibraryTemplate={id:string;name:string;enabled:boolean;language:"bn"|"en";bn:string;en:string};
 const template=(id:string,name:string,bn:string):SmsLibraryTemplate=>({id,name,bn,en:"",enabled:false,language:"bn"});
 /** The established event keys are reused when their meaning matches. All

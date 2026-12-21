@@ -110,14 +110,14 @@ console.log("PASS: 21 Bengali defaults, existing setting preservation, Unicode/G
 // Khudebarta native provider contract, synthetic inputs only. No live network.
 const khudeSql=new DatabaseSync(":memory:");
 khudeSql.exec("CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT,updated_at TEXT);CREATE TABLE system_logs(level TEXT,category TEXT,message TEXT,staff_id INTEGER,created_at TEXT DEFAULT (datetime('now')));INSERT INTO settings VALUES('sms_module_enabled','1',datetime('now'));");
-const khudeDb={prepare(q){const stmt=khudeSql.prepare(q);let args=[];return {bind(...v){args=v;return this},async first(){return stmt.get(...args)??null},async run(){return {success:true,meta:stmt.run(...args)}}}},async batch(ops){for(const op of ops)await op.run()}};
+const khudeDb={prepare(q){const stmt=khudeSql.prepare(q);let args=[];return {bind(...v){args=v;return this},async first(){return stmt.get(...args)??null},async all(){return {results:stmt.all(...args)}},async run(){return {success:true,meta:stmt.run(...args)}}}},async batch(ops){for(const op of ops)await op.run()}};
 let providerResponse={Status:"0",Text:"ACCEPTD",Message_ID:"7001"},khudeCalls=[];
 const khudeVault=load("app/lib/sms-vault.server.ts",{Headers,crypto:globalThis.crypto,btoa,
  require:(p)=>p==="./sms"?shared:p==="./payment-merchant-vault.server"?{
    encryptMerchant:async(value,_key,scope)=>({encrypted_credentials:JSON.stringify({value,scope}),encryption_iv:"synthetic"}),
    decryptMerchant:async(row)=>JSON.parse(row.encrypted_credentials).value
  }:assert.fail("Unexpected module: "+p),
- fetch:async(url,init)=>{khudeCalls.push({url,init});return {ok:true,json:async()=>providerResponse}}
+ fetch:async(url,init)=>{khudeCalls.push({url,init});return {ok:true,status:200,json:async()=>providerResponse}}
 });
 const khudeCtx={db:khudeDb,tenantId:"owner_standalone",rootSecret:"f".repeat(64),approvedEndpoints:{}};
 const khudeProvider="khudebarta_v2",khudeFields={apiKey:"synthetic-key",apiSecret:"synthetic-secret",senderId:"FIXTURE"};
@@ -187,3 +187,45 @@ const reportRows=reportSql.prepare("SELECT id,delivery_status,can_refresh FROM (
 assert.equal(reportRows[0].delivery_status,"failed");assert.equal(reportRows[0].can_refresh,1);
 assert.equal(reportRows[2].can_refresh,0);assert.equal(reportRows[3].can_refresh,0);
 console.log("PASS: Khudebarta accepted submissions and failed delivery counts remain separate; malformed legacy rows are safe");
+
+const pendingProvider="sms_bangladesh",bulk24Provider="bulk24_sms_bd";
+await khudeVault.updateSmsGatewayCredentials(khudeCtx,pendingProvider,{apiKey:"fixture-user",apiSecret:"fixture-password",smsType:"non_masking"},"",1);
+assert.equal(await khudeVault.smsGatewayEnabled(khudeCtx,pendingProvider),false);
+await assert.rejects(khudeVault.setSmsGatewayEnabled(khudeCtx,pendingProvider,true,1),/contract not verified/);
+assert.equal(await khudeVault.smsGatewayServiceEnabled(khudeCtx,pendingProvider,"non_masking"),false);
+const initialCalls=khudeCalls.length;
+await khudeVault.updateSmsGatewayCredentials(khudeCtx,bulk24Provider,{accountSid:"fixture-id",apiKey:"fixture-key",smsType:"non_masking"},"",1);
+assert.equal(await khudeVault.smsGatewayEnabled(khudeCtx,bulk24Provider),false);
+await khudeVault.saveSmsGatewayPortal(khudeCtx,bulk24Provider,"https://portal.example.com/login",1);
+await assert.rejects(khudeVault.saveSmsGatewayPortal(khudeCtx,bulk24Provider,"https://portal.example.com/?secret=fixture",1),/Invalid SMS endpoint/);
+let controls=await khudeVault.readSmsGatewayControls(khudeCtx,bulk24Provider);
+assert.equal(controls.portal,"https://portal.example.com/login");
+assert.equal(controls.activeService,"non_masking");
+assert.equal(controls.services.non_masking.enabled,true);
+assert.equal(controls.services.voice.available,false);
+assert.equal(controls.services.balance.enabled,false);
+await assert.rejects(khudeVault.setSmsGatewayService(khudeCtx,bulk24Provider,"voice",true,1),/adapter unavailable/);
+providerResponse={fixture:"unknown balance format"};
+const probe=await khudeVault.probeBulk24Gateway(khudeCtx);
+assert.equal(probe.httpStatus,200);assert.equal(probe.responseShape,"json_object");
+assert.equal(new URL(khudeCalls.at(-1).url).pathname,"/api/balance");
+assert.equal(new URL(khudeCalls.at(-1).url).search,"");
+assert.ok(khudeCalls.at(-1).init.body.toString().includes("customer_id=fixture-id"));
+await khudeVault.setSmsGatewayEnabled(khudeCtx,bulk24Provider,true,1);
+await khudeVault.setSmsGatewayService(khudeCtx,bulk24Provider,"non_masking",false,1);
+assert.equal((await khudeVault.sendSmsViaVault(khudeCtx,bulk24Provider,"01700000000","fixture")).skipped,true);
+assert.equal(khudeCalls.length,initialCalls+1);
+await khudeVault.setSmsGatewayService(khudeCtx,bulk24Provider,"non_masking",true,1);
+const bulkResult=await khudeVault.sendSmsViaVault(khudeCtx,bulk24Provider,"01700000000","fixture");
+assert.equal(bulkResult.success,false);assert.equal(bulkResult.error,"Gateway acceptance unconfirmed");assert.equal(bulkResult.providerHttpStatus,200);
+assert.equal(new URL(khudeCalls.at(-1).url).pathname,"/api/smsSendApi");
+assert.equal(khudeCalls.at(-1).init.body.toString(),"customer_id=fixture-id&api_key=fixture-key&mobile_no=01700000000&message=fixture");
+await khudeVault.setSmsGatewayEnabled(khudeCtx,bulk24Provider,false,1);
+await khudeVault.updateSmsGatewayCredentials(khudeCtx,bulk24Provider,{smsType:"masking"},"",1);
+await khudeVault.setSmsGatewayEnabled(khudeCtx,bulk24Provider,true,1);
+assert.equal((await khudeVault.sendSmsViaVault(khudeCtx,bulk24Provider,"01700000000","fixture")).success,false);
+assert.equal(new URL(khudeCalls.at(-1).url).pathname,"/api/sendMaskingApi");
+assert.equal(await khudeVault.smsGatewayServiceEnabled(khudeHttps,khudeProvider,"balance"),false);
+await khudeVault.setSmsGatewayService(khudeHttps,khudeProvider,"balance",true,1);
+assert.equal(await khudeVault.smsGatewayServiceEnabled(khudeHttps,khudeProvider,"balance"),true);
+console.log("PASS: SMSBangladesh encrypted OFF, 24Bulk secure non-sending probe and exact POST paths, unconfirmed response, portal and independent service gates; no actual network");

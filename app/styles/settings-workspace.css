@@ -214,3 +214,14 @@
 .sms-upgrade .sms-table-scroll td{overflow-wrap:anywhere}
 @media(max-width:1100px){.sms-upgrade .sms-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.sms-upgrade .sms-gateway-grid{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:600px){.sms-upgrade{padding:8px;gap:10px}.sms-upgrade .sms-card{padding:12px}.sms-upgrade .sms-provider-row{grid-template-columns:minmax(0,1fr) auto auto;gap:7px}.sms-upgrade .sms-provider-identity{grid-column:1/-1}.sms-upgrade .sms-provider-list{max-height:370px}.sms-upgrade .sms-kpi{padding:10px}.sms-upgrade .sms-kpi small{font-size:.7rem}.sms-upgrade .sms-editor-grid{grid-template-columns:minmax(0,1fr)}.sms-upgrade .sms-template-row{grid-template-columns:1fr auto}.sms-upgrade .sms-template-row>div{grid-column:1/-1}.sms-upgrade .sms-title-row>input{max-width:100%}.sms-upgrade .sms-tabs button{flex:1 1 42%}.sms-upgrade .sms-phone{height:250px}}
+
+/* Provider service controls use the existing theme tokens and accessible switches. */
+.sms-service-controls{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 12px;margin-top:8px;width:100%}
+.sms-service-control{display:flex;align-items:center;gap:5px;min-width:0;font-size:11px;line-height:1.3}
+.sms-service-control .sms-switch{flex:0 0 30px;min-width:30px;width:30px;height:17px;padding:2px}
+.sms-service-control .sms-switch span{width:13px;height:13px}
+
+.sms-service-control small{white-space:normal;overflow-wrap:anywhere}
+.sms-provider-identity>div{min-width:0;flex:1}
+.sms-provider-identity a{font-size:12px;text-decoration:underline;display:inline-block;margin-top:4px}
+@media(max-width:600px){.sms-service-controls{grid-template-columns:1fr}.sms-provider-row{align-items:start}.sms-service-control{gap:7px}}
