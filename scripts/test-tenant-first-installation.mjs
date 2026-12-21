@@ -15,7 +15,10 @@ const registry=load("app/config/modules.registry.ts");
 const verifier=load("app/server/license/verifier.ts",{"../../config/modules.registry":registry});
 const locale=load("app/lib/tenant-localization.ts"),identity=load("app/lib/payment-tenant-policy.server.ts");
 const nav=load("app/lib/ui-navigation.ts",{"./inventory-navigation.ts":load("app/lib/inventory-navigation.ts")});
-const catalog=load("app/lib/ui-catalog.ts",{"./sidebar-menu":load("app/lib/sidebar-menu.ts"),"../../docs/white-label/jupiter-defaults.json":JSON.parse(read("docs/white-label/jupiter-defaults.json")),"./ui-navigation":nav,"../locales":{translateText:value=>value}});
+// Exercise the canonical dictionaries in both modules. The isolated loader
+// stays fail-closed for every unexpected dependency; no translation stub.
+const messages=load("app/locales/index.ts",{"./en":load("app/locales/en.ts"),"./bn":load("app/locales/bn.ts")});
+const catalog=load("app/lib/ui-catalog.ts",{"./sidebar-menu":load("app/lib/sidebar-menu.ts",{"../locales":messages}),"../../docs/white-label/jupiter-defaults.json":JSON.parse(read("docs/white-label/jupiter-defaults.json")),"./ui-navigation":nav,"../locales":messages});
 const design=load("app/lib/bill-receive-design.ts");
 const contract=load("app/lib/ui-contract.ts",{"./bill-receive-design":design,"./ui-schema.generated.js":validConfig,"./ui-catalog":catalog});
 const auth={hashPassword:async()=>({passwordHash:"fixture-hash",passwordSalt:"fixture-salt",iterations:100000}),isSameOrigin:req=>req.headers.get("Origin")===new URL(req.url).origin,safeSecretEqual:(a,b)=>a===b};
