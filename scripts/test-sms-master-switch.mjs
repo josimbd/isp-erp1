@@ -92,3 +92,16 @@ assert.equal(shared.renderSmsTemplate("^".repeat(81),{}).parts,2);
 assert.equal(shared.renderSmsTemplate("অ".repeat(71),{}).parts,2);
 assert.throws(()=>shared.renderSmsTemplate("{{missing}}",{}),/Missing SMS template variable/);
 console.log("PASS: SMS client template helper is isolated from credential vault and dispatch exports");
+
+assert.equal(shared.SMS_STANDARD_TEMPLATES.length,21);
+assert.equal(new Set(shared.SMS_STANDARD_TEMPLATES.map(row=>row.id)).size,21);
+assert.ok(shared.SMS_STANDARD_TEMPLATES.every(row=>!row.enabled&&row.bn.length>0&&!/\d{11}/.test(row.bn)));
+assert.equal(shared.countSmsMessage("^".repeat(81)).parts,2);
+assert.equal(shared.countSmsMessage("অ".repeat(71)).parts,2);
+assert.equal(shared.previewSmsBody("প্রিয় {CustomerName}").message,"প্রিয় [CustomerName]");
+setting("sms_event_template:due_reminder",JSON.stringify({enabled:true,bn:"Existing fixture",en:"Existing English",language:"bn"}));
+const library=await shared.readSmsTemplateLibrary(db);
+assert.equal(library.find(row=>row.id==="due_reminder").bn,"Existing fixture");
+assert.equal(library.find(row=>row.id==="due_reminder").enabled,true);
+assert.equal(shared.SMS_OFFICIAL_ENDPOINTS.khudebarta_v2,undefined);
+console.log("PASS: 21 Bengali defaults, existing setting preservation, Unicode/GSM count, no unverified Khudebarta destination");

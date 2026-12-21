@@ -63,7 +63,7 @@ export async function notifyPaymentConfirm(db: D1Database, name: string, phone: 
 
 // Client-safe provider identifiers; a preset is not evidence of provider acceptance.
 export const SMS_GATEWAY_PRESETS = {
-  ssl_wireless:"relay", bulksmsbd:"relay", greenweb:"relay", elitbuzz:"relay", robi_mreach:"relay", grameenphone:"relay", banglalink:"relay",
+  khudebarta_v2:"relay", ssl_wireless:"relay", bulksmsbd:"relay", greenweb:"relay", elitbuzz:"relay", robi_mreach:"relay", grameenphone:"relay", banglalink:"relay",
   mimsms:"relay", alpha_sms:"relay", adn_digital:"relay", custom_bd_http:"relay",
   twilio:"twilio", vonage:"vonage", infobip:"infobip", meta_whatsapp_cloud:"meta",
   whatsapp_qr_api:"relay", telegram_bot:"telegram", viber:"viber", android_sim_gateway:"relay"
@@ -90,6 +90,9 @@ export function renderSmsTemplate(template:string,variables:Readonly<Record<stri
     if(String(value).length>4096)throw new Error("SMS template variable too long");
     return String(value);
   });
+  return countSmsMessage(message);
+}
+export function countSmsMessage(message:string):SmsTemplateResult{
   if(message.length>4096||/[\u0000-\u0009\u000b\u000c\u000e-\u001f]/.test(message))throw new Error("Invalid rendered SMS template");
   const basic=new Set(Array.from("@£$¥èéùìòÇ\nØø\rÅåΔ_ΦΓΛΩΠΨΣΘΞÆæßÉ !\"#¤%&'()*+,-./0123456789:;<=>?¡ABCDEFGHIJKLMNOPQRSTUVWXYZÄÖÑÜ§¿abcdefghijklmnopqrstuvwxyzäöñüà"));
   const extension=new Set(Array.from("^{}\\[~]|€"));
@@ -123,4 +126,75 @@ export async function readSmsEventTemplate(db:D1Database,event:SmsEventTemplate)
  const value=JSON.parse(row.value);
  if(!value||typeof value.enabled!=="boolean"||!["bn","en"].includes(value.language)||typeof value.bn!=="string"||typeof value.en!=="string")throw new Error("Invalid SMS event configuration");
  return value;
+}
+
+
+/** Public provider protocol defaults, never tenant-specific URLs or credentials.
+ * A saved deployment-specific relay takes precedence. Unknown/native account
+ * contracts require an independently verified HTTPS destination. */
+export const SMS_OFFICIAL_ENDPOINTS:Readonly<Partial<Record<SmsGatewayProvider,string>>>={
+ ssl_wireless:"https://smsplus.sslwireless.com/api/v3/send-sms",
+ bulksmsbd:"https://bulksmsbd.net/api/smsapi",
+ greenweb:"https://api.bdbulksms.net/api.php",
+ alpha_sms:"https://api.sms.net.bd/sendsms",
+ telegram_bot:"https://api.telegram.org/",
+ meta_whatsapp_cloud:"https://graph.facebook.com/"
+};
+export const SMS_PROVIDER_HINTS:Readonly<Partial<Record<SmsGatewayProvider,string>>>={
+ ssl_wireless:"api_token · sid · msisdn · sms · csms_id",
+ bulksmsbd:"api_key · senderid · number · message · type",
+ greenweb:"token · to · message · json",
+ alpha_sms:"api_key · sender_id · to · msg",
+ telegram_bot:"bot token · verified chat ID",
+ meta_whatsapp_cloud:"Graph API · account-specific phone number ID · access token",
+ khudebarta_v2:"Provider-issued HTTPS API v2.0 contract required"
+};
+export type SmsLibraryTemplate={id:string;name:string;enabled:boolean;language:"bn"|"en";bn:string;en:string};
+const template=(id:string,name:string,bn:string):SmsLibraryTemplate=>({id,name,bn,en:"",enabled:false,language:"bn"});
+/** The established event keys are reused when their meaning matches. All
+ * defaults are disabled. A missing setting displays a seed, never writes D1. */
+export const SMS_STANDARD_TEMPLATES:readonly SmsLibraryTemplate[]=[
+ template("sales_service_receipt","Sales & Service Money Receipt","প্রিয় {CustomerName}, আপনার {PaidAmount} টাকা গ্রহণ করা হয়েছে। রসিদ: {ReceiptNo}, বকেয়া: {Due} টাকা। ধন্যবাদ, {CompanyName}"),
+ template("mac_reseller_receipt","MAC Reseller Fund Receipt","প্রিয় {ResellerName}, আপনার তহবিলে {PaidAmount} টাকা যোগ হয়েছে। রসিদ: {ReceiptNo}। {CompanyName}"),
+ template("greetings_client","Greetings To Client","প্রিয় {CustomerName}, {CompanyName}-এর পক্ষ থেকে শুভেচ্ছা। সহায়তা: {CompanyMobile}।"),
+ template("employee_salary","Employee Salary Payment","প্রিয় {EmployeeName}, {MonthName} মাসের বেতন বাবদ {PaidAmount} টাকা প্রদান করা হয়েছে। {CompanyName}"),
+ template("verification_otp","Verification Code OTP","{CompanyName}-এর আপনার যাচাইকরণ কোড: {VerificationCode}। কোডটি কাউকে জানাবেন না।"),
+ template("clientcode_update","ClientCode Update","প্রিয় {CustomerName}, আপনার নতুন গ্রাহক কোড: {ClientID}। বিস্তারিত: {BaseSiteURL}। {CompanyName}"),
+ template("client_registration","Client Registration","প্রিয় {CustomerName}, নিবন্ধনের জন্য ধন্যবাদ। গ্রাহক কোড: {ClientID}। লগইন: {BaseSiteURL}। {CompanyName}"),
+ template("bandwidth_receipt","Bandwidth Sale Receipt","প্রিয় {CustomerName}, ব্যান্ডউইথ বিলের {PaidAmount} টাকা গ্রহণ করা হয়েছে। রসিদ: {ReceiptNo}। {CompanyName}"),
+ template("bandwidth_invoice","Bandwidth Sale Invoice","প্রিয় {CustomerName}, {MonthName} মাসের বিল {TotalAmount} টাকা। শেষ তারিখ: {BillingLastDate}। {CompanyName}"),
+ template("password_regenerator","Password Regenerator","প্রিয় {CustomerName}, নিরাপদে পাসওয়ার্ড পুনর্নির্ধারণ করুন: {BaseSiteURL}। সহায়তা: {CompanyMobile}। {CompanyName}"),
+ template("new_client_employee","New Client Request For Employee","{EmployeeName}, নতুন সংযোগের আবেদন: {CustomerName}, প্যাকেজ: {Package}। অনুগ্রহ করে যাচাই করুন। {CompanyName}"),
+ template("new_client_welcome","New Client Request Welcome","প্রিয় {CustomerName}, আপনার নতুন সংযোগের আবেদন পেয়েছি। সহায়তা: {CompanyMobile}। {CompanyName}"),
+ template("new_connection","Client Created","প্রিয় {CustomerName}, আপনার সংযোগ তৈরি হয়েছে। কোড: {ClientID}, প্যাকেজ: {Package}। পোর্টাল: {BaseSiteURL}। {CompanyName}"),
+ template("todo_assigned","Todo Assigned","প্রিয় {EmployeeName}, আপনাকে নতুন কাজ বরাদ্দ করা হয়েছে: {TaskName}। {CompanyName}"),
+ template("auto_expire","Client Disable","প্রিয় {CustomerName}, আপনার সংযোগ সাময়িক বন্ধ। বকেয়া: {Due} টাকা। সহায়তা: {CompanyMobile}। {CompanyName}"),
+ template("client_enable","Client Enable","প্রিয় {CustomerName}, আপনার ইন্টারনেট সংযোগ পুনরায় চালু হয়েছে। ধন্যবাদ, {CompanyName}"),
+ template("payment_confirmation","Money Receipt Monthly Bill","প্রিয় {CustomerName}, মাসিক বিল বাবদ {PaidAmount} টাকা গ্রহণ করা হয়েছে। বকেয়া: {Due} টাকা। রসিদ: {ReceiptNo}। {CompanyName}"),
+ template("due_reminder","Due Reminder","প্রিয় {CustomerName}, আপনার বকেয়া {Due} টাকা। শেষ তারিখ {BillingLastDate}। বিকাশ: {BkashNumber}। {CompanyName}"),
+ template("lineman_support","Line Man Support Notification","{EmployeeName}, সাপোর্ট টিকিট {TicketNo} সমাধানের জন্য আপনাকে বরাদ্দ করা হয়েছে। {CompanyName}"),
+ template("support_solved","Support Solved","প্রিয় {CustomerName}, আপনার সাপোর্ট টিকিট {TicketNo} সমাধান করা হয়েছে। {CompanyName}"),
+ template("ticket_update","Support Token Created","প্রিয় {CustomerName}, আপনার সাপোর্ট টিকিট {TicketNo} গ্রহণ করা হয়েছে। সহায়তা: {CompanyMobile}। {CompanyName}")
+];
+export const SMS_VARIABLE_CHIPS=["CustomerName","ClientID","PaidAmount","Due","BillingLastDate","Package","TicketNo","CompanyMobile","CompanyName","BkashNumber","BaseSiteURL","ReceiptNo","TotalAmount","MonthName","ResellerName","EmployeeName","TaskName","VerificationCode","Password"] as const;
+/** A preview uses literal, clearly synthetic values, never actual credentials. */
+export function previewSmsBody(body:string):SmsTemplateResult{
+ const safe=body.replace(/\{\{?\s*([A-Za-z][A-Za-z0-9_]{0,63})\s*\}\}?/g,(_match,key:string)=>"["+key+"]");
+ return countSmsMessage(safe);
+}
+export function smsTemplateKey(id:string){return "sms_event_template:"+id;}
+export async function readSmsTemplateLibrary(db:D1Database):Promise<SmsLibraryTemplate[]>{
+ const defaults=[...SMS_STANDARD_TEMPLATES,template("monthly_bill","Monthly Bill Generated","প্রিয় {CustomerName}, আপনার মাসিক বিল {TotalAmount} টাকা। শেষ তারিখ: {BillingLastDate}। {CompanyName}")];
+ const {results}=await db.prepare("SELECT key,value FROM settings WHERE key LIKE 'sms_event_template:%'").all<{key:string;value:string}>();
+ const entries=new Map(defaults.map(row=>[row.id,row]));
+ for(const row of results){
+  const id=row.key.slice("sms_event_template:".length),base=entries.get(id);
+  if(!base&&!/^custom_[a-f0-9-]{36}$/i.test(id))continue;
+  try{
+   const stored=JSON.parse(row.value) as Partial<SmsLibraryTemplate>;
+   if(typeof stored.enabled!=="boolean"||typeof stored.bn!=="string"||typeof stored.en!=="string"||!(stored.language==="bn"||stored.language==="en"))continue;
+   entries.set(id,{id,name:typeof stored.name==="string"&&stored.name.trim()?stored.name:base?.name||"Custom SMS",enabled:stored.enabled,bn:stored.bn,en:stored.en,language:stored.language});
+  }catch{/* Never replace a malformed stored row during a read. */}
+ }
+ return [...entries.values()];
 }
