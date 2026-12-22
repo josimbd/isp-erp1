@@ -6,6 +6,7 @@ import {routerOverview} from "./package-network.server";
 import {readCollectorControl} from "./collector-policy.server";
 import {deviceOverrides} from "./device-visibility.server";
 import {failureKey,type FailureSource} from "./overview-failures.server";
+import {sandboxPaymentSql,invoiceReportingDueSql} from "./provider-payment-history.server";
 
 export type Counts={online:number;offline:number;stale:number;unknown:number};
 type State=keyof Counts;
@@ -35,10 +36,9 @@ export async function readCentralOverview(env:PaymentPolicyEnv,actor:StaffSessio
   perm("customers.view")?read<{total:number;active:number;expired:number}>(`SELECT count(*) total,count(CASE WHEN lower(trim(status))='active' THEN 1 END) active,
    count(CASE WHEN lower(trim(status))='expired' OR date(expire_date)<date('now','+6 hours') THEN 1 END) expired FROM customers WHERE archived_at IS NULL`):undefined,
   perm("billing.view")?read<{today:number;month:number}>(`SELECT coalesce(sum(CASE WHEN date(payment_date,'+6 hours')=date('now','+6 hours') THEN amount+coalesce(advance_amount,0) END),0) today,coalesce(sum(amount+coalesce(advance_amount,0)),0) month
-   FROM payments WHERE lower(payment_status)='completed' AND datetime(payment_date)>=datetime('now','+6 hours','start of month','-6 hours') AND datetime(payment_date)<=datetime('now')`):undefined,
-  perm("billing.view")?read<{amount:number}>(`SELECT coalesce(sum(max(0,i.amount-coalesce(p.applied,0))),0) amount FROM invoices i JOIN customers c ON c.id=i.customer_id
-   LEFT JOIN (SELECT invoice_id,customer_id,sum(amount+coalesce(discount_amount,0)) applied FROM payments WHERE lower(payment_status)='completed' GROUP BY invoice_id,customer_id) p ON p.invoice_id=i.id AND p.customer_id=i.customer_id
-   WHERE i.archived_at IS NULL AND c.archived_at IS NULL AND lower(i.status) IN ('unpaid','partial','overdue')`):undefined,
+   FROM payments p WHERE lower(p.payment_status)='completed' AND NOT ${sandboxPaymentSql("p")} AND datetime(p.payment_date)>=datetime('now','+6 hours','start of month','-6 hours') AND datetime(p.payment_date)<=datetime('now')`):undefined,
+  perm("billing.view")?read<{amount:number}>(`SELECT coalesce(sum(${invoiceReportingDueSql("i")}),0) amount FROM invoices i JOIN customers c ON c.id=i.customer_id
+   WHERE i.archived_at IS NULL AND c.archived_at IS NULL AND lower(i.status) IN ('paid','unpaid','partial','overdue')`):undefined,
   routers?routerOverview(db,actor,tenant).catch(()=>null):undefined,
   olts?queryHealth(`SELECT CASE WHEN last_seen IS NULL OR julianday(last_seen) IS NULL OR julianday(last_seen)>julianday('now') THEN 'unknown' WHEN julianday(last_seen)<julianday('now','-5 minutes') THEN 'stale' WHEN lower(status) IN ('online','offline') THEN lower(status) ELSE 'unknown' END state FROM network_devices WHERE device_type='olt' AND lower(coalesce(status,'')) NOT IN ('archived','disabled','retired')`):undefined,
   control?.enabled&&control.valid?queryHealth(`SELECT CASE WHEN julianday(last_seen_at) IS NULL OR julianday(last_seen_at)>julianday('now') THEN 'unknown' WHEN julianday(last_seen_at)<julianday('now',?) THEN 'offline' ELSE 'online' END state FROM collector_hosts WHERE tenant_id=? AND enabled=1 AND token_hash IS NOT NULL`,"-"+control.offline_after_seconds+" seconds",tenant):undefined,

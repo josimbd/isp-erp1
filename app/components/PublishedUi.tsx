@@ -1,4 +1,4 @@
-import {groupSidebar} from "../../src/config/sidebarMenuConfig";
+import {groupSidebar,firstPendingClientChild} from "../../src/config/sidebarMenuConfig";
 import {ModuleHealth} from "./ModuleHealth";
 import {Link,NavLink, useLocation} from "react-router";
 import {canonicalRoute,isRetiredSidebarRoute} from "../lib/sidebar-menu";
@@ -59,7 +59,9 @@ export function PublishedMenu({items,lang,activeRouteKey,directory}:{items:UiNav
    const active=containsCurrent(n);
    return [<Link key={n.key} data-menu-key={n.key} data-network-section={n.key} className={active?"active":undefined} aria-current={active?"page":undefined} to={href}><span className="j-nav-icon" aria-hidden="true">{iconText[n.icon]||"◦"}</span>{n.label[lang]||n.label.en}</Link>];
  }
- const children=n.children.flatMap(render);
+ const firstClient=firstPendingClientChild(n,destinations);
+ const beforeDirectory=firstClient?render(firstClient):[];
+ const children=n.children.filter(child=>child!==firstClient).flatMap(render);
  if(directory&&n.key==="section.billing.settings"&&directory.payments&&includes(items,"payments"))
    children.push(<Link key="payment-gateways" to="/payments?tab=gateways">{lang==="bn"?"পেমেন্ট গেটওয়ে":"Payment Gateways"}</Link>);
  if(directory&&n.key==="section.communication.settings"&&includes(items,"modules-sms"))
@@ -72,7 +74,7 @@ export function PublishedMenu({items,lang,activeRouteKey,directory}:{items:UiNav
  const active=n.routeKey===current;
  const linkProps={className:active?"active":undefined,"aria-current":active?"page" as const:undefined};
  const text=<><span className="j-nav-icon" aria-hidden="true">{iconText[n.icon]||"◦"}</span>{name}</>;
- if(!children.length)return route?[<Link key={n.key} {...linkProps} data-menu-key={n.key} to={route}>{text}</Link>]:[];
+ if(!children.length&&!beforeDirectory.length)return route?[<Link key={n.key} {...linkProps} data-menu-key={n.key} to={route}>{text}</Link>]:[];
  const overview=path==="/customers"?label("Client List")[lang]
    :path==="/billing/list"?label("Billing List")[lang]
    :path==="/network"?label("Network Diagram")[lang]
@@ -83,6 +85,7 @@ export function PublishedMenu({items,lang,activeRouteKey,directory}:{items:UiNav
  return [<details key={n.key} className="j-nav-parent" open={containsCurrent(n)}>
    <summary data-menu-key={n.key}>{text}</summary>
    <div className="j-subnav">
+     {beforeDirectory}
      {route && <Link {...linkProps} to={route}>{overview}</Link>}
      {children}
    </div>

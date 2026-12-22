@@ -24,8 +24,18 @@ export function moduleFor(href:string):Group {
   return "system"
 }
 
+// The directory's own route is rendered as Client List before its nested
+// entries. Move only the existing authorized Pending child ahead of it.
+export function firstPendingClientChild(node:UiNavItem,destinations:Catalog){
+  const path=node.routeKey?destinations[node.routeKey]?.path:undefined
+  return node.visible&&path==="/customers"
+    ? node.children.find(child=>child.visible&&child.routeKey&&destinations[child.routeKey]?.path==="/customers/inactive-pending")
+    : undefined
+}
+
 // Input is the staff projection, never the default catalog. Preserve persisted keys,
-// aliases, labels, route targets, child order and the five contextual Network workspaces.
+// aliases, labels, route targets, and the five contextual Network workspaces.
+// Pending and Client List are the only specifically ordered Client & POP entries.
 export function groupSidebar(items:UiNavItem[], sections:UiNavItem[], destinations:Catalog) {
   const buckets=new Map<Group,Bucket>()
   for(const {id} of sidebarMenuConfig)buckets.set(id,{items:[],settings:[]})
@@ -45,6 +55,10 @@ export function groupSidebar(items:UiNavItem[], sections:UiNavItem[], destinatio
       ||href==="/modules/configuration"||href==="/security-geofence"||href==="/modules/inventory?tab=settings"))
     const copy:UiNavItem={...node,children:[]}
     for(const child of node.children)place(child,section,{id,settings,children:copy.children})
+    // Work only on the already-filtered projection. Never re-create an
+    // OFF/unauthorized destination or change its key, label, parent or URL.
+    const pending=firstPendingClientChild(copy,destinations)
+    if(pending)copy.children=[pending,...copy.children.filter(child=>child!==pending)]
     if(!href&&!copy.children.length)return
     const bucket=buckets.get(id)!
     const list=parent&&parent.id===id&&parent.settings===settings?parent.children:settings?bucket.settings:bucket.items

@@ -80,10 +80,14 @@ for(const width of [44,51,56,70,96]) for(const height of [20,22,26,32,40]) {
   assert.ok(maxCircle+6<=height && maxCircle+8+2.4*maxFont<=width);
 }
 const brand=a.appearanceTokens(defaults,"light");
-assert.deepEqual([brand["--bg-sidebar"],brand["--nav-end"],brand["--bg-app"],brand["--bg-surface"],brand["--surface-border"],brand["--radius-card"]],["#10233F","#13294B","#F8FAFC","#FFFFFF","#E2E8F0","0.75rem"]);
+assert.deepEqual([brand["--bg-sidebar"],brand["--nav-end"],brand["--bg-app"],brand["--bg-surface"],brand["--surface-border"],brand["--radius-card"]],["#381859","#381859","#F8FAFC","#FFFFFF","#E2E8F0","0.75rem"]);
+assert.equal(brand["--color-sidebar-text"],"#FFFFFF","Light workspace dark chrome remains readable");
+assert.equal(a.appearanceTokens(defaults,"dark")["--color-sidebar-text"],"#FFFFFF");
+assert.equal(a.appearanceTokens(defaults,"dark")["--nav-end"],"#2B1346");
 assert.equal(a.appearanceTokens(defaults,"dark")["--bg-app"],"#0F172A","Dark workspace stays unchanged");
 const whiteLabel=a.appearanceTokens({...defaults,primary:"#116622",accent:"#992200",sidebarTheme:"light"},"light");
 assert.equal(whiteLabel["--bg-sidebar"],"#FFFFFF");
+assert.equal(whiteLabel["--color-sidebar-text"],defaults.text,"Explicit light sidebar preference remains supported");
 assert.deepEqual([whiteLabel["--color-primary"],whiteLabel["--color-accent"]],["#116622","#992200"]);
 assert.match(whiteLabel["--brand-gradient"],/var\(--color-primary\).*var\(--color-accent\)/);
 assert.equal(Object.values(defaults.button_placements_json).some(Boolean), false);
@@ -96,7 +100,7 @@ for (const invalid of [{...studio, fontScale:400},{...studio, fontWeight:"700"},
   assert.equal(a.appearanceTokens(invalid,"light")["--color-primary"],defaults.primary);
 }
 assert.equal(a.appearanceTokens(studio,"light")["--font-size-scale"],"1.2");
-assert.equal(a.appearanceTokens(studio,"dark")["--bg-sidebar"],"#0F172A");
+assert.equal(a.appearanceTokens(studio,"dark")["--bg-sidebar"],"#2B1346");
 assert.match(a.appearanceTokens(studio,"light")["--font-family-base"],/Inter/);
 assert.notEqual(a.appearanceTokens(studio,"light")["--button-shadow"],"none");
 assert.notEqual(a.appearanceTokens(studio,"light")["--table-row-density"],a.appearanceTokens(defaults,"light")["--table-row-density"]);

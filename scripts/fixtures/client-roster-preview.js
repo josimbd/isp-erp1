@@ -66,7 +66,9 @@ function fixtureRouteData(data,query){
 }
 
 const routeLocation={pathname:routePath,search:operationalColumns?location.search:compactNetwork?'?view=network':'',hash:'',key:'fixture'};
-const rootData={language,ui:null,brand:null,appearance:null,stats:{openTickets:3,unpaidInvoices:2},subscription:null,sessionRole:'super_admin',sessionPermissions:['*'],assignedRoleNames:['Super Admin'],staffPhotoId:null,staffName:'Admin'};
+const rootData={language,ui:null,brand:null,appearance:null,stats:{openTickets:3,unpaidInvoices:2,pendingShortcutAllowed:true,pendingClientCount:4},subscription:null,sessionRole:'super_admin',sessionPermissions:['*'],assignedRoleNames:['Super Admin'],staffPhotoId:null,staffName:'Admin'};
+if(search.get('header_shortcuts')==='off')rootData.hiddenMenuPaths=['/customers/inactive-pending','/support','/network/online-clients'];
+if(search.get('header_shortcuts')==='unknown')rootData.stats.pendingClientCount=null;
 if(operationalColumns)rootData.studioTools=[{id:'billing-columns',href:'/billing/list',en:'Billing List',bn:'বিলিং তালিকা',groups:['/billing/list'],preview:true,permission:null}];
 if(operationalColumns&&search.get('permissions')==='billing-only')Object.assign(rootData,{sessionRole:'staff',sessionPermissions:['billing.view'],assignedRoleNames:['Staff']});
 if(operationalColumns&&search.get('permissions')==='no-studio-tools')rootData.studioTools=[];
@@ -488,6 +490,7 @@ if(search.get('collection-review')==='1'){
 }
 if(search.get('provider-history')==='1'){
  daily.canReviewUnmatched=true;
+ daily.canAssignUnmatched=true;
  daily.providerHistory=[{id:111,payment_date:'2026-11-20',payment_method:'bkash',reference:'FIXTURE-PAYBILL-001',
    verification_source:'provider-server-verify:inquiry',settlement_status:'auto_settled',client_code:'F-01',customer_name:'Fixture Customer',amount:500,payer_phone:'••••5678'},{id:112,payment_date:'2026-11-20',payment_method:'nagad',transaction_reference:'FIXTURE-UNMATCHED',
    entered_customer_code:'F-02',amount:200,status:'unmatched'}];

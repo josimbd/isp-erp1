@@ -191,7 +191,12 @@ export function QuickCollectDialog(props: BillingStatusActionProps & { onClose: 
   const selected = candidateInvoices.find(invoice => String(invoice.id) === invoiceId);
   const multiInvoices=candidateInvoices.filter(i=>monthIds.includes(Number(i.id)));
   const multi=multiInvoices.length>1;
-  const invoiceDue = multi?multiInvoices.reduce((sum,i)=>sum+Math.round(invoiceBalance(i)*100),0)/100:selected?invoiceBalance(selected):0;
+  // Use the same authorized invoice selection for every displayed amount.
+  // Prior-month balances are a subset of the outstanding total, not a fee.
+  const selectedInvoices = multi ? multiInvoices : selected ? [selected] : [];
+  const invoiceDue = selectedInvoices.reduce((sum,i)=>sum+Math.round(invoiceBalance(i)*100),0)/100;
+  const previousDueCents = selectedInvoices.filter(i=>typeof i.billing_period==="string"&&i.billing_period<today.slice(0,7))
+    .reduce((sum,i)=>sum+Math.round(invoiceBalance(i)*100),0);
   const monthChoices=candidateInvoices.filter(i=>invoiceBalance(i)>0||i.id===selected?.id).map(i=>({id:Number(i.id),period:i.billing_period!,label:new Date(i.billing_period+"-01T12:00:00Z").toLocaleDateString(bn?"bn-BD":"en-GB",{month:"long",year:"numeric",timeZone:"UTC"})+(candidateInvoices.filter(x=>x.billing_period===i.billing_period).length>1?" · "+i.invoice_number:""),due:invoiceBalance(i)}));
   const changeMonths=(ids:number[])=>{
     const chosen=candidateInvoices.filter(i=>ids.includes(Number(i.id)));
@@ -207,7 +212,7 @@ export function QuickCollectDialog(props: BillingStatusActionProps & { onClose: 
     Math.abs(requestedCash * 100 - cashCents) < 0.00001 && Math.abs(requestedDiscount * 100 - discountCents) < 0.00001;
   const payableCents = selected && Number.isSafeInteger(discountCents) && requestedDiscount>=0 && requestedDiscount<=invoiceDue
     ? dueCents-discountCents : null;
-  const issuedCents = multi?multiInvoices.reduce((sum,i)=>sum+Math.round(Number(i.amount)*100),0):Math.round(Number(selected?.amount || 0) * 100);
+  const issuedCents = selectedInvoices.reduce((sum,i)=>sum+Math.round(Number(i.amount)*100),0);
   const remarkRequired = showAllocation && (cashCents !== issuedCents || discountCents > 0);
   const remarkHint = `quick-collect-remark-hint-${props.customerId}`;
   const appliedCents = showAllocation ? Math.min(cashCents, Math.max(0, dueCents - discountCents)) : 0;
@@ -346,8 +351,8 @@ export function QuickCollectDialog(props: BillingStatusActionProps & { onClose: 
                 {fact(copy("receiveFrom",bn?"যার কাছ থেকে গ্রহণ":"Receive From"),<input data-collection-payer="" maxLength={120}
                   aria-label={copy("receiveFrom",bn?"যার কাছ থেকে গ্রহণ":"Receive From")} value={payer??matchedCustomer?.name??props.customerName}
                   onChange={event=>setPayer(event.target.value)}/>)}
-                {fact(copy("monthlyBill",bn?"মাসিক বিল":"Monthly Bill"),matchedCustomer?.monthly_bill!=null?money(Number(matchedCustomer.monthly_bill)):"—")}
-                {fact(copy("dueAmount",bn?"বকেয়া":"Due Amount"),selected?money(invoiceDue):"—")}
+                {fact(copy("monthlyBill",bn?"মাসিক বিল":"Monthly Bill"),<span data-collection-monthly-bill="" title={bn?"নির্বাচিত ইনভয়েসগুলোর মূল পরিমাণ":"Issued total of selected invoices"}>{selected?money(issuedCents/100):"—"}</span>)}
+                {fact(copy("dueAmount",bn?"বকেয়া":"Due Amount"),<><span data-collection-due="">{selected?money(invoiceDue):"—"}</span>{selected&&<><br /><small data-collection-previous-due="" title={bn?"চলতি মাসের আগে নির্বাচিত ইনভয়েসের বকেয়া; মোট বকেয়ার মধ্যে অন্তর্ভুক্ত।":"Outstanding balance of selected invoices before the current month; included in Due Amount."}>{bn?"পূর্বের বকেয়া (অন্তর্ভুক্ত)":"Previous Due (included)"}: {money(previousDueCents/100)}</small></>}</>)}
                 {fact(copy("receivedBy",bn?"যিনি টাকা নিয়েছেন":"Received By"),data.canAssignReceiver?
                   <select aria-label={copy("receivedBy",t("Received By"))} data-collection-receiver="" value={receiver} onChange={event=>setAssignedReceiver(event.target.value)}>
                     <option value={currentStaffId}>{data.entryByName || (bn?"বর্তমান ব্যবহারকারী":"Signed-in staff")} · #{currentStaffId}</option>
@@ -381,8 +386,8 @@ export function QuickCollectDialog(props: BillingStatusActionProps & { onClose: 
                   <tr><th scope="row">{copy("payableAmount",bn?"পরিশোধযোগ্য":"Payable Amount")}</th><td data-collection-payable="">{payableCents===null?"—":money(payableCents/100)}</td></tr>
                   <tr><th scope="row">{copy("discount",bn?"ছাড়":"Discount")}</th><td>{data.canDiscount&&invoiceDue>0&&!multi?<input aria-label={copy("discount",t("Discount"))} type="number" min="0" max={invoiceDue} step="0.01" placeholder="0" value={discount} onChange={event=>setDiscount(event.target.value)} />:<span>{money(0)}</span>}</td></tr>
                   <tr><th scope="row">{copy("amount",bn?"আদায়ের পরিমাণ":"Received Amount")}</th><td><input aria-label={copy("amount",bn?"আদায়ের পরিমাণ":"Received Amount")} data-collection-amount="" type="number" min="0.01" max="100000000" step="0.01" required readOnly={multi} value={amount} onFocus={event=>event.currentTarget.select()} onChange={event=>setAmount(event.target.value)} /></td></tr>
-                  <tr><th scope="row">{copy("vat",bn?"VAT পরিমাণ":"VAT Amount")}</th><td><small>{bn?"এই আদায় লেজারে VAT হিসাব রাখা হয় না।":"VAT is not tracked in this collection ledger."}</small></td></tr>
-                  <tr><th scope="row">{copy("totalReceived",bn?"মোট আদায়":"Total Received Amount")}</th><td>{showAllocation?money(cashCents/100):"—"}</td></tr>
+                  <tr><th scope="row">{copy("vat",bn?"VAT পরিমাণ":"VAT Amount")}</th><td><small>{bn?"এই আদায় লেজারে VAT হিসাব রাখা হয় না। নির্বাচিত ইনভয়েসের পরিমাণে নতুন VAT যোগ করা হয়নি।":"VAT is not tracked in this collection ledger. No additional VAT is added to the selected invoice totals."}</small></td></tr>
+                  <tr><th scope="row">{copy("totalReceived",bn?"মোট আদায়":"Total Received Amount")}</th><td data-collection-total-received="">{showAllocation?money(cashCents/100):"—"}</td></tr>
                   <tr><th scope="row">{copy("reference",bn?"রসিদ / লেনদেন নম্বর":"Receipt / Transaction No.")}</th><td>
                     {method==="cash"
                       ? <input data-collection-cash-receipt="" aria-label={bn?"নগদ রসিদ নম্বর":"Cash receipt number"} maxLength={100} minLength={3} placeholder={bn?"ঐচ্ছিক":"Optional"} value={cashReceipt} onChange={event=>setCashReceipt(event.target.value)}/>

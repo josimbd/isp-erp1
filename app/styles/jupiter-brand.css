@@ -684,10 +684,11 @@ dialog.page-help-dialog {padding:0; width:min(640px,calc(100% - 24px)); max-heig
 @media screen {
  .j-shell[data-jupiter-brand][data-theme] { --brand-positive-bg:#d1fae5; --brand-positive-ink:#065f46; --brand-negative-bg:#ffe4e6; --brand-negative-ink:#9f1239; --brand-warning-bg:#fef3c7; --brand-warning-ink:#92400e; }
  .j-shell[data-jupiter-brand="default"][data-theme] :is(.j-content,.jbd-dashboard) {background-color:var(--bg-app)!important}
- /* Staff chrome shares the saved Appearance Studio primary, including a light sidebar preference. */
+ /* Both chrome surfaces consume the same saved sidebar tokens. Workspace
+    light/dark colours and intentional tenant/Studio overrides stay independent. */
  .j-shell[data-jupiter-brand] {
-   --staff-rail-color:color-mix(in srgb,var(--color-primary) 5%,var(--bg-surface,#fff));
-   --staff-rail-ink:var(--color-text-main,#1e293b);
+   --staff-rail-color:var(--bg-sidebar);
+   --staff-rail-ink:var(--color-sidebar-text);
  }
  .j-shell[data-jupiter-brand="tenant"][data-customized="yes"] {
    --staff-rail-color:var(--erp-sidebar);
@@ -699,6 +700,14 @@ dialog.page-help-dialog {padding:0; width:min(640px,calc(100% - 24px)); max-heig
    background:var(--staff-rail-color)!important;
    color:var(--staff-rail-ink)!important;
  }
+ /* Neutral chrome edges keep the royal-purple rail/header uniform and readable.
+    Only shell chrome is affected; main-content fields and popovers retain their tokens. */
+ .j-shell.appearance-shell[data-jupiter-brand="default"][data-theme] > .j-sidebar {border-inline-end-color:color-mix(in srgb,var(--staff-rail-ink) 23%,var(--staff-rail-color))!important}
+ .j-shell.appearance-shell[data-jupiter-brand="default"][data-theme] > .j-sidebar > .j-brand,
+ .j-shell.appearance-shell[data-jupiter-brand="default"][data-theme] > .j-main > .j-topbar,
+ .j-shell.appearance-shell[data-jupiter-brand="default"][data-theme] .j-content .jbd-dashboard .jbd-command-bar {border-bottom-color:color-mix(in srgb,var(--staff-rail-ink) 23%,var(--staff-rail-color))!important}
+ .j-shell.appearance-shell[data-jupiter-brand="default"][data-theme] .j-sidebar .j-mobile-logout button {background:color-mix(in srgb,var(--staff-rail-ink) 12%,var(--staff-rail-color));color:var(--staff-rail-ink);border-color:color-mix(in srgb,var(--staff-rail-ink) 28%,var(--staff-rail-color))}
+ .j-shell.appearance-shell[data-jupiter-brand="default"][data-theme] .j-main > .j-topbar :is(.ref-mobile-title,.ref-bill-platform,.j-list-mobile-brand) {color:var(--staff-rail-ink)!important}
  /* Use one ink for the default menu, including open and hovered groups. The
     published per-item theme and the established active highlight stay intact. */
  .j-shell[data-jupiter-brand][data-theme] .j-sidebar .j-nav :is(a,summary) {
@@ -718,6 +727,29 @@ dialog.page-help-dialog {padding:0; width:min(640px,calc(100% - 24px)); max-heig
  .j-shell.appearance-shell[data-jupiter-brand="default"][data-theme] :is(.j-sidebar .j-nav a.active,.j-sidebar a[aria-current="page"],.j-staff-dock a.active) {background:color-mix(in srgb,var(--color-primary) 13%,var(--staff-rail-color))!important;color:var(--staff-rail-ink)!important;box-shadow:inset 3px 0 var(--color-primary)!important;border-radius:12px}
  .j-shell.appearance-shell[data-jupiter-brand][data-theme] .j-content .jbd-dashboard .jbd-command-bar {background:var(--staff-rail-color)!important;color:var(--staff-rail-ink)!important}
  .j-shell.appearance-shell[data-jupiter-brand][data-theme] .j-main>.j-topbar {position:sticky!important;top:0;z-index:95}
+ .j-shell.appearance-shell[data-jupiter-brand][data-theme] .j-main>.j-topbar:has(>.j-header-shortcuts) {
+   height:auto!important;min-height:62px;flex-wrap:wrap!important;padding-block:.375rem;
+ }
+ .j-shell[data-jupiter-brand][data-theme] .j-header-shortcuts {
+   display:flex;flex:1 0 100%;grid-column:1/-1;gap:.375rem;flex-wrap:wrap;align-items:center;
+   width:100%;min-width:0;max-width:100%;box-sizing:border-box;
+ }
+ .j-shell[data-jupiter-brand][data-theme] .j-header-shortcuts>a {
+   display:inline-flex;align-items:center;gap:.375rem;min-height:32px;max-width:100%;padding:.3rem .625rem;
+   color:var(--staff-rail-ink)!important;background:color-mix(in srgb,var(--staff-rail-ink) 10%,var(--staff-rail-color))!important;
+   border:1px solid color-mix(in srgb,var(--staff-rail-ink) 26%,var(--staff-rail-color));
+   border-radius:999px;font-weight:650;font-size:.78rem;text-decoration:none;line-height:1.3;white-space:normal;overflow-wrap:anywhere;
+ }
+ .j-shell[data-jupiter-brand][data-theme] .j-header-shortcuts>a:is(:hover,:focus-visible) {
+   background:color-mix(in srgb,var(--staff-rail-ink) 18%,var(--staff-rail-color))!important;
+ }
+ .j-shell[data-jupiter-brand][data-theme] .j-header-shortcuts>a[aria-current="page"] {
+   border-color:var(--color-primary);box-shadow:inset 0 -2px var(--color-primary);
+ }
+ .j-shell[data-jupiter-brand][data-theme] .j-header-shortcuts>a>b {
+   font-size:.72rem;min-width:1.2rem;text-align:center;border-radius:999px;padding:.1rem .25rem;
+   background:var(--staff-rail-color);color:var(--staff-rail-ink);font-variant-numeric:tabular-nums;
+ }
  .j-shell[data-jupiter-brand][data-theme] :is(.central-overview>.jbd-panel-head,[data-brand-hero="true"],.bl-blue,.mk-w-primary,.vn-primary,.cw-primary,.nt-primary,[data-brand-primary]) {background:var(--brand-gradient)!important;color:#fff!important;border-radius:var(--radius-card)}
  .j-shell[data-jupiter-brand][data-theme] .central-overview>.jbd-panel-head {padding:12px 16px}
  .j-shell[data-jupiter-brand][data-theme] .central-overview>.jbd-panel-head :is(h2,small,span) {color:inherit}

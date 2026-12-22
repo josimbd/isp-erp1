@@ -42,6 +42,16 @@ for(const lang of ["en","bn"]){
  }
  const hrefs=[...html.matchAll(/href="([^"]+)"/g)].map(m=>m[1])
  assert.equal(new Set(hrefs).size,hrefs.length)
+ // Client List is the route-owning parent's synthetic overview. Pending
+ // must precede that rendered link, not merely move among child links.
+ const pendingIndex=hrefs.indexOf("/customers/inactive-pending")
+ assert.ok(pendingIndex>=0,lang)
+ assert.equal(hrefs[pendingIndex+1],"/customers",lang+" Pending first, Client List next")
+ const pendingOff=structuredClone(initial)
+ find(pendingOff,"customers-inactive-pending").visible=false
+ const pendingOffHtml=render(pendingOff,lang,true)
+ assert.doesNotMatch(pendingOffHtml,/href="\/customers\/inactive-pending"/)
+ assert.ok(pendingOffHtml.includes('href="/customers"'))
  assert.ok(hrefs.includes("/payments?tab=gateways"))
  assert.ok(hrefs.includes("/modules/sms#master-sms"))
  assert.ok(hrefs.includes("/#overview-heading"))

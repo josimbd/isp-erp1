@@ -1208,6 +1208,24 @@ async function checkProviderHistory(page,origin,width,theme) {
   const table=page.getByRole('table',{name:'Paybill Payment History'});
   assert.match(await page.locator('.provider-panel > p.muted').first().innerText(),/Paybill history matching the current filters/);
   assert.equal(await table.locator('tbody tr').count(),2);
+  for(const label of ['TrxID','From Wallet','Payment Status','TrxStatus'])
+    assert.equal(await table.getByRole('columnheader',{name:label,exact:true}).count(),1);
+  assert.match(await table.locator('tbody tr').first().innerText(),/••••5678.*Automatically Settled/s);
+  assert.match(await table.locator('tbody tr').last().innerText(),/Payment Unsettled/);
+  await table.getByRole('button',{name:'Transfer payment',exact:true}).click();
+  const transfer=page.getByRole('dialog',{name:'Payment Settlement',exact:true});
+  assert.match(await transfer.innerText(),/FIXTURE-UNMATCHED/);
+  const query=transfer.getByRole('searchbox',{name:'Client ID / Name / Mobile'});
+  await query.fill('ab');
+  await transfer.getByText('Enter at least 3 characters',{exact:true}).waitFor();
+  assert.equal(await transfer.getByRole('button',{name:'Submit for approval',exact:true}).isEnabled(),false);
+  await query.fill('abc');
+  await page.waitForFunction(()=>window.__fixtureRequests.some(r=>r.url.includes('view=collection-customers')&&r.url.includes('q=abc')));
+  assert.equal(await page.evaluate(()=>window.__fixtureRequests.some(r=>r.url.includes('view=collection-customers')&&new URL(r.url,location.origin).searchParams.get('q')==='ab')),false);
+  await transfer.getByRole('button',{name:'Close',exact:true}).last().click();
+  await transfer.waitFor({state:'hidden'});
+  assert.equal(await page.evaluate(()=>window.__fixtureRequests.some(r=>r.method==='POST'&&(r.url.includes('/api/unmatched-payments')||r.url.includes('view=webhook-transfer')))),false);
+
   for(const name of ['Reseller','Assigned Staff','POP','Payment Status','PAYMENT METHOD','Show entries'])
     assert.equal(await page.getByRole('combobox',{name,exact:true}).count(),1);
   assert.match(await page.getByRole('link',{name:'Export CSV'}).getAttribute('href'),/provider_export=csv/);

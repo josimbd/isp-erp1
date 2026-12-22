@@ -4,29 +4,30 @@ const fs=require("node:fs"),os=require("node:os"),path=require("node:path"),http
 // Check the surfaces that actually paint the sidebar. A matching parent alone
 // can hide different fills on the logo strip, scrollable menu or footer.
 // Expected colours are calculated from the approved base palette and weights, not read from the shell CSS.
-async function expectedChrome(page,theme,primary="#0088CC") {
- return page.evaluate(({theme,primary})=>{
+async function expectedChrome(page,theme,primary="#0088CC",savedRail) {
+ return page.evaluate(({theme,primary,savedRail})=>{
   const probe=document.createElement("span");probe.hidden=true;document.body.append(probe);
   const normalize=value=>{probe.style.backgroundColor=value;return getComputedStyle(probe).backgroundColor;};
-  const surface=theme==="dark"?"#17243A":"#FFFFFF",rail=`color-mix(in srgb,${primary} 5%,${surface})`;
-  const expected={rail:normalize(rail),active:normalize(`color-mix(in srgb,${primary} 13%,${rail})`),ink:normalize(theme==="dark"?"#E2E8F0":"#1E293B")};
+  const rail=savedRail??(theme==="dark"?"#2B1346":"#381859");
+  const expected={rail:normalize(rail),active:normalize(`color-mix(in srgb,${primary} 13%,${rail})`),ink:normalize("#FFFFFF")};
   probe.remove();return expected;
- },{theme,primary});
+ },{theme,primary,savedRail});
 }
-async function checkShellShade(page,theme,label,primary="#0088CC"){
- const {rail:expected}=await expectedChrome(page,theme,primary);
+async function checkShellShade(page,theme,label,primary="#0088CC",savedRail){
+ const {rail:expected,ink}=await expectedChrome(page,theme,primary,savedRail);
  const surfaces=await page.locator(".j-shell[data-jupiter-brand]").evaluate(shell=>{
   const parts=[":scope>.j-main>.j-topbar",":scope>.j-sidebar",":scope>.j-sidebar>.j-brand",":scope>.j-sidebar>.j-nav",":scope>.j-sidebar>.j-side-foot"];
   if(getComputedStyle(shell.querySelector(":scope>.j-sidebar>.j-mobile-logout")).display!=="none")parts.push(":scope>.j-sidebar>.j-mobile-logout");
   return {theme:shell.dataset.theme,colors:parts.map(selector=>{
    const style=getComputedStyle(shell.querySelector(selector));
-   return {selector,color:style.backgroundColor,image:style.backgroundImage};
+   return {selector,color:style.backgroundColor,image:style.backgroundImage,ink:style.color};
   })};
  });
  assert.equal(surfaces.theme,theme,label+" selected theme");
- for(const {selector,color,image} of surfaces.colors){
+ for(const {selector,color,image,ink:actualInk} of surfaces.colors){
   assert.equal(image,"none",label+" "+selector+" has a solid background");
   assert.equal(color,expected,label+" "+selector+" matches the sidebar shade exactly");
+  assert.equal(actualInk,ink,label+" "+selector+" stays readable on royal purple");
  }
 }
 
@@ -142,6 +143,20 @@ async function checkLedgerSources(page,table,start,expected,view){
   const origin="http://127.0.0.1:"+server.address().port;
   browser=await chromium.launch({headless:true,executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH||process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE||process.env.BROWSER_BIN||undefined,args:["--no-sandbox","--disable-dev-shm-usage"]});
   const page=await browser.newPage();page.on("pageerror",err=>console.error("Preview error",page.url(),err.message));await page.route("**/*",req=>new URL(req.request().url()).origin===origin?req.continue():req.abort());
+  for(const width of [360,1440]){
+   await page.setViewportSize({width,height:860});
+   await page.goto(origin+"/?page=customers&theme=light");
+   const pills=page.locator(".j-header-shortcuts");
+   await pills.waitFor();
+   assert.deepEqual(await pills.locator("a").evaluateAll(links=>links.map(a=>[a.dataset.headerShortcut,a.getAttribute("href"),a.querySelector("b")?.textContent??null])),[["pending","/customers/inactive-pending","4"],["support","/support","3"],["monitoring","/network/online-clients",null]]);
+   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth)<=1,"Header pills fit "+width);
+   await page.goto(origin+"/?page=customers&theme=light&header_shortcuts=unknown");
+   await page.locator('[data-header-shortcut="pending"] b').waitFor();
+   assert.equal(await page.locator('[data-header-shortcut="pending"] b').innerText(),"—","Unavailable count is not fabricated zero");
+   await page.goto(origin+"/?page=customers&theme=light&header_shortcuts=off");
+   await page.locator(".j-shell[data-jupiter-brand]").waitFor();
+   assert.equal(await page.locator(".j-header-shortcuts").count(),0,"OFF routes have no header pills in DOM");
+  }
   for (const [width, mode, language] of [[360,"dark","bn"],[1440,"light","en"]]) {
    await page.setViewportSize({width,height:width===360?800:900});
    const masterUrl=origin+"/?page=master&menu=published&theme="+mode+"&language="+language;
@@ -333,10 +348,10 @@ async function checkLedgerSources(page,table,start,expected,view){
    assert.equal(metrics.dockVisible,width===360);assert.equal(metrics.top,"sticky");if(metrics.overflow>1)console.error(view,width,await page.evaluate(()=>[...document.querySelectorAll(".j-content *")].filter(e=>e.getBoundingClientRect().right>innerWidth+2).slice(0,12).map(e=>[e.tagName,e.className,Math.round(e.getBoundingClientRect().width)])));assert.ok(metrics.overflow<=1,view+" "+width+" "+JSON.stringify(metrics));
    if(width===360)assert.equal(metrics.dock,"fixed");
    if(view==="customers"){
-    // The approved default chrome and active menu use soft primary tints, not a gradient.
+    // Royal purple chrome keeps a subtle primary-tinted active menu and follows saved rail tokens.
     const active=page.locator('.j-sidebar a[aria-current="page"]').first();
-    async function checkActive(primary){
-     const expected=await expectedChrome(page,"light",primary);
+    async function checkActive(primary,savedRail){
+     const expected=await expectedChrome(page,"light",primary,savedRail);
      const seen=await active.evaluate(async el=>{
       const css=getComputedStyle(el);
       await Promise.allSettled(el.getAnimations().filter(a=>a instanceof CSSTransition).map(a=>a.finished));
@@ -349,8 +364,8 @@ async function checkLedgerSources(page,table,start,expected,view){
      s.style.setProperty("--color-primary","#117733");s.style.setProperty("--color-accent","#aa3300");
      s.style.setProperty("--bg-sidebar","#15324b");return style;
     });
-    await checkActive("#117733");
-    await checkShellShade(page,"light",view+" custom primary "+width,"#117733");
+    await checkActive("#117733","#15324b");
+    await checkShellShade(page,"light",view+" custom primary "+width,"#117733","#15324b");
     await page.locator(".j-shell").evaluate((s,style)=>style===null?s.removeAttribute("style"):s.setAttribute("style",style),original);
    }
    if(["customers","billing","monitoring"].includes(view)){

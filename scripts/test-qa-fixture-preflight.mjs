@@ -301,3 +301,22 @@ test('both Oracle build jobs run a blocking fixture step after npm ci and before
     assert.ok(job.includes('      - name: Fixture preflight\n        ' + cmd + '\n      - name:'), file);
   }
 });
+
+test('CI root installs preserve the lockfile; only isolated Playwright may use npm install', () => {
+  for (const file of [
+    '.github/workflows/validate.yml',
+    '.github/workflows/fast-erp-checks.yml',
+    '.github/workflows/preflight-check.yml',
+    '.github/workflows/github-ubuntu-deploy.yml',
+    'scripts/cloudflare-workers-build.sh',
+  ]) {
+    const src = fs.readFileSync(file, 'utf8');
+    assert.match(src, /\bnpm ci\b/, file);
+    for (const line of src.split(/\r?\n/)) {
+      if (/\bnpm install\b/.test(line) && !line.trim().startsWith('#')) {
+        assert.match(line, /\bnpm install --prefix "\$[a-z_]+" --no-save --ignore-scripts --no-audit --no-fund playwright@1\.62\.1\s*$/, file + ': ' + line);
+      }
+    }
+  }
+  assert.match(fs.readFileSync('scripts/cloudflare-workers-build.sh', 'utf8'), /git diff --exit-code HEAD -- package\.json package-lock\.json/);
+});

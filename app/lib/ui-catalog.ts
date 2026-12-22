@@ -111,7 +111,7 @@ const retired:Record<string,string[]>={
 };
 export const defaultMenuAliases=menuAliases(seedMenu(),retired);
 export function defaultMenu(){return canonicalMenu(seedMenu());}
-export const widgetKeys="attendance clients today month due status expiry weak tickets expenses sms history latency zones approval requests hrm stock switches modules collections support".split(" ");
+export const widgetKeys="attendance clients today month due status expiry weak tickets expenses sms history latency zones approval requests hrm stock switches modules collections support pending-clients top-unpaid-clients".split(" ");
 export const iconText:Record<string,string>={menu:"◦",people:"♙",chart:"▥",money:"৳",network:"⌘",support:"✉",settings:"⚙",home:"⌂",link:"↗"};
 export const pageKeys=Object.keys(destinations);
 export const fonts=["system-ui","Arial","Inter","Roboto","Nirmala UI","Georgia","Verdana"];
