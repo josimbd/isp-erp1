@@ -232,10 +232,11 @@ console.log("PASS: Khudebarta accepted submissions and failed delivery counts re
 
 reportSql.exec("ALTER TABLE system_logs ADD COLUMN staff_id INTEGER;CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT,updated_at TEXT)");
 const compoundQueries=[{sql:reportList,args:["","","","","","","","","","",50]},{sql:reportKpi,args:[]}];
-const reportDb={prepare(q){let args=[];const remember=()=>{if(/UNION ALL/i.test(q))compoundQueries.push({sql:q,args})};return {bind(...v){args=v;return this},async first(){remember();return reportSql.prepare(q).get(...args)??null},async all(){remember();return {results:reportSql.prepare(q).all(...args)}},async run(){return {meta:reportSql.prepare(q).run(...args)}}}}};
+let reportQueries=0,retryLookupUnavailable=false;
+const reportDb={prepare(q){let args=[];const remember=()=>{reportQueries++;if(/UNION ALL/i.test(q))compoundQueries.push({sql:q,args});if(retryLookupUnavailable&&q.includes(" AS retry_of FROM system_logs"))throw Error("Retry lookup unavailable")};return {bind(...v){args=v;return this},async first(){remember();return reportSql.prepare(q).get(...args)??null},async all(){remember();return {results:reportSql.prepare(q).all(...args)}},async run(){reportQueries++;return {meta:reportSql.prepare(q).run(...args)}}}}};
 const reportActor={role:"admin",staffId:1};
 const reportApi=load("app/routes/api.sms-logs.tsx",{Response,require:name=>{assert.equal(name,"../lib/auth.server");return {getStaffSession:async()=>reportActor,hasPermission:()=>true}}});
-const reportRequest=()=>reportApi.loader({request:new Request("https://fixture.invalid/api/sms-logs"),context:{cloudflare:{env:{DB:reportDb,PAYMENT_POLICY_MODE:"owner_standalone"}}}});
+const reportRequest=(query="")=>reportApi.loader({request:new Request("https://fixture.invalid/api/sms-logs"+query),context:{cloudflare:{env:{DB:reportDb,PAYMENT_POLICY_MODE:"owner_standalone"}}}});
 const projection=load("app/lib/sms-log.server.ts");
 assert.equal(await projection.projectSmsLog(reportDb,"owner_standalone",1,"manual"),false,"Missing new migration cannot throw or resubmit");
 const oldReport=await reportRequest();assert.equal(oldReport.status,200);
@@ -252,6 +253,38 @@ const projected=reportSql.prepare("SELECT * FROM sms_logs WHERE source_system_lo
 assert.equal(await projection.projectSmsLog(reportDb,"other",5,"automatic_api"),false);
 reportSql.prepare("INSERT INTO sms_logs VALUES('other',5,'automatic_api','other_gateway',NULL,'accepted',NULL,NULL,0,datetime('now'))").run();
 const fullBody=await (await reportRequest()).json();assert.equal(fullBody.data.filter(r=>r.id===5).length,1);assert.equal(fullBody.data.find(r=>r.id===5).provider,"fixture_gateway");assert.equal(fullBody.kpi.today,2);
+// Dense Free-tier report must remain read-only and bounded even when many
+// own, recent, definitely rejected submissions have replay envelopes.
+reportSql.exec("SAVEPOINT dense_retry_budget");
+const rejectedIds=Array.from({length:60},(_,i)=>1000+i);
+const insertDense=reportSql.prepare("INSERT INTO system_logs VALUES(?,'sms',?,datetime('now'),1)");
+for(const id of rejectedIds)insertDense.run(id,JSON.stringify({status:"rejected",transport:"vault",provider:"fixture_gateway",phone:"***0012",definite_rejection:true,retry_envelope:"opaque synthetic retry",request_preview:"masked fixture"}));
+for(const id of rejectedIds.slice(0,3))insertDense.run(id+1000,JSON.stringify({status:"sending",transport:"vault",retry_of:id}));
+const denseRows=body=>body.data.filter(r=>rejectedIds.includes(r.id));
+const beforeDense=reportQueries;
+const dense=await (await reportRequest("?limit=100")).json();
+assert.equal(dense.success,true);assert.equal(dense.coverage.complete,true);
+assert.equal(denseRows(dense).length,60);
+assert.equal(denseRows(dense).filter(r=>r.can_retry).length,57);
+assert.deepEqual(denseRows(dense).filter(r=>!r.can_retry).map(r=>r.id).sort(),rejectedIds.slice(0,3));
+assert.equal(denseRows(dense).filter(r=>r.request_preview==="masked fixture").length,60);
+assert.doesNotMatch(JSON.stringify(dense),/opaque synthetic retry/);
+assert.ok(reportQueries-beforeDense<=8,"Dense report query budget");
+retryLookupUnavailable=true;
+const unavailable=await (await reportRequest("?limit=100")).json();
+assert.equal(unavailable.coverage.complete,false);assert.ok(unavailable.coverage.unavailable_sources.includes("retry_history"));
+assert.equal(denseRows(unavailable).filter(r=>r.can_retry).length,0);
+assert.equal(denseRows(unavailable).filter(r=>r.request_preview==="masked fixture").length,60);
+retryLookupUnavailable=false;
+reportSql.exec("ALTER TABLE notification_outbox DROP COLUMN support_stage");
+const beforeDenseFallback=reportQueries;
+const denseFallback=await (await reportRequest("?limit=100")).json();
+assert.equal(denseFallback.success,true);assert.equal(denseFallback.kpi,null);
+assert.ok(denseFallback.coverage.unavailable_sources.includes("outbox"));
+assert.equal(denseRows(denseFallback).filter(r=>r.can_retry).length,57);
+assert.ok(reportQueries-beforeDenseFallback<=20,"Dense degraded report query budget");
+reportSql.exec("ROLLBACK TO dense_retry_budget;RELEASE dense_retry_budget");
+console.log("PASS 60 rejected rows, claimed retries, degraded read-only report and bounded Free D1 query budget");
 reportSql.exec("ALTER TABLE notification_outbox DROP COLUMN support_stage");
 const partial=await (await reportRequest()).json();assert.equal(partial.success,true);assert.equal(partial.kpi,null);assert.ok(partial.coverage.unavailable_sources.includes("outbox"));assert.ok(partial.data.length>=4);
 reportSql.exec("DROP TABLE system_logs");

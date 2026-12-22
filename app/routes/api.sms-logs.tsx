@@ -81,13 +81,24 @@ export async function loader({context,request}:LoaderFunctionArgs) {
     report=await readReport(partial);
   }
   const {results,kpi}=report;
-  const manualIds=(results as Array<Record<string,unknown>>).filter(row=>["manual","automatic_api"].includes(String(row.source))&&typeof row.id==="number").map(row=>row.id);
+  const manualIds=[...new Set((results as Array<Record<string,unknown>>).filter(row=>["manual","automatic_api"].includes(String(row.source))&&typeof row.id==="number").map(row=>Number(row.id)))];
   const diagnostics=new Map<number,Record<string,unknown>>();
   if(manualIds.length)try{
     const {results:details}=await env.DB.prepare("SELECT id,message,staff_id,created_at FROM system_logs WHERE category IN ('sms','sms-auto-diagnostic') AND id IN ("+manualIds.map(()=>"?").join(",")+")").bind(...manualIds).all<{id:number;message:string;staff_id:number;created_at:string}>();
+    // The report limit is at most 100, matching D1's bind limit. Fetch all
+    // retry claims in one set instead of spending one Free-plan query per row.
+    // Failure leaves Retry unavailable, without hiding existing diagnostics.
+    let retryHistoryReady=false;
+    const retried=new Set<number>();
+    try{
+      const retryOf="json_extract(CASE WHEN json_valid(message) THEN message ELSE '{}' END,'$.retry_of')";
+      const {results:claims}=await env.DB.prepare("SELECT DISTINCT "+retryOf+" AS retry_of FROM system_logs WHERE category='sms' AND "+retryOf+" IN ("+manualIds.map(()=>"?").join(",")+")").bind(...manualIds).all<{retry_of:number}>();
+      for(const claim of claims)retried.add(claim.retry_of);
+      retryHistoryReady=true;
+    }catch{gaps.push("retry_history");}
     for(const {id,message,staff_id,created_at} of details){
       try{const row=JSON.parse(message);const recent=Date.now()-Date.parse(created_at.replace(" ","T")+"Z")<86400000;
-        const entry:Record<string,unknown>={can_retry:staff_id===actor.staffId&&recent&&row.status==="rejected"&&row.definite_rejection===true&&Boolean(row.retry_envelope)&&!await env.DB.prepare("SELECT 1 FROM system_logs WHERE category='sms' AND json_extract(CASE WHEN json_valid(message) THEN message ELSE '{}' END,'$.retry_of')=? LIMIT 1").bind(id).first()};
+        const entry:Record<string,unknown>={can_retry:retryHistoryReady&&staff_id===actor.staffId&&recent&&row.status==="rejected"&&row.definite_rejection===true&&Boolean(row.retry_envelope)&&!retried.has(id)};
         for(const key of ["request_preview","response_preview","failure_reason"])if(typeof row[key]==="string")entry[key]=row[key].slice(0,4096);
         diagnostics.set(id,entry);
       }catch{/* malformed log unavailable */}
