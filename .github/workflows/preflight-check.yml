@@ -49,6 +49,15 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          # Match the independent Oracle QA manager. The runner's distribution
+          # jsonschema can predate Registry support. Never change system packages.
+          schema_dir="$(mktemp -d "$RUNNER_TEMP/erp-schema.XXXXXXXX")"
+          trap 'rm -rf -- "$schema_dir"' EXIT
+          /usr/bin/python3 -I -m venv "$schema_dir"
+          export ORACLE_SCHEMA_PYTHON="$schema_dir/bin/python"
+          "$ORACLE_SCHEMA_PYTHON" -I -m pip --isolated --disable-pip-version-check install \
+            --only-binary=:all: -r scripts/oracle-deploy/schema-requirements.txt
+          "$ORACLE_SCHEMA_PYTHON" -I -m pip check
           node scripts/preflight.js
           test -z "$(git status --porcelain --untracked-files=normal)"
 

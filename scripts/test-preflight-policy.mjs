@@ -52,3 +52,17 @@ test("isolated preflight uses the same file-based graph entrypoint from ERP root
   assert.match(output,/PASS orphan guard/)
   assert.match(output,/PASS import resolution and reviewed module boundaries/)
 })
+
+test("Oracle isolated matrix uses its pinned schema interpreter",()=>{
+  const job=readFileSync(".github/workflows/preflight-check.yml","utf8")
+  const gate=readFileSync("scripts/preflight.js","utf8")
+  const order=["-I -m venv","export ORACLE_SCHEMA_PYTHON=","-r scripts/oracle-deploy/schema-requirements.txt","-I -m pip check","node scripts/preflight.js\n"]
+  let at=-1
+  for(const token of order){
+    const next=job.indexOf(token,at+1)
+    assert.ok(next>at,token)
+    at=next
+  }
+  assert.ok(gate.includes('process.env.ORACLE_SCHEMA_PYTHON||"python3"'))
+  assert.ok(gate.includes('f==="test-white-label-schema.py"?schemaPython:"python3"'))
+})

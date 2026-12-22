@@ -123,7 +123,7 @@ try{
  if(offline)install.push("--offline","--cache",process.env.npm_config_cache||path.join(os.homedir(),".npm"));
  step("locked web dependencies","npm",install,true);
  step("installed tree","npm",["ls","--all","--offline"],true);
- step("Python and SQLite",schemaPython,["-I","-B","-c","import sqlite3,sys,jsonschema,referencing; assert sys.version_info>=(3,10) and sqlite3.sqlite_version_info>=(3,37); assert sqlite3.connect(':memory:').execute(\"SELECT json_valid('{}')\").fetchone()==(1,)"],true);
+ step("Python and SQLite",schemaPython,["-I","-B","-c","import sqlite3,sys,jsonschema,referencing; jsonschema.Draft202012Validator({},registry=referencing.Registry()); assert sys.version_info>=(3,10) and sqlite3.sqlite_version_info>=(3,37); assert sqlite3.connect(':memory:').execute(\"SELECT json_valid('{}')\").fetchone()==(1,)"],true);
  step("VM and compiler",process.execPath,["--experimental-vm-modules","--input-type=module","-e",`
   import assert from 'node:assert/strict';import vm from 'node:vm';import ts from 'typescript';import fs from 'node:fs';
   import 'node:sqlite';import 'react';import 'react-dom/server';
