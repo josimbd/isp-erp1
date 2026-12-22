@@ -34,7 +34,7 @@ import {AppearanceModeToggle, ErpAppearance} from "./components/ErpAppearance";
 import {validAppearance, appearanceKey, DEFAULT_APPEARANCE_CONFIG, hydrateConnectionAppearance, type Appearance} from "./lib/erp-appearance";
 import { StaffAccountMenu } from "./components/StaffAccountMenu";
 import { CustomerSearch } from "./components/CustomerSearch";
-import { Links, Meta, Outlet, Scripts, ScrollRestoration, NavLink, useLoaderData, useRouteLoaderData, useLocation, useRouteError, isRouteErrorResponse } from "react-router";
+import { Links, Meta, Outlet, Scripts, ScrollRestoration, NavLink, Link, useLoaderData, useRouteLoaderData, useLocation, useRouteError, isRouteErrorResponse } from "react-router";
 import type { LoaderFunctionArgs, MetaFunction } from "react-router";
 import { getDashboardStats } from "./lib/db";
 import { getStaffSession, sessionVerifyReason, hasPermission, type AuthEnv } from "./lib/auth.server";
@@ -235,7 +235,8 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
   const approvedPages=new Set(projectedNodes.flatMap(item=>item.routeKey&&destinations[item.routeKey]?[destinations[item.routeKey].path]:[]));
   const studioPages=studio?(await env.DB.prepare("SELECT id,en,bn FROM studio_default WHERE kind='inspector_page' ORDER BY en,id").all<{id:string;en:string;bn:string}>()).results
     .filter(page=>isAdmin||approvedPages.has(page.id)):[];
-  return { grid,groupedSidebar:!!projectedItems,showSmsVisibilityControl:canManageSms&&visibleKeys.has("modules-sms")&&!hiddenEnterpriseRoutes.has("/modules/sms"),studioPages:platformOwner||delegatedStudio?studioPages:[],studioTools:studio?(await nativeTools(env.DB)).filter(tool=>!hiddenMenuPaths.includes(tool.href)&&!isMobileSettingsLink(tool.href)&&(!tool.permission||hasPermission(session,tool.permission))):undefined,studioWords:studio?dictionary(studio.items):undefined,studioTheme:studio?.items.find(i=>i.kind==="theme"),studioCards:studio?.items.filter(i=>i.kind==="card"),watchLicense,collectorManager,collectorOperator,platformOwner,delegatedStudio,tenantStudioTools,vendorMib,paymentTabs,canSeeNagad,masterInlineControls,licenseManager,enterpriseRoutes,contextualMenu,hiddenMenuPaths,menuTokens,devicesVisible,showBackupShortcut:!!projection&&!menuNodes(menuSource?.config.navigation.items??[]).some(n=>n.routeKey===routeKey("/backup-settings")),
+  const canManageClientPresets=isAdmin&&hasPermission(session,"customers.create")&&await tenantSettingsAdmin(env,session).catch(()=>false);
+  return { canManageClientPresets,grid,groupedSidebar:!!projectedItems,showSmsVisibilityControl:canManageSms&&visibleKeys.has("modules-sms")&&!hiddenEnterpriseRoutes.has("/modules/sms"),studioPages:platformOwner||delegatedStudio?studioPages:[],studioTools:studio?(await nativeTools(env.DB)).filter(tool=>!hiddenMenuPaths.includes(tool.href)&&!isMobileSettingsLink(tool.href)&&(!tool.permission||hasPermission(session,tool.permission))):undefined,studioWords:studio?dictionary(studio.items):undefined,studioTheme:studio?.items.find(i=>i.kind==="theme"),studioCards:studio?.items.filter(i=>i.kind==="card"),watchLicense,collectorManager,collectorOperator,platformOwner,delegatedStudio,tenantStudioTools,vendorMib,paymentTabs,canSeeNagad,masterInlineControls,licenseManager,enterpriseRoutes,contextualMenu,hiddenMenuPaths,menuTokens,devicesVisible,showBackupShortcut:!!projection&&!menuNodes(menuSource?.config.navigation.items??[]).some(n=>n.routeKey===routeKey("/backup-settings")),
     showMenuManager:(platformOwner||delegatedStudio)&&!!projection&&hasPermission(session,"ui.customize")&&menuNodes(projection.navigation.items).some(n=>n.routeKey===routeKey("/settings/customizer")),hardware,showNocDesk,smsModuleEnabled,canManageSms,language,ui:uiSnapshot?projection:null,brand,portalStudio:null,appearance, stats:{openTickets:readSupport?stats?.openTickets??null:null,
     unpaidInvoices:readBilling?stats?.unpaidInvoices??null:null},
     subscription:subscription?.enabled ? subscription : null,sessionRole:session.role,assignedRoleNames:assignedRoles,staffPhotoId:photo?.id??null,staffName:session.name,staffEmail:session.email,sessionPermissions:session.permissions };
@@ -450,7 +451,13 @@ export default function App() {
     ["hr","hrm","noc","it","isp","pop"].includes(word.toLowerCase())?word.toUpperCase():word.charAt(0).toUpperCase()+word.slice(1)).join(" ");
   const names=assignedRoleNames?.length?assignedRoleNames:baseRole?[baseRole]:[];
   const roleLabel=[...new Set(names.map(t))].join(" / ");
-  const dashboardTitle=[roleLabel,t("Dashboard")].filter(Boolean).join(" ");
+  const primaryDashboardRole=["admin","super_admin"].includes(sessionRole||"")?"Admin":
+    /^(hr|hrm|human_resources)/i.test(sessionRole||"")?"HRM":
+    /^(technician|network_technician)/i.test(sessionRole||"")?"Technician":
+    /^(billing|collector|accountant)/i.test(sessionRole||"")?"Billing":
+    /^(support|customer_support)/i.test(sessionRole||"")?"Support":
+    /^pop/i.test(sessionRole||"")?"POP":roleLabel;
+  const dashboardTitle=[t(primaryDashboardRole),t("Dashboard")].filter(Boolean).join(" ");
   useEffect(() => { setDrawerOpen(false); setPreferencesOpen(false); }, [location.pathname]);
   useEffect(() => {
     if (!preferencesOpen) return;
@@ -510,6 +517,11 @@ export default function App() {
   const shippedPreset = selectedPreset && defaultUi().theme.presets.find(preset=>preset.key===selectedPreset.key);
   const usesDefaultPalette = !ui || Boolean(selectedPreset && shippedPreset &&
     Object.entries(shippedPreset[erpTheme]).every(([key,value])=>String(selectedPreset[erpTheme][key as keyof typeof selectedPreset.light]).toLowerCase()===value.toLowerCase()));
+  const logoChromeAppearance=(appliedAppearance??appearance)?.studio;
+  const usesLogoChrome=usesDefaultPalette&&["primary","accent","text"].every(k=>{
+    const field=k as "primary"|"accent"|"text";
+    return (logoChromeAppearance?.[field]??DEFAULT_APPEARANCE_CONFIG[field]).toLowerCase()===DEFAULT_APPEARANCE_CONFIG[field].toLowerCase();
+  })&&(logoChromeAppearance?.sidebarTheme??DEFAULT_APPEARANCE_CONFIG.sidebarTheme)===DEFAULT_APPEARANCE_CONFIG.sidebarTheme;
   const hasReferencePalette=hasDirectorySearch&&usesDefaultPalette;
   useEffect(()=>{
     const focusSearch=(event:KeyboardEvent)=>{
@@ -580,7 +592,7 @@ export default function App() {
     
   }:undefined;
   return (
-    <UnifiedAppShell data-studio-theme={studioStyle?"active":undefined} data-studio-compact={s?.compact||undefined} studioStyle={studioStyle} data-jupiter-brand={usesDefaultPalette?"default":"tenant"} className="j-shell" appearance={(appliedAppearance ?? appearance)?.studio} mode={erpTheme} canEdit={canEditAppearance} data-list-page={hasDirectorySearch?"true":undefined} data-list-reference={hasReferencePalette?"true":undefined} data-theme={erpTheme} data-customized={ui?"yes":undefined} data-nav-placement={ui?.navigation.placement} data-nav-mode={ui?.navigation.behavior} data-nav-color={ui?.navigation.appearance} style={ui?themeVariables(ui.theme,erpTheme):undefined} data-accent={erpAccent}>
+    <UnifiedAppShell data-studio-theme={studioStyle?"active":undefined} data-studio-compact={s?.compact||undefined} studioStyle={studioStyle} data-jupiter-brand={usesDefaultPalette?"default":"tenant"} data-logo-chrome={usesLogoChrome&&!studioStyle?"true":undefined} className="j-shell" appearance={(appliedAppearance ?? appearance)?.studio} mode={erpTheme} canEdit={canEditAppearance} data-list-page={hasDirectorySearch?"true":undefined} data-list-reference={hasReferencePalette?"true":undefined} data-theme={erpTheme} data-customized={ui?"yes":undefined} data-nav-placement={ui?.navigation.placement} data-nav-mode={ui?.navigation.behavior} data-nav-color={ui?.navigation.appearance} style={ui?themeVariables(ui.theme,erpTheme):undefined} data-accent={erpAccent}>
       <style>{`.studio-native-nav{display:flex;flex-wrap:wrap;align-items:center;gap:.75rem;padding:.75rem;margin-block-end:.75rem;border:1px solid var(--surface-border);border-radius:var(--radius-card);background:var(--bg-surface);color:var(--color-text-main)}
       .studio-native-nav nav{display:flex;flex-wrap:wrap;gap:.65rem}.studio-native-nav label,.studio-native-nav select{min-width:0;max-width:100%}
       .studio-native-nav label{display:grid;gap:.25rem}.studio-native-nav a{color:inherit}
@@ -604,6 +616,7 @@ export default function App() {
               health:Boolean(rootData&&"platformOwner" in rootData&&rootData.platformOwner&&(sessionPermissions.includes("*")||sessionPermissions.includes("roles.manage"))),
               licenses:Boolean(rootData&&"licenseManager" in rootData&&rootData.licenseManager),
               payments:Boolean(rootData&&"paymentTabs" in rootData&&rootData.paymentTabs?.payments),
+              clientPresets:Boolean(rootData&&"canManageClientPresets" in rootData&&rootData.canManageClientPresets),
             }}
             activeRouteKey={masterActive?"settings-master":["/payments/bkash-v2","/payments/bkash-paybill-v14"].includes(location.pathname.replace(/\/$/,""))?"payments":undefined}/>:navGroups.map((group) => (
             <section className="j-nav-group" key={group.title}>
@@ -647,10 +660,21 @@ export default function App() {
                 >
                   <summary data-menu-key={item.label}><span className="j-nav-icon">{item.icon}</span>{t(item.label)}<span style={{marginLeft:"auto"}}>⌄</span></summary>
                   <div className="j-subnav">
-                    {item.label==="Clients"&&monitoringVisible&&<NavLink to={location.pathname.replace(/\/$/, "")==="/customers"?"/customers":clientMonitoringLink.to} end data-menu-key={clientMonitoringLink.key}><span className="j-nav-icon">◦</span>{uiLanguage==="bn"?clientMonitoringLink.bn:clientMonitoringLink.label}</NavLink>}
-                    {item.children.filter(child=>{
+                    {item.label==="Clients"?(()=>{
+                      const visible=item.children!.filter(child=>menuVisible(child.to));
+                      const find=(to:string)=>visible.find(child=>child.to===to);
+                      const status=find(inactivePendingClientsLink.to);
+                      const statusView=(value:"pending"|"inactive")=>status&&<Link key={value} to={status.to+"?billing_status="+value}
+                        aria-current={location.pathname===status.to&&new URLSearchParams(location.search).get("billing_status")===value?"page":undefined}
+                        className={location.pathname===status.to&&new URLSearchParams(location.search).get("billing_status")===value?"active":undefined}>
+                        <span className="j-nav-icon">◦</span>{value==="pending"?(uiLanguage==="bn"?"অপেক্ষমাণ গ্রাহক":"Pending Client"):(uiLanguage==="bn"?"নিষ্ক্রিয় গ্রাহক":"Inactive Client")}</Link>;
+                      const link=(child?:NavItem)=>child&&<NavLink key={child.to} to={child.to} end data-menu-key={child.menuKey}><span className="j-nav-icon">◦</span>{uiLanguage==="bn"&&child.bn?child.bn:t(child.label)}</NavLink>;
+                      const main=["/customers/requests","/customers/new","/customers","/customers/left",inactivePendingClientsLink.to];
+                      return <>{link(find(main[0]))}{link(find(main[1]))}{statusView("pending")}{link(find(main[2]))}
+                        {monitoringVisible&&link({to:clientMonitoringLink.to,label:clientMonitoringLink.label,bn:clientMonitoringLink.bn,menuKey:clientMonitoringLink.key})}
+                        {statusView("inactive")}{link(find(main[3]))}{visible.filter(child=>!main.includes(child.to)).map(link)}</>;
+                    })():item.children.filter(child=>{
                       if(!menuVisible(child.to))return false;
-                      if(item.label==="Clients"&&child.to==="/customers"&&monitoringVisible)return false;
                       if(child.to===inactivePendingClientsLink.to)return menuVisible(child.to);
                       if(item.to==="/support"&&(!menuVisible(item.to)||!menuVisible(child.to)))return false;
                       if(child.to==="/modules/sms"&&!smsEnabled)return false;
@@ -741,6 +765,7 @@ export default function App() {
             </a>}</div></div>{menuVisible("/support") && <NavLink className="j-top-icon" data-menu-key={menuToken("/support")?.key} to="/support" aria-label={t("Open tickets")}><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><path d="M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-6 3V6a2 2 0 0 1 2-2Z"/><path d="M7 9h10M7 13h7"/></svg><small>{stats?.openTickets==null?"—":Number(stats.openTickets)}</small></NavLink>}{menuVisible("/billing/list") && <NavLink className="j-top-icon" data-menu-key={menuToken("/billing/list")?.key} to="/billing/list?payment_status=due" aria-label={t("Unpaid invoices")}><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2V3Z"/><path d="M9 8h6M9 12h6"/></svg><small>{stats?.unpaidInvoices==null?"—":Number(stats.unpaidInvoices)}</small></NavLink>}{sessionRole ? <StaffAccountMenu
             name={staffName} roleLabel={roleLabel} photoId={staffPhotoId} t={t}/>
           : <NavLink className="j-account-button" to="/login">{t("Sign in")} →</NavLink>}</div>
+          {location.pathname==="/"&&sessionRole&&<div id="erp-dashboard-header-actions" className="erp-dashboard-header-actions"/>}
         </header>
         <main className="j-content" data-network-page={networkWorkspaceActive||undefined}><UiLanguageContext.Provider value={uiLanguage}>
           <MasterSettingsWorkspace menu={masterSections} enabled={masterActive}>

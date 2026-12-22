@@ -1,4 +1,4 @@
-import {groupSidebar} from "../../src/config/sidebarMenuConfig";
+import {groupSidebar,clientPrimarySlots} from "../../src/config/sidebarMenuConfig";
 import {ModuleHealth} from "./ModuleHealth";
 import {Link,NavLink, useLocation} from "react-router";
 import {canonicalRoute,isRetiredSidebarRoute} from "../lib/sidebar-menu";
@@ -37,7 +37,7 @@ function clientSidebar(items:UiNavItem[]){
  }
  return place(items);
 }
-type StaffDirectory={sections:UiNavItem[];analyzer:boolean;health:boolean;licenses:boolean;payments:boolean};
+type StaffDirectory={sections:UiNavItem[];analyzer:boolean;health:boolean;licenses:boolean;payments:boolean;clientPresets?:boolean};
 export function PublishedMenu({items,lang,activeRouteKey,directory}:{items:UiNavItem[];lang:Lang;activeRouteKey?:string;directory?:StaffDirectory}){
  const location=useLocation();
  const fragment=routeKey(location.pathname+location.hash);
@@ -62,6 +62,8 @@ export function PublishedMenu({items,lang,activeRouteKey,directory}:{items:UiNav
  const children=n.children.flatMap(render);
  if(directory&&n.key==="section.billing.settings"&&directory.payments&&includes(items,"payments"))
    children.push(<Link key="payment-gateways" to="/payments?tab=gateways">{lang==="bn"?"পেমেন্ট গেটওয়ে":"Payment Gateways"}</Link>);
+ if(directory&&n.key==="section.clients.settings"&&directory.clientPresets&&includes(items,"customers-new"))
+   children.push(<Link key="client-form-presets" to="/customers/new#client-form-presets">{lang==="bn"?"গ্রাহক ফর্মের ডিফল্ট সেটিংস":"Client Form Presets & Defaults"}</Link>);
  if(directory&&n.key==="section.communication.settings"&&includes(items,"modules-sms"))
    children.push(<Link key="sms-controls" to="/modules/sms#master-sms">{lang==="bn"?"এসএমএস ও হোয়াটসঅ্যাপ":"SMS & WhatsApp"}</Link>);
  if(isRetiredSidebarRoute(n.routeKey))return children;
@@ -73,6 +75,16 @@ export function PublishedMenu({items,lang,activeRouteKey,directory}:{items:UiNav
  const linkProps={className:active?"active":undefined,"aria-current":active?"page" as const:undefined};
  const text=<><span className="j-nav-icon" aria-hidden="true">{iconText[n.icon]||"◦"}</span>{name}</>;
  if(!children.length)return route?[<Link key={n.key} {...linkProps} data-menu-key={n.key} to={route}>{text}</Link>]:[];
+ const orderedClientLinks=path==="/customers"?clientPrimarySlots(n).flatMap(slot=>{
+   if(slot.view==="route")return render(slot.node);
+   if(slot.view==="list")return [<Link key={n.key+".list"} {...linkProps} to="/customers">{label("Client List")[lang]}</Link>];
+   const status=slot.view,activeStatus=current==="customers-inactive-pending"&&new URLSearchParams(location.search).get("billing_status")===status;
+   return [<Link key={slot.node.key+"."+status} data-menu-key={slot.node.key} data-client-status-view={status}
+     className={activeStatus?"active":undefined} aria-current={activeStatus?"page":undefined}
+     to={inactivePendingClientsLink.to+"?billing_status="+status}>
+     <span className="j-nav-icon" aria-hidden="true">◦</span>{status==="pending"?(lang==="bn"?"অপেক্ষমাণ গ্রাহক":"Pending Client"):(lang==="bn"?"নিষ্ক্রিয় গ্রাহক":"Inactive Client")}
+   </Link>];
+ }):null;
  const overview=path==="/customers"?label("Client List")[lang]
    :path==="/billing/list"?label("Billing List")[lang]
    :path==="/network"?label("Network Diagram")[lang]
@@ -83,8 +95,7 @@ export function PublishedMenu({items,lang,activeRouteKey,directory}:{items:UiNav
  return [<details key={n.key} className="j-nav-parent" open={containsCurrent(n)}>
    <summary data-menu-key={n.key}>{text}</summary>
    <div className="j-subnav">
-     {route && <Link {...linkProps} to={route}>{overview}</Link>}
-     {children}
+     {orderedClientLinks??<>{route && <Link {...linkProps} to={route}>{overview}</Link>}{children}</>}
    </div>
  </details>];
  }
@@ -101,13 +112,11 @@ export function PublishedMenu({items,lang,activeRouteKey,directory}:{items:UiNav
    return <section className="j-nav-group" key={group.id} data-sidebar-section={group.id}>
      <div className="j-nav-label">{group[lang]}</div>
      {links}
-     {group.id==="overview"&&directory.analyzer&&includes(group.items,"dashboard")&&
-       <Link to="/#overview-heading">{bn?"ইআরপি অ্যানালাইজার":"ERP Analyzer"}</Link>}
      {group.id==="system"&&directory.licenses&&includes(group.items,"settings-software-subscription")&&
        <Link to="/settings/software-subscription#license-manager">{bn?"লাইসেন্স ও মেয়াদ":"License & Expiry Manager"}</Link>}
      {group.id==="system"&&directory.health&&includes(group.items,"settings-master")&&<ModuleHealth bn={bn}/>}
    </section>;
- })}</>;
+ })}{directory.analyzer&&groups.some(g=>g.id==="overview"&&includes(g.items,"dashboard"))&&<div className="j-nav-group j-nav-analyzer"><Link to="/#overview-heading">{bn?"ইআরপি অ্যানালাইজার":"ERP Analyzer"}</Link></div>}</>;
 }
 export function PageWidgets({ui,path,lang}:{ui:StaffUi;path:string;lang:Lang}){
  const page=routeKey(path);

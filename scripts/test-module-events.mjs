@@ -96,12 +96,14 @@ test("health endpoint rejects anonymous, unprivileged and scoped staff and redac
 test("real SQLite settlement projection, no replay, sandbox, consent and Live veto",async()=>{
  const sql=new DatabaseSync(":memory:")
  sql.exec(fs.readFileSync("migrations/2026-12-22-worker-reliability.sql","utf8"))
+ sql.exec(fs.readFileSync("migrations/2026-12-22-sms-receipt-logs.sql","utf8"))
  sql.exec(`
  CREATE TABLE system_logs(level,category,message,entity_type,entity_id);
- CREATE TABLE erp_audit_logs(id INTEGER PRIMARY KEY,entity_id,action,module,entity_type,after_json,created_at DEFAULT CURRENT_TIMESTAMP);
- CREATE TABLE invoices(id,customer_id,status,archived_at,amount);
- CREATE TABLE payments(id,customer_id,invoice_id,payment_status,amount,transaction_id,discount_amount);
- CREATE TABLE payment_settlements(payment_id,customer_id,invoice_id,status,verified_at,amount,transaction_id,gateway);
+ CREATE TABLE erp_audit_logs(id INTEGER PRIMARY KEY,entity_id TEXT,action,module,entity_type,after_json,actor_staff_id,created_at DEFAULT CURRENT_TIMESTAMP);
+ CREATE TABLE invoices(id INTEGER PRIMARY KEY,customer_id INTEGER,status,archived_at,amount);
+ CREATE TABLE payments(id INTEGER PRIMARY KEY,customer_id INTEGER,invoice_id INTEGER,payment_status,amount,transaction_id,discount_amount,approved_by INTEGER,approved_at,advance_amount,reference);
+ CREATE TABLE payment_settlements(payment_id,customer_id,invoice_id,status,verified_at,amount,transaction_id,gateway,approved_by,approved_at,verification_source);
+ CREATE TABLE finance_ledger_entries(reference_type,reference_id,entry_type,direction,currency,created_by,amount,account_id);
  CREATE TABLE payment_checkout_attempts(id,customer_id,invoice_id,provider_transaction_id,gateway,amount_minor,environment,status,verified_at);
  CREATE TABLE customer_connection_control(customer_id,version,desired_state,requested_by_staff_id,sync_state,last_synced_state);
  CREATE TABLE mikrotik_agent_commands(customer_id,router_id,status,operation);
@@ -128,8 +130,8 @@ test("real SQLite settlement projection, no replay, sandbox, consent and Live ve
  function seed(id,environment="live"){
    sql.exec(`
     INSERT INTO invoices VALUES(${id},1,'paid',NULL,50);
-    INSERT INTO payments VALUES(${id},1,${id},'completed',50,'tx${id}',0);
-    INSERT INTO payment_settlements VALUES(${id},1,${id},'auto_settled',CURRENT_TIMESTAMP,50,'tx${id}','test');
+    INSERT INTO payments(id,customer_id,invoice_id,payment_status,amount,transaction_id,discount_amount) VALUES(${id},1,${id},'completed',50,'tx${id}',0);
+    INSERT INTO payment_settlements(payment_id,customer_id,invoice_id,status,verified_at,amount,transaction_id,gateway) VALUES(${id},1,${id},'auto_settled',CURRENT_TIMESTAMP,50,'tx${id}','test');
     INSERT INTO payment_checkout_attempts VALUES(${id},1,${id},'tx${id}','test',5000,'${environment}','settled',CURRENT_TIMESTAMP);
     INSERT INTO erp_audit_logs(id,entity_id,action,module,entity_type,after_json)
     VALUES(${id},'${id}','payment.settlement.auto_settled','payments','payment','{"order_id":${id}}');`)
@@ -151,6 +153,36 @@ test("real SQLite settlement projection, no replay, sandbox, consent and Live ve
  assert.equal(testEnv.sent.length,1)
  assert.equal(testEnv.sent[0][3],"Received 50")
  assert.deepEqual(errors,[])
+ const logged=sql.prepare("SELECT status,recipient,payment_id FROM sms_logs").all().map(x=>({...x}))
+ assert.deepEqual(logged,[{status:"accepted",recipient:"***0000",payment_id:5}])
+ // Exercise the same existing committed staff approval and manual settlement
+ // proofs, including overdue polling, spoofed audit/ledger and partial events.
+ function staff(id,{manual=false,status="completed",invoice="paid",ledger=true,sandbox=false,actor=11}={}){
+  const action=manual?"payment.settlement.manual_settled":"payment.completed"
+  const json=manual?{status:"manual_settled"}:{decision:"completed",approver:11,approval_operation:"00000000-0000-4000-8000-000000000000",finance_account_id:2}
+  sql.prepare("INSERT INTO invoices VALUES(?,1,?,NULL,50)").run(id,invoice)
+  sql.prepare("INSERT INTO payments VALUES(?,1,?, ?,50,?,0,11,CURRENT_TIMESTAMP,0,?)").run(id,id,status,"staff"+id,"ref"+id)
+  if(ledger)sql.prepare("INSERT INTO finance_ledger_entries VALUES('payment',?,'customer_payment','in','BDT',11,50,2)").run(String(id))
+  if(manual)sql.prepare("INSERT INTO payment_settlements VALUES(?,1,?,'manual_settled',NULL,50,?,'test',11,CURRENT_TIMESTAMP,?)").run(id,id,"ref"+id,sandbox?"provider-server-verify:test-sandbox":null)
+  sql.prepare("INSERT INTO erp_audit_logs(id,entity_id,action,module,entity_type,after_json,actor_staff_id,created_at) VALUES(?,?,?,'payments','payment',?,?,datetime('now','-2 hours'))").run(id,String(id),action,JSON.stringify(json),actor)
+ }
+ staff(6)
+ staff(7,{manual:true})
+ staff(8,{status:"pending"})
+ staff(9,{ledger:false})
+ staff(10,{manual:true,sandbox:true})
+ staff(11,{actor:99})
+ staff(12,{invoice:"partial"})
+ sql.prepare("INSERT INTO erp_audit_logs(id,entity_id,action,module,entity_type,after_json,actor_staff_id) VALUES(13,'6','payment.completed','payments','payment','malformed',11)").run()
+ const prior=sql.prepare("SELECT revision FROM erp_reliability_state WHERE event_key='dashboard'").get().revision
+ await Promise.all([dispatchReceipts(env),dispatchReceipts(env)])
+ await dispatchReceipts(env)
+ assert.equal(testEnv.sent.length,3)
+ assert.deepEqual(sql.prepare("SELECT payment_id FROM sms_logs ORDER BY id").all().map(row=>row.payment_id),[5,6,7])
+ assert.notEqual(sql.prepare("SELECT revision FROM erp_reliability_state WHERE event_key='dashboard'").get().revision,prior)
+ assert.equal(sql.prepare("SELECT count(*) n FROM system_logs WHERE entity_type='payment:12'").get().n,1)
+ assert.equal(sql.prepare("SELECT count(*) n FROM failed_jobs WHERE payment_id IN (8,9,10,11,12)").get().n,0)
+ assert.equal(sql.prepare("SELECT count(*) n FROM mikrotik_agent_commands").get().n,0)
  assert.equal(sql.prepare("SELECT count(*) n FROM mikrotik_agent_commands").get().n,0)
  const {followEnable}=load("src/modules/MikroTik_API/renewal.server.ts")
  const receipt={paymentId:5,invoiceId:5,customerId:1}

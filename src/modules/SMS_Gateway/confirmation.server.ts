@@ -46,7 +46,22 @@ export async function confirmPayment(env:Context, tenant:string, event:Events["B
   if (recipient.company) variables.CompanyName=recipient.company
   const {message}=renderSmsTemplate(body,variables)
   if (!message.trim() || /[{}]/.test(message)) throw new DeliveryIssue("failed")
+  // The durable job claim is already held. Record the masked attempt before
+  // calling the gateway; no credentials, message, balance or raw response is stored.
+  const attempt=await db.prepare(`INSERT INTO sms_logs(tenant_id,event_type,payment_id,provider,recipient,status)
+    VALUES(?,'payment_confirmation',?,?,?,'sending') RETURNING id`)
+    .bind(tenant,event.paymentId,provider,"***"+phone.slice(-4)).first<{id:number}>()
+  if(!attempt?.id)throw new DeliveryIssue("failed")
   const result=await sendSmsViaVault({db,tenantId:tenant,rootSecret:env.SMS_VAULT_ROOT_KEY,
     approvedEndpoints,deploymentLiveSetting},provider,phone,message,"receipt:"+tenant+":"+event.paymentId)
-  if (!result.success && !result.skipped) throw new DeliveryIssue(smsFailure(result.error))
+  const problem=result.success||result.skipped?null:smsFailure(result.error)
+  const state=result.success?"accepted":result.skipped?"skipped_off":problem==="temporary"?"queued":problem==="review"?"review":"failed"
+  const http=Number.isInteger(result.providerHttpStatus)&&result.providerHttpStatus!>=100&&result.providerHttpStatus!<=599
+    ?result.providerHttpStatus:null
+  const saved=await db.prepare("UPDATE sms_logs SET status=?,provider_http_status=? WHERE tenant_id=? AND id=? AND status='sending'")
+    .bind(state,http,tenant,attempt.id).run()
+  // A lost acknowledgement of the audit update is uncertain delivery; never
+  // resend on this condition. The job's existing review disposition handles it.
+  if(saved.meta.changes!==1)throw new DeliveryIssue("review")
+  if(problem)throw new DeliveryIssue(problem)
 }

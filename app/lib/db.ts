@@ -226,7 +226,7 @@ export async function getCustomersPaginated(
 }
 
 /** Insert a customer from an allowlist of profile fields. Use the active package price unless the caller supplies a validated, authorized monthly charge. */
-export async function createCustomer(db: D1Database, input: Record<string, unknown>, encryptionKey?: string, nidEncryptionKey?: string, monthlyBillOverride?:number, customValues?:Record<string,string>, layoutRevision?:number, extensions:D1PreparedStatement[] = [], binding?:AppliedNetwork, nameBn = "", metadata:D1PreparedStatement[] = []) {
+export async function createCustomer(db: D1Database, input: Record<string, unknown>, encryptionKey?: string, nidEncryptionKey?: string, monthlyBillOverride?:number, customValues?:Record<string,string>, layoutRevision?:number, extensions:D1PreparedStatement[] = [], binding?:AppliedNetwork, nameBn = "", metadata:D1PreparedStatement[] = [], staffIdentities?:Partial<Record<"connected_by"|"assigned_to",{names:string;ids:number[]}>>) {
   const name = typeof input.name === "string" ? input.name.trim().slice(0, 150) : "";
   const phone = typeof input.phone === "string" ? input.phone.trim().slice(0, 30) : "";
   const email = typeof input.email === "string" ? input.email.trim().slice(0, 254) : null;
@@ -305,6 +305,16 @@ export async function createCustomer(db: D1Database, input: Record<string, unkno
     value("billing_start_month",10),value("expire_date",10),billingDay,value("reference_by",150),isVip,value("connected_by",150),
     value("assigned_to",150),value("affiliate_id",60),encryptedSecret,value("customer_photo_key",500),value("nid_photo_key",500),value("registration_form_photo_key",500)
   ];
+  // Only the authenticated onboarding action can pass its validated staff
+  // selections. Persist display names and IDs in this same customer INSERT.
+  for(const key of ["connected_by","assigned_to"] as const){
+    const selection=staffIdentities?.[key];
+    if(!selection)continue;
+    if(selection.names!==String(input[key]??"")||selection.ids.length>10||
+        selection.ids.some(id=>!Number.isSafeInteger(id)||id<1)||new Set(selection.ids).size!==selection.ids.length)
+      throw new CustomerFieldError(key,"Select an active employee from the list.");
+    columns.push(key+"_staff_ids");values.push(JSON.stringify(selection.ids));
+  }
   if(binding){columns.push("mikrotik_router_id");values.push(binding.mikrotik_router_id);}
   const duplicate = await db.prepare(`
     SELECT id, client_code, username FROM customers
@@ -572,3 +582,4 @@ export async function saveIpamObservations(db:D1Database,routerId:number,permitK
   const [delta,heartbeat]=await db.batch([write,receipt]);
   return {changed:delta.meta.changes,meta:heartbeat.meta};
 }
+

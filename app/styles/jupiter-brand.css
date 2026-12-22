@@ -984,3 +984,39 @@ dialog.page-help-dialog {padding:0; width:min(640px,calc(100% - 24px)); max-heig
 .j-sidebar .module-health ul { list-style: none; padding: 0; }
 .j-sidebar .module-health li { margin-block: .6rem; overflow-wrap: anywhere; }
 .j-sidebar .module-health :is(strong,time) { display: block; }
+
+/* Shipped Jupiter logo palette only: tenant/white-label paints remain owned by
+   their existing published tokens and Appearance Studio. */
+.j-shell[data-jupiter-brand="default"][data-logo-chrome="true"][data-theme]:not([data-studio-theme="active"]) {
+  --staff-rail-color:#2B1346;
+  --staff-rail-ink:#fff;
+  --staff-rail-active:#0088CC;
+}
+.j-shell.appearance-shell[data-jupiter-brand="default"][data-logo-chrome="true"][data-theme]:not([data-studio-theme="active"]) :is(.j-sidebar .j-nav a.active,.j-sidebar a[aria-current="page"],.j-staff-dock a.active) {
+  background:var(--staff-rail-active)!important;color:#fff!important;
+  box-shadow:inset 3px 0 #fff!important;
+}
+.j-shell[data-jupiter-brand="default"][data-logo-chrome="true"][data-theme]:not([data-studio-theme="active"]) .erp-dashboard-pinned-pills .jbd-action-blue {
+  background:var(--staff-rail-active);color:#fff;
+}
+.j-shell .j-sidebar .j-nav-analyzer {margin-block-start:.75rem}
+.j-shell .j-topbar[data-dashboard="true"]:has(.erp-dashboard-pinned-pills) {
+  height:auto!important;min-height:62px!important;flex-wrap:wrap;align-content:center;
+}
+.erp-dashboard-header-actions {display:none}
+.erp-dashboard-header-actions:has(.erp-dashboard-pinned-pills) {
+  display:block;flex:1 0 100%;grid-column:1/-1;min-width:0;max-width:100%;
+}
+.erp-dashboard-pinned-pills {display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-width:0;padding-block:3px}
+.erp-dashboard-pinned-pills a {
+  display:inline-flex;align-items:center;max-width:100%;min-height:30px;padding:4px 10px;box-sizing:border-box;
+  border:1px solid color-mix(in srgb,currentColor 35%,transparent);border-radius:999px;
+  background:color-mix(in srgb,var(--staff-rail-ink,currentColor) 12%,transparent);
+  color:var(--staff-rail-ink,currentColor);font-size:12px;font-weight:700;line-height:1.25;
+  text-decoration:none;overflow-wrap:anywhere;
+}
+.j-shell.appearance-shell[data-jupiter-brand][data-theme] .j-content .jbd-dashboard .jbd-command-bar {
+  padding:8px 12px!important;min-height:42px;height:auto;gap:8px;flex-wrap:wrap;
+}
+.jbd-dashboard .jbd-role-identity h1 {font-size:clamp(16px,2vw,22px);margin:0}
+@media(max-width:680px){.erp-dashboard-pinned-pills{flex-wrap:nowrap;overflow-x:auto;overscroll-behavior-x:contain}.erp-dashboard-pinned-pills a{flex:0 0 auto;min-height:34px}}

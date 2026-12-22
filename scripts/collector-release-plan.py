@@ -13,13 +13,17 @@ STUDIO=("0102_zero_code_master_studio.sql","2026-12-13-zero-code-page-inspector.
 BKASH_V2=('2026-12-20-bkash-tokenized-v2.sql', '2026-12-20-bkash-v2-credential-controls.sql')
 PAYMENT_SUITE="2026-12-20-payment-suite.sql"
 RELIABILITY="2026-12-22-worker-reliability.sql"
+CUSTOMER_STAFF="2026-12-22-customer-staff-identity.sql"
+SMS_RECEIPTS="2026-12-22-sms-receipt-logs.sql"
 RELEASE=("2026-11-29-staff-session-d1-authority.sql","2026-11-29-staff-passkey-recovery.sql","2026-12-09-collector-host-control.sql",
          "2026-12-02-collector-automation.sql","2026-12-02-mikrotik-agent-operations.sql",
          "2026-12-03-vpn-node-registry.sql","2026-12-03-vpn-node-authorities.sql","2026-12-10-router-verification-clock.sql","2026-12-06-unified-configuration.sql",
-         "2026-12-12-commercial-licenses.sql", *STUDIO, *BKASH_V2, PAYMENT_SUITE, RELIABILITY)
+         "2026-12-12-commercial-licenses.sql", *STUDIO, *BKASH_V2, PAYMENT_SUITE, RELIABILITY, CUSTOMER_STAFF, SMS_RECEIPTS)
 # These are the explicitly reviewed additions to the installed release bundle.
 # No glob, pending-directory scan or arbitrary migration input expands this set.
 REVIEWED_SHA256={
+    CUSTOMER_STAFF:"c3f31a3ebed11087c365369663060848359bf0bb238c2017a302bd33bd9ce9de",
+    SMS_RECEIPTS:"80372c8d6f546cde728fb048e4ce27d050a7f27c2e3a06ae05cac4495321275b",
     RELIABILITY:"3885174be1d0506119c6e0d164f17aef203ef9a0595dd221a71520d46a86dd7a",
     "2026-12-20-payment-suite.sql":"bb977952bbe5072c5443bd8684974baebd49cefcaca28f371cd9f780a288173e",
     "2026-12-20-bkash-tokenized-v2.sql":"e3e8b55bf70b8230c56785a93b8c66988e8f4d4e94f6667cf151f68dd3147276",
@@ -36,6 +40,7 @@ REVIEWED_SHA256={
     "2026-12-13-zero-code-page-inspector.sql":"dbbc26c62a0165a5eaabe6e1f7486b2702fc8b1c5e28f1d16830852a262601ff",
 }
 PREREQUISITES={
+    CUSTOMER_STAFF:{"customers":("id",)},
     "2026-12-20-bkash-tokenized-v2.sql":{"customers":("id",),"invoices":("id",),"payment_merchant_accounts":("id",)},
     "2026-12-20-bkash-v2-credential-controls.sql":{"customers":("id",),"invoices":("id",)},
     "2026-12-06-unified-configuration.sql":{"config_options":("id","category","name","code","description","status"),"packages":("id",),"customers":("id","district","upazila")},
@@ -163,6 +168,15 @@ def plan_statements(cx):
             elif file==PAYMENT_SUITE and stmt=="DROP INDEX IF EXISTS bkash_v2_live_invoice_active;":
                 if not tracked or cx.execute("SELECT 1 FROM sqlite_schema WHERE type='index' AND name='bkash_v2_live_invoice_active'").fetchone():
                     pending.append(stmt)
+            elif file==CUSTOMER_STAFF and stmt in (
+                "ALTER TABLE customers ADD COLUMN connected_by_staff_ids TEXT;",
+                "ALTER TABLE customers ADD COLUMN assigned_to_staff_ids TEXT;"):
+                name=stmt.split()[5]
+                col=next((v for v in cx.execute("PRAGMA table_xinfo(customers)").fetchall() if v[1]==name),None)
+                if col is None:
+                    pending.append(stmt)
+                elif (col[2].upper(),col[3],col[4],col[5],col[6])!=("TEXT",0,None,0,0):
+                    raise ValueError("Existing customer staff identity column definition differs: "+name)
             elif stmt.startswith("ALTER TABLE hrm_staff_account_controls ADD COLUMN "+COLUMN+" "):
                 columns=cx.execute("PRAGMA table_info(hrm_staff_account_controls)").fetchall()
                 if not columns:

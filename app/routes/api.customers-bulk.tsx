@@ -1,4 +1,5 @@
 import {STAFF_CUSTOMER_SCOPE_SQL} from "../lib/customer-branch-scope.server";
+import {customerConnectorOptions} from "../lib/customer-onboarding-options.server";
 import type { ActionFunctionArgs } from "react-router";
 import { getStaffSession, hasPermission, isSameOrigin, type AuthEnv } from "../lib/auth.server";
 
@@ -61,10 +62,15 @@ export async function action({ context, request }: ActionFunctionArgs) {
   } else if (action === "assign-employee") {
     const staffId = Number(input.staffId);
     if (!Number.isSafeInteger(staffId) || staffId <= 0) return Response.json({ success: false, message: "Invalid employee" }, { status: 400 });
-    const staff = await db.prepare("SELECT id,name FROM staff WHERE id=? AND is_active=1").bind(staffId).first<{id:number;name:string}>();
+    const staff = (await customerConnectorOptions(db,session)).find(member=>member.id===staffId);
     if (!staff) return Response.json({ success: false, message: "Employee not found or inactive" }, { status: 400 });
-    update = db.prepare("UPDATE customers SET assigned_to=?, updated_at=datetime('now') WHERE id IN (" + placeholders + ")").bind(staff.name, ...ids);
-    summary = "Customers assigned to " + staff.name;
+    const targets=JSON.stringify(ids);
+    const eligible=`SELECT count(*) FROM customers c WHERE c.archived_at IS NULL AND c.id IN (SELECT value FROM json_each(?))
+      AND ((?=1 AND NOT EXISTS(SELECT 1 FROM staff_branch_scopes WHERE staff_id=?)) OR ${STAFF_CUSTOMER_SCOPE_SQL})`;
+    update = db.prepare(`UPDATE customers SET assigned_to=?,assigned_to_staff_ids=?,updated_at=datetime('now')
+      WHERE id IN (SELECT value FROM json_each(?)) AND (${eligible})=?`)
+      .bind(staff.name,JSON.stringify([staff.id]),targets,targets,["admin","super_admin"].includes(session.role)?1:0,session.staffId,session.staffId,ids.length);
+    summary = "Customers assigned to " + staff.name+" (#"+staff.id+")";
   } else if (action === "set-location") {
     const field = String(input.field || "");
     const value = String(input.value || "").trim();
@@ -114,6 +120,7 @@ export async function action({ context, request }: ActionFunctionArgs) {
   // D1 batch commits the customer update and its audit record together.
   const results = await db.batch([update, audit]);
   const updated = Number(results[0]?.meta?.changes || 0);
-  if(action==="extend-expiry"&&updated!==ids.length)return Response.json({success:false,message:"Customer unavailable in assigned scope"},{status:403});
+  if((action==="extend-expiry"||action==="assign-employee")&&updated!==ids.length)return Response.json({success:false,message:"Customer unavailable in assigned scope"},{status:403});
   return Response.json({ success: true, message: "Bulk customer update completed and audited", updated }, { headers: { "Cache-Control": "no-store" } });
 }
+

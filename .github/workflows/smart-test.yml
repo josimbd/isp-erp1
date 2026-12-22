@@ -42,6 +42,34 @@ jobs:
           TEST_GROUPS: ${{ matrix.groups }}
         run: node scripts/smart-test.mjs --run
       - run: test -z "$(git status --porcelain --untracked-files=normal)"
+  integrated-client-browser:
+    if: inputs.heavy
+    needs: selected
+    runs-on: [self-hosted, Linux, ARM64, oracle-dnsb-log]
+    timeout-minutes: 30
+    steps:
+      - name: Deny fork code before checkout
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
+        run: exit 1
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts --include=dev --include=optional --no-audit --no-fund
+      - name: Install isolated pinned Chromium tools
+        run: |
+          browser_tools="$(mktemp -d "$RUNNER_TEMP/jupiter-integrated-browser.XXXXXXXX")"
+          npm install --prefix "$browser_tools" --no-save --ignore-scripts --no-audit --no-fund playwright@1.62.1
+          printf 'NODE_PATH=%s\n' "$browser_tools/node_modules" >> "$GITHUB_ENV"
+          "$browser_tools/node_modules/.bin/playwright" install chromium
+      - name: Verify actual shell geometry and brand preferences
+        run: node scripts/test-brand-shell-browser.cjs
+      - name: Verify actual Staff Picker portal and stable ID geometry
+        run: node scripts/test-customer-staff-picker-browser.cjs
   full:
     needs: selected
     if: inputs.heavy

@@ -11,9 +11,9 @@ export const suites={
   OLT_SNMP:["test-route-error-boundary.cjs","test-olt-collector-contract.py","test-olt-onu-distance.mjs","test-olt-router-discovery.py"],
   SMS_Gateway:["test-sms-preview.mjs","test-sms-master-switch.mjs","test-sms-dispatch-policy.mjs","test-sms-events.mjs"],
   Auth:["test-session-location-guard.mjs","test-native-staff-passkey.mjs"],
-  Client_POP:["test-pop-authorization.mjs","test-client-roster-ui.cjs"],
+  Client_POP:["test-pop-authorization.mjs","test-client-roster-ui.cjs","test-customer-form-presets.mjs","test-customer-staff-picker.mjs","test-customer-nid-form-actions.mjs"],
   Attendance:["test-hrm-punch-state.mjs","test-shared-browser-kiosk.mjs"],
-  shared:["test-qa-fixture-preflight.mjs","test-module-events.mjs","test-smart-test.mjs","test-preflight-contracts.mjs","test-preflight-policy.mjs","test-reliability.mjs"],
+  shared:["test-qa-fixture-preflight.mjs","test-module-events.mjs","test-smart-test.mjs","test-preflight-contracts.mjs","test-preflight-policy.mjs","test-reliability.mjs","test-oracle-release-migrations.py","test-oracle-auto-deploy.py"],
 }
 export function select(paths,main=false){
   const groups=new Set()

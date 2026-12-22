@@ -141,7 +141,9 @@ class MigrationTest(unittest.TestCase):
         expected.insert(expected.index(STUDIO_MASTER), "0102_btrc_traffic_graph_permissions.sql")
         self.assertEqual(ledger, [(name,) for name in expected])
         for table, rows in before.items():
-            self.assertEqual(self.db.execute("SELECT * FROM " + table).fetchall(), rows, table)
+            # Staff identity adds two nullable columns without changing any existing values.
+            expected_rows = [(*row, None, None) for row in rows] if table == "customers" else rows
+            self.assertEqual(self.db.execute("SELECT * FROM " + table).fetchall(), expected_rows, table)
         self.assertEqual(self.db.execute("SELECT en FROM studio_default WHERE kind='extension'").fetchall(), [("Local",)])
         counts = dict(self.db.execute("SELECT kind,count(*) FROM studio_default GROUP BY kind"))
         self.assertEqual((counts["text"], counts["inspector_page"], counts["inspector_tool"]), (5337, 155, 37))
@@ -201,26 +203,39 @@ class MigrationTest(unittest.TestCase):
     def test_v2_release_is_additive_and_excludes_preview(self):
         with patch.object(release.planner,"RELEASE",THROUGH_STUDIO):
             self.run_release()
-        before=self.db.execute("SELECT * FROM customers").fetchall()
+        before=self.db.execute("SELECT id,district,upazila FROM customers").fetchall()
         self.run_release()
         self.run_release()
         self.assertEqual(self.db.batches,2)
-        self.assertEqual(self.db.execute("SELECT * FROM customers").fetchall(),before)
+        self.assertEqual(self.db.execute("SELECT id,district,upazila FROM customers").fetchall(),before)
         self.assertEqual(self.db.execute("SELECT count(*) FROM bkash_v2_erp_test_control").fetchone(),(0,))
         self.assertEqual(self.db.execute("SELECT count(*) FROM sqlite_schema WHERE name='bkash_v2_stage_control'").fetchone(),(0,))
-        self.assertEqual(release.planner.RELEASE[-4:],(*release.planner.BKASH_V2,release.planner.PAYMENT_SUITE,"2026-12-22-worker-reliability.sql"))
+        self.assertEqual(release.planner.RELEASE[-6:],(*release.planner.BKASH_V2,release.planner.PAYMENT_SUITE,release.planner.RELIABILITY,release.planner.CUSTOMER_STAFF,release.planner.SMS_RECEIPTS))
         self.assertFalse(self.db.execute("PRAGMA foreign_key_check").fetchall())
 
     def test_reliability_upgrade_is_additive_and_keeps_receipts(self):
-        with patch.object(release.planner,"RELEASE",release.planner.RELEASE[:-1]):
+        with patch.object(release.planner,"RELEASE",release.planner.RELEASE[:release.planner.RELEASE.index(release.planner.RELIABILITY)]):
             self.run_release()
-        before=self.db.execute("SELECT * FROM customers").fetchall()
+        before=self.db.execute("SELECT id,district,upazila FROM customers").fetchall()
         self.run_release()
         self.assertEqual(self.db.execute("SELECT count(*) FROM failed_jobs").fetchone(),(0,))
         self.db.execute("INSERT INTO erp_reliability_state(tenant_id,kind,event_key,revision) VALUES('fixture','receipt','tx1','once')")
         self.run_release()
         self.assertEqual(self.db.execute("SELECT revision FROM erp_reliability_state WHERE event_key='tx1'").fetchone(),("once",))
-        self.assertEqual(self.db.execute("SELECT * FROM customers").fetchall(),before)
+        self.assertEqual(self.db.execute("SELECT id,district,upazila FROM customers").fetchall(),before)
+        self.assertEqual(self.db.batches,2)
+
+    def test_staff_identity_and_sms_receipts_additive_replay(self):
+        with patch.object(release.planner,"RELEASE",release.planner.RELEASE[:release.planner.RELEASE.index(release.planner.CUSTOMER_STAFF)]):
+            self.run_release()
+        before=self.db.execute("SELECT id,district,upazila FROM customers").fetchall()
+        self.run_release()
+        self.assertEqual(self.db.execute("SELECT id,district,upazila FROM customers").fetchall(),before)
+        self.assertEqual(self.db.execute("SELECT count(*) FROM customers WHERE connected_by_staff_ids IS NOT NULL OR assigned_to_staff_ids IS NOT NULL").fetchone(),(0,))
+        self.assertEqual(self.db.execute("SELECT count(*) FROM sms_logs").fetchone(),(0,))
+        self.db.execute("UPDATE customers SET connected_by_staff_ids='[11]',assigned_to_staff_ids='[12]'")
+        self.run_release()
+        self.assertEqual(self.db.execute("SELECT count(*) FROM customers WHERE connected_by_staff_ids='[11]' AND assigned_to_staff_ids='[12]'").fetchone(),(len(before),))
         self.assertEqual(self.db.batches,2)
 
     def test_backup_failure(self):
@@ -236,7 +251,7 @@ class MigrationTest(unittest.TestCase):
         with patch.object(release.planner,"RELEASE",release.planner.RELEASE[:-1]):
             self.run_release()
         self.backup.reset_mock()
-        previous=self.db.execute("SELECT * FROM customers").fetchall()
+        previous=self.db.execute("SELECT id,district,upazila FROM customers").fetchall()
         plan=release.planner.plan_statements(self.db)
         self.assertEqual(len(plan),2)
         self.assertTrue(plan[0].startswith("CREATE TABLE IF NOT EXISTS commercial_licenses ("))
@@ -248,7 +263,7 @@ class MigrationTest(unittest.TestCase):
         self.db.cx.commit()
         self.run_release()
         self.assertEqual(self.db.execute("SELECT domain,status FROM commercial_licenses").fetchall(),[("fixture.invalid","suspended")])
-        self.assertEqual(self.db.execute("SELECT * FROM customers").fetchall(),previous)
+        self.assertEqual(self.db.execute("SELECT id,district,upazila FROM customers").fetchall(),previous)
         self.assertEqual(self.db.batches,2)
         self.assertEqual(self.backup.call_count,1)
 
@@ -320,7 +335,9 @@ class MigrationTest(unittest.TestCase):
         for name,rows in before.items():
             # Compare all the original columns even when the migration adds a column.
             select="id,updated_at" if name=="erp_mikrotik_routers" else "*"
-            self.assertEqual(self.db.execute("SELECT "+select+" FROM "+name).fetchall(),rows,name)
+            # Customers must retain every original value and leave the new staff IDs NULL.
+            expected_rows=[(*row,None,None) for row in rows] if name=="customers" else rows
+            self.assertEqual(self.db.execute("SELECT "+select+" FROM "+name).fetchall(),expected_rows,name)
 
     def test_router_clock_backfill_and_repeat(self):
         self.run_release()
@@ -363,10 +380,10 @@ class MigrationTest(unittest.TestCase):
                 self.db.cx.execute(statement)
             self.db.cx.execute("INSERT INTO d1_migrations(name) VALUES(?)",(filename,))
         self.db.cx.commit()
-        before=self.db.execute("SELECT * FROM customers").fetchall()
+        before=self.db.execute("SELECT id,district,upazila FROM customers").fetchall()
         self.run_release()
         self.assertEqual(self.db.batches,1)
-        self.assertEqual(self.db.execute("SELECT * FROM customers").fetchall(),before)
+        self.assertEqual(self.db.execute("SELECT id,district,upazila FROM customers").fetchall(),before)
         expected_tables={"vpn_nodes","vpn_node_port_claims","vpn_node_network_claims","vpn_node_enrollment_grants",
                          "vpn_node_authorities","vpn_node_diagnostics","vpn_node_defaults","vpn_node_host_reports"}
         actual_tables={r[0] for r in self.db.execute("SELECT name FROM sqlite_schema WHERE type='table' AND name LIKE 'vpn_%'")}
@@ -476,6 +493,8 @@ class MigrationTest(unittest.TestCase):
             "2026-12-20-bkash-tokenized-v2.sql":"e3e8b55bf70b8230c56785a93b8c66988e8f4d4e94f6667cf151f68dd3147276",
             "2026-12-20-bkash-v2-credential-controls.sql":"4003806b7ec7336e624be3fb0c1008bd146f5152ceec6b6177ca433ab7000b29",
             "2026-12-22-worker-reliability.sql":"3885174be1d0506119c6e0d164f17aef203ef9a0595dd221a71520d46a86dd7a",
+            "2026-12-22-customer-staff-identity.sql":"c3f31a3ebed11087c365369663060848359bf0bb238c2017a302bd33bd9ce9de",
+            "2026-12-22-sms-receipt-logs.sql":"80372c8d6f546cde728fb048e4ce27d050a7f27c2e3a06ae05cac4495321275b",
             "2026-12-20-payment-suite.sql":"bb977952bbe5072c5443bd8684974baebd49cefcaca28f371cd9f780a288173e",
             "2026-12-06-unified-configuration.sql":"73183a55097fe53a1e9d6e5d8565700fae0f1004d208950d7e737b5e7215fe0a",
             "2026-12-02-collector-automation.sql":"f03b7d3ed99e8f86b9e56be8c62513e7a723a928d2e253626b0e292a0caaefea",

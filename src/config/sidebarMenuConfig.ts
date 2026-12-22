@@ -59,3 +59,27 @@ export function groupSidebar(items:UiNavItem[], sections:UiNavItem[], destinatio
     return items.length?[{...group,items}]:[]
   })
 }
+
+/** Primary client shortcuts are a presentation projection of existing, already
+ * authorized nodes. The combined status destination keeps its saved key and
+ * permissions; pending/inactive are query views of that same loader. */
+export type ClientPrimarySlot={node:UiNavItem,view:"route"|"list"|"pending"|"inactive"};
+export function clientPrimarySlots(parent:UiNavItem):ClientPrimarySlot[]{
+  const children=parent.children.filter(n=>n.visible);
+  const byRoute=(key:string)=>children.find(n=>n.routeKey===key);
+  const used=new Set<UiNavItem>();
+  const slots:ClientPrimarySlot[]=[];
+  const add=(node:UiNavItem|undefined,view:ClientPrimarySlot["view"]="route")=>{
+    if(node){used.add(node);slots.push({node,view});}
+  };
+  const statuses=byRoute("customers-inactive-pending");
+  add(byRoute("customers-requests"));
+  add(byRoute("customers-new"));
+  add(statuses,"pending");
+  if(parent.visible&&parent.routeKey==="customers"){add(parent,"list");const duplicate=byRoute("customers");if(duplicate)used.add(duplicate);}
+  add(byRoute("network-online-clients"));
+  add(statuses,"inactive");
+  add(byRoute("customers-left"));
+  for(const child of children)if(!used.has(child))add(child);
+  return slots;
+}

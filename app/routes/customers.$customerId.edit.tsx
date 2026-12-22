@@ -7,7 +7,7 @@ import {networkPolicy,networkInventory} from "../lib/package-network.server";
 import {networkFormInput,resolveExistingPackageNetwork,replacedNetworkFields,type AppliedNetwork} from "../lib/package-network";
 import {ClientNetworkFields} from "../components/ClientNetworkFields";
 import {headquarters} from "../lib/package-network.server";
-import {customerPackages} from "../lib/customer-onboarding-options.server";
+import {customerConnectorOptions,customerPackages,parseCustomerStaffIds,resolveCustomerConnectorSelection} from "../lib/customer-onboarding-options.server";
 import { UnifiedSearchBar } from "../components/UnifiedSearchBar";
 import {attachEntryValues,entryValueTable} from "../lib/customer-entry-storage";
 import {normalizeCustomerBanglaName,readCustomerBanglaName,writeCustomerBanglaName} from "../lib/customer-bangla-name.server";
@@ -80,7 +80,7 @@ export async function loader({ context, params, request }: LoaderFunctionArgs) {
     db.prepare("SELECT b.id,b.name,b.parent_id AS sub_zone_id,sz.parent_id AS zone_id FROM config_options b JOIN config_options sz ON sz.id=b.parent_id AND sz.category='sub-zone' AND sz.status='active' JOIN config_options z ON z.id=sz.parent_id AND z.category='zone' AND z.status='active' WHERE b.category='box' AND b.status='active' ORDER BY b.name").all(),
     db.prepare("SELECT id,name FROM config_options WHERE category='zone' AND status='active' ORDER BY name").all(),
     db.prepare("SELECT id,name,parent_id FROM config_options WHERE category='sub-zone' AND status='active' ORDER BY name").all(),
-    db.prepare("SELECT id,name FROM staff WHERE is_active=1 ORDER BY name LIMIT 500").all(),
+    customerConnectorOptions(db,session),
     db.prepare(choicesSql).all<{category:string;name:string;code:string|null;status:string}>()
   ]);
   if (!customer) throw new Response("Customer not found", { status: 404 });
@@ -140,7 +140,13 @@ export async function loader({ context, params, request }: LoaderFunctionArgs) {
   // A blank Edit input is not proof that the saved identity number is absent.
   delete customer.nid_number;
   delete customer.nid_number_ciphertext;
-  return { studio:await studioFieldsFor(context.cloudflare.env,"customer",id),hasSavedNid,proposedBilling:new URL(request.url).searchParams.get("billing_status"),policy,inventory:policy?await networkInventory(db,session):null,publishedSections:editFieldSections(published.sections,published.values),publishedValues:published.values,publishedRevision:published.revision,entryLayout,canManageLocations,canManageFields,used, extraFields:entryLayout.fields.filter(f=>f.kind!=="standard" && !f.hidden),customer, packages: packages.results, boxes: boxes.results, zones: zones.results, subZones: subZones.results, staff: staff.results, configOptions:configRows.results.map(r=>({...r,value:optionValue(r)})), routerOptions:routerOptions.results||[], selectedZoneId, selectedSubZoneId, hasPppoeSecret, kycDocuments, onboardingConsents, canViewKyc, nidBackAvailable, nidBackUnavailable, canViewSensitiveDocuments: Boolean(session && hasPermission(session,"customers.nid.view")), canToggle: Boolean(session && (session.role === "admin" || session.role === "super_admin" || hasPermission(session,"customers.update"))), canInternet };
+  const staffSelection=(key:"connected_by"|"assigned_to")=>{
+    const ids=parseCustomerStaffIds(customer[key+"_staff_ids"]),original=selectedStaffNames(customer[key]);
+    // Never infer an identity for historical name-only values or reveal
+    // metadata of an inactive or out-of-scope staff member.
+    return {ids:ids??[],original,unresolved:(!ids&&original.length>0)||(!!ids&&!ids.length&&original.length>0)||!!ids?.some(staffId=>!staff.some(member=>member.id===staffId))};
+  };
+  return { studio:await studioFieldsFor(context.cloudflare.env,"customer",id),hasSavedNid,proposedBilling:new URL(request.url).searchParams.get("billing_status"),policy,inventory:policy?await networkInventory(db,session):null,publishedSections:editFieldSections(published.sections,published.values),publishedValues:published.values,publishedRevision:published.revision,entryLayout,canManageLocations,canManageFields,used, extraFields:entryLayout.fields.filter(f=>f.kind!=="standard" && !f.hidden),customer, packages: packages.results, boxes: boxes.results, zones: zones.results, subZones: subZones.results, staff, staffSelections:{connected_by:staffSelection("connected_by"),assigned_to:staffSelection("assigned_to")}, configOptions:configRows.results.map(r=>({...r,value:optionValue(r)})), routerOptions:routerOptions.results||[], selectedZoneId, selectedSubZoneId, hasPppoeSecret, kycDocuments, onboardingConsents, canViewKyc, nidBackAvailable, nidBackUnavailable, canViewSensitiveDocuments: Boolean(session && hasPermission(session,"customers.nid.view")), canToggle: Boolean(session && (session.role === "admin" || session.role === "super_admin" || hasPermission(session,"customers.update"))), canInternet };
 }
 
 export async function action({ context, params, request }: ActionFunctionArgs) {
@@ -251,12 +257,26 @@ export async function action({ context, params, request }: ActionFunctionArgs) {
     for(const key of ["protocol_type","mikrotik_profile","server_name"] as const)input[key]=binding[key]??"";
   }
   if(!form.has("billing_start_month")) input.billing_start_month=String(current.billing_start_month ?? "");
-  const connectedNames = parity&&!visible("connected_by")?selectedStaffNames(current.connected_by):[...new Set(form.getAll("connected_by").map((value) => String(value).trim()).filter(Boolean))];
-  const assignedNames = parity&&!visible("assigned_to")?selectedStaffNames(current.assigned_to):[...new Set(form.getAll("assigned_to").map((value) => String(value).trim()).filter(Boolean))];
-  if (connectedNames.length > 10 || assignedNames.length > 10) return { error: "Select no more than 10 staff members for each assignment." };
-  const unchangedEmployees=(key:"connected_by"|"assigned_to",names:string[])=>parity&&JSON.stringify([...selectedStaffNames(current[key])].sort())===JSON.stringify([...names].sort());
-  input.connected_by = unchangedEmployees("connected_by",connectedNames)?String(current.connected_by??""):connectedNames.join("; ");
-  input.assigned_to = unchangedEmployees("assigned_to",assignedNames)?String(current.assigned_to??""):assignedNames.join("; ");
+  const staffFields=["connected_by","assigned_to"] as const;
+  const staffIdentityUpdates:Partial<Record<typeof staffFields[number],string>>={};
+  let permittedStaff:Awaited<ReturnType<typeof customerConnectorOptions>>|undefined;
+  for(const key of staffFields){
+    const names=form.getAll(key).map(String).map(name=>name.trim()).filter(Boolean);
+    const ids=form.getAll(key+"_staff_id").map(String);
+    const mode=form.get(key+"_selection_mode")==="ids";
+    const submitted=mode||names.length>0||ids.length>0;
+    if(!visible(key)){input[key]=String(current[key]??"");continue;}
+    if(!submitted||(!mode&&!ids.length&&JSON.stringify(names.slice().sort())===JSON.stringify(selectedStaffNames(current[key]).sort()))){
+      input[key]=String(current[key]??"");continue;
+    }
+    try{
+      permittedStaff??=await customerConnectorOptions(db,editorSession);
+      const selection=resolveCustomerConnectorSelection(names,ids,permittedStaff,mode);
+      input[key]=selection.names;
+      staffIdentityUpdates[key]=JSON.stringify(selection.ids);
+    }catch(error){return {error:(error as Error).message};}
+  }
+  const assignedNames=selectedStaffNames(input.assigned_to);
   if (!input.billing_day && !parity) input.billing_day = String(current.billing_day ?? String(input.expire_date || "").slice(8,10));
   if (input.connected_by.length > 150 || input.assigned_to.length > 150) return { error: "The combined employee assignments are too long. Select fewer staff members." };
   if (form.get("same_as_present") === "1" && visible("permanent_address")) input.permanent_address = input.present_address;
@@ -283,13 +303,6 @@ export async function action({ context, params, request }: ActionFunctionArgs) {
       }
     }
   }
-  const staffNames = [...new Set([...connectedNames, ...assignedNames])];
-  const activeStaff = staffNames.length
-    ? await db.prepare(`SELECT name FROM staff WHERE is_active=1 AND name IN (${staffNames.map(() => "?").join(",")})`).bind(...staffNames).all<{name:string}>()
-    : { results: [] as {name:string}[] };
-  const activeStaffNames = new Set(activeStaff.results.map((x:any)=>x.name));
-  if (connectedNames.some((name) => !activeStaffNames.has(name)&&!(parity&&selectedStaffNames(current.connected_by).includes(name)))) return { error: "Select only active employees for Connected By." };
-  if (assignedNames.some((name) => !activeStaffNames.has(name)&&!(parity&&selectedStaffNames(current.assigned_to).includes(name)))) return { error: "Select only active employees for Assign To." };
   for (const key of ["connection_date","expire_date","date_of_birth","purchase_date"]) if (input[key] && !/^\d{4}-\d{2}-\d{2}$/.test(input[key])) return { error: "Invalid " + key.replaceAll("_"," ") + "." };
   if (input.billing_start_month && !/^\d{4}-(0[1-9]|1[0-2])$/.test(input.billing_start_month)) return { error: "Invalid billing start month." };
   if (input.billing_day && (!/^\d{1,2}$/.test(input.billing_day) || Number(input.billing_day) < 1 || Number(input.billing_day) > 31)) return { error: "Billing day must be between 1 and 31." };
@@ -547,6 +560,10 @@ export async function action({ context, params, request }: ActionFunctionArgs) {
     const old = current[key] ?? null;
     if (String(old ?? "") !== String(next ?? "")) changes[key] = { from: old, to: next };
   }
+  for(const key of staffFields){
+    const ids=staffIdentityUpdates[key],column=key+"_staff_ids";
+    if(ids!==undefined&&ids!==current[column])changes[column]={from:parseCustomerStaffIds(current[column]),to:parseCustomerStaffIds(ids)};
+  }
   if (String(current.monthly_bill ?? 0) !== String(monthlyBill)) changes.monthly_bill = { from: Number(current.monthly_bill || 0), to: monthlyBill };
   if(Number(current.mikrotik_router_id||0)!==Number(nextRouterId||0))
     changes.mikrotik_router_id={from:current.mikrotik_router_id??null,to:nextRouterId};
@@ -560,9 +577,10 @@ export async function action({ context, params, request }: ActionFunctionArgs) {
   if (Number(current.is_vip || 0) !== nextVip) changes.is_vip = { from: Number(current.is_vip || 0), to: nextVip };
   if (Object.keys(changes).length === 0 && !encryptedSecret && !encryptedNid && !hasKycImage) return redirect(`/customers/${id}`);
 
-  const profileColumns = editable.filter((key) => !["package_id","box_id"].includes(key));
-  const profileValues = profileColumns.map(profileValue);
-  const assignments = profileColumns.map((key) => `${key}=?`).join(",");
+  const profileColumns = editable.filter((key) => !["package_id","box_id"].includes(key)&&(!staffFields.some(field=>field===key)||staffIdentityUpdates[key as typeof staffFields[number]]!==undefined));
+  const identityColumns=staffFields.filter(key=>staffIdentityUpdates[key]!==undefined);
+  const profileValues = [...profileColumns.map(profileValue),...identityColumns.map(key=>staffIdentityUpdates[key]!)];
+  const assignments = [...profileColumns,...identityColumns.map(key=>key+"_staff_ids")].map((key) => `${key}=?`).join(",");
   try {
     await db.batch([
     db.prepare(`UPDATE customers SET ${assignments},package_id=?,mikrotik_router_id=?,monthly_bill=?,box_id=?,latitude=?,longitude=?,nid_number=CASE WHEN ? IS NOT NULL THEN NULL ELSE nid_number END,nid_number_ciphertext=COALESCE(?,nid_number_ciphertext),pppoe_secret_ciphertext=COALESCE(?,pppoe_secret_ciphertext),customer_photo_key=COALESCE(?,customer_photo_key),nid_photo_key=COALESCE(?,nid_photo_key),registration_form_photo_key=COALESCE(?,registration_form_photo_key),is_vip=?,updated_at=datetime('now') WHERE id=?`)
@@ -580,7 +598,7 @@ export async function action({ context, params, request }: ActionFunctionArgs) {
     ...(locationChanged?[db.prepare("INSERT INTO customer_audit_logs(customer_id,action,changes_json) VALUES(?,'location_updated',?)")
       .bind(id,JSON.stringify({...nextLocation,actor_staff_id:editorSession.staffId}))]:[]),
 // END owner-freeze: customer-zone-commit
-    ...(current.status !== "left" && input.status === "left" ? [db.prepare("INSERT INTO customer_left_history(customer_id,left_at,assigned_staff_id) SELECT ?,datetime('now'),(SELECT id FROM staff WHERE name=? LIMIT 1) WHERE NOT EXISTS(SELECT 1 FROM customer_left_history h WHERE h.customer_id=? AND h.recovery_status='nonrecovered')").bind(id,assignedNames[0] || "",id)] : []),
+     ...(current.status !== "left" && input.status === "left" ? [db.prepare("INSERT INTO customer_left_history(customer_id,left_at,assigned_staff_id) SELECT ?,datetime('now'),COALESCE(?,(SELECT id FROM staff WHERE name=? AND NOT EXISTS(SELECT 1 FROM staff other WHERE other.name=staff.name AND other.id<>staff.id) LIMIT 1)) WHERE NOT EXISTS(SELECT 1 FROM customer_left_history h WHERE h.customer_id=? AND h.recovery_status='nonrecovered')").bind(id,(parseCustomerStaffIds(staffIdentityUpdates.assigned_to??current.assigned_to_staff_ids)||[])[0]??null,assignedNames[0] || "",id)] : []),
     ...(current.status === "left" && input.status === "active" ? [db.prepare("UPDATE customer_left_history SET recovery_status='recovered',recovered_at=datetime('now'),recovered_by_staff_id=?,updated_at=datetime('now') WHERE customer_id=? AND recovery_status='nonrecovered'").bind(editorSession?.staffId ?? null,id)] : []),
     ...(encryptedSecret ? [db.prepare("INSERT INTO customer_secret_audit_logs (customer_id,action) VALUES (?,?)").bind(id,current.pppoe_secret_ciphertext ? "secret_changed" : "secret_set")] : []),
     ...(encryptedNid ? [db.prepare("INSERT INTO erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,after_json) VALUES(?,?,?,?,?,?)").bind((await getStaffSession(env, request))?.staffId ?? null,"customer.nid.updated","customers","customer",String(id),JSON.stringify({updated:true}))] : []),
@@ -797,7 +815,7 @@ function SelectField({label,name,value,children}:any) {
 
 export default function EditCustomerPage() {
   const {t}=useUiLanguage();
-  const {studio,hasSavedNid,proposedBilling,policy,inventory,publishedSections,publishedValues,publishedRevision,entryLayout:layout,canManageLocations,canManageFields,used,customer:c,packages,boxes,zones,subZones,staff,configOptions,routerOptions,selectedZoneId,selectedSubZoneId,hasPppoeSecret,canViewSensitiveDocuments,canViewKyc,kycDocuments,onboardingConsents,nidBackAvailable,nidBackUnavailable,canToggle,canInternet}=useLoaderData<typeof loader>();
+  const {studio,hasSavedNid,proposedBilling,policy,inventory,publishedSections,publishedValues,publishedRevision,entryLayout:layout,canManageLocations,canManageFields,used,customer:c,packages,boxes,zones,subZones,staff,staffSelections,configOptions,routerOptions,selectedZoneId,selectedSubZoneId,hasPppoeSecret,canViewSensitiveDocuments,canViewKyc,kycDocuments,onboardingConsents,nidBackAvailable,nidBackUnavailable,canToggle,canInternet}=useLoaderData<typeof loader>();
   const result=useActionData<typeof action>();
   const locationFetcher=useFetcher<{saved?:boolean;error?:string}>();
   const [quickTarget,setQuickTarget]=useState("");
@@ -833,7 +851,7 @@ export default function EditCustomerPage() {
   const label=(id:string)=>{const text=layout.fields.find(f=>f.id===id)?.label||id;return id==="monthly_bill_override"&&text==="Monthly Bill"?t("Monthly Bill (৳)"):id==="username"&&protocol==="pppoe"&&text==="Username / IP"?"PPPoE Username":t(text);};
   const extraValues:Record<string,string>=JSON.parse(c.custom_form_data||"{}");
   const selectedPackage=(packages as any[]).find(p=>String(p.id)===selectedPackageId);
-  const staffNames=(staff as any[]).map(p=>String(p.name));
+  const staffSelectionFor=(key:"connected_by"|"assigned_to")=>staffSelections?.[key]??{ids:[],original:selectedStaffNames(c[key]),unresolved:!!c[key]};
   const choices=(category:string)=>(configOptions||[]).filter(r=>r.category===category&&r.status==="active").map(r=>({value:r.value,label:r.name}));
   const fieldNode=(id:string,type="text",multiline=false)=> <Input label={label(id)} name={id} value={c[id]} type={type} multiline={multiline} required={required(id)}/>;
   const configuredOptions=(category:string,current:unknown)=>{
@@ -908,8 +926,8 @@ export default function EditCustomerPage() {
     expire_date:fieldNode("expire_date","date"),
     billing_day:<label className="client-form-field"><span className="jos-field-caption">{label("billing_day")}</span><select name="billing_day" defaultValue={String(c.billing_day??"")} style={control}><option value="">{t("Use day from Expire Date")}</option>{Array.from({length:31},(_,i)=><option key={i+1} value={i+1}>{i+1}</option>)}</select></label>,
     reference_by:fieldNode("reference_by"),
-    connected_by:<EmployeeChoice key={c.id} required={required("connected_by")} name="connected_by" label={label("connected_by")} staff={[...new Set([...staffNames,...selectedStaffNames(c.connected_by)])]} initial={selectedStaffNames(c.connected_by)} selectLabel={t("Select")}/>,
-    assigned_to:<EmployeeChoice key={c.id} required={required("assigned_to")} name="assigned_to" label={label("assigned_to")} staff={[...new Set([...staffNames,...selectedStaffNames(c.assigned_to)])]} initial={selectedStaffNames(c.assigned_to)} selectLabel={t("Select")}/>,
+    connected_by:<EmployeeChoice key={c.id} required={required("connected_by")} name="connected_by" label={label("connected_by")} staff={staff} initial={staffSelectionFor("connected_by").original} initialStaffIds={staffSelectionFor("connected_by").ids} preserveUnchanged unresolvedExisting={staffSelectionFor("connected_by").unresolved} selectLabel={t("Select")}/>,
+    assigned_to:<EmployeeChoice key={c.id} required={required("assigned_to")} name="assigned_to" label={label("assigned_to")} staff={staff} initial={staffSelectionFor("assigned_to").original} initialStaffIds={staffSelectionFor("assigned_to").ids} preserveUnchanged unresolvedExisting={staffSelectionFor("assigned_to").unresolved} selectLabel={t("Select")}/>,
     affiliate_id:fieldNode("affiliate_id"),
     is_vip:<label className="client-flag"><span><input name="is_vip" type="checkbox" value="1" defaultChecked={!!c.is_vip}/> {label("is_vip")}</span></label>,
     greeting:<label className="client-flag"><span><input type="checkbox" disabled/> {label("greeting")}</span><small>{t("Greeting SMS is unavailable")}</small></label>,
@@ -976,3 +994,4 @@ export default function EditCustomerPage() {
     <details className="client-consent-details"><summary>{t("Connection status")}</summary><CustomerStatusToggle id={Number(c.id)} status={c.status} allowed={canToggle}/>{canInternet?<><CustomerConnectionControl customerId={Number(c.id)} observedStatus={c.connection_status}/><ConnectionDuration status={c.connection_status} since={c.connection_status==="online"?c.connection_history?.currentSessionStartedAt:c.offline_since} history={c.connection_history} neverLabel={t("Never connected")}/></>:null}</details>
   </main>;
 }
+

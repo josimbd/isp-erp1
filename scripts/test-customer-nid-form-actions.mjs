@@ -90,14 +90,14 @@ const profile = {
 };
 const actor = (staffId=100,permissions=['customers.view','customers.update','customers.create','customers.nid.view'],role='manager') => ({staffId,permissions,role,name:'Fixture staff'});
 
-function fixture({history=true}={}) {
+function fixture({history=true,staffIdentity=true}={}) {
   const sqlite=new DatabaseSync(':memory:');
   sqlite.exec(`
     PRAGMA foreign_keys=ON;
     CREATE TABLE customers(id INTEGER PRIMARY KEY,phone TEXT NOT NULL,package_id INTEGER,box_id INTEGER,mikrotik_router_id INTEGER,monthly_bill REAL DEFAULT 1000,balance REAL DEFAULT 0,billing_day INTEGER,latitude REAL,longitude REAL,is_vip INTEGER DEFAULT 0,${textColumns.split(' ').map(column=>column+' TEXT').join(',')});
     CREATE TABLE packages(id INTEGER PRIMARY KEY,name TEXT,price REAL,is_active INTEGER,mikrotik_router_id INTEGER,speed_mbps INTEGER,mikrotik_profile_name TEXT);
     CREATE TABLE erp_mikrotik_routers(id INTEGER PRIMARY KEY,name TEXT,branch_id INTEGER,pop_id INTEGER,is_active INTEGER,connection_mode TEXT);
-    CREATE TABLE staff(id INTEGER PRIMARY KEY,name TEXT,is_active INTEGER,role TEXT DEFAULT 'staff');
+    CREATE TABLE staff(id INTEGER PRIMARY KEY,name TEXT,is_active INTEGER,role TEXT DEFAULT 'staff',phone TEXT);
     CREATE TABLE staff_branch_scopes(staff_id INTEGER,branch_id INTEGER,pop_id INTEGER);
   ${process.getBuiltinModule('fs').readFileSync('migrations/2026-12-02-direct-pop-scopes.sql','utf8')}
     CREATE TABLE customer_network_devices(customer_id INTEGER,router_id INTEGER,status TEXT);
@@ -110,6 +110,7 @@ function fixture({history=true}={}) {
 
     INSERT INTO staff_branch_scopes VALUES(100,1,100),(200,2,200);
   `);
+  if(staffIdentity)sqlite.exec(fs.readFileSync("migrations/2026-12-22-customer-staff-identity.sql","utf8"));
   sqlite.exec("CREATE TABLE pops(id INTEGER PRIMARY KEY,branch_id INTEGER,pop_mode TEXT); CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT); CREATE TABLE payment_settlements(id INTEGER PRIMARY KEY); CREATE TABLE reseller_wallet_entries(id INTEGER PRIMARY KEY)");
   sqlite.exec(fs.readFileSync("migrations/2026-12-02-package-network-tariffs.sql","utf8"));
   sqlite.exec("CREATE TABLE permissions(permission_key TEXT PRIMARY KEY,module TEXT,action TEXT,description TEXT)");
@@ -472,6 +473,8 @@ principal=actor();
   assert.equal(state.writes,0);
   const routed=await create.loader(args(state,undefined,1,'GET'));
   assert.deepEqual([...routed.staff],['Fixture staff']);
+  assert.equal(routed.staffOptions[0].id,100);
+  assert.equal(routed.staffOptions[0].name,'Fixture staff');
   assert.deepEqual(Array.from(routed.packages,p=>p.id),[1]);
   const details=newForm({mobile_number:'01700000001',phone:'',connected_by:'Fixture staff',present_address:'Example road',permanent_address:'Old',same_as_present:'1',billing_start_month:'2026-11'});
   state.sqlite.exec("UPDATE packages SET mikrotik_profile_name='Demo 30M' WHERE id=1");
@@ -963,3 +966,77 @@ console.log('PASS Bangla name Add → Edit → reload, omission versus clear, fi
   } finally { sqlite.close(); }
 }
 console.log('PASS Bangla-name migration compatibility and atomic no-loss failures');
+
+// New assignments with identical names retain distinct durable staff IDs.
+// Run the real Add/Edit actions against the actual additive migration.
+{
+  const state=fixture(),{sqlite,env}=state;
+  try{
+    realCreateFixtures.add(env.DB);principal=actor();
+    sqlite.exec("INSERT INTO staff(id,name,is_active,role,phone) VALUES(101,'Same employee',1,'staff',NULL),(102,'Same employee',1,'staff',NULL); INSERT INTO staff_branch_scopes VALUES(101,1,100),(102,1,100)");
+    const initial=await create.loader(args(state,undefined,1,'GET'));
+    assert.equal(initial.staffOptions.filter(member=>member.name==='Same employee').length,2);
+    const body=newForm({assigned_to:'Same employee',assigned_to_selection_mode:'ids',assigned_to_staff_id:'101',connected_by:'Same employee',connected_by_selection_mode:'ids',connected_by_staff_id:'102'});
+    body.append('assigned_to','Same employee');body.append('assigned_to_staff_id','102');
+    body.set('assigned_to_staff_ids','[200]'); // untrusted raw persisted field must not be used.
+    assertSaved(await call(create.action,args(state,body)),'Add saves distinct identical-name staff IDs');
+    const id=Number(sqlite.prepare("SELECT id FROM customers WHERE client_code='FIXTURE-NEW'").get().id);
+    const get=()=>sqlite.prepare('SELECT connected_by,assigned_to,connected_by_staff_ids,assigned_to_staff_ids FROM customers WHERE id=?').get(id);
+    assert.deepEqual(JSON.parse(get().assigned_to_staff_ids),[101,102]);
+    assert.deepEqual(JSON.parse(get().connected_by_staff_ids),[102]);
+    assert.equal(get().assigned_to,'Same employee; Same employee');
+    sqlite.exec("UPDATE staff SET name='Renamed employee' WHERE id=101");
+    const loaded=await edit.loader(args(state,undefined,id,'GET'));
+    assert.deepEqual(Array.from(loaded.staffSelections.assigned_to.ids),[101,102]);
+    assert.ok(!loaded.staffSelections.assigned_to.unresolved);
+    const update=()=>{const data=form({intent:'entry-parity',entry_revision:String(loaded.entryLayout.revision),client_code:'FIXTURE-NEW',username:'fixture-new',protocol_type:'ipoe',name:'Profile revised'});data.delete('assigned_to');return data;};
+    assertSaved(await call(edit.action,args(state,update(),id)),'Edit omitting staff preserves saved IDs');
+    assert.deepEqual(JSON.parse(get().assigned_to_staff_ids),[101,102]);
+    const reassignment=update();reassignment.set('assigned_to','Same employee');reassignment.set('assigned_to_selection_mode','ids');reassignment.set('assigned_to_staff_id','102');
+    assertSaved(await call(edit.action,args(state,reassignment,id)),'Explicit staff ID replacement saves correctly');
+    assert.deepEqual(JSON.parse(get().assigned_to_staff_ids),[102]);
+    const forged=update();forged.set('assigned_to','Other branch staff');forged.set('assigned_to_selection_mode','ids');forged.set('assigned_to_staff_id','200');
+    assertFailure(await call(edit.action,args(state,forged,id)),'Out-of-scope ID rejected');
+    assert.deepEqual(JSON.parse(get().assigned_to_staff_ids),[102]);
+    assert.equal(row(state,1).assigned_to_staff_ids,null,'Historical name-only rows not silently backfilled');
+  }finally{sqlite.close();}
+}
+console.log('PASS identical-name staff Add/Edit identity persistence, legacy preservation and scoped ID validation');
+
+// Exercise the real integrated loader and configuration intent, not a mocked
+// defaults service. Settings and audit tables are the existing SQLite fixture.
+{
+  const state=fixture(),{sqlite}=state;
+  try{
+    principal=actor();
+    const initial=await create.loader(args(state,undefined,1,'GET'));
+    assert.equal(initial.presets.revision,0);
+    assert.equal(initial.effectivePresets.billingStatus,'pending');
+    assert.equal(initial.canManagePresets,false);
+    sqlite.exec("INSERT INTO config_options(category,name,code,status) VALUES('district','Fixture District','fixture-district','active'),('upazila','Fixture Thana','fixture-thana','active')");
+    const options=await create.loader(args(state,undefined,1,'GET'));
+    const configured={...JSON.parse(JSON.stringify(options.presets)),district:'Fixture District',upazila:'Fixture Thana',zone:'90',billingStatus:'pending',clientCodePrefix:'FIXTURE',usernamePrefix:'fixture',autoUsername:true,autoPassword:true,activationDate:'2026-12-01',billingMonth:'2026-12'};
+    const submit=(value)=>{const fd=new FormData();fd.set('intent','entry-presets');fd.set('presets',JSON.stringify(value));return call(create.action,args(state,fd));};
+    const beforeWrites=state.writes;
+    assert.equal((await submit(configured)).status,403,'Ordinary staff cannot change presets');
+    assert.equal(state.writes,beforeWrites);
+    principal=actor(100,['*'],'admin');
+    assert.equal((await submit(configured)).status,403,'POP-scoped admin cannot change installation defaults');
+    assert.equal(state.writes,beforeWrites);
+    sqlite.exec("INSERT INTO staff(id,name,is_active,role) VALUES(300,'Head Office',1,'admin')");
+    principal=actor(300,['*'],'admin');
+    const save=await submit(configured);
+    assert.equal(save.status,200);assert.equal((await save.json()).saved,true,'Headquarters authorized save');
+    const saved=await create.loader(args(state,undefined,1,'GET'));
+    assert.equal(saved.presets.revision,1);assert.equal(saved.effectivePresets.district,'Fixture District');assert.equal(saved.effectivePresets.upazila,'Fixture Thana');assert.equal(saved.effectivePresets.zone,'90');assert.equal(saved.effectivePresets.billingStatus,'pending');
+    assert.equal(saved.joiningDate,'2026-12-01');assert.equal(saved.billingMonth,'2026-12');
+    assert.match(saved.suggestedCode,/^FIXTURE-[A-F0-9]{12}$/);assert.match(saved.suggestedUsername,/^fixture-u-[a-f0-9]{12}$/);
+    assert.equal(sqlite.prepare("SELECT count(*) n FROM erp_audit_logs WHERE action='customer.form.presets'").get().n,1);
+    const stale=await submit(configured);assert.match((await stale.json()).error,/changed/i);
+    sqlite.exec("UPDATE config_options SET status='inactive' WHERE code='fixture-thana'");
+    const changed=await create.loader(args(state,undefined,1,'GET'));
+    assert.equal(changed.presets.upazila,'Fixture Thana','Configured selection is retained for admin review');
+    assert.equal(changed.effectivePresets.upazila,'','Retired options are never applied to a new form');
+  }finally{sqlite.close();principal=actor();}
+}
+console.log('PASS actual Add Client loader and presets configuration action: authorization, audited persistence, reload and stale option handling');

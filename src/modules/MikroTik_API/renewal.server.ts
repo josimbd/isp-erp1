@@ -6,16 +6,16 @@ export async function followEnable(db:D1Database, payment:Events["BILLING_PAYMEN
   const row = await db.prepare(`
     SELECT ctrl.sync_state,ctrl.last_synced_state, EXISTS(
       SELECT 1 FROM mikrotik_agent_commands cmd
-      WHERE cmd.customer_id=p.customer_id AND cmd.router_id=json_extract(a.after_json,'$.router_id')
+      WHERE cmd.customer_id=p.customer_id AND cmd.router_id=json_extract(CASE WHEN json_valid(a.after_json) THEN a.after_json ELSE '{}' END,'$.router_id')
         AND cmd.status IN ('pending','claimed') AND cmd.operation='sync') AS queued
     FROM payments p JOIN erp_audit_logs a ON a.entity_id=p.transaction_id
       AND a.action='payment.renewal.queued' AND a.entity_type='payment' AND a.module='payments'
     JOIN customer_connection_control ctrl ON ctrl.customer_id=p.customer_id
-      AND ctrl.version=json_extract(a.after_json,'$.version') AND ctrl.desired_state='on'
+      AND ctrl.version=json_extract(CASE WHEN json_valid(a.after_json) THEN a.after_json ELSE '{}' END,'$.version') AND ctrl.desired_state='on'
       AND ctrl.requested_by_staff_id IS NULL
     WHERE p.payment_status='completed' AND p.id=? AND p.customer_id=? AND p.invoice_id=?
-      AND json_extract(a.after_json,'$.customer_id')=p.customer_id
-      AND json_extract(a.after_json,'$.invoice_id')=p.invoice_id
+      AND json_extract(CASE WHEN json_valid(a.after_json) THEN a.after_json ELSE '{}' END,'$.customer_id')=p.customer_id
+      AND json_extract(CASE WHEN json_valid(a.after_json) THEN a.after_json ELSE '{}' END,'$.invoice_id')=p.invoice_id
   `).bind(payment.paymentId,payment.customerId,payment.invoiceId)
     .first<{sync_state:string,last_synced_state:string,queued:number}>()
   if (!row) return "ineligible-or-superseded"
@@ -34,9 +34,9 @@ export async function retryEnable(db:D1Database,p:Events["BILLING_PAYMENT_SUCCES
         AND a.entity_type='payment' AND a.module='payments'
       WHERE p.id=? AND p.customer_id=customer_connection_control.customer_id AND p.invoice_id=?
         AND p.payment_status='completed' AND i.status='paid' AND i.archived_at IS NULL
-        AND json_extract(a.after_json,'$.customer_id')=p.customer_id
-        AND json_extract(a.after_json,'$.invoice_id')=p.invoice_id
-        AND json_extract(a.after_json,'$.version')=customer_connection_control.version)
+        AND json_extract(CASE WHEN json_valid(a.after_json) THEN a.after_json ELSE '{}' END,'$.customer_id')=p.customer_id
+        AND json_extract(CASE WHEN json_valid(a.after_json) THEN a.after_json ELSE '{}' END,'$.invoice_id')=p.invoice_id
+        AND json_extract(CASE WHEN json_valid(a.after_json) THEN a.after_json ELSE '{}' END,'$.version')=customer_connection_control.version)
     AND NOT EXISTS(SELECT 1 FROM mikrotik_agent_commands cmd WHERE cmd.customer_id=customer_connection_control.customer_id
       AND cmd.status IN ('pending','claimed'))`).bind(p.customerId,p.paymentId,p.invoiceId).run()
   if(await followEnable(db,p)==="queued")throw Error("Awaiting authenticated ACK")

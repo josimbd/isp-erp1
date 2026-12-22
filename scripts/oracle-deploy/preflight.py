@@ -27,8 +27,12 @@ REVIEWED = (
     "2026-12-20-bkash-v2-credential-controls.sql",
     "2026-12-20-payment-suite.sql",
     "2026-12-22-worker-reliability.sql",
+    "2026-12-22-customer-staff-identity.sql",
+    "2026-12-22-sms-receipt-logs.sql",
 )
 REVIEWED_SHA256 = {
+    "2026-12-22-customer-staff-identity.sql": "c3f31a3ebed11087c365369663060848359bf0bb238c2017a302bd33bd9ce9de",
+    "2026-12-22-sms-receipt-logs.sql": "80372c8d6f546cde728fb048e4ce27d050a7f27c2e3a06ae05cac4495321275b",
     "2026-12-22-worker-reliability.sql": "3885174be1d0506119c6e0d164f17aef203ef9a0595dd221a71520d46a86dd7a",
     "2026-12-20-payment-suite.sql": "bb977952bbe5072c5443bd8684974baebd49cefcaca28f371cd9f780a288173e",
     "2026-12-20-bkash-tokenized-v2.sql": "e3e8b55bf70b8230c56785a93b8c66988e8f4d4e94f6667cf151f68dd3147276",
@@ -235,6 +239,8 @@ def main():
         request("/d1/database/"+db+"/query",
                 "SELECT domain,id,customer_name,key_hash,expiry_date,status,revision,created_at,updated_at FROM commercial_licenses LIMIT 0")
         verify_studio_readback("/d1/database/"+db+"/query")
+        request("/d1/database/"+db+"/query","SELECT connected_by_staff_ids,assigned_to_staff_ids FROM customers LIMIT 0")
+        request("/d1/database/"+db+"/query","SELECT tenant_id,event_type,payment_id,provider,recipient,status,created_at FROM sms_logs LIMIT 0")
         request("/d1/database/"+db+"/query","SELECT s.scope_enabled,a.paybill,p.node_id,l.destination,w.trx_ref FROM payment_suite_settings s,payment_suite_access a,payment_suite_proxies p,paybill_routing_log l,payment_suite_webhook_queue w LIMIT 0")
         indexes=request("/d1/database/"+db+"/query","SELECT name FROM sqlite_schema WHERE type=\'index\' AND name IN (\'bkash_v2_live_invoice_active\',\'bkash_v2_live_invoice_inflight\')")[0]["results"]
         if indexes != [{"name":"bkash_v2_live_invoice_inflight"}]:
