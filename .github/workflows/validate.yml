@@ -35,8 +35,10 @@ jobs:
         run: |
           command -v python3 >/dev/null || { echo "::error::Install Python 3 on the approved self-hosted runner before running this workflow"; exit 1; }
           python3 --version
-      - name: Install dependencies
-        run: npm install --include=optional
+      - name: Install locked dependencies
+        run: npm ci --include=dev --include=optional --no-audit --no-fund
+      - name: Fixture preflight
+        run: npm run --silent qa:fixtures -- --ci-build --json
       - name: Verify ERP overview, package scopes, public billing and shared kiosk
         run: |
           node scripts/test-central-overview.cjs

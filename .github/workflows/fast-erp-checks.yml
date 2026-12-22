@@ -35,6 +35,8 @@ jobs:
           node-version: '22'
       - name: Install locked dependencies
         run: npm ci --include=dev --include=optional --no-audit --no-fund
+      - name: Fixture preflight
+        run: npm run --silent qa:fixtures -- --ci-build --json
       - name: Record temporary source hash guard waiver
         run: echo "Owner-approved Build-Only phase - freeze guard skipped, manual Full QA retained."
       - name: ERP Build
