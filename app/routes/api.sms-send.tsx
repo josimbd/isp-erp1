@@ -3,7 +3,7 @@ import { getStaffSession, hasPermission, isSameOrigin, verifyPassword, type Auth
 import { STAFF_CUSTOMER_SCOPE_SQL } from "../lib/customer-branch-scope.server";
 import { listActionGranted, listForStaff, readListLayout } from "../lib/list-layout.server";
 import { mergeTable, tableSettings } from "../lib/ui-table.server";
-import { getSmsConfig, isSmsModuleEnabled, SMS_VAULT_LIVE_SETTING, smsVaultLiveAllowed, smsVaultLiveLocked, sendSms, renderSmsTemplate, SMS_GATEWAY_PRESETS, SMS_PENDING_NATIVE_CONTRACT, SMS_SERVICE_LABELS, type SmsService, readSmsTemplateLibrary, smsTemplateKey, type SmsGatewayProvider, type SmsLibraryTemplate } from "../lib/sms";
+import { getSmsConfig, isSmsModuleEnabled, SMS_VAULT_LIVE_SETTING, smsVaultLiveAllowed, smsVaultLiveLocked, sendSms, renderSmsTemplate, smsCatalogRelay, SMS_GATEWAY_PRESETS, SMS_PENDING_NATIVE_CONTRACT, SMS_SERVICE_LABELS, type SmsService, readSmsTemplateLibrary, smsTemplateKey, type SmsGatewayProvider, type SmsLibraryTemplate } from "../lib/sms";
 import { revealSmsGatewayCredentials, sendSmsViaVault, smsGatewayConfigured, smsGatewayEnabled, setSmsGatewayEnabled, updateSmsGatewayCredentials, refreshSmsGatewayBalance, checkKhudebartaDelivery, probeBulk24Gateway, saveSmsGatewayPortal, setSmsGatewayService, smsGatewayServiceEnabled, type SmsVaultContext } from "../lib/sms-vault.server";
 import {retentionAccess,retentionPreview} from "../lib/customer-retention.server";
 
@@ -213,7 +213,7 @@ async function suiteAction(input:ActionFunctionArgs,body:Record<string,unknown>,
       for(const key of fields){const value=(source as Record<string,unknown>)[key];if(typeof value==="string"&&value.trim())patch[key]=value.trim();}
       const endpoint=String(body.endpoint||"").trim(); 
       try{await updateSmsGatewayCredentials(selected.ctx,selected.provider,patch,endpoint,actor.staffId);}
-      catch{return json({success:false,error:SMS_PENDING_NATIVE_CONTRACT[selected.provider]?"Check required account credentials and SMS type. Draft must remain OFF.":selected.provider==="khudebarta_v2"?"Check API Key, Secret Key and Sender ID; turn the gateway OFF before changing an active profile.":selected.provider==="bulk24_sms_bd"?"Check Customer ID, API Key and SMS type; turn OFF before changing an active profile.":"Check required credentials and approved HTTPS endpoint."},400);}
+      catch{return json({success:false,error:smsCatalogRelay(selected.provider)?"Check the relay token, sender ID and SMS type. Turn the gateway OFF before saving.":SMS_PENDING_NATIVE_CONTRACT[selected.provider]?"Check required account credentials and SMS type. Draft must remain OFF.":selected.provider==="khudebarta_v2"?"Check API Key, Secret Key and Sender ID; turn the gateway OFF before changing an active profile.":selected.provider==="bulk24_sms_bd"?"Check Customer ID, API Key and SMS type; turn OFF before changing an active profile.":"Check required credentials and approved HTTPS endpoint."},400);}
       return json({success:true,provider:selected.provider});
     }
     if(mode==="profile-toggle"){

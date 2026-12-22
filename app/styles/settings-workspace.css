@@ -175,7 +175,12 @@
 .sms-upgrade .sms-tabs button[aria-pressed=true]{background:var(--sms-paper);color:var(--sms-text);border-color:var(--sms-border);box-shadow:inset 0 -3px #8E24AA,0 1px 3px #0000000d}
 .sms-upgrade .sms-card{background:var(--sms-paper);color:var(--sms-text);border-color:var(--sms-border);border-radius:12px;gap:13px;padding:16px;box-shadow:0 2px 7px #142b440a}
 .sms-upgrade .sms-gateway-grid{grid-template-columns:minmax(0,1.85fr) minmax(260px,1fr);align-items:start;gap:14px}
-.sms-upgrade .sms-provider-list{display:grid;gap:8px;max-height:470px;overflow:auto;padding:2px}
+.sms-upgrade .sms-catalog-tools{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;align-items:end;font-size:.84rem;font-weight:600}
+.sms-upgrade .sms-catalog-tools :is(input,select){min-width:0;box-sizing:border-box;font-weight:400;text-overflow:ellipsis}
+.sms-upgrade .sms-provider-list{position:relative;display:grid;grid-template-columns:minmax(0,1fr);gap:8px;max-height:470px;overflow:auto;padding:2px;scrollbar-gutter:stable}
+.sms-upgrade .sms-relay-status{color:var(--sms-muted);font-size:.88rem;line-height:1.5}
+.sms-upgrade .sms-gateway-form{scroll-margin-top:90px}
+@media(max-width:600px){.sms-upgrade .sms-catalog-tools{grid-template-columns:minmax(0,1fr)}}
 .sms-upgrade .sms-provider-row{display:grid;grid-template-columns:minmax(0,1fr) auto auto auto;align-items:center;gap:9px;border:1px solid var(--sms-border);background:var(--sms-workspace);border-radius:10px;padding:10px}
 .sms-upgrade .sms-provider-row[data-selected=true]{border-color:#8E24AA;box-shadow:inset 3px 0 #8E24AA}
 .sms-provider-identity{display:flex;align-items:center;gap:10px;min-width:0}
@@ -217,9 +222,9 @@
 
 /* Provider service controls use the existing theme tokens and accessible switches. */
 .sms-service-controls{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 12px;margin-top:8px;width:100%}
-.sms-service-control{display:flex;align-items:center;gap:5px;min-width:0;font-size:11px;line-height:1.3}
-.sms-service-control .sms-switch{flex:0 0 30px;min-width:30px;width:30px;height:17px;padding:2px}
-.sms-service-control .sms-switch span{width:13px;height:13px}
+.sms-workspace label.sms-service-control{display:flex;align-items:center;gap:5px;min-width:0;font-size:11px;line-height:1.3}
+.sms-upgrade .sms-service-control .sms-switch{flex:0 0 30px;min-width:30px;width:30px;height:17px;padding:2px}
+.sms-upgrade .sms-service-control .sms-switch span{width:13px;height:13px}
 
 .sms-service-control small{white-space:normal;overflow-wrap:anywhere}
 .sms-provider-identity>div{min-width:0;flex:1}

@@ -120,11 +120,9 @@ const khudeSql=new DatabaseSync(":memory:");
 khudeSql.exec("CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT,updated_at TEXT);CREATE TABLE system_logs(level TEXT,category TEXT,message TEXT,staff_id INTEGER,created_at TEXT DEFAULT (datetime('now')));INSERT INTO settings VALUES('sms_module_enabled','1',datetime('now'));");
 const khudeDb={prepare(q){const stmt=khudeSql.prepare(q);let args=[];return {bind(...v){args=v;return this},async first(){return stmt.get(...args)??null},async all(){return {results:stmt.all(...args)}},async run(){return {success:true,meta:stmt.run(...args)}}}},async batch(ops){for(const op of ops)await op.run()}};
 let providerResponse={Status:"0",Text:"ACCEPTD",Message_ID:"7001"},khudeCalls=[];
+const envelopes=load("app/lib/payment-merchant-vault.server.ts",{crypto:globalThis.crypto,btoa,atob,TextEncoder,TextDecoder});
 const khudeVault=load("app/lib/sms-vault.server.ts",{Headers,crypto:globalThis.crypto,btoa,
- require:(p)=>p==="./sms"?shared:p==="./payment-merchant-vault.server"?{
-   encryptMerchant:async(value,_key,scope)=>({encrypted_credentials:JSON.stringify({value,scope}),encryption_iv:"synthetic"}),
-   decryptMerchant:async(row)=>JSON.parse(row.encrypted_credentials).value
- }:assert.fail("Unexpected module: "+p),
+ require:(p)=>p==="./sms"?shared:p==="./payment-merchant-vault.server"?envelopes:assert.fail("Unexpected module: "+p),
  fetch:async(url,init)=>{khudeCalls.push({url,init});return {ok:true,status:200,json:async()=>providerResponse}}
 });
 const khudeCtx={db:khudeDb,tenantId:"owner_standalone",rootSecret:"f".repeat(64),approvedEndpoints:{}};
@@ -242,3 +240,77 @@ assert.equal(await khudeVault.smsGatewayServiceEnabled(khudeHttps,khudeProvider,
 await khudeVault.setSmsGatewayService(khudeHttps,khudeProvider,"balance",true,1);
 assert.equal(await khudeVault.smsGatewayServiceEnabled(khudeHttps,khudeProvider,"balance"),true);
 console.log("PASS: SMSBangladesh encrypted OFF, 24Bulk secure non-sending probe and exact POST paths, unconfirmed response, portal and independent service gates; no actual network");
+
+// Each catalog provider owns a distinct vault, switch and trusted destination.
+// The normalized relay is exercised solely through the fetch stub above.
+const catalog=Object.keys(shared.SMS_GATEWAY_PRESETS).filter(shared.smsCatalogRelay);
+assert.deepEqual(catalog.sort(),[
+  "khudebarta_v1","sys_sms","automass_sms","anbernet_sms","lsms_bd","blastsms","chithi_sms",
+  "bartabohok_v2","digitalsquare_bulk_sms","smsnet_24","boomcast","smart_lab_bulk_sms","sys_solution_bulk_sms","icombd",
+].sort());
+for(const [i,provider] of catalog.entries()){
+  assert.equal(shared.SMS_GATEWAY_PRESETS[provider],"relay");
+  assert.equal(khudeVault.smsGatewayEndpoint(khudeCtx,provider),"");
+  assert.equal(await khudeVault.smsGatewayEnabled(khudeCtx,provider),false);
+  const count=khudeCalls.length;
+  const url="https://relay.example.com/"+provider;
+  const approved={...khudeCtx,approvedEndpoints:{[provider]:url}};
+  const changed={...khudeCtx,approvedEndpoints:{[provider]:url+"/other"}};
+  const fields={apiKey:"fixture-token-"+provider,senderId:"FIXTURE",smsType:i%2?"masking":"non_masking"};
+  const save=(ctx,patch,endpoint)=>khudeVault.updateSmsGatewayCredentials(ctx,provider,patch,endpoint,1);
+  const enable=ctx=>khudeVault.setSmsGatewayEnabled(ctx,provider,true,1);
+  const sendFixture=ctx=>khudeVault.sendSmsViaVault(ctx,provider,"01700000000","fixture");
+  for(const key of Object.keys(fields))await assert.rejects(save(khudeCtx,{...fields,[key]:""},""));
+  await assert.rejects(save(khudeCtx,{...fields,apiSecret:"unused"},""),/Unexpected relay field/);
+  await assert.rejects(save(khudeCtx,fields,url),/endpoint changed/);
+  await save(khudeCtx,fields,"");
+  assert.equal(await khudeVault.smsGatewayEnabled(khudeCtx,provider),false);
+  const key="sms_vault:"+khudeCtx.tenantId+":"+provider;
+  const stored=khudeSql.prepare("SELECT value FROM settings WHERE key=?").get(key).value;
+  assert.equal(stored.includes(fields.apiKey),false);
+  assert.equal(await khudeVault.smsGatewayConfigured({...khudeCtx,tenantId:"other"},provider),false);
+  await assert.rejects(enable(khudeCtx),/Unapproved/);
+  await assert.rejects(enable(approved),/Save the approved relay/);
+  await assert.rejects(save(approved,{},""),/endpoint changed/);
+  await save(approved,{},url);
+  assert.equal((await sendFixture(approved)).skipped,true);
+  await enable(approved);
+  await assert.rejects(save(approved,{apiKey:"replacement"},url),/gateway OFF/);
+  await assert.rejects(enable(changed),/Save the approved relay/);
+  assert.equal((await sendFixture(changed)).success,false);
+  assert.equal((await sendFixture({...approved,deploymentLiveSetting:"0"})).skipped,true);
+  assert.equal(khudeCalls.length,count);
+  providerResponse={accepted:true,message_id:"fixture-id"};
+  assert.equal((await sendFixture(approved)).success,true);
+  const request=khudeCalls.at(-1);
+  assert.equal(request.url,url);
+  assert.equal(request.init.method,"POST");
+  assert.equal(request.init.redirect,"error");
+  assert.equal(request.init.headers.get("Authorization"),"Bearer "+fields.apiKey);
+  assert.deepEqual(JSON.parse(request.init.body),{provider,to:"8801700000000",message:"fixture",sender:"FIXTURE"});
+  providerResponse={accepted:true};
+  assert.equal((await sendFixture(approved)).error,"Gateway acceptance unconfirmed");
+  await khudeVault.setSmsGatewayEnabled(approved,provider,false,1);
+  await save(changed,{},changed.approvedEndpoints[provider]);
+  assert.equal((await sendFixture(changed)).skipped,true);
+  await assert.rejects(enable(approved),/Save the approved relay/);
+  assert.equal(khudeCalls.length,count+2);
+}
+assert.equal(khudeSql.prepare("SELECT COUNT(*) AS n FROM system_logs WHERE message LIKE '%fixture-token-%'").get().n,0);
+console.log("PASS: 14 distinct encrypted relay profiles, OFF drafts, reauthenticated destination binding, service guards and synthetic acceptance. No real network.");
+
+const authorizedCatalog={...khudeCtx,approvedEndpoints:Object.fromEntries(catalog.map(key=>[key,"https://relay.example.com/"+key+"/other"]))};
+const rows=await khudeVault.readSmsGatewayCatalog(authorizedCatalog);
+assert.equal(rows.length,36);
+assert.equal(new Set(rows.map(row=>row.provider)).size,36);
+assert.doesNotMatch(JSON.stringify(rows),/fixture-token-|encrypted_credentials|encryption_iv|apiKey|apiSecret|approvedEndpoint/);
+for(const row of rows.filter(row=>shared.smsCatalogRelay(row.provider))){
+  assert.ok(row.configured&&row.approved&&!row.enabled&&!row.connected);
+  assert.ok(row.controls.activeService);
+}
+for(const row of await khudeVault.readSmsGatewayCatalog(khudeCtx)){
+  if(shared.smsCatalogRelay(row.provider))assert.ok(row.configured&&!row.approved&&!row.enabled);
+}
+assert.ok((await khudeVault.readSmsGatewayCatalog({...authorizedCatalog,tenantId:"ownerxstandalone"})).every(row=>!row.configured&&!row.enabled));
+assert.ok((await khudeVault.readSmsGatewayCatalog({...authorizedCatalog,rootSecret:"0".repeat(64)})).every(row=>!row.configured&&!row.enabled));
+console.log("PASS: 36 gateway summaries, tenant scoping, changed destinations and no credential disclosure");

@@ -15,7 +15,15 @@ const unexpected = () => { apiCalls++; throw new Error('Error presentation must 
 // expose credentials or send a message. Keep unrelated import guards strict.
 const smsFixture = Object.freeze({
   SMS_MODULE_SETTING: 'sms_module_enabled',
-  SMS_GATEWAY_PRESETS: Object.freeze({ssl_wireless:'relay',bulksmsbd:'relay',greenweb:'relay',elitbuzz:'relay',mimsms:'relay',alpha_sms:'relay',adn_digital:'relay',custom_bd_http:'relay',twilio:'twilio',vonage:'vonage',infobip:'infobip',meta_whatsapp_cloud:'meta',whatsapp_qr_api:'relay',telegram_bot:'telegram',viber:'viber',android_sim_gateway:'relay'}),
+  SMS_GATEWAY_PRESETS: Object.freeze({
+    khudebarta_v2:'relay', ssl_wireless:'relay', bulksmsbd:'relay', greenweb:'relay', elitbuzz:'relay', robi_mreach:'relay', grameenphone:'relay', banglalink:'relay',
+    mimsms:'relay', alpha_sms:'relay', adn_digital:'relay', sms_bangladesh:'relay', bulk24_sms_bd:'relay', custom_bd_http:'relay',
+    khudebarta_v1:'relay', sys_sms:'relay', automass_sms:'relay', anbernet_sms:'relay', lsms_bd:'relay',
+    blastsms:'relay', chithi_sms:'relay', bartabohok_v2:'relay', digitalsquare_bulk_sms:'relay',
+    smsnet_24:'relay', boomcast:'relay', smart_lab_bulk_sms:'relay', sys_solution_bulk_sms:'relay', icombd:'relay',
+    twilio:'twilio', vonage:'vonage', infobip:'infobip', meta_whatsapp_cloud:'meta',
+    whatsapp_qr_api:'relay', telegram_bot:'telegram', viber:'viber', android_sim_gateway:'relay'
+  }),
   isSmsModuleEnabled: async () => false,
   smsGatewayConfigured: async () => false,
   smsGatewayEnabled: async () => false,

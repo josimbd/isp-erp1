@@ -1,4 +1,4 @@
-import { isSmsModuleEnabled, smsVaultLiveAllowed, SMS_DISABLED_RESULT, SMS_GATEWAY_PRESETS, SMS_OFFICIAL_ENDPOINTS, SMS_PENDING_NATIVE_CONTRACT, SMS_PORTAL_PRESETS, SMS_SERVICE_LABELS, smsServiceAvailable, smsServiceDefault, smsMessagingProvider, type SmsService, type SmsGatewayControls, type SmsGatewayProvider, type SmsResult } from "./sms";
+import { isSmsModuleEnabled, smsVaultLiveAllowed, SMS_DISABLED_RESULT, SMS_GATEWAY_PRESETS, SMS_OFFICIAL_ENDPOINTS, SMS_PENDING_NATIVE_CONTRACT, SMS_PORTAL_PRESETS, SMS_SERVICE_LABELS, smsServiceAvailable, smsServiceDefault, smsMessagingProvider, smsCatalogRelay, type SmsService, type SmsGatewayControls, type SmsGatewayProvider, type SmsResult } from "./sms";
 import { encryptMerchant, decryptMerchant } from "./payment-merchant-vault.server";
 
 /** Outbound messaging only. MFS receipt listeners never use this vault.
@@ -18,10 +18,14 @@ export type SmsVaultContext={
 export type SmsGatewayCredentials=Record<string,string>;
 type SmsVaultEnvelope={encrypted_credentials:string;encryption_iv:string};
 const smsProvider=(p:string):p is SmsGatewayProvider=>Object.prototype.hasOwnProperty.call(SMS_GATEWAY_PRESETS,p);
-function smsVaultKey(ctx:SmsVaultContext,provider:SmsGatewayProvider){
-  if(!/^[a-z0-9][a-z0-9_-]{0,63}$/.test(ctx.tenantId)||!smsProvider(provider)||!/^[a-f0-9]{64}$/i.test(ctx.rootSecret))
+function smsVaultPrefix(ctx:SmsVaultContext){
+  if(!/^[a-z0-9][a-z0-9_-]{0,63}$/.test(ctx.tenantId)||!/^[a-f0-9]{64}$/i.test(ctx.rootSecret))
     throw new Error("SMS vault context unavailable");
-  return "sms_vault:"+ctx.tenantId+":"+provider;
+  return "sms_vault:"+ctx.tenantId+":";
+}
+function smsVaultKey(ctx:SmsVaultContext,provider:SmsGatewayProvider){
+  if(!smsProvider(provider))throw new Error("Invalid SMS provider");
+  return smsVaultPrefix(ctx)+provider;
 }
 function smsPortalKey(ctx:SmsVaultContext,provider:SmsGatewayProvider){return smsVaultKey(ctx,provider)+":portal";}
 function smsServiceKey(ctx:SmsVaultContext,provider:SmsGatewayProvider,service:SmsService){return smsVaultKey(ctx,provider)+":service:"+service;}
@@ -42,15 +46,45 @@ export async function readSmsGatewayControls(ctx:SmsVaultContext,provider:SmsGat
  const keys=[smsPortalKey(ctx,provider),...ids.map(id=>smsServiceKey(ctx,provider,id))];
  const {results}=await ctx.db.prepare("SELECT key,value FROM settings WHERE key IN ("+keys.map(()=>"?").join(",")+")").bind(...keys).all<{key:string;value:string}>();
  const rows=Object.fromEntries((results||[]).map(row=>[row.key,row.value]));
- let portal="";try{portal=validPortalUrl(rows[keys[0]]??SMS_PORTAL_PRESETS[provider]??"");}catch{/* malformed stored portal stays hidden */}
+ let activeService:SmsService|null=null;
+ try{activeService=sendService(provider,await openSmsGatewayCredentials(ctx,provider));}catch{/* No readable profile. */}
+ return smsControls(ctx,provider,rows,activeService);
+}
+function smsControls(ctx:SmsVaultContext,provider:SmsGatewayProvider,rows:Record<string,string>,activeService:SmsService|null):SmsGatewayControls{
+ const ids=Object.keys(SMS_SERVICE_LABELS) as SmsService[];
+ let portal="";try{portal=validPortalUrl(rows[smsPortalKey(ctx,provider)]??SMS_PORTAL_PRESETS[provider]??"");}catch{/* malformed stored portal stays hidden */}
  const services=Object.fromEntries(ids.map(id=>{
    const available=smsServiceAvailable(provider,id),value=rows[smsServiceKey(ctx,provider,id)];
    return [id,{available,enabled:available&&(value===undefined?smsServiceDefault(provider,id):value==="1")}];
  })) as SmsGatewayControls["services"];
- let activeService:SmsService|null=null;
- try{activeService=sendService(provider,await openSmsGatewayCredentials(ctx,provider));}catch{/* Unconfigured or unreadable vault: no active send option. */}
  return {portal,services,activeService};
 }
+/** One tenant-scoped read for the catalog, including portals and service switches.
+ * The validated prefix has no GLOB metacharacters. Only public status leaves this module. */
+export async function readSmsGatewayCatalog(ctx:SmsVaultContext){
+ const {results}=await ctx.db.prepare("SELECT key,value FROM settings WHERE key GLOB ?")
+   .bind(smsVaultPrefix(ctx)+"*").all<{key:string;value:string}>();
+ const rows:Record<string,string>=Object.fromEntries(results.map(({key,value})=>[key,value]));
+ return Promise.all((Object.keys(SMS_GATEWAY_PRESETS) as SmsGatewayProvider[]).map(async provider=>{
+   const key=smsVaultKey(ctx,provider),endpoint=smsGatewayEndpoint(ctx,provider);
+   const relay=smsCatalogRelay(provider);
+   let credentials:SmsGatewayCredentials|null=null;
+   if(rows[key]){
+     try{
+       credentials=await decryptMerchant({...smsVaultScope(ctx,provider),...parseSmsEnvelope(rows[key])},ctx.rootSecret);
+     }catch{/* A corrupt or unreadable profile must never be offered for sending. */}
+   }
+   const configured=!!credentials;
+   const approved=!!endpoint&&!SMS_PENDING_NATIVE_CONTRACT[provider]&&
+     (!relay||credentials?.transport===CATALOG_RELAY&&credentials.approvedEndpoint===endpoint);
+   const flag=rows[key+":enabled"];
+   const enabled=configured&&(flag==="1"||(!relay&&flag===undefined));
+   const controls=smsControls(ctx,provider,rows,credentials?sendService(provider,credentials):null);
+   const connected=approved&&enabled&&await smsGatewayConnectionConfirmed(ctx,provider);
+   return {provider,configured,approved,enabled,endpoint,connected,controls};
+ }));
+}
+
 export async function saveSmsGatewayPortal(ctx:SmsVaultContext,provider:SmsGatewayProvider,raw:string,staffId:number){
  const url=validPortalUrl(raw.trim());
  await ctx.db.batch([
@@ -76,7 +110,10 @@ function validateSmsCredentials(value:SmsGatewayCredentials){
 async function readSmsVaultEnvelope(ctx:SmsVaultContext,provider:SmsGatewayProvider):Promise<SmsVaultEnvelope|null>{
   const row=await ctx.db.prepare("SELECT value FROM settings WHERE key=?").bind(smsVaultKey(ctx,provider)).first<{value:string}>();
   if(!row)return null;
-  const envelope:unknown=JSON.parse(row.value);
+  return parseSmsEnvelope(row.value);
+}
+function parseSmsEnvelope(raw:string):SmsVaultEnvelope{
+  const envelope:unknown=JSON.parse(raw);
   if(!envelope||typeof envelope!=="object"||!("encrypted_credentials" in envelope)||!("encryption_iv" in envelope)||
     typeof envelope.encrypted_credentials!=="string"||typeof envelope.encryption_iv!=="string")throw new Error("Invalid SMS vault envelope");
   return {encrypted_credentials:envelope.encrypted_credentials,encryption_iv:envelope.encryption_iv};
@@ -131,6 +168,12 @@ function smsBasic(user:string,secret:string){return "Basic "+btoa(user+":"+secre
 const KHUDE_NATIVE="khudebarta_json";
 const PENDING_NATIVE="pending_native";
 const BULK24_NATIVE="bulk24_post";
+const CATALOG_RELAY="catalog_relay";
+function validateCatalogRelay(c:SmsGatewayCredentials){
+  if(c.smsType!=="masking"&&c.smsType!=="non_masking")throw new Error("Select SMS type");
+  requiredSmsField(c,"apiKey");
+  requiredSmsField(c,"senderId");
+}
 function validatePendingProfile(provider:SmsGatewayProvider,c:SmsGatewayCredentials){
   if(c.smsType!=="masking"&&c.smsType!=="non_masking")throw new Error("Select SMS type");
   if(provider==="sms_bangladesh"){
@@ -178,6 +221,10 @@ function khudeRejected(value:unknown):boolean{
 function makeSmsGatewayRequest(ctx:SmsVaultContext,provider:SmsGatewayProvider,c:SmsGatewayCredentials,to:string,message:string,notificationId?:string){
   if(SMS_PENDING_NATIVE_CONTRACT[provider])throw new Error("Provider contract not verified; sending remains OFF");
   const url=approvedSmsEndpoint(ctx,provider);
+  if(smsCatalogRelay(provider)){
+    if(c.transport!==CATALOG_RELAY||c.approvedEndpoint!==url.href)throw new Error("Save the approved relay profile first");
+    validateCatalogRelay(c);
+  }
   const headers=new Headers({"Content-Type":"application/json","Accept":"application/json"});
   let body:string;
   if(provider==="bulk24_sms_bd"&&c.transport===BULK24_NATIVE){
@@ -341,11 +388,11 @@ export async function revealSmsGatewayCredentials(
 }
 
 
-/** Absence preserves previously configured gateways; explicit OFF blocks all
- * selected-gateway sends, without modifying the encrypted credential envelope. */
+/** Only legacy providers may inherit an absent switch. Catalog relays must
+ * have an explicit ON setting as well as an approved, saved endpoint. */
 export async function smsGatewayEnabled(ctx:SmsVaultContext,provider:SmsGatewayProvider){
  const row=await ctx.db.prepare("SELECT value FROM settings WHERE key=?").bind(smsVaultKey(ctx,provider)+":enabled").first<{value:string}>();
- return row===null||row.value==="1";
+ return row===null?!smsCatalogRelay(provider):row.value==="1";
 }
 export async function setSmsGatewayEnabled(ctx:SmsVaultContext,provider:SmsGatewayProvider,enabled:boolean,staffId:number){
  if(enabled){if(SMS_PENDING_NATIVE_CONTRACT[provider])throw new Error("Provider contract not verified");approvedSmsEndpoint(ctx,provider);if(!await smsGatewayConfigured(ctx,provider))throw new Error("Gateway not configured");
@@ -358,9 +405,24 @@ export async function setSmsGatewayEnabled(ctx:SmsVaultContext,provider:SmsGatew
 /** The caller has reauthenticated. Blank fields retain existing values;
  * the URL must match the independently approved provider destination. */
 export async function updateSmsGatewayCredentials(ctx:SmsVaultContext,provider:SmsGatewayProvider,patch:SmsGatewayCredentials,endpoint:string,staffId:number){
- const configured=provider==="khudebarta_v2"||provider==="bulk24_sms_bd"||SMS_PENDING_NATIVE_CONTRACT[provider]?Boolean(await readSmsVaultEnvelope(ctx,provider)):await smsGatewayConfigured(ctx,provider);
+ const configured=smsCatalogRelay(provider)||provider==="khudebarta_v2"||provider==="bulk24_sms_bd"||SMS_PENDING_NATIVE_CONTRACT[provider]?Boolean(await readSmsVaultEnvelope(ctx,provider)):await smsGatewayConfigured(ctx,provider);
  const previous:SmsGatewayCredentials=configured?await openSmsGatewayCredentials(ctx,provider):{};
  const credentials={...previous,...patch};
+ if(smsCatalogRelay(provider)){
+   // An empty destination is an encrypted OFF draft. Deployment changes must
+   // never redirect an existing token without a new, reauthenticated save.
+   if(configured&&previous.transport!==CATALOG_RELAY)throw new Error("Existing profile must be preserved");
+   if(Object.keys(patch).some(key=>!["apiKey","senderId","smsType"].includes(key)))throw new Error("Unexpected relay field");
+   if(configured&&await smsGatewayEnabled(ctx,provider))throw new Error("Turn the gateway OFF before editing");
+   const approved=smsGatewayEndpoint(ctx,provider);
+   if(endpoint!==approved)throw new Error("Relay endpoint changed");
+   validateCatalogRelay(credentials);
+   credentials.transport=CATALOG_RELAY;
+   credentials.approvedEndpoint=approved;
+   if(approved)makeSmsGatewayRequest(ctx,provider,credentials,"0","configuration check");
+   await saveSmsGatewayCredentials(ctx,provider,credentials,staffId,false,true);
+   return;
+ }
  if(provider==="bulk24_sms_bd"&&(!configured||previous.transport===BULK24_NATIVE)){
    const official=SMS_OFFICIAL_ENDPOINTS[provider]!;
    const approved=smsGatewayEndpoint(ctx,provider);

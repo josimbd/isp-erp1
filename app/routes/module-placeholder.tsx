@@ -3,8 +3,8 @@ import {useLocalSettingsControls} from "../components/StudioWorkspace";
 import {InventoryDeviceForm} from "../components/DeviceForm";
 import {hardwareAccess} from "../lib/hardware-permissions.server";
 import {hardwareAllowed,deviceRight} from "../lib/hardware-permissions";
-import { isSmsModuleEnabled, SMS_MODULE_SETTING, smsVaultLiveAllowed, smsVaultLiveLocked, renderSmsTemplate, SMS_GATEWAY_PRESETS, type SmsGatewayProvider, SMS_EVENT_TEMPLATES, type SmsEventTemplate, type SmsTemplateSetting, readSmsTemplateLibrary, SMS_VARIABLE_CHIPS, SMS_PROVIDER_HINTS, SMS_PENDING_NATIVE_CONTRACT, SMS_SERVICE_LABELS, type SmsService, type SmsGatewayControls, smsMessagingProvider, previewSmsBody, countSmsMessage, type SmsLibraryTemplate } from "../lib/sms";
-import { smsGatewayConfigured, smsGatewayEnabled, smsGatewayEndpoint, smsGatewayConnectionConfirmed, readSmsGatewayControls, type SmsVaultContext } from "../lib/sms-vault.server";
+import { isSmsModuleEnabled, SMS_MODULE_SETTING, smsVaultLiveAllowed, smsVaultLiveLocked, renderSmsTemplate, SMS_GATEWAY_PRESETS, SMS_BD_RELAY_LABELS, smsCatalogRelay, type SmsGatewayProvider, SMS_EVENT_TEMPLATES, type SmsEventTemplate, type SmsTemplateSetting, readSmsTemplateLibrary, SMS_VARIABLE_CHIPS, SMS_PROVIDER_HINTS, SMS_PENDING_NATIVE_CONTRACT, SMS_SERVICE_LABELS, type SmsService, type SmsGatewayControls, smsMessagingProvider, previewSmsBody, countSmsMessage, type SmsLibraryTemplate } from "../lib/sms";
+import { readSmsGatewayCatalog, type SmsVaultContext } from "../lib/sms-vault.server";
 import {CollectionPresetField,RouterCollectionSettings} from "../components/RouterCollectionSettings";
 import { NetworkLocationFields, type NetworkLocationOptions } from "../components/NetworkLocationFields";
 import {MikrotikWorkspace,WorkspaceDialog,RouterAccountingForm,type RouterFormTarget} from "../components/MikrotikWorkspace";
@@ -53,10 +53,7 @@ export async function loader({ context, params, request }: LoaderFunctionArgs) {
  const enabled=await isSmsModuleEnabled(db),canManageSms=isAdmin&&hasPermission(session,"roles.manage");
  if(params.module==="sms"&&!canManageSms)throw new Response("Forbidden",{status:403});
  const ctx=params.module==="sms"?smsUiContext(env as SmsUiEnv):null;
- const smsProviders=ctx?await Promise.all((Object.keys(SMS_GATEWAY_PRESETS) as SmsGatewayProvider[]).map(async provider=>{
-  const configured=await smsGatewayConfigured(ctx,provider),endpoint=smsGatewayEndpoint(ctx,provider),controls=await readSmsGatewayControls(ctx,provider);
-  return {provider,configured,approved:Boolean(endpoint)&&!SMS_PENDING_NATIVE_CONTRACT[provider],enabled:configured&&await smsGatewayEnabled(ctx,provider),endpoint,connected:!SMS_PENDING_NATIVE_CONTRACT[provider]&&configured&&await smsGatewayConnectionConfirmed(ctx,provider),controls};
- })):[];
+ const smsProviders=ctx?await readSmsGatewayCatalog(ctx):[];
  const ownerSms=params.module==="sms"&&(env as SmsUiEnv).PAYMENT_POLICY_MODE==="owner_standalone"&&!(env as SmsUiEnv).PAYMENT_POLICY_TENANT_ID&&!(env as SmsUiEnv).PAYMENT_POLICY_DB;
  const smsTemplates=ownerSms?await readSmsTemplateLibrary(db):[];
  const smsPops=ownerSms&&hasPermission(session,"customers.view")?(await db.prepare("SELECT id,name FROM pops WHERE archived_at IS NULL ORDER BY name").all<{id:number;name:string}>()).results:[];
@@ -855,10 +852,46 @@ function SmsMessagingPanel({providers:status=[],vaultAvailable=false,liveEnabled
  const [logQuery,setLogQuery]=useState(""),[logStatus,setLogStatus]=useState(""),[logSource,setLogSource]=useState(""),[from,setFrom]=useState(""),[to,setTo]=useState("");
  const [searchTemplate,setSearchTemplate]=useState(""),[draft,setDraft]=useState<SmsLibraryTemplate|null>(null);
  const editor=useRef<HTMLTextAreaElement>(null),dialog=useRef<HTMLDialogElement>(null);
- const labels:Record<SmsGatewayProvider,string>={khudebarta_v2:"Khudebarta (v2.0)",ssl_wireless:"SSL Wireless",bulksmsbd:"BulkSMSBD",greenweb:"GreenWeb",elitbuzz:"ElitBuzz",mimsms:"MimSMS",alpha_sms:"Alpha SMS",adn_digital:"ADN Digital",robi_mreach:"Robi / mReach",grameenphone:"Grameenphone",banglalink:"Banglalink",sms_bangladesh:"SMSBangladesh",bulk24_sms_bd:"24BulkSMSBD",custom_bd_http:"Custom BD HTTP",twilio:"Twilio",vonage:"Vonage",infobip:"Infobip",meta_whatsapp_cloud:"Meta WhatsApp Cloud",whatsapp_qr_api:"WhatsApp QR API",telegram_bot:"Telegram Bot",viber:"Viber",android_sim_gateway:"Android SIM Gateway"};
+ const labels:Record<SmsGatewayProvider,string>={khudebarta_v2:"Khudebarta (v2.0)",ssl_wireless:"SSL Wireless",bulksmsbd:"BulkSMSBD",greenweb:"GreenWeb",elitbuzz:"ElitBuzz",mimsms:"MimSMS",alpha_sms:"Alpha SMS",adn_digital:"ADN Digital",robi_mreach:"Robi / mReach",grameenphone:"Grameenphone",banglalink:"Banglalink",sms_bangladesh:"SMSBangladesh",bulk24_sms_bd:"24BulkSMSBD",...SMS_BD_RELAY_LABELS,custom_bd_http:"Custom BD HTTP",twilio:"Twilio",vonage:"Vonage",infobip:"Infobip",meta_whatsapp_cloud:"Meta WhatsApp Cloud",whatsapp_qr_api:"WhatsApp QR API",telegram_bot:"Telegram Bot",viber:"Viber",android_sim_gateway:"Android SIM Gateway"};
  const selected=status.find(row=>row.provider===provider),active=status.filter(row=>row.configured&&row.approved&&row.enabled&&row.controls.activeService&&row.controls.services[row.controls.activeService].enabled&&!["telegram_bot","viber"].includes(row.provider)),ready=Boolean(masterEnabled&&liveEnabled&&active.some(row=>row.provider===provider));
- const fieldKeys=provider==="bulk24_sms_bd"?["accountSid","apiKey"]:["apiKey","apiSecret","senderId",...(provider==="twilio"?["accountSid"]:[]),...(provider==="telegram_bot"?["chatId"]:[]),...(provider==="viber"?["receiverId"]:[]),...(provider==="meta_whatsapp_cloud"?["receiverId","apiVersion"]:[])];
- const names:Record<string,string>={apiKey:provider==="sms_bangladesh"?"User Name":provider==="khudebarta_v2"||provider==="bulk24_sms_bd"?"API Key":"SMS User Name / API Key",apiSecret:provider==="sms_bangladesh"?"Password":provider==="khudebarta_v2"?"Secret Key":"Password / Secret",senderId:"Sender ID / Masking",accountSid:provider==="bulk24_sms_bd"?"Customer ID":"Account SID",chatId:"Verified Chat ID",receiverId:provider==="meta_whatsapp_cloud"?"Phone Number ID":"Receiver ID",apiVersion:"Graph API version"};
+ const relay=smsCatalogRelay(provider);
+ const [formOpen,setFormOpen]=useState(true);
+ const [gatewayQuery,setGatewayQuery]=useState("");
+ const gatewayList=useRef<HTMLDivElement>(null),gatewayForm=useRef<HTMLElement>(null);
+ const gatewayKeys=Object.keys(labels) as SmsGatewayProvider[];
+ const normalizeGateway=(value:string)=>value.toLowerCase().replace(/[\s._()/-]+/g,"");
+ const search=normalizeGateway(gatewayQuery);
+ const matches=gatewayKeys.filter(key=>[labels[key],key,...(key==="robi_mreach"?["Mobi Reach"]:[])]
+   .some(name=>normalizeGateway(name).includes(search)));
+ const filterGateways=(query:string)=>{
+   setGatewayQuery(query);
+   setPassword("");
+   setReauth(null);
+   setToggleTarget(null);
+   setRevealed(null);
+   if(gatewayList.current)gatewayList.current.scrollTop=0;
+ };
+ const openGateway=(key:SmsGatewayProvider,fromPicker=false)=>{
+   if(busy)return;
+   setProvider(key);
+   setFormOpen(true);
+   setConsent(false);
+   setRevealed(null);
+   setPassword("");
+   setReauth(null);
+   setToggleTarget(null);
+   requestAnimationFrame(()=>{
+     const list=gatewayList.current;
+     const row=list?.querySelector<HTMLElement>('[data-selected="true"]');
+     if(fromPicker&&list&&row)list.scrollTop=row.offsetTop;
+     if(!fromPicker){
+       gatewayForm.current?.focus({preventScroll:true});
+       gatewayForm.current?.scrollIntoView({block:"start"});
+     }
+   });
+ };
+ const fieldKeys=relay?["apiKey","senderId"]:provider==="bulk24_sms_bd"?["accountSid","apiKey"]:["apiKey","apiSecret","senderId",...(provider==="twilio"?["accountSid"]:[]),...(provider==="telegram_bot"?["chatId"]:[]),...(provider==="viber"?["receiverId"]:[]),...(provider==="meta_whatsapp_cloud"?["receiverId","apiVersion"]:[])];
+ const names:Record<string,string>={apiKey:relay?"Relay API token":provider==="sms_bangladesh"?"User Name":provider==="khudebarta_v2"||provider==="bulk24_sms_bd"?"API Key":"SMS User Name / API Key",apiSecret:provider==="sms_bangladesh"?"Password":provider==="khudebarta_v2"?"Secret Key":"Password / Secret",senderId:"Sender ID / Masking",accountSid:provider==="bulk24_sms_bd"?"Customer ID":"Account SID",chatId:"Verified Chat ID",receiverId:provider==="meta_whatsapp_cloud"?"Phone Number ID":"Receiver ID",apiVersion:"Graph API version"};
  const balanceProvider=active.some(row=>row.provider===provider)?provider:active[0]?.provider||(provider==="khudebarta_v2"&&balances[provider]?provider:undefined);
  const currentBalance=balanceProvider?balances[balanceProvider]:undefined;
  const customNumbers=[...new Set(numbers.split(/[\s,;]+/).map(n=>n.trim()).filter(Boolean).map(n=>/^(?:\+?88)?01[3-9]\d{8}$/.test(n)?n.replace(/^\+/,"").replace(/^01/,"8801"):n))];
@@ -867,7 +900,6 @@ function SmsMessagingPanel({providers:status=[],vaultAvailable=false,liveEnabled
  const liveMetric=metric(message);
  const draftBody=draft?(draft.language==="bn"?draft.bn:draft.en):"";
  const draftMetric=metric(draftBody,true);
- const [formOpen,setFormOpen]=useState(true);
  useEffect(()=>{setPortal(selected?.controls.portal||"");},[provider,selected?.controls.portal]);
  useEffect(()=>{setProfile({});setEndpoint(selected?.endpoint||"");setRevealed(null);setPassword("");setReauth(null);setToggleTarget(null);},[provider,selected?.endpoint]);
  useEffect(()=>{setRevealed(null);setPassword("");setReauth(null);setToggleTarget(null);},[tab]);
@@ -953,13 +985,60 @@ function SmsMessagingPanel({providers:status=[],vaultAvailable=false,liveEnabled
  {tab===tabs[0]?<div className="sms-gateway-grid">
  <article className="sms-card"><h2>{t("SMS Gateways & API Configuration")}</h2>
  {!vaultAvailable&&<p role="status">{t("SMS vault unavailable. Configure the existing deployment vault before saving credentials.")}</p>}
- <div className="sms-provider-list">{(Object.keys(labels) as SmsGatewayProvider[]).map(key=>{const row=status.find(x=>x.provider===key);return <div className="sms-provider-row" key={key} data-selected={provider===key}><div className="sms-provider-identity"><span className="sms-provider-icon" aria-hidden="true">{labels[key].slice(0,1)}</span><div><button type="button" className="sms-provider-name" onClick={()=>{setProvider(key);setFormOpen(true);}}>{labels[key]}</button><small>{row?.endpoint||t("Provider HTTPS configuration required")}</small>{SMS_PENDING_NATIVE_CONTRACT[key]&&<small>{t("Verification required · OFF")}</small>}{row?.controls.portal?<a href={row.controls.portal} target="_blank" rel="noopener noreferrer">{t("Open Portal")} ↗</a>:<button type="button" className="sms-provider-name" onClick={()=>{setProvider(key);setFormOpen(true);}}>{t("Set portal URL")}</button>}{balances[key]&&<small>{balances[key].unit==="BDT"?"৳":""}{balances[key].amount.toLocaleString(undefined,{maximumFractionDigits:4})}{balances[key].unit==="sms"?" SMS":""} · {t(balances[key].source==="live"?"Live balance":"Manual balance")} · {balances[key].updatedAt}</small>}<div className="sms-service-controls">{(Object.keys(SMS_SERVICE_LABELS) as SmsService[]).filter(service=>service!=="messaging"||smsMessagingProvider(key)).map(service=>{const state=row?.controls.services[service];return <label className="sms-service-control" key={service} title={!state?.available?t("Verified ERP adapter unavailable"):undefined}><button role="switch" type="button" className="sms-switch" aria-label={labels[key]+" "+t(SMS_SERVICE_LABELS[service])} aria-checked={!!state?.enabled} disabled={busy||!state?.available} onClick={()=>void saveControl(key,{service,enabled:!state?.enabled})}><span/></button><small>{t(SMS_SERVICE_LABELS[service])}{!state?.available?" · "+t("Unavailable"):""}</small></label>;})}</div></div></div><span className="sms-badge" data-state={row?.connected&&row.enabled?"connected":row?.configured?"configured":"off"}>{t(!row?.configured?"Not Connected":!row.enabled?"Configured (OFF)":row.connected?"Connected":"Configured (ON)")}</span><button type="button" role="switch" aria-label={labels[key]+" "+t("Gateway ON/OFF")} aria-checked={!!row?.enabled} className="sms-switch" disabled={!row?.configured||busy||(!row.approved&&!row.enabled)} onClick={()=>{setToggleTarget(key);setReauth("profile-toggle");setPassword("");}}><span/></button><button type="button" className="sms-edit-gateway" onClick={()=>{setProvider(key);setFormOpen(true);}}>{t("Edit")}</button></div>;})}</div>
+ <div className="sms-catalog-tools">
+   <label>{t("Search gateways")}
+     <input type="search" autoComplete="off" placeholder="SMS Bangladesh, 24BulkSMSBD…" value={gatewayQuery}
+       disabled={busy} onChange={e=>filterGateways(e.target.value)}/>
+   </label>
+   <label><span aria-live="polite">{t("Choose a gateway")} · {matches.length} / {gatewayKeys.length}</span>
+     <select disabled={busy||!matches.length} value={formOpen&&matches.includes(provider)?provider:""} onChange={e=>openGateway(e.target.value as SmsGatewayProvider,true)}>
+       <option value="" disabled>{t(matches.length?"Choose a gateway":"No gateways found")}</option>
+       {matches.map(key=><option value={key} key={key}>{labels[key]}</option>)}
+     </select>
+   </label>
+ </div>
+ {!matches.length&&<div className="sms-title-row"><span role="status">{t("No gateways found")}</span><button type="button" disabled={busy} onClick={()=>filterGateways("")}>{t("Clear search")}</button></div>}
+ <div className="sms-provider-list" role="region" aria-label={t("SMS gateways")} ref={gatewayList}>{matches.map(key=>{
+   const row=status.find(x=>x.provider===key);
+   const requiresRelay=smsCatalogRelay(key)&&!row?.approved;
+   const badge=requiresRelay&&row?.configured?(row.enabled?"Relay blocked":"Draft (OFF)")
+     :!row?.configured?"Not Connected":!row.enabled?"Configured (OFF)":row.connected?"Connected":"Configured (ON)";
+   return <div className="sms-provider-row" key={key} data-selected={provider===key}>
+     <div className="sms-provider-identity">
+       <span className="sms-provider-icon" aria-hidden="true">{labels[key].slice(0,1)}</span>
+       <div>
+         <button type="button" className="sms-provider-name" disabled={busy} onClick={()=>openGateway(key)}>{labels[key]}</button>
+         <small>{row?.endpoint||t(requiresRelay?"Approved HTTPS relay required":"Provider HTTPS configuration required")}</small>
+         {(SMS_PENDING_NATIVE_CONTRACT[key]||requiresRelay)&&<small>{t("Verification required · OFF")}</small>}
+         {row?.controls.portal?<a href={row.controls.portal} target="_blank" rel="noopener noreferrer">{t("Open Portal")} ↗</a>:<button type="button" className="sms-provider-name" disabled={busy} onClick={()=>openGateway(key)}>{t("Set portal URL")}</button>}
+         {balances[key]&&<small>{balances[key].unit==="BDT"?"৳":""}{balances[key].amount.toLocaleString(undefined,{maximumFractionDigits:4})}{balances[key].unit==="sms"?" SMS":""} · {t(balances[key].source==="live"?"Live balance":"Manual balance")} · {balances[key].updatedAt}</small>}
+         <div className="sms-service-controls">
+           {(Object.keys(SMS_SERVICE_LABELS) as SmsService[]).filter(service=>service!=="messaging"||smsMessagingProvider(key)).map(service=>{
+             const state=row?.controls.services[service];
+             return <label className="sms-service-control" key={service} title={!state?.available?t("Verified ERP adapter unavailable"):undefined}>
+               <button role="switch" type="button" className="sms-switch" aria-label={labels[key]+" "+t(SMS_SERVICE_LABELS[service])} aria-checked={!requiresRelay&&!!state?.enabled} disabled={busy||requiresRelay||!state?.available} onClick={()=>void saveControl(key,{service,enabled:!state?.enabled})}><span/></button>
+               <small>{t(SMS_SERVICE_LABELS[service])}{!state?.available?" · "+t("Unavailable"):""}</small>
+             </label>;
+           })}
+         </div>
+       </div>
+     </div>
+     <span className="sms-badge" data-state={row?.connected&&row.enabled?"connected":row?.configured?"configured":"off"}>{t(badge)}</span>
+     <button type="button" role="switch" aria-label={labels[key]+" "+t("Gateway ON/OFF")} aria-checked={!!row?.enabled} className="sms-switch" disabled={!row?.configured||busy||(!row.approved&&!row.enabled)} onClick={()=>{setToggleTarget(key);setReauth("profile-toggle");setPassword("");}}><span/></button>
+     <button type="button" className="sms-edit-gateway" disabled={busy} onClick={()=>openGateway(key)}>{t("Edit")}</button>
+   </div>;
+ })}</div>
  {reauth!=="live-toggle"&&reauthCard}
- {formOpen&&<section className="sms-gateway-form" aria-label={t("Gateway Information")}><div className="sms-title-row"><h3>{labels[provider]} · {t("Gateway Information")}</h3><button type="button" onClick={()=>setFormOpen(false)}>{t("Close")}</button></div>
- <p>{t(SMS_PENDING_NATIVE_CONTRACT[provider]|| (selected?.approved?"Secure HTTPS destination":provider==="khudebarta_v2"?"Save credentials OFF; a provider-verified HTTPS endpoint is required before enabling.":"Provider-issued HTTPS contract or approved relay required"))}</p>
+ {formOpen&&matches.includes(provider)&&<section ref={gatewayForm} tabIndex={-1} className="sms-gateway-form" aria-label={t("Gateway Information")}><div className="sms-title-row"><h3>{labels[provider]} · {t("Gateway Information")}</h3><button type="button" onClick={()=>setFormOpen(false)}>{t("Close")}</button></div>
+ {relay?<p className="sms-relay-status">{t(!selected?.endpoint
+  ?"Save an encrypted draft. Sending stays OFF until an HTTPS relay is approved for this gateway."
+  :selected.enabled&&!selected.approved?"Relay changed. Switch the gateway OFF and save the profile again."
+  :selected.enabled?"Switch the gateway OFF before changing its relay profile."
+  :"Use the relay token and sender ID. Saving keeps the gateway OFF.")}</p>:
+ <p>{t(SMS_PENDING_NATIVE_CONTRACT[provider]|| (selected?.approved?"Secure HTTPS destination":provider==="khudebarta_v2"?"Save credentials OFF; a provider-verified HTTPS endpoint is required before enabling.":"Provider-issued HTTPS contract or approved relay required"))}</p>}
  {SMS_PROVIDER_HINTS[provider]&&<small>{SMS_PROVIDER_HINTS[provider]}</small>}{provider==="bulk24_sms_bd"&&<p>{t("The provider has not documented its receipt response. A confirmed manual test can submit SMS, but an unknown response must not be resent until checked in the provider portal.")}</p>}
- <div className="sms-form-grid"><label>{t("Official Portal URL")}<input type="url" value={portal} onChange={e=>setPortal(e.target.value)} maxLength={500} autoComplete="off" placeholder="https://"/></label><button type="button" disabled={!vaultAvailable||busy} onClick={()=>void saveControl(provider,{portal})}>{t("Save portal link")}</button><label>{t("API Base URL")}<input type="url" value={endpoint} readOnly autoComplete="off" placeholder={t("Provider-specific endpoint required")}/></label><label>{t("SMS Type")}<select value={profile.smsType||""} onChange={e=>setProfile(prev=>({...prev,smsType:e.target.value}))}><option value="">{selected?.configured?t("Retain saved type"):t("Select type")}</option><option value="masking">{t("Masking")}</option><option value="non_masking">{t("Non-Masking")}</option></select></label>{fieldKeys.map(key=><label key={key}>{t(names[key])}<input type={["apiKey","apiSecret"].includes(key)?"password":"text"} value={profile[key]||""} onChange={e=>setProfile(prev=>({...prev,[key]:e.target.value}))} placeholder={selected?.configured?t("Saved value retained"):""} autoComplete={["apiKey","apiSecret"].includes(key)?"new-password":"off"}/></label>)}</div>
- <div className="sms-actions"><button className="sms-primary" type="button" disabled={!vaultAvailable||(!selected?.approved&&provider!=="khudebarta_v2"&&!SMS_PENDING_NATIVE_CONTRACT[provider])||busy} onClick={()=>{setToggleTarget(null);setReauth("profile-save");}}>{t(SMS_PENDING_NATIVE_CONTRACT[provider]?"Save encrypted OFF draft":"Save encrypted credentials")}</button>{provider==="bulk24_sms_bd"&&<button type="button" disabled={!selected?.configured||busy} onClick={()=>void probeGateway()}>{t("Test API response · no SMS")}</button>}<button type="button" disabled={!selected?.configured||busy} onClick={()=>{setToggleTarget(null);setReauth("reveal");}}>{t("Reveal Keys")}</button></div>
+ <div className="sms-form-grid"><label>{t("Official Portal URL")}<input type="url" value={portal} onChange={e=>setPortal(e.target.value)} maxLength={500} autoComplete="off" placeholder="https://"/></label><button type="button" disabled={!vaultAvailable||busy} onClick={()=>void saveControl(provider,{portal})}>{t("Save portal link")}</button><label>{t(relay?"Approved HTTPS relay":"API Base URL")}<input type="url" value={endpoint} readOnly autoComplete="off" placeholder={t("Provider-specific endpoint required")}/></label><label>{t("SMS Type")}<select value={profile.smsType||""} onChange={e=>setProfile(prev=>({...prev,smsType:e.target.value}))}><option value="">{selected?.configured?t("Retain saved type"):t("Select type")}</option><option value="masking">{t("Masking")}</option><option value="non_masking">{t("Non-Masking")}</option></select></label>{fieldKeys.map(key=><label key={key}>{t(names[key])}<input type={["apiKey","apiSecret"].includes(key)?"password":"text"} value={profile[key]||""} onChange={e=>setProfile(prev=>({...prev,[key]:e.target.value}))} placeholder={selected?.configured?t("Saved value retained"):""} autoComplete={["apiKey","apiSecret"].includes(key)?"new-password":"off"}/></label>)}</div>
+ <div className="sms-actions"><button className="sms-primary" type="button" disabled={!vaultAvailable||(relay?!!selected?.enabled:!selected?.approved&&provider!=="khudebarta_v2"&&!SMS_PENDING_NATIVE_CONTRACT[provider])||busy} onClick={()=>{setToggleTarget(null);setReauth("profile-save");}}>{t(SMS_PENDING_NATIVE_CONTRACT[provider]||(relay&&!selected?.endpoint)?"Save encrypted OFF draft":"Save encrypted credentials")}</button>{provider==="bulk24_sms_bd"&&<button type="button" disabled={!selected?.configured||busy} onClick={()=>void probeGateway()}>{t("Test API response · no SMS")}</button>}<button type="button" disabled={!selected?.configured||busy} onClick={()=>{setToggleTarget(null);setReauth("reveal");}}>{t("Reveal Keys")}</button></div>
  {revealed&&<div className="sms-card"><p>{t("Revealed for 30 seconds.")}</p>{Object.entries(revealed).filter(([key])=>key!=="transport").map(([key,value])=><div key={key}><strong>{t(names[key]||key)}: </strong><code>{value}</code></div>)}<button type="button" onClick={()=>setRevealed(null)}>{t("Hide Keys")}</button></div>}
  <details><summary>{t("Track manual SMS balance")}</summary><div className="sms-form-grid"><label>{t("Balance")}<input type="number" min="0" step="0.0001" value={balance} onChange={e=>setBalance(e.target.value)}/></label><label>{t("Unit")}<select value={unit} onChange={e=>setUnit(e.target.value as "BDT"|"sms")}><option value="BDT">BDT</option><option value="sms">SMS</option></select></label><button type="button" disabled={busy||!balance} onClick={()=>void saveBalance()}>{t("Save balance")}</button>{(provider==="alpha_sms"||provider==="khudebarta_v2")&&<button type="button" disabled={busy||!selected?.configured||!selected.approved||(provider==="alpha_sms"&&!selected.enabled)} onClick={()=>void saveBalance(true)}>{t(provider==="khudebarta_v2"?"Test connection / Refresh balance":"Refresh live balance")}</button>}</div></details>
  </section>}
