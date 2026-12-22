@@ -82,7 +82,7 @@ function fixture({ status = 201, body = { success: true, receipt_id: "test-payme
   const tagsExports={};
   vm.runInNewContext(invoiceMonthTagsCompiled.outputText,{exports:tagsExports,require(name){if(name==="react")return react;if(name==="react/jsx-runtime")return {jsx,jsxs:jsx};throw Error(name);}});
   vm.runInNewContext(compiled.outputText, {
-    exports, URL, document: { activeElement: { focus() {} }, querySelector:()=>({}) }, Intl, Date, Number,
+    exports, URL, crypto, document: { activeElement: { focus() {} }, querySelector:()=>({}) }, Intl, Date, Number,
     fetch(url, options) { calls.push({ url, options }); return new Promise((resolve, rejectPromise) => posts.push(() => reject ? rejectPromise(new Error("uncertain response")) : resolve(Response.json(body, { status })))); },
     require(name) {
       if (name === "react") return react;
@@ -174,6 +174,7 @@ assert.match(text(find(paper.tree,n=>n.props?.["data-allocation"]==="due")),/448
 switchMethod(paper,"nagad");await paper.flush();
 assert.equal(find(paper.tree,n=>n.props?.["data-collection-reference"]!==undefined).props.value,"");
 switchMethod(paper,"cash");await paper.flush();const paperSubmit=paper.submit();
+assert.match(paper.calls[0].options.headers["Idempotency-Key"],/^[0-9a-f-]{36}$/)
 const paperBody=JSON.parse(paper.calls[0].options.body);
 assert.equal(paperBody.reference,"CASH-0047");assert.equal(paperBody.payer_name,"Fixture Payer");assert.equal(paperBody.linked_customer_id,7);
 paper.respond();await paperSubmit;
