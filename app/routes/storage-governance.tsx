@@ -65,22 +65,28 @@ export async function action({context,request}:ActionFunctionArgs){
 export default function StorageGovernance(){
  const {t}=useUiLanguage();
  const {report,bindings,canManage,routing,dynamic,accountUsage,databases,d1GuardBytes}=useLoaderData<typeof loader>();
- const line:React.CSSProperties={padding:"12px 0",borderBottom:"1px solid #e2e8f0",display:"flex",flexWrap:"wrap",justifyContent:"space-between",gap:12};
+ const line:React.CSSProperties={padding:"12px 0",borderBottom:"1px solid var(--surface-border,var(--erp-border,#e2e8f0))",display:"flex",flexWrap:"wrap",justifyContent:"space-between",gap:12};
  const friendly=(v:number|null)=>v===null?t("Not reported"):new Intl.NumberFormat("en-US").format(v)+" "+t("bytes");
- return <main style={{maxWidth:960,margin:"0 auto",padding:"16px 12px",display:"grid",gap:16}}>
-  <header><Link to="/backup-settings" style={{fontSize:13,color:"#1e5c86"}}>{t("← Backup & Recovery")}</Link>
+ return <main style={{maxWidth:1250,margin:"0 auto",padding:"16px 12px",display:"grid",gap:16}}>
+  <header><Link to="/backup-settings" style={{fontSize:13,color:"var(--color-primary,var(--erp-primary,#1e5c86))"}}>{t("← Backup & Recovery")}</Link>
    <h1 style={{fontSize:24,margin:"10px 0 5px"}}>{t("Storage & Retention Control")}</h1>
-   <p style={{fontSize:13,color:"#475569",margin:0}}>{t("Capacity, destination planning and data-preservation status. This page does not automatically delete existing data.")}</p>
+   <p style={{fontSize:13,color:"inherit",margin:0}}>{t("Capacity, destination planning and data-preservation status. This page does not automatically delete existing data.")}</p>
   </header>
-  {dynamic?<StorageProviderRoutingPanel initial={dynamic}/>:null}
-  {routing?<StorageRoutingDraftPanel initial={routing.draft} destinations={routing.destinations} unavailableCatalog={routing.unavailableCatalog}/>:canManage?<p role="status">{t("Storage configuration unavailable. Verify this ERP installation and try again.")}</p>:null}
-  <section style={{background:"#fff",border:"1px solid #cbd5e1",borderRadius:12,padding:17}}>
+  <StorageProviderRoutingPanel initial={dynamic??{providers:[],rules:[],ready:false}}
+   routingPanel={routing?<details style={{minWidth:0}}><summary>{t("Legacy destination planning (inactive)")}</summary><StorageRoutingDraftPanel initial={routing.draft} destinations={routing.destinations} unavailableCatalog={routing.unavailableCatalog}/></details>:canManage?<p role="status">{t("Storage configuration unavailable. Verify this ERP installation and try again.")}</p>:null}
+   backupPanel={<section style={{background:"var(--bg-surface,var(--erp-surface,#fff))",border:"1px solid var(--surface-border,var(--erp-border,#cbd5e1))",borderRadius:12,padding:17}}>
+    <h3 style={{marginTop:0}}>{t("Backup schedule, snapshots and recovery")}</h3>
+    <p>{t("Use the existing authorized recovery controls for a backup schedule, backup requests, history and isolated restore. Schedules remain subject to verified backup and restore readiness. No automatic archive deletion is enabled here.")}</p>
+    <Link to="/backup-settings">{t("Open Backup & Recovery")}</Link>
+   </section>}
+   capacityPanel={<>
+  <section style={{background:"var(--bg-surface,var(--erp-surface,#fff))",border:"1px solid var(--surface-border,var(--erp-border,#cbd5e1))",borderRadius:12,padding:17}}>
    <h2 style={{fontSize:17,margin:"0 0 12px"}}>{t("Storage bindings")}</h2>
    {Object.entries({D1:bindings.d1,"KV cache":bindings.kv,"Private R2 customer documents":bindings.r2_documents,"Private R2 backups":bindings.r2_backups}).map(([name,ready])=><div key={name} style={line}>
     <strong>{t(name)}</strong><span style={{color:ready?"#166534":"#b45309"}}>{ready?t("Configured"):t("Missing")}</span>
    </div>)}
   </section>
-  <section style={{background:"#fff",border:"1px solid #cbd5e1",borderRadius:12,padding:17}}>
+  <section style={{background:"var(--bg-surface,var(--erp-surface,#fff))",border:"1px solid var(--surface-border,var(--erp-border,#cbd5e1))",borderRadius:12,padding:17}}>
    <h2 style={{fontSize:17,margin:"0 0 12px"}}>{t("D1 capacity")}</h2>
    <div style={line}><strong>{t("Observed usage")}</strong><span>{friendly(report.d1_bytes)}</span></div>
    <div style={line}><strong>{t("Verified quota")}</strong><span>{friendly(report.d1_quota_bytes)}</span></div>
@@ -109,11 +115,12 @@ export default function StorageGovernance(){
      <p>{t("Observed at")} {new Date(accountUsage.observed_at).toLocaleString("en-GB",{timeZone:"Asia/Dhaka"})}</p>
    </>:<p>{t("Current D1 and R2 account metrics are unavailable.")}</p>}
   </section>
-  <section style={{background:"#fff",border:"1px solid #cbd5e1",borderRadius:12,padding:17}}>
+  <section style={{background:"var(--bg-surface,var(--erp-surface,#fff))",border:"1px solid var(--surface-border,var(--erp-border,#cbd5e1))",borderRadius:12,padding:17}}>
    <h2 style={{fontSize:17,margin:"0 0 12px"}}>{t("Preservation controls")}</h2>
    <p style={{margin:0,color:"#166534",fontWeight:700}}>{t("Financial, KYC, customer and required regulatory records must be preserved. Saving a storage draft never deletes records.")}</p>
    <p style={{fontSize:12,color:"#475569",margin:"12px 0 0"}}>{t("New temporary KV values may use TTL when explicitly added for caching. Source code and public UI assets stay in private GitHub plus Cloudflare; original customer documents and previous versions remain in private R2.")}</p>
-   <p style={{fontSize:12,color:"#64748b",margin:"12px 0 0"}}>{t("Checked:")} {new Date(report.checked_at).toLocaleString("en-GB",{timeZone:"Asia/Dhaka"})}</p>
+   <p style={{fontSize:12,color:"inherit",margin:"12px 0 0"}}>{t("Checked:")} {new Date(report.checked_at).toLocaleString("en-GB",{timeZone:"Asia/Dhaka"})}</p>
   </section>
+   </>}/>
  </main>;
 }

@@ -171,7 +171,7 @@ const genericFailure = { success: false, error: 'Unable to sign in with these cr
 reset();
 const attemptsKey = 'auth:login-attempt:' + await auth.digestHex('198.51.100.10|collision');
 const ipKey = 'auth:login-ip:' + await auth.digestHex('198.51.100.10');
-for (let attempt = 1; attempt <= 8; attempt++) {
+for (let attempt = 1; attempt <= 5; attempt++) {
   const response = await signIn(attempt % 2 ? '  CoLLiSiOn  ' : 'collision', { kind: 'client', role: 'super_admin', denyAuthentication: false });
   assert.equal(response.status, 401);
   assert.equal(delegated, attempt, 'Exact anonymous login route must reach its handler');
@@ -186,7 +186,7 @@ assert.equal(sqlCalls.some(({ sql }) => sql.includes('password_hash')), false, '
 let response = await signIn('COLLISION');
 assert.equal(response.status, 429); assert.equal(response.headers.get('Retry-After'), '900');
 assert.deepEqual(await response.json(), { success: false, error: 'Too many login attempts. Try again in 15 minutes.' });
-assert.equal(auditRows().length, 9, 'Throttled collision uses existing staff failure audit');
+assert.equal(auditRows().length, 6, 'Throttled collision uses existing staff failure audit');
 assert.equal(sessionKeys().length, 0);
 assert.ok(cacheWrites.every(write => write.options.expirationTtl === 900));
 assert.ok(auditRows().every(row => row.actor_identifier === 'collision' && row.staff_id === null && row.event_type === 'login_failed'));
@@ -426,7 +426,7 @@ const d1request=new Request("https://erp.example.invalid/api/mobile/session",{he
 assert.equal((await auth.getStaffSession(env,d1request,false,{throwOnError:true})).staffId,2);
 assert.equal((await invoke(d1request)).status,200);
 assert.equal(cache.size,0);
-for(let n=0;n<8;n++)assert.equal((await signIn("employee",{password:"wrong"})).status,401);
+for(let n=0;n<5;n++)assert.equal((await signIn("employee",{password:"wrong"})).status,401);
 assert.equal((await signIn("employee")).status,429);
 const quotaDigest=await auth.digestHex("198.51.100.10|employee");
 const ipDigest=await auth.digestHex("198.51.100.10");
@@ -462,6 +462,9 @@ assert.equal(response.status,428);
 assert.equal((await response.json()).mfaRequired,true);
 assert.equal(response.headers.get("Set-Cookie"),null);
 await save(owner,'on','off');
+// Successful password-only challenges release their D1 reservation; they are
+// not failed credentials and must not lock the user out before factor entry.
+for(let i=0;i<6;i++)assert.equal((await signIn("admin")).status,428);
 response=await signIn("admin",{mfa:{method:"recovery",code:"f0".repeat(16)}});
 assert.equal(response.status,401);
 response=await signIn("admin",{mfa:{method:"recovery",code:fixtureCode}});
@@ -470,6 +473,11 @@ const recoveryToken=(await response.json()).mobileToken;
 assert.equal((await auth.getStaffSession(env,new Request("https://erp.example.invalid/api/mobile/session",{headers:{Authorization:"Bearer "+recoveryToken}}),false,{throwOnError:true})).staffId,2);
 response=await signIn("admin",{mfa:{method:"recovery",code:fixtureCode}});
 assert.equal(response.status,401);
+// Failed MFA attempts use the same five-failure window, including the replay above.
+sqlite.exec("DELETE FROM staff_auth_login_limits;");
+for(let i=0;i<5;i++)assert.equal((await signIn("admin",{mfa:{method:"recovery",code:"f0".repeat(16)}})).status,401);
+assert.equal((await signIn("admin")).status,429);
+sqlite.exec("DELETE FROM staff_auth_login_limits;");
 delete env.STAFF_WEBAUTHN_ORIGIN;
 response=await signIn("admin");
 assert.equal(response.status,503);

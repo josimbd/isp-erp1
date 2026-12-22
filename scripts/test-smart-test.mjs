@@ -5,8 +5,11 @@ for(const [p,g] of [
  ["app/styles/main.css","ui"], ["app/lib/sidebar-menu.ts","ui"], ["src/config/sidebarMenuConfig.ts","ui"],
  ["app/routes/billing.tsx","Billing"],["app/routes/api.sms-send.tsx","SMS_Gateway"],
  ["src/modules/MikroTik_API/sample.ts","MikroTik_API"],["app/routes/network-olt-dashboard.tsx","OLT_SNMP"],
- ["src/modules/Attendance/entry.ts","Attendance"],["app/lib/auth.server.ts","Auth"]
+ ["src/modules/Attendance/entry.ts","Attendance"],["app/lib/auth.server.ts","Auth"],["app/lib/storage-dynamic.server.ts","Storage"]
 ])assert.deepEqual(select([p]),{heavy:false,groups:[g]},p)
+assert.deepEqual(select(["app/components/StorageProviderRoutingPanel.tsx"]),{heavy:false,groups:["Storage","ui"]})
+assert.deepEqual(select(["app/routes/storage-governance.tsx"]),{heavy:false,groups:["Storage","ui"]})
+assert.deepEqual(select(["app/routes/security-activity.tsx"]),{heavy:false,groups:["Auth","ui"]})
 for(const p of ["package.json","package-lock.json","src/core/eventBus.ts","migrations/001.sql","db/migrations/up.ts","app/routes.ts"])
   assert.equal(select([p]).heavy,true,p)
 assert.equal(plan({},"push","refs/heads/main",()=>assert.fail()).heavy,true)

@@ -172,3 +172,74 @@ authState.session={staffId:41,role:"admin",permissions:["backup.manage"]};
 assert.equal((await route.action(routeArgs(writeRequest({},"https://erp.invalid","?dynamicStorage=1")))).status,200);
 assert.equal(dynamicCalls,1);
 console.log("PASS actual route authentication, scope denial, same-origin protection and inactive configuration save with no provider credentials.");
+
+{
+
+ // Render the actual provider workspace with local hook/JSX fixtures. Tests use
+ // synthetic profiles and never send a provider request, write credentials, or
+ // read production data. Backend admission is separately exercised by the
+ // canonical dynamic-storage regression.
+ const panelCompiled=ts.transpileModule(readFileSync("app/components/StorageProviderRoutingPanel.tsx","utf8"),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX},reportDiagnostics:true});
+ assert.deepEqual(panelCompiled.diagnostics.filter(d=>d.category===ts.DiagnosticCategory.Error),[]);
+ const panelModule={},hooks=[];let hookIndex=0;
+ const makeNode=(type,props,key)=>({type,props,key});
+ const requests=[];
+ const active={id:"on-1",kind:"cloudflare_r2",label:"Active fixture",enabled:true,revision:"r1",families:["backup","media"],configured:true};
+ const off={id:"off-1",kind:"cloudflare_r2",label:"Disabled fixture",enabled:false,revision:"r2",families:["backup","media"],configured:true};
+ const initialPanel={ready:true,providers:[active,off],rules:[{family:"backup",providerIds:["on-1","off-1"],enabled:true,revision:"rr"}],queue:{pending:0,dispatching:0,review:3,verified:9},alerts:[{id:"off-1",revision:"r2",label:"Disabled fixture",status:"unavailable",checkedAtMs:Date.now()},{id:"on-1",revision:"old",label:"Stale revision fixture",status:"unavailable",checkedAtMs:Date.now()}]};
+ runInNewContext(panelCompiled.outputText,{exports:panelModule,require:id=>{
+  if(id==="react/jsx-runtime")return {jsx:makeNode,jsxs:makeNode,Fragment:"fragment"};
+  if(id==="react")return {
+   useState(initial){const index=hookIndex++;if(!(index in hooks))hooks[index]=typeof initial==="function"?initial():initial;return [hooks[index],v=>{hooks[index]=typeof v==="function"?v(hooks[index]):v;}];},
+   useRef(initial){const index=hookIndex++;if(!(index in hooks))hooks[index]={current:initial};return hooks[index];},
+   useEffect(){},
+  };
+  if(id==="../lib/use-ui-language")return {useUiLanguage:()=>({t:v=>v,language:"en"})};
+  throw Error("Unexpected provider workspace dependency: "+id);
+ },TextEncoder,AbortController,Date,Intl,Promise,URL,fetch:async (_path,opts)=>{
+   const data=JSON.parse(opts.body);requests.push(data);
+   if(data.op==="probe")return {ok:true,json:async()=>({ok:false,revision:"r1",usedBytes:null,limitBytes:null,checkedAtMs:null,status:"unavailable",latencyMs:42})};
+   if(data.op==="set_enabled")return {ok:true,json:async()=>({ok:true,state:{...initialPanel,providers:[{...active,enabled:false,revision:"r3"},off]}})};
+   throw Error("Unexpected provider action");
+ }});
+ function panelRender(){hookIndex=0;return panelModule.default({initial:initialPanel,routingPanel:makeNode("div",{children:"Legacy routing slot"}),capacityPanel:makeNode("div",{children:"Capacity slot"}),backupPanel:makeNode("div",{children:"Existing backup slot"})});}
+ function walkNodes(tree){if(!tree)return [];if(Array.isArray(tree))return tree.flatMap(walkNodes);if(typeof tree!=="object"||!tree.props)return [];return [tree,...walkNodes(tree.props.children)];}
+ function nodeText(tree){if(tree===false||tree===true||tree==null)return "";if(Array.isArray(tree))return tree.map(nodeText).join(" ");if(typeof tree==="object")return tree.props?nodeText(tree.props.children):"";return String(tree);}
+ function findButton(tree,label){const found=walkNodes(tree).find(n=>n.type==="button"&&nodeText(n).trim()===label);assert.ok(found,"button not found: "+label);return found;}
+ let rendered=panelRender();
+ assert.ok(nodeText(rendered).includes("Active fixture"));
+ assert.ok(!nodeText(rendered).includes("Disabled fixture"));
+ const disclosure=walkNodes(rendered).find(n=>n.type==="details");assert.ok(disclosure);disclosure.props.onToggle({currentTarget:{open:true}});
+ rendered=panelRender();
+ assert.ok(nodeText(rendered).includes("Disabled fixture"));
+ assert.ok(!nodeText(rendered).includes("Test Ping / Live Usage"));
+ findButton(rendered,"Routing & Failover Mode").props.onClick();rendered=panelRender();
+ assert.ok(nodeText(rendered).includes("Active fixture"));
+ assert.ok(!nodeText(rendered).includes("Disabled fixture"));
+ assert.ok(nodeText(rendered).includes("Selective Multi-Save"));
+ assert.ok(nodeText(rendered).includes("Legacy routing slot"));
+ findButton(rendered,"Live Ping & IP Diagnostics").props.onClick();rendered=panelRender();
+ assert.ok(nodeText(rendered).includes("Active fixture"));
+ assert.ok(!nodeText(rendered).includes("Disabled fixture"));
+ assert.equal(walkNodes(rendered).filter(n=>n.props["data-storage-active-probe"]).length,1);
+ assert.ok(nodeText(rendered).includes("Capacity slot"));
+ findButton(rendered,"Test Ping / Live Usage").props.onClick();
+ await new Promise(resolve=>setTimeout(resolve,0));
+ assert.equal(requests.length,1);assert.equal(requests[0].id,"on-1");
+ rendered=panelRender();assert.ok(nodeText(rendered).includes("Verification failed"));assert.ok(nodeText(rendered).includes("42 ms"));
+ findButton(rendered,"Failover Alerts & Logs").props.onClick();rendered=panelRender();
+ assert.match(nodeText(rendered),/\[STORAGE_ALERT\]\s+Active fixture/);
+ assert.ok(!nodeText(rendered).includes("Disabled fixture"));assert.ok(!nodeText(rendered).includes("Stale revision fixture"));
+ findButton(rendered,"Storage Providers & Presets").props.onClick();rendered=panelRender();
+ findButton(rendered,"Disable").props.onClick();rendered=panelRender();
+ const confirmForm=walkNodes(rendered).find(n=>n.type==="form");assert.ok(confirmForm);
+ const pass=walkNodes(confirmForm).find(n=>n.type==="input"&&n.props.type==="password");assert.ok(pass);pass.props.onChange({target:{value:"synthetic-password"}});
+ rendered=panelRender();walkNodes(rendered).find(n=>n.type==="form").props.onSubmit({preventDefault(){}});
+ await new Promise(resolve=>setTimeout(resolve,0));
+ rendered=panelRender();findButton(rendered,"Failover Alerts & Logs").props.onClick();rendered=panelRender();
+ assert.ok(!nodeText(rendered).includes("[STORAGE_ALERT]"));assert.ok(!nodeText(rendered).includes("Active fixture"));
+ findButton(rendered,"Live Ping & IP Diagnostics").props.onClick();rendered=panelRender(); assert.equal(walkNodes(rendered).filter(n=>n.props["data-storage-active-probe"]).length,0);assert.match(nodeText(rendered),/Active providers\s*:\s*0/);
+ findButton(rendered,"Auto-Backup & Snapshots").props.onClick();rendered=panelRender();assert.ok(nodeText(rendered).includes("Existing backup slot"));
+ console.log("PASS vertical storage workspace: all five views, disabled-only management disclosure, strict OFF diagnostics/routing/alerts, synthetic latency, protected backup link.");
+
+}

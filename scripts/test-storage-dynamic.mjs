@@ -67,8 +67,9 @@ const provisioning=(tenant)=>[
 a.env.STORAGE_DYNAMIC_ADMISSIONS_JSON=JSON.stringify(provisioning("tenant-a"));
 b.env.STORAGE_DYNAMIC_ADMISSIONS_JSON=JSON.stringify(provisioning("tenant-b"));
 const stored=new Map(),puts=[];
-let constrained=false,ambiguous=false;
+let constrained=false,ambiguous=false,providerCalls=0;
 async function provider(url,opts={}){
+ providerCalls++;
  const u=new URL(url);
  assert.equal(opts.redirect,"error");
  if(u.hostname==="quota.example.com"){
@@ -95,8 +96,20 @@ assert.equal((await loadDynamicStorage(b.env)).providers.length,0);
 await assert.rejects(()=>call(b.env,{op:"set_enabled",id:a1.state.providers[0].id,revision:a1.state.providers[0].revision,enabled:true,password:authPassword}),e=>e.status===409);
 const providerIds=a2.state.providers.map(p=>p.id);
 for(const p of a2.state.providers){
- const probe=await call(a.env,{op:"probe",id:p.id,revision:p.revision});assert.equal(probe.ok,true);
- await call(a.env,{op:"set_enabled",id:p.id,revision:p.revision,enabled:true,password:authPassword});
+ const before=providerCalls;
+ const probeLogBefore=a.db.prepare("SELECT count(*) n FROM system_logs WHERE category='storage-dynamic-probe'").get().n;
+ await assert.rejects(()=>call(a.env,{op:"probe",id:p.id,revision:p.revision}),e=>e.status===409);
+ assert.equal(providerCalls,before,"OFF probe must perform zero outbound requests");
+ assert.equal(a.db.prepare("SELECT count(*) n FROM system_logs WHERE category='storage-dynamic-probe'").get().n,probeLogBefore);
+ const activated=await call(a.env,{op:"set_enabled",id:p.id,revision:p.revision,enabled:true,password:authPassword});
+ const active=activated.state.providers.find(v=>v.id===p.id);
+ const probe=await call(a.env,{op:"probe",id:active.id,revision:active.revision});assert.equal(probe.ok,true);
+ assert.equal(probe.status,"working");assert.ok(Number.isSafeInteger(probe.latencyMs)&&probe.latencyMs>=0);
+ assert.equal(probe.revision,active.revision);assert.equal(probe.resolvedIp,null);assert.equal(probe.endpointOrigin,null);
+ assert.ok(!JSON.stringify(probe).includes(quotaDom));
+ const out=providerCalls;
+ await assert.rejects(()=>call(a.env,{op:"probe",id:p.id,revision:p.revision}),e=>e.status===409);
+ assert.equal(providerCalls,out,"stale probe must perform zero outbound requests");
 }
 a.db.exec("INSERT INTO staff_branch_scopes VALUES(1)");
 await assert.rejects(()=>call(a.env,{op:"save_rule",family:"backup",providerIds,enabled:true,revision:null}),e=>e.status===409);
@@ -127,4 +140,112 @@ await enqueueDynamicBinary(a.env,"backup","testgroup",by,"application/octet-stre
 await enqueueDynamicBinary(a.env,"backup","testgroup",by,"application/octet-stream");
 assert.equal(a.box.prepare("SELECT count(*) AS n FROM storage_dynamic_outbox_v1 WHERE object_id LIKE 'testgroup-p%'").get().n,2);
 assert.equal(a.box.prepare("SELECT count(*) AS n FROM storage_dynamic_outbox_v1 WHERE tenant_id='tenant-b'").get().n,0);
-console.log("PASS dynamic storage: AES-encrypted endpoints/credentials and records, RBAC/tenant fence, strict quota, ordered failover, no retry on ambiguous writes, fragment idempotency.");
+const live=(await loadDynamicStorage(a.env)).providers;
+for(const p of live){
+ const before=providerCalls;
+ await call(a.env,{op:"set_enabled",id:p.id,revision:p.revision,enabled:false,password:authPassword});
+ assert.equal(providerCalls,before);
+}
+const off=await loadDynamicStorage(a.env);
+assert.equal(off.rules.find(r=>r.family==="backup").enabled,false);
+assert.deepEqual(off.rules.find(r=>r.family==="backup").providerIds,[]);
+const beforeOff=providerCalls;
+const rowsBefore=a.box.prepare("SELECT count(*) n FROM storage_dynamic_outbox_v1").get().n;
+assert.equal(await enqueueDynamicStorage(a.env,"backup","empty-target","no active route"),"disabled");
+await enqueueDynamicBinary(a.env,"backup","empty-target-bin",new Uint8Array(2),"application/octet-stream");
+await drainDynamicStorage(a.env,provider);
+assert.equal(providerCalls,beforeOff);
+assert.equal(a.box.prepare("SELECT count(*) n FROM storage_dynamic_outbox_v1").get().n,rowsBefore);
+const saveUnused=await call(a.env,{op:"save_provider",id:null,revision:null,kind:"cloudflare_r2",label:"Fixture unused",profile:{accountRef:acc,resourceRef:"unused-bucket"},credentials:{token:"synthetic-provider-token-3"},usageProfile:{endpoint:quotaDom+"unused",token:"synthetic-meter-token-3"},freeTierConfirmed:true,password:authPassword});
+const unused=saveUnused.state.providers.find(p=>p.label==="Fixture unused");
+const remove=await call(a.env,{op:"delete_provider",id:unused.id,revision:unused.revision,password:authPassword});
+assert.equal(remove.state.providers.some(p=>p.id===unused.id),false);
+assert.equal(providerCalls,beforeOff);
+assert.equal(a.box.prepare("SELECT count(*) n FROM storage_dynamic_outbox_v1").get().n,rowsBefore);
+const ruleAfter=remove.state.rules.find(r=>r.family==="backup");
+const formerlyUsed=remove.state.providers.find(p=>p.label==="Fixture fallback");
+await assert.rejects(()=>call(a.env,{op:"delete_provider",id:formerlyUsed.id,revision:formerlyUsed.revision,password:authPassword}),e=>e.status===409);
+await call(a.env,{op:"save_rule",family:"backup",providerIds:[],enabled:false,revision:ruleAfter.revision});
+await assert.rejects(()=>call(a.env,{op:"delete_provider",id:formerlyUsed.id,revision:formerlyUsed.revision,password:authPassword}),e=>e.status===409);
+assert.equal(a.box.prepare("SELECT count(*) n FROM storage_dynamic_outbox_v1").get().n,rowsBefore);
+assert.equal((await loadDynamicStorage(a.env)).providers.some(p=>p.id===formerlyUsed.id),true);
+
+const mirrorFixture=fixture("tenant-mirror");
+mirrorFixture.env.STORAGE_DYNAMIC_ADMISSIONS_JSON=JSON.stringify(provisioning("tenant-mirror"));
+const configureMirror=async(account,resource,path)=>{
+ const created=await call(mirrorFixture.env,{op:"save_provider",id:null,revision:null,kind:"cloudflare_r2",label:resource,profile:{accountRef:account,resourceRef:resource},credentials:{token:"synthetic-provider-token"},usageProfile:{endpoint:quotaDom+path,token:"synthetic-meter-token"},freeTierConfirmed:true,password:authPassword});
+ const p=created.state.providers.find(p=>p.label===resource);
+ return (await call(mirrorFixture.env,{op:"set_enabled",id:p.id,revision:p.revision,enabled:true,password:authPassword})).state.providers.find(v=>v.id===p.id);
+};
+constrained=false;ambiguous=false;
+const mirrorA=await configureMirror(acc,"first-bucket","first");
+const mirrorB=await configureMirror(other,"backup-bucket","other");
+const mirrorIds=[mirrorA.id,mirrorB.id];
+await assert.rejects(()=>call(mirrorFixture.env,{op:"save_rule",family:"backup",mode:"mirror",enabled:true,providerIds:mirrorIds,revision:null}),e=>e.status===409);
+mirrorFixture.box.exec(readFileSync("migrations/2026-12-22-dynamic-storage-mirror-targets.sql","utf8"));
+const mirrorSaved=await call(mirrorFixture.env,{op:"save_rule",family:"backup",mode:"mirror",enabled:true,providerIds:mirrorIds,revision:null});
+assert.equal(mirrorSaved.state.rules.find(r=>r.family==="backup").mode,"mirror");
+assert.deepEqual((await loadDynamicStorage(mirrorFixture.env)).alerts,[]);
+assert.equal(await enqueueDynamicStorage(mirrorFixture.env,"backup","copy1","encrypted fixture"),"queued");
+assert.equal(await enqueueDynamicStorage(mirrorFixture.env,"backup","copy1","encrypted fixture"),"duplicate");
+assert.equal(mirrorFixture.box.prepare("SELECT count(*) n FROM storage_dynamic_outbox_v1").get().n,2);
+assert.equal(mirrorFixture.box.prepare("SELECT count(*) n FROM storage_dynamic_mirror_targets_v1 WHERE source_id='copy1'").get().n,2);
+const mirrorStart=puts.length;
+await drainDynamicStorage(mirrorFixture.env,provider);
+const waiting=mirrorFixture.box.prepare("SELECT m.target_provider_id FROM storage_dynamic_mirror_targets_v1 m JOIN storage_dynamic_outbox_v1 q USING(tenant_id,family,object_id) WHERE q.state='pending'").get();
+assert.ok(waiting);
+const waitingProvider=(await loadDynamicStorage(mirrorFixture.env)).providers.find(p=>p.id===waiting.target_provider_id);
+const waitingOff=await call(mirrorFixture.env,{op:"set_enabled",id:waitingProvider.id,revision:waitingProvider.revision,enabled:false,password:authPassword});
+const noProbe=providerCalls;
+await drainDynamicStorage(mirrorFixture.env,provider);
+assert.equal(providerCalls,noProbe,"OFF pinned copy must neither probe nor fail over");
+assert.equal(puts.length,mirrorStart+1);
+assert.ok((await loadDynamicStorage(mirrorFixture.env)).alerts.every(a=>a.id!==waitingProvider.id));
+const offProvider=waitingOff.state.providers.find(p=>p.id===waitingProvider.id);
+await call(mirrorFixture.env,{op:"set_enabled",id:offProvider.id,revision:offProvider.revision,enabled:true,password:authPassword});
+mirrorFixture.box.exec("UPDATE storage_dynamic_outbox_v1 SET next_ms=0 WHERE state='pending'");
+await new Promise(r=>setTimeout(r,5));
+await drainDynamicStorage(mirrorFixture.env,provider);
+assert.equal(puts.length,mirrorStart+2);
+assert.equal(mirrorFixture.box.prepare("SELECT count(*) n FROM storage_dynamic_outbox_v1 WHERE state='verified'").get().n,2);
+assert.ok(puts.slice(mirrorStart).some(p=>p.includes("first-bucket"))&&puts.slice(mirrorStart).some(p=>p.includes("backup-bucket")));
+await enqueueDynamicBinary(mirrorFixture.env,"backup","mirror-bin",by,"application/octet-stream");
+await enqueueDynamicBinary(mirrorFixture.env,"backup","mirror-bin",by,"application/octet-stream");
+assert.equal(mirrorFixture.box.prepare("SELECT count(*) n FROM storage_dynamic_mirror_targets_v1 WHERE source_id='mirror-bin'").get().n,4);
+const routeBeforeModeChange=(await loadDynamicStorage(mirrorFixture.env)).rules.find(r=>r.family==="backup");
+await call(mirrorFixture.env,{op:"save_rule",family:"backup",mode:"failover",enabled:true,providerIds:mirrorIds,revision:routeBeforeModeChange.revision});
+assert.equal(await enqueueDynamicStorage(mirrorFixture.env,"backup","copy1","encrypted fixture"),"duplicate");
+assert.equal(mirrorFixture.box.prepare("SELECT count(*) n FROM storage_dynamic_outbox_v1").get().n,6);
+const afterModeChange=providerCalls;await drainDynamicStorage(mirrorFixture.env,provider);
+assert.equal(providerCalls,afterModeChange,"pinned mirror copy must not change purpose on mode switch");
+
+// Dynamic provider presets are existing authenticated native contracts,
+// not generic public file uploads or unlimited backup promises.
+const adaptersFixture=fixture("tenant-adapters");
+adaptersFixture.env.STORAGE_DYNAMIC_ADMISSIONS_JSON=JSON.stringify([
+ {tenant:"tenant-adapters",kind:"cloudinary",accountRef:"fixturecloud",resourceRef:"encrypted-raw",usageEndpoint:quotaDom+"media"},
+ {tenant:"tenant-adapters",kind:"github_private_vault",accountRef:"",resourceRef:"fixture-owner/private-archive",usageEndpoint:quotaDom+"github"},
+]);
+let providerReadCount=0;
+const adapterFetch=async(url,opts={})=>{
+ const u=new URL(url);
+ if(u.hostname==="quota.example.com")return provider(url,opts);
+ assert.equal(opts.redirect,"error");providerReadCount++;
+ if(u.hostname==="api.cloudinary.com"){assert.match(u.pathname,/fixturecloud\/ping$/);return Response.json({status:"ok"});}
+ if(u.hostname==="api.github.com"){assert.equal(u.pathname,"/repos/fixture-owner/private-archive");return Response.json({private:true,full_name:"fixture-owner/private-archive",default_branch:"main"});}
+ throw Error("unexpected host");
+};
+const adapterCall=data=>dynamicStorageAction(adaptersFixture.env,new Request("https://erp.example.invalid/storage-governance?dynamicStorage=1",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(data)}),actor,adapterFetch);
+const preparedAdapters=[
+ {kind:"cloudinary",accountRef:"fixturecloud",resourceRef:"encrypted-raw",credentials:{apiKey:"1234567",apiSecret:"synthetic-cloudinary-secret"},usage:"media",family:"media"},
+ {kind:"github_private_vault",accountRef:"",resourceRef:"fixture-owner/private-archive",credentials:{token:"synthetic-github-token",branch:"archive"},usage:"github",family:"backup"},
+];
+for(const item of preparedAdapters){
+ const c=await adapterCall({op:"save_provider",id:null,revision:null,kind:item.kind,label:item.kind,profile:{accountRef:item.accountRef,resourceRef:item.resourceRef},credentials:item.credentials,usageProfile:{endpoint:quotaDom+item.usage,token:"synthetic-meter-token"},freeTierConfirmed:true,password:authPassword});
+ const p=c.state.providers.find(p=>p.kind===item.kind);
+ assert.deepEqual(p.families,[item.family]);assert.equal(p.enabled,false);
+ const after=await adapterCall({op:"set_enabled",id:p.id,revision:p.revision,enabled:true,password:authPassword});
+ assert.equal(after.state.providers.find(v=>v.id===p.id).enabled,true);
+}
+assert.equal(providerReadCount,2);
+console.log("PASS dynamic storage: AES-encrypted endpoints/credentials and records, RBAC/tenant fence, strict quota, ordered failover, no retry on ambiguous writes, fragment idempotency, zero OFF provider I/O, no empty-route writes, guarded unused deletion, admitted multi-save per-target receipts and atomic mirror fragments, Cloudinary and private GitHub admission.");
