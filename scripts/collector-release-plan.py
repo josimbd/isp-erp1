@@ -13,13 +13,16 @@ STUDIO=("0102_zero_code_master_studio.sql","2026-12-13-zero-code-page-inspector.
 BKASH_V2=('2026-12-20-bkash-tokenized-v2.sql', '2026-12-20-bkash-v2-credential-controls.sql')
 PAYMENT_SUITE="2026-12-20-payment-suite.sql"
 RELIABILITY="2026-12-22-worker-reliability.sql"
+CLIENT_WORKFLOW=("2026-12-22-client-request-workflow.sql","2026-12-22-left-client-recovery-workflow.sql")
 RELEASE=("2026-11-29-staff-session-d1-authority.sql","2026-11-29-staff-passkey-recovery.sql","2026-12-09-collector-host-control.sql",
          "2026-12-02-collector-automation.sql","2026-12-02-mikrotik-agent-operations.sql",
          "2026-12-03-vpn-node-registry.sql","2026-12-03-vpn-node-authorities.sql","2026-12-10-router-verification-clock.sql","2026-12-06-unified-configuration.sql",
-         "2026-12-12-commercial-licenses.sql", *STUDIO, *BKASH_V2, PAYMENT_SUITE, RELIABILITY)
+         "2026-12-12-commercial-licenses.sql", *STUDIO, *BKASH_V2, PAYMENT_SUITE, RELIABILITY, *CLIENT_WORKFLOW)
 # These are the explicitly reviewed additions to the installed release bundle.
 # No glob, pending-directory scan or arbitrary migration input expands this set.
 REVIEWED_SHA256={
+    "2026-12-22-client-request-workflow.sql":"246ae97c375bd5bb96d397a92e69c7c56a2b37d670183823e92fa94ff970959d",
+    "2026-12-22-left-client-recovery-workflow.sql":"d6804c9b34c37f0e79af79885f7038987c8c65e0b27a4acf946b9373ea9a68bb",
     RELIABILITY:"3885174be1d0506119c6e0d164f17aef203ef9a0595dd221a71520d46a86dd7a",
     "2026-12-20-payment-suite.sql":"bb977952bbe5072c5443bd8684974baebd49cefcaca28f371cd9f780a288173e",
     "2026-12-20-bkash-tokenized-v2.sql":"e3e8b55bf70b8230c56785a93b8c66988e8f4d4e94f6667cf151f68dd3147276",
@@ -36,6 +39,8 @@ REVIEWED_SHA256={
     "2026-12-13-zero-code-page-inspector.sql":"dbbc26c62a0165a5eaabe6e1f7486b2702fc8b1c5e28f1d16830852a262601ff",
 }
 PREREQUISITES={
+    CLIENT_WORKFLOW[0]:{"customer_requests":("id","request_number","status"),"branches":("id",),"pops":("id",),"customers":("id",)},
+    CLIENT_WORKFLOW[1]:{"customer_left_history":("id","customer_id","recovery_status"),"staff":("id",)},
     "2026-12-20-bkash-tokenized-v2.sql":{"customers":("id",),"invoices":("id",),"payment_merchant_accounts":("id",)},
     "2026-12-20-bkash-v2-credential-controls.sql":{"customers":("id",),"invoices":("id",)},
     "2026-12-06-unified-configuration.sql":{"config_options":("id","category","name","code","description","status"),"packages":("id",),"customers":("id","district","upazila")},

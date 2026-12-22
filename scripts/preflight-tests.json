@@ -13,5 +13,5 @@
     "test-mikrotik-frozen-v7.mjs","test-mikrotik-frozen-ingest.mjs","test-phase1-api-baseline.mjs"
   ],
   "billing": ["test-daily-billing-preflight.mjs","test-manual-invoice-inactive.py","test-invoice-editor.mjs","test-billing-status-action.mjs","test-billing-proration.mjs","test-payment-settlement.py","test-approved-payment-receipt.mjs","test-payment-logo-security.mjs"],
-  "schema": ["test-white-label-schema.py","test-oracle-release-migrations.py","test-payment-suite-migration.py","test-mikrotik-service-state-schema.py","test-nms-runtime-schema.py","test-enterprise-migrations.py"]
+  "schema": ["test-white-label-schema.py","test-oracle-release-migrations.py","test-oracle-auto-deploy.py","test-payment-suite-migration.py","test-mikrotik-service-state-schema.py","test-nms-runtime-schema.py","test-enterprise-migrations.py"]
 }

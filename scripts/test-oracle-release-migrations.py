@@ -17,6 +17,7 @@ sha = "a" * 40
 STUDIO_MASTER = "0102_zero_code_master_studio.sql"
 STUDIO_INSPECTOR = "2026-12-13-zero-code-page-inspector.sql"
 THROUGH_STUDIO = release.planner.RELEASE[:release.planner.RELEASE.index(STUDIO_INSPECTOR)+1]
+THROUGH_RELIABILITY = release.planner.RELEASE[:release.planner.RELEASE.index(release.planner.RELIABILITY)+1]
 
 
 class Database:
@@ -34,10 +35,14 @@ class Database:
         self.cx.execute("CREATE TABLE packages(id INTEGER PRIMARY KEY)")
         self.cx.execute("CREATE TABLE config_options(id INTEGER PRIMARY KEY,category TEXT,name TEXT,code TEXT,description TEXT,status TEXT)")
         self.cx.execute("CREATE TABLE d1_migrations(id INTEGER PRIMARY KEY, name TEXT UNIQUE)")
+        self.cx.execute("CREATE TABLE customer_requests(id INTEGER PRIMARY KEY, request_number TEXT, status TEXT)")
+        self.cx.execute("CREATE TABLE customer_left_history(id INTEGER PRIMARY KEY, customer_id INTEGER, recovery_status TEXT)")
         nms=(release.scripts.parent/"migrations/0144_nms_runtime_schema.sql").read_text()
         self.cx.executescript(nms[nms.index("CREATE TABLE IF NOT EXISTS nms_alert_rules"):nms.index("CREATE TABLE IF NOT EXISTS nms_audit_logs")])
         self.cx.execute("INSERT INTO staff VALUES(1)")
         self.cx.execute("INSERT INTO customers(id) VALUES(37)")
+        self.cx.execute("INSERT INTO customer_requests VALUES(9,'fixture-request','pending')")
+        self.cx.execute("INSERT INTO customer_left_history VALUES(8,37,'nonrecovered')")
         self.cx.execute("ALTER TABLE erp_mikrotik_routers ADD COLUMN updated_at TEXT")
         self.cx.execute("INSERT INTO erp_mikrotik_routers(id,updated_at) VALUES(5,'2026-12-01 10:15:30')")
         self.cx.execute("INSERT INTO mikrotik_agent_commands VALUES(11)")
@@ -208,11 +213,12 @@ class MigrationTest(unittest.TestCase):
         self.assertEqual(self.db.execute("SELECT * FROM customers").fetchall(),before)
         self.assertEqual(self.db.execute("SELECT count(*) FROM bkash_v2_erp_test_control").fetchone(),(0,))
         self.assertEqual(self.db.execute("SELECT count(*) FROM sqlite_schema WHERE name='bkash_v2_stage_control'").fetchone(),(0,))
-        self.assertEqual(release.planner.RELEASE[-4:],(*release.planner.BKASH_V2,release.planner.PAYMENT_SUITE,"2026-12-22-worker-reliability.sql"))
+        self.assertEqual(THROUGH_RELIABILITY[-4:],(*release.planner.BKASH_V2,release.planner.PAYMENT_SUITE,"2026-12-22-worker-reliability.sql"))
+        self.assertEqual(release.planner.RELEASE[-2:], release.planner.CLIENT_WORKFLOW)
         self.assertFalse(self.db.execute("PRAGMA foreign_key_check").fetchall())
 
     def test_reliability_upgrade_is_additive_and_keeps_receipts(self):
-        with patch.object(release.planner,"RELEASE",release.planner.RELEASE[:-1]):
+        with patch.object(release.planner,"RELEASE",THROUGH_RELIABILITY[:-1]):
             self.run_release()
         before=self.db.execute("SELECT * FROM customers").fetchall()
         self.run_release()
@@ -222,6 +228,37 @@ class MigrationTest(unittest.TestCase):
         self.assertEqual(self.db.execute("SELECT revision FROM erp_reliability_state WHERE event_key='tx1'").fetchone(),("once",))
         self.assertEqual(self.db.execute("SELECT * FROM customers").fetchall(),before)
         self.assertEqual(self.db.batches,2)
+
+    def test_client_workflow_is_additive_replayable_and_preserves_history(self):
+        with patch.object(release.planner,"RELEASE",THROUGH_RELIABILITY):
+            self.run_release()
+        old = {table:self.db.execute("SELECT * FROM "+table).fetchall() for table in ("customers","customer_requests","customer_left_history")}
+        self.run_release()
+        self.assertEqual(self.db.batches,2)
+        self.db.execute("INSERT INTO customer_request_workflow(request_id,tenant_id,otc_state,last_operation) VALUES(9,'fixture','reported_paid','operation-1')")
+        self.db.execute("INSERT INTO customer_left_workflow_events(tenant_id,operation_id,history_id,actor_staff_id,intent) VALUES('fixture','operation-2',8,1,'recover')")
+        self.db.cx.commit()
+        self.run_release()
+        self.assertEqual(self.db.batches,2)
+        self.assertEqual(self.db.execute("SELECT otc_state FROM customer_request_workflow").fetchall(),[("reported_paid",)])
+        self.assertEqual(self.db.execute("SELECT intent FROM customer_left_workflow_events").fetchall(),[("recover",)])
+        self.assertEqual({table:self.db.execute("SELECT * FROM "+table).fetchall() for table in old},old)
+        self.assertEqual(release.planner.plan_statements(self.db),[])
+        self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(),[])
+
+    def test_client_workflow_drift_or_missing_parent_blocks_before_backup(self):
+        for statement,error in (("CREATE TABLE customer_request_workflow(request_id INTEGER PRIMARY KEY)","Existing object differs: customer_request_workflow"),("DROP TABLE customer_left_history","Missing or incompatible migration prerequisite: customer_left_history")):
+            with self.subTest(statement=statement):
+                self.db.cx.execute("SAVEPOINT drift")
+                self.db.cx.execute(statement)
+                try:
+                    with self.assertRaisesRegex(ValueError,error):
+                        self.run_release()
+                finally:
+                    self.db.cx.execute("ROLLBACK TO drift")
+                    self.db.cx.execute("RELEASE drift")
+        self.assertEqual(self.db.batches,0)
+        self.backup.assert_not_called()
 
     def test_backup_failure(self):
         self.backup.side_effect = ValueError("backup failed")
@@ -476,6 +513,8 @@ class MigrationTest(unittest.TestCase):
             "2026-12-20-bkash-tokenized-v2.sql":"e3e8b55bf70b8230c56785a93b8c66988e8f4d4e94f6667cf151f68dd3147276",
             "2026-12-20-bkash-v2-credential-controls.sql":"4003806b7ec7336e624be3fb0c1008bd146f5152ceec6b6177ca433ab7000b29",
             "2026-12-22-worker-reliability.sql":"3885174be1d0506119c6e0d164f17aef203ef9a0595dd221a71520d46a86dd7a",
+            "2026-12-22-client-request-workflow.sql":"246ae97c375bd5bb96d397a92e69c7c56a2b37d670183823e92fa94ff970959d",
+            "2026-12-22-left-client-recovery-workflow.sql":"d6804c9b34c37f0e79af79885f7038987c8c65e0b27a4acf946b9373ea9a68bb",
             "2026-12-20-payment-suite.sql":"bb977952bbe5072c5443bd8684974baebd49cefcaca28f371cd9f780a288173e",
             "2026-12-06-unified-configuration.sql":"73183a55097fe53a1e9d6e5d8565700fae0f1004d208950d7e737b5e7215fe0a",
             "2026-12-02-collector-automation.sql":"f03b7d3ed99e8f86b9e56be8c62513e7a723a928d2e253626b0e292a0caaefea",

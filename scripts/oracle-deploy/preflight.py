@@ -27,8 +27,12 @@ REVIEWED = (
     "2026-12-20-bkash-v2-credential-controls.sql",
     "2026-12-20-payment-suite.sql",
     "2026-12-22-worker-reliability.sql",
+    "2026-12-22-client-request-workflow.sql",
+    "2026-12-22-left-client-recovery-workflow.sql",
 )
 REVIEWED_SHA256 = {
+    "2026-12-22-client-request-workflow.sql": "246ae97c375bd5bb96d397a92e69c7c56a2b37d670183823e92fa94ff970959d",
+    "2026-12-22-left-client-recovery-workflow.sql": "d6804c9b34c37f0e79af79885f7038987c8c65e0b27a4acf946b9373ea9a68bb",
     "2026-12-22-worker-reliability.sql": "3885174be1d0506119c6e0d164f17aef203ef9a0595dd221a71520d46a86dd7a",
     "2026-12-20-payment-suite.sql": "bb977952bbe5072c5443bd8684974baebd49cefcaca28f371cd9f780a288173e",
     "2026-12-20-bkash-tokenized-v2.sql": "e3e8b55bf70b8230c56785a93b8c66988e8f4d4e94f6667cf151f68dd3147276",
@@ -239,6 +243,9 @@ def main():
         indexes=request("/d1/database/"+db+"/query","SELECT name FROM sqlite_schema WHERE type=\'index\' AND name IN (\'bkash_v2_live_invoice_active\',\'bkash_v2_live_invoice_inflight\')")[0]["results"]
         if indexes != [{"name":"bkash_v2_live_invoice_inflight"}]:
             raise ValueError("V2 live invoice in-flight index replacement not verified")
+        # Probe the new tables only after the reviewed migration ledger; never select real records.
+        request("/d1/database/"+db+"/query","SELECT request_id,tenant_id,branch_id,pop_id,gender,occupation,birth_date,father_name,mother_name,document_type,document_ciphertext,registration_number,alternate_phone,facebook,linkedin,district,upazila,road,house,permanent_address,requested_billing_status,reference_name,reference_phone,converted_customer_id,assigned_department,assigned_staff_json,otc_state,revision,last_operation FROM customer_request_workflow LIMIT 0")
+        request("/d1/database/"+db+"/query","SELECT id,tenant_id,operation_id,history_id,actor_staff_id,intent,staff_ids_json,staff_names,department,created_at FROM customer_left_workflow_events LIMIT 0")
         request("/d1/database/"+db+"/query","SELECT t.scope,p.merchant_invoice_number,v.ciphertext,m.environment,c.enabled,x.client_code,o.invoice_id FROM bkash_v2_token t,bkash_v2_transactions p,bkash_v2_credential_vault v,bkash_v2_mode_control m,bkash_v2_erp_test_control c,bkash_v2_erp_test_customers x,bkash_v2_erp_test_orders o LIMIT 0")
 
 if __name__ == "__main__":

@@ -11,7 +11,7 @@ export const suites={
   OLT_SNMP:["test-route-error-boundary.cjs","test-olt-collector-contract.py","test-olt-onu-distance.mjs","test-olt-router-discovery.py"],
   SMS_Gateway:["test-sms-preview.mjs","test-sms-master-switch.mjs","test-sms-dispatch-policy.mjs","test-sms-events.mjs"],
   Auth:["test-session-location-guard.mjs","test-native-staff-passkey.mjs"],
-  Client_POP:["test-pop-authorization.mjs","test-client-roster-ui.cjs"],
+  Client_POP:["test-pop-authorization.mjs","test-client-roster-ui.cjs","test-client-request-workflow.mjs","test-left-client-workflow.mjs"],
   Attendance:["test-hrm-punch-state.mjs","test-shared-browser-kiosk.mjs"],
   shared:["test-qa-fixture-preflight.mjs","test-module-events.mjs","test-smart-test.mjs","test-preflight-contracts.mjs","test-preflight-policy.mjs","test-reliability.mjs"],
 }
@@ -22,6 +22,8 @@ export function select(paths,main=false){
     if(/^(?:src\/core\/|workers\/app\.ts$|app\/routes\.ts$|\.github\/workflows\/|scripts\/(?:preflight|qa-fixture|module-boundaries|smart-test|dead-code)|(?:.*\/)?(?:package(?:-lock)?\.json|tsconfig(?:\.[^/]+)?\.json|wrangler\.jsonc?|schema\.sql)$)|(?:^|\/)migrations?\/|\.sql$/i.test(p)){
       heavy=true
     }else if(/\.(css|scss|sass|less)$|(?:^|\/)(?:[^/]*sidebar[^/]*|PublishedUi|root|ui-catalog|ui-settings\.server|master-settings-menu)\.[tj]sx?$/i.test(p))groups.add("ui")
+    else if(/^app\/routes\/(?:customer-requests|customers-left)\.tsx$/.test(p)){groups.add("Client_POP");groups.add("ui")}
+    else if(/^app\/lib\/(?:(?:request-intake|left-client-workflow)\.server|left-client-export\.client)\.ts$|^scripts\/test-left-client-workflow\.mjs$/.test(p))groups.add("Client_POP")
     else if(domain(p))groups.add(domain(p))
     else if(/^(?:app|src)\/(?:components|ui|styles)\/|\.tsx$/.test(p))groups.add("ui")
     else if(!/^(?:docs\/|.*\.md$)/.test(p))groups.add("shared")
