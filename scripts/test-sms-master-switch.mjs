@@ -198,6 +198,28 @@ assert.equal(reportCounts.today,2);assert.equal(reportCounts.monthly,2);assert.e
 const reportRows=reportSql.prepare("SELECT id,delivery_status,can_refresh FROM ("+reportUnion+") ORDER BY id").all();
 assert.equal(reportRows[0].delivery_status,"failed");assert.equal(reportRows[0].can_refresh,1);
 assert.equal(reportRows[2].can_refresh,0);assert.equal(reportRows[3].can_refresh,0);
+// The D1 report previously failed at prepare time with six flat SELECT terms.
+const reportList=report.match(/const \{results\}=await env\.DB\.prepare\(\x60([\s\S]*?)\x60\)/)?.[1].replace('$'+'{union}',reportUnion);
+assert.ok(reportList);
+const groups=reportUnion.split(/UNION\s+ALL\s+SELECT\s+\*\s+FROM\s*\(/i);
+assert.equal(groups.length,2);
+assert.ok(groups[0].split(/UNION\s+ALL/i).length+1<=5 && groups[1].split(/UNION\s+ALL/i).length<=5);
+reportSql.exec(`
+  INSERT INTO system_logs VALUES(5,'system','SMS submitted: ***0005',datetime('now'));
+  INSERT INTO invoice_notifications VALUES(6,'sms','sent',NULL,datetime('now'));
+  INSERT INTO invoice_notification_queue VALUES(7,'sms','sent',datetime('now'));
+  INSERT INTO notification_outbox VALUES(8,'sms','submitted','owner_standalone','opened',datetime('now'),NULL);
+  INSERT INTO notification_outbox VALUES(9,'sms','submitted','unrelated','opened',datetime('now'),NULL);
+  INSERT INTO system_logs VALUES(10,'sms-probe','{"provider":"fixture","status":"accepted"}',datetime('now'));
+`);
+const listReport=(source="",q="",limit=50)=>reportSql.prepare(reportList).all("","",source,source,q,q,"","","","",limit);
+const allLogs=listReport();
+assert.equal(allLogs.length,9);
+assert.deepEqual([...new Set(allLogs.map(r=>r.source))].sort(),["connection_check","invoice","invoice_queue","legacy","manual","outbox"]);
+assert.deepEqual(listReport("outbox").map(r=>r.id),[8]);
+assert.equal(listReport("legacy","0005")[0].recipient,"***0005");
+assert.equal(listReport("","fixture",1)[0].source,"connection_check");
+assert.deepEqual({...reportSql.prepare(reportKpi).get()},{today:4,monthly:4,failed:2});
 console.log("PASS: Khudebarta accepted submissions and failed delivery counts remain separate; malformed legacy rows are safe");
 
 const pendingProvider="sms_bangladesh",bulk24Provider="bulk24_sms_bd";
