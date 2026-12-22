@@ -45,21 +45,41 @@ function sessionStoreTenant(env:AuthEnv):string|null{
  if(env.PAYMENT_POLICY_MODE==="central_managed"&&env.PAYMENT_POLICY_DB&&env.PAYMENT_POLICY_DB!==env.DB&&typeof id==="string"&&/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(id))return id;
  throw Error("Session tenant identity unavailable");
 }
-// The D1 mode reserves both rate-limit buckets atomically before password
-// verification, including successful attempts. It does not fall back to an
-// empty KV counter on error and never stores raw user identifiers or IPs.
-export async function reserveStaffLoginQuota(env:AuthEnv,emailIpDigest:string,ipDigest:string,now=Date.now()):Promise<boolean|null>{
+// The D1 mode reserves both buckets atomically before password verification.
+// Never fall back to an empty KV counter on authority errors.
+export const STAFF_LOGIN_FAILURE_LIMIT=5;
+type StaffLoginReservation={allowed:boolean;tenant:string;key:string;expiresAt:number};
+async function reserveStaffLoginSlots(env:AuthEnv,emailIpDigest:string,ipDigest:string,now:number,accountLimit:number):Promise<StaffLoginReservation|null>{
  const tenant=sessionStoreTenant(env);
  if(tenant===null)return null;
  if(!/^[0-9a-f]{64}$/.test(emailIpDigest)||!/^[0-9a-f]{64}$/.test(ipDigest)||!Number.isSafeInteger(now)||now<=0)throw Error("Invalid quota key");
  const emailKey="account:"+emailIpDigest,ipKey="ip:"+ipDigest,expiry=now+900000;
- const result=await env.DB.prepare("INSERT INTO staff_auth_login_limits(tenant_id,bucket_key,attempts,expires_at_ms) VALUES(?,?,1,?),(?,?,1,?) ON CONFLICT(tenant_id,bucket_key) DO UPDATE SET attempts=CASE WHEN expires_at_ms<=? THEN 1 ELSE min(attempts+1,41) END,expires_at_ms=CASE WHEN expires_at_ms<=? THEN excluded.expires_at_ms ELSE expires_at_ms END RETURNING bucket_key,attempts").bind(tenant,emailKey,expiry,tenant,ipKey,expiry,now,now).all<{bucket_key:string;attempts:number}>();
+ const result=await env.DB.prepare("INSERT INTO staff_auth_login_limits(tenant_id,bucket_key,attempts,expires_at_ms) VALUES(?,?,1,?),(?,?,1,?) ON CONFLICT(tenant_id,bucket_key) DO UPDATE SET attempts=CASE WHEN expires_at_ms<=? THEN 1 ELSE min(attempts+1,41) END,expires_at_ms=CASE WHEN expires_at_ms<=? THEN excluded.expires_at_ms ELSE expires_at_ms END RETURNING bucket_key,attempts,expires_at_ms").bind(tenant,emailKey,expiry,tenant,ipKey,expiry,now,now).all<{bucket_key:string;attempts:number;expires_at_ms:number}>();
  const account=result.results.find(x=>x.bucket_key===emailKey),ip=result.results.find(x=>x.bucket_key===ipKey);
- if(result.results.length!==2||!account||!ip||!Number.isInteger(account.attempts)||!Number.isInteger(ip.attempts))throw Error("Quota reservation unavailable");
- // Expired counters are non-business security housekeeping, bounded to 64
- // rows per successful reservation. Failure cannot relax the current quota.
+ if(result.results.length!==2||!account||!ip||!Number.isInteger(account.attempts)||!Number.isInteger(ip.attempts)||!Number.isSafeInteger(account.expires_at_ms))throw Error("Quota reservation unavailable");
+ // Bounded expired-counter housekeeping; no customer/business deletions.
  if(account.attempts===1)await env.DB.prepare("DELETE FROM staff_auth_login_limits WHERE rowid IN (SELECT rowid FROM staff_auth_login_limits WHERE tenant_id=? AND expires_at_ms<=? LIMIT 64)").bind(tenant,now).run().catch(()=>{});
- return account.attempts<=8&&ip.attempts<=40;
+ return {allowed:account.attempts<=accountLimit&&ip.attempts<=40,tenant,key:emailKey,expiresAt:account.expires_at_ms};
+}
+// Enrollment/reauthentication keeps its existing quota unchanged.
+export async function reserveStaffLoginQuota(env:AuthEnv,emailIpDigest:string,ipDigest:string,now=Date.now()):Promise<boolean|null>{
+ return (await reserveStaffLoginSlots(env,emailIpDigest,ipDigest,now,8))?.allowed??null;
+}
+// Canonical staff password login has five credential-failure slots. A valid
+// intermediate factor challenge or authenticated result releases only its own
+// account reservation; the wider IP budget is never refunded. Concurrent
+// invalid attempts retain their slots, and stale windows cannot be decremented.
+export async function reserveStaffPasswordQuota(env:AuthEnv,emailIpDigest:string,ipDigest:string,now=Date.now()){
+ return reserveStaffLoginSlots(env,emailIpDigest,ipDigest,now,STAFF_LOGIN_FAILURE_LIMIT);
+}
+export async function releaseStaffPasswordQuota(env:AuthEnv,reservation:StaffLoginReservation|null){
+ if(!reservation?.allowed)return;
+ const {tenant,key,expiresAt}=reservation;
+ if(sessionStoreTenant(env)!==tenant)return;
+ await env.DB.batch([
+  env.DB.prepare("DELETE FROM staff_auth_login_limits WHERE tenant_id=? AND bucket_key=? AND expires_at_ms=? AND attempts=1").bind(tenant,key,expiresAt),
+  env.DB.prepare("UPDATE staff_auth_login_limits SET attempts=attempts-1 WHERE tenant_id=? AND bucket_key=? AND expires_at_ms=? AND attempts>1").bind(tenant,key,expiresAt),
+ ]);
 }
 async function readStoredStaffSession(env:AuthEnv,token:string,tenant=sessionStoreTenant(env)):Promise<StoredStaffSession|null>{
  if(tenant!==null){

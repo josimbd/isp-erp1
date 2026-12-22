@@ -56,3 +56,43 @@ Node 22: run typecheck, Vite build, test-storage-dynamic.mjs and the existing
 native adapter, draft, storage guard, and frozen RouterOS regressions. Tests use
 synthetic accounts/storage only. No provider traffic, deployment or paid
 subscription was used.
+
+## Strict OFF and optional selective multi-save
+
+- Disabled providers are excluded from all automatic archive delivery, active
+  routing, health probes and active alert results. Explicit password-verified
+  enable is a one-time admission test; a failed admission leaves it OFF. An
+  in-flight request dispatched before disable cannot be recalled; configuration
+  is rechecked immediately before every subsequent outbound operation and
+  before a receipt can trigger another action. An ambiguous write is held for
+  review, not replayed. Manual latency is elapsed authenticated read/quota
+  verification, not ICMP; Workers cannot attest the connected IP. Saved
+  endpoints remain protected and are not returned as links.
+- The legacy priority route defaults are unchanged. Backup and admitted
+  document media may opt into selective multi-save only after provisioning the
+  additive `2026-12-22-dynamic-storage-mirror-targets.sql` schema on the
+  existing dedicated archive outbox; never apply it to the ERP D1 database.
+  Each encrypted record or fragment is independently pinned to a selected
+  provider and tracked by its own queue state/receipt. Disabling/removing a
+  target or switching mode pauses its uncommitted copies; no substitute
+  destination or duplicate failover is attempted. A group is idempotent across
+  retries and mode changes. Original records and unresolved copies remain
+  intact; no automatic copy/backup removal is introduced. The latest bounded
+  provider observations contain status and timestamp only; OFF providers are
+  excluded from alerts. Existing unresolved receipts are not cleared by a
+  single successful health probe.
+- Cloudinary uses the existing authenticated encrypted RAW adapter for admitted
+  media; it is not a public CDN endpoint for identity documents. GitHub uses
+  the existing private-repository encrypted chunk readback adapter for backups.
+  Both still require confirmed no-overage admission and fresh provider meter
+  evidence; they are not unlimited free storage. Telegram remains a distinct
+  receipt-based draft, not an active dynamic key-addressed destination. Storj
+  or MinIO may use an admitted S3-compatible endpoint only if a real zero-
+  overage plan and approved egress configuration are verified. ImageKit, MEGA,
+  pCloud, direct WebDAV/SFTP and private NAS access are not qualified dynamic
+  adapters; reuse an approved registered relay/agent where supported rather
+  than accepting arbitrary outbound IPs.
+- Full D1 backup scheduling and retention certification remain separate from
+  this bounded archive queue. The existing backup restore-certification gate
+  is retained: no full D1 export, recovery validation, live provider proof,
+  automatic purge, NID/photo mirroring or paid activation occurred.

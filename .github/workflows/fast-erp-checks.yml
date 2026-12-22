@@ -66,7 +66,7 @@ jobs:
           node-version: '22'
       - name: Install application and isolated browser test dependencies
         run: |
-          npm install --include=optional
+          npm ci --include=dev --include=optional --no-audit --no-fund
           # Match Oracle QA: browser tools must not re-resolve application dependencies.
           jupiter_browser_tools="$(mktemp -d "$RUNNER_TEMP/jupiter-browser.XXXXXXXX")"
           npm install --prefix "$jupiter_browser_tools" --no-save --ignore-scripts --no-audit --no-fund playwright@1.62.1
@@ -153,7 +153,7 @@ jobs:
         with:
           python-version: '3.13'
       - name: Install root test dependencies
-        run: npm install --ignore-scripts --no-audit --no-fund
+        run: npm ci --ignore-scripts --include=dev --include=optional --no-audit --no-fund
       - name: Typecheck the complete web ERP without a Cloudflare Build
         run: npm run typecheck
       - name: Settings optional navigation and payment logo authorization
@@ -227,7 +227,7 @@ jobs:
         with:
           python-version: '3.13'
       - name: Install root test dependencies
-        run: npm install --ignore-scripts --no-audit --no-fund
+        run: npm ci --ignore-scripts --include=dev --include=optional --no-audit --no-fund
       - name: Interactive Fiber GIS and standalone monitoring profiles
         run: |
           node scripts/test-fiber-gis.mjs
@@ -333,7 +333,7 @@ jobs:
         with:
           python-version: '3.13'
       - name: Install root test dependencies
-        run: npm install --ignore-scripts --no-audit --no-fund
+        run: npm ci --ignore-scripts --include=dev --include=optional --no-audit --no-fund
       - name: Shared kiosk, attendance and staff audit isolation
         run: |
           node scripts/test-shared-browser-kiosk.mjs

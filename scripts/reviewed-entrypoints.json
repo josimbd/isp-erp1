@@ -80,6 +80,7 @@
   "scripts/test-settings-navigation-browser.cjs",
   "scripts/test-staff-self-profile.mjs",
   "scripts/test-storage-dynamic.mjs",
+  "scripts/test-storage-security-audit.cjs",
   "scripts/test-unified-configuration.mjs",
   "scripts/test-uniform-payment-providers.mjs",
   "scripts/test-upay-sandbox.mjs",

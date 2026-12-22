@@ -32,7 +32,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: npm install --include=optional
+      - run: npm ci --include=dev --include=optional --no-audit --no-fund
       - name: Verify the configured ERP schema and run the selected operation
         run: python3 scripts/white-label-release-schema.py "$SCHEMA_MODE"
         env:
@@ -57,7 +57,7 @@ jobs:
         with:
           python-version: '3.13'
       - name: Install dependencies
-        run: npm install --include=optional
+        run: npm ci --include=dev --include=optional --no-audit --no-fund
       - name: Run compatibility and safety tests (Oracle shard)
         run: |
           npm run test:hrm-weekly-off
@@ -84,13 +84,13 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-          # No root npm lockfile exists; npm caching would fail before install.
+          # Install the committed root lockfile; keep this manual lane independent of a shared cache.
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
           python-version: '3.13'
       - name: Install dependencies
-        run: npm install --include=optional
+        run: npm ci --include=dev --include=optional --no-audit --no-fund
       - name: Run compatibility and safety tests (self-hosted shard)
         run: |
           python3 scripts/test-network-discovery-switch-fifo.py
