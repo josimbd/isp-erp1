@@ -9,6 +9,7 @@ const {workspacePolicy,saveWorkspacePolicy,workspaceRows,workspacePage,tenantFor
 const {encryptRouterPassword}=require("../app/lib/mikrotik-credentials.server.ts");
 const {dispatchPppoe}=require("../app/lib/mikrotik-cascade.server.ts");
 const sql=new DatabaseSync(":memory:");
+sql.exec(readFileSync("migrations/2026-12-22-worker-reliability.sql","utf8"));
 const db={prepare(q){const stmt=sql.prepare(q);let args=[];return {bind(...a){args=a;return this},all(){return {results:stmt.all(...args)}},
  first(k){const row=stmt.get(...args);return k?row?.[k]??null:row??null},run(){return {meta:{changes:Number(stmt.run(...args).changes)}}}}},batch(statements){
  sql.exec("BEGIN");try{const results=statements.map(s=>s.run());sql.exec("COMMIT");return results}catch(e){sql.exec("ROLLBACK");throw e}}};

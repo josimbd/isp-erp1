@@ -6,7 +6,7 @@ const native=require('../app/lib/mikrotik-native.server.ts'),{legacyPolicy}=requ
 const {refreshRouterProfiles}=require('../app/lib/mikrotik-api-profiles.server.ts');
 const {readRouterApi}=require('../app/lib/mikrotik-api-observations.server.ts');
 function fixture(order=['api','outbound_agent','api_ssl']){
- const sql=new DatabaseSync(':memory:');sql.exec(`CREATE TABLE reseller_wallet_installation(singleton INTEGER PRIMARY KEY,tenant_id TEXT);INSERT INTO reseller_wallet_installation VALUES(1,'owner_standalone');
+ const sql=new DatabaseSync(':memory:');sql.exec(fs.readFileSync('migrations/2026-12-22-worker-reliability.sql','utf8'));sql.exec(`CREATE TABLE reseller_wallet_installation(singleton INTEGER PRIMARY KEY,tenant_id TEXT);INSERT INTO reseller_wallet_installation VALUES(1,'owner_standalone');
  CREATE TABLE erp_mikrotik_routers(id INTEGER PRIMARY KEY,name TEXT,host TEXT,username TEXT,password_ciphertext TEXT,connection_mode TEXT,is_active INTEGER,branch_id INTEGER,pop_id INTEGER);
  INSERT INTO erp_mikrotik_routers VALUES(7,'Fixture','placeholder.invalid','','','router_agent',1,1,2);
  CREATE TABLE mikrotik_managed_routers(tenant_id TEXT,router_id INTEGER,revision INTEGER);INSERT INTO mikrotik_managed_routers VALUES('owner_standalone',7,1);

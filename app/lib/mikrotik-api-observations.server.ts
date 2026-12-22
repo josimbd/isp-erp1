@@ -6,16 +6,19 @@ import {orderedPaths,type SyncPolicy} from "./mikrotik-workspace";
 
 /** Explicit read-only API refresh. Only the saved enabled modes are attempted;
  * every adapter independently checks tenant ownership and credential scope. */
-export async function readRouterApi<T>(env:AuthEnv&CascadeEnv,id:number,work:(call:Rest)=>Promise<T>,allowedTransports?:readonly DirectTransport[],signal?:AbortSignal){
+export async function readRouterApi<T>(env:AuthEnv&CascadeEnv,id:number,work:(call:Rest)=>Promise<T>,allowedTransports?:readonly DirectTransport[],signal?:AbortSignal,preview=false){
   signal?.throwIfAborted();
   const tenant=await routerTransportTenant(env,id),{policy}=await workspacePolicy(env.DB,tenant,id);
   if(!policy.pull)throw Error("Router-to-ERP sync is off.");
+  const {guardedPoll}=await import("../../src/core/circuitBreaker");
+  return guardedPoll(env.DB,tenant,id,async (signal)=>{
   for(const transport of orderedPaths(policy,["api","api_ssl","direct_rest","tunnel_rest"]).filter(path=>allowedTransports===undefined||allowedTransports.includes(path as DirectTransport))){
     signal?.throwIfAborted();
     try{return {value:await withDirectTransport(env,tenant,id,transport as DirectTransport,work,{signal}),transport};}
     catch{signal?.throwIfAborted();/* Read-only failure may try the next explicitly enabled mode. */}
   }
   throw Error("No enabled API route returned a verified current observation.");
+  },signal,preview);
 }
 
 /** One requested interface observation for the short, operator-started preview.
@@ -49,7 +52,7 @@ export async function readRouterTrafficPreview(env:AuthEnv&CascadeEnv,id:number,
     const rx=rate(rows[0]["rx-bits-per-second"]),tx=rate(rows[0]["tx-bits-per-second"]);
     if(!Number.isFinite(rx)||!Number.isFinite(tx)||rx<0||tx<0)throw Error("Invalid interface traffic sample.");
     return {interface:name!,traffic:{rx_bps:rx,tx_bps:tx,observed_at:new Date().toISOString()}};
-  },allowed,signal).catch(()=>reject(502,"No enabled API route returned a verified live interface reading. Check the connection and router read permissions."));
+  },allowed,signal,true).catch(()=>reject(502,"No enabled API route returned a verified live interface reading. Check the connection and router read permissions."));
   return {success:true,routerId:id,transport:read.transport,...read.value};
 }
 

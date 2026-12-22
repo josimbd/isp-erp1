@@ -94,12 +94,20 @@ export async function action({ request, context }: ActionFunctionArgs) {
       "last_attempt_at=datetime('now'),last_success_at=datetime('now'),last_error_code=NULL,updated_at=datetime('now')"
     ).bind(deviceId, device.vendor.toLowerCase().slice(0, 40), device.host, data.snmp_version)
   ];
+  async function invalidateOpticalSummary(){
+    try{
+      const {installationTenant}=await import("../lib/installation-identity.server");
+      const {reportOptics}=await import("../../src/core/opticalEvents.server");
+      await reportOptics(env.DB,await installationTenant(env as Parameters<typeof installationTenant>[0]),"inventory:"+deviceId,true);
+    }catch{console.error("[OLT_SNMP]",new Date().toISOString())}
+  }
   if(env.COLLECTOR_TELEMETRY_MODE){
     const {storeCollectorSample}=await import("../lib/collector-telemetry.server");
     const payload={device_id:deviceId,source_timestamp:timestamp,readings:verified};
     try {
       await storeCollectorSample(env,"olt","device:"+deviceId,await digestHex(JSON.stringify(payload)),payload);
       await env.DB.batch(statements);
+      await invalidateOpticalSummary();
       return respond({success:true,device_id:deviceId,accepted:verified.length,timestamp});
     } catch { return respond({success:false,error:"Collector OLT storage unavailable"},503); }
   }
@@ -113,5 +121,6 @@ export async function action({ request, context }: ActionFunctionArgs) {
     ).bind(deviceId,r.type,r.key,r.status,r.rx,r.tx,timestamp,meta,deviceId,r.type,r.key,timestamp));
   }
   await env.DB.batch(statements);
+      await invalidateOpticalSummary();
   return respond({ success: true, device_id: deviceId, accepted: verified.length, timestamp });
 }

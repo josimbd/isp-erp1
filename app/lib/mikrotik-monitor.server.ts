@@ -85,10 +85,15 @@ export async function monitorPath(env:CascadeEnv,tenant:string,id:number,policy:
   return withRest(env,router,mode,get,tenant,{verifyIdentity:true});
 }
 export async function monitorInPriorityOrder(env:CascadeEnv,tenant:string,id:number,policy:SyncPolicy){
+  try{await routerTransportTenant(env,id,tenant)}catch{return null}
+  const {guardedPoll}=await import("../../src/core/circuitBreaker");
+  return guardedPoll(env.DB,tenant,id,async signal=>{
   for(const key of orderedPaths(policy,["api","api_ssl","direct_rest","outbound_agent","snmp","tunnel_rest"])){
+    signal.throwIfAborted();
     const startedAt=now();
     let observation:Measurement;
     try{observation=await monitorPath(env,tenant,id,policy,key)}catch{
+      signal.throwIfAborted();
       if(key!=="outbound_agent"&&key!=="snmp"){
         // Invalidate this path only. Keep trying the remaining enabled paths.
         // Recheck ownership in the write since the device read was asynchronous.
@@ -99,6 +104,7 @@ export async function monitorInPriorityOrder(env:CascadeEnv,tenant:string,id:num
     // Direct observations retain the beginning of the verified read so a
     // request started before a configuration change cannot certify the new one.
     // An Agent observation describes its already-authenticated earlier poll.
+    signal.throwIfAborted();
     const evidence=key==="outbound_agent"?observation:{...observation,startedAt};
     await env.DB.prepare(`INSERT INTO mikrotik_sync_monitor(tenant_id,router_id,measurement)
       SELECT i.tenant_id,r.id,? FROM erp_mikrotik_routers r JOIN reseller_wallet_installation i ON i.singleton=1 AND i.tenant_id=?
@@ -110,4 +116,5 @@ export async function monitorInPriorityOrder(env:CascadeEnv,tenant:string,id:num
     return observation;
   }
   return null;
+  });
 }

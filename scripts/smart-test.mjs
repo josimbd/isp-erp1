@@ -13,7 +13,7 @@ export const suites={
   Auth:["test-session-location-guard.mjs","test-native-staff-passkey.mjs"],
   Client_POP:["test-pop-authorization.mjs","test-client-roster-ui.cjs"],
   Attendance:["test-hrm-punch-state.mjs","test-shared-browser-kiosk.mjs"],
-  shared:["test-qa-fixture-preflight.mjs","test-module-events.mjs","test-smart-test.mjs","test-preflight-contracts.mjs","test-preflight-policy.mjs"],
+  shared:["test-qa-fixture-preflight.mjs","test-module-events.mjs","test-smart-test.mjs","test-preflight-contracts.mjs","test-preflight-policy.mjs","test-reliability.mjs"],
 }
 export function select(paths,main=false){
   const groups=new Set()

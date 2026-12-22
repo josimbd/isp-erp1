@@ -19,6 +19,7 @@ import type { LoaderFunctionArgs } from "react-router";
 import { getStaffSession, hasPermission, type AuthEnv } from "../lib/auth.server";
 import { canAccessPopSection } from "../lib/pop-authorization.server.mjs";
 import { getDashboardStats, getTickets } from "../lib/db";
+import {dashboardCounters} from "../../src/core/cacheLayer";
 import { getCustomerPresenceCounts } from "../lib/customer-presence-summary";
 import { addUtcCalendarDays, dhakaCalendarDate } from "../lib/daily-billing-preflight";
 import { STAFF_CUSTOMER_SCOPE_SQL } from "../lib/customer-branch-scope.server";
@@ -49,6 +50,7 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
   // Apply authenticated Branch/POP scope before grouping, ordering or limiting.
   // A card's visibility is separate from authorization to its underlying rows.
   const scopeAdmin=session.role==="admin"||session.role==="super_admin";
+  const aggregate=await dashboardCounters(env,scopeAdmin);
   const scopeArgs=scopeAdmin?[]:[session.staffId];
   const customerScope=scopeAdmin?"1=1":STAFF_CUSTOMER_SCOPE_SQL;
   const networkScope=scopeAdmin?"1=1":`EXISTS(SELECT 1 FROM staff_branch_scopes viewer
@@ -86,7 +88,7 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
       COUNT(DISTINCT CASE WHEN i.status='partial' THEN i.customer_id END) AS partialClients
       FROM invoices i JOIN customers c ON c.id=i.customer_id WHERE i.archived_at IS NULL AND c.archived_at IS NULL AND ${customerScope}`).bind(...scopeArgs).first().catch(()=>null):Promise.resolve(null),
     readCustomers?db.prepare(`SELECT lower(trim(c.status)) AS status,COUNT(*) AS total FROM customers c WHERE c.archived_at IS NULL AND ${customerScope} GROUP BY lower(trim(c.status))`).bind(...scopeArgs).all().then(r=>r.results).catch(()=>null):Promise.resolve(null),
-    readNetwork?db.prepare(`SELECT
+    readNetwork?aggregate("network",()=>db.prepare(`SELECT
       SUM(CASE WHEN lower(type) LIKE '%olt%' THEN 1 ELSE 0 END) AS olts,
       SUM(CASE WHEN lower(type) LIKE '%router%' OR lower(type) LIKE '%mikrotik%' THEN 1 ELSE 0 END) AS routers,
       SUM(CASE WHEN lower(type) LIKE '%switch%' THEN 1 ELSE 0 END) AS switches,
@@ -102,7 +104,7 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
       SUM(CASE WHEN (lower(type) LIKE '%link%' OR lower(type) LIKE '%uplink%' OR lower(type) LIKE '%upstream%') AND lower(status)='online' THEN 1 ELSE 0 END) AS onlineLinks,
       SUM(CASE WHEN (lower(type) LIKE '%link%' OR lower(type) LIKE '%uplink%' OR lower(type) LIKE '%upstream%') AND lower(status)='offline' THEN 1 ELSE 0 END) AS offlineLinks,
       COUNT(*) AS total
-      FROM network_devices d WHERE ${networkScope}`).bind(...scopeArgs).first().catch(()=>null):Promise.resolve(null),
+      FROM network_devices d WHERE ${networkScope}`).bind(...scopeArgs).first().catch(()=>null)):Promise.resolve(null),
     Promise.all([
       readPop?db.prepare(`SELECT COUNT(*) AS total FROM olt_pon_ports port JOIN network_devices d ON d.id=port.device_id WHERE ${networkScope}`).bind(...scopeArgs).first().catch(()=>null):Promise.resolve(null),
       readPop?db.prepare(`SELECT COUNT(*) AS total FROM pon_port_customers link JOIN customers c ON c.id=link.customer_id WHERE c.archived_at IS NULL AND ${customerScope}`).bind(...scopeArgs).first().catch(()=>null):Promise.resolve(null),
@@ -121,7 +123,7 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
       readSupport?db.prepare(`SELECT COALESCE(s.name,'Unassigned') AS name,COUNT(*) AS total FROM tickets t LEFT JOIN customers c ON c.id=t.customer_id LEFT JOIN staff s ON s.id=t.assigned_to WHERE lower(t.status) IN ('resolved','closed') AND ${customerScope} GROUP BY s.name ORDER BY total DESC LIMIT 8`).bind(...scopeArgs).all().then(r=>r.results).catch(()=>[]):Promise.resolve([]),
       readSupport?db.prepare(`SELECT t.subject AS name,COUNT(*) AS total FROM tickets t LEFT JOIN customers c ON c.id=t.customer_id WHERE t.created_at >= date('now','start of month') AND ${customerScope} GROUP BY t.subject ORDER BY total DESC LIMIT 8`).bind(...scopeArgs).all().then(r=>r.results).catch(()=>[]):Promise.resolve([])
     ]),
-    readCustomers?getCustomerPresenceCounts(db,session).catch(() => ({total:0,online:0,offline:0,unknown:0,available:false})):Promise.resolve({total:0,online:0,offline:0,unknown:0,available:false})
+    readCustomers?aggregate("presence",()=>getCustomerPresenceCounts(db,session)).catch(() => ({total:0,online:0,offline:0,unknown:0,available:false})):Promise.resolve({total:0,online:0,offline:0,unknown:0,available:false})
   ]);
   // Scope the serialized loader payload by the staff member's read permissions.
   // A hidden card must never be the only protection for sensitive dashboard data.
@@ -171,10 +173,10 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
     SELECT 1 FROM staff_branch_scopes sc WHERE sc.staff_id=? AND sc.branch_id=p.branch_id
     AND (sc.pop_id IS NULL OR sc.pop_id=p.id))`;
   const [billingHistory, zoneSummary, optical, popExpenses, recentCollections] = await Promise.all([
-    readBilling ? db.prepare(`${invoiceBalances}
+    readBilling ? aggregate("monthly",()=>db.prepare(`${invoiceBalances}
       SELECT month, SUM(amount) AS billed, SUM(collected) AS collected, SUM(due) AS due
       FROM balances GROUP BY month ORDER BY month`).bind(...scopeArgs)
-      .all<BillingMonth>().then((r:{results:BillingMonth[]})=>r.results).catch(()=>null) : null,
+      .all<BillingMonth>().then((r:{results:BillingMonth[]})=>r.results).catch(()=>null)) : null,
     readBilling && readCustomers ? db.prepare(`${invoiceBalances}
       SELECT COALESCE(z.id,0) AS id, COALESCE(z.name,'Unassigned') AS name, SUM(i.amount) AS billed,
              SUM(i.collected) AS collected
@@ -185,13 +187,13 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
       GROUP BY z.id,z.name HAVING SUM(i.amount)>0
       ORDER BY SUM(i.collected)*1.0/SUM(i.amount) DESC, name LIMIT 5`).bind(...scopeArgs)
       .all<ZoneCollection>().then((r:{results:ZoneCollection[]})=>r.results).catch(()=>null) : null,
-    readNetwork ? db.prepare(`SELECT COUNT(*) AS sampled,
+    readNetwork ? aggregate("optical",()=>db.prepare(`SELECT COUNT(*) AS sampled,
       SUM(CASE WHEN o.rx_power_dbm < -27 THEN 1 ELSE 0 END) AS weak
       FROM nms_olt_onus o JOIN network_devices d ON d.id=o.olt_device_id
       WHERE typeof(o.rx_power_dbm) IN ('integer','real')
         AND julianday(o.last_seen_at) BETWEEN julianday('now','-5 minutes') AND julianday('now')
         AND ${networkScope}`).bind(...scopeArgs)
-      .first<{sampled:number;weak:number|null}>().catch(()=>null) : null,
+      .first<{sampled:number;weak:number|null}>().catch(()=>null)) : null,
     readPopExpenses ? db.prepare(`SELECT COALESCE(SUM(f.amount),0) AS total
       FROM pop_funding f JOIN pops p ON p.id=f.pop_id
       WHERE f.entry_type='expense' AND substr(f.entry_date,1,7)=strftime('%Y-%m','now','+6 hours')

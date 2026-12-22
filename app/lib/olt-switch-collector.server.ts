@@ -47,6 +47,13 @@ export async function collector(env:OltEnv,req:Request,b:Input){
  const pollScope=[...validScope,id,...(inventoryId===null?[]:[inventoryId])];
  if((b.op==="poll"||b.op==="telemetry")&&!await collectionPermitted(db,identities))return unavailable(409,"Collection is paused for this ISP or device.");
  if(b.op==="poll"){
+ if(d.device_category==="OLT"){
+   const {enterPoll,CircuitOpen}=await import("../../src/core/circuitBreaker");
+   try{await enterPoll(db,t,"olt",id)}catch(e){
+     if(e instanceof CircuitOpen)return unavailable(503,"[CIRCUIT_OPEN]");
+     throw e;
+   }
+ }
  const revisions=await inspectorPolicyRevisions(db,id);
  const leaseValid=pollValid+inspectorRevisionFence;
  const leaseScope=[...pollScope,...revisions.args];
@@ -102,6 +109,10 @@ export async function collector(env:OltEnv,req:Request,b:Input){
  db.prepare("SELECT 1 AS accepted FROM network_olt_operations WHERE tenant_id=? AND device_id=? AND revision=? AND id=? AND lease=? AND operation='probe' AND status=? AND result_text=? AND "+ackValid).bind(t,id,d.revision,b.id,b.lease,b.status,report,...ackScope)
  ]);
  if(results.length!==2||results.some(r=>r.success!==true)||(results[1].results[0] as {accepted?:unknown}|undefined)?.accepted!==1)return unavailable(409,"Operation changed.");
+ if(d.device_category==="OLT"&&results[0].meta?.changes===1){
+   await import("../../src/core/circuitBreaker").then(m=>m.recordPoll(db,t,"olt",id,b.status==="verified"))
+     .catch(()=>console.error("[OLT_SNMP]",new Date().toISOString()));
+ }
  return {accepted:true};
  }
  if(b.op!=="telemetry"||!d.snmp_ro_enabled)return unavailable(403,"Telemetry disabled.");
@@ -164,5 +175,9 @@ export async function collector(env:OltEnv,req:Request,b:Input){
  if(!sql.length)return fail();
  const results=await db.batch(sql);
  if(results.length!==sql.length||results.some((r,i)=>r.success!==true||r.meta?.changes!==expectedChanges[i]))return unavailable(409,"Observation not fully applied.");
+ if(d.device_category==="OLT"&&stamp>Number(d.last_sample??0)){
+   const {reportOptics}=await import("../../src/core/opticalEvents.server");
+   await reportOptics(db,t,id,health?.oper_status!=="offline");
+ }
  return {accepted:true};
 }

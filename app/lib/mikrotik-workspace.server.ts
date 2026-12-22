@@ -136,6 +136,13 @@ export async function discoverRouter(env:AuthEnv & CascadeEnv & CollectorTelemet
   if(!policy.pull||!policy.tabs.includes("discovery")||!(await routerCollection(env.DB,"inventory",id)).discovery)return unavailable(403,"Router discovery is off.");
   if((await routerMaintenance(env.DB,id)).paused)return unavailable(409,"Router maintenance is enabled.");
   const router=await routerFor(env.DB,id,tenant);if(!router)return unavailable(409,"Router unavailable.");
+  const {enterPoll,recordPoll,CircuitOpen}=await import("../../src/core/circuitBreaker");
+  let probe:string;
+  try{probe=await enterPoll(env.DB,tenant,"router",id)}
+  catch(error){
+    if(error instanceof CircuitOpen)return unavailable(503,"[CIRCUIT_OPEN]");
+    throw error;
+  }
   const [routes,previous]=await Promise.all([modesFor(env.DB,id,tenant),env.DB.prepare("SELECT generation FROM mikrotik_sync_snapshots WHERE tenant_id=? AND router_id=?").bind(tenant,id).first<{generation:string}>()]);
   for(const key of orderedPaths(policy,["api","api_ssl","direct_rest","tunnel_rest"])){
     const mode=routes.find(r=>r.mode_key===key);
@@ -174,6 +181,7 @@ export async function discoverRouter(env:AuthEnv & CascadeEnv & CollectorTelemet
       };
       objects=key==="api"||key==="api_ssl"?await withNativeApi(env,id,collect,{mode:key,tenantId:tenant,verifyIdentity:true}):await withRest(env,router,mode!,collect,tenant,{verifyIdentity:true});
     }catch{continue}
+    await recordPoll(env.DB,tenant,"router",id,true,probe);
     const generation=crypto.randomUUID();
     const statements=[env.DB.prepare(`INSERT INTO mikrotik_sync_snapshots(tenant_id,router_id,generation,collected_at,transport)
       SELECT ?,?,?,?,? WHERE EXISTS(SELECT 1 FROM reseller_wallet_installation i JOIN erp_mikrotik_routers r
@@ -223,6 +231,7 @@ export async function discoverRouter(env:AuthEnv & CascadeEnv & CollectorTelemet
     if(!claim.meta.changes)return unavailable(409,"Another discovery finished first. Refresh the inventory.");
     return {count:objects.length,pppoe_count:counts.total,transport:key};
   }
+  await recordPoll(env.DB,tenant,"router",id,false,probe);
   return unavailable(409,"No enabled discovery transport returned a complete inventory.");
 }
 export async function readNeighbors(db:D1Database,tenant:string,id:number,page:number,agent=false) {

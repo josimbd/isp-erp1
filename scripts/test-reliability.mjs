@@ -1,0 +1,166 @@
+import {test} from "node:test"
+import assert from "node:assert/strict"
+import {DatabaseSync} from "node:sqlite"
+import fs from "node:fs"
+import {buildSync} from "esbuild"
+
+// Execute the actual Worker helpers with in-memory D1/KV, no sockets or credentials.
+const bundle=buildSync({stdin:{resolveDir:process.cwd(),contents:
+  ["circuitBreaker","cacheLayer","idempotency","retryQueue","opticalEvents.server"]
+    .map(name=>'export * from "./src/core/'+name+'"').join("\n")},
+  write:false,bundle:true,platform:"node",format:"cjs"})
+const module={exports:{}}
+new Function("module",bundle.outputFiles[0].text)(module)
+const core=module.exports,tenant="owner_standalone"
+const migration=fs.readFileSync("migrations/2026-12-22-worker-reliability.sql","utf8")
+const payment={paymentId:1,invoiceId:12,customerId:42}
+function setup(t){
+  const sql=new DatabaseSync(":memory:")
+  t.after(()=>sql.close())
+  sql.exec(migration)
+  sql.exec(migration)
+  const db={prepare(query){
+    const stmt=sql.prepare(query)
+    let args=[]
+    return {bind(...a){args=a;return this},first:async()=>stmt.get(...args)??null,
+      run:()=>({meta:stmt.run(...args)}),all:async()=>({results:stmt.all(...args)})}
+  },async batch(items){
+    sql.exec("BEGIN")
+    try{const r=items.map(s=>s.run());sql.exec("COMMIT");return r}
+    catch(e){sql.exec("ROLLBACK");throw e}
+  }}
+  const rows=new Map()
+  const env={DB:db,PAYMENT_POLICY_MODE:tenant,CACHE:{
+    get:async k=>rows.get(k),put:async(k,v,opts)=>{assert.equal(opts.expirationTtl,60);rows.set(k,JSON.parse(v))}
+  }}
+  return {db,sql,env,rows}
+}
+test("three consecutive router failures, isolation, 60s, one half-open probe and recovery",async t=>{
+  const {db}=setup(t)
+  const base=Date.now()
+  for(const ok of [false,false,true,false,false])await core.recordPoll(db,tenant,"router",8,ok,"",base)
+  assert.equal(await core.enterPoll(db,tenant,"router",8,base),"")
+  await core.recordPoll(db,tenant,"router",8,false,"",base)
+  await assert.rejects(core.enterPoll(db,tenant,"router",8,base+59999),/CIRCUIT_OPEN/)
+  assert.equal(await core.enterPoll(db,"other","router",8,base),"")
+  assert.equal(await core.enterPoll(db,tenant,"olt",8,base),"")
+  assert.equal(await core.enterPoll(db,tenant,"router",9,base),"")
+  assert.equal((await core.openCircuits(db,tenant))[0].tag,"[CIRCUIT_OPEN]")
+  let called=false
+  await assert.rejects(core.guardedPoll(db,tenant,8,async()=>{called=true}),/CIRCUIT_OPEN/)
+  assert.equal(called,false)
+  const probes=await Promise.allSettled([0,1].map(()=>core.enterPoll(db,tenant,"router",8,base+60000)))
+  assert.equal(probes.filter(r=>r.status==="fulfilled").length,1)
+  await core.recordPoll(db,tenant,"router",8,true,"stale")
+  assert.equal((await core.openCircuits(db,tenant)).length,1)
+  await core.recordPoll(db,tenant,"router",8,true,probes.find(r=>r.status==="fulfilled").value)
+  assert.equal((await core.openCircuits(db,tenant)).length,0)
+  await assert.rejects(core.guardedPoll(db,tenant,9,()=>new Promise(()=>{}),undefined,false,5),/timed out/)
+})
+test("payment receipt and write commit once under race, replay signature and rollback",async t=>{
+  const {db,sql,env}=setup(t)
+  sql.exec("CREATE TABLE ledger(id INTEGER)")
+  const make=(staff,amount)=>core.paymentReceipt(env,staff,5,"tx-01",{amount,method:"cash"})
+  const a=await make(4,50),b=await make(4,50)
+  assert.equal(await a.replay(),null)
+  const receipt={success:true,message:"submitted",receipt_id:"receipt-1"}
+  const commit=g=>db.batch([db.prepare("INSERT INTO ledger VALUES (1)"),g.stamp(receipt)])
+  const result=await Promise.allSettled([commit(a),commit(b)])
+  assert.equal(result.filter(r=>r.status==="fulfilled").length,1)
+  assert.equal(sql.prepare("SELECT COUNT(*) n FROM ledger").get().n,1)
+  assert.deepEqual(await (await b.replay()).json(),receipt)
+  for(const g of [await make(3,50),await make(4,51)])assert.equal((await g.replay()).status,409)
+  const other=await core.paymentReceipt(env,4,5,"tx-02",{amount:12})
+  await assert.rejects(db.batch([other.stamp(receipt),a.stamp(receipt)]))
+  assert.equal(await other.replay(),null)
+})
+test("wallet deduplication requires the original actor, tenant, operation and delta",async t=>{
+  const {db,sql}=setup(t)
+  sql.exec(`CREATE TABLE reseller_wallets(id,tenant_id,enabled);
+    CREATE TABLE reseller_wallet_entries(wallet_id,ref,delta_minor,kind,actor_id);
+    INSERT INTO reseller_wallets VALUES(7,'a',1);
+    INSERT INTO reseller_wallet_entries VALUES(7,'operator:tx1',-200,'debit',15);`)
+  const replay=(t="a",s=15,n=-200)=>core.walletReplay(db,t,7,"tx1",s,"debit",n)
+  assert.equal(await replay(),true)
+  assert.equal(await replay("a",16),false)
+  assert.equal(await replay("a",15,-100),false)
+  assert.equal(await replay("b"),null)
+})
+test("cache only approved aggregates, enforce 45s TTL, fresh tenant generation and scoped bypass",async t=>{
+  const {env,db,rows}=setup(t)
+  const query=async()=>[{month:"2026-12",billed:100,collected:20,due:80}]
+  const read=async(admin=true)=> (await core.dashboardCounters(env,admin))("monthly",query)
+  await read()
+  assert.equal(rows.size,1)
+  const entry=[...rows.values()][0]
+  entry.value[0].due=2
+  assert.equal((await read())[0].due,2)
+  assert.equal((await read(false))[0].due,80)
+  entry.stored-=45000
+  assert.equal((await read())[0].due,80)
+  await core.reportOptics(db,tenant,"olt1",true)
+  await read()
+  assert.equal(rows.size,2)
+  const aggregate=await core.dashboardCounters(env,true)
+  await aggregate("optical",async()=>({sampled:4,weak:0,wallet:123}))
+  for(const key of ["verification","wallet","disconnect","enable","status"])assert.equal(core.countersOnly(key,{id:1}),false)
+  assert.equal(rows.size,2)
+  await core.invalidateSummary(db,"another")
+  await read()
+  assert.equal(rows.size,2)
+})
+function seed(db){
+  return db.batch([db.prepare("INSERT INTO erp_reliability_state(tenant_id,kind,event_key,revision) VALUES('a','summary','test','1')"),
+    core.receiptJobs(db,tenant,payment)])
+}
+test("one attempt + three delayed retries, one-click retry is tenant and ticket fenced",async t=>{
+  const {db}=setup(t)
+  await seed(db)
+  let now=Date.now(),sent=0
+  const attempt=()=>core.runJob(db,tenant,"receipt_sms",payment,async()=>{
+    sent++
+    throw new core.DeliveryIssue(core.smsFailure("Gateway HTTP 429"))
+  },now)
+  for(const delay of [5,10,20,0]){
+    const results=await Promise.allSettled([attempt(),attempt()])
+    assert.equal(results.filter(r=>r.status==="rejected").length,1)
+    if(delay){now+=delay*60000-1;await attempt();now++}
+  }
+  assert.equal(sent,4)
+  const [job]=await core.listJobs(db,tenant)
+  assert.equal(job.status,"failed")
+  assert.equal(job.attempts,4)
+  const retry=ten=>core.retryOnce(db,ten,8,job.id,job.ticket)
+  assert.equal(await retry("other"),false)
+  assert.deepEqual(await Promise.all([retry(tenant),retry(tenant)]),[true,false])
+  await core.runJob(db,tenant,"receipt_sms",payment,async()=>{sent++},now+1)
+  await core.runJob(db,tenant,"receipt_sms",payment,async()=>{sent++},now+1)
+  assert.equal(sent,5)
+})
+test("ambiguous sends and interrupted claims require review, never auto-replay",async t=>{
+  const {db,sql}=setup(t)
+  await seed(db)
+  for(const msg of ["Gateway acceptance unconfirmed","SMS gateway request failed","HTTP 408","HTTP 500"])assert.equal(core.smsFailure(msg),"review")
+  await assert.rejects(core.runJob(db,tenant,"receipt_sms",payment,async()=>{throw Error("private")}))
+  const [job]=await core.listJobs(db,tenant)
+  assert.equal(job.status,"review")
+  assert.equal(await core.retryOnce(db,tenant,1,job.id,job.ticket),false)
+  assert.ok(!JSON.stringify(job).includes("private"))
+  sql.exec("UPDATE failed_jobs SET status='running',due_ms=0 WHERE kind='receipt_sms'")
+  await core.dueReceipts(db,tenant)
+  assert.equal((await core.listJobs(db,tenant))[0].reason,"lease_expired")
+})
+test("monthly SMS operator retry atomically resets only the matching original queue row",async t=>{
+  const {db,sql}=setup(t)
+  sql.exec(`CREATE TABLE invoice_notification_queue(id INTEGER,invoice_id INTEGER,channel,status,attempts,updated_at,next_attempt_at,last_error);
+    INSERT INTO invoice_notification_queue VALUES(7,12,'sms','failed',4,NULL,NULL,NULL),(8,12,'email','failed',4,NULL,NULL,NULL);`)
+  const row={id:7,invoice_id:12}
+  core.invoiceOutcome(db,tenant,row,4,"temporary").run()
+  const [job]=await core.listJobs(db,tenant)
+  const retry=()=>core.retryOnce(db,tenant,2,job.id,job.ticket)
+  assert.equal(await retry(),true)
+  assert.equal(await retry(),false)
+  assert.deepEqual(sql.prepare("SELECT attempts FROM invoice_notification_queue ORDER BY id").all().map(x=>x.attempts),[0,4])
+  core.invoiceOutcome(db,tenant,row,1,null).run()
+  assert.equal(sql.prepare("SELECT status FROM failed_jobs").get().status,"done")
+})

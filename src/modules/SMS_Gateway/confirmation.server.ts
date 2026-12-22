@@ -1,6 +1,7 @@
 import {isSmsModuleEnabled, readSmsTemplateLibrary, renderSmsTemplate, smsMessagingProvider,
   smsVaultLiveAllowed, SMS_GATEWAY_PRESETS, SMS_PENDING_NATIVE_CONTRACT, type SmsGatewayProvider} from "../../../app/lib/sms"
 import {sendSmsViaVault} from "../../../app/lib/sms-vault.server"
+import {DeliveryIssue,smsFailure} from "../../core/retryQueue"
 import type {Events} from "../../core/eventBus"
 
 type Context = {DB:D1Database, SMS_VAULT_LIVE_ENABLED?:string, SMS_VAULT_ROOT_KEY?:string,
@@ -20,7 +21,7 @@ export async function confirmPayment(env:Context, tenant:string, event:Events["B
     .bind(prefix+"*:enabled").all<{key:string}>()).results
   const providers=(Object.keys(SMS_GATEWAY_PRESETS) as SmsGatewayProvider[]).filter(p=>
     !smsMessagingProvider(p) && !SMS_PENDING_NATIVE_CONTRACT[p] && active.some(r=>r.key===prefix+p+":enabled"))
-  if (providers.length!==1 || !env.SMS_VAULT_ROOT_KEY) throw Error("SMS profile selection unavailable")
+  if (providers.length!==1 || !env.SMS_VAULT_ROOT_KEY) throw new DeliveryIssue("failed")
   const approvedEndpoints=JSON.parse(env.SMS_APPROVED_ENDPOINTS_JSON || "{}")
   const provider=providers[0]
   const recipient=await db.prepare(
@@ -38,14 +39,14 @@ export async function confirmPayment(env:Context, tenant:string, event:Events["B
   ).bind(event.customerId,event.paymentId,event.invoiceId).first<Recipient>()
   if (!recipient) return
   const phone=String(recipient.phone||"").replace(/[()\s+-]/g,"")
-  if (!/^(?:88)?01[3-9]\d{8}$/.test(phone)) throw Error("Invalid recipient")
+  if (!/^(?:88)?01[3-9]\d{8}$/.test(phone)) throw new DeliveryIssue("failed")
   const body=template[template.language].replace(/\{\{?\s*([a-zA-Z][a-zA-Z0-9_]*)\s*\}\}?/g,"{{$1}}")
   const variables:Record<string,string|number>={CustomerName:recipient.name,ClientID:recipient.client_code,
     PaidAmount:recipient.amount,ReceiptNo:event.paymentId, Due:recipient.due}
   if (recipient.company) variables.CompanyName=recipient.company
   const {message}=renderSmsTemplate(body,variables)
-  if (!message.trim() || /[{}]/.test(message)) throw Error("Invalid template")
+  if (!message.trim() || /[{}]/.test(message)) throw new DeliveryIssue("failed")
   const result=await sendSmsViaVault({db,tenantId:tenant,rootSecret:env.SMS_VAULT_ROOT_KEY,
     approvedEndpoints,deploymentLiveSetting},provider,phone,message,"receipt:"+tenant+":"+event.paymentId)
-  if (!result.success) throw Error("Receipt unconfirmed")
+  if (!result.success && !result.skipped) throw new DeliveryIssue(smsFailure(result.error))
 }

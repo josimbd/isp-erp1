@@ -4,6 +4,11 @@ import {readFileSync} from "node:fs";
 import {stripTypeScriptTypes} from "node:module";
 import {DatabaseSync} from "node:sqlite";
 import vm from "node:vm";
+import {buildSync} from "esbuild";
+
+const receiptModule={exports:{}};
+const bundle=buildSync({entryPoints:["src/core/idempotency.ts"],write:false,bundle:true,platform:"node",format:"cjs"});
+new Function("module",bundle.outputFiles[0].text)(receiptModule);
 
 const db=new DatabaseSync(":memory:");
 db.exec(`
@@ -32,7 +37,8 @@ function statement(sql,args=[]){
   return {bind:(...values)=>statement(sql,values),first:()=>query.get(...args),all:()=>({results:query.all(...args)}),run:()=>({meta:query.run(...args)})};
 }
 let beforeBatch;
-const env={DB:{prepare:statement,batch:async statements=>{
+db.exec(readFileSync("migrations/2026-12-22-worker-reliability.sql","utf8"));
+const env={PAYMENT_POLICY_MODE:"owner_standalone",DB:{prepare:statement,batch:async statements=>{
   if(beforeBatch){const change=beforeBatch;beforeBatch=undefined;change();}
   db.exec("BEGIN");
   try {const rows=statements.map(s=>s.run());db.exec("COMMIT");return rows;}
@@ -47,7 +53,7 @@ const directorySource=readFileSync("app/lib/payment-staff.server.ts","utf8").rep
 const PAYMENT_STAFF_SCOPE_SQL=vm.runInNewContext(stripTypeScriptTypes(directorySource)+"\nPAYMENT_STAFF_SCOPE_SQL");
 function route(path){
   const source=readFileSync(path,"utf8").replace(/^import .*;\s*$/gm,"").replaceAll("export async function","async function");
-  const context=vm.createContext({Response,Request,crypto,Intl,Date,console,requireLicensedAction:async()=>null,
+  const context=vm.createContext({paymentReceipt:receiptModule.exports.paymentReceipt,Response,Request,crypto,Intl,Date,console,requireLicensedAction:async()=>null,
     normalizeReferencedMonths,STAFF_CUSTOMER_SCOPE_SQL,PAYMENT_STAFF_SCOPE_SQL,getStaffSession:()=>({role:actorRole,staffId}),isSameOrigin:()=>true,hasPermission:(_actor,permission)=>permission!==deniedPermission,getPaymentSettlementScope:(_db,customerId)=>({allowed:customerId!==deniedCustomer})});
   return vm.runInContext(stripTypeScriptTypes(source)+"\naction",context);
 }
@@ -62,7 +68,11 @@ const decide=(id,decision="approve")=>post(approve,2,{payment_ids:[id],decision,
 const state=()=>db.prepare("SELECT status FROM invoices WHERE id=1").get().status;
 const cash=()=>db.prepare("SELECT COALESCE(SUM(amount),0) total FROM finance_ledger_entries").get().total;
 const split=p=>[p.applied,p.advance,p.due];
-assert.deepEqual(split(await pay(300)),[300,0,225]);
+const firstCollection=await pay(300,{event_id:"mobile-receipt-01"});
+assert.deepEqual(split(firstCollection),[300,0,225]);
+assert.deepEqual(await pay(300,{event_id:"mobile-receipt-01"}),firstCollection);
+assert.equal((await pay(301,{event_id:"mobile-receipt-01"})).status,409);
+assert.equal(db.prepare("SELECT COUNT(*) AS n FROM payments").get().n,1);
 assert.equal(state(),"unpaid");
 assert.equal((await decide(1)).success,true);
 assert.equal(state(),"partial");assert.equal(cash(),300);
