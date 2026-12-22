@@ -1,22 +1,2 @@
-name: Auto Sync to Old Repo
-on:
-  push:
-    branches: [ main ]
-
-jobs:
-  sync:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - name: Push to Old Repo
-        run: |
-          if [[ "${{ github.event.head_commit.message }}" == *"[skip-sync]"* ]]; then
-            echo "Skipping sync to prevent loop"
-            exit 0
-          fi
-          git config user.name "GitHub Action Sync"
-          git config user.email "actions@github.com"
-          git remote add target "https://x-access-token:${{ secrets.TARGET_REPO_TOKEN }}@https://github.com"
-          git push target HEAD:main --force
+REPO_URL="https://github.com"
+git remote add target "https://x-access-token:${{ secrets.TARGET_REPO_TOKEN }}@${REPO_URL}"
