@@ -1689,8 +1689,9 @@ async function dispatchInvoiceNotificationQueue(env:Env, limit=25):Promise<void>
     ORDER BY q.id LIMIT ?
   `).bind(smsVaultLiveLocked(deploymentLiveSetting)?0:1,limit).all<InvoiceNoticeRow>();
 
-  const tenant=results.some(row=>row.channel==="sms")?await installationTenant(env):null;
+  const tenant=results.some(row=>row.channel==="sms")?await installationTenant(env).catch(()=>null):null;
   for(const row of results||[]) {
+    if(row.channel==="sms"&&!tenant)continue;
     const claim=await db.prepare(`UPDATE invoice_notification_queue SET status='sending',attempts=attempts+1,updated_at=datetime('now') WHERE id=? AND status=? AND attempts=? AND updated_at=? AND (channel<>'sms' OR EXISTS(SELECT 1 FROM settings WHERE key='sms_module_enabled' AND value='1')) AND ((status IN ('queued','failed') AND (next_attempt_at IS NULL OR next_attempt_at<=datetime('now')) AND attempts<4) OR (status='sending' AND updated_at<datetime('now','-30 minutes')))`)
       .bind(row.id,row.status,row.attempts,row.updated_at).run();
     if(Number(claim.meta?.changes||0)!==1)continue;

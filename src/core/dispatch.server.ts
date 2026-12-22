@@ -64,7 +64,7 @@ export async function dispatchReceipts(env:Context) {
   }
   const delivery=createEventBus(tenant,observe)
   delivery.on("BILLING_PAYMENT_SUCCESS","MIKROTIK_API",p=>
-    runJob(db,tenant,"renewal",p,attempt=>retryEnable(db,p,attempt)))
+    runJob(db,tenant,"renewal",p,(attempt,manual)=>retryEnable(db,p,attempt>1||manual)))
   delivery.on("BILLING_PAYMENT_SUCCESS","SMS_SWITCH",p=>
     runJob(db,tenant,"receipt_sms",p,()=>confirmPayment(env,tenant,p)))
   for(const p of await dueReceipts(db,tenant))await delivery.publish(tenant,"BILLING_PAYMENT_SUCCESS",p)

@@ -26,8 +26,8 @@ export async function followEnable(db:D1Database, payment:Events["BILLING_PAYMEN
 
 // Wake only the existing, authorized version. The normal controller checks
 // router identity, ownership, PPPoE username and current scope before delivery.
-export async function retryEnable(db:D1Database,p:Events["BILLING_PAYMENT_SUCCESS"],attempt:number) {
-  if(attempt>1)await db.prepare(`UPDATE customer_connection_control SET next_retry_at=datetime('now')
+export async function retryEnable(db:D1Database,p:Events["BILLING_PAYMENT_SUCCESS"],wake:boolean) {
+  if(wake)await db.prepare(`UPDATE customer_connection_control SET next_retry_at=datetime('now')
     WHERE customer_id=? AND desired_state='on' AND requested_by_staff_id IS NULL AND sync_state='failed'
     AND EXISTS(SELECT 1 FROM payments p JOIN invoices i ON i.id=p.invoice_id AND i.customer_id=p.customer_id
       JOIN erp_audit_logs a ON a.entity_id=p.transaction_id AND a.action='payment.renewal.queued'

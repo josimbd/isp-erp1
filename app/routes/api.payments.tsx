@@ -1,3 +1,4 @@
+import { paymentReceipt } from "../../src/core/idempotency";
 import { requireLicensedAction } from "../lib/commercial-license.server";
 import { normalizeReferencedMonths } from "../lib/payment-referenced-months";
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
@@ -201,7 +202,6 @@ export async function action({ context, request }: ActionFunctionArgs) {
   const provided = request.headers.get("Idempotency-Key") ?? input.event_id ?? input.request_id ?? input.trx_id;
   const receiptFor=async (owner:number|null)=>{
     if(provided==null)return null;
-    const {paymentReceipt}=await import("../../src/core/idempotency");
     return paymentReceipt(env,session.staffId,owner,typeof provided==="string"?provided:"",input);
   };
   if (!customer) {

@@ -34,16 +34,16 @@ export async function dueReceipts(db:D1Database,tenant:string,now=Date.now()){
 }
 
 export async function runJob(db:D1Database,tenant:string,kind:Task,p:Payment,
-    work:(attempt:number)=>Promise<void>,now=Date.now()){
+    work:(attempt:number,manual:boolean)=>Promise<void>,now=Date.now()){
   const id=kind+":"+p.paymentId,ticket=crypto.randomUUID()
   const claim=await db.prepare(`UPDATE failed_jobs SET status='running',attempts=attempts+1,ticket=?,due_ms=?
     WHERE tenant_id=? AND job_id=? AND kind=? AND payment_id=? AND customer_id=? AND invoice_id=?
-      AND status='queued' AND due_ms<=? AND attempts<4 RETURNING attempts`)
-    .bind(ticket,now+300_000,tenant,id,kind,p.paymentId,p.customerId,p.invoiceId,now).first<{attempts:number}>()
+      AND status='queued' AND due_ms<=? AND attempts<4 RETURNING attempts,requested_by`)
+    .bind(ticket,now+300_000,tenant,id,kind,p.paymentId,p.customerId,p.invoiceId,now).first<{attempts:number,requested_by:number|null}>()
   if(!claim)return
   let status="done",due=now,issue:string|null=null
   try{
-    await work(claim.attempts)
+    await work(claim.attempts,claim.requested_by!==null)
   }catch(error){
     const result=error instanceof DeliveryIssue?error.disposition:kind==="renewal"?"temporary":"review"
     if(result==="temporary"&&claim.attempts<4){
