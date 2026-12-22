@@ -1,3 +1,4 @@
+import {useUiLanguage} from "../lib/use-ui-language";
 import {useEffect,useRef,useState} from "react";
 
 type RouterOption={id:number;name:string};
@@ -23,6 +24,7 @@ function keyList(value:unknown):ApiKey[]{
 
 /** Existing router API permissions control this form; the server rechecks each grant. */
 export function MikrotikSystemApiKeys({routers}:{routers:RouterOption[]}){
+  const {t}=useUiLanguage();
  const [keys,setKeys]=useState<ApiKey[]>([]),[name,setName]=useState("");
  const [selected,setSelected]=useState<number[]>([]),[actions,setActions]=useState<Action[]>(["sync_customer"]);
  const [busy,setBusy]=useState(false),[ready,setReady]=useState(false),[error,setError]=useState("");
@@ -96,30 +98,30 @@ export function MikrotikSystemApiKeys({routers}:{routers:RouterOption[]}){
  }
  const visibleIssued=issued.current;
  return <section data-section-key="mikrotik-system-api-keys" data-menu-key="mikrotik-system-api-keys">
-  <p>Create a key for selected routers and actions. Each request must identify its customer and event; retries keep the same event ID.</p>
-  {error&&<p role="alert">{error}</p>}
-  {visibleIssued&&<section aria-label="New system API key" data-section-key="mikrotik-system-api-issued">
-   <p>Copy this key now. Closing this window clears it.</p>
-   <label>New API key<input name="system_api_issued_key" data-menu-key="mikrotik-system-api-issued-key" type="password" value={visibleIssued.token} readOnly autoComplete="off" spellCheck={false} style={{width:"100%",boxSizing:"border-box"}}/></label>
-   <button name="system-api-copy" data-menu-key="mikrotik-system-api-copy" type="button" disabled={copied||!ready} onClick={()=>void copyKey()}>{copied?"Copied":"Copy API key"}</button>
-   <p>Webhook endpoint: <code>{visibleIssued.endpoint}</code></p>
+  <p>{t("Create a key for selected routers and actions. Each request must identify its customer and event; retries keep the same event ID.")}</p>
+  {error&&<p role="alert">{t(error)}</p>}
+  {visibleIssued&&<section aria-label={t("New system API key")} data-section-key="mikrotik-system-api-issued">
+   <p>{t("Copy this key now. Closing this window clears it.")}</p>
+   <label>{t("New API key")}<input name="system_api_issued_key" data-menu-key="mikrotik-system-api-issued-key" type="password" value={visibleIssued.token} readOnly autoComplete="off" spellCheck={false} style={{width:"100%",boxSizing:"border-box"}}/></label>
+   <button name="system-api-copy" data-menu-key="mikrotik-system-api-copy" type="button" disabled={copied||!ready} onClick={()=>void copyKey()}>{copied?t("Copied"):t("Copy API key")}</button>
+   <p>{t("Webhook endpoint:")} <code>{visibleIssued.endpoint}</code></p>
   </section>}
   <form name="system-api-create-form" data-menu-key="mikrotik-system-api-create" onSubmit={event=>{
    event.preventDefault();const form=new FormData();form.set("action","create");form.set("name",name.trim());
    form.set("router_ids",JSON.stringify(selected));form.set("actions",JSON.stringify(actions));void submit(form);
   }}>
-   <fieldset disabled={busy||!ready}><legend>New scoped API key</legend>
-    <label>Key name<input name="system_api_key_name" data-menu-key="mikrotik-system-api-key-name" value={name} onChange={event=>setName(event.target.value)} maxLength={80} required autoComplete="off"/></label>
-    <fieldset><legend>Allowed routers</legend>{routers.map(router=><label key={router.id}><input name="system_api_router_ids" value={router.id} data-menu-key="mikrotik-system-api-router-scope" type="checkbox" checked={selected.includes(router.id)} onChange={event=>setSelected(event.target.checked?[...selected,router.id]:selected.filter(id=>id!==router.id))}/>{router.name} · Router ID #{router.id}</label>)}</fieldset>
-    <fieldset><legend>Allowed actions</legend>{(Object.keys(actionLabels) as Action[]).map(action=><label key={action}><input name="system_api_actions" value={action} data-menu-key="mikrotik-system-api-action-scope" type="checkbox" checked={actions.includes(action)} onChange={event=>setActions(event.target.checked?[...actions,action]:actions.filter(item=>item!==action))}/>{actionLabels[action]}</label>)}</fieldset>
-    <button name="system-api-create" type="submit" disabled={!name.trim()||!selected.length||!actions.length}>Create API key</button>
+   <fieldset disabled={busy||!ready}><legend>{t("New scoped API key")}</legend>
+    <label>{t("Key name")}<input name="system_api_key_name" data-menu-key="mikrotik-system-api-key-name" value={name} onChange={event=>setName(event.target.value)} maxLength={80} required autoComplete="off"/></label>
+    <fieldset><legend>{t("Allowed routers")}</legend>{routers.map(router=><label key={router.id}><input name="system_api_router_ids" value={router.id} data-menu-key="mikrotik-system-api-router-scope" type="checkbox" checked={selected.includes(router.id)} onChange={event=>setSelected(event.target.checked?[...selected,router.id]:selected.filter(id=>id!==router.id))}/>{router.name} {t("· Router ID #")}{router.id}</label>)}</fieldset>
+    <fieldset><legend>{t("Allowed actions")}</legend>{(Object.keys(actionLabels) as Action[]).map(action=><label key={action}><input name="system_api_actions" value={action} data-menu-key="mikrotik-system-api-action-scope" type="checkbox" checked={actions.includes(action)} onChange={event=>setActions(event.target.checked?[...actions,action]:actions.filter(item=>item!==action))}/>{t(actionLabels[action])}</label>)}</fieldset>
+    <button name="system-api-create" type="submit" disabled={!name.trim()||!selected.length||!actions.length}>{t("Create API key")}</button>
    </fieldset>
   </form>
-  <h3>Saved API keys</h3>
-  {!ready?<p role="status">{error?"System API controls unavailable.":"Loading system API permissions…"}</p>:keys.length?<div className="mk-w-table"><table><thead><tr><th>Name</th><th>Routers</th><th>Actions</th><th>Status</th><th>Last used</th><th>Control</th></tr></thead><tbody>{keys.map(key=><tr key={key.id}>
-   <td>{key.name}</td><td>{key.router_ids?.map(id=>routers.find(router=>router.id===id)?.name??`Router #${id}`).join(", ")||"No authorized scope"}</td>
-   <td>{key.actions?.map(action=>actionLabels[action]).join(", ")||"None"}</td><td>{key.is_active?key.scope_available===false?"Scope unavailable":"Active":"Revoked"}</td><td>{key.last_used_at||"Never used"}</td>
-   <td>{key.is_active===1&&<button name={"system-api-revoke-"+key.id} data-menu-key="mikrotik-system-api-revoke" type="button" disabled={busy||!ready} onClick={()=>{const form=new FormData();form.set("action","revoke");form.set("id",String(key.id));void submit(form)}}>Revoke</button>}</td>
-  </tr>)}</tbody></table></div>:<p>No scoped system API keys.</p>}
+  <h3>{t("Saved API keys")}</h3>
+  {!ready?<p role="status">{error?t("System API controls unavailable."):t("Loading system API permissions…")}</p>:keys.length?<div className="mk-w-table"><table><thead><tr><th>{t("Name")}</th><th>{t("Routers")}</th><th>{t("Actions")}</th><th>{t("Status")}</th><th>{t("Last used")}</th><th>{t("Control")}</th></tr></thead><tbody>{keys.map(key=><tr key={key.id}>
+   <td>{key.name}</td><td>{key.router_ids?.map(id=>routers.find(router=>router.id===id)?.name??`Router #${id}`).join(", ")||t("No authorized scope")}</td>
+   <td>{key.actions?.map(action=>t(actionLabels[action])).join(", ")||t("None")}</td><td>{key.is_active?key.scope_available===false?t("Scope unavailable"):t("Active"):t("Revoked")}</td><td>{key.last_used_at||t("Never used")}</td>
+   <td>{key.is_active===1&&<button name={"system-api-revoke-"+key.id} data-menu-key="mikrotik-system-api-revoke" type="button" disabled={busy||!ready} onClick={()=>{const form=new FormData();form.set("action","revoke");form.set("id",String(key.id));void submit(form)}}>{t("Revoke")}</button>}</td>
+  </tr>)}</tbody></table></div>:<p>{t("No scoped system API keys.")}</p>}
  </section>;
 }

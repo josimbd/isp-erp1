@@ -49,7 +49,7 @@ export function DeviceForm({data,device,family,details,close,saved}:{data:Invent
   function priority(key:Transport,position:number){
     const next=order.filter(k=>k!==key);next.splice(position,0,key);enableOrder(next);
   }
-  return <><fieldset disabled={busy}><legend>Device vendor / type</legend><select aria-label="Device vendor" value={key} onChange={e=>{vendor(e.target.value);setModes([])}}>{choices.map(v=><option key={v.key} value={v.key}>{v.label}</option>)}</select></fieldset>
+  return <><fieldset disabled={busy}><legend>{t("Device vendor / type")}</legend><select aria-label={t("Device vendor")} value={key} onChange={e=>{vendor(e.target.value);setModes([])}}>{choices.map(v=><option key={v.key} value={v.key}>{v.label}</option>)}</select></fieldset>
   {v?.family==="mikrotik"?<MikrotikRouterForm id={device?.id??null} branches={data.branches} pops={data.pops} close={close} saved={saved} visibleModes={v.modes}/>:
   v&&<form onSubmit={async e=>{e.preventDefault();if(busy||!fields)return;const form=new FormData(e.currentTarget);pending(true);fail("");
     const inspect=(e.nativeEvent as SubmitEvent).submitter?.getAttribute("value")==="snmp";
@@ -59,45 +59,46 @@ export function DeviceForm({data,device,family,details,close,saved}:{data:Invent
       ...(shared?{layout:"common",collection,timeout:form.get("timeout")?Number(form.get("timeout")):null}:{}),
       ...(details?{inventory:{vendor:String(form.get("vendor")||v.label),model:String(form.get("model")||""),serial_number:String(form.get("serial_number")||""),
         management_host:String(form.get("management_host")||""),management_port:Number(form.get("management_port"))||null,pon_port_count:Number(form.get("pon_port_count"))||0,notes:String(form.get("notes")||"")}}:{})})});if(inspect&&result?.id){window.location.assign("/network/olt-switch?edit=snmp&device=inventory%3A"+result.id);return}saved()}catch(err){fail(err instanceof Error?err.message:"Save failed.")}finally{pending(false)}
-  }}><fieldset disabled={busy}><legend>Device &amp; location</legend><label>Device name<input name="name" required maxLength={128} defaultValue={device?.name}/></label>
-    <label>Role<select name="role" defaultValue={device&&data.roles.includes(device.role)?device.role:v.family==="olt"?"OLT":"Core"}>{data.roles.map(r=><option key={r}>{r}</option>)}</select></label>
+  }}><fieldset disabled={busy}><legend>{t("Device & location")}</legend><label>{t("Device name")}<input name="name" required maxLength={128} defaultValue={device?.name}/></label>
+    <label>{t("Role")}<select name="role" defaultValue={device&&data.roles.includes(device.role)?device.role:v.family==="olt"?"OLT":"Core"}>{data.roles.map(r=><option key={r} value={r}>{t(r)}</option>)}</select></label>
     <NetworkLocationFields branches={data.branches} pops={data.pops} initial={device??undefined} allowUnassigned/></fieldset>
-    {details&&<fieldset disabled={busy}><legend>Device details</legend>
-      {([["vendor","Vendor / Brand",80],["model","Model",100],["serial_number","Serial number",100],["management_host","Management host",253],["notes","Notes",500]] as const).map(([key,label,max])=><label key={key}>{label}<input name={key} maxLength={max} defaultValue={details[key]??""}/></label>)}
-      <label>Management port<input name="management_port" type="number" min={1} max={65535} defaultValue={details.management_port??""}/></label>
-      {v.family==="olt"&&<label>PON port count<input name="pon_port_count" type="number" min={0} max={512} defaultValue={details.pon_port_count??0}/></label>}
+    {details&&<fieldset disabled={busy}><legend>{t("Device details")}</legend>
+      {([["vendor","Vendor / Brand",80],["model","Model",100],["serial_number","Serial number",100],["management_host","Management host",253],["notes","Notes",500]] as const).map(([key,label,max])=><label key={key}>{t(label)}<input name={key} maxLength={max} defaultValue={details[key]??""}/></label>)}
+      <label>{t("Management port")}<input name="management_port" type="number" min={1} max={65535} defaultValue={details.management_port??""}/></label>
+      {v.family==="olt"&&<label>{t("PON port count")}<input name="pon_port_count" type="number" min={0} max={512} defaultValue={details.pon_port_count??0}/></label>}
     </fieldset>}
     {shared&&<MonitoringFields title="Monitoring for this device" policy={collection} change={setCollection} disabled={busy}/>}
-    {shared?<fieldset disabled={busy}><legend>Connection modes &amp; failover</legend>
-      <p>Each mode requires a compatible device and assigned collector.</p>
-      <button type="button" disabled={!commonDriver(v,"outbound_agent",data.disabled)} onClick={()=>enableOrder(["outbound_agent"])}>Agent only / Behind NAT</button>
-      <button type="button" onClick={()=>enableOrder(commonModes.filter(k=>!!commonDriver(v,k,data.disabled)))}>{commonModes.every(k=>commonDriver(v,k,data.disabled))?"Enable all six":"Enable available modes"}</button>
+    {shared?<fieldset disabled={busy}><legend>{t("Connection modes & failover")}</legend>
+      <p>{t("Each mode requires a compatible device and assigned collector.")}</p>
+      <button type="button" disabled={!commonDriver(v,"outbound_agent",data.disabled)} onClick={()=>enableOrder(["outbound_agent"])}>{t("Agent only / Behind NAT")}</button>
+      <button type="button" onClick={()=>enableOrder(commonModes.filter(k=>!!commonDriver(v,k,data.disabled)))}>{commonModes.every(k=>commonDriver(v,k,data.disabled))?t("Enable all six"):t("Enable available modes")}</button>
       {[...order,...commonModes.filter(k=>!order.includes(k))].map(k=><div className="mk-w-policy" key={k}><label>
-        <input type="checkbox" disabled={!commonDriver(v,k,data.disabled)&&!order.includes(k)} checked={order.includes(k)} onChange={e=>enableOrder(e.target.checked?[...order,k]:order.filter(m=>m!==k))}/>{transports[k]}</label>
-        {order.includes(k)&&<label>Priority<select aria-label={transports[k]+" priority"} value={order.indexOf(k)} onChange={e=>priority(k,Number(e.target.value))}>{order.map((m,i)=><option key={m} value={i}>{i+1}</option>)}</select></label>}</div>)}
-      {order.length>0&&<label>Primary failover mode<select value={order[0]} onChange={e=>priority(e.target.value as Transport,0)}>{order.map(k=><option key={k} value={k}>{transports[k]}</option>)}</select></label>}
-    </fieldset>:<fieldset disabled={busy}><legend>Connection modes &amp; priority failover</legend>
-    {v.modes.map(k=>{const index=modes.findIndex(m=>m.key===k);return <div key={k} className="mk-w-policy"><label><input type="checkbox" checked={index>=0} onChange={e=>setModes(e.target.checked?[...modes,{key:k,enabled:true,host:"",port:"",username:"",secret:"",verify:true}]:modes.filter(m=>m.key!==k))}/>{deviceModes[k]}</label>
-    {index>=0&&<label>Priority<select value={index} onChange={e=>move(k,Number(e.target.value))}>{modes.map((m,n)=><option value={n} key={m.key}>{n+1}</option>)}</select></label>}</div>})}</fieldset>}
-    {shown.filter(m=>m.key!=="heartbeat"&&m.key!=="outbound_agent").map(m=><fieldset key={m.key} disabled={busy}><legend>{deviceModes[(shared&&connectionMode(m.key))||m.key]}</legend>
-       <label>Host IP / domain<input value={m.host} required onChange={e=>change(m.key,{host:e.target.value})}/></label>
-       <label>Port<input type="number" min={1} max={65535} required value={m.port} onChange={e=>change(m.key,{port:e.target.value})}/></label>
-       {!["snmp2","snmp","tunnel","tunnel_rest"].includes(m.key)&&<label>Username<input autoComplete="off" value={m.username} onChange={e=>change(m.key,{username:e.target.value})}/></label>}
-       <label>{["snmp","snmp2"].includes(m.key)?"Read-only community":m.key==="ssh_tunnel"?"SSH private key":m.key==="radius"?"Shared secret":"Credential"}<input type="password" autoComplete="new-password" aria-label={deviceModes[m.key]+" credential"} value={m.secret??""} placeholder={m.hasSecret?"Saved credential":undefined} required={!m.hasSecret&&!["tunnel","tunnel_rest"].includes(m.key)} onChange={e=>change(m.key,{secret:e.target.value})}/></label>
-       {m.key==="snmp3"&&<label>Security profile<input value={m.profile??""} onChange={e=>change(m.key,{profile:e.target.value})}/></label>}
-       {["olt_web","restconf","direct_rest","api_ssl","tunnel_rest"].includes(m.key)&&<label><input type="checkbox" checked={m.verify} required onChange={e=>change(m.key,{verify:e.target.checked})}/>Verify TLS certificate</label>}</fieldset>)}
-    <fieldset disabled={busy}><legend>Bi-directional sync</legend><label>Sync direction<select name="direction" defaultValue={device?.direction??(details?"off":"both")}><option value="both">Both directions</option><option value="pull">Device → ERP</option><option value="push">ERP → Device</option><option value="off">Paused</option></select></label>
-    <label>Polling interval (seconds)<input name="interval" type="number" min="1" required defaultValue={device?.interval??(details?60:"")}/></label>
-    {shared&&<label>Connection timeout (seconds)<input name="timeout" type="number" min="1" max="300" defaultValue={device?.timeout??""}/></label>}
-    <label>Retry limit<input name="retries" type="number" min="0" required defaultValue={device?.retries??(details?0:"")}/></label></fieldset>
-    {shared&&device&&<a href={"/network/olt-switch?edit=snmp&device=inventory%3A"+device.id}>SNMP polling settings &amp; live test</a>}{fields&&<DynamicCustomFields key={studioUrl} view={fields}/>}
+        <input type="checkbox" disabled={!commonDriver(v,k,data.disabled)&&!order.includes(k)} checked={order.includes(k)} onChange={e=>enableOrder(e.target.checked?[...order,k]:order.filter(m=>m!==k))}/>{t(transports[k])}</label>
+        {order.includes(k)&&<label>{t("Priority")}<select aria-label={t(transports[k])+" "+t("priority")} value={order.indexOf(k)} onChange={e=>priority(k,Number(e.target.value))}>{order.map((m,i)=><option key={m} value={i}>{i+1}</option>)}</select></label>}</div>)}
+      {order.length>0&&<label>{t("Primary failover mode")}<select value={order[0]} onChange={e=>priority(e.target.value as Transport,0)}>{order.map(k=><option key={k} value={k}>{t(transports[k])}</option>)}</select></label>}
+    </fieldset>:<fieldset disabled={busy}><legend>{t("Connection modes & priority failover")}</legend>
+    {v.modes.map(k=>{const index=modes.findIndex(m=>m.key===k);return <div key={k} className="mk-w-policy"><label><input type="checkbox" checked={index>=0} onChange={e=>setModes(e.target.checked?[...modes,{key:k,enabled:true,host:"",port:"",username:"",secret:"",verify:true}]:modes.filter(m=>m.key!==k))}/>{t(deviceModes[k])}</label>
+    {index>=0&&<label>{t("Priority")}<select value={index} onChange={e=>move(k,Number(e.target.value))}>{modes.map((m,n)=><option value={n} key={m.key}>{n+1}</option>)}</select></label>}</div>})}</fieldset>}
+    {shown.filter(m=>m.key!=="heartbeat"&&m.key!=="outbound_agent").map(m=><fieldset key={m.key} disabled={busy}><legend>{t(deviceModes[(shared&&connectionMode(m.key))||m.key])}</legend>
+       <label>{t("Host IP / domain")}<input value={m.host} required onChange={e=>change(m.key,{host:e.target.value})}/></label>
+       <label>{t("Port")}<input type="number" min={1} max={65535} required value={m.port} onChange={e=>change(m.key,{port:e.target.value})}/></label>
+       {!["snmp2","snmp","tunnel","tunnel_rest"].includes(m.key)&&<label>{t("Username")}<input autoComplete="off" value={m.username} onChange={e=>change(m.key,{username:e.target.value})}/></label>}
+       <label>{["snmp","snmp2"].includes(m.key)?t("Read-only community"):m.key==="ssh_tunnel"?t("SSH private key"):m.key==="radius"?t("Shared secret"):t("Credential")}<input type="password" autoComplete="new-password" aria-label={t(deviceModes[m.key])+" "+t("credential")} value={m.secret??""} placeholder={m.hasSecret?t("Saved credential"):undefined} required={!m.hasSecret&&!["tunnel","tunnel_rest"].includes(m.key)} onChange={e=>change(m.key,{secret:e.target.value})}/></label>
+       {m.key==="snmp3"&&<label>{t("Security profile")}<input value={m.profile??""} onChange={e=>change(m.key,{profile:e.target.value})}/></label>}
+       {["olt_web","restconf","direct_rest","api_ssl","tunnel_rest"].includes(m.key)&&<label><input type="checkbox" checked={m.verify} required onChange={e=>change(m.key,{verify:e.target.checked})}/>{t("Verify TLS certificate")}</label>}</fieldset>)}
+    <fieldset disabled={busy}><legend>{t("Bi-directional sync")}</legend><label>{t("Sync direction")}<select name="direction" defaultValue={device?.direction??(details?"off":"both")}><option value="both">{t("Both directions")}</option><option value="pull">{t("Device → ERP")}</option><option value="push">{t("ERP → Device")}</option><option value="off">{t("Paused")}</option></select></label>
+    <label>{t("Polling interval (seconds)")}<input name="interval" type="number" min="1" required defaultValue={device?.interval??(details?60:"")}/></label>
+    {shared&&<label>{t("Connection timeout (seconds)")}<input name="timeout" type="number" min="1" max="300" defaultValue={device?.timeout??""}/></label>}
+    <label>{t("Retry limit")}<input name="retries" type="number" min="0" required defaultValue={device?.retries??(details?0:"")}/></label></fieldset>
+    {shared&&device&&<a href={"/network/olt-switch?edit=snmp&device=inventory%3A"+device.id}>{t("SNMP polling settings & live test")}</a>}{fields&&<DynamicCustomFields key={studioUrl} view={fields}/>}
     {studio?.url===studioUrl&&!fields&&<p role="alert">{t("studio.loadError")}</p>}
-    {error&&<p role="alert">{t(error)}</p>}<footer><button type="button" disabled={busy} onClick={close}>Cancel</button><button disabled={busy||!fields||(!details&&!shown.length&&!device?.modes.some(m=>shared&&!connectionMode(m.key)))}>Save Device</button>{shared&&!device&&<button type="submit" value="snmp" disabled={busy||!fields}>Save and configure SNMP polling</button>}</footer></form>}</>;
+    {error&&<p role="alert">{t(error)}</p>}<footer><button type="button" disabled={busy} onClick={close}>{t("Cancel")}</button><button disabled={busy||!fields||(!details&&!shown.length&&!device?.modes.some(m=>shared&&!connectionMode(m.key)))}>{t("Save Device")}</button>{shared&&!device&&<button type="submit" value="snmp" disabled={busy||!fields}>{t("Save and configure SNMP polling")}</button>}</footer></form>}</>;
 }
 
 
 // Open the shared editor only for the requested family and the authorized physical device.
 export function InventoryDeviceForm({family,id,details,close,saved}:{family:DeviceFamily;id:number|null;details:DeviceDetails;close:()=>void;saved:()=>void}){
+  const {t}=useUiLanguage();
  const [data,setData]=useState<Inventory|null>(null),[error,fail]=useState("");
  useEffect(()=>{
    const controller=new AbortController();
@@ -106,8 +107,8 @@ export function InventoryDeviceForm({family,id,details,close,saved}:{family:Devi
      .catch(err=>{if(!controller.signal.aborted)fail(err instanceof Error?err.message:"Unable to load device settings.")});
    return ()=>controller.abort();
  },[family,id]);
- if(!data)return <p role={error?"alert":"status"}>{error||"Loading device settings…"}</p>;
+ if(!data)return <p role={error?"alert":"status"}>{error||t("Loading device settings…")}</p>;
  const device=data.devices.find(d=>d.family===family&&d.id===id)??null;
- if(id!==null?!device?.canEdit:!data.canAdd.includes(family))return <p role="alert">Device settings unavailable.</p>;
+ if(id!==null?!device?.canEdit:!data.canAdd.includes(family))return <p role="alert">{t("Device settings unavailable.")}</p>;
  return <DeviceForm data={data} device={device} family={family} details={details} close={close} saved={saved}/>;
 }
