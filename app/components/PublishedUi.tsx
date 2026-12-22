@@ -1,4 +1,4 @@
-import {groupSidebar} from "../../src/config/sidebarMenuConfig";
+import {bandwidthSidebarMenus,groupSidebar} from "../../src/config/sidebarMenuConfig";
 import {ModuleHealth} from "./ModuleHealth";
 import {Link,NavLink, useLocation} from "react-router";
 import {canonicalRoute,isRetiredSidebarRoute} from "../lib/sidebar-menu";
@@ -58,6 +58,26 @@ export function PublishedMenu({items,lang,activeRouteKey,directory}:{items:UiNav
    if(!href)return [];
    const active=containsCurrent(n);
    return [<Link key={n.key} data-menu-key={n.key} data-network-section={n.key} className={active?"active":undefined} aria-current={active?"page":undefined} to={href}><span className="j-nav-icon" aria-hidden="true">{iconText[n.icon]||"◦"}</span>{n.label[lang]||n.label.en}</Link>];
+ }
+ // Both Bandwidth workspaces render only after their existing menu node was
+ // authorized by the staff projection (including all saved ancestor OFFs).
+ // The legacy combined folder carries the Buy route and contains the Sale
+ // route. Expose them as two separate groups without granting a hidden child.
+ const bw=bandwidthSidebarMenus.find(menu=>menu.routeKey===n.routeKey);
+ if(bw){
+   const active=current===bw.routeKey;
+   const selected=new URLSearchParams(location.search).get("tab") || bw.panels[0].tab;
+   const original=n.label[lang]||n.label.en;
+   const name=n.label.en==="Bandwidth Management"||n.label.en===bw.en ? bw[lang] : original;
+   const promoted=n.children.filter(child=>child.routeKey==="modules-bandwidth-sale"&&bw.routeKey==="modules-bandwidth-buy");
+   const nested=n.children.filter(child=>!promoted.includes(child)).flatMap(render);
+   return [<details key={n.key} className="j-nav-parent" open={active}>
+     <summary data-menu-key={n.key}><span className="j-nav-icon" aria-hidden="true">{iconText[n.icon]||"◦"}</span>{name}</summary>
+     <div className="j-subnav">
+       {bw.panels.map(panel=><Link key={panel.tab} data-bw-tab={panel.tab} className={active&&selected===panel.tab?"active":undefined} aria-current={active&&selected===panel.tab?"page":undefined} to={bw.path+"?tab="+panel.tab}>{panel[lang]}</Link>)}
+       {nested}
+     </div>
+   </details>,...promoted.flatMap(render)];
  }
  const children=n.children.flatMap(render);
  if(directory&&n.key==="section.billing.settings"&&directory.payments&&includes(items,"payments"))
@@ -132,4 +152,5 @@ export function PublishedRules({ui,path}:{ui:StaffUi;path:string}){
  rules.push('@media(max-width:950px){'+sel+'{grid-column:span '+w.columns.tablet+'}}@media(max-width:650px){'+sel+'{grid-column:span '+w.columns.mobile+'}}');}
  return <style>{rules.join("\n")}</style>;
 }
+
 

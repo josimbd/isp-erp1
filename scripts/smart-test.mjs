@@ -13,6 +13,7 @@ export const suites={
   Auth:["test-session-location-guard.mjs","test-native-staff-passkey.mjs"],
   Client_POP:["test-pop-authorization.mjs","test-client-roster-ui.cjs"],
   Attendance:["test-hrm-punch-state.mjs","test-shared-browser-kiosk.mjs"],
+  Bandwidth:["test-bandwidth-money.mjs","test-bandwidth-buy.mjs","test-bandwidth-sale.mjs","test-oracle-release-migrations.py","test-oracle-auto-deploy.py"],
   shared:["test-qa-fixture-preflight.mjs","test-module-events.mjs","test-smart-test.mjs","test-preflight-contracts.mjs","test-preflight-policy.mjs","test-reliability.mjs"],
 }
 export function select(paths,main=false){
@@ -21,7 +22,8 @@ export function select(paths,main=false){
   for(const p of paths){
     if(/^(?:src\/core\/|workers\/app\.ts$|app\/routes\.ts$|\.github\/workflows\/|scripts\/(?:preflight|qa-fixture|module-boundaries|smart-test|dead-code)|(?:.*\/)?(?:package(?:-lock)?\.json|tsconfig(?:\.[^/]+)?\.json|wrangler\.jsonc?|schema\.sql)$)|(?:^|\/)migrations?\/|\.sql$/i.test(p)){
       heavy=true
-    }else if(/\.(css|scss|sass|less)$|(?:^|\/)(?:[^/]*sidebar[^/]*|PublishedUi|root|ui-catalog|ui-settings\.server|master-settings-menu)\.[tj]sx?$/i.test(p))groups.add("ui")
+    }else if(/(?:^|\/)(?:test-)?bandwidth[._-]/i.test(p))groups.add("Bandwidth")
+    else if(/\.(css|scss|sass|less)$|(?:^|\/)(?:[^/]*sidebar[^/]*|PublishedUi|root|ui-catalog|ui-settings\.server|master-settings-menu)\.[tj]sx?$/i.test(p))groups.add("ui")
     else if(domain(p))groups.add(domain(p))
     else if(/^(?:app|src)\/(?:components|ui|styles)\/|\.tsx$/.test(p))groups.add("ui")
     else if(!/^(?:docs\/|.*\.md$)/.test(p))groups.add("shared")

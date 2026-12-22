@@ -17,13 +17,14 @@ sha = "a" * 40
 STUDIO_MASTER = "0102_zero_code_master_studio.sql"
 STUDIO_INSPECTOR = "2026-12-13-zero-code-page-inspector.sql"
 THROUGH_STUDIO = release.planner.RELEASE[:release.planner.RELEASE.index(STUDIO_INSPECTOR)+1]
+THROUGH_RELIABILITY = release.planner.RELEASE[:release.planner.RELEASE.index(release.planner.RELIABILITY)+1]
 
 
 class Database:
     def __init__(self):
         self.cx = sqlite3.connect(":memory:")
         self.cx.execute("PRAGMA foreign_keys=ON")
-        for name in ("staff", "pops", "customers", "invoices", "payments", "branches", "erp_mikrotik_routers",
+        for name in ("staff", "customers", "invoices", "payments", "erp_mikrotik_routers",
                      "mikrotik_agent_commands", "network_devices", "nms_splitters", "nms_olt_onus", "payment_merchant_accounts"):
             self.cx.execute(f"CREATE TABLE {name}(id INTEGER PRIMARY KEY)")
         for name in ("network_router_ping_samples", "network_traffic_samples", "network_router_link_events", "network_accounting_events"):
@@ -36,7 +37,29 @@ class Database:
         self.cx.execute("CREATE TABLE d1_migrations(id INTEGER PRIMARY KEY, name TEXT UNIQUE)")
         nms=(release.scripts.parent/"migrations/0144_nms_runtime_schema.sql").read_text()
         self.cx.executescript(nms[nms.index("CREATE TABLE IF NOT EXISTS nms_alert_rules"):nms.index("CREATE TABLE IF NOT EXISTS nms_audit_logs")])
-        self.cx.execute("INSERT INTO staff VALUES(1)")
+        # Keep the historical fixture lightweight, but exercise the actual canonical
+        # finance tables, journal views and posting triggers required by BW.
+        self.cx.executescript("""
+            ALTER TABLE staff ADD COLUMN name TEXT NOT NULL DEFAULT 'Fixture Staff';
+            ALTER TABLE staff ADD COLUMN role TEXT NOT NULL DEFAULT 'admin';
+            ALTER TABLE staff ADD COLUMN is_active INTEGER NOT NULL DEFAULT 1;
+            CREATE TABLE roles(id INTEGER PRIMARY KEY,role_key TEXT UNIQUE);
+            CREATE TABLE permissions(id INTEGER PRIMARY KEY,permission_key TEXT UNIQUE,module TEXT,action TEXT,description TEXT);
+            CREATE TABLE role_permissions(role_id INTEGER,permission_id INTEGER,allowed INTEGER,PRIMARY KEY(role_id,permission_id));
+            CREATE TABLE payment_transfer_requests(id INTEGER PRIMARY KEY,status TEXT,approved_by INTEGER,requested_by INTEGER,created_at TEXT);
+            CREATE TABLE erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,after_json);
+        """)
+        schema=(release.planner.MIGRATIONS.parent/"schema.sql").read_text(encoding="utf-8")
+        for table in ("bw_providers","bw_resellers"):
+            self.cx.execute(next(line for line in schema.splitlines() if line.startswith("CREATE TABLE IF NOT EXISTS "+table+" (")))
+        pop_source=(release.planner.MIGRATIONS/"0008_pop_module.sql").read_text(encoding="utf-8")
+        self.cx.executescript(pop_source[:pop_source.index("CREATE TABLE IF NOT EXISTS pop_tariffs")])
+        self.cx.execute("ALTER TABLE pops ADD COLUMN archived_at TEXT")
+        for filename in ("0013_finance_ledger_delete_approvals.sql","0015_branch_pop_scope.sql","0016_branch_pop_finance_ownership.sql",
+                         "2026-12-02-direct-pop-scopes.sql",
+                         "2026-11-30-accounting-journal.sql","2026-12-04-accounting-immutable-corrections.sql"):
+            self.cx.executescript((release.planner.MIGRATIONS/filename).read_text(encoding="utf-8"))
+        self.cx.execute("INSERT INTO staff(id) VALUES(1)")
         self.cx.execute("INSERT INTO customers(id) VALUES(37)")
         self.cx.execute("ALTER TABLE erp_mikrotik_routers ADD COLUMN updated_at TEXT")
         self.cx.execute("INSERT INTO erp_mikrotik_routers(id,updated_at) VALUES(5,'2026-12-01 10:15:30')")
@@ -208,11 +231,11 @@ class MigrationTest(unittest.TestCase):
         self.assertEqual(self.db.execute("SELECT * FROM customers").fetchall(),before)
         self.assertEqual(self.db.execute("SELECT count(*) FROM bkash_v2_erp_test_control").fetchone(),(0,))
         self.assertEqual(self.db.execute("SELECT count(*) FROM sqlite_schema WHERE name='bkash_v2_stage_control'").fetchone(),(0,))
-        self.assertEqual(release.planner.RELEASE[-4:],(*release.planner.BKASH_V2,release.planner.PAYMENT_SUITE,"2026-12-22-worker-reliability.sql"))
+        self.assertEqual(THROUGH_RELIABILITY[-4:],(*release.planner.BKASH_V2,release.planner.PAYMENT_SUITE,"2026-12-22-worker-reliability.sql"))
         self.assertFalse(self.db.execute("PRAGMA foreign_key_check").fetchall())
 
     def test_reliability_upgrade_is_additive_and_keeps_receipts(self):
-        with patch.object(release.planner,"RELEASE",release.planner.RELEASE[:-1]):
+        with patch.object(release.planner,"RELEASE",THROUGH_RELIABILITY[:-1]):
             self.run_release()
         before=self.db.execute("SELECT * FROM customers").fetchall()
         self.run_release()
@@ -222,6 +245,35 @@ class MigrationTest(unittest.TestCase):
         self.assertEqual(self.db.execute("SELECT revision FROM erp_reliability_state WHERE event_key='tx1'").fetchone(),("once",))
         self.assertEqual(self.db.execute("SELECT * FROM customers").fetchall(),before)
         self.assertEqual(self.db.batches,2)
+
+    def test_bandwidth_upgrade_is_additive_replayable_and_preserves_existing_finance(self):
+        self.assertEqual(release.planner.RELEASE[-2:],release.planner.BANDWIDTH)
+        with patch.object(release.planner,"RELEASE",THROUGH_RELIABILITY):
+            self.run_release()
+        self.db.execute("INSERT INTO bw_providers(name,bandwidth_mbps,cost_per_mbps,monthly_cost) VALUES('Fixture Provider',10,100,1000)")
+        self.db.execute("INSERT INTO finance_accounts(account_name) VALUES('Existing Cash')")
+        self.db.cx.commit()
+        preserved=("bw_providers","finance_accounts","finance_ledger_entries","accounting_vouchers","customers")
+        before={table:self.db.execute("SELECT * FROM "+table).fetchall() for table in preserved}
+        plan=release.planner.plan_statements(self.db)
+        self.assertTrue(plan)
+        self.backup.reset_mock()
+        self.run_release()
+        self.backup.assert_called_once_with(self.db,self.state,self.state,sha,plan)
+        self.run_release()
+        self.assertEqual(self.db.batches,2)
+        self.assertEqual(release.planner.plan_statements(self.db),[])
+        self.assertFalse(self.db.execute("PRAGMA foreign_key_check").fetchall())
+        self.assertEqual(self.db.execute("PRAGMA integrity_check").fetchall(),[("ok",)])
+        for table,rows in before.items():
+            self.assertEqual(self.db.execute("SELECT * FROM "+table).fetchall(),rows,table)
+
+    def test_bandwidth_missing_canonical_journal_holds_before_backup(self):
+        self.db.execute("DROP VIEW accounting_journal_documents")
+        with self.assertRaisesRegex(ValueError,"migration prerequisite: accounting_journal_documents"):
+            self.run_release()
+        self.backup.assert_not_called()
+        self.assertEqual(self.db.batches,0)
 
     def test_backup_failure(self):
         self.backup.side_effect = ValueError("backup failed")
@@ -473,6 +525,8 @@ class MigrationTest(unittest.TestCase):
 
     def test_reviewed_hashes_and_unreviewed_filename(self):
         expected={
+            "2026-12-22-bandwidth-buy.sql":"ecbfb81d3e63c514dbd4b1fe68d9eed3f029adf19bd2eb0f3f2ca05a22c88293",
+            "2026-12-22-bandwidth-sale.sql":"a6299f2a24da1a936a1443e8db3163ca3774c471f53944435854972f5d36f67b",
             "2026-12-20-bkash-tokenized-v2.sql":"e3e8b55bf70b8230c56785a93b8c66988e8f4d4e94f6667cf151f68dd3147276",
             "2026-12-20-bkash-v2-credential-controls.sql":"4003806b7ec7336e624be3fb0c1008bd146f5152ceec6b6177ca433ab7000b29",
             "2026-12-22-worker-reliability.sql":"3885174be1d0506119c6e0d164f17aef203ef9a0595dd221a71520d46a86dd7a",

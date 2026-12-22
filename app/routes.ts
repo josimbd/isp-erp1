@@ -191,6 +191,8 @@ export default [
   route("modules/hrm-staff", "routes/hrm-staff.tsx"),
   route("api/mikrotik/collection","routes/api.mikrotik.collection.ts"),
   route("modules/mikrotik/telemetry/:section", "routes/modules-mikrotik-telemetry.tsx"),
+  route("modules/bandwidth-buy", "routes/bandwidth-buy.tsx"),
+  route("modules/bandwidth-sale", "routes/bandwidth-sale.tsx"),
   route("modules/:module", "routes/module-placeholder.tsx"),
   route("billing/lookup","routes/public-billing-lookup.tsx"),
   route("settings/expired-access","routes/settings.expired-access.tsx"),
@@ -321,5 +323,6 @@ export default [
   route("api/zones", "routes/api.zones.tsx"),
   route("*", "routes/$.tsx"),
 ] satisfies RouteConfig;
+
 
 
