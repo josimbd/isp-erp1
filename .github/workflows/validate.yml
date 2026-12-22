@@ -100,6 +100,8 @@ jobs:
       - name: Verify BTRC accounting log source and stale-data diagnostics
         run: node scripts/test-btrc-accounting-source-status.mjs
 
+      - name: Verify built-in BN/EN and external translator guard
+        run: node scripts/test-built-in-language.cjs
       - name: Verify TypeScript as part of ERP Build
         run: npm run typecheck
       - name: Build application

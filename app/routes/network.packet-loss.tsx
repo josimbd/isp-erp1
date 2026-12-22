@@ -1,4 +1,5 @@
 import { UiText } from "../components/UiText";
+import {useUiLanguage} from "../lib/use-ui-language";
 import {formatPingTimestamp} from "../lib/ping-timestamp";
 import {normalizePingTargetAddress} from "../lib/network-ping-target-address";
 import {useEffect,useState} from "react";
@@ -12,6 +13,7 @@ type SavedSite={id:number;name:string;address:string;target_key:string;sync_stat
 type HourSlot={hour:number;samples:number;loss_events:number;average_loss:number;peak_loss:number};
 type MetadataCoverage={records:number;source_ips:number;gateway_ips:number;destination_ips:number;wan_interfaces:number};
 export default function PacketLossReport(){
+ const {t}=useUiLanguage();
  const [searchParams,setSearchParams]=useSearchParams();
  const router=searchParams.get("router_id")||"";
  const [routers,setRouters]=useState<{id:number;name:string}[]>([]);
@@ -142,7 +144,7 @@ useEffect(()=>{let active=true;setLoading(true);setRows([]);setSummary([]);setHo
   {canExportHistory&&rows.length>0&&["csv","json"].map(format=><a key={format} href={historyExport(format)}><UiText value={format==="csv"?"Export current page CSV":"Export current page JSON"} /></a>)}
   <button onClick={exportPdf} disabled={!rows.length}><UiText value={"Export current page PDF"} /></button>
  </div>
- {!showAdd&&siteSaveError&&siteMessage?<p role="alert" style={{padding:12,border:"1px solid #fecaca",borderRadius:9,color:"#991b1b",background:"#fff7f7"}}>{siteMessage} <button type="button" onClick={()=>void loadSites()} style={{marginLeft:10,padding:"5px 10px",border:"1px solid #fca5a5",borderRadius:6}}>Retry loading sites</button></p>:null}
+ {!showAdd&&siteSaveError&&siteMessage?<p role="alert" style={{padding:12,border:"1px solid #fecaca",borderRadius:9,color:"#991b1b",background:"#fff7f7"}}>{siteMessage} <button type="button" onClick={()=>void loadSites()} style={{marginLeft:10,padding:"5px 10px",border:"1px solid #fca5a5",borderRadius:6}}>{t("Retry loading sites")}</button></p>:null}
  {showAdd?<section style={{padding:14,border:"1px solid #cbd5e1",borderRadius:10,marginBottom:16,background:"#f8fafc"}}>
   <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:8}}>
    <strong>{editingSiteId!==null?"Edit Ping Site":"Add Ping Site"}</strong>
@@ -150,8 +152,8 @@ useEffect(()=>{let active=true;setLoading(true);setRows([]);setSummary([]);setHo
   </div>
   <p style={{fontSize:12}}>{editingSiteId!==null?"Edit the saved name or destination. Previous ping records and Event IDs remain unchanged; edits need a fresh router acknowledgment.":"Enter a domain, IPv4, or IPv6 address. Saving is immediate; router sync remains pending until confirmed."}</p>
   <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
-   <input aria-label="Website name" placeholder="Website name" value={siteName} onChange={e=>setSiteName(e.target.value)}/>
-   <input aria-label="Domain, IPv4, or IPv6 address" placeholder="Domain, IPv4, or IPv6 address" value={siteAddress} onChange={e=>setSiteAddress(e.target.value)}/>
+   <input aria-label={t("Website name")} placeholder={t("Website name")} value={siteName} onChange={e=>setSiteName(e.target.value)}/>
+   <input aria-label={t("Domain, IPv4, or IPv6 address")} placeholder={t("Domain, IPv4, or IPv6 address")} value={siteAddress} onChange={e=>setSiteAddress(e.target.value)}/>
    <button type="button" onClick={addSite} disabled={saving||!siteAddress.trim()}>{saving?"Saving…":editingSiteId!==null?"Save Changes":"Save Site"}</button>
    {editingSiteId!==null?<button type="button" onClick={beginSiteAdd} disabled={saving}><UiText value={"Cancel Edit"} /></button>:null}
   </div>
