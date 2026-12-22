@@ -8,8 +8,12 @@ async function expectedChrome(page,theme,primary="#0088CC") {
  return page.evaluate(({theme,primary})=>{
   const probe=document.createElement("span");probe.hidden=true;document.body.append(probe);
   const normalize=value=>{probe.style.backgroundColor=value;return getComputedStyle(probe).backgroundColor;};
-  const surface=theme==="dark"?"#17243A":"#FFFFFF",rail=`color-mix(in srgb,${primary} 5%,${surface})`;
-  const expected={rail:normalize(rail),active:normalize(`color-mix(in srgb,${primary} 13%,${rail})`),ink:normalize(theme==="dark"?"#E2E8F0":"#1E293B")};
+  const surface=theme==="dark"?"#17243A":"#FFFFFF";
+  // The owner now requests one solid logo-purple rail in both modes, with
+  // Electric Blue active shortcuts. Custom appearance keeps the prior tokens.
+  const logo=primary.toUpperCase()==="#0088CC";
+  const rail=logo?"#2B1346":`color-mix(in srgb,${primary} 5%,${surface})`;
+  const expected={rail:normalize(rail),active:normalize(logo?"#0088CC":`color-mix(in srgb,${primary} 13%,${rail})`),ink:normalize(logo?"#FFFFFF":theme==="dark"?"#E2E8F0":"#1E293B")};
   probe.remove();return expected;
  },{theme,primary});
 }
@@ -332,6 +336,12 @@ async function checkLedgerSources(page,table,start,expected,view){
    assert.equal(metrics.bg,"rgb(248, 250, 252)");
    assert.equal(metrics.dockVisible,width===360);assert.equal(metrics.top,"sticky");if(metrics.overflow>1)console.error(view,width,await page.evaluate(()=>[...document.querySelectorAll(".j-content *")].filter(e=>e.getBoundingClientRect().right>innerWidth+2).slice(0,12).map(e=>[e.tagName,e.className,Math.round(e.getBoundingClientRect().width)])));assert.ok(metrics.overflow<=1,view+" "+width+" "+JSON.stringify(metrics));
    if(width===360)assert.equal(metrics.dock,"fixed");
+   if(view==="dashboard"){
+    const pills=page.locator(".j-topbar #erp-dashboard-header-actions .erp-dashboard-pinned-pills");
+    await pills.waitFor({state:"visible"});
+    const geometry=await pills.evaluate(el=>{const b=el.getBoundingClientRect(),header=el.closest(".j-topbar").getBoundingClientRect();return {count:el.querySelectorAll("a").length,bounds:b.left>=header.left-1&&b.right<=header.right+1&&b.top>=header.top-1&&b.bottom<=header.bottom+1};});
+    assert.ok(geometry.count>0&&geometry.bounds,"Actual dashboard quick actions stay within fixed header: "+JSON.stringify(geometry));
+   }
    if(view==="customers"){
     // The approved default chrome and active menu use soft primary tints, not a gradient.
     const active=page.locator('.j-sidebar a[aria-current="page"]').first();
@@ -346,12 +356,13 @@ async function checkLedgerSources(page,table,start,expected,view){
     await checkActive("#0088CC");
     const original=await page.locator(".j-shell").evaluate(s=>{
      const style=s.getAttribute("style");
+     s.removeAttribute("data-logo-chrome"); // model an explicit nondefault Appearance Studio palette
      s.style.setProperty("--color-primary","#117733");s.style.setProperty("--color-accent","#aa3300");
      s.style.setProperty("--bg-sidebar","#15324b");return style;
     });
     await checkActive("#117733");
     await checkShellShade(page,"light",view+" custom primary "+width,"#117733");
-    await page.locator(".j-shell").evaluate((s,style)=>style===null?s.removeAttribute("style"):s.setAttribute("style",style),original);
+    await page.locator(".j-shell").evaluate((s,style)=>{if(style===null)s.removeAttribute("style");else s.setAttribute("style",style);s.setAttribute("data-logo-chrome","true");},original);
    }
    if(["customers","billing","monitoring"].includes(view)){
     const headerActions=page.locator(".billing-reference-actions").first();

@@ -118,6 +118,12 @@ export async function action({context,params,request}:ActionFunctionArgs){
  const form=await request.formData();
  const intent=String(form.get("intent")||"create");
  const id=Number(form.get("id")||0);
+ const quickCreate=form.get("quick_customer_create")==="1";
+ if(quickCreate){
+  const quickActor=await getStaffSession(context.cloudflare.env as AuthEnv,request);
+  if(!quickActor||!hasPermission(quickActor,"customers.create")||!hasPermission(quickActor,"roles.manage")||!await headquarters(db,quickActor))return Response.json({error:"Head-office administrator required for inline creation."},{status:403});
+  if(intent!=="create"||!(type==="package"||type==="client-type"))return Response.json({error:"Invalid inline creation."},{status:400});
+ }
  if(type!=="package"){
    const actor=await getStaffSession(context.cloudflare.env as AuthEnv,request);
    if(!actor||!hasPermission(actor,"roles.manage"))return Response.json({error:"Configuration permission required."},{status:actor?403:401});
@@ -147,6 +153,7 @@ export async function action({context,params,request}:ActionFunctionArgs){
     if(!["create","update","delete"].includes(intent))return Response.json({error:"Invalid package operation."},{status:400});
     if(intent!=="create"&&(!Number.isSafeInteger(id)||id<1))return Response.json({error:"Invalid package."},{status:400});
     const head=await headquarters(db,actor);
+    if(quickCreate&&(!head||!hasPermission(actor,"customers.create")||!hasPermission(actor,"roles.manage")))return Response.json({error:"Head-office administrator required for inline creation."},{status:403});
     const inventory=head?null:await networkInventory(db,actor);
     if(!head&&(!hasPermission(actor,"network.mikrotik.manage")||(intent!=="create"&&!inventory?.packages.some(p=>p.id===id))))return Response.json({error:"Package outside your management scope."},{status:403});
     if(intent==="delete"){
@@ -183,6 +190,9 @@ export async function action({context,params,request}:ActionFunctionArgs){
     const status=String(form.get("status")||"active");
     const clientTypeRaw=String(form.get("client_type_id")||"");
     const clientTypeId=clientTypeRaw?Number(clientTypeRaw):null;
+    if(quickCreate&&status!=="active")return Response.json({error:"Inline packages must be active."},{status:400});
+    if(quickCreate&&effectivePolicy?.mode==="package"&&!protocol)return Response.json({error:"Choose a package protocol for auto-bind."},{status:400});
+    if(quickCreate&&effectivePolicy?.requireConnected&&!(await networkInventory(db,actor)).routers.some(r=>r.id===routerId&&r.online===1))return Response.json({error:"Choose a recently verified connected router."},{status:400});
     const bandwidthRaw=String(form.get("bandwidth_allocation_mb")||"");
     const bandwidthAllocation=bandwidthRaw===""?null:Number(bandwidthRaw);
     const displayOnProfile=String(form.get("display_on_profile")||"")==="1"?1:0;
@@ -225,6 +235,7 @@ export async function action({context,params,request}:ActionFunctionArgs){
     const statements=[insert,metadata(null),...fieldWrites(db,"package",actor.staffId,extra)];
     // The INSERT above allocates the largest package ID inside this atomic batch.
     if(vasIds.length)statements.push(db.prepare("INSERT INTO package_vas_services(package_id,vas_service_id,assignment_mode) SELECT (SELECT MAX(id) FROM packages),value,? FROM json_each(?)").bind(assignmentMode,JSON.stringify(vasIds)));
+    if(quickCreate)statements.push(db.prepare("INSERT INTO erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,after_json) SELECT ?,'package.created','configuration','package',CAST(id AS TEXT),? FROM packages WHERE id=(SELECT MAX(id) FROM packages)").bind(actor.staffId,JSON.stringify({source:"customer_form",name,speed,price})));
     const [created]=await db.batch(statements);
     const packageId=Number(created.meta?.last_row_id);
     if(!Number.isSafeInteger(packageId)||packageId<1)return Response.json({error:"Package creation could not be confirmed. Refresh the package list before retrying."},{status:500});
@@ -306,7 +317,16 @@ export async function action({context,params,request}:ActionFunctionArgs){
    const create=db.prepare("INSERT INTO config_options(category,name,code,description,status,parent_id) VALUES(?,?,?,?,?,?)").bind(type,name,code||null,description||null,status,parentId);
    if(type==="zone")await db.batch([create,db.prepare("INSERT INTO zones(name,description,status) VALUES(?,?,?)").bind(name,description||null,status),
     db.prepare("UPDATE config_options SET operational_id=last_insert_rowid() WHERE category='zone' AND name=?").bind(name)]);
-   else await create.run();
+   else if(quickCreate&&type==="client-type"){
+    if(status!=="active"||parentId!==null)return Response.json({error:"Inline client type must be active and top-level."},{status:400});
+    const actor=await getStaffSession(context.cloudflare.env as AuthEnv,request);
+    if(!actor||!hasPermission(actor,"customers.create")||!hasPermission(actor,"roles.manage")||!await headquarters(db,actor))return Response.json({error:"Head-office administrator required."},{status:403});
+    const checkedCreate=db.prepare("INSERT INTO config_options(category,name,code,description,status,parent_id) SELECT ?,?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM config_options WHERE category=? AND lower(trim(name))=lower(trim(?)) AND parent_id IS NULL)").bind(type,name,code||null,description||null,status,parentId,type,name);
+    const audit=db.prepare("INSERT INTO erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,after_json) SELECT ?,'client_type.created','configuration','client-type',CAST(last_insert_rowid() AS TEXT),? WHERE changes()=1").bind(actor.staffId,JSON.stringify({source:"customer_form",name}));
+    const [created]=await db.batch([checkedCreate,audit]);
+    if(created.meta?.changes!==1)return Response.json({error:"A Client Type with this name already exists."},{status:409});
+    return Response.json({ok:true,createdName:name});
+   }else await create.run();
   }
  }catch(e){return Response.json({error:"Could not save. Check for duplicate names and valid parent selection."},{status:409});}
  return type==="box"?Response.redirect(new URL("/configuration/"+type,request.url).toString(),303):Response.json({ok:true});

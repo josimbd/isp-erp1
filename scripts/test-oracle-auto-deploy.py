@@ -709,7 +709,8 @@ class ReviewedMigrationTests(unittest.TestCase):
                "2026-12-12-commercial-licenses.sql",
                "0102_zero_code_master_studio.sql","2026-12-13-zero-code-page-inspector.sql",
                "2026-12-20-bkash-tokenized-v2.sql","2026-12-20-bkash-v2-credential-controls.sql","2026-12-20-payment-suite.sql",
-               "2026-12-22-worker-reliability.sql")
+               "2026-12-22-worker-reliability.sql",
+               "2026-12-22-customer-staff-identity.sql","2026-12-22-sms-receipt-logs.sql")
     TOOLS=("scripts/collector-release-plan.py","scripts/mikrotik/collector-vault.py",
            "scripts/oracle-deploy/migrate.py")
     DATABASE="11111111-1111-1111-1111-111111111111"
@@ -805,6 +806,8 @@ class ReviewedMigrationTests(unittest.TestCase):
         self.assertTrue(any("mikrotik_agent_command_metadata" in sql for sql in self.reads))
         self.assertTrue(any("vpn_node_host_reports" in sql for sql in self.reads))
         self.assertTrue(any("commercial_licenses LIMIT 0" in sql for sql in self.reads))
+        self.assertTrue(any("connected_by_staff_ids,assigned_to_staff_ids FROM customers LIMIT 0" in sql for sql in self.reads))
+        self.assertTrue(any("FROM sms_logs LIMIT 0" in sql for sql in self.reads))
         self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(),[])
 
     def test_master_secrets_required_before_migration_and_publish(self):

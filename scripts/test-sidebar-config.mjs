@@ -45,6 +45,13 @@ for(const lang of ["en","bn"]){
  assert.ok(hrefs.includes("/payments?tab=gateways"))
  assert.ok(hrefs.includes("/modules/sms#master-sms"))
  assert.ok(hrefs.includes("/#overview-heading"))
+ const primary=["/customers/requests","/customers/new","/customers/inactive-pending?billing_status=pending","/customers","/network/online-clients","/customers/inactive-pending?billing_status=inactive","/customers/left"]
+ assert.ok(primary.every(href=>hrefs.includes(href)),lang+" primary Clients shortcuts")
+ assert.deepEqual(hrefs.filter(href=>primary.includes(href)),primary)
+ assert.equal(hrefs.at(-1),"/#overview-heading")
+ const noStatuses=structuredClone(initial)
+ find(noStatuses,"customers-inactive-pending").visible=false
+ assert.doesNotMatch(render(noStatuses,lang,true),/inactive-pending\?billing_status=/)
  assert.ok(hrefs.includes("/settings/software-subscription#license-manager"))
  assert.equal(html.match(/class="module-health"/g)?.length,1)
  assert.equal(html.match(/data-network-section=/g)?.length,5)

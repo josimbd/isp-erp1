@@ -249,6 +249,8 @@
     "migrations/2026-12-21-bkash-v2-preview-history-archive.sql": "6640f3bb4b22b5fbc18b93ef7063e2da06ddbc4cfa5a7d3c2d5a60fa01bb6b5a",
     "migrations/2026-12-21-nagad-api-logs.sql": "cf6dccc744cb66d0d292d7094cc2f9e4c730c01e50d2955e409b886120bda650",
     "migrations/2026-12-22-worker-reliability.sql": "3885174be1d0506119c6e0d164f17aef203ef9a0595dd221a71520d46a86dd7a",
+    "migrations/2026-12-22-customer-staff-identity.sql": "c3f31a3ebed11087c365369663060848359bf0bb238c2017a302bd33bd9ce9de",
+    "migrations/2026-12-22-sms-receipt-logs.sql": "80372c8d6f546cde728fb048e4ce27d050a7f27c2e3a06ae05cac4495321275b",
     "migrations/enterprise/0001_inv_setup.sql": "f366be6496b76c3d20a4ea8e03f839f6aeb7beb8fc26b51dd41e562b7459d50a",
     "migrations/enterprise/0002_inv_public_tokens.sql": "8ee1503d486bde6535b1fc76c7a9b45a648f74f9bcaf41f2ae6b7f4060214921",
     "migrations/enterprise/0003_inv_crm.sql": "2052fc47840aef0443203521f0e4a4a6c36fe8d1fa7e3f5e3d348829a995c592",

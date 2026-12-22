@@ -602,10 +602,7 @@
 
 .client-employees { min-width:0; padding:0; margin:0; border:0 }
 .client-employees legend { font-size:12px; font-weight:700; margin-bottom:6px; padding:0 }
-.client-employees details { border:1px solid #cbd5e1; border-radius:7px; background:white }
-.client-employees summary { padding:10px 12px; cursor:pointer; font-size:12px }
-.client-employees details>div { max-height:175px; overflow:auto; padding:4px 8px; border-top:1px solid #dfe6ef }
-.client-employees details label { display:flex; align-items:center; gap:7px; padding:5px 1px }
+.client-employees .client-employee-trigger { width:100%; min-width:0; padding:10px 12px; cursor:pointer; font-size:12px; text-align:start; border:1px solid var(--jos-line,#cbd5e1); border-radius:7px; background:var(--jos-paper,white); color:var(--jos-ink,#17344b) }
 
 .client-map-coordinates { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,175px),1fr)); gap:12px }
 
@@ -663,7 +660,7 @@
   color:var(--client-ink)!important;
 }
 .new-customer-page .registration-grid :is(input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]),select),
-.new-customer-page .client-employees summary {
+.new-customer-page .client-employee-trigger {
   box-sizing:border-box; display:block; width:100%; min-width:0; height:40px; min-height:40px;
   margin:0; padding:0 10px; border:1px solid #bdcfdc!important; border-radius:6px!important;
   background:white!important; font-size:13px; color:#17344b; line-height:normal;
@@ -693,9 +690,7 @@
 .new-customer-page .client-password input { flex:1; width:0 }
 .new-customer-page .client-password button { padding:0 12px; border:1px solid #adc5d3; background:#e0eef2; color:#214f64; border-radius:6px; font-size:12px; font-weight:700; cursor:pointer }
 .new-customer-page .client-employees legend { margin-bottom:5px }
-.new-customer-page .client-employees details { border:0; border-radius:6px; background:transparent }
-.new-customer-page .client-employees summary { display:list-item; line-height:38px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
-.new-customer-page .client-employees details>div { background:white; border:1px solid var(--client-edge); border-radius:5px; margin-top:3px }
+.new-customer-page .client-employees .client-employee-trigger { display:flex; align-items:center; justify-content:space-between; gap:6px; white-space:normal; height:auto; min-height:40px; line-height:1.3; padding:6px 10px; background:var(--jos-paper,white)!important; color:var(--jos-ink,#17344b) }
 .new-customer-page .client-form-flags { display:flex; align-items:start; flex-wrap:wrap; gap:12px 32px; padding-top:10px; border-top:1px solid var(--client-edge) }
 .client-form-flags label { display:grid; gap:3px }
 .client-form-flags small { color:#637580; font-weight:400 }
@@ -803,17 +798,22 @@
   .j-shell:has(.jbd-dashboard) .j-dashboard-nav-label{overflow-wrap:normal;word-break:normal}
 }
 
-.client-employees details { position:relative }
-.client-employees details > .client-employee-panel {
-  position:absolute; z-index:15; inset-inline:0; top:100%; display:grid; gap:6px;
-  max-height:none; overflow:visible; padding:8px; border:1px solid var(--jos-line);
-  border-radius:7px; background:var(--jos-paper); color:var(--jos-ink);
-  box-shadow:0 6px 18px #16102933;
+.client-employee-trigger-label { min-width:0; overflow-wrap:anywhere }
+.client-employee-portal {
+  box-sizing:border-box; z-index:2000; display:grid; grid-template-rows:auto minmax(0,1fr) auto; gap:6px; overflow:auto;
+  padding:8px; border:1px solid var(--jos-line,#cbd5e1); border-radius:7px; background:var(--jos-paper,#fff); color:var(--jos-ink,#17344b);
+  box-shadow:0 6px 18px #16102933; font-size:13px;
 }
-.client-employees .client-employee-panel > input { min-width:0; width:100%; box-sizing:border-box }
-.client-employees .client-employee-options { max-height:min(180px,32dvh); overflow:auto }
-.client-employees .client-employee-options label[hidden] { display:none }
-.client-employees .client-employee-panel > button { justify-self:end }
+.client-employee-portal > input { min-width:0; width:100%; box-sizing:border-box; padding:9px; border:1px solid var(--jos-line,#cbd5e1); border-radius:6px; background:var(--jos-paper,#fff); color:inherit }
+.client-employee-portal .client-employee-options { min-height:0; overflow:auto; overscroll-behavior:contain }
+.client-employee-portal .client-employee-options label { display:flex; align-items:flex-start; gap:7px; padding:7px 2px }
+.client-employee-portal .client-employee-options label[hidden] { display:none }
+.client-employee-portal .client-employee-options input[type="checkbox"] { flex:none; margin:3px 0 0 }
+.client-employee-portal .client-employee-option > span { min-width:0; overflow-wrap:anywhere }
+.client-employee-portal .client-employee-option small {display:block;font-size:11px;line-height:1.4}
+.client-employee-portal .client-employee-option strong {font-weight:650}
+.client-employee-portal > button,.client-employee-retained button,.client-employee-cancel { justify-self:end; padding:7px 12px; border:1px solid var(--jos-line,#cbd5e1); border-radius:6px; color:var(--jos-ink,#17344b); background:var(--jos-paper,#fff); cursor:pointer; font-size:12px; font-weight:650 }
+.client-employee-retained { display:grid; gap:5px; overflow-wrap:anywhere; padding:8px; border:1px solid var(--jos-line,#cbd5e1); border-radius:6px }
 .client-employee-chip {
   display:inline-block; max-width:75%; overflow:hidden; text-overflow:ellipsis; vertical-align:middle;
   margin-inline-end:4px; padding:2px 6px; border-radius:999px; line-height:1.2;

@@ -2,17 +2,20 @@ import {studioWritesFor, studioFieldsFor} from "../lib/ui-fields.server";
 import {DynamicCustomFields} from "../components/DynamicCustomFields";
 import { EmployeeChoice } from "../components/EmployeeChoice";
 import {configuredProtocols,choicesSql,configurationChoices,invalidConfiguration} from "../lib/configuration-options";
-import {networkPolicy,networkInventory} from "../lib/package-network.server";
+import {networkPolicy,networkInventory,headquarters} from "../lib/package-network.server";
 import {networkFormInput,resolvePackageNetwork,replacedNetworkFields,type AppliedNetwork} from "../lib/package-network";
 import {ClientNetworkFields} from "../components/ClientNetworkFields";
 import {entryValueTable} from "../lib/customer-entry-storage";
 import {normalizeCustomerBanglaName} from "../lib/customer-bangla-name.server";
 import {CustomerEntrySettings} from "../components/CustomerEntrySettings";
+import {ClientFormPresetSettings,InlinePackageAdd,InlineClientTypeAdd} from "../components/ClientFormPresetSettings";
+import {clientPresetSuggestions,effectiveClientFormPresets,createRandomPppoePassword,type PresetOptions} from "../lib/customer-form-presets";
+import {readClientFormPresets,saveClientFormPresets} from "../lib/customer-form-presets.server";
 import {entryRequired,customValueError,conditionSources,displayOnly,type EntryField,type EntrySection} from "../lib/customer-entry";
 import {readEntryLayout,saveEntryLayout} from "../lib/customer-entry.server";
 import {PublishedFields} from "../components/PublishedFields";
 import {captureFields,fieldInput,fieldWrites,formSections} from "../lib/ui-fields.server";
-import { customerConnectors, customerPackages } from "../lib/customer-onboarding-options.server";
+import { customerConnectorOptions, customerPackages, resolveCustomerConnectorSelection } from "../lib/customer-onboarding-options.server";
 import { CustomerFieldError } from "../lib/customer-field-error";
 import { CustomerFieldIssues, CustomerFieldMessage } from "../components/CustomerFieldIssues";
 import { useUiLanguage } from "../lib/use-ui-language";
@@ -34,29 +37,38 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
   const env = context.cloudflare.env as Env;
   const session=await getStaffSession(env as AuthEnv,request);
   if(!session || !hasPermission(session,"customers.create")) throw new Response("Customer create permission required",{status:session?403:401});
-  const [pkg,staff,zoneRows,subZoneRows,boxRows,configRows] = await Promise.all([
-    customerPackages(env.DB,session),customerConnectors(env.DB,session),
+  const [pkg,staffOptions,zoneRows,subZoneRows,boxRows,configRows] = await Promise.all([
+    customerPackages(env.DB,session),customerConnectorOptions(env.DB,session),
     env.DB.prepare("SELECT id,name FROM config_options WHERE category='zone' AND status='active' ORDER BY name").all(),
     env.DB.prepare("SELECT id,name,parent_id FROM config_options WHERE category='sub-zone' AND status='active' ORDER BY name").all(),
     env.DB.prepare("SELECT id,name,parent_id FROM config_options WHERE category='box' AND status='active' ORDER BY name").all(),
     env.DB.prepare(choicesSql).all<{category:string;name:string;code:string|null;status:string}>()
   ]);
   const canManageLocations = !!session && (session.role === "admin" || session.role === "super_admin");
-  const joiningDate=new Date(Date.now()+6*60*60*1000).toISOString().slice(0,10);
-  const billingMonth=joiningDate.slice(0,7);
-  const suggestedCode=`JBD-${crypto.randomUUID().slice(0,8).toUpperCase()}`;
-  const suggestedUsername=suggestedCode.toLowerCase().replace("jbd-","pppoe-");
+  const canManagePresets=await headquarters(env.DB,session);
+  const canQuickAdd=canManagePresets&&hasPermission(session,"roles.manage");
+  const presets=await readClientFormPresets(env.DB);
+  const presetChoices=(category:string)=>configurationChoices(configRows.results,category).map(x=>x.value);
+  const presetOptions:PresetOptions={district:presetChoices("district"),upazila:presetChoices("upazila"),zone:zoneRows.results.map(z=>String(z.id)),clientType:presetChoices("client-type"),billingStatus:presetChoices("billing-status")};
+  const effectivePresets=effectiveClientFormPresets(presets,presetOptions);
+  const {joiningDate,billingMonth,suggestedCode,suggestedUsername}=clientPresetSuggestions(effectivePresets,new Date(Date.now()+6*60*60*1000).toISOString().slice(0,10),crypto.randomUUID().replaceAll("-","").slice(0,12));
   const canManageFields=canManageLocations || hasPermission(session,"customers.form.manage");
   const layout=await readEntryLayout(env.DB);
   const used=canManageFields ? (await env.DB.prepare("SELECT DISTINCT v.key FROM "+await entryValueTable(env.DB)+" c,json_each(c.custom_form_data) v WHERE c.custom_form_data <> '{}'").all<{key:string}>()).results.map(r=>r.key) : [];
   const policy=configuredProtocols(await networkPolicy(env.DB),configRows.results);
-  return { studio:await studioFieldsFor(env,"customer"),policy,inventory:policy?await networkInventory(env.DB,session):null,publishedSections:await formSections(env.DB,"customer"),layout,used,canManageFields,billingMonth,joiningDate,suggestedCode,suggestedUsername,canEditMonthlyBill:hasPermission(session,"customers.update"),staff, packages:pkg.results, zones:zoneRows.results, subZones:subZoneRows.results, boxes:boxRows.results, configOptions:configRows.results, canManageLocations };
+  return { studio:await studioFieldsFor(env,"customer"),policy,inventory:policy?await networkInventory(env.DB,session):null,publishedSections:await formSections(env.DB,"customer"),layout,used,canManageFields,presets,effectivePresets,canManagePresets,canQuickAdd,billingMonth,joiningDate,suggestedCode,suggestedUsername,canEditMonthlyBill:hasPermission(session,"customers.update"),staff:staffOptions.filter(row=>!row.ambiguous).map(row=>row.name),staffOptions, packages:pkg.results, zones:zoneRows.results, subZones:subZoneRows.results, boxes:boxRows.results, configOptions:configRows.results, canManageLocations };
 }
 
 export async function action({ context, request }: ActionFunctionArgs) {
   const form = await request.formData();
   const intent = String(form.get("intent") || "create");
   const locationEnv = context.cloudflare.env as Env;
+  if(intent==="entry-presets") {
+    if(!isSameOrigin(request))return Response.json({error:"Invalid request origin."},{status:403});
+    const actor=await getStaffSession(locationEnv as AuthEnv,request);
+    if(!actor||!hasPermission(actor,"customers.create")||!await headquarters(locationEnv.DB,actor))return Response.json({error:"Head office administrator required."},{status:403});
+    return Response.json(await saveClientFormPresets(locationEnv.DB,actor.staffId,String(form.get("presets")??"")));
+  }
   if(intent==="entry-layout") {
     if(!isSameOrigin(request)) return {error:"Invalid request origin."};
     const actor=await getStaffSession(locationEnv as AuthEnv,request);
@@ -114,6 +126,9 @@ export async function action({ context, request }: ActionFunctionArgs) {
     }
   }
   const input = Object.fromEntries(form.entries()) as Record<string, unknown>;
+  // The persisted ID arrays are server-derived, never accepted as raw form fields.
+  delete input.connected_by_staff_ids; delete input.assigned_to_staff_ids;
+  const staffIdentities:Partial<Record<"connected_by"|"assigned_to",{names:string;ids:number[]}>>={};
   // Only this action may assign private object references after a validated
   // upload. A submitted text field must not point a client at somebody else's image.
   for (const key of ["customer_photo_key", "nid_photo_key", "registration_form_photo_key"]) delete input[key];
@@ -169,14 +184,20 @@ export async function action({ context, request }: ActionFunctionArgs) {
   if (mobile && !String(input.phone || "").trim()) input.phone=mobile;
   if(form.get("same_as_present")==="1") input.permanent_address=input.present_address;
   const fields=["connected_by","assigned_to"] as const;
-  const selected=fields.map(field=>[...new Set(form.getAll(field).map(String).map(value=>value.trim()).filter(Boolean))]);
-  if(selected.some(names=>names.length)) {
-    const available=new Set(await customerConnectors(env.DB,session));
+  const selected=fields.map(field=>form.getAll(field).map(String));
+  const selectedIds=fields.map(field=>form.getAll(field+"_staff_id").map(String));
+  const identityModes=fields.map(field=>form.get(field+"_selection_mode")==="ids");
+  if(selected.some(names=>names.length)||selectedIds.some(ids=>ids.length)||identityModes.some(Boolean)) {
+    const available=await customerConnectorOptions(env.DB,session);
     for(const [index,field] of fields.entries()) {
-      const names=selected[index], combined=names.join("; ");
-      if(names.length>10 || combined.length>150) return {field,error:"Select fewer employees (up to 10 per field)."};
-      if(names.some(name=>!available.has(name))) return {field,error:"Select an active employee from the list."};
-      input[field]=combined;
+      if(rules.get(field)?.hidden&&(selected[index].length||selectedIds[index].length||identityModes[index])) return {field,error:"A submitted field is hidden. Review the updated form."};
+      try{
+        if(!rules.get(field)?.hidden){
+          const selection=resolveCustomerConnectorSelection(selected[index],selectedIds[index],available,identityModes[index]);
+          input[field]=selection.names;
+          staffIdentities[field]=selection;
+        }
+      }catch(error){return {field,error:(error as Error).message};}
     }
   }
   let monthlyBillOverride:number|undefined;
@@ -319,7 +340,7 @@ export async function action({ context, request }: ActionFunctionArgs) {
       uploaded.push(onboardingSignatureKey);
     }
     customerCreateAttempted = true;
-    const created = await createCustomer(env.DB, input, env.PPPOE_ENCRYPTION_KEY, env.NID_ENCRYPTION_KEY, monthlyBillOverride,customValues,layout.revision,fieldWrites(env.DB,"customer",session.staffId,extensionValues),binding,nameBn,studioWrites);
+    const created = await createCustomer(env.DB, input, env.PPPOE_ENCRYPTION_KEY, env.NID_ENCRYPTION_KEY, monthlyBillOverride,customValues,layout.revision,fieldWrites(env.DB,"customer",session.staffId,extensionValues),binding,nameBn,studioWrites,staffIdentities);
     const customerId = Number(created.meta?.last_row_id || 0);
     if (!Number.isSafeInteger(customerId) || customerId < 1) throw new Error("The customer save did not return a valid customer ID.");
     customerCreated = true;
@@ -356,11 +377,13 @@ export async function action({ context, request }: ActionFunctionArgs) {
     }
     if (customerId > 0) {
       await env.DB.prepare("INSERT INTO customer_audit_logs (customer_id,action,changes_json) VALUES (?, 'customer_created', ?)")
-        .bind(customerId, JSON.stringify({ created_by_staff_id: session.staffId, created_by_role: session.role, ...(monthlyBillOverride!==undefined?{package_price:packageListPrice,monthly_bill:monthlyBillOverride}:{}), zone_id: zone?.id??null, sub_zone_id: Number(input.sub_zone)||null, nid_front_uploaded: Boolean(input.nid_photo_key), nid_back_uploaded: Boolean(nidBackObjectKey) })).run();
+        .bind(customerId, JSON.stringify({ created_by_staff_id: session.staffId, created_by_role: session.role, ...(monthlyBillOverride!==undefined?{package_price:packageListPrice,monthly_bill:monthlyBillOverride}:{}), zone_id: zone?.id??null, sub_zone_id: Number(input.sub_zone)||null, ...(staffIdentities.connected_by?{connected_by_staff_ids:staffIdentities.connected_by.ids}:{}), ...(staffIdentities.assigned_to?{assigned_to_staff_ids:staffIdentities.assigned_to.ids}:{}), nid_front_uploaded: Boolean(input.nid_photo_key), nid_back_uploaded: Boolean(nidBackObjectKey) })).run();
     }
     // Newly created PPPoE customers need a RouterOS provisioning command.
     // Use the saved API/REST/Agent order and preserve existing Agent delivery.
-    if (customerId > 0 && String(input.protocol_type||"").trim().toLowerCase()==="pppoe") {
+    // Pending enrollment must not provision or enable a router secret before
+    // an authorized operator approves the customer and explicitly enables it.
+    if (customerId > 0 && String(input.billing_status||"pending").trim().toLowerCase()!=="pending" && String(input.protocol_type||"").trim().toLowerCase()==="pppoe") {
       try {
         const {provisionCreatedPppoeCustomer}=await import("../lib/mikrotik-direct-operations.server");
         const outcome=await provisionCreatedPppoeCustomer(env,customerId,session,async(routerId,packageId)=>{
@@ -580,7 +603,7 @@ function CustomerMapPicker({label}:{label:string}) {
 
 export default function NewCustomerPage() {
   const { t } = useUiLanguage();
-  const { studio,policy,inventory,publishedSections,layout,used,canManageFields,billingMonth,joiningDate,suggestedCode,suggestedUsername,canEditMonthlyBill,staff,packages,zones,subZones,boxes,configOptions,canManageLocations } = useLoaderData<typeof loader>();
+  const { studio,policy,inventory,publishedSections,layout,used,canManageFields,presets,effectivePresets,canManagePresets,canQuickAdd,billingMonth,joiningDate,suggestedCode,suggestedUsername,canEditMonthlyBill,staffOptions,packages,zones,subZones,boxes,configOptions,canManageLocations } = useLoaderData<typeof loader>();
   const choices=(category:string)=>configurationChoices(configOptions||[],category);
   const result = useActionData<typeof action>();
   const locationFetcher = useFetcher();
@@ -588,7 +611,7 @@ export default function NewCustomerPage() {
   const [quickZoneName,setQuickZoneName] = useState("");
   const [quickSubZoneName,setQuickSubZoneName] = useState("");
   const [quickBoxName,setQuickBoxName] = useState("");
-  const initialZone=zones.length===1?String(zones[0].id):"";
+  const initialZone=effectivePresets.zone||(zones.length===1?String(zones[0].id):"");
   const initialSubZones=subZones.filter(item=>String(item.parent_id)===initialZone);
   const [zoneId,setZoneId] = useState(initialZone);
   const [subZoneId,setSubZoneId] = useState(initialSubZones.length===1?String(initialSubZones[0].id):"");
@@ -597,6 +620,9 @@ export default function NewCustomerPage() {
   const [permanentAddress,setPermanentAddress]=useState("");
   const [protocol,setProtocol]=useState(choices("protocol-type").length===1?choices("protocol-type")[0].value:"");
   const [showPppoeSecret,setShowPppoeSecret] = useState(false);
+  const [pppoeSecret,setPppoeSecret]=useState("");
+  const initializedSecret=useRef(false);
+  useEffect(()=>{if(!initializedSecret.current){initializedSecret.current=true;if(effectivePresets.autoPassword)setPppoeSecret(value=>value||createRandomPppoePassword());}},[effectivePresets.autoPassword]);
   const [selectedPackageId,setSelectedPackageId] = useState(packages.length===1?String(packages[0].id):"");
   const [smartKycBusy,setKycBusy] = useState(false);
   const [nidFrontBusy,setNidFrontBusy] = useState(false);
@@ -606,8 +632,10 @@ export default function NewCustomerPage() {
   const filteredBoxes = boxes.filter((item:any)=>String(item.parent_id)===subZoneId);
   const packageControl=useRef<HTMLSelectElement>(null);
   const selectedPackage = packages.find((item:any)=>String(item.id)===selectedPackageId);
-  const billingDefault=choices("billing-status").find(x=>x.value==="active")?.value||"";
-  const [conditionValues,setConditionValues]=useState<Record<string,string>>({billing_status:billingDefault});
+  const billingDefault=effectivePresets.billingStatus;
+  const [selectedClientType,setSelectedClientType]=useState(effectivePresets.clientType||(choices("client-type").length===1?choices("client-type")[0].value:""));
+  const [conditionValues,setConditionValues]=useState<Record<string,string>>({billing_status:billingDefault, client_type:selectedClientType});
+  const chooseClientType=(next:string)=>{setSelectedClientType(next);setConditionValues(values=>({...values,client_type:next}));};
   const conditions={...conditionValues,protocol_type:protocol};
   const required=(id:string)=>{const spec=layout.fields.find(f=>f.id===id);return !!spec && entryRequired(spec,conditions);};
   const serverRequired=!policy&&required("package_server");
@@ -644,8 +672,8 @@ export default function NewCustomerPage() {
     mobile_number:<Field required={required("mobile_number")} label={fieldLabel("mobile_number")} name="mobile_number" type="tel"/>,
     phone:<Field required={required("phone")} label={fieldLabel("phone")} name="phone" type="tel"/>,
     email:<div className="client-span-two"><Field required={required("email")} label={fieldLabel("email")} name="email" type="email"/></div>,
-    district:<Field required={required("district")} label={fieldLabel("district")} name="district"><select name="district" required={required("district")} style={inputStyle}><option value="">{t("Select")}</option>{choices("district").map(x=><option key={x.value} value={x.value}>{x.label}</option>)}</select></Field>,
-    upazila:<Field required={required("upazila")} label={fieldLabel("upazila")} name="upazila"><select name="upazila" required={required("upazila")} style={inputStyle}><option value="">{t("Select")}</option>{choices("upazila").map(x=><option key={x.value} value={x.value}>{x.label}</option>)}</select></Field>,
+    district:<Field required={required("district")} label={fieldLabel("district")} name="district"><select name="district" defaultValue={effectivePresets.district} required={required("district")} style={inputStyle}><option value="">{t("Select")}</option>{choices("district").map(x=><option key={x.value} value={x.value}>{x.label}</option>)}</select></Field>,
+    upazila:<Field required={required("upazila")} label={fieldLabel("upazila")} name="upazila"><select name="upazila" defaultValue={effectivePresets.upazila} required={required("upazila")} style={inputStyle}><option value="">{t("Select")}</option>{choices("upazila").map(x=><option key={x.value} value={x.value}>{x.label}</option>)}</select></Field>,
     road_number:<Field required={required("road_number")} label={fieldLabel("road_number")} name="road_number"/>,
     house_number:<Field required={required("house_number")} label={fieldLabel("house_number")} name="house_number"/>,
     present_address:<div className="client-span-two"><Field required={required("present_address")} label={fieldLabel("present_address")} name="present_address"><textarea required={required("present_address")} name="present_address" rows={3} style={inputStyle} value={presentAddress} onChange={e=>setPresentAddress(e.target.value)}/></Field></div>,
@@ -681,22 +709,22 @@ export default function NewCustomerPage() {
     vendor:<Field required={required("vendor")} label={fieldLabel("vendor")} name="vendor"/>,
     purchase_date:<Field required={required("purchase_date")} label={fieldLabel("purchase_date")} name="purchase_date" type="date"/>,
     client_code:<Field required={required("client_code")} label={fieldLabel("client_code")} name="client_code" defaultValue={suggestedCode} placeholder={required("client_code")?"":t("Auto-generated if empty")}/>,
-    package_id:<Field required={required("package_id")} label={fieldLabel("package_id")} name="package_id"><select required={required("package_id")} name="package_id" value={selectedPackageId} onChange={event=>setSelectedPackageId(event.currentTarget.value)} ref={packageControl} style={inputStyle}><option value="">{t("Select Package")}</option>{packages.map((p:any)=><option key={p.id} value={p.id}>{p.name} · {p.speed_mbps} Mbps · ৳{p.price}</option>)}</select></Field>,
+    package_id:<div className="client-form-stack"><Field required={required("package_id")} label={fieldLabel("package_id")} name="package_id"><select required={required("package_id")} name="package_id" value={selectedPackageId} onChange={event=>setSelectedPackageId(event.currentTarget.value)} ref={packageControl} style={inputStyle}><option value="">{t("Select Package")}</option>{packages.map((p:any)=><option key={p.id} value={p.id}>{p.name} · {p.speed_mbps} Mbps · ৳{p.price}</option>)}</select></Field>{canQuickAdd&&<InlinePackageAdd policy={policy} inventory={inventory} onCreated={setSelectedPackageId}/>}</div>,
     monthly_bill_override:<MonthlyBillField label={fieldLabel("monthly_bill_override")} key={selectedPackageId} price={selectedPackage?.price??null} editable={canEditMonthlyBill}/>,
     mikrotik_profile:<Field required={required("mikrotik_profile")} label={fieldLabel("mikrotik_profile")} name="mikrotik_profile"><input required={required("mikrotik_profile")} key={selectedPackageId} name="mikrotik_profile" style={inputStyle} readOnly={!!selectedPackage?.profile_name} defaultValue={selectedPackage?.profile_name || ""} placeholder={t("Router profile name")}/></Field>,
-    client_type:<Field required={required("client_type")} label={fieldLabel("client_type")} name="client_type"><select required={required("client_type")} name="client_type" defaultValue={choices("client-type").length===1?choices("client-type")[0].value:""} style={inputStyle}><option value="">{t("Select Type")}</option>{choices("client-type").map(x=><option key={x.value} value={x.value}>{x.label}</option>)}</select></Field>,
+    client_type:<div className="client-form-stack"><Field required={required("client_type")} label={fieldLabel("client_type")} name="client_type"><select required={required("client_type")} name="client_type" value={selectedClientType} onChange={e=>chooseClientType(e.currentTarget.value)} style={inputStyle}><option value="">{t("Select Type")}</option>{choices("client-type").map(x=><option key={x.value} value={x.value}>{x.label}</option>)}</select></Field>{canQuickAdd&&<InlineClientTypeAdd onCreated={chooseClientType}/>}</div>,
     billing_status:<Field required={required("billing_status")} label={fieldLabel("billing_status")} name="billing_status"><select required={required("billing_status")} name="billing_status" defaultValue={billingDefault} style={inputStyle}><option value="">{t("Select")}</option>{choices("billing-status").map(x=><option key={x.value} value={x.value}>{x.label}</option>)}</select></Field>,
     username:<Field required={required("username")} label={fieldLabel("username")} name="username" defaultValue={suggestedUsername} placeholder="User login or IP"/>,
     pppoe_secret:<div className="client-form-field"><label className="jos-field-caption" htmlFor="new-client-password">{fieldLabel("pppoe_secret")}{required("pppoe_secret") && <em className="client-required" aria-hidden="true"> *</em>}</label>
-          <div className="client-password"><input id="new-client-password" name="pppoe_secret" required={required("pppoe_secret")} type={showPppoeSecret?"text":"password"} autoComplete="new-password" maxLength={256} placeholder={t("Enter PPPoE password")} style={inputStyle}/><button type="button" aria-controls="new-client-password" aria-pressed={showPppoeSecret} onClick={()=>setShowPppoeSecret(v=>!v)} aria-label={showPppoeSecret?"Hide PPPoE Secret":"Show PPPoE Secret"}>{t(showPppoeSecret?"Hide":"Show")}</button></div><CustomerFieldMessage name="pppoe_secret" value={required("pppoe_secret")}/>
+          <div className="client-password"><input id="new-client-password" name="pppoe_secret" value={pppoeSecret} onChange={e=>setPppoeSecret(e.currentTarget.value)} required={required("pppoe_secret")} type={showPppoeSecret?"text":"password"} autoComplete="new-password" maxLength={256} placeholder={t("Enter PPPoE password")} style={inputStyle}/><button type="button" aria-controls="new-client-password" aria-pressed={showPppoeSecret} onClick={()=>setShowPppoeSecret(v=>!v)} aria-label={showPppoeSecret?"Hide PPPoE Secret":"Show PPPoE Secret"}>{t(showPppoeSecret?"Hide":"Show")}</button></div><CustomerFieldMessage name="pppoe_secret" value={required("pppoe_secret")}/>
         </div>,
     connection_date:<Field required={required("connection_date")} label={fieldLabel("connection_date")} name="connection_date" type="date" defaultValue={joiningDate}/>,
     billing_start_month:<Field required={required("billing_start_month")} label={fieldLabel("billing_start_month")} name="billing_start_month" type="month" defaultValue={billingMonth}/>,
     expire_date:<Field required={required("expire_date")} label={fieldLabel("expire_date")} name="expire_date" type="date"/>,
     billing_day:<Field required={required("billing_day")} label={fieldLabel("billing_day")} name="billing_day"><select required={required("billing_day")} name="billing_day" style={inputStyle}><option value="">{t("Use day from Expire Date")}</option>{Array.from({length:31},(_,i)=><option key={i+1} value={i+1}>{i+1}</option>)}</select></Field>,
     reference_by:<Field required={required("reference_by")} label={fieldLabel("reference_by")} name="reference_by"/>,
-    connected_by:<EmployeeChoice required={required("connected_by")} label={fieldLabel("connected_by")} name="connected_by" staff={staff} selectLabel={t("Select")}/>,
-    assigned_to:<EmployeeChoice required={required("assigned_to")} label={fieldLabel("assigned_to")} name="assigned_to" staff={staff} selectLabel={t("Select")}/>,
+    connected_by:<EmployeeChoice required={required("connected_by")} label={fieldLabel("connected_by")} name="connected_by" staff={staffOptions} selectLabel={t("Select")}/>,
+    assigned_to:<EmployeeChoice required={required("assigned_to")} label={fieldLabel("assigned_to")} name="assigned_to" staff={staffOptions} selectLabel={t("Select")}/>,
     affiliate_id:<Field required={required("affiliate_id")} label={fieldLabel("affiliate_id")} name="affiliate_id"/>,
     is_vip:<label className="client-flag"><span><input required={required("is_vip")} type="checkbox" name="is_vip" value="1"/> {fieldLabel("is_vip")}{required("is_vip") && <em className="client-required"> *</em>}</span></label>,
     greeting:<label className="client-flag"><span><input type="checkbox" disabled/> {fieldLabel("greeting")}</span><small>{t("Greeting SMS is unavailable")}</small></label>,
@@ -721,6 +749,7 @@ export default function NewCustomerPage() {
       <div><Link to="/customers">{t("Customers")}</Link><h1>{t("Add New Client")}</h1></div>
       <div className="client-entry-header-actions">{canManageFields && <CustomerEntrySettings layout={layout} used={used}/>}<span className="client-form-key"><em className="client-required" aria-hidden="true">*</em> {t("Required fields")}</span></div>
     </header>
+    {canManagePresets&&<ClientFormPresetSettings presets={presets} choices={choices} zones={zones}/>}
     <CustomerFieldIssues issue={result && "field" in result && typeof result.field==="string"?result as {field:string;error:string}:null}>
     <Form method="post" encType="multipart/form-data" onChange={e=>{
       const el=e.target;

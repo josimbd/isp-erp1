@@ -14,6 +14,7 @@ import { defaultDashboardLayout, defaultTopMenu, topMenuItems, type TopMenuId, r
 import { CardChoices, useDashboardCardPreferences } from "../components/DashboardCardPreferences";
 import { Link, useLoaderData, useOutletContext } from "react-router";
 import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { translateText } from "../locales";
 import type { LoaderFunctionArgs } from "react-router";
 import { getStaffSession, hasPermission, type AuthEnv } from "../lib/auth.server";
@@ -617,9 +618,22 @@ export default function DashboardPage() {
     inventory:canViewModule("inventory"),reports:isSuperUser || ["customers.view","billing.view","payments.view","audit.view","network.view"].some(key=>allowedCards.has(key))
   };
   const shell=useOutletContext<{dashboardTitle:string;roleLabel:string;showMenuManager?:boolean}|null>();
-  const masterDashboard=["admin","super_admin"].includes(dashboardData.dashboardRole);
-  const roleDashboard=masterDashboard?(lang==="bn"?"মাস্টার ড্যাশবোর্ড":"Master Dashboard"):shell?.dashboardTitle??tr("Dashboard");
-  const visibleMenu=(sharedLayout.topMenu ?? defaultTopMenu).filter(id=>menuAccess[id]);
+  const roleDashboard=shell?.dashboardTitle??tr("Dashboard");
+  const visibleMenu=(sharedLayout.topMenu ?? defaultTopMenu).filter(id=>menuAccess[id]&&!dashboardAccess?.hiddenMenuPaths?.includes(topMenuItems.find(item=>item.id===id)!.to));
+  const [headerActionsHost,setHeaderActionsHost]=useState<HTMLElement|null>(null);
+  useEffect(()=>{setHeaderActionsHost(document.getElementById("erp-dashboard-header-actions"));},[]);
+  const pinnedIds=new Set<TopMenuId>(["routers","newClient","receive","tickets"]);
+  function renderMenuAction(id:TopMenuId){
+    const item=topMenuItems.find(option=>option.id===id)!;
+    if(id==="routers")return <Link key={id} to={item.to} className="jbd-router-live" title={latestTraffic?undefined:tr("Traffic unavailable")}>● {dashboardRouterOnline} {tr(dashboardRouterOnline===1?"Router Online":"Routers Online")}{latestTraffic && " · "+formatRate(Number(latestTraffic.rx_bps||0)+Number(latestTraffic.tx_bps||0))}</Link>;
+    return <Link key={id} to={item.to} className={id==="newClient"?"jbd-action-blue":"jbd-action-white"}>{id==="newClient"?"＋ ":id==="receive"?"৳ ":""}{tr(item.label)}</Link>;
+  }
+  const pendingHref="/customers/inactive-pending";
+  const showPending=(isSuperUser||allowedCards.has("customers.view"))&&!dashboardAccess?.hiddenMenuPaths?.includes(pendingHref);
+  const pinnedActions=<nav className="erp-dashboard-pinned-pills" aria-label={tr("Quick actions")}>
+    {visibleMenu.filter(id=>pinnedIds.has(id)).map(renderMenuAction)}
+    {showPending&&<Link to={pendingHref+"?billing_status=pending"} className="jbd-action-white">{lang==="bn"?"অপেক্ষমাণ গ্রাহক":"Pending Clients"}</Link>}
+  </nav>;
   const canSetOrder=loadedLayout!==null && ["admin","super_admin"].includes(dashboardData.dashboardRole);
   const cardLayout = useDashboardCardPreferences(dashboardData.staffId,sharedLayout.extras);
   const dashboardChoices = [
@@ -1018,15 +1032,12 @@ export default function DashboardPage() {
     {dashboardData.centralOverview && <CentralOverview key={dashboardData.staffId} initial={dashboardData.centralOverview} bn={lang==="bn"} presence={showCustomers?presence:undefined} traffic={showNetwork?trafficSamples:undefined} billed={showBilling?(billingHistory==null?null:Number(billingHistory.find((row:BillingMonth)=>row.month===dhakaCalendarDate(new Date()).slice(0,7))?.billed??0)):undefined}/>}
     <div className="ref-dashboard-command"><header className="jbd-command-bar" aria-label={tr("Quick actions")}>
       <div className="jbd-role-identity">
-        <h1 aria-label={roleDashboard}><DashboardIcon name="modules"/>{shell?.roleLabel && <b className="jbd-role-badge">{shell.roleLabel}</b>}{masterDashboard?roleDashboard:tr("Dashboard")}</h1>
+        <h1 aria-label={roleDashboard}>{roleDashboard}</h1>
       </div>
       <div className="jbd-command-actions">
         {configuring&&<AppearanceShortcut placement="pin_dashboard_top_bar" label={lang==="bn"?"চেহারা ও ডিসপ্লে":"Appearance & Display"}/>}
-        {visibleMenu.map(id=>{
-          const item=topMenuItems.find(option=>option.id===id)!;
-          if(id==="routers") return <Link key={id} to={item.to} className="jbd-router-live" title={latestTraffic?undefined:tr("Traffic unavailable")}>● {dashboardRouterOnline} {tr(dashboardRouterOnline===1?"Router Online":"Routers Online")}{latestTraffic && " · "+formatRate(Number(latestTraffic.rx_bps||0)+Number(latestTraffic.tx_bps||0))}</Link>;
-          return <Link key={id} to={item.to} className={id==="newClient"?"jbd-action-blue":"jbd-action-white"}>{id==="newClient"?"＋ ":id==="receive"?"৳ ":""}{tr(item.label)}</Link>;
-        })}
+        {headerActionsHost?createPortal(pinnedActions,headerActionsHost):pinnedActions}
+        {visibleMenu.filter(id=>!pinnedIds.has(id)).map(renderMenuAction)}
         {configuring&&<button type="button" className="jbd-settings-gear" onClick={()=>setSettingsTab("cards")} popoverTarget="dashboard-card-settings" aria-label={tr("Dashboard settings")} title={tr("Dashboard settings")}>⚙</button>}
       </div>
     </header></div>

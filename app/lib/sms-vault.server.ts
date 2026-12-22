@@ -78,10 +78,14 @@ export async function readSmsGatewayCatalog(ctx:SmsVaultContext){
    const approved=!!endpoint&&!SMS_PENDING_NATIVE_CONTRACT[provider]&&
      (!relay||credentials?.transport===CATALOG_RELAY&&credentials.approvedEndpoint===endpoint);
    const flag=rows[key+":enabled"];
-   const enabled=configured&&(flag==="1"||(!relay&&flag===undefined));
+   const pending=!!SMS_PENDING_NATIVE_CONTRACT[provider];
+   // An ON preference is not a verified transport. It never silently arms
+   // sending if the provider adapter is later changed.
+   const requestedEnabled=pending&&configured&&rows[key+":requested_enabled"]==="1";
+   const enabled=!pending&&configured&&(flag==="1"||(!relay&&flag===undefined));
    const controls=smsControls(ctx,provider,rows,credentials?sendService(provider,credentials):null);
    const connected=approved&&enabled&&await smsGatewayConnectionConfirmed(ctx,provider);
-   return {provider,configured,approved,enabled,endpoint,connected,controls};
+   return {provider,configured,approved,enabled,requestedEnabled,endpoint,connected,controls};
  }));
 }
 
@@ -391,11 +395,24 @@ export async function revealSmsGatewayCredentials(
 /** Only legacy providers may inherit an absent switch. Catalog relays must
  * have an explicit ON setting as well as an approved, saved endpoint. */
 export async function smsGatewayEnabled(ctx:SmsVaultContext,provider:SmsGatewayProvider){
+ if(SMS_PENDING_NATIVE_CONTRACT[provider])return false;
  const row=await ctx.db.prepare("SELECT value FROM settings WHERE key=?").bind(smsVaultKey(ctx,provider)+":enabled").first<{value:string}>();
  return row===null?!smsCatalogRelay(provider):row.value==="1";
 }
 export async function setSmsGatewayEnabled(ctx:SmsVaultContext,provider:SmsGatewayProvider,enabled:boolean,staffId:number){
- if(enabled){if(SMS_PENDING_NATIVE_CONTRACT[provider])throw new Error("Provider contract not verified");approvedSmsEndpoint(ctx,provider);if(!await smsGatewayConfigured(ctx,provider))throw new Error("Gateway not configured");
+ if(SMS_PENDING_NATIVE_CONTRACT[provider]){
+  // Reauthenticated admin preference only: neither this flag nor an old
+  // enabled value can authorize an unverified provider request.
+  if(enabled)validatePendingProfile(provider,await openSmsGatewayCredentials(ctx,provider));
+  const key=smsVaultKey(ctx,provider);
+  await ctx.db.batch([
+   ctx.db.prepare("INSERT INTO settings(key,value,updated_at) VALUES(?,'0',datetime('now')) ON CONFLICT(key) DO UPDATE SET value='0',updated_at=excluded.updated_at").bind(key+":enabled"),
+   ctx.db.prepare("INSERT INTO settings(key,value,updated_at) VALUES(?,?,datetime('now')) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at").bind(key+":requested_enabled",enabled?"1":"0"),
+   ctx.db.prepare("INSERT INTO system_logs(level,category,message,staff_id) VALUES('info','sms-settings',?,?)").bind(JSON.stringify({action:"gateway_preference",provider,requested:enabled,live:false,tenant:ctx.tenantId}),staffId)
+  ]);
+  return;
+ }
+ if(enabled){approvedSmsEndpoint(ctx,provider);if(!await smsGatewayConfigured(ctx,provider))throw new Error("Gateway not configured");
   makeSmsGatewayRequest(ctx,provider,await openSmsGatewayCredentials(ctx,provider),"0","configuration check","configuration-check");}
  await ctx.db.batch([
  ctx.db.prepare("INSERT INTO settings(key,value,updated_at) VALUES(?,?,datetime('now')) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at").bind(smsVaultKey(ctx,provider)+":enabled",enabled?"1":"0"),

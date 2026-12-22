@@ -1,4 +1,5 @@
 import {STAFF_CUSTOMER_SCOPE_SQL} from "../lib/customer-branch-scope.server";
+import {customerConnectorOptions} from "../lib/customer-onboarding-options.server";
 import {billingChoicesSql} from "../lib/configuration-options";
 import { UnifiedSearchBar } from "../components/UnifiedSearchBar";
 import { BillingReferenceActions, BillingReferenceAddClient, BillingReferenceQuickFilters, BillingReferenceFilterControls, billingReferenceWorkspaceAttrs } from "../components/BillingReferenceListFrame";
@@ -76,7 +77,7 @@ export async function action({context,request}:ActionFunctionArgs){
  if(!session)return Response.json({error:"Authentication required"},{status:401});
  if(!(session.role==="admin"||session.role==="super_admin"||hasPermission(session,"customers.update")))return Response.json({error:"Customer update permission required"},{status:403});
  const form=await request.formData(),intent=String(form.get("intent")||""),db=env.DB;
- if(!["admin","super_admin"].includes(session.role)){
+ if(!["admin","super_admin"].includes(session.role)||(intent==="assign"&&!!await db.prepare("SELECT 1 FROM enterprise_staff_scopes WHERE staff_id=? LIMIT 1").bind(session.staffId).first())){
   const ids=intent==="assign"?form.getAll("history_ids"):[form.get("history_id")];
   const unique=[...new Set(ids.map(Number))];
   if(!unique.length||unique.length>100||unique.some(id=>!Number.isSafeInteger(id)||id<=0))return Response.json({error:"Invalid selection."},{status:400});
@@ -86,13 +87,13 @@ export async function action({context,request}:ActionFunctionArgs){
  if(intent==="assign"){
   const historyIds=[...new Set(form.getAll("history_ids").map(Number))],staffId=Number(form.get("assigned_staff_id")||0);
   if(!historyIds.length||historyIds.length>100||historyIds.some(x=>!Number.isSafeInteger(x)||x<1))return Response.json({error:"Select 1–100 left-client records."},{status:400});
-  const staff=await db.prepare("SELECT id,name FROM staff WHERE id=? AND is_active=1").bind(staffId).first<any>();
+   const staff=(await customerConnectorOptions(db,session)).find(member=>member.id===staffId);
   if(!staff)return Response.json({error:"Select an active employee."},{status:400});
   const marks=historyIds.map(()=>"?").join(",");
   const customers=await db.prepare(`SELECT DISTINCT customer_id FROM customer_left_history WHERE id IN (${marks}) AND recovery_status='nonrecovered'`).bind(...historyIds).all<any>();
   const customerIds=(customers.results||[]).map((x:any)=>Number(x.customer_id));
   if(!customerIds.length)return Response.json({error:"Select at least one client that has not been recovered."},{status:400});
-  const statements=[db.prepare(`UPDATE customer_left_history SET assigned_staff_id=?,updated_at=datetime('now') WHERE id IN (${marks}) AND recovery_status='nonrecovered'`).bind(staffId,...historyIds),db.prepare(`UPDATE customers SET assigned_to=?,updated_at=datetime('now') WHERE id IN (${customerIds.map(()=>"?").join(",")||"NULL"})`).bind(staff.name,...customerIds),db.prepare("INSERT INTO customer_bulk_audit(actor_staff_id,actor_name,actor_email,action,summary,target_ids_json,affected_count) VALUES(?,?,?,?,?,?,?)").bind(session.staffId,session.name,session.email,"assign-employee","Left clients assigned to "+staff.name,JSON.stringify(customerIds),customerIds.length)];
+   const statements=[db.prepare(`UPDATE customer_left_history SET assigned_staff_id=?,updated_at=datetime('now') WHERE id IN (${marks}) AND recovery_status='nonrecovered'`).bind(staffId,...historyIds),db.prepare("UPDATE customers SET assigned_to=?,assigned_to_staff_ids=?,updated_at=datetime('now') WHERE id IN (SELECT value FROM json_each(?))").bind(staff.name,JSON.stringify([staff.id]),JSON.stringify(customerIds)),db.prepare("INSERT INTO customer_bulk_audit(actor_staff_id,actor_name,actor_email,action,summary,target_ids_json,affected_count) VALUES(?,?,?,?,?,?,?)").bind(session.staffId,session.name,session.email,"assign-employee","Left clients assigned to "+staff.name+" (#"+staff.id+")",JSON.stringify(customerIds),customerIds.length)];
   await db.batch(statements);
   return Response.redirect(new URL(request.url).toString(),303);
  }
@@ -167,3 +168,4 @@ const label:React.CSSProperties={display:"grid",gap:4,fontSize:11,fontWeight:700
 const th:React.CSSProperties={padding:"8px 9px",borderBottom:"1px solid #49677b",whiteSpace:"nowrap"};
 const td:React.CSSProperties={padding:"8px 9px",borderBottom:"1px solid #e8edf1",verticalAlign:"top",whiteSpace:"nowrap"};
 const actionButton:React.CSSProperties={padding:"8px 11px",border:0,borderRadius:7,background:"var(--erp-primary,#0088CC)",color:"var(--erp-buttonText,#fff)",fontWeight:700,fontSize:12,cursor:"pointer",textDecoration:"none"};
+

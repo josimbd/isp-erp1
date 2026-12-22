@@ -221,7 +221,7 @@ async function suiteAction(input:ActionFunctionArgs,body:Record<string,unknown>,
       if(typeof body.enabled!=="boolean")return json({success:false,error:"Invalid gateway switch."},400);
       try{await setSmsGatewayEnabled(selected.ctx,selected.provider,body.enabled,actor.staffId);}
       catch{return json({success:false,error:SMS_PENDING_NATIVE_CONTRACT[selected.provider]||"Configure an approved gateway before enabling."},400);}
-      return json({success:true,provider:selected.provider});
+      return json({success:true,provider:selected.provider,pendingVerification:!!SMS_PENDING_NATIVE_CONTRACT[selected.provider]&&body.enabled});
     }
     const credentials=await revealSmsGatewayCredentials(selected.ctx,selected.provider,actor.staffId);
     const {approvedEndpoint:_binding,profileId:_identity,...visibleCredentials}=credentials;

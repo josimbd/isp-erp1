@@ -182,7 +182,7 @@ assert.equal(khudeCalls.length,beforeKhude);
 console.log("PASS: Khudebarta encrypted OFF draft, explicit approved TLS binding, JSON POST, strict acceptance and DLR match, balance, no credentials in URL, changed-profile/endpoint and OFF guards");
 
 const report=read("app/routes/api.sms-logs.tsx");
-const reportUnion=report.match(/const union=\x60([\s\S]*?)\x60;/)?.[1];
+const reportUnion=report.match(/const legacyUnion=\x60([\s\S]*?)\x60;/)?.[1];
 assert.ok(reportUnion);
 const reportKpi=report.match(/const kpi=await env\.DB\.prepare\(\x60([\s\S]*?)\x60\)/)?.[1].replace('$'+'{union}',reportUnion);
 assert.ok(reportKpi);
@@ -220,13 +220,38 @@ assert.deepEqual(listReport("outbox").map(r=>r.id),[8]);
 assert.equal(listReport("legacy","0005")[0].recipient,"***0005");
 assert.equal(listReport("","fixture",1)[0].source,"connection_check");
 assert.deepEqual({...reportSql.prepare(reportKpi).get()},{today:4,monthly:4,failed:2});
-console.log("PASS: Khudebarta accepted submissions and failed delivery counts remain separate; malformed legacy rows are safe");
+// Migration absent: the preceding six-source report works with no sms_logs.
+// When installed, one extra top-level SELECT adds the previously unlogged
+// payment confirmation attempts, never mirrored manual/invoice/outbox rows.
+const receiptUnion=report.match(/const receiptUnion=\x60([\s\S]*?)\x60;/)?.[1];
+assert.ok(receiptUnion);
+reportSql.exec(read("migrations/2026-12-22-sms-receipt-logs.sql"));
+reportSql.exec(read("migrations/2026-12-22-sms-receipt-logs.sql"));
+reportSql.exec(`INSERT INTO sms_logs(tenant_id,event_type,payment_id,provider,recipient,status) VALUES
+ ('owner_standalone','payment_confirmation',1,'alpha_sms','***1234','accepted'),
+ ('owner_standalone','payment_confirmation',2,'alpha_sms','***4321','failed'),
+ ('owner_standalone','payment_confirmation',3,'alpha_sms','***5432','review'),
+ ('other','payment_confirmation',4,'alpha_sms','***1111','accepted');`);
+assert.throws(()=>reportSql.exec("INSERT INTO sms_logs(tenant_id,event_type,payment_id,provider,recipient,status) VALUES('owner_standalone','payment_confirmation',5,'alpha_sms','01700000000','accepted')"));
+const combined=reportUnion+" UNION ALL "+receiptUnion;
+assert.ok(groups[0].split(/UNION\s+ALL/i).length+2<=5);
+assert.equal(reportSql.prepare("SELECT COUNT(*) AS n FROM ("+combined+") WHERE source='receipt'").get().n,3);
+assert.deepEqual({...reportSql.prepare(reportKpi.replace(reportUnion,combined)).get()},{today:5,monthly:5,failed:3});
+console.log("PASS: six-source fallback, seven-source receipt report, tenant/masked data and nonduplicated KPI; malformed legacy rows safe");
 
 const pendingProvider="sms_bangladesh",bulk24Provider="bulk24_sms_bd";
 await khudeVault.updateSmsGatewayCredentials(khudeCtx,pendingProvider,{apiKey:"fixture-user",apiSecret:"fixture-password",smsType:"non_masking"},"",1);
 assert.equal(await khudeVault.smsGatewayEnabled(khudeCtx,pendingProvider),false);
-await assert.rejects(khudeVault.setSmsGatewayEnabled(khudeCtx,pendingProvider,true,1),/contract not verified/);
+const beforePending=khudeCalls.length;
+await khudeVault.setSmsGatewayEnabled(khudeCtx,pendingProvider,true,1);
+assert.equal(await khudeVault.smsGatewayEnabled(khudeCtx,pendingProvider),false);
+const pendingStatus=(await khudeVault.readSmsGatewayCatalog(khudeCtx)).find(row=>row.provider===pendingProvider);
+assert.ok(pendingStatus.requestedEnabled&&!pendingStatus.enabled&&!pendingStatus.approved&&!pendingStatus.connected);
+assert.equal((await khudeVault.sendSmsViaVault(khudeCtx,pendingProvider,"01700000000","fixture")).skipped,true);
+assert.equal(khudeCalls.length,beforePending);
 assert.equal(await khudeVault.smsGatewayServiceEnabled(khudeCtx,pendingProvider,"non_masking"),false);
+await khudeVault.setSmsGatewayEnabled(khudeCtx,pendingProvider,false,1);
+assert.equal((await khudeVault.readSmsGatewayCatalog(khudeCtx)).find(row=>row.provider===pendingProvider).requestedEnabled,false);
 const initialCalls=khudeCalls.length;
 await khudeVault.updateSmsGatewayCredentials(khudeCtx,bulk24Provider,{accountSid:"fixture-id",apiKey:"fixture-key",smsType:"non_masking"},"",1);
 assert.equal(await khudeVault.smsGatewayEnabled(khudeCtx,bulk24Provider),false);
