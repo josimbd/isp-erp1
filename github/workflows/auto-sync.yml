@@ -1,7 +1,8 @@
 name: Auto Sync to Old Repo
 on:
   push:
-    branches: [ main ]
+    branches:
+      - main
   workflow_dispatch:
 
 jobs:
@@ -14,7 +15,7 @@ jobs:
       - name: Push to Old Repo
         run: |
           if [[ "${{ github.event.head_commit.message }}" == *"[skip-sync]"* ]]; then
-            echo "Skipping sync to prevent loop"
+            echo "Skipping sync"
             exit 0
           fi
           git config user.name "GitHub Action Sync"
