@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { runInNewContext } from "node:vm";
+import { spawnSync } from "node:child_process";
 import ts from "typescript";
 
 function read(p) { return readFileSync(p,"utf8"); }
@@ -184,8 +185,11 @@ assert.equal(khudeCalls.length,beforeKhude);
 console.log("PASS: Khudebarta encrypted OFF draft, explicit approved TLS binding, JSON POST, strict acceptance and DLR match, balance, no credentials in URL, changed-profile/endpoint and OFF guards");
 
 const report=read("app/routes/api.sms-logs.tsx");
-const reportUnion=report.match(/const union=\x60([\s\S]*?)\x60;/)?.[1];
-assert.ok(reportUnion);
+const rawReportUnion=report.match(/const rawUnion=\x60([\s\S]*?)\x60;/)?.[1];
+assert.ok(rawReportUnion);
+const {boundedSmsReportUnion}=load("app/routes/api.sms-logs.tsx",{require:()=>({})});
+const reportUnion=boundedSmsReportUnion(rawReportUnion.split("\n    UNION ALL "));
+
 const reportKpi=report.match(/const kpi=await env\.DB\.prepare\(\x60([\s\S]*?)\x60\)/)?.[1].replace('$'+'{queryUnion}',reportUnion);
 assert.ok(reportKpi);
 const reportSql=new DatabaseSync(":memory:");
@@ -200,10 +204,35 @@ assert.equal(reportCounts.today,2);assert.equal(reportCounts.monthly,2);assert.e
 const reportRows=reportSql.prepare("SELECT id,delivery_status,can_refresh FROM ("+reportUnion+") ORDER BY id").all();
 assert.equal(reportRows[0].delivery_status,"failed");assert.equal(reportRows[0].can_refresh,1);
 assert.equal(reportRows[2].can_refresh,0);assert.equal(reportRows[3].can_refresh,0);
+// The D1 report previously failed at prepare time with six flat SELECT terms.
+const reportList=report.match(/const \{results\}=await env\.DB\.prepare\(\x60([\s\S]*?)\x60\)/)?.[1].replace('$'+'{queryUnion}',reportUnion);
+assert.ok(reportList);
+const groups=reportUnion.split(/UNION\s+ALL\s+SELECT\s+\*\s+FROM\s*\(/i);
+assert.equal(groups.length,2);
+assert.ok(groups[0].split(/UNION\s+ALL/i).length+1<=5 && groups[1].split(/UNION\s+ALL/i).length<=5);
+reportSql.exec(`SAVEPOINT seven_sources;
+  INSERT INTO system_logs VALUES(5,'system','SMS submitted: ***0005',datetime('now'));
+  INSERT INTO invoice_notifications VALUES(6,'sms','sent',NULL,datetime('now'));
+  INSERT INTO invoice_notification_queue VALUES(7,'sms','sent',datetime('now'));
+  INSERT INTO notification_outbox VALUES(8,'sms','submitted','owner_standalone','opened',datetime('now'),NULL);
+  INSERT INTO notification_outbox VALUES(9,'sms','submitted','unrelated','opened',datetime('now'),NULL);
+  INSERT INTO system_logs VALUES(10,'sms-probe','{"provider":"fixture","status":"accepted"}',datetime('now'));
+  INSERT INTO system_logs VALUES(11,'sms-auto-diagnostic','{"tenant":"owner_standalone","provider":"auto_gateway","status":"accepted"}',datetime('now'));
+`);
+const listReport=(source="",q="",limit=50)=>reportSql.prepare(reportList).all("","",source,source,q,q,"","","","",limit);
+const allLogs=listReport();
+assert.equal(allLogs.length,10);
+assert.deepEqual([...new Set(allLogs.map(r=>r.source))].sort(),["automatic_api","connection_check","invoice","invoice_queue","legacy","manual","outbox"]);
+assert.deepEqual(listReport("outbox").map(r=>r.id),[8]);
+assert.equal(listReport("legacy","0005")[0].recipient,"***0005");
+assert.equal(listReport("","fixture",1)[0].source,"connection_check");
+assert.deepEqual({...reportSql.prepare(reportKpi).get()},{today:4,monthly:4,failed:2});
+reportSql.exec("ROLLBACK TO seven_sources;RELEASE seven_sources");
 console.log("PASS: Khudebarta accepted submissions and failed delivery counts remain separate; malformed legacy rows are safe");
 
 reportSql.exec("ALTER TABLE system_logs ADD COLUMN staff_id INTEGER;CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT,updated_at TEXT)");
-const reportDb={prepare(q){let args=[];return {bind(...v){args=v;return this},async first(){return reportSql.prepare(q).get(...args)??null},async all(){return {results:reportSql.prepare(q).all(...args)}},async run(){return {meta:reportSql.prepare(q).run(...args)}}}}};
+const compoundQueries=[{sql:reportList,args:["","","","","","","","","","",50]},{sql:reportKpi,args:[]}];
+const reportDb={prepare(q){let args=[];const remember=()=>{if(/UNION ALL/i.test(q))compoundQueries.push({sql:q,args})};return {bind(...v){args=v;return this},async first(){remember();return reportSql.prepare(q).get(...args)??null},async all(){remember();return {results:reportSql.prepare(q).all(...args)}},async run(){return {meta:reportSql.prepare(q).run(...args)}}}}};
 const reportActor={role:"admin",staffId:1};
 const reportApi=load("app/routes/api.sms-logs.tsx",{Response,require:name=>{assert.equal(name,"../lib/auth.server");return {getStaffSession:async()=>reportActor,hasPermission:()=>true}}});
 const reportRequest=()=>reportApi.loader({request:new Request("https://fixture.invalid/api/sms-logs"),context:{cloudflare:{env:{DB:reportDb,PAYMENT_POLICY_MODE:"owner_standalone"}}}});
@@ -229,6 +258,19 @@ reportSql.exec("DROP TABLE system_logs");
 const recovered=await (await reportRequest()).json();assert.equal(recovered.success,true);assert.equal(recovered.kpi,null);assert.ok(recovered.data.some(r=>r.source==="automatic_api"&&r.id===5));assert.ok(!recovered.data.some(r=>r.can_retry||r.provider==="other_gateway"));
 reportActor.role="staff";assert.equal((await reportRequest()).status,403);
 console.log("PASS: actual SMS log loader fallback, additive migration re-run, tenant-isolated projection, duplicate exclusion, masked data and unavailable KPI");
+// Validate actual SQL emitted by the loader, including fallback plans, under
+// SQLite's real five-term compound SELECT limit (same D1 constraint).
+const d1Limit=spawnSync("python3",["-c",`import sqlite3,json,sys
+p=json.load(sys.stdin); db=sqlite3.connect(":memory:")
+db.executescript("CREATE TABLE system_logs(id INTEGER,category TEXT,message TEXT,created_at TEXT,staff_id INTEGER);CREATE TABLE invoice_notifications(id INTEGER,channel TEXT,status TEXT,detail TEXT,created_at TEXT);CREATE TABLE invoice_notification_queue(id INTEGER,channel TEXT,status TEXT,created_at TEXT);CREATE TABLE notification_outbox(id INTEGER,channel TEXT,status TEXT,support_tenant TEXT,support_stage TEXT,created_at TEXT,sent_at TEXT);CREATE TABLE settings(key TEXT,value TEXT,updated_at TEXT);")
+db.executescript(p["migration"])
+db.setlimit(sqlite3.SQLITE_LIMIT_COMPOUND_SELECT,5)
+for q in p["queries"]: db.execute(q["sql"],q["args"]).fetchall()
+print(len(p["queries"]))
+`],{input:JSON.stringify({migration,queries:compoundQueries}),encoding:"utf8"});
+assert.equal(d1Limit.status,0,d1Limit.stderr);
+assert.ok(Number(d1Limit.stdout.trim())>=8);
+console.log("PASS D1 five-term compound SELECT limit on complete and degraded list/KPI SQL");
 
 
 const pendingProvider="sms_bangladesh",bulk24Provider="bulk24_sms_bd";

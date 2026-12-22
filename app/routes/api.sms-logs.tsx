@@ -1,6 +1,13 @@
 import type { LoaderFunctionArgs } from "react-router";
 import { getStaffSession, hasPermission, type AuthEnv } from "../lib/auth.server";
 
+/** Only fixed server-owned query fragments are accepted by the caller.
+ * D1 limits each compound SELECT to five terms; nest additional sources.
+ * Never drop an audit source just to reduce the count. */
+export function boundedSmsReportUnion(parts:readonly string[]):string {
+ if(parts.length<=5)return parts.join(" UNION ALL ");
+ return [...parts.slice(0,4),"SELECT * FROM ("+boundedSmsReportUnion(parts.slice(4))+")"].join(" UNION ALL ");
+}
 export async function loader({context,request}:LoaderFunctionArgs) {
   const env=context.cloudflare.env as AuthEnv;
   const headers={"Cache-Control":"no-store"};
@@ -19,13 +26,16 @@ export async function loader({context,request}:LoaderFunctionArgs) {
   // The report includes all existing audit trails. Only the underlying legacy
   // gateway outcomes and newly identified vault outcomes count as submissions.
   // Invoice queue/history rows mirror the legacy dispatch and must not inflate KPI.
-  const union=`SELECT 'legacy' AS source,id,CASE WHEN message LIKE 'SMS submitted:%' THEN 'submitted' ELSE 'failed' END AS status,created_at,NULL AS provider,CASE WHEN substr(message,-7) GLOB '[*][*][*][0-9][0-9][0-9][0-9]' THEN substr(message,-7) ELSE NULL END AS recipient,1 AS counted,NULL AS delivery_status,0 AS can_refresh,NULL AS provider_http_status,NULL AS response_shape FROM system_logs WHERE category='system' AND (message LIKE 'SMS submitted:%' OR message LIKE 'SMS failed:%')
+  // D1 permits at most five SELECT terms; keep seven sources in bounded
+  // nested groups in both complete and degraded report plans.
+  const rawUnion=`SELECT 'legacy' AS source,id,CASE WHEN message LIKE 'SMS submitted:%' THEN 'submitted' ELSE 'failed' END AS status,created_at,NULL AS provider,CASE WHEN substr(message,-7) GLOB '[*][*][*][0-9][0-9][0-9][0-9]' THEN substr(message,-7) ELSE NULL END AS recipient,1 AS counted,NULL AS delivery_status,0 AS can_refresh,NULL AS provider_http_status,NULL AS response_shape FROM system_logs WHERE category='system' AND (message LIKE 'SMS submitted:%' OR message LIKE 'SMS failed:%')
     UNION ALL SELECT 'manual',id,CASE WHEN json_valid(message) THEN json_extract(message,'$.status') ELSE 'unknown' END,created_at,json_extract(CASE WHEN json_valid(message) THEN message ELSE '{}' END,'$.provider'),CASE WHEN json_extract(CASE WHEN json_valid(message) THEN message ELSE '{}' END,'$.phone') GLOB '[*][*][*][0-9][0-9][0-9][0-9]' AND length(json_extract(CASE WHEN json_valid(message) THEN message ELSE '{}' END,'$.phone'))=7 THEN json_extract(CASE WHEN json_valid(message) THEN message ELSE '{}' END,'$.phone') ELSE NULL END,CASE WHEN json_extract(CASE WHEN json_valid(message) THEN message ELSE '{}' END,'$.transport') IN ('vault','validation') THEN 1 ELSE 0 END,CASE WHEN json_valid(message) THEN json_extract(message,'$.delivery_status') ELSE NULL END,CASE WHEN json_extract(CASE WHEN json_valid(message) THEN message ELSE '{}' END,'$.provider')='khudebarta_v2' AND json_extract(CASE WHEN json_valid(message) THEN message ELSE '{}' END,'$.status')='accepted' AND json_extract(CASE WHEN json_valid(message) THEN message ELSE '{}' END,'$.provider_message_id') IS NOT NULL AND json_extract(CASE WHEN json_valid(message) THEN message ELSE '{}' END,'$.provider_profile_id') IS NOT NULL THEN 1 ELSE 0 END,json_extract(CASE WHEN json_valid(message) THEN message ELSE '{}' END,'$.provider_http_status'),json_extract(CASE WHEN json_valid(message) THEN message ELSE '{}' END,'$.provider_response_shape') FROM system_logs WHERE category='sms'
     UNION ALL SELECT 'invoice',id,status,created_at,NULL,NULL,CASE WHEN status='failed' AND detail IN ('Customer phone missing','Invalid SMS recipient or message') THEN 1 ELSE 0 END,NULL,0,NULL,NULL FROM invoice_notifications WHERE channel='sms'
     UNION ALL SELECT 'invoice_queue',id,status,created_at,NULL,NULL,0,NULL,0,NULL,NULL FROM invoice_notification_queue WHERE channel='sms'
     UNION ALL SELECT 'outbox',id,status,COALESCE(sent_at,created_at),NULL,NULL,CASE WHEN support_stage IS NOT NULL AND support_tenant='owner_standalone' THEN 1 ELSE 0 END,NULL,0,NULL,NULL FROM notification_outbox WHERE channel='sms' AND (support_tenant IS NULL OR support_tenant='owner_standalone')
     UNION ALL SELECT 'connection_check',id,json_extract(CASE WHEN json_valid(message) THEN message ELSE '{}' END,'$.status'),created_at,json_extract(CASE WHEN json_valid(message) THEN message ELSE '{}' END,'$.provider'),NULL,0,NULL,0,json_extract(CASE WHEN json_valid(message) THEN message ELSE '{}' END,'$.http_status'),json_extract(CASE WHEN json_valid(message) THEN message ELSE '{}' END,'$.response_shape') FROM system_logs WHERE category='sms-probe'
     UNION ALL SELECT 'automatic_api',id,json_extract(CASE WHEN json_valid(message) THEN message ELSE '{}' END,'$.status'),created_at,json_extract(CASE WHEN json_valid(message) THEN message ELSE '{}' END,'$.provider'),NULL,0,NULL,0,json_extract(CASE WHEN json_valid(message) THEN message ELSE '{}' END,'$.provider_http_status'),json_extract(CASE WHEN json_valid(message) THEN message ELSE '{}' END,'$.provider_response_shape') FROM system_logs WHERE category='sms-auto-diagnostic' AND json_extract(CASE WHEN json_valid(message) THEN message ELSE '{}' END,'$.tenant')='owner_standalone'`;
+  const parts=rawUnion.split("\n    UNION ALL "),union=boundedSmsReportUnion(parts);
   // Prefer normalized metadata for rows that still have an authoritative
   // original audit row. One indexed composite key prevents duplication; the
   // authoritative status, DLR, counting and retry identity remain unchanged.
@@ -52,7 +62,7 @@ export async function loader({context,request}:LoaderFunctionArgs) {
   catch{
     // A rolling upgrade or older D1 may be missing a table/legacy column.
     // Probe known fixed SQL fragments independently. Never expose SQL errors.
-    const parts=union.split("\n    UNION ALL "),names=["legacy","manual","invoice","invoice_queue","outbox","connection_check","automatic_api"];
+    const names=["legacy","manual","invoice","invoice_queue","outbox","connection_check","automatic_api"];
     const available:string[]=[];
     for(let i=0;i<parts.length;i++){
       try{await env.DB.prepare(`SELECT id FROM (${parts[i]}) LIMIT 0`).all();available.push("SELECT * FROM (WITH sms_source(source,id,status,created_at,provider,recipient,counted,delivery_status,can_refresh,provider_http_status,response_shape) AS ("+parts[i]+") SELECT * FROM sms_source)");}
@@ -62,11 +72,11 @@ export async function loader({context,request}:LoaderFunctionArgs) {
     let projected=false;
     try{await env.DB.prepare(`SELECT id FROM (${projection}) LIMIT 0`).all();projected=true;}
     catch{gaps.push("sms_logs");}
-    const legacy=available.join(" UNION ALL ");
+    const legacy=boundedSmsReportUnion(available);
     const combined=projected&&legacy?normalized(legacy):legacy;
     const recoverable=["manual","automatic_api"].filter(name=>gaps.includes(name));
     const recovery=projected&&recoverable.length?projection+" AND source IN ("+recoverable.map(name=>"'"+name+"'").join(",")+")":"";
-    const partial=[combined,recovery].filter(Boolean).join(" UNION ALL ");
+    const partial=boundedSmsReportUnion([combined,recovery].filter(Boolean));
     if(!partial)return Response.json({success:false,error:"Delivery logs unavailable",coverage:{complete:false,unavailable_sources:gaps}},{status:503,headers});
     report=await readReport(partial);
   }
