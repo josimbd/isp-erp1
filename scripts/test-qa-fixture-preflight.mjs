@@ -265,10 +265,7 @@ test('a missing Node export, VM flag and masked CSS or router branch are all sur
 
 test('automatic build checks pins and preserves the existing prebuild chain', () => {
   const scripts = JSON.parse(fs.readFileSync('package.json', 'utf8')).scripts;
-  assert.equal(
-    scripts.prebuild,
-    'npm run qa:fixtures -- --ci-build --json && node scripts/copy-ocr-assets.mjs && npm run test:payment-logo',
-  );
+  assert.equal(scripts.prebuild, 'node scripts/copy-ocr-assets.mjs && npm run test:payment-logo');
   assert.equal(scripts['qa:fixtures'], 'node --experimental-vm-modules scripts/qa-fixture-preflight.mjs');
   for (const [vars, code] of [
     [{}, 'PIN_REQUIRED'],
@@ -279,5 +276,27 @@ test('automatic build checks pins and preserves the existing prebuild chain', ()
     const { status, report } = cli(['--ci-build'], undefined, { ...cleanEnv, GITHUB_ACTIONS: 'true', ...vars });
     assert.equal(status, 2);
     assert.equal(report.findings[0].code, code);
+  }
+});
+
+test('both Oracle build jobs run a blocking fixture step after npm ci and before build', () => {
+  for (const file of ['validate.yml', 'fast-erp-checks.yml']) {
+    const job = fs
+      .readFileSync('.github/workflows/' + file, 'utf8')
+      .replaceAll('\r', '')
+      .split(/\n  [\w-]+:\n    (?:#|if:|runs-on:)/)
+      .find((x) => x.includes('name: Fixture preflight'));
+    assert.ok(job, file);
+    const cmd = 'run: npm run --silent qa:fixtures -- --ci-build --json';
+    const pos = job.indexOf(cmd);
+    assert.ok(job.includes('runs-on: [self-hosted, Linux, ARM64, oracle-dnsb-log]'), file);
+    assert.ok(
+      job.indexOf('run: npm ci ') >= 0 &&
+        job.indexOf('run: npm ci ') < pos &&
+        pos < job.indexOf('run: npm run build'),
+      file,
+    );
+    assert.equal(job.split(cmd).length, 2);
+    assert.ok(job.includes('      - name: Fixture preflight\n        ' + cmd + '\n      - name:'), file);
   }
 });

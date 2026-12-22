@@ -4,9 +4,9 @@ Run this diagnostic on a trusted, isolated QA checkout before starting the exist
 
 ## Automatic and manual checks
 
-The first npm prebuild command runs fixture preflight for GitHub Actions, other CI builds and pinned releases. Both existing PR validation and Main push jobs call npm run build, including Build-Only. GitHub Actions must provide GITHUB_SHA matching the checked-out commit, including the synthetic merge commit on pull requests. The report is printed as a single JSON line in the build log. GitHub annotations flag warnings and errors. A nonzero result stops the chain before OCR staging, payment-logo validation and Vite. All existing checks remain in place. Existing workflow event, fork and path filters still apply.
+Both existing Oracle ARM64 jobs run Fixture preflight immediately after npm ci, including Build-Only. The PR validation job now uses the same locked dependency install as the Main push job so npm cannot rewrite the inspected lockfile. GitHub Actions must provide GITHUB_SHA matching the checked-out commit, including the synthetic merge commit on pull requests. The report is printed as a single JSON line in the build log. GitHub annotations flag warnings and errors. A nonzero result stops the chain before OCR staging, payment-logo validation and Vite. All existing checks remain in place. Existing workflow event, fork and path filters still apply.
 
-Unpinned local builds outside CI retain their usual Node compatibility and print a reminder. From the ERP root on Node 22, run the following commands to collect independent evidence and test the analyzer.
+Local builds and manual deployment workflows retain their original npm lifecycle. From the ERP root on Node 22, run the following commands to collect independent evidence and test the analyzer.
 
 ```bash
 npm run --silent qa:fixtures -- --sha "$CANDIDATE_SHA" --json
@@ -31,7 +31,7 @@ Supply a full lowercase candidate SHA from the QA queue. Capture each exit code 
 | `scripts/test-mobile-unified-login.py` | Invokes both geofence and VM login tests. Missing the wrapper would silently lose mobile coverage. |
 | `scripts/oracle-deploy/regressions.py` | FULL_QA discovers scripts/test-* and passes --experimental-vm-modules to JS. The added test file follows that convention. The repository's release-mode file alone cannot switch the installed runner. BUILD_ONLY skips long regressions and retains its own checks. |
 | `scripts/oracle-auto-deploy.sh` | Keeps typecheck, pre-regression, build, post-regression and all existing deployment controls. No qualification receipt is produced here. |
-| `.github/workflows/validate.yml` and `fast-erp-checks.yml` | Preserve PR validation, exact Main build and manual full suites. The shared prebuild hook preserves workflow definitions, release modes, the publisher, freeze records and existing assertions. |
+| `.github/workflows/validate.yml` and `fast-erp-checks.yml` | Preserve PR validation, exact Main build and manual full suites. The dedicated steps preserve release modes, the publisher, freeze records and existing assertions. |
 
 Continue to require all applicable original gates and independent verification. No existing test is replaced, skipped or given a different timeout.
 

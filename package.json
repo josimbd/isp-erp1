@@ -24,7 +24,7 @@
     "test:hrm-staff-audit": "node scripts/test-hrm-erp-route-audit.mjs && python3 scripts/test-hrm-security-archive-migration.py",
     "qa:fixtures": "node --experimental-vm-modules scripts/qa-fixture-preflight.mjs",
     "test:qa-fixtures": "node --experimental-vm-modules scripts/test-qa-fixture-preflight.mjs",
-    "prebuild": "npm run qa:fixtures -- --ci-build --json && node scripts/copy-ocr-assets.mjs && npm run test:payment-logo",
+    "prebuild": "node scripts/copy-ocr-assets.mjs && npm run test:payment-logo",
     "test:payment-logo": "node scripts/test-payment-logo-security.mjs",
     "test:portable": "node scripts/test-portable-runtime.mjs"
   },

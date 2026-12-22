@@ -499,6 +499,8 @@
  /* The collapsed ledger has separate ID and code columns. In Details put the
     same two permitted fields side by side, below the customer name. */
  #billing-list-table tbody tr[data-ref-expanded=true]>td[data-roster-order=default][data-roster-group=identity]{flex-basis:230px}
+ /* Retain the normal payment column width for the expiry and VIP badge in Details. */
+ #billing-list-table tbody tr[data-ref-expanded=true]>td[data-roster-order=default][data-roster-group=payment]{flex-basis:232px}
  #billing-list-table td[data-roster-order=default][data-roster-group=identity]>.roster-group-content{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:start}
  #billing-list-table td[data-roster-order=default][data-roster-group=identity]>.roster-group-content>:is([data-list-col=c2],.roster-extra){grid-column:1/-1}
 }

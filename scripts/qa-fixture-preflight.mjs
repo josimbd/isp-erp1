@@ -746,21 +746,9 @@ function runtimeExports(ts, file) {
 }
 
 async function main(args) {
-  // npm invokes prebuild for both GitHub build jobs, including Build-Only.
-  // Preserve unpinned developer builds on other local Node versions.
+  // Run as a dedicated step on the same Oracle job before any ERP build.
   const automatic = args.includes('--ci-build');
   const actions = process.env.GITHUB_ACTIONS === 'true';
-  if (
-    automatic &&
-    !actions &&
-    !process.env.CI &&
-    !process.env.VITE_JUPITERBD_RELEASE_SHA &&
-    !process.env.WORKERS_CI_COMMIT_SHA &&
-    !args.includes('--sha')
-  ) {
-    console.log('Local build outside CI. Run npm run qa:fixtures with Node 22 for fixture analysis.');
-    return;
-  }
   const report = {
     schema: 'jupiterbd.qa.fixture-preflight.v1',
     stage: 'fixture-preflight',
@@ -789,9 +777,9 @@ async function main(args) {
     if (pin && envPin && envPin !== pin) fault('PIN_CONFLICT', 'HEAD', 'Conflicting candidate pins');
     if (envPin && !shaPattern.test(envPin)) fault('PIN_INVALID', 'HEAD', 'Invalid environment pin');
     // checkout@v4 checks out the PR merge SHA or the Main push SHA.
-    const actionPin = automatic && actions ? process.env.GITHUB_SHA : undefined;
+    const actionPin = automatic ? process.env.GITHUB_SHA : undefined;
     const workerPin = automatic ? process.env.WORKERS_CI_COMMIT_SHA : undefined;
-    if (automatic && actions && !actionPin) fault('PIN_REQUIRED', 'HEAD', 'Missing GitHub checkout SHA');
+    if (automatic && !actionPin) fault('PIN_REQUIRED', 'HEAD', 'Missing GitHub checkout SHA');
     const pins = [pin, envPin, actionPin, workerPin].filter(Boolean);
     if (pins.some((value) => !shaPattern.test(value)))
       fault('PIN_INVALID', 'HEAD', 'Malformed CI candidate SHA');

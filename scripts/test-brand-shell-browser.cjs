@@ -150,30 +150,34 @@ async function checkLedgerSources(page,table,start,expected,view){
    await directory.locator('a[href="/settings/nocode-studio"]').waitFor();
    assert.equal(await page.locator('.j-sidebar a[href="/settings/master"]').count(),1);
    assert.equal(await page.locator('.j-sidebar a[href="/settings/payments"]').count(),0);
-   assert.ok(await directory.locator('a[href="/settings/payments"]').isVisible());
+   const checkStandalonePayments=async()=>{
+    assert.equal(await page.locator('.j-sidebar a[href="/payments"]').count(),1);
+    assert.equal(await directory.locator('a[href="/payments"],a[href^="/settings/payments"]').count(),0);
+   };
+   await checkStandalonePayments();
    const fits=await directory.evaluate(menu=>document.documentElement.scrollWidth<=innerWidth+1 &&
      [...menu.querySelectorAll("a")].every(a=>a.getBoundingClientRect().right<=innerWidth+1));
    assert.ok(fits,"Master directory fits the staff viewport at "+width);
    if(process.env.JUPITER_MASTER_PREVIEW_DIR)await page.screenshot({path:path.join(process.env.JUPITER_MASTER_PREVIEW_DIR,"master-settings-"+width+".png")});
-   // Searching "Payment" also matches the shared Billing & Payments group.
-   // Use the precise item name to verify unrelated entries are filtered out.
+   // Search a tenant-visible billing setting by its localized name.
    const invoiceBrand=directory.locator('a[href="/settings/invoice-brand"]');
    await invoiceBrand.waitFor();
    const searchbox=directory.getByRole("searchbox");
-   const payment=directory.locator('a[href="/settings/payments"]');
-   const paymentLabel=await payment.evaluate(a=>Array.from(a.childNodes).filter(node=>node.nodeType===Node.TEXT_NODE).map(node=>node.textContent).join("").trim());
-   assert.ok(paymentLabel);
+   const grace=directory.locator('a[href="/settings/billing-grace"]');
+   const graceLabel=await grace.evaluate(a=>Array.from(a.childNodes).filter(node=>node.nodeType===Node.TEXT_NODE).map(node=>node.textContent).join("").trim());
+   assert.ok(graceLabel);
    await searchbox.evaluate((input,value)=>{
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(input,value);
     input.dispatchEvent(new Event("input",{bubbles:true}));
-   },paymentLabel);
+   },graceLabel);
    await directory.locator(".erp-search-button").evaluate(button=>button.click());
    await invoiceBrand.waitFor({state:"detached"});
-   assert.ok(await payment.isVisible());
+   assert.ok(await grace.isVisible());
    // Keep the same tenant-local Super Admin role and wildcard permissions:
    // neither is a substitute for verified platform ownership.
    await page.goto(masterUrl+"&master-access=tenant-admin");
-   await directory.locator('a[href="/settings/payments"]').waitFor();
+   await directory.locator('a[href="/settings/billing-grace"]').waitFor();
+   await checkStandalonePayments();
    await directory.locator('a[href="/settings/nocode-studio?tab=theme"]').waitFor();
    await directory.locator('a[href="/settings/nocode-studio?tab=text"]').waitFor();
    assert.equal(await directory.locator('a[href="/settings/nocode-studio"],a[href="/settings/nocode-studio?tab=menu"],a[href="/settings/software-subscription"]').count(),0);
@@ -197,16 +201,27 @@ async function checkLedgerSources(page,table,start,expected,view){
    const table=page.locator("table[data-personal-grid=true]").first(),tools=page.locator(".staff-list-tools"),header=key=>table.locator("th[data-staff-col='"+key+"']");
    await header("ledger-name").waitFor();
    if(view==="billing"){const note=await page.locator(".bl-period-note").boundingBox(),pills=await page.getByRole("navigation",{name:"Billing quick filters"}).boundingBox(),form=await page.locator(".bl-main-filters").boundingBox();assert.ok(note.y+note.height<=pills.y+1&&pills.y+pills.height<=form.y+1,"Month, quick filters and search occupy separate rows at 1645px");
-   const quick=page.getByRole("navigation",{name:"Billing quick filters"});for(const name of ["Paid","Due","Partial","All clients"]){const link=quick.getByRole("link",{name:new RegExp("^"+name,"i")});const count=Number((await link.locator("b").innerText()).replace(/,/g,""));await link.click();await page.waitForFunction(n=>document.querySelectorAll("#billing-list-table tbody tr[data-client-id]").length===n,count);assert.equal(await link.getAttribute("aria-current"),"page");}}
+   const quick=page.getByRole("navigation",{name:"Billing quick filters"});for(const name of ["Paid","Due","Partial","Billed clients"]){const link=quick.getByRole("link",{name:new RegExp("^"+name,"i")});const count=Number((await link.locator("b").innerText()).replace(/,/g,""));await link.click();await page.waitForFunction(n=>document.querySelectorAll("#billing-list-table tbody tr[data-client-id]").length===n,count);assert.equal(await link.getAttribute("aria-current"),"page");}}
    for(const w of [1248,1664,1920]){await page.setViewportSize({width:w,height:895});await page.waitForFunction(()=>document.querySelector("table[data-personal-grid=true]")?.offsetWidth>1000);const position=await table.evaluate(el=>{const visible=[...el.querySelectorAll("thead th .staff-sort")].filter(b=>b.getBoundingClientRect().width);const rail=document.querySelector(".j-sidebar"),bar=document.querySelector(".j-topbar"),brand=rail.querySelector(".j-brand"),style=getComputedStyle(rail),top=getComputedStyle(bar),wrap=el.closest(".client-roster-wrap")||el.parentElement;const offsets=visible.map(b=>{const a=b.closest("th").getBoundingClientRect(),r=b.getBoundingClientRect();return [a.right-r.right,Math.abs((a.y+a.height/2)-(r.y+r.height/2)),b.textContent]});return {offsets,rail:style.borderInlineEndColor,bar:top.backgroundColor,border:top.borderBottomColor,logoLine:getComputedStyle(brand).borderBottomColor,logoWidth:parseFloat(getComputedStyle(brand).borderBottomWidth),join:Math.abs(brand.getBoundingClientRect().bottom-bar.getBoundingClientRect().bottom),sw:parseFloat(style.borderInlineEndWidth),tw:parseFloat(top.borderBottomWidth),overflow:document.documentElement.scrollWidth-innerWidth,wide:el.offsetWidth,viewport:wrap.clientWidth}});assert.ok(position.offsets.length>=10&&position.offsets.every(([right,mid,glyph])=>right>=4&&right<=8&&mid<2&&glyph==="↕"),view+" stable sort placement "+JSON.stringify(position));assert.ok(position.rail===position.logoLine&&position.logoLine===position.border&&position.bar!=="rgb(255, 255, 255)"&&position.sw===1&&position.tw===1&&position.logoWidth===1&&position.join<=0.5&&position.overflow<=1&&position.wide>=position.viewport,view+" connected rail and inner table scroll "+JSON.stringify(position));}
    await page.setViewportSize({width:view==="billing"?1645:1600,height:view==="billing"?1193:760});
    const expected=["select","ledger-code","ledger-username","ledger-name","ledger-phone","ledger-zone","ledger-clientType","ledger-connectionType","ledger-package","ledger-speed","ledger-expire","ledger-monthly","ledger-received","ledger-vat","ledger-due","ledger-advance","ledger-paymentDate","ledger-server","control","status","actions"];
+   // Check the compact Monitoring profile before exercising the full ledger.
+   const gridMenu=tools.locator(".staff-col-settings"),fields=page.locator(".list-columns");
+   if(view==="billing"){
+    const hidden=["ledger-clientType","ledger-connectionType","ledger-speed","ledger-received","ledger-vat","ledger-advance","ledger-paymentDate"];
+    await checkDesktopLedger(table,expected.filter(k=>!hidden.includes(k)),view+" default profile");
+   }
+   for(const panel of [gridMenu,fields]){
+    await panel.locator("summary").click();
+    const showAll=panel.getByRole("button",{name:"Show all columns",exact:true});
+    if(await showAll.count()&&await showAll.isEnabled())await showAll.click();
+    await panel.locator("summary").click();
+   }
+   await header("ledger-speed").waitFor();
    const actual=await table.locator("thead th[data-staff-col]").evaluateAll(cells=>cells.filter(c=>c.getBoundingClientRect().width).sort((a,b)=>a.getBoundingClientRect().x-b.getBoundingClientRect().x).map(c=>c.dataset.staffCol));assert.deepEqual(actual,expected,view+" desktop ledger order");assert.equal(await tools.getByLabel("Show entries").inputValue(),"100",view+" page size");
    const colors=await table.locator("tbody tr[data-client-id]>td:first-child").evaluateAll(cells=>cells.map(c=>getComputedStyle(c).backgroundColor));
-   if(view==="billing"||view==="monitoring"){
-    assert.ok(colors.length>=3&&colors[0]!==colors[1],view+" alternating row colors");
-    assert.ok(colors.every((color,index)=>color===colors[index%2]),view+" consistent striping without a first-row accent");
-   }else assert.ok(new Set(colors).size>=3,view+" distinct customer row colors");
+   assert.ok(colors.length>=3&&colors[0]!==colors[1],view+" alternating row colors");
+   assert.ok(colors.every((color,index)=>color===colors[index%2]),view+" consistent striping without a first-row accent");
    await checkLedgerSources(page,table,origin+"/?page="+view,expected,view);
    await page.goto(start);await header("ledger-name").waitFor();
    const editor=page.locator(".staff-card-editor");await editor.locator("summary").click();const available=editor.getByRole("combobox",{name:"Available cards"}),added=await available.inputValue();assert.ok(added);await editor.getByRole("button",{name:"Add card",exact:true}).click();
@@ -266,7 +281,8 @@ async function checkLedgerSources(page,table,start,expected,view){
    await checkPersonLines(nameCell,["address","phone"],view+" saved grouped name");
    await page.goto(start+"&staff=other");await header("ledger-name").waitFor();assert.equal(await nameCell.locator("[data-ledger-extra]").count(),0,"Another staff account cannot inherit combined fields");await page.goto(start);await nameCell.locator("[data-ledger-extra=address]").waitFor();await menu.click();await tools.getByRole("button",{name:"Remove information · Address",exact:true}).click();assert.equal(await nameCell.locator("[data-ledger-extra=address]").count(),0);
    await tools.getByRole("button",{name:"Restore default",exact:true}).click();assert.equal(await nameCell.locator("[data-ledger-extra]").count(),0);
-await choice.getByRole("button",{name:/Move right/}).click();await menu.click();
+   await gridMenu.getByRole("button",{name:"Show all columns",exact:true}).click();
+   await choice.getByRole("button",{name:/Move right/}).click();await menu.click();
    await page.waitForFunction(x=>document.querySelector("th[data-staff-col=ledger-name]").getBoundingClientRect().x>x+4,before.x);
    await header("ledger-name").getByRole("separator").focus();await page.keyboard.press("ArrowRight");await page.keyboard.press("ArrowRight");
    await menu.click();const width=choice.getByRole("spinbutton");await width.fill("177");await width.press("Enter");await menu.click();await page.reload();await header("ledger-name").waitFor();
@@ -304,7 +320,7 @@ await choice.getByRole("button",{name:/Move right/}).click();await menu.click();
    await page.setViewportSize({width:1600,height:420});await page.mouse.move(1100,350);await page.mouse.wheel(0,550);await page.waitForFunction(()=>window.scrollY>10||document.querySelector(".j-main").scrollTop>10);assert.ok(Math.abs((await side.boundingBox()).y-geometry.y)<1,view+" stationary sidebar during wheel scroll");await page.setViewportSize({width:1600,height:760});
    if(view==="billing"){await page.evaluate(()=>{window.__sameListDocument=document;window.__sameBillingTable=document.querySelector("#billing-list-table")});const amount=table.locator("th[data-ledger-key=monthly] .staff-sort");for(const dir of ["asc","desc"]){await amount.click();await page.waitForURL(u=>u.searchParams.get("sort")==="monthly"&&u.searchParams.get("dir")===dir);await table.locator("tbody td[data-ledger-key=monthly]").first().waitFor();assert.ok(await page.evaluate(()=>window.__sameListDocument===document&&window.__sameBillingTable===document.querySelector("#billing-list-table")),"Sorting preserves the running document and table");const values=await table.locator("tbody td[data-ledger-key=monthly]").allTextContents(),n=values.map(x=>Number(x.replace(/[^0-9.]/g,"")));assert.ok(new Set(n).size>=2);assert.deepEqual(n,[...n].sort((a,b)=>dir==="asc"?a-b:b-a))}}
   }
-  console.log("PASS three staff tables: page size 100, individual row colors, reordering, saved width, real wheel scroll and two-way amount sorting");
+  console.log("PASS three staff tables: page size 100, shared alternating row colors, reordering, saved width, real wheel scroll and two-way amount sorting");
   for(const width of [360,1440])for(const view of ["customers","billing","monitoring","configuration","package","dashboard","analyzer","vpn","network","collector","router-settings"]){
    await page.setViewportSize({width,height:860});await page.goto(origin+"/?page="+(view==="package"?"configuration&category=package":view)+"&theme=light&scenario=connection-status");
    await page.locator(".j-shell[data-jupiter-brand]").waitFor();await page.locator(view==="dashboard"||view==="analyzer"?".central-overview":view==="network"?".router-wide-card":view==="collector"?".ref-collector-card":view==="router-settings"?"[data-section-key=mikrotik-workspace]":view==="vpn"?".vn-workspace":".j-content table tbody tr").first().waitFor({timeout:10000});
@@ -321,7 +337,10 @@ await choice.getByRole("button",{name:/Move right/}).click();await menu.click();
     const active=page.locator('.j-sidebar a[aria-current="page"]').first();
     async function checkActive(primary){
      const expected=await expectedChrome(page,"light",primary);
-     const seen=await active.evaluate(el=>{const css=getComputedStyle(el);return {paper:css.backgroundColor,ink:css.color,image:css.backgroundImage,shadow:css.boxShadow};});
+     const seen=await active.evaluate(async el=>{
+      const css=getComputedStyle(el);
+      await Promise.allSettled(el.getAnimations().filter(a=>a instanceof CSSTransition).map(a=>a.finished));
+      return {paper:css.backgroundColor,ink:css.color,image:css.backgroundImage,shadow:css.boxShadow};});
      assert.equal(seen.paper,expected.active);assert.equal(seen.ink,expected.ink);assert.equal(seen.image,"none");assert.match(seen.shadow,/inset/);
     }
     await checkActive("#0088CC");
@@ -381,12 +400,19 @@ await choice.getByRole("button",{name:/Move right/}).click();await menu.click();
      assert.ok(openedMenu.left>=0&&openedMenu.right<=openedMenu.viewportWidth+1&&openedMenu.top>=0&&openedMenu.top<openedMenu.viewportHeight,"Monitoring mobile column menu stays inside the viewport "+JSON.stringify(openedMenu));
     }
 
-    const savedClient=await page.evaluate(()=>Object.keys(localStorage).filter(k=>k.startsWith("jupiter-list-columns:v4:clients:")).map(k=>[k,localStorage.getItem(k)]));
+    const readSharedColumns=()=>page.evaluate(()=>({
+      hidden:JSON.parse(localStorage.getItem("jupiter-list-columns:v5:"+encodeURIComponent("fixture:admin"))||"null"),
+      retired:Object.keys(localStorage).filter(k=>/^jupiter-list-columns:v4:(clients|billing|monitoring):/.test(k))
+    }));
+    const saved=await readSharedColumns();
+    assert.ok(Array.isArray(saved.hidden));assert.deepEqual(saved.retired,[]);
     const firstChoice=controls.locator(".list-column-options input[type=checkbox]").first(),wasChecked=await firstChoice.isChecked();
     await firstChoice.setChecked(!wasChecked);
-    const isolated=await page.evaluate(()=>({monitoring:Object.keys(localStorage).some(k=>k.startsWith("jupiter-list-columns:v4:monitoring:")),client:Object.keys(localStorage).filter(k=>k.startsWith("jupiter-list-columns:v4:clients:")).map(k=>[k,localStorage.getItem(k)])}));
-    assert.equal(isolated.monitoring,true,"Monitoring saves its own view preferences");assert.deepEqual(isolated.client,savedClient,"Monitoring cannot overwrite Client column choices");
+    const changed=await readSharedColumns();
+    assert.deepEqual(changed.retired,[]);
+    assert.deepEqual(changed.hidden.slice().sort(),(wasChecked?[...saved.hidden,"name"]:saved.hidden.filter(k=>k!=="name")).sort());
     await firstChoice.setChecked(wasChecked);await cols.click();
+    assert.deepEqual((await readSharedColumns()).hidden.sort(),saved.hidden.sort());
     const tools=controls.locator('[data-menu-key="monitoring-tools"]');
     if(await tools.count()){await tools.click();await controls.locator(".roster-menu-panel[data-anchor-ready=true]").waitFor({state:"visible"});
      assert.match(await controls.locator('[data-menu-key="monitoring-client-settings"]').getAttribute("href"),/\/settings\/list-layout\/clients/);
