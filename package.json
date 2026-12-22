@@ -13,7 +13,7 @@
     "db:migrate:local": "wrangler d1 execute isp-erp-db --local --file=./schema.sql",
     "db:seed": "wrangler d1 execute isp-erp-db --remote --file=./seed.sql",
     "db:seed:local": "wrangler d1 execute isp-erp-db --local --file=./seed.sql",
-    "typegen": "wrangler types",
+    "typegen": "node scripts/preflight-worker-types.mjs",
     "typecheck": "npm run typegen && react-router typegen && tsc --noEmit",
     "test:appearance": "node --experimental-vm-modules scripts/test-erp-appearance-studio.mjs",
     "test:client-bulk-import": "node scripts/test-client-bulk-import.mjs && node scripts/test-client-import-browser.mjs",
@@ -24,7 +24,8 @@
     "test:hrm-staff-audit": "node scripts/test-hrm-erp-route-audit.mjs && python3 scripts/test-hrm-security-archive-migration.py",
     "qa:fixtures": "node --experimental-vm-modules scripts/qa-fixture-preflight.mjs",
     "test:qa-fixtures": "node --experimental-vm-modules scripts/test-qa-fixture-preflight.mjs",
-    "prebuild": "node scripts/copy-ocr-assets.mjs && npm run test:payment-logo",
+    "preflight": "node scripts/preflight.js",
+    "prebuild": "node scripts/preflight.js && node scripts/copy-ocr-assets.mjs && npm run test:payment-logo",
     "test:payment-logo": "node scripts/test-payment-logo-security.mjs",
     "test:portable": "node scripts/test-portable-runtime.mjs"
   },

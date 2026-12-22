@@ -9,7 +9,7 @@ export interface SuspendResult {
   ran_at: string;
 }
 
-export async function runAutoSuspend(db: D1Database): Promise<SuspendResult> {
+export async function runAutoSuspend(db: D1Database, deploymentLiveSetting?:string): Promise<SuspendResult> {
   const result: SuspendResult = {
     checked: 0,
     suspended: 0,
@@ -57,7 +57,7 @@ export async function runAutoSuspend(db: D1Database): Promise<SuspendResult> {
         if(!changed.meta.changes)continue;
         result.suspended++;
         if (customer.phone) {
-          const sent = await notifySuspension(db, customer.name, customer.phone);
+          const sent = await notifySuspension(db, customer.name, customer.phone, deploymentLiveSetting);
           if (sent.success) result.notified++;
         }
         await db.prepare(

@@ -8,6 +8,7 @@ import {
 import { getSmsConfig, isSmsModuleEnabled, sendSms } from "../lib/sms";
 
 type OtpEnv = AuthEnv & {
+  SMS_VAULT_LIVE_ENABLED?: string;
   CUSTOMER_OTP_SECRET?: string;
   NID_ENCRYPTION_KEY?: string;
 };
@@ -49,7 +50,7 @@ export async function action({ request, context }: ActionFunctionArgs) {
   const ipHash = await customerOtpHmacHex(secret, "ip:" + ip);
 
   if (intent === "send") {
-    if (!await isSmsModuleEnabled(env.DB)) return json({ success: false, error: "SMS module is disabled. No OTP was sent." }, 403);
+    if (!await isSmsModuleEnabled(env.DB,env.SMS_VAULT_LIVE_ENABLED)) return json({ success: false, error: "SMS module is disabled. No OTP was sent." }, 403);
     const sms = await getSmsConfig(env.DB);
     if (!sms?.apiUrl || !sms.apiKey) {
       return json({ success: false, error: "SMS gateway is not configured. No OTP was sent." }, 503);
@@ -84,7 +85,7 @@ export async function action({ request, context }: ActionFunctionArgs) {
 
     let sent = false;
     try {
-      const result = await sendSms(env.DB, phone, "e-KYC verification code: " + code + ". It expires in 5 minutes. Do not share this code.");
+      const result = await sendSms(env.DB, phone, "e-KYC verification code: " + code + ". It expires in 5 minutes. Do not share this code.",undefined,{deploymentLiveSetting:env.SMS_VAULT_LIVE_ENABLED});
       sent = result.success;
     } catch {
       sent = false;

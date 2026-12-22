@@ -312,6 +312,7 @@ export default [
   route("api/merchant-payment/webhook", "routes/api.paybill-payment.ts", {id:"merchant-payment-webhook"}),
   route("api/profile", "routes/api.profile.tsx"),
   route("api/sms-logs", "routes/api.sms-logs.tsx"),
+  route("api/system/module-health", "routes/api.system.module-health.ts"),
   route("api/sms-send", "routes/api.sms-send.tsx"),
   route("settings/sms-management", "routes/sms-management.tsx"),
   route("api/tickets-new", "routes/api.tickets-new.tsx"),

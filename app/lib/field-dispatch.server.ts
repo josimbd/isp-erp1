@@ -6,7 +6,7 @@ import {featureEnabled} from "./enterprise-controls.server";
 import {STAFF_CUSTOMER_SCOPE_SQL} from "./customer-branch-scope.server";
 import {fieldOnuProof,findFieldOnu,noPendingOnuSql,pendingOnuValidSql,stageOnuStatement} from "./field-onu.server";
 
-type FieldEnv=AuthEnv & CustomerOtpSecretEnv;
+type FieldEnv=AuthEnv & CustomerOtpSecretEnv & {SMS_VAULT_LIVE_ENABLED?:string};
 function fail(message:string,status=400):never{throw new Response(message,{status,headers:{"Cache-Control":"no-store"}})}
 const scope=`(?=1 OR ${STAFF_CUSTOMER_SCOPE_SQL})`;
 async function allBranches(db:D1Database,staff:number,role:string){
@@ -49,7 +49,7 @@ export async function fieldBoard(env:FieldEnv,request:Request){
  .all<{id:number;name:string;latitude:number;longitude:number;accuracy:number;observed_ms:number}>()).results:[];
  return {tasks:barcodeEnabled?tasks.results:tasks.results.map(task=>({...task,onu_id:null,identifier_kind:null,identifier_value:null,onu_confirmed_at:null})),staff,positions,manage,work,staffId:user.staffId,ref:crypto.randomUUID(),
   canBindOnu:work&&hasPermission(user,"field.dispatch.onu.bind")&&barcodeEnabled,
-  otpAvailable:!!getCustomerOtpSecret(env)&&await isSmsModuleEnabled(env.DB)};
+  otpAvailable:!!getCustomerOtpSecret(env)&&await isSmsModuleEnabled(env.DB,env.SMS_VAULT_LIVE_ENABLED)};
 }
 export async function fieldChange(env:FieldEnv,request:Request,v:Record<string,unknown>){
  if(request.method!=="POST"||!isSameOrigin(request))fail("Same-origin POST required",403);
@@ -134,7 +134,7 @@ export async function fieldChange(env:FieldEnv,request:Request,v:Record<string,u
   const candidate=await findFieldOnu(db,tenant,id,user.staffId,head,(binding.identifier_kind==="serial"?"SN:":"MAC:")+binding.identifier_value);
   if(candidate.onu.id!==binding.onu_id)fail("ONU observation changed. Scan the label again.",409);
  }
- const secret=getCustomerOtpSecret(env);if(!secret||!await isSmsModuleEnabled(db))fail("Customer OTP unavailable",503);
+ const secret=getCustomerOtpSecret(env);if(!secret||!await isSmsModuleEnabled(db,op==="send"?env.SMS_VAULT_LIVE_ENABLED:undefined))fail("Customer OTP unavailable",503);
  const phone=normalizeBangladeshMobile(task.mobile_number||task.phone||"");if(!phone)fail("Customer mobile unavailable");
  const proof=fieldOnuProof(binding);
  const hash=(nonce:string,code:string)=>customerOtpHmacHex(secret,JSON.stringify(["field-task",tenant,id,task.customer_id,user.staffId,phone,nonce,code,proof]));
@@ -147,7 +147,7 @@ export async function fieldChange(env:FieldEnv,request:Request,v:Record<string,u
    WHERE id=? AND tenant_id=? AND assigned_to=? AND completed_at IS NULL AND last_send<=? AND (send_day IS NULL OR send_day<>date('now') OR send_count<5)`)
    .bind(nonce,now,id,tenant,user.staffId,now-60000).run();
   if(!reserve.meta.changes)fail("Please wait before requesting another code",429);
-  const sent=await sendSms(db,phone,"Field visit "+id+" completion code: "+code+". Valid for 5 minutes. Share only after the work is complete."+(binding?" This confirms ONU "+binding.identifier_value+".":""));
+  const sent=await sendSms(db,phone,"Field visit "+id+" completion code: "+code+". Valid for 5 minutes. Share only after the work is complete."+(binding?" This confirms ONU "+binding.identifier_value+".":""),undefined,{deploymentLiveSetting:env.SMS_VAULT_LIVE_ENABLED});
   if(!sent.success)fail("Code could not be delivered",503);
   await db.prepare("UPDATE field_dispatch_tasks SET otp_hash=?,otp_until=? WHERE id=? AND tenant_id=? AND otp_nonce=? AND completed_at IS NULL")
    .bind(await hash(nonce,code),now+300000,id,tenant,nonce).run();

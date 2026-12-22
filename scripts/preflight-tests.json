@@ -1,0 +1,17 @@
+{
+  "fixtures": [
+    "test-preflight-contracts.mjs","test-bill-receive-customizer.cjs", "test-billing-list-scope.mjs", "test-billing-pay-prefill.mjs",
+    "test-dashboard-scope.mjs", "test-network-inventory-ssr.cjs", "test-pay-linked-invoice-scope.mjs",
+    "test-route-error-boundary.cjs", "test-mobile-unified-login.py", "test-staff-api-scope.mjs", "test-sms-master-switch.mjs"
+  ],
+  "sms": ["test-sms-preview.mjs","test-sms-dispatch-policy.mjs","test-field-dispatch.mjs","test-phase2-business.mjs","test-collector-schedule-hook.mjs"],
+  "auth": ["test-session-location-guard.mjs","test-native-staff-passkey.mjs","test-pop-authorization.mjs","test-tenant-business-boundaries.mjs","test-master-settings-isolation.mjs"],
+  "network": [
+    "test-pppoe-control-bridge.py","test-jos-r5-pppoe-control.py","test-mikrotik-pppoe-agent-migration.py",
+    "test-router-agent-schema-compat.mjs","test-pppoe-agent-online-duration.mjs","test-pppoe-accounting-customer-scope.mjs",
+    "test-mikrotik-tunnel.cjs","test-mikrotik-api-profiles.cjs","test-mikrotik-direct-operations.cjs","test-mikrotik-pppoe-freeze.mjs",
+    "test-mikrotik-frozen-v7.mjs","test-mikrotik-frozen-ingest.mjs","test-phase1-api-baseline.mjs"
+  ],
+  "billing": ["test-daily-billing-preflight.mjs","test-manual-invoice-inactive.py","test-invoice-editor.mjs","test-billing-status-action.mjs","test-billing-proration.mjs","test-payment-settlement.py","test-approved-payment-receipt.mjs","test-payment-logo-security.mjs"],
+  "schema": ["test-white-label-schema.py","test-oracle-release-migrations.py","test-payment-suite-migration.py","test-mikrotik-service-state-schema.py","test-nms-runtime-schema.py","test-enterprise-migrations.py"]
+}

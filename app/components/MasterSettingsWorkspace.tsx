@@ -1,5 +1,6 @@
 import { useRef, useState, type ReactNode } from "react";
 import { Link, useLocation, useRouteLoaderData } from "react-router";
+import {moduleFor} from "../../src/config/sidebarMenuConfig";
 import { groupMasterRows, isMobileSettingsLink, masterGroups,settingsAreaForPath } from "../lib/master-settings-groups";
 import { destinations, label } from "../lib/ui-catalog";
 import type { UiNavItem } from "../lib/ui-types";
@@ -52,6 +53,9 @@ export function MasterSettingsWorkspace({ menu, enabled, children }: {
     masterInlineControls?:boolean;
     canSeeNagad?:boolean;
     licenseManager?:boolean;
+    groupedSidebar?:boolean;
+    showSmsVisibilityControl?:boolean;
+    smsModuleEnabled?:boolean;
   } | undefined;
   const [disclosure, setDisclosure] = useState<{at: string; open: boolean} | null>(null);
   const [query, setQuery] = useState("");
@@ -101,7 +105,10 @@ export function MasterSettingsWorkspace({ menu, enabled, children }: {
   const atHome = path === home;
   const expanded = disclosure?.at === location.key ? disclosure.open : atHome;
   const needle = query.trim().toLocaleLowerCase();
-  const groups = groupMasterRows(rows).map(group=>({...group,rows:group.rows.filter(({item,parents,aliases})=>
+  // Keep native URLs and access checks. Under grouped navigation show only settings
+  // belonging to the active module, including on direct bookmarks.
+  const localRows = shell?.groupedSidebar ? rows.filter(r=>moduleFor(r.href)===moduleFor(path)) : rows;
+  const groups = groupMasterRows(localRows).map(group=>({...group,rows:group.rows.filter(({item,parents,aliases})=>
     [group.en,group.bn,item.label.en,item.label.bn,parents,...(aliases??[])].some(value=>value.toLocaleLowerCase().includes(needle)))})).filter(group=>group.rows.length);
   function setOpen(open: boolean) {
     setDisclosure({at: location.key, open});
@@ -116,6 +123,12 @@ export function MasterSettingsWorkspace({ menu, enabled, children }: {
           {t("Settings")} <span aria-hidden="true">{expanded ? "▴" : "▾"}</span>
         </button>
       </header>
+      {atHome && shell?.showSmsVisibilityControl && !shell.smsModuleEnabled &&
+        <form action="/modules/sms" method="post" className="module-visibility">
+          <input type="hidden" name="intent" value="update_sms_switch"/>
+          <input type="hidden" name="sms_module_enabled" value="1"/>
+          <button type="submit">{language==="bn"?"এসএমএস মডিউল চালু করুন":"Enable SMS module"}</button>
+        </form>}
       {expanded && <nav id="master-settings-menu" aria-label={homeTitle} onKeyDown={event => {
         if (event.key === "Escape") { setOpen(false); toggle.current?.focus(); }
       }}>

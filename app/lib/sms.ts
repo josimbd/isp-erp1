@@ -7,17 +7,25 @@ export function smsVaultLiveLocked(deploymentSetting?:string):boolean {
   return deploymentSetting!==undefined&&deploymentSetting!==""&&deploymentSetting!=="1";
 }
 export async function smsVaultLiveAllowed(db:D1Database,deploymentSetting?:string):Promise<boolean> {
+  return readLivePolicy(db,deploymentSetting,false);
+}
+// Only a pre-vault composer with no Live row or deployment policy inherits Master.
+export async function smsManualLiveAllowed(db:D1Database,deploymentSetting?:string,vaultPresent=false):Promise<boolean>{
+  return readLivePolicy(db,deploymentSetting,!vaultPresent&&(deploymentSetting===undefined||deploymentSetting===""));
+}
+async function readLivePolicy(db:D1Database,deploymentSetting:string|undefined,legacyDefault:boolean):Promise<boolean>{
   if(smsVaultLiveLocked(deploymentSetting))return false;
   try {
     const row=await db.prepare("SELECT value FROM settings WHERE key=?").bind(SMS_VAULT_LIVE_SETTING).first<{value:string|null}>();
-    return row?row.value==="1":deploymentSetting==="1";
+    return row?row.value==="1":legacyDefault||deploymentSetting==="1";
   } catch {return false;}
 }
 export const SMS_DISABLED_RESULT = { success: false, skipped: true, error: "SMS module is disabled" } as const;
 export type SmsResult = { success: boolean; skipped?: boolean; error?: string; providerMessageId?:string; providerProfileId?:string; providerHttpStatus?:number; providerResponseShape?:"json_object"|"json_array"|"other" };
 
 /** Settings are installation-scoped; only the explicit persisted value 1 enables delivery. */
-export async function isSmsModuleEnabled(db: D1Database): Promise<boolean> {
+export async function isSmsModuleEnabled(db: D1Database, deploymentSetting?:string): Promise<boolean> {
+  if(smsVaultLiveLocked(deploymentSetting))return false;
   try {
     const config = await db.prepare("SELECT value FROM settings WHERE key=?").bind(SMS_MODULE_SETTING).first<{value:string|null}>();
     return config?.value === "1";
@@ -40,8 +48,12 @@ export async function getSmsConfig(db: D1Database): Promise<SmsConfig | null> {
   }
 }
 
-export async function sendSms(db: D1Database, phone: string, message: string, notificationId?:string): Promise<SmsResult> {
-  if (!await isSmsModuleEnabled(db)) return SMS_DISABLED_RESULT;
+export async function sendSms(db: D1Database, phone: string, message: string, notificationId?:string,
+  policy?:Readonly<{deploymentLiveSetting?:string;manual?:boolean;vaultPresent?:boolean}>): Promise<SmsResult> {
+  // Transactional notifications preserve Master semantics. An explicit deployment veto covers both transports.
+  const allowed=async()=>await isSmsModuleEnabled(db,policy?.deploymentLiveSetting)&&
+    (!policy?.manual||await smsManualLiveAllowed(db,policy.deploymentLiveSetting,policy.vaultPresent));
+  if (!await allowed()) return SMS_DISABLED_RESULT;
   const config = await getSmsConfig(db);
   if (!config) return await isSmsModuleEnabled(db) ? { success: false, error: "SMS gateway not configured" } : SMS_DISABLED_RESULT;
   let phoneDigits = String(phone || "").replace(/\D/g, "");
@@ -50,7 +62,7 @@ export async function sendSms(db: D1Database, phone: string, message: string, no
     return {success:false,error:"Invalid SMS recipient or message"};
 
   // Final fail-closed read before external I/O. Disable cannot recall a provider request already in flight.
-  if (!await isSmsModuleEnabled(db)) return SMS_DISABLED_RESULT;
+  if (!await allowed()) return SMS_DISABLED_RESULT;
   let outcome:SmsResult;
   try {
     const response = await fetch(config.apiUrl, {
@@ -69,8 +81,8 @@ export async function sendSms(db: D1Database, phone: string, message: string, no
   } catch {/* A successful provider submission must not become a failed/retryable send because audit storage failed. */}
   return outcome;
 }
-export async function notifySuspension(db: D1Database, name: string, phone: string) { return sendSms(db, phone, "Dear "+name+", your connection has been suspended due to unpaid bill."); }
-export async function notifyPaymentConfirm(db: D1Database, name: string, phone: string, amount: number, inv: string) { return sendSms(db, phone, "Dear "+name+", payment of BDT "+amount+" received for "+inv+". Thank you!"); }
+export async function notifySuspension(db: D1Database, name: string, phone: string, deploymentLiveSetting?:string) { return sendSms(db, phone, "Dear "+name+", your connection has been suspended due to unpaid bill.",undefined,{deploymentLiveSetting}); }
+export async function notifyPaymentConfirm(db: D1Database, name: string, phone: string, amount: number, inv: string, deploymentLiveSetting?:string) { return sendSms(db, phone, "Dear "+name+", payment of BDT "+amount+" received for "+inv+". Thank you!",undefined,{deploymentLiveSetting}); }
 
 
 // Client-safe provider identifiers; a preset is not evidence of provider acceptance.

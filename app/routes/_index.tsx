@@ -415,7 +415,9 @@ function DashboardIcon({name}:{name:keyof typeof dashboardIcons}){
 
 export default function DashboardPage() {
   const {language:lang,word,t}=useUiLanguage();
-  const studioCards=(useRouteLoaderData("root") as {studioCards?:Item[]}|undefined)?.studioCards??[];
+  const dashboardAccess=useRouteLoaderData("root") as {studioCards?:Item[];canManageSms?:boolean;smsModuleEnabled?:boolean;hiddenMenuPaths?:string[]}|undefined;
+  const showSms=dashboardAccess?.canManageSms===true&&dashboardAccess.smsModuleEnabled===true&&!dashboardAccess.hiddenMenuPaths?.includes("/modules/sms");
+  const studioCards=dashboardAccess?.studioCards??[];
   const cardTitles=new Map(studioCards.map(c=>[c.id,c[lang]]));
   const configuring=useLocalSettingsControls();
   const showAppearanceWidget = useAppearanceShortcutVisible("pin_dashboard_widget");
@@ -491,7 +493,7 @@ export default function DashboardPage() {
     ["Purchase Paid Amount","—","Purchase payments","/modules/purchase","purchase"],
     ["Cash On Hand","—","Daily account","/modules/daily-account","daily_account"]
   ] as const;
-  const visibleFinanceCards=financeCards.filter(([, , , , module])=>canViewModule(module));
+  const visibleFinanceCards=financeCards.filter(([, , , , module])=>(module!=="sms"||showSms)&&canViewModule(module));
   // User-local presentation preferences; permissions remain enforced by visibleCards.
   const [hiddenDashboardCards,setHiddenDashboardCards]=useState<string[]>([]);
   const [customizeDashboard,setCustomizeDashboard]=useState(false);
@@ -629,7 +631,7 @@ export default function DashboardPage() {
     {id:"weak",label:"Weak ONU signal",allowed:showNetwork},
     {id:"tickets",label:"Open Tickets",allowed:showSupport},
     {id:"expenses",label:"Monthly Expenses",allowed:readPopExpenses || showBilling},
-    {id:"sms",label:"SMS Balance",allowed:isSuperUser || canViewModule("settings")},
+    {id:"sms",label:"SMS Balance",allowed:showSms&&(isSuperUser || canViewModule("settings"))},
     {id:"history",label:"Bill collection vs. due",allowed:showBilling},
     {id:"latency",label:"Network latency",allowed:showNetwork},
     {id:"zones",label:"Zone performance & optical health",allowed:showNetwork || (showBilling && showCustomers)},
@@ -1075,7 +1077,7 @@ export default function DashboardPage() {
       {readPopExpenses ? <Link to="/pop/funding" className="jbd-mini-card" {...cardLayout.cardProps("expenses")} style={{"--mini-accent":"#8d55c9"} as React.CSSProperties}>
         <span>{tr("Monthly POP expenses")}</span><strong>{money(popExpenses?.total)}</strong><small>{tr("POP expense register")}</small>
       </Link> : showBilling&&<Link to="/modules/expense" className="jbd-mini-card" {...cardLayout.cardProps("expenses")} style={{"--mini-accent":"#8d55c9"} as React.CSSProperties}><span>↘ {(cardTitles.get("expenses")??tr("Monthly Expenses"))}</span><strong>{tr("Unavailable")}</strong><small>{tr("Expense module is planned")}</small></Link>}
-      {(isSuperUser||canViewModule("settings"))&&<Link to="/modules/sms" className="jbd-mini-card" {...cardLayout.cardProps("sms")} style={{"--mini-accent":"#36aaaa"} as React.CSSProperties}><span>✉ {(cardTitles.get("sms")??tr("SMS Balance"))}</span><strong>—</strong><small>{tr("Provider balance unavailable")}</small></Link>}
+      {showSms&&(isSuperUser||canViewModule("settings"))&&<Link to="/modules/sms" className="jbd-mini-card" {...cardLayout.cardProps("sms")} style={{"--mini-accent":"#36aaaa"} as React.CSSProperties}><span>✉ {(cardTitles.get("sms")??tr("SMS Balance"))}</span><strong>—</strong><small>{tr("Provider balance unavailable")}</small></Link>}
     </CardRow>
     <CardRow className="jbd-reference-row">
       {showBilling && <section className="jbd-panel jbd-reference-chart" {...cardLayout.cardProps("history")}>

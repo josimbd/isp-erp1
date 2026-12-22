@@ -3,7 +3,7 @@ import {Form,Link,useActionData,useLoaderData,useNavigation} from 'react-router'
 import type {ActionFunctionArgs,LoaderFunctionArgs} from 'react-router';
 import {isSameOrigin} from '../lib/auth.server';
 import {retentionAccess,retentionQueue,retentionPreview,recordRetentionAction,retentionFail,retentionHeaders} from '../lib/customer-retention.server';
-import {action as sendCustomerSms} from './api.sms-send';
+import {action as sendCustomerSms} from './api.sms-send.tsx';
 import './customer-retention.css';
 export async function loader({context,request}:LoaderFunctionArgs){
  const env=context.cloudflare.env,access=await retentionAccess(env,request),raw=new URL(request.url).searchParams.get('after')||'0';

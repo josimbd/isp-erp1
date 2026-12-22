@@ -1,4 +1,5 @@
 import { UiText } from "../components/UiText";
+import {useUiLanguage} from "../lib/use-ui-language";
 import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import type { LoaderFunctionArgs } from "react-router";
 import { Link, useLoaderData } from "react-router";
@@ -33,6 +34,7 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
 }
 
 export default function NetworkAccountingPage() {
+ const {t}=useUiLanguage();
  const {canManage}=useLoaderData<typeof loader>();
  const [view,setView]=useState<View>("sessions"),[q,setQ]=useState(""),[period,setPeriod]=useState("hour");
  const [from,setFrom]=useState(""),[to,setTo]=useState(""),[routerId,setRouterId]=useState("");
@@ -80,7 +82,7 @@ export default function NetworkAccountingPage() {
   <section style={{display:"flex",gap:7,flexWrap:"wrap",marginTop:16}}>
    {(["sessions","usage","flows","nat","dns"] as View[]).map(v=><button key={v} onClick={()=>{setView(v);setPage(1)}} style={{padding:"9px 12px",borderRadius:8,border:"1px solid "+(view===v?"#2563eb":"#dbe3ed"),background:view===v?"#eff6ff":"#fff",color:view===v?"#1d4ed8":"#475569",fontWeight:700,fontSize:12}}><UiText value={titles[v]} /></button>)}
   </section>
-  <section aria-label="BTRC log source status" style={{marginTop:12,padding:"12px 14px",border:"1px solid "+(activeSources===0?"#fed7aa":"#dbe3ed"),borderRadius:10,background:activeSources===0?"#fff7ed":"#f8fafc",fontSize:12,color:"#334155",display:"grid",gap:6}}>
+  <section aria-label={t("BTRC log source status")} style={{marginTop:12,padding:"12px 14px",border:"1px solid "+(activeSources===0?"#fed7aa":"#dbe3ed"),borderRadius:10,background:activeSources===0?"#fff7ed":"#f8fafc",fontSize:12,color:"#334155",display:"grid",gap:6}}>
    <div style={{display:"flex",justifyContent:"space-between",gap:8,flexWrap:"wrap"}}>
      <strong><UiText value={"Source configuration"} /> · <UiText value={titles[view]} /></strong>
      {canManage?<Link to="/btrc/settings" style={{color:"#1d4ed8"}}><UiText value={"Open BTRC Router Settings"} /></Link>:null}
@@ -97,7 +99,7 @@ export default function NetworkAccountingPage() {
    {shownSessionsStale?<strong style={{color:"#9a3412"}}><UiText value={"Possible stale PPPoE history: newest update shown on this page was"} /> {stamp(new Date(newestDisplayedSessionUpdate).toISOString())}. <UiText value={"Check the router sender/scheduler and network connectivity."} /></strong>:null}
   </section>
   <section style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(170px,1fr))",gap:9,marginTop:12,padding:12,background:"#fff",border:"1px solid #e2e8f0",borderRadius:12}}>
-   <input value={q} onChange={e=>{setQ(e.target.value);setPage(1)}} placeholder="Customer Code / PPPoE / IP / Domain" style={{padding:10,border:"1px solid #dbe3ed",borderRadius:8,minWidth:0}}/>
+   <input value={q} onChange={e=>{setQ(e.target.value);setPage(1)}} placeholder={t("Customer Code / PPPoE / IP / Domain")} style={{padding:10,border:"1px solid #dbe3ed",borderRadius:8,minWidth:0}}/>
    <select value={routerId} onChange={e=>{setRouterId(e.target.value);setPage(1)}} style={{padding:10,border:"1px solid #dbe3ed",borderRadius:8,background:"#fff"}}><option value=""><UiText value={"All Routers"} /></option>{routers.map(r=><option key={r.id} value={r.id}>{r.name}</option>)}</select>
    <input type="date" aria-label="From date" value={from} onChange={e=>{setFrom(e.target.value);setPage(1)}} style={{padding:10,border:"1px solid #dbe3ed",borderRadius:8}}/>
    <input type="date" aria-label="To date" value={to} onChange={e=>{setTo(e.target.value);setPage(1)}} style={{padding:10,border:"1px solid #dbe3ed",borderRadius:8}}/>

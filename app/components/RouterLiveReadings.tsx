@@ -1,3 +1,4 @@
+import {liveState, failure, report} from "../../src/core/eventBus";
 import {useEffect,useId,useRef,useState} from "react";
 import {observationTime,rateLabel,sparklinePath,trafficSeries,validRouterLiveData,type RouterLiveData,type RouterPingReading,type RouterTrafficReading} from "../lib/router-workspace-display";
 import {RouterObservationAge,useRouterDisplayTime} from "./RouterObservationAge";
@@ -16,6 +17,10 @@ export function RouterLiveReadings({id,interval,ping=true,graph=true,scope,onRea
     if(!ping&&!graph)return;
     const controller=new AbortController(),epoch=access.current.epoch;let timer:ReturnType<typeof setTimeout>;
     const current=()=>!controller.signal.aborted&&access.current.epoch===epoch;
+    const live=liveState<never,RouterLiveData|null>();
+    live.on("ROUTER_LIVE_METRICS","UI_PORTAL", ({readings})=>{
+      if(current()){setState({id,scope,data:readings,failed:!readings});callback.current?.(id,readings);}
+    });
     callback.current?.(id,null);
     async function read(){
       if(document.visibilityState==="hidden"){timer=setTimeout(read,refreshSeconds*1000);return;}
@@ -25,8 +30,8 @@ export function RouterLiveReadings({id,interval,ping=true,graph=true,scope,onRea
         const value:unknown=await response.json();
         if(!validRouterLiveData(value))throw Error("Invalid router readings.");
         const data:RouterLiveData={...(ping&&value.pings!==undefined?{pings:value.pings}:{}),...(graph&&"traffic" in value?{traffic:value.traffic}:{}),...(graph&&value.history?{history:value.history}:{})};
-        if(current()){setState({id,scope,data,failed:false});callback.current?.(id,data);}
-      }catch{if(current()){setState({id,scope,data:null,failed:true});callback.current?.(id,null);}}
+        if(current())await live.metrics(id,data);
+      }catch{if(current()){report(failure("MIKROTIK_API"));await live.metrics(id,null);}}
       finally{if(current())timer=setTimeout(read,refreshSeconds*1000);}
     }
     void read();return()=>{controller.abort();clearTimeout(timer);};
