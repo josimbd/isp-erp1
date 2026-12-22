@@ -198,15 +198,26 @@ export async function action({ context, request }: ActionFunctionArgs) {
   if (input.linked_customer_id !== undefined && (!Number.isSafeInteger(input.linked_customer_id) || !customer || Number(customer.id)!==input.linked_customer_id)) {
     return Response.json({success:false,error:"Selected customer and payment account do not match."},{status:409});
   }
+  const provided = request.headers.get("Idempotency-Key") ?? input.event_id ?? input.request_id ?? input.trx_id;
+  const receiptFor=async (owner:number|null)=>{
+    if(provided==null)return null;
+    const {paymentReceipt}=await import("../../src/core/idempotency");
+    return paymentReceipt(env,session.staffId,owner,typeof provided==="string"?provided:"",input);
+  };
   if (!customer) {
     if(input.intent==="collect_months")return Response.json({success:false,error:"Customer unavailable"},{status:404});
+    const guard=await receiptFor(null);
+    const replay=await guard?.replay();
+    if(replay)return replay;
     if (reference) {
       const exists = await db.prepare("SELECT id FROM payment_reference_registry WHERE normalized_reference=lower(trim(?))").bind(reference).first();
       if (exists) return Response.json({success:false,error:"This transaction reference has already been recorded"},{status:409});
     }
     const receipt = "UNM-"+crypto.randomUUID().slice(0,12).toUpperCase();
+    const submitted={success:true as const,unmatched:true,message:"Customer Code not found. Payment safely saved as Unmatched; no invoice was settled.",receipt_id:receipt,remaining:null};
     try {
       await db.batch([
+        ...(guard?[guard.stamp(submitted)]:[]),
         db.prepare("INSERT INTO unmatched_payments(receipt_number,entered_customer_code,payer_name,payer_phone,amount,payment_method,transaction_reference,notes,created_by) VALUES(?,?,?,?,?,?,?,?,?)")
           .bind(receipt,customerCode,payerName||null,payerPhone||null,amount,method,reference||null,notes||null,session.staffId),
         ...(reference?[db.prepare("INSERT INTO payment_reference_registry(normalized_reference,source_type,source_id) VALUES(lower(trim(?)),'unmatched_payment',?)").bind(reference,receipt)]:[]),
@@ -214,10 +225,12 @@ export async function action({ context, request }: ActionFunctionArgs) {
           .bind(session.staffId,"payment.unmatched.created","payments","unmatched_payment",receipt,JSON.stringify({customer_code:customerCode,amount,method,reference,payer_name:payerName,payer_phone:payerPhone}))
       ]);
     } catch(error) {
+      const committed=await guard?.replay();if(committed)return committed;
+
       const message=error instanceof Error?error.message:"";
       return Response.json({success:false,error:/unique|constraint/i.test(message)?"This transaction reference has already been recorded":"Unmatched payment could not be saved"},{status:/unique|constraint/i.test(message)?409:500});
     }
-    return Response.json({success:true,unmatched:true,message:"Customer Code not found. Payment safely saved as Unmatched; no invoice was settled.",receipt_id:receipt,remaining:null},{status:201,headers:{"Cache-Control":"no-store"}});
+    return Response.json(submitted,{status:201,headers:{"Cache-Control":"no-store"}});
   }
 
   if (!adminScope) {
@@ -225,6 +238,9 @@ export async function action({ context, request }: ActionFunctionArgs) {
     if (!allowed) return Response.json({success:false,error:"Customer not found"},{status:404});
   }
 
+  const guard=await receiptFor(customer.id);
+  const replay=await guard?.replay();
+  if(replay)return replay;
   // Explicit multi-invoice cash collection: one atomic D1 batch, existing
   // pending-payment/approval workflow, no provider settlement or renewal bypass.
   if(input.intent==="collect_months"){
@@ -257,9 +273,13 @@ export async function action({ context, request }: ActionFunctionArgs) {
       statements.push(db.prepare("INSERT INTO erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,after_json) VALUES(?,?,?,?,?,?)")
         .bind(session.staffId,"payment.created","payments","payment",id,JSON.stringify({collection_group:group,customer_id:customer.id,invoice_id:item.id,billing_period:row.period,amount:item.cents/100,method:"cash",reference:receipt,entry_by:session.staffId,received_by:receiverId,payment_date:paymentDate})));
     }
+    const submitted={success:true as const,message:"All selected invoices submitted for approval",receipt_id:receiptIds[0],receipt_ids:receiptIds,applied:total/100,advance:0,due:0};
+    if(guard)statements.unshift(guard.stamp(submitted));
     try{await db.batch(statements);}
-    catch(error){return reject(/constraint|unique/i.test(String(error))?"Invoice balance or receipt reference changed. No collection saved.":"Collection could not be confirmed. Check collection history before retrying.",/constraint|unique/i.test(String(error))?409:500);}
-    return Response.json({success:true,message:"All selected invoices submitted for approval",receipt_id:receiptIds[0],receipt_ids:receiptIds,applied:total/100,advance:0,due:0},{status:201,headers:{"Cache-Control":"no-store"}});
+    catch(error){
+      const committed=await guard?.replay();if(committed)return committed;
+      return reject(/constraint|unique/i.test(String(error))?"Invoice balance or receipt reference changed. No collection saved.":"Collection could not be confirmed. Check collection history before retrying.",/constraint|unique/i.test(String(error))?409:500);}
+    return Response.json(submitted,{status:201,headers:{"Cache-Control":"no-store"}});
   }
 
   if (!Number.isSafeInteger(invoiceId) || invoiceId <= 0) return Response.json({success:false,error:"Select an invoice belonging to the Customer Code"},{status:400});
@@ -296,8 +316,10 @@ export async function action({ context, request }: ActionFunctionArgs) {
   if(referencedMonths.length&&!(await db.prepare("PRAGMA table_info(payments)").all<{name:string}>()).results.some(column=>column.name==="referenced_months_json"))
     return Response.json({success:false,error:"Referenced months are unavailable for this collection."},{status:409,headers:{"Cache-Control":"no-store"}});
   const paymentId = crypto.randomUUID();
+  const submitted={success:true as const,message:"Payment submitted for approval",receipt_id:paymentId,remaining:allocation.due,...allocation};
   try {
     await db.batch([
+      ...(guard?[guard.stamp(submitted)]:[]),
       db.prepare("INSERT INTO payments (invoice_id,customer_id,amount,advance_amount,discount_amount,payment_method,transaction_id,reference,notes,payment_status,payment_date,entry_by,received_by,entered_customer_code,payer_name,payer_phone) VALUES ((SELECT id FROM invoices WHERE id=? AND customer_id=? AND archived_at IS NULL AND status<>'cancelled' AND amount=? AND COALESCE((SELECT SUM(amount+discount_amount) FROM payments WHERE invoice_id=invoices.id AND payment_status IN ('completed','pending')),0)=?),?,?,?,?,?,?,?,?,'pending',?,?,?,?,?,?)")
         .bind(invoiceId,customer.id,invoice.amount,paid?.total||0,customer.id,allocation.applied,allocation.advance,discount,method,paymentId,reference||null,notes||null,paymentDate,session.staffId,receiverId,customerCode,payerName||null,payerPhone||null),
       ...(referencedMonths.length?[db.prepare("UPDATE payments SET referenced_months_json=? WHERE transaction_id=? AND customer_id=? AND invoice_id=?")
@@ -307,10 +329,12 @@ export async function action({ context, request }: ActionFunctionArgs) {
         .bind(session.staffId,"payment.created","payments","payment",paymentId,JSON.stringify({customer_id:customer.id,customer_code:customerCode,invoice_id:invoiceId,amount,...allocation,discount_amount:discount,method,reference,payment_date:paymentDate,entry_by:session.staffId,received_by:receiverId,payer_name:payerName,payer_phone:payerPhone}))
     ]);
   } catch (error) {
+    const committed=await guard?.replay();if(committed)return committed;
+
     const message = error instanceof Error ? error.message : "Payment could not be recorded";
     if(/not null constraint failed: payments.invoice_id/i.test(message))return Response.json({success:false,error:"Invoice balance changed. Reload and review the payment."},{status:409});
     const duplicate = /unique/i.test(message);
     return Response.json({success:false,error:duplicate ? "This payment reference has already been recorded" : "Payment could not be recorded"},{status:duplicate?409:500});
   }
-  return Response.json({success:true,message:"Payment submitted for approval",receipt_id:paymentId,remaining:allocation.due,...allocation},{status:201,headers:{"Cache-Control":"no-store"}});
+  return Response.json(submitted,{status:201,headers:{"Cache-Control":"no-store"}});
 }

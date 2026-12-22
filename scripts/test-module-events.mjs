@@ -60,7 +60,7 @@ test("RX, TX, ONU state, traffic and ping are local to the authorized view",asyn
   assert.equal(a.snapshot().router.readings,null)
 })
 test("approved OFF enqueue runs once, failure stays visible, mixed installations fail closed",async()=>{
-  const errors=[],env={PAYMENT_POLICY_MODE:"owner_standalone",DB:{},CACHE:{put:async k=>errors.push(k)}}
+  const errors=[],env={PAYMENT_POLICY_MODE:"owner_standalone",DB:{prepare:()=>({bind:()=>({run:async()=>({meta:{changes:1}})})})},CACHE:{put:async k=>errors.push(k)}}
   const calls=[]
   await restrictExpired(env,async(...args)=>{calls.push(args)},12,9)
   assert.deepEqual(calls,[[env.DB,12,9]])
@@ -92,6 +92,7 @@ test("health endpoint rejects anonymous, unprivileged and scoped staff and redac
 })
 test("real SQLite settlement projection, no replay, sandbox, consent and Live veto",async()=>{
  const sql=new DatabaseSync(":memory:")
+ sql.exec(fs.readFileSync("migrations/2026-12-22-worker-reliability.sql","utf8"))
  sql.exec(`
  CREATE TABLE system_logs(level,category,message,entity_type,entity_id);
  CREATE TABLE erp_audit_logs(id INTEGER PRIMARY KEY,entity_id,action,module,entity_type,after_json,created_at DEFAULT CURRENT_TIMESTAMP);
@@ -114,9 +115,13 @@ test("real SQLite settlement projection, no replay, sandbox, consent and Live ve
  `)
  const errors=[]
  const env={PAYMENT_POLICY_MODE:"owner_standalone",SMS_VAULT_ROOT_KEY:"0".repeat(64),
-   CACHE:{put:async k=>errors.push(k)},DB:{prepare(q){let args=[];const stmt=sql.prepare(q)
+   CACHE:{put:async k=>errors.push(k)},DB:{async batch(items){
+    sql.exec("BEGIN")
+    try{const rows=items.map(i=>i.run());sql.exec("COMMIT");return rows}
+    catch(e){sql.exec("ROLLBACK");throw e}
+   },prepare(q){let args=[];const stmt=sql.prepare(q)
    return {bind(...a){args=a;return this},first:async()=>stmt.get(...args)??null,
-     all:async()=>({results:stmt.all(...args)}),run:async()=>({meta:stmt.run(...args)})}}}}
+     all:async()=>({results:stmt.all(...args)}),run:()=>({meta:stmt.run(...args)})}}}}
  function seed(id,environment="live"){
    sql.exec(`
     INSERT INTO invoices VALUES(${id},1,'paid',NULL,50);

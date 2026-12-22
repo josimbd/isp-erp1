@@ -15,6 +15,7 @@ const {collectorControlKey,collectorControlDefaults,collectorDevicePrefix,collec
 const {ownDevice,inspect}=require('../app/lib/olt-switch-inventory.server.ts');
 function fixture(){
 const raw=new DatabaseSync(':memory:');
+raw.exec(fs.readFileSync('migrations/2026-12-22-worker-reliability.sql','utf8'));
 const db={prepare(q){const st=raw.prepare(q);let params=[];return {bind(...p){params=p;return this},first(k){const r=st.get(...params);return k?r?.[k]??null:r??null},all(){return {results:st.all(...params)}},run(){return {meta:{changes:Number(st.run(...params).changes)}}},batchRun(){if(st.columns().length)return {success:true,...this.all(),meta:{changes:0}};return {success:true,...this.run(),results:[]}}}},async batch(items){raw.exec('BEGIN');try{const out=items.map(i=>i.batchRun());raw.exec('COMMIT');return out}catch(e){raw.exec('ROLLBACK');throw e}}};
 raw.exec("CREATE TABLE reseller_wallet_installation(singleton,tenant_id);INSERT INTO reseller_wallet_installation VALUES(1,'owner_standalone');CREATE TABLE erp_mikrotik_routers(id,name,host);INSERT INTO erp_mikrotik_routers VALUES(12,'protected','protected.invalid');CREATE TABLE customers(id,name,pppoe_username,username,mac_address,branch_id,pop_id);INSERT INTO customers VALUES(1,'permitted','user',NULL,NULL,NULL,NULL),(2,'outside','user',NULL,NULL,8,9);");
 const migrate=fs.readFileSync('migrations/0035_olt_switch_management.sql','utf8');
@@ -620,6 +621,15 @@ async function testOracleIntegration(){
   await assert.rejects(agent('ack',{...receipt,result:'Device denied SNMP access'}),status(409));
   assert.deepEqual(row(),stored);
  }
+ await assert.rejects(agent('poll'),status(503));
+ assert.equal(raw.prepare("UPDATE erp_reliability_state SET expires_ms=0 WHERE tenant_id=? AND kind='olt' AND event_key=? AND failures=3 AND expires_ms>?").run(s.tenant,String(id),Date.now()).changes,1);
+ const probeRecovery="probe-recovery-01";
+ await mutate(env,s,id,"test-snmp",{revision:2,request_id:probeRecovery});
+ const recovered=(await agent("poll")).job;
+ assert.equal(recovered.id,probeRecovery);
+ await assert.rejects(agent("poll"),status(503));
+ assert.deepEqual(await agent("ack",{id:recovered.id,lease:recovered.lease,status:"verified",result:"Recovered"}),{accepted:true});
+ assert.equal(raw.prepare("SELECT failures FROM erp_reliability_state WHERE tenant_id=? AND kind='olt' AND event_key=?").get(s.tenant,String(id)).failures,0);
  // Standalone read probes bind the same policy revisions as the Oracle inspector.
  // Pause/resume, a stale terminal receipt and a revision race must not revive a lease.
  for(const [suffix,policyKey,offValue] of [

@@ -1,7 +1,9 @@
 import {installationTenant} from "../../app/lib/installation-identity.server"
 import type {AuthEnv} from "../../app/lib/auth.server"
 import {confirmPayment} from "../modules/SMS_Gateway/confirmation.server"
-import {followEnable} from "../modules/MikroTik_API/renewal.server"
+import {invalidateSummary} from "./cacheLayer"
+import {receiptJobs,runJob,dueReceipts} from "./retryQueue"
+import {retryEnable} from "../modules/MikroTik_API/renewal.server"
 import {createEventBus, failure, report} from "./eventBus"
 import {recorder} from "./health.server"
 
@@ -13,14 +15,14 @@ type Enqueue = (db:D1Database,router:number,customer:number)=>Promise<void>
 export async function restrictExpired(env:Context, enqueue:Enqueue, routerId:number, customerId:number) {
   const tenant=await installationTenant(env)
   const bus=createEventBus(tenant,recorder(env,tenant))
+  bus.on("CLIENT_EXPIRED","UI_PORTAL",()=>invalidateSummary(env.DB,tenant))
   bus.on("CLIENT_EXPIRED","MIKROTIK_API",({customerId})=>enqueue(env.DB,routerId,customerId))
   const results=await bus.publish(tenant,"CLIENT_EXPIRED",{customerId,routerId})
   if (!results.find(r=>r.module==="MIKROTIK_API")?.ok) throw Error("PPPoE enqueue failed")
 }
 
 // No historical replay. Start at the current audit high-water mark when first installed.
-// The unique claim is one conditional SQLite write. A crash after a claim requires
-// operator review, never an automatic second provider submission.
+// Commit the original claim with both durable job records before attempting delivery.
 export async function dispatchReceipts(env:Context) {
   const tenant=await installationTenant(env)
   const db=env.DB, observe=recorder(env,tenant)
@@ -48,18 +50,24 @@ export async function dispatchReceipts(env:Context) {
       AND s.status='auto_settled' AND s.verified_at IS NOT NULL AND s.amount=p.amount
     ORDER BY a.id LIMIT 25`).bind(cursor.id).all<Entry>()
   const bus=createEventBus(tenant,observe)
-  bus.on("BILLING_PAYMENT_SUCCESS","MIKROTIK_API",async p=>{await followEnable(db,p)})
-  bus.on("BILLING_PAYMENT_SUCCESS","SMS_SWITCH",p=>confirmPayment(env,tenant,p))
+  bus.on("BILLING_PAYMENT_SUCCESS","UI_PORTAL",()=>invalidateSummary(db,tenant))
   for (const row of events.results) {
-    const claim=await db.prepare(`INSERT INTO system_logs(level,category,message,entity_type,entity_id)
+    const claim=db.prepare(`INSERT INTO system_logs(level,category,message,entity_type,entity_id)
       SELECT 'info',?,'Payment event claimed',?,? WHERE NOT EXISTS
         (SELECT 1 FROM system_logs WHERE category=? AND (entity_id>=? OR entity_type=?))`)
-      .bind(category,"payment:"+row.paymentId,row.id,category,row.id,"payment:"+row.paymentId).run()
-    if (claim.meta.changes===1) {
+      .bind(category,"payment:"+row.paymentId,row.id,category,row.id,"payment:"+row.paymentId)
+    const [result]=await db.batch([claim,receiptJobs(db,tenant,row)])
+    if (result.meta.changes===1) {
       const {paymentId,customerId,invoiceId}=row
       await bus.publish(tenant,"BILLING_PAYMENT_SUCCESS",{paymentId,customerId,invoiceId})
     }
   }
+  const delivery=createEventBus(tenant,observe)
+  delivery.on("BILLING_PAYMENT_SUCCESS","MIKROTIK_API",p=>
+    runJob(db,tenant,"renewal",p,attempt=>retryEnable(db,p,attempt)))
+  delivery.on("BILLING_PAYMENT_SUCCESS","SMS_SWITCH",p=>
+    runJob(db,tenant,"receipt_sms",p,()=>confirmPayment(env,tenant,p)))
+  for(const p of await dueReceipts(db,tenant))await delivery.publish(tenant,"BILLING_PAYMENT_SUCCESS",p)
 }
 
 export async function pollPayments(env:Context) {

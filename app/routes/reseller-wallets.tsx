@@ -81,8 +81,11 @@ async function updateWallet({context,request}:ActionFunctionArgs){
   const ref=String(f.get("ref")||"").trim(),kind=String(f.get("kind")),sum=amount(f.get("amount"));
   if(!/^[\w./-]{1,72}$/.test(ref)||!["funding","charge"].includes(kind)||sum===0)throw new Response("Invalid transaction",{status:400});
   const delta=kind==="charge"?-sum:sum;
-  try{await env.DB.prepare("INSERT OR IGNORE INTO reseller_wallet_entries(wallet_id,ref,kind,delta_minor,actor_id) SELECT id,?,?,?,? FROM reseller_wallets WHERE id=? AND tenant_id=? AND enabled=1").bind("operator:"+ref,kind,delta,actor.staffId,wallet.id,tenant).run()}catch(e){if(String(e).includes("wallet credit limit"))return {message:"Credit limit exceeded"};throw e}
-  const prev=await env.DB.prepare("SELECT delta_minor,kind FROM reseller_wallet_entries WHERE wallet_id=? AND ref=?").bind(wallet.id,"operator:"+ref).first<{delta_minor:number;kind:string}>();
+  const {walletReplay}=await import("../../src/core/idempotency");
+  const replay=await walletReplay(env.DB,tenant,wallet.id,ref,actor.staffId,kind,delta);
+  if(replay!==null)return {message:replay?"Entry recorded":"Transaction reference or wallet state changed"};
+  try{await env.DB.prepare("INSERT OR IGNORE INTO reseller_wallet_entries(wallet_id,ref,kind,delta_minor,actor_id) SELECT id,?,?,?,? FROM reseller_wallets WHERE id=? AND tenant_id=? AND enabled=1 AND NOT EXISTS(SELECT 1 FROM reseller_wallet_entries WHERE wallet_id=? AND ref=?)").bind("operator:"+ref,kind,delta,actor.staffId,wallet.id,tenant,wallet.id,"operator:"+ref).run()}catch(e){if(String(e).includes("wallet credit limit"))return {message:"Credit limit exceeded"};throw e}
+  const prev=await env.DB.prepare("SELECT delta_minor,kind FROM reseller_wallet_entries WHERE wallet_id=? AND ref=? AND actor_id=?").bind(wallet.id,"operator:"+ref,actor.staffId).first<{delta_minor:number;kind:string}>();
   return {message:prev?.delta_minor===delta&&prev.kind===kind?"Entry recorded":"Transaction reference or wallet state changed"};
  }
  const mode=String(f.get("mode")),rate=amount(f.get("rate")),limit=mode==="postpaid"?amount(f.get("limit")):0,enabled=f.get("enabled")==="on"?1:0,rev=Number(f.get("revision")||0);

@@ -1,3 +1,5 @@
+import {invoiceOutcome,smsFailure} from "../src/core/retryQueue";
+import {installationTenant} from "../app/lib/installation-identity.server";
 import {storeRouterTelemetry,type CollectorTelemetryEnv} from "../app/lib/collector-telemetry.server";
 import {routerConfigStamp} from "../app/lib/router-connection-evidence.server";
 import {protectedPlatformRequest} from "../app/lib/master-settings-groups";
@@ -1687,6 +1689,7 @@ async function dispatchInvoiceNotificationQueue(env:Env, limit=25):Promise<void>
     ORDER BY q.id LIMIT ?
   `).bind(smsVaultLiveLocked(deploymentLiveSetting)?0:1,limit).all<InvoiceNoticeRow>();
 
+  const tenant=results.some(row=>row.channel==="sms")?await installationTenant(env):null;
   for(const row of results||[]) {
     const claim=await db.prepare(`UPDATE invoice_notification_queue SET status='sending',attempts=attempts+1,updated_at=datetime('now') WHERE id=? AND status=? AND attempts=? AND updated_at=? AND (channel<>'sms' OR EXISTS(SELECT 1 FROM settings WHERE key='sms_module_enabled' AND value='1')) AND ((status IN ('queued','failed') AND (next_attempt_at IS NULL OR next_attempt_at<=datetime('now')) AND attempts<4) OR (status='sending' AND updated_at<datetime('now','-30 minutes')))`)
       .bind(row.id,row.status,row.attempts,row.updated_at).run();
@@ -1702,7 +1705,9 @@ async function dispatchInvoiceNotificationQueue(env:Env, limit=25):Promise<void>
     try {
       if(row.channel==="sms") {
         const message=`Monthly invoice ${row.invoice_number} for BDT ${Number(row.amount).toFixed(2)} is ready. Due ${row.due_date||"as shown in your account"}.${portalUrl?" Sign in: "+portalUrl:""}`;
-        result=!await isSmsModuleEnabled(db)?{success:false,skipped:true}:row.phone?await sendSms(db,row.phone,message,"invoice:"+row.id,{deploymentLiveSetting}):{success:false,error:"Customer phone missing"};
+        // An abandoned claim might already have reached the provider.
+        result=row.status==="sending"?{success:false,error:"Gateway acceptance unconfirmed"}:
+          !await isSmsModuleEnabled(db)?{success:false,skipped:true}:row.phone?await sendSms(db,row.phone,message,"invoice:"+row.id,{deploymentLiveSetting}):{success:false,error:"Customer phone missing"};
       } else {
         result=row.email?await sendMonthlyBillingEmail(env as Env&{RESEND_API_KEY?:string;INVOICE_FROM_EMAIL?:string;INVOICE_FROM_NAME?:string;PUBLIC_APP_URL?:string},{to:row.email,customerName:row.customer_name,invoiceNumber:row.invoice_number,amount:Number(row.amount),dueDate:row.due_date||null}):{success:false,error:"Customer email missing"};
       }
@@ -1718,12 +1723,15 @@ async function dispatchInvoiceNotificationQueue(env:Env, limit=25):Promise<void>
     const notConfigured=result.error?.toLowerCase().includes("not configured")===true;
     const status=result.success?"sent":notConfigured?"not_configured":"failed";
     const retryHours=[1,6,24][Math.min(attempts-1,2)];
-    const retryAt=status==="failed"&&attempts<4?`datetime('now','+${retryHours} hours)`:null;
+    const problem=row.channel==="sms"&&!result.success?smsFailure(result.error):null;
+    const terminal=!!problem&&(problem!=="temporary"||attempts>=4);
+    const retryAt=status==="failed"&&!terminal&&attempts<4?new Date(Date.now()+retryHours*3600000).toISOString().slice(0,19).replace("T"," "):null;
     await db.batch([
       db.prepare("INSERT INTO invoice_notifications(invoice_id,channel,recipient,status,detail) VALUES(?,?,?,?,?)")
         .bind(row.invoice_id,row.channel,row.channel==="sms"?(row.phone||"missing"):(row.email||"missing"),status,result.error||null),
-      db.prepare("UPDATE invoice_notification_queue SET status=?,last_error=?,next_attempt_at=?,updated_at=datetime('now') WHERE id=?")
-        .bind(status,result.error||null,retryAt,row.id)
+      db.prepare("UPDATE invoice_notification_queue SET status=?,last_error=?,next_attempt_at=?,updated_at=datetime('now'),attempts=? WHERE id=? AND status='sending' AND attempts=?")
+        .bind(status,result.error||null,retryAt,terminal?4:attempts,row.id,attempts),
+      ...(tenant&&row.channel==="sms"&&(terminal||result.success)?[invoiceOutcome(db,tenant,row,attempts,problem)]:[])
     ]);
   }
 }

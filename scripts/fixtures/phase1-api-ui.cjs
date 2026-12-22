@@ -41,6 +41,7 @@ function harness(kind,initialProps,handler,{clipboard=async()=>{},formData=FormD
   if(id==="../lib/mikrotik-tunnel")return require(path.join(root,"app/lib/mikrotik-tunnel.ts"));
   if(id==="../lib/mikrotik-workspace")return policyModule;if(id==="../lib/mikrotik-ip-binding")return bindingModule;
   if(id==="../lib/router-workspace-display")return require(path.join(root,"app/lib/router-workspace-display.ts"));
+  if(id==="../../src/core/eventBus")return require(path.join(root,"src/core/eventBus.ts"));
   if(id==="../lib/router-live-preview")return require(path.join(root,"app/lib/router-live-preview.ts"));
   if(id==="../lib/mikrotik-router-form")return require(path.join(root,"app/lib/mikrotik-router-form.ts"));
   if(id.endsWith(".css"))return {};

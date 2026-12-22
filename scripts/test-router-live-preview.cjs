@@ -18,9 +18,12 @@ const reset=()=>{
  rows=[{name:"ether-live",type:"ether",disabled:"false",running:"true",password:"synthetic-secret"},{name:"subscriber",type:"pppoe-in",disabled:"false",running:"true"}];
  traffic=[{name:"ether-live","rx-bits-per-second":"1250000","tx-bits-per-second":"0",password:"synthetic-secret"}];
 };
-const db={prepare(){return {bind(){return this;},run(){writes++;throw Error("Unexpected D1 write");},first(){throw Error("Unexpected query outside authorization fixture");},all(){throw Error("Unexpected query outside authorization fixture");}};},batch(){writes++;throw Error("Unexpected D1 batch");}};
+const db={prepare(sql){
+ if(sql.startsWith("SELECT expires_ms FROM erp_reliability_state WHERE tenant_id=? AND kind='router' AND event_key=? AND failures=3"))return {bind(tenant,id){assert.equal(tenant,"fixture-tenant");assert.equal(id,"7");return {first:async()=>null}}};
+ return {bind(){return this;},run(){writes++;throw Error("Unexpected D1 write");},first(){throw Error("Unexpected query outside authorization fixture");},all(){throw Error("Unexpected query outside authorization fixture");}};},batch(){writes++;throw Error("Unexpected D1 batch");}};
 const env={DB:db};
 const observations=compile("app/lib/mikrotik-api-observations.server.ts",{
+ "../../src/core/circuitBreaker":require("../src/core/circuitBreaker.ts"),
  "./mikrotik-cascade.server":{routerTransportTenant:async(_,id)=>{assert.equal(id,7);if(denied)throw Error("foreign router");return "fixture-tenant";}},
  "./mikrotik-workspace.server":{workspacePolicy:async()=>({policy})},"./mikrotik-workspace":{orderedPaths},
  "./mikrotik-direct-operations.server":{withDirectTransport:async(_,tenant,id,transport,work,options)=>{

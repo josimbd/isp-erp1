@@ -23,3 +23,21 @@ export async function followEnable(db:D1Database, payment:Events["BILLING_PAYMEN
   if (row.sync_state==="pending" && row.queued===1) return "queued"
   throw Error("Unconfirmed PPPoE renewal")
 }
+
+// Wake only the existing, authorized version. The normal controller checks
+// router identity, ownership, PPPoE username and current scope before delivery.
+export async function retryEnable(db:D1Database,p:Events["BILLING_PAYMENT_SUCCESS"],attempt:number) {
+  if(attempt>1)await db.prepare(`UPDATE customer_connection_control SET next_retry_at=datetime('now')
+    WHERE customer_id=? AND desired_state='on' AND requested_by_staff_id IS NULL AND sync_state='failed'
+    AND EXISTS(SELECT 1 FROM payments p JOIN invoices i ON i.id=p.invoice_id AND i.customer_id=p.customer_id
+      JOIN erp_audit_logs a ON a.entity_id=p.transaction_id AND a.action='payment.renewal.queued'
+        AND a.entity_type='payment' AND a.module='payments'
+      WHERE p.id=? AND p.customer_id=customer_connection_control.customer_id AND p.invoice_id=?
+        AND p.payment_status='completed' AND i.status='paid' AND i.archived_at IS NULL
+        AND json_extract(a.after_json,'$.customer_id')=p.customer_id
+        AND json_extract(a.after_json,'$.invoice_id')=p.invoice_id
+        AND json_extract(a.after_json,'$.version')=customer_connection_control.version)
+    AND NOT EXISTS(SELECT 1 FROM mikrotik_agent_commands cmd WHERE cmd.customer_id=customer_connection_control.customer_id
+      AND cmd.status IN ('pending','claimed'))`).bind(p.customerId,p.paymentId,p.invoiceId).run()
+  if(await followEnable(db,p)==="queued")throw Error("Awaiting authenticated ACK")
+}

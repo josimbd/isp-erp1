@@ -36,7 +36,12 @@ export async function collectorTasks(request:Request,env:AuthEnv & CollectorTele
       const result=await db.prepare(`UPDATE network_workspace_jobs SET status=CASE WHEN ?='failed' AND attempt<=? THEN 'pending' ELSE ? END,
        last_error=?,finished_at=CASE WHEN ?='completed' OR attempt>? THEN CURRENT_TIMESTAMP END,lease=NULL,lease_until=NULL
        WHERE tenant_id=? AND device_id=? AND id=? AND status='running' AND lease=? AND lease_until>=?`).bind(body.status,config.retries,body.status,message,body.status,config.retries,tenant,id,body.job_id,agent.id+"."+body.lease,now).run();
-      if(!result.meta.changes)return unavailable(409,"Lease expired or already acknowledged.");return Response.json({ok:true},{headers});
+      if(!result.meta.changes)return unavailable(409,"Lease expired or already acknowledged.");
+      if(agent.family==="olt"){
+        const {reportOptics}=await import("../../src/core/opticalEvents.server");
+        await reportOptics(db,tenant,"inventory:"+id,body.status==="completed");
+      }
+      return Response.json({ok:true},{headers});
     }
     if(body.op!=="poll"||!Array.isArray(body.modes)||!body.modes.every((m:unknown)=>typeof m==="string"))return unavailable(400,"Declare supported read transports.");
     if(!await collectionPermitted(db,[["collector",agent.id],["device",id]]))
@@ -55,6 +60,14 @@ export async function collectorTasks(request:Request,env:AuthEnv & CollectorTele
       }else if(agent.family==="olt")known=(await db.prepare("SELECT DISTINCT sample_type||':'||item_key k FROM olt_connector_samples WHERE device_id=? ORDER BY k LIMIT 4096").bind(id).all<{k:string}>()).results.map(r=>r.k);
     }
     const blocked=collection.discovery===false?[...disabled,"action.sync"]:disabled;
+    if(agent.family==="olt"&&ordered.some(mode=>["snmp","snmp2","snmp3"].includes(mode))){
+      const {enterPoll,CircuitOpen}=await import("../../src/core/circuitBreaker");
+      try{await enterPoll(db,tenant,"olt","inventory:"+id)}
+      catch(e){
+        if(e instanceof CircuitOpen)return Response.json({task:null,collect:false,paused:true,collection:collectionPreset(false),error:"[CIRCUIT_OPEN]"},{headers});
+        throw e;
+      }
+    }
     const uuid=crypto.randomUUID(),lease=agent.id+"."+uuid;
     const results=await db.batch([
       db.prepare("UPDATE network_workspace_jobs SET status=CASE WHEN attempt<=? THEN 'pending' ELSE 'failed' END,lease=NULL,lease_until=NULL,last_error='Collector lease expired' WHERE tenant_id=? AND device_id=? AND status='running' AND lease_until<?").bind(config.retries,tenant,id,now),

@@ -12,6 +12,10 @@ const moduleUnderTest={exports:{}};
 vm.runInNewContext(transpile("app/lib/mikrotik-api-observations.server.ts"),{
  exports:moduleUnderTest.exports,Date,Map,Error,Number,TextEncoder,
  require(name){
+  if(name==="../../src/core/circuitBreaker"){
+    const out={};vm.runInNewContext(transpile("src/core/circuitBreaker.ts"),{exports:out,crypto,AbortController,setTimeout,clearTimeout});
+    return out;
+  }
   if(name.endsWith("mikrotik-cascade.server"))return {routerTransportTenant:async(_,__,tenant)=>{assert(!tenant||tenant==="tenant-one");return "tenant-one";},routerFor:async()=>({agent_last_seen:agentSeen}),agentOnline:seen=>!!seen};
   if(name.endsWith("mikrotik-direct-operations.server"))return {directSessionUptime:parserModule.exports.directSessionUptime,withDirectTransport:async(_,tenant,id,mode,work)=>{assert.equal(tenant,"tenant-one");assert.equal(id,7);modes.push(mode);if(fail&&mode==="api"||failedModes.has(mode))throw Error("unreachable");return work(async()=>{afterRead();return activeRows;});}};
   if(name.endsWith("mikrotik-workspace.server"))return {workspacePolicy:async()=>({policy})};
@@ -37,6 +41,7 @@ const adapters=vm.runInNewContext(ts.transpileModule(adapterCode,{compilerOption
 });
 const {saveApiSessionObservation}=adapters;
 const sql=new DatabaseSync(":memory:");
+sql.exec(fs.readFileSync("migrations/2026-12-22-worker-reliability.sql","utf8"));
 sql.exec(`CREATE TABLE customers(id INTEGER PRIMARY KEY,username TEXT,protocol_type TEXT,archived_at TEXT,mikrotik_router_id INTEGER,package_id INTEGER);
  CREATE TABLE packages(id INTEGER PRIMARY KEY,mikrotik_router_id INTEGER);
  CREATE TABLE erp_mikrotik_routers(id INTEGER PRIMARY KEY,is_active INTEGER);

@@ -43,6 +43,7 @@ for(const [file,names] of [
   ['app/lib/software-subscription.ts',['readSoftwareSubscription','subscriptionKey','validSubscription']],
   ['app/lib/db.ts',['getDashboardStats','getTickets']],
   ['app/lib/hrm-staff-document-access.server.ts',['permittedStaffDocumentAction']],
+  ['src/core/cacheLayer.ts',['dashboardCounters']],
   ['app/lib/customer-presence-summary.ts',['getCustomerPresenceCounts']],
   ['app/lib/customer-branch-scope.server.ts',['STAFF_CUSTOMER_SCOPE_SQL']],
   ['app/lib/daily-billing-preflight.ts',['dhakaCalendarDate','addUtcCalendarDays']]

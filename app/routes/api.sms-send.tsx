@@ -265,7 +265,15 @@ async function suiteAction(input:ActionFunctionArgs,body:Record<string,unknown>,
       const claim=await env.DB.prepare(`INSERT INTO system_logs(level,category,message,entity_type,staff_id) SELECT 'info','sms',?,'custom',? WHERE
         EXISTS(SELECT 1 FROM settings WHERE key='sms_module_enabled' AND value='1') AND NOT EXISTS(SELECT 1 FROM system_logs WHERE category='sms' AND json_extract(CASE WHEN json_valid(message) THEN message ELSE '{}' END,'$.request_id')=?)
         AND (SELECT COUNT(*) FROM system_logs WHERE category='sms' AND staff_id=? AND created_at>=datetime('now','-1 minute'))<30`).bind(JSON.stringify(audit),actor.staffId,requestId,actor.staffId).run();
-      if(!claim.meta.changes){results.push({status:"already_claimed",success:false});continue;}
+      if(!claim.meta.changes){
+        const prior=await env.DB.prepare(`SELECT message FROM system_logs WHERE category='sms'
+          AND entity_type='custom' AND staff_id=? AND json_extract(CASE WHEN json_valid(message) THEN message ELSE '{}' END,'$.request_id')=? LIMIT 1`)
+          .bind(actor.staffId,requestId).first<{message:string}>();
+        const recorded=prior?JSON.parse(prior.message):null;
+        const same=recorded?.message_hash===digest&&recorded.provider===selected.provider;
+        const status=same?recorded.status:"already_claimed";
+        results.push({status,success:status==="accepted"});continue;
+      }
       const outcome=await sendSmsViaVault(selected.ctx,selected.provider,phone,message,requestId);
       const status=outcome.success?"accepted":outcome.skipped?"skipped_off":/^(?:Gateway HTTP 4\d\d|Gateway rejected message)$/.test(outcome.error||"")?"rejected":"unknown";
       await env.DB.prepare("UPDATE system_logs SET level=?,message=? WHERE id=? AND staff_id=?").bind(outcome.success?"info":"warning",JSON.stringify({...audit,status,...(outcome.providerMessageId&&outcome.providerProfileId?{provider_message_id:outcome.providerMessageId,provider_profile_id:outcome.providerProfileId}:{}),...(outcome.providerHttpStatus!==undefined?{provider_http_status:outcome.providerHttpStatus,provider_response_shape:outcome.providerResponseShape}:{})}),claim.meta.last_row_id,actor.staffId).run();

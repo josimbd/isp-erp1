@@ -153,6 +153,7 @@ export function QuickCollectDialog(props: BillingStatusActionProps & { onClose: 
   const nextRequest = useRef(0);
   const [monthRequest, setMonthRequest] = useState({period: props.period || null, token: null as string | null});
   const posting = useRef(false);
+  const submissionKey = useRef<{body:string;id:string}|null>(null);
   const mounted = useRef(true);
   const [invoiceId, setInvoiceId] = useState("");
   const [monthIds,setMonthIds]=useState<number[]>([]);
@@ -260,12 +261,13 @@ export function QuickCollectDialog(props: BillingStatusActionProps & { onClose: 
     posting.current = true;
     setSaving(true); setError("");
     try {
-      const response = await fetch("/api/payments", {
-        method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...(multi?{intent:"collect_months",invoice_allocations:multiInvoices.map(i=>({invoice_id:Number(i.id),expected_remaining_paisa:Math.round(invoiceBalance(i)*100)}))}:{}), ...(referencedMonths.length?{referenced_months:referencedMonths}:{}), linked_customer_id: props.customerId, invoice_id: Number(selected.id),
+      const body = JSON.stringify({ ...(multi?{intent:"collect_months",invoice_allocations:multiInvoices.map(i=>({invoice_id:Number(i.id),expected_remaining_paisa:Math.round(invoiceBalance(i)*100)}))}:{}), ...(referencedMonths.length?{referenced_months:referencedMonths}:{}), linked_customer_id: props.customerId, invoice_id: Number(selected.id),
           customer_code: matchedCustomer.client_code, payer_name: payer?.trim() || matchedCustomer.name, payer_phone: matchedCustomer.phone || props.phone || "",
           collection_entry_context: "web_row_receive_bill", expected_remaining_paisa: dueCents, amount: cash, discount_amount: reduction, payment_method: method, reference: externalReference, notes: notes.trim(),
-          payment_date: paymentDate, received_by: receiver ? Number(receiver) : null })
+          payment_date: paymentDate, received_by: receiver ? Number(receiver) : null });
+      if(submissionKey.current?.body!==body)submissionKey.current={body,id:crypto.randomUUID()};
+      const response = await fetch("/api/payments", {
+        method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json","Idempotency-Key":submissionKey.current.id},body
       });
       const result = await response.json() as Submission & { success?: boolean; error?: string; unmatched?: boolean };
       if (!mounted.current) return;
