@@ -9,6 +9,24 @@ export const sidebarMenuConfig = [
   {id:"system",en:"System & Master Control",bn:"সিস্টেম ও মাস্টার নিয়ন্ত্রণ"},
 ] as const
 
+
+// Workspace tabs reuse the already-projected module route identity. No new
+// menu grant, ancestor bypass, or duplicated destination is introduced.
+export const bandwidthSidebarMenus = [
+  {routeKey:"modules-bandwidth-buy",path:"/modules/bandwidth-buy",en:"Bandwidth Buy",bn:"ব্যান্ডউইথ ক্রয়",panels:[
+    {tab:"items",en:"Item",bn:"আইটেম"},
+    {tab:"categories",en:"Item Category",bn:"আইটেম ক্যাটাগরি"},
+    {tab:"providers",en:"Provider",bn:"প্রোভাইডার"},
+    {tab:"bills",en:"Purchase Bill",bn:"ক্রয় বিল"}
+  ]},
+  {routeKey:"modules-bandwidth-sale",path:"/modules/bandwidth-sale",en:"Bandwidth Sale",bn:"ব্যান্ডউইথ বিক্রয়",panels:[
+    {tab:"pops",en:"POP",bn:"পপ"},
+    {tab:"invoices",en:"Sales Invoice",bn:"বিক্রয় ইনভয়েস"},
+    {tab:"collections",en:"Bill Collection",bn:"বিল আদায়"},
+    {tab:"recurring",en:"Recurring Invoice",bn:"রিকরিং ইনভয়েস"}
+  ]}
+] as const;
+
 type Group = typeof sidebarMenuConfig[number]["id"]
 type Catalog = Readonly<Record<string,{path:string}>>
 type Bucket = {items:UiNavItem[],settings:UiNavItem[]}
@@ -59,3 +77,4 @@ export function groupSidebar(items:UiNavItem[], sections:UiNavItem[], destinatio
     return items.length?[{...group,items}]:[]
   })
 }
+
