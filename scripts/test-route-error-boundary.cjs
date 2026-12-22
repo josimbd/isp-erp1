@@ -230,7 +230,7 @@ vm.runInNewContext(output, {exports:shell,console,URL,Date,Response,Request,fetc
     if (Object.hasOwn(studioImports,name)) return studioImports[name];
     if (isSmsFixtureImport(name)) return smsFixture;
     if(name==='react'||name==='react/jsx-runtime')return require(name);
-    if(name==='react-router')return {useLoaderData:()=>shellData,useLocation:()=>({pathname:shellPath,hash:''}),NavLink:link,Outlet:()=>localSearch};
+    if(name==='react-router')return {useLoaderData:()=>shellData,useLocation:()=>({pathname:shellPath,search:'',hash:''}),Link:link,NavLink:link,Outlet:()=>localSearch};
     if(name==='./components/SupportLauncher')return {SupportLauncher:()=>null};
     if(name==='./components/CustomerSearch')return searchModule;
     if(name==='./components/NetworkManagementNav')return networkNavModule;
@@ -243,6 +243,7 @@ vm.runInNewContext(output, {exports:shell,console,URL,Date,Response,Request,fetc
     if(name==='./components/ErpAppearance')return {ErpAppearance:()=>null,AppearanceModeToggle:()=>null};
     if(name==='./components/FeatureFlagProvider')return featureProvider;
     if(name==='./components/ThemeAppearanceProvider')return appearanceShell;
+    if(name==='./lib/erp-appearance')return appearanceLibrary;
     if(name==='./components/SessionLocationGuard'||name==='./components/StaffErpPageAudit')return {default:()=>null};
     if(name.endsWith('.css')||name.startsWith('./lib/')||name==='./components/PublishedUi'||name==='./locales')return {};
     throw Error('Unexpected shell dependency: '+name);
@@ -301,6 +302,15 @@ const defaultConfig=JSON.parse(fs.readFileSync('docs/white-label/jupiter-default
 shellData={ui:{...defaultConfig,revision:1,customNav:false},brand:null,appearance:null,stats:null,subscription:null,sessionRole:'admin',sessionPermissions:['*'],assignedRoleNames:[],staffPhotoId:null,staffName:'Fixture'};
 shellPath='/customers';
 assert.match(renderShell(),/data-list-reference="true"/,'Publishing menu/layout settings must not restore the legacy palette');
+assert.match(renderShell(),/data-logo-chrome="true"/,'Missing persisted appearance uses the shipped logo palette during SSR');
+const defaultAppearance=appearanceLibrary.DEFAULT_APPEARANCE_CONFIG;
+shellData.appearance={studio:{...defaultAppearance,primary:undefined}};
+assert.match(renderShell(),/data-logo-chrome="true"/,'Missing appearance primary falls back to the existing default during SSR');
+shellData.appearance={studio:{...defaultAppearance,primary:'#9844CC'}};
+assert.doesNotMatch(renderShell(),/data-logo-chrome="true"/,'An explicit custom appearance keeps priority over logo chrome');
+shellData.appearance={studio:{...defaultAppearance,sidebarTheme:defaultAppearance.sidebarTheme==='dark'?'light':'dark'}};
+assert.doesNotMatch(renderShell(),/data-logo-chrome="true"/,'An explicit sidebar theme keeps priority over logo chrome');
+shellData.appearance=null;
 shellData.ui.theme.presets[0].light.primary='#9844CC';
 assert.doesNotMatch(renderShell(),/data-list-reference="true"/,'An explicit custom palette retains priority');
 shellData.ui.theme.presets[0].light.primary='#195d7a';

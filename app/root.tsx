@@ -517,11 +517,11 @@ export default function App() {
   const shippedPreset = selectedPreset && defaultUi().theme.presets.find(preset=>preset.key===selectedPreset.key);
   const usesDefaultPalette = !ui || Boolean(selectedPreset && shippedPreset &&
     Object.entries(shippedPreset[erpTheme]).every(([key,value])=>String(selectedPreset[erpTheme][key as keyof typeof selectedPreset.light]).toLowerCase()===value.toLowerCase()));
-  const logoChromeAppearance=(appliedAppearance??appearance)?.studio??DEFAULT_APPEARANCE_CONFIG;
+  const logoChromeAppearance=(appliedAppearance??appearance)?.studio;
   const usesLogoChrome=usesDefaultPalette&&["primary","accent","text"].every(k=>{
     const field=k as "primary"|"accent"|"text";
-    return logoChromeAppearance[field].toLowerCase()===DEFAULT_APPEARANCE_CONFIG[field].toLowerCase();
-  })&&logoChromeAppearance.sidebarTheme===DEFAULT_APPEARANCE_CONFIG.sidebarTheme;
+    return (logoChromeAppearance?.[field]??DEFAULT_APPEARANCE_CONFIG[field]).toLowerCase()===DEFAULT_APPEARANCE_CONFIG[field].toLowerCase();
+  })&&(logoChromeAppearance?.sidebarTheme??DEFAULT_APPEARANCE_CONFIG.sidebarTheme)===DEFAULT_APPEARANCE_CONFIG.sidebarTheme;
   const hasReferencePalette=hasDirectorySearch&&usesDefaultPalette;
   useEffect(()=>{
     const focusSearch=(event:KeyboardEvent)=>{

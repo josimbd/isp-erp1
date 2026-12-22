@@ -141,7 +141,9 @@ class MigrationTest(unittest.TestCase):
         expected.insert(expected.index(STUDIO_MASTER), "0102_btrc_traffic_graph_permissions.sql")
         self.assertEqual(ledger, [(name,) for name in expected])
         for table, rows in before.items():
-            self.assertEqual(self.db.execute("SELECT * FROM " + table).fetchall(), rows, table)
+            # Staff identity adds two nullable columns without changing any existing values.
+            expected_rows = [(*row, None, None) for row in rows] if table == "customers" else rows
+            self.assertEqual(self.db.execute("SELECT * FROM " + table).fetchall(), expected_rows, table)
         self.assertEqual(self.db.execute("SELECT en FROM studio_default WHERE kind='extension'").fetchall(), [("Local",)])
         counts = dict(self.db.execute("SELECT kind,count(*) FROM studio_default GROUP BY kind"))
         self.assertEqual((counts["text"], counts["inspector_page"], counts["inspector_tool"]), (5337, 155, 37))
@@ -333,7 +335,9 @@ class MigrationTest(unittest.TestCase):
         for name,rows in before.items():
             # Compare all the original columns even when the migration adds a column.
             select="id,updated_at" if name=="erp_mikrotik_routers" else "*"
-            self.assertEqual(self.db.execute("SELECT "+select+" FROM "+name).fetchall(),rows,name)
+            # Customers must retain every original value and leave the new staff IDs NULL.
+            expected_rows=[(*row,None,None) for row in rows] if name=="customers" else rows
+            self.assertEqual(self.db.execute("SELECT "+select+" FROM "+name).fetchall(),expected_rows,name)
 
     def test_router_clock_backfill_and_repeat(self):
         self.run_release()
