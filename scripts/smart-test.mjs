@@ -9,7 +9,7 @@ export const suites={
   Billing:["test-billing-proration.mjs","test-billing-status-action.mjs","test-payment-settlement.py"],
   MikroTik_API:["test-mikrotik-api-profiles.cjs","test-mikrotik-direct-operations.cjs","test-pppoe-control-bridge.py"],
   OLT_SNMP:["test-route-error-boundary.cjs","test-olt-collector-contract.py","test-olt-onu-distance.mjs","test-olt-router-discovery.py"],
-  SMS_Gateway:["test-sms-preview.mjs","test-sms-master-switch.mjs","test-sms-dispatch-policy.mjs"],
+  SMS_Gateway:["test-sms-preview.mjs","test-sms-master-switch.mjs","test-sms-dispatch-policy.mjs","test-sms-events.mjs"],
   Auth:["test-session-location-guard.mjs","test-native-staff-passkey.mjs"],
   Client_POP:["test-pop-authorization.mjs","test-client-roster-ui.cjs"],
   Attendance:["test-hrm-punch-state.mjs","test-shared-browser-kiosk.mjs"],
