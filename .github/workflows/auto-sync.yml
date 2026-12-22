@@ -18,5 +18,5 @@ jobs:
           fi
           git config user.name "GitHub Action Sync"
           git config user.email "actions@github.com"
-          git remote add target https://${{ secrets.TARGET_REPO_TOKEN }}@https://github.com
+          git remote add target "https://x-access-token:${{ secrets.TARGET_REPO_TOKEN }}@https://github.com"
           git push target HEAD:main --force
