@@ -27,8 +27,12 @@ REVIEWED = (
     "2026-12-20-bkash-v2-credential-controls.sql",
     "2026-12-20-payment-suite.sql",
     "2026-12-22-worker-reliability.sql",
+    "2026-12-22-bandwidth-buy.sql",
+    "2026-12-22-bandwidth-sale.sql",
 )
 REVIEWED_SHA256 = {
+    "2026-12-22-bandwidth-buy.sql": "ecbfb81d3e63c514dbd4b1fe68d9eed3f029adf19bd2eb0f3f2ca05a22c88293",
+    "2026-12-22-bandwidth-sale.sql": "a6299f2a24da1a936a1443e8db3163ca3774c471f53944435854972f5d36f67b",
     "2026-12-22-worker-reliability.sql": "3885174be1d0506119c6e0d164f17aef203ef9a0595dd221a71520d46a86dd7a",
     "2026-12-20-payment-suite.sql": "bb977952bbe5072c5443bd8684974baebd49cefcaca28f371cd9f780a288173e",
     "2026-12-20-bkash-tokenized-v2.sql": "e3e8b55bf70b8230c56785a93b8c66988e8f4d4e94f6667cf151f68dd3147276",
@@ -240,8 +244,12 @@ def main():
         if indexes != [{"name":"bkash_v2_live_invoice_inflight"}]:
             raise ValueError("V2 live invoice in-flight index replacement not verified")
         request("/d1/database/"+db+"/query","SELECT t.scope,p.merchant_invoice_number,v.ciphertext,m.environment,c.enabled,x.client_code,o.invoice_id FROM bkash_v2_token t,bkash_v2_transactions p,bkash_v2_credential_vault v,bkash_v2_mode_control m,bkash_v2_erp_test_control c,bkash_v2_erp_test_customers x,bkash_v2_erp_test_orders o LIMIT 0")
+        request("/d1/database/"+db+"/query","SELECT c.parent_id,i.vat_bps,p.provider_id,b.voucher_id,l.quantity_milli,m.fingerprint,r.discount_minor FROM bw_catalog_categories c,bw_catalog_items i,bw_provider_profiles p,bw_buy_bills b,bw_buy_lines l,bw_buy_mutations m,bw_buy_payments r LIMIT 0")
+        request("/d1/database/"+db+"/query","SELECT a.pop_id,t.repeat_day,i.invoice_number,l.quantity_milli,s.sealed_at,v.reason,r.finance_account_id,x.amount_minor,z.sealed_at,e.kind FROM bw_sale_accounts a,bw_sale_templates t,bw_sale_invoices i,bw_sale_invoice_lines l,bw_sale_invoice_seals s,bw_sale_invoice_voids v,bw_sale_receipts r,bw_sale_receipt_allocations x,bw_sale_receipt_seals z,bw_sale_receipt_events e LIMIT 0")
+        bw_guards=request("/d1/database/"+db+"/query","SELECT name FROM sqlite_schema WHERE type='trigger' AND name IN ('bw_buy_bill_post_check','bw_buy_payment_link_check','bw_sale_receipt_approve','bw_sale_receipt_reverse','bw_sale_journal_reverse_guard')")[0]["results"]
+        if len(bw_guards) != 5:
+            raise ValueError("Bandwidth payable, receipt or journal linkage guard missing")
 
 if __name__ == "__main__":
     subprocess.run(["/usr/bin/bash", "/usr/local/lib/jupiter-oracle-deploy/design-gate.sh", "publish", sys.argv[3]], check=True)
     main()
-
