@@ -87,6 +87,8 @@ jobs:
           node scripts/test-license-manager-browser.cjs
       - name: Render actual four-list Billing-reference matrix at 8 widths in both themes
         run: node scripts/test-billing-reference-cross-list-browser.cjs
+      - name: Verify built-in language persistence and mobile/desktop layout
+        run: node scripts/test-built-in-language-browser.cjs
       - name: Verify read-only OLT and Switch controls in Chromium (EN/BN)
         run: |
           BROWSER_BIN="$(node -e 'process.stdout.write(require("playwright").chromium.executablePath())')" node scripts/test-olt-switch-browser.cjs

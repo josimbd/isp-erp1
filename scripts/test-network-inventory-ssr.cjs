@@ -869,7 +869,13 @@ async function verifyNetworkInventoryLoaderFailures() {
   assert.ok(!shell.includes('mikrotik-workspace-tabs'));
   assert.ok(!shell.includes('<details className="j-monitor-menu"'),'Network destinations live in the vertical sidebar');
   assert.match(shell,/data-menu-key=\{item\.label\}/,'The original Network appearance identity remains stable');
-  assert.ok(shell.includes('<StaffAccountMenu')&&shell.includes('className="j-language-tabs"')&&shell.includes('aria-label="Open tickets"')&&shell.includes('aria-label="Unpaid invoices"'));
+  assert.ok(shell.includes('<StaffAccountMenu')&&shell.includes('className="j-language-tabs"')&&shell.includes('aria-label={t("Open tickets")}')&&shell.includes('aria-label={t("Unpaid invoices")}'));
+  const labelsEn=loadLocalTypescript("app/locales/en.ts").en;
+  const labelsBn=loadLocalTypescript("app/locales/bn.ts").bn;
+  for(const [key,text] of [["Open tickets","খোলা সাপোর্ট টিকিট"],["Unpaid invoices","অপরিশোধিত ইনভয়েস"]]){
+    assert.equal(labelsEn[key],key);
+    assert.equal(labelsBn[key],text);
+  }
   assert.ok(shell.includes('["/network","Network"') && shell.includes('hardwareVisible(path)') && shell.includes('to={path}'),'The existing dashboard shortcut remains Network');
   const telemetry=loadLocalTypescript('app/routes/modules-mikrotik-telemetry.tsx');
   for(const section of ['setup','live']){
