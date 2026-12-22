@@ -19,7 +19,9 @@ LIVE_DESIGN = "8" * 64
 APPROVED_DESIGN = "9" * 64
 EXPECTED = "c" * 64
 ARCHIVE = "d" * 64
-LAUNCHER = "70c9b6e806c091bf768825f2814f7ef508ef8524"
+# Match the reviewed launcher pinned by oracle-owner-release.sh. Do not
+# derive this from the working tree or accept a different launcher on drift.
+LAUNCHER = "5a4880eb8b14a12b56e583d5966d5cb5102b112b"
 
 
 class OwnerHandoff(unittest.TestCase):
@@ -32,6 +34,7 @@ class OwnerHandoff(unittest.TestCase):
         self.trace = self.base / "trace"
         self.approval_args = self.base / "approval-args"
         self.ci = self.base / "ci.json"
+        self.launcher = LAUNCHER
         self.prior = PRIOR
         self.allow_source = "true"
         original = (SCRIPTS / "oracle-owner-release.sh").read_text(encoding="utf8")
@@ -111,7 +114,7 @@ exit 76
             self.ci.write_text(json.dumps({"workflow_runs": [self.run_info]} if valid_ci else {"workflow_runs": []}))
             env = dict(os.environ, PATH=str(self.bin) + os.pathsep + os.environ["PATH"],
                        FIXTURE=self.base.as_posix(), FIXTURE_TRACE=self.trace.as_posix(),
-                       FIXTURE_LAUNCHER=LAUNCHER, FIXTURE_LAUNCHER_PATH=launcher.as_posix(),
+                       FIXTURE_LAUNCHER=self.launcher, FIXTURE_LAUNCHER_PATH=launcher.as_posix(),
                        FIXTURE_MAIN=main, FIXTURE_COMMIT=COMMIT, FIXTURE_ARCHIVE=ARCHIVE,
                        FIXTURE_PRIOR=PRIOR, FIXTURE_LIVE_DESIGN=LIVE_DESIGN,
                        FIXTURE_APPROVED=APPROVED, FIXTURE_APPROVED_DESIGN=APPROVED_DESIGN,
@@ -125,6 +128,12 @@ exit 76
         result = self.invoke("--verify")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.trace.read_text().splitlines(), ["verify"])
+
+    def test_mismatched_launcher_stops_before_verification(self):
+        self.launcher = "f" * 40
+        result = self.invoke("--verify")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.trace.read_text(), "")
 
     def test_changed_refs_and_unknown_live_hold(self):
         self.assertNotEqual(self.invoke(main="f"*40).returncode, 0)
