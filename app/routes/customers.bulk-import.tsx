@@ -591,6 +591,11 @@ export default function CustomerBulkImport() {
               {started && !done ? "Resume import" : "Import ready rows"}
             </button>
           )}
+          {!started && !busy && (
+            <button type="button" onClick={resetFile}>
+              Cancel Preview
+            </button>
+          )}
           {started && (
             <p>
               {completed} of {valid.length} processed · {counts.create} created
