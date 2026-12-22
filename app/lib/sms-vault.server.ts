@@ -1,7 +1,7 @@
 import { buildMappedSmsRequest, classifyMappedSmsResponse, validateMappedSmsCredentials } from "./sms-http-mapping.server";
 import { isCustomSmsProvider, isSmsGatewayProvider, type SmsPresetProvider, isSmsModuleEnabled, smsVaultLiveAllowed, SMS_DISABLED_RESULT, SMS_GATEWAY_PRESETS, SMS_OFFICIAL_ENDPOINTS, SMS_PENDING_NATIVE_CONTRACT, SMS_PORTAL_PRESETS, SMS_SERVICE_LABELS, smsServiceAvailable, smsServiceDefault, smsMessagingProvider, smsCatalogRelay, type SmsService, type SmsGatewayControls, type SmsGatewayProvider, type SmsResult } from "./sms";
 import { smsRequestPreview, smsResponsePreview } from "./sms-diagnostics.server";
-import { encryptMerchant, decryptMerchant, decryptMerchantScoped } from "./payment-merchant-vault.server";
+import { encryptMerchant, decryptMerchant } from "./payment-merchant-vault.server";
 
 /** Outbound messaging only. MFS receipt listeners never use this vault.
  * The caller must supply the verified installation identity and secret from
@@ -658,9 +658,13 @@ export async function retireCustomSmsGateway(ctx:SmsVaultContext,provider:SmsGat
 
 /** Replay data remains encrypted and tenant/provider/request-bound. Never
  * reveal it via the report loader. The caller enforces TTL, RBAC and claim. */
+function smsRetryScope(ctx:SmsVaultContext,provider:SmsGatewayProvider,requestId:string){
+ return {provider:"sms-retry:"+provider,branch_id:0,pop_id:null,environment:"retry",account_name:ctx.tenantId+":"+requestId};
+}
 export async function sealSmsRetry(ctx:SmsVaultContext,provider:SmsGatewayProvider,requestId:string,phone:string,message:string){
- return encryptMerchant({phone,message},ctx.rootSecret,["sms-retry",ctx.tenantId,provider,requestId]);
+ const scope=smsRetryScope(ctx,provider,requestId);
+ return encryptMerchant({phone,message},ctx.rootSecret,[scope.provider,scope.branch_id,scope.pop_id,scope.environment,scope.account_name]);
 }
 export async function openSmsRetry(ctx:SmsVaultContext,provider:SmsGatewayProvider,requestId:string,envelope:SmsVaultEnvelope){
- return decryptMerchantScoped(envelope,ctx.rootSecret,["sms-retry",ctx.tenantId,provider,requestId]);
+ return decryptMerchant({...smsRetryScope(ctx,provider,requestId),...envelope},ctx.rootSecret);
 }

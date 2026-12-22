@@ -453,3 +453,13 @@ await assert.rejects(khudeVault.setSmsGatewayEnabled(khudeCtx,customA,true,1),/r
 await assert.rejects(khudeVault.updateSmsGatewayCredentials(khudeCtx,customA,customFields,customEndpoint,1),/retired/);
 await assert.rejects(khudeVault.updateSmsGatewayCredentials(khudeCtx,"custom_00000000-0000-4000-8000-000000000003",customFields,"https://127.0.0.1/send",1),/Invalid SMS endpoint/);
 console.log("PASS custom instances, immediate ON/OFF, exact masked diagnostic, non-sending balance, audited retirement and private endpoint refusal");
+
+// Existing reviewed encryption boundary also binds retry envelopes to the
+// tenant, provider and unique request, without a new payment-module import.
+const retryEnvelope=await khudeVault.sealSmsRetry(khudeCtx,customB,"fixture-retry","8801700000000","fixture-retry-message");
+assert.doesNotMatch(JSON.stringify(retryEnvelope),/fixture-retry-message|8801700000000/);
+assert.deepEqual({...await khudeVault.openSmsRetry(khudeCtx,customB,"fixture-retry",retryEnvelope)},{phone:"8801700000000",message:"fixture-retry-message"});
+for(const [ctx,provider,id] of [[{...khudeCtx,tenantId:"other_tenant"},customB,"fixture-retry"],[khudeCtx,customA,"fixture-retry"],[khudeCtx,customB,"other-request"]]){
+ await assert.rejects(khudeVault.openSmsRetry(ctx,provider,id,retryEnvelope));
+}
+console.log("PASS retry envelope encrypted and tenant/provider/request-bound via original reviewed vault boundary");

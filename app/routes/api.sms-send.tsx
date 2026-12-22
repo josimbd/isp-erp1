@@ -72,6 +72,11 @@ export async function action(input:ActionFunctionArgs){
 }
 
 type SelectedVault={ctx:SmsVaultContext;provider:SmsGatewayProvider};
+// Both custom sends and an explicitly consented, atomically claimed retry use
+// the same selected vault transport. Each caller owns its own authorization.
+function submitSelectedSms(selected:SelectedVault,phone:string,message:string,requestId:string){
+ return sendSmsViaVault(selected.ctx,selected.provider,phone,message,requestId);
+}
 type SmsSuiteEnv=AuthEnv & {SMS_VAULT_ROOT_KEY?:string;SMS_APPROVED_ENDPOINTS_JSON?:string;SMS_VAULT_LIVE_ENABLED?:string};
 function providerSelection(env:SmsSuiteEnv,raw:unknown):SelectedVault{
   // Legacy customer and settings tables are installation-scoped. Do not
@@ -277,7 +282,7 @@ async function suiteAction(input:ActionFunctionArgs,body:Record<string,unknown>,
       AND NOT EXISTS(SELECT 1 FROM system_logs WHERE category='sms' AND (json_extract(CASE WHEN json_valid(message) THEN message ELSE '{}' END,'$.retry_of')=? OR json_extract(CASE WHEN json_valid(message) THEN message ELSE '{}' END,'$.request_id')=?))
       AND (SELECT COUNT(*) FROM system_logs WHERE category='sms' AND staff_id=? AND created_at>=datetime('now','-1 minute'))<30`).bind(JSON.stringify(audit),row.entity_type,row.entity_id,actor.staffId,id,body.request_id,actor.staffId).run();
     if(!claim.meta.changes)return json({success:false,error:"Retry already claimed or rate limited."},409);
-    const outcome=await sendSmsViaVault(selected.ctx,selected.provider,phone,message,body.request_id);
+    const outcome=await submitSelectedSms(selected,phone,message,body.request_id);
     const status=outcome.success?"accepted":outcome.skipped?"skipped_off":outcome.definiteRejection?"rejected":"unknown";
     await env.DB.prepare("UPDATE system_logs SET level=?,message=? WHERE id=? AND staff_id=?").bind(outcome.success?"info":"warning",JSON.stringify({...audit,status,...diagnosticFields(outcome),provider_http_status:outcome.providerHttpStatus,provider_response_shape:outcome.providerResponseShape}),claim.meta.last_row_id,actor.staffId).run();
     await projectSmsLog(env.DB,selected.ctx.tenantId,claim.meta.last_row_id,"manual");
@@ -327,7 +332,7 @@ async function suiteAction(input:ActionFunctionArgs,body:Record<string,unknown>,
         const status=same?recorded.status:"already_claimed";
         results.push({status,success:status==="accepted"});continue;
       }
-      const outcome=await sendSmsViaVault(selected.ctx,selected.provider,phone,message,requestId);
+      const outcome=await submitSelectedSms(selected,phone,message,requestId);
       const status=outcome.success?"accepted":outcome.skipped?"skipped_off":/^(?:Gateway HTTP 4\d\d|Gateway rejected message)$/.test(outcome.error||"")?"rejected":"unknown";
       await env.DB.prepare("UPDATE system_logs SET level=?,message=? WHERE id=? AND staff_id=?").bind(outcome.success?"info":"warning",JSON.stringify({...audit,status,...diagnosticFields(outcome),...(await retryEnvelope(selected,outcome,requestId,phone,message)),...(outcome.providerMessageId&&outcome.providerProfileId?{provider_message_id:outcome.providerMessageId,provider_profile_id:outcome.providerProfileId}:{}),...(outcome.providerHttpStatus!==undefined?{provider_http_status:outcome.providerHttpStatus,provider_response_shape:outcome.providerResponseShape}:{})}),claim.meta.last_row_id,actor.staffId).run();
       await projectSmsLog(env.DB,selected.ctx.tenantId,claim.meta.last_row_id,"manual");
