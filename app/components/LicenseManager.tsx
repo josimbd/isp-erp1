@@ -136,6 +136,7 @@ export function LicenseManager(){
       <h1 id="license-title">{heading}</h1>
       <button type="button" className="license-primary" disabled={loading||loadError} onClick={()=>start({action:"create"})}>{add}</button>
     </header>
+    <p id="license-lock-policy">{bn?"মেয়াদ শেষ হলে সফটওয়্যার স্বয়ংক্রিয়ভাবে লক হবে। এখনই লক করতে স্থগিত নির্বাচন করুন। পুনরায় চালু করতে বৈধ মেয়াদ ও সক্রিয় অবস্থা লাগবে।":"Access locks automatically after expiry. Select Suspended to lock early. Restoring access requires Active status and a valid expiry date."}</p>
     <div className="license-tools">
       <UnifiedSearchBar value={query} onQuery={setQuery} placeholder={bn?"গ্রাহক বা ডোমেইন খুঁজুন":"Search customers or domains"}/>
       <button type="button" disabled={loading} onClick={()=>{setNotice("");setReload(n=>n+1);}}>{refresh}</button>
@@ -177,9 +178,9 @@ export function LicenseManager(){
         {rotate?<><strong dir="ltr">{selected!.domain}</strong><p>{bn?"নতুন কী তৈরি করলে পুরোনো কী বাতিল হবে। গ্রাহককে নতুন কী দিয়ে আবার অ্যাক্টিভ করতে হবে।":"Replacing the key invalidates the old one. The customer must reactivate with the new key."}</p></>:<>
           <label>{name}<input name="customerName" maxLength={160} defaultValue={selected?.customerName} required pattern=".*\S.*" dir="auto"/></label>
           <label>{host}<input name="domain" dir="ltr" maxLength={253} autoCapitalize="none" spellCheck={false} defaultValue={selected?.domain} readOnly={Boolean(selected)} placeholder="client.example.com" required/></label>
-          <label>{expiry}<input name="expiryDate" type="date" defaultValue={selected?.expiryDate} min={selected?undefined:today} required/></label>
+          <label>{expiry}<input aria-describedby="license-lock-policy" name="expiryDate" type="date" defaultValue={selected?.expiryDate} min={selected?undefined:today} required/></label>
           <small>{bn?"বাংলাদেশ সময় ওই দিন শেষ হওয়া পর্যন্ত কার্যকর।":"Valid through the selected day in Bangladesh time."}</small>
-          <label>{state}<select name="status" defaultValue={selected?.status??"active"}>
+          <label>{state}<select aria-describedby="license-lock-policy" name="status" defaultValue={selected?.status??"active"}>
             <option value="active">{active}</option><option value="suspended">{suspended}</option>
           </select></label>
         </>}

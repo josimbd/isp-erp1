@@ -1,5 +1,6 @@
 import type { CollectorTelemetryEnv } from "../lib/collector-telemetry.server";
-import {useEffect} from "react";
+import {liveState} from "../../src/core/eventBus";
+import {useEffect,useMemo,useState} from "react";
 import { UnifiedSearchBar } from "../components/UnifiedSearchBar";
 import { UiText } from "../components/UiText";
 import { ECOM_OLT_POLICY } from "../lib/ecom-olt-policy";
@@ -49,7 +50,7 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
     "ORDER BY d.name LIMIT 500"
   ).bind(admin ? 1 : 0, session.staffId).all<Olt>();
   const olts = found.results || [];
-  if (!olts.length) return { olts, samples: [] as Sample[], relations: [] as Relation[], q };
+  if (!olts.length) return { viewer:session.staffId, olts, samples: [] as Sample[], relations: [] as Relation[], q };
   const ids = olts.map(d => d.id);
   const marks = "SELECT value FROM json_each(?)";
   const [observations, assignments, latest] = await Promise.all([
@@ -89,11 +90,43 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
       source_timestamp: row.source_timestamp, received_at: row.received_at, pon_key, distance_m,
       fresh: isFresh(row.source_timestamp) && isFresh(row.received_at) };
   });
-  return { olts, samples, relations: [...(assignments.results || []), ...(observations.results || [])], q };
+  return { viewer:session.staffId, olts, samples, relations: [...(assignments.results || []), ...(observations.results || [])], q };
 }
 
+const readingKey=(s:Sample)=>JSON.stringify([s.device_id,s.sample_type,s.item_key]);
+type History=Map<string,Sample[]>;
+function PowerTrend({history,field}:{history?:Sample[];field:"rx_power_dbm"|"tx_power_dbm"}){
+  if(!history||history.length<2)return null;
+  const values=history.map(s=>s[field]);
+  if(!values.every((v):v is number=>v!==null&&Number.isFinite(v)))return null;
+  const low=Math.min(...values),high=Math.max(...values);
+  const points=values.map((v,i)=>[2+68*i/(values.length-1),high===low?9:16-14*(v-low)/(high-low)].join(",")).join(" ");
+  return <svg role="img" aria-label={field+" "+values.join(", ")+" dBm"} width="72" height="18" viewBox="0 0 72 18" style={{display:"block"}}>
+    <polyline points={points} stroke="currentColor" strokeWidth="1.5" fill="none"/>
+  </svg>;
+}
 export default function OltSnmpMonitoring() {
-  const { olts, samples, relations, q } = useLoaderData<typeof loader>();
+  const {viewer, olts, samples, relations, q } = useLoaderData<typeof loader>();
+  const stream=useMemo(()=>liveState<Sample[],never>(),[viewer]);
+  const [state,setState]=useState<{source:Sample[],history:History}>();
+  useEffect(()=>{
+    let prior:History=new Map();
+    const detach=stream.on("OLT_TELEMETRY_UPDATED","UI_PORTAL",({samples:source})=>{
+      const history:History=new Map();
+      for(const item of source){
+        if(!item.fresh)continue;
+        const key=readingKey(item),points=prior.get(key)??[],last=points.at(-1);
+        const gap=last?Date.parse(item.source_timestamp)-Date.parse(last.source_timestamp):Infinity;
+        history.set(key,gap===0?points:gap>0&&gap<=120000?[...points.slice(-11),item]:[item]);
+      }
+      prior=history;
+      setState({source,history});
+    });
+    return ()=>{detach()};
+  },[stream]);
+  useEffect(()=>{void stream.optics(samples)},[stream,samples]);
+  // Suppress old samples immediately on any new loader response, even before effects run.
+  const history=state?.source===samples?state.history:undefined;
   const revalidator = useRevalidator();
   useEffect(()=>{
     const timer=setInterval(()=>{if(document.visibilityState==="visible" && revalidator.state==="idle")void revalidator.revalidate()},60000);
@@ -172,7 +205,7 @@ export default function OltSnmpMonitoring() {
           <td style={cell}>{map.get(s.device_id)?.name}<div style={{ color: "#687b8b" }}>{routerFor(s.device_id).name}</div></td>
           <td style={cell}><b>{s.item_key}</b></td>
           <td style={cell}><b style={{ color: !s.fresh ? "#9a6015" : s.status === "up" ? "#08764c" : "#b52a3d" }}>{s.fresh ? (s.status || "unknown") : "Stale"}</b>{!s.fresh && <div><UiText value={"Last:"} trailingSpace />{s.status || "unknown"}</div>}</td>
-          <td style={cell}>{power(s.rx_power_dbm)}</td><td style={cell}>{power(s.tx_power_dbm)}</td><td style={cell}>{time(s.source_timestamp)}</td>
+          <td style={cell}>{power(s.rx_power_dbm)}<PowerTrend history={history?.get(readingKey(s))} field="rx_power_dbm"/></td><td style={cell}>{power(s.tx_power_dbm)}<PowerTrend history={history?.get(readingKey(s))} field="tx_power_dbm"/></td><td style={cell}>{time(s.source_timestamp)}</td>
         </tr>)}
         {!pons.length && <tr><td colSpan={6} style={cell}><UiText value={"No verified PON readings. A vendor-specific PON status OID is required."} /></td></tr>}</tbody></table></div>
     </section>
@@ -184,7 +217,7 @@ export default function OltSnmpMonitoring() {
           <td style={cell}>{map.get(s.device_id)?.name}<div style={{ color: "#687b8b" }}>{routerFor(s.device_id).name}</div></td>
           <td style={cell}><b>{s.item_key}</b></td><td style={cell}>{s.pon_key || "—"}</td>
           <td style={cell}><b style={{ color: !s.fresh ? "#a46a18" : s.status === "online" ? "#08764c" : ["los","offline"].includes(s.status || "") ? "#b72c3d" : "#52677a" }}>{s.fresh ? (s.status || "unknown") : "Stale"}</b>{!s.fresh && <div><UiText value={"Last:"} trailingSpace />{s.status || "unknown"}</div>}</td>
-          <td style={cell}>{power(s.rx_power_dbm)}</td><td style={cell}>{power(s.tx_power_dbm)}</td><td style={cell}>{s.distance_m===null?"—":s.distance_m+" m"}</td><td style={cell}>{time(s.source_timestamp)}</td>
+          <td style={cell}>{power(s.rx_power_dbm)}<PowerTrend history={history?.get(readingKey(s))} field="rx_power_dbm"/></td><td style={cell}>{power(s.tx_power_dbm)}<PowerTrend history={history?.get(readingKey(s))} field="tx_power_dbm"/></td><td style={cell}>{s.distance_m===null?"—":s.distance_m+" m"}</td><td style={cell}>{time(s.source_timestamp)}</td>
         </tr>)}
         {!onus.length && <tr><td colSpan={8} style={cell}><UiText value={"No verified ONU measurements yet. Register a trusted collector and map vendor/MIB OIDs; missing readings are not interpreted as offline."} /></td></tr>}</tbody></table></div>
       {samples.length >= 5000 && <p style={{ color: "#a06517", fontSize: 12 }}><UiText value={"Showing a bounded set of recent item samples. Narrow your device inventory or use a dedicated paginated history view for larger installations."} /></p>}

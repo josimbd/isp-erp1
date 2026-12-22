@@ -109,7 +109,7 @@ const auth={getStaffSession:async()=>actor,hasPermission:(a,p)=>a.permissions.in
 const scope=load('app/lib/customer-branch-scope.server.ts'),logic=load('app/lib/customer-retention.ts');
 const layouts={readListLayout:async()=>({items:[]}),listFieldsGranted:()=>readable,listActionGranted:()=>true,listForStaff:async()=>({})};
 const tables={mergeTable:async()=>({items:[]}),tableSettings:async()=>({})};
-const sms={isSmsModuleEnabled:async()=>sqlite.prepare("SELECT value FROM settings WHERE key='sms_module_enabled'").get().value==='1',getSmsConfig:async()=>({apiUrl:'https://sms.example.test'}),sendSms:async()=>{dispatches++;return {success:true}},SMS_GATEWAY_PRESETS:{},renderSmsTemplate:()=>{throw Error('Unexpected template')}};
+const sms={smsManualLiveAllowed:load('app/lib/sms.ts').smsManualLiveAllowed,isSmsModuleEnabled:async()=>sqlite.prepare("SELECT value FROM settings WHERE key='sms_module_enabled'").get().value==='1',getSmsConfig:async()=>({apiUrl:'https://sms.example.test'}),sendSms:async()=>{dispatches++;return {success:true}},SMS_GATEWAY_PRESETS:{},renderSmsTemplate:()=>{throw Error('Unexpected template')}};
 const retention=load('app/lib/customer-retention.server.ts',{'./auth.server':auth,'./installation-identity.server':{installationTenant:async()=> 'tenant-a'},'./enterprise-controls.server':{featureEnabled:async()=>enabled},'./customer-branch-scope.server':scope,'./list-layout.server':layouts,'./ui-table.server':tables,'./smart-noc.server':{verifiedOpticalSource:'FROM customers c LEFT JOIN fixture_optical o ON o.customer_id=c.id WHERE ?=1 AND ?=0'},'./sms':sms,'./customer-retention':logic});
 const request=new Request('https://erp.example.test/customer-retention');
 enabled=false;await assert.rejects(retention.retentionAccess(businessEnv,request),e=>e.status===404);enabled=true;
@@ -135,7 +135,19 @@ assert.equal((await submit(crypto.randomUUID(),review.snapshot)).status,409);ass
 sqlite.exec('UPDATE customer_notification_consent SET sms_opt_in=1 WHERE customer_id=1');review=await retention.retentionPreview(businessEnv,access,1);
 sqlite.exec("UPDATE settings SET value='0' WHERE key='sms_module_enabled'");assert.equal((await submit(crypto.randomUUID(),review.snapshot)).status,403);assert.equal(dispatches,0,'Master OFF means no dispatch');
 sqlite.exec("UPDATE settings SET value='1' WHERE key='sms_module_enabled'");
-const sendId=crypto.randomUUID();assert.equal((await submit(sendId,review.snapshot)).status,200);assert.equal(dispatches,1);
+// Exercise the actual form adapter too. An extensionless import selects the obsolete .ts placeholder.
+const formAdapter=load('app/routes/customer-retention.tsx',{
+ '../components/StudioTable':{},'react-router':{},'react/jsx-runtime':{},'../lib/auth.server':auth,
+ '../lib/customer-retention.server':retention,'./api.sms-send.tsx':api,'./customer-retention.css':{}
+});
+const fromForm=async(requestId)=>formAdapter.action({context:{cloudflare:{env:businessEnv}},params:{},request:new Request('https://erp.example.test/customer-retention',{method:'POST',headers:{Origin:'https://erp.example.test'},body:new URLSearchParams({customer_id:'1',request_id:requestId,op:'send_sms',snapshot:review.snapshot,note:'Please contact support if you would like help.'})})});
+businessEnv.SMS_VAULT_LIVE_ENABLED="0";
+assert.match((await fromForm(crypto.randomUUID())).message,/disabled/i);
+assert.equal(dispatches,0);
+delete businessEnv.SMS_VAULT_LIVE_ENABLED;
+const sendId=crypto.randomUUID();assert.equal((await submit(sendId,review.snapshot)).status,200);
+assert.match((await fromForm(sendId)).message,/confirmed|submitted/i);
+assert.equal(dispatches,1,"Form retry must resolve the same accepted claim");assert.equal(dispatches,1);
 assert.equal((await submit(sendId,review.snapshot)).status,200);assert.equal(dispatches,1,'Retry cannot submit twice');
 assert.equal((await submit(crypto.randomUUID(),review.snapshot)).status,409);assert.equal(dispatches,1,'Retention has a 24-hour recipient cooldown');
 const neutral={status:'active',expire_date:null,open_tickets:0,recent_tickets:0,connection_status:'offline',offline_since:'2020-01-01 00:00:00',last_checked_at:'2020-01-02 00:00:00',rx_power_dbm:null};
@@ -189,7 +201,18 @@ const masterSettings=load("app/routes/settings.master.tsx",{
 const oldDb=new DatabaseSync(":memory:");
 try {
  const result=await masterSettings.loader({request,context:{cloudflare:{env:{DB:wrap(oldDb)}}}});
- assert.equal(result.sections.length,8);assert.equal(result.canPostJournal,false);
+ // 472c31da moved the three payment destinations out of the general card list.
+ const visible=result.sections.map(x=>[x.to,x.show]);
+ assert.deepEqual(visible,[["/modules/settings",true],["/staff-permissions",false],["/settings/customizer",false],["/settings/invoice-brand",false],["/storage-governance",false]]);
+ const payments=["/settings/payments","/settings/payments?tab=mfs","/billing/payment-settlements"];
+ const groups=load("app/lib/master-settings-groups.ts").masterGroupTargets;
+ assert.deepEqual(groups.billing.filter(href=>payments.includes(href)),payments);
+ assert.equal(new Set([...visible.map(([href])=>href),...payments]).size,8);
+ const paths=readFileSync("app/routes.ts","utf8");
+ for(const path of ["settings/payments","payments","billing/payment-settlements"])assert.ok(paths.includes('route("'+path+'"'));
+ assert.match(readFileSync("app/routes/settings-payments.tsx","utf8"),/activeTab==="mfs"&&data\.canManageMfs/);
+ assert.equal(result.canConfigureWallets,false);
+ assert.equal(result.canPostJournal,false);
  assert.equal(result.loginLocationRequired,null);assert.equal(result.canManageLicenses,false);
  assert.equal(result.sections.find(x=>x.to==="/settings/customizer").show,false);
  assert.equal(result.sections.find(x=>x.to==="/modules/settings").show,true);

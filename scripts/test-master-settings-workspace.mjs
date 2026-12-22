@@ -8,6 +8,9 @@ import { buildSync } from "esbuild";
 const { outputFiles } = buildSync({
   stdin: {
     contents: `export { MasterSettingsWorkspace } from "./app/components/MasterSettingsWorkspace";
+      export { PublishedMenu } from "./app/components/PublishedUi";
+      export { defaultMenu } from "./app/lib/ui-catalog";
+      export { paymentsSuiteMenu, smsSuiteMenu } from "./app/lib/sidebar-menu";
       export { MasterPanelLink } from "./app/components/SettingsWorkspaceNav";
       export { default as GeneralSettings } from "./app/routes/settings.master";
       export { UiLanguageContext } from "./app/lib/ui-language-context";`,
@@ -23,7 +26,8 @@ const { outputFiles } = buildSync({
 });
 const compiled = { exports: {} };
 new Function("module", "exports", "require", outputFiles[0].text)(compiled, compiled.exports, createRequire(import.meta.url));
-const { MasterSettingsWorkspace, MasterPanelLink, GeneralSettings, UiLanguageContext } = compiled.exports;
+const { MasterSettingsWorkspace, MasterPanelLink, GeneralSettings, UiLanguageContext,
+  PublishedMenu, defaultMenu, paymentsSuiteMenu, smsSuiteMenu } = compiled.exports;
 const h = React.createElement;
 
 function node(key, routeKey, en, bn, children = [], visible = true) {
@@ -74,7 +78,8 @@ const home = page("/settings/master", { language: "bn" });
 assert.match(home, /<h1>আমাদের নিয়ন্ত্রণ কক্ষ<\/h1>/);
 assert.match(home, /aria-expanded="true"/);
 assert.match(home, /আর্থিক বিভাগ/);
-assert.match(home, /আদায় নিয়ন্ত্রণ/);
+// Standalone suites must carry the original published labels, outside Master.
+assert.doesNotMatch(home,/আদায় নিয়ন্ত্রণ|href="\/(?:settings\/)?payments/);
 assert.match(home, /href="\/settings\/customizer\?tab=menu"/);
 assert.match(home, /href="\/backup-settings"/);
 assert.doesNotMatch(home, /hidden-child|বন্ধ অপশন|Hidden child/);
@@ -106,35 +111,56 @@ const owner = {...rootData, canManageSms:true, smsModuleEnabled:true, studioTool
   ...rootData.menuTokens, "/modules/sms":menu[4].label, "/settings/payments":menu[0].children[0].label,
 }};
 const general = shell => page("/settings", {shell, general:true, language:"bn"});
-const providers = /href="\/modules\/sms\?surface=%2Fmodules%2Fsms&amp;studio=configure(?:&amp;workspace=master)?"/;
-const smsSwitch = /href="\/modules\/settings(?:\?workspace=master)?#master-sms"/;
+function standalone(shell) {
+  const defaults=defaultMenu();
+  const adopted=smsSuiteMenu(paymentsSuiteMenu(menu,defaults),defaults);
+  const items=adopted.filter(n=>n.routeKey==="payments"?
+     !shell.hiddenMenuPaths?.includes("/settings/payments")&&!shell.hiddenMenuPaths?.includes("/payments"):
+     n.routeKey==="modules-sms"&&shell.canManageSms&&shell.smsModuleEnabled&&!shell.hiddenMenuPaths?.includes("/modules/sms"));
+  const router=createMemoryRouter([{path:"/",element:h(PublishedMenu,{items,lang:"bn",directory:{
+    sections:[],analyzer:false,health:false,licenses:false,payments:true}})}]);
+  try{return renderToStaticMarkup(h(RouterProvider,{router}))}finally{router.dispose()}
+}
 const ownerOverview = general(owner);
-assert.match(ownerOverview, providers);
-assert.match(ownerOverview, smsSwitch);
-assert.match(ownerOverview, /প্রতিষ্ঠানের মেসেজ/);
 assert.match(ownerOverview, /আদায় নিয়ন্ত্রণ/);
 assert.match(ownerOverview, /href="\/settings\/payments\?tab=mfs"/);
-assert.match(page("/settings/master", {shell:owner}), providers);
-const disabled = {...owner,smsModuleEnabled:false,hiddenMenuPaths:["/modules/sms"]};
-assert.match(general(disabled), smsSwitch);
-assert.match(general(disabled), /OFF/);
-assert.doesNotMatch(general(disabled), providers);
-assert.doesNotMatch(page("/settings/master", {shell:disabled}), providers);
-const restricted = {...owner,canManageSms:false,hiddenMenuPaths:["/modules/sms"]};
-assert.doesNotMatch(general(restricted), smsSwitch);
-assert.doesNotMatch(general(restricted), providers);
-const hidden = {...owner,hiddenMenuPaths:["/modules/sms","/modules/settings","/settings/payments"]};
-assert.doesNotMatch(general(hidden), /href="\/(?:modules\/(?:sms|settings)|settings\/payments)/);
-assert.doesNotMatch(general({...owner,studioTools:[]}), providers);
-assert.match(general({...owner,studioTools:undefined}), /href="\/modules\/sms"/);
-console.log("PASS General Settings retains payment/MFS navigation, SMS switch access, scoped provider configuration, published labels and legacy menus");
+const providers=/href="\/modules\/sms"/;
+const adopted=standalone(owner);
+assert.match(adopted,providers);
+assert.match(adopted,/প্রতিষ্ঠানের মেসেজ/);
+assert.match(adopted,/আদায় নিয়ন্ত্রণ/);
+assert.match(adopted,/href="\/payments"/);
+assert.equal(adopted.match(/href="\/modules\/sms"/g).length,1);
+assert.doesNotMatch(ownerOverview,providers);
+assert.doesNotMatch(page("/settings/master",{shell:owner}),providers);
+const disabled={...owner,smsModuleEnabled:false,showSmsVisibilityControl:true,hiddenMenuPaths:["/modules/sms"]};
+const switchOnly=page("/settings/master",{shell:disabled});
+assert.match(switchOnly,/action="\/modules\/sms" method="post"/);
+assert.match(switchOnly,/name="intent" value="update_sms_switch"/);
+assert.match(switchOnly,/name="sms_module_enabled" value="1"/);
+assert.doesNotMatch(switchOnly,providers);
+assert.doesNotMatch(standalone(disabled),providers);
+const restricted={...owner,canManageSms:false,hiddenMenuPaths:["/modules/sms"]};
+assert.doesNotMatch(page("/settings/master",{shell:restricted}),/update_sms_switch|href="\/modules\/sms/);
+assert.doesNotMatch(standalone(restricted),providers);
+const hidden={...owner,hiddenMenuPaths:["/modules/sms","/modules/settings","/settings/payments"]};
+assert.doesNotMatch(general(hidden),/href="\/(?:modules\/(?:sms|settings)|settings\/payments)/);
+assert.doesNotMatch(standalone(hidden),/href="\/(?:modules\/sms|payments)/);
+assert.doesNotMatch(general({...owner,studioTools:[]}),providers);
+assert.match(standalone({...owner,studioTools:undefined}),providers);
+const grouped=page("/settings/master",{shell:{...owner,groupedSidebar:true}});
+assert.doesNotMatch(grouped,/href="\/(?:backup-settings|payments|modules\/sms)/);
+assert.match(grouped,/settings\/customizer\?tab=menu/);
+console.log("PASS standalone SMS and Payments, legacy labels and bookmarks, owner-only visibility controls and ancestor deny");
 
 const tenant = {...owner,platformOwner:false,delegatedStudio:false,tenantStudioTools:true,sessionPermissions:["*"],paymentTabs:{payments:true,mfs:true,settlements:true}};
 const tenantHome=page("/settings/master",{shell:tenant});
 assert.doesNotMatch(tenantHome,/settings\/customizer\?tab=menu/);
 assert.doesNotMatch(tenantHome,/Open Mobile App|Download Android APK|Mobile app settings/);
-assert.match(tenantHome,/settings\/payments\/bkash-paybill-v14/);
+assert.doesNotMatch(tenantHome,/href="\/(?:settings\/)?payments/);
+assert.match(standalone(tenant),/href="\/payments"/);
+assert.match(page("/settings/payments/bkash-paybill-v14",{shell:tenant}),/data-native-page="true"/);
 assert.match(tenantHome,/settings\/nocode-studio\?tab=text/);
 assert.match(tenantHome,/settings\/nocode-studio\?tab=theme/);
 assert.doesNotMatch(tenantHome,/settings\/nocode-studio\?tab=(?:inspect|menu|card|field)/);
-console.log("PASS tenant wildcard cannot see platform menu; PayBill setup and narrow Theme/Dictionary remain accessible from Master.");
+console.log("PASS tenant wildcard cannot see platform menu; PayBill retains its native route and scoped Theme/Dictionary stay in Master.");

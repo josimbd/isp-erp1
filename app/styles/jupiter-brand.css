@@ -943,3 +943,44 @@ dialog.page-help-dialog {padding:0; width:min(640px,calc(100% - 24px)); max-heig
 .inventory-pos-filters button[aria-pressed=true]{font-weight:750;border-color:currentColor}
 .inventory-pos-products {list-style:none;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,12rem),1fr));gap:.625rem}
 .inventory-pos-products li {padding:.75rem;border:1px solid var(--jos-line);border-radius:.5rem;overflow-wrap:anywhere}
+
+/* The pinned desktop rail and search header share the tenant's existing chrome token.
+   Keep the fixed mobile drawer, miniature rail and alternate topbar layout intact. */
+@media screen and (min-width:1101px) {
+  .j-shell.appearance-shell[data-jupiter-brand]:not([data-nav-placement="topbar"]) > .j-sidebar {
+    position: sticky !important;
+    top: 0;
+    align-self: flex-start;
+    height: 100dvh;
+    min-height: 0;
+  }
+}
+.j-sidebar [data-sidebar-section] .j-nav-label {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  letter-spacing: .035em;
+  font-size: .72rem;
+  font-weight: 700;
+  opacity: .8;
+}
+.j-sidebar [data-sidebar-section] :is(a,summary) {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.j-sidebar .module-health { color: var(--staff-rail-ink); padding: .5rem; font-size: .78rem; }
+.j-sidebar .module-health button {
+  width: 100%;
+  padding: .65rem;
+  text-align: start;
+  font: inherit;
+  font-weight: 650;
+  color: inherit;
+  cursor: pointer;
+  background: transparent;
+  border: 1px solid currentColor;
+  border-radius: .5rem;
+}
+.j-sidebar .module-health ul { list-style: none; padding: 0; }
+.j-sidebar .module-health li { margin-block: .6rem; overflow-wrap: anywhere; }
+.j-sidebar .module-health :is(strong,time) { display: block; }

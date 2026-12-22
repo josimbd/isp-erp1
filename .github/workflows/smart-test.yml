@@ -1,0 +1,50 @@
+name: Path-selected ERP tests
+# Called after the original ERP Preflight job has verified the SHA and selected paths.
+on:
+  workflow_call:
+    inputs:
+      groups:
+        type: string
+        required: true
+      heavy:
+        type: boolean
+        required: true
+
+permissions:
+  contents: read
+jobs:
+  selected:
+    if: inputs.groups != '[]'
+    strategy:
+      fail-fast: true
+      # One lock install even if several modules changed. The test loop bails on first failure.
+      matrix:
+        include:
+          - groups: ${{ inputs.groups }}
+    runs-on: [self-hosted, Linux, ARM64, oracle-dnsb-log]
+    timeout-minutes: 20
+    steps:
+      - name: Deny fork code before checkout
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
+        run: exit 1
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts --include=dev --include=optional --no-audit --no-fund
+      - run: node scripts/preflight.js --bail
+      - name: Run selected checks
+        env:
+          TEST_GROUPS: ${{ matrix.groups }}
+        run: node scripts/smart-test.mjs --run
+      - run: test -z "$(git status --porcelain --untracked-files=normal)"
+  full:
+    needs: selected
+    if: inputs.heavy
+    uses: ./.github/workflows/fast-erp-checks.yml
+    with:
+      smart_heavy: true

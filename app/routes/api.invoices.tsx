@@ -193,7 +193,7 @@ export async function action({ context, request }: ActionFunctionArgs) {
   let smsResult: {success:boolean;error?:string} = {success:false,error:"Customer phone missing"};
   if (!invoiceUrl) smsResult = {success:false,error:"Invoice link unavailable; SMS not sent"};
   if (customer.phone && invoiceUrl) {
-    try { smsResult = await sendSms(env.DB, customer.phone, smsMessage); }
+    try { smsResult = await sendSms(env.DB, customer.phone, smsMessage, undefined, {deploymentLiveSetting:(env as Env & {SMS_VAULT_LIVE_ENABLED?:string}).SMS_VAULT_LIVE_ENABLED}); }
     catch { smsResult = {success:false,error:"SMS delivery unavailable"}; }
   }
   await recordNotification("sms", customer.phone || "missing",

@@ -18,11 +18,12 @@ folder.children=folder.children.filter(n=>n.routeKey!=="settings-master");
 const items=networkMenu(old,initial);
 const workspace=masterSettingsNavigation(items);
 const page=()=>({loginLocationRequired:true,sections:[{title:"General setup",description:"Fixture",to:"/modules/settings",show:true}],enterprise:[],canManageLicenses:window.fixture.owner&&window.fixture.role==="super_admin"});
-const router=createBrowserRouter([{id:"root",loader:()=>({}),HydrateFallback:()=>null,Component:()=><div className="j-shell" data-theme={window.fixture.mode}><nav className="j-nav"><PublishedMenu items={workspace.sidebar} lang={window.fixture.lang}/></nav><main className="j-content"><MasterSettingsWorkspace menu={workspace.sections} enabled={!!workspace.master}><Outlet/></MasterSettingsWorkspace></main></div>,children:[
+const router=createBrowserRouter([{id:"root",loader:()=>({licenseManager:window.fixture.owner&&window.fixture.role==="super_admin",platformOwner:window.fixture.owner&&window.fixture.role==="super_admin"}),HydrateFallback:()=>null,Component:()=><div className="j-shell" data-theme={window.fixture.mode}><nav className="j-nav"><PublishedMenu items={workspace.sidebar} lang={window.fixture.lang}/></nav><main className="j-content"><MasterSettingsWorkspace menu={workspace.sections} enabled={!!workspace.master}><Outlet/></MasterSettingsWorkspace></main></div>,children:[
  {path:"/settings",Component:Settings,loader:page},
  {path:"/settings/master",Component:Settings,loader:page},
  {path:"/settings/software-subscription",Component:Subscription,loader:({request})=>loader({request,context:{cloudflare:{env:{DB:{prepare:()=>({bind:()=>({first:async()=>null})})}}}}})}
 ]}]);
+window.openSubscriptionBookmark=()=>router.navigate("/settings/software-subscription");
 createRoot(document.getElementById("app")).render(<RouterProvider router={router}/>);
 `;
 
@@ -82,13 +83,22 @@ async function run(){
     await p.locator("#login-location").waitFor();
     const licenseLink=panel.locator('a[href$="#license-manager"]');
     assert.equal(await licenseLink.count(),allowed?1:0);
-    if(allowed) await licenseLink.click();
-    else await directory.locator('a[href="/settings/software-subscription"]').click();
+    if(allowed) {
+      assert.equal(await directory.locator('a[href="/settings/software-subscription"]').count(),1);
+      await licenseLink.click();
+    }
+    else {
+      // A non-owner cannot see the platform directory shortcut. Exercise the subscription
+      // route independently with the existing explicit subscription grant.
+      assert.equal(await directory.locator('a[href="/settings/software-subscription"]').count(),0);
+      await p.evaluate(()=>window.openSubscriptionBookmark());
+    }
     await panel.locator('[data-master-section="/settings/software-subscription"] .subscription-settings').waitFor();
     assert.equal(await p.locator("#license-manager").count(),allowed?1:0);
     if(!allowed){assert.equal(loads,0);assert.deepEqual(errors,[]);continue;}
     const dialog=p.locator("#license-manager dialog[open]");
     const manager=p.locator("#license-manager");
+    await manager.locator("#license-lock-policy").waitFor();
     const fits=async()=>assert.equal(await manager.evaluate(el=>el.scrollWidth<=el.clientWidth+1&&[...el.querySelectorAll('dialog[open]')].every(d=>d.scrollWidth<=d.clientWidth+1&&d.getBoundingClientRect().right<=innerWidth)),true);
     await manager.locator(".license-list li").waitFor();await fits();
     await manager.locator("header button").click();await dialog.waitFor();await fits();

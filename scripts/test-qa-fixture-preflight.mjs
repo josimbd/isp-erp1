@@ -265,7 +265,8 @@ test('a missing Node export, VM flag and masked CSS or router branch are all sur
 
 test('automatic build checks pins and preserves the existing prebuild chain', () => {
   const scripts = JSON.parse(fs.readFileSync('package.json', 'utf8')).scripts;
-  assert.equal(scripts.prebuild, 'node scripts/copy-ocr-assets.mjs && npm run test:payment-logo');
+  assert.equal(scripts.preflight, 'node scripts/preflight.js');
+  assert.equal(scripts.prebuild, 'node scripts/preflight.js && node scripts/copy-ocr-assets.mjs && npm run test:payment-logo');
   assert.equal(scripts['qa:fixtures'], 'node --experimental-vm-modules scripts/qa-fixture-preflight.mjs');
   for (const [vars, code] of [
     [{}, 'PIN_REQUIRED'],
