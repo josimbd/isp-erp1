@@ -3,6 +3,21 @@ import { useUiLanguage } from "../lib/use-ui-language";
 import { useEffect, useState } from "react";
 type EventRow={id:number;actor_type:string;actor_label:string;actor_identifier:string;event_type:string;ip_address:string;user_agent:string|null;latitude:number|null;longitude:number|null;location_accuracy:number|null;created_at:string};
 type AuditRow={source:string;id:number;actor_staff_id:number|null;actor_label:string;action:string;module:string;entity_type:string|null;entity_id:string|null;created_at:string};
+function isAuditRow(value:unknown):value is AuditRow{
+ if(typeof value!=="object"||value===null||Array.isArray(value))return false;
+ const row=value as Record<string,unknown>;
+ const nullableString=(v:unknown)=>v===null||typeof v==="string";
+ return (row.source==="erp"||row.source==="customer")&&typeof row.id==="number"&&Number.isSafeInteger(row.id)&&row.id>0
+  &&(row.actor_staff_id===null||typeof row.actor_staff_id==="number"&&Number.isSafeInteger(row.actor_staff_id)&&row.actor_staff_id>0)
+  &&typeof row.actor_label==="string"&&typeof row.action==="string"&&typeof row.module==="string"
+  &&nullableString(row.entity_type)&&nullableString(row.entity_id)&&typeof row.created_at==="string";
+}
+function readAuditEvents(body:unknown):AuditRow[]{
+ if(typeof body!=="object"||body===null||Array.isArray(body))throw Error("Audit records unavailable");
+ const data=body as Record<string,unknown>;
+ if(data.success!==true||!Array.isArray(data.events)||data.events.length>200||!data.events.every(isAuditRow))throw Error("Audit records unavailable");
+ return data.events;
+}
 export default function SecurityActivityPage(){
    const { t } = useUiLanguage();
 const [rows,setRows]=useState<EventRow[]>([]);const [canAudit,setCanAudit]=useState(false);const [audit,setAudit]=useState(false);const [auditRows,setAuditRows]=useState<AuditRow[]>([]);const [auditLoading,setAuditLoading]=useState(false);const [auditError,setAuditError]=useState("");const [error,setError]=useState("");const [loading,setLoading]=useState(true);
@@ -11,8 +26,9 @@ const [rows,setRows]=useState<EventRow[]>([]);const [canAudit,setCanAudit]=useSt
   if(!audit||!canAudit)return;
   let live=true;setAuditLoading(true);setAuditRows([]);setAuditError("");
   fetch("/api/security-activity?view=audit",{credentials:"same-origin"}).then(async response=>{
-   const body=await response.json();if(!response.ok||!body.success)throw Error("Audit records unavailable");
-   if(live)setAuditRows(body.events||[]);
+   if(!response.ok)throw Error("Audit records unavailable");
+   const rows=readAuditEvents(await response.json());
+   if(live)setAuditRows(rows);
   }).catch(()=>{if(live)setAuditError("Audit records unavailable");}).finally(()=>{if(live)setAuditLoading(false);});
   return()=>{live=false;};
  },[audit,canAudit]);

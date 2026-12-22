@@ -619,15 +619,19 @@ void (async () => {
 // Security & Login Activity is a read-only API: no data is queried when the
 // session store is unavailable, expired, or the existing permission is denied.
 void (async () => {
-  let fault = 'store', reads = 0;
+  let fault = 'store', reads = 0, auditPermissionChecks = 0;
   const session = {role:'staff',permissions:[]};
   const exported = {};
   const js = ts.transpileModule(fs.readFileSync('app/routes/api.security-activity.tsx','utf8'), {
     compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022},
   }).outputText;
   vm.runInNewContext(js,{
-    exports:exported, Response,
+    exports:exported, Response, URL,
     require(name) {
+      if(name==='../../src/core/auditLogger')return {
+        async canReadOperationalAudit(_env,actor){auditPermissionChecks++;assert.equal(actor,session);return actor.role==='admin'||actor.role==='super_admin';},
+        readOperationalAudit(){throw new Error('Login activity must not read the audit feed');},
+      };
       if (!name.endsWith('/auth.server')) throw new Error('Unexpected import: '+name);
       return {
         async getStaffSession(_env,_request,touch,options) {
@@ -657,15 +661,15 @@ void (async () => {
     assert.equal(body.retryable===true,status===503);
     assert.ok(!JSON.stringify(body).includes('Private auth dependency failure'));
   }
-  assert.equal(reads,0);
+  assert.equal(reads,0);assert.equal(auditPermissionChecks,0);
   for(const [role,permissions] of [['staff',['security.activity.view']],['admin',[]],['super_admin',[]]]) {
     session.role=role;session.permissions=permissions;
     const response=await load();
     assert.equal(response.status,200);
     assert.equal(response.headers.get('Cache-Control'),'no-store');
-    assert.deepEqual(await response.json(),{success:true,events:[]});
+    assert.deepEqual(await response.json(),{success:true,events:[],canAudit:role==='admin'||role==='super_admin'});
   }
-  assert.equal(reads,3);
+  assert.equal(reads,3);assert.equal(auditPermissionChecks,3);
   console.log('PASS Security Activity API: temporary auth outage is retryable; expired, forbidden and authorized reads remain distinct.');
 })().catch(error=>{console.error(error);process.exitCode=1;});
 
