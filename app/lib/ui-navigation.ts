@@ -13,6 +13,32 @@ export const mikrotikMenuItems=mikrotikDestinations.filter(link=>"catalogIndex" 
 
 type NetworkLink = {key:string;to:string;label:string;bn:string};
 export const inactivePendingClientsLink:NetworkLink={key:"nav0.1.inactive-pending",to:"/customers/inactive-pending",label:"Pending & Inactive List",bn:"অপেক্ষমাণ ও নিষ্ক্রিয় গ্রাহক তালিকা"};
+export const clientLifecycleLinks = {
+  pending:{to:inactivePendingClientsLink.to+"?billing_status=pending",label:"Pending Client",bn:"অপেক্ষমাণ গ্রাহক"},
+  inactive:{to:inactivePendingClientsLink.to+"?billing_status=inactive",label:"Inactive Client",bn:"নিষ্ক্রিয় গ্রাহক"}
+} as const;
+export function clientLifecycleStatus(path:string,search:string){
+  if(path.replace(/\/$/,"")!==inactivePendingClientsLink.to)return null;
+  const status=new URLSearchParams(search).get("billing_status")?.trim().toLowerCase();
+  return status==="pending"||status==="inactive"?status:null;
+}
+export type DashboardHeaderPill={id:string;to:string;label:string;title?:string};
+export type DashboardHeaderReceipt={staffId:number;permissions:string;pills:DashboardHeaderPill[]};
+export function dashboardRoleTitle(role:string|null|undefined,assigned:readonly string[],lang:"en"|"bn"){
+  const labels={admin:["Admin Dashboard","অ্যাডমিন ড্যাশবোর্ড"],hrm:["HRM Dashboard","মানবসম্পদ ড্যাশবোর্ড"],technician:["Technician Dashboard","টেকনিশিয়ান ড্যাশবোর্ড"],billing:["Billing Dashboard","বিলিং ড্যাশবোর্ড"],support:["Support Dashboard","সাপোর্ট ড্যাশবোর্ড"],pop:["POP Dashboard","পপ ড্যাশবোর্ড"],staff:["Staff Dashboard","স্টাফ ড্যাশবোর্ড"]} as const;
+  const identify=(value:string)=>{
+    const words=value.toLowerCase().split(/[^a-z]+/);
+    if(words.includes("hr")||words.includes("hrm")||words.includes("payroll"))return "hrm";
+    if(words.includes("technician")||words.includes("noc"))return "technician";
+    if(words.includes("billing")||words.includes("accounts")||words.includes("accounting"))return "billing";
+    if(words.includes("support")||words.includes("ticket"))return "support";
+    if(words.includes("pop")||words.includes("branch")||words.includes("reseller"))return "pop";
+    return null;
+  };
+  const categories=[...new Set(assigned.map(identify).filter(v=>v!==null))];
+  const category=role==="admin"||role==="super_admin"?"admin":identify(role||"")??(categories.length===1?categories[0]:"staff");
+  return labels[category][lang==="bn"?1:0];
+}
 export const clientMonitoringLink:NetworkLink={key:"nav0.4.3",to:"/network/online-clients",label:"Client Monitoring List",bn:"গ্রাহক মনিটরিং তালিকা"};
 // The Worker requires network.view and the page loader also checks client access.
 export function canVisitClientMonitoring(role:string|null|undefined,permissions:readonly string[]){

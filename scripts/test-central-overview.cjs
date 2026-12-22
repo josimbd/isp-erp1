@@ -15,7 +15,8 @@ function tenant(name){
  s.exec(`CREATE TABLE tenant_installation_state(tenant_id);CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT);
  CREATE TABLE staff_branch_scopes(staff_id);CREATE TABLE enterprise_staff_scopes(staff_id);
  CREATE TABLE customers(id,status,archived_at,expire_date);CREATE TABLE invoices(customer_id,amount,status,archived_at,id);
- CREATE TABLE payments(invoice_id,customer_id,amount,advance_amount,discount_amount,payment_status,payment_date);
+ CREATE TABLE payments(id INTEGER PRIMARY KEY,invoice_id,customer_id,amount,advance_amount,discount_amount,payment_status,payment_date);
+ CREATE TABLE payment_settlements(payment_id,invoice_id,customer_id,verification_source,verified_at);
  CREATE TABLE network_workspace_visibility(tenant_id,role,disabled_json);CREATE TABLE network_devices(device_type,status,last_seen);
  CREATE TABLE collector_hosts(tenant_id,enabled,token_hash,last_seen_at);CREATE TABLE nms_alert_events(device_id,entity_key,entity_kind,resolved_at);
  CREATE TABLE support_pon_incidents(tenant_id,olt_id,pon_key);CREATE TABLE erp_mikrotik_routers(id,name,is_active,updated_at);
@@ -25,7 +26,7 @@ function tenant(name){
  INSERT INTO erp_mikrotik_routers VALUES(1,'router',1,NULL); INSERT INTO mikrotik_router_connection_modes VALUES(1,'tunnel_rest',1,1,'connected',datetime('now'),NULL);
  INSERT INTO packages VALUES(1),(2);INSERT INTO package_tariff_rates VALUES(1,'global',0,100,80,130),(1,'branch:1',0,200,160,260),(2,'branch:1',0,300,240,390);
  INSERT INTO customers VALUES(1,'active',NULL,'2099-01-01'),(2,'expired',NULL,'2020-01-01'),(3,'active','archived','2020-01-01');INSERT INTO invoices VALUES(1,100,'partial',NULL,1);
- INSERT INTO payments VALUES(1,1,40,3,10,'completed',datetime('now')),(1,1,300,0,0,'pending',datetime('now'));
+ INSERT INTO payments VALUES(1,1,1,40,3,10,'completed',datetime('now')),(2,1,1,300,0,0,'pending',datetime('now'));
  INSERT INTO network_devices VALUES('olt','online',datetime('now')),('olt','online',datetime('now','-2 hours')),('olt','online',NULL);
  INSERT INTO collector_hosts VALUES('alpha',1,'token',datetime('now','-1 hour')),('beta',1,'token',datetime('now')),('alpha',0,NULL,NULL);
  INSERT INTO support_pon_incidents VALUES('alpha',1,'A'),('beta',2,'B');INSERT INTO nms_alert_events VALUES(1,'A','support_pon',NULL),(2,'B','support_pon',NULL);
@@ -42,6 +43,21 @@ function tenant(name){
  b.s.exec("DELETE FROM customers");
  let v=await read(a.env,admin);
  assert.deepEqual({...v.customers},{total:2,active:1,expired:1});assert.equal(v.cash.today,43);assert.equal(v.cash.month,43);assert.equal(v.debt.amount,50);
+ // Real cash and outstanding balances use the same evidence-backed fence
+ // in this optional global summary. Do not hide real money by client name.
+ a.s.exec("BEGIN");
+ try{
+  a.s.exec(`INSERT INTO payments VALUES(3,1,1,50,0,0,'completed',datetime('now')),(4,1,1,50,0,0,'completed',datetime('now'));
+    INSERT INTO payment_settlements VALUES(3,1,1,'provider-server-verify:bkash-v2-erp-test',datetime('now'));
+    INSERT INTO erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id) VALUES(NULL,'payment.upay_sandbox.auto_settled','payments','payment','4');
+    UPDATE invoices SET status='paid' WHERE id=1;`);
+  const mixed=await read(a.env,admin);
+  assert.equal(mixed.cash.today,43);
+  assert.equal(mixed.cash.month,43);
+  assert.equal(mixed.debt.amount,50);
+  assert.equal((await read(b.env,admin)).cash.month,43,"Sandbox proof is isolated by installation D1");
+ }finally{a.s.exec("ROLLBACK");}
+
  assert.equal(v.olt.online,1);assert.equal(v.olt.stale,1);assert.equal(v.olt.unknown,1);assert.equal(v.collector.offline,1);assert.equal(v.collector.online,0);assert.equal(v.spikes.total,1);
  assert.equal(v.routers.online,1);assert.equal(v.tunnels.online,1);
  a.s.exec("UPDATE mikrotik_router_connection_modes SET last_checked_at=datetime('now','-1 hour')");

@@ -11,7 +11,7 @@ const savedState=__savedRosterStates[page==='billing'?'billing':'clients']?.[vid
 try{localStorage.setItem('jupiter-dashboard-theme',mode);if(!persistLanguage){localStorage.setItem('jupiter-ui-language',language);document.cookie=`jupiter-language=${language}; Path=/`;}}catch{}
 const configType=search.get('category')==='package'?'package':'billing-status';
 const routePath=page==='master'?'/settings/master':page==='network'?'/network/devices':page==='collector'?'/network/collector/ubuntu':page==='configuration'?'/configuration/'+configType:page==='vpn'?'/network/vpn-nodes':page==='analyzer'||page==='dashboard'?'/':page==='router-settings'?'/modules/mikrotik':page==='scheduler'?'/customers/scheduler':page==='billing'?'/billing/list':page==='left'?'/customers/left':page==='monitoring'?'/network/online-clients':page==='daily'?'/billing/collections':page==='print'?'/billing/invoices/print':'/customers';
-const DataContext=React.createContext(null);
+const DataContext=React.createContext(null),OutletContext=React.createContext(null);
 // Model same-route React Router transitions in offline previews without reloading the document.
 let tableQuery=location.search;const tableListeners=new Set();
 const listenTable=cb=>{tableListeners.add(cb);return()=>tableListeners.delete(cb)};
@@ -66,7 +66,10 @@ function fixtureRouteData(data,query){
 }
 
 const routeLocation={pathname:routePath,search:operationalColumns?location.search:compactNetwork?'?view=network':'',hash:'',key:'fixture'};
-const rootData={language,ui:null,brand:null,appearance:null,stats:{openTickets:3,unpaidInvoices:2},subscription:null,sessionRole:'super_admin',sessionPermissions:['*'],assignedRoleNames:['Super Admin'],staffPhotoId:null,staffName:'Admin'};
+const rootData={language,ui:null,brand:null,appearance:null,stats:{openTickets:3,unpaidInvoices:2,pendingShortcutAllowed:true,pendingClientCount:4},subscription:null,sessionRole:'super_admin',sessionPermissions:['*'],assignedRoleNames:['Super Admin'],staffPhotoId:null,staffName:'Admin',staffId:1,hardware:['mikrotik.view']};
+if(search.get('header_shortcuts')==='off')rootData.hiddenMenuPaths=['/customers/inactive-pending','/support','/network/online-clients'];
+if(search.get('header_shortcuts')==='unknown')rootData.stats.pendingClientCount=null;
+if(page==='dashboard'&&search.get('dashboard_role')==='billing')Object.assign(rootData,{sessionRole:'staff',sessionPermissions:['dashboard.view','billing.view'],assignedRoleNames:['Billing Staff'],hardware:[]});
 if(operationalColumns)rootData.studioTools=[{id:'billing-columns',href:'/billing/list',en:'Billing List',bn:'বিলিং তালিকা',groups:['/billing/list'],preview:true,permission:null}];
 if(operationalColumns&&search.get('permissions')==='billing-only')Object.assign(rootData,{sessionRole:'staff',sessionPermissions:['billing.view'],assignedRoleNames:['Staff']});
 if(operationalColumns&&search.get('permissions')==='no-studio-tools')rootData.studioTools=[];
@@ -360,8 +363,8 @@ const Router={
    setTableQuery(params);
   }
  }},children),
- useLoaderData:()=>React.useContext(DataContext),useParams:()=>page==='router-settings'?{module:'mikrotik'}:{},useOutletContext:()=>({dashboardTitle:"Dashboard",roleLabel:"Administrator"}),useActionData:()=>undefined,useRouteLoaderData:()=>rootData,useLocation:()=>routeLocation,useSearchParams:()=>[new URLSearchParams(useTableQuery()),setTableQuery],useNavigate:()=>navigateCollection,useNavigation:()=>({state:'idle'}),useRevalidator:useFixtureRevalidator,useRouteError:()=>null,isRouteErrorResponse:()=>false,
- Outlet:()=>{const q=useTableQuery(),{revision}=useFixtureRevalidator();const data=React.useMemo(()=>fixtureRouteData(routeData,q),[q,revision]);return React.createElement(DataContext.Provider,{value:data},React.createElement(Route))},
+ useLoaderData:()=>React.useContext(DataContext),useParams:()=>page==='router-settings'?{module:'mikrotik'}:{},useOutletContext:()=>React.useContext(OutletContext),useActionData:()=>undefined,useRouteLoaderData:()=>rootData,useLocation:()=>routeLocation,useSearchParams:()=>[new URLSearchParams(useTableQuery()),setTableQuery],useNavigate:()=>navigateCollection,useNavigation:()=>({state:'idle'}),useRevalidator:useFixtureRevalidator,useRouteError:()=>null,isRouteErrorResponse:()=>false,
+ Outlet:({context})=>{const q=useTableQuery(),{revision}=useFixtureRevalidator();const data=React.useMemo(()=>fixtureRouteData(routeData,q),[q,revision]);return React.createElement(OutletContext.Provider,{value:context},React.createElement(DataContext.Provider,{value:data},React.createElement(Route)))},
  Meta:()=>React.createElement('title',null,'JupiterBD — local UI fixture'),Links:()=>React.createElement('style',{'data-fixture-styles':true},styleText),Scripts:()=>null,ScrollRestoration:()=>null,
  useFetcher:()=>{
   const [data,setData]=React.useState(),[state,setState]=React.useState('idle');
@@ -488,6 +491,7 @@ if(search.get('collection-review')==='1'){
 }
 if(search.get('provider-history')==='1'){
  daily.canReviewUnmatched=true;
+ daily.canAssignUnmatched=true;
  daily.providerHistory=[{id:111,payment_date:'2026-11-20',payment_method:'bkash',reference:'FIXTURE-PAYBILL-001',
    verification_source:'provider-server-verify:inquiry',settlement_status:'auto_settled',client_code:'F-01',customer_name:'Fixture Customer',amount:500,payer_phone:'••••5678'},{id:112,payment_date:'2026-11-20',payment_method:'nagad',transaction_reference:'FIXTURE-UNMATCHED',
    entered_customer_code:'F-02',amount:200,status:'unmatched'}];
@@ -519,6 +523,7 @@ const configPreview={type:configType,category:{title:configType==='package'?'Pac
 const demoHealth={online:3,offline:1,stale:0,unknown:0};
 const analyzerPreview={asOf:Date.now(),customers:{total:6,active:5,expired:1},billingStatuses:demoLabels.map((label,i)=>({label,value:label.toLowerCase(),count:i===0?4:i===2?2:0})),cash:{today:500,month:2900},debt:{amount:1000},routers:demoHealth,collector:demoHealth,tunnels:demoHealth,olt:demoHealth,spikes:{total:0},paybill:{stamp:null},monthly:{stamp:null},preflight:{stamp:null},canOpenCollector:true};
 const dashboardPreview={centralOverview:analyzerPreview,staffId:1,staffDisplayName:"Operator",dashboardRole:"super_admin",cardPermissions:["*"],canPunchAttendance:false,optical:{},popExpenses:[],readPopExpenses:false,recentCollections:[],expiringClients:1,sharedLayout:null,todayCollection:{total:500,cash:500,digital:0,other:0},billingHistory:[{month:new Date().toISOString().slice(0,7),billed:3900,collected:2900,due:1000}],zoneSummary:[],stats:{customers:6,activeCustomers:5},tickets:[],unpaid:[],unpaidClientCount:1,monthly:[],monthlyAvailable:true,finance:{collected:2900,due:1000,billed:3900},billingCounts:{billingClients:6,paidClients:4,partialClients:1,unpaidClients:1},statuses:[],statusesAvailable:true,presence:{total:6,available:true,online:4,offline:2,unknown:0},network:{onlineRouters:2},operations:[]};
+if(page==='dashboard'&&search.get('dashboard_role')==='billing')Object.assign(dashboardPreview,{dashboardRole:'staff',cardPermissions:rootData.sessionPermissions,centralOverview:null});
 const leftRows=[
  {history_id:8101,customer_id:911,client_code:'LEFT-HISTORY-911',username:'left-history',name:'Former Client History',phone:'01700000911',zone_name:'Sadhona',sub_zone_name:'South',box_name:'Box-04',connection_type:'PPPoE',client_type:'Regular',protocol_type:'pppoe',package_name:'20 Mbps',speed_mbps:20,monthly_bill:700,balance:150,server_name:'JOS-R5',billing_status:'Inactive',customer_status:'left',left_at:'2026-11-09T10:00:00Z',recovery_status:'nonrecovered',assigned_name:'Fixture Staff',recovered_by_name:null},
  {history_id:null,customer_id:912,client_code:'LEFT-BILLING-912',username:'left-billing',name:'Former Billing Classified',phone:'01700000912',zone_name:'Sadhona',sub_zone_name:'South',box_name:'Box-04',connection_type:'PPPoE',client_type:'VIP',protocol_type:'pppoe',package_name:'30 Mbps',speed_mbps:30,monthly_bill:900,balance:0,server_name:'JOS-R5',billing_status:'Left',customer_status:'active',left_at:null,recovery_status:null,assigned_name:null,recovered_by_name:null},

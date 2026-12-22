@@ -88,7 +88,7 @@ const fakeDb={prepare(sql){
 const deps={
  "../lib/auth.server":{isSameOrigin:()=>true,hasPermission:()=>true,verifyPassword:async()=>good,
   getStaffSession:async()=>++reads>1&&revoked?null:actor},
- "../lib/sms":sms,"../lib/sms-vault.server":{},"../lib/customer-retention.server":{},
+ "../lib/sms":sms,"../lib/sms-log.server":{},"../lib/sms-vault.server":{},"../lib/customer-retention.server":{},
  "../lib/customer-branch-scope.server":{},"../lib/list-layout.server":{},"../lib/ui-table.server":{}
 };
 runInNewContext(routeCode.outputText,{exports:route,Response,URL,require:name=>{

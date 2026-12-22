@@ -25,7 +25,7 @@ export function moduleFor(href:string):Group {
 }
 
 // Input is the staff projection, never the default catalog. Preserve persisted keys,
-// aliases, labels, route targets, child order and the five contextual Network workspaces.
+// aliases, labels, route targets, and the five contextual Network workspaces.
 export function groupSidebar(items:UiNavItem[], sections:UiNavItem[], destinations:Catalog) {
   const buckets=new Map<Group,Bucket>()
   for(const {id} of sidebarMenuConfig)buckets.set(id,{items:[],settings:[]})
@@ -52,6 +52,23 @@ export function groupSidebar(items:UiNavItem[], sections:UiNavItem[], destinatio
   }
   items.forEach(n=>place(n,false))
   sections.forEach(n=>place(n,true))
+  const clientsBucket=buckets.get("clients")!
+  function findClient(nodes:UiNavItem[]):UiNavItem|undefined {
+    for(const n of nodes){if(link(n)==="/customers")return n;const nested=findClient(n.children);if(nested)return nested}
+  }
+  const clients=findClient(clientsBucket.items)
+  if(clients&&!clients.children.some(n=>link(n)==="/configuration/package")){
+    let packageManager:UiNavItem|undefined
+    function take(nodes:UiNavItem[]):UiNavItem[]{
+      return nodes.flatMap(n=>{
+        if(link(n)==="/configuration/package"&&n.children.length===0){packageManager=n;return []}
+        const children=take(n.children)
+        return n.routeKey||children.length?[{...n,children}]:[]
+      })
+    }
+    clientsBucket.settings=take(clientsBucket.settings)
+    if(packageManager)clients.children.push({...packageManager,label:{en:"Package Manager",bn:"প্যাকেজ ম্যানেজার"}})
+  }
   return sidebarMenuConfig.flatMap(group=>{
     const {items,settings}=buckets.get(group.id)!
     if("settings" in group && settings.length)items.push({key:"section."+group.id+".settings",

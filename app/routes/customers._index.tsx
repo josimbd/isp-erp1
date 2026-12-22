@@ -52,7 +52,7 @@ import { STAFF_CUSTOMER_SCOPE_SQL } from "../lib/customer-branch-scope.server";
 import { findVerifiedSessionCustomers, loadClientConnectionHistory, loadClientNetworkObservations, parseSessionSearch } from "../lib/online-client-monitoring.server";
 import { getSmsConfig } from "../lib/sms";
 
-import { inactivePendingClientsLink } from "../lib/ui-navigation";
+import { inactivePendingClientsLink,clientLifecycleLinks } from "../lib/ui-navigation";
 
 const filterLabel = {display:"grid",gap:5,fontSize:11,fontWeight:700,color:"var(--jos-muted,#526777)"} as const;
 const filterControl = {width:"100%",minWidth:0,boxSizing:"border-box" as const,padding:9,border:"1px solid var(--jos-line,#d4e0e7)",borderRadius:8,background:"var(--jos-paper,#fff)",color:"var(--jos-ink,#142440)",fontSize:12};
@@ -310,7 +310,8 @@ export default function CustomersPage() {
 const { allowedSort, preferenceOwner, listView, data, search, status, inactivePendingOnly, page, total, totalPages, stats, canBulk, canSync, canNotify, canPay, canBillingView, canViewPayments, canEditPayment, canNetworkDetails, ledgerNetwork, canFilterServer, canFilterConnection, canRevealSecret, canSearchMac, canFilterAttention, networkSearchAvailable, filterPayments, filterInternet, smsConfigured, emailConfigured, staff, boxes, pageSize, limit, sort, direction, filters, filterOptions } =
     useLoaderData<typeof loader>();
   const directoryPath = inactivePendingOnly ? inactivePendingClientsLink.to : "/customers";
-  const directoryTitle = inactivePendingOnly ? (language==="bn"?inactivePendingClientsLink.bn:inactivePendingClientsLink.label) : t("Client List");
+  const selectedLifecycle=inactivePendingOnly&&(filters.billingStatus==="pending"||filters.billingStatus==="inactive")?clientLifecycleLinks[filters.billingStatus]:null;
+  const directoryTitle = inactivePendingOnly ? (language==="bn"?(selectedLifecycle??inactivePendingClientsLink).bn:(selectedLifecycle??inactivePendingClientsLink).label) : t("Client List");
   const allStatusChoices = directoryStatusOptions(filterOptions.billingStatuses,language==="bn");
   const statusChoices = inactivePendingOnly
     ? ["pending","inactive"].flatMap(status=>allStatusChoices.filter(choice=>choice.value===status))

@@ -102,6 +102,7 @@ vm.runInNewContext(output, {
     if (specifier === './components/FeatureFlagProvider') return featureProvider;
     if (specifier === './components/ThemeAppearanceProvider') return appearanceShell;
     if (specifier === './lib/db') return { getDashboardStats: unexpected };
+    if (specifier === './lib/pending-clients.server') return {readPendingClientCount:unexpected};
     if (specifier === './lib/customer-updates') return customerUpdates;
     if (specifier === './lib/auth.server') return { getStaffSession: unexpected, hasPermission: unexpected, sessionVerifyReason: unexpected };
     if (specifier === './lib/customer-branch-scope.server') return { STAFF_CUSTOMER_SCOPE_SQL: 'fixture-scope' };
@@ -394,6 +395,7 @@ void (async () => {
         './components/SessionLocationGuard', './components/StaffErpPageAudit',
       ].includes(name)) return {};
       if (name === './lib/db') return { getDashboardStats: unexpected };
+      if (name === './lib/pending-clients.server') return {readPendingClientCount:unexpected};
       if (name === './lib/enterprise-controls.server') return {centralControls:async()=>({}),featureEnabled:async()=>false,canManageFeatures:async()=>false};
       if (name === './lib/master-settings-access.server') return {platformSettingsOwner:async()=>false,settingsAreaAccess:async()=>false,tenantSettingsAdmin:async()=>false};
       if (name === './lib/payment-settings-access.server') return {settingsTabAccess:async()=>({payments:false,mfs:false,roles:false,settlements:false})};

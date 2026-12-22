@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import ts from "typescript";
+import { buildSync } from "esbuild";
 
 const dashboard = readFileSync("app/routes/_index.tsx", "utf8");
 const routes = readFileSync("app/routes.ts", "utf8");
@@ -89,7 +90,7 @@ visit(dashboardAst, node => {
   });
 });
 assert.deepEqual(supportRowSources, ["activeSupportTickets"], "Active Support Tickets renders only the filtered active list");
-assert.match(dashboard, /SELECT p\.id,\(p\.amount\+p\.advance_amount\) AS amount,p\.payment_date,p\.payment_method/, "Recent collections include recorded payment method");
+assert.match(dashboard, /SELECT p\.id,\(p\.amount\+COALESCE\(p\.advance_amount,0\)\) AS amount,p\.payment_date,p\.payment_method/, "Recent collections include recorded payment method");
 assert.ok(dashboard.includes("COALESCE(sr.name,se.name) AS collector_name"), "Collector only comes from recorded staff");
 assert.ok(dashboard.includes("Some existing production databases may not yet have entry_by"), "Legacy D1 query fallback remains available");
 assert.ok(dashboard.includes('<th scope="col">{tr("Method")}</th><th scope="col">{tr("Collected by")}</th>'), "Collections table exposes method and collector with scoped column headers");
@@ -189,22 +190,27 @@ assert.ok(dashboard.includes('String(m.month)===dhakaMonth'),
 
 // Run the invoice balances used by both the chart and zone ranking. A later receipt
 // or discount applies only to its own invoice, even if it was paid in another month.
+const {outputFiles:reportingFiles}=buildSync({stdin:{resolveDir:process.cwd(),contents:"export { sandboxPaymentSql, invoiceReportingDueSql } from './app/lib/provider-payment-history.server.ts';"},platform:"node",format:"esm",bundle:true,write:false});
+const {sandboxPaymentSql,invoiceReportingDueSql}=await import("data:text/javascript;base64,"+Buffer.from(reportingFiles[0].text).toString("base64"));
 const balances = dashboard.match(/const invoiceBalances = `([\s\S]*?)`;/)[1]
-  .replace("${customerScope}","1=1").replaceAll("'now'", "'2026-11-30 18:10:00'");
+  .replace("${billingScope}","1=1").replace("${reportingDue}",invoiceReportingDueSql("i")).replace("${realReceipt}","NOT "+sandboxPaymentSql("p"))
+  .replaceAll("'now'", "'2026-11-30 18:10:00'");
 const historyDb = new DatabaseSync(":memory:");
 try {
   historyDb.exec(`
     CREATE TABLE customers(id INTEGER PRIMARY KEY, archived_at TEXT, box_id INTEGER);
     CREATE TABLE invoices(id INTEGER PRIMARY KEY,customer_id INT,amount REAL,status TEXT,billing_period TEXT,issue_date TEXT,created_at TEXT,archived_at TEXT);
-    CREATE TABLE payments(invoice_id INT,amount REAL,discount_amount REAL,payment_status TEXT);
+    CREATE TABLE payments(id INTEGER PRIMARY KEY,invoice_id INT,customer_id INT,amount REAL,discount_amount REAL,payment_status TEXT,advance_amount REAL NOT NULL DEFAULT 0);
+    CREATE TABLE payment_settlements(payment_id INT,invoice_id INT,customer_id INT,verification_source TEXT,verified_at TEXT);
+    CREATE TABLE erp_audit_logs(entity_type TEXT,entity_id TEXT,module TEXT,actor_staff_id INT,action TEXT);
     INSERT INTO customers VALUES (1,NULL,NULL);
     INSERT INTO invoices VALUES
       (1,1,100,'partial','2026-07',NULL,NULL,NULL),
       (2,1,200,'unpaid',NULL,NULL,'2026-11-30 18:00:00',NULL),
       (3,1,50,'paid','2026-06',NULL,NULL,NULL),
       (4,1,999,'unpaid','2026-12',NULL,NULL,'archived');
-    INSERT INTO payments VALUES (1,30,10,'completed'),(1,70,0,'pending');
-    ALTER TABLE payments ADD COLUMN advance_amount REAL NOT NULL DEFAULT 0;
+    INSERT INTO payments(id,invoice_id,customer_id,amount,discount_amount,payment_status) VALUES (1,1,1,30,10,'completed'),(2,1,1,70,0,'pending'),(3,1,1,60,0,'completed');
+    INSERT INTO payment_settlements VALUES(3,1,1,'provider-server-verify:bkash-v2-erp-test','2026-12-01');
   `);
   assert.deepEqual(historyDb.prepare(balances+" SELECT month,collected,due FROM balances ORDER BY month").all()
     .map(row=>[row.month,row.collected,row.due]), [["2026-07",30,60],["2026-12",0,200]]);
@@ -215,7 +221,7 @@ try {
 // Exercise the exact production SQL with an isolated, in-memory SQLite clock.
 assert.ok(dashboard.includes("const dashboardExpiredThrough=addUtcCalendarDays(dhakaCalendarDate(new Date()),-1);"),
   "Legacy expired-client link must use yesterday in Asia/Dhaka, not UTC yesterday");
-const expirySqlMatch = dashboard.match(/db\.prepare\(`(SELECT COUNT\(\*\) AS total FROM customers c WHERE c\.status='active' AND c\.expire_date IS NOT NULL AND c\.archived_at IS NULL AND date\(c\.expire_date\)<date\('now','\+6 hours'\) AND \$\{customerScope\})`\)/);
+const expirySqlMatch = dashboard.match(/db\.prepare\(`(SELECT COUNT\(\*\) AS total FROM customers c WHERE c\.status='active' AND c\.expire_date IS NOT NULL AND c\.archived_at IS NULL AND date\(c\.expire_date\)<date\('now','\+6 hours'\) AND \$\{billingScope\})`\)/);
 assert.ok(expirySqlMatch, "Expired KPI must use a Dhaka calendar-day cutoff and exclude archived customers");
 const expiredDb = new DatabaseSync(":memory:");
 try {
@@ -232,7 +238,7 @@ try {
     ["2026-11-21 17:59:59",1], // Dhaka November 21
     ["2026-11-21 18:00:00",2]  // Dhaka November 22
   ]) {
-    const fixed=expirySqlMatch[1].replace("${customerScope}","1=1").replace("date('now','+6 hours')","date('"+now+"','+6 hours')");
+    const fixed=expirySqlMatch[1].replace("${billingScope}","1=1").replace("date('now','+6 hours')","date('"+now+"','+6 hours')");
     assert.equal(expiredDb.prepare(fixed).get().total,expected,
       "Expired KPI must follow Asia/Dhaka midnight and exclude archived/inactive records");
   }
@@ -254,10 +260,11 @@ assert.match(dashboard, /id="dashboard-card-settings"[\s\S]*?<CardChoices cards=
 const cardPreferences = readFileSync("app/components/DashboardCardPreferences.tsx", "utf8");
 assert.match(cardPreferences, /onClick=\{\(\)=>onTab\("extras"\)\}>\{tr\("Add cards"\)\}/, "The settings menu keeps the Add cards action available");
 assert.ok(!dashboard.includes("<h1>JupiterBD Command Center</h1>") && dashboard.includes('id="dashboard-attendance-heading"'), "Attendance replaces the dashboard title");
-const recentRead = dashboard.slice(dashboard.indexOf("SELECT p.id,(p.amount+p.advance_amount) AS amount,p.payment_date,p.payment_method"),
+const recentRead = dashboard.slice(dashboard.indexOf("SELECT p.id,(p.amount+COALESCE(p.advance_amount,0)) AS amount,p.payment_date,p.payment_method"),
   dashboard.indexOf("// Expiry in the coming three Dhaka calendar days"));
-assert.ok(recentRead.includes("ORDER BY p.payment_date DESC LIMIT 5\`).bind(...scopeArgs).all().then(r=>r.results).catch(()=>null)):Promise.resolve(null)"),
+assert.ok(recentRead.includes("ORDER BY p.payment_date DESC LIMIT 5\`).bind(...billingScopeArgs).all().then(r=>r.results).catch(()=>null)):Promise.resolve(null)"),
   "Both recent-collection queries must be unavailable on failure, including legacy fallback");
+assert.equal(recentRead.split("AND ${realReceipt} AND ${billingScope}").length-1,2,"Both collection reads exclude Sandbox receipts and scope customer rows");
 assert.ok(dashboard.includes('{recentCollections===null?<div className="jbd-empty" role="status">{tr("Recent bill collections unavailable; values are not verified.")}</div>:recentCollections.length?'),
   "Recent collections distinguish query failure from an empty successful query");
 assert.ok(dashboard.includes("No invoices for this month") && dashboard.includes("No completed collection records found."),

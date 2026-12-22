@@ -147,6 +147,7 @@ export function appearanceTokens(config: AppearanceStudioConfig, mode: Mode): Re
   const dark = mode === "dark";
   const primaryLuminance = luminance(c.primary);
   const darkSidebar = dark || c.sidebarTheme === "dark";
+  const sidebarSurface = dark ? "#2B1346" : darkSidebar ? "#381859" : "#FFFFFF";
   return {
     ...connectionButtonTokens(c.connectionButton),
     "--font-family-base": fontStacks[c.fontStyle],
@@ -159,11 +160,11 @@ export function appearanceTokens(config: AppearanceStudioConfig, mode: Mode): Re
     "--color-text-main": dark && c.text.toUpperCase() === DEFAULT_APPEARANCE_CONFIG.text ? "#E2E8F0" : c.text,
     "--bg-app": dark ? "#0F172A" : "#F8FAFC",
     "--bg-surface": dark ? "#17243A" : "#FFFFFF",
-    "--bg-sidebar": dark ? "#0F172A" : darkSidebar ? "#10233F" : "#FFFFFF",
-    "--nav-end": dark ? "#17243A" : darkSidebar ? "#13294B" : "#F3F6FA",
+    "--bg-sidebar": sidebarSurface,
+    "--nav-end": darkSidebar ? sidebarSurface : "#F3F6FA",
     "--surface-border": dark ? "#334155" : "#E2E8F0",
     "--brand-gradient": "linear-gradient(110deg, var(--color-primary), var(--color-accent))",
-    "--color-sidebar-text": darkSidebar ? "#E2E8F0" : c.text,
+    "--color-sidebar-text": darkSidebar ? "#FFFFFF" : c.text,
     "--radius-card": "0.75rem",
     "--table-row-density": c.tableDensity === "compact" ? "0.375rem" : "0.625rem",
     "--button-shadow": c.buttonStyle === "tactile" ? "0 3px 0 color-mix(in srgb, var(--color-primary) 65%, #000)" : "none",

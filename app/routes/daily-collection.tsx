@@ -13,7 +13,7 @@ import { Form, Link, useLoaderData, useNavigation, useRevalidator } from "react-
 import type { LoaderFunctionArgs } from "react-router";
 import { getStaffSession, hasPermission, type AuthEnv } from "../lib/auth.server";
 import { STAFF_CUSTOMER_SCOPE_SQL } from "../lib/customer-branch-scope.server";
-import { readProviderPaymentHistory,providerHistoryCsv,paymentSourceSql,paymentSourceKeys } from "../lib/provider-payment-history.server";
+import { readProviderPaymentHistory,providerHistoryCsv,paymentSourceSql,paymentSourceKeys,sandboxPaymentSql,invoiceReportingDueSql } from "../lib/provider-payment-history.server";
 import { paymentStaffDirectorySql } from "../lib/payment-staff.server";
 import { useEffect, useRef, useState } from "react";
 
@@ -178,17 +178,21 @@ export async function loader({context,request}:LoaderFunctionArgs){
  }
  // A correlated expression avoids multiplying ledger rows or changing totals.
  const hasSourceOrders=Number((await db.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type='table' AND name IN ('payment_checkout_attempts','payment_merchant_accounts')").first<{n:number}>())?.n)===2;
- const sourceExpr=`COALESCE((SELECT ${paymentSourceSql(hasSourceOrders)} FROM payment_settlements s WHERE s.payment_id=p.id AND s.customer_id=p.customer_id AND s.invoice_id=p.invoice_id),CASE WHEN lower(trim(p.payment_method)) IN ('cash','bank','bank_transfer','manual_send_money') OR p.entry_by IS NOT NULL THEN 'cash_manual' ELSE 'unknown' END)`;
+ const realReceipt=`NOT ${sandboxPaymentSql("p")}`;
+ const sourceExpr=`CASE WHEN ${sandboxPaymentSql("p")} THEN 'sandbox' ELSE COALESCE((SELECT ${paymentSourceSql(hasSourceOrders)} FROM payment_settlements s WHERE s.payment_id=p.id AND s.customer_id=p.customer_id AND s.invoice_id=p.invoice_id),CASE WHEN lower(trim(p.payment_method)) IN ('cash','bank','bank_transfer','manual_send_money') OR p.entry_by IS NOT NULL THEN 'cash_manual' ELSE 'unknown' END) END`;
  if(source){where.push(sourceExpr+"=?");args.push(source);}
+ // Preserve explicit, scoped Sandbox audit history, but never admit test rows
+ // into the ordinary collection ledger or its pagination and money totals.
+ if(source!=="sandbox")where.push(realReceipt);
  const scopedWhere=[...where,...(adminScope?[]:[staffCustomerScopeSql])];
  const clause=scopedWhere.length?"WHERE "+scopedWhere.join(" AND "):"";
  const scopedArgs=[...args,...scopeArgs];
  const channelTotalsPromise=db.prepare(`SELECT ${sourceExpr} AS payment_source,lower(p.payment_method) AS method,
- COUNT(CASE WHEN lower(p.payment_status)='completed' THEN 1 END) AS transactions,
- COALESCE(SUM(CASE WHEN lower(p.payment_status)='completed' THEN p.amount+COALESCE(p.advance_amount,0) ELSE 0 END),0) AS received,
- COALESCE(SUM(CASE WHEN lower(p.payment_status)='completed' THEN p.amount+p.advance_amount ELSE 0 END),0) AS method_received
+ COUNT(CASE WHEN lower(p.payment_status)='completed' AND ${realReceipt} THEN 1 END) AS transactions,
+ COALESCE(SUM(CASE WHEN lower(p.payment_status)='completed' AND ${realReceipt} THEN p.amount+COALESCE(p.advance_amount,0) ELSE 0 END),0) AS received,
+ COALESCE(SUM(CASE WHEN lower(p.payment_status)='completed' AND ${realReceipt} THEN p.amount+COALESCE(p.advance_amount,0) ELSE 0 END),0) AS method_received
  FROM payments p LEFT JOIN customers c ON c.id=p.customer_id LEFT JOIN invoices i ON i.id=p.invoice_id LEFT JOIN config_options b ON b.id=c.box_id AND b.category='box' LEFT JOIN config_options sz ON sz.id=b.parent_id AND sz.category='sub-zone' LEFT JOIN config_options z ON z.id=sz.parent_id AND z.category='zone' ${clause} GROUP BY 1,2`).bind(...scopedArgs).all<{payment_source:string;method:string;transactions:number;received:number;method_received:number}>();
- const dueStatement=db.prepare(`SELECT COALESCE(SUM(MAX(0,i.amount-COALESCE((SELECT SUM(p.amount+p.discount_amount) FROM payments p WHERE p.invoice_id=i.id AND lower(p.payment_status)='completed'),0))),0) AS due FROM invoices i JOIN customers c ON c.id=i.customer_id WHERE i.archived_at IS NULL AND c.archived_at IS NULL AND i.status IN ('unpaid','partial','overdue') ${invoiceFilter} ${adminScope?"":" AND "+staffCustomerScopeSql}`);
+ const dueStatement=db.prepare(`SELECT COALESCE(SUM(${invoiceReportingDueSql('i')}),0) AS due FROM invoices i JOIN customers c ON c.id=i.customer_id WHERE i.archived_at IS NULL AND c.archived_at IS NULL AND i.status IN ('paid','unpaid','partial','overdue') ${invoiceFilter} ${adminScope?"":" AND "+staffCustomerScopeSql}`);
  const duePromise=(invoiceArgs.length||scopeArgs.length?dueStatement.bind(...invoiceArgs,...scopeArgs):dueStatement).first();
  const invoices:unknown[]=[]; // invoice data is loaded only for the chosen customer
  const zonesStatement=db.prepare(adminScope
@@ -199,10 +203,10 @@ export async function loader({context,request}:LoaderFunctionArgs){
         WHERE subzone.parent_id=z.id AND ${staffCustomerScopeSql})
       ORDER BY z.name`);
  const summaryPromise=db.prepare(`SELECT COUNT(*) AS transactions,
-   COUNT(CASE WHEN lower(p.payment_status)='pending' THEN 1 END) AS pending_transactions,
-   COALESCE(SUM(CASE WHEN lower(p.payment_status)='pending' THEN p.amount+COALESCE(p.advance_amount,0) ELSE 0 END),0) AS pending_amount,
-   COALESCE(SUM(CASE WHEN lower(p.payment_status)='pending' THEN p.discount_amount ELSE 0 END),0) AS pending_discount,
-   COUNT(CASE WHEN lower(p.payment_status)='completed' THEN 1 END) AS completed_transactions,COALESCE(SUM(CASE WHEN lower(p.payment_status)='completed' THEN p.amount+p.advance_amount ELSE 0 END),0) AS received,COALESCE(SUM(CASE WHEN lower(p.payment_status)='completed' THEN p.discount_amount ELSE 0 END),0) AS discount FROM payments p LEFT JOIN customers c ON c.id=p.customer_id LEFT JOIN invoices i ON i.id=p.invoice_id LEFT JOIN config_options b ON b.id=c.box_id AND b.category='box' LEFT JOIN config_options sz ON sz.id=b.parent_id AND sz.category='sub-zone' LEFT JOIN config_options z ON z.id=sz.parent_id AND z.category='zone' ${clause}`).bind(...scopedArgs).first();
+   COUNT(CASE WHEN lower(p.payment_status)='pending' AND ${realReceipt} THEN 1 END) AS pending_transactions,
+   COALESCE(SUM(CASE WHEN lower(p.payment_status)='pending' AND ${realReceipt} THEN p.amount+COALESCE(p.advance_amount,0) ELSE 0 END),0) AS pending_amount,
+   COALESCE(SUM(CASE WHEN lower(p.payment_status)='pending' AND ${realReceipt} THEN p.discount_amount ELSE 0 END),0) AS pending_discount,
+   COUNT(CASE WHEN lower(p.payment_status)='completed' AND ${realReceipt} THEN 1 END) AS completed_transactions,COALESCE(SUM(CASE WHEN lower(p.payment_status)='completed' AND ${realReceipt} THEN p.amount+COALESCE(p.advance_amount,0) ELSE 0 END),0) AS received,COALESCE(SUM(CASE WHEN lower(p.payment_status)='completed' AND ${realReceipt} THEN p.discount_amount ELSE 0 END),0) AS discount FROM payments p LEFT JOIN customers c ON c.id=p.customer_id LEFT JOIN invoices i ON i.id=p.invoice_id LEFT JOIN config_options b ON b.id=c.box_id AND b.category='box' LEFT JOIN config_options sz ON sz.id=b.parent_id AND sz.category='sub-zone' LEFT JOIN config_options z ON z.id=sz.parent_id AND z.category='zone' ${clause}`).bind(...scopedArgs).first();
  const [summary,{results:channelTotals},due,{results:zones}]=await Promise.all([summaryPromise,channelTotalsPromise,duePromise,(adminScope?zonesStatement:zonesStatement.bind(...scopeArgs)).all()]);
  const total=Number((summary as {transactions?:number}|null)?.transactions||0); const limit=showAll?Math.max(total,1):selectedLimit; const pages=Math.max(1,Math.ceil(total/limit)); const current=Math.min(page,pages);
  const {results:payments}=await db.prepare(`
@@ -210,7 +214,7 @@ export async function loader({context,request}:LoaderFunctionArgs){
    ${referencedMonthsAvailable?"p.referenced_months_json,":""}
    c.name AS customer_name,c.phone AS customer_phone,c.client_code,c.username,c.monthly_bill,
    i.invoice_number,i.amount AS invoice_amount,COALESCE(i.billing_period,substr(i.issue_date,1,7)) AS billing_period,pkg.name AS package_name,z.name AS zone_name,
-   CASE WHEN i.id IS NULL OR i.status='cancelled' THEN NULL ELSE MAX(0,i.amount-COALESCE((SELECT SUM(px.amount+px.discount_amount) FROM payments px WHERE px.invoice_id=i.id AND lower(px.payment_status)='completed'),0)) END AS balance_due,
+   CASE WHEN i.id IS NULL OR i.status='cancelled' THEN NULL ELSE ${invoiceReportingDueSql('i')} END AS balance_due,
    se.name AS entry_by_name,sr.name AS received_by_name,sa.name AS approved_by_name
   FROM payments p
   LEFT JOIN customers c ON c.id=p.customer_id
@@ -382,51 +386,89 @@ function CollectionView({data}:{data:any}){
  const [settlementResults,setSettlementResults]=useState<any[]>([]);
  const [settlementNotice,setSettlementNotice]=useState("");
  const [settlementBusy,setSettlementBusy]=useState(false);
+ const [settlementSearchLoading,setSettlementSearchLoading]=useState(false);
+ const [settlementInvoiceLoading,setSettlementInvoiceLoading]=useState(false);
+ const settlementSubmitting=useRef(false);
+ const canTransferRow=(row:any)=>!!row&&data.canAssignUnmatched&&(
+  row.kind==="unmatched"&&row.status==="unmatched"||
+  row.kind==="webhook"&&data.canTransferWebhook&&["received","pending","review"].includes(row.status)
+ );
+ const matchesSettlementCustomer=(row:any,customer:any)=>Boolean(customer&&String(customer.client_code||"").trim())&&(
+  row?.kind==="webhook"||String(row?.entered_customer_code||"").trim().toLowerCase()===String(customer.client_code||"").trim().toLowerCase()
+ );
+ const eligibleSettlementInvoices=settlementInvoices.filter(i=>settlementCustomer&&Number(i.customer_id)===Number(settlementCustomer.id)&&["unpaid","partial","overdue"].includes(i.status)&&Number.isFinite(Number(i.amount)-Number(i.received||0))&&Number(settlementRow?.amount)>0&&Number(i.amount)-Number(i.received||0)>=Number(settlementRow.amount));
  const settlementBadge=(row:any)=>{
   const state=row.settlement_status;
-  const label=row.kind==="webhook"?"Requested":state==="auto_settled"?"Automatically Settled":state==="manual_settled"||row.status==="resolved"?"Manually Settled":row.payment_status==="completed"&&row.approved_at?"Completed":"Attention Required";
-  const color=label==="Automatically Settled"?"#166534":label==="Manually Settled"?"#1d4ed8":label==="Completed"?"#475569":"#b91c1c";
-  return <span style={{fontWeight:700,color}}>{t(label)}</span>;
+  const terminal=(status:unknown)=>status==="rejected"?"Rejected":status==="refunded"?"Refunded":status==="reversed"?"Reversed":status==="failed"?"Failed":"";
+  const label=terminal(row.payment_status)||terminal(state)||(state==="auto_settled"?"Automatically Settled":state==="manual_settled"?"Manually Settled":row.status==="resolved"?"Resolved":row.status==="assigned_pending"?"Pending Approval":row.kind==="webhook"||row.status==="unmatched"||row.payment_status==="pending"?"Payment Unsettled":row.payment_status==="completed"&&row.approved_at?"Completed":"Attention Required");
+  const tone=label==="Automatically Settled"||label==="Manually Settled"||label==="Completed"?"":label==="Payment Unsettled"||label==="Pending Approval"?"pending":"rejected";
+  return <span className={"status "+tone} title={String(state||row.status||row.payment_status||t("Not recorded"))}>{t(label)}</span>;
  };
  useEffect(()=>{
-  if(!settlementRow||settlementCustomer||settlementQuery.trim().length<2){setSettlementResults([]);return;}
+  if(!settlementRow||settlementCustomer||settlementQuery.trim().length<3){setSettlementResults([]);setSettlementSearchLoading(false);return;}
   const ctrl=new AbortController();
+  setSettlementSearchLoading(true);
   const timer=setTimeout(async()=>{try{
    const response=await fetch("/api/payments?view=collection-customers&q="+encodeURIComponent(settlementQuery.trim()),{credentials:"same-origin",cache:"no-store",signal:ctrl.signal});
-   const result=await response.json() as Record<string, any>;if(!ctrl.signal.aborted)setSettlementResults(response.ok&&result.success?result.data||[]:[]);
-  }catch{if(!ctrl.signal.aborted)setSettlementResults([]);}},160);
+   const result=await response.json() as Record<string, any>;
+   if(!ctrl.signal.aborted){
+    if(!response.ok||!result.success||!Array.isArray(result.data))throw Error("Customer search unavailable");
+    setSettlementResults(result.data);
+   }
+  }catch{if(!ctrl.signal.aborted){setSettlementResults([]);setSettlementNotice(t("Customer search unavailable. Try again."));}}
+  finally{if(!ctrl.signal.aborted)setSettlementSearchLoading(false);}},160);
   return()=>{clearTimeout(timer);ctrl.abort();};
  },[settlementRow,settlementQuery,settlementCustomer]);
- const chooseSettlementCustomer=async(customer:any)=>{
-  setSettlementCustomer(customer);setSettlementInvoice("");setSettlementInvoices([]);setSettlementNotice("");setSettlementBusy(true);
-  try{
-   const r=await fetch("/api/payments?view=transfer-invoices&customer_id="+encodeURIComponent(String(customer.id)),{credentials:"same-origin",cache:"no-store",headers:{"Accept":"application/json"}});
-   if(!r.ok)throw Error("Payable invoices unavailable");
-   const j=await r.json() as Record<string,any>;
-   if(Number(j.customer_id)!==Number(customer.id)||!Array.isArray(j.invoices))throw Error("Customer invoice lookup did not match");
-   setSettlementInvoices(j.invoices);
-   const eligible=j.invoices.filter((i:any)=>["unpaid","partial","overdue"].includes(i.status)&&Number(i.amount)-Number(i.received||0)>=Number(settlementRow.amount));
-   if(eligible.length===1)setSettlementInvoice(String(eligible[0].id));
-   if(!j.invoices.length)setSettlementNotice("No payable invoices for this customer.");
-  }catch{setSettlementInvoices([]);setSettlementNotice("Could not load payable invoices. Try selecting the customer again.");}finally{setSettlementBusy(false);}
+ useEffect(()=>{
+  if(!settlementRow||!settlementCustomer){setSettlementInvoiceLoading(false);return;}
+  const ctrl=new AbortController(),customer=settlementCustomer,row=settlementRow;
+  setSettlementInvoiceLoading(true);
+  void (async()=>{
+   try{
+    const r=await fetch("/api/payments?view=transfer-invoices&customer_id="+encodeURIComponent(String(customer.id)),{credentials:"same-origin",cache:"no-store",signal:ctrl.signal,headers:{"Accept":"application/json"}});
+    if(!r.ok)throw Error("Payable invoices unavailable");
+    const j=await r.json() as Record<string,any>;
+    if(Number(j.customer_id)!==Number(customer.id)||!Array.isArray(j.invoices))throw Error("Customer invoice lookup did not match");
+    if(ctrl.signal.aborted)return;
+    const invoices=j.invoices.filter((i:any)=>Number(i.customer_id)===Number(customer.id));
+    setSettlementInvoices(invoices);
+    const eligible=invoices.filter((i:any)=>["unpaid","partial","overdue"].includes(i.status)&&Number.isFinite(Number(i.amount)-Number(i.received||0))&&Number(row.amount)>0&&Number(i.amount)-Number(i.received||0)>=Number(row.amount));
+    if(eligible.length===1)setSettlementInvoice(String(eligible[0].id));
+    if(!eligible.length)setSettlementNotice(t("No payable invoices for this customer."));
+   }catch{if(!ctrl.signal.aborted){setSettlementInvoices([]);setSettlementNotice(t("Could not load payable invoices. Try selecting the customer again."));}}
+   finally{if(!ctrl.signal.aborted)setSettlementInvoiceLoading(false);}
+  })();
+  return()=>ctrl.abort();
+ },[settlementRow,settlementCustomer]);
+ const chooseSettlementCustomer=(customer:any)=>{
+  if(settlementSubmitting.current||!canTransferRow(settlementRow)||!matchesSettlementCustomer(settlementRow,customer))return;
+  setSettlementCustomer(customer);setSettlementResults([]);setSettlementInvoice("");setSettlementInvoices([]);setSettlementNotice("");setSettlementInvoiceLoading(true);
+ };
+ const closeSettlement=()=>{
+  if(settlementSubmitting.current)return;
+  setSettlementRow(null);setSettlementCustomer(null);setSettlementQuery("");setSettlementResults([]);setSettlementInvoice("");setSettlementInvoices([]);setSettlementNotice("");
+ };
+ const openSettlement=(row:any)=>{
+  if(!canTransferRow(row)||settlementSubmitting.current)return;
+  setSettlementRow(row);setSettlementQuery(row.entered_customer_code||"");setSettlementCustomer(null);setSettlementInvoice("");setSettlementInvoices([]);setSettlementResults([]);setSettlementNotice("");
  };
  const assignSettlement=async()=>{
-  if(!settlementRow||!settlementCustomer||!settlementInvoice||settlementBusy||!data.canAssignUnmatched||settlementRow.kind==="webhook"&&!data.canTransferWebhook)return;
-  setSettlementBusy(true);setSettlementNotice("");
+  if(!canTransferRow(settlementRow)||!matchesSettlementCustomer(settlementRow,settlementCustomer)||!eligibleSettlementInvoices.some(i=>String(i.id)===settlementInvoice)||settlementBusy||settlementInvoiceLoading||settlementSubmitting.current)return;
+  settlementSubmitting.current=true;setSettlementBusy(true);setSettlementNotice("");
   try{
    if(settlementRow.kind==="webhook"){
     const form=new FormData();form.set("intent","webhook_approve");form.set("trx",settlementRow.transaction_reference);form.set("customer_code",settlementCustomer.client_code);form.set("invoice_id",settlementInvoice);
-    // Submit the approved intent through the existing settlement manager. Its
-    // result may explicitly retain Requested; it is never assumed settled.
+    // Reuse the verified provider settlement intent; its result may remain Requested.
     const r=await fetch("/api/payments?view=webhook-transfer",{method:"POST",credentials:"same-origin",body:form});
     const j=await r.json() as Record<string,any>;
     if(!r.ok||!j.ok)throw Error(j.note||"Webhook transfer unavailable");
-    setSettlementNotice(j.note||"Review retained");setSettlementRow(null);void revalidator.revalidate();return;
+    setSettlementNotice(j.note||t("Review retained"));setSettlementRow(null);void revalidator.revalidate();return;
    }
    const r=await fetch("/api/unmatched-payments",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({unmatched_payment_id:settlementRow.id,invoice_id:Number(settlementInvoice)})});
    const j=await r.json() as Record<string, any>;if(!r.ok||!j.success)throw Error(j.error||"Assignment failed");
-   setSettlementNotice(j.message||"Submitted for independent approval");setSettlementRow(null);revalidator.revalidate();
-  }catch(e){setSettlementNotice(e instanceof Error?e.message:"Assignment failed");}finally{setSettlementBusy(false);}
+   setSettlementNotice(j.message||t("Submitted for independent approval"));setSettlementRow(null);revalidator.revalidate();
+  }catch(e){setSettlementNotice(e instanceof Error?e.message:t("Assignment failed"));}
+  finally{settlementSubmitting.current=false;setSettlementBusy(false);}
  };
  const [customerModal,setCustomerModal]=useState(false);
  const [customerQuery,setCustomerQuery]=useState("");
@@ -679,22 +721,25 @@ function CollectionView({data}:{data:any}){
  <a className="export-action" href={providerHref({provider_export:"csv"})}>{t("Export CSV")}</a>
  {data.providerCanPrint&&<a className="export-action" target="_blank" rel="noopener" href={providerHref({provider_export:"print"})}>{t("Print / PDF")}</a>}</>}</div>
  <div className="tablewrap" role="region" aria-labelledby="provider-history-title" tabIndex={0}><table className="provider-history" aria-labelledby="provider-history-title"><thead><tr>
- {["Date / Time","Gateway / Source","Transaction ID","Customer Code","Customer","Amount","Payment Status","Type For","Settlement Status"].map(label=><th key={label} scope="col">{t(label)}</th>)}{!provider.print&&<th className="provider-screen-only" scope="col">{t("Action")}</th>}
+ {["Date / Time","Gateway / Source","TrxID","From Wallet","Customer Code","Customer","Amount","Payment Status","Type For","TrxStatus"].map(label=><th key={label} scope="col">{t(label)}</th>)}{!provider.print&&<th className="provider-screen-only" scope="col">{t("Action")}</th>}
  </tr></thead><tbody>
- {provider.rows.map((row:any)=><tr key={row.kind+row.id}><td>{row.payment_date}</td><td>{row.payment_method}<div><SourceBadge source={row.payment_source}/></div></td><td>{row.transaction_reference||"—"}</td><td>{row.client_code||"—"}</td><td>{row.customer_name||"—"}</td><td>{money(row.amount)}</td><td>{row.payment_status||"—"}</td><td>{providerLabel(row.channel)}</td><td>{settlementBadge(row)}</td>
+ {provider.rows.map((row:any)=><tr key={row.kind+row.id}><td>{row.payment_date}</td><td>{row.payment_method}<div><SourceBadge source={row.payment_source}/></div></td><td>{row.transaction_reference||"—"}</td><td>{row.payer_phone||t("Not recorded")}</td><td>{row.client_code||"—"}</td><td>{row.customer_name||"—"}</td><td>{money(row.amount)}</td><td>{row.payment_status||"—"}</td><td>{providerLabel(row.channel)}</td><td>{settlementBadge(row)}{row.status&&<div className="small">{row.status.replaceAll("_"," ")}</div>}</td>
  {!provider.print&&<td className="provider-screen-only"><button type="button" onClick={()=>setProviderDetail(row)}>{t("Transaction Details")}</button>
- {((row.kind==="unmatched"&&row.status==="unmatched"&&data.canAssignUnmatched)||(row.kind==="webhook"&&data.canTransferWebhook))&&<button type="button" onClick={()=>{setSettlementRow(row);setSettlementQuery(row.entered_customer_code||"");setSettlementCustomer(null);setSettlementInvoice("");setSettlementInvoices([]);setSettlementNotice("");}}>{t("Transfer payment")}</button>}</td>}</tr>)}
+ {canTransferRow(row)&&<button type="button" onClick={()=>openSettlement(row)}><span aria-hidden="true">⇄ </span>{t("Transfer payment")}</button>}</td>}</tr>)}
  </tbody></table></div>
  {!provider.rows.length&&<p className="history-empty" role="status">{t("No collection records found.")}</p>}
  {!provider.print&&<div className="pages" aria-label={t("Payment history pages")}><span>Showing {provider.total?(provider.page-1)*provider.limit+1:0}–{Math.min(provider.page*provider.limit,provider.total)} of {provider.total} records · Page {provider.page} of {provider.pages}</span><span>{provider.page>1&&<a href={providerHref({page:String(provider.page-1)})}>{t("Previous")}</a>}{provider.page<provider.pages&&<a href={providerHref({page:String(provider.page+1)})}>{t("Next")}</a>}</span></div>}
  </>}
  {!data.canReviewUnmatched&&<p className="muted provider-screen-only">{t("Unassigned payment review requires installation super-admin permission.")}</p>}
  {providerDetail&&<div className="customer-modal provider-screen-only" role="dialog" aria-modal="true" aria-label={t("Transaction Details")}><div className="customer-dialog" style={{maxWidth:560}}><h2>{t("Transaction Details")}</h2><dl>{[["Transaction ID",providerDetail.transaction_reference],["From Wallet",providerDetail.payer_phone],["Amount",money(providerDetail.amount)],["Reference",providerDetail.receipt_number],["Tran Date",providerDetail.payment_date],["Timestamp",providerDetail.recorded_at],["Gateway",providerDetail.payment_method],["Type For",providerLabel(providerDetail.channel)],["Payment Status",providerDetail.payment_status],["Customer Code",providerDetail.client_code],["POP",providerDetail.pop_name],["Reseller",providerDetail.reseller_name],["Updated On",providerDetail.updated_at]].map(([label,value])=><div key={label}><dt>{t(label)}</dt><dd>{value||t("Not recorded")}</dd></div>)}</dl>{settlementBadge(providerDetail)}<p><button type="button" onClick={()=>setProviderDetail(null)}>Close</button></p></div></div>}
- {settlementRow&&<div className="customer-modal" role="dialog" aria-modal="true" aria-label={t("Webhook Payment Transferring")}><div className="customer-dialog transfer-dialog" style={{maxWidth:650}}><div className="modal-head"><h2>{collectionTab==="webhook"?"Webhook Payment Transferring":"Payment Settlement"}</h2><button type="button" disabled={settlementBusy} onClick={()=>setSettlementRow(null)} aria-label="Close">×</button></div><p className="transfer-payment-summary"><strong>Received {money(settlementRow.amount)}</strong><span>{settlementRow.transaction_reference}</span></p><label>{t("Client ID / Name / Mobile")}<input autoFocus disabled={settlementBusy} value={settlementQuery} onChange={e=>{setSettlementQuery(e.target.value);setSettlementCustomer(null);setSettlementInvoice("");setSettlementInvoices([]);}} /></label>
- {settlementResults.map(customer=><button type="button" key={customer.id} className="customer-result" disabled={settlementBusy} onClick={()=>void chooseSettlementCustomer(customer)}>{customer.client_code||customer.id} · {customer.name} · {customer.mobile_number||customer.phone}</button>)}
- {settlementCustomer&&<><p>{settlementCustomer.name} · {settlementCustomer.client_code} · {settlementCustomer.mobile_number||settlementCustomer.phone}</p><p>Package: {settlementCustomer.package_name||"Not recorded"} · Expiry: {settlementCustomer.expire_date||"Not recorded"}</p><label>{t("Invoice / Due")}<select value={settlementInvoice} onChange={e=>setSettlementInvoice(e.target.value)}><option value="">{t("Select payable invoice")}</option>{settlementInvoices.filter(i=>Number(i.customer_id)===Number(settlementCustomer.id)&&["unpaid","partial","overdue"].includes(i.status)&&Number(i.amount)-Number(i.received||0)>=Number(settlementRow.amount)).map(i=><option key={i.id} value={i.id}>{i.invoice_number} · Due {money(Number(i.amount)-Number(i.received||0))}</option>)}</select></label></>}
- <p className="muted">{settlementRow.kind==="webhook"?"The selected invoice is settled only after independent provider verification. Otherwise the transaction remains Requested.":"Existing unmatched records require assignment and independent approval. The original customer-code rule remains enforced."}</p>
- {settlementNotice&&<p role="status">{settlementNotice}</p>}<div className="transfer-payment-actions"><button type="button" disabled={!settlementInvoice||settlementBusy||!data.canAssignUnmatched} onClick={()=>void assignSettlement()}>{settlementRow.kind==="webhook"?"Verify & Transfer":"Submit for approval"}</button> <button type="button" disabled={settlementBusy} onClick={()=>setSettlementRow(null)}>Close</button></div></div></div>}
+ {settlementRow&&<div className="customer-modal" role="dialog" aria-modal="true" aria-label={t(settlementRow.kind==="webhook"?"Webhook Payment Transferring":"Payment Settlement")} onKeyDown={e=>{if(e.key==="Escape"&&!settlementBusy)closeSettlement();}}><div className="customer-dialog transfer-dialog" style={{maxWidth:650}}><div className="modal-head"><h2>{t(settlementRow.kind==="webhook"?"Webhook Payment Transferring":"Payment Settlement")}</h2><button type="button" disabled={settlementBusy} onClick={closeSettlement} aria-label={t("Close")}>×</button></div><p className="transfer-payment-summary"><strong>{t("Received")} {money(settlementRow.amount)}</strong><span>{t("TrxID")}: {settlementRow.transaction_reference||t("Not recorded")}</span><span>{t("From Wallet")}: {settlementRow.payer_phone||t("Not recorded")}</span>{settlementBadge(settlementRow)}</p><label>{t("Client ID / Name / Mobile")}<input type="search" autoFocus disabled={settlementBusy} value={settlementQuery} placeholder={t("Enter at least 3 characters")} onChange={e=>{setSettlementQuery(e.target.value);setSettlementCustomer(null);setSettlementInvoice("");setSettlementInvoices([]);setSettlementResults([]);setSettlementNotice("");}} /></label>
+ {settlementQuery.trim().length<3&&!settlementCustomer&&<p className="muted">{t("Enter at least 3 characters")}</p>}
+ {settlementSearchLoading&&!settlementCustomer&&<p className="muted" role="status">{t("Searching customers…")}</p>}
+ {settlementQuery.trim().length>=3&&!settlementCustomer&&!settlementSearchLoading&&!settlementResults.length&&!settlementNotice&&<p className="muted">{t("No customer found. Try another code, name or mobile.")}</p>}
+ {settlementQuery.trim().length>=3&&!settlementCustomer&&settlementResults.map(customer=><button type="button" key={customer.id} className="customer-result" disabled={settlementBusy||!matchesSettlementCustomer(settlementRow,customer)} onClick={()=>chooseSettlementCustomer(customer)}>{customer.client_code||customer.id} · {customer.name} · {customer.mobile_number||customer.phone}{!matchesSettlementCustomer(settlementRow,customer)&&<span> · {t("Original customer code required")}</span>}</button>)}
+ {settlementCustomer&&<><p>{settlementCustomer.name} · {settlementCustomer.client_code} · {settlementCustomer.mobile_number||settlementCustomer.phone}</p><p>{t("Package")}: {settlementCustomer.package_name||t("Not recorded")} · {t("Expiry")}: {settlementCustomer.expire_date||t("Not recorded")}</p><label>{t("Invoice / Due")}<select disabled={settlementBusy||settlementInvoiceLoading} value={settlementInvoice} onChange={e=>setSettlementInvoice(e.target.value)}><option value="">{t("Select payable invoice")}</option>{eligibleSettlementInvoices.map(i=><option key={i.id} value={i.id}>{i.invoice_number} · {t("Due")} {money(Number(i.amount)-Number(i.received||0))}</option>)}</select></label>{settlementInvoiceLoading&&<p role="status">{t("Loading…")}</p>}</>}
+ <p className="muted">{t(settlementRow.kind==="webhook"?"The selected invoice is settled only after independent provider verification. Otherwise the transaction remains Requested.":"Existing unmatched records require assignment and independent approval. The original customer-code rule remains enforced.")}</p>
+ {settlementNotice&&<p role="status">{settlementNotice}</p>}<div className="transfer-payment-actions"><button type="button" disabled={!eligibleSettlementInvoices.some(i=>String(i.id)===settlementInvoice)||settlementBusy||settlementInvoiceLoading||!canTransferRow(settlementRow)} onClick={()=>void assignSettlement()}>{t(settlementRow.kind==="webhook"?"Verify & Transfer":"Submit for approval")}</button> <button type="button" disabled={settlementBusy} onClick={closeSettlement}>{t("Close")}</button></div></div></div>}
  </section>}
  {review&&<dialog ref={reviewDialog} className="customer-dialog entry-review" aria-labelledby="review-title" aria-describedby="review-summary" aria-busy={bulkBusy}
     onCancel={e=>{e.preventDefault();if(!bulkBusy)setReview(null);}}>

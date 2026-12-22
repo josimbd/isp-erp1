@@ -53,3 +53,71 @@ result=preview("Hello","0171234567 017123456789 01112345678 +8801112345678 123")
 assert.match(result.stats,/Unique valid recipients: 0 · Invalid entries: 5/);
 assert.match(preview("Hello","").estimated,/Estimated SMS units: 0\./);
 console.log("PASS: existing disabled SMS preview splits recipients, validates Bangladesh numbers and uses basic ASCII/Bangla segment boundaries; no sends");
+
+ // Execute the actual SMS workspace component and mapped-profile controls with
+ // deterministic hooks, JSX and synthetic API responses. No network/provider calls.
+ const workspaceDeclarations=parsed.statements.filter(node=>{
+  if(ts.isFunctionDeclaration(node))return ["SmsMessagingPanel","SmsMappingField","SmsMappedProfileEditor","SmsApiLogDetail"].includes(node.name?.text);
+  return ts.isVariableStatement(node)&&node.declarationList.declarations.some(d=>ts.isIdentifier(d.name)&&["SMS_MAPPED_PUBLIC_FIELDS","isCustomSmsGateway"].includes(d.name.text));
+ });
+ assert.equal(workspaceDeclarations.length,6);
+ const workspaceCode=ts.transpileModule(workspaceDeclarations.map(node=>node.getText(parsed)).join("\n")+"\nexport { SmsMessagingPanel,SmsMappingField,SmsMappedProfileEditor };",{
+  compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX},reportDiagnostics:true
+ });
+ assert.equal(workspaceCode.diagnostics?.length||0,0);
+ const liveId="custom_11111111-1111-4111-8111-111111111111",offId="custom_22222222-2222-4222-8222-222222222222",newId="custom_33333333-3333-4333-8333-333333333333";
+ const services={non_masking:{available:true,enabled:true},balance:{available:true,enabled:false},dlr:{available:false,enabled:false}};
+ const configured=(provider,name,enabled,approved)=>({provider,name,enabled,approved,configured:true,connected:false,endpoint:"https://fixture.invalid/sms",controls:{portal:"",activeService:"non_masking",services}});
+ const profiles=[configured(liveId,"Verified fixture",true,true),configured(offId,"OFF fixture",false,true),configured("sms_bangladesh","SMSBangladesh",false,false)];
+ const state=[],refs=[];let hook=0,ref=0,logsRead=0;
+ const jsx=(type,props)=>({type,props});
+ const workspace={};
+ const count=message=>({characterCount:message.length,encodedUnits:message.length,parts:message?1:0,encoding:"GSM-7",message});
+ vm.runInNewContext(workspaceCode.outputText,{
+  exports:workspace,useUiLanguage:()=>({t:v=>v}),useRevalidator:()=>({revalidate(){}}),
+  useState:initial=>{const i=hook++;if(!(i in state))state[i]=typeof initial==="function"?initial():initial;return[state[i],next=>{state[i]=typeof next==="function"?next(state[i]):next}];},
+  useEffect:()=>{},useRef:()=>{const i=ref++;return refs[i]??(refs[i]={current:null});},
+  require:name=>{assert.equal(name,"react/jsx-runtime");return{jsx,jsxs:jsx};},
+  SMS_BD_RELAY_LABELS:{},SMS_PENDING_NATIVE_CONTRACT:{sms_bangladesh:"Legacy contract pending"},SMS_PROVIDER_HINTS:{},SMS_SERVICE_LABELS:{non_masking:"Non-Masking",balance:"Balance",dlr:"Delivery"},SMS_VARIABLE_CHIPS:[],
+  smsCatalogRelay:()=>false,smsMessagingProvider:()=>false,previewSmsBody:count,countSmsMessage:count,URLSearchParams,
+  crypto:{randomUUID:()=>newId.slice(7)},requestAnimationFrame:()=>{},window:{confirm:()=>false},
+  fetch:async(url,options)=>{assert.match(url,/^\/api\/sms-logs\?/);assert.equal(options.method,undefined);logsRead++;return{ok:true,json:async()=>({data:[{source:"manual",id:1,status:"rejected",created_at:"2026-12-22",provider:liveId,can_retry:true,request_preview:{method:"POST",keys:["user","text"],values:"[redacted]"},response_preview:{success:0},failure_reason:"User name empty"},{source:"manual",id:2,status:"unknown",created_at:"2026-12-22",provider:liveId,can_retry:true},{source:"manual",id:3,status:"rejected",created_at:"2026-12-22",provider:offId,can_retry:true}],kpi:{today:0,monthly:0,failed:0},balances:{}})};}
+ });
+ const render=(component,props)=>{hook=0;ref=0;return workspace[component](props);};
+ const panel=()=>render("SmsMessagingPanel",{providers:profiles,vaultAvailable:true,liveEnabled:true,masterEnabled:true});
+ const button=(tree,label)=>nodes(tree).find(node=>node.type==="button"&&textOf(node)===label);
+ let tree=panel();
+ const smsToggle=nodes(tree).find(node=>node.props?.["aria-label"]==="SMSBangladesh Gateway ON/OFF");
+ assert.equal(smsToggle.props.disabled,false,"configured profile switch must not demand successful verification");
+ assert.ok(button(tree,"Delete"),"OFF custom profile can be deleted");
+ const liveRow=nodes(tree).find(node=>node.type==="div"&&node.props?.className==="sms-provider-row"&&textOf(node).includes("Verified fixture"));
+ assert.equal(button(liveRow,"Delete"),undefined,"Enabled profile cannot be deleted");
+ button(tree,"+ Add Custom SMS Gateway").props.onClick();
+ tree=panel();
+ assert.ok(nodes(tree).some(node=>node.type==="input"&&node.props?.type==="url"&&node.props?.readOnly===false),"new custom endpoint is editable");
+ assert.ok(nodes(tree).some(node=>typeof node.type==="function"&&node.type.name==="SmsMappedProfileEditor"&&node.props.customGateway));
+ // Choose a saved provider via the existing gateway picker, then open test modal.
+ const picker=nodes(tree).find(node=>node.type==="select"&&nodes(node).some(child=>child.type==="option"&&child.props.value===liveId));
+ picker.props.onChange({target:{value:liveId}});
+ tree=panel();
+ assert.equal(button(tree,"Verify & Send Test SMS").props.disabled,false);
+ button(tree,"Verify & Send Test SMS").props.onClick();
+ tree=panel();
+ assert.equal(button(tree,"Send Test SMS").props.disabled,true,"real test requires a valid recipient, message and consent");
+ // Logs navigation uses our synthetic read response, never a live send.
+ button(tree,"Live SMS API & Delivery Logs").props.onClick();
+ await new Promise(resolve=>setImmediate(resolve));
+ tree=panel();
+ assert.equal(logsRead,1);
+ assert.equal(nodes(tree).filter(node=>node.type==="button"&&textOf(node)==="Retry").length,1,"retry only definitively rejected enabled recipient path");
+ assert.ok(nodes(tree).some(node=>typeof node.type==="function"&&node.type.name==="SmsApiLogDetail"&&node.props.row.failure_reason==="User name empty"));
+ // Exercise the no-code field builder separately.
+ state.length=0;refs.length=0;let mapped="";
+ const mappingProps={label:"Request parameters",value:"",onChange:x=>{mapped=x;},fields:["user","password","to","message"],t:v=>v};
+ tree=render("SmsMappingField",mappingProps);
+ nodes(tree).find(node=>node.type==="input").props.onChange({target:{value:"user"}});
+ nodes(tree).find(node=>node.type==="select").props.onChange({target:{value:"user"}});
+ tree=render("SmsMappingField",mappingProps);
+ button(tree,"Add mapping").props.onClick();
+ assert.equal(mapped,'{"user":"user"}');
+ console.log("PASS: actual SMS workspace custom provider editor, direct configured switch, consent-gated test and safe rejected-only retry; no provider calls");

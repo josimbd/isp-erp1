@@ -368,6 +368,49 @@ assert.equal(cashInput(allMonths).props.value,"1449.00");
 assert.equal(cashInput(allMonths).props.readOnly,true);
 assert.equal(find(allMonths.tree,node=>node.props?.["data-collection-method"]!==undefined).props.disabled,true);
 
+// Selected invoice totals must not use the customer's current package price.
+// The loader's received amount includes completed and pending payments + discounts.
+const selectedTotals=fixture({collectionData:{
+  initialCustomer:{id:7,client_code:"C-007",name:"Fixture client",phone:"01000000000",monthly_bill:500},
+  invoices:[
+    {id:71,customer_id:7,invoice_number:"NOV",amount:525.25,received:100.10,status:"partial",billing_period:"2026-11"},
+    {id:72,customer_id:7,invoice_number:"DEC",amount:731.50,received:37.25,status:"partial",billing_period:"2026-12"},
+  ]
+}}).mount("QuickCollectDialog",{period:undefined});
+await selectedTotals.flush();
+const amountText=(key)=>text(find(selectedTotals.tree,n=>n.props?.[key]!==undefined));
+const fmt=n=>"৳"+n.toLocaleString("en-BD",{maximumFractionDigits:2});
+const tags=()=>find(selectedTotals.tree,n=>typeof n.type==="function"&&n.type.name==="InvoiceMonthTags");
+const monthNow=new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Dhaka"}).format(new Date()).slice(0,7);
+const checkPrevious=(pairs)=>assert.equal(amountText("data-collection-previous-due").replace(/\s*:\s*/,": "),"Previous Due (included): "+fmt(pairs.filter(([period])=>period<monthNow).reduce((sum,[,cents])=>sum+cents,0)/100));
+assert.equal(amountText("data-collection-monthly-bill"),fmt(525.25));
+assert.equal(amountText("data-collection-due"),fmt(425.15));
+checkPrevious([["2026-11",42515]]);
+tags().props.onChange([71,72]);await selectedTotals.flush();
+assert.equal(amountText("data-collection-monthly-bill"),fmt(1256.75));
+assert.equal(amountText("data-collection-due"),fmt(1119.40));
+checkPrevious([["2026-11",42515],["2026-12",69425]]);
+assert.equal(amountText("data-collection-payable"),fmt(1119.40));
+assert.equal(cashInput(selectedTotals).props.value,"1119.40");
+assert.equal(amountText("data-collection-total-received"),fmt(1119.40));
+assert.match(text(selectedTotals.tree),/VAT is not tracked.*No additional VAT is added/);
+tags().props.onChange([72]);await selectedTotals.flush();
+assert.equal(amountText("data-collection-monthly-bill"),fmt(731.50));
+assert.equal(amountText("data-collection-due"),fmt(694.25));
+checkPrevious([["2026-12",69425]]);
+assert.equal(amountText("data-collection-payable"),fmt(694.25));
+assert.equal(cashInput(selectedTotals).props.value,"694.25");
+assert.equal(cashInput(selectedTotals).props.readOnly,false);
+setCash(selectedTotals,500);await selectedTotals.flush();
+assert.equal(amountText("data-collection-total-received"),fmt(500));
+assert.equal(allocation(selectedTotals,"due"),fmt(194.25));
+tags().props.onChange([]);await selectedTotals.flush();
+assert.equal(amountText("data-collection-monthly-bill"),"—");
+assert.equal(amountText("data-collection-due"),"—");
+assert.equal(amountText("data-collection-payable"),"—");
+assert.equal(cashInput(selectedTotals).props.value,"");
+
+
 
 for (const [status, action] of [["unpaid", "Pay Now"], ["partial", "Pay Remaining"], ["no-invoice", "Open Collection"]]) {
   const row = fixture().mount("BillingStatusAction", { status, style: { color:"#123456", background:"#abcdef" } });
@@ -631,6 +674,7 @@ const settlementEnd=settlementMigration.indexOf("-- All legacy payments remain u
 assert.ok(settlementStart>=0&&settlementEnd>settlementStart,"Canonical settlement DDL must exist");
 sqlite.exec("CREATE TABLE branches(id INTEGER PRIMARY KEY); CREATE TABLE pops(id INTEGER PRIMARY KEY,name TEXT,branch_id INTEGER);");
 sqlite.exec(settlementMigration.slice(settlementStart,settlementEnd));
+sqlite.exec("CREATE TABLE IF NOT EXISTS erp_audit_logs(actor_staff_id INTEGER,action TEXT,module TEXT,entity_type TEXT,entity_id TEXT)");
 sqlite.exec("ALTER TABLE payments ADD COLUMN payer_phone TEXT");
 for(const column of ["received_by","entry_by","approved_by","advance_amount","payment_method","transaction_id","reference","notes","created_at"])
   sqlite.exec("ALTER TABLE payments ADD COLUMN "+column);

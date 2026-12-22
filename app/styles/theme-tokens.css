@@ -30,7 +30,8 @@
   --color-text-main: #1e293b;
   --bg-app: #f3f6fa;
   --bg-surface: #fff;
-  --bg-sidebar: #10233f;
+  --bg-sidebar: #381859;
+  --color-sidebar-text: #fff;
   --radius-card: .75rem;
   --table-row-density: .625rem;
 }
