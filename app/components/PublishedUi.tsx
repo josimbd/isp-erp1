@@ -83,7 +83,8 @@ export function PublishedMenu({items,lang,activeRouteKey,directory}:{items:UiNav
  return [<details key={n.key} className="j-nav-parent" open={containsCurrent(n)}>
    <summary data-menu-key={n.key}>{text}</summary>
    <div className="j-subnav">
-     {route && <Link {...linkProps} to={route}>{overview}</Link>}
+     {route && <Link {...linkProps} to={route}>{(path==="/customers" || path==="/billing/list") &&
+       <span className="j-nav-icon" aria-hidden="true">{iconText.link}</span>}{overview}</Link>}
      {children}
    </div>
  </details>];
