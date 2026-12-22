@@ -900,6 +900,46 @@ dialog.page-help-dialog {padding:0; width:min(640px,calc(100% - 24px)); max-heig
    padding-inline:.5rem 0!important;
  }
 }
+/* Flat staff navigation: keep section structure and route labels accessible,
+   but remove visual separators. Selection remains the existing theme fill. */
+@media screen {
+ .j-shell.appearance-shell[data-jupiter-brand][data-theme]>.j-sidebar .j-nav-group {
+   margin-block:0!important;
+ }
+ .j-shell.appearance-shell[data-jupiter-brand][data-theme]>.j-sidebar .j-nav-group>.j-nav-label {
+   position:absolute; inline-size:1px; block-size:1px; padding:0; margin:-1px;
+   overflow:hidden; clip-path:inset(50%); white-space:nowrap;
+ }
+ .j-shell.appearance-shell[data-jupiter-brand][data-theme]>.j-sidebar .j-nav details {
+   margin-block:0;
+ }
+ .j-shell.appearance-shell[data-jupiter-brand][data-theme]>.j-sidebar .j-nav :is(a,summary) {
+   margin-block:1px!important; border-radius:8px!important;
+ }
+ .j-shell.appearance-shell[data-jupiter-brand][data-theme]>.j-sidebar .j-nav .j-subnav {
+   margin-block:0!important; padding-block:0!important; border:0!important;
+ }
+ .j-shell.appearance-shell[data-jupiter-brand][data-theme]>.j-sidebar .j-nav a:is(.active,[aria-current="page"]) {
+   box-shadow:none!important;
+ }
+ .j-shell.appearance-shell[data-jupiter-brand][data-theme]>.j-sidebar>.j-side-foot {
+   display:none!important;
+ }
+ .j-shell.appearance-shell[data-jupiter-brand][data-theme]>.j-sidebar>.j-mobile-logout {
+   border-block-start:0!important;
+ }
+}
+@media screen and (min-width:1101px) and (min-device-width:761px) {
+ .j-shell.appearance-shell[data-jupiter-brand][data-theme]:not([data-nav-placement="topbar"])>.j-sidebar .j-nav :is(a,summary) {
+   min-block-size:38px!important; padding-block:6px!important;
+ }
+}
+@media screen and (max-width:1100px), screen and (max-device-width:760px) {
+ .j-shell.appearance-shell[data-jupiter-brand][data-theme]>.j-sidebar .j-nav :is(a,summary) {
+   min-block-size:44px!important; padding-block:6px!important;
+ }
+}
+
 /* Start a new entry when the existing drawer becomes visible; the closed
    drawer still disappears immediately, including from keyboard navigation. */
 @keyframes staff-rail-drawer-entry {
