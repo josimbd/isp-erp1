@@ -76,7 +76,7 @@ const require = createRequire(import.meta.url);
 function loadThemeFixture(path, deps = {}) {
   const exports = {};
   vm.runInNewContext(ts.transpileModule(read(path), {
-    fileName: path, compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+    fileName: path, compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
   }).outputText, { exports, require(name) {
     if (!Object.hasOwn(deps, name)) throw new Error("Unexpected theme fixture dependency: " + name);
     return deps[name];
@@ -95,6 +95,8 @@ vm.runInNewContext(ts.transpileModule(read("app/components/PublishedUi.tsx"), {
   require(name) {
     if (name === "react/jsx-runtime") return require(name);
     if (name === "react-router") return {};
+    if (name === "./ModuleHealth") return loadThemeFixture("app/components/ModuleHealth.tsx", {react:require("react"),"react/jsx-runtime":require("react/jsx-runtime")});
+    if (name === "../../src/config/sidebarMenuConfig") return loadThemeFixture("src/config/sidebarMenuConfig.ts", {"../../app/lib/sidebar-menu":sidebar});
     if (name === "../lib/sidebar-menu") return sidebar;
     if (name === "../lib/ui-navigation") return require("../app/lib/ui-navigation.ts");
     if (name === "../lib/inventory-navigation") return require("../app/lib/inventory-navigation.ts");
