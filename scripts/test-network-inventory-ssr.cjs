@@ -45,6 +45,10 @@ function loadLocalTypescript(filename) {
   }, { filename: absolute });
   return values;
 }
+function renderInLanguage(element, locale) {
+  const {UiLanguageContext} = loadLocalTypescript('app/lib/ui-language-context.ts');
+  return renderToStaticMarkup(React.createElement(UiLanguageContext.Provider, {value:locale}, element));
+}
 const translations = {
   'Registered Devices': 'নিবন্ধিত ডিভাইস',
   'JupiterBD ERP / Network': 'জুপিটারবিডি ইআরপি / নেটওয়ার্ক',
@@ -218,10 +222,13 @@ for (const moduleName of ['olts', 'switches']) {
   routeParams = { module: moduleName };
   routeData = { devices: [], branches: [], pops: [], allowedTypes: [moduleName === 'olts' ? 'olt' : 'switch'], manageTypes: [] };
   const html = renderToStaticMarkup(React.createElement(exported.default));
-  assert.ok(html.includes('OLT Management') || html.includes('Switch Management'));
+  assert.ok(html.includes(moduleName === 'olts' ? 'OLT ব্যবস্থাপনা' : 'সুইচ ব্যবস্থাপনা'));
+  const enHtml = renderInLanguage(React.createElement(exported.default), 'en');
+  assert.ok(enHtml.includes(moduleName === 'olts' ? 'OLT Management' : 'Switch Management'));
+  assert.ok(enHtml.includes('Registered Devices'));
   assert.ok(html.includes('নিবন্ধিত ডিভাইস'));
 }
-console.log('PASS actual network inventory SSR: 16 OLT/Switch, English/Bangla, empty/populated and read-only/manage scenarios plus two real-language-hook renders; no browser globals, HTTP, D1 or device calls.');
+console.log('PASS actual network inventory SSR: 16 OLT/Switch, English/Bangla, empty/populated and read-only/manage scenarios plus four real-language-hook renders; no browser globals, HTTP, D1 or device calls.');
 
 const oracleSetup = loadLocalTypescript('app/components/OracleSetupCard.tsx').default;
 const oracleSetupHtml = renderToStaticMarkup(React.createElement(oracleSetup));
@@ -546,7 +553,12 @@ async function verifyRouterCardRefresh() {
   f.setProps({interval:null});await f.settle();assert.deepEqual(f.timerDelays(),[30000],'An unconfigured legacy collection interval retains the existing thirty-second display refresh');
   f.setProps({routerId:undefined});await f.settle();assert.deepEqual(f.timerDelays(),[],'A card without a scoped router cannot poll');f.dispose();
   const Component=loadLocalTypescript('app/components/RouterCardReadings.tsx').RouterCardReadings;
-  const legacy=renderToStaticMarkup(React.createElement(Component,{data:{...seed,counts:{total:null,online:5001,offline:null,disabled:null},countsBasis:'sessions'},modes:[]}));
+  const sessions=React.createElement(Component,{data:{...seed,counts:{total:null,online:5001,offline:null,disabled:null},countsBasis:'sessions'},modes:[]});
+  const legacy=renderInLanguage(sessions,'en');
+  const bengali=renderInLanguage(sessions,'bn');
+  assert.match(bengali,/>সক্রিয় সেশন</);
+  assert.doesNotMatch(bengali,/>সক্রিয় \/ অনলাইন</);
+  assert.equal((bengali.match(/<dd>/g)||[]).length,5);
   assert.match(legacy,/>Active sessions</);assert.doesNotMatch(legacy,/>Active \/ Online</);
   assert.equal((legacy.match(/<dd>/g)||[]).length,5,'Keep the same four count positions plus the fixture CPU metric');
   if(process.env.ROUTER_COUNTS_PREVIEW_DIR){
@@ -665,8 +677,7 @@ function verifyAllDevicesInventoryViews() {
   const base={devices:[fixtureDevice],vendors:[{key:'mikrotik',label:'MikroTik',family:'mikrotik',modes:['outbound_agent']},
     {key:'fixture_switch',label:'Fixture switch',family:'switch',modes:['snmp2']}],disabled:[],canAdmin:true,canClients:true,canUpdateClients:true,
     canAdd:['mikrotik'],roles:[],branches:[],pops:[],canManageProfiles:true,canBackup:true,canRouterBackup:true};
-  const render=(element,locale='en')=>renderToStaticMarkup(React.createElement(
-    loadLocalTypescript('app/lib/ui-language-context.ts').UiLanguageContext.Provider,{value:locale},element));
+  const render=(element,locale='en')=>renderInLanguage(element,locale);
   const noActions=html=>{
     assert.doesNotMatch(html,/>\+ Add (?:Device|Vendor Profile)<|>Sync All Now<|>Test Connection<|>Auto-Discovery<|>Edit<|>Sync Now<|data-menu-key="backup\.network\.quick"|data-menu-key="network-mikrotik-discovery-settings"|installer=1|>1-Line Installer</,
       'Archived or pending inventory must not expose operational device actions');
@@ -685,8 +696,10 @@ function verifyAllDevicesInventoryViews() {
     assert.ok(html.includes(fixtureDevice.name),'The scoped inventory record renders');
     if(inventoryView==='archived'){
       noActions(html);
+      assert.doesNotMatch(html,/>অনলাইন<|>১-লাইনের ইনস্টলার<|>এখনই সিঙ্ক করুন<|>সংযোগ পরীক্ষা করুন<|>স্বয়ংক্রিয় শনাক্তকরণ</);
       assert.doesNotMatch(html,/data-status="Active"|>Online</,'Archived records cannot claim a live online state');
-      const tabs=aside.match(/<nav\b[^>]*aria-label="Device workspace"[\s\S]*?<\/nav>/)?.[0]||'';
+      const navLabel=locale==='bn'?'ডিভাইসের ওয়ার্কস্পেস':'Device workspace';
+      const tabs=aside.match(new RegExp('<nav\\b[^>]*aria-label="'+navLabel+'"[\\s\\S]*?</nav>'))?.[0]||'';
       const buttons=tabs.match(/<button\b[^>]*>/g)||[];
       assert.equal(buttons.filter(button=>/disabled=""/.test(button)).length,4,'Archived operational tabs remain visibly disabled');
     }else{
@@ -842,7 +855,7 @@ async function verifyNetworkInventoryLoaderFailures() {
   const existingInventory={id:4,name:'Existing physical router',host:'router.invalid',port:0,username:'router-agent',
     branch_id:1,pop_id:10,is_active:1,telemetry_router_id:2,telemetry_online:0};
   routeData.routers=[existingInventory];
-  const initialHtml = renderToStaticMarkup(React.createElement(exported.default));
+  const initialHtml = renderInLanguage(React.createElement(exported.default),'en');
   const settingsDialog=initialHtml.match(/<dialog[^>]*class="nm-router-dialog"[\s\S]*?<\/dialog>/)?.[0];
   assert.ok(settingsDialog,'The real settings modal is rendered');
   assert.ok(settingsDialog.indexOf('Server &amp; Location')<settingsDialog.indexOf('Primary Connection &amp; Protocol'));

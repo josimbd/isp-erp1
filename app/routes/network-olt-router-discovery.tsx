@@ -1,3 +1,4 @@
+import { useNetworkLabel } from "../lib/use-network-label";
 import { UnifiedSearchBar } from "../components/UnifiedSearchBar";
 import {advertisedVendor} from "../lib/network-vendor";
 import { UiText } from "../components/UiText";
@@ -220,8 +221,9 @@ export default function OltRouterDiscovery(){
  return <DiscoveryInventory/>;
 }
 function DiscoveryInventory(){
+  const networkLabel = useNetworkLabel();
  const {olts,routers,routerMetadataUnavailable=[],observations,topologyObservations,assigned,candidates,inferred,newCandidates,registered,deviceLinks,canManageOlt,canManageSwitch,deviceInventoryUnavailable=false,candidateInventoryUnavailable=false}=useLoaderData<typeof loader>();
- const {language}=useUiLanguage();
+ const {language,t:ui}=useUiLanguage();
  const tr=(en:string,bn:string)=>language==="bn"?bn:en;
  const [deviceQuery,setDeviceQuery]=useState(""),[deviceKind,setDeviceKind]=useState("all"),[deviceRouter,setDeviceRouter]=useState("");
  const optionalColumns=[["type",tr("Type / Vendor","ধরন / ব্র্যান্ড")],["management",tr("Management endpoint","ম্যানেজমেন্ট ঠিকানা")],["uplink",tr("Observed router-side port","রাউটারে পর্যবেক্ষিত পোর্ট")],["location",tr("Branch / POP","ব্রাঞ্চ / পপ")],["status",tr("Recorded status","রেকর্ডকৃত অবস্থা")]] as const;
@@ -299,7 +301,7 @@ function DiscoveryInventory(){
      <p style={{...small,margin:0}}><UiText value={"যে MikroTik Router-এর Neighbor তালিকায় OLT পাওয়া যায়, তার অধীনে OLT দেখানো হবে।"} /></p>
    </div>
    <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
-    <button type="button" style={{padding:"9px 13px",background:"#123d5a",color:"#fff",border:0,borderRadius:9,fontWeight:700,cursor:"pointer"}} disabled={revalidator.state!=="idle"} onClick={()=>revalidator.revalidate()}>{revalidator.state==="idle"?"↻ Refresh":"Refreshing…"}</button>
+    <button type="button" style={{padding:"9px 13px",background:"#123d5a",color:"#fff",border:0,borderRadius:9,fontWeight:700,cursor:"pointer"}} disabled={revalidator.state!=="idle"} onClick={()=>revalidator.revalidate()}>{revalidator.state==="idle"?ui("↻ Refresh"):ui("Refreshing…")}</button>
     <Link to="/modules/olts" style={{...tag(false),padding:"10px 14px"}}><UiText value={"OLT Settings"} /></Link>
     <Link to="/network/olt-dashboard" style={{...tag(false),padding:"10px 14px"}}><UiText value={"Dashboard"} /></Link>
    </div>
@@ -321,7 +323,7 @@ function DiscoveryInventory(){
        {l.router_name}
        {managed(d.device_type)&&<button type="button" disabled={pending} onClick={()=>{if(window.confirm("Remove "+d.name+" from router "+l.router_name+"? The registered device will be kept."))void action("unmap",{id:String(d.id),router_id:String(l.router_id)});}} style={{fontSize:11,border:"1px solid #d2d8df",borderRadius:6,background:"#fff"}}><UiText value={"Remove from Router"} /></button>}
      </div>)}{!deviceLinks.some(l=>l.device_id===d.id)&&"—"}</td>
-     {hasColumn("location")&&<td style={{padding:10}}>{[d.branch_name,d.pop_name].filter(Boolean).join(" / ")||"—"}</td>}{hasColumn("status")&&<td><span className="ndm-recorded-status">{d.status||tr("Unknown","অজানা")}</span><small>{tr("Not verified live","লাইভ যাচাই নয়")}</small></td>}
+     {hasColumn("location")&&<td style={{padding:10}}>{[d.branch_name,d.pop_name].filter(Boolean).join(" / ")||"—"}</td>}{hasColumn("status")&&<td><span className="ndm-recorded-status">{d.status?ui(d.status):tr("Unknown","অজানা")}</span><small>{tr("Not verified live","লাইভ যাচাই নয়")}</small></td>}
      <td className="ndm-actions" style={{padding:10}}>
       {d.device_type==="olt"&&<Link to={"/network/olt-snmp-monitoring?q="+encodeURIComponent(d.name)}>{tr("Optical details","অপটিক্যাল তথ্য")}</Link>}{d.device_type==="switch"&&<Link to={"/network/switch/"+d.id} style={{display:"inline-block",marginRight:6}}><UiText value={"Port Matrix"} /></Link>}
       {managed(d.device_type)&&<><button type="button" onClick={()=>openEdit(d)} disabled={pending} style={{marginRight:6}}><UiText value={"Edit"} /></button>
@@ -355,8 +357,8 @@ function DiscoveryInventory(){
    <h2 style={{margin:"0 0 10px",fontSize:17}}><UiText value={"MikroTik Router Discovery Status"} /></h2>
    <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(220px,1fr))",gap:10}}>
     {routers.map(r=><div key={r.id} style={{padding:12,border:"1px solid #e0e7ed",borderRadius:9}}>
-      <div style={{display:"flex",justifyContent:"space-between",gap:8}}><strong>{r.name}</strong><span style={tag(fresh(r.last_discovery_at))}>{fresh(r.last_discovery_at)?"Discovery received":"No fresh discovery"}</span></div>
-      <p style={{...small,margin:"8px 0 0"}}><UiText value={"Agent"} trailingSpace />{r.agent_version||"not reported"} <UiText value={"· Last agent:"} leadingSpace trailingSpace />{bd(r.last_seen_at)}</p>
+      <div style={{display:"flex",justifyContent:"space-between",gap:8}}><strong>{r.name}</strong><span style={tag(fresh(r.last_discovery_at))}>{fresh(r.last_discovery_at)?ui("Discovery received"):ui("No fresh discovery")}</span></div>
+      <p style={{...small,margin:"8px 0 0"}}><UiText value={"Agent"} trailingSpace />{r.agent_version||ui("not reported")} <UiText value={"· Last agent:"} leadingSpace trailingSpace />{bd(r.last_seen_at)}</p>
       <p style={{...small,margin:"4px 0 0"}}><UiText value={"Last discovery:"} trailingSpace />{bd(r.last_discovery_at)} <UiText value={"· Discovery records:"} leadingSpace trailingSpace />{r.last_neighbor_count??"—"}</p>
       <div style={{display:"flex",gap:8,marginTop:10,flexWrap:"wrap"}}>
        <strong style={{...tag(true)}}><UiText value={"OLT linked:"} trailingSpace />{counts(r.id,"olt")}</strong>
@@ -371,7 +373,7 @@ function DiscoveryInventory(){
    <h2 style={{margin:"0 0 8px",fontSize:18}}><UiText value={"OLT → Router Relationships"} /></h2>
    <p style={{...small,margin:"0 0 12px"}}><UiText value={"Router evidence comes from authenticated neighbors; PPPoE customer mappings are a separate inference, not physical link proof. Existing assigned mappings remain untouched."} /></p>
    <div style={{overflowX:"auto"}}><table style={{width:"100%",minWidth:730,fontSize:12,borderCollapse:"collapse"}}>
-    <thead><tr style={{background:"#24465f",color:"#fff",textAlign:"left"}}>{["OLT","Neighbor-observed Router","Router Interface / IP","Discovery","Client-derived Router (inferred)","Assigned Router (existing)"].map(x=><th key={x} style={{padding:10}}>{x}</th>)}</tr></thead>
+    <thead><tr style={{background:"#24465f",color:"#fff",textAlign:"left"}}>{["OLT","Neighbor-observed Router","Router Interface / IP","Discovery","Client-derived Router (inferred)","Assigned Router (existing)"].map(x=><th key={x} style={{padding:10}}>{ui(x)}</th>)}</tr></thead>
     <tbody>{olts.map(o=>{
       const rows=(linked.get(o.id)||[]).filter(x=>fresh(x.last_seen_at));
       const uniqueRouterIds=new Set(rows.map(x=>x.router_id));
@@ -382,9 +384,9 @@ function DiscoveryInventory(){
        <td style={{padding:10}}><strong>{o.name}</strong><div style={small}>{[o.vendor,o.model,o.branch_name,o.pop_name].filter(Boolean).join(" · ")}</div><div style={small}><UiText value={"Management:"} trailingSpace />{o.management_host||"—"}{o.management_port?":"+o.management_port:""}</div>{(sharedHostCounts.get((o.management_host||"").trim().toLowerCase())||0)>=2&&<div style={{fontSize:11,color:"#a46619"}}><UiText value={"Shared management host · IP alone ambiguous"} /></div>}</td>
        <td style={{padding:10}}>{rows.length?rows.map((x,i)=><div key={x.router_id+":"+i}><strong>{x.router_name}</strong></div>):"—"}{conflict&&<span style={{color:"#ad3b3b",fontSize:11,fontWeight:800}}><UiText value={"Multiple routers observed — verify uplink"} /></span>}</td>
        <td style={{padding:10}}>{rows.length?rows.map((x,i)=><div key={i}>{x.local_interface||"—"} <UiText value={"·"} leadingSpace trailingSpace />{x.management_ip||"—"}</div>):"—"}</td>
-       <td style={{padding:10}}><span style={tag(rows.length>0)}>{rows.length?"Observed in last 15m":"Not recently observed"}</span><div style={small}>{rows[0]?bd(rows[0].last_seen_at):"—"}</div></td>
-       <td style={{padding:10}}>{evidence.length?evidence.map(r=><div key={r.router_id}><strong>{r.router_name}</strong> <span style={small}><UiText value={"("} />{r.customer_count} <UiText value={"clients ·"} leadingSpace trailingSpace />{r.mapping_sources||"Customer records"}<UiText value={")"} /></span></div>):"No customer mapping"}{evidence.length>1&&<span style={{fontSize:11,color:"#ad3b3b"}}><UiText value={"Multiple routers carry mapped clients"} /></span>}</td>
-       <td style={{padding:10}}>{assignedRouter?.router_name||"Not manually mapped"}{assignedRouter&&rows.length&&!rows.some(x=>x.router_id===assignedRouter.mikrotik_router_id)&&<div style={{fontSize:11,color:"#ab3548"}}><UiText value={"Existing mapping differs from observation"} /></div>}</td>
+       <td style={{padding:10}}><span style={tag(rows.length>0)}>{rows.length?ui("Observed in last 15m"):ui("Not recently observed")}</span><div style={small}>{rows[0]?bd(rows[0].last_seen_at):"—"}</div></td>
+       <td style={{padding:10}}>{evidence.length?evidence.map(r=><div key={r.router_id}><strong>{r.router_name}</strong> <span style={small}><UiText value={"("} />{r.customer_count} <UiText value={"clients ·"} leadingSpace trailingSpace />{r.mapping_sources||ui("Customer records")}<UiText value={")"} /></span></div>):ui("No customer mapping")}{evidence.length>1&&<span style={{fontSize:11,color:"#ad3b3b"}}><UiText value={"Multiple routers carry mapped clients"} /></span>}</td>
+       <td style={{padding:10}}>{assignedRouter?.router_name||ui("Not manually mapped")}{assignedRouter&&rows.length&&!rows.some(x=>x.router_id===assignedRouter.mikrotik_router_id)&&<div style={{fontSize:11,color:"#ab3548"}}><UiText value={"Existing mapping differs from observation"} /></div>}</td>
       </tr>
     })}
     {!olts.length&&<tr><td colSpan={6} style={{padding:16,color:"#728092"}}><UiText value={"No registered OLT in your Branch/POP scope. Unmatched candidates appear below when neighbors report them."} /></td></tr>}
@@ -395,13 +397,13 @@ function DiscoveryInventory(){
    <h2 style={{margin:"0 0 8px",fontSize:18}}><UiText value={"Legacy OLT Neighbor Hints"} /></h2>
    <p style={{...small,margin:"0 0 12px"}}><UiText value={"Only OLT-looking advertisements or ambiguous management-IP matches are included. Unverified neighbors are not added as OLTs automatically."} /></p>
    <div style={{overflowX:"auto"}}><table style={{width:"100%",minWidth:620,fontSize:12,borderCollapse:"collapse"}}>
-    <thead><tr style={{background:"#24465f",color:"#fff",textAlign:"left"}}>{["Router","Advertised Identity / Platform","Management IP / MAC","Interface","Evidence / Seen"].map(x=><th key={x} style={{padding:10}}>{x}</th>)}</tr></thead>
+    <thead><tr style={{background:"#24465f",color:"#fff",textAlign:"left"}}>{["Router","Advertised Identity / Platform","Management IP / MAC","Interface","Evidence / Seen"].map(x=><th key={x} style={{padding:10}}>{ui(x)}</th>)}</tr></thead>
     <tbody>{candidates.map((x,i)=><tr key={x.router_id+":"+(x.mac_address||x.management_ip||i)} style={{borderBottom:"1px solid #e3ebf2"}}>
       <td style={{padding:10}}>{x.router_name}</td>
       <td style={{padding:10}}><strong>{x.advertised_identity||"—"}</strong><div style={small}>{x.advertised_platform||"—"}</div></td>
       <td style={{padding:10}}>{x.management_ip||"—"}<div style={small}>{x.mac_address||"—"}</div></td>
       <td style={{padding:10}}>{x.local_interface||"—"}</td>
-      <td style={{padding:10}}><span style={tag(fresh(x.last_seen_at))}>{x.match_basis==="ambiguous_ip"?"Ambiguous IP":"Potential OLT"}</span><div style={small}>{bd(x.last_seen_at)}</div></td>
+      <td style={{padding:10}}><span style={tag(fresh(x.last_seen_at))}>{x.match_basis==="ambiguous_ip"?ui("Ambiguous IP"):ui("Potential OLT")}</span><div style={small}>{bd(x.last_seen_at)}</div></td>
      </tr>)}
      {!candidates.length&&<tr><td colSpan={5} style={{padding:16,color:"#748293"}}><UiText value={"No unidentified OLT candidates reported yet. The registered router agent must send neighbor observations."} /></td></tr>}
     </tbody></table></div>
@@ -411,10 +413,10 @@ function DiscoveryInventory(){
    <h2 style={{fontSize:18,margin:"0 0 6px"}}><UiText value={"Discovered / Unmatched Candidates · OLT & Switch"} /></h2>
    <p style={small}><UiText value={"Passive LLDP/MNDP + ARP evidence. ARP alone does not prove device type or physical connection; approval is manual."} /></p>
    <div style={{overflowX:"auto"}}><table style={{width:"100%",minWidth:780,fontSize:12,borderCollapse:"collapse"}}>
-    <thead><tr style={{background:"#24465f",color:"#fff"}}>{["MikroTik Router","Source / Type","Identity / Platform","Management IP / MAC","Evidence / Seen","Actions"].map(t=><th key={t} style={{textAlign:"left",padding:10}}>{t}</th>)}</tr></thead>
+    <thead><tr style={{background:"#24465f",color:"#fff"}}>{["MikroTik Router","Source / Type","Identity / Platform","Management IP / MAC","Evidence / Seen","Actions"].map(t=><th key={t} style={{textAlign:"left",padding:10}}>{ui(t)}</th>)}</tr></thead>
     <tbody>{newCandidates.map(c=><tr key={c.id} style={{borderBottom:"1px solid #e2e8f0"}}>
      <td style={{padding:10}}>{c.router_name}</td>
-     <td style={{padding:10}}>{c.source==="arp"?"ARP":"LLDP/MNDP"} <UiText value={"·"} leadingSpace trailingSpace />{c.device_type_hint==="unknown"?"Unverified":c.device_type_hint.toUpperCase()}</td>
+     <td style={{padding:10}}>{c.source==="arp"?"ARP":"LLDP/MNDP"} <UiText value={"·"} leadingSpace trailingSpace />{c.device_type_hint==="unknown"?ui("Unverified"):c.device_type_hint.toUpperCase()}</td>
      <td style={{padding:10}}><strong>{c.identity||"—"}</strong><div>{[advertisedVendor(c.identity,c.platform),c.platform].filter((v,i,a)=>v&&a.indexOf(v)===i).join(" · ")||"—"}</div></td>
      <td style={{padding:10}}>{c.management_ip||"—"}<div style={small}>{c.mac_address||"—"}</div></td>
      <td style={{padding:10}}>{c.evidence}<div style={small}>{bd(c.last_seen_at)} <UiText value={"·"} leadingSpace trailingSpace />{c.seen_count} <UiText value={"observations"} leadingSpace /></div></td>
@@ -426,24 +428,24 @@ function DiscoveryInventory(){
     {!newCandidates.length&&<tr><td colSpan={6} style={{padding:16,color:"#64748b"}}><UiText value={routerMetadataUnavailable.includes("OLT / Switch discovery")?"Discovery metadata unavailable; verify the existing schema and reporting source.":"No unmatched candidates yet. Verify the existing Router Agent discovery reports."} /></td></tr>}
     </tbody></table></div>
   </section>
-  {(selected||editDevice)&&<div role="dialog" aria-modal="true" aria-label={selected?"Approve and add device":"Edit device"} style={{position:"fixed",inset:0,background:"rgba(15,36,52,.64)",zIndex:9999,display:"grid",placeItems:"center",padding:18}}>
+  {(selected||editDevice)&&<div role="dialog" aria-modal="true" aria-label={selected?ui("Approve and add device"):ui("Edit device")} style={{position:"fixed",inset:0,background:"rgba(15,36,52,.64)",zIndex:9999,display:"grid",placeItems:"center",padding:18}}>
    <form onSubmit={e=>{
      e.preventDefault();
      if(selected)void action("approve",{candidate_id:String(selected.id),device_type:modalType,name:modalName,management_ip:modalIp,management_port:modalPort,snmp_community:modalCommunity});
      else if(editDevice)void action("edit",{id:String(editDevice.id),name:modalName,management_host:modalIp,management_port:modalPort,snmp_community:modalCommunity});
    }} style={{...card,width:"min(100%,500px)",display:"grid",gap:12,maxHeight:"90vh",overflowY:"auto"}}>
-    <h2 style={{fontSize:18,margin:0}}>{selected?"Approve & Add Discovered Device":"Edit Registered Device"}</h2>
+    <h2 style={{fontSize:18,margin:0}}>{selected?ui("Approve & Add Discovered Device"):ui("Edit Registered Device")}</h2>
     {selected&&<p style={small}><UiText value={"Router"} trailingSpace />{selected.router_name} <UiText value={"·"} leadingSpace trailingSpace />{selected.source} <UiText value={"·"} leadingSpace trailingSpace />{selected.evidence}<UiText value={". Confirm the device identity before approving."} /></p>}
     <label><UiText value={"Device Name"} /><input required maxLength={100} value={modalName} onChange={e=>setModalName(e.target.value)} style={{display:"block",width:"100%",padding:9}}/></label>
     <label><UiText value={"Type"} /><select value={modalType} disabled={!!editDevice} onChange={e=>setModalType(e.target.value as "olt"|"switch")} style={{display:"block",width:"100%",padding:9}}>
        <option value="olt"><UiText value={"OLT"} /></option><option value="switch"><UiText value={"Switch"} /></option></select></label>
     <label><UiText value={"Management IP"} /><input required value={modalIp} onChange={e=>setModalIp(e.target.value)} style={{display:"block",width:"100%",padding:9}}/></label>
-    <label><UiText value={"Management Port"} /><input type="number" min={1} max={65535} required value={modalPort} onChange={e=>setModalPort(e.target.value)} style={{display:"block",width:"100%",padding:9}}/></label>
-    <label><UiText value={"Read-only SNMP v2c Community (optional)"} /><input type="password" autoComplete="new-password" value={modalCommunity} onChange={e=>setModalCommunity(e.target.value)} style={{display:"block",width:"100%",padding:9}} placeholder="Stored encrypted; leave blank to keep existing secret"/></label>
+    <label>{networkLabel("Management Port")}<input type="number" min={1} max={65535} required value={modalPort} onChange={e=>setModalPort(e.target.value)} style={{display:"block",width:"100%",padding:9}}/></label>
+    <label><UiText value={"Read-only SNMP v2c Community (optional)"} /><input type="password" autoComplete="new-password" value={modalCommunity} onChange={e=>setModalCommunity(e.target.value)} style={{display:"block",width:"100%",padding:9}} placeholder={ui("Stored encrypted; leave blank to keep existing secret")}/></label>
     <p style={small}><UiText value={"No RouterOS configuration changes or SNMP SET operation occurs."} /></p>
     <div style={{display:"flex",gap:9,justifyContent:"flex-end"}}>
       <button type="button" disabled={pending} onClick={()=>{setSelected(null);setEditDevice(null);}}><UiText value={"Cancel"} /></button>
-      <button type="submit" disabled={pending||!managed(modalType)} style={{padding:"9px 15px",background:"#0b7666",color:"#fff",border:0,borderRadius:7}}>{pending?"Saving…":selected?"Approve & Add":"Save Changes"}</button>
+      <button type="submit" disabled={pending||!managed(modalType)} style={{padding:"9px 15px",background:"#0b7666",color:"#fff",border:0,borderRadius:7}}>{pending?ui("Saving…"):selected?ui("Approve & Add"):ui("Save Changes")}</button>
     </div>
    </form>
   </div>}

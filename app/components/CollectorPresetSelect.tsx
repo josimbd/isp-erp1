@@ -1,7 +1,9 @@
+import {useUiLanguage} from "../lib/use-ui-language";
 import {useEffect,useState} from "react";
 import type {CollectorPreset,Driver,PresetRow} from "../lib/collector-profiles";
 
 export function CollectorPresetSelect({driver,apply,accept}:{driver:Driver;apply:(p:CollectorPreset)=>void;accept?:(p:CollectorPreset)=>boolean}) {
+  const {t}=useUiLanguage();
   const [rows,setRows]=useState<PresetRow[]>([]);
   const [failed,setFailed]=useState(false);
   const [selected,select]=useState("");
@@ -21,10 +23,10 @@ export function CollectorPresetSelect({driver,apply,accept}:{driver:Driver;apply
     return ()=>ctrl.abort();
   },[driver]);
   const options=rows.filter(r=>!accept || accept(r.preset));
-  if(failed)return <small role="status">Published device profiles are temporarily unavailable.</small>;
+  if(failed)return <small role="status">{t("Published device profiles are temporarily unavailable.")}</small>;
   if(!options.length)return null;
-  return <label>Device profile<select value={selected} onChange={e=>{
+  return <label>{t("Device profile")}<select value={selected} onChange={e=>{
     const row=options.find(r=>r.id===e.target.value);
     if(row){select(row.id);apply(row.preset);}
-  }}><option disabled value="">Choose a published profile</option>{options.map(row=><option key={row.id} value={row.id}>{row.preset.name} · {row.preset.deviceType}</option>)}</select></label>;
+  }}><option disabled value="">{t("Choose a published profile")}</option>{options.map(row=><option key={row.id} value={row.id}>{row.preset.name} · {row.preset.deviceType}</option>)}</select></label>;
 }

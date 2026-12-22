@@ -1,3 +1,4 @@
+import { useNetworkLabel } from "../lib/use-network-label";
 import { UnifiedSearchBar } from "./UnifiedSearchBar";
 import { useUiLanguage } from "../lib/use-ui-language";
 import { buildMikrotikTelemetrySource } from "../lib/mikrotik-telemetry-source";
@@ -79,7 +80,8 @@ export function selectedRouterSnapshot(data:any,routerId:string,interfaceData:an
 }
 
 export default function NetworkWorkspace({ view }: { view: "diagram" | "setup" | "live" }) {
-    const { t } = useUiLanguage();
+  const networkLabel = useNetworkLabel();
+  const { t } = useUiLanguage();
   const isMikroTikView = view !== "diagram";
 const [data, setData] = useState<Payload | null>(null);
   const [error, setError] = useState("");
@@ -349,14 +351,14 @@ const [data, setData] = useState<Payload | null>(null);
         <strong style={{fontSize:12}}>{t("One-time Router Token")}</strong>
         <div style={{display:"flex",alignItems:"center",gap:8,marginTop:7}}>
           <code style={{display:"block",flex:1,minWidth:0,overflowWrap:"anywhere",fontSize:11,margin:0}}>{showIngestToken ? ingestToken : "•".repeat(Math.min(ingestToken.length, 32))}</code>
-          <button type="button" onClick={()=>setShowIngestToken(value=>!value)} aria-label={showIngestToken ? "Hide router token" : "Show router token"} title={showIngestToken ? "Hide token" : "Show token"} style={{flexShrink:0,width:38,height:34,border:"1px solid #d6b96d",borderRadius:7,background:"#fff",cursor:"pointer",fontSize:17}}>{showIngestToken ? "🙈" : "👁️"}</button>
+          <button type="button" onClick={()=>setShowIngestToken(value=>!value)} aria-label={showIngestToken ? t("Hide router token") : t("Show router token")} title={showIngestToken ? t("Hide token") : t("Show token")} style={{flexShrink:0,width:38,height:34,border:"1px solid #d6b96d",borderRadius:7,background:"#fff",cursor:"pointer",fontSize:17}}>{showIngestToken ? "🙈" : "👁️"}</button>
         </div>
         <button onClick={()=>navigator.clipboard.writeText(ingestToken)} style={{marginTop:8,padding:"7px 10px",border:"1px solid #d6b96d",borderRadius:7,background:"#fff"}}>{t("Copy Token")}</button>
       </div> : null}
       <p style={{fontSize:11,color:"#8792a6",marginBottom:0}}>{t("Tokens are not stored as plaintext in D1. Rotating a token immediately invalidates the previous token.")}</p>
       {ingestRouter ? <div style={{marginTop:14,padding:12,border:"1px solid #dce5ef",borderRadius:9,background:"#f8fafc"}}>
         <div style={{display:"flex",gap:10,alignItems:"center",flexWrap:"wrap",justifyContent:"space-between"}}>
-          <strong style={{fontSize:13}}>{t("RouterOS HTTPS Push Script")} {ingestToken?t("(New Token)"):t("(Reuse Existing Token — No Rotation)")}</strong>
+          <strong style={{fontSize:13}}>{networkLabel("RouterOS HTTPS Push Script")} {ingestToken?t("(New Token)"):t("(Reuse Existing Token — No Rotation)")}</strong>
           <select aria-label={t("RouterOS version")} value={ingestRosVersion} onChange={e=>setIngestRosVersion(e.target.value as "6"|"7")} style={{padding:8,border:"1px solid #dce4ef",borderRadius:7,background:"#fff"}}>
             <option value="7">RouterOS v7</option><option value="6">RouterOS v6</option>
           </select>
@@ -368,7 +370,7 @@ const [data, setData] = useState<Payload | null>(null);
             onChange={e=>setExistingSenderToken(e.target.value.trim())}/></label>}
         {existingSenderToken&&!readySenderToken&&<p role="alert">{t("Enter the 64 hexadecimal characters from this router’s HTTPS sender.")}</p>}
         <pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere",maxHeight:320,overflowY:"auto",padding:10,background:"#0f172a",color:"#e2e8f0",borderRadius:8,fontSize:11}}>{readySenderToken&&!showIngestToken?ingestScript.replace(readySenderToken,"••••••••"):ingestScript}</pre>
-        <button disabled={!!existingSenderToken&&!readySenderToken} onClick={()=>navigator.clipboard.writeText(ingestScript)} style={{padding:"8px 12px",border:"1px solid #cbd5e1",borderRadius:7,background:"#fff",fontWeight:650}}>{readySenderToken?"Copy RouterOS Script":"Copy Script Template (Token Placeholder)"}</button>
+        <button disabled={!!existingSenderToken&&!readySenderToken} onClick={()=>navigator.clipboard.writeText(ingestScript)} style={{padding:"8px 12px",border:"1px solid #cbd5e1",borderRadius:7,background:"#fff",fontWeight:650}}>{readySenderToken?t("Copy RouterOS Script"):t("Copy Script Template (Token Placeholder)")}</button>
         <p style={{fontSize:11,color:"#9a6700",marginBottom:0}}>{t("Keep the existing 30-second scheduler unchanged; do not create a second scheduler. RouterOS does not install new code automatically. Back up the existing script, preserve its token and endpoint, then update and test it manually. After running it, verify the new gateway, source, and destination IPs in Packet Loss History → Live Evidence. Do not disable certificate validation. Ping results show ICMP reachability and do not guarantee that an application or service is fully available.")}</p>
       </div> : null}
     </section>}
@@ -389,7 +391,7 @@ const [data, setData] = useState<Payload | null>(null);
       <h2 style={{fontSize:18}}>{t("Router summary")} {selected.router?.name||""}</h2>
       <div className="nt-summary-grid">{[
         [t("Observed ports"),selected.ports?.length??"—"],
-        [t("UP / DOWN"),selected.ports?selected.ports.filter((p:any)=>p.status==="up").length+" / "+selected.ports.filter((p:any)=>p.status==="down").length:"—"],
+        [networkLabel("UP / DOWN"),selected.ports?selected.ports.filter((p:any)=>p.status==="up").length+" / "+selected.ports.filter((p:any)=>p.status==="down").length:"—"],
         [t("Mapped visible OLTs"),selected.olts??"—"],
         [t("Mapped visible switches"),selected.switches??"—"],
         [t("CPU"),measured(selected.telemetry?.cpu_load)?selected.telemetry.cpu_load+"%":"—"],
@@ -429,9 +431,9 @@ const [data, setData] = useState<Payload | null>(null);
        <p style={{fontSize:11,color:"#64748b",margin:"0 0 8px"}}>{t("Read-only evidence from the most recently received ping sample for each router (latest 100 stored history records). VERIFIED means a sample received within 3 minutes contains actual Gateway IP, Source IP and Destination IP. ERP code deployment does not update an installed MikroTik script. Missing values are never guessed.")}</p>
        {latestRouterPingEvidence.length ? <div style={{overflowX:"auto",border:"1px solid #e5eaf2",borderRadius:9}}>
          <table style={{width:"100%",borderCollapse:"collapse",fontSize:11,minWidth:850}}>
-           <thead><tr style={{background:"#f6f9fc",textAlign:"left"}}>{["Router","Evidence","Source IP","Destination IP","Gateway","ERP Received (UTC)","Event ID"].map(h=><th key={h} style={{padding:9,borderBottom:"1px solid #e5eaf2"}}>{t(h)}</th>)}</tr></thead>
+           <thead><tr style={{background:"#f6f9fc",textAlign:"left"}}>{["Router","Evidence","Source IP","Destination IP","Gateway","ERP Received (UTC)","Event ID"].map(h=><th key={h} style={{padding:9,borderBottom:"1px solid #e5eaf2"}}>{networkLabel(h)}</th>)}</tr></thead>
            <tbody>{latestRouterPingEvidence.map(({sample,fresh,sourceRecorded,gatewayRecorded,destinationRecorded,verified})=><tr key={"proof-"+sample.router_id}>
-             <td style={{padding:9,borderBottom:"1px solid #eef2f7"}}>{sample.router_name||"Router #"+sample.router_id}</td>
+             <td style={{padding:9,borderBottom:"1px solid #eef2f7"}}>{sample.router_name||t("Router")+" #"+sample.router_id}</td>
              <td style={{padding:9,borderBottom:"1px solid #eef2f7",fontWeight:700,color:verified?"#15803d":"#b45309"}}>{verified?t("VERIFIED"):fresh?(sourceRecorded||gatewayRecorded||destinationRecorded?t("PARTIAL METADATA"):t("METADATA MISSING")):t("STALE SAMPLE")}</td>
              <td style={{padding:9,borderBottom:"1px solid #eef2f7"}}>{sample.source_ip||t("Not recorded")}</td>
              <td style={{padding:9,borderBottom:"1px solid #eef2f7"}}>{sample.destination_ip||sample.target_address||t("Not recorded")}</td>
@@ -460,7 +462,7 @@ const [data, setData] = useState<Payload | null>(null);
       <p style={{fontSize:11,color:"#64748b",margin:"0 0 8px"}}>{t("Showing matching records from the latest telemetry batch only. This is not yet the lifetime report. Source IP, hop path and hop-specific loss require separately verified router measurements; missing values are not inferred. PDF verification is not yet available.")}</p>
       {(ingestData?.pingHistory||[]).filter((p:any)=>Number.isFinite(Number(p.packet_loss))&&Number(p.packet_loss)>=1).length ? <div style={{overflowX:"auto",border:"1px solid #e5eaf2",borderRadius:9}}>
         <table style={{width:"100%",borderCollapse:"collapse",fontSize:11,minWidth:900}}>
-          <thead><tr style={{background:"#f6f9fc",textAlign:"left"}}>{["Router","Target / Destination IP","Loss","Source IP","Gateway IP","Event Time","Received Time","Event ID"].map(h=><th key={h} style={{padding:9,borderBottom:"1px solid #e5eaf2"}}>{t(h)}</th>)}</tr></thead>
+          <thead><tr style={{background:"#f6f9fc",textAlign:"left"}}>{["Router","Target / Destination IP","Loss","Source IP","Gateway IP","Event Time","Received Time","Event ID"].map(h=><th key={h} style={{padding:9,borderBottom:"1px solid #e5eaf2"}}>{networkLabel(h)}</th>)}</tr></thead>
           <tbody>{(ingestData?.pingHistory||[]).filter((p:any)=>Number.isFinite(Number(p.packet_loss))&&Number(p.packet_loss)>=1).map((p:any)=><tr key={"loss-"+p.router_id+"-"+p.event_id}>
             <td style={{padding:9,borderBottom:"1px solid #eef2f7"}}>{p.router_name||"—"}</td>
             <td style={{padding:9,borderBottom:"1px solid #eef2f7"}}>{p.target_label||p.target_key||"—"}<div style={{color:"#64748b"}}>{p.target_address||t("Unknown")}</div></td>
@@ -479,12 +481,12 @@ const [data, setData] = useState<Payload | null>(null);
       <p style={{fontSize:11,color:"#64748b",margin:"0 0 8px"}}>{t("Check the router, router source time, ERP receive time, and unique event ID for each record. LEGACY FIXED-IP records are results from older fixed-IP tests; they remain stored but must not be treated as current DNS-resolved live-target results. Raw payloads do not contain a Bearer token.")}</p>
       {(ingestData?.pingHistory||[]).length ? <div style={{overflowX:"auto",border:"1px solid #e5eaf2",borderRadius:9}}>
         <table style={{width:"100%",borderCollapse:"collapse",fontSize:11,minWidth:900}}>
-          <thead><tr style={{background:"#f6f9fc",textAlign:"left"}}>{["Router Name","Target","Result","Latency","Source Timestamp","Received Time","Event ID","Raw Data"].map(h=><th key={h} style={{padding:9,borderBottom:"1px solid #e5eaf2",whiteSpace:"nowrap"}}>{t(h)}</th>)}</tr></thead>
+          <thead><tr style={{background:"#f6f9fc",textAlign:"left"}}>{["Router Name","Target","Result","Latency","Source Timestamp","Received Time","Event ID","Raw Data"].map(h=><th key={h} style={{padding:9,borderBottom:"1px solid #e5eaf2",whiteSpace:"nowrap"}}>{networkLabel(h)}</th>)}</tr></thead>
           <tbody>{(ingestData.pingHistory||[]).map((p:any)=><tr key={p.router_id+"-"+p.event_id}>
             <td style={{padding:9,borderBottom:"1px solid #eef2f7",fontWeight:700}}>{p.router_name}</td>
             <td style={{padding:9,borderBottom:"1px solid #eef2f7"}}>{p.target_label}{["8.8.8.8","157.240.1.35","142.250.72.14","1.1.1.1"].includes(String(p.target_address||"")) ? <div style={{display:"inline-block",marginLeft:5,padding:"2px 5px",borderRadius:5,background:"#fff4df",color:"#9a6700",fontSize:9,fontWeight:700}}>{t("LEGACY FIXED-IP")}</div> : null}<div style={{color:"#94a3b8"}}>{p.target_address||"—"}</div></td>
             <td style={{padding:9,borderBottom:"1px solid #eef2f7",color:p.status==="online"?"#15966b":"#dc5656",fontWeight:700}}>{t(String(p.status||"").toUpperCase())}</td>
-            <td style={{padding:9,borderBottom:"1px solid #eef2f7",whiteSpace:"nowrap"}}>{p.latency_ms==null?"—":Number(p.latency_ms).toFixed(2)+" ms"} · {p.packet_loss==null?"—":Number(p.packet_loss).toFixed(0)+"% loss"}</td>
+            <td style={{padding:9,borderBottom:"1px solid #eef2f7",whiteSpace:"nowrap"}}>{p.latency_ms==null?"—":Number(p.latency_ms).toFixed(2)+" ms"} · {p.packet_loss==null?"—":Number(p.packet_loss).toFixed(0)+"% "+t("loss")}</td>
             <td style={{padding:9,borderBottom:"1px solid #eef2f7",whiteSpace:"nowrap"}}>{p.source_timestamp||"—"}</td>
             <td style={{padding:9,borderBottom:"1px solid #eef2f7",whiteSpace:"nowrap"}}>{p.received_at||"—"}</td>
             <td style={{padding:9,borderBottom:"1px solid #eef2f7",fontFamily:"monospace",maxWidth:150,wordBreak:"break-all"}}>{p.event_id}</td>
@@ -492,7 +494,7 @@ const [data, setData] = useState<Payload | null>(null);
           </tr>)}</tbody>
         </table>
       </div> : <p style={{fontSize:12,color:"#8792a6"}}>{t("No ping history is available yet. Samples and raw JSON will appear when new telemetry events arrive. Older samples do not have raw payloads.")}</p>}
-      <h3 style={{fontSize:14,margin:"16px 0 8px"}}>{t("Interface UP / DOWN")}</h3>
+      <h3 style={{fontSize:14,margin:"16px 0 8px"}}>{networkLabel("Interface UP / DOWN")}</h3>
       {(ingestData?.linkStates||[]).length ? <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(170px,1fr))",gap:7}}>
         {(ingestData?.linkStates||[]).map((l:any)=><div key={l.router_id+"-"+l.interface_name} style={{border:"1px solid #e5eaf2",borderRadius:8,padding:9}}>
           <div style={{display:"flex",justifyContent:"space-between",gap:6}}><b style={{fontSize:12}}>{l.interface_name}</b><b style={{fontSize:11,color:l.status==="up"?"#15966b":"#dc5656"}}>{t(l.status.toUpperCase())}</b></div>
@@ -526,11 +528,11 @@ const [data, setData] = useState<Payload | null>(null);
       {selected.ports?.length>0&&<div className="nt-router-controls"><UnifiedSearchBar aria-label={t("Search ports")} placeholder={t("Search ports")} value={portSearch} onQuery={value => setPortSearch(value)} /><label>{t("Status")} <select value={portFilter} onChange={e=>setPortFilter(e.target.value)}>{["all","up","down","disabled"].map(k=><option key={k} value={k}>{t(k.toUpperCase())}</option>)}</select></label></div>}
       {selected.ports?.length?<div style={{overflowX:"auto",marginTop:12,border:"1px solid #e5eaf2",borderRadius:9}}>
         <table style={{width:"100%",borderCollapse:"collapse",fontSize:11,minWidth:720}}>
-          <thead><tr style={{background:"#f6f9fc",textAlign:"left"}}>{["Port / Interface","Type","Status","RX","TX","RX pps","TX pps","Last Link Up"].map(h=><th key={h} style={{padding:9,borderBottom:"1px solid #e5eaf2",whiteSpace:"nowrap"}}>{t(h)}</th>)}</tr></thead>
+          <thead><tr style={{background:"#f6f9fc",textAlign:"left"}}>{["Port / Interface","Type","Status","RX","TX","RX pps","TX pps","Last Link Up"].map(h=><th key={h} style={{padding:9,borderBottom:"1px solid #e5eaf2",whiteSpace:"nowrap"}}>{networkLabel(h)}</th>)}</tr></thead>
           <tbody>{visiblePorts.map((p:any)=><tr key={p.name}>
             <td style={{padding:9,borderBottom:"1px solid #eef2f7",fontWeight:700}}>{p.name}<div style={{fontSize:9,color:"#94a3b8",fontWeight:400}}>{p.mac_address||""}</div></td>
             <td style={{padding:9,borderBottom:"1px solid #eef2f7"}}>{p.type}</td>
-            <td style={{padding:9,borderBottom:"1px solid #eef2f7",fontWeight:700,color:p.status==="up"?"#15966b":p.status==="disabled"?"#8792a6":"#dc5656"}}>{p.status.toUpperCase()}</td>
+            <td style={{padding:9,borderBottom:"1px solid #eef2f7",fontWeight:700,color:p.status==="up"?"#15966b":p.status==="disabled"?"#8792a6":"#dc5656"}}>{t(p.status.toUpperCase())}</td>
             <td style={{padding:9,borderBottom:"1px solid #eef2f7",whiteSpace:"nowrap"}}>{p.rx_bps==null?"—":formatAggregateRate(Number(p.rx_bps))}</td>
             <td style={{padding:9,borderBottom:"1px solid #eef2f7",whiteSpace:"nowrap"}}>{p.tx_bps==null?"—":formatAggregateRate(Number(p.tx_bps))}</td>
             <td style={{padding:9,borderBottom:"1px solid #eef2f7"}}>{p.rx_pps==null?"—":Number(p.rx_pps).toFixed(0)}</td>
@@ -551,8 +553,8 @@ const [data, setData] = useState<Payload | null>(null);
       {monitoring?.mode==="live"||monitoring?.mode==="unavailable" ? <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(210px,1fr))",gap:10,marginTop:14}}>
         {(monitoring.targets||[]).map((p:any,i:number)=><div key={p.source_router_id+"-"+p.address+"-"+i} style={{border:"1px solid #e5eaf2",borderRadius:11,padding:12,background:"#fbfdff"}}>
           <div style={{display:"flex",justifyContent:"space-between",gap:8}}><strong style={{fontSize:13}}>{p.name}</strong><span style={{fontSize:11,fontWeight:700,color:p.online===true?"#15966b":p.online===false?"#dc5656":"#64748b"}}>{p.online===true?t("ONLINE"):p.online===false?t("OFFLINE"):t("UNKNOWN")}</span></div>
-          <div style={{fontSize:11,color:"#78869d",marginTop:4}}>{p.address} · via {p.source_router}</div>
-          <div style={{display:"flex",gap:12,flexWrap:"wrap",fontSize:12,marginTop:10}}><span><b>{p.latency_ms==null?"—":p.latency_ms+" ms"}</b> {t("latency")}</span><span><b>{p.packet_loss==null?"—":p.packet_loss+"%"}</b> loss</span></div>
+          <div style={{fontSize:11,color:"#78869d",marginTop:4}}>{p.address} {t("· via")} {p.source_router}</div>
+          <div style={{display:"flex",gap:12,flexWrap:"wrap",fontSize:12,marginTop:10}}><span><b>{p.latency_ms==null?"—":p.latency_ms+" ms"}</b> {t("latency")}</span><span><b>{p.packet_loss==null?"—":p.packet_loss+"%"}</b> {t("loss")}</span></div>
         </div>)}
       </div> : null}
       {monitoring?.checked_at ? <p style={{fontSize:10,color:"#8792a6",margin:"12px 0 0"}}>{t("Last checked: ")}{new Date(monitoring.checked_at).toLocaleString()}</p> : null}
@@ -602,7 +604,7 @@ const [data, setData] = useState<Payload | null>(null);
               {splitter.outputs?.length ? <div>{splitter.outputs.map((output) => (
                 <span className="nt-customer" key={output.id}>
                   <i className="nt-dot" style={{ background: statusColor(output.status || output.ont_status) }} />
-                  {t("Port ")}{output.output_port_number}: {output.customer_name || t("Customer")}
+                  {t("Port")+" "}{output.output_port_number}: {output.customer_name || t("Customer")}
                   {output.ont_serial ? " · " + output.ont_serial : ""}
                   {" · " + (output.status || output.ont_status || t("Unknown"))}
                 </span>

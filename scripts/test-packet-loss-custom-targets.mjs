@@ -23,8 +23,11 @@ assert.ok(route.includes("Valid domain, IPv4, or IPv6 address"));
 assert.ok(route.includes("wan_interfaces:Number(coverage?.wan_interfaces||0)"));
 assert.ok(page.includes("const normalized=normalizePingTargetAddress(address);return normalized&&(normalized.includes(\":\")"));
 assert.ok(page.includes("Domain, IPv4, or IPv6 address"));
-assert.ok(page.includes("sample.wan_interface||\"Not recorded\""));
-assert.ok(page.includes("p.wan_interface||\"Not Recorded\""));
+assert.ok(page.includes('sample.wan_interface||t("Not recorded")'));
+assert.ok(page.includes('editingSiteId!==null?t("Edit Ping Site"):t("Add Ping Site")'));
+assert.ok(page.includes('editingSiteId!==null?t("Save Changes"):t("Save Site")'));
+assert.ok(page.includes('p.wan_interface||t("Not Recorded")'));
+assert.ok(page.includes('p.wan_interface||"Not Recorded"'), "Keep CSV fallback in English");
 assert.ok(page.includes("\"WAN interface\""));
 // Failed saves must never look like a successful, router-synced target.
 assert.ok(page.includes('[siteSaveError,setSiteSaveError]=useState(false)'));

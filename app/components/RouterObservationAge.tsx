@@ -1,3 +1,4 @@
+import {useUiLanguage} from "../lib/use-ui-language";
 import {useEffect,useState} from "react";
 import {observationAge,observationTime} from "../lib/router-workspace-display";
 
@@ -21,6 +22,7 @@ export function useRouterDisplayTime(){
   return now;
 }
 export function RouterObservationAge({at,label="ago"}:{at:string|null|undefined;label?:string}){
+  const {t}=useUiLanguage();
   const now=useRouterDisplayTime(),stamp=observationTime(at);
-  return <span className="router-observation-age" aria-live="off" title="Elapsed since the recorded observation (DD.HH.MM.SS)">{stamp===null?"No observation":observationAge(at,now)+" "+label}</span>;
+  return <span className="router-observation-age" aria-live="off" title={t("Elapsed since the recorded observation (DD.HH.MM.SS)")}>{stamp===null?t("No observation"):t(observationAge(at,now))+" "+t(label)}</span>;
 }

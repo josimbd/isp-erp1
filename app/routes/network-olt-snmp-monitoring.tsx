@@ -1,3 +1,4 @@
+import {useUiLanguage} from "../lib/use-ui-language";
 import type { CollectorTelemetryEnv } from "../lib/collector-telemetry.server";
 import {liveState} from "../../src/core/eventBus";
 import {useEffect,useMemo,useState} from "react";
@@ -96,16 +97,18 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
 const readingKey=(s:Sample)=>JSON.stringify([s.device_id,s.sample_type,s.item_key]);
 type History=Map<string,Sample[]>;
 function PowerTrend({history,field}:{history?:Sample[];field:"rx_power_dbm"|"tx_power_dbm"}){
+  const {t}=useUiLanguage();
   if(!history||history.length<2)return null;
   const values=history.map(s=>s[field]);
   if(!values.every((v):v is number=>v!==null&&Number.isFinite(v)))return null;
   const low=Math.min(...values),high=Math.max(...values);
   const points=values.map((v,i)=>[2+68*i/(values.length-1),high===low?9:16-14*(v-low)/(high-low)].join(",")).join(" ");
-  return <svg role="img" aria-label={field+" "+values.join(", ")+" dBm"} width="72" height="18" viewBox="0 0 72 18" style={{display:"block"}}>
+  return <svg role="img" aria-label={t(field==="rx_power_dbm"?"RX Power":"TX Power")+" "+values.join(", ")+" dBm"} width="72" height="18" viewBox="0 0 72 18" style={{display:"block"}}>
     <polyline points={points} stroke="currentColor" strokeWidth="1.5" fill="none"/>
   </svg>;
 }
 export default function OltSnmpMonitoring() {
+  const {t}=useUiLanguage();
   const {viewer, olts, samples, relations, q } = useLoaderData<typeof loader>();
   const stream=useMemo(()=>liveState<Sample[],never>(),[viewer]);
   const [state,setState]=useState<{source:Sample[],history:History}>();
@@ -143,6 +146,9 @@ export default function OltSnmpMonitoring() {
     if (seen.length) return { name: seen[0].router_name, origin: "LLDP/MNDP observed" };
     return { name: "Unmapped", origin: "No verified router evidence" };
   };
+  // Preserve the original search terms and any operator-assigned router name.
+  const routerLabel = ({name, origin}: ReturnType<typeof routerFor>) =>
+    origin === "Needs verification" || origin === "No verified router evidence" ? t(name) : name;
   const matches = (s: Sample) => !q ||
     [map.get(s.device_id)?.name, s.item_key, s.pon_key, s.status, routerFor(s.device_id).name].some(x => String(x || "").toLowerCase().includes(q));
   const pons = samples.filter(s => s.sample_type === "pon" && matches(s));
@@ -172,39 +178,39 @@ export default function OltSnmpMonitoring() {
       </div>
     </header>
     {olts.some(o => /ecom/i.test([o.vendor, o.model, o.name].join(" "))) && <section style={{ ...pane, background: "#fff7ed", fontSize: 12 }}>
-      <strong>ECOM OLT monitoring policy</strong>: {ECOM_OLT_POLICY.primaryTransport} primary, {ECOM_OLT_POLICY.fallbackTransport} fallback, {ECOM_OLT_POLICY.onuSyncIntervalMs / 60000}-minute intended sync. This page shows authenticated collector samples only; policy configuration does not establish a live Telnet connection. Stale readings are not live status. For live SNMP fallback, configure the existing <code>/api/olt/collector</code> receiver and verify vendor-specific OIDs; without a configured collector and actual samples, no live connection is established.
+      <strong>{t("ECOM OLT monitoring policy")}</strong>: {ECOM_OLT_POLICY.primaryTransport} {t("primary,")} {ECOM_OLT_POLICY.fallbackTransport} {t("fallback,")} {ECOM_OLT_POLICY.onuSyncIntervalMs / 60000}{t("-minute intended sync. This page shows authenticated collector samples only; policy configuration does not establish a live Telnet connection. Stale readings are not live status. For live SNMP fallback, configure the existing")} <code>/api/olt/collector</code> {t("receiver and verify vendor-specific OIDs; without a configured collector and actual samples, no live connection is established.")}
     </section>}
     <section style={{ ...pane, background: "#f0f7fc", fontSize: 12 }}>
       <UiText value={"Only authenticated collector measurements from the last 5 minutes are marked current. Old readings are shown as stale, never treated as live online/offline. Router discovery proves only the recorded neighbor observation; it does not auto-assign a physical uplink."} leadingSpace trailingSpace /></section>
     <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(170px,1fr))", gap: 10 }}>
       {([["Registered OLT",olts.length],["ONU Online (fresh)",stats.online],["ONU Offline (fresh)",stats.offline],["LOS (fresh)",stats.los],["PON Up (fresh)",stats.ponUp]] as const).map(([label,value]) =>
-        <div key={label} style={pane}><div style={{ fontSize: 12, color: "#627587" }}>{label}</div><div style={{ fontSize: 29, fontWeight: 800, marginTop: 7 }}>{value}</div></div>)}
+        <div key={label} style={pane}><div style={{ fontSize: 12, color: "#627587" }}>{t(label)}</div><div style={{ fontSize: 29, fontWeight: 800, marginTop: 7 }}>{value}</div></div>)}
     </div>
     <section style={pane}>
       <h2 style={{ margin: "0 0 10px", fontSize: 18 }}><UiText value={"Router-wise OLT status"} /></h2>
       <div style={{ overflowX: "auto" }}><table style={{ width: "100%", minWidth: 680, borderCollapse: "collapse", fontSize: 12 }}>
-        <thead><tr style={{ background: "#e8f1f7", textAlign: "left" }}>{["OLT","Router","Mapping evidence","ONU samples (fresh)","Last collected"].map(x => <th key={x} style={cell}>{x}</th>)}</tr></thead>
+        <thead><tr style={{ background: "#e8f1f7", textAlign: "left" }}>{["OLT","Router","Mapping evidence","ONU samples (fresh)","Last collected"].map(x => <th key={x} style={cell}>{t(x)}</th>)}</tr></thead>
         <tbody>{olts.map(o => {
           const router = routerFor(o.id);
           const liveCount = samples.filter(s => s.device_id === o.id && s.sample_type === "onu" && s.fresh).length;
           return <tr key={o.id}><td style={cell}><b>{o.name}</b><div style={{ color: "#667b8c" }}>{[o.vendor,o.model,o.branch_name,o.pop_name].filter(Boolean).join(" · ")}</div></td>
-            <td style={cell}>{router.name}</td><td style={cell}>{router.origin}</td><td style={cell}>{liveCount || "—"}</td><td style={cell}>{time(o.last_success_at)}{!isFresh(o.last_success_at) && <div style={{ color: "#9a5b16" }}><UiText value={"Stale / not connected"} /></div>}</td></tr>;
+            <td style={cell}>{routerLabel(router)}</td><td style={cell}>{t(router.origin)}</td><td style={cell}>{liveCount || "—"}</td><td style={cell}>{time(o.last_success_at)}{!isFresh(o.last_success_at) && <div style={{ color: "#9a5b16" }}><UiText value={"Stale / not connected"} /></div>}</td></tr>;
         })}</tbody></table></div>
     </section>
-    {olts.some(d=>d.optical_alerts===1)&&<section style={pane} aria-live="polite"><h2>Active ONU health alerts ({alerts.length})</h2>
-      {alerts.map(s=><p key={s.device_id+":"+s.item_key}>{map.get(s.device_id)?.name} · {s.pon_key} · {s.item_key} · {s.status} · {power(s.rx_power_dbm)}</p>)}
+    {olts.some(d=>d.optical_alerts===1)&&<section style={pane} aria-live="polite"><h2>{t("Active ONU health alerts (")}{alerts.length})</h2>
+      {alerts.map(s=><p key={s.device_id+":"+s.item_key}>{map.get(s.device_id)?.name} · {s.pon_key} · {s.item_key} · {s.status?t(s.status):s.status} · {power(s.rx_power_dbm)}</p>)}
     </section>}
     <Form method="get" style={{ display: "flex", flexWrap: "wrap", gap: 9 }}>
-      <UnifiedSearchBar name="q" defaultValue={q} placeholder="Search Router / OLT / PON / ONU / Status" maxLength={80} />
+      <UnifiedSearchBar name="q" defaultValue={q} placeholder={t("Search Router / OLT / PON / ONU / Status")} maxLength={80} />
     </Form>
     <section style={pane}>
       <h2 style={{ margin: "0 0 12px", fontSize: 18 }}><UiText value={"PON Status ("} />{pons.length}<UiText value={")"} /></h2>
       <div style={{ overflowX: "auto" }}><table style={{ width: "100%", minWidth: 720, borderCollapse: "collapse", fontSize: 12 }}>
-        <thead><tr style={{ background: "#e8f1f7", textAlign: "left" }}>{["OLT / Router","PON","SNMP Status","RX Power","TX Power","Source time"].map(x => <th key={x} style={cell}>{x}</th>)}</tr></thead>
+        <thead><tr style={{ background: "#e8f1f7", textAlign: "left" }}>{["OLT / Router","PON","SNMP Status","RX Power","TX Power","Source time"].map(x => <th key={x} style={cell}>{t(x)}</th>)}</tr></thead>
         <tbody>{pons.map(s => <tr key={s.device_id + ":" + s.item_key}>
-          <td style={cell}>{map.get(s.device_id)?.name}<div style={{ color: "#687b8b" }}>{routerFor(s.device_id).name}</div></td>
+          <td style={cell}>{map.get(s.device_id)?.name}<div style={{ color: "#687b8b" }}>{routerLabel(routerFor(s.device_id))}</div></td>
           <td style={cell}><b>{s.item_key}</b></td>
-          <td style={cell}><b style={{ color: !s.fresh ? "#9a6015" : s.status === "up" ? "#08764c" : "#b52a3d" }}>{s.fresh ? (s.status || "unknown") : "Stale"}</b>{!s.fresh && <div><UiText value={"Last:"} trailingSpace />{s.status || "unknown"}</div>}</td>
+          <td style={cell}><b style={{ color: !s.fresh ? "#9a6015" : s.status === "up" ? "#08764c" : "#b52a3d" }}>{t(s.fresh ? (s.status || "unknown") : "Stale")}</b>{!s.fresh && <div><UiText value={"Last:"} trailingSpace />{t(s.status || "unknown")}</div>}</td>
           <td style={cell}>{power(s.rx_power_dbm)}<PowerTrend history={history?.get(readingKey(s))} field="rx_power_dbm"/></td><td style={cell}>{power(s.tx_power_dbm)}<PowerTrend history={history?.get(readingKey(s))} field="tx_power_dbm"/></td><td style={cell}>{time(s.source_timestamp)}</td>
         </tr>)}
         {!pons.length && <tr><td colSpan={6} style={cell}><UiText value={"No verified PON readings. A vendor-specific PON status OID is required."} /></td></tr>}</tbody></table></div>
@@ -212,11 +218,11 @@ export default function OltSnmpMonitoring() {
     <section style={pane}>
       <h2 style={{ margin: "0 0 12px", fontSize: 18 }}><UiText value={"ONU Online / Offline, LOS & Optical Power ("} />{onus.length}<UiText value={")"} /></h2>
       <div style={{ overflowX: "auto" }}><table style={{ width: "100%", minWidth: 860, borderCollapse: "collapse", fontSize: 12 }}>
-        <thead><tr style={{ background: "#e8f1f7", textAlign: "left" }}>{["OLT / Router","ONU key / serial","PON","ONU Status","RX Power","TX Power","Distance","Source time"].map(x => <th key={x} style={cell}>{x}</th>)}</tr></thead>
+        <thead><tr style={{ background: "#e8f1f7", textAlign: "left" }}>{["OLT / Router","ONU key / serial","PON","ONU Status","RX Power","TX Power","Distance","Source time"].map(x => <th key={x} style={cell}>{t(x)}</th>)}</tr></thead>
         <tbody>{onus.map(s => <tr key={s.device_id + ":" + s.item_key}>
-          <td style={cell}>{map.get(s.device_id)?.name}<div style={{ color: "#687b8b" }}>{routerFor(s.device_id).name}</div></td>
+          <td style={cell}>{map.get(s.device_id)?.name}<div style={{ color: "#687b8b" }}>{routerLabel(routerFor(s.device_id))}</div></td>
           <td style={cell}><b>{s.item_key}</b></td><td style={cell}>{s.pon_key || "—"}</td>
-          <td style={cell}><b style={{ color: !s.fresh ? "#a46a18" : s.status === "online" ? "#08764c" : ["los","offline"].includes(s.status || "") ? "#b72c3d" : "#52677a" }}>{s.fresh ? (s.status || "unknown") : "Stale"}</b>{!s.fresh && <div><UiText value={"Last:"} trailingSpace />{s.status || "unknown"}</div>}</td>
+          <td style={cell}><b style={{ color: !s.fresh ? "#a46a18" : s.status === "online" ? "#08764c" : ["los","offline"].includes(s.status || "") ? "#b72c3d" : "#52677a" }}>{t(s.fresh ? (s.status || "unknown") : "Stale")}</b>{!s.fresh && <div><UiText value={"Last:"} trailingSpace />{t(s.status || "unknown")}</div>}</td>
           <td style={cell}>{power(s.rx_power_dbm)}<PowerTrend history={history?.get(readingKey(s))} field="rx_power_dbm"/></td><td style={cell}>{power(s.tx_power_dbm)}<PowerTrend history={history?.get(readingKey(s))} field="tx_power_dbm"/></td><td style={cell}>{s.distance_m===null?"—":s.distance_m+" m"}</td><td style={cell}>{time(s.source_timestamp)}</td>
         </tr>)}
         {!onus.length && <tr><td colSpan={8} style={cell}><UiText value={"No verified ONU measurements yet. Register a trusted collector and map vendor/MIB OIDs; missing readings are not interpreted as offline."} /></td></tr>}</tbody></table></div>
