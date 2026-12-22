@@ -2131,8 +2131,12 @@ export default {
       try {
         if(await requireLicensedAction(env))return;
         await runScheduledMonthlyBilling(env.DB, new Date(event.scheduledTime));
-        ctx.waitUntil(import("../src/core/noticeDispatch.server").then(m=>m.pollNotices(env))
-          .catch(()=>console.error("[SMS_SWITCH]",new Date().toISOString())));
+        const noticeEnv=env as Env & {PAYMENT_POLICY_MODE?:string;SMS_VAULT_ROOT_KEY?:string;SMS_VAULT_LIVE_ENABLED?:string};
+        if(noticeEnv.PAYMENT_POLICY_MODE==="owner_standalone" && noticeEnv.SMS_VAULT_ROOT_KEY &&
+           !smsVaultLiveLocked(noticeEnv.SMS_VAULT_LIVE_ENABLED)){
+          ctx.waitUntil(import("../src/core/noticeDispatch.server").then(m=>m.pollNotices(env))
+            .catch(()=>console.error("[SMS_SWITCH]",new Date().toISOString())));
+        }
       } catch (error) {
         ctx.waitUntil(noteOverviewFailure(env,"monthly-billing"));
         console.error("Scheduled monthly billing failed", error);

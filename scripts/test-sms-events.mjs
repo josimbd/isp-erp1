@@ -116,7 +116,21 @@ function setup(t) {
   return {s,env,tpl,setting,customer,bill,monthly,ticket}
 }
 test("worker wiring and bus isolation",async()=>{
-  assert.match(worker,/await runScheduledMonthlyBilling[^;]+;\s*ctx.waitUntil\(import\("\.\.\/src\/core\/noticeDispatch.server"\).then\(m=>m.pollNotices\(env\)\)/)
+  const begin=worker.indexOf("await runScheduledMonthlyBilling(")
+  assert.ok(begin>0)
+  const part=worker.slice(begin,worker.indexOf("} catch (error)",begin))
+  const tick=new Function("env","ctx","event","runScheduledMonthlyBilling","smsVaultLiveLocked","fixture",
+    "return "+transform("(async()=>{"+part.replace('import("../src/core/noticeDispatch.server")','fixture()')+"})()"))
+  const pending=[],seen=[]
+  const ready={PAYMENT_POLICY_MODE:tenant,SMS_VAULT_ROOT_KEY:crypto.randomUUID()}
+  for(const env of [{},{PAYMENT_POLICY_MODE:tenant},{...ready,PAYMENT_POLICY_MODE:"central_managed"},
+      {...ready,SMS_VAULT_LIVE_ENABLED:"0"},ready]){
+    await tick(env,{waitUntil:p=>pending.push(p)},{scheduledTime:Date.now()},async()=>{},smsVaultLiveLocked,
+      async()=>({pollNotices:async current=>seen.push(current)}))
+  }
+  await Promise.all(pending)
+  assert.equal(pending.length,1)
+  assert.deepEqual(seen,[ready])
   const bus=createEventBus(tenant,()=>{});let count=0
   bus.on("CLIENT_EXPIRED","SMS_SWITCH",()=>{throw Error("isolated")})
   bus.on("CLIENT_EXPIRED","MIKROTIK_API",()=>{count++})
