@@ -1,4 +1,5 @@
 import {isSmsGatewayProvider,isCustomSmsProvider,smsMessagingProvider,SMS_PENDING_NATIVE_CONTRACT,type SmsGatewayProvider,type SmsResult} from "../../../app/lib/sms"
+import {projectSmsLog} from "../../../app/lib/sms-log.server"
 import {sendSmsViaVault,type SmsVaultContext} from "../../../app/lib/sms-vault.server"
 
 /** Preserve single explicitly enabled legacy route. Multiple pre-existing
@@ -26,8 +27,8 @@ export async function submitSmsRoutes(ctx:SmsVaultContext,providers:SmsGatewayPr
    last=await sendSmsViaVault(ctx,provider,phone,message,identity)
    // Event ownership/idempotency is held by the existing queue. Supplemental
    // diagnostic storage may fail without re-submitting an accepted delivery.
-   if(last.requestPreview||last.providerHttpStatus!==undefined){
-     try{await ctx.db.prepare("INSERT INTO system_logs(level,category,message) VALUES(?,'sms-auto-diagnostic',?)").bind(last.success?"info":"warning",JSON.stringify({tenant:ctx.tenantId,provider,status:last.success?"accepted":last.skipped?"skipped_off":last.definiteRejection?"rejected":"unknown",provider_http_status:last.providerHttpStatus,provider_response_shape:last.providerResponseShape,request_preview:last.requestPreview,response_preview:last.responsePreview,failure_reason:last.error})).run()}catch{/* Never turn accepted into retryable failure. */}
+   {
+     try{const audit=await ctx.db.prepare("INSERT INTO system_logs(level,category,message) VALUES(?,'sms-auto-diagnostic',?)").bind(last.success?"info":"warning",JSON.stringify({tenant:ctx.tenantId,provider,phone:/^\d{4}$/.test(phone.slice(-4))?"***"+phone.slice(-4):undefined,status:last.success?"accepted":last.skipped?"skipped_off":last.definiteRejection?"rejected":"unknown",provider_http_status:last.providerHttpStatus,provider_response_shape:last.providerResponseShape,request_preview:last.requestPreview,response_preview:last.responsePreview,failure_reason:last.error})).run();await projectSmsLog(ctx.db,ctx.tenantId,audit.meta.last_row_id,"automatic_api")}catch{/* Never turn accepted into retryable failure. */}
    }
    if(last.success||last.skipped||!last.definiteRejection)return last
  }

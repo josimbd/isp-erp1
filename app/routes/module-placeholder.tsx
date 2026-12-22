@@ -862,10 +862,10 @@ function SmsMappedProfileEditor({customGateway,configured,profile,setProfile,t}:
  <h3>{t("Request and response mapping")}</h3><p>{t("Enter the exact provider field names. Login credentials and mapping values stay encrypted; unknown responses never count as acceptance.")}</p>
  <div className="sms-form-grid">
  {customGateway&&<><label>{t("Gateway name")}<input value={profile.name||""} placeholder={retained} onChange={e=>update("name",e.target.value)} maxLength={100}/></label><label>{t("Priority")}<input type="number" min="1" max="9999" step="1" value={profile.priority||""} placeholder={configured?retained:"100"} onChange={e=>update("priority",e.target.value)}/><small>{t("Lower number comes first; do not retry a delivery with an unknown outcome.")}</small></label></>}
- <label>{t("HTTP method")}<select value={profile.requestMethod||""} onChange={e=>update("requestMethod",e.target.value)}><option value="">{configured?retained:t("Select")}</option><option value="GET">GET</option><option value="POST_FORM">POST · Form</option><option value="POST_JSON">POST · JSON</option></select></label>
- {profile.requestMethod==="GET"&&<label className="sms-inline"><input type="checkbox" checked={profile.allowSecretQuery==="1"} onChange={e=>update("allowSecretQuery",e.target.checked?"1":"0")}/>{t("I understand GET may transmit credentials in the HTTPS query string.")}</label>}
+ <label>{t("HTTP method")}<select value={profile.requestMethod||""} onChange={e=>update("requestMethod",e.target.value)}><option value="">{configured?retained:t("Select")}</option>{customGateway&&<option value="GET">GET</option>}<option value="POST_FORM">POST · Form</option><option value="POST_JSON">POST · JSON</option></select></label>
+ {customGateway&&profile.requestMethod==="GET"&&<label className="sms-inline"><input type="checkbox" checked={profile.allowSecretQuery==="1"} onChange={e=>update("allowSecretQuery",e.target.checked?"1":"0")}/>{t("I understand GET may transmit credentials in the HTTPS query string.")}</label>}
  </div>
- {!customGateway&&<p>{t("For SMSBangladesh with username/password, add user → user and password → password; confirm the remaining exact parameter names in your provider panel. Retained legacy API key and secret can be mapped separately.")}</p>}
+ {!customGateway&&<p>{t("For SMSBangladesh, use the provider-confirmed HTTPS POST body. Map user → user and password → password; confirm the other fields in the provider panel. Retained legacy API key and secret can be mapped separately.")}</p>}
  <div className="sms-form-grid"><label>{t("Additional credential name")}<input value={credentialName} maxLength={28} onChange={e=>setCredentialName(e.target.value)} autoComplete="off"/></label><button type="button" disabled={!/^[A-Za-z][A-Za-z0-9_]{0,27}$/.test(credentialName)||credentials.includes("credential_"+credentialName)} onClick={()=>{setCredentialKeys(keys=>[...keys,"credential_"+credentialName]);setCredentialName("");}}>{t("Add credential")}</button>{credentials.map(key=><label key={key}>{key}<input type="password" autoComplete="new-password" value={profile[key]||""} placeholder={retained} onChange={e=>update(key,e.target.value)}/></label>)}</div>
  <SmsMappingField key="parameters" label="Request parameters" value={profile.parameterMap||""} onChange={value=>update("parameterMap",value)} fields={fields} t={t}/>
  <SmsMappingField key="headers" label="Request headers" value={profile.headerMap||""} onChange={value=>update("headerMap",value)} fields={fields} t={t}/>
@@ -900,6 +900,7 @@ function SmsMessagingPanel({providers:status=[],vaultAvailable=false,liveEnabled
  const [password,setPassword]=useState(""),[reauth,setReauth]=useState<"reveal"|"profile-save"|"profile-toggle"|"profile-delete"|"live-toggle"|null>(null),[revealed,setRevealed]=useState<Record<string,string>|null>(null),[toggleTarget,setToggleTarget]=useState<SmsGatewayProvider|null>(null);
  const [profile,setProfile]=useState<Record<string,string>>({}),[endpoint,setEndpoint]=useState(""),[portal,setPortal]=useState(""),[notice,setNotice]=useState(""),[busy,setBusy]=useState(false);
  const [logs,setLogs]=useState<Array<{source:string;id:number;status:string;created_at:string;provider?:string;recipient?:string;delivery_status?:string;can_refresh?:number;provider_http_status?:number;response_shape?:string;request_preview?:unknown;response_preview?:unknown;failure_reason?:string;can_retry?:boolean|number}>|null>(null),[kpi,setKpi]=useState<{today:number;monthly:number;failed:number}|null>(null);
+ const [logCoverage,setLogCoverage]=useState(true);
  const [balances,setBalances]=useState<Record<string,{amount:number;unit:string;updatedAt:string;source:string}>>({}),[balance,setBalance]=useState(""),[unit,setUnit]=useState<"BDT"|"sms">("BDT");
  const [logQuery,setLogQuery]=useState(""),[logStatus,setLogStatus]=useState(""),[logSource,setLogSource]=useState(""),[from,setFrom]=useState(""),[to,setTo]=useState("");
  const [searchTemplate,setSearchTemplate]=useState(""),[draft,setDraft]=useState<SmsLibraryTemplate|null>(null);
@@ -975,9 +976,9 @@ function SmsMessagingPanel({providers:status=[],vaultAvailable=false,liveEnabled
   try{
    const p=new URLSearchParams(filtered?{q:logQuery,status:logStatus,source:logSource,from,to}:{});
    const response=await fetch("/api/sms-logs?"+p,{credentials:"same-origin",cache:"no-store"});if(!response.ok)throw Error();
-   const result=await response.json() as {data:NonNullable<typeof logs>;kpi:NonNullable<typeof kpi>;balances:typeof balances};
-   setLogs(result.data);setKpi(result.kpi);setBalances(result.balances);
-  }catch{setNotice("Delivery logs unavailable");setKpi(null);}
+   const result=await response.json() as {data:NonNullable<typeof logs>;kpi:typeof kpi;balances:typeof balances;coverage?:{complete:boolean}};
+   setLogs(result.data);setKpi(result.kpi);setBalances(result.balances);setLogCoverage(result.coverage?.complete===true);
+  }catch{setNotice("Delivery logs unavailable");setKpi(null);setLogs(null);setBalances({});setLogCoverage(false);}
  };
  useEffect(()=>{void loadLogs();},[]);
  const perform=async(action:"reveal"|"profile-save"|"profile-toggle"|"profile-delete"|"live-toggle"|"test"|"individual"|"bulk"|"custom")=>{
@@ -1038,6 +1039,7 @@ function SmsMessagingPanel({providers:status=[],vaultAvailable=false,liveEnabled
  <article className="sms-kpi" data-tone="purple"><span>{t("Monthly Send")}</span><strong>{kpi?.monthly??"—"}</strong><small>{t("Submitted this month")}</small></article>
  <article className="sms-kpi" data-tone="red"><span>{t("Invalid Number / Failed")}</span><strong>{kpi?.failed??"—"}</strong><small>{t("Tracked failures this month")}</small></article>
  </div>
+ {!logCoverage&&<p role="status" className="sms-warning">{t("SMS log coverage incomplete; available records only.")}</p>}
  <button className="settings-rail-toggle" type="button" ref={railToggle} aria-expanded={railOpen} aria-controls="sms-settings-rail" onClick={()=>setRailOpen(open=>!open)}>{t("SMS sections")} <span aria-hidden="true">{railOpen?"▴":"▾"}</span></button>
  <div className="settings-rail-layout" data-mobile-expanded={railOpen?"true":"false"}>
  <nav id="sms-settings-rail" aria-label={t("SMS sections")} className="sms-tabs settings-rail-nav" onKeyDown={event=>{if(event.key==="Escape"&&railOpen){setRailOpen(false);railToggle.current?.focus();}}}>{tabs.map(name=><button key={name} type="button" aria-pressed={tab===name} onClick={()=>{setTab(name);if(name===tabs[3])void loadLogs(true);if(railToggle.current?.offsetWidth){setRailOpen(false);railToggle.current.focus();}}}>{t(name)}{name===tabs[1]?" ("+templates.filter(row=>row.id!=="monthly_bill").length+")":""}</button>)}</nav>

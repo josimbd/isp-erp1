@@ -27,8 +27,10 @@ REVIEWED = (
     "2026-12-20-bkash-v2-credential-controls.sql",
     "2026-12-20-payment-suite.sql",
     "2026-12-22-worker-reliability.sql",
+    "2026-12-22-sms-logs.sql",
 )
 REVIEWED_SHA256 = {
+    "2026-12-22-sms-logs.sql": "7582b5d0a324ed16745394f1eddfe6352f06ff726dd2b64618a35b7c3eea61d6",
     "2026-12-22-worker-reliability.sql": "3885174be1d0506119c6e0d164f17aef203ef9a0595dd221a71520d46a86dd7a",
     "2026-12-20-payment-suite.sql": "bb977952bbe5072c5443bd8684974baebd49cefcaca28f371cd9f780a288173e",
     "2026-12-20-bkash-tokenized-v2.sql": "e3e8b55bf70b8230c56785a93b8c66988e8f4d4e94f6667cf151f68dd3147276",

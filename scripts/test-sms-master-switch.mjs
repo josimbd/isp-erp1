@@ -186,7 +186,7 @@ console.log("PASS: Khudebarta encrypted OFF draft, explicit approved TLS binding
 const report=read("app/routes/api.sms-logs.tsx");
 const reportUnion=report.match(/const union=\x60([\s\S]*?)\x60;/)?.[1];
 assert.ok(reportUnion);
-const reportKpi=report.match(/const kpi=await env\.DB\.prepare\(\x60([\s\S]*?)\x60\)/)?.[1].replace('$'+'{union}',reportUnion);
+const reportKpi=report.match(/const kpi=await env\.DB\.prepare\(\x60([\s\S]*?)\x60\)/)?.[1].replace('$'+'{queryUnion}',reportUnion);
 assert.ok(reportKpi);
 const reportSql=new DatabaseSync(":memory:");
 reportSql.exec("CREATE TABLE system_logs(id INTEGER,category TEXT,message TEXT,created_at TEXT);CREATE TABLE invoice_notifications(id INTEGER,channel TEXT,status TEXT,detail TEXT,created_at TEXT);CREATE TABLE invoice_notification_queue(id INTEGER,channel TEXT,status TEXT,created_at TEXT);CREATE TABLE notification_outbox(id INTEGER,channel TEXT,status TEXT,support_tenant TEXT,support_stage TEXT,created_at TEXT,sent_at TEXT)");
@@ -201,6 +201,35 @@ const reportRows=reportSql.prepare("SELECT id,delivery_status,can_refresh FROM (
 assert.equal(reportRows[0].delivery_status,"failed");assert.equal(reportRows[0].can_refresh,1);
 assert.equal(reportRows[2].can_refresh,0);assert.equal(reportRows[3].can_refresh,0);
 console.log("PASS: Khudebarta accepted submissions and failed delivery counts remain separate; malformed legacy rows are safe");
+
+reportSql.exec("ALTER TABLE system_logs ADD COLUMN staff_id INTEGER;CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT,updated_at TEXT)");
+const reportDb={prepare(q){let args=[];return {bind(...v){args=v;return this},async first(){return reportSql.prepare(q).get(...args)??null},async all(){return {results:reportSql.prepare(q).all(...args)}},async run(){return {meta:reportSql.prepare(q).run(...args)}}}}};
+const reportActor={role:"admin",staffId:1};
+const reportApi=load("app/routes/api.sms-logs.tsx",{Response,require:name=>{assert.equal(name,"../lib/auth.server");return {getStaffSession:async()=>reportActor,hasPermission:()=>true}}});
+const reportRequest=()=>reportApi.loader({request:new Request("https://fixture.invalid/api/sms-logs"),context:{cloudflare:{env:{DB:reportDb,PAYMENT_POLICY_MODE:"owner_standalone"}}}});
+const projection=load("app/lib/sms-log.server.ts");
+assert.equal(await projection.projectSmsLog(reportDb,"owner_standalone",1,"manual"),false,"Missing new migration cannot throw or resubmit");
+const oldReport=await reportRequest();assert.equal(oldReport.status,200);
+const oldData=await oldReport.json();assert.equal(oldData.kpi.today,2);assert.equal(oldData.coverage.complete,false);assert.ok(oldData.coverage.unavailable_sources.includes("sms_logs"));
+const migration=read("migrations/2026-12-22-sms-logs.sql");reportSql.exec(migration);reportSql.exec(migration);
+assert.equal(await projection.projectSmsLog(reportDb,"owner_standalone",1,"manual"),true);
+await projection.projectSmsLog(reportDb,"owner_standalone",1,"manual");
+assert.equal(reportSql.prepare("SELECT COUNT(*) n FROM sms_logs").get().n,1);
+for(const index of ["sms_logs_tenant_created_idx","sms_logs_provider_idx","sms_logs_recipient_idx","sms_logs_status_idx"])assert.ok(reportSql.prepare("SELECT name FROM sqlite_master WHERE name=?").get(index));
+const current=await (await reportRequest()).json();assert.equal(current.coverage.complete,true);assert.equal(current.kpi.today,2);assert.equal(current.data.filter(r=>r.source==="manual"&&r.id===1).length,1);
+reportSql.prepare("INSERT INTO system_logs VALUES(?,'sms-auto-diagnostic',?,datetime('now'),NULL)").run(5,JSON.stringify({tenant:"owner_standalone",provider:"fixture_gateway",phone:"***0000",status:"accepted",request_preview:"fixture diagnostic",response_preview:"response fixture",retry_envelope:"opaque fixture"}));
+assert.equal(await projection.projectSmsLog(reportDb,"owner_standalone",5,"automatic_api"),true);
+const projected=reportSql.prepare("SELECT * FROM sms_logs WHERE source_system_log_id=5").get();assert.equal(projected.recipient,"***0000");assert.equal(projected.counted,0);assert.doesNotMatch(JSON.stringify(projected),/opaque fixture|fixture diagnostic|response fixture/);
+assert.equal(await projection.projectSmsLog(reportDb,"other",5,"automatic_api"),false);
+reportSql.prepare("INSERT INTO sms_logs VALUES('other',5,'automatic_api','other_gateway',NULL,'accepted',NULL,NULL,0,datetime('now'))").run();
+const fullBody=await (await reportRequest()).json();assert.equal(fullBody.data.filter(r=>r.id===5).length,1);assert.equal(fullBody.data.find(r=>r.id===5).provider,"fixture_gateway");assert.equal(fullBody.kpi.today,2);
+reportSql.exec("ALTER TABLE notification_outbox DROP COLUMN support_stage");
+const partial=await (await reportRequest()).json();assert.equal(partial.success,true);assert.equal(partial.kpi,null);assert.ok(partial.coverage.unavailable_sources.includes("outbox"));assert.ok(partial.data.length>=4);
+reportSql.exec("DROP TABLE system_logs");
+const recovered=await (await reportRequest()).json();assert.equal(recovered.success,true);assert.equal(recovered.kpi,null);assert.ok(recovered.data.some(r=>r.source==="automatic_api"&&r.id===5));assert.ok(!recovered.data.some(r=>r.can_retry||r.provider==="other_gateway"));
+reportActor.role="staff";assert.equal((await reportRequest()).status,403);
+console.log("PASS: actual SMS log loader fallback, additive migration re-run, tenant-isolated projection, duplicate exclusion, masked data and unavailable KPI");
+
 
 const pendingProvider="sms_bangladesh",bulk24Provider="bulk24_sms_bd";
 await khudeVault.updateSmsGatewayCredentials(khudeCtx,pendingProvider,{apiKey:"fixture-user",apiSecret:"fixture-password",smsType:"non_masking"},"",1);
@@ -244,14 +273,8 @@ await khudeVault.setSmsGatewayEnabled(khudeCtx,pendingProvider,false,1);
 assert.equal((await khudeVault.sendSmsViaVault(khudeCtx,pendingProvider,"01700000000","fixture")).skipped,true);
 assert.equal(khudeCalls.length,callsAfterSubmit);
 await assert.rejects(khudeVault.updateSmsGatewayCredentials(khudeCtx,pendingProvider,{...mapFields,requestMethod:"GET"},"",1),/Invalid SMSBangladesh parameter mapping/);
-await khudeVault.updateSmsGatewayCredentials(khudeCtx,pendingProvider,{requestMethod:"GET",allowSecretQuery:"1"},"",1);
-await khudeVault.setSmsGatewayEnabled(khudeCtx,pendingProvider,true,1);
-providerResponse={success:1,response_code:100};
-assert.equal((await khudeVault.sendSmsViaVault(khudeCtx,pendingProvider,"01700000000","fixture")).success,true);
-assert.equal(khudeCalls.at(-1).init.method,"GET");
-assert.equal(new URL(khudeCalls.at(-1).url).searchParams.get("user"),mapFields.user);
-assert.equal(khudeCalls.at(-1).init.redirect,"error");
-assert.equal(khudeCalls.at(-1).init.cache,"no-store");
+await assert.rejects(khudeVault.updateSmsGatewayCredentials(khudeCtx,pendingProvider,{requestMethod:"GET",allowSecretQuery:"1"},"",1),/Invalid SMSBangladesh parameter mapping/);
+assert.equal(khudeCalls.length,callsAfterSubmit);
 await khudeVault.updateSmsGatewayCredentials(khudeCtx,pendingProvider,{requestMethod:"POST_JSON"},"",1);
 assert.equal(await khudeVault.smsGatewayEnabled(khudeCtx,pendingProvider),false,"Mapping edits atomically return gateway OFF");
 await khudeVault.setSmsGatewayEnabled(khudeCtx,pendingProvider,true,1);
@@ -269,6 +292,9 @@ const parsedAlias={requestMethod:"POST_JSON",parameterMap:'{"username":"user","a
 const aliasRequest=mapped.buildMappedSmsRequest(new URL("https://gateway.example.com/send"),parsedAlias,"8801700000000","fixture");
 assert.deepEqual(JSON.parse(aliasRequest.init.body),{username:"fixture",api_key:"fixture-api",recipient:"8801700000000",text:"fixture"});
 assert.equal(aliasRequest.init.headers.get("X-Custom-Auth"),"fixture-secret");
+assert.throws(()=>mapped.buildMappedSmsRequest(new URL("https://gateway.example.com/send"),{...parsedAlias,requestMethod:"GET"},"0","fixture"),/acknowledgement/);
+const customGet=mapped.buildMappedSmsRequest(new URL("https://gateway.example.com/send"),{...parsedAlias,requestMethod:"GET",allowSecretQuery:"1"},"0","fixture");
+assert.equal(customGet.init.method,"GET");assert.equal(customGet.url.searchParams.get("username"),"fixture");assert.equal(customGet.init.redirect,"error");assert.equal(customGet.init.cache,"no-store");
 assert.throws(()=>mapped.buildMappedSmsRequest(new URL("http://gateway.example.com/send"),parsedAlias,"0","fixture"),/Invalid approved SMS endpoint/);
 assert.throws(()=>mapped.buildMappedSmsRequest(new URL("https://127.0.0.1/send"),parsedAlias,"0","fixture"),/Invalid approved SMS endpoint/);
 assert.throws(()=>mapped.buildMappedSmsRequest(new URL("https://gateway.example.com/send"),{...parsedAlias,headerMap:'{"Host":"user"}'},"0","fixture"),/Invalid SMS header mapping/);
@@ -278,7 +304,7 @@ assert.equal(mapped.classifyMappedSmsResponse({...parsedAlias,acceptanceRule:'{"
 assert.throws(()=>mapped.buildMappedSmsRequest(new URL("https://gateway.example.com/balance"),parsedAlias,"","",undefined,{balance:true}),/Required or forbidden SMS mapping/);
 const balance=mapped.buildMappedSmsRequest(new URL("https://gateway.example.com/balance"),{...parsedAlias,parameterMap:'{"username":"user"}'},"","",undefined,{balance:true});
 assert.deepEqual(JSON.parse(balance.init.body),{username:"fixture"});
-console.log("PASS: mapped SMSBangladesh manual opt-in, exact user/password aliases, POST form/JSON and acknowledged HTTPS GET, global OFF and destination safety, explicit/unknown response classification, encrypted-only storage, shared custom-header and non-sending balance mapping");
+console.log("PASS: mapped SMSBangladesh manual opt-in, exact user/password aliases, POST form/JSON and SMSBangladesh GET credential rejection, global OFF and destination safety, explicit/unknown response classification, encrypted-only storage, shared custom-header and non-sending balance mapping");
 
 const initialCalls=khudeCalls.length;
 await khudeVault.updateSmsGatewayCredentials(khudeCtx,bulk24Provider,{accountSid:"fixture-id",apiKey:"fixture-key",smsType:"non_masking"},"",1);

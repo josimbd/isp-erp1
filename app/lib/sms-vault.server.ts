@@ -187,7 +187,7 @@ const BULK24_NATIVE="bulk24_post";
 const CATALOG_RELAY="catalog_relay";
 const MAPPED_HTTP="mapped_http";
 function mappedBangladeshReady(ctx:SmsVaultContext,c:SmsGatewayCredentials){
-  if(c.transport!==MAPPED_HTTP)return false;
+  if(c.transport!==MAPPED_HTTP||!["POST_FORM","POST_JSON"].includes(c.requestMethod))return false;
   try {
     const endpoint=approvedSmsEndpoint(ctx,"sms_bangladesh");
     if(endpoint.href!==c.approvedEndpoint||endpoint.href!==SMS_OFFICIAL_ENDPOINTS.sms_bangladesh)return false;

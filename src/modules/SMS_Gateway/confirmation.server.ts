@@ -16,11 +16,8 @@ export async function confirmPayment(env:Context, tenant:string, event:Events["B
   const template=(await readSmsTemplateLibrary(db)).find(t=>t.id==="payment_confirmation" && t.enabled)
   if (!template) return
   // Only an explicitly enabled vault profile qualifies for automatic delivery.
-  const providers=await activeSmsRoutes(db,tenant)
-  if(!providers.length||!env.SMS_VAULT_ROOT_KEY)throw new DeliveryIssue("failed")
-  const approvedEndpoints=JSON.parse(env.SMS_APPROVED_ENDPOINTS_JSON || "{}")
   const recipient=await db.prepare(
-    "SELECT c.name,c.client_code,coalesce(nullif(c.phone,''),c.mobile_number) phone,p.amount,"+
+    "SELECT c.name,c.client_code,coalesce(nullif(c.phone,''),c.mobile_number) phone,p.amount+coalesce(p.advance_amount,0) AS amount,"+
     "(SELECT json_extract(r.config_json,'$.branding.companyName') FROM erp_ui_revisions r "+
     "JOIN erp_ui_publication u ON u.revision_id=r.id WHERE u.singleton=1) company, "+
     "(SELECT coalesce(sum(max(0,j.amount-coalesce((SELECT sum(x.amount+coalesce(x.discount_amount,0)) "+
@@ -28,11 +25,14 @@ export async function confirmPayment(env:Context, tenant:string, event:Events["B
     "FROM invoices j WHERE j.customer_id=c.id AND j.archived_at IS NULL AND j.status IN ('unpaid','overdue','partial')) due "+
     "FROM customers c JOIN customer_notification_consent n ON n.customer_id=c.id "+
     "JOIN payments p ON p.customer_id=c.id JOIN invoices i ON i.id=p.invoice_id AND i.customer_id=c.id "+
-    "WHERE c.id=? AND p.id=? AND i.id=? AND p.payment_status='completed' AND i.status='paid' "+
+    "WHERE c.id=? AND p.id=? AND i.id=? AND p.payment_status='completed' AND i.status IN ('paid','partial') "+
     "AND n.sms_opt_in=1 AND n.opted_out_at IS NULL AND c.archived_at IS NULL AND i.archived_at IS NULL "+
     "AND lower(coalesce(c.billing_status,''))<>'left'"
   ).bind(event.customerId,event.paymentId,event.invoiceId).first<Recipient>()
   if (!recipient) return
+  const providers=await activeSmsRoutes(db,tenant)
+  if(!providers.length||!env.SMS_VAULT_ROOT_KEY)throw new DeliveryIssue("failed")
+  const approvedEndpoints=JSON.parse(env.SMS_APPROVED_ENDPOINTS_JSON || "{}")
   const phone=String(recipient.phone||"").replace(/[()\s+-]/g,"")
   if (!/^(?:88)?01[3-9]\d{8}$/.test(phone)) throw new DeliveryIssue("failed")
   const body=template[template.language].replace(/\{\{?\s*([a-zA-Z][a-zA-Z0-9_]*)\s*\}\}?/g,"{{$1}}")

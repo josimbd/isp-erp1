@@ -201,7 +201,7 @@ export const SMS_PROVIDER_HINTS:Readonly<Partial<Record<SmsGatewayProvider,strin
 };
 /** Provider-specific readiness, not a permanent activation policy. No invented success schemas or secret-bearing GET URLs. */
 export const SMS_PENDING_NATIVE_CONTRACT:Readonly<Partial<Record<SmsGatewayProvider,string>>>={
- sms_bangladesh:"Legacy OFF draft: configure the exact HTTP method and parameter/response mapping to enable; GET query credentials require acknowledgement."
+ sms_bangladesh:"Configure the provider-confirmed HTTPS POST body and parameter/response mapping to enable. SMSBangladesh credentials must not be sent in a URL."
 };
 /** Official public provider sites/portals. Generic QR/SIM/custom gateways
  * have no universal portal: the operator can save its own HTTPS link. */

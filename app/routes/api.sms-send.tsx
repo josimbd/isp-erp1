@@ -5,6 +5,7 @@ import { listActionGranted, listForStaff, readListLayout } from "../lib/list-lay
 import { mergeTable, tableSettings } from "../lib/ui-table.server";
 import { isSmsGatewayProvider, isCustomSmsProvider, getSmsConfig, isSmsModuleEnabled, SMS_VAULT_LIVE_SETTING, smsManualLiveAllowed, smsVaultLiveAllowed, smsVaultLiveLocked, sendSms, renderSmsTemplate, smsCatalogRelay, SMS_GATEWAY_PRESETS, SMS_PENDING_NATIVE_CONTRACT, SMS_SERVICE_LABELS, type SmsService, readSmsTemplateLibrary, smsTemplateKey, type SmsGatewayProvider, type SmsLibraryTemplate } from "../lib/sms";
 import { sealSmsRetry, openSmsRetry, retireCustomSmsGateway, revealSmsGatewayCredentials, sendSmsViaVault, smsGatewayConfigured, smsGatewayEnabled, setSmsGatewayEnabled, updateSmsGatewayCredentials, refreshSmsGatewayBalance, checkKhudebartaDelivery, probeBulk24Gateway, saveSmsGatewayPortal, setSmsGatewayService, smsGatewayServiceEnabled, type SmsVaultContext } from "../lib/sms-vault.server";
+import {projectSmsLog} from "../lib/sms-log.server";
 import {retentionAccess,retentionPreview} from "../lib/customer-retention.server";
 
 async function retryEnvelope(selected:SelectedVault|undefined,outcome:import("../lib/sms").SmsResult,requestId:string,phone:string,message:string){
@@ -279,6 +280,7 @@ async function suiteAction(input:ActionFunctionArgs,body:Record<string,unknown>,
     const outcome=await sendSmsViaVault(selected.ctx,selected.provider,phone,message,body.request_id);
     const status=outcome.success?"accepted":outcome.skipped?"skipped_off":outcome.definiteRejection?"rejected":"unknown";
     await env.DB.prepare("UPDATE system_logs SET level=?,message=? WHERE id=? AND staff_id=?").bind(outcome.success?"info":"warning",JSON.stringify({...audit,status,...diagnosticFields(outcome),provider_http_status:outcome.providerHttpStatus,provider_response_shape:outcome.providerResponseShape}),claim.meta.last_row_id,actor.staffId).run();
+    await projectSmsLog(env.DB,selected.ctx.tenantId,claim.meta.last_row_id,"manual");
     return json({success:outcome.success,status,error:outcome.success?undefined:"Retry not confirmed; inspect log."},outcome.success?200:502);
   }
   if(mode==="scheduled"){
@@ -328,6 +330,7 @@ async function suiteAction(input:ActionFunctionArgs,body:Record<string,unknown>,
       const outcome=await sendSmsViaVault(selected.ctx,selected.provider,phone,message,requestId);
       const status=outcome.success?"accepted":outcome.skipped?"skipped_off":/^(?:Gateway HTTP 4\d\d|Gateway rejected message)$/.test(outcome.error||"")?"rejected":"unknown";
       await env.DB.prepare("UPDATE system_logs SET level=?,message=? WHERE id=? AND staff_id=?").bind(outcome.success?"info":"warning",JSON.stringify({...audit,status,...diagnosticFields(outcome),...(await retryEnvelope(selected,outcome,requestId,phone,message)),...(outcome.providerMessageId&&outcome.providerProfileId?{provider_message_id:outcome.providerMessageId,provider_profile_id:outcome.providerProfileId}:{}),...(outcome.providerHttpStatus!==undefined?{provider_http_status:outcome.providerHttpStatus,provider_response_shape:outcome.providerResponseShape}:{})}),claim.meta.last_row_id,actor.staffId).run();
+      await projectSmsLog(env.DB,selected.ctx.tenantId,claim.meta.last_row_id,"manual");
       results.push({status,success:outcome.success});
     }
     return json({success:results.length===numbers.length&&results.every(r=>r.success),results,unattempted:numbers.length-results.length});
@@ -413,6 +416,8 @@ async function sendIndividual(input:ActionFunctionArgs,body:Record<string,unknow
     const outcome:import("../lib/sms").SmsResult=!consentCurrent?{success:false,skipped:true,error:"Retention consent or access changed"}:selected?await sendSmsViaVault(selected.ctx,selected.provider,a.phone,message,requestId):await sendSms(a.db,a.phone,message,requestId,a.manualPolicy),status=outcome.success?"accepted":outcome.skipped?"skipped_off":/^(?:(?:Gateway )?HTTP 4\d\d|Gateway rejected message)$/.test(outcome.error||"")?"rejected":"unknown";
     await a.db.prepare("UPDATE system_logs SET level=?,message=? WHERE id=? AND staff_id=? AND entity_id=?")
       .bind(outcome.success?"info":"warning",JSON.stringify({...audit,status,...diagnosticFields(outcome),...(!retention?await retryEnvelope(selected,outcome,requestId,a.phone,message):{}),...(outcome.providerMessageId&&outcome.providerProfileId?{provider_message_id:outcome.providerMessageId,provider_profile_id:outcome.providerProfileId}:{}),...(outcome.providerHttpStatus!==undefined?{provider_http_status:outcome.providerHttpStatus,provider_response_shape:outcome.providerResponseShape}:{})}),claim.meta.last_row_id,a.actor.staffId,id).run();
+    const auditEnv=input.context.cloudflare.env as SmsSuiteEnv;
+    if(auditEnv.PAYMENT_POLICY_MODE==="owner_standalone"&&!auditEnv.PAYMENT_POLICY_TENANT_ID&&!auditEnv.PAYMENT_POLICY_DB)await projectSmsLog(a.db,auditEnv.PAYMENT_POLICY_MODE,claim.meta.last_row_id,"manual");
     return json({success:outcome.success,customer_id:id,status,message:outcome.success?"Message submitted to the SMS gateway.":undefined,error:outcome.success?undefined:outcome.skipped?"SMS module is disabled.":"Delivery could not be confirmed. Check the gateway before sending again."},outcome.success?200:outcome.skipped?403:502);
   }catch(error){if(error instanceof Response)return error;throw error;}
 }
