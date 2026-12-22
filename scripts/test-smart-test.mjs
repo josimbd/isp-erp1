@@ -5,10 +5,13 @@ for(const [p,g] of [
  ["app/styles/main.css","ui"], ["app/lib/sidebar-menu.ts","ui"], ["src/config/sidebarMenuConfig.ts","ui"],
  ["app/routes/billing.tsx","Billing"],["app/routes/api.sms-send.tsx","SMS_Gateway"],
  ["src/modules/MikroTik_API/sample.ts","MikroTik_API"],["app/routes/network-olt-dashboard.tsx","OLT_SNMP"],
- ["src/modules/Attendance/entry.ts","Attendance"],["app/lib/auth.server.ts","Auth"]
+ ["src/modules/Attendance/entry.ts","Attendance"],["app/lib/auth.server.ts","Auth"],
+ ["app/routes/bandwidth-buy.tsx","Bandwidth"], ["app/lib/bandwidth-sale.server.ts","Bandwidth"],
+ ["app/styles/bandwidth-sale.css","Bandwidth"], ["scripts/test-bandwidth-money.mjs","Bandwidth"]
 ])assert.deepEqual(select([p]),{heavy:false,groups:[g]},p)
 for(const p of ["package.json","package-lock.json","src/core/eventBus.ts","migrations/001.sql","db/migrations/up.ts","app/routes.ts"])
   assert.equal(select([p]).heavy,true,p)
+assert.ok(select(["migrations/2026-12-22-bandwidth-buy.sql"]).groups.includes("Bandwidth"))
 assert.equal(plan({},"push","refs/heads/main",()=>assert.fail()).heavy,true)
 assert.throws(()=>plan({before:"--help"},"push","refs/heads/new",()=>assert.fail()),/Missing trusted base/)
 const sha="a".repeat(40)
