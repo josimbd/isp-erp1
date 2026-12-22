@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import {readFileSync} from "node:fs"
 import {test} from "node:test"
+import {execFileSync} from "node:child_process"
 import {advisory,cloudflareUnavailable,workerSignal} from "./preflight-policy.mjs"
 import {checkTypes,finishTypegen} from "./preflight-worker-types.mjs"
 
@@ -41,4 +42,13 @@ test("local generation and subsequent validation still block, even after a warni
   assert.deepEqual(calls,[workerSignal,"generate","verify"])
   await assert.rejects(finishTypegen(offline,true,()=>{throw Error("compiler")},verify,warn),/compiler/)
   await assert.rejects(finishTypegen(offline,true,generate,()=>checkTypes("interface Env {}"),warn),/Missing Worker/)
+})
+
+test("isolated preflight uses the same file-based graph entrypoint from ERP root",()=>{
+  const gate=readFileSync("scripts/preflight.js","utf8")
+  assert.match(gate,/await import\("\.\/preflight-architecture\.mjs"\)/)
+  assert.ok(gate.includes('step("module isolation",process.execPath,["scripts/preflight-architecture.mjs"],true)'))
+  const output=execFileSync(process.execPath,["scripts/preflight-architecture.mjs"],{encoding:"utf8"})
+  assert.match(output,/PASS orphan guard/)
+  assert.match(output,/PASS import resolution and reviewed module boundaries/)
 })

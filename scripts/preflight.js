@@ -36,14 +36,6 @@ if(ci){
 const sha=tracked?git("rev-parse","HEAD").trim():null;
 // The short path checks the current checkout. The original isolated matrix still runs
 // via npm run preflight, --offline and the main/core workflow.
-async function architecture() {
- const {imports,checkBoundaries}=await import("./module-boundaries.mjs");
- const graph=imports();
- checkBoundaries(graph);
- const {checkOrphans}=await import("./dead-code.mjs");
- checkOrphans(graph);
- console.log("PASS import resolution and reviewed module boundaries",graph.links.size);
-}
 if(fast){
  const pkg=json("package.json");
  assert.equal(pkg.scripts.prebuild,"node scripts/preflight.js && node scripts/copy-ocr-assets.mjs && npm run test:payment-logo");
@@ -59,7 +51,7 @@ if(fast){
   console.error((fixture.stdout+fixture.stderr).slice(-3000).replaceAll("::","∶∶"));
   throw Error("Fixture preflight failed");
  }
- await architecture();
+ await import("./preflight-architecture.mjs");
  const {check}=await import("./preflight-contracts.mjs");
  check();
  console.log("PASS fast preflight. Full matrix and build are separate gates.");
@@ -139,7 +131,7 @@ try{
   assert.equal(typeof vm.SourceTextModule,'function');assert.equal(typeof vm.SyntheticModule,'function');
   assert.equal(ts.version,JSON.parse(fs.readFileSync('package-lock.json')).packages['node_modules/typescript'].version);
  `],true);
- step("module isolation",process.execPath,["--input-type=module","-e","await ("+architecture.toString()+")()"],true);
+ step("module isolation",process.execPath,["scripts/preflight-architecture.mjs"],true);
  step("schema, bindings and imports",process.execPath,["--input-type=module","-e","import {check} from './scripts/preflight-contracts.mjs';check()"],true);
  const matrix=json(path.join(temp,"scripts/preflight-tests.json"));
  const tests=Object.values(matrix).flat();
