@@ -52,6 +52,8 @@ e3e8b55bf70b8230c56785a93b8c66988e8f4d4e94f6667cf151f68dd3147276 2026-12-20-bkas
 4003806b7ec7336e624be3fb0c1008bd146f5152ceec6b6177ca433ab7000b29 2026-12-20-bkash-v2-credential-controls.sql
 bb977952bbe5072c5443bd8684974baebd49cefcaca28f371cd9f780a288173e 2026-12-20-payment-suite.sql
 3885174be1d0506119c6e0d164f17aef203ef9a0595dd221a71520d46a86dd7a 2026-12-22-worker-reliability.sql
+246ae97c375bd5bb96d397a92e69c7c56a2b37d670183823e92fa94ff970959d 2026-12-22-client-request-workflow.sql
+d6804c9b34c37f0e79af79885f7038987c8c65e0b27a4acf946b9373ea9a68bb 2026-12-22-left-client-recovery-workflow.sql
 REVIEWED_SQL
 }
 stage="verifying reviewed migration digests"
@@ -152,7 +154,8 @@ for file in scripts/collector-release-plan.py scripts/mikrotik/collector-vault.p
   migrations/2026-12-03-vpn-node-registry.sql migrations/2026-12-03-vpn-node-authorities.sql migrations/2026-12-10-router-verification-clock.sql migrations/2026-12-06-unified-configuration.sql \
   migrations/2026-12-12-commercial-licenses.sql migrations/0102_zero_code_master_studio.sql \
   migrations/2026-12-13-zero-code-page-inspector.sql migrations/2026-12-20-bkash-tokenized-v2.sql migrations/2026-12-20-bkash-v2-credential-controls.sql migrations/2026-12-20-payment-suite.sql \
-  migrations/2026-12-22-worker-reliability.sql; do
+  migrations/2026-12-22-worker-reliability.sql migrations/2026-12-22-client-request-workflow.sql \
+  migrations/2026-12-22-left-client-recovery-workflow.sql; do
   install -d -m 0755 "$bundle" "$bundle/scripts" "$bundle/$(dirname "$file")"
   git -c safe.directory="$repo" -C "$repo" cat-file blob "$sha:$file" > "$bundle/$file.new"
   chmod 0644 "$bundle/$file.new"

@@ -709,7 +709,7 @@ class ReviewedMigrationTests(unittest.TestCase):
                "2026-12-12-commercial-licenses.sql",
                "0102_zero_code_master_studio.sql","2026-12-13-zero-code-page-inspector.sql",
                "2026-12-20-bkash-tokenized-v2.sql","2026-12-20-bkash-v2-credential-controls.sql","2026-12-20-payment-suite.sql",
-               "2026-12-22-worker-reliability.sql")
+               "2026-12-22-worker-reliability.sql","2026-12-22-client-request-workflow.sql","2026-12-22-left-client-recovery-workflow.sql")
     TOOLS=("scripts/collector-release-plan.py","scripts/mikrotik/collector-vault.py",
            "scripts/oracle-deploy/migrate.py")
     DATABASE="11111111-1111-1111-1111-111111111111"
@@ -748,6 +748,9 @@ class ReviewedMigrationTests(unittest.TestCase):
             CREATE TABLE staff(id INTEGER PRIMARY KEY);
             CREATE TABLE pops(id INTEGER PRIMARY KEY);
             CREATE TABLE customers(id INTEGER PRIMARY KEY,district TEXT,upazila TEXT);
+            CREATE TABLE branches(id INTEGER PRIMARY KEY);
+            CREATE TABLE customer_requests(id INTEGER PRIMARY KEY,request_number TEXT,status TEXT);
+            CREATE TABLE customer_left_history(id INTEGER PRIMARY KEY,customer_id INTEGER,recovery_status TEXT);
             CREATE TABLE invoices(id INTEGER PRIMARY KEY);
             CREATE TABLE payment_merchant_accounts(id INTEGER PRIMARY KEY);
             CREATE TABLE packages(id INTEGER PRIMARY KEY);
@@ -805,6 +808,8 @@ class ReviewedMigrationTests(unittest.TestCase):
         self.assertTrue(any("mikrotik_agent_command_metadata" in sql for sql in self.reads))
         self.assertTrue(any("vpn_node_host_reports" in sql for sql in self.reads))
         self.assertTrue(any("commercial_licenses LIMIT 0" in sql for sql in self.reads))
+        self.assertTrue(any("customer_request_workflow LIMIT 0" in sql for sql in self.reads))
+        self.assertTrue(any("customer_left_workflow_events LIMIT 0" in sql for sql in self.reads))
         self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(),[])
 
     def test_master_secrets_required_before_migration_and_publish(self):
@@ -854,6 +859,19 @@ class ReviewedMigrationTests(unittest.TestCase):
         self.db.execute("INSERT INTO d1_migrations(name) VALUES(?)",(name,))
         with self.assertRaisesRegex(sqlite3.OperationalError,"no such table: commercial_licenses"):
             self.invoke()
+
+    def test_client_workflow_ledger_requires_physical_tables(self):
+        self.apply(self.ADDITIONS)
+        for name,table in (("2026-12-22-client-request-workflow.sql","customer_request_workflow"),("2026-12-22-left-client-recovery-workflow.sql","customer_left_workflow_events")):
+            with self.subTest(name=name):
+                self.db.execute("SAVEPOINT missing")
+                try:
+                    self.db.execute("DROP TABLE "+table)
+                    with self.assertRaisesRegex(sqlite3.OperationalError,"no such table: "+table):
+                        self.invoke()
+                finally:
+                    self.db.execute("ROLLBACK TO missing")
+                    self.db.execute("RELEASE missing")
 
     def test_unreviewed_pending_sql_is_not_admitted(self):
         (self.repo/"migrations/2099-01-01-unreviewed.sql").write_text("CREATE TABLE outside_review(id INTEGER);\n")
