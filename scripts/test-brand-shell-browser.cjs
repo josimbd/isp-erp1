@@ -30,6 +30,33 @@ async function checkShellShade(page,theme,label,primary="#0088CC"){
  }
 }
 
+// The flat navigation keeps accessible headings and controls but removes their
+// separator lines and decorative footer. Check actual rendered geometry.
+async function checkFlatRail(page,width) {
+ const metrics=await page.locator(".j-sidebar").evaluate(side=>{
+  const nav=side.querySelector(".j-nav"),visible=el=>el.getBoundingClientRect().height>0;
+  return {
+   groups:[...nav.querySelectorAll(".j-nav-group")].map(el=>parseFloat(getComputedStyle(el).marginBlockEnd)),
+   captions:[...nav.querySelectorAll(".j-nav-label")].map(el=>({text:el.textContent.trim(),height:el.getBoundingClientRect().height})),
+   guides:[...nav.querySelectorAll(".j-subnav")].map(el=>parseFloat(getComputedStyle(el).borderInlineStartWidth)),
+   rows:[...nav.querySelectorAll("a,summary")].filter(visible).map(el=>el.getBoundingClientRect().height),
+   footer:getComputedStyle(side.querySelector(".j-side-foot")).display
+  };
+ });
+ assert.ok(metrics.groups.length&&metrics.groups.every(g=>g===0),"Groups have no decorative vertical gaps");
+ assert.ok(metrics.captions.length&&metrics.captions.every(c=>c.text&&c.height<=1),"Section captions remain in markup without consuming menu space");
+ assert.ok(metrics.guides.length&&metrics.guides.every(g=>g===0),"Submenu guide lines are absent");
+ assert.equal(metrics.footer,"none","Decorative footer is hidden");
+ assert.ok(metrics.rows.length&&metrics.rows.every(h=>h>=((width<1101)?43:37)),"Menu rows remain usable");
+ if(width>=1101)assert.ok(metrics.rows.some(h=>h<=40),"Desktop rail has compact single-line rows");
+ const current=page.locator('.j-sidebar .j-nav a[aria-current="page"]:visible').first();
+ if(await current.count()){
+  await current.focus();await page.keyboard.press("Tab");await page.keyboard.press("Shift+Tab");
+  const focus=await current.evaluate(el=>({focused:document.activeElement===el,visible:el.matches(":focus-visible"),outline:getComputedStyle(el).outlineStyle}));
+  assert.ok(focus.focused&&focus.visible&&focus.outline!=="none","Selected navigation link retains keyboard focus outline");
+ }
+}
+
 // Check real text bounds, not only the CSS grid definition. A restored source
 // column used to create an implicit second row while the other slots looked OK.
 async function checkDesktopLedger(table, expected, label){
@@ -341,9 +368,10 @@ async function checkLedgerSources(page,table,start,expected,view){
       const css=getComputedStyle(el);
       await Promise.allSettled(el.getAnimations().filter(a=>a instanceof CSSTransition).map(a=>a.finished));
       return {paper:css.backgroundColor,ink:css.color,image:css.backgroundImage,shadow:css.boxShadow};});
-     assert.equal(seen.paper,expected.active);assert.equal(seen.ink,expected.ink);assert.equal(seen.image,"none");assert.match(seen.shadow,/inset/);
+     assert.equal(seen.paper,expected.active);assert.equal(seen.ink,expected.ink);assert.equal(seen.image,"none");assert.equal(seen.shadow,"none","Selection uses fill without a decorative inset stripe");
     }
     await checkActive("#0088CC");
+     if(width>=1101)await checkFlatRail(page,width);
     const original=await page.locator(".j-shell").evaluate(s=>{
      const style=s.getAttribute("style");
      s.style.setProperty("--color-primary","#117733");s.style.setProperty("--color-accent","#aa3300");
@@ -491,6 +519,7 @@ async function checkLedgerSources(page,table,start,expected,view){
    const drawer=page.locator(".j-sidebar.j-sidebar-open");
    await drawer.waitFor();
    await checkShellShade(page,theme,view+" open drawer "+width);
+    await checkFlatRail(page,width);
    const geometry=await drawer.evaluate(el=>{
     const b=el.querySelector(".j-brand").getBoundingClientRect(),nav=el.querySelector(".j-nav"),n=nav.getBoundingClientRect(),foot=el.querySelector(".j-mobile-logout").getBoundingClientRect();
     const links=Array.from(nav.querySelectorAll("a,summary")).filter(x=>x.getClientRects().length>0).map(x=>({height:x.getBoundingClientRect().height,scroll:x.scrollWidth,client:x.clientWidth}));
