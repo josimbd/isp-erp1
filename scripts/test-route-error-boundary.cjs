@@ -1095,6 +1095,15 @@ void (async () => {
       require(name){
         if(name==='react'||name==='react/jsx-runtime')return require(name);
         if(name==='react-router')return {redirect:location=>new Response(null,{status:302,headers:{Location:location}})};
+        if(name==='../../src/core/eventBus'&&path==='network-olt-snmp-monitoring'){
+          const source=fs.readFileSync('src/core/eventBus.ts','utf8');
+          const api={};
+          vm.runInNewContext(ts.transpileModule(source,{
+            compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022},
+          }).outputText,{exports:api});
+          assert.equal(typeof api.liveState,'function');
+          return api;
+        }
         if(['../components/UiText','../components/RouterTopologyPanel','../lib/network-vendor','../lib/use-ui-language','../lib/ecom-olt-policy'].includes(name))return {};
         if(name==='../lib/auth.server')return {
           async getStaffSession(_env,_request,touch,options){
@@ -1134,7 +1143,7 @@ void (async () => {
     assert.equal(reads,0);
     session.permissions=[allowed];
     if(path==='network-olt-router-discovery')await assert.rejects(load(),error=>error===stop);
-    else assert.equal((await load()).olts.length,0);
+    else {const data=await load();assert.equal(data.olts.length,0);assert.equal(data.viewer,session.staffId);}
     assert.equal(reads,1);
   }
   console.log('PASS OLT discovery and SNMP monitoring: retryable session outage, real expiry, RBAC and scoped inventory entry.');

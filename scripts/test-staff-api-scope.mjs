@@ -529,6 +529,23 @@ principal=actor(100,'manager',['customers.view']);
 assert.equal((await smsApi.action(args('/api/sms-send','POST',message()))).status,403);
 composer=await (await smsApi.loader(args('/api/sms-send?customer_id=1'))).json();assert.equal(composer.can_send,false);assert.equal(composer.phone,'8801700000001');
 principal=actor();
+// Provider omission cannot override a trusted deployment veto or an explicit Live OFF.
+for (const config of [{SMS_VAULT_LIVE_ENABLED:"0"},{SMS_VAULT_LIVE_ENABLED:"invalid"},{SMS_VAULT_ROOT_KEY:"0".repeat(64)}]){
+ const blocked=args('/api/sms-send','POST',message());
+ Object.assign(blocked.context.cloudflare.env,config);
+ assert.equal((await smsApi.action(blocked)).status,403);
+}
+sqlite.prepare("INSERT INTO settings VALUES('sms_vault_live_enabled','0')").run();
+const blocked=args('/api/sms-send','POST',message({SMS_VAULT_LIVE_ENABLED:'1',manual:false}));
+blocked.context.cloudflare.env.SMS_VAULT_LIVE_ENABLED="1";
+assert.equal((await smsApi.action(blocked)).status,403);
+const batch=args('/api/sms-send','POST',{action:"bulk",customer_ids:[1],message:"fixture",request_id:crypto.randomUUID()});
+batch.context.cloudflare.env.PAYMENT_POLICY_MODE="owner_standalone";
+const deniedBatch=await (await smsApi.action(batch)).json();
+assert.equal(deniedBatch.success,false);
+assert.equal(deniedBatch.results[0].status,403);
+assert.equal(notificationCalls,callsBefore);
+sqlite.prepare("DELETE FROM settings WHERE key='sms_vault_live_enabled'").run(); // In-memory fixture only.
 const valid=message();
 const submitted=await smsApi.action(args('/api/sms-send','POST',valid));assert.equal(submitted.status,200);assert.equal((await submitted.json()).status,'accepted');
 assert.equal(notificationCalls,callsBefore+1);assert.deepEqual(sentMessages.at(-1),{phone:'8801700000001',message:'Fixture message'});

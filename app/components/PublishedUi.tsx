@@ -1,3 +1,5 @@
+import {groupSidebar} from "../../src/config/sidebarMenuConfig";
+import {ModuleHealth} from "./ModuleHealth";
 import {Link,NavLink, useLocation} from "react-router";
 import {canonicalRoute,isRetiredSidebarRoute} from "../lib/sidebar-menu";
 import {destinations,iconText,label,routeKey,type StaffUi} from "../lib/ui-catalog";
@@ -35,7 +37,8 @@ function clientSidebar(items:UiNavItem[]){
  }
  return place(items);
 }
-export function PublishedMenu({items,lang,activeRouteKey}:{items:UiNavItem[];lang:Lang;activeRouteKey?:string}){
+type StaffDirectory={sections:UiNavItem[];analyzer:boolean;health:boolean;licenses:boolean;payments:boolean};
+export function PublishedMenu({items,lang,activeRouteKey,directory}:{items:UiNavItem[];lang:Lang;activeRouteKey?:string;directory?:StaffDirectory}){
  const location=useLocation();
  const fragment=routeKey(location.pathname+location.hash);
  const panel=inventoryPanels.find(item=>item.id===inventoryPanelAtLocation(location.pathname,location.search));
@@ -57,6 +60,10 @@ export function PublishedMenu({items,lang,activeRouteKey}:{items:UiNavItem[];lan
    return [<Link key={n.key} data-menu-key={n.key} data-network-section={n.key} className={active?"active":undefined} aria-current={active?"page":undefined} to={href}><span className="j-nav-icon" aria-hidden="true">{iconText[n.icon]||"◦"}</span>{n.label[lang]||n.label.en}</Link>];
  }
  const children=n.children.flatMap(render);
+ if(directory&&n.key==="section.billing.settings"&&directory.payments&&includes(items,"payments"))
+   children.push(<Link key="payment-gateways" to="/payments?tab=gateways">{lang==="bn"?"পেমেন্ট গেটওয়ে":"Payment Gateways"}</Link>);
+ if(directory&&n.key==="section.communication.settings"&&includes(items,"modules-sms"))
+   children.push(<Link key="sms-controls" to="/modules/sms#master-sms">{lang==="bn"?"এসএমএস ও হোয়াটসঅ্যাপ":"SMS & WhatsApp"}</Link>);
  if(isRetiredSidebarRoute(n.routeKey))return children;
  const path=n.routeKey&&destinations[n.routeKey]?.path;
  const inventory=inventoryPanels.find(panel=>panel.policyPath===path);
@@ -81,7 +88,26 @@ export function PublishedMenu({items,lang,activeRouteKey}:{items:UiNavItem[];lan
    </div>
  </details>];
  }
- return <>{clientSidebar(items).flatMap(render)}</>;
+ const visible=clientSidebar(items);
+ if(!directory)return <>{visible.flatMap(render)}</>;
+ const groups=groupSidebar(visible,directory.sections,destinations);
+ function includes(nodes:UiNavItem[],key:string):boolean{
+   return nodes.some(n=>n.visible&&(n.routeKey===key||includes(n.children,key)));
+ }
+ const bn=lang==="bn";
+ return <>{groups.map(group=>{
+   const links=group.items.flatMap(render);
+   if(!links.length)return null;
+   return <section className="j-nav-group" key={group.id} data-sidebar-section={group.id}>
+     <div className="j-nav-label">{group[lang]}</div>
+     {links}
+     {group.id==="overview"&&directory.analyzer&&includes(group.items,"dashboard")&&
+       <Link to="/#overview-heading">{bn?"ইআরপি অ্যানালাইজার":"ERP Analyzer"}</Link>}
+     {group.id==="system"&&directory.licenses&&includes(group.items,"settings-software-subscription")&&
+       <Link to="/settings/software-subscription#license-manager">{bn?"লাইসেন্স ও মেয়াদ":"License & Expiry Manager"}</Link>}
+     {group.id==="system"&&directory.health&&includes(group.items,"settings-master")&&<ModuleHealth bn={bn}/>}
+   </section>;
+ })}</>;
 }
 export function PageWidgets({ui,path,lang}:{ui:StaffUi;path:string;lang:Lang}){
  const page=routeKey(path);

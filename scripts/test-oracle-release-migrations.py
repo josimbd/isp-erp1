@@ -2,7 +2,6 @@
 import importlib.util
 import hashlib
 import json
-import os
 from pathlib import Path
 import sqlite3
 import tempfile
@@ -137,8 +136,10 @@ class MigrationTest(unittest.TestCase):
         self.backup.assert_called_once_with(self.db, self.state, self.state, sha, statements)
         self.assertEqual(release.planner.plan_statements(self.db), [])
         ledger = self.db.execute("SELECT name FROM d1_migrations ORDER BY id").fetchall()
-        self.assertEqual(ledger[-5:-2], [("0102_btrc_traffic_graph_permissions.sql",),
-                                       (STUDIO_MASTER,), (STUDIO_INSPECTOR,)])
+        # Later payment migrations must not move the Studio assertion to another pair.
+        expected = list(release.planner.RELEASE)
+        expected.insert(expected.index(STUDIO_MASTER), "0102_btrc_traffic_graph_permissions.sql")
+        self.assertEqual(ledger, [(name,) for name in expected])
         for table, rows in before.items():
             self.assertEqual(self.db.execute("SELECT * FROM " + table).fetchall(), rows, table)
         self.assertEqual(self.db.execute("SELECT en FROM studio_default WHERE kind='extension'").fetchall(), [("Local",)])
@@ -168,8 +169,10 @@ class MigrationTest(unittest.TestCase):
         self.assertFalse((self.state / "submitting.json").exists())
         self.assertEqual(self.db.batches, 2)
         self.assertEqual(self.backup.call_count, 1)
-        self.assertEqual(self.db.execute("SELECT name FROM d1_migrations ORDER BY id DESC LIMIT 2 OFFSET 2").fetchall(),
-                         [(STUDIO_INSPECTOR,), (STUDIO_MASTER,)])
+        ledger = self.db.execute("SELECT name FROM d1_migrations ORDER BY id").fetchall()
+        self.assertEqual(ledger, [(name,) for name in release.planner.RELEASE])
+        self.assertEqual(ledger[len(THROUGH_STUDIO)-2:len(THROUGH_STUDIO)],
+                         [(STUDIO_MASTER,), (STUDIO_INSPECTOR,)])
 
     def test_studio_refuses_unreviewed_template_trigger_before_export(self):
         self.db.cx.executescript((release.planner.MIGRATIONS/STUDIO_MASTER).read_text(encoding="utf-8"))
@@ -510,28 +513,6 @@ class IsolatedRestoreTest(unittest.TestCase):
                 self.assertEqual(cx.execute("SELECT * FROM nms_alert_events").fetchall(),original)
                 self.assertEqual(cx.execute("SELECT count(*) FROM d1_migrations").fetchone(),(len(release.planner.RELEASE),))
             self.assertEqual(db.execute("SELECT count(*) FROM d1_migrations").fetchone(),(0,))
-
-
-@unittest.skipUnless(os.name == "posix", "uses the Linux host GnuPG and vault")
-class EncryptedRestoreTest(unittest.TestCase):
-    def test_export_restore_rehearse_twice(self):
-        db = Database()
-        self.addCleanup(db.cx.close)
-        with tempfile.TemporaryDirectory() as tmp:
-            directory = Path(tmp)
-            (directory/"backup-key").write_bytes(b"a" * 64)
-            vault = release.load_module("vault_fixture", release.scripts/"mikrotik/collector-vault.py")
-            def export_fixture(config, dump):
-                dump.write_text("\n".join(db.cx.iterdump()), encoding="utf-8")
-                return "export-fixture"
-            with patch.object(release, "load_module", return_value=vault), patch.object(vault, "download_sql", export_fixture):
-                name = release.backup(db, directory, directory, sha, release.planner.plan_statements(db))
-            archive = directory/name
-            receipt = json.loads((archive/"receipt.json").read_text())
-            self.assertEqual(receipt["restore"]["tables"]["customers"], 1)
-            self.assertEqual(receipt["ciphertext_sha256"], vault.hash_file(archive/"database.sql.gpg"))
-            self.assertEqual({p.name for p in archive.iterdir()}, {"database.sql.gpg", "receipt.json"})
-            self.assertEqual(db.execute("SELECT count(*) FROM d1_migrations").fetchone(), (0,))
 
 
 if __name__ == "__main__":

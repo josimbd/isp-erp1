@@ -33,7 +33,7 @@ import { runScheduledMonthlyBilling } from "../app/lib/monthly-billing.server";
 import { readDailyBillingPreflight } from "../app/lib/daily-billing-preflight";
 // @ts-expect-error Existing JavaScript module has no declaration; covered by month-end regression tests.
 import { runMonthEndCustomerInactivity } from "../app/lib/customer-month-end-inactivity.server.mjs";
-import { isSmsModuleEnabled, sendSms } from "../app/lib/sms";
+import { isSmsModuleEnabled, sendSms, smsVaultLiveLocked } from "../app/lib/sms";
 import { sendMonthlyBillingEmail } from "../app/lib/email";
 import { runMonthlyBtrcDisSchedule } from "./lib/btrc-dis-monthly";
 import { linkedCustomerRouter, customerConnectionRead, requestConnection, pullConnectionCommands, acknowledgeConnectionCommand, validPositive, validState } from "../app/lib/customer-connection.server";
@@ -1538,6 +1538,7 @@ function signInRedirect(request: Request, location: "/login" | "/client/login", 
 }
 
 function requiredPermission(path: string, method: string): string | null {
+  if(path==="/api/system/module-health")return "roles.manage";
   if(path==="/network/olt-switch"||path==="/network/olt-switch.data"||/^\/api\/olt-switches(?:\/|$)/.test(path))return null; // Route enforces category and location-specific hardware grants.
   if (path === "/network/nms" || path === "/network/ftth-gis") return "network.nms.view";
   if (path === "/api/nms" || path === "/api/nms/ingest" || path === "/api/nms/agent-config") return null;
@@ -1672,6 +1673,7 @@ type InvoiceNoticeRow = {
 };
 
 async function dispatchInvoiceNotificationQueue(env:Env, limit=25):Promise<void> {
+  const deploymentLiveSetting=(env as Env & {SMS_VAULT_LIVE_ENABLED?:string}).SMS_VAULT_LIVE_ENABLED;
   const db=env.DB;
   const {results}=await db.prepare(`
     SELECT q.id,q.invoice_id,q.channel,q.attempts,q.status,q.updated_at,c.name customer_name,COALESCE(NULLIF(trim(c.phone),''),NULLIF(trim(c.mobile_number),'')) phone,NULLIF(trim(c.email),'') email,
@@ -1681,9 +1683,9 @@ async function dispatchInvoiceNotificationQueue(env:Env, limit=25):Promise<void>
     JOIN customers c ON c.id=i.customer_id
     WHERE ((q.status IN ('queued','failed') AND (q.next_attempt_at IS NULL OR q.next_attempt_at<=datetime('now')) AND q.attempts<4)
        OR (q.status='sending' AND q.updated_at<datetime('now','-30 minutes')))
-      AND (q.channel<>'sms' OR EXISTS(SELECT 1 FROM settings WHERE key='sms_module_enabled' AND value='1'))
+      AND (q.channel<>'sms' OR (?=1 AND EXISTS(SELECT 1 FROM settings WHERE key='sms_module_enabled' AND value='1')))
     ORDER BY q.id LIMIT ?
-  `).bind(limit).all<InvoiceNoticeRow>();
+  `).bind(smsVaultLiveLocked(deploymentLiveSetting)?0:1,limit).all<InvoiceNoticeRow>();
 
   for(const row of results||[]) {
     const claim=await db.prepare(`UPDATE invoice_notification_queue SET status='sending',attempts=attempts+1,updated_at=datetime('now') WHERE id=? AND status=? AND attempts=? AND updated_at=? AND (channel<>'sms' OR EXISTS(SELECT 1 FROM settings WHERE key='sms_module_enabled' AND value='1')) AND ((status IN ('queued','failed') AND (next_attempt_at IS NULL OR next_attempt_at<=datetime('now')) AND attempts<4) OR (status='sending' AND updated_at<datetime('now','-30 minutes')))`)
@@ -1700,7 +1702,7 @@ async function dispatchInvoiceNotificationQueue(env:Env, limit=25):Promise<void>
     try {
       if(row.channel==="sms") {
         const message=`Monthly invoice ${row.invoice_number} for BDT ${Number(row.amount).toFixed(2)} is ready. Due ${row.due_date||"as shown in your account"}.${portalUrl?" Sign in: "+portalUrl:""}`;
-        result=!await isSmsModuleEnabled(db)?{success:false,skipped:true}:row.phone?await sendSms(db,row.phone,message,"invoice:"+row.id):{success:false,error:"Customer phone missing"};
+        result=!await isSmsModuleEnabled(db)?{success:false,skipped:true}:row.phone?await sendSms(db,row.phone,message,"invoice:"+row.id,{deploymentLiveSetting}):{success:false,error:"Customer phone missing"};
       } else {
         result=row.email?await sendMonthlyBillingEmail(env as Env&{RESEND_API_KEY?:string;INVOICE_FROM_EMAIL?:string;INVOICE_FROM_NAME?:string;PUBLIC_APP_URL?:string},{to:row.email,customerName:row.customer_name,invoiceNumber:row.invoice_number,amount:Number(row.amount),dueDate:row.due_date||null}):{success:false,error:"Customer email missing"};
       }
@@ -2068,7 +2070,7 @@ export default {
       // After Automatic Activity is first configured, its PPPoE-only queue
       // replaces the legacy customer-status auto suspension.
       const autoOffConfigured=await env.DB.prepare("SELECT value FROM settings WHERE key='auto_off_enabled'").first<{value:string}>();
-      if(!autoOffConfigured) await runAutoSuspend(env.DB);
+      if(!autoOffConfigured) await runAutoSuspend(env.DB,(env as Env & {SMS_VAULT_LIVE_ENABLED?:string}).SMS_VAULT_LIVE_ENABLED);
       try {
         await runMonthlyBtrcDisSchedule(env.DB, new Date(event.scheduledTime), env);
       } catch (error) {
@@ -2110,6 +2112,10 @@ export default {
         console.error("Scheduled monthly billing failed", error);
       }
       try {
+        if((env as {PAYMENT_POLICY_MODE?:string}).PAYMENT_POLICY_MODE) {
+          ctx.waitUntil(import("../src/core/dispatch.server").then(m=>m.pollPayments(env))
+            .catch(()=>console.error("[BILLING]",new Date().toISOString())));
+        }
         await dispatchInvoiceNotificationQueue(env, 25);
       } catch (error) {
         console.error("Invoice notification dispatch failed", error);
@@ -2131,7 +2137,10 @@ export default {
         console.error("Turbo Boost restoration unavailable",error);
       }
       try {
-        const result=await runScheduledAutoOff(env.DB,new Date(event.scheduledTime),enqueueMikrotikAgentCommand);
+        const result=await runScheduledAutoOff(env.DB,new Date(event.scheduledTime),async(db,router,customer)=>{
+          const {restrictExpired}=await import("../src/core/dispatch.server");
+          await restrictExpired(env,enqueueMikrotikAgentCommand,router,customer);
+        });
         if(result.queued||result.errors)console.info("Scheduled PPPoE OFF queue",result);
       }catch(error){
         console.error("Scheduled PPPoE OFF failed without changing billing",error);

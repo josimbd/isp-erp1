@@ -1,0 +1,69 @@
+name: ERP Preflight
+on:
+  push:
+  pull_request:
+  merge_group:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  preflight:
+    name: ERP preflight
+    outputs:
+      heavy: ${{ steps.paths.outputs.heavy }}
+      groups: ${{ steps.paths.outputs.groups }}
+    runs-on: [self-hosted, Linux, ARM64, oracle-dnsb-log]
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # Fail explicitly. A skipped job must not count as a green required check.
+      - name: Deny fork execution before checkout
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
+        run: |
+          echo "::error::Fork code cannot run on this persistent runner. Review in a trusted internal branch."
+          exit 1
+      - name: Check out exact event revision
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Use repository Node line
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - name: Locked analysis dependencies
+        run: npm ci --ignore-scripts --include=dev --include=optional --no-audit --no-fund
+      - name: Fast preflight before path selection
+        run: node scripts/preflight.js --bail
+      - name: Select changed paths
+        id: paths
+        run: node scripts/smart-test.mjs --plan
+      - name: Run isolated checks
+        if: steps.paths.outputs.heavy == 'true' || github.event_name == 'workflow_dispatch'
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          # Match the independent Oracle QA manager. The runner's distribution
+          # jsonschema can predate Registry support. Never change system packages.
+          schema_dir="$(mktemp -d "$RUNNER_TEMP/erp-schema.XXXXXXXX")"
+          trap 'rm -rf -- "$schema_dir"' EXIT
+          /usr/bin/python3 -I -m venv "$schema_dir"
+          export ORACLE_SCHEMA_PYTHON="$schema_dir/bin/python"
+          "$ORACLE_SCHEMA_PYTHON" -I -m pip --isolated --disable-pip-version-check install \
+            --only-binary=:all: -r scripts/oracle-deploy/schema-requirements.txt
+          "$ORACLE_SCHEMA_PYTHON" -I -m pip check
+          node scripts/preflight.js
+          test -z "$(git status --porcelain --untracked-files=normal)"
+
+  smart:
+    needs: preflight
+    uses: ./.github/workflows/smart-test.yml
+    with:
+      heavy: ${{ needs.preflight.outputs.heavy == 'true' }}
+      groups: ${{ needs.preflight.outputs.groups }}

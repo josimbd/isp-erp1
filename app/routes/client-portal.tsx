@@ -14,7 +14,17 @@ export async function loader({ request, context }: LoaderFunctionArgs) {
   const env=context.cloudflare.env as AuthEnv;
   const session=await getClientSession(env,request);
   if(!session) throw redirect("/client/login");
-  if(new URL(request.url).searchParams.get("view")!=="billing"&&await dueForPortal(env,session.customerId).catch(()=>false))throw redirect("/internet-expired");
+  if(new URL(request.url).searchParams.get("view")!=="billing"&&await dueForPortal(env,session.customerId).catch(()=>false)){
+    // Rehydrate expiry only from the authenticated portal's fresh eligibility check.
+    const {createEventBus}=await import("../../src/core/eventBus");
+    const scope=Symbol(),bus=createEventBus(scope);
+    let due:Response|undefined;
+    bus.on("CLIENT_EXPIRED","UI_PORTAL",event=>{
+      if(event.customerId===session.customerId)due=redirect("/internet-expired");
+    });
+    await bus.publish(scope,"CLIENT_EXPIRED",{customerId:session.customerId});
+    throw due??redirect("/internet-expired");
+  }
   const customer=await env.DB.prepare(`
     SELECT c.id,c.name,c.client_code,${await portalPppoeName(env.DB)} AS pppoe_username,c.phone,c.email,c.address,c.status,
       c.connection_date,c.created_at,c.monthly_bill,c.expire_date,c.billing_status,

@@ -16,8 +16,11 @@ async function checkOperationalBillingColumns(browser,origin){
   await page.addInitScript(order=>{
    localStorage.setItem("jupiter-list-columns:v4:billing:10",JSON.stringify(["c7"]));
    localStorage.setItem("jupiter-list-columns:v4:billing:11",JSON.stringify(["c7","c11"]));
-   const key="jupiter.staff-grid.v1."+location.host+"."+encodeURIComponent("fixture:admin")+".billing";
-   localStorage.setItem(key,JSON.stringify({order,widths:{"ledger-name":150},hidden:[]}));
+   const owner=encodeURIComponent("fixture:admin");
+   const key="jupiter.staff-grid.v2."+location.host+"."+owner+".shared";
+   if(!localStorage.getItem(key))localStorage.setItem(key,JSON.stringify({order,widths:{"ledger-name":150},hidden:[]}));
+   if(!localStorage.getItem("jupiter-list-columns:v5:"+owner))
+     localStorage.setItem("jupiter-list-columns:v5:"+owner,JSON.stringify(["address"]));
   },order);
   await page.goto(origin+"/?page=billing&scenario=operational-columns");
   const table=page.locator("#billing-list-table[data-personal-grid=true]");
@@ -73,7 +76,15 @@ async function checkOperationalBillingColumns(browser,origin){
   await check("Inspector restores Customer Code");
   await page.setViewportSize({width:1366,height:900});
   await check("Laptop after revalidation");
+  // Revision 11 must not resurrect retired list-specific preferences.
   await size.selectOption("100");
+  await table.locator("th[data-ledger-key=monthly]").waitFor({state:"visible"});
+  await page.evaluate(()=>{
+    const owner=encodeURIComponent("fixture:admin");
+    if(localStorage.getItem("jupiter-list-columns:v4:billing:11")!==null)throw Error("Retired v4 preferences survived");
+    localStorage.setItem("jupiter-list-columns:v5:"+owner,JSON.stringify(["address","monthly"]));
+    window.dispatchEvent(new Event("jupiter-shared-source-columns"));
+  });
   await table.locator("th[data-ledger-key=monthly]").waitFor({state:"hidden"});
   await check("Next saved visibility revision","ledger-monthly");
   await checkMasterBillingCards(page,origin);
@@ -99,12 +110,15 @@ async function checkRestoredClientColumns(browser,origin){
   await table.waitFor();
   // Only this isolated localhost browser context gets synthetic preferences.
   await page.evaluate(order=>{
-   const key=location.host+"."+encodeURIComponent("fixture:admin")+".clients";
-   localStorage.setItem("jupiter.staff-grid.v1."+key,JSON.stringify({widths:{},hidden:[],order}));
-   localStorage.setItem("jupiter.ledger-groups.v1."+key,JSON.stringify({
+   const key=location.host+"."+encodeURIComponent("fixture:admin")+".shared";
+   localStorage.setItem("jupiter-list-columns:v5:"+encodeURIComponent("fixture:admin"),JSON.stringify(["address","profile","mac","remaining"]));
+   localStorage.setItem("jupiter.staff-grid.v2."+key,JSON.stringify({widths:{},hidden:[],order}));
+   localStorage.setItem("jupiter.ledger-groups.v2."+key,JSON.stringify({
     code:["username"],name:["phone"],username:["opticalRx","opticalTx"]
    }));
   },order);
+  await page.reload();
+  await table.waitFor();
   await summary.click();
   for(const label of ["Client Type","Connection Type","Received","VAT","Advance","Payment Date"]){
    await columns.getByLabel(label,{exact:true}).uncheck();
@@ -384,7 +398,9 @@ async function checkRestoredClientColumns(browser,origin){
         const bg=cell=>getComputedStyle(cell).backgroundColor;
         if(!first||first!==others.sort((a,b)=>rect(a).left-rect(b).left)[0])
          throw Error(view+" must keep the leading data cell first");
-        if(view==="monitoring"||view==="billing"){
+        if(view==="monitoring"||view==="billing"||view==="customers"){
+         if(bg(others[1])===bg(rows[1].querySelector('td[data-staff-col="'+others[1].dataset.staffCol+'"]')))
+          throw Error(view+" must distinguish the first and second rows by striping");
          if(bg(first)!==bg(others[1])||getComputedStyle(first).boxShadow!=="none")
           throw Error(view+" must keep the first row free of a leading accent");
          for(const row of rows){
@@ -393,8 +409,7 @@ async function checkRestoredClientColumns(browser,origin){
           if(cells.some(c=>Math.abs(rect(c).bottom-bottom)>1))
            throw Error(view+" cell borders must align: "+JSON.stringify(cells.map(c=>[c.dataset.staffCol,rect(c).bottom-bottom])));
          }
-        }else if(bg(first)===bg(others[1])||bg(others[1])===bg(rows[1].querySelector('td[data-staff-col="'+others[1].dataset.staffCol+'"]')))
-         throw Error(view+" must distinguish the leading data cell and the first row");
+        }else throw Error("Unrecognized ledger "+view);
        }
        const rowHeights=rows.map(el=>Math.round(rect(el).height*10)/10);
        const kpis=[...root.querySelectorAll("[data-staff-kpis]>[data-summary-card]")].filter(el=>rect(el)?.height>0).slice(0,4).map(el=>({x:rect(el).x,y:rect(el).y,width:rect(el).width,height:rect(el).height}));

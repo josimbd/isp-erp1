@@ -9,6 +9,11 @@ on:
       - 'docs/**'
   pull_request:
     branches: [main]
+  workflow_call:
+    inputs:
+      smart_heavy:
+        type: boolean
+        required: true
   workflow_dispatch:
 
 permissions:
@@ -19,13 +24,13 @@ env:
   WRANGLER_SEND_METRICS: 'false'
 
 concurrency:
-  group: fast-erp-${{ github.event.pull_request.number || github.ref }}
+  group: fast-erp-${{ inputs.smart_heavy && github.run_id || github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
   erp-build-only:
     # Exact Main build remains mandatory for the canonical Oracle release gate.
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' && inputs.smart_heavy != true
     runs-on: [self-hosted, Linux, ARM64, oracle-dnsb-log]
     timeout-minutes: 20
     steps:
@@ -35,6 +40,8 @@ jobs:
           node-version: '22'
       - name: Install locked dependencies
         run: npm ci --include=dev --include=optional --no-audit --no-fund
+      - name: Module and dependency preflight
+        run: node scripts/preflight.js --bail
       - name: Fixture preflight
         run: npm run --silent qa:fixtures -- --ci-build --json
       - name: Record temporary source hash guard waiver
@@ -46,8 +53,8 @@ jobs:
 
   client-roster-browser:
     # Never execute fork PR code on a persistent owner-managed runner.
-    # Owner-approved test phase: run full suites only on explicit workflow dispatch.
-    if: github.event_name == 'workflow_dispatch'
+    # Reuse the same suites for verified core changes, main releases and manual QA.
+    if: github.event_name == 'workflow_dispatch' || inputs.smart_heavy == true
     runs-on: [self-hosted, Linux, ARM64, oracle-dnsb-log]
     # Actual ARM64 browser run reached the former 15-minute job limit after 110 PASS lines.
     # Leave time for all remaining browser assertions and visual evidence; no checks waived.
@@ -74,6 +81,10 @@ jobs:
           node scripts/test-billing-status-action.mjs
       - name: Render actual Client and Billing pages at desktop and phone widths
         run: node scripts/test-client-roster-browser.cjs
+      - name: Verify role-scoped Master settings and tenant license controls
+        run: |
+          node scripts/test-master-settings-groups-browser.cjs
+          node scripts/test-license-manager-browser.cjs
       - name: Render actual four-list Billing-reference matrix at 8 widths in both themes
         run: node scripts/test-billing-reference-cross-list-browser.cjs
       - name: Verify read-only OLT and Switch controls in Chromium (EN/BN)
@@ -125,8 +136,8 @@ jobs:
           fi
   security-and-billing:
     # Never execute fork PR code on a persistent owner-managed runner.
-    # Owner-approved test phase: run full suites only on explicit workflow dispatch.
-    if: github.event_name == 'workflow_dispatch'
+    # Reuse the same suites for verified core changes, main releases and manual QA.
+    if: github.event_name == 'workflow_dispatch' || inputs.smart_heavy == true
     runs-on: [self-hosted, Linux, ARM64, oracle-dnsb-log]
     timeout-minutes: 15
     steps:
@@ -201,8 +212,8 @@ jobs:
 
   network-and-mobile:
     # Never execute fork PR code on a persistent owner-managed runner.
-    # Owner-approved test phase: run full suites only on explicit workflow dispatch.
-    if: github.event_name == 'workflow_dispatch'
+    # Reuse the same suites for verified core changes, main releases and manual QA.
+    if: github.event_name == 'workflow_dispatch' || inputs.smart_heavy == true
     runs-on: [self-hosted, Linux, ARM64, oracle-dnsb-log]
     timeout-minutes: 15
     steps:
@@ -307,8 +318,8 @@ jobs:
 
   dashboard-and-billing-regressions:
     # Never execute fork PR code on a persistent owner-managed runner.
-    # Owner-approved test phase: run full suites only on explicit workflow dispatch.
-    if: github.event_name == 'workflow_dispatch'
+    # Reuse the same suites for verified core changes, main releases and manual QA.
+    if: github.event_name == 'workflow_dispatch' || inputs.smart_heavy == true
     runs-on: [self-hosted, Linux, ARM64, oracle-dnsb-log]
     timeout-minutes: 15
     steps:
