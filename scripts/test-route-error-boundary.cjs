@@ -980,7 +980,7 @@ void (async () => {
       if(name==='react/jsx-runtime')return require(name);
       if(name==='react-router')return {redirect:location=>new Response(null,{status:302,headers:{Location:location}})};
       if(name.endsWith("/UnifiedSearchBar"))return require("./unified-search-fixture.cjs");
-      if(name==='../components/UiText'||name==='../components/network-management-nav.css')return {};
+      if(name==='../components/UiText'||name==='../components/network-management-nav.css'||name==='../lib/use-ui-language')return {};
       if(name==='../lib/auth.server')return {
         async getStaffSession(_env,_request,touch,options){
           assert.equal(touch,false);
@@ -1112,7 +1112,7 @@ void (async () => {
           assert.equal(typeof api.liveState,'function');
           return api;
         }
-        if(['../components/UiText','../components/RouterTopologyPanel','../lib/network-vendor','../lib/use-ui-language','../lib/ecom-olt-policy'].includes(name))return {};
+        if(['../components/UiText','../components/RouterTopologyPanel','../lib/network-vendor','../lib/use-ui-language','../lib/use-network-label','../lib/ecom-olt-policy'].includes(name))return {};
         if(name==='../lib/auth.server')return {
           async getStaffSession(_env,_request,touch,options){
             assert.equal(touch,false);

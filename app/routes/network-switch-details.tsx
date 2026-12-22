@@ -1,3 +1,5 @@
+import { useNetworkLabel } from "../lib/use-network-label";
+import {useUiLanguage} from "../lib/use-ui-language";
 import type { CollectorTelemetryEnv } from "../lib/collector-telemetry.server";
 import { UiText } from "../components/UiText";
 import type {LoaderFunctionArgs} from "react-router";
@@ -57,6 +59,8 @@ export async function loader({context,params,request}:LoaderFunctionArgs){
  return {device,ports:list,up:list.filter(p=>p.status==="up"&&fresh(p.source_timestamp)).length,down:list.filter(p=>p.status==="down"&&fresh(p.source_timestamp)).length,collectorReady:Boolean(env.SWITCH_COLLECTOR_TOKEN&&env.SWITCH_COLLECTOR_TOKEN.length>=32),canExport:local&&exportAllowed};
 }
 export default function SwitchPortMatrix(){
+  const networkLabel = useNetworkLabel();
+  const {t}=useUiLanguage();
  const {device,ports,up,down,collectorReady,canExport}=useLoaderData<typeof loader>();
  const rev=useRevalidator();
  const latest=ports.map(p=>p.source_timestamp).filter(t=>{const age=Date.now()-Date.parse(t);return Number.isFinite(age)&&age>=0;}).sort().at(-1);
@@ -76,18 +80,18 @@ export default function SwitchPortMatrix(){
    </div>
   </header>
   <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(150px,1fr))",gap:12}}>
-   {([["Reported Ports",ports.length],["Online (Up)",up],["Offline (Down)",down],["Not Fresh",ports.filter(p=>!fresh(p.source_timestamp)).length]] as const).map(([name,n])=><div key={name} style={tile}><div style={{fontSize:12,color:"#627b90"}}>{name}</div><strong style={{fontSize:26}}>{n}</strong></div>)}
+   {([["Reported Ports",ports.length],["Online (Up)",up],["Offline (Down)",down],["Not Fresh",ports.filter(p=>!fresh(p.source_timestamp)).length]] as const).map(([name,n])=><div key={name} style={tile}><div style={{fontSize:12,color:"#627b90"}}>{t(name)}</div><strong style={{fontSize:26}}>{n}</strong></div>)}
   </div>
   <section style={{...tile,background:isFresh?"#f0fdf4":"#fff9e9"}}>
-   <strong>{isFresh?"Collector snapshot is fresh":"SNMP data missing or stale"}</strong>
+   <strong>{isFresh?t("Collector snapshot is fresh"):t("SNMP data missing or stale")}</strong>
    <div style={{fontSize:12,color:collectorReady?"#166534":"#ad5d13",marginTop:6}}>
-    <UiText value={"HTTPS collector receiver:"} leadingSpace trailingSpace />{collectorReady?"Token configured":"SWITCH_COLLECTOR_TOKEN is missing or too short"}
+    <UiText value={"HTTPS collector receiver:"} leadingSpace trailingSpace />{collectorReady?t("Token configured"):t("SWITCH_COLLECTOR_TOKEN is missing or too short")}
    </div>
-   {rejectedFutureSamples>0&&<p role="status" style={{margin:"5px 0",fontSize:12,color:"#b45309"}}>{rejectedFutureSamples} future-dated port sample(s) excluded from freshness and last-sample reporting.</p>}
-   <p style={{margin:"5px 0 0",fontSize:12}}><UiText value={"Last sample:"} trailingSpace />{latest?moment(latest):"No sample received"} <UiText value={"· Read-only SNMP v2c. A Down label is displayed only for a fresh measured port; stale data is never treated as confirmed offline."} leadingSpace /></p>
+   {rejectedFutureSamples>0&&<p role="status" style={{margin:"5px 0",fontSize:12,color:"#b45309"}}>{rejectedFutureSamples} {t("future-dated port sample(s) excluded from freshness and last-sample reporting.")}</p>}
+   <p style={{margin:"5px 0 0",fontSize:12}}><UiText value={"Last sample:"} trailingSpace />{latest?moment(latest):t("No sample received")} <UiText value={"· Read-only SNMP v2c. A Down label is displayed only for a fresh measured port; stale data is never treated as confirmed offline."} leadingSpace /></p>
   </section>
   <section style={tile}>
-   <h2 style={{fontSize:18,marginTop:0}}><UiText value={"Physical Port Grid · 10GE / GE / SFP+"} /></h2>
+   <h2 style={{fontSize:18,marginTop:0}}>{networkLabel("Physical Port Grid · 10GE / GE / SFP+")}</h2>
    <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(195px,1fr))",gap:10}}>
     {ports.map(p=>{
       const current=fresh(p.source_timestamp);
@@ -95,10 +99,10 @@ export default function SwitchPortMatrix(){
       const color=!current?"#64748b":p.status==="up"?"#126c3d":p.status==="down"?"#b42318":"#64748b";
       return <article key={p.if_index} style={{border:"1px solid #d7e4eb",background,borderRadius:10,padding:12,display:"grid",gap:7}}>
        <div style={{display:"flex",justifyContent:"space-between",gap:8}}>
-        <strong>{p.if_name}</strong><span style={{fontSize:11,fontWeight:800,color}}>{current?p.status.toUpperCase():"STALE"}</span>
+        <strong>{p.if_name}</strong><span style={{fontSize:11,fontWeight:800,color}}>{t(current?p.status.toUpperCase():"STALE")}</span>
        </div>
        <div style={{fontSize:12}}><UiText value={"Type:"} trailingSpace />{p.port_type} <UiText value={"· Link:"} leadingSpace trailingSpace />{speed(p.speed_bps)}</div>
-       <div style={{fontSize:11,color:"#475569",minHeight:29}}><UiText value={"ifAlias:"} trailingSpace />{p.if_alias||"Not set"}</div>
+       <div style={{fontSize:11,color:"#475569",minHeight:29}}><UiText value={"ifAlias:"} trailingSpace />{p.if_alias||t("Not set")}</div>
        <div style={{fontSize:12}}><UiText value={"RX"} trailingSpace /><strong>{bps(p.rx_bps)}</strong></div>
        <div style={{fontSize:12}}><UiText value={"TX"} trailingSpace /><strong>{bps(p.tx_bps)}</strong></div>
        <small style={{color:"#64748b"}}><UiText value={"ifIndex"} trailingSpace />{p.if_index} <UiText value={"·"} leadingSpace trailingSpace />{moment(p.source_timestamp)}</small>

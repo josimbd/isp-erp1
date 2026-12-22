@@ -198,7 +198,7 @@ assert "lower(r.host) NOT LIKE '%.invalid'" in handler
 assert "r.port BETWEEN 1 AND 65535" in handler
 assert 'router.api_ssl_configured!==0&&router.port>0' in page
 assert '!router.host.toLowerCase().endsWith(".invalid")' in page
-assert 'probe.status+' in workspace and 'localTime(probe.checked_at)' in workspace
+assert 'probe?t(probe.status)+" · "+localTime(probe.checked_at)' in workspace
 sql="SELECT CASE WHEN ? BETWEEN 1 AND 65535 AND length(trim(?))>0 AND lower(?) NOT LIKE '%.invalid' THEN 1 ELSE 0 END"
 assert db.execute(sql,(0,"router-agent-123.invalid","router-agent-123.invalid")).fetchone()[0]==0
 assert db.execute(sql,(8729,"router-agent-123.invalid","router-agent-123.invalid")).fetchone()[0]==0

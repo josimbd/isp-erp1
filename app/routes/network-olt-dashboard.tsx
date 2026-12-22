@@ -1,3 +1,4 @@
+import {useUiLanguage} from "../lib/use-ui-language";
 import type { CollectorTelemetryEnv } from "../lib/collector-telemetry.server";
 import "../components/network-management-nav.css";
 import { UnifiedSearchBar } from "../components/UnifiedSearchBar";
@@ -194,6 +195,7 @@ const miniButton:React.CSSProperties={display:"inline-flex",alignItems:"center",
 const heading:React.CSSProperties={color:"#142e45",margin:"0 0 6px",fontSize:21};
 const subText:React.CSSProperties={color:"#66798a",fontSize:12,margin:0};
 export default function OltDashboard(){
+  const {t}=useUiLanguage();
   const {olts,pons,customers,totals,q,filter,canManage,canCustomerDetails,incidentPons,incidentCount,hasMore,connectionNote}=useLoaderData<typeof loader>();
   const revalidator=useRevalidator();
   const totalPons=pons.length;
@@ -209,14 +211,14 @@ export default function OltDashboard(){
         <p style={{margin:0,color:"#697b8f",fontSize:13}}><UiText value={"All OLT and connected ONU information in one dashboard · according to Branch/POP permissions"} /></p>
       </div>
       <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
-        <button type="button" style={miniButton} onClick={()=>revalidator.revalidate()} disabled={revalidator.state!=="idle"}>{revalidator.state==="idle"?"↻ Refresh":"Refreshing…"}</button>
+        <button type="button" style={miniButton} onClick={()=>revalidator.revalidate()} disabled={revalidator.state!=="idle"}>{revalidator.state==="idle"?t("↻ Refresh"):t("Refreshing…")}</button>
         <Link style={{...miniButton,background:"#e8f7f2",color:"#0c6e60"}} to="/network/olt-router-discovery"><UiText value={"Router-wise Auto Discovery"} /></Link>
         <Link style={{...miniButton,background:"#f2f7ff",color:"#184b78"}} to="/network/olt-snmp-monitoring"><UiText value={"SNMP Optical Monitoring"} /></Link>
-        <Link style={{...miniButton,background:"#0d3150",color:"#fff"}} to="/modules/olts">{canManage?"+ Add OLT / Settings":"OLT Devices"}</Link>
+        <Link style={{...miniButton,background:"#0d3150",color:"#fff"}} to="/modules/olts">{canManage?t("+ Add OLT / Settings"):t("OLT Devices")}</Link>
       </div>
     </header>
     <section role="note" style={{background:"#e8f5fd",border:"1px solid #b8dfed",padding:"11px 14px",borderRadius:10,color:"#23566f",fontSize:12}}>
-      {connectionNote}
+      {t(connectionNote)}
     </section>
     {olts.length>0&&totalPons===0&&<section role="status" style={{background:"#fff8ea",border:"1px solid #e8cd98",borderRadius:10,padding:"12px 14px",fontSize:13,color:"#7a541f"}}>
       <strong><UiText value={"OLT inventory registered — ONU monitoring not connected"} /></strong>
@@ -229,11 +231,11 @@ export default function OltDashboard(){
     <div className="nm-olt-summary" data-erp-style="network.olt.summary" style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(180px,1fr))",gap:12}}>
       {[
         {label:"TOTAL ONU",value:number(totals.total),foot:olts.length+" OLT · "+totalPons+" PON",bg:"#edf6ff",accent:"#2572ac"},
-        {label:"ONLINE NOW (verified)",value:number(totals.liveOnline),foot:totals.liveTotal===null?"Live ONU connector unavailable":number(totals.liveTotal)+" ONU recently reported",bg:"#e8fbf3",accent:"#04845b"},
-        {label:"OFFLINE / LOS (saved)",value:number(totals.down),foot:"LOS "+number(totals.los)+" · Other down "+number(totals.down-totals.los),bg:"#fff0f2",accent:"#bb3346"},
-        {label:"PON NEEDING ATTENTION",value:number(incidentCount),foot:"3+ recorded down ONU per PON",bg:"#fff9e8",accent:"#aa7b10"}
+        {label:"ONLINE NOW (verified)",value:number(totals.liveOnline),foot:totals.liveTotal===null?t("Live ONU connector unavailable"):number(totals.liveTotal)+" "+t("ONU recently reported"),bg:"#e8fbf3",accent:"#04845b"},
+        {label:"OFFLINE / LOS (saved)",value:number(totals.down),foot:"LOS "+number(totals.los)+ " · "+t("Other down")+" "+number(totals.down-totals.los),bg:"#fff0f2",accent:"#bb3346"},
+        {label:"PON NEEDING ATTENTION",value:number(incidentCount),foot:t("3+ recorded down ONU per PON"),bg:"#fff9e8",accent:"#aa7b10"}
       ].map(item=><div key={item.label} style={{...card,background:item.bg,borderTop:"3px solid "+item.accent}}>
-        <div style={{fontSize:12,fontWeight:800,color:"#253b4f"}}>{item.label}</div>
+        <div style={{fontSize:12,fontWeight:800,color:"#253b4f"}}>{t(item.label)}</div>
         <div style={{fontSize:32,fontWeight:800,color:item.accent,lineHeight:1.45}}>{item.value}</div>
         <div style={{fontSize:12,color:"#566b7c"}}>{item.foot}</div>
       </div>)}
@@ -260,12 +262,12 @@ export default function OltDashboard(){
           return <article id={"olt-"+olt.id} key={olt.id} style={card}>
             <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:8,flexWrap:"wrap"}}>
               <strong style={{fontSize:16}}>{olt.name}</strong>
-              <span style={pill(olt.monitoring_status==="Online"?"green":olt.monitoring_status==="Offline"?"red":"gray")}>{olt.monitoring_status}</span>
+              <span style={pill(olt.monitoring_status==="Online"?"green":olt.monitoring_status==="Offline"?"red":"gray")}>{t(olt.monitoring_status)}</span>
             </div>
-            <p style={{...subText,marginTop:5}}>{[olt.vendor,olt.model,olt.branch_name,olt.pop_name].filter(Boolean).join(" · ")||"Device inventory"}</p>
+            <p style={{...subText,marginTop:5}}>{[olt.vendor,olt.model,olt.branch_name,olt.pop_name].filter(Boolean).join(" · ")||t("Device inventory")}</p>
             <div style={{width:132,height:132,borderRadius:"50%",margin:"15px auto 7px",background:"conic-gradient(#069968 "+percentage+"%, #dce6ee 0)",display:"grid",placeItems:"center"}}>
               <div style={{background:"white",width:102,height:102,borderRadius:"50%",display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center"}}>
-                <strong style={{fontSize:23}}>{olt.total?percentage+"%":"—"}</strong><small style={{fontSize:10,color:"#678"}}>{olt.total?"Recorded online":"No ONU records"}</small>
+                <strong style={{fontSize:23}}>{olt.total?percentage+"%":"—"}</strong><small style={{fontSize:10,color:"#678"}}>{olt.total?t("Recorded online"):t("No ONU records")}</small>
               </div>
             </div>
             <div style={{fontSize:12,display:"grid",gap:7}}>
@@ -278,7 +280,7 @@ export default function OltDashboard(){
             </div>
           </article>;
         })}
-        {!olts.length&&<div style={card}><UiText value={"No registered OLTs."} trailingSpace />{canManage?"Use OLT Settings to add a device.":"Ask an administrator to assign the relevant Branch / POP scope."}</div>}
+        {!olts.length&&<div style={card}><UiText value={"No registered OLTs."} trailingSpace />{canManage?t("Use OLT Settings to add a device."):t("Ask an administrator to assign the relevant Branch / POP scope.")}</div>}
       </div>
     </section>
     <section style={card}>
@@ -288,29 +290,29 @@ export default function OltDashboard(){
       </div>
       <Form method="get" style={{display:"flex",gap:8,margin:"15px 0 10px",flexWrap:"wrap"}}>
         <input type="hidden" name="filter" value={filter}/>
-        <UnifiedSearchBar name="q" aria-label="Search ONU, customer code or PPPoE username" defaultValue={q} placeholder={canCustomerDetails?"Customer ID / PPPoE username / ONU serial or name":"ONU serial or name"} maxLength={80} />
+        <UnifiedSearchBar name="q" aria-label={t("Search ONU, customer code or PPPoE username")} defaultValue={q} placeholder={canCustomerDetails?t("Customer ID / PPPoE username / ONU serial or name"):t("ONU serial or name")} maxLength={80} />
       </Form>
       <div style={{display:"flex",gap:7,flexWrap:"wrap",marginBottom:12}}>
-        {filters.map(value=><Link key={value} to={"?filter="+value+(q?"&q="+encodeURIComponent(q):"")} style={{...miniButton,padding:"7px 11px",background:filter===value?"#174866":"#f5f8fb",color:filter===value?"#fff":"#344961"}}>{labels[value]}</Link>)}
+        {filters.map(value=><Link key={value} to={"?filter="+value+(q?"&q="+encodeURIComponent(q):"")} style={{...miniButton,padding:"7px 11px",background:filter===value?"#174866":"#f5f8fb",color:filter===value?"#fff":"#344961"}}>{t(labels[value])}</Link>)}
       </div>
       <div style={{overflowX:"auto",border:"1px solid #e3eaf1",borderRadius:9}}>
         <table style={{width:"100%",borderCollapse:"collapse",fontSize:12,minWidth:850}}>
           <thead><tr style={{textAlign:"left",background:"#eef4f8",color:"#36495d"}}>
-            {["Customer / ONU","Saved ONU status","PPPoE (recent)","OLT / PON","RX / TX dBm","Distance","Last checked"].map(h=><th key={h} style={{padding:"10px 9px",fontWeight:800}}>{h}</th>)}
+            {["Customer / ONU","Saved ONU status","PPPoE (recent)","OLT / PON","RX / TX dBm","Distance","Last checked"].map(h=><th key={h} style={{padding:"10px 9px",fontWeight:800}}>{t(h)}</th>)}
           </tr></thead>
           <tbody>{customers.map(c=><tr key={c.id} style={{borderTop:"1px solid #e5ebf1"}}>
             <td style={{padding:9}}><strong>{canCustomerDetails&&c.customer_name&&c.customer_id?<Link to={"/customers/"+c.customer_id} style={{color:"#134e75"}}>{c.customer_name}</Link>:(c.ont_name||"ONU "+c.id)}</strong>
               {canCustomerDetails&&<div style={subText}>{[c.client_code,c.pppoe_username].filter(Boolean).join(" · ")}</div>}
               <div style={subText}><UiText value={"Serial:"} trailingSpace />{c.ont_serial||"—"}</div>
             </td>
-            <td style={{padding:9}}><span style={pill(isDown(c.ont_status)?"red":c.ont_status?.toLowerCase()==="online"?"green":"gray")}>{c.ont_status||"Unknown"}</span></td>
-            <td style={{padding:9}}><span style={pill(c.client_live_status==="online"?"green":c.client_live_status==="offline"?"red":"gray")}>{c.client_live_status==="unknown"?"Not recently checked":c.client_live_status}</span></td>
+            <td style={{padding:9}}><span style={pill(isDown(c.ont_status)?"red":c.ont_status?.toLowerCase()==="online"?"green":"gray")}>{t(c.ont_status||"Unknown")}</span></td>
+            <td style={{padding:9}}><span style={pill(c.client_live_status==="online"?"green":c.client_live_status==="offline"?"red":"gray")}>{t(c.client_live_status==="unknown"?"Not recently checked":c.client_live_status)}</span></td>
             <td style={{padding:9}}>{c.olt_name}<div style={subText}>{c.pon_name||"PON "+c.pon_number}</div></td>
             <td style={{padding:9}}>{c.ont_rx_power_dbm??"—"} <UiText value={"/"} leadingSpace trailingSpace />{c.ont_tx_power_dbm??"—"}</td>
             <td style={{padding:9}}>{c.ont_distance_m==null?"—":number(c.ont_distance_m)+" m"}</td>
             <td style={{padding:9}}>{bdTime(c.last_checked_at)}</td>
           </tr>)}
-          {!customers.length&&<tr><td colSpan={7} style={{padding:20,color:"#6e7d8d",textAlign:"center"}}>{q?"No matching ONU / customer records.":filter==="down"?"No saved offline/LOS ONU records in your accessible OLTs.":"No ONU records available in this view."}</td></tr>}
+          {!customers.length&&<tr><td colSpan={7} style={{padding:20,color:"#6e7d8d",textAlign:"center"}}>{q?t("No matching ONU / customer records."):filter==="down"?t("No saved offline/LOS ONU records in your accessible OLTs."):t("No ONU records available in this view.")}</td></tr>}
           </tbody>
         </table>
       </div>

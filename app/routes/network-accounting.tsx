@@ -1,3 +1,4 @@
+import { useNetworkLabel } from "../lib/use-network-label";
 import { UiText } from "../components/UiText";
 import {useUiLanguage} from "../lib/use-ui-language";
 import { useEffect, useMemo, useState, type CSSProperties } from "react";
@@ -34,6 +35,7 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
 }
 
 export default function NetworkAccountingPage() {
+  const networkLabel = useNetworkLabel();
  const {t}=useUiLanguage();
  const {canManage}=useLoaderData<typeof loader>();
  const [view,setView]=useState<View>("sessions"),[q,setQ]=useState(""),[period,setPeriod]=useState("hour");
@@ -101,15 +103,15 @@ export default function NetworkAccountingPage() {
   <section style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(170px,1fr))",gap:9,marginTop:12,padding:12,background:"#fff",border:"1px solid #e2e8f0",borderRadius:12}}>
    <input value={q} onChange={e=>{setQ(e.target.value);setPage(1)}} placeholder={t("Customer Code / PPPoE / IP / Domain")} style={{padding:10,border:"1px solid #dbe3ed",borderRadius:8,minWidth:0}}/>
    <select value={routerId} onChange={e=>{setRouterId(e.target.value);setPage(1)}} style={{padding:10,border:"1px solid #dbe3ed",borderRadius:8,background:"#fff"}}><option value=""><UiText value={"All Routers"} /></option>{routers.map(r=><option key={r.id} value={r.id}>{r.name}</option>)}</select>
-   <input type="date" aria-label="From date" value={from} onChange={e=>{setFrom(e.target.value);setPage(1)}} style={{padding:10,border:"1px solid #dbe3ed",borderRadius:8}}/>
-   <input type="date" aria-label="To date" value={to} onChange={e=>{setTo(e.target.value);setPage(1)}} style={{padding:10,border:"1px solid #dbe3ed",borderRadius:8}}/>
-   {view==="usage"?<select value={period} onChange={e=>{setPeriod(e.target.value);setPage(1)}} style={{padding:10,border:"1px solid #dbe3ed",borderRadius:8,background:"#fff"}}>{["second","minute","hour","day","month","year"].map(x=><option key={x} value={x}>{x[0].toUpperCase()+x.slice(1)}</option>)}</select>:null}
+   <input type="date" aria-label={t("From date")} value={from} onChange={e=>{setFrom(e.target.value);setPage(1)}} style={{padding:10,border:"1px solid #dbe3ed",borderRadius:8}}/>
+   <input type="date" aria-label={t("To date")} value={to} onChange={e=>{setTo(e.target.value);setPage(1)}} style={{padding:10,border:"1px solid #dbe3ed",borderRadius:8}}/>
+   {view==="usage"?<select value={period} onChange={e=>{setPeriod(e.target.value);setPage(1)}} style={{padding:10,border:"1px solid #dbe3ed",borderRadius:8,background:"#fff"}}>{["second","minute","hour","day","month","year"].map(x=><option key={x} value={x}>{t(x[0].toUpperCase()+x.slice(1))}</option>)}</select>:null}
    {canExport?<button onClick={exportCsv} disabled={!rows.length} style={{padding:"9px 12px",border:"1px solid #cbd5e1",borderRadius:8,background:"#f8fafc",fontWeight:700}}><UiText value={"Export Current Page CSV"} /></button>:null}
   </section>
   <section style={{marginTop:12,background:"#fff",border:"1px solid #e2e8f0",borderRadius:12,overflow:"hidden"}}>
    <div style={{padding:"12px 14px",display:"flex",justifyContent:"space-between",gap:10,flexWrap:"wrap",borderBottom:"1px solid #e2e8f0"}}><strong style={{fontSize:14}}><UiText value={titles[view]} /></strong><span style={{fontSize:11,color:"#64748b"}}>{loading?<UiText value={"Loading…"} />:<>{rows.length} <UiText value={"records on this page"} /></>}{updated?<> · <UiText value={"Page refreshed"} /> {stamp(updated)}</>:null}</span></div>
-   {error?<p style={{padding:16,color:"#b91c1c",fontSize:13}}>{error}</p>:null}
-   <div style={{overflowX:"auto"}}><table style={{borderCollapse:"collapse",width:"100%",minWidth:900}}><thead><tr>{columns.map(([label])=><th key={label} style={th}>{label}</th>)}</tr></thead><tbody>
+   {error?<p style={{padding:16,color:"#b91c1c",fontSize:13}}>{t(error)}</p>:null}
+   <div style={{overflowX:"auto"}}><table style={{borderCollapse:"collapse",width:"100%",minWidth:900}}><thead><tr>{columns.map(([label])=><th key={label} style={th}>{networkLabel(label)}</th>)}</tr></thead><tbody>
     {rows.map((row,i)=><tr key={row.id||row.session_id||i}>{columns.map(([label,key])=><td key={key} style={td}>{display(key,row[key])}</td>)}</tr>)}
     {!loading&&!rows.length?<tr><td colSpan={columns.length} style={{padding:30,textAlign:"center",fontSize:13,color:"#64748b"}}><UiText value={emptyReason} /></td></tr>:null}
    </tbody></table></div>

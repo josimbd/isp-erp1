@@ -1,3 +1,4 @@
+import {useUiLanguage} from "../lib/use-ui-language";
 import {CollectorPresetSelect} from "./CollectorPresetSelect";
 import type {CollectorPreset} from "../lib/collector-profiles";
 import {useEffect,useRef,useState,type FormEvent} from "react";
@@ -19,11 +20,12 @@ export function readMappings(form:FormData):Profile{
  return profile;
 }
 export function MappingFields({profile={},bn,locked=false}:{profile?:Profile;bn:boolean;locked?:boolean}){
+  const {t}=useUiLanguage();
  return <>{(Object.entries(fields) as [keyof Profile,string][]).map(([key,title])=>{
    const field=profile[key];
-   return <fieldset key={key}><legend>{title}</legend>
+   return <fieldset key={key}><legend>{t(title)}</legend>
      <label>OID<input readOnly={locked} name={key+".oid"} defaultValue={field?.oid??""}/></label>
-     <label>Scale<input readOnly={locked} name={key+".scale"} type="number" step="any" defaultValue={field?.scale??""}/></label>
+     <label>{t("Scale")}<input readOnly={locked} name={key+".scale"} type="number" step="any" defaultValue={field?.scale??""}/></label>
      <label>{bn?"মান ম্যাপিং":"Value mapping"}<input readOnly={locked} name={key+".values"} defaultValue={Object.entries(field?.values??{}).map(([k,v])=>k+"="+v).join(", ")}/></label>
    </fieldset>;
  })}</>;
@@ -49,6 +51,7 @@ export function VendorProfileForm({catalog,bn,close,save}:{catalog:MibVendor[];b
 export type SavedSnmpTest={access:"private"|"dst_nat";host:string;port:number;sysName:string;sysObject:string};
 type Props={fixedCategory?:boolean;catalogEnabled?:boolean;initialCategory?:Category;canConfigureOracle?:boolean;oracle?:import("../lib/olt-switch").InspectorOracle;testLive?:()=>void;testResult?:string|null;readOnlySnmp?:boolean;data:Inventory;device:ManagedDevice|null;catalog?:MibVendor[];enable?:"ro"|"rw";bn:boolean;close:()=>void;save:(body:Record<string,unknown>,test?:SavedSnmpTest)=>Promise<void>};
 export function OltSwitchForm({fixedCategory=false,catalogEnabled=false,initialCategory,canConfigureOracle,oracle,testLive,testResult,data,device:d,enable,bn,close,save,catalog=[]}:Props){
+  const {t}=useUiLanguage();
  const L=(en:string,b:string)=>bn?b:en,dialog=useRef<HTMLDialogElement>(null);
  const [category,setCategory]=useState<Category>(d?.device_category??initialCategory??data.canAdd[0]),[profileKey,setProfileKey]=useState(d?.vendor_profile_key??"");
  const [dirty,setDirty]=useState(false);
@@ -78,7 +81,7 @@ export function OltSwitchForm({fixedCategory=false,catalogEnabled=false,initialC
  }
  const numeric=(name:string,label:string,v:number|null|undefined,required=false,step="1")=><label key={name+String(v)}>{label}<input name={name} type="number" step={step} defaultValue={v??""} required={required}/></label>;
  const credentials=(key:"ro",on:boolean)=>!on&&!(isOlt&&version==="2c")?null:version==="2c"?<label>{isOlt?L("Community","কমিউনিটি"):L("Read Community","রিড কমিউনিটি")}<input name={key+"_community"} type="password" autoComplete="new-password" required={on&&(!d||d.snmp_version!==version)} placeholder={d?L("Leave blank to keep","রাখতে খালি রাখুন"):""}/></label>:
- <fieldset><legend>SNMPv3 {key.toUpperCase()} · authPriv</legend><label>USM username<input name={key+"_user"} required={on&&(!d||d.snmp_version!==version)}/></label><label>Auth protocol<select name={key+"_ap"}>{["SHA-256","SHA","SHA-512","MD5"].map(v=><option key={v}>{v}</option>)}</select></label><label>Auth passphrase<input type="password" autoComplete="new-password" name={key+"_auth"} required={on&&(!d||d.snmp_version!==version)}/></label><label>Privacy protocol<select name={key+"_pp"}>{["AES","AES-256","DES"].map(v=><option key={v}>{v}</option>)}</select></label><label>Privacy passphrase<input type="password" autoComplete="new-password" name={key+"_priv"} required={on&&(!d||d.snmp_version!==version)}/></label></fieldset>;
+ <fieldset><legend>SNMPv3 {key.toUpperCase()} · authPriv</legend><label>{t("USM username")}<input name={key+"_user"} required={on&&(!d||d.snmp_version!==version)}/></label><label>{t("Auth protocol")}<select name={key+"_ap"}>{["SHA-256","SHA","SHA-512","MD5"].map(v=><option key={v}>{v}</option>)}</select></label><label>{t("Auth passphrase")}<input type="password" autoComplete="new-password" name={key+"_auth"} required={on&&(!d||d.snmp_version!==version)}/></label><label>{t("Privacy protocol")}<select name={key+"_pp"}>{["AES","AES-256","DES"].map(v=><option key={v}>{v}</option>)}</select></label><label>{t("Privacy passphrase")}<input type="password" autoComplete="new-password" name={key+"_priv"} required={on&&(!d||d.snmp_version!==version)}/></label></fieldset>;
  return <dialog ref={dialog} className="os-dialog" aria-labelledby="os-form-title" onCancel={e=>{e.preventDefault();if(!busy)close()}}><form onChange={()=>setDirty(true)} onSubmit={submit}><header><h2 id="os-form-title">{isOlt?(d?L("Edit OLT Manage","OLT এডিট"):L("Add OLT Manage","OLT যোগ")):d?L("Edit Device","ডিভাইস এডিট"):L("Add Device","ডিভাইস যোগ")}</h2><button type="button" disabled={busy} onClick={close} aria-label={L("Close","বন্ধ")}>×</button></header>
  <fieldset disabled={busy} className="os-form" data-section-key="snmp-device-settings">
  {!d&&!fixedCategory&&data.canAdd.length>1&&<label>{L("Device category","ডিভাইসের ধরন")}<select name="category" value={category} onChange={e=>{const next=e.target.value as Category;setCategory(next);setAccess("private");setVersion("2c");setRo(next==="OLT");applyReady(null);setProfileKey("");}}>
