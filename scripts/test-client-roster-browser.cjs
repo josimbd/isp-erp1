@@ -901,7 +901,7 @@ async function verifyClientFormParity(browser) {
     selectedZoneId:10,selectedSubZoneId:20,staff:[{id:1,name:'Fixture employee'}],routerOptions:[],hasPppoeSecret:true,canViewSensitiveDocuments:false,canViewKyc:false,kycDocuments:[],onboardingConsents:[],nidBackAvailable:false,nidBackUnavailable:false,canToggle:false,canInternet:false};
   const editHtml=renderToStaticMarkup(React.createElement(edit));
   const css=[...['ui-customizer.css','jupiter-reference-ui.css','jupiter-brand.css','erp-responsive.css','client-list-shell.css'].map(name=>fs.readFileSync(path.join(repo,'app/styles',name),'utf8')),...importedStyles.values()].join('\n');
-  for(const width of [1440,390,360])for(const theme of ['light','dark']){
+  for(const width of [1440,412,390,360])for(const theme of ['light','dark']){
     const snapshots={};
     for(const [mode,html] of [['add',addHtml],['edit',editHtml]]){
       const page=await browser.newPage({viewport:{width,height:width>1000?960:844},deviceScaleFactor:1});
@@ -916,7 +916,13 @@ async function verifyClientFormParity(browser) {
             const element=form.querySelector('[name="'+name+'"]'),style=getComputedStyle(element);
             return {name,border:style.borderRadius,font:style.fontSize,background:style.backgroundColor,height:style.minHeight};
           });
-          return {sections:cards.map(card=>({tone:card.dataset.tone,title:card.querySelector('header h2').textContent,columns:getComputedStyle(card.querySelector('.registration-grid')).gridTemplateColumns.split(' ').length})),
+          const selectMetrics=[...form.querySelectorAll('.registration-grid select:not([multiple])')].filter(el=>el.getBoundingClientRect().height>0).map(el=>{
+            const style=getComputedStyle(el),px=key=>parseFloat(style[key])||0;
+            const content=el.getBoundingClientRect().height-px('paddingTop')-px('paddingBottom')-px('borderTopWidth')-px('borderBottomWidth');
+            const line=px('lineHeight')||px('fontSize')*1.2;
+            return {name:el.name,content,line};
+          });
+          return {selectMetrics,sections:cards.map(card=>({tone:card.dataset.tone,title:card.querySelector('header h2').textContent,columns:getComputedStyle(card.querySelector('.registration-grid')).gridTemplateColumns.split(' ').length})),
             controls,documentWidth:document.documentElement.scrollWidth,bodyWidth:document.body.scrollWidth,
             save:form.querySelector('button[type="submit"]').textContent.trim(),forms:document.querySelectorAll('main.new-customer-page form').length,
             name:form.querySelector('[name="name"]').value,packageId:form.querySelector('[name="package_id"]').value,
@@ -938,6 +944,14 @@ async function verifyClientFormParity(browser) {
         assert.equal(metric.hiddenNote,false,'Both forms honor hidden fields');
         assert.equal(metric.secret,'','Existing secret must never be prefilled in plaintext');
         assert.equal(metric.save,'Save & Exit');
+        if(width<=412){
+          for(const field of ['zone','sub_zone','box_id','package_id','billing_status']){
+            const dropdown=metric.selectMetrics.find(item=>item.name===field);
+            assert.ok(dropdown,mode+' mobile fixture includes '+field);
+          }
+          for(const dropdown of metric.selectMetrics)assert.ok(dropdown.content>=dropdown.line+2,
+            mode+' mobile native select needs room for descenders at '+width+' '+theme+': '+JSON.stringify(dropdown));
+        }
         assert.ok(metric.documentWidth<=width+1&&metric.bodyWidth<=width+1,mode+' form must fit viewport at '+width+' '+theme);
       }finally{await page.close();}
     }

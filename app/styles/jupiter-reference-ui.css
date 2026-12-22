@@ -711,6 +711,14 @@
   .new-customer-page .client-social-fields { grid-template-columns:repeat(auto-fit,minmax(min(100%,132px),1fr)); max-width:390px; gap:9px }
   .new-customer-page .client-social-fields .client-form-field { max-width:190px }
   .new-customer-page .registration-grid :is(input:not([type="file"]),select,textarea) { font-size:16px!important }
+  /* A native select clips descenders when 22px of inline padding meets the
+     40px desktop height and the larger mobile text. Keep its native picker. */
+  .new-customer-page .registration-grid select:not([multiple]) {
+    height:auto!important;
+    min-height:max(40px,calc(1.4em + 12px))!important;
+    padding-block:4px!important;
+    line-height:1.4!important;
+  }
 }
 .new-customer-page .client-reset-price {
   padding:0; justify-self:start; border:0; background:transparent; color:#285a82;
