@@ -1707,8 +1707,23 @@ async function dispatchInvoiceNotificationQueue(env:Env, limit=25):Promise<void>
       if(row.channel==="sms") {
         const message=`Monthly invoice ${row.invoice_number} for BDT ${Number(row.amount).toFixed(2)} is ready. Due ${row.due_date||"as shown in your account"}.${portalUrl?" Sign in: "+portalUrl:""}`;
         // An abandoned claim might already have reached the provider.
-        result=row.status==="sending"?{success:false,error:"Gateway acceptance unconfirmed"}:
-          !await isSmsModuleEnabled(db)?{success:false,skipped:true}:row.phone?await sendSms(db,row.phone,message,"invoice:"+row.id,{deploymentLiveSetting}):{success:false,error:"Customer phone missing"};
+        if(row.status==="sending") result={success:false,error:"Gateway acceptance unconfirmed"};
+        else {
+          const {queuedBody}=await import("../src/core/noticeDispatch.server");
+          const body=await queuedBody(env,"MONTHLY_BILL_QUEUED",row.id,row.phone);
+          if(body===null){
+            // No submission. Restore the original claim without consuming an attempt.
+            // Let other recipients and email advance past rows blocked by template policy.
+            await db.prepare(`UPDATE invoice_notification_queue SET status=?,attempts=?,updated_at=?,
+              next_attempt_at=datetime('now','+1 hour') WHERE id=? AND channel='sms' AND status='sending' AND attempts=?`)
+              .bind(row.status,row.attempts,row.updated_at,row.id,attempts).run();
+            continue;
+          }
+          result=!await isSmsModuleEnabled(db)?{success:false,skipped:true}:
+            row.phone?await sendSms(db,row.phone,body??message,"invoice:"+row.id,
+              {deploymentLiveSetting,...(body===undefined?{}:{manual:true,vaultPresent:true})}):
+            {success:false,error:"Customer phone missing"};
+        }
       } else {
         result=row.email?await sendMonthlyBillingEmail(env as Env&{RESEND_API_KEY?:string;INVOICE_FROM_EMAIL?:string;INVOICE_FROM_NAME?:string;PUBLIC_APP_URL?:string},{to:row.email,customerName:row.customer_name,invoiceNumber:row.invoice_number,amount:Number(row.amount),dueDate:row.due_date||null}):{success:false,error:"Customer email missing"};
       }
@@ -2116,6 +2131,12 @@ export default {
       try {
         if(await requireLicensedAction(env))return;
         await runScheduledMonthlyBilling(env.DB, new Date(event.scheduledTime));
+        const noticeEnv=env as Env & {PAYMENT_POLICY_MODE?:string;SMS_VAULT_ROOT_KEY?:string;SMS_VAULT_LIVE_ENABLED?:string};
+        if(noticeEnv.PAYMENT_POLICY_MODE==="owner_standalone" && noticeEnv.SMS_VAULT_ROOT_KEY &&
+           !smsVaultLiveLocked(noticeEnv.SMS_VAULT_LIVE_ENABLED)){
+          ctx.waitUntil(import("../src/core/noticeDispatch.server").then(m=>m.pollNotices(env))
+            .catch(()=>console.error("[SMS_SWITCH]",new Date().toISOString())));
+        }
       } catch (error) {
         ctx.waitUntil(noteOverviewFailure(env,"monthly-billing"));
         console.error("Scheduled monthly billing failed", error);

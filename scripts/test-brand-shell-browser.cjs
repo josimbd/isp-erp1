@@ -148,7 +148,7 @@ async function checkLedgerSources(page,table,start,expected,view){
    await page.goto(origin+"/?page=customers&theme=light");
    const pills=page.locator(".j-header-shortcuts");
    await pills.waitFor();
-   assert.deepEqual(await pills.locator("a").evaluateAll(links=>links.map(a=>[a.dataset.headerShortcut,a.getAttribute("href"),a.querySelector("b")?.textContent??null])),[["pending","/customers/inactive-pending","4"],["support","/support","3"],["monitoring","/network/online-clients",null]]);
+   assert.deepEqual(await pills.locator("a").evaluateAll(links=>links.map(a=>[a.dataset.headerShortcut,a.getAttribute("href"),a.querySelector("b")?.textContent??null])),[["pending","/customers/inactive-pending?billing_status=pending","4"],["support","/support","3"],["monitoring","/network/online-clients",null]]);
    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth)<=1,"Header pills fit "+width);
    await page.goto(origin+"/?page=customers&theme=light&header_shortcuts=unknown");
    await page.locator('[data-header-shortcut="pending"] b').waitFor();
@@ -156,6 +156,16 @@ async function checkLedgerSources(page,table,start,expected,view){
    await page.goto(origin+"/?page=customers&theme=light&header_shortcuts=off");
    await page.locator(".j-shell[data-jupiter-brand]").waitFor();
    assert.equal(await page.locator(".j-header-shortcuts").count(),0,"OFF routes have no header pills in DOM");
+   await page.goto(origin+"/?page=dashboard&theme=light");
+   await page.locator('[data-header-shortcut="routers"]').waitFor();
+   assert.equal(await page.locator(".jbd-compact-title h1").innerText(),"Admin Dashboard");
+   assert.equal(await page.locator(".jbd-dashboard .jbd-command-bar").count(),0,"Old dashboard banner removed");
+   assert.deepEqual(await page.locator(".j-header-shortcuts a").evaluateAll(links=>links.map(a=>a.dataset.headerShortcut)),["pending","routers","newClient","receive","support","monitoring"]);
+   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth)<=1,"Dashboard pills fit "+width);
+   await page.goto(origin+"/?page=dashboard&theme=light&dashboard_role=billing");
+   await page.locator('[data-header-shortcut="receive"]').waitFor();
+   assert.equal(await page.locator(".jbd-compact-title h1").innerText(),"Billing Dashboard");
+   assert.deepEqual(await page.locator(".j-header-shortcuts a").evaluateAll(links=>links.map(a=>a.dataset.headerShortcut)),["receive"],"Role-denied pills are absent");
   }
   for (const [width, mode, language] of [[360,"dark","bn"],[1440,"light","en"]]) {
    await page.setViewportSize({width,height:width===360?800:900});

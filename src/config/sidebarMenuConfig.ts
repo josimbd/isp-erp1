@@ -24,18 +24,8 @@ export function moduleFor(href:string):Group {
   return "system"
 }
 
-// The directory's own route is rendered as Client List before its nested
-// entries. Move only the existing authorized Pending child ahead of it.
-export function firstPendingClientChild(node:UiNavItem,destinations:Catalog){
-  const path=node.routeKey?destinations[node.routeKey]?.path:undefined
-  return node.visible&&path==="/customers"
-    ? node.children.find(child=>child.visible&&child.routeKey&&destinations[child.routeKey]?.path==="/customers/inactive-pending")
-    : undefined
-}
-
 // Input is the staff projection, never the default catalog. Preserve persisted keys,
 // aliases, labels, route targets, and the five contextual Network workspaces.
-// Pending and Client List are the only specifically ordered Client & POP entries.
 export function groupSidebar(items:UiNavItem[], sections:UiNavItem[], destinations:Catalog) {
   const buckets=new Map<Group,Bucket>()
   for(const {id} of sidebarMenuConfig)buckets.set(id,{items:[],settings:[]})
@@ -55,10 +45,6 @@ export function groupSidebar(items:UiNavItem[], sections:UiNavItem[], destinatio
       ||href==="/modules/configuration"||href==="/security-geofence"||href==="/modules/inventory?tab=settings"))
     const copy:UiNavItem={...node,children:[]}
     for(const child of node.children)place(child,section,{id,settings,children:copy.children})
-    // Work only on the already-filtered projection. Never re-create an
-    // OFF/unauthorized destination or change its key, label, parent or URL.
-    const pending=firstPendingClientChild(copy,destinations)
-    if(pending)copy.children=[pending,...copy.children.filter(child=>child!==pending)]
     if(!href&&!copy.children.length)return
     const bucket=buckets.get(id)!
     const list=parent&&parent.id===id&&parent.settings===settings?parent.children:settings?bucket.settings:bucket.items
@@ -66,6 +52,23 @@ export function groupSidebar(items:UiNavItem[], sections:UiNavItem[], destinatio
   }
   items.forEach(n=>place(n,false))
   sections.forEach(n=>place(n,true))
+  const clientsBucket=buckets.get("clients")!
+  function findClient(nodes:UiNavItem[]):UiNavItem|undefined {
+    for(const n of nodes){if(link(n)==="/customers")return n;const nested=findClient(n.children);if(nested)return nested}
+  }
+  const clients=findClient(clientsBucket.items)
+  if(clients&&!clients.children.some(n=>link(n)==="/configuration/package")){
+    let packageManager:UiNavItem|undefined
+    function take(nodes:UiNavItem[]):UiNavItem[]{
+      return nodes.flatMap(n=>{
+        if(link(n)==="/configuration/package"&&n.children.length===0){packageManager=n;return []}
+        const children=take(n.children)
+        return n.routeKey||children.length?[{...n,children}]:[]
+      })
+    }
+    clientsBucket.settings=take(clientsBucket.settings)
+    if(packageManager)clients.children.push({...packageManager,label:{en:"Package Manager",bn:"প্যাকেজ ম্যানেজার"}})
+  }
   return sidebarMenuConfig.flatMap(group=>{
     const {items,settings}=buckets.get(group.id)!
     if("settings" in group && settings.length)items.push({key:"section."+group.id+".settings",

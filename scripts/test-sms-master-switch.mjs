@@ -119,11 +119,13 @@ console.log("PASS: 21 Bengali defaults, existing setting preservation, Unicode/G
 // Khudebarta native provider contract, synthetic inputs only. No live network.
 const khudeSql=new DatabaseSync(":memory:");
 khudeSql.exec("CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT,updated_at TEXT);CREATE TABLE system_logs(level TEXT,category TEXT,message TEXT,staff_id INTEGER,created_at TEXT DEFAULT (datetime('now')));INSERT INTO settings VALUES('sms_module_enabled','1',datetime('now'));");
-const khudeDb={prepare(q){const stmt=khudeSql.prepare(q);let args=[];return {bind(...v){args=v;return this},async first(){return stmt.get(...args)??null},async all(){return {results:stmt.all(...args)}},async run(){return {success:true,meta:stmt.run(...args)}}}},async batch(ops){for(const op of ops)await op.run()}};
+const khudeDb={prepare(q){const stmt=khudeSql.prepare(q);let args=[];return {bind(...v){args=v;return this},async first(){return stmt.get(...args)??null},async all(){return {results:stmt.all(...args)}},async run(){return {success:true,meta:stmt.run(...args)}}}},async batch(ops){const results=[];for(const op of ops)results.push(await op.run());return results}};
 let providerResponse={Status:"0",Text:"ACCEPTD",Message_ID:"7001"},khudeCalls=[];
 const envelopes=load("app/lib/payment-merchant-vault.server.ts",{crypto:globalThis.crypto,btoa,atob,TextEncoder,TextDecoder});
+const mapped=load("app/lib/sms-http-mapping.server.ts",{Headers,crypto:globalThis.crypto});
+const diagnostics=load("app/lib/sms-diagnostics.server.ts",{Headers,URLSearchParams});
 const khudeVault=load("app/lib/sms-vault.server.ts",{Headers,crypto:globalThis.crypto,btoa,
- require:(p)=>p==="./sms"?shared:p==="./payment-merchant-vault.server"?envelopes:assert.fail("Unexpected module: "+p),
+ require:(p)=>p==="./sms"?shared:p==="./payment-merchant-vault.server"?envelopes:p==="./sms-http-mapping.server"?mapped:p==="./sms-diagnostics.server"?diagnostics:assert.fail("Unexpected module: "+p),
  fetch:async(url,init)=>{khudeCalls.push({url,init});return {ok:true,status:200,json:async()=>providerResponse}}
 });
 const khudeCtx={db:khudeDb,tenantId:"owner_standalone",rootSecret:"f".repeat(64),approvedEndpoints:{}};
@@ -205,6 +207,79 @@ await khudeVault.updateSmsGatewayCredentials(khudeCtx,pendingProvider,{apiKey:"f
 assert.equal(await khudeVault.smsGatewayEnabled(khudeCtx,pendingProvider),false);
 await assert.rejects(khudeVault.setSmsGatewayEnabled(khudeCtx,pendingProvider,true,1),/contract not verified/);
 assert.equal(await khudeVault.smsGatewayServiceEnabled(khudeCtx,pendingProvider,"non_masking"),false);
+// Explicitly upgrade the old encrypted OFF draft without reinterpreting its secrets.
+const mapFields={
+ user:"fixture-user-new",password:"fixture-password-new",senderId:"FIXTURE",
+ requestMethod:"POST_FORM",parameterMap:JSON.stringify({user:"user",password:"password",from:"senderId",to:"to",text:"message"}),
+ acceptanceRule:JSON.stringify({success:1,response_code:100}),
+ rejectionRule:JSON.stringify({success:0,message:"User name empty"})
+};
+const mappedBefore=khudeCalls.length;
+await assert.rejects(khudeVault.updateSmsGatewayCredentials(khudeCtx,pendingProvider,{requestMethod:"POST_FORM",parameterMap:mapFields.parameterMap},"",1),/Invalid SMSBangladesh parameter mapping/);
+await assert.rejects(khudeVault.updateSmsGatewayCredentials(khudeCtx,pendingProvider,{...mapFields,requestMethod:"GET"},"",1),/Invalid SMSBangladesh parameter mapping/);
+await khudeVault.updateSmsGatewayCredentials(khudeCtx,pendingProvider,mapFields,"",1);
+assert.equal(khudeCalls.length,mappedBefore,"Saving does not send a test SMS");
+assert.equal(await khudeVault.smsGatewayEnabled(khudeCtx,pendingProvider),false);
+assert.equal(await khudeVault.smsGatewayServiceEnabled(khudeCtx,pendingProvider,"non_masking"),true);
+let profile=(await khudeVault.readSmsGatewayCatalog(khudeCtx)).find(row=>row.provider===pendingProvider);
+assert.equal(profile.approved,true);assert.equal(profile.enabled,false);assert.equal(profile.connected,false);
+await khudeVault.setSmsGatewayEnabled(khudeCtx,pendingProvider,true,1);
+assert.equal(khudeCalls.length,mappedBefore,"Toggle ON requires no test SMS");
+assert.equal((await khudeVault.sendSmsViaVault({...khudeCtx,deploymentLiveSetting:"0"},pendingProvider,"01700000000","fixture")).skipped,true);
+providerResponse={success:0,message:"User name empty",response_code:100};
+const rejected=await khudeVault.sendSmsViaVault(khudeCtx,pendingProvider,"01700000000","fixture");
+assert.equal(rejected.success,false);assert.equal(rejected.definiteRejection,true);assert.equal(rejected.providerHttpStatus,200);
+assert.equal(khudeCalls.at(-1).init.method,"POST");assert.equal(new URL(khudeCalls.at(-1).url).search,"");
+assert.equal(new URLSearchParams(khudeCalls.at(-1).init.body).get("user"),mapFields.user);
+assert.equal(new URLSearchParams(khudeCalls.at(-1).init.body).get("password"),mapFields.password);
+assert.equal(new URLSearchParams(khudeCalls.at(-1).init.body).get("to"),"8801700000000");
+assert.equal(new URLSearchParams(khudeCalls.at(-1).init.body).get("text"),"fixture");
+providerResponse={success:0,response_code:100};
+const unknown=await khudeVault.sendSmsViaVault(khudeCtx,pendingProvider,"01700000000","fixture");
+assert.equal(unknown.success,false);assert.equal(unknown.definiteRejection,false);
+providerResponse={success:1,response_code:100};
+assert.equal((await khudeVault.sendSmsViaVault(khudeCtx,pendingProvider,"01700000000","fixture")).success,true,"Synthetic owner-mapped paired rule only; not provider verification");
+const callsAfterSubmit=khudeCalls.length;
+await khudeVault.setSmsGatewayEnabled(khudeCtx,pendingProvider,false,1);
+assert.equal((await khudeVault.sendSmsViaVault(khudeCtx,pendingProvider,"01700000000","fixture")).skipped,true);
+assert.equal(khudeCalls.length,callsAfterSubmit);
+await assert.rejects(khudeVault.updateSmsGatewayCredentials(khudeCtx,pendingProvider,{...mapFields,requestMethod:"GET"},"",1),/Invalid SMSBangladesh parameter mapping/);
+await khudeVault.updateSmsGatewayCredentials(khudeCtx,pendingProvider,{requestMethod:"GET",allowSecretQuery:"1"},"",1);
+await khudeVault.setSmsGatewayEnabled(khudeCtx,pendingProvider,true,1);
+providerResponse={success:1,response_code:100};
+assert.equal((await khudeVault.sendSmsViaVault(khudeCtx,pendingProvider,"01700000000","fixture")).success,true);
+assert.equal(khudeCalls.at(-1).init.method,"GET");
+assert.equal(new URL(khudeCalls.at(-1).url).searchParams.get("user"),mapFields.user);
+assert.equal(khudeCalls.at(-1).init.redirect,"error");
+assert.equal(khudeCalls.at(-1).init.cache,"no-store");
+await khudeVault.updateSmsGatewayCredentials(khudeCtx,pendingProvider,{requestMethod:"POST_JSON"},"",1);
+assert.equal(await khudeVault.smsGatewayEnabled(khudeCtx,pendingProvider),false,"Mapping edits atomically return gateway OFF");
+await khudeVault.setSmsGatewayEnabled(khudeCtx,pendingProvider,true,1);
+assert.equal((await khudeVault.sendSmsViaVault(khudeCtx,pendingProvider,"01700000000","fixture বাংলা")).success,true);
+assert.deepEqual(JSON.parse(khudeCalls.at(-1).init.body),{user:mapFields.user,password:mapFields.password,from:"FIXTURE",to:"8801700000000",text:"fixture বাংলা"});
+const beforeBadEndpoint=khudeCalls.length;
+assert.equal((await khudeVault.sendSmsViaVault({...khudeCtx,approvedEndpoints:{sms_bangladesh:"https://wrong.example.com/api"}},pendingProvider,"01700000000","fixture")).success,false);
+assert.equal(khudeCalls.length,beforeBadEndpoint);
+assert.doesNotMatch(khudeSql.prepare("SELECT group_concat(value) AS allValues FROM settings").get().allValues,/fixture-user-new|fixture-password-new/);
+assert.doesNotMatch(khudeSql.prepare("SELECT group_concat(message) AS allMessages FROM system_logs").get().allMessages,/fixture-user-new|fixture-password-new/);
+await khudeVault.setSmsGatewayEnabled(khudeCtx,pendingProvider,false,1);
+// Shared builder: arbitrary mapping aliases, custom credential header, balance
+// without recipient/message, no HTTP/private destinations, no redirect or response guessing.
+const parsedAlias={requestMethod:"POST_JSON",parameterMap:'{"username":"user","api_key":"apiKey","recipient":"to","text":"message"}',headerMap:'{"X-Custom-Auth":"credential_token"}',user:"fixture",apiKey:"fixture-api",credential_token:"fixture-secret"};
+const aliasRequest=mapped.buildMappedSmsRequest(new URL("https://gateway.example.com/send"),parsedAlias,"8801700000000","fixture");
+assert.deepEqual(JSON.parse(aliasRequest.init.body),{username:"fixture",api_key:"fixture-api",recipient:"8801700000000",text:"fixture"});
+assert.equal(aliasRequest.init.headers.get("X-Custom-Auth"),"fixture-secret");
+assert.throws(()=>mapped.buildMappedSmsRequest(new URL("http://gateway.example.com/send"),parsedAlias,"0","fixture"),/Invalid approved SMS endpoint/);
+assert.throws(()=>mapped.buildMappedSmsRequest(new URL("https://127.0.0.1/send"),parsedAlias,"0","fixture"),/Invalid approved SMS endpoint/);
+assert.throws(()=>mapped.buildMappedSmsRequest(new URL("https://gateway.example.com/send"),{...parsedAlias,headerMap:'{"Host":"user"}'},"0","fixture"),/Invalid SMS header mapping/);
+assert.equal(mapped.classifyMappedSmsResponse({...parsedAlias,acceptanceRule:'{"response_code":100}'},{success:0,response_code:100}),"unknown");
+assert.equal(mapped.classifyMappedSmsResponse(parsedAlias,{success:1,response_code:100}),"unknown");
+assert.equal(mapped.classifyMappedSmsResponse({...parsedAlias,acceptanceRule:'{"accepted":true}'},{accepted:"true"}),"unknown");
+assert.throws(()=>mapped.buildMappedSmsRequest(new URL("https://gateway.example.com/balance"),parsedAlias,"","",undefined,{balance:true}),/Required or forbidden SMS mapping/);
+const balance=mapped.buildMappedSmsRequest(new URL("https://gateway.example.com/balance"),{...parsedAlias,parameterMap:'{"username":"user"}'},"","",undefined,{balance:true});
+assert.deepEqual(JSON.parse(balance.init.body),{username:"fixture"});
+console.log("PASS: mapped SMSBangladesh manual opt-in, exact user/password aliases, POST form/JSON and acknowledged HTTPS GET, global OFF and destination safety, explicit/unknown response classification, encrypted-only storage, shared custom-header and non-sending balance mapping");
+
 const initialCalls=khudeCalls.length;
 await khudeVault.updateSmsGatewayCredentials(khudeCtx,bulk24Provider,{accountSid:"fixture-id",apiKey:"fixture-key",smsType:"non_masking"},"",1);
 assert.equal(await khudeVault.smsGatewayEnabled(khudeCtx,bulk24Provider),false);
@@ -315,3 +390,40 @@ for(const row of await khudeVault.readSmsGatewayCatalog(khudeCtx)){
 assert.ok((await khudeVault.readSmsGatewayCatalog({...authorizedCatalog,tenantId:"ownerxstandalone"})).every(row=>!row.configured&&!row.enabled));
 assert.ok((await khudeVault.readSmsGatewayCatalog({...authorizedCatalog,rootSecret:"0".repeat(64)})).every(row=>!row.configured&&!row.enabled));
 console.log("PASS: 36 gateway summaries, tenant scoping, changed destinations and no credential disclosure");
+
+// No-Code generic instances share the encrypted vault, never use a provider
+// name as a secret or a fixed endpoint. Negative/unknown never imply acceptance.
+const customA="custom_00000000-0000-4000-8000-000000000001",customB="custom_00000000-0000-4000-8000-000000000002";
+const customEndpoint="https://gateway.example.com/send";
+const customFields={name:"Fixture custom",priority:"1",smsType:"non_masking",user:"synthetic-user",password:"synthetic-secret",requestMethod:"POST_FORM",parameterMap:'{"user":"user","password":"password","to":"to","body":"message"}',headerMap:"{}",acceptanceRule:'{"success":1}',rejectionRule:'{"success":0,"response_code":100}',balanceEndpoint:"https://gateway.example.com/balance",balanceMethod:"POST_FORM",balanceParameterMap:'{"user":"user","password":"password"}',balanceHeaderMap:"{}",balanceField:"remaining"};
+const beforeCustom=khudeCalls.length;
+await khudeVault.updateSmsGatewayCredentials(khudeCtx,customA,customFields,customEndpoint,1);
+await khudeVault.updateSmsGatewayCredentials(khudeCtx,customB,{...customFields,priority:"2",name:"Second"},customEndpoint,1);
+assert.equal(khudeCalls.length,beforeCustom);
+assert.equal(await khudeVault.smsGatewayEnabled(khudeCtx,customA),false);
+assert.equal(await khudeVault.smsGatewayEnabled(khudeCtx,customB),false);
+await khudeVault.setSmsGatewayEnabled(khudeCtx,customA,true,1);
+await assert.rejects(khudeVault.updateSmsGatewayCredentials(khudeCtx,customA,{name:"changed"},customEndpoint,1),/Turn gateway OFF/);
+providerResponse={success:0,message:"User name empty",response_code:100,token:"never-log",data:"synthetic-secret"};
+const customResult=await khudeVault.sendSmsViaVault(khudeCtx,customA,"01700000000","secret-message","fixture-identity");
+assert.equal(customResult.definiteRejection,true);
+assert.equal(customResult.providerHttpStatus,200);
+assert.match(customResult.responsePreview,/User name empty/);
+assert.match(customResult.requestPreview,/"password":"\[masked\]"/);
+for(const value of ["synthetic-secret","synthetic-user","secret-message","never-log","01700000000"])assert.ok(!JSON.stringify(customResult).includes(value),value);
+providerResponse={remaining:"12.5"};
+assert.equal(await khudeVault.refreshSmsGatewayBalance(khudeCtx,customA),12.5);
+assert.equal(new URL(khudeCalls.at(-1).url).pathname,"/balance");
+assert.ok(!khudeCalls.at(-1).init.body.includes("to="));
+const customCatalog=await khudeVault.readSmsGatewayCatalog(khudeCtx);
+assert.equal(customCatalog.find(r=>r.provider===customA).label,"Fixture custom");
+assert.equal(customCatalog.find(r=>r.provider===customA).approved,true);
+assert.ok(!JSON.stringify(customCatalog).includes("synthetic-secret"));
+await assert.rejects(khudeVault.retireCustomSmsGateway(khudeCtx,customA,1),/OFF/);
+await khudeVault.setSmsGatewayEnabled(khudeCtx,customA,false,1);
+await khudeVault.retireCustomSmsGateway(khudeCtx,customA,1);
+assert.equal((await khudeVault.readSmsGatewayCatalog(khudeCtx)).some(r=>r.provider===customA),false);
+await assert.rejects(khudeVault.setSmsGatewayEnabled(khudeCtx,customA,true,1),/retired/);
+await assert.rejects(khudeVault.updateSmsGatewayCredentials(khudeCtx,customA,customFields,customEndpoint,1),/retired/);
+await assert.rejects(khudeVault.updateSmsGatewayCredentials(khudeCtx,"custom_00000000-0000-4000-8000-000000000003",customFields,"https://127.0.0.1/send",1),/Invalid SMS endpoint/);
+console.log("PASS custom instances, immediate ON/OFF, exact masked diagnostic, non-sending balance, audited retirement and private endpoint refusal");

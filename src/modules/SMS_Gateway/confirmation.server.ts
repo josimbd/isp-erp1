@@ -1,6 +1,6 @@
-import {isSmsModuleEnabled, readSmsTemplateLibrary, renderSmsTemplate, smsMessagingProvider,
-  smsVaultLiveAllowed, SMS_GATEWAY_PRESETS, SMS_PENDING_NATIVE_CONTRACT, type SmsGatewayProvider} from "../../../app/lib/sms"
-import {sendSmsViaVault} from "../../../app/lib/sms-vault.server"
+import {isSmsModuleEnabled, readSmsTemplateLibrary, renderSmsTemplate,
+  smsVaultLiveAllowed} from "../../../app/lib/sms"
+import {activeSmsRoutes,submitSmsRoutes} from "./routing.server"
 import {DeliveryIssue,smsFailure} from "../../core/retryQueue"
 import type {Events} from "../../core/eventBus"
 
@@ -16,14 +16,9 @@ export async function confirmPayment(env:Context, tenant:string, event:Events["B
   const template=(await readSmsTemplateLibrary(db)).find(t=>t.id==="payment_confirmation" && t.enabled)
   if (!template) return
   // Only an explicitly enabled vault profile qualifies for automatic delivery.
-  const prefix="sms_vault:"+tenant+":"
-  const active=(await db.prepare("SELECT key FROM settings WHERE key GLOB ? AND value='1'")
-    .bind(prefix+"*:enabled").all<{key:string}>()).results
-  const providers=(Object.keys(SMS_GATEWAY_PRESETS) as SmsGatewayProvider[]).filter(p=>
-    !smsMessagingProvider(p) && !SMS_PENDING_NATIVE_CONTRACT[p] && active.some(r=>r.key===prefix+p+":enabled"))
-  if (providers.length!==1 || !env.SMS_VAULT_ROOT_KEY) throw new DeliveryIssue("failed")
+  const providers=await activeSmsRoutes(db,tenant)
+  if(!providers.length||!env.SMS_VAULT_ROOT_KEY)throw new DeliveryIssue("failed")
   const approvedEndpoints=JSON.parse(env.SMS_APPROVED_ENDPOINTS_JSON || "{}")
-  const provider=providers[0]
   const recipient=await db.prepare(
     "SELECT c.name,c.client_code,coalesce(nullif(c.phone,''),c.mobile_number) phone,p.amount,"+
     "(SELECT json_extract(r.config_json,'$.branding.companyName') FROM erp_ui_revisions r "+
@@ -46,7 +41,7 @@ export async function confirmPayment(env:Context, tenant:string, event:Events["B
   if (recipient.company) variables.CompanyName=recipient.company
   const {message}=renderSmsTemplate(body,variables)
   if (!message.trim() || /[{}]/.test(message)) throw new DeliveryIssue("failed")
-  const result=await sendSmsViaVault({db,tenantId:tenant,rootSecret:env.SMS_VAULT_ROOT_KEY,
-    approvedEndpoints,deploymentLiveSetting},provider,phone,message,"receipt:"+tenant+":"+event.paymentId)
+  const result=await submitSmsRoutes({db,tenantId:tenant,rootSecret:env.SMS_VAULT_ROOT_KEY,
+    approvedEndpoints,deploymentLiveSetting},providers,phone,message,"receipt:"+tenant+":"+event.paymentId)
   if (!result.success && !result.skipped) throw new DeliveryIssue(smsFailure(result.error))
 }

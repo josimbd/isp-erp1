@@ -13,6 +13,10 @@ export function report(entry: Failure) {
 
 export type Events<Optics = unknown, Metrics = unknown> = {
   BILLING_PAYMENT_SUCCESS: {paymentId: number, customerId: number, invoiceId: number}
+  CLIENT_CONNECTED: {customerId: number}
+  BILLING_DUE: {customerId: number, invoiceId: number}
+  MONTHLY_BILL_QUEUED: {noticeId: number}
+  TICKET_UPDATE_QUEUED: {noticeId: number}
   CLIENT_EXPIRED: {customerId: number, routerId?: number}
   OLT_TELEMETRY_UPDATED: {samples: Optics}
   ROUTER_LIVE_METRICS: {routerId: number, readings: Metrics}

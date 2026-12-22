@@ -26,7 +26,7 @@ import {imageUrl,routeKey,loginIdentity,defaultUi,defaultMenu,destinations,iconT
 import {hardwareRouteRights,hardwareRights,hardwareAllowed,type HardwareRight} from "./lib/hardware-permissions";
 import {PageWidgets,PublishedMenu,PublishedRules,themeVariables} from "./components/PublishedUi";
 import "./styles/ui-customizer.css";
-import {canVisitClientMonitoring,clientMonitoringLink,inactivePendingClientsLink,navGroups,type NavItem} from "./lib/ui-navigation";
+import {canVisitClientMonitoring,clientMonitoringLink,inactivePendingClientsLink,clientLifecycleLinks,clientLifecycleStatus,dashboardRoleTitle,navGroups,type NavItem,type DashboardHeaderReceipt} from "./lib/ui-navigation";
 import { NetworkManagementNav, NetworkWorkspaceNav, isNetworkManagementPath } from "./components/NetworkManagementNav";
 import { AppearanceShortcut, UnifiedAppShell } from "./components/ThemeAppearanceProvider";
 import "./styles/theme-tokens.css";
@@ -243,7 +243,7 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
     showMenuManager:(platformOwner||delegatedStudio)&&!!projection&&hasPermission(session,"ui.customize")&&menuNodes(projection.navigation.items).some(n=>n.routeKey===routeKey("/settings/customizer")),hardware,showNocDesk,smsModuleEnabled,canManageSms,language,ui:uiSnapshot?projection:null,brand,portalStudio:null,appearance, stats:{openTickets:readSupport?stats?.openTickets??null:null,
     unpaidInvoices:readBilling?stats?.unpaidInvoices??null:null,
     pendingShortcutAllowed:pendingBadge?.allowed===true,pendingClientCount:pendingBadge?.allowed?pendingBadge.count:null},
-    subscription:subscription?.enabled ? subscription : null,sessionRole:session.role,assignedRoleNames:assignedRoles,staffPhotoId:photo?.id??null,staffName:session.name,staffEmail:session.email,sessionPermissions:session.permissions };
+    subscription:subscription?.enabled ? subscription : null,staffId:session.staffId,sessionRole:session.role,assignedRoleNames:assignedRoles,staffPhotoId:photo?.id??null,staffName:session.name,staffEmail:session.email,sessionPermissions:session.permissions };
 }
 
 export function Layout({ children }: { children: React.ReactNode }) {
@@ -418,6 +418,12 @@ export default function App() {
     return ()=>{window.clearInterval(timer);document.removeEventListener("visibilitychange",check);pending?.abort();};
   },[watchLicense]);
   const location = useLocation();
+  const [dashboardHeaderReceipt,setDashboardHeaderPills]=useState<DashboardHeaderReceipt|null>(null);
+  const currentStaffId=rootData&&"staffId" in rootData?rootData.staffId:null;
+  const headerDashboardPills=location.pathname==="/"&&dashboardHeaderReceipt&&dashboardHeaderReceipt.staffId===currentStaffId&&
+    dashboardHeaderReceipt.permissions===JSON.stringify([...sessionPermissions].sort())?
+    dashboardHeaderReceipt.pills.filter(item=>item.id!=="tickets"&&item.to!==clientMonitoringLink.to&&hardwareVisible(item.to)&&sessionRole&&
+      (item.id!=="newClient"||sessionPermissions.some(p=>p==="*"||p==="customers.create"))):[];
   const [appliedAppearance, setAppliedAppearance] = useState<Appearance | null>(null);
   useEffect(() => { setAppliedAppearance(null); }, [appearance]);
   const canEditAppearance = Boolean(sessionRole && (sessionPermissions.includes("*") || sessionPermissions.includes("settings.appearance.manage")));
@@ -489,7 +495,7 @@ export default function App() {
     ["hr","hrm","noc","it","isp","pop"].includes(word.toLowerCase())?word.toUpperCase():word.charAt(0).toUpperCase()+word.slice(1)).join(" ");
   const names=assignedRoleNames?.length?assignedRoleNames:baseRole?[baseRole]:[];
   const roleLabel=[...new Set(names.map(t))].join(" / ");
-  const dashboardTitle=[roleLabel,t("Dashboard")].filter(Boolean).join(" ");
+  const dashboardTitle=dashboardRoleTitle(sessionRole,assignedRoleNames??[],uiLanguage);
   useEffect(() => { setDrawerOpen(false); setPreferencesOpen(false); }, [location.pathname]);
   useEffect(() => {
     if (!preferencesOpen) return;
@@ -685,12 +691,21 @@ export default function App() {
                 >
                   <summary data-menu-key={item.label}><span className="j-nav-icon">{item.icon}</span>{t(item.label)}<span style={{marginLeft:"auto"}}>⌄</span></summary>
                   <div className="j-subnav">
-                    {item.label==="Clients"&&item.children.some(child=>child.to===inactivePendingClientsLink.to)&&menuVisible(inactivePendingClientsLink.to)&&<NavLink to={inactivePendingClientsLink.to} end data-menu-key={inactivePendingClientsLink.key}><span className="j-nav-icon">◦</span>{uiLanguage==="bn"?inactivePendingClientsLink.bn:inactivePendingClientsLink.label}</NavLink>}
-                    {item.label==="Clients"&&monitoringVisible&&<NavLink to={location.pathname.replace(/\/$/, "")==="/customers"?"/customers":clientMonitoringLink.to} end data-menu-key={clientMonitoringLink.key}><span className="j-nav-icon">◦</span>{uiLanguage==="bn"?clientMonitoringLink.bn:clientMonitoringLink.label}</NavLink>}
+                    {item.label==="Clients"&&<>
+                      {item.children.filter(child=>["/customers/requests","/customers/new"].includes(child.to)&&menuVisible(child.to)&&
+                        (child.to!=="/customers/new"||sessionPermissions.some(p=>p==="*"||p==="customers.create")))
+                        .map(child=><NavLink key={child.to} to={child.to} end><span className="j-nav-icon">◦</span>{t(child.label)}</NavLink>)}
+                      {menuVisible(inactivePendingClientsLink.to)&&<a href={clientLifecycleLinks.pending.to} data-menu-key={inactivePendingClientsLink.key} data-client-lifecycle="pending"
+                        aria-current={clientLifecycleStatus(location.pathname,location.search)==="pending"?"page":undefined} className={clientLifecycleStatus(location.pathname,location.search)==="pending"?"active":undefined}><span className="j-nav-icon">◦</span>{uiLanguage==="bn"?clientLifecycleLinks.pending.bn:clientLifecycleLinks.pending.label}</a>}
+                      {menuVisible("/customers")&&<NavLink to="/customers" end><span className="j-nav-icon">◦</span>{t("Client List")}</NavLink>}
+                      {monitoringVisible&&<NavLink to={clientMonitoringLink.to} end data-menu-key={clientMonitoringLink.key}><span className="j-nav-icon">◦</span>{uiLanguage==="bn"?clientMonitoringLink.bn:clientMonitoringLink.label}</NavLink>}
+                      {menuVisible(inactivePendingClientsLink.to)&&<a href={clientLifecycleLinks.inactive.to} data-menu-key={inactivePendingClientsLink.key} data-client-lifecycle="inactive"
+                        aria-current={clientLifecycleStatus(location.pathname,location.search)==="inactive"?"page":undefined} className={clientLifecycleStatus(location.pathname,location.search)==="inactive"?"active":undefined}><span className="j-nav-icon">◦</span>{uiLanguage==="bn"?clientLifecycleLinks.inactive.bn:clientLifecycleLinks.inactive.label}</a>}
+                      {menuVisible("/customers/left")&&<NavLink to="/customers/left" end><span className="j-nav-icon">◦</span>{t("Left Client")}</NavLink>}
+                    </>}
                     {item.children.filter(child=>{
                       if(!menuVisible(child.to))return false;
-                      if(item.label==="Clients"&&child.to==="/customers"&&monitoringVisible)return false;
-                      if(child.to===inactivePendingClientsLink.to)return item.label!=="Clients"&&menuVisible(child.to);
+                      if(item.label==="Clients"&&["/customers/requests","/customers/new","/customers",inactivePendingClientsLink.to,clientMonitoringLink.to,"/customers/left"].includes(child.to))return false;
                       if(item.to==="/support"&&(!menuVisible(item.to)||!menuVisible(child.to)))return false;
                       if(child.to==="/modules/sms"&&!smsEnabled)return false;
                       if(child.to==="/network/collector"||child.to==="/network/collector/ubuntu")return hardwareVisible(child.to);
@@ -780,9 +795,11 @@ export default function App() {
             </a>}</div></div>{menuVisible("/billing/list") && <NavLink className="j-top-icon" data-menu-key={menuToken("/billing/list")?.key} to="/billing/list?payment_status=due" aria-label={t("Unpaid invoices")}><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2V3Z"/><path d="M9 8h6M9 12h6"/></svg><small>{stats?.unpaidInvoices==null?"—":Number(stats.unpaidInvoices)}</small></NavLink>}{sessionRole ? <StaffAccountMenu
             name={staffName} roleLabel={roleLabel} photoId={staffPhotoId} t={t}/>
           : <NavLink className="j-account-button" to="/login">{t("Sign in")} →</NavLink>}</div>
-          {(showPendingShortcut||showSupportShortcut||showMonitoringShortcut)&&<nav className="j-header-shortcuts" aria-label={t("Quick actions")}>
-            {showPendingShortcut&&<NavLink data-menu-key={menuToken(inactivePendingClientsLink.to)?.key??inactivePendingClientsLink.key} to={inactivePendingClientsLink.to} data-header-shortcut="pending"><span>{t("Pending Clients")}</span><b aria-label={pendingBadge.count===null?t("Unavailable"):String(pendingBadge.count)}>{headerBadgeText(pendingBadge.count)}</b></NavLink>}
-            {showSupportShortcut&&<NavLink data-menu-key={menuToken("/support")?.key} to="/support" data-header-shortcut="support"><span>{t("Open Support Ticket")}</span><b aria-label={stats?.openTickets==null?t("Unavailable"):String(stats.openTickets)}>{headerBadgeText(stats?.openTickets)}</b></NavLink>}
+          {(showPendingShortcut||showSupportShortcut||showMonitoringShortcut||headerDashboardPills.length>0)&&<nav className="j-header-shortcuts" aria-label={t("Quick actions")}>
+            {showPendingShortcut&&<a data-menu-key={menuToken(inactivePendingClientsLink.to)?.key??inactivePendingClientsLink.key} href={clientLifecycleLinks.pending.to} data-header-shortcut="pending"
+              aria-current={clientLifecycleStatus(location.pathname,location.search)==="pending"?"page":undefined}><span>{t("Pending Clients")}</span><b aria-label={pendingBadge.count===null?t("Unavailable"):String(pendingBadge.count)}>{headerBadgeText(pendingBadge.count)}</b></a>}
+            {headerDashboardPills.map(item=><NavLink key={item.id} data-menu-key={menuToken(item.to)?.key} to={item.to} data-header-shortcut={item.id} title={item.title}>{item.label}</NavLink>)}
+            {showSupportShortcut&&<NavLink data-menu-key={menuToken("/support")?.key} to="/support" data-header-shortcut="support" aria-label={t("Open tickets")}><span>{uiLanguage==="bn"?"টিকিট খুলুন":"Open Ticket"}</span><b aria-label={stats?.openTickets==null?t("Unavailable"):String(stats.openTickets)}>{headerBadgeText(stats?.openTickets)}</b></NavLink>}
             {showMonitoringShortcut&&<NavLink data-menu-key={menuToken(clientMonitoringLink.to)?.key??clientMonitoringLink.key} to={clientMonitoringLink.to} data-header-shortcut="monitoring">{t("Online Client Monitoring")}</NavLink>}
           </nav>}
         </header>
@@ -794,8 +811,8 @@ export default function App() {
             {!centralized&&<AppearanceShortcut label={appearanceLabel} description={appearanceHint}/>}
           </section>}
           {rootData&&"studioTools" in rootData&&rootData.studioTools?.length?<StudioWorkspace tools={rootData.studioTools||[]} canAppearance={canEditAppearance}>
-            <Outlet context={{ stats, dashboardTitle, roleLabel, showMenuManager:rootData.showMenuManager }}/>
-          </StudioWorkspace>:<Outlet context={{ stats, dashboardTitle, roleLabel, showMenuManager:rootData&&"showMenuManager" in rootData&&rootData.showMenuManager }}/>}{ui&&<PageWidgets ui={ui} path={location.pathname} lang={uiLanguage}/>}
+            <Outlet context={{ stats, dashboardTitle, roleLabel, setDashboardHeaderPills, showMenuManager:rootData.showMenuManager }}/>
+          </StudioWorkspace>:<Outlet context={{ stats, dashboardTitle, roleLabel, setDashboardHeaderPills, showMenuManager:rootData&&"showMenuManager" in rootData&&rootData.showMenuManager }}/>}{ui&&<PageWidgets ui={ui} path={location.pathname} lang={uiLanguage}/>}
           </MasterSettingsWorkspace></UiLanguageContext.Provider></main>
       </section>
       {sessionRole && <ErpAppearance saved={appearance||null} mode={erpTheme} path={location.pathname} canEdit={canEditAppearance} t={t} onAppliedChange={setAppliedAppearance}/>}

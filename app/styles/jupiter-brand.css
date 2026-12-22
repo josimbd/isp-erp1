@@ -1016,3 +1016,14 @@ dialog.page-help-dialog {padding:0; width:min(640px,calc(100% - 24px)); max-heig
 .j-sidebar .module-health ul { list-style: none; padding: 0; }
 .j-sidebar .module-health li { margin-block: .6rem; overflow-wrap: anywhere; }
 .j-sidebar .module-health :is(strong,time) { display: block; }
+
+/* Compact role heading; the authorized quick actions now live in shared chrome. */
+.j-shell[data-jupiter-brand] .jbd-dashboard>.jbd-compact-title {
+  display:flex;align-items:center;justify-content:space-between;gap:.5rem;
+  min-width:0;padding:.4rem .5rem;margin:0 0 .25rem;color:var(--color-text-main);
+}
+.j-shell[data-jupiter-brand] .jbd-compact-title h1 {
+  margin:0;font-size:clamp(1rem,2vw,1.25rem);font-weight:750;line-height:1.3;overflow-wrap:anywhere;
+}
+.j-shell[data-jupiter-brand] .jbd-compact-title>div {display:flex;align-items:center;gap:.35rem;flex-wrap:wrap;min-width:0}
+@media(min-width:1101px){.j-shell[data-jupiter-brand][data-theme] .j-header-shortcuts{justify-content:flex-end}}

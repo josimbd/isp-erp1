@@ -10,6 +10,7 @@ import StaffAttendancePunch from "../components/StaffAttendancePunch";
 import { DashboardTopMenuEditor } from "../components/DashboardTopMenuEditor";
 import { CardRow, DashboardCardRows } from "../components/DashboardCardRows";
 import { DashboardLayoutEditor } from "../components/DashboardLayoutEditor";
+import {dashboardRoleTitle,clientLifecycleLinks,type DashboardHeaderReceipt} from "../lib/ui-navigation";
 import { defaultDashboardLayout, defaultTopMenu, topMenuItems, type TopMenuId, readDashboardLayout } from "../lib/dashboard-layout";
 import { CardChoices, useDashboardCardPreferences } from "../components/DashboardCardPreferences";
 import { Link, useLoaderData, useOutletContext, useRevalidator } from "react-router";
@@ -631,7 +632,6 @@ export default function DashboardPage() {
   };
   const telemetryIsAvailable=liveTelemetry!==null&&!telemetryError;
   const hasTelemetryRouters=telemetryRouters.length>0;
-  const dashboardRouterOnline=hasTelemetryRouters?liveOnlineRouters:Number(network.onlineRouters||0);
   const pingLatencyLabel=(value:any)=>value==null?"—":Number(value)===0?"<1 ms":Number(value)<1?Number(value).toFixed(2)+" ms":Number(value).toFixed(1)+" ms";
 
   const formatRate=(bps:number)=>bps>=1e9?(bps/1e9).toFixed(2)+" Gbps":bps>=1e6?(bps/1e6).toFixed(2)+" Mbps":bps>=1e3?(bps/1e3).toFixed(1)+" Kbps":Math.round(bps)+" bps";
@@ -656,10 +656,24 @@ export default function DashboardPage() {
     olt:isSuperUser || (allowedCards.has("network.view") && allowedCards.has("network.olt.view")),
     inventory:canViewModule("inventory"),reports:isSuperUser || ["customers.view","billing.view","payments.view","audit.view","network.view"].some(key=>allowedCards.has(key))
   };
-  const shell=useOutletContext<{dashboardTitle:string;roleLabel:string;showMenuManager?:boolean}|null>();
+  const shell=useOutletContext<{dashboardTitle:string;roleLabel:string;showMenuManager?:boolean;setDashboardHeaderPills?:(receipt:DashboardHeaderReceipt|null)=>void}|null>();
   const masterDashboard=["admin","super_admin"].includes(dashboardData.dashboardRole);
-  const roleDashboard=masterDashboard?(lang==="bn"?"মাস্টার ড্যাশবোর্ড":"Master Dashboard"):shell?.dashboardTitle??tr("Dashboard");
+  const roleDashboard=shell?.dashboardTitle??dashboardRoleTitle(dashboardData.dashboardRole,[],lang);
   const visibleMenu=(sharedLayout.topMenu ?? defaultTopMenu).filter(id=>menuAccess[id]);
+  // The shell receives only the already-authorized presentation values from
+  // this dashboard's existing observations, not a second API or poll.
+  const observedRouters=telemetryIsAvailable&&hasTelemetryRouters?liveOnlineRouters:null;
+  const observedTraffic=telemetryIsAvailable&&latestTraffic&&!pingIsStale(latestTraffic)&&
+    Number.isFinite(Number(latestTraffic.rx_bps))&&Number.isFinite(Number(latestTraffic.tx_bps))?
+    formatRate(Number(latestTraffic.rx_bps)+Number(latestTraffic.tx_bps)):null;
+  const headerPills=visibleMenu.map(id=>{
+    const item=topMenuItems.find(option=>option.id===id)!;
+    return {id,to:item.to,label:id==="routers"?(observedRouters===null?"○ —":("● "+observedRouters))+" "+tr(observedRouters===1?"Router Online":"Routers Online")+" · "+(observedTraffic??tr("Traffic unavailable")):((id==="newClient"?"＋ ":id==="receive"?"৳ ":"")+tr(item.label))};
+  });
+  const headerPillsJson=JSON.stringify({staffId:dashboardData.staffId,permissions:JSON.stringify([...cardPermissions].sort()),pills:headerPills});
+  const setHeaderPills=shell?.setDashboardHeaderPills;
+  useEffect(()=>{if(setHeaderPills){setHeaderPills(JSON.parse(headerPillsJson));}},[setHeaderPills,headerPillsJson]);
+  useEffect(()=>()=>{setHeaderPills?.(null)},[setHeaderPills]);
   const canSetOrder=loadedLayout!==null && ["admin","super_admin"].includes(dashboardData.dashboardRole);
   const cardLayout = useDashboardCardPreferences(dashboardData.staffId,sharedLayout.extras);
   const showTopUnpaidClients=masterDashboard&&dashboardData.topUnpaidAccess?.read===true&&
@@ -1075,21 +1089,14 @@ export default function DashboardPage() {
       }
     `}</style>
     <style>{workspaceStyles}</style>
+    <header className="jbd-compact-title" aria-label={roleDashboard}>
+      <h1>{roleDashboard}</h1>
+      {configuring&&<div>
+        <AppearanceShortcut placement="pin_dashboard_top_bar" label={lang==="bn"?"চেহারা ও ডিসপ্লে":"Appearance & Display"}/>
+        <button type="button" className="jbd-settings-gear" onClick={()=>setSettingsTab("cards")} popoverTarget="dashboard-card-settings" aria-label={tr("Dashboard settings")} title={tr("Dashboard settings")}>⚙</button>
+      </div>}
+    </header>
     {dashboardData.centralOverview && <CentralOverview key={dashboardData.staffId} initial={dashboardData.centralOverview} bn={lang==="bn"} presence={showCustomers?presence:undefined} traffic={showNetwork?trafficSamples:undefined} billed={showBilling?(billingHistory==null?null:Number(billingHistory.find((row:BillingMonth)=>row.month===dhakaCalendarDate(new Date()).slice(0,7))?.billed??0)):undefined}/>}
-    <div className="ref-dashboard-command"><header className="jbd-command-bar" aria-label={tr("Quick actions")}>
-      <div className="jbd-role-identity">
-        <h1 aria-label={roleDashboard}><DashboardIcon name="modules"/>{shell?.roleLabel && <b className="jbd-role-badge">{shell.roleLabel}</b>}{masterDashboard?roleDashboard:tr("Dashboard")}</h1>
-      </div>
-      <div className="jbd-command-actions">
-        {configuring&&<AppearanceShortcut placement="pin_dashboard_top_bar" label={lang==="bn"?"চেহারা ও ডিসপ্লে":"Appearance & Display"}/>}
-        {visibleMenu.map(id=>{
-          const item=topMenuItems.find(option=>option.id===id)!;
-          if(id==="routers") return <Link key={id} to={item.to} className="jbd-router-live" title={latestTraffic?undefined:tr("Traffic unavailable")}>● {dashboardRouterOnline} {tr(dashboardRouterOnline===1?"Router Online":"Routers Online")}{latestTraffic && " · "+formatRate(Number(latestTraffic.rx_bps||0)+Number(latestTraffic.tx_bps||0))}</Link>;
-          return <Link key={id} to={item.to} className={id==="newClient"?"jbd-action-blue":"jbd-action-white"}>{id==="newClient"?"＋ ":id==="receive"?"৳ ":""}{tr(item.label)}</Link>;
-        })}
-        {configuring&&<button type="button" className="jbd-settings-gear" onClick={()=>setSettingsTab("cards")} popoverTarget="dashboard-card-settings" aria-label={tr("Dashboard settings")} title={tr("Dashboard settings")}>⚙</button>}
-      </div>
-    </header></div>
     <style>{`@media(min-width:651px){.jbd-dashboard div:has(>[data-studio-width="one"],>[data-studio-width="two"],>[data-studio-width="full"]){display:grid;grid-template-columns:repeat(4,minmax(0,1fr))!important}
       .jbd-dashboard [data-studio-width="one"]{grid-column:span 1!important}.jbd-dashboard [data-studio-width="two"]{grid-column:span 2!important}.jbd-dashboard [data-studio-width="full"]{grid-column:1/-1!important}}
       @media(max-width:650px){.jbd-dashboard [data-studio-width]:not([data-studio-width="native"]){grid-column:1/-1!important}}`}</style>
@@ -1193,7 +1200,7 @@ export default function DashboardPage() {
       {showSupport&&<section className="jbd-panel" {...cardLayout.cardProps("support")}><div className="jbd-panel-head"><h2><i className="jbd-section-icon"><DashboardIcon name="ticket"/></i>{(cardTitles.get("support")??tr("Active Support Tickets"))}</h2><Link className="jbd-pill" to="/support">{tr("View All →")}</Link></div>{activeSupportTickets.length?<div className="jbd-reference-table-scroll"><table className="jbd-table" aria-label="Active support tickets with priority, zone and assigned staff"><thead><tr><th scope="col">{tr("Issue / Ticket")}</th><th scope="col">{tr("Customer")}</th><th scope="col">{tr("Zone")}</th><th scope="col">{tr("Assigned to")}</th><th scope="col">{tr("Priority")}</th><th scope="col">{tr("Status")}</th></tr></thead><tbody>{activeSupportTickets.map((ticket:any,i:number)=><tr key={ticket.id||i}><td data-caption={tr("Issue / Ticket")}>{String(ticket.subject||ticket.title||"Support ticket")}</td><td data-caption={tr("Customer")}>{String(ticket.customer_name||ticket.customerName||"—")}</td><td data-caption={tr("Zone")}>{String(ticket.zone_name||"—")}</td><td data-caption={tr("Assigned to")}>{String(ticket.assigned_name||"—")}</td><td data-caption={tr("Priority")}><span className="jbd-record-tag" data-priority={String(ticket.priority||"").toLowerCase()}>{String(ticket.priority||"—")}</span></td><td data-caption={tr("Status")}>{String(ticket.status||"—")}</td></tr>)}</tbody></table></div>:<div className="jbd-empty">{tr("No active support ticket records available.")}</div>}</section>}
       {showPendingClients&&<section className="jbd-panel" {...cardLayout.cardProps("pending-clients")}>
         <div className="jbd-panel-head"><h2><i className="jbd-section-icon"><DashboardIcon name="clients"/></i>{(cardTitles.get("pending-clients")??tr("Pending Clients"))}</h2>
-          <Link className="jbd-pill" to="/customers/inactive-pending?billing_status=pending">{tr("View All →")}</Link></div>
+          <Link className="jbd-pill" to={clientLifecycleLinks.pending.to}>{tr("View All →")}</Link></div>
         {dashboardData.pendingClients===null?<div className="jbd-empty" role="status">{tr("Pending clients unavailable; values are not verified.")}</div>:
           dashboardData.pendingClients.length?<div className="jbd-reference-table-scroll"><table className="jbd-table" aria-label={tr("Pending Clients")}>
             <thead><tr>{["Customer","Mobile Number","Package","Request date","Action"].map(label=><th key={label} scope="col">{tr(label)}</th>)}</tr></thead>
