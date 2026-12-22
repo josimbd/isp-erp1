@@ -15,11 +15,15 @@ echo "Checking ERP release $release_sha"
 node --version
 python3 --version
 node -e 'if(Number(process.versions.node.split(".")[0])!==22)throw Error("Node 22 required")'
-npm install --include=optional --no-audit --no-fund
-npm install --no-save --package-lock=false --ignore-scripts playwright@1.62.1
+npm ci --include=dev --include=optional --no-audit --no-fund
+# Match Oracle CI: installing Playwright in the app can re-resolve its locked dependencies.
+browser_tools="$(mktemp -d)"
+trap 'rm -rf -- "$browser_tools"' EXIT
+npm install --prefix "$browser_tools" --no-save --ignore-scripts --no-audit --no-fund playwright@1.62.1
+git diff --exit-code HEAD -- package.json package-lock.json
 # Managed Workers Builds cannot sudo/su to install OS packages.
 # Download the pinned headless browser as the current user; keep the browser test mandatory.
-npx playwright install --only-shell chromium
+"$browser_tools/node_modules/.bin/playwright" install --only-shell chromium
 
 npm run typecheck
 node scripts/test-international-foundation.mjs
@@ -231,6 +235,8 @@ APT_CONFIG_EOF
 </fontconfig>
 FONTCONFIG_EOF
   export FONTCONFIG_FILE="$browser_deps/fonts.conf"
+  export NODE_PATH="$browser_tools/node_modules"
+  node -e 'const assert=require("node:assert/strict"); assert.equal(require("playwright/package.json").version,"1.62.1"); assert.ok(require.resolve("playwright").startsWith(process.env.NODE_PATH+"/"))'
   echo "Running mandatory Chromium visual regression with user-space libraries"
   node scripts/test-olt-switch-browser.cjs
   node scripts/test-client-roster-browser.cjs
