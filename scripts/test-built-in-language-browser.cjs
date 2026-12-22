@@ -13,6 +13,12 @@ const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),http
   for(const theme of ['light','dark'])for(const width of [360,390,412,980,1024,1280,1440,1536]){
    const context=await browser.newContext({viewport:{width,height:850}});const external=[];
    await context.route('**/*',route=>{const url=route.request().url();if(new URL(url).origin===origin)return route.continue();if(/translate\.google|translation\.googleapis|googleusercontent.*translate/i.test(url))external.push(url);return route.abort();});
+   // The percentage card is optional. Enable it only in this synthetic
+   // staff profile so we assert the translated card, not its editor option.
+   await context.addInitScript(()=>{
+    const key="jupiter.staff-cards.v1."+location.host+"."+encodeURIComponent("fixture:admin")+".monitoring";
+    if(!localStorage.getItem(key))localStorage.setItem(key,JSON.stringify({"client-monitoring-online-percent":{off:false}}));
+   });
    const page=await context.newPage();const errors=[];page.on('pageerror',e=>errors.push(e.message));
    const url=view=>origin+'/?page='+view+'&theme='+theme+'&persistLanguage=1';
    const trigger=page.locator('.j-preferences-trigger');const tabs=page.locator('.j-language-tabs');
@@ -22,14 +28,19 @@ const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),http
     assert.equal(await tabs.getAttribute('aria-label'),lang==='en'?'Select interface language':'ইন্টারফেসের ভাষা নির্বাচন করুন');
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth<=2),true,theme+'/'+width+'/'+lang+' page overflow');
    };
-   const select=async(lang)=>{if(await trigger.getAttribute('aria-expanded')!=='true')await trigger.click();await tabs.getByRole('button',{name:lang==='en'?'EN':'বাংলা',exact:true}).click();await expectLanguage(lang);assert.equal(await page.evaluate(()=>localStorage.getItem('jupiter-ui-language')),lang);assert.ok((await context.cookies()).some(c=>c.name==='jupiter-ui-language'&&c.value===lang));};
+   const select=async(lang)=>{
+    // The compact layout uses a popover. Desktop renders the tabs inline.
+    assert.equal(await trigger.isVisible(),width<=680,theme+"/"+width+" language trigger");
+    if(width<=680&&await trigger.getAttribute('aria-expanded')!=='true')await trigger.click();
+    assert.equal(await tabs.isVisible(),true,theme+"/"+width+" language tabs");
+    await tabs.getByRole('button',{name:lang==='en'?'EN':'বাংলা',exact:true}).click();await expectLanguage(lang);assert.equal(await page.evaluate(()=>localStorage.getItem('jupiter-ui-language')),lang);assert.ok((await context.cookies()).some(c=>c.name==='jupiter-ui-language'&&c.value===lang));};
    await page.goto(url('billing'));await expectLanguage('bn');
    for(const lang of ['en','bn']){
     await select(lang);
     await page.reload();await expectLanguage(lang);
     for(const [view,selector,en,bn] of [
       ['billing','nav[data-staff-kpis]','Billing summary','বিলিংয়ের সারসংক্ষেপ'],
-      ['monitoring','[data-menu-key="client-monitoring-online-percent"]','Online percentage','অনলাইন থাকার শতকরা হার'],
+      ['monitoring','nav[data-staff-kpis] [data-menu-key="client-monitoring-online-percent"][data-card-title]','Online percentage','অনলাইন থাকার শতকরা হার'],
       ['customers','.roster-title-count','Subscriber workspace','গ্রাহক ব্যবস্থাপনার কর্মক্ষেত্র'],
       ['left','.left-row-actions-panel','Recovery details','পুনরুদ্ধারের বিস্তারিত']
     ]){

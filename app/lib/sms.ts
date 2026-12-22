@@ -89,10 +89,25 @@ export async function notifyPaymentConfirm(db: D1Database, name: string, phone: 
 export const SMS_GATEWAY_PRESETS = {
   khudebarta_v2:"relay", ssl_wireless:"relay", bulksmsbd:"relay", greenweb:"relay", elitbuzz:"relay", robi_mreach:"relay", grameenphone:"relay", banglalink:"relay",
   mimsms:"relay", alpha_sms:"relay", adn_digital:"relay", sms_bangladesh:"relay", bulk24_sms_bd:"relay", custom_bd_http:"relay",
+  khudebarta_v1:"relay", sys_sms:"relay", automass_sms:"relay", anbernet_sms:"relay", lsms_bd:"relay",
+  blastsms:"relay", chithi_sms:"relay", bartabohok_v2:"relay", digitalsquare_bulk_sms:"relay",
+  smsnet_24:"relay", boomcast:"relay", smart_lab_bulk_sms:"relay", sys_solution_bulk_sms:"relay", icombd:"relay",
   twilio:"twilio", vonage:"vonage", infobip:"infobip", meta_whatsapp_cloud:"meta",
   whatsapp_qr_api:"relay", telegram_bot:"telegram", viber:"viber", android_sim_gateway:"relay"
 } as const;
 export type SmsGatewayProvider=keyof typeof SMS_GATEWAY_PRESETS;
+
+// These providers use independent ERP relay profiles. A portal is never an API endpoint.
+export const SMS_BD_RELAY_LABELS = {
+  khudebarta_v1:"Khudebarta (v1.0)", sys_sms:"SYS SMS", automass_sms:"Automass SMS",
+  anbernet_sms:"Anbernet SMS", lsms_bd:"LSMS BD", blastsms:"BlastSMS", chithi_sms:"Chithi SMS",
+  bartabohok_v2:"Bartabohok (v2.0)", digitalsquare_bulk_sms:"DigitalSquare Bulk SMS",
+  smsnet_24:"SMSNET 24 SMS", boomcast:"BoomCast", smart_lab_bulk_sms:"Smart-Lab Bulk SMS",
+  sys_solution_bulk_sms:"SYS Solution Bulk SMS", icombd:"IComBD"
+} as const satisfies Partial<Record<SmsGatewayProvider,string>>;
+export function smsCatalogRelay(provider:SmsGatewayProvider):boolean {
+  return Object.hasOwn(SMS_BD_RELAY_LABELS,provider);
+}
 export type SmsTemplateResult={
   message:string;
   characterCount:number;

@@ -55,7 +55,28 @@ const unexpected = () => { throw new Error('SSR must not call a server/device AP
 // this isolated fixture; the dedicated SMS tests exercise the real module.
 const smsFixture = Object.freeze({
   SMS_MODULE_SETTING: 'sms_module_enabled',
-  SMS_GATEWAY_PRESETS: Object.freeze({ssl_wireless:'relay',bulksmsbd:'relay',greenweb:'relay',elitbuzz:'relay',mimsms:'relay',alpha_sms:'relay',adn_digital:'relay',custom_bd_http:'relay',twilio:'twilio',vonage:'vonage',infobip:'infobip',meta_whatsapp_cloud:'meta',whatsapp_qr_api:'relay',telegram_bot:'telegram',viber:'viber',android_sim_gateway:'relay'}),
+  SMS_GATEWAY_PRESETS: Object.freeze({
+    khudebarta_v2:'relay', ssl_wireless:'relay', bulksmsbd:'relay', greenweb:'relay', elitbuzz:'relay', robi_mreach:'relay', grameenphone:'relay', banglalink:'relay',
+    mimsms:'relay', alpha_sms:'relay', adn_digital:'relay', sms_bangladesh:'relay', bulk24_sms_bd:'relay', custom_bd_http:'relay',
+    khudebarta_v1:'relay', sys_sms:'relay', automass_sms:'relay', anbernet_sms:'relay', lsms_bd:'relay',
+    blastsms:'relay', chithi_sms:'relay', bartabohok_v2:'relay', digitalsquare_bulk_sms:'relay',
+    smsnet_24:'relay', boomcast:'relay', smart_lab_bulk_sms:'relay', sys_solution_bulk_sms:'relay', icombd:'relay',
+    twilio:'twilio', vonage:'vonage', infobip:'infobip', meta_whatsapp_cloud:'meta',
+    whatsapp_qr_api:'relay', telegram_bot:'telegram', viber:'viber', android_sim_gateway:'relay'
+  }),
+  SMS_BD_RELAY_LABELS: Object.freeze({}),
+  SMS_PENDING_NATIVE_CONTRACT: Object.freeze({}),
+  SMS_PROVIDER_HINTS: Object.freeze({}),
+  SMS_SERVICE_LABELS: Object.freeze({}),
+  SMS_VARIABLE_CHIPS: Object.freeze([]),
+  readSmsGatewayCatalog: unexpected,
+  smsCatalogRelay: unexpected,
+  smsMessagingProvider: unexpected,
+  readSmsTemplateLibrary: unexpected,
+  smsVaultLiveAllowed: unexpected,
+  smsVaultLiveLocked: unexpected,
+  previewSmsBody: unexpected,
+  countSmsMessage: unexpected,
   SMS_EVENT_TEMPLATES: Object.freeze(['new_connection','monthly_bill','due_reminder','payment_confirmation','auto_expire','ticket_update']),
   readSmsEventTemplate: unexpected,
   isSmsModuleEnabled: async () => false,
@@ -869,7 +890,13 @@ async function verifyNetworkInventoryLoaderFailures() {
   assert.ok(!shell.includes('mikrotik-workspace-tabs'));
   assert.ok(!shell.includes('<details className="j-monitor-menu"'),'Network destinations live in the vertical sidebar');
   assert.match(shell,/data-menu-key=\{item\.label\}/,'The original Network appearance identity remains stable');
-  assert.ok(shell.includes('<StaffAccountMenu')&&shell.includes('className="j-language-tabs"')&&shell.includes('aria-label="Open tickets"')&&shell.includes('aria-label="Unpaid invoices"'));
+  assert.ok(shell.includes('<StaffAccountMenu')&&shell.includes('className="j-language-tabs"')&&shell.includes('aria-label={t("Open tickets")}')&&shell.includes('aria-label={t("Unpaid invoices")}'));
+  const labelsEn=loadLocalTypescript("app/locales/en.ts").en;
+  const labelsBn=loadLocalTypescript("app/locales/bn.ts").bn;
+  for(const [key,text] of [["Open tickets","খোলা সাপোর্ট টিকিট"],["Unpaid invoices","অপরিশোধিত ইনভয়েস"]]){
+    assert.equal(labelsEn[key],key);
+    assert.equal(labelsBn[key],text);
+  }
   assert.ok(shell.includes('["/network","Network"') && shell.includes('hardwareVisible(path)') && shell.includes('to={path}'),'The existing dashboard shortcut remains Network');
   const telemetry=loadLocalTypescript('app/routes/modules-mikrotik-telemetry.tsx');
   for(const section of ['setup','live']){
