@@ -606,3 +606,6 @@ const db={prepare:sql=>statement(sql),batch:xs=>{const result=batchQueue.then(as
  console.log("Oracle global host discovery pagination, fixed bundle auth, heartbeat/ACK isolation, TLS binding and API permission checks passed");
 })().catch(e=>{console.error(e);process.exitCode=1});
 """.encode("utf-8"),check=True)
+
+# Exercise the authenticated operational response in the existing NMS gate.
+subprocess.run(["node","scripts/test-nms-operational-scope.cjs"],check=True)

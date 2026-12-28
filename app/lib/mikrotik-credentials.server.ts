@@ -11,7 +11,7 @@ export type RouterCredentialScope = Readonly<{tenantId:string;routerBinding:stri
 /** Bind credentials to the immutable managed-router creation identity. Legacy
  * adopted inventory rows retain their numeric identity; no credential rotates. */
 export function routerEndpointCredentialScope(tenantId:string,routerId:number|null,createdOperation:string|null|undefined,mode:string):RouterCredentialScope {
-  if(!["api","api_ssl","direct_rest","tunnel_rest","snmp"].includes(mode))throw new Error("Invalid router credential purpose.");
+  if(!["api","api_ssl","cf_direct","cf_private_api","cf_public_api","direct_rest","tunnel_rest","snmp"].includes(mode))throw new Error("Invalid router credential purpose.");
   const created=createdOperation==null?null:createdOperation;
   if(created!==null&&!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(created))throw new Error("Invalid router credential identity.");
   if(created===null&&(!Number.isSafeInteger(routerId)||Number(routerId)<1))throw new Error("Verified router identity required.");
@@ -51,7 +51,7 @@ function routerCredentialData(scope?:RouterCredentialScope):Uint8Array<ArrayBuff
   if(!scope)return new TextEncoder().encode("jupiterbd:mikrotik-api-credential:v1");
   if(typeof scope.tenantId!=="string"||! /^[a-z0-9][a-z0-9_-]{0,127}$/.test(scope.tenantId)||
      typeof scope.routerBinding!=="string"||! /^(?:router:[1-9][0-9]{0,15}|created:[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})$/.test(scope.routerBinding)||
-     typeof scope.purpose!=="string"||! /^(?:endpoint:(?:api|api_ssl|direct_rest|tunnel_rest|snmp)|oracle-readonly:(?:api|api-ssl):[1-9][0-9]{0,15}:[a-f0-9]{64}|tunnel:[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/.test(scope.purpose))throw new Error("Invalid router credential scope.");
+     typeof scope.purpose!=="string"||! /^(?:endpoint:(?:api|api_ssl|cf_direct|cf_private_api|cf_public_api|direct_rest|tunnel_rest|snmp)|oracle-readonly:(?:api|api-ssl):[1-9][0-9]{0,15}:[a-f0-9]{64}|tunnel:[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/.test(scope.purpose))throw new Error("Invalid router credential scope.");
   return new TextEncoder().encode(JSON.stringify(["mikrotik-api-credential:v2",scope.tenantId,scope.routerBinding,scope.purpose]));
 }
 async function routerCredentialKey(secret?: string, usage: KeyUsage[]=["encrypt"], scoped=false): Promise<CryptoKey> {

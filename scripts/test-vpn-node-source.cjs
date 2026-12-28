@@ -41,6 +41,9 @@ async function main(){
  // their own API/PKI/signature tests.
  const workerFile=path.join(ROOT,'workers/app.ts'),workerText=fs.readFileSync(workerFile,'utf8'),workerImports={};let dispatched=0;
  for(const item of ts.createSourceFile(workerFile,workerText,ts.ScriptTarget.Latest,true).statements){if(ts.isImportDeclaration(item)){const name=item.moduleSpecifier.text;workerImports[name]=new Proxy({},{get(_target,key){return()=>{throw Error('Unexpected Worker dependency '+name+':'+String(key));};}});}}
+ const access=require('./fixtures/cascade-route-fixture.cjs');
+ workerImports['../app/lib/module-access.server']=access.moduleAccess;
+ workerImports['../app/lib/transfer-access.server']=access.transferAccess;
  workerImports['../app/lib/commercial-license.server']={commercialGate:async()=>null};
 workerImports['../app/lib/installation-guard.server']={installationGate:async()=>null};
  workerImports['../app/lib/auth.server']={getStaffSession:async()=>null,beginStaffVerification(){},shareStaffVerification(){},SessionReadUnavailable:class extends Error{}};

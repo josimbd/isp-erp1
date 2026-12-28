@@ -75,6 +75,8 @@ const route=compile('app/routes/settings-payments.tsx',{
  '../lib/payment-settings-access.server':settingsAccess,
  '../lib/payment-provider-logo':component,'../lib/payment-logo.server':logo,'../lib/payment-tenant-policy.server':policy,
  '../lib/nagad-checkout-provider.server':{},'../lib/nagad-checkout.constants':compile('app/lib/nagad-checkout.constants.ts'),
+ '../lib/payment-validity':compile('app/lib/payment-validity.ts'),
+ '../lib/payment-merchant-validity.server':compile('app/lib/payment-merchant-validity.server.ts'),
  '../lib/payment-global-profile.server':{},
  '../lib/payment-provider-transport.server':{},
  '../lib/payment-merchant-vault.server':{},'../lib/use-ui-language':{},'react-router':{},react:React,'../lib/auth.server':auth,

@@ -57,7 +57,7 @@ api=(ROOT/"app/routes/api.payment-approvals.tsx").read_text("utf8")
 assert "isSameOrigin(request)" in settings and "isSameOrigin(request)" in settlements
 assert "payment-settlement.server" not in settings and "payment-settlement.constants" in settings
 assert 'hasPermission(session,"billing.collect")' in settlements
-assert "getPaymentSettlementScope" in engine and "getPaymentSettlementScope" in api
+assert "getPaymentSettlementScope" in engine and "paymentReviewAllowed" in api and "guardStaffSettlement" in api
 assert "finance_ledger_entries" in engine and "UPDATE invoices SET status" in engine
 assert "verifiedByServer" in engine and "provider-server-verify" in engine
 assert "Verified live order required" in engine
@@ -238,3 +238,140 @@ assert "merchantPortalScopeSql" in portal and "permitsMerchantPortal" in (ROOT/"
 for table in protected_tables:
     assert db.execute("SELECT * FROM "+table).fetchall()==before[table],table
 print("PASS: extended portal overlay, tenant denial, explicit disable, exact POP/reseller, FK/unique constraints, legacy preservation")
+
+# Exact predecessor review. The proposed trigger SQL is intentionally outside
+# the production migration/release bundle. All transactions below are local
+# :memory: fixtures; the planner itself performs reads only.
+import importlib.util
+review_spec=importlib.util.spec_from_file_location("daily_review", ROOT/"scripts/daily-collection-guard-review.py")
+review=importlib.util.module_from_spec(review_spec)
+review_spec.loader.exec_module(review)
+
+def review_db(installed=False):
+    sql=sqlite3.connect(":memory:")
+    sql.executescript("""
+      CREATE TABLE staff(id INTEGER PRIMARY KEY,role TEXT,is_active INTEGER);
+      CREATE TABLE customers(id INTEGER PRIMARY KEY,package_id,mikrotik_router_id,archived_at);
+      CREATE TABLE invoices(id INTEGER PRIMARY KEY,customer_id,status,archived_at);
+      CREATE TABLE payments(id INTEGER PRIMARY KEY,customer_id,invoice_id,amount,advance_amount,discount_amount,payment_method,transaction_id,payment_status,entry_by,received_by,approved_by,approved_at);
+      CREATE TABLE packages(id INTEGER PRIMARY KEY,mikrotik_router_id);
+      CREATE TABLE erp_mikrotik_routers(id INTEGER PRIMARY KEY,is_active,branch_id,pop_id);
+      CREATE TABLE customer_network_devices(customer_id,router_id,status);
+      CREATE TABLE staff_branch_scopes(staff_id,branch_id,pop_id);
+      CREATE TABLE staff_direct_pop_scopes(staff_id,pop_id);
+      CREATE VIEW enterprise_staff_scopes AS SELECT staff_id,branch_id,pop_id FROM staff_branch_scopes UNION ALL SELECT staff_id,NULL,pop_id FROM staff_direct_pop_scopes;
+      CREATE TABLE staff_role_assignments(staff_id,role_id);
+      CREATE TABLE roles(id INTEGER PRIMARY KEY,role_key);
+      CREATE TABLE payment_settlements(payment_id INTEGER PRIMARY KEY);
+      CREATE TABLE payment_reference_registry(source_type,source_id,normalized_reference);
+      CREATE TABLE unmatched_payments(transaction_reference,status,assigned_customer_id,assigned_invoice_id);
+      INSERT INTO staff VALUES(1,'admin',1),(2,'admin',1),(3,'staff',1),(4,'super_admin',0);
+      INSERT INTO erp_mikrotik_routers VALUES(10,1,50,51),(11,1,NULL,52);
+      INSERT INTO customers VALUES(100,NULL,10,NULL),(200,NULL,11,NULL);
+      INSERT INTO invoices VALUES(1000,100,'unpaid',NULL),(2000,200,'unpaid',NULL);
+      INSERT INTO roles VALUES(1,'branch_admin'),(2,'pop_admin');
+      INSERT INTO staff_branch_scopes VALUES(3,50,51);
+      INSERT INTO payments VALUES(1,100,1000,30,0,0,'cash','fixture-tx','pending',1,1,NULL,NULL);
+      CREATE TRIGGER unrelated_existing_guard BEFORE UPDATE OF amount ON payments
+      WHEN NEW.amount<0 BEGIN SELECT RAISE(ABORT,'negative'); END;
+    """)
+    if installed:
+        sql.executescript(review.INSTALLED_FIXTURE.read_text(encoding="utf-8"))
+    else:
+        sql.execute(review.objects(review.LEGACY)[review.SELF][1])
+    sql.commit()
+    return sql
+
+def reject(statement, args=()):
+    try:
+        lab.execute(statement,args)
+    except sqlite3.DatabaseError:
+        return
+    raise AssertionError("Invalid review admitted")
+
+def seed_review(pid, actor=1,receiver=1,customer=100,invoice=1000):
+    lab.execute("INSERT INTO payments VALUES(?,?,?,?,?,?,? ,?,'pending',?,?,NULL,NULL)",(pid,customer,invoice,30,0,0,"cash","fixture-"+str(pid),actor,receiver))
+
+def apply_plan():
+    # A read-only plan rejects unknown existing triggers/contexts before any DDL.
+    statements=review.plan_guard_review(lab)
+    with lab:
+        for statement in statements:
+            lab.execute(statement)
+    return statements
+
+for installed in (False,True):
+    with review_db(installed) as lab:
+        rows=lab.execute("SELECT * FROM payments").fetchall()
+        retained=lab.execute("SELECT sql FROM sqlite_schema WHERE name='unrelated_existing_guard'").fetchone()
+        plan=review.plan_guard_review(lab)
+        assert lab.execute("SELECT * FROM payments").fetchall()==rows
+        assert any("DROP TRIGGER trg_payment_no_self_approval;"==stmt for stmt in plan)
+        assert all("DROP TABLE" not in stmt.upper() and "DELETE FROM PAYMENTS" not in stmt.upper() for stmt in plan)
+        assert apply_plan()==plan
+        assert lab.execute("SELECT * FROM payments").fetchall()==rows
+        assert lab.execute("SELECT sql FROM sqlite_schema WHERE name='unrelated_existing_guard'").fetchone()==retained
+        assert review.plan_guard_review(lab)==[]
+        reject("UPDATE payments SET payment_status='completed',approved_by=1,approved_at='fixture' WHERE id=1")
+        for invalid in ("[]","[1,1]","[1.0]","[\"1\"]","not-json","[999]"):
+            reject("INSERT INTO daily_collection_review_context VALUES(1,1,?)",(invalid,))
+        reject("INSERT INTO daily_collection_review_context VALUES(1,3,'[1]')")
+        reject("INSERT INTO daily_collection_review_context VALUES(1,4,'[1]')")
+        lab.execute("INSERT INTO daily_collection_review_context VALUES(1,1,'[1]')")
+        reject("UPDATE daily_collection_review_context SET payment_ids='[2]'")
+        reject("UPDATE payments SET payment_status='rejected',approved_by=1,approved_at='fixture' WHERE id=1")
+        reject("UPDATE payments SET payment_status='completed',approved_by=1,approved_at='fixture',amount=1 WHERE id=1")
+        lab.execute("UPDATE payments SET payment_status='completed',approved_by=1,approved_at='fixture' WHERE id=1")
+        lab.execute("DELETE FROM daily_collection_review_context")
+        assert lab.execute("SELECT payment_status,amount FROM payments WHERE id=1").fetchone()==("completed",30)
+        seed_review(2,1,2);reject("INSERT INTO daily_collection_review_context VALUES(1,1,'[2]')")
+        reject("UPDATE payments SET payment_status='completed',approved_by=1,approved_at='fixture' WHERE id=2")
+        seed_review(3);lab.execute("INSERT INTO payment_settlements VALUES(3)")
+        reject("INSERT INTO daily_collection_review_context VALUES(1,1,'[3]')")
+        seed_review(4)
+        lab.execute("INSERT INTO payment_reference_registry VALUES('payment','fixture-4','unmatched')")
+        lab.execute("INSERT INTO unmatched_payments VALUES('unmatched','assigned_pending',100,1000)")
+        reject("INSERT INTO daily_collection_review_context VALUES(1,1,'[4]')")
+        seed_review(5,2,2)
+        lab.execute("INSERT INTO staff_branch_scopes VALUES(1,70,NULL)")
+        reject("UPDATE payments SET payment_status='completed',approved_by=1,approved_at='fixture' WHERE id=5")
+        lab.execute("UPDATE staff_branch_scopes SET branch_id=50,pop_id=51 WHERE staff_id=1")
+        lab.execute("UPDATE payments SET payment_status='completed',approved_by=1,approved_at='fixture' WHERE id=5")
+        seed_review(6,2,2,200,2000)
+        reject("UPDATE payments SET payment_status='completed',approved_by=1,approved_at='fixture' WHERE id=6")
+        lab.execute("DELETE FROM staff_branch_scopes WHERE staff_id=1")
+        lab.execute("INSERT INTO staff_direct_pop_scopes VALUES(1,52)")
+        lab.execute("UPDATE payments SET payment_status='completed',approved_by=1,approved_at='fixture' WHERE id=6")
+        seed_review(7,2,2)
+        reject("UPDATE payments SET payment_status='rejected',approved_by=1,approved_at='fixture' WHERE id=7")
+        # A provider-authorized automated posting has no staff approver; staff
+        # scoping must not change protected gateway worker semantics.
+        seed_review(8,2,2)
+        lab.execute("UPDATE payments SET payment_status='completed',approved_by=NULL,approved_at='fixture' WHERE id=8")
+        assert lab.execute("SELECT payment_status FROM payments WHERE id=8").fetchone()[0]=="completed"
+        assert review.plan_guard_review(lab)==[]
+
+for kind in ("unknown", "context-live", "context-shape", "missing-context", "unknown-admission","unknown-scope"):
+    with review_db(installed=kind in ("context-live","missing-context","unknown-scope")) as lab:
+        if kind=="unknown":
+            lab.executescript("DROP TRIGGER trg_payment_no_self_approval; CREATE TRIGGER trg_payment_no_self_approval BEFORE UPDATE ON payments BEGIN SELECT 1; END;")
+        elif kind=="context-live":
+            lab.execute("INSERT INTO daily_collection_review_context VALUES(1,1,'[1]')")
+        elif kind=="context-shape":
+            lab.execute("CREATE TABLE daily_collection_review_context(singleton INTEGER PRIMARY KEY)")
+        elif kind=="missing-context":
+            lab.execute("DROP TABLE daily_collection_review_context")
+        elif kind=="unknown-admission":
+            lab.execute(review.objects(review.CANDIDATE)[review.CONTEXT][1])
+            lab.executescript("CREATE TRIGGER daily_collection_context_admission_v2 BEFORE INSERT ON daily_collection_review_context BEGIN SELECT 1; END;")
+        else:
+            lab.executescript("DROP TRIGGER daily_collection_scoped_review; CREATE TRIGGER daily_collection_scoped_review BEFORE UPDATE ON payments BEGIN SELECT 1; END;")
+        snapshot=lab.execute("SELECT type,name,sql FROM sqlite_schema ORDER BY name").fetchall()
+        try:
+            review.plan_guard_review(lab)
+            raise AssertionError("Unreviewed existing schema accepted: "+kind)
+        except ValueError:
+            pass
+        assert lab.execute("SELECT type,name,sql FROM sqlite_schema ORDER BY name").fetchall()==snapshot
+        assert lab.execute("SELECT payment_status FROM payments WHERE id=1").fetchone()[0]=="pending"
+print("PASS review-only Daily Collection guard: exact legacy/installed predecessor, idempotence and no row changes; independent review, active admin exact context, provider/unmatched exclusion, stale branch/direct POP and unknown schema HOLD")

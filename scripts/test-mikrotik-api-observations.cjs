@@ -13,7 +13,8 @@ vm.runInNewContext(transpile("app/lib/mikrotik-api-observations.server.ts"),{
  exports:moduleUnderTest.exports,Date,Map,Error,Number,TextEncoder,
  require(name){
   if(name==="../../src/core/circuitBreaker"){
-    const out={};vm.runInNewContext(transpile("src/core/circuitBreaker.ts"),{exports:out,crypto,AbortController,setTimeout,clearTimeout});
+    const events={};vm.runInNewContext(transpile("src/core/eventBus.ts"),{exports:events,console});
+    const out={};vm.runInNewContext(transpile("src/core/circuitBreaker.ts"),{exports:out,crypto,AbortController,setTimeout,clearTimeout,require:n=>{assert.equal(n,"./eventBus");return events;}});
     return out;
   }
   if(name.endsWith("mikrotik-cascade.server"))return {routerTransportTenant:async(_,__,tenant)=>{assert(!tenant||tenant==="tenant-one");return "tenant-one";},routerFor:async()=>({agent_last_seen:agentSeen}),agentOnline:seen=>!!seen};
@@ -200,5 +201,47 @@ const online=uptime=>[{name:"fixture",service:"pppoe","session-id":"SESSION",upt
  assert.equal(save(apiSessionObservations(online("1s"),after+2000)("fixture")).changes,1);
  assert.equal(row().offline_since,null);assert.equal(row().online_since,new Date(after+1000).toISOString());
  console.log("PASS scheduled API observation, no invented history, throttling, pause/policy/config/mapping/lease/stale guards and 2602-client bounded rotation.");
+
+ // Reproduce the exact production legacy CHECK without changing the schema.
+ sql.exec(fs.readFileSync("migrations/0008_customer_bulk_audit.sql","utf8"));
+ sql.exec("ALTER TABLE erp_mikrotik_routers ADD COLUMN name TEXT; UPDATE erp_mikrotik_routers SET name='Fixture Router' WHERE id=7; CREATE TABLE customer_audit_logs(id INTEGER PRIMARY KEY AUTOINCREMENT,customer_id INTEGER NOT NULL,actor_staff_id INTEGER,action TEXT NOT NULL,changes_json TEXT NOT NULL,created_at TEXT NOT NULL DEFAULT(datetime('now')))");
+ assert.throws(()=>sql.prepare("INSERT INTO customer_bulk_audit(actor_staff_id,actor_name,actor_email,action,summary,target_ids_json,affected_count) VALUES(1,'Fixture','fixture@example.invalid','mikrotik-status-sync','fixture','[1]',1)").run(),/CHECK constraint failed/);
+ const manualCode=["fetchRouterActivePppSessions","networkIsAdmin","handleMikrotikSelectedClientSync"].map(name=>ast.statements.find(n=>ts.isFunctionDeclaration(n)&&n.name?.text===name).getText(ast)).join("\n");
+ let permitted=true, routerAllowed=true;
+ const manual=vm.runInNewContext(ts.transpileModule(manualCode,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText+"\nhandleMikrotikSelectedClientSync",{
+  Response,Date,Map,Number,Set,JSON,Promise,console,apiSessionObservations,readRouterApi,saveApiSessionObservation,
+  requireLicensedAction:async()=>null,isSameOrigin:r=>r.headers.get("Origin")===new URL(r.url).origin,
+  URL,hasPermission:()=>permitted,tenantForWorkspace:async()=>"tenant-one",
+  networkBranchPopAllowed:async()=>routerAllowed,routerTransportTenant:async()=> "tenant-one"
+ });
+ const session={staffId:42,role:"staff",name:"Fixture",email:"fixture@example.invalid"};
+ const sync=(ids,origin="https://fixture.invalid",actor=session,dbOverride=db)=>manual(new Request("https://fixture.invalid/api/mikrotik/sync-selected-clients",{method:"POST",headers:{"Content-Type":"application/json",Origin:origin},body:JSON.stringify({ids})}),{DB:dbOverride},actor);
+ const audited=()=>sql.prepare("SELECT customer_id,actor_staff_id,action,changes_json FROM customer_audit_logs ORDER BY customer_id").all();
+ sql.exec("DELETE FROM customer_connection_state WHERE customer_id IN (1,2)");
+ activeRows=online("20s");
+ let reply=await sync([1,2]),body=await reply.json();
+ assert.equal(reply.status,200);assert.equal(body.success,true);assert.equal(body.synced,2);assert.equal(body.online,1);assert.equal(body.offline,1);
+ assert.deepEqual(audited().map(a=>[a.customer_id,a.actor_staff_id,a.action,JSON.parse(a.changes_json).connection_status.to]),[[1,42,"mikrotik-status-sync","online"],[2,42,"mikrotik-status-sync","offline"]]);
+ assert.equal(sql.prepare("SELECT count(*) n FROM customer_bulk_audit").get().n,0,"Legacy bulk edit history is untouched");
+ permitted=false;assert.equal((await sync([1])).status,403);permitted=true;
+ assert.equal((await sync([1],"https://other.invalid")).status,403);
+ routerAllowed=false;assert.equal((await sync([1])).status,502);routerAllowed=true;
+ assert.equal(audited().length,2,"Denied sync never produces an observation audit");
+ const before=JSON.stringify(row());
+ sql.exec("CREATE TRIGGER fixture_deny_sync_audit BEFORE INSERT ON customer_audit_logs BEGIN SELECT RAISE(ABORT,'fixture storage failure'); END");
+ activeRows=[];
+ reply=await sync([1]);body=await reply.json();
+ assert.equal(reply.status,503);assert.equal(body.success,false);assert.equal(body.synced,0);assert.match(reply.headers.get("content-type"),/application\/json/);
+ assert.equal(JSON.stringify(row()),before,"An observation with failed audit rolls back atomically");
+ assert.equal(audited().length,2);
+ sql.exec("DROP TRIGGER fixture_deny_sync_audit; UPDATE customer_connection_state SET last_checked_at=datetime('now','+2 minute') WHERE customer_id=1");
+ reply=await sync([1]);body=await reply.json();assert.equal(body.synced,0);assert.equal(audited().length,2,"A stale response cannot add an audit for an unwritten status");
+ sql.exec("DELETE FROM customer_connection_state WHERE customer_id BETWEEN 100 AND 150");
+ let batches=0;
+ const failSecond={...db,batch:async statements=>{if(++batches===2)throw Error("fixture second batch failed");return db.batch(statements);}};
+ reply=await sync(Array.from({length:51},(_,i)=>100+i),undefined,session,failSecond);body=await reply.json();
+ assert.equal(reply.status,503);assert.equal(body.synced,50);assert.equal(audited().length,52,"Each earlier committed update has exactly one audit; failed chunk does not");
+ console.log("PASS actual selected-client sync on legacy audit CHECK schema: JSON success, scope/origin guards, atomic audit rollback, stale evidence and accurate partial failure.");
+
 
 })().catch(error=>{console.error(error);process.exitCode=1;});

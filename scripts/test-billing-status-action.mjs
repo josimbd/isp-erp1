@@ -19,6 +19,10 @@ assert.equal(brandCompiled.diagnostics?.length || 0, 0);
 const compileFixture = (source) => ts.transpileModule(fs.readFileSync(source, "utf8"), {
   fileName: source, compilerOptions: {module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}, reportDiagnostics:true,
 });
+const displayCompiled=compileFixture("app/lib/display-format.ts");
+assert.equal(displayCompiled.diagnostics?.length || 0, 0);
+const displayExports={};
+vm.runInNewContext(displayCompiled.outputText,{exports:displayExports,Intl,Date});
 const referencedMonthsCompiled=compileFixture("app/components/ReferencedMonthsField.tsx");
 const invoiceMonthTagsCompiled=compileFixture("app/components/InvoiceMonthTags.tsx");
 const referencedMonthsLogic=compileFixture("app/lib/payment-referenced-months.ts");
@@ -62,7 +66,17 @@ function fixture({ status = 201, body = { success: true, receipt_id: "test-payme
   };
   const disclosure = ({ summary, summaryProps, className, panelClassName, onToggle, children }) => ({type:"details",props:{className,
     onToggle:event=>onToggle?.(event.currentTarget.open),children:[{type:"summary",props:{...summaryProps,children:summary}},{type:"nav",props:{className:panelClassName,children}}]}});
-  const jsx = (type, props) => type === disclosure ? disclosure(props) : ({ type, props });
+  const loadingExports = {};
+  const jsx = (type, props) => type === disclosure || (type && type === loadingExports.LoadingSubmitButton)
+    ? type(props) : ({ type, props });
+  vm.runInNewContext(compileFixture("app/components/LoadingSubmitButton.tsx").outputText,{
+    exports:loadingExports,require(name){
+      if(name==="react")return react;
+      if(name==="react/jsx-runtime")return {jsx,jsxs:jsx,Fragment:Symbol("fragment")};
+      if(name==="../lib/use-ui-language")return {useUiLanguage:()=>({t:text=>text,language})};
+      throw new Error("Unexpected loading button import "+name);
+    },
+  });
   const exports = {};
   const brandExports = {};
   vm.runInNewContext(brandCompiled.outputText, {exports:brandExports,require(name){
@@ -91,8 +105,11 @@ function fixture({ status = 201, body = { success: true, receipt_id: "test-payme
       if (name === "react-dom") return { createPortal:child=>child };
       if (name === "./ListColumns") return { ListActionDisclosure: disclosure, restoreDisclosureFocus() {} };
       if (name === "../lib/customer-updates") return { publishCustomerUpdate(customerId,change) { published.push({customerId,change}); } };
+      if (name === "./GlobalLoadingProvider") return {useBeginUiAction:()=>()=>()=>{}};
+      if (name === "./LoadingSubmitButton") return loadingExports;
       if (name === "./BrandIcon") return brandExports;
       if (name === "./ReferencedMonthsField") return monthsExports;
+      if (name === "../lib/display-format") return displayExports;
       if (name === "./InvoiceMonthTags") return tagsExports;
       if (name === "./bill-receive-appearance") return {useBillReceiveAppearance:()=>({text:()=>undefined,style:{}})};
       if (name === "../lib/use-ui-language") return { useUiLanguage: () => ({ t: value => language==="bn"&&["Cash","Nagad"].includes(value)?"নগদ":value, language }) };
@@ -313,7 +330,7 @@ const denied = fixture({ canCreate: false }).mount(); await denied.flush();
 assert.equal(find(denied.tree, node => node.type === "form"), undefined);
 assert.match(text(denied.tree), /Payment collection permission required/);
 const disabled = fixture().mount("BillingStatusAction", { allowed: false });
-assert.equal(find(disabled.tree, node => node.type === "button")?.props.disabled, true);
+assert.equal(find(disabled.tree, node => node.type === "button"), undefined, "Denied collection is absent");
 assert.equal(disabled.loads.length, 0, "collapsed rows perform no payment read");
 const entered = fixture().mount("BillingStatusAction",{pendingCount:2,period:"2026-11",status:"unpaid"});
 const pendingShortcut=()=>find(entered.tree,node=>node.props?.["data-menu-key"]==="pending-bill-entries");
@@ -368,6 +385,49 @@ assert.equal(cashInput(allMonths).props.value,"1449.00");
 assert.equal(cashInput(allMonths).props.readOnly,true);
 assert.equal(find(allMonths.tree,node=>node.props?.["data-collection-method"]!==undefined).props.disabled,true);
 
+// Selected invoice totals must not use the customer's current package price.
+// The loader's received amount includes completed and pending payments + discounts.
+const selectedTotals=fixture({collectionData:{
+  initialCustomer:{id:7,client_code:"C-007",name:"Fixture client",phone:"01000000000",monthly_bill:500},
+  invoices:[
+    {id:71,customer_id:7,invoice_number:"NOV",amount:525.25,received:100.10,status:"partial",billing_period:"2026-11"},
+    {id:72,customer_id:7,invoice_number:"DEC",amount:731.50,received:37.25,status:"partial",billing_period:"2026-12"},
+  ]
+}}).mount("QuickCollectDialog",{period:undefined});
+await selectedTotals.flush();
+const amountText=(key)=>text(find(selectedTotals.tree,n=>n.props?.[key]!==undefined));
+const fmt=n=>"৳ "+n.toLocaleString("en-BD",{maximumFractionDigits:2});
+const tags=()=>find(selectedTotals.tree,n=>typeof n.type==="function"&&n.type.name==="InvoiceMonthTags");
+const monthNow=new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Dhaka"}).format(new Date()).slice(0,7);
+const checkPrevious=(pairs)=>assert.equal(amountText("data-collection-previous-due").replace(/\s*:\s*/,": "),"Previous Due (included): "+fmt(pairs.filter(([period])=>period<monthNow).reduce((sum,[,cents])=>sum+cents,0)/100));
+assert.equal(amountText("data-collection-monthly-bill"),fmt(525.25));
+assert.equal(amountText("data-collection-due"),fmt(425.15));
+checkPrevious([["2026-11",42515]]);
+tags().props.onChange([71,72]);await selectedTotals.flush();
+assert.equal(amountText("data-collection-monthly-bill"),fmt(1256.75));
+assert.equal(amountText("data-collection-due"),fmt(1119.40));
+checkPrevious([["2026-11",42515],["2026-12",69425]]);
+assert.equal(amountText("data-collection-payable"),fmt(1119.40));
+assert.equal(cashInput(selectedTotals).props.value,"1119.40");
+assert.equal(amountText("data-collection-total-received"),fmt(1119.40));
+assert.match(text(selectedTotals.tree),/VAT is not tracked.*No additional VAT is added/);
+tags().props.onChange([72]);await selectedTotals.flush();
+assert.equal(amountText("data-collection-monthly-bill"),fmt(731.50));
+assert.equal(amountText("data-collection-due"),fmt(694.25));
+checkPrevious([["2026-12",69425]]);
+assert.equal(amountText("data-collection-payable"),fmt(694.25));
+assert.equal(cashInput(selectedTotals).props.value,"694.25");
+assert.equal(cashInput(selectedTotals).props.readOnly,false);
+setCash(selectedTotals,500);await selectedTotals.flush();
+assert.equal(amountText("data-collection-total-received"),fmt(500));
+assert.equal(allocation(selectedTotals,"due"),fmt(194.25));
+tags().props.onChange([]);await selectedTotals.flush();
+assert.equal(amountText("data-collection-monthly-bill"),"—");
+assert.equal(amountText("data-collection-due"),"—");
+assert.equal(amountText("data-collection-payable"),"—");
+assert.equal(cashInput(selectedTotals).props.value,"");
+
+
 
 for (const [status, action] of [["unpaid", "Pay Now"], ["partial", "Pay Remaining"], ["no-invoice", "Open Collection"]]) {
   const row = fixture().mount("BillingStatusAction", { status, style: { color:"#123456", background:"#abcdef" } });
@@ -382,7 +442,7 @@ for (const [status, action] of [["unpaid", "Pay Now"], ["partial", "Pay Remainin
 }
 
 const noInvoiceDenied = fixture().mount("BillingStatusAction", {status:"no-invoice",allowed:false});
-assert.equal(find(noInvoiceDenied.tree,node=>node.props?.["data-menu-key"]==="receive-bill")?.props.disabled,true);
+assert.equal(find(noInvoiceDenied.tree,node=>node.props?.["data-menu-key"]==="receive-bill"),undefined,"No-invoice collection is absent without permission");
 const noInvoices = fixture({collectionData:{invoices:[],canCreateInvoice:true}}).mount("QuickCollectDialog",{status:"no-invoice",period:undefined});await noInvoices.flush();
 assert.match(text(noInvoices.tree),/Fixture client.*C-007/);
 assert.match(text(noInvoices.tree),/No existing invoice is available for this customer/);
@@ -402,10 +462,10 @@ assert.equal(cashInput(paidAdvance).props.max,"100000000");
 assert.match(text(paidAdvance.tree),/New cash will be submitted as Advance/);
 assert.equal(find(paidAdvance.tree,n=>n.type==="input"&&n.props.type==="number"&&n.props.min==="0"),undefined,"Zero-due anchor does not show discount");
 setCash(paidAdvance,735.25);await paidAdvance.flush();
-assert.deepEqual([allocation(paidAdvance,"applied"),allocation(paidAdvance,"advance"),allocation(paidAdvance,"due")],["৳0","৳735.25","৳0"]);
+assert.deepEqual([allocation(paidAdvance,"applied"),allocation(paidAdvance,"advance"),allocation(paidAdvance,"due")],["৳ 0","৳ 735.25","৳ 0"]);
 setCash(paidAdvance,600);await paidAdvance.flush();
 assert.equal(find(paidAdvance.tree,n=>n.type==="textarea").props.required,false,"Exact issued Paid collection remains optional without discount");
-assert.equal(allocation(paidAdvance,"advance"),"৳600");
+assert.equal(allocation(paidAdvance,"advance"),"৳ 600");
 setCash(paidAdvance,735.25);await paidAdvance.flush();
 await paidAdvance.submit();await paidAdvance.flush();
 assert.equal(paidAdvance.calls.length,0,"Paid Advance requires a remark");
@@ -437,7 +497,7 @@ setCash(surplus,500.75);await surplus.flush();
 const discountInput=find(surplus.tree,node=>node.type==="input"&&node.props.type==="number"&&node.props.min==="0");
 discountInput.props.onChange({target:{value:"10"}});await surplus.flush();
 assert.equal(cashInput(surplus).props.value,"500.75","changing discount never silently removes intended advance cash");
-assert.deepEqual([allocation(surplus,"applied"),allocation(surplus,"advance"),allocation(surplus,"due")],["৳440","৳60.75","৳0"]);
+assert.deepEqual([allocation(surplus,"applied"),allocation(surplus,"advance"),allocation(surplus,"due")],["৳ 440","৳ 60.75","৳ 0"]);
 find(surplus.tree,n=>n.type==="textarea").props.onChange({target:{value:"Surplus reason"}});await surplus.flush();
 const surplusSubmit=surplus.submit();assert.equal(surplus.calls.length,1);
 assert.equal(JSON.parse(surplus.calls[0].options.body).amount,500.75);
@@ -454,7 +514,7 @@ for(const amount of ["449.99","450.00","600.01"]){
 }
 setCash(noteRules,"600.00");await noteRules.flush();
 assert.equal(noteField().props.required,false,"Exact original without discount remains optional even when excess becomes advance");
-assert.equal(allocation(noteRules,"advance"),"৳150","Optional remark does not alter the proposed split");
+assert.equal(allocation(noteRules,"advance"),"৳ 150","Optional remark does not alter the proposed split");
 const fresh=fixture({collectionData:{invoices:[{id:13,customer_id:7,invoice_number:"NEW",amount:600,received:0,status:"unpaid",billing_period:"2026-11"}]}}).mount();await fresh.flush();
 const freshNote=()=>find(fresh.tree,n=>n.type==="textarea");
 assert.equal(freshNote().props.required,false,"Exact issued cash without prior payments or discount is optional");
@@ -590,6 +650,9 @@ const routeExports={};
 vm.runInNewContext(ts.transpileModule(fs.readFileSync("app/routes/daily-collection.tsx","utf8"),{fileName:"daily-collection.tsx",compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}}).outputText,{
  exports:routeExports,URL,Response,Intl,Date,console,
  require(name){
+   if(name==="../lib/display-format")return displayExports;
+   if(name==="../lib/transfer-access")return {authorizedExport:()=>{throw Error("No export during loader receipt tests");}};
+   if(name==="../lib/cascade.server")return {cascade:process.getBuiltinModule("node:module").createRequire(import.meta.url)("./fixtures/cascade-route-fixture.cjs").fixtureCascade};
    if(name==="../lib/auth.server")return {getStaffSession:async()=>principal,hasPermission:(actor,key)=>actor?.permissions.includes("*")||actor?.permissions.includes(key)};
    if(name==="../lib/customer-branch-scope.server")return scopeExports;
    if(name==="../lib/provider-payment-history.server")return providerExports;
@@ -631,6 +694,7 @@ const settlementEnd=settlementMigration.indexOf("-- All legacy payments remain u
 assert.ok(settlementStart>=0&&settlementEnd>settlementStart,"Canonical settlement DDL must exist");
 sqlite.exec("CREATE TABLE branches(id INTEGER PRIMARY KEY); CREATE TABLE pops(id INTEGER PRIMARY KEY,name TEXT,branch_id INTEGER);");
 sqlite.exec(settlementMigration.slice(settlementStart,settlementEnd));
+sqlite.exec("CREATE TABLE IF NOT EXISTS erp_audit_logs(actor_staff_id INTEGER,action TEXT,module TEXT,entity_type TEXT,entity_id TEXT)");
 sqlite.exec("ALTER TABLE payments ADD COLUMN payer_phone TEXT");
 for(const column of ["received_by","entry_by","approved_by","advance_amount","payment_method","transaction_id","reference","notes","created_at"])
   sqlite.exec("ALTER TABLE payments ADD COLUMN "+column);

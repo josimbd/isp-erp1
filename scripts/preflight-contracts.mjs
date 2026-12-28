@@ -120,7 +120,7 @@ export function schemaCheck(){
 }
 export function snapshot(){
  const cfg=parse("wrangler.jsonc");
- const list=["schema.sql","apps/control-plane/schema.sql",...files("migrations",/\.sql$/i)];
+ const list=["schema.sql","apps/control-plane/schema.sql",...files("apps/control-plane/migrations",/\.sql$/i),...files("migrations",/\.sql$/i),...files("scripts/storage-outbox",/\.sql$/i)];
  return {vars:{Worker:Object.keys(cfg.vars).sort(),preview:Object.keys(cfg.previews.vars).sort()},
   sql:Object.fromEntries(list.map(f=>[f,hash(f)])),...boundaries(),tests:hash("scripts/preflight-tests.json")};
 }

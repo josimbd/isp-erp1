@@ -21,7 +21,16 @@ async function load(file){
  if(path.basename(file) === 'CustomerBillingSettings.tsx')mock={CustomerBillingSettings(){}};
  if(mock){const mod=new vm.SyntheticModule(Object.keys(mock),function(){for(const [k,v] of Object.entries(mock))this.setExport(k,v);},{context,identifier:file});modules.set(file,mod);return mod;}
  let code=readFileSync(file,'utf8');code=file.endsWith('.tsx')?(await transform(code,{loader:'tsx',format:'esm',jsx:'automatic'})).code:stripTypeScriptTypes(code,{mode:'strip'});
- const mod=new vm.SourceTextModule(code,{context,identifier:file});modules.set(file,mod);
+ const mod=new vm.SourceTextModule(code,{context,identifier:file,async importModuleDynamically(name,owner){
+   assert.equal(name,'./cascade.server');
+   assert.equal(owner.identifier,path.resolve('app/lib/auth.server.ts'));
+   // The real bundled policy imports its JSON catalog and uses this fixture's DB.
+   const {cascade}=await import('./fixtures/cascade-route-fixture.cjs').then(m=>m.default);
+   const access=new vm.SyntheticModule(['cascade'],function(){this.setExport('cascade',cascade)},{context,identifier:name});
+   await access.link(()=>assert.fail('Unexpected import from a bound module'));
+   await access.evaluate();
+   return access;
+ }});modules.set(file,mod);
  await mod.link(async(specifier,owner)=>{if(mocks[specifier])return load(specifier);const base=path.resolve(path.dirname(owner.identifier),specifier);return load([base,base+'.ts',base+'.tsx'].find(existsSync)||base+'.ts');});return mod;
 }
 async function ns(file){const mod=await load(path.resolve(file));if(mod.status!=='evaluated')await mod.evaluate();return mod.namespace;}
@@ -85,7 +94,7 @@ function fixture(){
  const env={PAYMENT_POLICY_MODE:"owner_standalone",DB:db,CACHE:{async get(key){return key==='auth:session:'+token?JSON.stringify({staffId:100,createdAt:now-1000}):null;},async delete(){},async put(){}}};
  return {sql,db,env,state};
 }
-const row=f=>({...f.sql.prepare('SELECT * FROM customers WHERE id=1').get()});
+const row=f=>({...f.sql.prepare('SELECT * FROM customers WHERE id=1').get(),...(f.sql.prepare("SELECT 1 FROM sqlite_schema WHERE name='customer_release_fields'").get()?f.sql.prepare('SELECT assigned_to_staff_ids FROM customer_release_fields WHERE customer_id=1').get():{})});
 const financial=f=>JSON.stringify([f.sql.prepare('SELECT * FROM invoices').all(),f.sql.prepare('SELECT * FROM payments').all()]);
 const audit=f=>f.sql.prepare('SELECT * FROM customer_audit_logs').all();
 const input=(f,request,id=1,mode='settings')=>({request,params:{customerId:String(id),mode},context:{cloudflare:{env:f.env}}});
@@ -305,3 +314,46 @@ for (const change of ["UPDATE roles SET is_active=0",
  assert.equal(financial(f),money);
 }
 console.log('PASS: Dhaka bulk extension for 100 customers, timed grace preservation and removal, exact deadline, same-day cycle, stale duration and authorization races.');
+
+{
+ const bulk=await ns('app/routes/api.customers-bulk.tsx'),f=fixture(),money=financial(f);
+ f.sql.exec(`ALTER TABLE customers ADD COLUMN assigned_to TEXT;
+   CREATE TABLE customer_bulk_audit(actor_staff_id,actor_name,actor_email,action,summary,target_ids_json,affected_count);
+   INSERT INTO staff VALUES(101,'Local colleague','local@example.invalid','staff',1),(201,'Remote colleague','remote@example.invalid','staff',1);
+   INSERT INTO staff_branch_scopes VALUES(101,1,1),(201,2,2);`);
+ const assign=(ids,staffId)=>bulk.action(input(f,req('POST',{action:'assign-employee',ids,staffId})));
+ assert.equal((await assign([1],201)).status,400);
+ assert.equal((await assign([1,2],101)).status,403);
+ assert.equal(row(f).assigned_to,null);
+ f.state.beforeBatch=sql=>sql.exec("DELETE FROM staff_branch_scopes WHERE staff_id=101");
+ assert.equal((await assign([1],101)).status,403);
+ assert.equal(row(f).assigned_to,null);
+ assert.equal(f.sql.prepare('SELECT count(*) n FROM customer_bulk_audit').get().n,0);
+ f.sql.exec("INSERT INTO staff_branch_scopes VALUES(101,1,1)");
+ assert.equal((await assign([1],101)).status,200);
+ assert.equal(row(f).assigned_to,'Local colleague');
+ assert.equal(f.sql.prepare('SELECT assigned_to FROM customers WHERE id=2').get().assigned_to,null);
+ assert.equal(f.sql.prepare('SELECT count(*) n FROM customer_bulk_audit').get().n,1);
+ assert.equal(financial(f),money);
+ f.sql.close();
+}
+console.log('PASS bulk assignment scope and revocation race, all-or-nothing audit, no financial changes');
+
+{
+ const bulk=await ns('app/routes/api.customers-bulk.tsx'),f=fixture(),money=financial(f);
+ f.sql.exec(`ALTER TABLE customers ADD COLUMN assigned_to TEXT;ALTER TABLE customers ADD COLUMN connected_by TEXT;
+   CREATE TABLE customer_bulk_audit(actor_staff_id,actor_name,actor_email,action,summary,target_ids_json,affected_count);
+   INSERT INTO staff VALUES(101,'Same colleague','local@example.invalid','staff',1),(102,'Same colleague','second@example.invalid','staff',1);
+   INSERT INTO staff_branch_scopes VALUES(101,1,1),(102,1,1);`);
+ f.sql.exec("CREATE TABLE reseller_wallet_installation(singleton INTEGER PRIMARY KEY,tenant_id TEXT);INSERT INTO reseller_wallet_installation VALUES(1,'fixture');");
+ f.sql.exec(readFileSync("migrations/2026-12-22-customer-staff-identity.sql","utf8"));
+ const assign=(ids,staffId)=>bulk.action(input(f,req('POST',{action:'assign-employee',ids,staffId})));
+ assert.equal((await assign([1,2],102)).status,403);
+ assert.equal((await assign([1],102)).status,200);
+ assert.equal(row(f).assigned_to,'Same colleague');assert.equal(row(f).assigned_to_staff_ids,'[102]');
+ f.state.beforeBatch=sql=>sql.exec("DELETE FROM staff_branch_scopes WHERE staff_id=101");
+ assert.equal((await assign([1],101)).status,403);assert.equal(row(f).assigned_to_staff_ids,'[102]');
+ assert.equal(f.sql.prepare('SELECT count(*) n FROM customer_bulk_audit').get().n,1);
+ assert.equal(financial(f),money);f.sql.close();
+}
+console.log('PASS migrated ID-based bulk assignment, same-name distinction, stale scope rollback and no financial writes');

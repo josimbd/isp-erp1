@@ -21,7 +21,7 @@ EXPECTED = "c" * 64
 ARCHIVE = "d" * 64
 # Match the reviewed launcher pinned by oracle-owner-release.sh. Do not
 # derive this from the working tree or accept a different launcher on drift.
-LAUNCHER = "5a4880eb8b14a12b56e583d5966d5cb5102b112b"
+LAUNCHER = "d5257f0fad52c99cc13a2c0742d55eab9bfa6028"
 
 
 class OwnerHandoff(unittest.TestCase):

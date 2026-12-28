@@ -1,3 +1,4 @@
+import {displayBdt} from "../lib/display-format";
 import type { LoaderFunctionArgs } from "react-router";
 import { useUiLanguage } from "../lib/use-ui-language";
 import { useLoaderData } from "react-router";
@@ -23,7 +24,7 @@ export async function loader({context,request}:LoaderFunctionArgs){
 const panel:React.CSSProperties={background:"#fff",border:"1px solid #e2e8f0",borderRadius:12,padding:16,minWidth:0};
 const th:React.CSSProperties={padding:10,textAlign:"left",background:"#f1f5f9",fontSize:12,whiteSpace:"nowrap"};
 const td:React.CSSProperties={padding:10,borderBottom:"1px solid #edf1f5",fontSize:12,verticalAlign:"top"};
-const money=(n:number)=>"৳"+Number(n||0).toLocaleString("en-BD",{minimumFractionDigits:2,maximumFractionDigits:2});
+const money=(n:number)=>displayBdt(n||0, {minimumFractionDigits:2,maximumFractionDigits:2});
 export default function DemoFinancePage(){
  const {t}=useUiLanguage();
  const d=useLoaderData<typeof loader>();

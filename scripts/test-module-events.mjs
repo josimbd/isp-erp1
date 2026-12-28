@@ -98,12 +98,13 @@ test("real SQLite settlement projection, no replay, sandbox, consent and Live ve
  sql.exec(fs.readFileSync("migrations/2026-12-22-worker-reliability.sql","utf8"))
  sql.exec(`
  CREATE TABLE system_logs(level,category,message,entity_type,entity_id);
- CREATE TABLE erp_audit_logs(id INTEGER PRIMARY KEY,entity_id,action,module,entity_type,after_json,created_at DEFAULT CURRENT_TIMESTAMP);
+ CREATE TABLE erp_audit_logs(id INTEGER PRIMARY KEY,entity_id,action,module,entity_type,after_json,created_at DEFAULT CURRENT_TIMESTAMP,actor_staff_id INTEGER);
  CREATE TABLE invoices(id,customer_id,status,archived_at,amount);
- CREATE TABLE payments(id,customer_id,invoice_id,payment_status,amount,transaction_id,discount_amount);
- CREATE TABLE payment_settlements(payment_id,customer_id,invoice_id,status,verified_at,amount,transaction_id,gateway);
+ CREATE TABLE payments(id,customer_id,invoice_id,payment_status,amount,transaction_id,discount_amount,advance_amount DEFAULT 0,approved_by,approved_at,reference);
+ CREATE TABLE payment_settlements(payment_id,customer_id,invoice_id,status,verified_at,amount,transaction_id,gateway,verification_source,approved_by,approved_at);
+ CREATE TABLE finance_ledger_entries(reference_type,reference_id,entry_type,direction,created_by,amount,account_id,currency);
  CREATE TABLE payment_checkout_attempts(id,customer_id,invoice_id,provider_transaction_id,gateway,amount_minor,environment,status,verified_at);
- CREATE TABLE customer_connection_control(customer_id,version,desired_state,requested_by_staff_id,sync_state,last_synced_state);
+ CREATE TABLE customer_connection_control(customer_id,version,desired_state,requested_by_staff_id,sync_state,last_synced_state,next_retry_at);
  CREATE TABLE mikrotik_agent_commands(customer_id,router_id,status,operation);
  CREATE TABLE settings(key,value);
  CREATE TABLE customers(id,name,client_code,phone,mobile_number,archived_at,billing_status);
@@ -128,8 +129,8 @@ test("real SQLite settlement projection, no replay, sandbox, consent and Live ve
  function seed(id,environment="live"){
    sql.exec(`
     INSERT INTO invoices VALUES(${id},1,'paid',NULL,50);
-    INSERT INTO payments VALUES(${id},1,${id},'completed',50,'tx${id}',0);
-    INSERT INTO payment_settlements VALUES(${id},1,${id},'auto_settled',CURRENT_TIMESTAMP,50,'tx${id}','test');
+    INSERT INTO payments(id,customer_id,invoice_id,payment_status,amount,transaction_id,discount_amount) VALUES(${id},1,${id},'completed',50,'tx${id}',0);
+    INSERT INTO payment_settlements(payment_id,customer_id,invoice_id,status,verified_at,amount,transaction_id,gateway) VALUES(${id},1,${id},'auto_settled',CURRENT_TIMESTAMP,50,'tx${id}','test');
     INSERT INTO payment_checkout_attempts VALUES(${id},1,${id},'tx${id}','test',5000,'${environment}','settled',CURRENT_TIMESTAMP);
     INSERT INTO erp_audit_logs(id,entity_id,action,module,entity_type,after_json)
     VALUES(${id},'${id}','payment.settlement.auto_settled','payments','payment','{"order_id":${id}}');`)
@@ -152,12 +153,13 @@ test("real SQLite settlement projection, no replay, sandbox, consent and Live ve
  assert.equal(testEnv.sent[0][3],"Received 50")
  assert.deepEqual(errors,[])
  assert.equal(sql.prepare("SELECT count(*) n FROM mikrotik_agent_commands").get().n,0)
- const {followEnable}=load("src/modules/MikroTik_API/renewal.server.ts")
+ const {followEnable,retryEnable}=load("src/modules/MikroTik_API/renewal.server.ts")
  const receipt={paymentId:5,invoiceId:5,customerId:1}
  assert.equal(await followEnable(env.DB,receipt),"ineligible-or-superseded")
  sql.exec(`INSERT INTO erp_audit_logs(id,entity_id,action,module,entity_type,after_json)
    VALUES(20,'tx5','payment.renewal.queued','payments','payment','{"router_id":3,"customer_id":1,"invoice_id":5,"version":7}');
-   INSERT INTO customer_connection_control VALUES(1,7,'on',NULL,'pending','off');`)
+   INSERT INTO customer_connection_control VALUES(1,7,'on',NULL,'pending','off',NULL);
+   INSERT INTO erp_audit_logs(id,entity_id,action,module,entity_type,after_json) VALUES(21,'tx5','payment.renewal.queued','payments','payment','{malformed');`)
  await assert.rejects(followEnable(env.DB,receipt),/Unconfirmed/)
  sql.exec("INSERT INTO mikrotik_agent_commands VALUES(1,3,'pending','sync')")
  assert.equal(await followEnable(env.DB,receipt),"queued")
@@ -165,7 +167,11 @@ test("real SQLite settlement projection, no replay, sandbox, consent and Live ve
  assert.equal(await followEnable(env.DB,receipt),"acknowledged")
  sql.exec("UPDATE customer_connection_control SET version=8,desired_state='off',requested_by_staff_id=9")
  assert.equal(await followEnable(env.DB,receipt),"ineligible-or-superseded")
+ await retryEnable(env.DB,receipt,true)
  assert.equal(sql.prepare("SELECT count(*) n FROM mikrotik_agent_commands").get().n,1)
+ sql.exec("DELETE FROM mikrotik_agent_commands; UPDATE customer_connection_control SET version=7,desired_state='on',requested_by_staff_id=NULL,sync_state='failed'")
+ await assert.rejects(retryEnable(env.DB,receipt,true),/Unconfirmed/)
+ assert.ok(sql.prepare("SELECT next_retry_at FROM customer_connection_control").get().next_retry_at)
  sql.close()
 })
 test("module boundaries detect unreviewed edges",()=>{

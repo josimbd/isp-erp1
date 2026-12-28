@@ -1,3 +1,4 @@
+import {displayBdt} from "../lib/display-format";
 import {studioFieldsFor, pageColumnsFor} from "../lib/ui-fields.server";
 import {DynamicCustomFields} from "../components/DynamicCustomFields";
 import { UnifiedSearchBar } from "../components/UnifiedSearchBar";
@@ -74,7 +75,7 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
   return {hiddenCols:await pageColumnsFor(env,"/billing"),studio:await studioFieldsFor(env,"billing"),publishedSections:await formSections(db,"billing"),invoices,customers,summary,total,page:current,pages,limit,showAll,status,q,customerId:Number.isSafeInteger(customerId)&&customerId>0?customerId:null,canCreate:hasPermission(session,"billing.create_invoice")};
 }
 
-const money=(v:unknown)=>"৳"+Number(v||0).toLocaleString("en-BD",{minimumFractionDigits:2,maximumFractionDigits:2});
+const money=(v:unknown)=>displayBdt(v||0, {minimumFractionDigits:2,maximumFractionDigits:2});
 export default function BillingPage(){
    const { t } = useUiLanguage();
 const data=useLoaderData<typeof loader>();
@@ -88,7 +89,7 @@ const data=useLoaderData<typeof loader>();
  const [notice,setNotice]=useState("");
  useEffect(()=>{const customer=data.customers.find((x:any)=>Number(x.id)===Number(data.customerId)) as any;setCustomerId(data.customerId?String(data.customerId):"");setAmount(customer?String(customer.monthly_bill||""):"");},[data.customerId]);
  useEffect(()=>{ if(fetcher.data){const smsStatus=t(fetcher.data.sms_sent?"Sent":"Not sent");const emailRaw=String(fetcher.data.email_status||"unknown");const emailKey=emailRaw.toLowerCase();const emailStatus=emailKey==="sent"||emailKey==="not sent"||emailKey==="unknown"?t(emailKey==="sent"?"Sent":emailKey==="not sent"?"Not sent":"Unknown"):emailRaw;const successMessage=t("Invoice created. SMS: {sms} · Email: {email}").replace("{sms}",smsStatus).replace("{email}",emailStatus);setNotice(fetcher.data.success ? successMessage : (fetcher.data.message||fetcher.data.error||t("Invoice creation failed"))); if(fetcher.data.success){setCustomerId("");setAmount("");setDueDate("");setNotes("");revalidator.revalidate();}} },[fetcher.data]);
- const submit=(event:React.FormEvent<HTMLFormElement>)=>{event.preventDefault();setNotice("");const inputs=new FormData(event.currentTarget);const custom_fields=Object.fromEntries([...new Set([...inputs.keys()].filter(k=>k.startsWith("ui_field.")))].map(k=>[k.slice(9),inputs.getAll(k).map(String)]));fetcher.submit({custom_fields,studio_fields:Object.fromEntries(Array.from(inputs).filter(([k])=>k.startsWith("studio.")).map(([k,v])=>[k.slice(7),String(v)])),customer_id:Number(customerId),amount:Number(amount),due_date:dueDate,notes},{method:"post",action:"/api/invoices",encType:"application/json"});};
+ const submit=(event:React.FormEvent<HTMLFormElement>)=>{event.preventDefault();setNotice("");const inputs=new FormData(event.currentTarget);const custom_fields=Object.fromEntries([...new Set([...inputs.keys()].filter(k=>k.startsWith("ui_field.")))].map(k=>[k.slice(9),inputs.getAll(k).map(String)]));fetcher.submit({custom_fields,studio_fields:Object.fromEntries(Array.from(inputs).filter(([k])=>k.startsWith("studio.")).map(([k,v])=>[k.slice(7),String(v)])),customer_id:Number(customerId),amount:Number(amount),due_date:dueDate,notes,...(inputs.get("billing_period")?{billing_period:String(inputs.get("billing_period"))}:{})},{method:"post",action:"/api/invoices",encType:"application/json"});};
  const show=(id:string)=>!data.hiddenCols?.includes(id);
  const pageUrl=(p:number)=>"/billing?page="+p+"&limit="+(data.showAll?"all":data.limit)+"&status="+encodeURIComponent(data.status)+"&q="+encodeURIComponent(data.q)+(data.customerId?"&customer="+data.customerId:"");
  return <div className="bill-page">
@@ -99,6 +100,7 @@ const data=useLoaderData<typeof loader>();
  <div className="bill-grid" style={!data.canCreate?{gridTemplateColumns:"1fr"}:undefined}>{data.canCreate&&<section className="bill-card"><h2>{t("Create Invoice")}</h2><div className="bill-muted">{t("Customer bill will be saved before delivery attempts.")}</div>
  <form className="bill-form" onSubmit={submit}><label>{t("Customer *")}</label><select required value={customerId} onChange={e=>{setCustomerId(e.target.value);const c=data.customers.find((x:any)=>String(x.id)===e.target.value) as any;if(c)setAmount(String(c.monthly_bill||""));}}><option value="">{t("Select customer")}</option>{data.customers.map((c:any)=><option key={c.id} value={c.id}>{c.name} · {c.client_code||t("No Code")} · {c.phone||t("No mobile")} · #{c.id}</option>)}</select>
  <label>{t("Invoice amount (BDT) *")}</label><input type="number" min="0.01" max="100000000" step="0.01" required value={amount} onChange={e=>setAmount(e.target.value)} placeholder={t("e.g. 1000")}/>
+ <label>{t("Billing Period")}</label><input type="month" name="billing_period"/><small>{t("Choose a month for recurring discount and VAT; leave blank for other charges.")}</small>
  <label>{t("Due date")}</label><input type="date" value={dueDate} onChange={e=>setDueDate(e.target.value)}/>
  <label>{t("Notes")}</label><textarea rows={3} maxLength={1000} value={notes} onChange={e=>setNotes(e.target.value)} placeholder={t("Optional note")}/>
  <PublishedFields sections={data.publishedSections}/>{data.studio&&<DynamicCustomFields key={fetcher.data?.invoice_number??"new"} view={data.studio}/>}<button type="submit" disabled={fetcher.state!=="idle"||!customerId||!amount}>{fetcher.state!=="idle"?t("Creating..."):t("Create & Send Invoice")}</button></form>

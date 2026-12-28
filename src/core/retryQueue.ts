@@ -9,7 +9,7 @@ export class DeliveryIssue extends Error {
 
 // A lost reply can also mean that delivery already occurred.
 export function smsFailure(error?:string):Failure {
-  if(/^(?:Gateway )?HTTP 429$/.test(error||""))return "temporary"
+  if(error==="[CIRCUIT_OPEN]"||/^(?:Gateway )?HTTP 429$/.test(error||""))return "temporary"
   if(/^(?:(?:Gateway )?HTTP 4(?!08)\d\d|Gateway rejected message|Customer phone missing|SMS gateway not configured|Invalid SMS recipient or message)$/.test(error||""))return "failed"
   return "review"
 }

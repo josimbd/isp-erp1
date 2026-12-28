@@ -1,0 +1,37 @@
+// Regression entrypoint retained for CI. Only synthetic, in-memory invoices.
+import assert from "node:assert/strict";
+import {DatabaseSync} from "node:sqlite";
+import {checkoutKey,checkoutInvoices,mayReserve,reservation} from "../app/lib/bkash-v2-live-uat.server.ts";
+globalThis.fetch=()=>{throw Error("No provider calls")};
+const db=new DatabaseSync(":memory:");
+db.exec(`CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT);
+CREATE TABLE bkash_v2_mode_control(tenant_id,environment,enabled);
+CREATE TABLE bkash_v2_settings(tenant_id,environment,enabled,auto_settle,merchant_account_id);
+CREATE TABLE customers(id,client_code,archived_at);
+CREATE TABLE invoices(id,customer_id,status,amount,archived_at);
+CREATE TABLE payments(invoice_id,amount,discount_amount,payment_status);
+INSERT INTO bkash_v2_mode_control VALUES('tenant-a','live',1);
+INSERT INTO bkash_v2_settings VALUES('tenant-a','live',1,1,5);
+INSERT INTO customers VALUES(1,'A',NULL),(2,'B',NULL);
+INSERT INTO settings VALUES('payments:bkash-v2:live-uat:v1:tenant-a','{}');
+INSERT INTO invoices VALUES(1,1,'partial',30.25,NULL),(2,1,'unpaid',100,NULL),(3,1,'overdue',100,NULL),
+ (4,1,'unpaid',10,NULL),(5,2,'unpaid',10,NULL),(6,1,'paid',10,NULL),(7,1,'unpaid',10,1),(8,1,'unpaid',10,NULL);
+INSERT INTO payments VALUES(1,10,2,'completed'),(8,1,0,'pending');`);
+const env={DB:{prepare:q=>({bind:(...v)=>({first:()=>db.prepare(q).get(...v),all:()=>({results:db.prepare(q).all(...v)})})})}};
+const list=(t="tenant-a",code="A")=>checkoutInvoices(env,t,1,code);
+assert.deepEqual(await list(),[]);
+db.prepare("INSERT INTO settings VALUES(?,?)").run(checkoutKey("tenant-a"),"5");
+assert.deepEqual((await list()).map(r=>[r.id,r.amountMinor]),[[1,1825],[2,10000],[3,10000],[4,1000]]);
+assert.deepEqual(await list("tenant-b"),[]);
+assert.deepEqual(await list("tenant-a","B"),[]);
+const check=(amount=1825,merchant=5)=>mayReserve(env,reservation("tenant-a",merchant,1,"A",1,amount));
+assert.ok(await check());
+assert.ok(!await check(1824));
+assert.ok(!await check(1825,6));
+db.exec("UPDATE payments SET amount=11 WHERE invoice_id=1");
+assert.ok(!await check());
+assert.ok(await check(1725));
+db.exec("UPDATE bkash_v2_mode_control SET enabled=0");
+assert.ok(!await check(1725));
+db.close();
+console.log("PASS explicit Master, exact balance, ownership, arbitrary invoice count, pending and revocation");

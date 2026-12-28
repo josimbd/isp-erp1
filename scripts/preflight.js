@@ -34,6 +34,7 @@ if(ci){
  if(process.env.npm_lifecycle_event!=="prebuild")assert.equal(git("status","--porcelain","--untracked-files=normal"),"","Dirty CI checkout");
 }
 const sha=tracked?git("rev-parse","HEAD").trim():null;
+assert.equal(run(process.execPath,["scripts/source-privacy-scan.mjs"],{stdio:"inherit"}).status,0,"Source privacy gate failed");
 // The short path checks the current checkout. The original isolated matrix still runs
 // via npm run preflight, --offline and the main/core workflow.
 if(fast){

@@ -81,9 +81,13 @@ for(const width of [44,51,56,70,96]) for(const height of [20,22,26,32,40]) {
 }
 const brand=a.appearanceTokens(defaults,"light");
 assert.deepEqual([brand["--bg-sidebar"],brand["--nav-end"],brand["--bg-app"],brand["--bg-surface"],brand["--surface-border"],brand["--radius-card"]],["#10233F","#13294B","#F8FAFC","#FFFFFF","#E2E8F0","0.75rem"]);
+assert.equal(brand["--color-sidebar-text"],"#E2E8F0","Light workspace dark sidebar preference retains approved ink");
+assert.equal(a.appearanceTokens(defaults,"dark")["--color-sidebar-text"],"#E2E8F0");
+assert.equal(a.appearanceTokens(defaults,"dark")["--nav-end"],"#17243A");
 assert.equal(a.appearanceTokens(defaults,"dark")["--bg-app"],"#0F172A","Dark workspace stays unchanged");
 const whiteLabel=a.appearanceTokens({...defaults,primary:"#116622",accent:"#992200",sidebarTheme:"light"},"light");
 assert.equal(whiteLabel["--bg-sidebar"],"#FFFFFF");
+assert.equal(whiteLabel["--color-sidebar-text"],defaults.text,"Explicit light sidebar preference remains supported");
 assert.deepEqual([whiteLabel["--color-primary"],whiteLabel["--color-accent"]],["#116622","#992200"]);
 assert.match(whiteLabel["--brand-gradient"],/var\(--color-primary\).*var\(--color-accent\)/);
 assert.equal(Object.values(defaults.button_placements_json).some(Boolean), false);

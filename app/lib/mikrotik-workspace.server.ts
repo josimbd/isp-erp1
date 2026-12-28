@@ -144,9 +144,9 @@ export async function discoverRouter(env:AuthEnv & CascadeEnv & CollectorTelemet
     throw error;
   }
   const [routes,previous]=await Promise.all([modesFor(env.DB,id,tenant),env.DB.prepare("SELECT generation FROM mikrotik_sync_snapshots WHERE tenant_id=? AND router_id=?").bind(tenant,id).first<{generation:string}>()]);
-  for(const key of orderedPaths(policy,["api","api_ssl","direct_rest","tunnel_rest"])){
+  for(const key of orderedPaths(policy,["api","api_ssl","cf_direct","direct_rest","tunnel_rest"])){
     const mode=routes.find(r=>r.mode_key===key);
-    if(key!=="api"&&key!=="api_ssl"&&!mode?.enabled)continue;
+    if(key!=="api"&&key!=="api_ssl"&&key!=="cf_direct"&&!mode?.enabled)continue;
     type ApiInventoryObject=Omit<InventoryObject,"kind">&{kind:InventoryKind|"interface"};
     let objects:ApiInventoryObject[];
     let sessions:unknown=null;
@@ -179,7 +179,7 @@ export async function discoverRouter(env:AuthEnv & CascadeEnv & CollectorTelemet
         }
         return out;
       };
-      objects=key==="api"||key==="api_ssl"?await withNativeApi(env,id,collect,{mode:key,tenantId:tenant,verifyIdentity:true}):await withRest(env,router,mode!,collect,tenant,{verifyIdentity:true});
+      objects=key==="api"||key==="api_ssl"||key==="cf_direct"?await withNativeApi(env,id,collect,{mode:key,tenantId:tenant,verifyIdentity:true}):await withRest(env,router,mode!,collect,tenant,{verifyIdentity:true});
     }catch{continue}
     await recordPoll(env.DB,tenant,"router",id,true,probe);
     const generation=crypto.randomUUID();
@@ -297,9 +297,14 @@ export async function workspaceRows(db:D1Database,tenant:string,id:number,tab:Wo
     WHERE o.tenant_id=? AND o.router_id=? AND o.kind IN ('pppoe','hotspot') AND NOT EXISTS
     (SELECT 1 FROM customers c WHERE c.archived_at IS NULL AND lower(trim(c.username))=lower(trim(o.name)))
     ORDER BY o.name,o.kind LIMIT 251 OFFSET ?`).bind(tenant,id,page*250).all()).results;
-  if(tab==="discovery")return (await db.prepare(`SELECT o.kind,o.name,p.name AS package_name,m.package_id FROM ${currentObjects}
+  if(tab==="discovery")return (await db.prepare(`WITH profiles AS (
+    SELECT o.tenant_id,o.router_id,o.kind,o.name FROM ${currentObjects}
+    WHERE o.tenant_id=? AND o.router_id=? AND (o.kind IN ('profile','pool','queue','interface') OR (?=1 AND o.kind='pppoe'))
+    UNION SELECT o.tenant_id,o.router_id,'hotspot_profile',o.profile FROM ${currentObjects}
+    WHERE o.tenant_id=? AND o.router_id=? AND o.kind='hotspot' AND trim(coalesce(o.profile,''))<>'')
+    SELECT o.kind,o.name,p.name AS package_name,m.package_id FROM profiles o
     LEFT JOIN mikrotik_sync_mappings m USING(tenant_id,router_id,kind,name) LEFT JOIN packages p ON p.id=m.package_id
-    WHERE o.tenant_id=? AND o.router_id=? AND (o.kind IN ('profile','pool','queue','interface') OR (?=1 AND o.kind='pppoe')) ORDER BY o.kind,o.name LIMIT 251 OFFSET ?`).bind(tenant,id,Number(showSecrets),page*250).all()).results;
+    ORDER BY o.kind,o.name LIMIT 251 OFFSET ?`).bind(tenant,id,Number(showSecrets),tenant,id,page*250).all()).results;
   return [];
 }
 
@@ -340,7 +345,7 @@ export async function runDueDiscovery(env:AuthEnv & CascadeEnv,observeSessions:O
   for(const row of due.results){
     const policy:unknown=JSON.parse(row.config_json);if(!validPolicy(policy)||!policy.interval)continue;
     const lease=crypto.randomUUID(),id=row.router_id;
-    const direct=orderedPaths(policy,["api","api_ssl","direct_rest","tunnel_rest"]).length>0;
+    const direct=orderedPaths(policy,["api","api_ssl","cf_direct","direct_rest","tunnel_rest"]).length>0;
     const remote=policy.routes.some(route=>route.enabled&&route.key!=="outbound_agent");
     const interval=remote?Math.max(policy.interval,SCHEDULED_REMOTE_MIN_SECONDS):policy.interval;
     const started=Math.floor(Date.now()/1000);

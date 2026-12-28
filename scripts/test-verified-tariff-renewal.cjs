@@ -4,7 +4,7 @@ const ts=require("typescript");
 const {DatabaseSync}=require("node:sqlite");
 
 function load(name){
- const source=fs.readFileSync("app/lib/"+name+".ts","utf8");
+ const source=fs.readFileSync("app/lib/"+name.replace(/\.ts$/,"")+".ts","utf8");
  const code=ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText;
  const exports={};
  Function("exports","require",code)(exports,path=>path==="./auth.server"?{}:load(path.replace(/^\.\//,"")));

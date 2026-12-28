@@ -205,7 +205,12 @@
 .roster-photo-dialog>header{display:flex;align-items:center;gap:8px;justify-content:space-between;margin-bottom:8px}
 .roster-photo-dialog>header>strong{min-width:0;overflow-wrap:anywhere}
 .roster-photo-dialog>header>button{flex:none;min-height:36px;padding:4px 10px;border:1px solid var(--jos-line);border-radius:7px;background:var(--jos-paper);color:inherit;cursor:pointer}
-.roster-photo-dialog img{display:block;width:100%;height:auto;max-height:calc(100dvh - 100px);object-fit:contain;margin:auto}
+.roster-photo-dialog img{display:block;width:100%;height:auto;max-height:calc(100dvh - 150px);object-fit:contain;margin:auto}
+.roster-photo-stage{max-height:calc(100dvh - 150px);overflow:auto;overscroll-behavior:contain;touch-action:pan-x pan-y}
+.roster-photo-stage:focus-visible{outline:2px solid var(--color-primary);outline-offset:-2px}
+.roster-photo-controls{display:flex;justify-content:center;gap:6px;margin-top:8px;flex-wrap:wrap}
+.roster-photo-controls button{min-width:44px;min-height:44px;border:1px solid var(--jos-line);border-radius:7px;background:var(--jos-paper);color:inherit;font:inherit;cursor:pointer}
+.roster-photo-controls button:disabled{opacity:.55;cursor:default}
 
 /* Phone-only Client List spacing: keep the existing Billing phone cards untouched.
    Preserve row content and readable controls while avoiding excess vertical padding. */

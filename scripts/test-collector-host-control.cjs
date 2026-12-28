@@ -14,7 +14,7 @@ const session = "1".repeat(64),
   origin = "https://erp.example.test";
 let actor = { staffId: 1, role: "super_admin" },
   boundTenant = tenant,
-  uv = true;
+  uv = true, duringVerification = null;
 const db = {
   prepare(q) {
     const statement = sql.prepare(q);
@@ -63,6 +63,7 @@ const mocks = {
     toBase64Url: (x) => Buffer.from(x).toString("base64url"),
     verifyNativeAssertion: () => {
       if (!uv) throw Error("invalid assertion");
+      if(duringVerification){const action=duringVerification;duringVerification=null;action();}
       return 0;
     },
   },
@@ -89,7 +90,7 @@ function compile(name) {
   return mod.exports;
 }
 sql.exec(
-  "PRAGMA foreign_keys=ON; CREATE TABLE pops(id INTEGER PRIMARY KEY,status TEXT,name TEXT); INSERT INTO pops VALUES(1,'active','One'),(2,'active','Two'); CREATE TABLE staff(id INTEGER PRIMARY KEY); INSERT INTO staff VALUES(1); CREATE TABLE staff_auth(staff_id INTEGER PRIMARY KEY,password_hash TEXT); CREATE TABLE hrm_staff_account_controls(staff_id INTEGER PRIMARY KEY,staff_passkey_required INTEGER); INSERT INTO hrm_staff_account_controls VALUES(1,1); CREATE TABLE staff_passkey_credentials(tenant_id,staff_id,credential_id,sign_count); INSERT INTO staff_passkey_credentials VALUES('one',1,'test',0); CREATE TABLE staff_auth_session_records(tenant_id,staff_id,session_digest,revoked_at_ms,expires_at_ms); CREATE TABLE network_devices(id INTEGER PRIMARY KEY,pop_id,status,name,management_host,ip_address); INSERT INTO network_devices VALUES(1,1,'active','A','192.0.2.1',NULL),(2,2,'active','B','192.0.2.2',NULL);",
+  "PRAGMA foreign_keys=ON; CREATE TABLE pops(id INTEGER PRIMARY KEY,status TEXT,name TEXT); INSERT INTO pops VALUES(1,'active','One'),(2,'active','Two'); CREATE TABLE staff(id INTEGER PRIMARY KEY,role TEXT,is_active INTEGER); INSERT INTO staff VALUES(1,'super_admin',1); CREATE TABLE enterprise_staff_scopes(staff_id INTEGER,branch_id INTEGER,pop_id INTEGER); CREATE TABLE staff_auth(staff_id INTEGER PRIMARY KEY,password_hash TEXT); CREATE TABLE hrm_staff_account_controls(staff_id INTEGER PRIMARY KEY,staff_passkey_required INTEGER,login_enabled INTEGER DEFAULT 1,revoked_after_ms INTEGER DEFAULT 0); INSERT INTO hrm_staff_account_controls(staff_id,staff_passkey_required) VALUES(1,1); CREATE TABLE staff_passkey_credentials(tenant_id,staff_id,credential_id,sign_count); INSERT INTO staff_passkey_credentials VALUES('one',1,'test',0); CREATE TABLE staff_auth_session_records(tenant_id,staff_id,session_digest,revoked_at_ms,expires_at_ms); CREATE TABLE network_devices(id INTEGER PRIMARY KEY,pop_id,status,name,management_host,ip_address); INSERT INTO network_devices VALUES(1,1,'active','A','192.0.2.1',NULL),(2,2,'active','B','192.0.2.2',NULL);",
 );
 const ddl = read("migrations/2026-12-09-collector-host-control.sql");
 sql.exec("CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT,updated_at TEXT)");
@@ -208,7 +209,58 @@ async function call(fn, body, bearer, otherHeaders = {}) {
   assert.equal((await machine(ack)).status, 200);
   assert.equal((await machine(ack)).status, 200);
   assert.equal((await machine({ ...ack, ok: false })).status, 409);
-  const sync = { op: "config-sync" };
+  const storageNow=Date.now()-1000;
+  const storage={observed_at_ms:storageNow,used_bytes:90,total_bytes:100,threshold_percent:87};
+  const reportMetrics=async(metrics,targets=["collector"])=>{
+    sql.exec("UPDATE collector_hosts SET last_seen_at=datetime('now','-5 minutes')");
+    const res=await machine({op:"poll",capabilities:["instance-start","restart"],targets,metrics});
+    assert.equal(res.status,200,await res.clone().text());
+    assert.equal((await res.json()).job,null);
+    return JSON.parse(sql.prepare("SELECT metrics FROM collector_hosts WHERE id=?").get(id).metrics);
+  };
+  const healthEvidence=await reportMetrics({cpu_percent:10,disk_percent:10,disk_basis:"selected_data",selected_storage:{...storage,raw_path:"never persist",cleanup:{receipt:"fabricated"}},service_health:{observed_at_ms:storageNow,states:{collector:"active",chr:"active",bogus:"active"}}});
+  assert.deepEqual(healthEvidence.selected_storage,storage);
+  assert.deepEqual(healthEvidence.service_health,{observed_at_ms:storageNow,states:{collector:"active"}});
+  assert.equal(healthEvidence.disk_basis,"selected_data");assert.equal(healthEvidence.cpu_percent,10);assert.equal(healthEvidence.disk_percent,90);
+  const stale=await reportMetrics({cpu_percent:11,disk_basis:"selected_data",selected_storage:{...storage,observed_at_ms:Date.now()-126000},service_health:{observed_at_ms:Date.now()+10000,states:{collector:"failed"}}});
+  assert.equal(stale.selected_storage,undefined);assert.equal(stale.service_health,undefined);assert.equal(stale.disk_basis,undefined);assert.equal(stale.cpu_percent,11);
+  const invalid=await reportMetrics({disk_percent:7,disk_basis:"root",selected_storage:{...storage,used_bytes:101},service_health:{observed_at_ms:storageNow,states:{collector:"bogus"}}});
+  assert.equal(invalid.selected_storage,undefined);assert.equal(invalid.service_health,undefined);assert.equal(invalid.disk_basis,"root");
+  const oldWire=await reportMetrics({disk_percent:20,selected_storage:{...storage,threshold_percent:123}});
+  assert.deepEqual(oldWire.selected_storage,{observed_at_ms:storageNow,used_bytes:90,total_bytes:100});
+  assert.equal(mocks["./collector-operations"].selectedStorageAtThreshold(90,100,87),true);
+  assert.equal(mocks["./collector-operations"].selectedStorageAtThreshold(89,100,90),false);
+  // Passkey approval cannot survive a changing host capability/target or actor scope.
+  const slot={op:"instance-start",node:id,target:"radius"};
+  const offer=async(targets)=>await machine({op:"poll",capabilities:["instance-start"],targets});
+  await offer(["radius"]);
+  const before=sql.prepare("SELECT COUNT(*) n FROM collector_host_actions").get().n;
+  const slotChallenge=await begin(slot);
+  duringVerification=()=>sql.prepare("UPDATE collector_hosts SET targets='[]' WHERE id=?").run(id);
+  assert.equal((await confirm(slot,slotChallenge)).status,409);
+  assert.equal(sql.prepare("SELECT COUNT(*) n FROM collector_host_actions").get().n,before);
+  await offer(["radius"]);
+  const roleChallenge=await begin(slot);
+  duringVerification=()=>sql.exec("INSERT INTO enterprise_staff_scopes VALUES(1,1,1)");
+  assert.equal((await confirm(slot,roleChallenge)).status,409);
+  assert.equal(sql.prepare("SELECT COUNT(*) n FROM collector_host_actions").get().n,before);
+  sql.exec("DELETE FROM enterprise_staff_scopes");
+  await offer(["radius"]);
+  assert.equal((await confirm(slot,await begin(slot))).status,200);
+  assert.equal((await (await offer([])).json()).job,null,"A no longer advertised fixed slot must never be claimed");
+  sql.exec("UPDATE staff SET role='staff' WHERE id=1");
+  assert.equal((await (await offer(["radius"])).json()).job,null,"Revoked operator must not dispatch");
+  sql.exec("UPDATE staff SET role='super_admin' WHERE id=1");
+  const slotJob=(await (await offer(["radius"])).json()).job;assert.equal(slotJob.operation,"instance-start");assert.equal(slotJob.target,"radius");
+  assert.equal((await machine({op:"ack",id:slotJob.id,lease:slotJob.lease,ok:true,result:"fixture only"})).status,200);
+  await offer(["radius"]);
+  assert.equal((await confirm(slot,await begin(slot))).status,200);
+  sql.exec("UPDATE hrm_staff_account_controls SET revoked_after_ms="+Date.now()+" WHERE staff_id=1");
+  assert.equal((await (await offer(["radius"])).json()).job,null,"A queued action from before account revocation must not execute");
+  sql.exec("UPDATE collector_host_actions SET expires_ms=0 WHERE status='pending'; UPDATE hrm_staff_account_controls SET revoked_after_ms=0 WHERE staff_id=1");
+  await poll();
+  console.log("PASS authenticated selected-volume/service evidence, exact threshold, stale/invalid redaction, passkey-to-queue and claim-time slot/role/account revocation fences");
+    const sync = { op: "config-sync" };
   assert.equal((await machine(sync, enrollment)).status, 401);
   const activeConfig = await (await machine(sync)).json();
   assert.equal(activeConfig.collection_enabled, true);

@@ -1,0 +1,21 @@
+{
+  "branches.delegate": "Manage scoped staff",
+  "clients.export": "Export clients",
+  "billing.export": "Export billing",
+  "payments.export": "Export collections",
+  "btrc_logs.export": "Export BTRC logs",
+  "notifications.export": "Export SMS logs",
+  "payments.print": "Print or PDF receipts",
+  "billing.print": "Print invoices",
+  "clients.import": "Import clients",
+  "billing.import": "Import bulk bills",
+  "payments.import": "Import bulk payments",
+  "mikrotik.import": "Import MikroTik PPPoE",
+  "inventory.import": "Import inventory",
+  "olt_onu.import": "Import ONU",
+  "hrm.import": "Import employees",
+  "clients.bulk": "Bulk client changes",
+  "clients.phone": "View unmasked phone numbers",
+  "payments.secrets": "Reveal payment credentials",
+  "notifications.secrets": "Reveal SMS credentials"
+}

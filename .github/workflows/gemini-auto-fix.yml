@@ -1,49 +1,41 @@
-name: Gemini Auto Fix
-
+name: Private Constitution Verification
 on:
   workflow_dispatch:
     inputs:
-      task_prompt:
-        description: 'Task or bug fix instructions'
-        required: true
-        type: string
-
+      verify_private_api:
+        description: 'Verify private rules API (owner-only, exact main)'
+        required: false
+        type: boolean
+        default: false
 permissions:
-  contents: write
-
+  contents: read
 jobs:
-  auto-fix:
-    runs-on: ubuntu-latest
+  verify:
+    if: github.actor == github.repository_owner && github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, Linux, ARM64, oracle-dnsb-log]
+    timeout-minutes: 10
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js 22
-        uses: actions/setup-node@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
           node-version: '22'
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Install Gemini CLI
-        run: npm install -g @google/gemini-cli
-
-      - name: Run Gemini CLI Auto-Fix
+          package-manager-cache: false
+      - name: Source privacy
+        run: node scripts/source-privacy-scan.mjs
+      - name: Verify owner-configured private rules
+        if: inputs.verify_private_api
         env:
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          TASK_PROMPT: ${{ github.event.inputs.task_prompt }}
+          MASTER_RULES_TOKEN: ${{ secrets.MASTER_RULES_TOKEN }}
+          MASTER_RULES_URL: ${{ secrets.MASTER_RULES_URL }}
         run: |
-          gemini -m gemini-2.5-flash-lite -p "Follow AI_RULES.md strictly (no hardcoding, strict multi-tenant isolation, preserve RBAC, preserve frozen RouterOS scripts PR #912, preserve existing UI theme/colors #0088CC to #7A2382 and 360px mobile cards, and do not modify database schema or unrelated logic). Task: $TASK_PROMPT. Edit the necessary files directly, run npm run build and node --experimental-vm-modules scripts/test-dashboard-scope.mjs to verify, and leave clean changes." --yolo --skip-trust
-
-      - name: Commit and Push Changes
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@https://github.com"
-          git add -A
-          if ! git diff --cached --quiet; then
-            git commit -m "chore: auto-fix via Gemini CLI"
-            git push
-          else
-            echo "No changes to commit."
-          fi
+          set -eu
+          # Fetch only to an isolated ephemeral directory, never to repository
+          # source or a third-party AI prompt/artifact.
+          work="$(mktemp -d "$RUNNER_TEMP/constitution.XXXXXXXX")"
+          trap 'rm -rf -- "$work"' EXIT
+          script="$PWD/scripts/fetch-private-ai-rules.mjs"
+          cd "$work"
+          node "$script"

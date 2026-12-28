@@ -15,3 +15,7 @@ export function activationCycleSql(issue:string,anchor:string,asOf:string){
  const amount="(CASE WHEN "+start+">"+asOf+" THEN 0 WHEN "+start+" IS NULL OR "+start+"<="+issue+" THEN "+full+" WHEN "+start+">="+end+" OR "+start+">"+asOf+" THEN 0 ELSE round("+full+"*(julianday("+end+")-julianday("+start+"))/"+days+") END)/100.0";
  return {amount,eligible:"("+amount+")>0",start,end};
 }
+
+export async function permanentAutoBilling(db:D1Database){
+ return !!await db.prepare("SELECT 1 FROM sqlite_master WHERE type='trigger' AND name='permanent_billing_update'").first();
+}

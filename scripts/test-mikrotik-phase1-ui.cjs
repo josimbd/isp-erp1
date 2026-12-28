@@ -102,5 +102,22 @@ const submit=h=>h.named("system-api-create-form").props.onSubmit({preventDefault
  w.named("mikrotik-export-selected").props.onClick();await w.settle();const exportRequest=JSON.parse(w.requests.find(r=>r.options.method==="POST").options.body);
  assert.equal(exportRequest.op,"export");assert.equal(exportRequest.api_sync,true);assert.equal(exportRequest.ids.length,25);assert(exportRequest.request_id);
  w.unmount();bulkWait.resolve(response({message:"Fixture sync accepted"}));await w.settle();assert.equal(w.writes(),0);
+ for(const ready of [0,1]){
+  const snap=snapshot();snap.rows=[{name:"Demo hotspot",kind:"hotspot",profile:"observed",disabled:0}];
+  const w=harness("workspace",workspaceProps,request=>{
+   if(request.options.method!=="POST")return response(structuredClone(snap));
+   const d=JSON.parse(request.options.body);
+   if(d.op==="import-preview")return response({message:ready?"1 eligible":"Mapping missing",review_id:"review-fixture",outcome:{ready,review:1-ready,total:1,rows:[{row:1,decision:ready?"create":"review",issues:ready?[]:["Select package"]}]}});
+   assert.equal(d.op,"import");assert.equal(d.review_id,"review-fixture");assert.equal(d.kind,"hotspot");return response({message:"Imported fixture"});
+  });
+  await w.settle();w.button("Unmapped Clients").props.onClick();await w.settle();
+  w.button("Add to ERP").props.onClick();await w.settle();
+  const sent=w.requests.filter(r=>r.options.method==="POST").map(r=>JSON.parse(r.options.body));
+  assert.equal(sent[0].op,"import-preview");assert.equal(sent.length,ready?2:1);
+  if(ready)assert.equal(sent[1].job_id,sent[0].job_id);
+  else assert.match(w.html(),/Mapping missing/);
+  w.unmount();
+ }
+ console.log("PASS actual discovery UI preview-before-confirm, conflict denial, review ID and same job binding; synthetic HTTP only");
  console.log("PASS Phase1 UI runtime: scoped key create/copy/revoke visibility, immediate401/403 erasure, late-unmount/double-submit/redaction guards, opt-in IP policy, exact API-vs-Agent Kick wiring and bounded selected API export");
 })().catch(error=>{console.error(error);process.exitCode=1;});

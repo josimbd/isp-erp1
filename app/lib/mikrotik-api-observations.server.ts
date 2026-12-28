@@ -12,7 +12,7 @@ export async function readRouterApi<T>(env:AuthEnv&CascadeEnv,id:number,work:(ca
   if(!policy.pull)throw Error("Router-to-ERP sync is off.");
   const {guardedPoll}=await import("../../src/core/circuitBreaker");
   return guardedPoll(env.DB,tenant,id,async (signal)=>{
-  for(const transport of orderedPaths(policy,["api","api_ssl","direct_rest","tunnel_rest"]).filter(path=>allowedTransports===undefined||allowedTransports.includes(path as DirectTransport))){
+  for(const transport of orderedPaths(policy,["api","api_ssl","cf_direct","direct_rest","tunnel_rest"]).filter(path=>allowedTransports===undefined||allowedTransports.includes(path as DirectTransport))){
     signal?.throwIfAborted();
     try{return {value:await withDirectTransport(env,tenant,id,transport as DirectTransport,work,{signal}),transport};}
     catch{signal?.throwIfAborted();/* Read-only failure may try the next explicitly enabled mode. */}
@@ -29,7 +29,7 @@ export async function readRouterTrafficPreview(env:AuthEnv&CascadeEnv,id:number,
   if(operation!=="interfaces"&&operation!=="sample")return reject(400,"Invalid live traffic request.");
   const validName=(value:unknown):value is string=>typeof value==="string"&&value.trim().length>0&&value.length<=128&&!/[\u0000-\u001f\u007f,]/.test(value)&&!/^(?:all|\*)$/i.test(value);
   if(operation==="sample"&&!validName(name))return reject(400,"Select one interface for live traffic.");
-  const allowed=orderedPaths(policy,["api","api_ssl","direct_rest","tunnel_rest"]) as DirectTransport[];
+  const allowed=orderedPaths(policy,["api","api_ssl","cf_direct","direct_rest","tunnel_rest"]) as DirectTransport[];
   if(!policy.pull||!allowed.length)return reject(409,"Live preview requires an enabled API, API-SSL or HTTPS/REST route. Agent and SNMP reports keep their configured interval.");
   const read=await readRouterApi(env,id,async call=>{
     if(operation==="interfaces"){
@@ -120,7 +120,7 @@ export async function syncScheduledApiSessions(env:AuthEnv&CascadeEnv,tenant:str
  if(!validPolicy(policy)||!policy.pull||!policy.interval)return {written:0,deferred:false};
  const router=await routerFor(db,id,tenant);
  if(!router)return {written:0,deferred:false};
- const paths=orderedPaths(policy,["api","api_ssl","direct_rest","tunnel_rest","outbound_agent"]);
+ const paths=orderedPaths(policy,["api","api_ssl","cf_direct","direct_rest","tunnel_rest","outbound_agent"]);
  const agentIndex=paths.indexOf("outbound_agent");
  const allowed=(agentIndex>=0&&agentOnline(router.agent_last_seen)?paths.slice(0,agentIndex):paths)
    .filter(path=>path!=="outbound_agent") as DirectTransport[];

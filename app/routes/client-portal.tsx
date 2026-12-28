@@ -1,3 +1,5 @@
+import {ClientBypassControl} from "../components/cache-management/ClientBypassControl";
+import {customerDiscountBreakdown} from "../lib/permanent-discount.server";
 import {nagadAvailable} from "../lib/nagad-checkout.server";
 import {androidDownloadLink} from "../lib/android-download.server";
 import {PaymentProviderLogo} from "../lib/payment-provider-logo";
@@ -73,7 +75,7 @@ export async function loader({ request, context }: LoaderFunctionArgs) {
   const hosted=Object.fromEntries(paymentProviders.map(provider=>[provider,approved.find(r=>r.provider===provider&&r.url)?.url??null]));
   const nagadCheckout=await nagadAvailable(env,session.customerId);
   const paymentLogos=await logoSources(env,paymentProviders);
-  return {androidDownload:await androidDownloadLink(context.cloudflare.env,request).catch(()=>null),paymentLogos,paymentProviders,hosted,nagadCheckout,customer,audit,canViewUsageGraph:!graphAccess||Number(graphAccess.is_enabled)===1,announcements,tickets,ticketMessages};
+  return {invoiceDiscountBreakdown:await customerDiscountBreakdown(env.DB,session.customerId),androidDownload:await androidDownloadLink(context.cloudflare.env,request).catch(()=>null),paymentLogos,paymentProviders,hosted,nagadCheckout,customer,audit,canViewUsageGraph:!graphAccess||Number(graphAccess.is_enabled)===1,announcements,tickets,ticketMessages};
 }
 export async function action({request,context}:ActionFunctionArgs){
   const headers={"Cache-Control":"no-store"};
@@ -96,7 +98,7 @@ export async function action({request,context}:ActionFunctionArgs){
 }
 export default function ClientPortalPage() {
     const { t } = useUiLanguage();
-const {androidDownload,paymentLogos,paymentProviders,hosted,nagadCheckout,customer,audit,canViewUsageGraph,announcements,tickets,ticketMessages}=useLoaderData<typeof loader>();
+const {invoiceDiscountBreakdown,androidDownload,paymentLogos,paymentProviders,hosted,nagadCheckout,customer,audit,canViewUsageGraph,announcements,tickets,ticketMessages}=useLoaderData<typeof loader>();
   const chatFetcher=useFetcher<any>();
   const revalidator=useRevalidator();
   const [drafts,setDrafts]=useState<Record<number,string>>({});
@@ -183,8 +185,10 @@ const {androidDownload,paymentLogos,paymentProviders,hosted,nagadCheckout,custom
           </div>
           <p style={{fontSize:11,color:"#64748b",padding:"0 14px"}}>{t("Creation Date/Time is system-generated and cannot be edited from Customer Portal. Joining Date is the service activation date.")}</p>
         </section>
+        <ClientBypassControl portal/>
         <section id="billing-payment" style={{background:"#fff",border:"1px solid #dbe3eb",borderRadius:10,padding:16,overflow:"hidden"}}>
           <h2 style={{fontSize:16}}>{t("Billing & Payment")}</h2>
+          {invoiceDiscountBreakdown.map((i,index)=><p key={i.billing_period+index}>{i.billing_period} · {t("Package Price")} ৳{i.base_amount.toFixed(2)} − {t("Permanent Discount")} ৳{i.discount_amount.toFixed(2)} = {t("Net Monthly Bill")} ৳{i.net_amount.toFixed(2)} + VAT ৳{i.vat_amount.toFixed(2)} · {t("Total Amount")} ৳{i.amount.toFixed(2)}</p>)}
           {nagadCheckout&&<p style={{marginBottom:12}}><a href="/client/pay/nagad" className="inline-block rounded bg-orange-600 px-4 py-2 font-semibold text-white">Pay with Nagad Checkout</a></p>}
           {!nagadCheckout&&paymentProviders.length===0&&<p style={{fontSize:12}}>{t("Online payment is not available. Contact support for verified payment instructions.")}</p>}
           {paymentProviders.length>0&&<div style={{marginBottom:14}}><h2 style={{fontSize:16}}>{t("Available PayBill providers")}</h2>{paymentProviders.map(p=><p key={p} style={{display:"flex",alignItems:"center",gap:8}}><PaymentProviderLogo provider={p} src={paymentLogos[p]} size={32}/>{hosted[p]?<a href={hosted[p]!} target="_blank" rel="noopener noreferrer">{p==="BKASH_PAYBILL"?"Pay with bKash":"Pay with Nagad"}</a>:(p==="BKASH_PAYBILL"?"bKash PayBill":"Nagad PayBill")}</p>)}<small>{t("Use your client code in the provider app.")}</small></div>}

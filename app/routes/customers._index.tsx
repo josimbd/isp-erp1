@@ -1,3 +1,6 @@
+import {fillDiscountIndicators} from "../lib/permanent-discount.server";
+import {cascade} from "../lib/cascade.server";
+import {authorizedExport} from "../lib/transfer-access";
 import {useLocalSettingsControls} from "../components/StudioWorkspace";
 import { loadPendingCollections } from "../lib/pending-collections.server";
 import {allowedLedgerNetwork,ledgerFieldOn} from "../lib/ledger-network";
@@ -52,7 +55,7 @@ import { STAFF_CUSTOMER_SCOPE_SQL } from "../lib/customer-branch-scope.server";
 import { findVerifiedSessionCustomers, loadClientConnectionHistory, loadClientNetworkObservations, parseSessionSearch } from "../lib/online-client-monitoring.server";
 import { getSmsConfig } from "../lib/sms";
 
-import { inactivePendingClientsLink } from "../lib/ui-navigation";
+import { inactivePendingClientsLink,clientLifecycleLinks } from "../lib/ui-navigation";
 
 const filterLabel = {display:"grid",gap:5,fontSize:11,fontWeight:700,color:"var(--jos-muted,#526777)"} as const;
 const filterControl = {width:"100%",minWidth:0,boxSizing:"border-box" as const,padding:9,border:"1px solid var(--jos-line,#d4e0e7)",borderRadius:8,background:"var(--jos-paper,#fff)",color:"var(--jos-ink,#142440)",fontSize:12};
@@ -243,10 +246,22 @@ async function loadCustomerDirectory({ context, request }: LoaderFunctionArgs, i
   const popOptions=[...new Map(networkOptions.filter((row:any)=>row.pop_id&&row.pop_name).map((row:any)=>[Number(row.pop_id),{id:Number(row.pop_id),branch_id:Number(row.branch_id),name:String(row.pop_name)}] as const)).values()];
 
   const listView = await listForStaff(db,session,"clients",data,layout,env);
+  const rights=await cascade(env,session);
+  if(!rights.allowed.has("clients.phone"))for(const row of data){
+    Object.assign(row,{phone:null,mobile_number:null,customer_phone:null});
+  }
+  listView.items=listView.items.filter(i=>{
+    if(["excel","csv","print"].includes(i.id))return rights.allowed.has("clients.export");
+    if(i.id==="download")return rights.allowed.has("billing.print");
+    if(i.id==="import")return rights.allowed.has("clients.import");
+    if(i.id.startsWith("bulk-"))return rights.allowed.has("clients.bulk");
+    return true;
+  });
   if(hasPermission(session,"payments.view")&&filterPayments&&mayReadColumn("B.Status"))
     await loadPendingCollections(db,session,data);
   const ledgerNetwork=allowedLedgerNetwork(canNetworkDetails&&ledgerFieldOn(listView,"c18")&&ledgerFieldOn(listView,"c19"),canSearchMac&&ledgerFieldOn(listView,"c10"),adminScope,(adminScope||hasPermission(session,"network.olt.view"))&&listView.items.some(i=>i.id==="laser"),ledgerFieldOn(listView,"c8"));
   await fillLedgerNetwork(db,data,{staffId:session.staffId,allBranches:adminScope},ledgerNetwork,url.searchParams.get("ledger_info"));
+  if(mayReadColumn("Monthly Bill"))await fillDiscountIndicators(db,session,data);
   if (!mayReadColumn("M.Status / Last Seen")) for (const row of data) delete row.last_online_at;
   return {
     ledgerNetwork,allowedSort,preferenceOwner:String((env as {PAYMENT_POLICY_TENANT_ID?:string}).PAYMENT_POLICY_TENANT_ID||url.hostname)+":"+session.staffId,
@@ -310,7 +325,8 @@ export default function CustomersPage() {
 const { allowedSort, preferenceOwner, listView, data, search, status, inactivePendingOnly, page, total, totalPages, stats, canBulk, canSync, canNotify, canPay, canBillingView, canViewPayments, canEditPayment, canNetworkDetails, ledgerNetwork, canFilterServer, canFilterConnection, canRevealSecret, canSearchMac, canFilterAttention, networkSearchAvailable, filterPayments, filterInternet, smsConfigured, emailConfigured, staff, boxes, pageSize, limit, sort, direction, filters, filterOptions } =
     useLoaderData<typeof loader>();
   const directoryPath = inactivePendingOnly ? inactivePendingClientsLink.to : "/customers";
-  const directoryTitle = inactivePendingOnly ? (language==="bn"?inactivePendingClientsLink.bn:inactivePendingClientsLink.label) : t("Client List");
+  const selectedLifecycle=inactivePendingOnly&&(filters.billingStatus==="pending"||filters.billingStatus==="inactive")?clientLifecycleLinks[filters.billingStatus]:null;
+  const directoryTitle = inactivePendingOnly ? (language==="bn"?(selectedLifecycle??inactivePendingClientsLink).bn:(selectedLifecycle??inactivePendingClientsLink).label) : t("Client List");
   const allStatusChoices = directoryStatusOptions(filterOptions.billingStatuses,language==="bn");
   const statusChoices = inactivePendingOnly
     ? ["pending","inactive"].flatMap(status=>allStatusChoices.filter(choice=>choice.value===status))
@@ -503,7 +519,7 @@ const { allowedSort, preferenceOwner, listView, data, search, status, inactivePe
         <BillingReferenceActions className="customer-reference-actions">
           {configuring&&listView.canManage&&<Link data-menu-key="clients-visible-settings" className="list-config-link" to="/settings/list-layout/clients">⚙ {t("List settings")}</Link>}
           <ListActions compact list="clients" mode="page" view={listView} selected={selected.length} commands={{
-            excel:<button onClick={downloadExcel}/>,csv:<button onClick={downloadCsv}/>,print:<button onClick={()=>window.print()}/>,
+            excel:<button onClick={()=>void authorizedExport("clients.export","xls",downloadExcel)}/>,csv:<button onClick={()=>void authorizedExport("clients.export","csv",downloadCsv)}/>,print:<button onClick={()=>void authorizedExport("clients.export","print/pdf",()=>window.print())}/>,
             refresh:<button disabled={revalidator.state!=="idle"} onClick={()=>revalidator.revalidate()}/>,
             download:canBillingView&&<button disabled={downloadInvoicesDisabled} onClick={downloadInvoices}/>,
             sms:canNotify&&smsConfigured&&<button disabled={!selected.length||!smsConfigured||bulkBusy} onClick={()=>void notifySelected("sms")}/>,
@@ -517,12 +533,12 @@ const { allowedSort, preferenceOwner, listView, data, search, status, inactivePe
       </header>
 
       <StaffSummaryCards list="clients" owner={preferenceOwner}><section data-staff-kpis className="roster-kpis billing-reference-kpis" aria-label={t("Customer Summary")} data-erp-style="item:client-summary">
-        <Link className="roster-kpi" data-menu-key="client-summary-total" data-card-title={t("Total Clients")} data-tone="blue" aria-current={!activeFilters.length?"page":undefined} to={directoryPath}><span className="roster-kpi-icon" aria-hidden="true">♙</span><span><strong>{stats.presence.available?stats.presence.total.toLocaleString("en-BD"):"—"}</strong><small>{t("Total Clients")}</small></span></Link>
-        {canFilterConnection&&<Link className="roster-kpi" data-menu-key="client-summary-online" data-card-title={t("Online Clients")} data-tone="green" aria-current={filters.connectionStatus==="online"?"page":undefined} to={directoryPath+"?connection_status=online"}><span className="roster-kpi-icon" aria-hidden="true">●</span><span><strong>{stats.presence.available?stats.presence.online?.toLocaleString("en-BD")||"—":"—"}</strong><small>{t("Online Clients")}</small></span></Link>}
-        {canFilterConnection&&<Link className="roster-kpi" data-menu-key="client-summary-offline" data-card-title={t("Offline Clients")} data-tone="red" aria-current={filters.connectionStatus==="offline"?"page":undefined} to={directoryPath+"?connection_status=offline"}><span className="roster-kpi-icon" aria-hidden="true">●</span><span><strong>{stats.presence.available?stats.presence.offline?.toLocaleString("en-BD")||"—":"—"}</strong><small>{t("Offline Clients")}</small></span></Link>}
-        {!inactivePendingOnly&&stats.active!=null&&<Link className="roster-kpi" data-menu-key="client-summary-active" data-card-title={t("Active")} data-tone="blue" aria-current={filters.billingStatus==="active"?"page":undefined} to={directoryPath+"?billing_status=active"}><span className="roster-kpi-icon" aria-hidden="true">✓</span><span><strong>{stats.active.toLocaleString("en-BD")}</strong><small>{t("Active")}</small></span></Link>}
-        {canFilterAttention&&<Link className="roster-kpi" data-menu-key="client-summary-attention" data-card-title={t("Expired / Due")} data-tone="amber" aria-current={filters.attention==="expired_due"?"page":undefined} to={directoryPath+"?attention=expired_due"} title={t("Expired service date or unpaid invoice balance")}><span className="roster-kpi-icon" aria-hidden="true">◷</span><span><strong>{stats.expiredDue?.toLocaleString("en-BD")??"—"}</strong><small>{t("Expired / Due")}</small></span></Link>}
-        <Link className="roster-kpi" data-menu-key="client-summary-disabled" data-card-title={t("Disabled")} data-tone="purple" aria-current={filters.attention==="disabled"?"page":undefined} to={directoryPath+"?attention=disabled"} title={t("Blocked or deactivated client accounts")}><span className="roster-kpi-icon" aria-hidden="true">⊘</span><span><strong>{stats.disabled?.toLocaleString("en-BD")??"—"}</strong><small>{t("Disabled")}</small></span></Link>
+        <Link className="roster-kpi" data-menu-key="client-summary-total" data-card-title={t("Total Clients")} data-tone="blue" aria-current={!activeFilters.length?"page":undefined} to={directoryPath}><span className="roster-kpi-icon" aria-hidden="true"><ReferenceIcon name="clients"/></span><span><strong>{stats.presence.available?stats.presence.total.toLocaleString("en-BD"):"—"}</strong><small>{t("Total Clients")}</small></span></Link>
+        {canFilterConnection&&<Link className="roster-kpi" data-menu-key="client-summary-online" data-card-title={t("Online Clients")} data-tone="green" aria-current={filters.connectionStatus==="online"?"page":undefined} to={directoryPath+"?connection_status=online"}><span className="roster-kpi-icon" aria-hidden="true"><ReferenceIcon name="online"/></span><span><strong>{stats.presence.available?stats.presence.online?.toLocaleString("en-BD")||"—":"—"}</strong><small>{t("Online Clients")}</small></span></Link>}
+        {canFilterConnection&&<Link className="roster-kpi" data-menu-key="client-summary-offline" data-card-title={t("Offline Clients")} data-tone="red" aria-current={filters.connectionStatus==="offline"?"page":undefined} to={directoryPath+"?connection_status=offline"}><span className="roster-kpi-icon" aria-hidden="true"><ReferenceIcon name="offline"/></span><span><strong>{stats.presence.available?stats.presence.offline?.toLocaleString("en-BD")||"—":"—"}</strong><small>{t("Offline Clients")}</small></span></Link>}
+        {!inactivePendingOnly&&stats.active!=null&&<Link className="roster-kpi" data-menu-key="client-summary-active" data-card-title={t("Active")} data-tone="purple" aria-current={filters.billingStatus==="active"?"page":undefined} to={directoryPath+"?billing_status=active"}><span className="roster-kpi-icon" aria-hidden="true"><ReferenceIcon name="paid"/></span><span><strong>{stats.active.toLocaleString("en-BD")}</strong><small>{t("Active")}</small></span></Link>}
+        {canFilterAttention&&<Link className="roster-kpi" data-menu-key="client-summary-attention" data-card-title={t("Expired / Due")} data-tone="amber" aria-current={filters.attention==="expired_due"?"page":undefined} to={directoryPath+"?attention=expired_due"} title={t("Expired service date or unpaid invoice balance")}><span className="roster-kpi-icon" aria-hidden="true"><ReferenceIcon name="clock"/></span><span><strong>{stats.expiredDue?.toLocaleString("en-BD")??"—"}</strong><small>{t("Expired / Due")}</small></span></Link>}
+        <Link className="roster-kpi" data-menu-key="client-summary-disabled" data-card-title={t("Disabled")} data-tone="purple" aria-current={filters.attention==="disabled"?"page":undefined} to={directoryPath+"?attention=disabled"} title={t("Blocked or deactivated client accounts")}><span className="roster-kpi-icon" aria-hidden="true"><ReferenceIcon name="disabled"/></span><span><strong>{stats.disabled?.toLocaleString("en-BD")??"—"}</strong><small>{t("Disabled")}</small></span></Link>
       {stats.newThisMonth!=null&&<div className="roster-kpi" data-menu-key="client-summary-new-month" data-card-title={t("New this month")} data-optional-card><span className="roster-kpi-icon" aria-hidden="true">＋</span><span><strong>{Number(stats.newThisMonth).toLocaleString("en-BD")}</strong><small>{t("New this month")}</small></span></div>}</section></StaffSummaryCards>
       <nav data-staff-filters className="roster-filterbar billing-reference-filters" data-filters-open={filterDrawer} aria-label={t("Client filters")} data-erp-style="item:client-filters"><BillingReferenceQuickFilters label={t("Client quick filters")} className="roster-tabs"><Link to={filterUrl({billing_status:"",status:"",connection_status:"",payment_status:"",internet_state:"",attention:""})} aria-current={!filters.billingStatus&&!status&&!filters.connectionStatus&&!filters.paymentStatus&&!filters.internetState&&!filters.attention?"page":undefined}>{t("All")}</Link>
           {canFilterConnection&&<Link to={filterUrl({connection_status:"online",payment_status:"",attention:""})} aria-current={filters.connectionStatus==="online"?"page":undefined}>{t("Online")}</Link>}
@@ -676,7 +692,7 @@ const { allowedSort, preferenceOwner, listView, data, search, status, inactivePe
                     <td>{customer.mikrotik_profile||"—"}</td>
                     <td><span className="client-device-id" title={t("Device MAC / Serial")}>{customer.device_serial||"—"}</span>{canShowNetworkDetails&&customer.live_traffic?.live_pppoe_mac&&<span className="client-live-address" data-list-col="c19">{t("Session MAC")}: {customer.live_traffic.live_pppoe_mac}</span>}</td>
                     <td><CustomerBillingSettings customerId={Number(customer.id)} customerName={customer.name} expiry={customer.expire_date} isVip={customer.is_vip===undefined?undefined:Number(customer.is_vip)===1} allowed={listView.items.some(item=>["extend-date","grace-date","edit"].includes(item.id))} from="clients" variant="inline"><span className={"roster-expiry "+(customerRemainingDays(customer.expire_date).startsWith("Expired")?"expired":"")}>{t("Exp")}: {customer.expire_date?String(customer.expire_date).slice(0,10):"—"} {customer.expire_date&&`(${customerRemainingDays(customer.expire_date)})`}</span></CustomerBillingSettings></td>
-                    <td><strong>{money(customer.monthly_bill)}</strong></td>
+                    <td><strong>{money(customer.monthly_bill)}</strong>{customer.has_permanent_discount&&<small title={t("Permanent Discount")}> · {t("Permanent Discount")}</small>}</td>
                     <td>{money(customer.received)}</td>
                     <td title={t("VAT is not tracked in the customer ledger")}>—</td>
                     <td><span className={Number(customer.due)>0?"roster-due":"roster-paid"}>{money(customer.due)}</span></td>

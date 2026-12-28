@@ -25,7 +25,10 @@ export async function loader({request,context}:LoaderFunctionArgs) {
   if (!Object.prototype.hasOwnProperty.call(REPORTS, key)) return Response.json({success:false,error:"Unknown report"},{status:400});
   const config=REPORTS[key];
   if(session.role!=="admin"&&session.role!=="super_admin"&&!hasPermission(session,config.permission))return Response.json({success:false,error:"You do not have permission to view this report."},{status:403});
-  const adminScope = session.role === "admin" || session.role === "super_admin";
+  const adminRole = session.role === "admin" || session.role === "super_admin";
+  const adminScope=adminRole&&!await env.DB.prepare(`SELECT 1 FROM enterprise_staff_scopes WHERE staff_id=?
+    UNION ALL SELECT 1 FROM staff_branch_scopes WHERE staff_id=?
+    UNION ALL SELECT 1 FROM staff_direct_pop_scopes WHERE staff_id=? LIMIT 1`).bind(session.staffId,session.staffId,session.staffId).first().catch(()=>({denied:true}));
   // Security audit records do not carry a reliable customer/branch scope.
   if (!adminScope && key === "security") return Response.json({success:false,error:"Administrator access required for company security audit"},{status:403});
   const scopeMarker = "/* staff_customer_scope */";

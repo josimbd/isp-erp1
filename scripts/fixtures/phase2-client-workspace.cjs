@@ -7,6 +7,7 @@ let routeData,language="en";
 class FixtureDate extends Date{constructor(...args){super(...(args.length?args:[at]));}static now(){return Date.parse(at);}}
 const denied=()=>{throw Error("Inert Client List fixture cannot submit, fetch or navigate");};
 const router={
+ useNavigation:()=>({state:"idle"}),
  Link:({to,children,...props})=>React.createElement("a",{...props,href:typeof to==="string"?to:to.pathname},children),
  Form:({children,navigate,reloadDocument,...props})=>React.createElement("form",props,children),
  useSearchParams:()=>[new URLSearchParams(),denied],useLoaderData:()=>routeData,useRouteLoaderData:()=>({ui:null,language}),useNavigate:()=>denied,

@@ -4,7 +4,7 @@ export type PreviewInterface={name:string;type:string;running:boolean};
 export type LiveTrafficSample={success:true;routerId:number;interface:string;transport:string;traffic:RouterTrafficReading};
 export const livePreviewDurationMs=30_000;
 export const livePreviewTargetMs=1_000;
-const directModes=["api","api_ssl","direct_rest","tunnel_rest"];
+const directModes=["api","api_ssl","cf_direct","direct_rest","tunnel_rest"];
 const validName=(name:unknown):name is string=>typeof name==="string"&&name.trim().length>0&&name.length<=128&&!/[\u0000-\u001f\u007f,]/.test(name)&&!/^(?:all|\*)$/i.test(name);
 export function validPreviewInterfaces(value:unknown,id:number):value is {success:true;routerId:number;transport:string;interfaces:PreviewInterface[];truncated:boolean}{
   if(!value||typeof value!=="object")return false;

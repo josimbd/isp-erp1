@@ -1,0 +1,97 @@
+.appearance-shell .new-customer-page .client-form-intro h1,
+.appearance-shell[data-theme] .new-customer-page .client-form-intro h1 {
+  color: white !important;
+  -webkit-text-fill-color:white;
+  font-weight:700;
+}
+.appearance-shell .new-customer-page .client-form-intro {
+  background:linear-gradient(120deg,var(--jos-brand-action),var(--jos-plum)) !important;
+  border-radius:13px;
+}
+.appearance-shell .workflow-block,.appearance-shell .preset-grid {
+  display:grid;
+  grid-template-columns:repeat(auto-fit,minmax(min(100%,205px),1fr));
+  gap:12px;
+  grid-column:1/-1;
+  min-width:0;
+}
+.appearance-shell .workflow-block,.appearance-shell .preset-panel,.appearance-shell .preset-grid section {
+  padding:14px;
+  border-radius:14px;
+  background:var(--ws-card);
+  color:var(--ws-ink);
+  border:1px solid var(--ws-stroke);
+  box-shadow:var(--ws-shadow);
+  margin:0 0 10px;
+  min-width:0;
+}
+.appearance-shell .workflow-block legend {padding:0 6px;font-weight:700;font-size:13px}
+.appearance-shell .workflow-block .client-form-field,.appearance-shell .workflow-wide,.appearance-shell .preset-panel :is(form,section,label) {display:grid;align-content:start;gap:7px;min-width:0}
+.appearance-shell .workflow-block,.appearance-shell .preset-panel {font-size:13px}
+.appearance-shell .preset-panel [hidden] {display:none!important}
+.appearance-shell .preset-panel form {background:transparent!important;width:100%;grid-template-columns:minmax(0,1fr);margin:0;padding:0;border:0}
+.appearance-shell .preset-panel button,.appearance-shell .preset-panel a {width:fit-content;max-width:100%;justify-self:start}
+.appearance-shell .preset-panel a {display:inline-block;margin:4px 12px 6px 0;text-decoration:underline;color:var(--ws-ink)}
+.appearance-shell .preset-panel label:has(input[type=checkbox]) {display:flex;align-items:center;gap:7px}
+.appearance-shell .preset-panel input[type=checkbox] {width:16px;height:16px;min-height:0;accent-color:var(--ws-violet)}
+.appearance-shell .preset-panel .preset-toggle strong {margin-inline-start:auto;font-size:11px}
+.appearance-shell .preset-panel .preset-toggle:has(:checked) strong {color:var(--ws-sky)}
+.appearance-shell :is(.workflow-block,.workflow-wide,.preset-panel) :is(input:not([type=checkbox],[type=hidden]),select) {box-sizing:border-box;background:var(--ws-card);color:var(--ws-ink);border:1px solid var(--ws-stroke);border-radius:8px;padding:7px 9px;width:100%;min-width:0;min-height:35px}
+.appearance-shell .workflow-chips {display:flex;align-items:center;flex-wrap:wrap;gap:5px;max-height:110px;overflow:auto;padding:2px}
+.appearance-shell[data-theme] .workflow-chips button {
+  font:600 12px/1.35 var(--workspace-font);color:var(--ws-ink)!important;
+  border:1px solid var(--ws-stroke)!important;background:var(--ws-card)!important;
+  padding:5px 10px!important;min-height:28px;max-width:100%;overflow-wrap:anywhere;cursor:pointer;border-radius:18px;
+}
+.appearance-shell[data-theme] .workflow-chips button[aria-pressed=true],.appearance-shell[data-theme] .workflow-chips button:hover {background:var(--ws-tint)!important;border-color:var(--ws-violet)!important}
+.appearance-shell .workflow-wide {position:relative;grid-column:span 2}
+.appearance-shell .workflow-wide select.workflow-native {position:absolute!important;clip-path:inset(50%);width:1px!important;overflow:hidden;pointer-events:none}
+.appearance-shell .workflow-wide:has(.workflow-native:focus-visible) {outline:2px solid var(--ws-sky)}
+.appearance-shell .workflow-invoice,.appearance-shell :is(.workflow-wide,.preset-panel) output {background:var(--ws-tint);color:var(--ws-ink);border-radius:9px;padding:8px 10px;overflow-wrap:anywhere;display:block;font-size:12px}
+.appearance-shell .client-location-add {margin:5px 0}
+.appearance-shell .client-consent-details {grid-column:1/-1;min-width:0}
+.appearance-shell .new-customer-page .client-location-add strong {color:var(--ws-muted)!important}
+@media(max-width:760px) {
+  .appearance-shell .workflow-wide {grid-column:1/-1}
+  .appearance-shell .workflow-chips button {min-height:34px}
+  .appearance-shell .preset-panel {padding:10px}
+}
+.appearance-shell.j-shell[data-theme] .new-customer-page {
+  --client-ink:var(--ws-ink);--client-edge:var(--ws-stroke);
+  background:transparent!important;color:var(--ws-ink)!important;
+}
+.appearance-shell.j-shell[data-theme] .new-customer-page .client-form-intro {
+  background:linear-gradient(110deg,var(--jos-plum),var(--jos-brand-action))!important;
+}
+.appearance-shell.j-shell[data-theme] .new-customer-page :is(.new-customer-card,.client-onboarding-panel,.ui-fields) {
+  --section-tint:var(--ws-card);--section-head:var(--ws-tint);--section-accent:var(--ws-violet);
+  background:var(--ws-card)!important;border-color:var(--ws-stroke)!important;box-shadow:var(--ws-shadow)!important;
+}
+.appearance-shell.j-shell[data-theme] .new-customer-page :is(.new-customer-card,.client-onboarding-panel)>header {background:var(--ws-tint)!important}
+.appearance-shell.j-shell[data-theme] .new-customer-page :is(.new-customer-card,.ui-fields,.client-onboarding-panel) :is(legend,label,.jos-field-caption,h2,.client-form-field,.client-form-field>span,.workflow-block,.client-consent-details>strong) {
+  font-family:var(--workspace-font)!important;color:var(--ws-ink)!important;
+}
+.appearance-shell.j-shell[data-theme] .new-customer-page .registration-grid {gap:11px 14px!important}
+.appearance-shell.j-shell[data-theme] .new-customer-page .workflow-block {background:var(--ws-tint)!important;box-shadow:none}
+.appearance-shell.j-shell[data-theme=dark] :is(.new-customer-page,.subscription-settings) :is(input:not([type=checkbox],[type=radio],[type=hidden]),select,textarea,summary,.client-employee-panel,.new-customer-action-bar,.new-customer-action-bar>div,.client-flag,.client-identity-check>div,.client-consent-details>div,.client-location-add>div,.preset-grid section,form) {
+  background:var(--ws-card)!important;color:var(--ws-ink)!important;border-color:var(--ws-stroke)!important;
+}
+.appearance-shell.j-shell[data-theme=dark] :is(.new-customer-page,.subscription-settings) :is(input,textarea)::placeholder {color:var(--ws-muted)!important}
+.appearance-shell.j-shell[data-theme=dark] .new-customer-page :is(small,.client-consent-details p,.workflow-invoice,.workflow-invoice strong,.workflow-wide output,.registration-grid>div[style]>div[style]:not([class])) {color:var(--ws-ink)!important}
+.appearance-shell.j-shell[data-theme=dark] .new-customer-page .registration-grid :is(input:not([type=checkbox]),select,textarea):focus {outline:2px solid var(--ws-sky)}
+.appearance-shell.j-shell[data-theme=dark] .new-customer-page .registration-grid input[readonly] {background:var(--ws-tint)!important}
+.appearance-shell.j-shell[data-theme=dark] .new-customer-page .new-customer-action-bar a {color:var(--ws-ink)!important}
+.appearance-shell.j-shell[data-theme=dark] .new-customer-page .registration-grid :is(label,div,span) :is(small,.jos-field-caption,legend) {color:var(--ws-ink)!important}
+.appearance-shell.j-shell[data-theme=dark] .new-customer-page .registration-grid .full>div>strong {color:var(--ws-ink)!important}
+.appearance-shell.j-shell[data-theme] .preset-panel :is(form,section) {min-width:0;max-width:100%}
+.appearance-shell.j-shell[data-theme] .preset-panel :is(label,output,small,h2) {color:var(--ws-ink)!important}
+.appearance-shell.j-shell[data-theme] .preset-panel :is(button,input,select) {font-family:var(--workspace-font)}
+/* Present the original location quick-add controls inline on the edit form. */
+.appearance-shell .customer-edit-form .client-form-stack>details::details-content {
+  content-visibility:visible!important;display:block!important;height:auto!important;
+}
+.appearance-shell .customer-edit-form .client-form-stack>details[open]>summary {
+    display:block!important;cursor:default!important;pointer-events:none;
+    background:transparent!important;color:var(--ws-muted)!important;
+  }
+.appearance-shell .customer-edit-form .client-form-stack>details[open]>summary::marker {content:""}

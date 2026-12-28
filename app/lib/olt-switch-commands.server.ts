@@ -94,6 +94,7 @@ export async function mutate(env:OltEnv,s:Scope,id:string|undefined,op:string,b:
  if(!stored.meta.changes)return unavailable(409,"Enrollment changed.");return {id,token};
  }
  if(op!=="test-snmp")return unavailable(404,"Unknown operation.");
+ if(inherited?.inactive)return unavailable(409,"Device polling is inactive.");
  const operation="probe",kind=null,key=null;
  if(!old.enrolled||!old.snmp_ro_enabled)return unavailable(409,"Required collector or read-only SNMP mode is off.");
  const pathKey=snmpAccessKey(s.tenant,id);

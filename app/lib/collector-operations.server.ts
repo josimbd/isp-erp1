@@ -10,7 +10,7 @@ import {
   type AssertionWire,
 } from "./staff-webauthn.server";
 import { readNmsIngestBody } from "./nms-ingest-body.server.mjs";
-import { hostOperations, hostCapabilities, instanceProfiles, nodeServices, validAction } from "./collector-operations";
+import { hostOperations, hostCapabilities, instanceProfiles, nodeServices, validAction, reportedServiceHealth, reportedSelectedStorage } from "./collector-operations";
 import { readMetrics } from "./nms-snmp-secret.server";
 import { parseCollection, collectionKeyPrefix } from "./mikrotik-collection.server";
 import {
@@ -42,6 +42,8 @@ const fail = (status: number, message: string): never => {
 };
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const hex = /^[a-f0-9]{64}$/;
+const liveOperator = "EXISTS(SELECT 1 FROM staff actor WHERE actor.id=? AND actor.role='super_admin' AND actor.is_active=1 AND NOT EXISTS(SELECT 1 FROM enterprise_staff_scopes sc WHERE sc.staff_id=actor.id) AND NOT EXISTS(SELECT 1 FROM hrm_staff_account_controls controls WHERE controls.staff_id=actor.id AND coalesce(controls.login_enabled,1)<>1))";
+const fixedTargetOps = "'start','stop','restart','instance-create','instance-start','instance-stop','instance-remove'";
 const diagnosticDevice =
   "lower(coalesce(status,'')) NOT IN ('inactive','disabled','archived','retired','decommissioned')";
 const token = () =>
@@ -127,6 +129,23 @@ async function adminAction(
 ) {
   const a = intent(b);
   await allowed(env, tenant, a);
+  if(b.phase==="diagnostic"){
+    if(!["ping","traceroute","port-check"].includes(a.op))return fail(403,"Diagnostic only");
+    // Only an existing, active device in this registered host's own POP.
+    const now=Date.now(),id=crypto.randomUUID(),control=await readCollectorControl(env.DB);
+    const insert=env.DB.prepare(`INSERT INTO collector_host_actions(tenant_id,id,node_id,operation,target,staff_id,created_ms,expires_ms)
+      SELECT h.tenant_id,?,h.id,?,?,?,?,? FROM collector_hosts h
+      WHERE h.tenant_id=? AND h.id=? AND h.enabled=1 AND h.token_hash IS NOT NULL
+       AND h.last_seen_at>=datetime('now',?) AND EXISTS(SELECT 1 FROM json_each(h.capabilities) WHERE value=?)
+       AND ${liveOperator}
+       AND EXISTS(SELECT 1 FROM network_devices WHERE id=? AND pop_id=h.pop_id AND ${diagnosticDevice})
+       AND NOT EXISTS(SELECT 1 FROM collector_host_actions WHERE tenant_id=h.tenant_id AND node_id=h.id
+         AND status IN ('pending','claimed') AND expires_ms>?)`)
+     .bind(id,a.op,a.target,staff.staffId,now,now+control.offline_after_seconds*1000,tenant,a.node,
+       "-"+control.offline_after_seconds+" seconds",a.op,staff.staffId,Number(a.target),now);
+    const result=await insert.run();
+    return result.meta.changes===1?reply({id,state:"pending"}):fail(409,"Device unavailable or another action pending");
+  }
   const session = readSessionToken(request),
     scope = configuredPasskeyScope(env, staff.staffId, request);
   if (!scope || scope.tenantId !== tenant || !session)
@@ -181,6 +200,7 @@ async function adminAction(
     .prepare(
       `DELETE FROM collector_maintenance_challenges WHERE challenge_hash=? AND tenant_id=? AND staff_id=? AND session_binding=? AND action_binding=? AND account_fence=? AND expires_ms>?
     AND EXISTS(SELECT 1 FROM staff_auth WHERE staff_id=? AND password_hash=?)
+    AND ${liveOperator}
     AND EXISTS(SELECT 1 FROM staff_passkey_credentials WHERE tenant_id=? AND staff_id=? AND credential_id=? AND sign_count=?)
     AND EXISTS(SELECT 1 FROM staff_auth_session_records WHERE tenant_id=? AND staff_id=? AND session_digest=? AND revoked_at_ms IS NULL AND expires_at_ms>?)`,
     )
@@ -194,6 +214,7 @@ async function adminAction(
       now,
       staff.staffId,
       auth.password_hash,
+      staff.staffId,
       tenant,
       staff.staffId,
       credential.credential_id,
@@ -245,7 +266,10 @@ async function adminAction(
             : db
                 .prepare(
                   `INSERT INTO collector_host_actions(tenant_id,id,node_id,operation,target,staff_id,created_ms,expires_ms)
-      SELECT tenant_id,?,id,?,?,?,?,? FROM collector_hosts WHERE tenant_id=? AND id=? AND enabled=1 AND changes()=1
+      SELECT tenant_id,?,id,?,?,?,?,? FROM collector_hosts h WHERE h.tenant_id=? AND h.id=? AND h.enabled=1 AND h.token_hash IS NOT NULL AND changes()=1
+      AND h.last_seen_at>=datetime('now','-3 minutes')
+      AND EXISTS(SELECT 1 FROM json_each(h.capabilities) WHERE value=?)
+      AND (? NOT IN (${fixedTargetOps}) OR EXISTS(SELECT 1 FROM json_each(h.targets) WHERE value=?))
       AND NOT EXISTS(SELECT 1 FROM collector_host_actions WHERE tenant_id=? AND node_id=? AND status IN ('pending','claimed') AND expires_ms>?)`,
                 )
                 .bind(
@@ -257,6 +281,9 @@ async function adminAction(
                   now + (a.op.startsWith("vault-") ? 7500000 : 120000),
                   tenant,
                   a.node,
+                  a.op,
+                  a.op,
+                  a.target,
                   tenant,
                   a.node,
                   now,
@@ -613,14 +640,18 @@ export function hostInstaller(os: string | null = null) {
     },
   });
 }
-function nodeMetrics(metrics:unknown,version:unknown){
+function nodeMetrics(metrics:unknown,version:unknown,offered:readonly unknown[]=[],legacyStorage:unknown=null){
   const fields=metrics&&typeof metrics==="object"&&!Array.isArray(metrics)?metrics:{};
-  const {platform,...measurements}=fields as {platform?:{name?:unknown;version?:unknown}};
+  const {platform,selected_storage,service_health,disk_basis,...measurements}=fields as {platform?:{name?:unknown;version?:unknown};selected_storage?:unknown;service_health?:unknown;disk_basis?:unknown};
+  const storage=reportedSelectedStorage(selected_storage===undefined?legacyStorage:selected_storage);
+  const serviceHealth=reportedServiceHealth(service_health,offered);
+  const diskBasis=disk_basis==="root"?"root":disk_basis==="selected_data"&&storage?"selected_data":null;
   const sensors=readMetrics(measurements);
+  const recorded=diskBasis==="selected_data"&&storage?{...sensors,disk_percent:100*storage.used_bytes/storage.total_bytes}:sensors;
   const identity=platform&&typeof platform.name==="string"&&/^[a-zA-Z0-9 ._-]{1,48}$/.test(platform.name)&&
     typeof platform.version==="string"&&/^[a-zA-Z0-9 ._-]{1,48}$/.test(platform.version)
     ?{name:platform.name,version:platform.version}:null;
-  return {...sensors,...(identity?{platform:identity}:{}),...(typeof version==="string"&&/^[a-f0-9]{64}$/.test(version)?{agent_version:version}:{})};
+  return {...recorded,...(storage?{selected_storage:storage}:{}),...(serviceHealth?{service_health:serviceHealth}:{}),...(diskBasis?{disk_basis:diskBasis}:{}),...(identity?{platform:identity}:{}),...(typeof version==="string"&&/^[a-f0-9]{64}$/.test(version)?{agent_version:version}:{})};
 }
 export async function hostMachine(request: Request, env: Env) {
   const tenant = await installationTenant(env),
@@ -765,7 +796,7 @@ export async function hostMachine(request: Request, env: Env) {
       .prepare(
         "UPDATE collector_hosts SET capabilities=?,targets=?,metrics=?,last_seen_at=CURRENT_TIMESTAMP WHERE tenant_id=? AND id=? AND enabled=1 AND token_hash=? AND (last_seen_at IS NULL OR last_seen_at<datetime('now','-1 minute') OR capabilities<>? OR targets<>?)",
       )
-      .bind(caps, targets, JSON.stringify(nodeMetrics(b.metrics,b.version)), tenant, b.node, digest, caps, targets),
+      .bind(caps, targets, JSON.stringify(nodeMetrics(b.metrics,b.version,offered,b.selected_storage)), tenant, b.node, digest, caps, targets),
     db
       .prepare(
         "UPDATE collector_host_actions SET status='expired' WHERE tenant_id=? AND node_id=? AND status IN ('pending','claimed') AND expires_ms<=?",
@@ -773,9 +804,14 @@ export async function hostMachine(request: Request, env: Env) {
       .bind(tenant, b.node, now),
     db
       .prepare(
-        `UPDATE collector_host_actions SET status='claimed',lease=? WHERE tenant_id=? AND node_id=? AND id=(SELECT id FROM collector_host_actions WHERE tenant_id=? AND node_id=? AND status='pending' AND operation IN (SELECT value FROM json_each(?)) AND expires_ms>? ORDER BY created_ms LIMIT 1) AND ${fence} RETURNING id,operation,target,expires_ms`,
+        `UPDATE collector_host_actions SET status='claimed',lease=? WHERE tenant_id=? AND node_id=? AND id=(SELECT id FROM collector_host_actions WHERE tenant_id=? AND node_id=? AND status='pending' AND operation IN (SELECT value FROM json_each(?)) AND expires_ms>?
+         AND (operation NOT IN (${fixedTargetOps}) OR target IN (SELECT value FROM json_each(?)))
+         AND EXISTS(SELECT 1 FROM staff actor WHERE actor.id=collector_host_actions.staff_id AND actor.role='super_admin' AND actor.is_active=1
+          AND NOT EXISTS(SELECT 1 FROM enterprise_staff_scopes sc WHERE sc.staff_id=actor.id)
+          AND NOT EXISTS(SELECT 1 FROM hrm_staff_account_controls controls WHERE controls.staff_id=actor.id AND (coalesce(controls.login_enabled,1)<>1 OR coalesce(controls.revoked_after_ms,0)>=collector_host_actions.created_ms)))
+         ORDER BY created_ms LIMIT 1) AND ${fence} RETURNING id,operation,target,expires_ms`,
       )
-      .bind(lease, tenant, b.node, tenant, b.node, caps, now, tenant, b.node, digest),
+      .bind(lease, tenant, b.node, tenant, b.node, caps, now, targets, tenant, b.node, digest),
   ]);
   const job = claims.results[0];
   if (!job) return reply({ job: null });

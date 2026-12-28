@@ -1,3 +1,5 @@
+import {checkPublication,transactionChecks,removedBindings,customerValues} from "./studio-dependencies.server";
+import {entryValueTable} from "./customer-entry-storage";
 import type {Item as StudioItem} from "../services/zeroCodeEngine.server";
 import {inventorySuiteMenu,isRetiredInventoryRoute,networkMenu,paymentsSuiteMenu,smsSuiteMenu,menuAliases,menuNodes,type MenuAliases} from "./sidebar-menu";
 import {sidebarTenant,menuState,readMenu,draftMenuWrite,revisionMenuWrite,revisionNavigation} from "./sidebar-store.server";
@@ -23,19 +25,13 @@ export async function published(db:D1Database,cache?:KVNamespace,tenant?:string)
  catch(e){if(!String(e).includes("no such table"))throw e;return {revision:0,config:defaultUi()};}
  const revision=top?.revision_id||0;
  if(!revision)return {revision:0,config:defaultUi()};
- const key=tenant?"ui:sidebar:v5:"+tenant+":r:"+revision:"";
- if(cache&&key){
-   const cached=await cache.get<Snapshot>(key,"json").catch(()=>null);
-   if(cached?.revision===revision&&cached.config)return cached;
- }
+ // Published custom labels, role visibility and branding are not safe shared-KV metadata.
  const row=await db.prepare("SELECT config_json FROM erp_ui_revisions WHERE id=?").bind(revision).first<{config_json:string}>();
  if(!row)throw new Error("Published revision is missing");
  const config=JSON.parse(row.config_json) as UiConfig;
  const state=tenant?await readMenu(db,tenant,`revision.${revision}`,config.navigation):null;
  if(state)config.navigation=state.navigation;
  const result:Snapshot={revision,config,aliases:state?.aliases};
- if(cache&&key){const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(row.config_json));
-   await cache.put(key,JSON.stringify({schemaVersion:1,...result,sha256:Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,"0")).join("")}),{expirationTtl:86400}).catch(()=>{});}
  return result;
 }
 export async function requireUi(env:UiEnv,request:Request,permission:string){
@@ -232,7 +228,13 @@ export async function persist(env:UiEnv,request:Request){
  const id=String(body.requestId||"");if(!/^[a-f0-9-]{36}$/i.test(id))throw Error("Invalid publication ID");
  const replay=await db.prepare("SELECT id,parent_id,operation,actor_id,config_json FROM erp_ui_revisions WHERE request_id=?").bind(id).first<any>();
  if(replay){if(replay.actor_id!==staff.staffId||replay.parent_id!==base||replay.operation!==op||replay.config_json!==json)throw new Response("Request ID conflict",{status:409});return {revision:replay.id,version:0};}
- const statements:D1PreparedStatement[]=[];
+ const priorConfig={...live.config,navigation:currentMenu.navigation};
+ const checks=removedBindings(priorConfig,config);
+ const removedColumns=priorConfig.tables.flatMap(table=>table.columns.filter(c=>c.key.startsWith("custom_")&&
+  !config.tables.some(t=>t.key===table.key&&t.columns.some(n=>n.key===c.key))).map(c=>c.key));
+ if(removedColumns.length)checks.push(customerValues(await entryValueTable(db),removedColumns));
+ await checkPublication(db,checks);
+ const statements:D1PreparedStatement[]=transactionChecks(db,checks);
  for(const form of config.forms)for(const section of form.sections)for(const f of section.fields)if(f.source==="custom"){
  statements.push(db.prepare("INSERT INTO erp_ui_field_keys(entity,field_key,value_type) VALUES(?,?,?) ON CONFLICT(entity,field_key) DO UPDATE SET value_type=excluded.value_type WHERE value_type<>excluded.value_type").bind(form.entity,f.key,f.type));}
  statements.push(db.prepare("INSERT INTO erp_ui_revisions(parent_id,request_id,operation,actor_id,config_json) VALUES(?,?,?,?,?) RETURNING id").bind(base,id,op,staff.staffId,json));
@@ -240,7 +242,11 @@ export async function persist(env:UiEnv,request:Request){
  statements.push(revisionMenuWrite(db,tenant,id,state));
  if(config.branding.loginLogoAsset)statements.push(db.prepare("INSERT OR IGNORE INTO erp_ui_asset_refs(revision_id,asset_id) SELECT id,? FROM erp_ui_revisions WHERE request_id=?").bind(config.branding.loginLogoAsset,id));
  statements.push(db.prepare("DELETE FROM erp_ui_drafts WHERE actor_id=? AND version=?").bind(staff.staffId,version));
- const result=await db.batch(statements);
+ const result=await db.batch(statements).catch(async error=>{
+  await checkPublication(db,checks);
+  throw error;
+ });
+ await (await import("../../src/core/cacheLayer")).committedSummaryChange(env,"MENU_PUBLISHED");
  return {revision:Number((result[at].results[0] as {id:number}).id),version:0};
 }
 

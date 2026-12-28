@@ -19,7 +19,7 @@ type Env=AuthEnv&CollectorTelemetryEnv&{NID_ENCRYPTION_KEY?:string};
 type Place={branch_id:number|null;pop_id:number|null};
 type StoredMode=Omit<Mode,"secret"|"hasSecret">&{cipher?:string};
 type Config={modes:StoredMode[];direction:string;interval:number|null;retries:number|null;collection?:CollectionPolicy;timeout?:number|null};
-type InventoryRow=Place&{id:number;name:string;kind:string;brand:string;location:string;firmware_version:string|null;last_seen:string|null;config_json:string|null;role:string|null;vendor_key:string|null;revision:number|null};
+type InventoryRow=Place&{id:number;name:string;status:string|null;kind:string;brand:string;location:string;firmware_version:string|null;last_seen:string|null;config_json:string|null;role:string|null;vendor_key:string|null;revision:number|null};
 export async function deviceContext(env:Env,actor:StaffSession){
   if(!await featureEnabled(env,"network_device_workspace"))return unavailable(404,"Device management is off.");
   const tenant=await tenantForWorkspace(env),access=await hardwareAccess(env.DB,actor);
@@ -39,7 +39,7 @@ export async function deviceWorkspaceVisible(env:Env,actor:StaffSession){
 function viewMode({cipher,...mode}:StoredMode,edit:boolean):Mode {
   return {...mode,host:edit?mode.host:"",port:edit?mode.port:"",username:edit?mode.username:"",profile:edit?mode.profile:undefined,hasSecret:edit&&!!cipher};
 }
-const scopedInventoryBase=`SELECT d.id,d.name,lower(coalesce(d.device_type,d.type)) kind,coalesce(d.vendor,d.brand,'') brand,
+const scopedInventoryBase=`SELECT d.id,d.name,d.status,lower(coalesce(d.device_type,d.type)) kind,coalesce(d.vendor,d.brand,'') brand,
  d.branch_id,d.pop_id,coalesce(p.name,b.name,'') location,d.firmware_version,d.last_seen,m.config_json,m.role,m.vendor_key,m.revision
  FROM network_devices d JOIN reseller_wallet_installation i ON i.singleton=1 AND i.tenant_id=?
  LEFT JOIN network_workspace_devices m ON m.device_id=d.id LEFT JOIN branches b ON b.id=d.branch_id LEFT JOIN pops p ON p.id=d.pop_id
@@ -80,7 +80,7 @@ export async function deviceInventory(env:Env,s:Scope,view?:InventoryView):Promi
     const config:Config=r.config_json?JSON.parse(r.config_json):{modes:[],direction:"off",interval:null,retries:null};
     const vendor=catalog.find(v=>v.key===r.vendor_key);
     const canEdit=!archived&&s.grant(family,"edit",r)&&allowed(s.disabled,"action.edit")&&(s.access.head||!!await db.prepare("SELECT 1 FROM staff_branch_scopes WHERE staff_id=? AND branch_id=? AND (pop_id IS NULL OR pop_id IS ?) AND access_level IN ('write','full') UNION ALL SELECT 1 FROM staff_direct_pop_scopes WHERE staff_id=? AND pop_id=? AND ? IS NULL").bind(s.actor.staffId,r.branch_id,r.pop_id,s.actor.staffId,r.pop_id,r.branch_id).first());
-    devices.push({id:r.id,name:r.name,family,vendor:vendor?.label||r.brand||r.kind,vendorKey:vendor?.key??null,role:r.role||r.kind,
+    devices.push({id:r.id,name:r.name,inactive:["inactive","disabled","retired","archived"].includes(String(r.status??"").trim().toLowerCase()),family,vendor:vendor?.label||r.brand||r.kind,vendorKey:vendor?.key??null,role:r.role||r.kind,
       branch_id:r.branch_id,pop_id:r.pop_id,location:r.location,modes:config.modes.filter(m=>deviceModeAllowed(s.disabled,m.key)).map(m=>viewMode(m,canEdit)),
       collection:config.collection??collectionPreset(true),timeout:config.timeout??null,
       interval:archived?null:config.interval,retries:config.retries,direction:archived?"off":config.direction,revision:r.revision??0,seen:r.last_seen,online:null,canEdit,metrics:{"OS version":r.firmware_version}});
@@ -115,9 +115,9 @@ export async function deviceInventory(env:Env,s:Scope,view?:InventoryView):Promi
     devices.push({id:r.id,name:r.name,family:"mikrotik",vendor:"MikroTik RouterOS",vendorKey:"mikrotik",role:r.role??"Router",branch_id:r.branch_id,pop_id:r.pop_id,location:r.location,
       collection:collected,modes:policy.routes.filter(m=>allowed(s.disabled,"mode."+m.key)).map(m=>({...m,username:"",host:"",port:"",verify:true})),interval:policy.interval,retries:policy.retries,direction:policy.pull?(policy.push?"both":"pull"):policy.push?"push":"off",revision:0,seen:card.seen,online:card.online,card,canEdit:s.grant("mikrotik","edit",r)&&allowed(s.disabled,"action.edit"),metrics:card.metrics});
   }
-  for(const d of devices){if(archived||d.card)continue;const when=d.seen?Date.parse(d.seen.includes("T")?d.seen:d.seen.replace(" ","T")+"Z"):NaN;d.online=d.interval&&Number.isFinite(when)?Date.now()-when<=d.interval*1000:null}
+  for(const d of devices){if(archived||d.card||d.inactive)continue;const when=d.seen?Date.parse(d.seen.includes("T")?d.seen:d.seen.replace(" ","T")+"Z"):NaN;d.online=d.interval&&Number.isFinite(when)?Date.now()-when<=d.interval*1000:null}
   const canAdd=(Object.keys(families) as Family[]).filter(f=>s.grant(f,"view")&&s.grant(f,"add")&&allowed(s.disabled,"action.add"));
-  return {...(view?{inventoryView:view}:{}),devices:devices.sort((a,b)=>a.name.localeCompare(b.name)),vendors:catalog.filter(v=>s.grant(v.family,"view")).map(v=>({...v,commonDrivers:(v.family==="switch"||v.family==="olt")?Object.fromEntries(commonModes.flatMap(k=>{const driver=commonDriver(v,k,s.disabled);return driver?[[k,driver]]:[]})):undefined,modes:v.modes.filter(m=>deviceModeAllowed(s.disabled,m))})),disabled:s.disabled,canAdmin:s.access.head,canClients:hasPermission(s.actor,"customers.view"),canUpdateClients:hasPermission(s.actor,"customers.update"),canAdd,roles:["Core","Gateway","Branch","POP","OLT"],
+  return {...(view?{inventoryView:view}:{}),devices:devices.sort((a,b)=>a.name.localeCompare(b.name)),vendors:catalog.filter(v=>s.grant(v.family,"view")).map(v=>({...v,commonDrivers:(v.family==="switch"||v.family==="olt")?Object.fromEntries(commonModes.flatMap(k=>{const driver=commonDriver(v,k,s.disabled);return driver?[[k,driver]]:[]})):undefined,modes:(v.family==="mikrotik"&&v.key==="mikrotik"&&!v.modes.includes("cf_direct")?[...v.modes,"cf_direct"]:v.modes).filter(m=>deviceModeAllowed(s.disabled,m))})),disabled:s.disabled,canAdmin:s.access.head,canClients:hasPermission(s.actor,"customers.view"),canUpdateClients:hasPermission(s.actor,"customers.update"),canAdd,roles:["Core","Gateway","Branch","POP","OLT"],
     branches:branches.results.filter(b=>s.access.head||s.access.grants.some(g=>g.branch_id===b.id)),
     pops:pops.results.filter(p=>s.access.head||s.access.grants.some(g=>g.branch_id===p.branch_id&&(g.pop_id===null||g.pop_id===p.id)))};
 }

@@ -25,8 +25,10 @@ export async function loader({ context, params, request }: LoaderFunctionArgs) {
   // Scope the customer before looking up a history pointer, writing an audit,
   // or fetching any private R2 bytes. The column is from this fixed allowlist.
   const selected = kind === "nid-back" ? "c.id" : "c." + columns[kind] + " AS object_key";
-  const query = env.DB.prepare("SELECT " + selected + " FROM customers c WHERE c.id=?" + (admin ? "" : " AND " + STAFF_CUSTOMER_SCOPE_SQL));
-  const row = await (admin ? query.bind(customerId) : query.bind(customerId, staff.staffId)).first<{ id?: number; object_key?: string | null }>();
+  // An assignment committed after session verification must not retain head-office document access.
+  const scope = admin ? "NOT EXISTS(SELECT 1 FROM enterprise_staff_scopes WHERE staff_id=?)" : STAFF_CUSTOMER_SCOPE_SQL;
+  const row = await env.DB.prepare("SELECT " + selected + " FROM customers c WHERE c.id=? AND " + scope)
+    .bind(customerId, staff.staffId).first<{ id?: number; object_key?: string | null }>();
   if (!row) throw new Response("Document not found", { status: 404 });
   let objectKey = row.object_key;
   if (kind === "nid-back") {

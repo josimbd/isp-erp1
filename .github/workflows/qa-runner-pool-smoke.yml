@@ -1,0 +1,71 @@
+name: QA pool isolation smoke
+on:
+  workflow_dispatch:
+    inputs:
+      confirmation:
+        description: 'Type VERIFY-QA-POOL after the owner-approved routing and host safety gates pass.'
+        required: true
+        type: string
+
+permissions: {}
+concurrency:
+  group: qa-pool-owner-smoke
+  cancel-in-progress: false
+
+jobs:
+  synthetic:
+    # Do not dispatch from a review branch or PR, and never check out repository code.
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.confirmation == 'VERIFY-QA-POOL' && vars.ERP_QA_POOL_ENABLED != 'true'
+    runs-on: [self-hosted, Linux, erp-qa, qa-heavy-slot]
+    timeout-minutes: 3
+    strategy:
+      fail-fast: true
+      max-parallel: 2
+      matrix:
+        slot: [1, 2]
+    steps:
+      - name: Synthetic loopback and private scratch check
+        shell: bash
+        env:
+          QA_SMOKE_SLOT: ${{ matrix.slot }}
+        run: |
+          set -euo pipefail
+          test "$(id -u)" -ne 0
+          if id -Gn | tr ' ' '\n' | grep -Eq '^(sudo|wheel|docker|lxd|libvirt|disk|adm)$'; then
+            echo '::error::QA smoke account has privileged group membership.'
+            exit 1
+          fi
+          test "${STATE_DIRECTORY:-}" != /var/lib/jupiter-oracle-qa
+          # Verify the actual Actions job boundary, not only listener registration.
+          test "$(awk '$1 == "NoNewPrivs:" {print $2}' /proc/self/status)" = 1
+          test -O "$RUNNER_TEMP" && test -w "$RUNNER_TEMP" && test ! -L "$RUNNER_TEMP"
+          test ! -w /etc
+          for sock in /run/docker.sock /run/podman/podman.sock; do
+            test ! -r "$sock" && test ! -w "$sock"
+          done
+          echo "JOB_BOUNDARY_PASS"
+          python3 -I - <<'PY'
+          import datetime, os, pathlib, socket, tempfile, time
+          def log(event):
+              print(f"{event}: runner={os.environ['RUNNER_NAME']} slot={os.environ['QA_SMOKE_SLOT']} utc={datetime.datetime.now(datetime.timezone.utc).isoformat()}", flush=True)
+          log('START')
+          with tempfile.TemporaryDirectory(prefix='qa-smoke-', dir=os.environ['RUNNER_TEMP']) as scratch:
+              path = pathlib.Path(scratch)
+              assert path.stat().st_mode & 0o077 == 0
+              marker = path / 'synthetic.txt'
+              marker.write_text('synthetic-only', encoding='utf-8')
+              with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as server:
+                  server.bind(('127.0.0.1', 0))
+                  server.listen(1)
+                  server.settimeout(3)
+                  with socket.create_connection(server.getsockname(), timeout=3) as client:
+                      peer, _ = server.accept()
+                      with peer:
+                          payload = marker.read_bytes()
+                          client.sendall(payload)
+                          assert peer.makefile('rb').read(len(payload)) == payload
+                  # Keep the ephemeral listener and private scratch live briefly to observe overlap.
+                  time.sleep(20)
+                  assert marker.read_text(encoding='utf-8') == 'synthetic-only'
+          log('PASS')
+          PY

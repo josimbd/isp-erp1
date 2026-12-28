@@ -109,6 +109,36 @@ async function main(){
   router.agent_last_seen="2000-01-01 00:00:00";
   assert.equal(await dispatchPppoe(env,router,rows,subject,queue),"applied");assert.equal(queued,1);
   await withCustomerDispatch(db,11,async()=>{assert.equal((await withCustomerDispatch(db,11,async()=>assert.fail())).status,409);return new Response();});
+  // Production's partial unique index includes claimed as well as pending.
+  // Exercise the actual maintenance dispatch path; no real router is contacted.
+  sql.exec(`CREATE TABLE router_maintenance_policies(router_id INTEGER,tenant_id TEXT,paused INTEGER,revision INTEGER,outage_delay_minutes INTEGER);
+    INSERT INTO router_maintenance_policies VALUES(1,'owner_standalone',1,1,0);
+    CREATE TABLE mikrotik_agent_commands(id INTEGER PRIMARY KEY AUTOINCREMENT,router_id INTEGER NOT NULL,customer_id INTEGER NOT NULL,
+      operation TEXT NOT NULL DEFAULT 'sync',force_password INTEGER NOT NULL DEFAULT 0,status TEXT NOT NULL DEFAULT 'pending',
+      requested_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,claimed_at TEXT,completed_at TEXT,attempt_count INTEGER NOT NULL DEFAULT 0,last_error TEXT);
+    CREATE UNIQUE INDEX idx_mikrotik_agent_one_open_command ON mikrotik_agent_commands(router_id,customer_id) WHERE status IN ('pending','claimed');
+    INSERT INTO mikrotik_agent_commands(id,router_id,customer_id,status,force_password,claimed_at,attempt_count)
+      VALUES(101,1,11,'claimed',1,'2026-01-01 00:00:00',3),
+      (102,1,12,'pending',0,NULL,0);`);
+  const commands=()=>sql.prepare("SELECT * FROM mikrotik_agent_commands ORDER BY id").all();
+  const preserved=commands();
+  const beforeMaintenance=visited.length;
+  const beforeQueue=queued;
+  assert.equal(await dispatchPppoe(env,router,rows,subject,queue),"queued","Claimed command is not overwritten or duplicated");
+  assert.equal(await dispatchPppoe(env,router,rows,{...subject,customerId:12,username:"second"},queue),"queued","Pending command remains canonical");
+  assert.deepEqual(commands(),preserved);
+  assert.equal(await dispatchPppoe(env,router,rows.filter(m=>m.mode_key!=="outbound_agent"),subject,queue),"failed","Disabled Agent remains disabled during maintenance");
+  assert.deepEqual(commands(),preserved);
+  sql.exec("UPDATE mikrotik_agent_commands SET status='completed' WHERE id=101; UPDATE mikrotik_agent_commands SET status='failed' WHERE id=102");
+  const history=commands();
+  assert.equal(await dispatchPppoe(env,router,rows,subject,queue),"queued");
+  assert.equal(await dispatchPppoe(env,router,rows,{...subject,customerId:12,username:"second"},queue),"queued");
+  assert.equal(await dispatchPppoe(env,router,rows,subject,queue),"queued");
+  assert.deepEqual(commands().slice(0,2),history,"Historical command evidence remains intact");
+  assert.equal(commands().filter(x=>x.status==="pending").length,2,"One new pending command per customer, never a duplicate");
+  assert.equal(visited.length,beforeMaintenance,"Maintenance queue never contacts real transport");
+  assert.equal(queued,beforeQueue,"Maintenance uses existing durable queue only");
+  sql.exec("UPDATE router_maintenance_policies SET paused=0");
   const installer=buildMikrotikRouterAgentInstaller("josmt_"+"a".repeat(64),"https://erp.example",22,"both",undefined,1);
   const monitor=buildMikrotikRouterAgentInstaller("josmt_"+"a".repeat(64),"https://erp.example",22,"monitor",undefined,1);
   const pppoe=buildMikrotikRouterAgentInstaller("josmt_"+"a".repeat(64),"https://erp.example",22,"pppoe",undefined,1);

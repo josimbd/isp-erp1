@@ -10,7 +10,7 @@
 ## Email (Resend)
 Configure these Cloudflare Worker secrets/vars:
 - `RESEND_API_KEY` (secret): Resend API key.
-- `EMAIL_FROM` (var): verified sender, e.g. `JupiterBD ERP <security@jupiterbd.net>`.
+- `EMAIL_FROM` (var): verified sender, e.g. `JupiterBD ERP <support@example.invalid>`.
 - `APP_BASE_URL` (var): exact HTTPS origin of the deployed ERP.
 
 Email delivery is not enabled until these values are configured and the sender domain is verified.

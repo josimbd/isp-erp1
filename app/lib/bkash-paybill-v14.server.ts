@@ -71,6 +71,12 @@ function merchantId(env:V14Env){
  const id=env.BKASH_V14_MERCHANT_ACCOUNT_ID||"";
  return /^\d{1,12}$/.test(id)&&Number(id)>0?Number(id):null;
 }
+export const paybillSwitchKey=(tenant:string)=>"payments:paybill-v14:accept:"+tenant;
+export async function acceptingPaybill(env:V14Env,tenant:string){
+ const row=await env.DB.prepare("SELECT value FROM settings WHERE key=?").bind(paybillSwitchKey(tenant)).first<{value:string}>();
+ // Existing installations inherit the explicit ingress, never enable a new deployment.
+ return row?row.value==="1":env.BKASH_V14_INGRESS==="explicit-v1";
+}
 export async function bkashV14SettingsStatus(env:V14Env,tenant:string){
  const configured=!!await readProfile(env,tenant);
  // "ready" is for credential storage: first-time setup must be writable
@@ -231,6 +237,8 @@ export async function handleBkashPaybillV14(env:V14Env,request:Request){
    const known=await verifiedReceipt(env,m,b.TrxId,key);
    return known?success(receiptFields(known.receipt,known.paidAt)):error("404","Transaction not found");
   }
+  const accepting=await acceptingPaybill(env,tenant);
+  if(!accepting&&(op==="queryBill"||!live||!await verifiedReceipt(env,m,b.TrxId,key)))return notReady();
   if(!/^[A-Za-z0-9._-]{1,64}$/.test(b.CustomerNo||""))return error("406","Valid CustomerNo required",400);
   const monthMatch=b.BillMonth?monthPattern.exec(b.BillMonth):null;
   if(b.BillMonth&&!monthMatch)return error("435","BillMonth must be MMYYYY");
@@ -240,7 +248,7 @@ export async function handleBkashPaybillV14(env:V14Env,request:Request){
   if(op==="payBill"&&!b.Amount)return error("406","Amount required",400);
   if(b.Amount&&minor===null)return error("435","Invalid Amount");
   const c=await scopedCustomer(env,m,b.CustomerNo);
-  if(copy){
+  if(copy&&accepting){
    const raw=b.CustomerNo.trim(),known=await env.DB.prepare("SELECT 1 FROM customers WHERE trim(client_code)=? COLLATE NOCASE OR trim(username)=? COLLATE NOCASE OR replace(replace(replace(trim(phone),' ',''),'-',''),'+','') IN (?,?) UNION ALL SELECT 1 FROM legacy_client_codes WHERE client_code=? COLLATE NOCASE LIMIT 1").bind(raw,raw,raw,raw.startsWith("01")?"88"+raw:raw,raw).first();
    const match=await resolvePaybillCustomerCode(env.DB,raw);
    const route=(!c&&!known&&!match.matched&&match.reason==="unknown_code")?"legacy":"local";
@@ -267,6 +275,7 @@ export async function handleBkashPaybillV14(env:V14Env,request:Request){
    if(existing)return existing.c.id===c.id&&existing.receipt.amount_minor===minor&&(!month||existing.receipt.billing_period===month)
     ?success({...receiptFields(existing.receipt,existing.paidAt),ConsumerName:c.name}):error("435","Transaction does not match bill");
   }
+  if(!accepting)return notReady();
   const quote=await invoiceQuote(env,c,month);
   if(!quote){
    if(op==="payBill"){

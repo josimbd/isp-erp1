@@ -41,6 +41,7 @@ export async function deviceOperation(env:AuthEnv,s:Scope,body:{id:number;family
       ON CONFLICT(onu_id) DO UPDATE SET customer_id=excluded.customer_id,pppoe_username=excluded.pppoe_username,confidence='manual' WHERE customer_id IS NULL`).bind(body.username.trim(),d.branch_id,d.pop_id,d.pop_id,body.subject??null,d.id).run();
     if(!r.meta.changes)return unavailable(409,"Select an unmapped ONU and a unique client in its location.");return {message:"ONU linked to ERP client."};
   }
+  if(["probe","sync"].includes(body.op)&&!await db.prepare("SELECT 1 FROM network_devices WHERE id=? AND lower(trim(coalesce(status,''))) NOT IN ('archived','inactive','disabled','retired')").bind(d.id).first())return unavailable(409,"Device polling is inactive.");
   if(body.op==="sync"&&d.collection?.discovery===false)return unavailable(409,"Auto discovery is off for this device.");
   if(!["probe","sync"].includes(body.op)||!allowed(s.disabled,"tab.setup")||!["pull","both"].includes(d.direction)||!d.modes.some(m=>m.enabled)||!body.requestId||!/^[a-f0-9-]{36}$/i.test(body.requestId))return unavailable(400,"A configured read transport and request ID are required.");
   await db.prepare("INSERT INTO network_workspace_jobs(tenant_id,device_id,request_id,operation,staff_id) VALUES(?,?,?,?,?) ON CONFLICT(tenant_id,device_id,request_id) DO NOTHING").bind(s.tenant,d.id,body.requestId,body.op,s.actor.staffId).run();

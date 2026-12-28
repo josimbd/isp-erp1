@@ -1,3 +1,4 @@
+import {RestoreSectionDefaults} from "../components/RestoreSectionDefaults";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { data, useLoaderData, type LoaderFunctionArgs } from "react-router";
 import { getStaffSession, type AuthEnv } from "../lib/auth.server";
@@ -9,7 +10,7 @@ import "../styles/bkash-paybill-v14-settings.css";
 
 const settingsApi = "/api/bkash-paybill-v14/settings";
 const privateHeaders = { "Cache-Control": "private, no-store" };
-type Status = { configured: boolean; ready: boolean };
+type Status = { enabled:boolean; ingress:boolean; configured: boolean; ready: boolean };
 type PageState = { status: Status | null; unavailable: boolean };
 
 export async function loader({ context, request }: LoaderFunctionArgs) {
@@ -36,12 +37,12 @@ async function getStatus(signal: AbortSignal): Promise<Status> {
     headers: { Accept: "application/json" },
   });
   if (!response.ok) throw new Error("Settings unavailable");
-  const status = await response.json() as {success?: unknown; configured?: unknown; ready?: unknown};
+  const status = await response.json() as {success?: unknown; enabled?:unknown; ingress?:unknown; configured?: unknown; ready?: unknown};
   if (status?.success !== true ||
-      typeof status.configured !== "boolean" || typeof status.ready !== "boolean") {
+      typeof status.enabled !== "boolean" || typeof status.ingress !== "boolean" || typeof status.configured !== "boolean" || typeof status.ready !== "boolean") {
     throw new Error("Settings unavailable");
   }
-  return { configured: status.configured, ready: status.ready };
+  return { enabled:status.enabled, ingress:status.ingress, configured: status.configured, ready: status.ready };
 }
 
 export default function BkashPayBillV14Settings() {
@@ -95,7 +96,7 @@ export default function BkashPayBillV14Settings() {
         throw new Error("Save not confirmed");
       }
       if (!pending.signal.aborted) {
-        setPage({ status: { configured: true, ready: true }, unavailable: false });
+        setPage({ status: await getStatus(pending.signal), unavailable: false });
         setFeedback("saved");
       }
     } catch {
@@ -106,6 +107,23 @@ export default function BkashPayBillV14Settings() {
     }
   }
 
+  async function check(enabled?:boolean){
+    if(activeSave.current)return;
+    const pending=new AbortController();
+    activeSave.current=pending;
+    setBusy(true);
+    setFeedback(null);
+    try{
+      if(enabled!==undefined){
+        const response=await fetch(settingsApi,{method:"POST",credentials:"same-origin",redirect:"error",signal:pending.signal,
+          headers:{"Content-Type":"application/json"},body:JSON.stringify({enabled})});
+        if(!response.ok)throw Error("Switch unavailable");
+      }
+      const status=await getStatus(pending.signal);
+      if(!pending.signal.aborted)setPage({status,unavailable:false});
+    }catch{if(!pending.signal.aborted)setFeedback("failed");}
+    finally{if(activeSave.current===pending)activeSave.current=null;if(!pending.signal.aborted)setBusy(false);}
+  }
   const status = page.status;
   return (
     <section className="bkash-paybill-v14-settings" aria-labelledby="bkash-paybill-v14-heading">
@@ -125,6 +143,12 @@ export default function BkashPayBillV14Settings() {
                 ? label("Credentials saved. This is not proof of gateway activation.", "ক্রেডেনশিয়াল সেভ আছে। এটি গেটওয়ে চালু থাকার প্রমাণ নয়।")
                 : label("No credentials saved.", "কোনো ক্রেডেনশিয়াল সেভ নেই।")}
       </p>
+      <button type="button" disabled={busy} onClick={()=>void check()}>{label("Check local setup","সেটআপ যাচাই")}</button>
+      {status&&<>
+        <RestoreSectionDefaults busy={busy} description={["Turn off PayBill. Keep credentials and previous transactions.","পেবিল বন্ধ হবে। সংরক্ষিত তথ্য ও লেনদেন থাকবে।"]} restore={()=>check(false)}/>
+        <button type="button" role="switch" aria-checked={status.enabled} disabled={busy} onClick={()=>void check(!status.enabled)}>PayBill {status.enabled?"ON":"OFF"}</button>
+        <p>{status.ingress?label("Inbound route configured","ইনবাউন্ড রুট সেট করা আছে"):label("Inbound route unavailable","ইনবাউন্ড রুট সেট করা নেই")}</p>
+      </>}
       {status?.ready && (
         <>
           <form method="post" autoComplete="off" onSubmit={save}>

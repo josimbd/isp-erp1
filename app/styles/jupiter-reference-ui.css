@@ -290,8 +290,16 @@
 .jbd-goal-percent { position:absolute; top:9px; right:7px; background:#d9eafb; color:#07549b }
 .j-shell .jbd-dashboard .jbd-exec-red>strong { color:#be3554 }
 .jbd-collect-link { float:right; color:#a12647; background:#fad7e4 }
-.jbd-dashboard .jbd-client-status { --mini-accent:#229761; display:flex; flex-direction:column; justify-content:center }
-.jbd-client-status h2 { font-size:13px; line-height:1.25; margin:0 0 3px; font-weight:750 }
+.jbd-dashboard .jbd-client-status { container:client-status / inline-size; --mini-accent:#229761; display:flex; flex-direction:column; justify-content:center }
+.jbd-client-status-heading { display:flex; align-items:center; justify-content:space-between; gap:4px 8px; flex-wrap:wrap }
+.jbd-client-status h2 { font-size:13px; line-height:1.25; margin:0; font-weight:750; overflow-wrap:anywhere }
+.jbd-client-status-heading a {
+  display:inline-flex; align-items:center; gap:6px; min-height:32px; max-width:100%; box-sizing:border-box;
+  padding:3px 8px; border-radius:8px; font-size:12px; font-weight:650; text-decoration:none;
+  overflow-wrap:anywhere; color:inherit; background:color-mix(in srgb,var(--color-primary) 12%,transparent);
+}
+.jbd-client-status-heading a:is(:hover,:focus-visible) { text-decoration:underline }
+.jbd-client-status-heading b { padding:2px 6px; border-radius:6px; background:var(--bg-surface); color:var(--color-text-main); font-variant-numeric:tabular-nums }
 .jbd-client-status-grid { display:grid; grid-template-columns:1.5fr repeat(3,1fr); align-items:end }
 .jbd-client-status-grid>* { display:flex; flex-direction:column; gap:2px; padding:0 5px; border-inline-start:1px solid #a4b6cb57; text-decoration:none; color:inherit; min-width:0 }
 .jbd-client-status-grid>:first-child { padding-inline-start:0; border:0 }
@@ -407,6 +415,11 @@
 @media(min-width:1101px) {
   .jbd-client-status-grid { grid-template-columns:minmax(61px,1.25fr) minmax(60px,1fr) minmax(48px,.9fr) minmax(31px,.6fr) }
   .jbd-client-status-grid>* { padding-inline:4px }
+  @container client-status (width < 340px) {
+    .jbd-client-status-grid { grid-template-columns:repeat(2,minmax(0,1fr)); gap:5px 10px; align-items:start }
+    .jbd-client-status-grid>* { border:0; padding:0 }
+    .jbd-client-status-heading a { font-size:11px; padding-inline:5px; gap:4px }
+  }
 }
 @media(max-width:750px) {
   .j-shell:has(.jbd-dashboard) .j-content { padding:6px 4px 0 }
@@ -711,6 +724,14 @@
   .new-customer-page .client-social-fields { grid-template-columns:repeat(auto-fit,minmax(min(100%,132px),1fr)); max-width:390px; gap:9px }
   .new-customer-page .client-social-fields .client-form-field { max-width:190px }
   .new-customer-page .registration-grid :is(input:not([type="file"]),select,textarea) { font-size:16px!important }
+  /* A native select clips descenders when 22px of inline padding meets the
+     40px desktop height and the larger mobile text. Keep its native picker. */
+  .new-customer-page .registration-grid select:not([multiple]) {
+    height:auto!important;
+    min-height:max(40px,calc(1.4em + 12px))!important;
+    padding-block:4px!important;
+    line-height:1.4!important;
+  }
 }
 .new-customer-page .client-reset-price {
   padding:0; justify-self:start; border:0; background:transparent; color:#285a82;

@@ -5,6 +5,7 @@ import { UiText } from "../components/UiText";
 import type {LoaderFunctionArgs} from "react-router";
 import {Link,useLoaderData,useRevalidator} from "react-router";
 import {getStaffSession,hasPermission,type AuthEnv} from "../lib/auth.server";
+import {readHardwareHealth} from "../lib/olt-network-health.server";
 type Port={
  if_index:number;if_name:string;if_alias:string|null;port_type:string;status:"up"|"down"|"unknown";
  speed_bps:number|null;rx_bytes:number|null;tx_bytes:number|null;rx_bps:number|null;tx_bps:number|null;
@@ -17,18 +18,22 @@ const fresh=(t:string)=>{const age=Date.now()-Date.parse(t);return Number.isFini
 const moment=(t:string)=>new Date(t).toLocaleString("en-GB",{timeZone:"Asia/Dhaka",hour12:false});
 export async function loader({context,params,request}:LoaderFunctionArgs){
  const env=context.cloudflare.env as AuthEnv & CollectorTelemetryEnv & {SWITCH_COLLECTOR_TOKEN?:string};
- const session=await getStaffSession(env,request);
+ const session=await getStaffSession(env,request,false,{throwOnError:true})
+  .catch(()=>{throw new Response("Session verification temporarily unavailable; retry shortly",{status:503,headers:{"Cache-Control":"private, no-store"}});});
  if(!session)throw new Response("Sign in required",{status:401});
  const admin=session.role==="admin"||session.role==="super_admin";
  if(!admin&&!hasPermission(session,"network.switch.view"))throw new Response("Switch view permission required",{status:403});
  const id=Number(params.switchId);
  if(!Number.isSafeInteger(id)||id<1)throw new Response("Invalid switch ID",{status:400});
+ const health=await readHardwareHealth(env,session,key=>hasPermission(session,key));
+ const observation=health.devices.find(d=>d.kind==="switch"&&d.legacyId===id);
+ if(!observation)throw new Response("Switch not found or outside permitted scope",{status:404});
  const device=await env.DB.prepare(
   "SELECT d.id,d.name,coalesce(d.vendor,d.brand) AS vendor,d.model,coalesce(d.management_host,d.ip_address) AS management_host,b.name AS branch_name,p.name AS pop_name "+
   "FROM network_devices d LEFT JOIN branches b ON b.id=d.branch_id LEFT JOIN pops p ON p.id=d.pop_id "+
   "WHERE d.id=? AND lower(coalesce(d.device_type,d.type))='switch' AND lower(coalesce(d.status,''))!='archived' "+
-  "AND (?=1 OR EXISTS(SELECT 1 FROM staff_branch_scopes s WHERE s.staff_id=? AND s.branch_id=d.branch_id AND (s.pop_id IS NULL OR s.pop_id=d.pop_id)))"
- ).bind(id,admin?1:0,session.staffId).first<Switch>();
+  "AND d.id=?"
+ ).bind(id,id).first<Switch>();
  if(!device)throw new Response("Switch not found or outside permitted scope",{status:404});
  const exportAllowed=admin||hasPermission(session,"network.graphs.export");
  const local=!!env.COLLECTOR_TELEMETRY_MODE;
@@ -56,16 +61,16 @@ export async function loader({context,params,request}:LoaderFunctionArgs){
   ).bind(id).all<Port>();
   list=ports.results||[];
  }
- return {device,ports:list,up:list.filter(p=>p.status==="up"&&fresh(p.source_timestamp)).length,down:list.filter(p=>p.status==="down"&&fresh(p.source_timestamp)).length,collectorReady:Boolean(env.SWITCH_COLLECTOR_TOKEN&&env.SWITCH_COLLECTOR_TOKEN.length>=32),canExport:local&&exportAllowed};
+ return {device,observation,ports:list,up:list.filter(p=>observation.polling&&p.status==="up"&&fresh(p.source_timestamp)).length,down:list.filter(p=>observation.polling&&p.status==="down"&&fresh(p.source_timestamp)).length,collectorReady:Boolean(env.SWITCH_COLLECTOR_TOKEN&&env.SWITCH_COLLECTOR_TOKEN.length>=32),canExport:local&&exportAllowed};
 }
 export default function SwitchPortMatrix(){
   const networkLabel = useNetworkLabel();
   const {t}=useUiLanguage();
- const {device,ports,up,down,collectorReady,canExport}=useLoaderData<typeof loader>();
+ const {device,observation,ports,up,down,collectorReady,canExport}=useLoaderData<typeof loader>();
  const rev=useRevalidator();
  const latest=ports.map(p=>p.source_timestamp).filter(t=>{const age=Date.now()-Date.parse(t);return Number.isFinite(age)&&age>=0;}).sort().at(-1);
  const rejectedFutureSamples=ports.filter(p=>Date.parse(p.source_timestamp)>Date.now()).length;
- const isFresh=latest?fresh(latest):false;
+ const isFresh=!!observation.polling&&latest?fresh(latest):false;
  const tile:React.CSSProperties={border:"1px solid #dce5ec",borderRadius:10,background:"#fff",padding:14};
  return <main style={{maxWidth:1330,margin:"0 auto",display:"grid",gap:16,color:"#1c3c52"}}>
   <header style={{display:"flex",flexWrap:"wrap",justifyContent:"space-between",alignItems:"center",gap:12}}>
@@ -76,14 +81,14 @@ export default function SwitchPortMatrix(){
    <div style={{display:"flex",gap:8}}>
     <button disabled={rev.state!=="idle"} onClick={()=>rev.revalidate()} style={{padding:"9px 13px",borderRadius:8,border:0,background:"#163b59",color:"white"}}><UiText value={"Refresh"} /></button>
     {canExport&&<><a href="?format=csv"><UiText value="Download CSV" /></a><a href="?format=json"><UiText value="Download JSON" /></a></>}
-    <Link to="/modules/switches"><UiText value={"Switch Management"} /></Link>
+    <Link to="/modules/switches"><UiText value={"Switch Management"} /></Link><Link to={"/network/olt-switch?device="+encodeURIComponent(observation.id)}>{t("Ports & ONU inspector")}</Link>
    </div>
   </header>
   <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(150px,1fr))",gap:12}}>
    {([["Reported Ports",ports.length],["Online (Up)",up],["Offline (Down)",down],["Not Fresh",ports.filter(p=>!fresh(p.source_timestamp)).length]] as const).map(([name,n])=><div key={name} style={tile}><div style={{fontSize:12,color:"#627b90"}}>{t(name)}</div><strong style={{fontSize:26}}>{n}</strong></div>)}
   </div>
   <section style={{...tile,background:isFresh?"#f0fdf4":"#fff9e9"}}>
-   <strong>{isFresh?t("Collector snapshot is fresh"):t("SNMP data missing or stale")}</strong>
+   <strong>{observation.polling?(isFresh?t("Collector snapshot is fresh"):t("SNMP data missing or stale")):t("Inactive")}</strong>{observation.source&&<span> · {observation.source}</span>}
    <div style={{fontSize:12,color:collectorReady?"#166534":"#ad5d13",marginTop:6}}>
     <UiText value={"HTTPS collector receiver:"} leadingSpace trailingSpace />{collectorReady?t("Token configured"):t("SWITCH_COLLECTOR_TOKEN is missing or too short")}
    </div>
@@ -94,7 +99,7 @@ export default function SwitchPortMatrix(){
    <h2 style={{fontSize:18,marginTop:0}}>{networkLabel("Physical Port Grid · 10GE / GE / SFP+")}</h2>
    <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(195px,1fr))",gap:10}}>
     {ports.map(p=>{
-      const current=fresh(p.source_timestamp);
+      const current=observation.polling&&fresh(p.source_timestamp);
       const background=!current?"#f1f5f9":p.status==="up"?"#e8f9ee":p.status==="down"?"#fee9e7":"#f1f5f9";
       const color=!current?"#64748b":p.status==="up"?"#126c3d":p.status==="down"?"#b42318":"#64748b";
       return <article key={p.if_index} style={{border:"1px solid #d7e4eb",background,borderRadius:10,padding:12,display:"grid",gap:7}}>

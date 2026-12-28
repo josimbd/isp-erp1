@@ -1,6 +1,7 @@
 import type {ActionFunctionArgs,LoaderFunctionArgs} from "react-router";
 import {getStaffSession,isSameOrigin,type AuthEnv} from "./auth.server";
-import {encryptMerchant} from "./payment-merchant-vault.server";
+import {rawCsv,rawPdf} from "../../packages/portable-log-agent/forensics.mjs";
+import {encryptMerchant,decryptMerchantScoped} from "./payment-merchant-vault.server";
 import {defaultArchiveDays,defaultDiskThreshold,effectiveArchivePolicy,retentionChoices,type ArchivePolicy,type ArchiveMode} from "./local-archive-policy";
 type Env=AuthEnv & {LOG_PAIRING_ROOT_KEY?:string};
 const headers={"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff"};
@@ -59,11 +60,11 @@ async function admin(env:Env,request:Request){
 async function audit(db:D1Database,staffId:number,t:string,action:string,entity:string){
  await db.prepare("INSERT INTO erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,after_json) VALUES(?,?,'btrc','log_configuration',?,?)").bind(staffId,action,entity,JSON.stringify({tenant_id:t})).run();
 }
-async function body(request:Request):Promise<Record<string,unknown>>{
+async function body(request:Request,limit=8192):Promise<Record<string,unknown>>{
  if(!request.headers.get("content-type")?.toLowerCase().includes("application/json"))return fail(415,"JSON required");
  const reader=request.body?.getReader();if(!reader)return fail(400,"Body required");
  const decoder=new TextDecoder("utf-8",{fatal:true});let size=0,raw="";
- try{for(;;){const part=await reader.read();if(part.done)break;size+=part.value.byteLength;if(size>8192){await reader.cancel();return fail(413,"Payload too large");}raw+=decoder.decode(part.value,{stream:true});}raw+=decoder.decode();const v:unknown=JSON.parse(raw);if(!v||typeof v!=="object"||Array.isArray(v))return fail(400,"JSON object required");return v as Record<string,unknown>;}catch(e){if(e instanceof Response)throw e;return fail(400,"Invalid JSON");}
+ try{for(;;){const part=await reader.read();if(part.done)break;size+=part.value.byteLength;if(size>limit){await reader.cancel();return fail(413,"Payload too large");}raw+=decoder.decode(part.value,{stream:true});}raw+=decoder.decode();const v:unknown=JSON.parse(raw);if(!v||typeof v!=="object"||Array.isArray(v))return fail(400,"JSON object required");return v as Record<string,unknown>;}catch(e){if(e instanceof Response)throw e;return fail(400,"Invalid JSON");}
 }
 function utc(v:string|null):string{
  if(!v||!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(v)||!Number.isFinite(Date.parse(v))||new Date(v).toISOString().replace(".000Z","Z")!==v)return fail(400,"UTC timestamp required");
@@ -90,6 +91,111 @@ async function search(env:Env,request:Request,t:string,staffId:number){
  const cell=(v:unknown)=>{let s=String(v??"");if(/^[\s]*[=+@-]/.test(s)||/^[\t\r\n]/.test(s))s="'"+s;return '"'+s.replace(/"/g,'""')+'"';};
  return new Response([columns.join(","),...rows.map(r=>columns.map(k=>cell(r[k])).join(","))].join("\r\n"),{headers:{...headers,"Content-Type":"text/csv; charset=utf-8","Content-Disposition":"attachment; filename=forensic.csv","X-Result-Truncated":String(records.length>1000)}});
 }
+type RawJob={id:string;node_id:string;staff_id:number;query_envelope:string;result_envelope:string|null;result_digest:string|null;status:string;expires_ms:number;lease:string|null};
+const rawScope=(t:string,node:string,staff:number,id:string,kind:string)=>["portable-forensic-v1",t,node,staff,id,kind];
+const rawKey=(env:Env)=>env.LOG_PAIRING_ROOT_KEY&&/^[a-f0-9]{64}$/i.test(env.LOG_PAIRING_ROOT_KEY)?env.LOG_PAIRING_ROOT_KEY:fail(503,"Forensic vault unavailable");
+async function envelope(env:Env,scope:unknown[],value:string){return JSON.stringify(await encryptMerchant({value},rawKey(env),scope));}
+async function openEnvelope(env:Env,scope:unknown[],encoded:string){return (await decryptMerchantScoped(JSON.parse(encoded),rawKey(env),scope)).value;}
+function rawQuery(v:Record<string,unknown>){
+ const from=utc(typeof v.from==="string"?v.from:null).replace(" ","T")+"Z",to=utc(typeof v.to==="string"?v.to:null).replace(" ","T")+"Z";
+ const span=Date.parse(to)-Date.parse(from);
+ if(span<=0||span>86400000)return fail(400,"Maximum search window 24 hours");
+ const q:Record<string,string|number>={from,to};
+ if(v.ip!==undefined)q.ip=ip(v.ip);
+ if(v.port!==undefined)q.port=int(v.port,1,65535);
+ if(v.mac!==undefined){const mac=str(v.mac,17);if(!/^(?:[a-f0-9]{2}[:-]){5}[a-f0-9]{2}$/i.test(mac))return fail(400,"Invalid MAC");q.mac=mac;}
+ if(v.pppoe!==undefined){const user=str(v.pppoe,128);if(/\s/.test(user))return fail(400,"Invalid PPPoE");q.pppoe=user;}
+ if(Object.keys(q).length===2)return fail(400,"At least one filter required");
+ return q;
+}
+const rawUuid=(v:unknown)=>typeof v==="string"&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(v)?v:fail(400,"Invalid request ID");
+// Raw evidence may include subscribers from any POP. Until portable log
+// source ownership is mapped per POP, never admit a scoped staff account.
+const rawStaffFence=(id:string)=>`EXISTS(SELECT 1 FROM staff s LEFT JOIN hrm_staff_account_controls c ON c.staff_id=s.id WHERE s.id=${id} AND s.is_active=1 AND s.role IN ('admin','super_admin') AND COALESCE(c.login_enabled,1)=1 AND NOT EXISTS(SELECT 1 FROM enterprise_staff_scopes WHERE staff_id=s.id) AND NOT EXISTS(SELECT 1 FROM staff_branch_scopes WHERE staff_id=s.id) AND NOT EXISTS(SELECT 1 FROM staff_direct_pop_scopes WHERE staff_id=s.id))`;
+async function rawStaffAllowed(env:Env,id:number){return !!await env.DB.prepare("SELECT 1 WHERE "+rawStaffFence("?")).bind(id).first().catch(()=>null);}
+async function rawForensic(env:Env,t:string,request:Request,op:string,v:Record<string,unknown>){
+ const db=env.DB,now=Date.now();rawKey(env);
+ if((await settings(db,t)).log_module_enabled!==1)return fail(403,"Log module disabled");
+ if(op==="remote-poll"||op==="remote-complete"){
+  const token=request.headers.get("Authorization")?.match(/^Bearer ([a-f0-9]{64})$/)?.[1];if(!token)return fail(401,"Agent authentication required");
+  const node=rawUuid(v.node),hash=await digest(token);
+  const registration=await db.prepare("SELECT id FROM tenant_log_servers WHERE tenant_id=? AND id=? AND pairing_token_digest=?").bind(t,node,hash).first();
+  if(!registration)return fail(401,"Agent registration denied");
+  const fence="EXISTS(SELECT 1 FROM tenant_log_servers WHERE tenant_id=? AND id=? AND pairing_token_digest=?)";
+  if(op==="remote-poll"){
+   const lease=crypto.randomUUID();
+   const job=await db.prepare("UPDATE portable_forensic_jobs SET status='claimed',lease=? WHERE tenant_id=? AND node_id=? AND id=(SELECT id FROM portable_forensic_jobs WHERE tenant_id=? AND node_id=? AND node_token_digest=? AND status='pending' AND expires_ms>? AND "+rawStaffFence("portable_forensic_jobs.staff_id")+" ORDER BY created_ms LIMIT 1) AND "+fence+" RETURNING id,node_id,staff_id,query_envelope,expires_ms").bind(lease,t,node,t,node,hash,now,t,node,hash).first<RawJob>();
+   if(!job)return reply({success:true,job:null});
+   const query=JSON.parse(await openEnvelope(env,rawScope(t,node,job.staff_id,job.id,"query"),job.query_envelope));
+   return reply({success:true,job:{id:job.id,lease,expires_ms:job.expires_ms,query}});
+  }
+  const id=rawUuid(v.id),lease=rawUuid(v.lease);
+  const job=await db.prepare("SELECT * FROM portable_forensic_jobs WHERE tenant_id=? AND node_id=? AND id=? AND lease=? AND node_token_digest=? AND expires_ms>? AND "+rawStaffFence("portable_forensic_jobs.staff_id")+" AND "+fence).bind(t,node,id,lease,hash,now,t,node,hash).first<RawJob>();
+  if(!job)return fail(409,"Request expired or lease changed");
+  const value=v.result;
+  if(typeof value!=="string"||new TextEncoder().encode(value).byteLength>48000)return fail(400,"Bounded result required");
+  let decoded:unknown;try{decoded=JSON.parse(value)}catch{return fail(400,"Invalid result");}
+  const result=decoded as {source?:string;truncated?:boolean;rows?:unknown[];error?:string};
+  if(result===null||typeof result!=="object"||Object.keys(result).some(k=>!["source","rows","truncated","error"].includes(k))||result?.source!=="raw_syslog"||typeof result.truncated!=="boolean"||!Array.isArray(result.rows)||result.rows.length>100||result.error!==undefined&&result.error!=="unavailable"||result.rows.some(row=>{const r=row as {raw?:unknown;received_at?:unknown;source_ip?:unknown};return !r||typeof r.raw!=="string"||r.raw.length>8192||typeof r.received_at!=="string"||!Number.isFinite(Date.parse(r.received_at))||typeof r.source_ip!=="string"||!/^\d{1,3}(?:\.\d{1,3}){3}$/.test(r.source_ip)||Object.keys(r).some(k=>!["raw","received_at","source_ip"].includes(k));}))return fail(400,"Invalid raw result");
+  const hashResult=await digest(value);if(v.digest!==hashResult)return fail(400,"Result digest mismatch");
+  if(["ready","failed"].includes(job.status))return job.result_digest===hashResult?reply({success:true,accepted:true}):fail(409,"Already completed");
+  const encrypted=await envelope(env,rawScope(t,node,job.staff_id,id,"result"),value),state=result.error?"failed":"ready";
+  const update=await db.prepare("UPDATE portable_forensic_jobs SET result_envelope=?,result_digest=?,status=? WHERE tenant_id=? AND node_id=? AND id=? AND lease=? AND status='claimed' AND expires_ms>? AND "+rawStaffFence("portable_forensic_jobs.staff_id")+" AND "+fence).bind(encrypted,hashResult,state,t,node,id,lease,now,t,node,hash).run();
+  return Number(update.meta.changes)===1?reply({success:true,accepted:true}):fail(409,"Request changed");
+ }
+ if(!isSameOrigin(request))return fail(403,"Cross-origin request denied");
+ const staff=await admin(env,request);
+ if(!await rawStaffAllowed(env,staff.staffId))return fail(403,"Unscoped active administrator required");
+ if(op==="remote-request"){
+  const node=rawUuid(v.node),id=crypto.randomUUID(),query=JSON.stringify(rawQuery(v)),expiry=now+600000;
+  const encrypted=await envelope(env,rawScope(t,node,staff.staffId,id,"query"),query);
+  // Expired temporary forensic results are isolated from canonical log tables.
+  // At most 20 live jobs per tenant and two per requester.
+  const [_,write]=await db.batch([
+   db.prepare("DELETE FROM portable_forensic_jobs WHERE tenant_id=? AND expires_ms<=?").bind(t,now),
+   db.prepare("INSERT INTO portable_forensic_jobs(tenant_id,id,node_id,node_token_digest,staff_id,created_ms,expires_ms,status,query_envelope) SELECT ?,?,?,pairing_token_digest,?,?,?,'pending',? FROM tenant_log_servers WHERE tenant_id=? AND id=? AND pairing_token_digest IS NOT NULL AND status='online' AND last_heartbeat_at>=datetime('now','-5 minutes') AND (SELECT count(*) FROM portable_forensic_jobs WHERE tenant_id=? AND expires_ms>?)<20 AND (SELECT count(*) FROM portable_forensic_jobs WHERE tenant_id=? AND staff_id=? AND expires_ms>?)<2 AND "+rawStaffFence("?")).bind(t,id,node,staff.staffId,now,expiry,encrypted,t,node,t,now,t,staff.staffId,now,staff.staffId)]);
+  if(Number(write.meta.changes)!==1)return fail(409,"Collector unavailable or request limit reached");
+  await audit(db,staff.staffId,t,"btrc.remote.request",id);return reply({success:true,id,expires_ms:expiry},201);
+ }
+ if(op==="remote-result"){
+  if(v.format!==undefined&&v.format!=="pdf"&&v.format!=="csv")return fail(400,"Unknown format");
+  const id=rawUuid(v.id);
+  const job=await db.prepare("SELECT * FROM portable_forensic_jobs j WHERE tenant_id=? AND id=? AND staff_id=? AND expires_ms>? AND EXISTS(SELECT 1 FROM tenant_log_servers n WHERE n.tenant_id=j.tenant_id AND n.id=j.node_id AND n.pairing_token_digest=j.node_token_digest) AND "+rawStaffFence("j.staff_id")).bind(t,id,staff.staffId,now).first<RawJob>();
+  if(!job)return fail(404,"Request unavailable");
+  if(!job.result_envelope)return reply({success:true,status:job.status});
+  const result=await openEnvelope(env,rawScope(t,job.node_id,staff.staffId,id,"result"),job.result_envelope);
+  if(await digest(result)!==job.result_digest)return fail(409,"Result integrity failed");
+  if(v.format&&job.status!=="ready")return fail(409,"Result unavailable");
+  await audit(db,staff.staffId,t,v.format?"btrc.remote.export."+v.format:"btrc.remote.result",id);
+  const decoded=JSON.parse(result);
+  if(v.format==="csv")return new Response(rawCsv(decoded),{headers:{...headers,"Content-Type":"text/csv; charset=utf-8","Content-Disposition":"attachment; filename=raw-syslog.csv"}});
+  if(v.format==="pdf")return new Response(rawPdf(decoded),{headers:{...headers,"Content-Type":"application/pdf","Content-Disposition":"attachment; filename=raw-syslog.pdf"}});
+  return reply({success:true,status:job.status,result:decoded});
+ }
+ return fail(400,"Unsupported remote operation");
+}
+async function rawArchive(env:Env,t:string,request:Request,op:string,v:Record<string,unknown>){
+ if((await settings(env.DB,t)).log_module_enabled!==1)return fail(403,"Log module disabled");
+ const token=request.headers.get("Authorization")?.match(/^Bearer ([a-f0-9]{64})$/)?.[1];if(!token)return fail(401,"Agent authentication required");
+ const node=rawUuid(v.node),hash=await digest(token),registration=await env.DB.prepare("SELECT id FROM tenant_log_servers WHERE tenant_id=? AND id=? AND pairing_token_digest=?").bind(t,node,hash).first();
+ if(!registration)return fail(401,"Agent registration denied");
+ const sha=typeof v.digest==="string"&&/^[a-f0-9]{64}$/.test(v.digest)?v.digest:fail(400,"Invalid archive digest");
+ const size=int(v.bytes,1,600000),id="log-"+node+"-"+sha.slice(0,20);
+ const storage=await import("./storage-dynamic.server"),storageEnv=env as import("./storage-dynamic.server").DynamicStorageEnv;
+ if(!storage.dynamicProducerEnabled(storageEnv))return fail(503,"Archive storage not enabled");
+ if(op==="archive-put"){
+  const encoded=typeof v.data==="string"&&v.data.length<=800000&&/^[A-Za-z0-9+/]+={0,2}$/.test(v.data)?v.data:fail(400,"Invalid archive content");
+  let bytes:Uint8Array<ArrayBuffer>;try{bytes=Uint8Array.from(atob(encoded),n=>n.charCodeAt(0));}catch{return fail(400,"Invalid archive encoding");}
+  if(bytes.length!==size||bytes[0]!==31||bytes[1]!==139)return fail(400,"Invalid compressed archive");
+  const checked=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),n=>n.toString(16).padStart(2,"0")).join("");
+  if(checked!==sha)return fail(400,"Archive digest mismatch");
+  await storage.enqueueDynamicBinary(storageEnv,"backup",id,bytes,"portable-raw-syslog-jsonl-gzip");
+ }
+ const readback=v.require_readback===true;
+ let verified=await storage.verifiedDynamicBinaryReceipt(storageEnv,"backup",id,sha,size,readback);
+ if(verified){const unchanged=await env.DB.prepare("SELECT 1 FROM tenant_log_servers WHERE tenant_id=? AND id=? AND pairing_token_digest=?").bind(t,node,hash).first();if(!unchanged)return fail(401,"Agent registration changed");verified=(await settings(env.DB,t)).log_module_enabled===1;}
+ return reply({success:true,verified,readback:verified&&readback,digest:sha,bytes:size,node});
+}
 export async function logControlLoader({context,request}:LoaderFunctionArgs){
  try{const env=context.cloudflare.env as Env,t=tenant(env),s=await admin(env,request);
  if(new URL(request.url).searchParams.get("op")==="search")return await search(env,request,t,s.staffId);
@@ -102,7 +208,11 @@ export async function logControlLoader({context,request}:LoaderFunctionArgs){
 }
 export async function logControlAction({context,request}:ActionFunctionArgs){
  try{if(request.method!=="POST")return fail(405,"Method not allowed");
- const env=context.cloudflare.env as Env,t=tenant(env),db=env.DB,op=new URL(request.url).searchParams.get("op"),v=await body(request);
+ const env=context.cloudflare.env as Env,t=tenant(env),db=env.DB,op=new URL(request.url).searchParams.get("op");
+ if(["archive-put","archive-status","remote-poll","remote-complete"].includes(op??"")&&!/^Bearer [a-f0-9]{64}$/.test(request.headers.get("Authorization")??""))return fail(401,"Agent authentication required");
+ const v=await body(request,op==="archive-put"?820000:op==="remote-complete"?65536:8192);
+ if(op?.startsWith("remote-"))return await rawForensic(env,t,request,op,v);
+ if(op==="archive-put"||op==="archive-status")return await rawArchive(env,t,request,op,v);
  if(op==="heartbeat"){
   const token=request.headers.get("Authorization")?.match(/^Bearer ([a-f0-9]{64})$/)?.[1];if(!token)return fail(401,"Agent authentication required");
   const hash=await digest(token),id=str(v.id,64);

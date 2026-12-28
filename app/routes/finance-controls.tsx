@@ -1,3 +1,4 @@
+import {displayBdt} from "../lib/display-format";
 import { StudioTable } from "../components/StudioTable";
 import { useUiLanguage } from "../lib/use-ui-language";
 import {useEffect,useState} from "react";
@@ -31,7 +32,7 @@ export default function FinanceControls(){
  const panel:React.CSSProperties={background:"#fff",border:"1px solid #e2e8f0",borderRadius:12,padding:16,marginBottom:16};
  const field:React.CSSProperties={width:"100%",padding:10,border:"1px solid #cbd5e1",borderRadius:8,marginTop:5};
  const button:React.CSSProperties={padding:"9px 13px",border:0,borderRadius:7,background:"#941b81",color:"#fff",fontWeight:700,cursor:"pointer"};
- const money=(n:number)=>"৳"+Number(n||0).toLocaleString("en-BD",{minimumFractionDigits:2,maximumFractionDigits:2});
+ const money=(n:number)=>displayBdt(n||0, {minimumFractionDigits:2,maximumFractionDigits:2});
  return <main style={{maxWidth:1150,margin:"0 auto",color:"#1e293b"}}>
   <header style={{marginBottom:18}}><div style={{fontSize:12,color:"#64748b"}}>Finance / Governance</div><h1 style={{fontSize:25,margin:"5px 0"}}>Finance Ledger & Archive Controls</h1><p style={{fontSize:12,color:"#64748b"}}>Customer payments and transfers post to their matching account only after independent approval. Register accounts named cash, bank, bkash, nagad as needed. Record archive is soft archive, never permanent deletion.</p></header>
   {notice&&<p role="status" style={{padding:11,background:"#ecfdf5",color:"#047857",borderRadius:8}}>{notice}</p>}{error&&<p role="alert" style={{padding:11,background:"#fef2f2",color:"#b91c1c",borderRadius:8}}>{error}</p>}

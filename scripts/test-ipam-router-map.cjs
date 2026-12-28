@@ -58,7 +58,18 @@ async function main(){
   assert.equal((await ingest(report,now)).changed,3);assert.equal((await ingest(report,now+1000)).changed,0);
   assert.equal((await ingest(report,now+1000)).meta.changes,0);
   assert.equal((await ingest({...report,ppp:[{ip,user:'wrong'}]},now+300)).changed,0);
-  assert.equal((await stats()).total,3);assert.equal((await stats('&kind=private&today=1')).total,2);
+  assert.equal((await stats()).total,3);
+  // Pin only the synthetic Today read's clock to the latest observed receipt.
+  // A CI run in the first two minutes after Dhaka midnight otherwise observes
+  // yesterday's fixture and fails despite correct calendar filtering.
+  const observedAt=now+1000, realNow=Date.now;
+  const nextDhakaMidnight=new Date(observedAt+6*3600000).setUTCHours(24,0,0,0)-6*3600000;
+  try{
+    Date.now=()=>observedAt;
+    assert.equal((await stats('&kind=private&today=1')).total,2);
+    Date.now=()=>nextDhakaMidnight;
+    assert.equal((await stats('&kind=private&today=1')).total,0,"Previous Dhaka day must not be counted as today");
+  }finally{Date.now=realNow;}
   const row=(await map('&q=sample')).rows[0];assert.equal(row.seen,new Date(now+1000).toISOString());assert.equal(row.reach,'online');
   assert.deepEqual(row.vlans,[22]);assert.equal(row.rx,3000000);assert.equal(row.tx,2000000);assert.deepEqual(row.bytes,{GGC:3000000,IIG:700});
   assert.equal(row.subnet,'10.72.4.0/24');

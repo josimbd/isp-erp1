@@ -66,7 +66,7 @@ export async function loader({request,context}:LoaderFunctionArgs){
   if(off.includes("family.mikrotik")||!collection.monitoring||maintenance.paused)return unavailable(403);
   const policy=effectiveRouterPolicy(stored.policy,off);
   requireTab(policy,"clients");
-  const allowed=orderedPaths(policy,["api","api_ssl","direct_rest","tunnel_rest"]) as DirectTransport[];
+  const allowed=orderedPaths(policy,["api","api_ssl","cf_direct","direct_rest","tunnel_rest"]) as DirectTransport[];
   if(!policy.pull||!allowed.length)return unavailable(409);
   const signal=AbortSignal.any([request.signal,AbortSignal.timeout(5000)]);
   const {value:ip}=await readRouterApi(env,routerId,async call=>{

@@ -39,8 +39,9 @@ type Entry = {
   value: ImportRow;
   decision: Decision;
   issues: string[];
+  match_ref?: number;
 };
-type Receipt = { rows: { decision: Decision; issues: string[] }[] };
+type Receipt = { rows: { decision: Decision; issues: string[]; match_ref?: number }[] };
 async function send<T>(payload: Record<string, unknown>): Promise<T> {
   const response = await fetch("/api/customers-bulk-preview", {
     method: "POST",
@@ -221,35 +222,11 @@ export default function CustomerBulkImport() {
       const names = new Set<string>();
       const entries = table.rows.map((cells, i): Entry => {
         const { row, issues } = normalizeRow(mappedRow(cells, mapping));
-        const keys = [row.client_code, row.username]
-          .filter((k): k is string => !!k)
-          .map((k) => k.toLowerCase());
-        if (issues.length)
-          return { line: i + 2, value: row, decision: "review", issues };
-        const name = row.name?.toLowerCase();
-        if (!keys.length && name && names.has(name)) {
-          return {
-            line: i + 2,
-            value: row,
-            decision: settings.duplicate_mode === "skip" ? "skip" : "review",
-            issues: [
-              "Repeated client name. Supply a customer code or PPPoE ID to distinguish clients.",
-            ],
-          };
-        }
-        if (name) names.add(name);
-        if (keys.some((k) => seen.has(k)))
-          return {
-            line: i + 2,
-            value: row,
-            decision: "skip",
-            issues: ["Duplicate identifier in file"],
-          };
-        keys.forEach((k) => seen.add(k));
-        return { line: i + 2, value: row, decision: "create", issues: [] };
+        return { line:i+2,value:row,decision:issues.length?"review":"create",issues };
       });
       const candidates = entries.filter((e) => e.decision === "create");
       const id = crypto.randomUUID();
+      const matched = new Set<number>();
       for (let offset = 0; offset < candidates.length; offset += chunkSize) {
         const batch = candidates.slice(offset, offset + chunkSize);
         const res = await send<Receipt>({
@@ -264,7 +241,31 @@ export default function CustomerBulkImport() {
         });
         if (res.rows.length !== batch.length)
           throw Error("Incomplete preview response.");
-        batch.forEach((entry, i) => Object.assign(entry, res.rows[i]));
+        batch.forEach((entry, i) => {
+          const {decision,issues,match_ref}=res.rows[i];
+          if(decision!=="update" && decision!=="create"){
+            Object.assign(entry,{decision,issues});
+            return;
+          }
+          if(decision==="update" && (!Number.isSafeInteger(match_ref) || Number(match_ref)<=0)){
+            Object.assign(entry,{decision:"review",issues:["Preview the client again before importing."]});
+            return;
+          }
+          const keys=[entry.value.client_code,entry.value.username,entry.value.legacy_client_code].filter((k):k is string=>!!k).map(k=>k.toLowerCase());
+          const name=entry.value.name?.toLowerCase();
+          if(keys.some(key=>seen.has(key)) || (typeof match_ref==="number" && matched.has(match_ref))){
+            Object.assign(entry,{decision:"skip",issues:["Duplicate client in file"]});
+            return;
+          }
+          if(!keys.length && name && names.has(name)){
+            Object.assign(entry,{decision:settings.duplicate_mode==="skip"?"skip":"review",issues:["Repeated client name. Supply a customer code or PPPoE ID to distinguish clients."]});
+            return;
+          }
+          keys.forEach(key=>seen.add(key));
+          if(name)names.add(name);
+          if(typeof match_ref==="number")matched.add(match_ref);
+          Object.assign(entry,{decision,issues,match_ref});
+        });
         setStatus(
           "Checked " +
             (offset + batch.length) +
@@ -300,7 +301,7 @@ export default function CustomerBulkImport() {
           revision: settings.revision,
           total: valid.length,
           offset,
-          rows: batch.map((e) => e.value),
+          rows: batch.map(e=>({...e.value,expected_decision:e.decision,...(e.decision==="update"?{expected_match_ref:e.match_ref}:{})})),
         });
         if (result.rows.length !== batch.length)
           throw Error("Incomplete import receipt. Resume to retrieve it.");
@@ -386,7 +387,7 @@ export default function CustomerBulkImport() {
             href={
               "data:text/csv;charset=utf-8," +
               encodeURIComponent(
-                "PPPoE ID,Client Name,Customer Code,Mobile,Package,Expiry Date\r\n",
+                "PPPoE ID,Client Name,Customer Code,Legacy Client Code,Mobile,Package,Expiry Date\r\n",
               )
             }
           >
@@ -432,7 +433,8 @@ export default function CustomerBulkImport() {
             ID or client name. Zone, speed and outstanding balance are retained
             as source details.
           </p>
-          <div className="bulk-scroll">
+          <p>Legacy Client Code: আগে যুক্ত করা পুরোনো কোডটি হুবহু দিন। Keep leading zeros; this import never creates or changes payment identifiers.</p>
+          <div className="bulk-scroll" tabIndex={0} aria-label="Column mapping table">
             <table>
               <thead>
                 <tr>
@@ -515,6 +517,7 @@ export default function CustomerBulkImport() {
                   [
                     "username",
                     "client_code",
+                    "legacy_client_code",
                     "name",
                     "phone",
                     "package_id",
@@ -538,12 +541,13 @@ export default function CustomerBulkImport() {
       {!!preview.length && (
         <section className="bulk-box">
           <h2>Import preview</h2>
+          <p>Legacy Client Code matches only a previously linked client. Unknown codes need review; this import does not create or change payment identifiers.</p>
           <p>
             {valid.length} ready ·{" "}
             {preview.filter((e) => e.decision === "skip").length} skipped ·{" "}
             {preview.filter((e) => e.decision === "review").length} need review
           </p>
-          <div className="bulk-scroll">
+          <div className="bulk-scroll" tabIndex={0} aria-label="Import preview table">
             <table>
               <thead>
                 <tr>
@@ -551,6 +555,7 @@ export default function CustomerBulkImport() {
                   <th>PPPoE ID</th>
                   <th>Client name</th>
                   <th>Customer code</th>
+                  <th>Legacy Client Code</th>
                   <th>Decision</th>
                 </tr>
               </thead>
@@ -558,9 +563,10 @@ export default function CustomerBulkImport() {
                 {preview.slice(page * 50, (page + 1) * 50).map((e) => (
                   <tr key={e.line}>
                     <td>{e.line}</td>
-                    <td>{e.value.username}</td>
+                    <td className="bulk-identifier">{e.value.username}</td>
                     <td>{e.value.name}</td>
-                    <td>{e.value.client_code}</td>
+                    <td className="bulk-identifier">{e.value.client_code}</td>
+                    <td className="bulk-identifier">{e.value.legacy_client_code}</td>
                     <td>
                       {labels[e.decision]} {e.issues.join(" ")}
                     </td>
@@ -589,6 +595,11 @@ export default function CustomerBulkImport() {
               onClick={() => void commit()}
             >
               {started && !done ? "Resume import" : "Import ready rows"}
+            </button>
+          )}
+          {!started && !busy && (
+            <button type="button" onClick={resetFile}>
+              Cancel Preview
             </button>
           )}
           {started && (

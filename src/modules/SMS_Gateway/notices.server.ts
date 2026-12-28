@@ -1,7 +1,6 @@
 import {isSmsModuleEnabled, readSmsEventTemplate, renderSmsTemplate, smsVaultLiveAllowed,
-  SMS_GATEWAY_PRESETS, SMS_PENDING_NATIVE_CONTRACT, smsMessagingProvider,
-  type SmsGatewayProvider, type SmsTemplateSetting} from "../../../app/lib/sms"
-import {sendSmsViaVault} from "../../../app/lib/sms-vault.server"
+  type SmsTemplateSetting} from "../../../app/lib/sms"
+import {activeSmsRoutes,submitSmsRoutes} from "./routing.server"
 import {smsFailure} from "../../core/retryQueue"
 
 export type NoticeEnv = {
@@ -90,12 +89,8 @@ export async function enabled(env:NoticeEnv, kind:Automatic) {
 export async function submit(env:NoticeEnv,tenant:string,kind:Automatic,identity:string,
     read:()=>Promise<Contact|null>,claim:(recipient:string)=>Promise<boolean>) {
   if (tenant!=="owner_standalone"||!env.SMS_VAULT_ROOT_KEY) return
-  const prefix="sms_vault:"+tenant+":"
-  const active=(await env.DB.prepare("SELECT key FROM settings WHERE key GLOB ? AND value='1'")
-    .bind(prefix+"*:enabled").all<{key:string}>()).results
-  const providers=(Object.keys(SMS_GATEWAY_PRESETS) as SmsGatewayProvider[]).filter(p=>
-    !smsMessagingProvider(p)&&!SMS_PENDING_NATIVE_CONTRACT[p]&&active.some(r=>r.key===prefix+p+":enabled"))
-  if (providers.length!==1) throw Error("Gateway unavailable")
+  const providers=await activeSmsRoutes(env.DB,tenant)
+  if(!providers.length)throw Error("Gateway unavailable")
   const approvedEndpoints=JSON.parse(env.SMS_APPROVED_ENDPOINTS_JSON||"{}")
   const template=await readSmsEventTemplate(env.DB,ids[kind])
   if (!template?.enabled||!await live(env)) return
@@ -105,8 +100,8 @@ export async function submit(env:NoticeEnv,tenant:string,kind:Automatic,identity
   if (!/^(?:88)?01[3-9]\d{8}$/.test(to)) throw Error("Invalid contact")
   const body=render(env,template,row)
   if (!row.phone||!await claim(row.phone)) return
-  const result=await sendSmsViaVault({db:env.DB,tenantId:tenant,rootSecret:env.SMS_VAULT_ROOT_KEY,
-    approvedEndpoints,deploymentLiveSetting:env.SMS_VAULT_LIVE_ENABLED},providers[0],to,body,identity)
+  const result=await submitSmsRoutes({db:env.DB,tenantId:tenant,rootSecret:env.SMS_VAULT_ROOT_KEY,
+    approvedEndpoints,deploymentLiveSetting:env.SMS_VAULT_LIVE_ENABLED},providers,to,body,identity)
   if (!result.success) {
     const reason=result.skipped?"suppressed":smsFailure(result.error)
     await env.DB.prepare("INSERT INTO system_logs(level,category,message,entity_type) VALUES('warning',?,?,?)")

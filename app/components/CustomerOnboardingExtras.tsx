@@ -305,10 +305,10 @@ export default function CustomerOnboardingExtras({phoneField="phone",compact=fal
           const form = document.querySelector<HTMLFormElement>('form[enctype="multipart/form-data"]');
           if (form) downloadSummary(form, "print");
         }} style={{ padding: "9px 12px", border: "1px solid #21465e", borderRadius: 8, background: "#fff", color: "#21465e", fontWeight: 700 }}>Print / Save Summary as PDF</button>
-        <button type="button" onClick={() => {
+        {!compact && <button type="button" onClick={() => {
           const form = document.querySelector<HTMLFormElement>('form[enctype="multipart/form-data"]');
           if (form) downloadSummary(form, "json");
-        }} style={{ padding: "9px 12px", border: "1px solid #cbd5e1", borderRadius: 8, background: "#fff", color: "#334155", fontWeight: 700 }}>Download safe JSON summary</button>
+        }} style={{ padding: "9px 12px", border: "1px solid #cbd5e1", borderRadius: 8, background: "#fff", color: "#334155", fontWeight: 700 }}>Download safe JSON summary</button>}
       </div>
       <small style={{ color: "#64748b", lineHeight: 1.5 }}>Summary export excludes passwords, document numbers, images and signatures. Payment confirmation and router provisioning continue through the ERP’s existing server-side flows.</small>
     </div>

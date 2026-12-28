@@ -8,12 +8,15 @@ function evaluate(source,name){const mod=new Module(path.resolve(name));mod.file
 const built=await build({stdin:{contents:'export {default as CollectorHosts,collectorEvidenceRows,collectorView,CollectorDiskForm} from "./app/components/CollectorHosts"; export {default as NetworkConfigBackups} from "./app/components/NetworkConfigBackups"; export {default as CollectorHostAlerts} from "./app/components/CollectorHostAlerts"; export {default as NetworkBackupSchedules} from "./app/components/NetworkBackupSchedules";',loader:"tsx",resolveDir:process.cwd()},bundle:true,write:false,platform:"node",format:"cjs",packages:"external",jsx:"automatic",loader:{".css":"empty"},plugins:[{name:"ui-fixture",setup(b){b.onResolve({filter:/\/use-ui-language$|\/CollectorAutomation$/},a=>({path:a.path,namespace:"fixture"}));b.onLoad({filter:/.*/,namespace:"fixture"},a=>({contents:a.path.endsWith("CollectorAutomation")?'export const useCollectorAutomation=(view,isp)=>{globalThis.__collectorAutomationScope=isp;return {data:globalThis.__collectorAutomationSsr?.[view]??null,error:"",notice:"",busy:false,save(){throw Error("SSR must not save")}}};':'export const useUiLanguage=()=>({language:"en",t:s=>s});'}))}}]});
 const ui=evaluate(built.outputFiles[0].text,"collector-ssr-fixture.cjs");
 const render=(element,search="")=>renderToStaticMarkup(React.createElement(MemoryRouter,{initialEntries:["/network/collector/ubuntu"+search]},element));
-for(const view of ["matrix","nodes","onboarding","backups","alerts","retention","inspector"]){
+for(const view of ["matrix","sync","nodes","onboarding","backups","alerts","retention","inspector"]){
  const html=render(React.createElement(ui.CollectorHosts,{canViewCatalog:true,backupUnavailable:"Network configuration backups are off.",backups:React.createElement(ui.NetworkConfigBackups,{data:{available:false,message:"Network configuration backups are off."}})}),"?isp=fixture-a&view="+view);
- assert.equal((html.match(/data-menu-key="collector-view-/g)||[]).length,7,"One complete navigation rail");
+ const rail=html.match(/<aside class="cw-rail"[^>]*>([\s\S]*?)<\/aside>/)?.[1]??"";
+ assert.deepEqual([...rail.matchAll(/data-menu-key="collector-view-([^"]+)"/g)].map(m=>m[1]),["matrix","sync","nodes","onboarding","backups","alerts","retention","inspector"],"One complete navigation rail");
+ const tabs=html.match(/<nav class="ref-collector-tabs"[^>]*>([\s\S]*?)<\/nav>/)?.[1]??"";
+ assert.deepEqual([...tabs.matchAll(/data-menu-key="collector-view-([^"]+)"/g)].map(m=>m[1]),["matrix","inspector","sync","nodes"]);
  assert.equal((html.match(/class="cw-stat cw-stat-/g)||[]).length,4,"Four evidence summaries");
  const menus=[...html.matchAll(/<a\b[^>]*data-menu-key="collector-view-[^"]+"[^>]*>/g)].map(x=>x[0].match(/href="([^"]+)"/)[1].replaceAll("&amp;","&"));
- assert.equal(menus.length,7);assert.ok(menus.every(href=>new URL(href,"https://fixture.invalid").searchParams.get("isp")==="fixture-a"),"Scope retained across sections");
+ assert.equal(menus.length,12);assert.ok(menus.every(href=>new URL(href,"https://fixture.invalid").searchParams.get("isp")==="fixture-a"),"Scope retained across sections");
  assert.ok(html.includes(`data-menu-key="collector-view-${view}" aria-current="page"`),"Active section has accessible state");
  assert.ok(!html.includes('data-menu-key="collector-master-polling"'),"Unloaded data does not authorize a master switch");
  assert.ok(!html.includes('data-device-key='),"Unloaded data does not fabricate devices");

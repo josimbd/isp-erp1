@@ -1,0 +1,103 @@
+```routeros
+{
+  :local scriptName "{{ISP_SLUG}}-erp-pppoe-sync";
+  :local expectedSerial "{{EXPECTED_SERIAL}}";
+  :local endpoint "{{ERP_BASE_URL}}/api/network-ingest/{{ROUTER_ID}}/pppoe";
+  :local token "{{AGENT_TOKEN}}";
+  :local interval "{{SYNC_INTERVAL}}";
+
+  :local currentSerial "";
+  :do { :set currentSerial [/system routerboard get serial-number] } on-error={};
+  :if (\$currentSerial = "") do={ :set currentSerial [/system license get software-id] };
+  :if (\$expectedSerial != "" && currentSerial != expectedSerial) do={
+    :error "JupiterBD Security: Router Serial/ID mismatch! Script aborted.";
+  };
+
+  :local src (":if ([:len [/system script job find where script=\"\$scriptName\"]] > 1) do={ :return }\n" . \
+    ":local ep \"\$endpoint\"\n" . \
+    ":local tk \"\$token\"\n" . \
+    ":local expSer \"\$expectedSerial\"\n" . \
+    ":local curSer \"\"\n" . \
+    ":do { :set curSer [/system routerboard get serial-number] } on-error={}\n" . \
+    ":if (\$curSer = \"\") do={ :set curSer [/system license get software-id] }\n" . \
+    ":if (\$expSer != \"\" && \$curSer != \$expSer) do={ :log error \"JupiterBD: Serial mismatch\"; :return }\n" . \
+    ":local id [:pick [/system identity get name] 0 64]\n" . \
+    ":local activeCnt [:len [/ppp active find]]\n" . \
+    ":local secretCnt [:len [/ppp secret find]]\n" . \
+    ":local d [/system clock get date]; :local t [/system clock get time]\n" . \
+    ":local payload (\"{\\\"event_type\\\":\\\"pppoe_sync\\\",\\\"identity\\\":\\\"\" . \$id . \"\\\",\\\"serial\\\":\\\"\" . \$curSer . \"\\\",\\\"timestamp\\\":\\\"\" . \$d . \"T\" . \$t . \"\\\",\\\"active\\\":\" . \$activeCnt . \",\\\"total\\\":\" . \$secretCnt . \"}\")\n" . \
+    ":do {\n" . \
+    "  :local res [/tool fetch url=\$ep mode=https http-method=post http-header-field=(\"Authorization: Bearer \" . \$tk . \",Content-Type: application/json\") http-data=\$payload check-certificate=yes output=user as-value]\n" . \
+    "  :local parsed [:deserialize from=json value=(\$res->\"data\") options=json.no-string-conversion]\n" . \
+    "  :if ((\$parsed->\"backup_now\") = true) do={\n" . \
+    "    :local bkpFile \"jos-auto-bkp.rsc\"\n" . \
+    "    :do { /file remove \$bkpFile } on-error={}\n" . \
+    "    /export compact file=\$bkpFile\n" . \
+    "    :delay 2s\n" . \
+    "    /tool fetch url=(\$ep . \"/backup\") mode=https http-method=post upload=yes src-path=\$bkpFile http-header-field=(\"Authorization: Bearer \" . \$tk . \",X-Router-Serial: \" . \$curSer) check-certificate=yes output=none\n" . \
+    "    :do { /file remove \$bkpFile } on-error={}\n" . \
+    "  }\n" . \
+    "} on-error={ :log warning \"JupiterBD PPPoE sync retry pending\" }\n");
+
+  :if ([:len [/system script find where name=\$scriptName]] > 0) do={
+    /system script set [find where name=\(scriptName] source=\)src policy=read,write,test
+  } else={
+    /system script add name=scriptName source=src policy=read,write,test
+  };
+  :if ([:len [/system scheduler find where name=\$scriptName]] > 0) do={
+    /system scheduler set [find where name=\(scriptName] interval=\)interval on-event="/system script run \$scriptName" disabled=no
+  } else={
+    /system scheduler add name=scriptName interval=interval on-event="/system script run \$scriptName" start-time=startup
+  };
+}
+```
+
+```routeros
+{
+  :local scriptName "{{ISP_SLUG}}-erp-monitor-readonly";
+  :local expectedSerial "{{EXPECTED_SERIAL}}";
+  :local endpoint "{{ERP_BASE_URL}}/api/network-ingest/{{ROUTER_ID}}";
+  :local token "{{AGENT_TOKEN}}";
+  :local interval "{{MONITOR_INTERVAL}}";
+
+  :local currentSerial "";
+  :do { :set currentSerial [/system routerboard get serial-number] } on-error={};
+  :if (\$currentSerial = "") do={ :set currentSerial [/system license get software-id] };
+  :if (\$expectedSerial != "" && currentSerial != expectedSerial) do={
+    :error "JupiterBD Security: Router Serial/ID mismatch! Script aborted.";
+  };
+
+  :local src (":if ([:len [/system script job find where script=\"\$scriptName\"]] > 1) do={ :return }\n" . \
+    ":local ep \"\$endpoint\"\n" . \
+    ":local tk \"\$token\"\n" . \
+    ":local expSer \"\$expectedSerial\"\n" . \
+    ":local curSer \"\"\n" . \
+    ":do { :set curSer [/system routerboard get serial-number] } on-error={}\n" . \
+    ":if (\$curSer = \"\") do={ :set curSer [/system license get software-id] }\n" . \
+    ":if (\$expSer != \"\" && \$curSer != \$expSer) do={ :return }\n" . \
+    ":local d [/system clock get date]; :local t [/system clock get time]\n" . \
+    ":local id [:pick [/system identity get name] 0 64]\n" . \
+    ":local board \"unknown\"\n" . \
+    ":do { :set board [/system routerboard get model] } on-error={}\n" . \
+    ":local ver [/system resource get version]\n" . \
+    ":local up [/system resource get uptime]\n" . \
+    ":local cpu [/system resource get cpu-load]\n" . \
+    ":local free [/system resource get free-memory]\n" . \
+    ":local tot [/system resource get total-memory]\n" . \
+    ":local hb (\"{\\\"event_type\\\":\\\"heartbeat\\\",\\\"serial\\\":\\\"\" . \$curSer . \"\\\",\\\"timestamp\\\":\\\"\" . \$d . \"T\" . \$t . \"\\\",\\\"identity\\\":\\\"\" . \$id . \"\\\",\\\"board_name\\\":\\\"\" . \$board . \"\\\",\\\"version\\\":\\\"\" . \$ver . \"\\\",\\\"uptime\\\":\\\"\" . \$up . \"\\\",\\\"cpu_load\\\":\" . \$cpu . \",\\\"free_memory\\\":\" . \$free . \",\\\"total_memory\\\":\" . \$tot . \"}\")\n" . \
+    ":do {\n" . \
+    "  /tool fetch url=\$ep mode=https http-method=post http-header-field=(\"Authorization: Bearer \" . \$tk . \",Content-Type: application/json\") http-data=\$hb check-certificate=yes output=none\n" . \
+    "} on-error={ :log warning \"JupiterBD monitor heartbeat retry pending\" }\n");
+
+  :if ([:len [/system script find where name=\$scriptName]] > 0) do={
+    /system script set [find where name=\(scriptName] source=\)src policy=read,test
+  } else={
+    /system script add name=scriptName source=src policy=read,test
+  };
+  :if ([:len [/system scheduler find where name=\$scriptName]] > 0) do={
+    /system scheduler set [find where name=\(scriptName] interval=\)interval on-event="/system script run \$scriptName" disabled=no
+  } else={
+    /system scheduler add name=scriptName interval=interval on-event="/system script run \$scriptName" start-time=startup
+  };
+}
+```

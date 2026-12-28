@@ -1,3 +1,4 @@
+import {moduleAccess} from "../lib/module-access.server";
 import {platformSettingsOwner,settingsAreaAccess,tenantSettingsAdmin} from "../lib/master-settings-access.server";
 import {settingsTabAccess} from "../lib/payment-settings-access.server";
 import {invoiceBrandPermission} from "../lib/invoice-presentation";
@@ -13,7 +14,9 @@ import { useEffect, useState } from "react";
 import { UnifiedSearchBar } from "../components/UnifiedSearchBar";
 import { getStaffSession, hasPermission, type AuthEnv } from "../lib/auth.server";
 import type { LoaderFunctionArgs } from "react-router";
-import { useLoaderData, useLocation, useNavigate } from "react-router";
+import { useLoaderData, useLocation, useNavigate, useNavigation } from "react-router";
+import { LoadingSubmitButton, useSubmissionGuard } from "../components/LoadingSubmitButton";
+import { matchesSubmission } from "../lib/ui-loading";
 import { MasterPanelLink as Link, settingsPath, useMasterDirectory, useSettingsMenu, useIspRolesLabel } from "../components/SettingsWorkspaceNav";
 
 export async function action({context,request}:ActionFunctionArgs){
@@ -39,6 +42,7 @@ export async function loader({context,request}:LoaderFunctionArgs) {
   });
   if(!session) throw new Response("Staff login required",{status:401});
   const admin=session.role==="admin"||session.role==="super_admin"||session.permissions.includes("*");
+  const access=await moduleAccess(env);
   const tabs=await settingsTabAccess(context.cloudflare.env,session);
   const platform=await platformSettingsOwner(env,session);
   const studio=platform||await settingsAreaAccess(env,session,"ui_studio");
@@ -47,43 +51,47 @@ export async function loader({context,request}:LoaderFunctionArgs) {
       if (/no such (table|view): (enterprise_staff_scopes|staff_direct_pop_scopes|staff_branch_scopes)/i.test(String(error))) return "unavailable";
       throw new Response("Settings temporarily unavailable",{status:503,headers:{"Retry-After":"10"}});
     });
-  const head=scope==="global" && await canManageFeatures(context.cloudflare.env,session);
+  const head=scope==="global" && await tenantSettingsAdmin(env,session) && await canManageFeatures(context.cloudflare.env,session);
   const showLicenses=head && session.role==="super_admin" && await canManageLicenses(env,request,session).catch(()=>false);
-  const showInventorySetup=head&&await tenantSettingsAdmin(env,session)&&await inventorySetupAccess(env)
+  const showInventorySetup=access.has("inventory")&&head&&await tenantSettingsAdmin(env,session)&&await inventorySetupAccess(env)
     .then(tenant=>readInventorySetup(env.DB,tenant)).then(setup=>setup!==undefined).catch(()=>false);
   const [exportSettings,locationRequired]=head?await Promise.all([exportPolicy(env),loginLocationRequired(env)]):[null,null];
   const exportAlerts=exportSettings?.tenant?(await (context.cloudflare.env as AuthEnv).DB.prepare("SELECT actor_staff_id,created_at FROM erp_audit_logs WHERE action='export.owner_alert' AND entity_id=? ORDER BY id DESC LIMIT 10").bind(exportSettings.tenant).all<{actor_staff_id:number;created_at:string}>()).results:[];
+  const securityAlerts=platform?(await env.DB.prepare("SELECT count(*) n FROM platform_security_audit WHERE tenant_id=? AND enabled=1 AND last_alert_ms>0").bind("owner_standalone").first<{n:number}>().catch(()=>null))?.n??0:0;
   return {
-    canManageLicenses:showLicenses,showInventorySetup,loginLocationRequired:locationRequired,exportSettings,exportAlerts,canManageLists:hasPermission(session,"settings.list_layout.manage"),
+    securityAlerts,canManageLicenses:showLicenses,showInventorySetup,loginLocationRequired:locationRequired,exportSettings,exportAlerts,canManageLists:hasPermission(session,"settings.list_layout.manage"),
     enterprise:head?(await enterpriseFeatures(context.cloudflare.env)).filter(f=>!f.locked&&(platform||f.enabled)):[],
     canUseTurbo:["customers.view","customers.update","network.mikrotik.manage"].every(p=>hasPermission(session,p))&&await featureEnabled(context.cloudflare.env,"night_boost"),
     canUseRetention:hasPermission(session,"customers.retention.manage")&&await featureEnabled(context.cloudflare.env,"churn_optical"),
-    canPostJournal:hasPermission(session,"finance.journal.manage")&&scope==="global",
-    canSetShifts:["admin","super_admin"].includes(session.role)&&hasPermission(session,"hrm.devices.manage")&&scope==="global",
-    canUseField:hasPermission(session,"field.dispatch.manage")||hasPermission(session,"field.dispatch.work"),
-    canConfigureWallets:(["admin","super_admin"].includes(session.role)&&hasPermission(session,"payments.settlement.settings"))||
-      (hasPermission(session,"payments.branch_ledger.view")&&scope==="scoped"),
+    canPostJournal:access.has("accounting")&&(hasPermission(session,"finance.journal.manage")&&scope==="global"),
+    canSetShifts:access.has("hrm")&&(["admin","super_admin"].includes(session.role)&&hasPermission(session,"hrm.devices.manage")&&scope==="global"),
+    canUseField:access.has("support")&&(hasPermission(session,"field.dispatch.manage")||hasPermission(session,"field.dispatch.work")),
+    canConfigureWallets:access.pathAllowed("/finance/reseller-wallets")&&((["admin","super_admin"].includes(session.role)&&hasPermission(session,"payments.settlement.settings"))||
+      (hasPermission(session,"payments.branch_ledger.view")&&scope==="scoped")),
     canConfigureUpstream:["admin","super_admin"].includes(session.role)&&hasPermission(session,"network.nms.devices.manage")&&scope==="global",
     canConfigureConnectors:session.role==="admin"||session.role==="super_admin",
     sections:[
       {title:"General & Tenant Setup",description:"Core installation settings and ISP identity.",to:"/modules/settings",show:admin||hasPermission(session,"settings.manage")||hasPermission(session,"settings.view")},
-      {title:"My ISP & Roles",description:"Staff, roles and granular module permissions.",to:"/staff-permissions",show:tabs.roles},
+      {title:"My ISP & Roles",description:"Staff, roles and granular module permissions.",to:"/staff-permissions",show:tabs.roles&&head},
       {title:"Appearance & Display",description:"Brand, navigation visibility, icons, dashboard cards and theme.",to:"/settings/customizer",show:studio&&hasPermission(session,"ui.customize")},
       {title:"Billing & Documents",description:"Invoice branding and billing grace-period settings.",to:"/settings/invoice-brand",show:hasPermission(session,invoiceBrandPermission)},
+      {title:"AI & System Rules",description:"Private owner-only constitution",to:"/settings/ai-constitution",show:platform},
+      {title:"Platform Security Audit Monitor",description:"Read-only GitHub and Cloudflare security metadata.",to:"/settings/security-audit-monitor",show:platform},
       {title:"Storage & Compliance",description:"Backup, storage governance and BTRC collection settings.",to:"/storage-governance",show:platform&&(tabs.roles||hasPermission(session,"backup.view"))},
-    ]
+    ].filter(item=>access.pathAllowed(item.to))
   };
 }
 function LoginLocationSetting({required}:{required:boolean}){
   const {language}=useUiLanguage();
   const bn=language==="bn";
   const fetcher=useFetcher<{saved:boolean;required?:boolean;status?:number}>();
+  const guardSubmit=useSubmissionGuard();
   const [enabled,setEnabled]=useState(required);
   useEffect(()=>setEnabled(required),[required]);
   const busy=fetcher.state!=="idle",changed=enabled!==required;
   const label=bn?"লগইনের জন্য লোকেশন বাধ্যতামূলক":"Require location at login";
   const result=fetcher.data;
-  return <fetcher.Form className="login-location-setting" data-section-key="login-location" method="post" id="login-location">
+  return <fetcher.Form className="login-location-setting" data-section-key="login-location" method="post" id="login-location" onSubmit={event=>guardSubmit(event,busy)}>
     <input type="hidden" name="intent" value="login-location"/>
     <input type="hidden" name="expected" value={required?"on":"off"}/>
     <input type="hidden" name="mode" value={enabled?"on":"off"}/>
@@ -96,7 +104,7 @@ function LoginLocationSetting({required}:{required:boolean}){
     <div className="login-location-actions">
       <button type="button" role="switch" aria-checked={enabled} aria-label={label} aria-describedby="login-location-help"
         disabled={busy} onClick={()=>setEnabled(v=>!v)}>{enabled?"ON":"OFF"}</button>
-      <button type="submit" disabled={busy||!changed}>{busy?(bn?"সেভ হচ্ছে…":"Saving…"):(bn?"সেভ করুন":"Save")}</button>
+      <LoadingSubmitButton type="submit" pending={busy} disabled={!changed}>{bn?"সেভ করুন":"Save"}</LoadingSubmitButton>
     </div>
     {!busy&&result?.saved===false?<p role="alert">{result.status===409
       ?(bn?"সেটিং বদলেছে। পেজ রিফ্রেশ করে আবার চেষ্টা করুন।":"Settings changed. Reload the page and try again.")
@@ -110,6 +118,9 @@ export default function MasterSettings(){
   const rolesLabel = useIspRolesLabel();
   const {t,language} = useUiLanguage(),bn=language==="bn";
   const {pathname,hash}=useLocation(),navigate=useNavigate();
+  const navigation=useNavigation(),guardSubmit=useSubmissionGuard();
+  const exportPending=matchesSubmission(navigation,pathname,["intent","export-policy"]);
+  const enterprisePending=(feature:string)=>matchesSubmission(navigation,pathname,["feature",feature]);
   const master=pathname.replace(/\/$/,"")==="/settings/master";
   useEffect(()=>{
     // Keep previously shared bookmarks on the same login setting after the split.
@@ -136,15 +147,16 @@ export default function MasterSettings(){
       {data.canManageLicenses&&menuVisible("/settings/software-subscription")&&<Link to="/settings/software-subscription#license-manager">{bn?"লাইসেন্স ম্যানেজার":"License Manager"}</Link>}
     </nav>}
     {master&&<div className="master-settings-controls">
+    {data.securityAlerts>0&&menuVisible("/settings/security-audit-monitor")&&<p role="alert"><Link to="/settings/security-audit-monitor">{bn?"প্ল্যাটফর্ম নিরাপত্তা সতর্কতা":"Platform security alerts"} ({data.securityAlerts})</Link></p>}
     {data.showInventorySetup&&<Link to="/settings/enterprise-control" className="master-settings-card" data-menu-key="enterprise-control">{t("Enterprise Control & Setup")}</Link>}
     {typeof data.loginLocationRequired==="boolean"&&<LoginLocationSetting required={data.loginLocationRequired}/>}
-    {data.exportSettings&&<details id="report-export-controls"><summary>Report export controls</summary><Form method="post"><input type="hidden" name="intent" value="export-policy"/>
+    {data.exportSettings&&<details id="report-export-controls"><summary>Report export controls</summary><Form method="post" onSubmit={event=>guardSubmit(event,exportPending)}><input type="hidden" name="intent" value="export-policy"/>
     <label>Mass export lock <select name="mode" defaultValue={data.exportSettings.locked?"on":"off"}><option value="off">OFF</option><option value="on">ON</option></select></label>
-    <p>When enabled, staff need the bulk export permission for report and finance journal CSV downloads.</p><button>Save</button></Form>
+    <p>When enabled, staff need the bulk export permission for report and finance journal CSV downloads.</p><LoadingSubmitButton pending={exportPending}>Save</LoadingSubmitButton></Form>
     {data.exportAlerts.length>0&&<ul aria-label="Owner alerts">{data.exportAlerts.map((r,i)=><li key={i}>{r.created_at} · Blocked export by staff {r.actor_staff_id}</li>)}</ul>}</details>}
     {data.enterprise.length>0&&<details><summary>Enterprise features / এন্টারপ্রাইজ ফিচার</summary>
-      {data.enterprise.map(f=><Form key={f.id+String(f.enabled)} method="post"><input type="hidden" name="feature" value={f.id}/>
-       <label>{f.label} · {f.enabled?"ON":"OFF"} <select name="mode" defaultValue="inherit"><option value="inherit">Use ISP default</option><option value="on">ON</option><option value="off">OFF</option></select></label> <button>Save</button></Form>)}</details>}
+      {data.enterprise.map(f=><Form key={f.id+String(f.enabled)} method="post" onSubmit={event=>guardSubmit(event,enterprisePending(f.id))}><input type="hidden" name="feature" value={f.id}/>
+       <label>{f.label} · {f.enabled?"ON":"OFF"} <select name="mode" defaultValue="inherit"><option value="inherit">Use ISP default</option><option value="on">ON</option><option value="off">OFF</option></select></label> <LoadingSubmitButton pending={enterprisePending(f.id)}>Save</LoadingSubmitButton></Form>)}</details>}
     </div>}
     {!index&&<div className="master-settings-shortcuts">
     {data.canManageLists && showShortcut("/settings/list-layout/clients") && <Link to="/settings/list-layout/clients" data-menu-key={token("/settings/list-layout/clients")?.key}>{t("Client List Settings")}</Link>}

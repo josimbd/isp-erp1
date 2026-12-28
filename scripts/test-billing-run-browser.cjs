@@ -9,13 +9,17 @@ async function run() {
       import { createMemoryRouter, RouterProvider } from "react-router";
       import BillingRunPage from "./app/routes/billing-run";
 
-      const settings = { enabled: 1, fixed_billing_day: 31, invoice_due_day: 10, notify_sms: 0, notify_email: 0 };
+      const settings = { enabled: 1, fixed_billing_day: 31, invoice_due_day: 10, notify_sms: 0, notify_email: 0, revision: "fixture-schedule-1" };
       window.loads = 0;
       window.submissions = [];
       async function receive({ request }) {
         const body = await request.json();
         window.submissions.push(body);
-        if (body.enabled !== undefined) settings.notify_email = Number(body.notify_email);
+        if (body.enabled !== undefined) {
+          if(body.expected_revision!==settings.revision)return {success:false,error:"Stale settings"};
+          settings.notify_email = Number(body.notify_email);
+          settings.revision = "fixture-schedule-2";
+        }
         return { success: true, message: "Invoices generated", created: 1 };
       }
       const router = createMemoryRouter([
@@ -36,7 +40,7 @@ async function run() {
       build.onLoad({ filter: /.*/, namespace: "server-fixture" }, () => ({ contents: "module.exports={}" }));
     } }],
   });
-  const browser = await chromium.launch();
+  const browser = await chromium.launch({executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE||undefined,args:["--no-sandbox","--disable-dev-shm-usage"]});
   try {
     const page = await browser.newPage();
     page.on("dialog", dialog => dialog.accept());
@@ -63,7 +67,8 @@ async function run() {
     await page.getByRole("status").filter({ hasText: "Automatic billing schedule saved" }).waitFor();
     assert.equal(await page.evaluate(() => window.loads), 3);
     assert.deepEqual(await page.evaluate(() => window.submissions.map(v => [v.notify_sms, v.notify_email])), [[true,false],[false,true]]);
-    console.log("PASS billing issue date, separate manual and scheduled notifications, one preview refresh per save.");
+    assert.equal(await page.evaluate(()=>window.submissions[1].expected_revision),"fixture-schedule-1");
+    console.log("PASS billing issue date, separate manual and scheduled notifications, one preview refresh per save, schedule revision preserved.");
   } finally { await browser.close(); }
 }
 run().catch(error => { console.error(error); process.exitCode = 1; });

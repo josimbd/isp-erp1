@@ -114,14 +114,14 @@ print("PASS: MikroTik Server Add HTTPS router UI, existing API, safe duplicate h
 # Safe-router archive UI: never delete any router, customer package mapping or telemetry credential.
 page=(ROOT / "app" / "routes" / "module-placeholder.tsx").read_text(encoding="utf-8")
 workspace=(ROOT / 'app/components/MikrotikWorkspace.tsx').read_text(encoding='utf-8')
-assert 'Archive router' in page and 'Restore router' in page
+assert 'Set router Inactive' in page and 'Activate router' in page
 assert 'changeRouterArchive' in page
-assert 'value={r.is_active?"archive":"restore"}' in page
+assert 'value={r.is_active?"deactivate":"activate"}' in page
 assert 'value="delete"' not in page
-assert 'Remove (Archive)' in panel and 'Restore' in panel
+assert 'Set Inactive' in panel and 'Activate HTTPS router' in panel
 assert 'changeHttpsArchive' in panel
 assert 'operation:op,router_id:id' in panel
-assert 't.is_active?"archive":"restore"' in panel
+assert 'registration.is_active?"archive":"restore"' in panel
 assert 'row.mikrotik_router_id!=null||row.last_seen_at||token||agent' in worker
 assert 'customer packages, network devices or HTTPS telemetry' in worker
 assert '"UPDATE packages SET mikrotik_router_id=NULL' not in worker
@@ -129,8 +129,11 @@ assert '"DELETE FROM erp_mikrotik_routers WHERE id=?' not in worker
 assert 'if(op==="delete")return Response.json({success:false' in worker
 assert 'mikrotik.https_router.archived' in worker and 'mikrotik.https_router.restored' in worker
 assert 'mikrotik.router.archived' in worker and 'mikrotik.router.restored' in worker
+assert 'mikrotik.router.deactivated' in worker and 'mikrotik.router.activated' in worker
+assert 'WHERE id=? AND is_active=? AND branch_id IS ? AND pop_id IS ?' in worker
+assert 'if(op==="archive")' in worker
 registrations=(ROOT / 'app/lib/mikrotik-telemetry-registrations.server.ts').read_text(encoding='utf-8')
-assert 'listTelemetryRegistrations(db, session.role)' in agent and 'ORDER BY r.is_active DESC,r.name' in registrations
+assert 'listTelemetryRegistrations(db, session.role)' in agent and 'ORDER BY is_active DESC,r.name,r.id' in registrations
 print("PASS: API-SSL and HTTPS router reversible Remove/Restore, connected-router guards, no destructive delete or token rotation")
 
 
@@ -165,7 +168,7 @@ assert 'if(op==="hide-list"||op==="show-list")' in handler
 assert "erp_mikrotik_router_visibility" in handler
 assert "mikrotik.router.metadata_edited" in handler
 assert "mikrotik.router.hidden_from_list" in handler
-assert 'UPDATE erp_mikrotik_routers SET is_active=?' in handler  # Used for actual archive only.
+assert 'UPDATE erp_mikrotik_routers SET is_active=?' in handler  # Only the explicit router lifecycle may change activity.
 assert "Connected Router is protected" in handler
 assert "DELETE FROM erp_mikrotik_routers" not in handler
 assert 'value="hidden"' in page and 'r.ui_hidden?' in page
@@ -176,9 +179,9 @@ assert 'r.telemetry_last_seen_at' in workspace and 'r.telemetry_online' in works
 assert 'onSubmit={saveMetadata}' in page
 assert 'Hide from inventory' in page and 'Show in inventory' in page
 assert 'setTimeout(update,settings.policy.interval*1000)' in workspace
-assert 'CASE WHEN COALESCE(c.last_seen_at,r.last_seen_at)' in registrations
+assert 'CASE WHEN r.is_active=1 AND (r.mikrotik_router_id IS NULL OR m.is_active=1) AND COALESCE(c.last_seen_at,r.last_seen_at)' in registrations
 assert 'telemetry_online' in panel and 'Last HTTPS:' in panel
-assert 'onSubmit={renameHttpsRouter}' in panel and 'Archived (' in panel
+assert 'onSubmit={renameHttpsRouter}' in panel and 't("Inactive")' in panel
 
 # HTTPS archive was accidentally placed in the credential issuance endpoint earlier;
 # only the routers endpoint may archive/rename registrations.

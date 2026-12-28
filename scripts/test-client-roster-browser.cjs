@@ -106,7 +106,7 @@ async function metrics(page) {
       billingStatusCount: table.querySelectorAll('.billing-status-button').length,
       rowActionIds: rows[0]?[...rows[0].querySelectorAll('[data-roster-action]')].map(element=>element.dataset.rosterAction):[],
       legacyReceiveCount: table.querySelectorAll('.bill-receive-button').length,
-      mobileHeader: (()=>{const header=document.querySelector('.j-topbar'),brand=document.querySelector('.ref-mobile-title');const box=header.getBoundingClientRect();
+      mobileHeader: (()=>{const header=document.querySelector('.j-topbar'),brand=document.querySelector('.j-topbar .j-brand');const box=header.getBoundingClientRect();
         const shape=selector=>{const r=header.querySelector(selector).getBoundingClientRect();return {top:r.top,bottom:r.bottom,height:r.height};};
         return{height:Math.round(box.height),action:shape('.j-top-actions'),toggle:shape('.j-menu-toggle'),search:shape('[data-global-search]'),button:shape('.erp-search-button'),brand:brand?.textContent,brandWidth:brand?.clientWidth,brandScrollWidth:brand?.scrollWidth,brandVisible:brand?visible(brand):false};})(),
       duplicateMobileLists: document.querySelectorAll('.customer-mobile-list,.bl-mobile-list').length,
@@ -194,6 +194,16 @@ async function checkSavedSwitch(browser,origin){
           box.left>=cell.left-1&&box.right<=cell.right+1,document.documentElement.scrollWidth<=innerWidth+1];
       });
       assert.deepEqual(result,[...(size==='small'?[44,20,14,9]:[96,40,34,14]),'rgb(142, 40, 77)','rgb(255, 223, 238)',1,true,true,true],label);
+      if(name==='customers'&&width<500){
+        const alignment=await track.evaluate(el=>{
+          const row=el.closest('tr'),portrait=row.querySelector('.roster-avatar'),status=row.querySelector('.connection-status-line'),select=row.querySelector('.roster-select input');
+          const box=node=>node?.getBoundingClientRect(),center=r=>(r.left+r.right)/2;
+          const a=box(portrait),b=box(el),c=box(status),d=box(select);
+          return {portrait:[a.width,a.height],switchOffset:Math.abs(center(a)-center(b)),statusOffset:c?.width?Math.abs(center(a)-center(c)):0,checkboxClear:!d?.width||d.left>=a.right-1};
+        });
+        assert.deepEqual(alignment.portrait,[60,60],label+' retains the larger Client List portrait');
+        assert.ok(alignment.switchOffset<=1&&alignment.statusOffset<=1&&alignment.checkboxClear,label+' portrait, saved switch and status alignment: '+JSON.stringify(alignment));
+      }
     }
     console.log('PASS saved custom switch design and unbroken OFF label in all three lists');
   }finally{await page.close()}
@@ -258,6 +268,32 @@ async function checkPendingEntries(browser,origin){
       page.once('dialog',d=>d.dismiss());
       await sync.click();
       assert.deepEqual(await requests(),[],label+' cancellation does not sync');
+      if(name==='customers'){
+        // Exercise the actual React button with both HTML gateway errors and
+        // malformed JSON, rather than the usual successful mock response.
+        await page.evaluate(()=>{
+          const original=window.fetch;
+          window.fetch=async(url,options)=>{
+            if(String(url)==='/api/mikrotik/sync-selected-clients'&&window.__syncErrorBody){
+              const type=window.__syncErrorBody;window.__syncErrorBody=null;
+              return new Response(type==='html'?'<!DOCTYPE html><html>Fixture gateway error</html>':'{invalid', {status:503,headers:{'Content-Type':type==='html'?'text/html':'application/json'}});
+            }
+            return original(url,options);
+          };
+        });
+        for(const type of ['html','json']){
+          await page.evaluate(type=>window.__syncErrorBody=type,type);
+          const alerts=[],respond=d=>{if(d.type()==='alert')alerts.push(d.message());return d.accept();};
+          page.on('dialog',respond);
+          await sync.click();
+          await page.waitForFunction(()=>!document.querySelector('[data-selected-sync][aria-busy=true]'));
+          page.off('dialog',respond);
+          assert.equal(alerts.length,1,label+' displays one handled API failure');
+          assert.match(alerts[0],language==='bn'?/আবার চেষ্টা করার আগে তালিকা রিফ্রেশ করুন/:/Refresh the list before retrying/);
+          assert.doesNotMatch(alerts[0],/Unexpected token|DOCTYPE|Fixture gateway/);
+          assert.deepEqual(await requests(),[],label+' no automatic retry after an uncertain failure');
+        }
+      }
       const accept=d=>d.accept();
       page.on('dialog',accept);
       await sync.click();
@@ -592,8 +628,8 @@ async function checkSavedCollection(page,name,label){
   assert.equal(await dialog.locator('[data-collection-invoice-month]').inputValue(),'2026-11','Paid starts with the true invoice month');
   assert.equal(await dialog.locator('[data-collection-amount]').inputValue(),'','A paid invoice does not prefill a fabricated amount');
   await dialog.locator('[data-collection-amount]').fill('125');
-  assert.equal(await dialog.locator('[data-allocation="applied"]').innerText(),'৳0');
-  assert.equal(await dialog.locator('[data-allocation="advance"]').innerText(),'৳125');
+  assert.equal(await dialog.locator('[data-allocation="applied"]').innerText(),'৳ 0');
+  assert.equal(await dialog.locator('[data-allocation="advance"]').innerText(),'৳ 125');
   await assertReceiveBrand(dialog,label);
   const note=dialog.locator('.quick-collect-note textarea');
   assert.equal(await note.getAttribute('required'),'','Paid Advance requires a reason');
@@ -667,33 +703,35 @@ async function checkSavedCollection(page,name,label){
     assert.deepEqual(requestReview.unexpected,[],'Month selection triggers no unexpected write or unscoped/denied read');
     assert.equal(page.url(),collectionPageUrl,'Changing the collection month stays on the current roster page');
     assert.equal(await dialog.locator('[data-collection-amount]').inputValue(),'400.00');
-    assert.equal(await dialog.locator('[data-allocation="due"]').innerText(),'৳0');
+    assert.equal(await dialog.locator('[data-allocation="due"]').innerText(),'৳ 0');
     assert.equal(await dialog.locator('select[data-collection-invoice]').count(),0);await dialog.locator('.quick-collect-close').click();
   }
 }
 async function paletteMetrics(page) {
   return page.evaluate(()=>{const shell=document.querySelector('.j-shell'),active=document.querySelector('.j-sidebar a[aria-current="page"]');return{reference:shell.dataset.listReference||null,header:getComputedStyle(document.querySelector('.j-topbar')).backgroundColor,headerImage:getComputedStyle(document.querySelector('.j-topbar')).backgroundImage,canvas:getComputedStyle(document.querySelector('.j-content')).backgroundColor,action:getComputedStyle(shell).getPropertyValue('--jos-action').trim(),active:active?{text:active.textContent,color:getComputedStyle(active).color,background:getComputedStyle(active).backgroundImage==='none'?getComputedStyle(active).backgroundColor:getComputedStyle(active).backgroundImage}:null};});
 }
-// Resolve independently specified #1069 palette colours using Chromium CSS serialization.
+// Check the brand colors independently from the page CSS.
 async function expectedDefaultPalette(page,theme){
  return page.evaluate(theme=>{
-  const probe=document.createElement("span");probe.hidden=true;document.body.append(probe);
-  const normalize=value=>{probe.style.backgroundColor=value;return getComputedStyle(probe).backgroundColor;};
-  const rail=`color-mix(in srgb,#0088CC 5%,${theme==="dark"?"#17243A":"#FFFFFF"})`;
-  const result={rail:normalize(rail),active:normalize(`color-mix(in srgb,#0088CC 13%,${rail})`),ink:normalize(theme==="dark"?"#E2E8F0":"#1E293B")};
-  probe.remove();return result;
+  const probe=document.createElement("span");document.body.append(probe);
+  const blue=theme==="light"?"#006d97":"#66c1e4",plum=theme==="light"?"#8c258e":"#cc9fcd";
+  probe.style.backgroundImage=`linear-gradient(110deg,color-mix(in srgb,${blue} 12%,transparent),color-mix(in srgb,${plum} 13%,transparent))`;
+  const active=getComputedStyle(probe).backgroundImage;
+  probe.remove();
+  return {rail:theme==="light"?"rgb(239, 244, 250)":"rgb(18, 24, 39)",active,ink:theme==="light"?"rgb(140, 37, 142)":"rgb(204, 159, 205)"};
  },theme);
 }
-// Check actual solid surfaces for both themes, including a published tenant sidebar.
+// Compare rendered surfaces against the approved layout, including a published tenant sidebar.
 async function assertMatchingHeader(page,palette,expected){
   const sidebar=await page.locator('.j-sidebar').evaluate(el=>{
     const style=getComputedStyle(el);
-    return {color:style.backgroundColor,image:style.backgroundImage};
+    const pinned=matchMedia('(min-width:1101px) and (min-device-width:761px)').matches&&el.closest('.j-shell').dataset.navPlacement!=='topbar';
+    return {color:style.backgroundColor,image:style.backgroundImage,pinned};
   });
   assert.equal(sidebar.color,expected,'Sidebar uses the selected theme shade');
-  assert.equal(sidebar.image,'none','Sidebar has no gradient overlay');
-  assert.equal(palette.headerImage,'none','Header has no gradient overlay');
-  assert.equal(palette.header,sidebar.color,'Header matches sidebar exactly');
+  assert.equal(sidebar.image,"none","Frosted sidebar uses a solid glass surface");
+  assert.equal(palette.header,expected,"Header matches the navigation color");
+  assert.equal(palette.headerImage,"none","Header retains a single glass fill");
 }
 const updateCounts=page=>page.evaluate(()=>({updates:window.__fixtureUpdates.length,revalidations:window.__revalidations,invoiceReads:window.__fixtureRequests.filter(request=>request.method==='GET'&&request.url==='/api/invoices?view=profile&customer_id=1').length}));
 async function settleUpdates(page){await page.waitForFunction(()=>window.__fixtureRevalidationState==='idle');await page.evaluate(()=>new Promise(resolve=>setTimeout(resolve,120)));}
@@ -797,7 +835,7 @@ async function checkGeneratedBillsWorkflow(page,label){
   await row.locator('[data-menu-key="profile-edit-generated-bill"]').click();editor=page.locator('dialog[data-roster-dialog="bill-editor"]');
   await editor.locator('[data-menu-key="profile-bill-update-service"]').check();await editor.locator('[data-menu-key="profile-bill-amount"]').fill('775');
   await editor.locator('[data-menu-key="profile-bill-remarks"]').fill('Fixture explicitly changes future service.');
-  assert.match(await editor.innerText(),/Future monthly charge: ৳900/);assert.match(await editor.innerText(),/Router synchronization runs separately/);
+  assert.match(await editor.innerText(),/Future monthly charge: ৳ 900/);assert.match(await editor.innerText(),/Router synchronization runs separately/);
   before=await updateCounts(page);await editor.locator('button[type="submit"]').click();await editor.waitFor({state:'hidden'});await assertSingleUpdate(page,before,'package');
   patch=await page.evaluate(()=>window.__fixtureRequests.filter(request=>request.method==='PATCH'&&request.url==='/api/invoices').at(-1));
   assert.equal(patch.body.update_current_package,true);assert.equal(patch.body.expected_snapshot,'fixture-invoice-1001-1-next');assert.equal(patch.body.expected_customer_snapshot,'fixture-customer-1-1');
@@ -816,7 +854,12 @@ async function checkGeneratedBillsWorkflow(page,label){
     assert.equal(await page.evaluate(()=>window.__fixtureRequests.filter(request=>request.method==='PATCH'&&request.url==='/api/invoices').length),count+1,'No automatic invoice retry');
     await editor.locator('header button').click();await editor.waitFor({state:'hidden'});
     await panel.getByRole('button',{name:'Refresh List',exact:true}).click();
-    await page.waitForFunction(start=>window.__fixtureRequests.filter(request=>request.method==='GET'&&request.url==='/api/invoices?view=profile&customer_id=1').length>start,before.invoiceReads);await settleLayout(page);
+    await page.waitForFunction(start=>window.__fixtureRequests.filter(request=>request.method==='GET'&&request.url==='/api/invoices?view=profile&customer_id=1').length>start,before.invoiceReads);
+    // The fixture records a request before the async response has been rendered.
+    // Await the actual invoice row, not merely the start of the GET or an animation frame.
+    if(outcome==='unknown')await row.filter({hasText:/825/}).waitFor({state:'visible',timeout:5000});
+    await settleLayout(page);
+    assert.equal(await page.evaluate(()=>window.__fixtureRequests.filter(request=>request.method==='PATCH'&&request.url==='/api/invoices').length),count+1,'Refreshing the invoice must not repeat the write');
   }
   assert.match(await row.innerText(),/825/,'An explicit read resolves an unknown save without repeating the write');
   await assertMenuBounds(page,profile,'Profile with generated bills');await page.screenshot({path:path.join(output,label+'-generated-bills.png'),fullPage:false});
@@ -855,7 +898,9 @@ async function verifyClientFormParity(browser) {
   const importedStyles=new Map();
   const router={
     useLoaderData:()=>loaderData,useActionData:()=>undefined,
+    useLocation:()=>({pathname:'/customers/new',search:'',hash:'',key:'client-form-parity'}),
     useFetcher:()=>({state:'idle',data:undefined,submit(){throw Error('Unexpected submission');}}),
+    useNavigation:()=>({state:'idle',formData:undefined,location:undefined}),
     useRevalidator:()=>({state:'idle',revalidate(){throw Error('Unexpected revalidation');}}),
     Link:({to,children,...props})=>React.createElement('a',{href:to,...props},children),
     Form:({children,...props})=>React.createElement('form',props,children),
@@ -872,7 +917,7 @@ async function verifyClientFormParity(browser) {
       fileName:absolute,compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX,esModuleInterop:true}
     }).outputText;
     vm.runInNewContext(code,{exports,console,Date,URL,Response,crypto:globalThis.crypto,require(specifier){
-      if(specifier==='react'||specifier==='react/jsx-runtime')return require(specifier);
+      if(specifier==='react'||specifier==='react/jsx-runtime'||specifier==='react-dom')return require(specifier);
       if(specifier==='react-router')return router;
       if(specifier.endsWith('/use-ui-language'))return {useUiLanguage:()=>({language:'en',t:value=>value})};
       // Server-only imports are unused in this render. A submit is impossible.
@@ -893,22 +938,152 @@ async function verifyClientFormParity(browser) {
   const packages=[{id:1,name:'Fixture 20 Mbps',speed_mbps:20,price:1000,profile_name:'fixture',server_name:'Fixture router'}];
   const zones=[{id:10,name:'Fixture zone'}],subZones=[{id:20,parent_id:10,name:'Fixture sub-zone'}],boxes=[{id:30,parent_id:20,sub_zone_id:20,zone_id:10,name:'Fixture box'}];
   const publishedSections=[{key:'fixture',label:{en:'Fixture details',bn:'Fixture details'},visible:true,fields:[{key:'fixture_note',label:{en:'Fixture note',bn:'Fixture note'},source:'custom',type:'text',visible:true,required:false,width:1}]}];
-  const shared={layout,used:[],canManageFields:true,canManageLocations:true,packages,zones,subZones,boxes,configOptions:[],publishedSections};
+  const tools={day:15,individual:true,prorate:true,invoice:"Pending",sources:["OLT / 1"],splitters:["Cabinet 1"],trace:{revision:0,source_label:"",splitter_name:""}};
+  const shared={tools,layout,used:[],canManageFields:true,canManageLocations:true,canQuickConfigure:true,packages,zones,subZones,boxes,configOptions:[],publishedSections};
   loaderData={...shared,billingMonth:'2026-11',joiningDate:'2026-11-20',suggestedCode:'JBD-12345678',suggestedUsername:'pppoe-12345678',canEditMonthlyBill:true,staff:['Fixture employee']};
+  const addFixture=loaderData;
   const addHtml=renderToStaticMarkup(React.createElement(add));
+  const {defaults:clientDefaults}=load('app/lib/client-workflow.ts');
+  const presetValues={...clientDefaults,revision:2,district:'Fixture district',upazila:'Fixture thana',clientType:'Fixture residential',connectionType:'Fixture fiber',activationDate:'2028-02-29',billingMonth:'2028-03',enabled:{district:true,upazila:true,clientType:true,connectionType:true,activationDate:true,billingMonth:true}};
+  const presetConfig=[['district','Fixture district'],['upazila','Fixture thana'],['client-type','Fixture residential'],['connection-type','Fixture fiber']].map(([category,name])=>({category,name,status:'active'}));
+  loaderData={...addFixture,configOptions:presetConfig,presets:{...presetValues,next:''}};
+  const prefilledHtml=renderToStaticMarkup(React.createElement(add));
+  loaderData={...loaderData,presets:{...loaderData.presets,clean:true}};
+  const cleanPresetHtml=renderToStaticMarkup(React.createElement(add));
+  loaderData={...loaderData,presets:{...loaderData.presets,clean:false,district:'Unavailable district',enabled:{...loaderData.presets.enabled,activationDate:false}}};
+  const unavailablePresetHtml=renderToStaticMarkup(React.createElement(add));
   loaderData={...shared,entryLayout:layout,publishedValues:{fixture_note:'Existing note'},publishedRevision:'fixture',
     customer:{id:1,name:'Fixture Customer',phone:'01700000000',mobile_number:'01700000001',client_code:'FIXTURE-1',username:'fixture-1',protocol_type:'pppoe',package_id:1,monthly_bill:850,box_id:30,billing_status:'active',client_type:'Regular',status:'active',client_profile:'Home',connection_date:'2026-11-01',expire_date:'2026-12-01',billing_start_month:'2026-11',billing_day:1,assigned_to:'Fixture employee',latitude:23.81,longitude:90.41,custom_form_data:JSON.stringify({[custom.id]:'Existing cabinet'})},
     selectedZoneId:10,selectedSubZoneId:20,staff:[{id:1,name:'Fixture employee'}],routerOptions:[],hasPppoeSecret:true,canViewSensitiveDocuments:false,canViewKyc:false,kycDocuments:[],onboardingConsents:[],nidBackAvailable:false,nidBackUnavailable:false,canToggle:false,canInternet:false};
+  const editFixture=loaderData;
   const editHtml=renderToStaticMarkup(React.createElement(edit));
-  const css=[...['ui-customizer.css','jupiter-reference-ui.css','jupiter-brand.css','erp-responsive.css','client-list-shell.css'].map(name=>fs.readFileSync(path.join(repo,'app/styles',name),'utf8')),...importedStyles.values()].join('\n');
-  for(const width of [1440,390,360])for(const theme of ['light','dark']){
+  const noteLayout={...layout,fields:layout.fields.map(f=>f.id==='special_note'?{...f,hidden:false}:f)};
+  loaderData={...addFixture,layout:noteLayout};
+  const addNoteHtml=renderToStaticMarkup(React.createElement(add));
+  loaderData={...editFixture,entryLayout:noteLayout,customer:{...editFixture.customer,special_note:'Saved note'}};
+  const editNoteHtml=renderToStaticMarkup(React.createElement(edit));
+  const css=[...['theme-tokens.css','ui-customizer.css','jupiter-reference-ui.css','jupiter-brand.css','erp-responsive.css','client-list-shell.css','workspace-theme.css','client-workflow.css','client-form-reference.css'].map(name=>fs.readFileSync(path.join(repo,'app/styles',name),'utf8')),...importedStyles.values()].join('\n');
+  const presetExpected={district:'Fixture district',upazila:'Fixture thana',client_type:'Fixture residential',connection_type:'Fixture fiber',connection_date:'2028-02-29',billing_start_month:'2028-03'};
+  for(const [mode,html,width,theme] of [['prefilled',prefilledHtml,1440,'light'],['clean',cleanPresetHtml,390,'dark'],['unavailable',unavailablePresetHtml,390,'light']]){
+    const page=await browser.newPage({viewport:{width,height:960}});
+    try{
+      await page.route('**/*',route=>route.abort());
+      await page.setContent('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><style>html,body{margin:0;max-width:100%;box-sizing:border-box}*,*:before,*:after{box-sizing:border-box}'+css+'</style><div class="j-shell appearance-shell" data-jupiter-brand="default" data-workspace-surface="default" data-theme="'+theme+'">'+html+'</div>');
+      for(const [name,value] of Object.entries(presetExpected)){
+        const field=page.locator('[name="'+name+'"]');
+        assert.equal(await field.count(),1);
+        const expected=mode==='clean'?'':mode==='unavailable'&&name==='district'?'':mode==='unavailable'&&name==='connection_date'?'2026-11-20':value;
+        assert.equal(await field.inputValue(),expected,'Preset '+name+' '+mode);
+        if(mode==='clean')assert.equal(await page.getByRole('button',{name:value,exact:true}).count(),1,'Suggestion chip '+name);
+      }
+      assert.ok((await page.evaluate(()=>document.documentElement.scrollWidth))<=width+1);
+      await page.screenshot({path:path.join(output,'client-presets-'+mode+'-'+width+'-'+theme+'.png'),fullPage:true});
+    }finally{await page.close();}
+  }
+  console.log('PASS actual rendered client presets: active prefill, clean chips, stale choice and disabled field fallback');
+  // The existing standard note is rendered once on the reference staff row
+  // only if visible; the hidden-note fixture below still proves OFF is hidden.
+  for(const [mode,html] of [['add',addNoteHtml],['edit',editNoteHtml]]){
+    const page=await browser.newPage({viewport:{width:1440,height:960}});
+    try{
+      await page.route('**/*',route=>route.abort());
+      await page.setContent('<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;max-width:100%;box-sizing:border-box}*,*:before,*:after{box-sizing:border-box}'+css+'</style></head><body><div class="j-shell appearance-shell" data-jupiter-brand="default" data-workspace-surface="default" data-theme="light">'+html+'</div></body></html>');
+      const note=page.locator('[name=special_note]');
+      assert.equal(await note.count(),1,'Visible note is not duplicated');
+      assert.equal(await note.evaluate(el=>el.closest('[data-form-part]').dataset.formPart),'service');
+      const row=await page.locator('.client-service-staff-row:has([name=special_note])').evaluate(grid=>['reference_by','connected_by','assigned_to','affiliate_id','special_note'].map(name=>Math.round([...grid.children].find(child=>child.querySelector('[name="'+name+'"]')).getBoundingClientRect().top)));
+      assert.ok(Math.max(...row)-Math.min(...row)<=3,'Five small staff/note fields share one row: '+JSON.stringify(row));
+      if(mode==='edit')assert.equal(await note.inputValue(),'Saved note');
+    }finally{await page.close();}
+  }
+  for(const width of [1440,412,390,360])for(const theme of ['light','dark']){
     const snapshots={};
     for(const [mode,html] of [['add',addHtml],['edit',editHtml]]){
       const page=await browser.newPage({viewport:{width,height:width>1000?960:844},deviceScaleFactor:1});
       try{
         await page.route('**/*',route=>route.abort());
-        await page.setContent('<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>html,body{margin:0;max-width:100%;box-sizing:border-box}*,*:before,*:after{box-sizing:border-box}'+css+'</style></head><body><div class="j-shell" data-theme="'+theme+'">'+html+'</div></body></html>');
+        await page.setContent('<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>html,body{margin:0;max-width:100%;box-sizing:border-box}*,*:before,*:after{box-sizing:border-box}'+css+'</style></head><body><div class="j-shell appearance-shell" data-jupiter-brand="default" data-workspace-surface="default" data-theme="'+theme+'">'+html+'</div></body></html>');
         await settleLayout(page);
+        const headings=page.locator('.new-customer-card>.client-section-heading');
+        assert.equal(await page.getByRole('button',{name:'Download safe JSON summary'}).count(),0,'No JSON export action in compact client entry');
+        if(mode==='add')assert.equal(await page.getByRole('button',{name:'Print / Save Summary as PDF'}).count(),1,'PDF summary stays available');
+        assert.equal(await headings.count(),2,'Exactly two numbered standard sections');
+        const addresses=page.locator('.client-address-row');
+        assert.equal(await addresses.locator('textarea[name=present_address]').count(),1);
+        assert.equal(await addresses.locator('textarea[name=permanent_address]').count(),1);
+        assert.equal(await addresses.locator('input[name=same_as_present]').count(),1,'Both addresses and Same as Present stay in one group');
+        if(width===1440){const alignment=await addresses.evaluate(el=>[...el.querySelectorAll('textarea')].map(n=>Math.round(n.getBoundingClientRect().top)));assert.equal(new Set(alignment).size,1,'Two address inputs on one PC row');}
+        const vip=await page.locator('.client-form-flags .client-flag:has(input[name=is_vip])').evaluate(el=>{const probe=document.createElement('span');probe.style.backgroundColor='var(--brand-warning-bg)';el.append(probe);const expected=getComputedStyle(probe).backgroundColor;probe.remove();return {actual:getComputedStyle(el).backgroundColor,expected};});
+        assert.equal(vip.actual,vip.expected,'Highlighted VIP checkbox uses the central warning token');
+        assert.notEqual(vip.actual,'rgba(0, 0, 0, 0)');
+        const service=page.locator('[data-form-part=service]');
+        assert.equal(await service.locator('[name=protocol_type]').count(),1,'Protocol is in Service, not network product information');
+        assert.equal(await page.locator('[data-form-part=network] [name=protocol_type]').count(),0);
+        const serviceFields=await service.evaluate(grid=>[...grid.children].slice(0,4).map(child=>child.querySelector('[name]')?.name??child.textContent.trim()));
+        assert.deepEqual(serviceFields.slice(1),['protocol_type','package_id','mikrotik_profile'],'Server / Protocol / Package / Profile share Service line');
+        assert.deepEqual(await headings.locator('h2').allTextContents(),['Personal & Contact Information','Network, Product & Service Information']);
+        assert.ok(await page.locator('.jos-field-caption .client-field-icon').count()>10,'Reference field icons visible');
+        const red=await page.locator('.jos-field-caption .client-required').first().evaluate(el=>{const probe=document.createElement('span');probe.style.color='var(--cf-red)';el.parentElement.append(probe);const expected=getComputedStyle(probe).color;probe.remove();const style=getComputedStyle(el);return {color:style.color,expected,background:style.backgroundColor,border:style.borderTopWidth};});
+        assert.equal(red.color,red.expected,'Required mark uses the central semantic error color');
+        assert.equal(red.background,'rgba(0, 0, 0, 0)','Plain red star has no box');
+        assert.equal(red.border,'0px');
+        if(width===1440){
+          const group=await page.locator('.registration-grid:has(> .client-social-fields + .client-identity-check + .client-location-map)').evaluate(el=>[...el.querySelectorAll(':scope > :is(.client-social-fields,.client-identity-check,.client-location-map)')].map(n=>Math.round(n.getBoundingClientRect().top)));
+          assert.equal(new Set(group.slice(1)).size,1,'KYC and location align in a compact right-hand panel');
+          assert.equal(await page.locator('.client-reference-contact').evaluate(el=>getComputedStyle(el).display),'grid');
+          const contact=await page.locator('.client-reference-contact').evaluate(grid=>{const address=grid.querySelector('[name=permanent_address]').getBoundingClientRect(),kyc=grid.querySelector('.client-identity-check').getBoundingClientRect(),map=grid.querySelector('.client-location-map').getBoundingClientRect(),social=grid.querySelector('.client-social-fields').getBoundingClientRect();return {addressRight:address.right,kycLeft:kyc.left,kycRight:kyc.right,mapLeft:map.left,socialRight:social.right,socialTop:social.top,kycTop:kyc.top,kycBottom:kyc.bottom,mapBottom:map.bottom,mapTop:map.top}});
+          assert.ok(contact.addressRight<=contact.kycLeft&&contact.kycRight<=contact.mapLeft&&contact.socialRight<=contact.kycLeft&&contact.socialTop>=contact.kycTop&&contact.socialTop<Math.max(contact.kycBottom,contact.mapBottom)&&Math.abs(contact.kycTop-contact.mapTop)<3,'Left address/social and right KYC/map share the reference panel: '+JSON.stringify(contact));
+          assert.equal(await page.locator('.client-map-surface').evaluate(el=>Math.round(el.getBoundingClientRect().height)),110);
+          const aligned=await page.evaluate(()=>{
+            const network=document.querySelector('[data-form-part=network]');
+            const service=document.querySelector('[data-form-part=service]');
+            const measure=(grid,selectors)=>selectors.map(selector=>{
+              const node=grid.querySelector(selector);
+              const cell=[...grid.children].find(el=>el.contains(node));
+              const {top,left,width}=cell.getBoundingClientRect();
+              return {top,left,width};
+            });
+            const rows=[
+              ...[["zone","sub_zone","box_id","connection_type"],["cable_requirement_m","fiber_code","core_number","core_color"],["device_type","device_serial","vendor","purchase_date"]]
+                .map(ids=>measure(network,ids.map(id=>'[name="'+id+'"]'))),
+              measure(service,['[name=client_code]','[id$="-client-monthly-bill"]','[name=client_type]','[name=billing_status]']),
+              measure(service,['[name=username]','[name=pppoe_secret]','[name=connection_date]','[name=billing_start_month]'])
+            ];
+            const trace=network.querySelector('[data-field=fiber-trace]').getBoundingClientRect();
+            const expiry=['[name=expire_date]','[name=billing_day]','.client-cycle','.client-first-bill'].map(selector=>service.querySelector(selector).getBoundingClientRect().left);
+            return {rows,traceTop:trace.top,expiry};
+          });
+          for(const row of aligned.rows) row.forEach((cell,i)=>{
+            assert.ok(Math.abs(cell.top-row[0].top)<2 && Math.abs(cell.left-aligned.rows[0][i].left)<2 && Math.abs(cell.width-row[0].width)<2, 'Four aligned desktop columns '+JSON.stringify(row));
+          });
+          assert.ok(aligned.traceTop>aligned.rows[2][0].top,'Trace follows the device row');
+          assert.ok(aligned.expiry.every((left,i)=>Math.abs(left-aligned.rows[0][i].left)<4),'Expiry, day, cycle and estimate align with the same tracks');
+          const rows=await page.locator('.registration-grid:not(.client-reference-contact)').evaluateAll(grids=>grids.map(grid=>{
+            const box=grid.getBoundingClientRect(),cs=getComputedStyle(grid),left=box.left+parseFloat(cs.paddingLeft),right=box.right-parseFloat(cs.paddingRight),rows=[];
+            for(const child of grid.children){const r=child.getBoundingClientRect();if(!r.width||!r.height)continue;let row=rows.find(x=>Math.abs(x.top-r.top)<2);if(!row){row={top:r.top,left:r.left,right:r.right};rows.push(row)}else{row.left=Math.min(row.left,r.left);row.right=Math.max(row.right,r.right)}}
+            return rows.map(row=>({start:Math.round(Math.abs(row.left-left)),end:Math.round(Math.abs(right-row.right))}));
+          }).flat());
+          assert.ok(rows.every(row=>row.start<=2&&row.end<=2),'All PC rows occupy the available width without trailing empty cells: '+JSON.stringify(rows));
+          assert.equal(await page.locator('.jos-field-caption').first().evaluate(el=>getComputedStyle(el).fontSize),'14px','Clearer desktop labels');
+          assert.equal(await page.locator('input[name=name]').evaluate(el=>getComputedStyle(el).fontSize),'14px','Clearer desktop control text');
+          const narrow=await page.locator('[data-form-part=service]:has([name=affiliate_id])').evaluate(grid=>{
+            const fields=['billing_day','expire_date','reference_by','connected_by','assigned_to','affiliate_id'];
+            return fields.map(name=>{const parent=['billing_day','expire_date'].includes(name)?grid:grid.querySelector('.client-service-staff-row');const item=[...parent.children].find(child=>child.querySelector('[name="'+name+'"]'));const measured=name==='billing_day'?item?.querySelector('[name=billing_day]'):item;return {name,width:measured?.getBoundingClientRect().width,top:item?.getBoundingClientRect().top}});
+          });
+          assert.ok(narrow.every(f=>f.width>0&&f.width<370),'Short service fields stay one-quarter width '+JSON.stringify(narrow));
+          const noteWidth=await page.locator('input[name^="custom_"]').first().evaluate(el=>el.getBoundingClientRect().width);
+          assert.ok(noteWidth>0&&noteWidth<380,'Custom note remains compact');
+          const publishedNoteWidth=await page.locator('input[name="ui_field.fixture_note"]').evaluate(el=>el.getBoundingClientRect().width);
+          assert.ok(publishedNoteWidth<=341,'Single published note never stretches full width');
+          if(mode==='add')await page.locator('[data-form-part=contact]').screenshot({path:path.join(output,'client-contact-compact-'+theme+'.png')});
+        }
+        assert.equal(await page.locator('.new-customer-action-bar').evaluate(el=>getComputedStyle(el).position),'static','Save footer never overlays fields');
+        assert.equal(await page.locator('.client-upload-row input[name=registration_form_no]').count(),1,'Registration number shares its document row');
+        if(width===1440){
+          assert.equal(await page.locator('.client-upload-row').first().evaluate(el=>getComputedStyle(el).gridTemplateColumns.split(' ').length),5,'Five document/registration columns fill the PC row');
+          assert.equal(await page.locator('.client-upload-row input[type=file]').first().evaluate(el=>Math.round(el.getBoundingClientRect().height)),32,'Compact PC upload height');
+          if(mode==='add')await page.locator('.client-upload-row').first().screenshot({path:path.join(output,'client-registration-uploads-'+theme+'.png')});
+        }
         const metric=await page.evaluate(()=>{
           const form=document.querySelector('main.new-customer-page form');
           const cards=[...form.querySelectorAll(':scope>.new-customer-card')];
@@ -916,7 +1091,13 @@ async function verifyClientFormParity(browser) {
             const element=form.querySelector('[name="'+name+'"]'),style=getComputedStyle(element);
             return {name,border:style.borderRadius,font:style.fontSize,background:style.backgroundColor,height:style.minHeight};
           });
-          return {sections:cards.map(card=>({tone:card.dataset.tone,title:card.querySelector('header h2').textContent,columns:getComputedStyle(card.querySelector('.registration-grid')).gridTemplateColumns.split(' ').length})),
+          const selectMetrics=[...form.querySelectorAll('.registration-grid select:not([multiple])')].filter(el=>el.getBoundingClientRect().height>0).map(el=>{
+            const style=getComputedStyle(el),px=key=>parseFloat(style[key])||0;
+            const content=el.getBoundingClientRect().height-px('paddingTop')-px('paddingBottom')-px('borderTopWidth')-px('borderBottomWidth');
+            const line=px('lineHeight')||px('fontSize')*1.2;
+            return {name:el.name,content,line};
+          });
+          return {selectMetrics,sections:cards.map(card=>({tone:card.dataset.tone,title:card.querySelector('header h2').textContent,parts:[...card.querySelectorAll(':scope > [data-form-part]')].map(el=>({id:el.dataset.formPart,columns:getComputedStyle(el).gridTemplateColumns.split(' ').length}))})),
             controls,documentWidth:document.documentElement.scrollWidth,bodyWidth:document.body.scrollWidth,
             save:form.querySelector('button[type="submit"]').textContent.trim(),forms:document.querySelectorAll('main.new-customer-page form').length,
             name:form.querySelector('[name="name"]').value,packageId:form.querySelector('[name="package_id"]').value,
@@ -932,12 +1113,27 @@ async function verifyClientFormParity(browser) {
           await form.locator('[name="username"]').fill('staff-edited-login');
           assert.equal(await form.locator('[name="username"]').inputValue(),'staff-edited-login');
         }
+        assert.equal(await page.locator('main.new-customer-page form details:not(.client-employees details,.client-form-stack>details)').count(),0);
+        assert.equal(await page.locator('.client-quick-add-button').count(),5,'Zone, Sub Zone, Box, Package and Client Type have quick add dialogs');
+        assert.equal(await page.locator('.client-form-stack input[placeholder="New Zone name"]:visible').count(),0,'Inline Zone editor is replaced by the existing configuration dialog');
+        assert.equal(await page.locator('.client-form-stack input[placeholder="New Sub Zone"],.client-form-stack input[placeholder="New Box name"]').count(),2,'Sub Zone and Box legacy controls remain mounted');
+        assert.equal(await page.locator('[name=source_label]').count(),1);
+        assert.equal(await page.locator('main.new-customer-page .client-form-intro h1').evaluate(e=>getComputedStyle(e).color),'rgb(255, 255, 255)');
         snapshots[mode]=metric;
         await page.screenshot({path:path.join(output,'client-form-'+mode+'-'+width+'-'+theme+'.png'),fullPage:true});
+        if(mode==='add'&&[1440,390].includes(width)) {const section=page.locator('[data-form-part=service]');await section.screenshot({path:path.join(output,'client-service-'+width+'-'+theme+'.png')});}
         assert.equal(metric.forms,1,'One multipart form per route');
         assert.equal(metric.hiddenNote,false,'Both forms honor hidden fields');
         assert.equal(metric.secret,'','Existing secret must never be prefilled in plaintext');
         assert.equal(metric.save,'Save & Exit');
+        if(width<=412){
+          for(const field of ['zone','sub_zone','box_id','package_id','billing_status']){
+            const dropdown=metric.selectMetrics.find(item=>item.name===field);
+            assert.ok(dropdown,mode+' mobile fixture includes '+field);
+          }
+          for(const dropdown of metric.selectMetrics)assert.ok(dropdown.content>=dropdown.line+2,
+            mode+' mobile native select needs room for descenders at '+width+' '+theme+': '+JSON.stringify(dropdown));
+        }
         assert.ok(metric.documentWidth<=width+1&&metric.bodyWidth<=width+1,mode+' form must fit viewport at '+width+' '+theme);
       }finally{await page.close();}
     }
@@ -1186,6 +1382,7 @@ async function checkDailyReviewDialogs(page,origin,theme) {
   await dialog.waitFor();
   assert.match(await dialog.locator('#review-summary').innerText(),/1 ·/);
   await assertMenuBounds(page,dialog,'Approve payment');
+  assert.equal(await page.evaluate(()=>window.__fixtureRequests.filter(r=>r.url==='/api/payments/approvals'&&r.method==='POST').length),0,'Opening a review never approves a payment');
   await page.keyboard.press('Escape');
   await dialog.waitFor({state:'hidden'});
   await page.getByRole('button',{name:'Reject payment 90',exact:true}).click();
@@ -1203,11 +1400,37 @@ async function checkDailyReviewDialogs(page,origin,theme) {
 
 async function checkProviderHistory(page,origin,width,theme) {
   await page.setViewportSize({width,height:900});
-  await page.goto(origin+'/?page=daily&provider-history=1&theme='+theme);
+  const history=origin+'/?page=daily&provider-history=1&theme='+theme;
+  for(const [rights,csv,print] of [['none',0,0],['csv',1,0],['print',0,1]]){
+    await page.goto(history+'&history-rights='+rights);
+    await page.locator('.collection .tabs').getByRole('link',{name:'Paybill Payments',exact:true}).click();
+    await page.getByRole('table',{name:'Paybill Payment History'}).waitFor();
+    assert.equal(await page.getByRole('link',{name:'Export CSV'}).count(),csv,rights+' export entitlement');
+    assert.equal(await page.getByRole('link',{name:'Print / PDF'}).count(),print,rights+' print entitlement');
+  }
+  await page.goto(history+'&history-rights=both');
   await page.locator('.collection .tabs').getByRole('link',{name:'Paybill Payments',exact:true}).click();
   const table=page.getByRole('table',{name:'Paybill Payment History'});
   assert.match(await page.locator('.provider-panel > p.muted').first().innerText(),/Paybill history matching the current filters/);
   assert.equal(await table.locator('tbody tr').count(),2);
+  for(const label of ['TrxID','From Wallet','Payment Status','TrxStatus'])
+    assert.equal(await table.getByRole('columnheader',{name:label,exact:true}).count(),1);
+  assert.match(await table.locator('tbody tr').first().innerText(),/••••5678.*Automatically Settled/s);
+  assert.match(await table.locator('tbody tr').last().innerText(),/Payment Unsettled/);
+  await table.getByRole('button',{name:'Transfer payment',exact:true}).click();
+  const transfer=page.getByRole('dialog',{name:'Payment Settlement',exact:true});
+  assert.match(await transfer.innerText(),/FIXTURE-UNMATCHED/);
+  const query=transfer.getByRole('searchbox',{name:'Client ID / Name / Mobile'});
+  await query.fill('ab');
+  await transfer.getByText('Enter at least 3 characters',{exact:true}).waitFor();
+  assert.equal(await transfer.getByRole('button',{name:'Submit for approval',exact:true}).isEnabled(),false);
+  await query.fill('abc');
+  await page.waitForFunction(()=>window.__fixtureRequests.some(r=>r.url.includes('view=collection-customers')&&r.url.includes('q=abc')));
+  assert.equal(await page.evaluate(()=>window.__fixtureRequests.some(r=>r.url.includes('view=collection-customers')&&new URL(r.url,location.origin).searchParams.get('q')==='ab')),false);
+  await transfer.getByRole('button',{name:'Close',exact:true}).last().click();
+  await transfer.waitFor({state:'hidden'});
+  assert.equal(await page.evaluate(()=>window.__fixtureRequests.some(r=>r.method==='POST'&&(r.url.includes('/api/unmatched-payments')||r.url.includes('view=webhook-transfer')))),false);
+
   for(const name of ['Reseller','Assigned Staff','POP','Payment Status','PAYMENT METHOD','Show entries'])
     assert.equal(await page.getByRole('combobox',{name,exact:true}).count(),1);
   assert.match(await page.getByRole('link',{name:'Export CSV'}).getAttribute('href'),/provider_export=csv/);
@@ -1362,7 +1585,7 @@ async function main() {
           const weight=selector=>{const node=el.querySelector(selector);return node?Number(getComputedStyle(node).fontWeight):0;};
           return {heading:weight('.nm-dialog-header h2'),mode:weight('.nm-failover-settings fieldset legend'),collection:weight('.router-collection-grid label strong'),description:weight('.router-collection-grid label small'),button:weight('.router-collection-panel button')};
         });
-        assert.ok(settingsWeights.heading>=800&&settingsWeights.mode>=800,'Strong heading hierarchy');
+        assert.ok(settingsWeights.heading===700&&settingsWeights.mode>=700,'Strong heading hierarchy');
         assert.ok(settingsWeights.collection>=700&&settingsWeights.description>=500&&settingsWeights.button>=700,'Clear bold monitoring labels and actions');
 
 
@@ -1435,6 +1658,7 @@ async function main() {
     await require('./test-settings-sidebar-resize.cjs')(browser,origin);
     startPhase('client-form-parity');
     await verifyClientFormParity(browser);
+    await require('./test-client-quick-add-browser.cjs')();
     startPhase('roster');
     for (const name of ['customers', 'billing', 'monitoring']) for (const width of [1536, 1440, 390, 360]) for (const theme of ['light', 'dark']) {
       const page = await browser.newPage({ viewport: { width, height: width > 1000 ? 960 : 844 }, deviceScaleFactor: 1 });
@@ -1479,9 +1703,14 @@ async function main() {
           assert.deepEqual(measured.groupOverflows, [], 'Card fields and controls remain inside mobile viewport');
           if(name==='customers')assert.ok(Math.max(...measured.rowHeights)<=300,'Mobile Client cards must not create narrow implicit tracks or full-screen rows');
           if(name==='customers'||name==='monitoring'){
-            const cards=await page.locator('table.client-roster-table tbody>tr[data-client-id][data-ref-expanded=false]').evaluateAll(rows=>rows.map(row=>{const box=row.getBoundingClientRect(),avatar=row.querySelector('.roster-avatar')?.getBoundingClientRect();return {height:box.height,margin:getComputedStyle(row).marginBottom,avatar:avatar&&{width:avatar.width,height:avatar.height}};}));
+            const cards=await page.locator('table.client-roster-table tbody>tr[data-client-id][data-ref-expanded=false]').evaluateAll(rows=>rows.map(row=>{
+              const box=row.getBoundingClientRect(),rect=selector=>row.querySelector(selector)?.getBoundingClientRect(),center=r=>(r.left+r.right)/2;
+              const avatar=rect('.roster-avatar'),track=rect('.connection-pill'),status=rect('.connection-status-line'),select=rect('.roster-select input');
+              return {height:box.height,margin:getComputedStyle(row).marginBottom,avatar:avatar&&{width:avatar.width,height:avatar.height},
+                switchOffset:avatar?.width&&track?.width?Math.abs(center(avatar)-center(track)):0,statusOffset:avatar?.width&&status?.width?Math.abs(center(avatar)-center(status)):0,checkboxClear:!(avatar?.width&&select?.width)||select.left>=avatar.right-1};
+            }));
             assert.ok(cards.length>0,'Phone uses one ordinary customer-card row per record');
-            for(const card of cards){assert.ok(card.height>=82&&card.height<=300,'Billing-reference mobile density: '+JSON.stringify(card));assert.equal(card.margin,'5px');if(card.avatar&&card.avatar.width>0){assert.ok(Math.abs(card.avatar.width-46)<=1&&Math.abs(card.avatar.height-40)<=1,'Billing-reference portrait geometry');}}
+            for(const card of cards){assert.ok(card.height>=82&&card.height<=300,'Billing-reference mobile density: '+JSON.stringify(card));assert.equal(card.margin,'5px');if(card.avatar&&card.avatar.width>0){const [portraitWidth,portraitHeight]=name==='customers'&&width<=600?[60,60]:[46,40];assert.ok(Math.abs(card.avatar.width-portraitWidth)<=1&&Math.abs(card.avatar.height-portraitHeight)<=1,'Billing-reference portrait geometry: '+JSON.stringify(card.avatar));if(name==='customers'&&width<=600)assert.ok(card.switchOffset<=1&&card.statusOffset<=1&&card.checkboxClear,'Client portrait, switch, status and checkbox alignment: '+JSON.stringify(card));}}
           }
           if (name === 'billing' && width <= 400) {
             assert.ok(Math.max(...measured.rowHeights) <= 420,
@@ -1502,10 +1731,10 @@ async function main() {
             assert.equal(await extra.getAttribute('open'), null);
           }
           const {height,action,toggle,search,button}=measured.mobileHeader;
-          assert.ok(height<=56,"Phone reference header fits one row");
+          assert.equal(height,46,"Phone header is one compact row");
           assert.ok(Math.abs((action.top+action.bottom)-(toggle.top+toggle.bottom))<=6,"Account and menu controls align");
           assert.ok(search.top<action.bottom&&search.bottom>action.top&&search.height>=28,"Header search stays reachable in the same row");
-          assert.ok(measured.mobileHeader.brandVisible&&(name==="billing"?/JupiterBD|ISP Management Platform/i.test(measured.mobileHeader.brand):measured.mobileHeader.brand===(name==="customers"?"Clients":"Network")),"Show the current page in the header");
+          assert.ok(measured.mobileHeader.brandVisible&&await page.locator(".j-topbar .j-brand-logo").isVisible(),"The brand remains visible in the phone header");
           assert.ok(measured.mobileHeader.brandScrollWidth<=measured.mobileHeader.brandWidth+1,"Visible section name fits");
         }
         if (width > 1000) assert.ok(Math.max(...measured.rowHeights) <= 95, 'Default desktop rows remain compact at95px or less');
@@ -1513,7 +1742,7 @@ async function main() {
         const approved=await expectedDefaultPalette(page,theme);
         await assertMatchingHeader(page,palette,approved.rail);
         if(theme==='light'){
-          assert.equal(palette.reference,'true');assert.equal(palette.canvas,'rgb(248, 250, 252)');
+          assert.equal(palette.reference,'true');assert.equal(palette.canvas,'rgba(0, 0, 0, 0)');
           assert.ok(palette.active,'Fixture NavLink must mark the actual current sidebar destination');
           assert.equal(palette.active.color,approved.ink);assert.equal(palette.active.background,approved.active);
         }
@@ -1663,7 +1892,7 @@ async function main() {
         }else{
           assert.equal(measured.controlCount,13);assert.equal(measured.billingStatusCount,13);assert.deepEqual(measured.rowActionIds,referenceActions);
           assert.equal(await table.locator('.billing-status-button.paid').count(),0);assert.equal(await table.locator('.billing-status-button.unpaid').count(),1);assert.equal(await table.locator('.billing-status-button.no-invoice').count(),12,'Missing monthly invoices remain truthful after layout repair');
-          assert.match(await first.locator('[data-roster-group="payment"]').innerText(),/No Invoice[\s\S]*Package:\s*৳300/);
+          assert.match(await first.locator('[data-roster-group="payment"]').innerText(),/No Invoice[\s\S]*Package:\s*৳ 300/);
           assert.match(await first.locator('[data-roster-group="package"]').innerText(),/no fresh sample/);
           await checkMenus(page,'billing',label);
         }
@@ -1707,7 +1936,15 @@ async function main() {
         assert.equal(measured.rowCount,5);assert.equal(measured.directorySearches,1);assert.equal(measured.headerSearches,1);assert.equal(measured.legacyReceiveCount,0);
         assert.ok(measured.documentWidth<=width+1&&measured.bodyWidth<=width+1,'Saved settings do not overflow the page');
         assert.deepEqual(measured.controlOverflows,[]);assert.deepEqual(measured.wrappedSwitchLabels,[]);
-        if(width<500)assert.deepEqual(measured.groupOverflows,[]);
+        if(width<500){
+          assert.deepEqual(measured.groupOverflows,[]);
+          const safeArea=await page.evaluate(()=>{
+            const content=document.querySelector('.j-shell>.j-main>.j-content');
+            const dock=document.querySelector('.j-shell>.j-staff-dock');
+            return {reserved:parseFloat(getComputedStyle(content).paddingBlockEnd),scrollPadding:parseFloat(getComputedStyle(document.documentElement).scrollPaddingBlockEnd),dock:dock.getBoundingClientRect().height};
+          });
+          assert.ok(safeArea.dock>0&&safeArea.reserved>=safeArea.dock&&safeArea.scrollPadding>=safeArea.dock,'Mobile scroll and content reserve the full fixed dock height so the final row action stays tappable');
+        }
         const table=page.locator('table.client-roster-table'),list=name==='customers'?'clients':'billing';
         assert.deepEqual(await table.locator('tbody>tr').first().locator('[data-roster-group="identity"] .roster-group-content > .roster-field').evaluateAll(fields=>fields.map(field=>field.dataset.listCol)),['c2','c1','c0'],'A saved Code-first layout is rendered name-first');
         assert.equal(await page.locator(`[data-menu-key="${list}-profile"]:visible`).count(),0,'Legacy standalone profile buttons are consolidated in Action');
@@ -1778,7 +2015,7 @@ async function main() {
         assert.equal(await modal.locator('[data-collection-method]').inputValue(),'cash');
         assert.equal(await modal.locator('.quick-collect-extra').isVisible(),true);
         await modal.locator('[data-collection-amount]').fill('125');
-        assert.equal(await modal.locator('[data-allocation="advance"]').innerText(),'৳125');
+        assert.equal(await modal.locator('[data-allocation="advance"]').innerText(),'৳ 125');
         await page.screenshot({path:path.join(output,label+'-receive.png'),fullPage:false});
         await modal.locator('.quick-collect-close').click();
         assert.equal(page.url(),current);
@@ -2048,8 +2285,8 @@ async function main() {
         assert.deepEqual(errors,[]);
         const approved=await expectedDefaultPalette(page,'light');
         await assertMatchingHeader(page,palette,published==='default'?approved.rail:'rgb(226, 238, 229)');
-        if(published==='default'){assert.equal(palette.reference,'true');assert.equal(palette.canvas,'rgb(248, 250, 252)');assert.equal(palette.active.background,approved.active);assert.equal(palette.active.color,approved.ink);}
-        else{assert.equal(palette.reference,null);assert.equal(palette.canvas,'rgb(237, 245, 239)');assert.equal(palette.action,'#276749');assert.equal(palette.active.background,'rgb(39, 103, 73)');}
+        if(published==='default'){assert.equal(palette.reference,'true');assert.equal(palette.canvas,'rgba(0, 0, 0, 0)');assert.equal(palette.active.background,approved.active);assert.equal(palette.active.color,approved.ink);}
+        else{assert.equal(palette.reference,null);assert.equal(palette.canvas,'rgb(237, 245, 239)');assert.equal(palette.action,'#276749');assert.match(palette.active.background,/linear-gradient.*(?:39, 103, 73|0\.152941 0\.403922 0\.286275)/);}
       }catch(error){reportBrowserCheck('failed',label);failures.push(label+': '+error.message+(errors.length?'\nApplication errors: '+errors.join(' | '):''));all.push({name:'customers',width:1440,theme:'light',published,errors});await page.screenshot({path:path.join(output,label+'-failure.png'),fullPage:true}).catch(()=>{});}
       finally{await page.close();}
     }
@@ -2188,11 +2425,33 @@ async function providerCollectionOnly(staffOnly=false){
   }finally{await browser?.close();await new Promise(resolve=>server.close(resolve));}
 }
 async function run(){
+  if(process.argv.includes('--client-form-reference-only')){
+    const browser=await chromium.launch({headless:true,executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE||undefined,args:['--no-sandbox','--disable-dev-shm-usage']});
+    try{return await verifyClientFormParity(browser);}finally{await browser.close();}
+  }
+  if(process.argv.includes('--selected-sync-only')){
+    await buildPreview(output);
+    const {server,origin}=await serve();
+    let browser;
+    try{
+      browser=await chromium.launch({headless:true,executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE||undefined,args:['--no-sandbox','--disable-dev-shm-usage']});
+      return await checkPendingEntries(browser,origin);
+    }finally{await browser?.close();await new Promise(resolve=>server.close(resolve));}
+  }
   if(process.argv.includes('--provider-collection-only'))return providerCollectionOnly();
   if(process.argv.includes('--collection-staff-only'))return providerCollectionOnly(true);
   reportBrowserCheck('started','connection-status');
   try{await connectionStatusOnly();reportBrowserCheck('passed','connection-status');}
   catch(error){reportBrowserCheck('failed','connection-status');throw error;}
-  if(!process.argv.includes('--connection-status-only'))await main();
+  if(!process.argv.includes('--connection-status-only')){
+    await main();
+    execFileSync(process.execPath,[path.join(repo,'scripts/test-hrm-checkout-summary-browser.cjs')],{cwd:repo,stdio:'inherit',env:process.env});
+    execFileSync(process.execPath,[path.join(repo,'scripts/test-hrm-salary-advances-browser.cjs')],{cwd:repo,stdio:'inherit',env:process.env});
+    for(const script of ['test-cache-management-browser.cjs','test-cache-bypass-browser.cjs','test-cache-enrollment-browser.cjs'])execFileSync(process.execPath,[path.join(repo,'scripts',script)],{cwd:repo,stdio:'inherit',env:{...process.env,CHROMIUM_EXECUTABLE_PATH:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE||process.env.CHROMIUM_EXECUTABLE_PATH,CACHE_SCREENSHOT_DIR:path.join(output,'cache-management')}});
+    execFileSync(process.execPath,[path.join(repo,'scripts/test-ai-command-browser.cjs')],{cwd:repo,stdio:'inherit',env:{...process.env,AI_SCREENSHOT_DIR:path.join(output,'ai-command')}});
+    // New additive optical fixture coverage in the existing isolated browser lane.
+    execFileSync(process.execPath,[path.join(repo,'scripts/test-optical-distribution-browser.cjs')],{cwd:repo,stdio:'inherit'});
+    execFileSync(process.execPath,[path.join(repo,'scripts/test-optical-settings-browser.cjs')],{cwd:repo,stdio:'inherit'});
+  }
 }
 run().catch(error => { reportBrowserCheck('failed','suite');console.error(error); process.exitCode = 1; });

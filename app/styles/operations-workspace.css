@@ -853,3 +853,17 @@
 .hardware-matrix legend {font-weight:700}
 .hardware-matrix label {display:flex;gap:.45rem;align-items:center}
 .hardware-matrix input[type=checkbox] {width:1rem;height:1rem;accent-color:var(--erp-accent,#0088cc)}
+
+/* POP-specific details reuse the organization workspace surface and appearance tokens. */
+.bp-pop-summary { display:grid; grid-template-columns:repeat(auto-fit,minmax(130px,1fr)); gap:12px; padding:14px; margin:0 0 14px; }
+.bp-pop-summary > div { display:grid; gap:4px; color:var(--work-muted); min-width:0; }
+.bp-pop-summary strong { font-size:clamp(1.15rem,2vw,1.65rem); color:var(--work-ink); font-variant-numeric:tabular-nums; }
+.bp-pop-summary p { grid-column:1/-1; }
+.bp-row-actions,.bp-pagination { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
+.bp-pagination { justify-content:flex-end; padding:10px; }
+.bp-pop-profile { margin-top:14px; padding:14px; }
+.bp-pop-profile dl { display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));gap:12px;margin:14px 0; }
+.bp-pop-profile dt { color:var(--work-muted);font-size:.78rem; }
+.bp-pop-profile dd { margin:4px 0; overflow-wrap:anywhere; }
+.bp-workspace .bp-filter .bp-field { display:grid; gap:3px; }
+.bp-workspace .bp-filter input[type=date] { min-width:130px; }

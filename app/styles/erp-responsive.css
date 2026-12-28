@@ -10,8 +10,13 @@
   .j-content :where(pre) { max-inline-size:100%; overflow:auto; }
   :where(.j-shell,.erp-public) dialog { max-inline-size:calc(100% - 1rem); max-block-size:92dvh; overflow:auto; }
   .j-sidebar .j-nav :is(summary,a) {white-space:normal;overflow-wrap:break-word;}
+  /* Published default layouts still use the logo palette. Only a genuinely
+     customized workspace may replace the two brand colors. */
+  .j-shell[data-customized=yes]:not([data-workspace-surface=default]) {
+    --jos-plum:var(--erp-primary); --jos-cyan:var(--erp-accent);
+  }
   .j-shell[data-customized=yes] {
-    --jos-plum:var(--erp-primary); --jos-cyan:var(--erp-accent); --jos-mast:var(--erp-header);
+    --jos-mast:var(--erp-header);
     --jos-action:var(--erp-button); --jos-action-text:var(--erp-buttonText); --jos-paper:var(--erp-card);
     --jos-ink:var(--erp-text); --jos-muted:var(--erp-mutedText); --jos-line:var(--erp-border);
     --jos-nav:var(--erp-sidebar); --jos-nav-text:var(--erp-sidebarText); --jos-canvas:var(--erp-background);

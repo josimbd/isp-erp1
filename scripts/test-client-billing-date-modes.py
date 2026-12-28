@@ -16,12 +16,29 @@ BILLING_UI = (ROOT / "app/routes/billing-run.tsx").read_text(encoding="utf-8")
 CUSTOMER_DB = (ROOT / "app/lib/db.ts").read_text(encoding="utf-8")
 CUSTOMER_EDIT = (ROOT / "app/routes/customers.$customerId.edit.tsx").read_text(encoding="utf-8")
 CUSTOMER_NEW = (ROOT / "app/routes/customers.new.tsx").read_text(encoding="utf-8")
+CLIENT_WORKFLOW = (ROOT / "app/components/ClientWorkflow.tsx").read_text(encoding="utf-8")
 DEPLOY = (ROOT / ".github/workflows/github-ubuntu-deploy.yml").read_text(encoding="utf-8")
 EFFECTIVE_BILLING_DAY = re.search(r'const effectiveCustomerBillingDay = "([^"]+)";', GENERATOR).group(1)
 CLIENT_ISSUE_DATE = re.search(r"const clientIssueDate = `([^`]+)`;", GENERATOR).group(1)
 CLIENT_DUE_PERIOD = re.search(r"const clientDuePeriod = `([^`]+)`;", GENERATOR).group(1)
 CLIENT_DUE_DATE = re.search(r"const clientDueDate = `([^`]+)`;", GENERATOR).group(1)
-INSERT_TEMPLATE = re.search(r"db\.prepare\(`(.*?)`\)\.bind\(input\.period", GENERATOR, re.S).group(1)
+# The recurring-discount migration opts in by changing only the two marker
+# projections before the actual INSERT bind. Keep this legacy-schema fixture
+# executing the source SQL, and refuse any unreviewed transformation.
+insert_match = re.search(
+    r"db\.prepare\(`(\s*INSERT OR IGNORE INTO invoices\b[^`]*)`(?P<projection>[^\n`]*)\)\.bind\(input\.period",
+    GENERATOR,
+)
+if insert_match is None:
+    raise AssertionError("Monthly invoice INSERT template/bind not found")
+expected_projection = (
+    '.replace("billing_period, billing_run_id)",withDiscount?'
+    '"billing_period, billing_run_id, permanent_discount_pending)":"billing_period, billing_run_id)")'
+    '.replace("cycle.period, cycle.run_id",withDiscount?"cycle.period, cycle.run_id, 1":"cycle.period, cycle.run_id")'
+)
+if insert_match.group("projection") != expected_projection:
+    raise AssertionError("Unexpected recurring invoice marker projection")
+INSERT_TEMPLATE = insert_match.group(1)
 
 
 def invoice_insert_sql(mode):
@@ -221,8 +238,20 @@ class ClientBillingDateTests(unittest.TestCase):
         self.assertIn("monthly_billing_settings.updated", SETTINGS_API)
         self.assertIn("erp_audit_logs", SETTINGS_API)
         self.assertIn('"billing_day"', CUSTOMER_DB)
-        self.assertIn('name="billing_day"', CUSTOMER_NEW)
-        self.assertIn('name="billing_day"', CUSTOMER_EDIT)
+        # Both routes mount the same controlled Billing Day field.
+        for route, source in (("new", CUSTOMER_NEW), ("edit", CUSTOMER_EDIT)):
+            with self.subTest(route=route):
+                self.assertRegex(source, r'import\s*\{[^}]*\bCycle\b[^}]*\}\s*from\s*"\.\./components/ClientWorkflow"')
+                field = re.search(r'\bbilling_day\s*:\s*<Cycle\b(.*?)/>', source, re.S)
+                self.assertIsNotNone(field, "Missing Billing Day control")
+                self.assertIn('required={required("billing_day")}', field.group(1))
+                if route == "edit":
+                    self.assertRegex(field.group(1), r'initial=\{String\(c\.billing_day\s*\?\?\s*""\)\}')
+        cycle = CLIENT_WORKFLOW.split("export function Cycle(", 1)[1].split("\nexport ", 1)[0]
+        control = re.search(r'<select\b[^>]*\bname="billing_day"[^>]*>', cycle)
+        self.assertIsNotNone(control, "Cycle must submit billing_day")
+        self.assertIn('required={required}', control.group(0))
+        self.assertIn('value={day}', control.group(0))
         self.assertIn('value={generationMode}', BILLING_UI)
         self.assertTrue(
             "[client-billing-modes-only]" in DEPLOY

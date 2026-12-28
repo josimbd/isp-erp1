@@ -9,11 +9,12 @@ function load(file){
  vm.runInNewContext(output,{module,exports:module.exports,console,Date,URL,URLSearchParams,Intl,Response,structuredClone,crypto:require("node:crypto").webcrypto,require(id){
    if(id.endsWith(".css")||id.endsWith(".server")||id.endsWith("/mikrotik-frozen-ingest"))return {};
    if(id==="react"||id==="react/jsx-runtime")return require(id);
-   if(id==="react-router")return {useRevalidator:()=>({revalidate:async()=>{throw Error("Inert preview cannot revalidate");}})};
+   if(id.endsWith("/GlobalLoadingProvider"))return {useBeginUiAction:()=>()=>()=>{}};
+  if(id==="react-router")return {useRevalidator:()=>({revalidate:async()=>{throw Error("Inert preview cannot revalidate");}})};
    if(id.endsWith("use-ui-language"))return {useUiLanguage:()=>({language:"en",t:text=>text})};
    if(!id.startsWith("."))throw Error("Unexpected fixture dependency: "+id);
    const base=path.resolve(path.dirname(absolute),id);if(base.endsWith(".json"))return {default:JSON.parse(fs.readFileSync(base,"utf8"))};
-   const target=[base+".ts",base+".tsx",path.join(base,"index.ts")].find(fs.existsSync);if(!target)throw Error("Missing fixture dependency "+id);
+   const target=[...(/\.tsx?$/.test(base)?[base]:[]),base+".ts",base+".tsx",path.join(base,"index.ts")].find(fs.existsSync);if(!target)throw Error("Missing fixture dependency "+id);
    return load(target);
  }},{filename:absolute});
  return module.exports;

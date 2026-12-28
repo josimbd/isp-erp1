@@ -72,7 +72,8 @@ async function staffLoginAttempt({request,context}:ActionFunctionArgs,denyAuthen
    if(!verified)throw Error("Factor invalid");
   }catch{
    await env.DB.prepare("INSERT INTO staff_login_activity(staff_id,event_type,ip_address,user_agent,latitude,longitude,location_accuracy,actor_type,actor_identifier) VALUES(NULL,'login_failed',?,?,?,?,?,'staff',?)").bind(ip,ua,lat,lon,accuracy,email).run();
-   return Response.json({success:false,error:"Unable to verify sign-in."},{status:401,headers:{"Cache-Control":"no-store"}});
+   // This branch is reached only after a verified password and a required factor.
+   return Response.json({success:false,code:"MFA_VERIFICATION_FAILED",error:"Passkey or recovery code verification failed. Use your registered passkey or an unused recovery code."},{status:401,headers:{"Cache-Control":"no-store"}});
   }
  }
  if(d1Quota===null)await env.CACHE.delete(throttleKey);

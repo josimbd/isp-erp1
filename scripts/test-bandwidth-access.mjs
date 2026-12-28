@@ -1,0 +1,64 @@
+import assert from "node:assert/strict";
+import {DatabaseSync} from "node:sqlite";
+import {readFileSync} from "node:fs";
+import {createRequire} from "node:module";
+import {build} from "esbuild";
+
+const db=new DatabaseSync(":memory:");
+const sql=file=>readFileSync(new URL("../"+file,import.meta.url),"utf8");
+db.exec(sql("schema.sql"));
+for(const name of ["0008_pop_module.sql","0012_rbac_payment_approvals.sql","0013_finance_ledger_delete_approvals.sql","0015_branch_pop_scope.sql","0016_branch_pop_finance_ownership.sql","2026-12-02-direct-pop-scopes.sql","2026-11-30-accounting-journal.sql","2026-12-04-accounting-immutable-corrections.sql"])db.exec(sql("migrations/"+name));
+if(!db.prepare("PRAGMA table_info(pops)").all().some(x=>x.name==="archived_at"))db.exec("ALTER TABLE pops ADD COLUMN archived_at TEXT");
+if(!db.prepare("PRAGMA table_info(roles)").all().some(x=>x.name==="is_active"))db.exec("ALTER TABLE roles ADD COLUMN is_active INTEGER NOT NULL DEFAULT 1");
+db.exec("INSERT INTO staff(id,name,email,role,is_active) VALUES(871,'Fixture owner','owner@example.invalid','admin',1),(872,'Scoped fixture','scoped@example.invalid','admin',1)");
+db.exec("INSERT INTO branches(id,name,branch_code) VALUES(971,'Fixture branch','F1'),(972,'Other branch','F2')");
+db.exec("INSERT INTO pops(id,branch_id,name,pop_code,status) VALUES(973,971,'Permitted POP','P1','active'),(974,972,'Other POP','P2','active')");
+db.exec("INSERT INTO staff_branch_scopes(staff_id,branch_id,pop_id) VALUES(872,971,973)");
+let queries=[],writes=[];
+function wrap(query,params=[]){return {bind(...values){return wrap(query,values)},async first(){queries.push(query);return db.prepare(query).get(...params)||null},async all(){queries.push(query);return {results:db.prepare(query).all(...params)}},async run(){writes.push(query);const r=db.prepare(query).run(...params);return {success:true,meta:{changes:Number(r.changes)}}}}}
+const env={DB:{prepare:wrap},PAYMENT_POLICY_MODE:"owner_standalone"};
+const session={staffId:871,role:"admin",permissions:["finance.journal.manage","finance.journal.correct","billing.view","payments.view","reports.bulk_export","payments.approve","billing.create_invoice"]};
+globalThis.bandwidthFixture={actor:session};
+const result=await build({stdin:{resolveDir:process.cwd(),contents:'export * as buy from "./app/routes/bandwidth-buy.tsx";export * as sale from "./app/routes/bandwidth-sale.tsx";'},platform:"node",format:"cjs",bundle:true,packages:"external",write:false,loader:{".css":"empty"},plugins:[{name:"synthetic-session",setup(b){
+ b.onResolve({filter:/auth\.server$/},()=>({path:"auth",namespace:"fixture"}));
+ b.onResolve({filter:/installation-identity\.server$/},()=>({path:"tenant",namespace:"fixture"}));
+ b.onLoad({filter:/.*/,namespace:"fixture"},({path})=>({contents:path==="auth"?'export const getStaffSession=async()=>globalThis.bandwidthFixture.actor;export const getAdminSession=getStaffSession;export const hasPermission=(s,p)=>s.permissions.includes(p)||s.permissions.includes("*");export const isSameOrigin=r=>r.headers.get("Origin")===new URL(r.url).origin;':'export const installationTenant=async()=>"owner_standalone";',loader:"js"}));
+}}]});
+const m={};new Function("module","require",result.outputFiles[0].text)(m,createRequire(import.meta.url));
+const {buy,sale}=m.exports;
+const args=(mode,suffix="",form)=>{const url="https://fixture.invalid/modules/bandwidth-"+mode+suffix;return {context:{cloudflare:{env}},request:new Request(url,form?{method:"POST",headers:{"Origin":"https://fixture.invalid"},body:new URLSearchParams(form)}:undefined)}};
+const reject=async(fn,status)=>assert.rejects(fn,err=>err instanceof Response&&err.status===status);
+await reject(()=>buy.loader(args("buy")),503);
+await reject(()=>sale.loader(args("sale")),503);
+for(const name of ["2026-12-22-bandwidth-buy.sql","2026-12-22-bandwidth-sale.sql"])db.exec(sql("migrations/"+name));
+db.exec("INSERT INTO bw_catalog_categories(id,tenant_id,name) VALUES('fixture-category','owner_standalone','Visible category'),('other-category','foreign-installation','Foreign category')");
+db.exec("INSERT INTO bw_sale_accounts(id,tenant_id,pop_id,created_by,updated_by) VALUES('fixture-sale','owner_standalone',973,871,871),('other-sale','owner_standalone',974,871,871)");
+let data=await buy.loader(args("buy"));
+assert.deepEqual(data.categories.map(x=>x.name),["Visible category"]);
+data=await sale.loader(args("sale"));
+assert.deepEqual(data.accounts.map(x=>x.pop_name),["Other POP","Permitted POP"]);
+globalThis.bandwidthFixture.actor={...session,permissions:session.permissions.filter(p=>p!=="reports.bulk_export")};
+assert.equal((await buy.loader(args("buy"))).canExport,false);
+assert.equal((await sale.loader(args("sale"))).canExport,false);
+writes=[];
+await reject(()=>buy.loader(args("buy","?format=csv")),403);
+await reject(()=>sale.loader(args("sale","?export=csv")),403);
+assert.equal(writes.length,0,"Denied export does not record successful export authorization");
+const scoped={...session,staffId:872};globalThis.bandwidthFixture.actor=scoped;
+await reject(()=>buy.loader(args("buy")),403);
+data=await sale.loader(args("sale"));
+assert.deepEqual(data.accounts.map(x=>x.pop_name),["Permitted POP"]);
+const scope=JSON.stringify([{branch_id:971,pop_id:973}]);
+const policy={"staff:872":{"page.modules-bandwidth-sale":{level:1,on:true,by:871,at:"fixture",delegated:false,assignment:scope},"action.reports.bulk_export":{level:0,on:false,by:871,at:"fixture",delegated:false,assignment:scope}}};
+db.prepare("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run("access.cascade.v1.owner_standalone",JSON.stringify(policy));
+data=await sale.loader(args("sale"));
+assert.equal(data.canIssue,false);assert.equal(data.canReview,false);assert.equal(data.canExport,false);
+await reject(()=>sale.action(args("sale","",{intent:"issue-invoice"})),403);
+await reject(()=>sale.loader(args("sale","?export=csv")),403);
+globalThis.bandwidthFixture.actor=session;
+for(const [name,module,query] of [["buy",buy,"?format=csv"],["sale",sale,"?export=csv"]]){
+ const r=await module.loader(args(name,query));assert.equal(r.status,200);assert.match(r.headers.get("Content-Type"),/text\/csv/);assert.match(r.headers.get("X-ERP-Document"),/^[0-9a-f]{24}$/);
+}
+assert.equal(db.prepare("SELECT count(*) n FROM erp_audit_logs WHERE action IN ('bandwidth.buy.export','bandwidth.sale.export') AND entity_type='transfer'").get().n,2);
+console.log("PASS actual Bandwidth Buy/Sale loader and action: schema HOLD, tenant/POP scope, explicit export, cascading read-only action denial, audit and CSV fingerprint");
+db.close();

@@ -4,10 +4,12 @@ import {liveState} from "../../src/core/eventBus";
 import {useEffect,useMemo,useState} from "react";
 import { UnifiedSearchBar } from "../components/UnifiedSearchBar";
 import { UiText } from "../components/UiText";
+import "./network-olt-switch.css";
 import { ECOM_OLT_POLICY } from "../lib/ecom-olt-policy";
 import { Form, Link, redirect, useLoaderData, useRevalidator } from "react-router";
 import type { LoaderFunctionArgs } from "react-router";
 import { getStaffSession, hasPermission, type AuthEnv } from "../lib/auth.server";
+import {readHardwareHealth,readWeakOptics} from "../lib/olt-network-health.server";
 
 type Olt = { optical_alerts:number; rx_threshold:number|null; id: number; name: string; vendor: string | null; model: string | null; branch_name: string | null; pop_name: string | null; last_success_at: string | null };
 type Sample = {
@@ -40,18 +42,28 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
   const privileged = session.role === "admin" || session.role === "super_admin";
   const admin = privileged && !await env.DB.prepare("SELECT 1 FROM staff_branch_scopes WHERE staff_id=? LIMIT 1").bind(session.staffId).first();
   if (!privileged && !hasPermission(session, "network.olt.view")) throw new Response("OLT view permission required", { status: 403 });
-  const q = (new URL(request.url).searchParams.get("q") || "").trim().toLowerCase().slice(0, 80);
+  const url=new URL(request.url),q=(url.searchParams.get("q") || "").trim().toLowerCase().slice(0,80);
+  const health=await readHardwareHealth(env,session,key=>hasPermission(session,key));
+  if(!health.view.optical)throw new Response("OLT optical view permission required",{status:403});
+  if(url.searchParams.get("filter")==="weak"){
+    const result=await readWeakOptics(env,health,true).catch(()=>null);
+    const names=new Map(health.devices.map(d=>[d.id,d.name]));
+    const rows=(result?.rows??[]).map(row=>({...row,olt:names.get(row.device_id)??""})).filter(row=>!q||[row.olt,row.pon,row.onu,row.mac,row.serial,row.pppoe].some(x=>String(x??"").toLowerCase().includes(q)));
+    const page=Math.max(0,Math.min(Math.floor(Number(url.searchParams.get("page"))||0),100));
+    return {viewer:session.staffId,olts:[] as Olt[],samples:[] as Sample[],relations:[] as Relation[],q,weakReport:{count:result?.weak??null,configured:result?.configured??null,rows:rows.slice(page*100,page*100+100),page,hasMore:rows.length>(page+1)*100}};
+  }
+  const activeIds=new Set(health.devices.filter(d=>d.kind==="olt"&&d.polling&&d.optical).map(d=>d.legacyId));
+  const allowedIds=health.devices.filter(d=>d.kind==="olt"&&d.optical&&d.legacyId!==null).map(d=>d.legacyId);
   const opticalRule = " FROM nms_alert_rules ar WHERE ar.is_enabled=1 AND ar.rule_type='onu_power' AND (ar.branch_id IS NULL OR ar.branch_id=d.branch_id) AND (ar.pop_id IS NULL OR ar.pop_id=d.pop_id)";
   const found = await env.DB.prepare(
     "SELECT d.id,d.name,COALESCE(d.vendor,d.brand) AS vendor,d.model,b.name AS branch_name,p.name AS pop_name,c.last_success_at, EXISTS(SELECT 1"+opticalRule+") AS optical_alerts,(SELECT MAX(ar.threshold)"+opticalRule+") AS rx_threshold " +
     "FROM network_devices d LEFT JOIN branches b ON b.id=d.branch_id LEFT JOIN pops p ON p.id=d.pop_id " +
     "LEFT JOIN olt_connector_configs c ON c.device_id=d.id " +
     "WHERE (d.device_type='olt' OR (d.device_type IS NULL AND lower(d.type)='olt')) " +
-    "AND (?=1 OR EXISTS(SELECT 1 FROM staff_branch_scopes sc WHERE sc.staff_id=? AND sc.branch_id=d.branch_id AND (sc.pop_id IS NULL OR sc.pop_id=d.pop_id))) " +
-    "ORDER BY d.name LIMIT 500"
-  ).bind(admin ? 1 : 0, session.staffId).all<Olt>();
+    "AND d.id IN (SELECT value FROM json_each(?)) ORDER BY d.name LIMIT 500"
+  ).bind(JSON.stringify(allowedIds)).all<Olt>();
   const olts = found.results || [];
-  if (!olts.length) return { viewer:session.staffId, olts, samples: [] as Sample[], relations: [] as Relation[], q };
+  if (!olts.length) return { viewer:session.staffId, olts, samples: [] as Sample[], relations: [] as Relation[], q,weakReport:null };
   const ids = olts.map(d => d.id);
   const marks = "SELECT value FROM json_each(?)";
   const [observations, assignments, latest] = await Promise.all([
@@ -89,9 +101,9 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
     return { device_id: row.device_id, sample_type: row.sample_type, item_key: row.item_key,
       status: row.status, rx_power_dbm: row.rx_power_dbm, tx_power_dbm: row.tx_power_dbm,
       source_timestamp: row.source_timestamp, received_at: row.received_at, pon_key, distance_m,
-      fresh: isFresh(row.source_timestamp) && isFresh(row.received_at) };
+      fresh: activeIds.has(row.device_id)&&isFresh(row.source_timestamp) && isFresh(row.received_at) };
   });
-  return { viewer:session.staffId, olts, samples, relations: [...(assignments.results || []), ...(observations.results || [])], q };
+  return { viewer:session.staffId, olts, samples, relations: [...(assignments.results || []), ...(observations.results || [])], q,weakReport:null };
 }
 
 const readingKey=(s:Sample)=>JSON.stringify([s.device_id,s.sample_type,s.item_key]);
@@ -109,7 +121,7 @@ function PowerTrend({history,field}:{history?:Sample[];field:"rx_power_dbm"|"tx_
 }
 export default function OltSnmpMonitoring() {
   const {t}=useUiLanguage();
-  const {viewer, olts, samples, relations, q } = useLoaderData<typeof loader>();
+  const {viewer, olts, samples, relations, q,weakReport } = useLoaderData<typeof loader>();
   const stream=useMemo(()=>liveState<Sample[],never>(),[viewer]);
   const [state,setState]=useState<{source:Sample[],history:History}>();
   useEffect(()=>{
@@ -165,6 +177,14 @@ export default function OltSnmpMonitoring() {
     los: live.filter(s => s.status === "los").length,
     ponUp: pons.filter(s => s.fresh && s.status === "up").length
   };
+  if(weakReport)return <main className="os-page os-box" style={{display:"grid",gap:12}}>
+    <header style={{display:"flex",flexWrap:"wrap",gap:12,justifyContent:"space-between"}}><div><h1>{t("Weak ONU signal")}</h1><p>{t("Configured optical threshold")} · {weakReport.count??"—"}</p></div><Link to="/network/olt-snmp-monitoring">{t("All ONU records")}</Link></header>
+    <Form method="get"><input type="hidden" name="filter" value="weak"/><UnifiedSearchBar name="q" defaultValue={q} placeholder={t("Search Router / OLT / PON / ONU / Status")} maxLength={80}/></Form>
+    <div className="os-scroll"><table className="os-table"><thead><tr>{["OLT","PON","ONU ID","Serial / MAC","PPPoE username","RX Power","TX Power","Configured optical threshold","Source time"].map(label=><th key={label}>{t(label)}</th>)}</tr></thead>
+      <tbody>{weakReport.rows.map(r=><tr key={JSON.stringify([r.device_id,r.pon,r.onu])}><td><Link to={"/network/olt-switch?device="+encodeURIComponent(r.device_id)}>{r.olt}</Link></td><td>{r.pon??"—"}</td><td>{r.onu}</td><td>{[r.serial,r.mac].filter(Boolean).join(" / ")||"—"}</td><td>{r.pppoe??"—"}</td><td>{power(r.rx)}</td><td>{power(r.tx)}</td><td>{power(r.threshold)}</td><td>{time(r.stamp)} · {r.source}</td></tr>)}</tbody>
+    </table></div>{!weakReport.rows.length&&<p>{weakReport.configured===false?t("Configure an optical warning threshold"):weakReport.count==null?t("No fresh readings"):t("No matching records")}</p>}
+    <nav>{weakReport.page>0&&<Link to={"?"+new URLSearchParams({filter:"weak",q,page:String(weakReport.page-1)})}>{t("Previous")}</Link>} {weakReport.hasMore&&<Link to={"?"+new URLSearchParams({filter:"weak",q,page:String(weakReport.page+1)})}>{t("Next")}</Link>}</nav>
+  </main>;
   return <main style={{ maxWidth: 1370, margin: "0 auto", display: "grid", gap: 15, color: "#16384f" }}>
     <header style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: 12 }}>
       <div><div style={{ color: "#087c74", fontSize: 11, letterSpacing: 1.5, fontWeight: 800 }}><UiText value={"ONLINE CLIENT MONITORING / OLT"} /></div>

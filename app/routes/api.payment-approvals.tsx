@@ -1,6 +1,7 @@
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 import { getStaffSession, hasPermission, isSameOrigin, type AuthEnv } from "../lib/auth.server";
-import {getPaymentSettlementScope,PaymentSettlementEngine,SettlementError} from "../lib/payment-settlement.server";
+import {PaymentSettlementEngine,SettlementError} from "../lib/payment-settlement.server";
+import {PAYMENT_REVIEW_SCOPE_SQL,paymentReviewScopeArgs,paymentReviewAllowed,scopedPendingPayment,guardStaffSettlement} from "../lib/payment-review-scope.server";
 
 type PaymentIdentity = { entry_by: number | null; received_by: number | null };
 type PendingPayment = PaymentIdentity & {
@@ -47,6 +48,7 @@ function reviewStatements(db:D1Database, rows:PendingPayment[], actor:{staffId:n
       SELECT p.id FROM payments p JOIN json_each(?) e ON p.id=json_extract(e.value,'$.id')
       JOIN staff s ON s.id=? AND s.is_active=1 AND s.role=?
       WHERE p.payment_status='pending' AND p.approved_by IS NULL AND p.approved_at IS NULL
+        AND ${PAYMENT_REVIEW_SCOPE_SQL}
         AND p.customer_id IS json_extract(e.value,'$.customer_id')
         AND p.invoice_id IS json_extract(e.value,'$.invoice_id')
         AND p.transaction_id IS json_extract(e.value,'$.transaction_id')
@@ -67,7 +69,7 @@ function reviewStatements(db:D1Database, rows:PendingPayment[], actor:{staffId:n
         ${financial})
     UPDATE payments SET payment_status=?,approved_by=?,approved_at=datetime('now')
     WHERE id IN (SELECT id FROM eligible) AND (SELECT COUNT(*) FROM eligible)=?`)
-    .bind(expected,reviewer,actor.role,contextIds,decision,reviewer,count));
+    .bind(expected,reviewer,actor.role,...paymentReviewScopeArgs(actor),contextIds,decision,reviewer,count));
   // erp_audit_logs.action is NOT NULL. Any missed transition aborts the whole
   // batch. Only rows with a receipt from this operation can update the books.
   statements.push(db.prepare(`INSERT INTO erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,after_json)
@@ -113,17 +115,12 @@ export async function loader({context,request}:LoaderFunctionArgs) {
     "SELECT p.id,p.invoice_id,p.customer_id,(p.amount+p.advance_amount) AS amount,p.advance_amount,p.payment_method,p.transaction_id,p.reference,p.payment_date,p.entry_by,p.received_by,EXISTS(SELECT 1 FROM payment_settlements s WHERE s.payment_id=p.id) AS settlement,"+
     "c.name AS customer_name,i.invoice_number FROM payments p "+
     "LEFT JOIN customers c ON c.id=p.customer_id LEFT JOIN invoices i ON i.id=p.invoice_id "+
-    "WHERE p.payment_status='pending' ORDER BY p.payment_date ASC,p.id ASC LIMIT 100"
-  ).all<PendingPayment>();
-  // Historical approval endpoint remains active, but must not leak other branches.
-  const scoped=[];
-  for(const p of results){
-    const scope=await getPaymentSettlementScope(env.DB,Number(p.customer_id),session);
-    if(scope.allowed){
-      const own=isOwn(p,session.staffId);
-      scoped.push({...p,can_review:!own||(!p.settlement&&canApproveOwn(p,session)),can_reject:!own});
-    }
-  }
+    "WHERE p.payment_status='pending' AND "+PAYMENT_REVIEW_SCOPE_SQL+" ORDER BY p.payment_date ASC,p.id ASC LIMIT 100"
+  ).bind(...paymentReviewScopeArgs(session)).all<PendingPayment>();
+  const scoped=results.map(p=>{
+    const own=isOwn(p,session.staffId);
+    return {...p,can_review:!own||(!p.settlement&&canApproveOwn(p,session)),can_reject:!own};
+  });
   return Response.json({success:true,data:scoped},{headers:{"Cache-Control":"no-store"}});
 }
 
@@ -151,7 +148,9 @@ export async function action({context,request}:ActionFunctionArgs) {
       if(candidateIds.length!==1)return Response.json({success:false,error:"Approve assigned unmatched receipts individually; no payments changed."},{status:409});
       if(input.decision!=="approve")return Response.json({success:false,error:"Assigned unmatched receipt requires settlement review for rejection."},{status:409});
       try{
-        const result=await PaymentSettlementEngine.executeFinalSettlement(env.DB,candidateIds[0],session);
+        const pending=await scopedPendingPayment(env.DB,candidateIds[0],session);
+        if(!pending)return Response.json({success:false,error:"Payment unavailable in assigned scope"},{status:403});
+        const result=await PaymentSettlementEngine.executeFinalSettlement(guardStaffSettlement(env.DB,session,candidateIds[0],pending.customer_id),candidateIds[0],session);
         return Response.json({success:true,message:"Payment approved; router renewal requires authenticated ACK.",...result},{headers:{"Cache-Control":"no-store"}});
       }catch(error){
         if(error instanceof SettlementError)return Response.json({success:false,error:error.message},{status:error.status});
@@ -173,7 +172,7 @@ export async function action({context,request}:ActionFunctionArgs) {
     if(rows.length!==ids.length)
       return Response.json({success:false,error:"Payment unavailable"},{status:rawIds?409:404});
     for(const customerId of new Set(rows.map(p=>p.customer_id))){
-      if(!(await getPaymentSettlementScope(env.DB,customerId,session)).allowed)
+      if(!await paymentReviewAllowed(env.DB,customerId,session))
         return Response.json({success:false,error:"Payment outside assigned Branch / POP"},{status:403});
     }
     if(rows.some(p=>p.payment_status!=="pending"))

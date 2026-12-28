@@ -5,19 +5,22 @@ import {DatabaseSync} from "node:sqlite";
 import ts from "typescript";
 const read=p=>readFileSync(p,"utf8");
 function compile(p,deps={}){
- const {outputText}=ts.transpileModule(read(p),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}});
+ const {outputText}=ts.transpileModule(read(p),{fileName:p,compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}});
  const exports={};Function("require","exports",outputText)(name=>deps[name]||{},exports);return exports;
 }
 const options=compile("app/lib/configuration-options.ts");
 const identity=compile("app/lib/installation-identity.server.ts",{"./payment-tenant-policy.server":{paymentPortalTenant:e=>e.tenant}});
+const events=compile("src/core/eventBus.ts");
+const cache=compile("src/core/cacheLayer.ts",{"./eventBus":events,"../../app/lib/installation-identity.server":identity});
 const route=compile("app/routes/configuration.$type.tsx",{
+ "../../src/core/cacheLayer":cache,
  "../lib/configuration-options":options,"../lib/installation-identity.server":identity,
  "../lib/auth.server":{getStaffSession:async e=>e.actor,hasPermission:(a,k)=>a?.permissions.includes(k),isSameOrigin:r=>r.headers.get("Origin")===new URL(r.url).origin},
  "../lib/package-schema.server":{ensurePackageSchema:async()=>{}},
  "../lib/package-network.server":{headquarters:async()=>true,networkPolicy:async()=>null},
  "../lib/ui-fields.server":{captureFields:async()=>[],fieldInput:()=>({}),fieldWrites:()=>[]}
 });
-const migration=read("migrations/2026-12-06-unified-configuration.sql");
+const migration=read("migrations/2026-12-06-unified-configuration.sql")+read("migrations/2026-12-22-worker-reliability.sql");
 function fixture(tenant){
  const cx=new DatabaseSync(":memory:");cx.exec("PRAGMA foreign_keys=ON;"+read("migrations/0002_config_options.sql"));
  cx.exec(`ALTER TABLE config_options ADD COLUMN operational_id INTEGER;

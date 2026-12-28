@@ -24,7 +24,7 @@ export async function action({request,context}:ActionFunctionArgs){
  const ingestEvent=async(body:any):Promise<Response>=>{
  const eventId=key(body?.event_id,160),type=key(body?.event_type,30),stamp=body?.timestamp,deviceId=Number(body?.device_id);
  if(!eventId||!validStamp(stamp)||!Number.isSafeInteger(deviceId)||deviceId<1||!["heartbeat","inventory","metric","onu_snapshot","pppoe_snapshot","alert"].includes(type||""))return json({success:false,error:"Invalid event envelope"},400);
- const mapped=await env.DB.prepare("SELECT 1 FROM nms_agent_device_map WHERE agent_id=? AND device_id=?").bind(agent.id,deviceId).first();if(!mapped)return json({success:false,error:"Device is not assigned to this agent"},403);
+ const mapped=await env.DB.prepare("SELECT CASE WHEN (lower(trim(coalesce(d.device_type,d.type,''))) NOT IN ('olt','switch') OR lower(trim(coalesce(d.status,''))) NOT IN ('archived','inactive','disabled','retired')) AND (d.mikrotik_router_id IS NULL OR EXISTS(SELECT 1 FROM erp_mikrotik_routers r WHERE r.id=d.mikrotik_router_id AND r.is_active=1)) THEN 1 ELSE 0 END AS active FROM nms_agent_device_map m JOIN network_devices d ON d.id=m.device_id WHERE m.agent_id=? AND m.device_id=?").bind(agent.id,deviceId).first<{active:number}>();if(!mapped)return json({success:false,error:"Device is not assigned to this agent"},403);
  const payloadHash=await digestHex(JSON.stringify(body));
  const findEvent = () => env.DB.prepare(
    "SELECT agent_id, payload_hash FROM nms_ingest_events WHERE event_id=?"
@@ -38,6 +38,7 @@ export async function action({request,context}:ActionFunctionArgs){
      ? json({success:true,duplicate:true,receipt})
      : json({success:false,error:"Event ID conflict"},409);
  if (existingEvent) return replayResponse(existingEvent);
+ if(mapped.active!==1)return json({success:false,paused:true,error:"Device inactive; retain this event for retry"},503);
  // Keep uncommitted samples in the collector spool while collection is paused.
  if(!await collectionPermitted(env.DB,[["collector",agent.id],["device",deviceId]]))
    return json({success:false,paused:true,error:"Collection is paused; retain this event for retry"},503);

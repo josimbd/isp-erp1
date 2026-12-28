@@ -10,6 +10,7 @@ const require=createRequire(import.meta.url);
 const ts=require('typescript'),React=require('react');
 const {renderToStaticMarkup}=require('react-dom/server');
 let principal=null,routeData,effects=[],refreshes=0,resolveRefresh;
+let authOutage=false,authCalls=[];
 const navigation={state:'idle'};
 const revalidator={state:'idle',revalidate:()=>{refreshes++;return new Promise(resolve=>{resolveRefresh=resolve;});}};
 let interval,cleared=0,clockOffset=0,openMenu=false;
@@ -45,7 +46,11 @@ function load(file){
         useRouteLoaderData:()=>undefined, // These isolated SSR renders do not mount a root loader.
         useLoaderData:()=>routeData,useRevalidator:()=>revalidator,useNavigation:()=>navigation,
       };
-      if(specifier.endsWith('/auth.server'))return {getStaffSession:async()=>principal,hasPermission:(actor,key)=>actor.permissions.includes('*')||actor.permissions.includes(key)};
+      if(specifier.endsWith('/auth.server'))return {getStaffSession:async(_env,_request,touch,options)=>{
+        authCalls.push([touch,options?.throwOnError]);
+        if(authOutage){if(options?.throwOnError)throw Error('Private fixture session-store failure');return null;}
+        return principal;
+      },hasPermission:(actor,key)=>actor.permissions.includes('*')||actor.permissions.includes(key)};
       assert.ok(specifier.startsWith('.'),'No external service imports');
       if(specifier.endsWith('?raw')){
         const raw=fs.realpathSync(path.resolve(path.dirname(file),specifier.slice(0,-4)));
@@ -165,17 +170,22 @@ function sample(s,seconds,upload,download,options={}){
 }
 
 // Authentication, real Branch/POP SQL, counts and all customer-derived filters.
-queries=[];
-await assert.rejects(call(),error=>error instanceof Response&&error.status===302);
+queries=[];authCalls=[];
+authOutage=true;principal=actor(100);
+await assert.rejects(call(),error=>error instanceof Response&&error.status===503&&error.headers.get('Cache-Control')==='private, no-store'&&!error.headers.has('Location'));
+assert.deepEqual(authCalls,[[false,true]],'Read-only monitoring must propagate store failure without touching idle activity');
+assert.equal(queries.length,0,'Session outage must not reach customer queries');
+authOutage=false;principal=null;
+await assert.rejects(call(),error=>error instanceof Response&&error.status===302&&error.headers.get('Location')==='/login');
 principal=actor(100,'staff',[]);
 await assert.rejects(call(),error=>error instanceof Response&&error.status===403);
 assert.equal(queries.length,0,'Deny before any customer read');
-sqlite.exec("UPDATE customers SET customer_photo_key='test-private-key' WHERE id IN (1,2)");
+sqlite.exec("UPDATE customers SET customer_photo_key='customers/fixture/test-private-key' WHERE id=1; UPDATE customers SET customer_photo_key='invalid-test-private-key' WHERE id=2");
 principal=actor(100,'staff',['customers.list']);const listOnlyPhoto=await call();assert.ok(listOnlyPhoto.clients.every(row=>!row.has_profile_photo));assert.ok(!JSON.stringify(listOnlyPhoto).includes('test-private-key'));
 for(const [staff,expected] of [[100,[3,1]],[101,[4,3,1]],[200,[2]],[900,[]]]){
   principal=actor(staff);const data=await call();
   assert.deepEqual(plain(data.clients.map(row=>row.id)),expected);
-  assert.ok(data.clients.every(row=>Number(row.has_profile_photo)===(row.id===1||row.id===2?1:0)));assert.ok(!JSON.stringify(data.clients).includes("test-private-key"));
+  assert.ok(data.clients.every(row=>Number(row.has_profile_photo)===(row.id===1?1:0)));assert.ok(!JSON.stringify(data.clients).includes("test-private-key"));
   assert.equal(data.stats.total,expected.length);assert.equal(data.matching,expected.length);
   assert.equal(data.canViewAllocatedIp,false);
   assert.equal(data.canInternet,false);
@@ -510,8 +520,8 @@ for(const client of previewData.clients){
   if(client.payment_status==='unpaid'||client.payment_status==='partial')assert.doesNotMatch(statusCell,/<small\b|class="ocm-payment-date"|class="ocm-expiry /,'Due/Pay buttons have no initial receipt, expiry or extra date caption');
   assert.ok(!row.includes('Receive Bill'),'No duplicate receive button');
 }
-assert.ok(responsiveRows.find(row=>row.includes('data-client-id="3"')).includes('Due ৳300'),'Pending payment remains Due in the actual SSR');
-assert.ok(responsiveRows.find(row=>row.includes('data-client-id="1"')).includes('Partial ৳250'),'Completed collection and discount reduce the rendered due');
+assert.ok(responsiveRows.find(row=>row.includes('data-client-id="3"')).includes('Due ৳ 300'),'Pending payment remains Due in the actual SSR');
+assert.ok(responsiveRows.find(row=>row.includes('data-client-id="1"')).includes('Partial ৳ 250'),'Completed collection and discount reduce the rendered due');
 assert.ok(responsiveRows.find(row=>row.includes('data-client-id="4"')).includes('✓ Paid'),'Approved settlement renders the shared Paid menu');
 assert.ok(responsiveRows.find(row=>row.includes('data-client-id="5"')).includes('No invoice'),'Missing bill stays distinct from Paid');
 assert.ok(responsiveRows.find(row=>row.includes('data-client-id="1"')).includes('data-payment-method="nagad"'),'Payment group uses only the actual completed receipt method');
@@ -560,10 +570,11 @@ assert.ok(!restricted.includes('class="ocm-expiry ')&&!restricted.includes('data
 routeData={...previewData,canViewExpiry:false,canViewPaymentMetadata:false};
 const hiddenMetadata=renderPage();
 assert.ok(!hiddenMetadata.includes('class="ocm-expiry ')&&!hiddenMetadata.includes('data-payment-method='),'Individual metadata gates also protect stale browser loader fields');
-assert.ok(hiddenMetadata.includes('Partial ৳250'),'Authorized balances remain available when metadata is denied');
+assert.ok(hiddenMetadata.includes('Partial ৳ 250'),'Authorized balances remain available when metadata is denied');
 routeData={...previewData,canPay:false,canViewPayments:false,canEditPayment:false};
 const billingOnly=renderPage(),dueOnly=billingOnly.match(/<tr data-client-id="3"[\s\S]*?<\/tr>/)[0];
-assert.match(dueOnly,/class="billing-status-button unpaid"[^>]*disabled=""/,'Billing read access does not grant payment collection');
+assert.match(dueOnly,/Due ৳/,'The scoped balance remains readable');
+assert.doesNotMatch(billingOnly,/class="billing-status-button|data-menu-key="receive-bill"|data-menu-key="collect-payment-advance"/,'Billing read access hides every collection control');
 assert.ok(!billingOnly.includes('Payment History')&&!billingOnly.includes('Edit Payment Notes'),'Payment menu entries require payment read access');
 
 // Unknown rates stay dashes while a real measured zero is visible in both layouts.
@@ -676,6 +687,7 @@ assert.ok(!compact.clients.some(c=>c.id===2),'Compact page cannot add an out-of-
 assert.equal(queries.filter(q=>q.sql.includes('SELECT m.customer_id,d.name AS olt_name')).length,1,'One bounded optical read per page batch');
 routeData=compact;
 const compactHtml=renderPage();
+assert.match(compactHtml,/data-erp-style="item:client-monitoring-summary"/,"Compact view retains scoped monitoring totals");
 assert.match(compactHtml,/Client, Port &amp; ONU Control Panel/);
 assert.match(compactHtml,/-18\.4 dBm/);
 assert.match(compactHtml,/bridge-olt/);

@@ -12,11 +12,11 @@ assert.ok(route.includes("AND p.approved_at IS NOT NULL"), "a completed payment 
 assert.ok(collection.includes("p.payment_status,p.approved_at,p.notes"), "collection loader includes approval metadata");
 assert.ok(!route.includes("export async function action("), "payment receipt must remain read-only");
 assert.ok(route.includes("i.archived_at IS NULL") && route.includes("c.archived_at IS NULL"), "archived invoices and customers are excluded");
-assert.ok(route.includes("getPaymentSettlementScope(env.DB, Number(payment.customer_id), session)"), "receipt is checked against the actor's Branch/POP scope");
-assert.ok(route.includes("if (!scope.allowed)"), "out-of-scope receipt requests fail closed");
+assert.ok(route.includes("paymentReviewAllowed(env.DB, Number(payment.customer_id), session)"), "receipt is checked against the actor's Branch/POP scope");
+assert.ok(route.includes("if (!await paymentReviewAllowed("), "out-of-scope receipt requests fail closed");
 assert.ok(route.includes('"Cache-Control": "no-store"'), "receipt response is not cached");
 assert.match(collection, /p\.payment_status==="completed"&&p\.approved_at&&p\.invoice_id&&<a href=\{\"\/billing\/payment-receipt\?payment_id=\"/);
-assert.ok(route.indexOf("if (!scope.allowed)")<route.indexOf("SELECT referenced_months_json"),"Reference tags are loaded only after the approved receipt scope check");
+assert.ok(route.indexOf("if (!await paymentReviewAllowed(")<route.indexOf("SELECT referenced_months_json"),"Reference tags are loaded only after the approved receipt scope check");
 assert.match(route,/Referenced months \(receipt note only\)/);
 assert.match(route,/Not separate invoice payments/);
 console.log("PASS: approved payment receipt authorization, status, scope, cache, and UI guards");

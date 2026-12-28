@@ -19,15 +19,17 @@ function columnKey(el:HTMLElement){return el.dataset.ledgerKey?"ledger-"+el.data
 // The control fits a 96px switch with inset space. Keep room for the
 // approval count and for the Action label even with old saved widths.
 const ledgerWidths:Record<string,number>={
- select:32,actions:64,control:108,status:108,"ledger-code":74,"ledger-username":84,
- "ledger-name":140,"ledger-phone":89,"ledger-zone":62,"ledger-clientType":65,
- "ledger-connectionType":68,"ledger-package":80,"ledger-speed":65,"ledger-expire":71,
- "ledger-monthly":64,"ledger-received":78,"ledger-vat":35,"ledger-due":77,
+ select:32,actions:64,control:108,status:110,"ledger-code":74,"ledger-username":84,
+ "ledger-name":136,"ledger-phone":94,"ledger-zone":62,"ledger-clientType":65,
+ "ledger-connectionType":68,"ledger-package":80,"ledger-speed":65,"ledger-expire":86,
+ "ledger-monthly":64,"ledger-received":96,"ledger-vat":35,"ledger-due":79,
  "ledger-advance":80,"ledger-paymentDate":82,"ledger-server":68
 };
 const preferredWidth=(key:string)=>ledgerWidths[key]??55;
 const weight=(key:string)=>key==="select"||key==="actions"?preferredWidth(key)+"px":"minmax("+preferredWidth(key)+"px,"+(({"ledger-name":1.65,"ledger-package":1.2,"ledger-phone":1.12,identity:1.75,contact:1.12,package:1.17,control:1.02,network:1.2,payment:1.1} as Record<string,number>)[key]??1)+"fr)";
-const floor=(key:string)=>["status","control","actions","select"].includes(key)?preferredWidth(key):key==="ledger-name"?136:64;
+// Received must fit its bold bilingual heading plus the separate sort button.
+// Clamp older saved narrow widths too; every list uses the same grid track.
+const floor=(key:string)=>["status","control","actions","select","ledger-received","ledger-expire"].includes(key)?preferredWidth(key):key==="ledger-name"?136:64;
 const clamp=(n:number,key="")=>Math.min(600,Math.max(floor(key),Math.round(n)));
 // A border-box table needs both border pixels in addition to the tracks.
 const gridMinimum=(columns:string[],widths:Prefs["widths"])=>columns.reduce((sum,key)=>

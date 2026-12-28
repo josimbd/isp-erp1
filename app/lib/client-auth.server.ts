@@ -37,15 +37,23 @@ export async function destroyClientSession(env: AuthEnv, request: Request): Prom
   const token = readClientSessionToken(request);
   if (token) await revokeClientToken(env,token);
 }
+function storedClientSessionId(raw:string):number|null{
+  let parsed:unknown;
+  try{parsed=JSON.parse(raw);}catch{return null;}
+  if(!parsed||typeof parsed!=="object"||Array.isArray(parsed))return null;
+  const id=(parsed as {customerId?:unknown}).customerId;
+  if(typeof id!=="number"&&typeof id!=="string")return null;
+  const customerId=Number(id);
+  return Number.isSafeInteger(customerId)&&customerId>0?customerId:null;
+}
 export async function getClientSession(env: AuthEnv, request: Request, options:{touch?:boolean;throwOnError?:boolean}={}): Promise<ClientSession | null> {
   const token = readClientSessionToken(request);
   if (!token) return null;
   try {
     const raw=await readSessionPair(env.CACHE,"client-auth:session:"+token,"client-auth:revoked:"+token);
     if (!raw) return null;
-    const parsed = JSON.parse(raw) as { customerId?: number };
-    const customerId = Number(parsed.customerId);
-    if (!Number.isSafeInteger(customerId) || customerId <= 0) return null;
+    const customerId=storedClientSessionId(raw);
+    if(customerId===null)return null;
     const row = await retrySessionRead(()=>env.DB.prepare(
       "SELECT c.id, c.name, c.client_code FROM customers c " +
       "JOIN customer_portal_auth a ON a.customer_id=c.id " +
@@ -87,10 +95,9 @@ export async function setClientPassword(env: AuthEnv, customerId: number, passwo
     for (const key of page.keys) {
       const value = await env.CACHE.get(key.name);
       if (!value) continue;
-      let session:{customerId?:number};
-      try { session=JSON.parse(value); }
-      catch { await env.CACHE.delete(key.name); continue; }
-      if(Number(session.customerId)===customerId)await revokeClientToken(env,key.name.slice("client-auth:session:".length));
+      const storedId=storedClientSessionId(value);
+      if(storedId===null){await env.CACHE.delete(key.name);continue;}
+      if(storedId===customerId)await revokeClientToken(env,key.name.slice("client-auth:session:".length));
     }
     cursor = page.list_complete ? undefined : page.cursor;
   } while (cursor);

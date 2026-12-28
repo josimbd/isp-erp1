@@ -41,6 +41,7 @@ const readCollectionModule=(path,dependencies={})=>{
  vm.runInNewContext(code,{exports,Response,require(id){if(Object.hasOwn(dependencies,id))return dependencies[id];throw Error("Unexpected dependency "+id);}});
  return exports;
 };
+const displayFormat=readCollectionModule("app/lib/display-format.ts");
 const branchScope=readCollectionModule("app/lib/customer-branch-scope.server.ts");
 const providerHistory=readCollectionModule("app/lib/provider-payment-history.server.ts",{"./customer-branch-scope.server":branchScope});
 let data;
@@ -51,12 +52,15 @@ vm.runInNewContext(source,{exports,Request,Response,URL,URLSearchParams,Intl,Dat
    if(id.endsWith(".css"))return {};
    if(id==="react"||id==="react/jsx-runtime")return require(id);
    if(id==="react-router")return {Form:props=>React.createElement("form",props),Link:({to,children})=>React.createElement("a",{href:to},children),useLoaderData:()=>data,useNavigate:()=>()=>{},useNavigation:()=>({state:"idle"}),useRevalidator:()=>({})};
+   if(id==="../lib/transfer-access")return {authorizedExport:()=>{throw Error("No export during SSR");}};
+   if(id==="../lib/cascade.server")return {cascade:require("./fixtures/cascade-route-fixture.cjs").fixtureCascade};
    if(id.endsWith("auth.server"))return {getStaffSession:async()=>staff,hasPermission:(session,permission)=>session.permissions.includes("*")||session.permissions.includes(permission)};
    if(id.endsWith("use-ui-language"))return {useUiLanguage:()=>({t:value=>value,word:()=>undefined,language:"en"})};
    if(id==="../components/use-preference-menu")return {usePreferenceMenu:()=>({ref:{current:null},close(){}})};
    if(id==="../locales")return {translateText:value=>value};
    if(id==="../lib/payment-staff.server")return directoryExports;
    if(id==="../lib/provider-payment-history.server")return providerHistory;
+   if(id==="../lib/display-format")return displayFormat;
    if(id.endsWith("ui-settings.server"))return {requirePrint:async()=>{}};
    if(id.endsWith("customer-updates"))return {publishCustomerUpdate(){}};
    if(id.endsWith("payment-referenced-months"))return metadataExports;
@@ -106,6 +110,7 @@ const settlementEnd=settlementMigration.indexOf("-- All legacy payments remain u
 assert.ok(settlementStart>=0&&settlementEnd>settlementStart,"Canonical settlement DDL must exist");
 db.exec("CREATE TABLE branches(id INTEGER PRIMARY KEY); CREATE TABLE pops(id INTEGER PRIMARY KEY);");
 db.exec(settlementMigration.slice(settlementStart,settlementEnd));
+db.exec("CREATE TABLE IF NOT EXISTS erp_audit_logs(actor_staff_id INTEGER,action TEXT,module TEXT,entity_type TEXT,entity_id TEXT)");
 db.exec("ALTER TABLE payments ADD COLUMN payer_phone TEXT");
 for(const column of ['customer_id','received_by','entry_by','approved_by','advance_amount','payment_method','transaction_id','reference','payment_date','approved_at','notes','created_at'])db.exec('ALTER TABLE payments ADD COLUMN '+column);
 db.exec(`
@@ -227,8 +232,8 @@ assert.equal(data.summary.received,0);assert.equal(data.summary.discount,0);
 assert.equal(data.payments[0].balance_due,100,"Reversed receipt no longer reduces invoice due");
 const reversed=renderToStaticMarkup(React.createElement(exports.default));
 assert.match(reversed,/data-entry-state="reversed"/);
-assert.match(reversed,/৳0.00 <s[^>]*>৳40.00<\/s>/);
-assert.match(reversed,/৳0.00 <s[^>]*>৳5.00<\/s>/);
+assert.match(reversed,/৳ 0\.00 <s[^>]*>৳ 40\.00<\/s>/);
+assert.match(reversed,/৳ 0\.00 <s[^>]*>৳ 5\.00<\/s>/);
 assert.match(reversed,/RECEIPT-ID/);assert.match(reversed,/BANK-REFERENCE/);
 assert.match(reversed,/History/);
 assert.doesNotMatch(reversed,/Edit \/ history|data-collection-row-receive|payment-receipt\?|daily-approve-entry|daily-delete-entry/);
@@ -238,6 +243,34 @@ assert.equal(data.total,1,"Retain reversed collections on cancelled invoices");
 assert.equal(data.payments[0].balance_due,null);assert.equal(data.due.due,0);
 assert.equal((await ledger(pendingQuery)).total,0);
 console.log("PASS retained reversed entries, zero net receipts and discounts, distinct reference, history only and cancelled invoice due.");
+// A real receipt with a discount and unapplied advance shares an invoice
+// with the two separately proven synthetic payments; default and scoped
+// reporting excludes both Sandbox sources BEFORE pagination.
+db.exec(`
+  INSERT INTO invoices(id,invoice_number,customer_id,amount,status,billing_period,due_date,issue_date)
+    VALUES(503,'MIXED-AUDIT',2,1000,'paid','2026-11','2026-11-30','2026-11-01');
+  INSERT INTO payments(id,invoice_id,customer_id,amount,discount_amount,payment_status,payment_date,payment_method,advance_amount,reference)
+    VALUES(301,503,2,200,10,'completed','2026-11-14','cash',20,'UPAY-SANDBOX-looking-but-real'),
+      (302,503,2,400,0,'completed','2026-11-14','bkash',0,'actual-uat'),
+      (303,503,2,390,0,'completed','2026-11-14','upay',0,'actual-uat-2');
+  INSERT INTO payment_settlements(payment_id,invoice_id,customer_id,gateway,amount,settlement_mode,verification_source,verified_at)
+    VALUES(302,503,2,'bkash',400,'auto','provider-server-verify:bkash-v2-erp-test',datetime('now'));
+  INSERT INTO erp_audit_logs VALUES(NULL,'payment.upay_sandbox.auto_settled','payments','payment','303');
+`);
+const mixedQuery="period=monthly&period_value=2026-11&filter_customer_id=2&month=2026-11";
+const mixed=await ledger(mixedQuery);
+assert.equal(mixed.total,1);
+assert.equal(mixed.summary.received,220);
+assert.equal(mixed.summary.discount,10);
+assert.equal(mixed.due.due,790);
+assert.deepEqual(Array.from(mixed.payments,p=>p.id),[301]);
+assert.equal(mixed.payments[0].balance_due,790);
+const synthetic=await ledger(mixedQuery+"&source=sandbox");
+assert.deepEqual(Array.from(synthetic.payments,p=>p.id),[303,302]);
+assert.equal(synthetic.summary.received,0,"Explicit Sandbox audit cannot inflate real cash totals");
+assert.equal(synthetic.due.due,790);
+assert.equal(db.prepare("SELECT count(*) AS n FROM payments WHERE id IN (302,303)").get().n,2);
+console.log("PASS real Daily Collection totals and scope, payment provenance, Sandbox-paid debt, no mutation");
 db.close();
 console.log('PASS exact pending customer, payment and invoice period, approved receipts, split totals, independent and own review controls.');
 console.log('PASS actual Daily Collection GET forms: native local submit, historical daily/monthly/yearly periods and zone/staff filters retained, no empty customer_id, real loader round trips.');

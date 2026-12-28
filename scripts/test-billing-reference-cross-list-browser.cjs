@@ -18,7 +18,7 @@ async function checkOperationalBillingColumns(browser,origin){
    localStorage.setItem("jupiter-list-columns:v4:billing:11",JSON.stringify(["c7","c11"]));
    const owner=encodeURIComponent("fixture:admin");
    const key="jupiter.staff-grid.v2."+location.host+"."+owner+".shared";
-   if(!localStorage.getItem(key))localStorage.setItem(key,JSON.stringify({order,widths:{"ledger-name":150},hidden:[]}));
+   if(!localStorage.getItem(key))localStorage.setItem(key,JSON.stringify({order,widths:{"ledger-name":150,"ledger-received":78},hidden:[]}));
    if(!localStorage.getItem("jupiter-list-columns:v5:"+owner))
      localStorage.setItem("jupiter-list-columns:v5:"+owner,JSON.stringify(["address"]));
   },order);
@@ -53,13 +53,14 @@ async function checkOperationalBillingColumns(browser,origin){
     return {
      tracks:getComputedStyle(head).gridTemplateColumns.split(" ").length,keys,
      slots:headers.map(h=>Number(h.style.getPropertyValue("--staff-slot"))),
-     width:Math.round(bounds(headers.find(h=>h.dataset.ledgerKey==="name")).width),rowCount:rows.length,issues
+     width:Math.round(bounds(headers.find(h=>h.dataset.ledgerKey==="name")).width),receivedWidth:Math.round(bounds(headers.find(h=>h.dataset.ledgerKey==="received")).width),rowCount:rows.length,issues
     };
    });
    assert.deepEqual(geometry.keys,order.filter(key=>key!==omitted),stage+" exact visible order, including five columns after Action");
    assert.deepEqual(geometry.slots,geometry.keys.map((_,i)=>i+1),stage+" no gaps or overlaps");
    assert.equal(geometry.tracks,geometry.keys.length,stage+" one grid track per visible header");
    assert.equal(geometry.width,150,stage+" saved width");
+   assert.ok(geometry.receivedWidth>=96,stage+" repair legacy narrow Received width without changing other saved widths");
    assert.equal(geometry.rowCount,8,stage+" mixed billing records");
    assert.deepEqual(geometry.issues,[],stage+" every cell has the same left and right edges as its header");
   };
@@ -257,11 +258,11 @@ async function checkRestoredClientColumns(browser,origin){
   };
   const assertLeftCurrent=async(sidebar,view)=>{
    if(view!=="left")return;
-   const links=sidebar.locator('a[href="/network/online-clients"],a[href="/customers/left"]');
-   assert.equal(await links.count(),2,"Both permitted Client Monitoring and Left list destinations remain available");
-   assert.equal(await sidebar.locator('a[href="/customers"]').count(),0,"Client Monitoring replaces the duplicate ordinary roster link");
+   const links=sidebar.locator('a[href="/customers"],a[href="/network/online-clients"],a[href="/customers/left"]');
+   assert.equal(await links.count(),3,"Exactly one ordinary roster, Client Monitoring and Left list link must remain available");
    const states=await links.evaluateAll(nodes=>nodes.map(a=>({path:new URL(a.href).pathname,current:a.getAttribute("aria-current")==="page",active:a.classList.contains("active")})));
-   assert.deepEqual(states.filter(s=>s.current||s.active).map(s=>s.path),["/customers/left"],"Left roster must not also highlight Client Monitoring");
+   assert.deepEqual(states.map(s=>s.path),["/customers","/network/online-clients","/customers/left"],"Owner-approved Clients lifecycle retains unique ordered ordinary, monitoring and Left destinations");
+   assert.deepEqual(states.filter(s=>s.current||s.active).map(s=>s.path),["/customers/left"],"Left roster must not also highlight ordinary Client List or Client Monitoring");
   };
   const visibleChrome=async(page,width,view)=>{
    const sidebar=page.locator(".j-sidebar").first();
@@ -389,6 +390,27 @@ async function checkRestoredClientColumns(browser,origin){
        const rect=e=>e?.getBoundingClientRect();
        const q=rect(quick),f=rect(filter),r=rect(root);
        const rows=[...root.querySelectorAll(view==="left"?"tbody>tr[data-left-row]":"tbody>tr[data-client-id]")].filter(el=>rect(el)?.height>0).slice(0,4);
+       // Exercise the default list skin through the real Light/Dark cascade.
+       // Custom Appearance colors and saved columns stay outside this check.
+       if(view!=="left"&&rows.length&&root.closest('[data-workspace-surface="default"]')){
+        const style=getComputedStyle(root);
+        const sheet=style.getPropertyValue("--list-sheet").trim();
+        if(!sheet||!style.getPropertyValue("--list-cta").includes("linear-gradient"))
+         throw Error(view+" is missing the shared subscriber palette");
+        const cards=[...root.querySelectorAll("[data-staff-kpis]>[data-summary-card]:not([data-card-color],[data-card-size])")].filter(el=>rect(el).height>0);
+        if(!cards.length||cards.some(el=>!getComputedStyle(el).backgroundImage.includes("linear-gradient")))
+         throw Error(view+" visible default metrics must use the shared tint");
+        if(innerWidth<=412){
+         for(const row of rows){
+          const portrait=rect(row.querySelector(".roster-avatar"));
+          const control=rect(row.querySelector("[data-roster-group=control] .connection-pill"));
+          if(portrait?.width&&control?.width&&portrait.bottom>control.top+1)
+           throw Error(view+" portrait must stay above the connection control");
+          if(parseFloat(getComputedStyle(row).borderTopLeftRadius)<10)
+           throw Error(view+" must keep the phone card surface");
+         }
+        }
+       }
        if(view==="left"&&innerWidth>=1000&&rows.length){
         const color=key=>getComputedStyle(rows[0].querySelector('[data-left-field="'+key+'"]')).backgroundColor;
         if(color("code")===color("username"))throw Error("Left must distinguish its leading data cell");
@@ -427,6 +449,14 @@ async function checkRestoredClientColumns(browser,origin){
       assert.ok(result.actions&&result.results&&result.table&&result.rowCount>0&&result.scrollable,view+" real populated list "+width+" "+theme+" "+JSON.stringify(result));
       assert.ok(result.bodyOverflow<=2,view+" horizontal scroll belongs inside list, not document "+width+" "+theme+" "+JSON.stringify(result));
       assert.ok(result.isRealLeft&&!result.badPage,view+" genuine Left route, not Client fallback");
+      if(view==="left"){
+       const totals=page.locator("[data-left-list-results] [role=status]");
+       assert.ok(await totals.isVisible(),"Left page totals must render");
+       const totalsText=await totals.innerText();
+       assert.match(totalsText,/unique customers\): 3/,"The actual Left page displays the fixture customer count");
+       assert.match(totalsText,/৳ 2,100/,"Left page displays monthly bill from its loader totals");
+       assert.match(totalsText,/৳ 150/,"Left page displays due from its loader totals");
+      }
       assert.deepEqual(errors,[],view+" runtime errors "+width+" "+theme);
       const shell=await visibleChrome(page,width,view);
       const shellKey=width+"-"+theme;
@@ -485,9 +515,9 @@ async function checkRestoredClientColumns(browser,origin){
          if(!visible(th))continue;
          const style=getComputedStyle(th),label=th.textContent.trim();
          const dark=document.querySelector(".j-shell").dataset.theme==="dark";
-         // Explicit expected #1069 table palette; retain the independent contrast checks below.
-         const paper=dark?"#27364a":"color-mix(in srgb,#0088cc 5%,#ffffff)";
-         const ink=dark?"#e2e8f0":"#1e293b";
+         // Canonical logo-derived heading palette; retain the independent contrast checks below.
+         const paper=dark?"color-mix(in srgb,#0098d2 11%,#151c35)":"color-mix(in srgb,#0098d2 5%,#ffffff)";
+         const ink=dark?"#F8FAFC":"#0F172A";
          if(JSON.stringify(rgba(style.backgroundColor))!==JSON.stringify(rgba(paper))||JSON.stringify(rgba(style.color))!==JSON.stringify(rgba(ink))||style.backgroundImage!=="none")
           failures.push({label,paper:style.backgroundColor,ink:style.color,image:style.backgroundImage});
          if(label&&parseFloat(style.fontSize)>0)inspect(th,style,label,7);
@@ -558,6 +588,13 @@ async function checkRestoredClientColumns(browser,origin){
        const statusSelect=root.locator('select[name="billing_status"]');
        if(view==="billing"){
         const advanced=root.locator('.bl-advanced-toggle[aria-controls="billing-advanced-filters"]');
+        if(!await advanced.isVisible()){
+         // Quick payment tabs stay visible even when mobile filters are closed.
+         const toggle=root.locator(".ref-mobile-filter");
+         assert.equal(await toggle.getAttribute("aria-expanded"),"false");
+         await toggle.click();
+         assert.equal(await toggle.getAttribute("aria-expanded"),"true");
+        }
         assert.equal(await advanced.getAttribute("aria-expanded"),"false","Billing advanced filters initially collapsed");
         await advanced.click();
         assert.equal(await advanced.getAttribute("aria-expanded"),"true","Open Billing advanced filters through the real button");
@@ -631,7 +668,15 @@ async function checkRestoredClientColumns(browser,origin){
     const billing=billingRowHeight.get(width+"-"+theme);
     assert.ok(height<=Math.max(94,billing*2.1),"Saved custom Client roster is still abnormally tall at "+width+" "+theme+": "+height+"px vs Billing "+billing+"px");
     assert.ok(await first.locator(".roster-details-item").count(),"Saved layout must retain its own Details action");
-    await first.locator(".list-row-actions>summary").first().click();
+    const rowMenu=first.locator(".list-row-actions>summary").first();
+    await rowMenu.click();
+    const actionContrast=await rowMenu.evaluate(el=>{
+      const style=getComputedStyle(el),canvas=document.createElement("canvas");canvas.width=canvas.height=1;
+      const ctx=canvas.getContext("2d",{willReadFrequently:true});
+      const lum=color=>{ctx.clearRect(0,0,1,1);ctx.fillStyle=color;ctx.fillRect(0,0,1,1);return [...ctx.getImageData(0,0,1,1).data].slice(0,3).map(n=>{const v=n/255;return v<=.04045?v/12.92:((v+.055)/1.055)**2.4;}).reduce((sum,n,i)=>sum+n*[.2126,.7152,.0722][i],0)};
+      const a=lum(style.color),b=lum(style.backgroundColor);return (Math.max(a,b)+.05)/(Math.min(a,b)+.05);
+    });
+    assert.ok(actionContrast>=4.5,"Open row menu readable in "+theme+": "+actionContrast);
     await first.locator(".roster-details-item").first().click();
     assert.equal(await first.getAttribute("data-ref-expanded"),"true","Saved Client layout must expand authorized detail");
     await page.screenshot({path:path.join(evidence,"customers-custom-"+width+"-"+theme+".png"),fullPage:false});

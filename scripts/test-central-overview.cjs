@@ -13,10 +13,15 @@ const central=db();central.s.exec("CREATE TABLE saas_tenants(tenant_id,state);CR
 function tenant(name){
  const d=db(),s=d.s;
  s.exec(`CREATE TABLE tenant_installation_state(tenant_id);CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT);
- CREATE TABLE staff_branch_scopes(staff_id);CREATE TABLE enterprise_staff_scopes(staff_id);
+ CREATE TABLE staff_branch_scopes(staff_id);CREATE TABLE staff_direct_pop_scopes(staff_id);CREATE TABLE enterprise_staff_scopes(staff_id,branch_id,pop_id);CREATE TABLE scope_hardware_permissions(scope,grants_json);
  CREATE TABLE customers(id,status,archived_at,expire_date);CREATE TABLE invoices(customer_id,amount,status,archived_at,id);
- CREATE TABLE payments(invoice_id,customer_id,amount,advance_amount,discount_amount,payment_status,payment_date);
- CREATE TABLE network_workspace_visibility(tenant_id,role,disabled_json);CREATE TABLE network_devices(device_type,status,last_seen);
+ CREATE TABLE payments(id INTEGER PRIMARY KEY,invoice_id,customer_id,amount,advance_amount,discount_amount,payment_status,payment_date);
+ CREATE TABLE payment_settlements(payment_id,invoice_id,customer_id,verification_source,verified_at);
+ CREATE TABLE network_workspace_visibility(tenant_id,role,disabled_json);CREATE TABLE network_devices(id INTEGER PRIMARY KEY,name,device_type,type,status,last_seen,branch_id,pop_id);
+ CREATE TABLE network_workspace_devices(device_id,tenant_id,config_json);CREATE TABLE network_monitoring(id INTEGER PRIMARY KEY,device_id,status,checked_at);
+ CREATE TABLE nms_alert_rules(rule_type,is_enabled,branch_id,pop_id,threshold);CREATE TABLE olt_connector_configs(device_id,connection_status,last_success_at,last_attempt_at);
+ CREATE TABLE switch_snmp_ports_latest(device_id,source_timestamp);CREATE TABLE nms_metric_samples(id INTEGER PRIMARY KEY,device_id,agent_id,source_timestamp);
+ CREATE TABLE network_olt_switches(tenant_id,id,name,device_category,branch_id,pop_id,last_sample,polling_interval_sec,oper_status,rx_warning_dbm,snmp_ro_enabled,archived_at);
  CREATE TABLE collector_hosts(tenant_id,enabled,token_hash,last_seen_at);CREATE TABLE nms_alert_events(device_id,entity_key,entity_kind,resolved_at);
  CREATE TABLE support_pon_incidents(tenant_id,olt_id,pon_key);CREATE TABLE erp_mikrotik_routers(id,name,is_active,updated_at);
  CREATE TABLE reseller_wallet_installation(singleton,tenant_id);CREATE TABLE mikrotik_router_connection_modes(router_id,mode_key,enabled,priority,health_status,last_checked_at,updated_at);
@@ -25,8 +30,9 @@ function tenant(name){
  INSERT INTO erp_mikrotik_routers VALUES(1,'router',1,NULL); INSERT INTO mikrotik_router_connection_modes VALUES(1,'tunnel_rest',1,1,'connected',datetime('now'),NULL);
  INSERT INTO packages VALUES(1),(2);INSERT INTO package_tariff_rates VALUES(1,'global',0,100,80,130),(1,'branch:1',0,200,160,260),(2,'branch:1',0,300,240,390);
  INSERT INTO customers VALUES(1,'active',NULL,'2099-01-01'),(2,'expired',NULL,'2020-01-01'),(3,'active','archived','2020-01-01');INSERT INTO invoices VALUES(1,100,'partial',NULL,1);
- INSERT INTO payments VALUES(1,1,40,3,10,'completed',datetime('now')),(1,1,300,0,0,'pending',datetime('now'));
- INSERT INTO network_devices VALUES('olt','online',datetime('now')),('olt','online',datetime('now','-2 hours')),('olt','online',NULL);
+ INSERT INTO payments VALUES(1,1,1,40,3,10,'completed',datetime('now')),(2,1,1,300,0,0,'pending',datetime('now'));
+ INSERT INTO network_devices VALUES(1,'OLT A','olt','olt','online',datetime('now'),NULL,NULL),(2,'OLT B','olt','olt','online',datetime('now','-2 hours'),NULL,NULL),(3,'OLT C','olt','olt','online',NULL,NULL,NULL);
+ INSERT INTO network_monitoring(device_id,status,checked_at) VALUES(1,'online',datetime('now')),(2,'online',datetime('now','-2 hours'));
  INSERT INTO collector_hosts VALUES('alpha',1,'token',datetime('now','-1 hour')),('beta',1,'token',datetime('now')),('alpha',0,NULL,NULL);
  INSERT INTO support_pon_incidents VALUES('alpha',1,'A'),('beta',2,'B');INSERT INTO nms_alert_events VALUES(1,'A','support_pon',NULL),(2,'B','support_pon',NULL);
  `);
@@ -42,6 +48,21 @@ function tenant(name){
  b.s.exec("DELETE FROM customers");
  let v=await read(a.env,admin);
  assert.deepEqual({...v.customers},{total:2,active:1,expired:1});assert.equal(v.cash.today,43);assert.equal(v.cash.month,43);assert.equal(v.debt.amount,50);
+ // Real cash and outstanding balances use the same evidence-backed fence
+ // in this optional global summary. Do not hide real money by client name.
+ a.s.exec("BEGIN");
+ try{
+  a.s.exec(`INSERT INTO payments VALUES(3,1,1,50,0,0,'completed',datetime('now')),(4,1,1,50,0,0,'completed',datetime('now'));
+    INSERT INTO payment_settlements VALUES(3,1,1,'provider-server-verify:bkash-v2-erp-test',datetime('now'));
+    INSERT INTO erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id) VALUES(NULL,'payment.upay_sandbox.auto_settled','payments','payment','4');
+    UPDATE invoices SET status='paid' WHERE id=1;`);
+  const mixed=await read(a.env,admin);
+  assert.equal(mixed.cash.today,43);
+  assert.equal(mixed.cash.month,43);
+  assert.equal(mixed.debt.amount,50);
+  assert.equal((await read(b.env,admin)).cash.month,43,"Sandbox proof is isolated by installation D1");
+ }finally{a.s.exec("ROLLBACK");}
+
  assert.equal(v.olt.online,1);assert.equal(v.olt.stale,1);assert.equal(v.olt.unknown,1);assert.equal(v.collector.offline,1);assert.equal(v.collector.online,0);assert.equal(v.spikes.total,1);
  assert.equal(v.routers.online,1);assert.equal(v.tunnels.online,1);
  a.s.exec("UPDATE mikrotik_router_connection_modes SET last_checked_at=datetime('now','-1 hour')");
@@ -56,7 +77,7 @@ function tenant(name){
  const html=renderToStaticMarkup(React.createElement(MemoryRouter,null,React.createElement(CentralOverview,{initial:limited,bn:true})));
  assert(html.includes("মোট গ্রাহক"));assert(!html.includes("VPN")&&!html.includes("কালেকশন")&&!html.includes("করণীয় সতর্কতা"));
  assert.equal(await read(a.env,{...admin,permissions:["dashboard.view"]}),null);
- assert.equal(await read(a.env,{...admin,role:"staff"}),null);a.s.exec("INSERT INTO enterprise_staff_scopes VALUES(7)");assert.equal(await read(a.env,admin),null);a.s.exec("DELETE FROM enterprise_staff_scopes");
+ assert.equal(await read(a.env,{...admin,role:"staff"}),null);a.s.exec("INSERT INTO enterprise_staff_scopes(staff_id) VALUES(7)");assert.equal(await read(a.env,admin),null);a.s.exec("DELETE FROM enterprise_staff_scopes");
  central.s.exec("INSERT INTO saas_enterprise_controls VALUES('alpha','feature.central_overview','locked')");assert.equal(await read(a.env,admin),null);central.s.exec("DELETE FROM saas_enterprise_controls");
  await assert.rejects(()=>read({...a.env,PAYMENT_POLICY_TENANT_ID:"beta"},admin));
  a.s.exec("DROP TABLE network_devices");assert.equal((await read(a.env,admin)).olt,null);

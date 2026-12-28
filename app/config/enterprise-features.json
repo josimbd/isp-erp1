@@ -1,5 +1,9 @@
 {
- "central_overview": "Main ERP Analyzer / ব্যবসার সারাংশ ও সতর্কতা",
+ "cache_server_module": "Cache Server Management / ক্যাশ সার্ভার ব্যবস্থাপনা",
+ "ai_command_center": "AI Command Center",
+ "ai_global_noc": "Global Smart NOC approved solutions",
+ "optical_distribution": "Optical Distribution workspace",
+ "central_overview": "Dashboard overview / ড্যাশবোর্ডের সারাংশ",
  "network_device_workspace": "Network & Device Management",
  "mikrotik_workspace": "MikroTik management and sync workspace",
  "churn_optical": "Churn and weak optical signal prediction",
@@ -8,6 +12,7 @@
  "ipam_visual": "Visual IPv4 and IPv6 IP pools",
  "otdr": "OTDR fiber cut locator",
  "night_boost": "Turbo Boost (temporary speed profile)",
+ "hrm_salary_advances": "Staff salary advance ledger / কর্মীদের বেতন অগ্রিম হিসাব",
  "cash_handover": "Collector cash handover",
  "upstream_sla": "Upstream SLA and latency",
  "client_timeline": "Client 360 timeline",

@@ -114,7 +114,7 @@ export default function MikrotikPppoeAgentSetup({routers,canManage,branches,pops
  };
  const changeHttpsArchive=async(id:number,op:"archive"|"restore")=>{
   if(!canManage||!payload?.can_link||busy)return;
-  if(op==="archive"&&!window.confirm("Remove (Archive) this UNUSED HTTPS router? Connected routers, telemetry credentials and JOS-ERP agents are protected. Archive is reversible; no token, history or scheduler will be deleted."))return;
+  if(op==="archive"&&!window.confirm(t("Set this unused HTTPS registration Inactive? Linked and credentialed registrations remain protected; no token, history or scheduler will be deleted.")))return;
   setBusy(true);setError("");setNotice("");
   try{
    const j=await read(await fetch("/api/network-ingest/routers",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json",Accept:"application/json"},body:JSON.stringify({operation:op,router_id:id})}));
@@ -195,18 +195,18 @@ export default function MikrotikPppoeAgentSetup({routers,canManage,branches,pops
      <strong style={{fontSize:13}}>Existing HTTPS / CGNAT Router Registrations</strong>
      <div role="group" aria-label="HTTPS router status" style={{display:"flex",gap:8,margin:"10px 0",flexWrap:"wrap"}}>
       <button type="button" style={{...action,background:httpsTab==="active"?"#1e415c":"#e5e7eb",color:httpsTab==="active"?"#fff":"#334155"}} onClick={()=>setHttpsTab("active")}>Active ({(payload.telemetry_routers||[]).filter(r=>r.is_active===1).length})</button>
-      <button type="button" style={{...action,background:httpsTab==="archived"?"#1e415c":"#e5e7eb",color:httpsTab==="archived"?"#fff":"#334155"}} onClick={()=>setHttpsTab("archived")}>Archived ({(payload.telemetry_routers||[]).filter(r=>r.is_active!==1).length})</button>
+      <button type="button" style={{...action,background:httpsTab==="archived"?"#1e415c":"#e5e7eb",color:httpsTab==="archived"?"#fff":"#334155"}} onClick={()=>setHttpsTab("archived")}>{t("Inactive")} ({(payload.telemetry_routers||[]).filter(r=>r.is_active!==1).length})</button>
      </div>
      <p style={{fontSize:12,margin:"5px 0 8px",color:"#475569"}}>These are previously registered telemetry routers. They are not the same as the public API-SSL inventory; no duplicate router is created here.</p>
-     <div style={{display:"grid",gap:7}}>{payload.telemetry_routers.filter(t=>httpsTab==="active"?t.is_active===1:t.is_active!==1).map(t=><div key={t.id} style={{display:"flex",gap:10,flexWrap:"wrap",fontSize:12,borderTop:"1px solid #e2e8f0",paddingTop:7}}>
-       <strong>{t.name} (#{t.id})</strong>
-       <span style={{color:t.is_active===1?(t.telemetry_online?"#087443":"#b42318"):"#64748b",fontWeight:700}}>{t.is_active!==1?"Archived":t.last_seen_at?(t.telemetry_online?"Online":"Offline"):"No heartbeat"}</span>
-       <span>Inventory: {t.mikrotik_router_id?"Linked #"+t.mikrotik_router_id:"Not linked"}</span>
-       <span>Last HTTPS: {formatBdTime(t.last_seen_at)}</span>
-       {canManage&&payload?.can_link?<button type="button" style={{...action,padding:"4px 8px",fontSize:11,color:"#226a97"}} disabled={busy} onClick={()=>openEditor(t.id,t.name)}>Edit</button>:null}
-       {canManage&&payload?.can_link?<button type="button" title={t.is_active?"Archive unused HTTPS router. Linked, credentialed and previously active routers are protected.":"Restore archived HTTPS router"} disabled={busy} style={{...action,padding:"4px 8px",fontSize:11,color:t.is_active?"#9f1239":"#15803d"}} onClick={()=>void changeHttpsArchive(t.id,t.is_active?"archive":"restore")}>{t.is_active?"Remove (Archive)":"Restore"}</button>:null}
+     <div style={{display:"grid",gap:7}}>{payload.telemetry_routers.filter(t=>httpsTab==="active"?t.is_active===1:t.is_active!==1).map(registration=><div key={registration.id} style={{display:"flex",gap:10,flexWrap:"wrap",fontSize:12,borderTop:"1px solid #e2e8f0",paddingTop:7}}>
+       <strong>{registration.name} (#{registration.id})</strong>
+       <span style={{color:registration.is_active===1?(registration.telemetry_online?"#087443":"#b42318"):"#64748b",fontWeight:700}}>{registration.is_active!==1?t("Inactive"):registration.last_seen_at?(registration.telemetry_online?"Online":"Offline"):"No heartbeat"}</span>
+       <span>Inventory: {registration.mikrotik_router_id?"Linked #"+registration.mikrotik_router_id:"Not linked"}</span>
+       <span>Last HTTPS: {formatBdTime(registration.last_seen_at)}</span>
+       {canManage&&payload?.can_link?<button type="button" style={{...action,padding:"4px 8px",fontSize:11,color:"#226a97"}} disabled={busy} onClick={()=>openEditor(registration.id,registration.name)}>Edit</button>:null}
+       {canManage&&payload?.can_link&&!registration.mikrotik_router_id?<button type="button" title={registration.is_active?"Set unused HTTPS router Inactive. Credentialed and previously active routers remain protected.":"Activate HTTPS router"} disabled={busy} style={{...action,padding:"4px 8px",fontSize:11,color:registration.is_active?"#9f1239":"#15803d"}} onClick={()=>void changeHttpsArchive(registration.id,registration.is_active?"archive":"restore")}>{registration.is_active?"Set Inactive": "Activate"}</button>:registration.mikrotik_router_id?<a href={"/modules/mikrotik?router_id="+registration.mikrotik_router_id}>{t("Router record settings")}</a>:null}
      </div>)}</div>
-     {payload.telemetry_routers.filter(t=>httpsTab==="active"?t.is_active===1:t.is_active!==1).length===0?<p style={{fontSize:12,color:"#64748b"}}>No {httpsTab} HTTPS routers.</p>:null}
+     {payload.telemetry_routers.filter(t=>httpsTab==="active"?t.is_active===1:t.is_active!==1).length===0?<p style={{fontSize:12,color:"#64748b"}}>No {httpsTab==="archived"?t("Inactive"):t("Active")} HTTPS routers.</p>:null}
 
    </div>:null}
    {agent&&agent.is_active===1&&canManage&&payload?.can_link&&<details key={agent.router_id}><summary>{t("Collection settings")}</summary>

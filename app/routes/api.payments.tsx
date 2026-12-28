@@ -97,12 +97,21 @@ export async function action({ context, request }: ActionFunctionArgs) {
   if (licenseBlock) return licenseBlock;
   if (request.method !== "POST") return Response.json({ success:false,error:"Method not allowed" }, { status:405 });
   if (!isSameOrigin(request)) return Response.json({success:false,error:"Same-origin request required"},{status:403});
+  // The Worker has already checked the page/action ceiling, but license
+  // and route-specific authorization must succeed before an "authorized"
+  // audit record or any payment mutation. Never authorize from request data.
+  const trusted=context as {verificationRequest?:Request;paymentAuthorizationAudit?:(staffId:number)=>Promise<void>};
+  const auditAuthorization=async(staffId:number)=>{
+    if(trusted.paymentAuthorizationAudit)await trusted.paymentAuthorizationAudit(staffId);
+    else if(trusted.verificationRequest)throw new Response("Payment authorization audit unavailable",{status:503});
+  };
   if(request.url.includes("?")&&new URL(request.url).searchParams.get("view")==="webhook-transfer"){
  const env=context.cloudflare.env as AuthEnv;
  const a=await getStaffSession(env,request);
  if(!a||a.role!=="super_admin"||!hasPermission(a,"payments.view")||!hasPermission(a,"payments.unmatched.view")||!hasPermission(a,"payments.unmatched.assign")||!hasPermission(a,"payment.approve_settlement"))return Response.json({ok:false,note:"Transfer permission required"},{status:403});
  const form=await request.clone().formData().catch(()=>null);
  if(form?.get("intent")!=="webhook_approve")return Response.json({ok:false,note:"Invalid transfer"},{status:400});
+ await auditAuthorization(a.staffId);
  try{const {mutateSuite}=await import("../lib/payments-suite-control.server");return Response.json(await mutateSuite(env,request),{headers:{"Cache-Control":"no-store"}});}
  catch(e){return Response.json({ok:false,note:e instanceof Response?await e.text():"Verification unavailable; no bill posting confirmed"},{status:e instanceof Response?e.status:503});}
   }
@@ -155,6 +164,7 @@ export async function action({ context, request }: ActionFunctionArgs) {
     ).bind(paymentId,key,previous===null?null:String(previous),next===null?null:String(next),session.staffId));
     const audit=env.DB.prepare("INSERT INTO erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,before_json,after_json) SELECT ?,?,?,?,?,?,? WHERE changes()=1")
       .bind(session.staffId,"payment.updated","payments","payment",String(paymentId),JSON.stringify(Object.fromEntries(updates.map(([k,v])=>[k,v]))),JSON.stringify(Object.fromEntries(updates.map(([k,,v])=>[k,v]))));
+    await auditAuthorization(session.staffId);
     try{
       const [saved]=await env.DB.batch([change,...history,audit]);
       if(!saved.meta.changes)return Response.json({success:false,error:"Payment changed. Reload before editing."},{status:409});
@@ -199,7 +209,8 @@ export async function action({ context, request }: ActionFunctionArgs) {
   if (input.linked_customer_id !== undefined && (!Number.isSafeInteger(input.linked_customer_id) || !customer || Number(customer.id)!==input.linked_customer_id)) {
     return Response.json({success:false,error:"Selected customer and payment account do not match."},{status:409});
   }
-  const provided = request.headers.get("Idempotency-Key") ?? input.event_id ?? input.request_id ?? input.trx_id;
+  const explicitKey = request.headers.get("Idempotency-Key") ?? input.event_id ?? input.request_id ?? input.trx_id;
+  const provided = explicitKey ?? (reference ? "legacy-reference:"+reference.toLowerCase() : null);
   const receiptFor=async (owner:number|null)=>{
     if(provided==null)return null;
     return paymentReceipt(env,session.staffId,owner,typeof provided==="string"?provided:"",input);
@@ -208,13 +219,14 @@ export async function action({ context, request }: ActionFunctionArgs) {
     if(input.intent==="collect_months")return Response.json({success:false,error:"Customer unavailable"},{status:404});
     const guard=await receiptFor(null);
     const replay=await guard?.replay();
-    if(replay)return replay;
+    if(replay)return explicitKey==null?Response.json({success:false,error:"This transaction reference has already been recorded"},{status:409}):replay;
     if (reference) {
       const exists = await db.prepare("SELECT id FROM payment_reference_registry WHERE normalized_reference=lower(trim(?))").bind(reference).first();
       if (exists) return Response.json({success:false,error:"This transaction reference has already been recorded"},{status:409});
     }
     const receipt = "UNM-"+crypto.randomUUID().slice(0,12).toUpperCase();
     const submitted={success:true as const,unmatched:true,message:"Customer Code not found. Payment safely saved as Unmatched; no invoice was settled.",receipt_id:receipt,remaining:null};
+    await auditAuthorization(session.staffId);
     try {
       await db.batch([
         ...(guard?[guard.stamp(submitted)]:[]),
@@ -240,7 +252,7 @@ export async function action({ context, request }: ActionFunctionArgs) {
 
   const guard=await receiptFor(customer.id);
   const replay=await guard?.replay();
-  if(replay)return replay;
+  if(replay)return explicitKey==null?Response.json({success:false,error:"This transaction reference has already been recorded"},{status:409}):replay;
   // Explicit multi-invoice cash collection: one atomic D1 batch, existing
   // pending-payment/approval workflow, no provider settlement or renewal bypass.
   if(input.intent==="collect_months"){
@@ -275,6 +287,7 @@ export async function action({ context, request }: ActionFunctionArgs) {
     }
     const submitted={success:true as const,message:"All selected invoices submitted for approval",receipt_id:receiptIds[0],receipt_ids:receiptIds,applied:total/100,advance:0,due:0};
     if(guard)statements.unshift(guard.stamp(submitted));
+    await auditAuthorization(session.staffId);
     try{await db.batch(statements);}
     catch(error){
       const committed=await guard?.replay();if(committed)return committed;
@@ -317,6 +330,7 @@ export async function action({ context, request }: ActionFunctionArgs) {
     return Response.json({success:false,error:"Referenced months are unavailable for this collection."},{status:409,headers:{"Cache-Control":"no-store"}});
   const paymentId = crypto.randomUUID();
   const submitted={success:true as const,message:"Payment submitted for approval",receipt_id:paymentId,remaining:allocation.due,...allocation};
+  await auditAuthorization(session.staffId);
   try {
     await db.batch([
       ...(guard?[guard.stamp(submitted)]:[]),

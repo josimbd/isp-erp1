@@ -39,6 +39,10 @@ const traffic={};
 runInNewContext(ts.transpileModule(readFileSync(new URL("../app/lib/traffic-graph.ts",import.meta.url),"utf8"),{
  compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022},
 }).outputText,{exports:traffic,Date});
+const displayFormat={};
+runInNewContext(ts.transpileModule(readFileSync(new URL("../app/lib/display-format.ts",import.meta.url),"utf8"),{
+ compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022},
+}).outputText,{exports:displayFormat,Intl,Date});
 const compiled=ts.transpileModule(code+"\nexport {monitoringDate as monitoringDateForTest,date as dateForTest,Table as TableForTest,CustomerTrafficGraph as TrafficGraphForTest};",{
  fileName:"customers.$customerId.tsx",
  compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX},reportDiagnostics:true,
@@ -62,7 +66,8 @@ function profileFixture({tab="monitoring",visible=true,from="",to=""}={}){
    if(name==="react/jsx-runtime")return jsxRuntime;
    if(name==="react-router")return {Link:props=>React.createElement("a",{href:props.to},props.children),useLoaderData:()=>data,useRevalidator:()=>revalidator,useNavigation:()=>navigation,useSearchParams:()=>[new URLSearchParams(search),next=>{search=new URLSearchParams(next);fixture.render();}]};
    if(name==="../lib/use-ui-language")return {useUiLanguage:()=>({t:value=>value})};
-   if(name==="../lib/traffic-graph")return traffic;
+   if(name==="../lib/display-format")return displayFormat;
+  if(name==="../lib/traffic-graph")return traffic;
    if(name.endsWith(".css"))return {};
    if(name.startsWith("../components/"))return new Proxy({},{get(){return()=>null;}});
    assert.ok(name.startsWith("../lib/")||name.startsWith("../components/"),"Unexpected profile import: "+name);
@@ -118,8 +123,8 @@ assert.equal(format("2026-11-23T15:58:06Z"),local);
 assert.equal(format("2026-11-23T21:58:06+06:00"),local,"Explicit offsets and SQLite UTC timestamps describe the same instant");
 assert.ok(format("2026-11-23T19:30:00Z").includes("24 Nov 2026"),"Dhaka midnight rolls over the displayed day");
 assert.ok(format("2026-11-23 15:58:06",true).includes("21:58:06"),"Graph and monitoring tables use the same local clock");
-assert.equal(format("2026-11-23"),"2026-11-23","Calendar dates remain calendar dates");
-assert.equal(f.values.dateForTest("2026-11-23"),"2026-11-23","Existing billing/customer date formatting is unchanged");
+assert.equal(format("2026-11-23"),"23-11-2026","Calendar dates remain calendar dates");
+assert.equal(f.values.dateForTest("2026-11-23"),"23-11-2026","Customer dates use day-month-year without shifting the calendar day");
 assert.equal(format(null),"—");assert.equal(format("invalid"),"—");
 const table=props=>renderToStaticMarkup(React.createElement(f.values.TableForTest,props));
 const empty=table({headers:["Start","End","Duration","Download","Upload","IP","Status"],rows:[],empty:"No MikroTik/RADIUS session history available."});
@@ -240,7 +245,9 @@ async function loadProfileFixture({tab="monitoring",allowed=true,admin=true,scop
    loadClientNetworkObservations:async(_db,ids,actor,allocations)=>{observations.push({ids,actor,allocations});return {observations:new Map([[7,{live_pppoe_ip:"192.0.2.7",ip_state:"live"}]])};},
    loadClientConnectionHistory:async(_db,ids,actor)=>{histories.push({ids,actor});return new Map([[7,{state:"unknown",lastConnectedAt:null,lastDisconnectedAt:null}]]);},
   };
+  if(name==="../lib/display-format")return displayFormat;
   if(name==="../lib/traffic-graph")return traffic;
+  if(name==="../lib/pos-sales.server")return {saleScope:async()=>null};
   return {};
  }},{timeout:2000});
  const pending=values.loader({context:{cloudflare:{env:{DB:db}}},params:{customerId:"7"},request:{url:"https://example.invalid/customers/7?tab="+tab+"&from=2026-11-01&to=2026-11-15"}});

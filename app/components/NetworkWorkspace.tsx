@@ -351,7 +351,7 @@ const [data, setData] = useState<Payload | null>(null);
         <strong style={{fontSize:12}}>{t("One-time Router Token")}</strong>
         <div style={{display:"flex",alignItems:"center",gap:8,marginTop:7}}>
           <code style={{display:"block",flex:1,minWidth:0,overflowWrap:"anywhere",fontSize:11,margin:0}}>{showIngestToken ? ingestToken : "•".repeat(Math.min(ingestToken.length, 32))}</code>
-          <button type="button" onClick={()=>setShowIngestToken(value=>!value)} aria-label={showIngestToken ? t("Hide router token") : t("Show router token")} title={showIngestToken ? t("Hide token") : t("Show token")} style={{flexShrink:0,width:38,height:34,border:"1px solid #d6b96d",borderRadius:7,background:"#fff",cursor:"pointer",fontSize:17}}>{showIngestToken ? "🙈" : "👁️"}</button>
+          <button type="button" onClick={()=>setShowIngestToken(value=>!value)} aria-label={showIngestToken ? t("Hide router token") : t("Show router token")} title={showIngestToken ? t("Hide token") : t("Show token")} style={{flexShrink:0,width:38,height:34,border:"1px solid #d6b96d",borderRadius:7,background:"#fff",cursor:"pointer",fontSize:17}}>{<svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M2 12s3.7-7 10-7 10 7 10 7-3.7 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="2.5"/>{showIngestToken&&<path d="M3 3 21 21"/>}</svg>}</button>
         </div>
         <button onClick={()=>navigator.clipboard.writeText(ingestToken)} style={{marginTop:8,padding:"7px 10px",border:"1px solid #d6b96d",borderRadius:7,background:"#fff"}}>{t("Copy Token")}</button>
       </div> : null}

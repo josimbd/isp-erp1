@@ -52,11 +52,50 @@ e3e8b55bf70b8230c56785a93b8c66988e8f4d4e94f6667cf151f68dd3147276 2026-12-20-bkas
 4003806b7ec7336e624be3fb0c1008bd146f5152ceec6b6177ca433ab7000b29 2026-12-20-bkash-v2-credential-controls.sql
 bb977952bbe5072c5443bd8684974baebd49cefcaca28f371cd9f780a288173e 2026-12-20-payment-suite.sql
 3885174be1d0506119c6e0d164f17aef203ef9a0595dd221a71520d46a86dd7a 2026-12-22-worker-reliability.sql
+7582b5d0a324ed16745394f1eddfe6352f06ff726dd2b64618a35b7c3eea61d6 2026-12-22-sms-logs.sql
+49ccb83250e61e5bc33d9300f8d935809c3d5564dc14b191ea7c0833ed16919f 2026-12-24-portable-forensic-jobs.sql
+387be29f7756707a43c3a165d016990720ebae6366c36d9e57d15728c10bad66 2026-12-24-sms-delivery-projection.sql
+710daf237b052adc526d004d12bcf5716de94ce614281265a59c7d023e2db11e 2026-12-28-activation-billing.sql
+5e4622c3f58f381c47a6a3258064832a1322ede0d2ddcab2a05d060ed7cd8a1c 2026-12-28-pos-client-sales.sql
+REVIEWED_SQL
+}
+verify_master_release_sql() {
+  local digest file actual
+  while read -r digest file; do
+    actual=$(git -c safe.directory="$repo" -C "$repo" cat-file blob "$sha:migrations/$file" |
+      python3 -I -c 'import hashlib,sys; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())')
+    if [[ "$actual" != "$digest" ]]; then
+      printf 'Reviewed migration digest differs: %s\n' "$file" >&2
+      return 1
+    fi
+  done <<'REVIEWED_SQL'
+ecbfb81d3e63c514dbd4b1fe68d9eed3f029adf19bd2eb0f3f2ca05a22c88293 2026-12-22-bandwidth-buy.sql
+a6299f2a24da1a936a1443e8db3163ca3774c471f53944435854972f5d36f67b 2026-12-22-bandwidth-sale.sql
+246ae97c375bd5bb96d397a92e69c7c56a2b37d670183823e92fa94ff970959d 2026-12-22-client-request-workflow.sql
+062dfbf26c0bacc1b557ec17af3a43a937a63870f2754beb606fef13ed7b8df2 2026-12-22-customer-staff-identity.sql
+d6804c9b34c37f0e79af79885f7038987c8c65e0b27a4acf946b9373ea9a68bb 2026-12-22-left-client-recovery-workflow.sql
+d3efcf86908210d88f9d284c951506ee1e8e3672a6bba7453369910f2510135c 2026-12-24-ai-constitution.sql
+bc2ab421b849f9ab465056240712698c173f8b63ebe3435b399826e6e285d6f7 2026-12-24-platform-security-audit.sql
+a84cd723f2f32db409233860ac2e54746acffbf16e8a5842a113f8fbd022189f 2026-12-24-system-hub-security.sql
+51aba0b9bbb328678cc542cf4a2d913e552c4243fb12b221e36b2f0ae1e80584 2026-12-25-customer-connected-device-history.sql
+1f2f1f90f77cf4a8268373d8c5b9e65ab88ef4b68550104d518a89d650e22662 2026-12-25-customer-fiber-traces.sql
+eb190c67eaa9f7acafb7f11ee97fcc0fee310c787b49e5839fbf399e18dc3fa4 2026-12-27-ai-command-center.sql
+beadb7ad1031aa474556fbd4bd258c69415f36957043fd165a019e0d875a70e9 2026-12-27-ai-command-storage.sql
+3069ca503a9b1f33852aa61df0ccab1306affc2d8084d094a75b18e6a30564cb 2026-12-27-optical-distribution-proposed.sql
+0f4b50a52e3c2f681fefe8b3092df0f1c665076649ca6dd5f770f949cbae0d69 2026-12-27-permanent-monthly-discount.sql
+1e2f52449abd5ecf5e51060dcdaee162783c6e4dd9474c83d7c83a18056ee581 2026-12-28-activation-discount-compatibility.sql
+b085a6e555f8a5104d461b9cbbdacc4f2c77a437db07ee5ed3a2e3f85cb6aa1f 2026-12-28-btrc-upstream-vat.sql
+d2e81591ad55cd7d0c5c752020e4907b5f3702f96ba057cf96503736c730e9ca 2026-12-28-commercial-lifecycle-review.sql
+6a08e86bc25e2b56f9ec6c63673a2d78f2c9be4281393e11c86d1c260798d244 2026-12-28-hrm-salary-advances.sql
+464da5740b1a9adfe654242f2756594687dace6446997b5f1895ae3252dade6e add_cache_server_module.sql
+6430cac7cfb99fc51d784b030d1911e2b3881885f2366481a9b5759627d74a44 add_cache_enrollment_intents.sql
+7f142a447e0b59556ee708cb85552cef4e1a71af6f8f933fa70746f10cb31bc6 add_cache_storage_selection.sql
 REVIEWED_SQL
 }
 stage="verifying reviewed migration digests"
 # Reject changed or absent reviewed SQL before replacing any installed tools.
 verify_reviewed_release_sql
+verify_master_release_sql
 # The first owner-invoked pinned installation enrolls the reviewed default.
 # A later installer may verify the anchor but may never replace its contents.
 design_dir=/usr/local/share/jupiter-owner-design
@@ -152,8 +191,34 @@ for file in scripts/collector-release-plan.py scripts/mikrotik/collector-vault.p
   migrations/2026-12-03-vpn-node-registry.sql migrations/2026-12-03-vpn-node-authorities.sql migrations/2026-12-10-router-verification-clock.sql migrations/2026-12-06-unified-configuration.sql \
   migrations/2026-12-12-commercial-licenses.sql migrations/0102_zero_code_master_studio.sql \
   migrations/2026-12-13-zero-code-page-inspector.sql migrations/2026-12-20-bkash-tokenized-v2.sql migrations/2026-12-20-bkash-v2-credential-controls.sql migrations/2026-12-20-payment-suite.sql \
-  migrations/2026-12-22-worker-reliability.sql; do
+  migrations/2026-12-22-worker-reliability.sql migrations/2026-12-22-sms-logs.sql migrations/2026-12-24-portable-forensic-jobs.sql migrations/2026-12-24-sms-delivery-projection.sql \
+  migrations/2026-12-28-activation-billing.sql migrations/2026-12-28-pos-client-sales.sql; do
   install -d -m 0755 "$bundle" "$bundle/scripts" "$bundle/$(dirname "$file")"
+  git -c safe.directory="$repo" -C "$repo" cat-file blob "$sha:$file" > "$bundle/$file.new"
+  chmod 0644 "$bundle/$file.new"
+  mv -fT "$bundle/$file.new" "$bundle/$file"
+done
+for file in migrations/2026-12-22-bandwidth-buy.sql \
+  migrations/2026-12-22-bandwidth-sale.sql \
+  migrations/2026-12-22-client-request-workflow.sql \
+  migrations/2026-12-22-customer-staff-identity.sql \
+  migrations/2026-12-22-left-client-recovery-workflow.sql \
+  migrations/2026-12-24-ai-constitution.sql \
+  migrations/2026-12-24-platform-security-audit.sql \
+  migrations/2026-12-24-system-hub-security.sql \
+  migrations/2026-12-25-customer-connected-device-history.sql \
+  migrations/2026-12-25-customer-fiber-traces.sql \
+  migrations/2026-12-27-ai-command-center.sql \
+  migrations/2026-12-27-ai-command-storage.sql \
+  migrations/2026-12-27-optical-distribution-proposed.sql \
+  migrations/2026-12-27-permanent-monthly-discount.sql \
+  migrations/2026-12-28-activation-discount-compatibility.sql \
+  migrations/2026-12-28-btrc-upstream-vat.sql \
+  migrations/2026-12-28-commercial-lifecycle-review.sql \
+  migrations/2026-12-28-hrm-salary-advances.sql \
+  migrations/add_cache_server_module.sql \
+  migrations/add_cache_enrollment_intents.sql \
+  migrations/add_cache_storage_selection.sql; do
   git -c safe.directory="$repo" -C "$repo" cat-file blob "$sha:$file" > "$bundle/$file.new"
   chmod 0644 "$bundle/$file.new"
   mv -fT "$bundle/$file.new" "$bundle/$file"

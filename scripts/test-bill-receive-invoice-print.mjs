@@ -27,14 +27,16 @@ db.exec(`
 `);
 const query=readFileSync("app/lib/invoice-presentation.ts","utf8").match(/export const printableInvoiceQuery = `([^]*?)`;/)[1];
 const scope=vm.runInNewContext(stripTypeScriptTypes(readFileSync("app/lib/customer-branch-scope.server.ts","utf8").replace("export const ","const "))+"\nSTAFF_CUSTOMER_SCOPE_SQL");
+const queryCode=readFileSync("app/lib/invoice-presentation.ts","utf8").split("export async function printableInvoiceQueryFor")[1];
+const printableInvoiceQueryFor=vm.runInNewContext(stripTypeScriptTypes("async function printableInvoiceQueryFor"+queryCode)+"\nprintableInvoiceQueryFor",{printableInvoiceQuery:query});
 const source=readFileSync("app/routes/billing-invoices-print.tsx","utf8").split("export default")[0].replace(/^import .*;\s*$/gm,"").replace("export async function loader","async function loader");
 let actor={role:"staff",staffId:8,billing:true,print:true};
 const loader=vm.runInNewContext(stripTypeScriptTypes(source)+"\nloader",{Request,URL,Response,
- printableInvoiceQuery:query,STAFF_CUSTOMER_SCOPE_SQL:scope,invoiceBrandPermission:"billing.brand",
+ printableInvoiceQueryFor,STAFF_CUSTOMER_SCOPE_SQL:scope,invoiceBrandPermission:"billing.brand",
  getStaffSession:()=>actor,hasPermission:(staff,permission)=>permission==="billing.view"&&staff.billing,
  requirePrint:(_db,staff)=>{if(!staff.print)throw new Response("Forbidden",{status:403});},printedBrand:()=>({})});
 const read=search=>loader({request:new Request("https://fixture.invalid/billing/invoices/print?"+search),
- context:{cloudflare:{env:{DB:{prepare(sql){return {bind(...args){return {first:()=>db.prepare(sql).get(...args),all:()=>({results:db.prepare(sql).all(...args)})};}};}}}}}});
+ context:{cloudflare:{env:{DB:{prepare(sql){return {first:()=>db.prepare(sql).get(),bind(...args){return {first:()=>db.prepare(sql).get(...args),all:()=>({results:db.prepare(sql).all(...args)})};}};}}}}}});
 for(const [id,status] of [[11,"overdue"],[12,"paid"],[16,"partial"]]){
  const result=await(await read("invoice_id="+id+"&customer_id=1")).json();
  assert.equal(result.exactInvoice,true);assert.deepEqual(result.invoices.map(x=>[x.id,x.status]),[[id,status]]);

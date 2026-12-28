@@ -1,3 +1,4 @@
+import {displayBdt} from "../lib/display-format";
 import { StudioTable } from "../components/StudioTable";
 import {useEffect,useState} from "react";
 import {useUiLanguage} from "../lib/use-ui-language";
@@ -8,7 +9,7 @@ const today=()=>new Date(Date.now()+21600000).toISOString().slice(0,10);
 const input:React.CSSProperties={width:"100%",minWidth:0,border:"1px solid #cbd5e1",borderRadius:8,padding:"10px 11px",fontSize:13};
 const button:React.CSSProperties={border:0,borderRadius:8,background:"#123b59",color:"white",padding:"10px 14px",fontSize:13,fontWeight:700,cursor:"pointer"};
 const card:React.CSSProperties={background:"#fff",border:"1px solid #e0e7ee",padding:16,borderRadius:12};
-const money=(n:number)=>"৳"+Number(n||0).toLocaleString("en-BD",{minimumFractionDigits:2,maximumFractionDigits:2});
+const money=(n:number)=>displayBdt(n||0, {minimumFractionDigits:2,maximumFractionDigits:2});
 export default function HrmFinalSettlements(){
  const {t}=useUiLanguage();
  const [data,setData]=useState<Data|null>(null),[error,setError]=useState(""),[notice,setNotice]=useState(""),[busy,setBusy]=useState(false);

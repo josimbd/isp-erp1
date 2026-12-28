@@ -13,7 +13,7 @@ async function mount(browser,{mode="light",width=1280,initial=f.board(),handler}
     assert.equal(url.pathname,"/api/network/vpn-nodes");const body=request.method()==="POST"?request.postDataJSON():null;requests.push({body,url});
     const result=handler?await handler(body,url):{json:initial};await route.fulfill(result);
   });
-  await page.goto("https://fixture.invalid");await page.evaluate(({mode,initial})=>{window.fixtureMode=mode;window.fixtureBoard=initial;},{mode,initial});await page.addStyleTag({content:css});await page.addScriptTag({content:bundle});
+  await page.goto("https://fixture.invalid");await page.evaluate(({mode,initial})=>{localStorage.setItem("jupiter-ui-language","en");window.fixtureMode=mode;window.fixtureBoard=initial;},{mode,initial});await page.addStyleTag({content:css});await page.addScriptTag({content:bundle});
   await page.getByRole("heading",{name:"VPN Nodes",exact:true}).waitFor();
   return{page,errors,unexpected,requests,async finish(){assert.deepEqual(errors,[]);assert.deepEqual(unexpected,[]);await page.close();}};
 }

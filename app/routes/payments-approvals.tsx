@@ -1,3 +1,4 @@
+import {displayBdt} from "../lib/display-format";
 import { StudioTable } from "../components/StudioTable";
 import { useEffect, useState } from "react";
 import { publishCustomerUpdate } from "../lib/customer-updates";
@@ -29,20 +30,19 @@ export default function PaymentApprovalsPage(){
    if(!t.ok && t.status!==403) throw new Error(tj.error||"Transfer approval list could not be loaded");
    setPaymentAccess(p.ok&&pj.success);setTransferAccess(t.ok&&tj.success);
    setPayments(p.ok&&pj.success?pj.data||[]:[]);setTransfers(t.ok&&tj.success?tj.data||[]:[]);
-  }catch(e){setError(e instanceof Error?e.message:"Could not load approvals");}
+  }catch{setError("Unable to load approvals. Refresh and try again.");}
   finally{setLoading(false);}
  }
  useEffect(()=>{void load();},[]);
  async function decide(kind:"payment"|"transfer",id:number,decision:"approve"|"reject"){
   const payment=kind==="payment"?payments.find(row=>row.id===id):null;
   if(kind==="payment"&&(!payment?.can_review||(decision==="reject"&&!payment.can_reject)))return;
-  if(payment&&!payment.can_reject&&!window.confirm((language==="bn"?"নিজের বিল এন্ট্রি অনুমোদন করবেন? অনুমোদন অডিট লগে থাকবে।":"Approve your own entry? The audit log will record this self-approval.")+" · #"+id+" · "+money(payment.amount)))return;
   let reason="";
   if(payment&&decision==="reject"){
    const answer=window.prompt((language==="bn"?"বিল এন্ট্রি বাতিলের কারণ লিখুন":"Enter the reason for rejecting this payment")+" · "+payment.customer_name+" · "+money(payment.amount));
    if(answer===null)return;
    reason=answer.trim();
-   if(!reason||reason.length>500){setError(language==="bn"?"১ থেকে ৫০০ অক্ষরের মধ্যে কারণ লিখুন।":"Enter a rejection reason of 1 to 500 characters.");return;}
+   if(!reason||reason.length>500){setError("Enter a rejection reason of 1 to 500 characters.");return;}
   }
   const key=kind+":"+id;setBusy(key);setError("");setNotice("");
   try{
@@ -52,11 +52,11 @@ export default function PaymentApprovalsPage(){
    const j=await r.json() as any;
    if(!r.ok||!j.success) throw new Error(j.error||"Decision could not be saved");
    if(payment)publishCustomerUpdate(Number(payment.customer_id),"payment");
-   setNotice(j.message||"Decision saved");await load();
-  }catch(e){setError(e instanceof Error?e.message:"Decision failed");}
+   setNotice("Decision saved.");await load();
+  }catch{setError("The decision could not be confirmed. Refresh the list before trying again.");}
   finally{setBusy("");}
  }
- const money=(v:number)=>"৳"+Number(v||0).toLocaleString("en-BD",{minimumFractionDigits:2,maximumFractionDigits:2});
+ const money=(v:number)=>displayBdt(v||0, {minimumFractionDigits:2,maximumFractionDigits:2});
  const panel:React.CSSProperties={background:"#fff",border:"1px solid #e2e8f0",borderRadius:12,padding:16,marginBottom:16};
  const btn=(bg:string):React.CSSProperties=>({border:0,borderRadius:7,padding:"8px 12px",background:bg,color:"#fff",fontWeight:700,cursor:"pointer",fontSize:12});
  return <main style={{maxWidth:1200,margin:"0 auto",color:"#1e293b"}}>
@@ -64,8 +64,8 @@ export default function PaymentApprovalsPage(){
    <div><div style={{fontSize:12,color:"#64748b"}}>{t("Finance / Controls")}</div><h1 style={{fontSize:25,margin:"5px 0"}}>Payment & Transfer Approvals</h1><p style={{fontSize:12,color:"#64748b",margin:0}}>{language==="bn"?"শুধু অ্যাডমিন ও সুপার অ্যাডমিন নিজের বিল এন্ট্রি অনুমোদন করতে পারেন। এন্ট্রি বাতিল ও ট্রান্সফার অনুমোদনের জন্য অন্য অনুমোদনকারী লাগবে।":"Only Admin and Super Admin may approve a bill they entered and received. Rejections and transfers require another reviewer."}</p></div>
    <button onClick={()=>void load()} disabled={loading||!!busy} style={btn("#334155")}>↻ Refresh</button>
   </header>
-  {notice&&<p role="status" style={{background:"#ecfdf5",color:"#047857",padding:11,borderRadius:8}}>{notice}</p>}
-  {error&&<p role="alert" style={{background:"#fef2f2",color:"#b91c1c",padding:11,borderRadius:8}}>{error}</p>}
+  {notice&&<p role="status" style={{background:"#ecfdf5",color:"#047857",padding:11,borderRadius:8}}>{t(notice)}</p>}
+  {error&&<p role="alert" style={{background:"#fef2f2",color:"#b91c1c",padding:11,borderRadius:8}}>{t(error)}</p>}
   {paymentAccess&&<section style={panel}>
    <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:12}}><h2 style={{fontSize:17,margin:0}}>{t("Pending customer payments")}</h2><strong>{payments.length}</strong></div>
    {loading?<p style={{color:"#64748b"}}>Loading…</p>:payments.length===0?<p style={{color:"#64748b"}}>{t("No pending customer payments.")}</p>:

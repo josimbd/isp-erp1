@@ -51,8 +51,11 @@ export function MasterSettingsWorkspace({ menu, enabled, children }: {
     sessionPermissions?: string[];
     vendorMib?:boolean;
     masterInlineControls?:boolean;
+    aiCommandVisible?:boolean;
+    opticalSettingsAvailable?:boolean;
     canSeeNagad?:boolean;
     licenseManager?:boolean;
+    cacheVisibility?:{read:boolean;manage:boolean;license:boolean};
     groupedSidebar?:boolean;
     showSmsVisibilityControl?:boolean;
     smsModuleEnabled?:boolean;
@@ -71,11 +74,16 @@ export function MasterSettingsWorkspace({ menu, enabled, children }: {
   const permissions=shell?.sessionPermissions??[];
   const has=(key:string)=>permissions.includes("*")||permissions.includes(key);
   const hasRow=(href:string)=>rows.some(row=>settingsPath(row.href)===href);
-  const add=(href:string,title:string,show:boolean|undefined,parent?:string,aliases?:readonly string[])=>{
+  const add=(href:string,title:string,show:boolean|undefined,parent?:string,aliases?:readonly string[],bnTitle?:string)=>{
     if(!show||!settings.visible(href)||parent&&!hasRow(parent)||rows.some(row=>row.href===href))return;
-    rows.push({href,parents:"",aliases,item:{key:"master:"+href,routeKey:null,icon:"link",label:label(title),visible:true,children:[]}});
+    rows.push({href,parents:"",aliases,item:{key:"master:"+href,routeKey:null,icon:"link",label:label(title,bnTitle),visible:true,children:[]}});
   };
+  add("/settings/ai-command-center","AI Command Center",shell?.aiCommandVisible);
+  add("/settings/optical-distribution","Optical Distribution Settings",shell?.opticalSettingsAvailable,undefined,undefined,"অপটিক্যাল ডিস্ট্রিবিউশন সেটিংস");
   add("/network/collector","Vendor MIB",shell?.vendorMib);
+  add("/settings/cache-server","Cache Server Settings",shell?.cacheVisibility?.manage);
+  add("/settings/cache-licenses","Cache Licenses",shell?.cacheVisibility?.license);
+  add("/settings/cache-enrollment","Cache Node Enrollment",shell?.cacheVisibility?.license);
   add("/settings/software-subscription#license-manager","License Manager",shell?.licenseManager,"/settings/software-subscription");
   add("/finance/reseller-wallets","POP & reseller wallets",has("payments.settlement.settings")||has("payments.branch_ledger.view"));
   add("/finance/journal","Accounting & VAT journal",has("finance.journal.manage"));
@@ -108,7 +116,8 @@ export function MasterSettingsWorkspace({ menu, enabled, children }: {
   // Keep native URLs and access checks. Under grouped navigation show only settings
   // belonging to the active module, including on direct bookmarks.
   const localRows = shell?.groupedSidebar ? rows.filter(r=>moduleFor(r.href)===moduleFor(path)) : rows;
-  const groups = groupMasterRows(localRows).map(group=>({...group,rows:group.rows.filter(({item,parents,aliases})=>
+  const availableGroups = groupMasterRows(localRows);
+  const groups = availableGroups.map(group=>({...group,rows:group.rows.filter(({item,parents,aliases})=>
     [group.en,group.bn,item.label.en,item.label.bn,parents,...(aliases??[])].some(value=>value.toLocaleLowerCase().includes(needle)))})).filter(group=>group.rows.length);
   function setOpen(open: boolean) {
     setDisclosure({at: location.key, open});
@@ -118,10 +127,10 @@ export function MasterSettingsWorkspace({ menu, enabled, children }: {
     <section className="master-workspace" data-master-settings-workspace>
       <header className="master-workspace-bar">
         {atHome ? <h1>{homeTitle}</h1> : <Link to={home} className="master-workspace-home">{homeTitle}</Link>}
-        <button type="button" ref={toggle} aria-expanded={expanded} aria-controls="master-settings-menu"
+        {availableGroups.length>0&&<button type="button" className="settings-rail-toggle" ref={toggle} aria-expanded={expanded} aria-controls="master-settings-menu"
           onClick={() => setOpen(!expanded)}>
           {t("Settings")} <span aria-hidden="true">{expanded ? "▴" : "▾"}</span>
-        </button>
+        </button>}
       </header>
       {atHome && shell?.showSmsVisibilityControl && !shell.smsModuleEnabled &&
         <form action="/modules/sms" method="post" className="module-visibility">
@@ -129,8 +138,9 @@ export function MasterSettingsWorkspace({ menu, enabled, children }: {
           <input type="hidden" name="sms_module_enabled" value="1"/>
           <button type="submit">{language==="bn"?"এসএমএস মডিউল চালু করুন":"Enable SMS module"}</button>
         </form>}
-      {expanded && <nav id="master-settings-menu" aria-label={homeTitle} onKeyDown={event => {
-        if (event.key === "Escape") { setOpen(false); toggle.current?.focus(); }
+      <div className="settings-rail-layout" data-mobile-expanded={expanded?"true":"false"}>
+      {availableGroups.length>0 && <nav id="master-settings-menu" className="settings-rail-nav" aria-label={homeTitle} onKeyDown={event => {
+        if (event.key === "Escape" && expanded && toggle.current?.offsetWidth) { setOpen(false); toggle.current.focus(); }
       }}>
         <UnifiedSearchBar value={query} onQuery={setQuery} placeholder={t("Search settings")}/>
         {groups.map(group=><section key={group.id} aria-labelledby={"master-group-"+group.id} className="master-workspace-group">
@@ -146,7 +156,8 @@ export function MasterSettingsWorkspace({ menu, enabled, children }: {
         </section>)}
         {!groups.length && <p role="status">{t("No matching sections")}</p>}
       </nav>}
-      <div className="master-workspace-panel" data-master-section={path}>{children}</div>
+      <div className="master-workspace-panel settings-rail-panel" data-master-section={path}>{children}</div>
+      </div>
     </section>
   </MasterDirectoryContext.Provider>;
 }

@@ -14,6 +14,41 @@ const admin=(s:any)=>s.role==="admin"||s.role==="super_admin";
 const can=(s:any,p:string)=>admin(s)||hasPermission(s,p);
 const int=(v:unknown)=>{const n=Number(v);return Number.isSafeInteger(n)&&n>0?n:null;};
 const text=(v:unknown,max=160)=>typeof v==="string"&&v.trim()?v.trim().slice(0,max):null;
+const operationalDeviceFields=["id","name","type","brand","model","vendor","device_type","mikrotik_router_id","status","branch_id","pop_id","latitude","longitude"];
+const operationalAgentFields=["id","router_device_id","router_name","is_active","last_seen_at","created_at"];
+const snapshotFields=["serial_number","learned_mac","status","rx_power_dbm","tx_power_dbm","client_code","user_name","client_name","client_mac_address","ip_address","olt_port","last_deregister_time","distance_m","last_deregister_reason","description","olt_label","last_seen_at","pon_port_key","onu_key","synced_at"];
+function pickFields(row:Record<string,unknown>,keys:string[]){
+ return Object.fromEntries(keys.filter(key=>Object.hasOwn(row,key)).map(key=>[key,row[key]]));
+}
+function previousSnapshot(raw:unknown){
+ try{
+  const row=typeof raw==="string"?JSON.parse(raw):null;
+  if(!row||typeof row!=="object"||Array.isArray(row))return null;
+  return JSON.stringify(Object.fromEntries(Object.entries(pickFields(row,snapshotFields)).filter(([,v])=>v===null||typeof v==="string"||typeof v==="number"&&Number.isFinite(v))));
+ }catch{return null;}
+}
+function alertSummary(rule:unknown,kind:unknown){
+ if(kind==="support_pon")return "PON connection alert";
+ if(rule==="device_down"||kind==="interface"||kind==="collector_host")return "Device connection alert";
+ if(rule==="high_temperature"||kind==="sensor")return "High device temperature";
+ if(rule==="onu_power"||kind==="onu")return "ONU optical power alert";
+ if(rule==="group_power_drop"||kind==="splitter")return "Group optical power alert";
+ return "Network alert";
+}
+function alertTimestamp(value:unknown){
+ return typeof value==="string"&&value.length<=40&&/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})?$/.test(value)&&Number.isFinite(Date.parse(value))?value:null;
+}
+function alertPayload(row:Record<string,unknown>,technical:boolean,deviceName:unknown,knownPon=false){
+ const kind=typeof row.entity_kind==="string"&&["device","interface","sensor","onu","splitter","collector_host","support_pon"].includes(row.entity_kind)?row.entity_kind:null;
+ const delivery=typeof row.delivery_status==="string"&&["pending","sent","failed","disabled","claimed","unknown","skipped"].includes(row.delivery_status)?row.delivery_status:null;
+ return {
+  ...pickFields(row,["id","device_id","severity"]),detected_at:alertTimestamp(row.detected_at),resolved_at:alertTimestamp(row.resolved_at),device_name:deviceName,
+  entity_kind:kind,
+  entity_key:typeof row.entity_key==="string"&&(technical||(knownPon&&kind==="support_pon"))?row.entity_key:null,
+  message:technical&&typeof row.message==="string"?row.message:alertSummary(row.rule_type,kind),
+  ...(technical?{delivery_status:delivery}:{})
+ };
+}
 const routerSnmpLink=`lower(coalesce(d.device_type,d.type,'')) IN ('router','mikrotik') AND lower(coalesce(d.status,''))<>'archived'
  AND EXISTS(SELECT 1 FROM erp_mikrotik_routers r WHERE r.id=d.mikrotik_router_id AND r.is_active=1 AND r.branch_id IS d.branch_id AND r.pop_id IS d.pop_id)
  AND (SELECT count(*) FROM network_devices same WHERE same.mikrotik_router_id=d.mikrotik_router_id AND lower(coalesce(same.status,''))<>'archived')=1`;
@@ -67,6 +102,11 @@ export async function loader({request,context}:LoaderFunctionArgs){
     traffic:{download_bps:observation?.download_bps??null,upload_bps:observation?.upload_bps??null,sampled_at:observation?.rate_sampled_at??null,history:observation?.rate_history||[],state:observation?.ip_state||"unavailable"}});
  }
  const access=await hardwareAccess(env.DB,session);
+ const operational=query.searchParams.get("view")==="operations";
+ const connectionDetails=!operational&&(can(session,"network.nms.devices.manage")||can(session,"network.nms.snmp.manage"));
+ const agentDetails=!operational&&can(session,"network.nms.devices.manage");
+ const alertDetails=!operational&&can(session,"network.nms.alerts.manage");
+ const auditDetails=!operational&&can(session,"network.nms.audit.view");
  const restricted=!access.head, scope=`(?=1 OR EXISTS(SELECT 1 FROM enterprise_staff_scopes sc LEFT JOIN scope_hardware_permissions hp
  ON hp.scope=CASE WHEN sc.pop_id IS NULL THEN 'branch:'||sc.branch_id ELSE 'pop:'||sc.pop_id END
  WHERE sc.staff_id=? AND sc.branch_id IS d.branch_id AND (sc.pop_id IS NULL OR sc.pop_id=d.pop_id)
@@ -115,10 +155,16 @@ export async function loader({request,context}:LoaderFunctionArgs){
   env.DB.prepare(`SELECT d.id,d.name,d.type,d.brand,d.model,d.vendor,d.management_host,d.management_port,d.firmware_version,d.device_type,d.mikrotik_router_id,d.ip_address,d.status,d.branch_id,d.pop_id,loc.latitude,loc.longitude,COALESCE(s.connection_mode,'outbound_agent') connection_mode,s.snmp_version,s.snmp_port,s.polling_enabled,s.updated_at,CASE WHEN ${routerSnmpLink} THEN 1 ELSE 0 END AS router_snmp_linked FROM network_devices d LEFT JOIN nms_device_settings s ON s.device_id=d.id LEFT JOIN device_locations loc ON loc.device_id=d.id WHERE ${scope} ORDER BY d.name LIMIT 500`).bind(...bindScope).all(),
   env.DB.prepare(`SELECT a.id,a.router_device_id,d.name router_name,a.agent_name,a.is_active,a.last_seen_at,a.last_error,a.created_at FROM nms_agent_registrations a JOIN network_devices d ON d.id=a.router_device_id WHERE ${scope} ORDER BY a.created_at DESC LIMIT 100`).bind(...bindScope).all(),
   env.DB.prepare(`SELECT o.id,o.olt_device_id,COALESCE(d.model,d.name) olt_name,o.olt_label,CASE WHEN COALESCE(d.management_host,d.ip_address) IS NULL THEN NULL WHEN d.management_port IS NULL THEN COALESCE(d.management_host,d.ip_address) ELSE COALESCE(d.management_host,d.ip_address)||':'||d.management_port END olt_ip_address,o.pon_port_key,o.onu_key,o.client_code,o.user_name,o.client_name,o.client_mac_address,o.ip_address,o.olt_port,o.serial_number,o.learned_mac,o.status,o.rx_power_dbm,o.tx_power_dbm,o.last_deregister_time,o.distance_m,o.last_deregister_reason,o.description,o.last_seen_at,m.customer_id,COALESCE(c.client_code,CAST(m.customer_id AS TEXT),o.client_code) resolved_client_code,COALESCE(m.pppoe_username,o.user_name) resolved_user_name,COALESCE(c.name,o.client_name) resolved_client_name,COALESCE(m.caller_id_mac,o.client_mac_address) resolved_client_mac,o.olt_label resolved_olt_label,prev.snapshot_at previous_synced_at,prev.snapshot_json previous_snapshot,m.pppoe_username,m.confidence,m.router_bridge_interface,m.router_vlan_id,p.leaf_splitter_id,p.expected_rx_dbm FROM nms_olt_onus o JOIN network_devices d ON d.id=o.olt_device_id LEFT JOIN nms_onu_pppoe_mappings m ON m.onu_id=o.id LEFT JOIN customers c ON c.id=m.customer_id LEFT JOIN nms_onu_paths p ON p.onu_id=o.id LEFT JOIN nms_olt_onu_previous_snapshots prev ON prev.onu_id=o.id WHERE ${scope} ORDER BY o.last_seen_at DESC LIMIT 300`).bind(...bindScope).all(),
-  env.COLLECTOR_TELEMETRY_MODE?Promise.resolve({results:[]}):env.DB.prepare(`SELECT e.id,e.device_id,e.entity_kind,e.entity_key,e.severity,e.message,e.detected_at,e.resolved_at,d.name device_name FROM nms_alert_events e LEFT JOIN network_devices d ON d.id=e.device_id WHERE ((d.id IS NULL AND ?=1) OR ${scope}) ORDER BY e.detected_at DESC LIMIT 100`).bind(Number(admin(session)),...bindScope).all(),
-  env.DB.prepare("SELECT s.id,s.name,s.split_ratio,s.parent_olt_device_id,s.parent_pon_key,s.parent_splitter_id,s.fiber_length_m,s.fusion_splice_count,s.latitude,s.longitude,max(0,cast(substr(s.split_ratio,3) AS INTEGER)-(SELECT COUNT(*) FROM nms_onu_paths path WHERE path.leaf_splitter_id=s.id)-(SELECT COUNT(*) FROM nms_splitters child WHERE child.parent_splitter_id=s.id)) AS free_ports FROM nms_splitters s WHERE (?=1 OR EXISTS(SELECT 1 FROM staff_branch_scopes sc WHERE sc.staff_id=? AND sc.branch_id=s.branch_id AND (sc.pop_id IS NULL OR sc.pop_id=s.pop_id))) ORDER BY s.name LIMIT 300").bind(...bindScope).all(),
-  env.DB.prepare(`SELECT fr.id,fr.name,fr.from_device_id,fr.to_device_id,fr.core_count,fr.path_coordinates,fr.color,fr.cable_length_m,fr.status FROM fiber_routes fr WHERE (?=1 OR (fr.from_device_id IS NOT NULL AND fr.to_device_id IS NOT NULL AND EXISTS(SELECT 1 FROM network_devices fd JOIN staff_branch_scopes fs ON fs.staff_id=? AND fs.branch_id=fd.branch_id AND (fs.pop_id IS NULL OR fs.pop_id=fd.pop_id) WHERE fd.id=fr.from_device_id) AND EXISTS(SELECT 1 FROM network_devices td JOIN staff_branch_scopes ts ON ts.staff_id=? AND ts.branch_id=td.branch_id AND (ts.pop_id IS NULL OR ts.pop_id=td.pop_id) WHERE td.id=fr.to_device_id))) ORDER BY fr.name LIMIT 500`).bind(admin(session)?1:0,session.staffId,session.staffId).all(),
-  can(session,"network.nms.audit.view")?env.DB.prepare("SELECT l.id,l.actor_staff_id,st.name actor_name,l.action,l.entity_type,l.entity_id,l.after_json,l.created_at FROM nms_audit_logs l LEFT JOIN staff st ON st.id=l.actor_staff_id WHERE (?=1 OR l.actor_staff_id=?) ORDER BY l.created_at DESC LIMIT 100").bind(admin(session)?1:0,session.staffId).all():Promise.resolve({results:[]})
+  env.COLLECTOR_TELEMETRY_MODE?Promise.resolve({results:[]}):env.DB.prepare(`SELECT e.id,e.device_id,e.entity_kind,e.entity_key,e.severity,e.message,e.detected_at,e.resolved_at,e.delivery_status,d.name device_name,r.rule_type,CASE WHEN e.entity_kind='support_pon' AND (EXISTS(SELECT 1 FROM nms_olt_onus onu WHERE onu.olt_device_id=d.id AND onu.pon_port_key=e.entity_key) OR EXISTS(SELECT 1 FROM nms_splitters sp WHERE sp.parent_olt_device_id=d.id AND sp.parent_pon_key=e.entity_key)) THEN 1 ELSE 0 END known_pon FROM nms_alert_events e LEFT JOIN network_devices d ON d.id=e.device_id LEFT JOIN nms_alert_rules r ON r.id=e.rule_id WHERE ((d.id IS NULL AND ?=1) OR (d.id IS NOT NULL AND ${scope})) ORDER BY e.detected_at DESC LIMIT 100`).bind(Number(access.head),...bindScope).all(),
+  env.DB.prepare(`WITH RECURSIVE visible_splitters(id,branch_id,pop_id) AS (
+   SELECT root.id,root.branch_id,root.pop_id FROM nms_splitters root JOIN network_devices d ON d.id=root.parent_olt_device_id
+   WHERE root.parent_splitter_id IS NULL AND root.branch_id IS d.branch_id AND root.pop_id IS d.pop_id AND ${scope}
+   UNION
+   SELECT child.id,child.branch_id,child.pop_id FROM nms_splitters child JOIN visible_splitters parent ON parent.id=child.parent_splitter_id
+   WHERE child.branch_id IS parent.branch_id AND child.pop_id IS parent.pop_id
+  ) SELECT s.id,s.name,s.split_ratio,s.parent_olt_device_id,s.parent_pon_key,s.parent_splitter_id,s.fiber_length_m,s.fusion_splice_count,s.latitude,s.longitude,max(0,cast(substr(s.split_ratio,3) AS INTEGER)-(SELECT COUNT(*) FROM nms_onu_paths path WHERE path.leaf_splitter_id=s.id)-(SELECT COUNT(*) FROM nms_splitters child WHERE child.parent_splitter_id=s.id)) AS free_ports FROM nms_splitters s WHERE (?=1 OR s.id IN (SELECT id FROM visible_splitters)) ORDER BY s.name LIMIT 300`).bind(...bindScope,Number(access.head)).all(),
+  env.DB.prepare(`SELECT fr.id,fr.name,fr.from_device_id,fr.to_device_id,fr.core_count,fr.path_coordinates,fr.color,fr.cable_length_m,fr.status FROM fiber_routes fr WHERE (?=1 OR (EXISTS(SELECT 1 FROM network_devices d WHERE d.id=fr.from_device_id AND ${scope}) AND EXISTS(SELECT 1 FROM network_devices d WHERE d.id=fr.to_device_id AND ${scope}))) ORDER BY fr.name LIMIT 500`).bind(Number(access.head),...bindScope,...bindScope).all(),
+  auditDetails?env.DB.prepare("SELECT l.id,l.actor_staff_id,st.name actor_name,l.action,l.entity_type,l.entity_id,CASE WHEN ?=1 THEN l.after_json ELSE NULL END AS after_json,l.created_at FROM nms_audit_logs l LEFT JOIN staff st ON st.id=l.actor_staff_id WHERE (?=1 OR l.actor_staff_id=?) ORDER BY l.created_at DESC LIMIT 100").bind(Number(access.head),Number(access.head),session.staffId).all():Promise.resolve({results:[]})
   ,env.DB.prepare(`SELECT i.device_id,d.name device_name,i.if_index,i.if_name,i.if_descr,i.if_type,i.oper_status,i.last_sample_at FROM nms_discovered_interfaces i JOIN network_devices d ON d.id=i.device_id WHERE ${scope} ORDER BY d.name,i.if_index LIMIT 2000`).bind(...bindScope).all()
  ]);
  const url=new URL(request.url), deviceId=int(url.searchParams.get("device_id")), metricKey=text(url.searchParams.get("metric"),80), entityKey=text(url.searchParams.get("entity_key"),120), range=text(url.searchParams.get("range"),20)||"24h",customFrom=url.searchParams.get("from")||"",customTo=url.searchParams.get("to")||"";
@@ -167,17 +213,34 @@ export async function loader({request,context}:LoaderFunctionArgs){
    }
   }catch{return json({success:false,error:"Collector ONU matches unavailable."},503);}
  }
- let displayAlerts:unknown[]=alerts.results||[];
+ const deviceRows=devices.results||[];
+ const deviceById=new Map(deviceRows.map(row=>[Number(row.id),row]));
+ function mayEditDevice(id:unknown){
+  const row=deviceById.get(Number(id));
+  const right=row&&deviceRight(String(row.device_type||row.type||"").toLowerCase(),"edit");
+  return !!(row&&right&&hardwareAllowed(access,right,row.branch_id as number|null,row.pop_id as number|null));
+ }
+ const displayDevices=deviceRows.map(row=>connectionDetails&&mayEditDevice(row.id)?row:pickFields(row,operationalDeviceFields));
+ const displayAgents=(agents.results||[]).map(row=>agentDetails&&mayEditDevice(row.router_device_id)?row:pickFields(row,operationalAgentFields));
+ const safeOnus=displayOnus.map(row=>{
+  const {olt_ip_address,previous_snapshot,...rest}=row;
+  return {...rest,...(connectionDetails&&mayEditDevice(row.olt_device_id)?{olt_ip_address}:{}),previous_snapshot:previousSnapshot(previous_snapshot)};
+ });
+ let displayAlerts:unknown[]=(alerts.results||[]).map(row=>alertPayload(row,alertDetails,row.device_name,Number(row.known_pon)===1));
  if(env.COLLECTOR_TELEMETRY_MODE){
   try{
    const {readNmsSampleAlerts}=await import("../lib/collector-telemetry.server");
    const names=new Map((devices.results||[]).map(d=>[Number(d.id),String(d.name)]));
-   const rules=await env.DB.prepare("SELECT id FROM nms_alert_rules WHERE is_enabled=1 ORDER BY id LIMIT 500").all<{id:number}>();
+   const rules=await env.DB.prepare(`SELECT r.id FROM nms_alert_rules r WHERE r.is_enabled=1 AND EXISTS(
+     SELECT 1 FROM network_devices d WHERE d.id IN (SELECT value FROM json_each(?))
+       AND (r.branch_id IS NULL OR r.branch_id=d.branch_id) AND (r.pop_id IS NULL OR r.pop_id=d.pop_id)
+    ) ORDER BY r.id LIMIT 500`).bind(JSON.stringify([...names.keys()])).all<{id:number}>();
    displayAlerts=(await readNmsSampleAlerts(env,[...names.keys()],rules.results.map(rule=>rule.id)))
-     .filter(row=>names.has(row.device_id)).map(row=>({...row,device_name:names.get(row.device_id)}));
+     .filter(row=>row&&Number.isSafeInteger(row.id)&&Number(row.id)>0&&names.has(row.device_id)&&(row.severity==="critical"||row.severity==="warning")&&alertTimestamp(row.detected_at)!==null&&(row.resolved_at===null||alertTimestamp(row.resolved_at)!==null))
+     .map(row=>alertPayload(row,alertDetails,names.get(row.device_id)));
   }catch{return json({success:false,error:"Collector NMS alerts unavailable."},503);}
  }
- return json({success:true,devices:devices.results||[],agents:agents.results||[],onus:displayOnus,alerts:displayAlerts,splitters:splitters.results||[],fiberRoutes:fiberRoutes.results||[],auditLogs:auditLogs.results||[],interfaces:interfaces.results||[],graph,permissions:{enrollInventory:admin(session),manageOracleSync:canManageCollector(env,session),manageDevices:can(session,"network.nms.devices.manage"),manageTopology:can(session,"network.nms.topology.manage"),manageSnmp:can(session,"network.nms.snmp.manage"),viewGraphs:can(session,"network.nms.graphs.view"),viewAudit:can(session,"network.nms.audit.view"),manageAlerts:can(session,"network.nms.alerts.manage")}});
+ return json({success:true,devices:displayDevices,agents:displayAgents,onus:safeOnus,alerts:displayAlerts,splitters:splitters.results||[],fiberRoutes:fiberRoutes.results||[],auditLogs:auditLogs.results||[],interfaces:interfaces.results||[],graph,permissions:{enrollInventory:admin(session),manageOracleSync:canManageCollector(env,session),manageDevices:can(session,"network.nms.devices.manage"),manageTopology:can(session,"network.nms.topology.manage"),manageSnmp:can(session,"network.nms.snmp.manage"),viewGraphs:can(session,"network.nms.graphs.view"),viewAudit:can(session,"network.nms.audit.view"),manageAlerts:can(session,"network.nms.alerts.manage")}});
 }
 
 export async function action({request,context}:ActionFunctionArgs){

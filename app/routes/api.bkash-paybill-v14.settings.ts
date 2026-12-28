@@ -1,7 +1,7 @@
 import type {ActionFunctionArgs,LoaderFunctionArgs} from "react-router";
 import {getStaffSession,isSameOrigin} from "../lib/auth.server";
 import {
- bkashV14SettingsStatus,bkashV14VaultReady,boundedPaybillBody,credentialInput,saveBkashV14Profile,type V14Env,
+ acceptingPaybill,paybillSwitchKey,bkashV14SettingsStatus,bkashV14VaultReady,boundedPaybillBody,credentialInput,saveBkashV14Profile,type V14Env,
 } from "../lib/bkash-paybill-v14.server";
 import {installationTenant} from "../lib/installation-identity.server";
 import {settingsTabAccess} from "../lib/payment-settings-access.server";
@@ -18,8 +18,9 @@ async function guard(args:LoaderFunctionArgs|ActionFunctionArgs){
 export async function loader(args:LoaderFunctionArgs){
  try{
   const g=await guard(args);if(g instanceof Response)return g;
-  if(!bkashV14VaultReady(g.env))return reply({success:true,configured:false,ready:false});
-  return reply({success:true,...await bkashV14SettingsStatus(g.env,g.tenant)});
+  const enabled=await acceptingPaybill(g.env,g.tenant);
+  const status=bkashV14VaultReady(g.env)?await bkashV14SettingsStatus(g.env,g.tenant):{configured:false,ready:false};
+  return reply({success:true,...status,enabled,ingress:g.env.BKASH_V14_INGRESS==="explicit-v1"});
  }catch{return fail("bKash PayBill settings unavailable",503);}
 }
 export async function action(args:ActionFunctionArgs){
@@ -29,9 +30,18 @@ export async function action(args:ActionFunctionArgs){
  if(request.headers.get("content-type")?.split(";")[0].trim().toLowerCase()!=="application/json")return fail("JSON required",415);
  try{
   const g=await guard(args);if(g instanceof Response)return g;
-  if(!bkashV14VaultReady(g.env))return fail("Dedicated bKash PayBill vault unavailable",503);
   let input:unknown;
   try{input=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(await boundedPaybillBody(request,4096)));}catch{return fail("Invalid settings",400);}
+  if(input&&typeof input==="object"&&"enabled" in input&&typeof input.enabled==="boolean"&&Object.keys(input).length===1){
+   if(input.enabled&&(!bkashV14VaultReady(g.env)||g.env.BKASH_V14_INGRESS!=="explicit-v1"||!(await bkashV14SettingsStatus(g.env,g.tenant)).configured))
+    return fail("Configure the PayBill vault and ingress first",409);
+   await g.env.DB.batch([
+    g.env.DB.prepare("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=datetime('now')").bind(paybillSwitchKey(g.tenant),input.enabled?"1":"0"),
+    g.env.DB.prepare("INSERT INTO erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,after_json) VALUES(?,'payments.paybill_v14.switch','payments','gateway',?,?)").bind(g.staff.staffId,g.tenant,JSON.stringify({enabled:input.enabled}))
+   ]);
+   return reply({success:true});
+  }
+  if(!bkashV14VaultReady(g.env))return fail("Dedicated bKash PayBill vault unavailable",503);
   const credentials=credentialInput(input);
   if(!credentials)return fail("Enter a valid username, password and keyValue.",400);
   await saveBkashV14Profile(g.env,g.tenant,g.staff.staffId,credentials);

@@ -1,4 +1,5 @@
 import {hardwareRights} from "../lib/hardware-permissions";
+import {CUSTOMER_DIRECTORY_ROUTER_MATCH_SQL} from "../lib/db";
 import { BranchWorkspace } from "../components/BranchWorkspace";
 import {readPopMode} from "../lib/pop-mode";
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
@@ -11,6 +12,17 @@ async function requireManager(env:AuthEnv,request:Request){
  if(!session||(!hasPermission(session,"branches.manage")&&session.role!=="admin"&&session.role!=="super_admin")) throw denied();
  return session;
 }
+// A form revision is a snapshot of the scoped row, never an authorization grant.
+// Use a fixed order and raw values: null, empty strings and same-second edits differ.
+async function popEditRevision(row:Record<string,unknown>){
+ const snapshot=JSON.stringify([
+  row.id,row.pop_code,row.branch_id,row.pop_mode,row.status,row.updated_at,
+  row.name,row.address,row.contact_person,row.phone,row.zone_id,row.sub_zone_id,row.box_id
+ ]);
+ const bytes=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(snapshot));
+ return Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,"0")).join("");
+}
+
 export async function loader({context,request}:LoaderFunctionArgs){
  const env=context.cloudflare.env as AuthEnv;
  const actor=await requireManager(env,request);
@@ -22,12 +34,43 @@ export async function loader({context,request}:LoaderFunctionArgs){
  const read=(sql:string,uses=1)=>{const q=db.prepare(sql);return headOffice?q.all():q.bind(...Array(uses).fill(actor.staffId)).all();};
  const [branches,pops,staff,scopes]=await Promise.all([
    read(`SELECT b.*,(SELECT COUNT(*) FROM pops p WHERE p.branch_id=b.id AND ${access("p.branch_id","p.id")}) AS pop_count FROM branches b WHERE ${access("b.id",null)} ORDER BY b.name`,2),
-   read(`SELECT p.id,p.pop_code,p.name,p.pop_mode,p.status,p.branch_id,b.name AS branch_name FROM pops p LEFT JOIN branches b ON b.id=p.branch_id WHERE ${access("p.branch_id","p.id")} ORDER BY p.name`),
+   read(`SELECT p.id,p.pop_code,p.name,p.pop_mode,p.status,p.branch_id,p.address,p.contact_person,p.phone,p.zone_id,p.sub_zone_id,p.box_id,p.created_at${headOffice?",p.updated_at":""},b.name AS branch_name FROM pops p LEFT JOIN branches b ON b.id=p.branch_id WHERE ${access("p.branch_id","p.id")} ORDER BY p.name`),
    headOffice?db.prepare("SELECT id,name,email,role,is_active FROM staff WHERE is_active=1 ORDER BY name").all():Promise.resolve({results:[]}),
    read(`SELECT sbs.id,sbs.staff_id,s.name AS staff_name,sbs.branch_id,b.name AS branch_name,sbs.pop_id,p.name AS pop_name FROM enterprise_staff_scopes sbs JOIN staff s ON s.id=sbs.staff_id LEFT JOIN branches b ON b.id=sbs.branch_id LEFT JOIN pops p ON p.id=sbs.pop_id WHERE ${access("sbs.branch_id","sbs.pop_id")} ORDER BY s.name,b.name,p.name`)
  ]);
  const policies=headOffice?(await db.prepare("SELECT scope,grants_json FROM scope_hardware_permissions ORDER BY scope").all<{scope:string;grants_json:string}>()).results:[];
- return {policies,branches:branches.results,pops:pops.results,staff:staff.results,scopes:scopes.results,headOffice,writableBranches};
+
+ const locations=(await db.prepare("SELECT id,name,category,parent_id,status FROM config_options WHERE category IN ('zone','sub-zone','box') ORDER BY name").all<{id:number;name:string;category:string;parent_id:number|null;status:string}>()).results;
+ const canSeePopClients=headOffice||hasPermission(actor,"customers.view");
+ const canSeeNetwork=headOffice||(canSeePopClients&&hasPermission(actor,"network.nms.view"));
+ const canSeeFunding=(headOffice&&hasPermission(actor,"payments.settlement.settings"))||(!headOffice&&hasPermission(actor,"payments.branch_ledger.view"));
+ type PopCounts={id:number;clients:number;online:number|null;enabled:number|null;disabled:number|null};
+ let popCounts:PopCounts[]|null=null;
+ if(canSeePopClients){
+  // Use the existing canonical directory router match, never a server label or a guessed POP.
+  // Staff see only rows in their existing enterprise scope. Stale/unknown network
+  // observations and unsynchronised ON/OFF requests are never counted as verified.
+  try{
+   const stats=await read(`WITH mapped AS (
+     SELECT c.id,directory_router.pop_id,directory_router.branch_id
+     FROM customers c LEFT JOIN packages p ON p.id=c.package_id
+     JOIN erp_mikrotik_routers directory_router ON ${CUSTOMER_DIRECTORY_ROUTER_MATCH_SQL}
+     WHERE c.archived_at IS NULL AND lower(trim(COALESCE(c.status,'')))<>'left' AND lower(trim(COALESCE(c.billing_status,'')))<>'left'
+    )
+    SELECT pop.id,COUNT(m.id) AS clients,
+    ${canSeeNetwork?`COUNT(CASE WHEN EXISTS(SELECT 1 FROM customer_connection_state cs WHERE cs.customer_id=m.id AND cs.connection_status='online'
+      AND datetime(cs.last_checked_at)>=datetime('now','-5 minutes') AND datetime(cs.last_checked_at)<=datetime('now','+1 minute')) THEN 1 END)`:"NULL"} AS online,
+    ${canSeeNetwork?`COUNT(CASE WHEN EXISTS(SELECT 1 FROM customer_connection_control ctl WHERE ctl.customer_id=m.id AND ctl.sync_state='synced' AND ctl.desired_state='on') THEN 1 END)`:"NULL"} AS enabled,
+    ${canSeeNetwork?`COUNT(CASE WHEN EXISTS(SELECT 1 FROM customer_connection_control ctl WHERE ctl.customer_id=m.id AND ctl.sync_state='synced' AND ctl.desired_state='off') THEN 1 END)`:"NULL"} AS disabled
+    FROM pops pop LEFT JOIN mapped m ON m.pop_id=pop.id AND m.branch_id IS pop.branch_id
+    WHERE ${access("pop.branch_id","pop.id")} GROUP BY pop.id`);
+   popCounts=stats.results as PopCounts[];
+  }catch{ /* optional aggregate unavailable; do not substitute zero */ }
+ }
+ const popRows=headOffice?await Promise.all(pops.results.map(async row=>({
+  ...row,edit_revision:await popEditRevision(row)
+ }))):pops.results;
+ return {policies,branches:branches.results,pops:popRows,staff:staff.results,scopes:scopes.results,headOffice,writableBranches,locations,popCounts,canSeePopClients,canSeeNetwork,canSeeFunding};
 
 }
 export async function action({context,request}:ActionFunctionArgs){
@@ -48,6 +91,20 @@ export async function action({context,request}:ActionFunctionArgs){
   return [env.DB.prepare("INSERT INTO scope_hardware_permissions(scope,grants_json) SELECT ?||id,? FROM "+table+" WHERE "+column+"=? AND changes()=1 ON CONFLICT(scope) DO UPDATE SET grants_json=excluded.grants_json").bind(scope+":",JSON.stringify(rights),key)];
  };
  const audit=(action:string,type:string,id:string,after:unknown)=>env.DB.prepare("INSERT INTO erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,after_json) VALUES(?,?,?,?,?,?)").bind(actor.staffId,action,"branches",type,id,JSON.stringify(after));
+
+ // Existing POP location hierarchy: validate stable, positive IDs and active parents.
+ const locationIds=async(previous?:{zone_id:number|null;sub_zone_id:number|null;box_id:number|null})=>{
+  const parse=(key:string)=>{const raw=String(f.get(key)??"").trim();if(!raw)return null;const id=Number(raw);if(!/^[1-9]\d*$/.test(raw)||!Number.isSafeInteger(id))throw new Response("Invalid location ID",{status:400});return id;};
+  const zone=parse("zone_id"),sub=parse("sub_zone_id"),box=parse("box_id");
+  if(previous&&zone===previous.zone_id&&sub===previous.sub_zone_id&&box===previous.box_id)return [zone,sub,box] as const;
+  if((sub&&!zone)||(box&&!sub))throw new Response("Select parent locations first",{status:400});
+  const valid=await env.DB.prepare(`SELECT 1 WHERE
+   (? IS NULL OR EXISTS(SELECT 1 FROM config_options WHERE id=? AND category='zone' AND status='active'))
+   AND (? IS NULL OR EXISTS(SELECT 1 FROM config_options WHERE id=? AND category='sub-zone' AND parent_id=? AND status='active'))
+   AND (? IS NULL OR EXISTS(SELECT 1 FROM config_options WHERE id=? AND category='box' AND parent_id=? AND status='active'))`).bind(zone,zone,sub,sub,zone,box,box,sub).first();
+  if(!valid)throw new Response("Selected POP location hierarchy is not valid",{status:400});
+  return [zone,sub,box] as const;
+ };
  try{
   if(intent==="hardware-permissions"){
    const scope=String(f.get("scope")),match=/^(branch|pop):([1-9]\d*)$/.exec(scope),rights=[...new Set(f.getAll("rights").map(String))];
@@ -66,12 +123,50 @@ export async function action({context,request}:ActionFunctionArgs){
    const code=s("pop_code",30).toUpperCase(),name=s("name",120),address=s("address",300),status=s("status",20),branch=n("branch_id")||null;
    if(!/^[A-Z0-9][A-Z0-9_-]{1,29}$/.test(code)||!name||!["active","inactive","maintenance"].includes(status))return Response.json({error:"Enter a valid POP code, name and status."},{status:400});
    if(branch&&!await env.DB.prepare("SELECT id FROM branches WHERE id=? AND status='active'").bind(branch).first())return Response.json({error:"Select an active branch."},{status:400});
+   const [zone,sub,box]=await locationIds();
+   const contact=s("contact_person",120),phone=s("phone",30);
    // Both statements run in one D1 transaction; the audit resolves the inserted ID
    // from the same SQLite connection using last_insert_rowid().
    await env.DB.batch([
-    env.DB.prepare("INSERT INTO pops(pop_code,name,address,status,branch_id,pop_mode) VALUES(?,?,?,?,?,?)").bind(code,name,address||null,status,branch,mode),
+    env.DB.prepare("INSERT INTO pops(pop_code,name,address,status,branch_id,pop_mode,contact_person,phone,zone_id,sub_zone_id,box_id) VALUES(?,?,?,?,?,?,?,?,?,?,?)").bind(code,name,address||null,status,branch,mode,contact||null,phone||null,zone,sub,box),
     env.DB.prepare("INSERT INTO erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,after_json) VALUES(?,'pop.create','branches','pop',CAST(last_insert_rowid() AS TEXT),?)").bind(actor.staffId,JSON.stringify({pop_code:code,name,status,branch_id:branch,pop_mode:mode,rights})),...matrix("pop",code,true)
    ]);
+   return Response.redirect(new URL("/branches?tab=pops",request.url),303);
+  }else if(intent==="pop-update-details"){
+   // Preserve owner, immutable code, wallet, permissions, and router configuration.
+   if(!headOffice)return Response.json({error:"Head-office administrator required."},{status:403});
+   const raw=String(f.get("pop_id")??""),id=Number(raw),name=s("name",120);
+   if(!/^[1-9]\d*$/.test(raw)||!Number.isSafeInteger(id)||!name)return Response.json({error:"Select a valid POP and name."},{status:400});
+   const revisions=f.getAll("original_revision");
+   const conflict=()=>Response.json({error:"POP changed. Refresh and review."},{status:409});
+   if(revisions.length!==1||typeof revisions[0]!=="string"||!/^[a-f0-9]{64}$/.test(revisions[0]))return conflict();
+   const previous=await env.DB.prepare(`SELECT id,pop_code,branch_id,pop_mode,status,updated_at,
+    name,address,contact_person,phone,zone_id,sub_zone_id,box_id FROM pops WHERE id=?`).bind(id).first<{
+     id:number;pop_code:string;branch_id:number|null;pop_mode:string|null;status:string;updated_at:string;
+     name:string;address:string|null;contact_person:string|null;phone:string|null;
+     zone_id:number|null;sub_zone_id:number|null;box_id:number|null
+    }>();
+   if(!previous)return Response.json({error:"POP not found."},{status:404});
+   if(revisions[0]!==await popEditRevision(previous))return conflict();
+   const [zone,sub,box]=await locationIds(previous);
+   // The row may change during validation. Compare every revision field in the
+   // UPDATE itself. Advance the timestamp even on two identical saves in one tick.
+   const outcome=await env.DB.batch([
+    env.DB.prepare(`UPDATE pops SET name=?,address=?,contact_person=?,phone=?,zone_id=?,sub_zone_id=?,box_id=?,
+     updated_at=CASE WHEN updated_at>=strftime('%Y-%m-%d %H:%M:%f','now')
+      THEN strftime('%Y-%m-%d %H:%M:%f',updated_at,'+0.001 seconds')
+      ELSE strftime('%Y-%m-%d %H:%M:%f','now') END
+     WHERE id=? AND zone_id IS ? AND sub_zone_id IS ? AND box_id IS ?
+      AND name IS ? AND address IS ? AND contact_person IS ? AND phone IS ?
+      AND pop_code IS ? AND branch_id IS ? AND pop_mode IS ? AND status IS ? AND updated_at IS ?`)
+     .bind(name,s("address",300)||null,s("contact_person",120)||null,s("phone",30)||null,zone,sub,box,
+      id,previous.zone_id,previous.sub_zone_id,previous.box_id,
+      previous.name,previous.address,previous.contact_person,previous.phone,
+      previous.pop_code,previous.branch_id,previous.pop_mode,previous.status,previous.updated_at),
+    env.DB.prepare("INSERT INTO erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,after_json) SELECT ?,'pop.details.update','branches','pop',?,? WHERE changes()=1").bind(actor.staffId,String(id),JSON.stringify({name,zone_id:zone,sub_zone_id:sub,box_id:box}))
+   ]);
+   if(outcome[0]?.meta?.changes!==1)return conflict();
+   return Response.redirect(new URL("/branches?tab=pops",request.url),303);
   }else if(intent==="branch-status"){
    const id=n("branch_id"),status=s("status",20);
    if(!id||!["active","inactive"].includes(status))return Response.json({error:"Invalid branch status."},{status:400});
@@ -111,7 +206,7 @@ export async function action({context,request}:ActionFunctionArgs){
    await env.DB.batch([env.DB.prepare(id<0?"DELETE FROM staff_direct_pop_scopes WHERE id=?":"DELETE FROM staff_branch_scopes WHERE id=?").bind(Math.abs(id)),audit("staff.branch.scope.remove","staff_scope",String(id),scope)]);
   }else return Response.json({error:"Unknown action."},{status:400});
   return Response.redirect(new URL("/branches",request.url),303);
- }catch(e){return Response.json({error:"Could not save. Check unique codes, assigned POP ownership and database migration status."},{status:409});}
+ }catch(e){if(e instanceof Response)return Response.json({error:await e.text()},{status:e.status});return Response.json({error:"Could not save. Check unique codes, assigned POP ownership and database migration status."},{status:409});}
 }
 export default function BranchesPage() {
   return <BranchWorkspace {...useLoaderData<typeof loader>()} />;

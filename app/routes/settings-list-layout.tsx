@@ -30,7 +30,8 @@ export async function action(args:ActionFunctionArgs) {
   if(connectionButton!==undefined&&connectionButton!==null&&!validConnectionButtonDesign(connectionButton))
     return Response.json({error:"Invalid ON/OFF design."},{status:400});
   const result=await saveList(db,list,{items:payload.items,revision:payload.revision,connectionButton} satisfies ListLayout);
-  return Response.json({error:result.error,revision:payload.revision+1},{status:result.status});
+  return Response.json({error:result.error,revision:payload.revision+(result.status===200?1:0),
+    ...("count" in result?{count:result.count}:{})},{status:result.status,headers:{"Cache-Control":"private, no-store"}});
 }
 const placeLabels:Record<Place,string>={column:"Column",toolbar:"Top toolbar",menu:"Tools menu",selected:"Selected clients",row:"Row action menu","row-button":"Row button"};
 type EditorTab = "fields"|"actions"|"rows";

@@ -231,10 +231,12 @@ async function verifyStaffSession(env:AuthEnv,request:Request,touchActivity=fals
    return null;
   }
   const admin=staff.role==="admin"||staff.role==="super_admin";
+  // Only an installation-wide administrator is exempt from an assigned geo policy.
+  const scoped=admin&&await retrySessionRead(()=>env.DB.prepare("SELECT 1 FROM enterprise_staff_scopes WHERE staff_id=? LIMIT 1").bind(staffId).first());
   // GPS delays revoke only explicitly blocked employees. The current role and
   // policy take effect immediately; alert/default monitoring is never a login TTL.
   stage="geo_policy";
-  const mode=parsed.geoEnforced&&!admin?await staffGeoPolicyMode(env,staffId):"disabled";
+  const mode=parsed.geoEnforced&&(!admin||scoped)?await staffGeoPolicyMode(env,staffId):"disabled";
   if(mode==="block"){
    const digest=await digestHex(token);
    stage="geo_freshness";
@@ -255,11 +257,23 @@ async function verifyStaffSession(env:AuthEnv,request:Request,touchActivity=fals
    if(tenant!==null){
     const now=Date.now(),ttl=(parsed.rememberMe?REMEMBER_SESSION_TTL_SECONDS:SESSION_TTL_SECONDS)*1000;
     const updated=await env.DB.prepare("UPDATE staff_auth_session_records SET last_activity_at_ms=?,expires_at_ms=? WHERE tenant_id=? AND session_digest=? AND staff_id=? AND revoked_at_ms IS NULL AND expires_at_ms>? AND last_activity_at_ms<=?").bind(now,now+ttl,tenant,await digestHex(token),staffId,now,now).run();
-    if(Number(updated.meta?.changes||0)!==1)return null;
+    if(Number(updated.meta?.changes||0)!==1){
+     // A newer heartbeat may have committed; reverify without touching or trusting stale rights.
+     const current=await verifyStaffSession(env,request,false,{throwOnError:true});
+     return current?.staffId===staffId?current:null;
+    }
    }else await env.CACHE.put(key,JSON.stringify({...parsed,staffId,createdAt:parsed.createdAt||Date.now(),lastActivityAt:Date.now()}),{expirationTtl:parsed.rememberMe?REMEMBER_SESSION_TTL_SECONDS:SESSION_TTL_SECONDS});
   }
   stage="permissions";
-  return{staffId:Number(staff.id),name:staff.name,email:staff.email,role:staff.role,permissions:await currentStaffPermissions(env.DB,staffId,staff.role)};
+  // Scope takes precedence over legacy administrator wildcards. Recompute
+  // on session verification so moving a manager to a POP drops global rights.
+  const role=scoped?"scoped_admin":staff.role;
+  const current={staffId:Number(staff.id),name:staff.name,email:staff.email,role,permissions:await currentStaffPermissions(env.DB,staffId,role)};
+  if(env.PAYMENT_POLICY_MODE&&(env.PAYMENT_POLICY_MODE==="central_managed"||!current.permissions.includes("*"))){
+   const rights=await import("./cascade.server").then(m=>m.cascade(env,current));
+   current.permissions=await rights.interactivePermissions(current.permissions);
+  }
+  return current;
  }catch(error){console.error("staff_session_verify_failed",{stage,reason:sessionVerifyReason(error),ray:request.headers.get("CF-Ray")||undefined});if(options.throwOnError)throw error;return null;}
 }
 export async function getAdminSession(env:AuthEnv,request:Request):Promise<AdminSession|null>{return getStaffSession(env,request);}

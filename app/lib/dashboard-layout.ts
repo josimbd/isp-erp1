@@ -24,7 +24,7 @@ function validTopMenu(menu:unknown):boolean {
 }
 export const layoutKey = "dashboard.shared-card-layout";
 
-const standardIds = new Set("attendance clients today month due status expiry weak tickets expenses sms history latency zones approval requests hrm stock switches modules collections support".split(" "));
+const standardIds = new Set("attendance clients today month due status expiry weak tickets expenses sms history latency zones approval requests hrm stock switches modules collections support pending-clients top-unpaid-clients".split(" "));
 function validList(value:unknown):value is string[] {
   return Array.isArray(value) && value.length<=100 && new Set(value).size===value.length &&
     value.every(id=>typeof id==="string" && (standardIds.has(id) || /^extra:[A-Za-z][A-Za-z0-9 /&()-]{0,63}$/.test(id)));

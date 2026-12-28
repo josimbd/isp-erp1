@@ -3,7 +3,7 @@ import {transports} from "./mikrotik-workspace";
 export type RouterPingReading={target_key:string;target_label:string|null;latency_ms:number|null;packet_loss:number|null;status:string;observed_at?:string|null};
 export type RouterTrafficReading={rx_bps:number;tx_bps:number;observed_at?:string|null};
 export type RouterLiveData={pings?:RouterPingReading[];traffic?:RouterTrafficReading|null;history?:RouterTrafficReading[]};
-export type RouterActionResult={message:string;count?:number;pppoe_count?:number;transport?:string;verifications?:{mode:string;status:string;latency_ms?:number|null;diagnostic?:string|null}[]};
+export type RouterActionResult={message:string;review_id?:string;outcome?:{ready:number;review:number;total:number;rows?:Array<{row:number;decision:string;issues?:string[]}>};count?:number;pppoe_count?:number;transport?:string;verifications?:{mode:string;status:string;latency_ms?:number|null;diagnostic?:string|null}[]};
 export type RouterActionFeedback={tone:"success"|"error"|"info";title:string;detail?:string};
 
 export function observationTime(value:string|null|undefined):number|null{

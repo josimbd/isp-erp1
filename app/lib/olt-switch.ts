@@ -29,7 +29,7 @@ export const snmpAccessKey=(tenant:string,id:string)=>`nms.snmp.path.${tenant}.$
 // public or invalid value must never authorize standalone polling.
 export const standaloneSnmpPathSql="NOT EXISTS(SELECT 1 FROM settings WHERE key=? AND value IS NOT 'private')";
 export type Device={
- snmp_access?:SnmpAccess;
+ snmp_access?:SnmpAccess;inactive?:boolean;canSync?:boolean;source?:string|null;
  id:string;name:string;device_category:Category;branch_id:number|null;pop_id:number|null;host:string;snmp_port:number|null;snmp_version:string;polling_interval_sec:number|null;
  snmp_ro_enabled:number;snmp_rw_enabled:number;revision:number;high_temp_c:number|null;rx_warning_dbm:number|null;rx_critical_dbm:number|null;
  uptime_text:string|null;cpu_usage_pct:number|null;ram_usage_pct:number|null;temperature_c:number|null;oper_status:string|null;last_sample:number|null;
@@ -51,5 +51,6 @@ export function validProfile(x:unknown):x is Profile {
 }
 export const objectIndex=(v:unknown):v is string=>typeof v==="string"&&v.length<=150&&/^(?:0|[1-9]\d{0,9})(?:\.(?:0|[1-9]\d{0,9}))*$/.test(v);
 export function stale(d:Pick<Device,"last_sample"|"polling_interval_sec"|"oper_status">,now=Date.now()/1000){
- return d.last_sample!==null&&d.polling_interval_sec!==null&&now-d.last_sample>d.polling_interval_sec*2?"offline":d.oper_status??"unknown";
+ if(d.last_sample===null||!Number.isFinite(d.last_sample)||d.last_sample>now)return "unknown";
+ return d.polling_interval_sec!==null&&now-d.last_sample>d.polling_interval_sec*2?"stale":d.oper_status??"unknown";
 }

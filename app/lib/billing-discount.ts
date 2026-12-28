@@ -20,7 +20,10 @@ export function calculateDiscountPaisa(amountPaisa: number, rule: DiscountRule, 
   if ((rule.startsOn && invoiceDate < rule.startsOn) || (rule.endsOn && invoiceDate > rule.endsOn)) {
     return {discountPaisa: 0, payablePaisa: amountPaisa};
   }
-  if (!Number.isFinite(rule.value) || rule.value < 0) throw new RangeError("Invalid discount");
+  return discountPaisaForAmount(amountPaisa,rule);
+}
+function discountPaisaForAmount(amountPaisa:number,rule:DiscountRule){
+  if (!Number.isSafeInteger(amountPaisa)||amountPaisa<0||!Number.isFinite(rule.value) || rule.value < 0) throw new RangeError("Invalid discount");
   let discountPaisa: number;
   if (rule.type === "fixed") {
     if (!Number.isSafeInteger(rule.value)) throw new RangeError("Fixed discount must be integer paisa");
@@ -30,4 +33,31 @@ export function calculateDiscountPaisa(amountPaisa: number, rule: DiscountRule, 
     discountPaisa = Math.min(amountPaisa, Math.round(amountPaisa * rule.value / 100));
   } else throw new RangeError("Unsupported discount type");
   return {discountPaisa, payablePaisa: amountPaisa - discountPaisa};
+}
+
+export const permanentDiscountPermission = "customers.discount.manage";
+export const permanentDiscountFields = ["discount_type","discount_value","discount_note","vat_enabled"] as const;
+export type PermanentDiscount = {discount_type:DiscountType;discount_value:number;discount_note:string;vat_enabled:0|1};
+export const defaultPermanentDiscount:PermanentDiscount={discount_type:"fixed",discount_value:0,discount_note:"",vat_enabled:0};
+export function readPermanentDiscount(form:FormData):PermanentDiscount|null{
+  if(!permanentDiscountFields.some(key=>form.has(key)))return null;
+  const type=form.get("discount_type"),value=form.get("discount_value"),note=form.get("discount_note"),vat=form.get("vat_enabled");
+  if((type!=="fixed"&&type!=="percent")||typeof value!=="string"||!/^\d+(\.\d{1,2})?$/.test(value)||
+    Number(value)>10000000||(type==="percent"&&Number(value)>100)||typeof note!=="string"||note.length>250||
+    (vat!==null&&vat!=="1"))throw Error("Invalid permanent monthly discount.");
+  return {discount_type:type,discount_value:Number(value),discount_note:note.trim(),vat_enabled:vat==="1"?1:0};
+}
+export function permanentDiscountPreview(amount:number, rule:PermanentDiscount,vatRate=0){
+  const cents=Math.round(amount*100);
+  const {discountPaisa,payablePaisa}=discountPaisaForAmount(cents,{type:rule.discount_type,value:rule.discount_type==="fixed"?Math.round(rule.discount_value*100):rule.discount_value});
+  const vatPaisa=rule.vat_enabled?Math.round(payablePaisa*vatRate/100):0;
+  return {base:cents/100,discount:discountPaisa/100,net:payablePaisa/100,vat:vatPaisa/100,total:(payablePaisa+vatPaisa)/100};
+}
+
+/** A recurring insert explicitly opts in; imports/restores never set this transient marker. */
+export async function recurringDiscountReady(db:D1Database){
+  const row=await db.prepare("SELECT count(*) AS n FROM pragma_table_info('invoices') WHERE name IN ('base_amount','discount_amount','net_amount','vat_amount','vat_rate','net_tariff_verified','permanent_discount_pending')").first<{n:number}>();
+  if(!row?.n)return false;
+  if(row.n!==7||!await db.prepare("SELECT 1 FROM sqlite_schema WHERE type='trigger' AND name='permanent_monthly_invoice_snapshot'").first())throw Error("Incomplete permanent discount migration");
+  return true;
 }

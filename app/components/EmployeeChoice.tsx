@@ -1,21 +1,31 @@
 import { useEffect, useRef, useState } from "react";
 import { useUiLanguage } from "../lib/use-ui-language";
+import { ClientFieldIcon } from "./ClientFormPresentation";
 import { CustomerFieldMessage } from "./CustomerFieldIssues";
+import type {CustomerConnector} from "../lib/customer-onboarding-options.server";
 
-export function EmployeeChoice({name, label, staff, selectLabel, required, initial = []}: {
+export function EmployeeChoice({name,label,staff,selectLabel,required,initial=[],identity}: {
   name: string;
   label: string;
-  staff: string[];
+  staff: (string|CustomerConnector)[];
   selectLabel: string;
   required: boolean;
   initial?: string[];
+  identity?:{initialIds?:number[];previous?:string;unresolved?:boolean};
 }) {
   const {t} = useUiLanguage();
-  const [selected, setSelected] = useState(initial);
+  const options=staff.map(person=>typeof person==="string"?{key:person,name:person,id:null,ambiguous:false}:{key:String(person.id),name:person.name,id:person.id,ambiguous:person.ambiguous});
+  const [selected,setSelected]=useState(()=>identity?options.filter(p=>p.id!==null&&identity.initialIds?.includes(p.id)).map(p=>p.key):initial);
+  const [dirty,setDirty]=useState(!identity?.previous);
+  const [replace,setReplace]=useState(!identity?.unresolved);
+  const chosen=options.filter(p=>selected.includes(p.key));
+  const names=identity?.previous&&!dirty?initial:chosen.map(p=>p.name);
+  const display=(person:typeof options[number])=>person.ambiguous&&person.id!==null?person.name+" (#"+person.id+")":person.name;
+  function choose(values:string[]){setDirty(true);setSelected(values);}
   const [query, setQuery] = useState("");
   const picker = useRef<HTMLDetailsElement>(null);
   const term = query.trim().toLocaleLowerCase();
-  const canSelectAll = staff.length > 0 && staff.length <= 10 && staff.join("; ").length <= 150;
+  const canSelectAll=options.length>0&&options.length<=10&&options.map(p=>p.name).join("; ").length<=150;
 
   useEffect(() => {
     const details = picker.current;
@@ -24,8 +34,24 @@ export function EmployeeChoice({name, label, staff, selectLabel, required, initi
       if (details?.open && event.target instanceof Node && !details.contains(event.target)) details.open = false;
     }
     const doc = details.ownerDocument;
+    function placePicker() {
+      if (!details?.open) return;
+      const rect = details.querySelector("summary")?.getBoundingClientRect();
+      const panel = details.querySelector<HTMLElement>(".client-employee-panel");
+      if (!rect || !panel) return;
+      const viewport = doc.defaultView?.innerHeight ?? 0;
+      details.dataset.placement = viewport - rect.bottom < panel.offsetHeight && rect.top > viewport - rect.bottom ? "above" : "below";
+    }
+    details.addEventListener("toggle", placePicker);
+    doc.defaultView?.addEventListener("resize", placePicker);
+    doc.addEventListener("scroll", placePicker, true);
     doc.addEventListener("pointerdown", closeOutside, true);
-    return () => doc.removeEventListener("pointerdown", closeOutside, true);
+    return () => {
+      details.removeEventListener("toggle", placePicker);
+      doc.defaultView?.removeEventListener("resize", placePicker);
+      doc.removeEventListener("scroll", placePicker, true);
+      doc.removeEventListener("pointerdown", closeOutside, true);
+    };
   }, []);
 
   function closePicker() {
@@ -35,7 +61,7 @@ export function EmployeeChoice({name, label, staff, selectLabel, required, initi
   }
 
   return <fieldset className="client-employees">
-    <legend>{label}{required && <em className="client-required"> *</em>}</legend>
+    <legend><ClientFieldIcon field={name}/>{label}{required && <em className="client-required"> *</em>}</legend>
     <details ref={picker} onToggle={event => {
       if (!event.currentTarget.open) setQuery("");
     }} onKeyDown={event => {
@@ -49,26 +75,29 @@ export function EmployeeChoice({name, label, staff, selectLabel, required, initi
       }
     }}>
       <summary aria-label={label} data-validation-field={name}>
-        {selected.length ? selected.map(person => <span className="client-employee-chip" key={person}>{person}</span>) : selectLabel}
+        {identity?.unresolved&&!replace&&initial.length?initial.map((person,i)=><span className="client-employee-chip" key={i}>{person}</span>):
+          chosen.length?chosen.map(person=><span className="client-employee-chip" key={person.key}><button type="button" className="client-employee-remove" aria-label={t("Remove")+" "+display(person)} onClick={event=>{event.preventDefault();event.stopPropagation();choose(selected.filter(key=>key!==person.key));}}>×</button>{display(person)}</span>):selectLabel}
       </summary>
       <div className="client-employee-panel">
-        <input type="search" aria-label={t("Search staff")} placeholder={t("Search staff")} value={query}
-          onChange={event => setQuery(event.currentTarget.value)}/>
+        {identity?.unresolved&&!replace?<div><small>{t("Existing assignment has no verified staff identity. Keep it or replace explicitly.")}</small><button type="button" onClick={()=>{setReplace(true);choose([]);}}>{t("Replace assignment")}</button></div>:<>
+        <input type="search" aria-label={t("Search staff")} placeholder={t("Search staff")} value={query} onChange={event=>setQuery(event.currentTarget.value)}/>
         <div className="client-employee-options">
-          {!staff.some(person => person.toLocaleLowerCase().includes(term)) && <small>{t("No available employees")}</small>}
-          {!term && canSelectAll && <label><input type="checkbox"
-            checked={staff.every(person => selected.includes(person))}
-            onChange={event => setSelected(event.currentTarget.checked ? [...staff] : [])}/>{t("Select All")}</label>}
-          {staff.map(person => <label key={person} hidden={!person.toLocaleLowerCase().includes(term)}>
-            <input type="checkbox" name={name} value={person} checked={selected.includes(person)}
-              disabled={!selected.includes(person) && (selected.length >= 10 || [...selected, person].join("; ").length > 150)}
-              onChange={event => setSelected(event.target.checked ? [...selected, person] : selected.filter(value => value !== person))}/>
-            {person}
+          {!options.some(person=>display(person).toLocaleLowerCase().includes(term))&&<small>{t("No available employees")}</small>}
+          {!term&&canSelectAll&&<label><input type="checkbox" checked={options.every(p=>selected.includes(p.key))}
+            onChange={event=>choose(event.currentTarget.checked?options.map(p=>p.key):[])}/>{t("Select All")}</label>}
+          {options.map(person=><label key={person.key} hidden={!display(person).toLocaleLowerCase().includes(term)}>
+            <input type="checkbox" name={name} value={person.name} checked={selected.includes(person.key)}
+              disabled={!selected.includes(person.key)&&(selected.length>=10||[...chosen.map(p=>p.name),person.name].join("; ").length>150)}
+              onChange={event=>choose(event.target.checked?[...selected,person.key]:selected.filter(key=>key!==person.key))}/>
+            {display(person)}
           </label>)}
-        </div>
+        </div></>}
         <button type="button" onClick={closePicker}>{t("Done")}</button>
       </div>
     </details>
-    <CustomerFieldMessage name={name} value={selected}/>
+    {identity&&<><input type="hidden" name={name+"_mode"} value={dirty?"replace":"preserve"}/>
+      {identity.previous&&<input type="hidden" name={name+"_previous"} value={identity.previous}/>}
+      {dirty&&chosen.flatMap(person=>person.id===null?[]:[<input key={person.key} type="hidden" name={name+"_staff_id"} value={person.id}/>])}</>}
+    <CustomerFieldMessage name={name} value={names}/>
   </fieldset>;
 }

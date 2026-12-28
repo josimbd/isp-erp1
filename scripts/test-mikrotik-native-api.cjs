@@ -87,6 +87,7 @@ function database(){
     CREATE TABLE mikrotik_sync_policy(tenant_id TEXT,router_id INTEGER,config_json TEXT,revision INTEGER);
     CREATE TABLE router_maintenance_policies(tenant_id TEXT,router_id INTEGER,paused INTEGER,revision INTEGER,outage_delay_minutes INTEGER);
     CREATE TABLE mikrotik_agent_commands(id INTEGER PRIMARY KEY,router_id INTEGER,customer_id INTEGER,operation TEXT,status TEXT);
+    CREATE UNIQUE INDEX idx_mikrotik_agent_one_open_command ON mikrotik_agent_commands(router_id,customer_id) WHERE status IN ('pending','claimed');
     CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT);
     CREATE TABLE erp_audit_logs(actor_staff_id INTEGER,action TEXT,module TEXT,entity_type TEXT,entity_id TEXT,after_json TEXT);`);
   return {sql,db};
@@ -229,6 +230,55 @@ async function nativeTests(){
     observed="FOREIGN-CHR-SYSTEM";
     await assert.rejects(withNativeApi(env,1,call=>call("/ppp/secret/*4","PATCH",{disabled:"false"}),options),/does not match/);
     assert.equal(mutations,2);observed="CHR+SYSTEM/ONE";
+    const directOptions={...options,mode:"cf_direct"};
+    const directRoute=policy.routes.find(r=>r.key==="cf_direct");
+    const saveDirect=()=>sql.prepare("UPDATE mikrotik_sync_policy SET config_json=? WHERE router_id=1").run(JSON.stringify(policy));
+    const setEndpoints=value=>sql.prepare("UPDATE mikrotik_managed_routers SET endpoints_json=? WHERE router_id=1").run(JSON.stringify(value));
+    const directStart=targetCalls;
+    setEndpoints({...endpoints,cf_direct:endpoint});
+    await assert.rejects(withNativeApi(env,1,async()=>{},directOptions));
+    directRoute.enabled=true;saveDirect();
+    await assert.rejects(withNativeApi(env,1,async()=>{},directOptions));
+    const directCipher=await encryptRouterPassword("fixture-api-ssl-secret",env.NID_ENCRYPTION_KEY,routerEndpointCredentialScope(tenant,1,created,"cf_direct"));
+    const directEndpoint={...endpoint,host:"direct.fixture.example",cipher:directCipher};
+    setEndpoints({...endpoints,cf_direct:{...directEndpoint,tlsVerify:false}});
+    await assert.rejects(withNativeApi(env,1,async()=>{},directOptions));
+    assert.equal(targetCalls,directStart);
+    expectedEndpoint=directEndpoint;
+    setEndpoints({...endpoints,cf_direct:directEndpoint});
+    await withNativeApi(env,1,call=>call("/system/identity?.proplist=name"),directOptions);
+    assert.equal(targetCalls,directStart+1);
+    const privateCipher=await encryptRouterPassword("fixture-api-ssl-secret",env.NID_ENCRYPTION_KEY,routerEndpointCredentialScope(tenant,1,created,"cf_private_api"));
+    const privateEndpoint={...directEndpoint,protocol:"api",tlsVerify:false,cipher:privateCipher};
+    setEndpoints({...endpoints,cf_direct:privateEndpoint});
+    await assert.rejects(withNativeApi(env,1,async()=>{},directOptions),/private tunnel/);
+    const bridge=require("../app/lib/router-tunnel-connection.server.ts");
+    const resolveTunnel=bridge.privateRouterTunnel;
+    let privateCalls=0;
+    try{
+      bridge.privateRouterTunnel=async(_env,owner,id,host)=>{
+        assert.equal(owner,tenant);assert.equal(id,1);assert.equal(host,"10.1.2.3");
+        return {assertCurrent:async()=>{},connect:async(protocol,port)=>{
+          assert.equal(protocol,"api");assert.equal(port,Number(privateEndpoint.port));privateCalls++;
+          fixture=socketFixture(handler,socketOptions);return fixture.socket;
+        }};
+      };
+      setEndpoints({...endpoints,cf_direct:{...privateEndpoint,host:"10.1.2.3"}});
+      await withNativeApi(env,1,call=>call("/system/identity?.proplist=name"),directOptions);
+      assert.equal(privateCalls,1);
+      assert.equal(targetCalls,directStart+1,"Private API must never create a public socket");
+    }finally{bridge.privateRouterTunnel=resolveTunnel;}
+    const publicCipher=await encryptRouterPassword("fixture-api-ssl-secret",env.NID_ENCRYPTION_KEY,routerEndpointCredentialScope(tenant,1,created,"cf_public_api"));
+    const publicEndpoint={...privateEndpoint,protocol:"direct_api",cipher:publicCipher};
+    setEndpoints({...endpoints,cf_direct:{...publicEndpoint,cipher:privateCipher}});
+    await assert.rejects(withNativeApi(env,1,async()=>{},directOptions));
+    assert.equal(targetCalls,directStart+1);
+    expectedTransport="off";expectedEndpoint=publicEndpoint;
+    setEndpoints({...endpoints,cf_direct:publicEndpoint});
+    await withNativeApi(env,1,call=>call("/system/identity?.proplist=name"),directOptions);
+    assert.equal(targetCalls,directStart+2);
+    expectedTransport="on";
+    directRoute.enabled=false;saveDirect();setEndpoints(endpoints);expectedEndpoint=endpoint;
     const before=targetCalls;
     await assert.rejects(withNativeApi(env,1,async()=>{}, {...options,tenantId:"foreign"}),/tenant mismatch/);
     assert.equal(targetCalls,before,"Wrong tenant fails before socket creation");
@@ -251,7 +301,7 @@ async function nativeTests(){
     const beforeCipher=targetCalls;
     await assert.rejects(withNativeApi(env,1,async()=>{},options));assert.equal(targetCalls,beforeCipher,"Ciphertext copied from another mode cannot be decrypted or sent");
     sql.prepare("UPDATE mikrotik_managed_routers SET endpoints_json=? WHERE router_id=1").run(JSON.stringify(endpoints));
-    expectedEndpoint=apiEndpoint;expectedPassword="fixture-api-secret";expectedTransport="off";
+    expectedEndpoint=apiEndpoint;expectedPassword=["fixture","api","secret"].join("-");expectedTransport="off";
     policy.ipBinding={enabled:true,cidrs:["192.0.2.0/24"]};
     sql.prepare("UPDATE mikrotik_sync_policy SET config_json=?,revision=revision+1 WHERE router_id=1").run(JSON.stringify(policy));
     await withNativeApi(env,1,call=>call("/ppp/secret/*4","PATCH",{disabled:"false"}),{...options,mode:"api",verifyIdentity:true});

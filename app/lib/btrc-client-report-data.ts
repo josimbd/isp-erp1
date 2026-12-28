@@ -1,10 +1,11 @@
 // Shared BTRC subscriber report fields and read-only query helpers.
+import {verifiedNetTariffSql} from "./btrc-client-eligibility";
 export const PAGE_SIZE = 50;
-export const headers = ["Client Code","PPPoE Username","Client Name","Client Type","Connection Type","Server / POP","Distributed Point","Status","Activation Date","Bandwidth (Mbps)","Allocated IP","Division","District","Thana","Address","Mobile","Email","Monthly Bill (BDT)"] as const;
+export const headers = ["client_type","connection_type","client_username","bandwidth_distribution_point","connectivity_type","activation_date","bandwidth_allocation","allocated_ip","division","district","thana","address","client_mobile","client_email","selling_price_bdt_excluding_vat"] as const;
 export type Filters = { q:string; clientType:string; connectionType:string; status:string; zone:string; subZone:string; box:string; server:string; ipType:string; month:string; from:string; to:string; page:number };
 export const validMonth = (v:string) => !v || /^\d{4}-(0[1-9]|1[0-2])$/.test(v);
 export function bdMonthWindow(month:string){const [year,m]=month.split("-").map(Number);const offset=6*60*60*1000;const start=new Date(Date.UTC(year,m-1,1)-offset).toISOString();const end=new Date(Date.UTC(year,m,1)-offset).toISOString();return {start,end};}
-export const validDate = (v:string) => !v || /^\d{4}-\d{2}-\d{2}$/.test(v);
+export const validDate = (v:string) => !v || /^\d{4}-\d{2}-\d{2}$/.test(v)&&Number.isFinite(Date.parse(v))&&new Date(v).toISOString().slice(0,10)===v;
 export function csvCell(value:unknown){let s=String(value??"");if(/^\s*[=+@-]/.test(s))s="'"+s;return '"'+s.replaceAll('"','""')+'"';}
 export function readFilters(url:URL):Filters {
  const p=url.searchParams;
@@ -37,6 +38,6 @@ export const baseSql=` FROM customers c
 export const selectSql=`SELECT c.id,c.client_code,c.username,c.name,c.client_type,c.connection_type,c.server_name,c.status,c.connection_date,p.speed_mbps,
  COALESCE((SELECT d.ip_address FROM customer_network_devices d WHERE d.customer_id=c.id AND d.status!='retired' AND d.ip_address IS NOT NULL AND d.ip_address!='' ORDER BY d.updated_at DESC,d.id DESC LIMIT 1),(SELECT a.ip_address FROM ip_address_allocations a WHERE a.customer_id=c.id AND a.status='allocated' ORDER BY a.id DESC LIMIT 1),'') AS allocated_ip,
  '' AS division,COALESCE(c.district,'') AS district,COALESCE(c.upazila,'') AS thana,COALESCE(c.address,c.present_address,'') AS address,
- COALESCE(c.mobile_number,c.phone,'') AS mobile,COALESCE(c.email,'') AS email,COALESCE(c.monthly_bill,0) AS monthly_bill,
+ COALESCE(c.mobile_number,c.phone,'') AS mobile,COALESCE(c.email,'') AS email,${verifiedNetTariffSql} AS monthly_bill,
  z.id AS zone_id,z.name AS zone_name,sz.id AS sub_zone_id,sz.name AS sub_zone_name,b.id AS box_id,b.name AS box_name`;
-export function toRow(r:any){return [r.client_code||"",r.username||"",r.name||"",r.client_type||"",r.connection_type||"",r.server_name||"",r.box_name||r.zone_name||"",r.status||"",r.connection_date||"",r.speed_mbps??"",r.allocated_ip||"",r.division||"",r.district||"",r.thana||"",r.address||"",r.mobile||"",r.email||"",r.monthly_bill??0];}
+export function toRow(r:any){return [r.client_type||"",r.connection_type||"",r.username||"",r.server_name||r.box_name||r.zone_name||"",r.connectivity_type||"",r.connection_date||"",r.speed_mbps??"",r.allocated_ip||"",r.division||"",r.district||"",r.thana||"",r.address||"",r.mobile||"",r.email||"",r.monthly_bill??""];}

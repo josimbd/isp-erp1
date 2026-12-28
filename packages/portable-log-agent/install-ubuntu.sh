@@ -13,7 +13,10 @@ chown root:root /etc/jupiterbd-log-agent.env
 chmod 600 /etc/jupiterbd-log-agent.env
 getent passwd jupiterbd-log-agent >/dev/null || useradd --system --user-group --no-create-home --shell /usr/sbin/nologin jupiterbd-log-agent
 install -d -o root -g root -m 0755 /opt/jupiterbd-log-agent
-install -o root -g root -m 0644 "$HERE/agent.mjs" /opt/jupiterbd-log-agent/agent.mjs
+for asset in agent.mjs disk-policy.mjs critical-alerts.mjs alert-transports.mjs standalone-auth.mjs standalone-store.mjs cloud-sync.mjs forensics.mjs archive-offload.mjs read-only-telemetry.py oracle-api-ssl-probe.py oracle-inspector-snmp.py standalone-license.mjs control-panel.mjs panel.html panel.js panel.css; do
+  [ -f "$HERE/$asset" ] && [ ! -L "$HERE/$asset" ] || exit 1
+  install -o root -g root -m 0644 "$HERE/$asset" "/opt/jupiterbd-log-agent/$asset"
+done
 install -d -o jupiterbd-log-agent -g jupiterbd-log-agent -m 0700 /var/lib/jupiterbd-log-agent
 cat >/etc/systemd/system/jupiterbd-log-agent.service <<EOF
 [Unit]
@@ -24,8 +27,9 @@ Wants=network-online.target
 User=jupiterbd-log-agent
 Group=jupiterbd-log-agent
 WorkingDirectory=/var/lib/jupiterbd-log-agent
+Environment=LOG_PRESERVE_UNVERIFIED=1
 EnvironmentFile=/etc/jupiterbd-log-agent.env
-ExecStart=$NODE /opt/jupiterbd-log-agent/agent.mjs
+ExecStart=/usr/bin/env LOG_PRESERVE_UNVERIFIED=1 $NODE /opt/jupiterbd-log-agent/agent.mjs
 Restart=on-failure
 RestartSec=5
 NoNewPrivileges=true

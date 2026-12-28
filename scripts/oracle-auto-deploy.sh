@@ -131,7 +131,7 @@ current_identity() {
   value=$(live_sha) || return 1
   if [[ -z $value ]]; then
     value=$(python3 -I "$lib/release-identity.py" --publisher "$sha") || return 1
-    [[ $value == cf:adb19b2c-a234-42d0-aed6-6b83757cbb5d ]] || return 1
+    [[ $value == cf:3f1ae070-fe36-4fb1-81b1-9ae940929fc6 ]] || return 1
   else
     [[ $value =~ ^[0-9a-f]{40}$ ]] || return 1
   fi

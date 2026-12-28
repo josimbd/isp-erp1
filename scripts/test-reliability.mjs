@@ -19,6 +19,12 @@ function setup(t){
   t.after(()=>sql.close())
   sql.exec(migration)
   sql.exec(migration)
+  sql.exec(`CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
+    CREATE TABLE system_logs(level TEXT,category TEXT,message TEXT,created_at TEXT DEFAULT CURRENT_TIMESTAMP);
+    CREATE TABLE enterprise_staff_scopes(staff_id INTEGER);
+    CREATE TABLE staff_branch_scopes(staff_id INTEGER);
+    CREATE TABLE staff_direct_pop_scopes(staff_id INTEGER);
+    CREATE TABLE customer_connection_control(customer_id INTEGER PRIMARY KEY,version INTEGER,desired_state TEXT,sync_state TEXT)`)
   const db={prepare(query){
     const stmt=sql.prepare(query)
     let args=[]
@@ -88,25 +94,30 @@ test("wallet deduplication requires the original actor, tenant, operation and de
 })
 test("cache only approved aggregates, enforce 45s TTL, fresh tenant generation and scoped bypass",async t=>{
   const {env,db,rows}=setup(t)
-  const query=async()=>[{month:"2026-12",billed:100,collected:20,due:80}]
-  const read=async(admin=true)=> (await core.dashboardCounters(env,admin))("monthly",query)
+  const actor={staffId:1,role:"admin"}
+  const query=async()=>({total:100,active:20})
+  const read=async(admin=true)=> (await core.dashboardCounters(env,admin,actor))("packageMetadata",query)
   await read()
   assert.equal(rows.size,1)
   const entry=[...rows.values()][0]
-  entry.value[0].due=2
-  assert.equal((await read())[0].due,2)
-  assert.equal((await read(false))[0].due,80)
+  entry.value.active=2
+  assert.equal((await read()).active,2)
+  assert.equal((await read(false)).active,20)
   entry.stored-=45000
-  assert.equal((await read())[0].due,80)
-  await core.reportOptics(db,tenant,"olt1",true)
+  assert.equal((await read()).active,20)
+  await core.committedSummaryChange(env,"PACKAGE_UPDATED")
   await read()
   assert.equal(rows.size,2)
-  const aggregate=await core.dashboardCounters(env,true)
+  const aggregate=await core.dashboardCounters(env,true,actor)
   await aggregate("optical",async()=>({sampled:4,weak:0,wallet:123}))
-  for(const key of ["verification","wallet","disconnect","enable","status"])assert.equal(core.countersOnly(key,{id:1}),false)
+  for(const key of ["monthly","verification","wallet","disconnect","enable","status"])assert.equal(core.countersOnly(key,{id:1}),false)
   assert.equal(rows.size,2)
   await core.invalidateSummary(db,"another")
   await read()
+  assert.equal(rows.size,2)
+  db.prepare("INSERT INTO staff_direct_pop_scopes VALUES(1)").run()
+  assert.equal(await core.unrestrictedDashboardScope(db,actor),false)
+  assert.equal((await read()).active,20)
   assert.equal(rows.size,2)
 })
 function seed(db){
@@ -164,3 +175,69 @@ test("monthly SMS operator retry atomically resets only the matching original qu
   core.invoiceOutcome(db,tenant,row,1,null).run()
   assert.equal(sql.prepare("SELECT status FROM failed_jobs").get().status,"done")
 })
+
+test("SMS gates use settings CAS, tenant/profile isolation, stale replies and one half-open probe",async t=>{
+  const {db,sql}=setup(t),rev="a".repeat(64),other="b".repeat(64),now=Date.now()
+  const permits=await Promise.all(Array.from({length:3},()=>core.enterSmsCircuit(db,tenant,rev,now)))
+  await Promise.all(permits.map(p=>core.recordSmsCircuit(db,tenant,p,false,now)))
+  await assert.rejects(core.enterSmsCircuit(db,tenant,rev,now+1),/CIRCUIT_OPEN/)
+  assert.deepEqual(await core.openCircuits(db,tenant),[],"SMS is only historical alert, not stale active diagnostic")
+  await core.recordSmsCircuit(db,tenant,permits[0],true,now+2)
+  await assert.rejects(core.enterSmsCircuit(db,tenant,rev,now+3),/CIRCUIT_OPEN/)
+  assert.ok(await core.enterSmsCircuit(db,"other",rev,now+3))
+  assert.ok(await core.enterSmsCircuit(db,tenant,other,now+3))
+  const probes=await Promise.allSettled(Array.from({length:2},()=>core.enterSmsCircuit(db,tenant,rev,now+60000)))
+  const winner=probes.filter(p=>p.status==="fulfilled")
+  assert.equal(winner.length,1)
+  await core.recordSmsCircuit(db,tenant,winner[0].value,true,now+60001)
+  assert.ok(await core.enterSmsCircuit(db,tenant,rev,now+60002))
+  assert.equal(sql.prepare("SELECT COUNT(*) n FROM system_logs").get().n,1)
+  assert.ok(sql.prepare("SELECT value FROM settings").all().every(r=>Object.keys(JSON.parse(r.value)).sort().join(",")==="epoch,failures,until"))
+})
+test("customer receipt transaction and actor mismatch prevent repeated writes",async t=>{
+  const {db,sql,env}=setup(t)
+  sql.exec("CREATE TABLE clients(id INTEGER PRIMARY KEY AUTOINCREMENT)")
+  const make=(staff,input)=>core.customerCreationReceipt(env,staff,"create-abc",input)
+  const a=await make(4,{name:"synthetic"}),b=await make(4,{name:"synthetic"})
+  assert.equal(await a.replay(),null)
+  const commit=g=>db.batch([db.prepare("INSERT INTO clients DEFAULT VALUES"),g.stamp()])
+  const result=await Promise.allSettled([commit(a),commit(b)])
+  assert.equal(result.filter(r=>r.status==="fulfilled").length,1)
+  assert.equal(sql.prepare("SELECT COUNT(*) n FROM clients").get().n,1)
+  assert.deepEqual(await b.replay(),{customerId:1,completed:false})
+  await a.complete(1)
+  assert.deepEqual(await b.replay(),{customerId:1,completed:true})
+  const conflict=await make(5,{name:"synthetic"})
+  await assert.rejects(conflict.replay(),e=>e.status===409)
+  assert.ok(!sql.prepare("SELECT data FROM erp_reliability_state WHERE kind='receipt'").get().data.includes("synthetic"))
+})
+test("connection action replays confirmed status and blocks ambiguous transport",async t=>{
+  const {db,sql}=setup(t)
+  let sent=0
+  const execute=(key,version=0,actor=1)=>core.connectionActionReceipt(db,tenant,actor,12,"on",version,key,async()=>{
+    sent++
+    sql.prepare("INSERT OR REPLACE INTO customer_connection_control VALUES(12,1,'on','synced')").run()
+    return Response.json({success:true,version:1})
+  })
+  const responses=await Promise.all([execute("click-1"),execute("click-1")])
+  assert.equal(sent,1)
+  assert.ok(responses.some(r=>r.ok))
+  const replay=await execute("click-1")
+  assert.equal((await replay.json()).replayed,true)
+  assert.equal((await execute("click-1",0,2)).status,409)
+  await assert.rejects(core.connectionActionReceipt(db,tenant,1,12,"on",1,"unknown",async()=>{throw Error("timeout")}))
+  assert.equal((await execute("unknown",1)).status,409)
+  assert.equal(sent,1)
+})
+
+ test("frozen legacy connection UI deduplicates by exact actor/desired/version identity",async t=>{
+   const {db,sql}=setup(t);let writes=0
+   const send=()=>core.connectionActionReceipt(db,tenant,1,20,"off",0,null,async()=>{
+     writes++
+     sql.prepare("INSERT INTO customer_connection_control VALUES(20,1,'off','pending')").run()
+     return Response.json({success:true,version:1,sync_state:"pending"})
+   })
+   await send()
+   assert.equal((await (await send()).json()).replayed,true)
+   assert.equal(writes,1)
+ })

@@ -62,7 +62,7 @@ jobs:
           command -v python3 >/dev/null || { echo "::error::Install Python 3 on the approved self-hosted runner before running this workflow"; exit 1; }
           python3 --version
       - name: Install dependencies
-        run: npm install --include=optional
+        run: npm ci --include=dev --include=optional --no-audit --no-fund
 
       - name: Verify POP authorization and branch scope static guards
         run: python3 scripts/test-pop-security.py

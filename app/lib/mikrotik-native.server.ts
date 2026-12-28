@@ -1,3 +1,4 @@
+import {managedPatch} from "./managed-pppoe-comment.server";
 import {neighborFields} from "./mikrotik-neighbors";
 import {routerCommand,RouterSentenceReader} from "./mikrotik-wire.server";
 import {decryptRouterPassword,routerEndpointCredentialScope,routerEndpointHostValid} from "./mikrotik-credentials.server";
@@ -25,33 +26,38 @@ const readFields:Record<string,readonly string[]>={
   "/ip/route":["dst-address","gateway","immediate-gw","active"],
 };
 export {readFields as routerApiReadFields};
-export type NativeApiOptions={mode?:"api"|"api_ssl";tenantId?:string;enrollActorId?:number;verifyIdentity?:boolean;
+export type NativeApiOptions={mode?:"api"|"api_ssl"|"cf_direct";tenantId?:string;enrollActorId?:number;verifyIdentity?:boolean;
   onIdentity?:(identity:RouterTransportIdentity|null)=>void;signal?:AbortSignal};
 type NativeRouter={host:string;port:number;username:string;password_ciphertext:string;timeout_seconds:number;connection_mode:string;
   branch_id:number|null;pop_id:number|null;endpoints_json:string|null;created_operation:string|null;managed_revision:number|null;
   config_json:string|null;policy_revision:number|null};
-type Endpoint={host:string;port:number;username:string;cipher:string;tlsVerify:boolean};
+type Endpoint={publicApi:boolean;host:string;port:number;username:string;cipher:string;tlsVerify:boolean};
 const clean=(value:unknown,max:number):value is string=>typeof value==="string"&&value.length>0&&value.length<=max&&!/[\u0000-\u001f\u007f]/.test(value);
 const endpointError=()=>new Error("No verified native API endpoint configured.");
-function endpoint(router:NativeRouter,mode:"api"|"api_ssl"):Endpoint{
+function endpoint(router:NativeRouter,mode:"api"|"api_ssl"|"cf_direct"):Endpoint{
   let value:unknown;
   if(router.endpoints_json!==null){
     try{value=(JSON.parse(router.endpoints_json) as Record<string,unknown>)[mode]}catch{throw endpointError();}
   }else{
     // A selected protocol never borrows the other protocol's saved endpoint.
+    if(mode==="cf_direct")throw endpointError();
     const legacyModes=mode==="api"?["api","direct_api"]:["api_ssl","direct_api_ssl","router_agent"];
     if(!legacyModes.includes(router.connection_mode))throw endpointError();
     value={host:router.host,port:router.port,username:router.username,cipher:router.password_ciphertext,tlsVerify:true};
   }
   if(!value||typeof value!=="object"||Array.isArray(value))throw endpointError();
   const e=value as Record<string,unknown>,port=Number(e.port);
+  const publicApi=mode==="cf_direct"&&e.protocol==="direct_api";
+  const plain=publicApi||(mode==="cf_direct"&&e.protocol==="api");
+  if(mode==="cf_direct"&&e.protocol!==undefined&&e.protocol!=="api_ssl"&&!plain)throw endpointError();
+  if(plain&&e.tlsVerify!==false)throw endpointError();
   if(!clean(e.host,253)||!routerEndpointHostValid(e.host)||
     !(typeof e.port==="number"||typeof e.port==="string"&&/^\d{1,5}$/.test(e.port))||!Number.isSafeInteger(port)||port<1||port>65535||
-    !clean(e.username,128)||!clean(e.cipher,16384)||(mode==="api_ssl"&&e.tlsVerify!==true))throw endpointError();
-  return {host:e.host.startsWith("[")?e.host.slice(1,-1):e.host,port,username:e.username,cipher:e.cipher,tlsVerify:mode==="api_ssl"};
+    !clean(e.username,128)||!clean(e.cipher,16384)||(mode!=="api"&&!plain&&e.tlsVerify!==true))throw endpointError();
+  return {publicApi,host:e.host.startsWith("[")?e.host.slice(1,-1):e.host,port,username:e.username,cipher:e.cipher,tlsVerify:mode!=="api"&&!plain};
 }
-function policyAllows(router:NativeRouter,mode:"api"|"api_ssl",write=false){
-  if(router.config_json===null)return true;
+function policyAllows(router:NativeRouter,mode:"api"|"api_ssl"|"cf_direct",write=false){
+  if(router.config_json===null)return mode!=="cf_direct";
   try{
     const policy=JSON.parse(router.config_json);
     return validPolicy(policy)&&policy.routes.some(route=>route.key===mode&&route.enabled)&&(!write||policy.push);
@@ -64,8 +70,8 @@ function policyAllows(router:NativeRouter,mode:"api"|"api_ssl",write=false){
 export async function withNativeApi<T>(env:CascadeEnv,id:number,work:(call:Rest)=>Promise<T>,options:NativeApiOptions={}) {
   if(options.signal?.aborted)throw new Error("Router request cancelled.");
   const tenant=await routerTransportTenant(env,id,options.tenantId);
-  const mode=options.mode??"api_ssl",label=mode==="api_ssl"?"API-SSL":"API";
-  if(mode!=="api"&&mode!=="api_ssl")throw endpointError();
+  const mode=options.mode??"api_ssl",label=mode==="cf_direct"?"Cloudflare Direct API":mode!=="api"?"API-SSL":"API";
+  if(mode!=="api"&&mode!=="api_ssl"&&mode!=="cf_direct")throw endpointError();
   const load=()=>env.DB.prepare(`SELECT r.host,r.port,r.username,r.password_ciphertext,r.timeout_seconds,r.connection_mode,r.branch_id,r.pop_id,
     m.endpoints_json,m.created_operation,m.revision AS managed_revision,p.config_json,p.revision AS policy_revision
     FROM erp_mikrotik_routers r JOIN reseller_wallet_installation i ON i.singleton=1 AND i.tenant_id=?
@@ -77,12 +83,15 @@ export async function withNativeApi<T>(env:CascadeEnv,id:number,work:(call:Rest)
   if(!router||!Number.isSafeInteger(router.timeout_seconds)||router.timeout_seconds<1||router.timeout_seconds>300||!policyAllows(router,mode))throw endpointError();
   const target=endpoint(router,mode),snapshot=JSON.stringify(router);
   assertRouterIpBinding(router.config_json===null?undefined:JSON.parse(router.config_json).ipBinding,target.host);
-  const secret=await decryptRouterPassword(target.cipher,env.NID_ENCRYPTION_KEY,routerEndpointCredentialScope(tenant,id,router.created_operation,mode));
-  const tunnel=await privateRouterTunnel(env,tenant,id,target.host,router.created_operation);
+  const privateApi=mode==="cf_direct"&&!target.publicApi&&!target.tlsVerify;
+  const tunnel=mode==="cf_direct"&&!privateApi?null:await privateRouterTunnel(env,tenant,id,target.host,router.created_operation);
+  // Never send the private API credential over a public socket.
+  if(privateApi&&!tunnel)throw Error("API requires this router’s connected private tunnel. Use API-SSL for a public address.");
+  const secret=await decryptRouterPassword(target.cipher,env.NID_ENCRYPTION_KEY,routerEndpointCredentialScope(tenant,id,router.created_operation,target.publicApi?"cf_public_api":privateApi?"cf_private_api":mode));
   if(options.signal?.aborted)throw new Error("Router request cancelled.");
   const deadline=Date.now()+router.timeout_seconds*1000;
-  const socket=tunnel?await tunnel.connect(mode,target.port,router.timeout_seconds*1000,options.signal):
-    (await import("cloudflare:sockets")).connect({hostname:target.host,port:target.port},{secureTransport:mode==="api_ssl"?"on":"off",allowHalfOpen:false});
+  const socket=tunnel?await tunnel.connect(target.tlsVerify?"api_ssl":"api",target.port,router.timeout_seconds*1000,options.signal):
+    (await import("cloudflare:sockets")).connect({hostname:target.host,port:target.port},{secureTransport:target.tlsVerify?"on":"off",allowHalfOpen:false});
   // Cloudflare rejects `closed` as well as `opened` when TLS or TCP fails.
   // Consume the close rejection without retaining/logging endpoint credentials.
   void socket.closed.catch(()=>{});
@@ -149,6 +158,8 @@ export async function withNativeApi<T>(env:CascadeEnv,id:number,work:(call:Rest)
     let words:string[];
     if(record&&method==="PATCH"&&["/ppp/secret","/ip/hotspot/user"].includes(base)&&attrs.length===1&&["true","false"].includes(body.disabled))
       words=[base+"/set","=.id="+record,"=disabled="+body.disabled];
+    else if(record&&method==="PATCH"&&base==="/ppp/secret"&&managedPatch(body))
+      words=[base+"/set","=.id="+record,"=comment="+body.comment];
     else if(record&&method==="DELETE"&&["/ppp/secret","/ip/hotspot/user","/ppp/active"].includes(base)&&attrs.length===0)
       words=[base+"/remove","=.id="+record];
     else if(!record&&base==="/ppp/secret"&&method==="PUT"&&body.service==="pppoe"&&clean(body.name,255)&&clean(body.password,512)&&clean(body.profile,128)&&
@@ -163,7 +174,7 @@ export async function withNativeApi<T>(env:CascadeEnv,id:number,work:(call:Rest)
   const session=async()=>{
     try{await socket.opened}catch{throw new Error(label+" connection failed.");}
     await send(["/login","=name="+target.username,"=password="+secret]);
-    if(options.enrollActorId!==undefined||options.verifyIdentity===true){
+    if(mode==="cf_direct"||options.enrollActorId!==undefined||options.verifyIdentity===true){
       await assertCurrent();
       const identity=await verifyTransportIdentity(env,tenant,id,mode,rawCall,{enrollActorId:options.enrollActorId});
       options.onIdentity?.(identity);

@@ -61,3 +61,13 @@ fixtures-data/
 *.agekey
 __pycache__/
 *.py[cod]
+
+# Private rule input and recovery receipts remain local. Existing source is
+# retained until a verified private import authorizes its staged removal.
+AI_RULES.md
+.ai-private/
+.env*
+!.env.example
+.dev.vars
+*.pem
+!/migrations/2026-12-24-ai-constitution.sql

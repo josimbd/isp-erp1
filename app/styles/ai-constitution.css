@@ -1,0 +1,16 @@
+.constitution-workspace{display:grid;gap:1rem;max-width:100%;color:var(--erp-text,inherit)}
+.constitution-workspace h1,.constitution-workspace h2,.constitution-workspace h3{margin-block:0 .6rem}
+.constitution-layout{display:grid;grid-template-columns:minmax(10rem,14rem) minmax(0,1fr);gap:1rem}
+.constitution-layout>nav{display:flex;flex-direction:column;gap:.4rem;min-width:0}
+.constitution-layout nav a{padding:.7rem .9rem;border-radius:.45rem;color:inherit;text-decoration:none;border:1px solid currentColor}
+.constitution-layout nav a[aria-current="page"]{background:var(--erp-primary,#0088cc);color:white;border-color:transparent}
+.constitution-panel,.constitution-rule{border:1px solid color-mix(in srgb,currentColor 22%,transparent);border-radius:.6rem;padding:1rem;min-width:0}
+.constitution-rule{margin-block:1rem}
+.constitution-workspace fieldset{display:grid;gap:.65rem;border:0;padding:0;min-width:0}
+.constitution-workspace label{display:grid;gap:.3rem;min-width:0}
+.constitution-workspace input:not([type="checkbox"]),.constitution-workspace textarea{width:100%;max-width:100%;box-sizing:border-box;font:inherit;background:transparent;color:inherit;border:1px solid currentColor;border-radius:.35rem;padding:.5rem}
+.constitution-workspace button{width:fit-content;padding:.55rem .9rem}
+.constitution-workspace form+form{margin-top:.9rem}
+.constitution-workspace pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:26rem;overflow:auto}
+.constitution-confirm{display:flex!important;align-items:center;gap:.5rem}
+@media(max-width:640px){.constitution-layout{grid-template-columns:minmax(0,1fr)}.constitution-layout>nav{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}.constitution-panel{padding:.6rem}}

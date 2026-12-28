@@ -1,3 +1,4 @@
+import {privateAddress} from "./router-tunnel-connection.server";
 import {routerConfigStamp} from "./router-connection-evidence.server";
 import {inventoryCollectionSql,validCollection,parseCollection,collectionKeyPrefix} from "./mikrotik-collection.server";
 import {deviceOverrides} from "./device-visibility.server";
@@ -19,7 +20,7 @@ type Inventory={id:number;name:string;branch_id:number|null;pop_id:number|null;h
 type Meta={role:RouterDraft["role"];endpoints_json:string;revision:number;created_operation:string|null};
 const headers={"Cache-Control":"private, no-store"};
 const json=(value:unknown,status=200)=>Response.json(value,{status,headers});
-const secure=(k:EndpointKey)=>["api_ssl","direct_rest","tunnel_rest"].includes(k);
+const secure=(k:EndpointKey)=>["api_ssl","cf_direct","direct_rest","tunnel_rest"].includes(k);
 const clean=(s:unknown,length:number)=>typeof s==="string"&&s.length<=length&&!/[\u0000-\u001f\u007f]/.test(s);
 const own="EXISTS(SELECT 1 FROM reseller_wallet_installation WHERE singleton=1 AND tenant_id=?)";
 async function existing(env:Env,tenant:string,id:number){
@@ -46,7 +47,7 @@ async function existing(env:Env,tenant:string,id:number){
   return {router,meta,endpoints,pref,collectionVersion};
 }
 function publicEndpoints(endpoints:Endpoints){
-  return Object.fromEntries(Object.entries(endpoints).map(([k,e])=>[k,{host:e.host,port:e.port,username:e.username,tlsVerify:e.tlsVerify,password:"",community:"",hasSecret:routerCredentialEnvelopePresent(e.cipher)}]));
+  return Object.fromEntries(Object.entries(endpoints).map(([k,e])=>[k,{host:e.host,port:e.port,username:e.username,tlsVerify:e.tlsVerify,protocol:e.protocol,password:"",community:"",hasSecret:routerCredentialEnvelopePresent(e.cipher)}]));
 }
 async function persistEndpoints(env:Env,input:RouterDraft,previous:Endpoints,tenant:string,id:number|null,createdOperation:string|null,off:string[]=[]){
   if(!input.endpoints||typeof input.endpoints!=="object"||Array.isArray(input.endpoints))return unavailable(400,"Invalid connection settings.");
@@ -60,15 +61,19 @@ async function persistEndpoints(env:Env,input:RouterDraft,previous:Endpoints,ten
     if(!previous[key]&&[v.host,v.port,v.username,v.password,v.community].every(value=>typeof value==="string"&&!value.trim()))continue;
     if(!v||typeof v.host!=="string"||!routerEndpointHostValid(v.host.trim())||!/^\d{1,5}$/.test(String(v.port))||Number(v.port)<1||Number(v.port)>65535)return unavailable(400,"Enter a host and port for "+transports[key]+".");
     const host=v.host.trim().toLowerCase(),port=String(Number(v.port));
-    if(secure(key)&&v.tlsVerify!==true)return unavailable(400,"Certificate verification is required for encrypted transports.");
+    const direct=key==="cf_direct",plain=direct&&v.protocol==="api",publicApi=direct&&v.protocol==="direct_api";
+    if(direct&&v.protocol!==undefined&&!publicApi&&v.protocol!=="api"&&v.protocol!=="api_ssl")return unavailable(400,"Select API or API-SSL.");
+    if(plain&&!privateAddress(host))return unavailable(400,"Use this router’s private tunnel IP for API, or select API-SSL.");
+    if(publicApi&&privateAddress(host))return unavailable(400,"Direct API needs a reachable public address.");
+    if(secure(key)&&!publicApi&&!plain&&v.tlsVerify!==true)return unavailable(400,"Certificate verification is required for encrypted transports.");
     if(key!=="snmp"&&(!clean(v.username,128)||!v.username.trim()))return unavailable(400,"Enter a RouterOS username for "+transports[key]+".");
     const username=key==="snmp"?"":v.username.trim(),secret=key==="snmp"?v.community:v.password;
     if(!clean(secret,512))return unavailable(400,"Invalid credential.");
-    const old=previous[key],reuse=old&&old.host.toLowerCase()===host&&old.port===port&&old.username===username;
+    const old=previous[key],reuse=old&&(!direct||(old.protocol??"api_ssl")===(v.protocol??"api_ssl"))&&old.host.toLowerCase()===host&&old.port===port&&old.username===username;
     if(!secret&&(!reuse||!routerCredentialEnvelopePresent(old.cipher)))return unavailable(400,"A new credential is required for "+transports[key]+".");
-    const scope=key==="snmp"?undefined:routerEndpointCredentialScope(tenant,id,createdOperation,key);
+    const scope=key==="snmp"?undefined:routerEndpointCredentialScope(tenant,id,createdOperation,publicApi?"cf_public_api":plain?"cf_private_api":key);
     if(!secret){try{await decryptRouterPassword(old!.cipher,env.NID_ENCRYPTION_KEY,scope);}catch{return unavailable(409,"Saved credential is unavailable for this router and transport. Enter it again.");}}
-    out[key]={host,port,username,tlsVerify:secure(key),cipher:secret?await encryptRouterPassword(secret,env.NID_ENCRYPTION_KEY,scope):old!.cipher};
+    out[key]={host,port,username,...(direct?{protocol:v.protocol??"api_ssl"}:{}),tlsVerify:secure(key)&&!plain&&!publicApi,cipher:secret?await encryptRouterPassword(secret,env.NID_ENCRYPTION_KEY,scope):old!.cipher};
   }
   return out;
 }
@@ -118,6 +123,8 @@ export async function routerRecord(request:Request,env:Env,staff:StaffSession,id
   const hasCollection=Object.hasOwn(input,"collection");
   if(hasCollection&&(!validCollection(input.collection)||!(input.collectionVersion===null||typeof input.collectionVersion==="string")))return unavailable(400,"Invalid monitoring settings.");
   if(input.role==="Branch"&&input.branch_id===null||input.role==="POP"&&input.pop_id===null)return unavailable(400,"Select the location for this router role.");
+  if(prev?.pref.policy.routes.some(r=>r.key==="cf_direct"&&r.enabled)&&!input.policy.routes.some(r=>r.key==="cf_direct"))
+    return unavailable(409,"Reload the router settings before saving.");
   for(const route of input.policy.routes.filter(m=>off.includes("mode."+m.key))){
     const old=prev?.pref.policy.routes.find(r=>r.key===route.key)?.enabled??false;
     if(route.enabled!==old||route.key!=="outbound_agent"&&input.endpoints?.[route.key])return unavailable(403,"Transport disabled.");

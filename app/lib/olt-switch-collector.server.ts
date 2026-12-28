@@ -41,10 +41,11 @@ export async function collector(env:OltEnv,req:Request,b:Input){
  // Reuse the main branch's collection policy at the final SQL boundary as
  // well as before credential resolution. Never lease or ingest after pause.
  const inventoryId=/^inventory:[1-9]\d*$/.test(id)?Number(id.slice(10)):null;
+ if(inventoryId!==null&&!await db.prepare("SELECT 1 FROM network_devices n WHERE n.id=? AND n.branch_id IS ? AND n.pop_id IS ? AND lower(trim(coalesce(n.status,''))) NOT IN ('archived','inactive','disabled','retired') AND NOT EXISTS(SELECT 1 FROM network_workspace_devices w WHERE w.device_id=n.id AND w.tenant_id<>?)").bind(inventoryId,d.branch_id,d.pop_id,t).first())return unavailable(409,"Inventory device unavailable for polling.");
  const identities:[CollectionKind,string|number][]=[["inspector",id]];
  if(inventoryId!==null)identities.push(["device",inventoryId]);
- const pollValid=valid+" AND "+collectionAllowedSql("inspector","?")+(inventoryId===null?"":" AND "+collectionDeviceSql("device","?"));
- const pollScope=[...validScope,id,...(inventoryId===null?[]:[inventoryId])];
+ const pollValid=valid+" AND "+collectionAllowedSql("inspector","?")+(inventoryId===null?"":" AND "+collectionDeviceSql("device","?")+" AND EXISTS(SELECT 1 FROM network_devices n WHERE n.id=? AND lower(trim(coalesce(n.status,''))) NOT IN ('archived','inactive','disabled','retired'))");
+ const pollScope=[...validScope,id,...(inventoryId===null?[]:[inventoryId,inventoryId])];
  if((b.op==="poll"||b.op==="telemetry")&&!await collectionPermitted(db,identities))return unavailable(409,"Collection is paused for this ISP or device.");
  if(b.op==="poll"){
  if(d.device_category==="OLT"){

@@ -47,7 +47,7 @@ assert.equal(await activeMode(e,"a"),"live");
 assert.equal(db.prepare("SELECT enabled FROM bkash_v2_erp_test_control WHERE tenant_id='a'").get().enabled,0);
 assert.deepEqual(await setMode(e,"a","sandbox"),{environment:"sandbox",enabled:false});
 assert.deepEqual(await readCredentials(e,"a","sandbox"),sandbox);
-assert.deepEqual(await saveLiveEndpoint(e,"a","https://tokenized2.pay.bka.sh/v2/",1),{baseUrl:"https://tokenized2.pay.bka.sh/v2/tokenized-checkout",unchanged:false});
+assert.deepEqual(await saveLiveEndpoint(e,"a","https://tokenized2.pay.bka.sh/v2/",1),{baseUrl:"https://tokenized2.pay.bka.sh/v2/tokenized-checkout",unchanged:false,paused:false});
 assert.equal((await liveEndpoint(e,"a")).baseUrl,"https://tokenized2.pay.bka.sh/v2/tokenized-checkout");
 assert.equal((await liveEndpoint(e,"b")).baseUrl,"https://tokenized.pay.bka.sh/v2/tokenized-checkout");
 assert.equal((await profileEnv(e,"a","sandbox")).BKASH_V2_BASE_URL,e.BKASH_V2_BASE_URL);

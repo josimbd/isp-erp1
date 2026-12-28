@@ -18,7 +18,7 @@ export async function collectorTasks(request:Request,env:AuthEnv & CollectorTele
     const agent=await db.prepare(`SELECT a.id,a.token_hash,d.config_json,v.family FROM nms_agent_registrations a JOIN nms_agent_device_map m ON m.agent_id=a.id
      JOIN network_workspace_devices d ON d.device_id=m.device_id AND d.tenant_id=? JOIN network_workspace_vendors v ON v.vendor_key=d.vendor_key
      LEFT JOIN network_workspace_vendor_profiles vp ON vp.vendor_key=v.vendor_key
-     JOIN network_devices n ON (vp.tenant_id=d.tenant_id OR (vp.vendor_key IS NULL AND substr(v.vendor_key,1,7)<>'custom_')) AND n.id=d.device_id AND lower(coalesce(n.status,''))<>'archived' WHERE m.device_id=? AND a.token_hash=? AND a.is_active=1`).bind(tenant,body.device_id,hash).first<{id:number;token_hash:string;config_json:string;family:string}>();
+     JOIN network_devices n ON (vp.tenant_id=d.tenant_id OR (vp.vendor_key IS NULL AND substr(v.vendor_key,1,7)<>'custom_')) AND n.id=d.device_id AND lower(trim(coalesce(n.status,''))) NOT IN ('archived','inactive','disabled','retired') WHERE m.device_id=? AND a.token_hash=? AND a.is_active=1`).bind(tenant,body.device_id,hash).first<{id:number;token_hash:string;config_json:string;family:string}>();
     if(!agent||!safeSecretEqual(hash,agent.token_hash))return unavailable(403,"Device not assigned to agent.");
     const config=JSON.parse(agent.config_json) as {direction:string;interval:number;retries:number;modes:Mode[];collection?:CollectionPolicy;timeout?:number};
     const setting=await db.prepare("SELECT disabled_json FROM network_workspace_visibility WHERE tenant_id=? AND role='*'").bind(tenant).first<string>("disabled_json");

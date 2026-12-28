@@ -19,6 +19,7 @@ const modules = new Map();
 const context = vm.createContext({Response, Request, URL, Headers, FormData, File, Blob, crypto, Error, Date, Uint8Array, TextEncoder, TextDecoder, atob, console:{...console,error(){}}});
 const mocks = {
   'react-router': {redirect: location => new Response(null,{status:302,headers:{Location:location}})},
+  'installation-identity.server.ts': {installationTenant:async()=>'fixture'},
   'auth.server.ts': {
     getStaffSession: async () => principal,
     hasPermission: (actor, key) => !!actor && (actor.permissions.includes('*') || actor.permissions.includes(key)),
@@ -50,11 +51,18 @@ const mocks = {
   }},
 };
 
-async function load(filename,{real=false}={}) {
+async function load(filename,{real=false,dependency=false}={}) {
   const absolute = filename === 'react-router' ? filename : path.resolve(root,filename);
   const key=real?absolute+"#real":absolute;
   if (modules.has(key)) return modules.get(key);
   const mock = !real && mocks[path.basename(absolute)];
+  if (absolute.endsWith('.json')) {
+    // The form imports the enterprise visibility catalog as data.
+    const value = JSON.parse(fs.readFileSync(absolute,'utf8'));
+    const module = new vm.SyntheticModule(['default'],function(){this.setExport('default',value);},{context,identifier:absolute});
+    modules.set(key,module);
+    return module;
+  }
   if (mock) {
     const module = new vm.SyntheticModule(Object.keys(mock),function(){for(const [key,value] of Object.entries(mock))this.setExport(key,value);},{context,identifier:absolute});
     modules.set(key,module);return module;
@@ -66,17 +74,18 @@ async function load(filename,{real=false}={}) {
     const start = source.indexOf(isNew?'export async function loader(':'const editable =');
     const end = source.indexOf(isNew?'const inputStyle:':'const field:',start);
     assert.ok(start>=0&&end>start,'Customer server section must remain discoverable');
-    const imports = source.split(/\r?\n/).filter(line=>/^import .* from "\.\.\/lib\/(?!use-ui-language)/.test(line)||line==='import {action as addCustomerAction} from "./customers.new";');
+    const imports = source.split(/\r?\n/).filter(line=>/^import .* from "\.\.\/lib\/(?!use-ui-language)/.test(line)||/^import .* from "\.\.\/\.\.\/src\/core\//.test(line)||line==='import {action as addCustomerAction} from "./customers.new";');
     source = imports.join('\n')+'\nimport {redirect} from "react-router";\n'+source.slice(start,end);
   }
   const module = new vm.SourceTextModule(stripTypeScriptTypes(source,{mode:'strip'}),{context,identifier:absolute});
   modules.set(key,module);
-  await module.link((specifier,owner)=>{
-    if(specifier==='react-router')return load(specifier);
+  if(dependency)return module;
+  if(module.status==="unlinked")await module.link((specifier,owner)=>{
+    if(specifier==='react-router')return load(specifier,{dependency:true});
     const base=path.resolve(path.dirname(owner.identifier),specifier);
     const target=[base,base+'.ts',base+'.tsx'].find(candidate=>mocks[path.basename(candidate)]||fs.existsSync(candidate));
     if(!target)throw new Error('Unexpected import: '+specifier);
-    return load(target);
+    return load(target,{dependency:true});
   });
   return module;
 }
@@ -94,6 +103,9 @@ function fixture({history=true}={}) {
   const sqlite=new DatabaseSync(':memory:');
   sqlite.exec(`
     PRAGMA foreign_keys=ON;
+    CREATE TABLE monthly_billing_settings(id INTEGER PRIMARY KEY,fixed_billing_day INTEGER,generation_mode TEXT);
+    CREATE TABLE invoices(id INTEGER PRIMARY KEY,amount REAL,status TEXT,customer_id INTEGER,archived_at TEXT);
+    CREATE TABLE payments(id INTEGER PRIMARY KEY,amount REAL,discount_amount REAL,customer_id INTEGER,invoice_id INTEGER,payment_status TEXT);
     CREATE TABLE customers(id INTEGER PRIMARY KEY,phone TEXT NOT NULL,package_id INTEGER,box_id INTEGER,mikrotik_router_id INTEGER,monthly_bill REAL DEFAULT 1000,balance REAL DEFAULT 0,billing_day INTEGER,latitude REAL,longitude REAL,is_vip INTEGER DEFAULT 0,${textColumns.split(' ').map(column=>column+' TEXT').join(',')});
     CREATE TABLE packages(id INTEGER PRIMARY KEY,name TEXT,price REAL,is_active INTEGER,mikrotik_router_id INTEGER,speed_mbps INTEGER,mikrotik_profile_name TEXT);
     CREATE TABLE erp_mikrotik_routers(id INTEGER PRIMARY KEY,name TEXT,branch_id INTEGER,pop_id INTEGER,is_active INTEGER,connection_mode TEXT);
@@ -125,8 +137,8 @@ function fixture({history=true}={}) {
     sqlite.prepare("INSERT INTO customer_document_history(customer_id,document_kind,object_key,replaced_by_staff_id) VALUES(1,'nid',?,100)").run(originalBack);
   }
   const state={sqlite,puts:[],deletes:[],reads:[],writes:0,objects:new Map([[originalFront,Uint8Array.of(1)],[originalBack,Uint8Array.of(2)]])};
-  function statement(sql,args=[]){return{sql,args,bind(...values){return statement(sql,values);},async first(){state.reads.push(sql);return sqlite.prepare(sql).get(...args)??null;},async all(){state.reads.push(sql);return{results:sqlite.prepare(sql).all(...args)};},async run(){const result=sqlite.prepare(sql).run(...args);state.writes++;return{success:true,meta:{changes:Number(result.changes),last_row_id:Number(result.lastInsertRowid)}};}};}
-  const db={prepare:statement,async batch(statements){sqlite.exec('BEGIN');let results;try{results=[];for(const stmt of statements)results.push(await stmt.run());sqlite.exec('COMMIT');}catch(error){state.batchError=error.message;sqlite.exec('ROLLBACK');throw error;}if(state.failAfterCommit)throw new Error('Fixture lost commit response');return results;}};
+  function statement(sql,args=[]){return{sql,args,bind(...values){return statement(sql,values);},async first(){state.reads.push(sql);return sqlite.prepare(sql).get(...args)??null;},async all(){state.reads.push(sql);return{results:sqlite.prepare(sql).all(...args)};},async run(){if(state.beforeCustomerInsert&&/^INSERT INTO customers\s*\(/i.test(sql)){const hook=state.beforeCustomerInsert;state.beforeCustomerInsert=null;hook(sqlite);}const result=sqlite.prepare(sql).run(...args);state.writes++;return{success:true,meta:{changes:Number(result.changes),last_row_id:Number(result.lastInsertRowid)}};}};}
+  const db={prepare:statement,async batch(statements){if(state.beforeBatch){const hook=state.beforeBatch;state.beforeBatch=null;hook(sqlite);}sqlite.exec('BEGIN');let results;try{results=[];for(const stmt of statements)results.push(await stmt.run());sqlite.exec('COMMIT');}catch(error){state.batchError=error.message;sqlite.exec('ROLLBACK');throw error;}if(state.failAfterCommit)throw new Error('Fixture lost commit response');return results;}};
   const bucket={async put(key,body,options){const bytes=new Uint8Array(await new Response(body).arrayBuffer());state.puts.push({key,bytes,options});state.objects.set(key,bytes);return{key};},async delete(key){state.deletes.push(key);state.objects.delete(key);}};
   state.env={DB:db,CUSTOMER_DOCUMENTS:bucket};
   return state;
@@ -141,7 +153,12 @@ function args(state,body,id=1,method='POST') {return{context:{cloudflare:{env:st
 async function call(fn,input){try{return await fn(input);}catch(error){if(error instanceof Response)return error;throw error;}}
 function assertFailure(result,message){assert.ok(result?.error||(result instanceof Response&&result.status>=400),message+' must reject');}
 function assertSaved(result,message){assert.ok(result instanceof Response&&result.status===302,message+': '+JSON.stringify(result));}
-const row = (state,id=1) => state.sqlite.prepare('SELECT * FROM customers WHERE id=?').get(id);
+const row = (state,id=1) => {
+ const customer=state.sqlite.prepare('SELECT * FROM customers WHERE id=?').get(id);
+ if(!customer||!state.sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name='customer_release_fields'").get())return customer;
+ const ext=state.sqlite.prepare('SELECT connected_by_staff_ids,assigned_to_staff_ids,discount_type,discount_value,discount_note,vat_enabled FROM customer_release_fields WHERE customer_id=?').get(id);
+ return {...customer,connected_by_staff_ids:null,assigned_to_staff_ids:null,discount_type:'fixed',discount_value:0,discount_note:'',vat_enabled:0,...ext};
+};
 const historyRows = state => state.sqlite.prepare('SELECT * FROM customer_document_history ORDER BY id').all();
 const currentBack = (state,id=1) => state.sqlite.prepare("SELECT object_key FROM customer_document_history WHERE customer_id=? AND object_key GLOB 'customers/*-nid-back' ORDER BY id DESC LIMIT 1").get(id)?.object_key;
 
@@ -963,3 +980,121 @@ console.log('PASS Bangla name Add → Edit → reload, omission versus clear, fi
   } finally { sqlite.close(); }
 }
 console.log('PASS Bangla-name migration compatibility and atomic no-loss failures');
+
+// Real Add/Edit server actions against migrated D1: unauthorized forged fields
+// cannot write; permission plus current installation authority allows save.
+{
+ const state=fixture(),{sqlite,env}=state;
+ try{
+   realCreateFixtures.add(env.DB);
+   env.PAYMENT_POLICY_MODE="owner_standalone";
+   sqlite.exec("ALTER TABLE invoices ADD COLUMN package_id INTEGER;ALTER TABLE invoices ADD COLUMN billing_period TEXT;CREATE TABLE reseller_wallet_installation(singleton INTEGER PRIMARY KEY,tenant_id TEXT);INSERT INTO reseller_wallet_installation VALUES(1,'fixture');");
+   sqlite.exec(fs.readFileSync("migrations/2026-12-22-customer-staff-identity.sql","utf8"));
+   sqlite.exec(fs.readFileSync("migrations/2026-12-27-permanent-monthly-discount.sql","utf8"));
+   sqlite.exec("INSERT OR REPLACE INTO package_configuration_details(package_id,vat_percent) VALUES(1,5);");
+   const rule={discount_type:'fixed',discount_value:'25.50',discount_note:'Fixture special rate',vat_enabled:'1'};
+   principal=actor(100,['customers.create','customers.update']);
+   assertFailure(await call(create.action,args(state,newForm(rule))),'Forged Add discount');
+   assertFailure(await call(edit.action,args(state,form(rule))),'Forged Edit discount');
+   assert.equal(row(state).discount_value,0);
+   principal=actor(100,['customers.create','customers.update','customers.discount.manage']);
+   const initial=await edit.loader(args(state,undefined,1,'GET'));
+   assert.equal(initial.discountInitial.discount_value,0);assert.equal(initial.discountVatRates[1],5);
+   sqlite.exec(`CREATE TABLE fixture_first_activation(customer_id INTEGER,discount_value REAL);
+     CREATE TRIGGER fixture_require_extension_before_active_insert AFTER INSERT ON customers
+     WHEN NEW.billing_status='active'
+     BEGIN SELECT RAISE(ABORT,'Discount extension is not yet visible'); END;
+     CREATE TRIGGER fixture_capture_activation AFTER UPDATE OF billing_status ON customers
+     WHEN OLD.billing_status='pending' AND NEW.billing_status='active'
+     BEGIN INSERT INTO fixture_first_activation SELECT NEW.id,discount_value FROM customer_release_fields WHERE customer_id=NEW.id AND tenant_id='fixture'; END;`);
+   assertSaved(await call(create.action,args(state,newForm(rule))),'Authorized Add discount');
+   const added=row(state,sqlite.prepare("SELECT id FROM customers WHERE client_code='FIXTURE-NEW'").get().id);
+   assert.equal(added.discount_value,25.5);assert.equal(added.vat_enabled,1);assert.equal(added.billing_status,"active");assert.deepEqual({...sqlite.prepare("SELECT * FROM fixture_first_activation").get()},{customer_id:added.id,discount_value:25.5});
+   const previous=JSON.stringify(['fixed',0,'',0]);
+   const editRule={...rule,discount_previous:previous};
+   assertSaved(await call(edit.action,args(state,form(editRule))),'Authorized Edit discount');
+   assert.equal(row(state).discount_value,25.5);
+   assertFailure(await call(edit.action,args(state,form({...editRule,discount_value:'30'}))),'Stale Edit discount');
+   assert.equal(row(state).discount_value,25.5);
+   assertFailure(await call(edit.action,args(state,form({...editRule,discount_type:'percent',discount_value:'101'}))),'Invalid percent discount');
+   principal=actor(100,['customers.create','customers.update']);
+   const denied=await edit.loader(args(state,undefined,1,'GET'));
+   assert.equal(denied.discountInitial,null);assert.ok(!Object.hasOwn(denied.customer,'discount_note'));
+   sqlite.exec("UPDATE reseller_wallet_installation SET tenant_id='wrong'");
+   principal=actor(100,['customers.create','customers.update','customers.discount.manage']);
+   assertFailure(await call(edit.action,args(state,form({...editRule,discount_previous:JSON.stringify(['fixed',25.5,'Fixture special rate',1])}))),'Wrong installation discount');
+ }finally{sqlite.close();}
+}
+console.log('PASS actual Add/Edit discount RBAC, tenant authority, stale saves, validation and private note projection');
+
+{
+  const state=fixture(),{sqlite}=state;
+  try {
+    principal=actor(100,['customers.create','customers.update'],'admin');
+    const before=await edit.loader(args(state,undefined,1,'GET'));
+    assert.deepEqual(Array.from(before.staff,x=>x.name),['Fixture staff']);
+    assertFailure(await call(edit.action,args(state,form({assigned_to:'Other branch staff'}))),'Scoped admin cannot assign outside branch');
+    assertFailure(await call(create.action,args(state,newForm({assigned_to:'Other branch staff'}))),'Scoped admin cannot select another branch on Add');
+    assert.equal(row(state).assigned_to,profile.assigned_to);
+    sqlite.exec("INSERT INTO staff(id,name,is_active) VALUES(300,'fixture staff',1); INSERT INTO staff_branch_scopes VALUES(300,2,200);");
+    const after=await edit.loader(args(state,undefined,1,'GET'));
+    assert.equal(after.staff.length,0);
+    assertFailure(await call(create.action,args(state,newForm({assigned_to:'Fixture staff'}))),'Ambiguous names cannot be selected as a new assignment');
+    assertSaved(await call(edit.action,args(state,form({intent:'entry-parity',entry_revision:String(after.entryLayout.revision)}))),'Historical ambiguous name can be preserved unchanged');
+    assert.equal(row(state).assigned_to,profile.assigned_to);
+  } finally {sqlite.close();}
+}
+console.log('PASS scoped admin staff selection, unauthorized assignment rejection and legacy ambiguous name preservation');
+
+{
+ const state=fixture(),{sqlite,env}=state;
+ try {
+   realCreateFixtures.add(env.DB);
+   principal=actor(100,['customers.create','customers.update'],'admin');
+   assertFailure(await call(create.action,args(state,newForm({assigned_to:'Fixture staff',assigned_to_mode:'replace',assigned_to_staff_id:'100'}))),'Identity fields rejected before migration');
+   sqlite.exec("CREATE TABLE IF NOT EXISTS reseller_wallet_installation(singleton INTEGER PRIMARY KEY,tenant_id TEXT);INSERT OR IGNORE INTO reseller_wallet_installation VALUES(1,'fixture');");
+   sqlite.exec(fs.readFileSync("migrations/2026-12-22-customer-staff-identity.sql","utf8"));
+   sqlite.exec("INSERT INTO staff(id,name,is_active) VALUES(300,'Fixture staff',1);INSERT INTO staff_branch_scopes VALUES(300,1,100)");
+   const before=await edit.loader(args(state,undefined,1,'GET'));
+   assert.equal(before.staffAssignmentState.assigned_to.unresolved,true);
+   assert.equal(row(state).assigned_to_staff_ids,null);
+   assert.ok(!Object.hasOwn(before.customer,'assigned_to_staff_ids'),'Raw identity columns are not returned');
+   assert.equal(before.staffIdentities.filter(p=>p.name==='Fixture staff').length,2);
+   assert.equal(before.staffIdentities.some(p=>p.id===200),false);
+   assertSaved(await call(edit.action,args(state,form({intent:'entry-parity',entry_revision:String(before.entryLayout.revision),name:'Unrelated change',assigned_to_mode:'preserve'}))),'Legacy identity preserved on unrelated edit');
+   assert.equal(row(state).assigned_to,profile.assigned_to);assert.equal(row(state).assigned_to_staff_ids,null);
+   const replacement={intent:'entry-parity',entry_revision:String(before.entryLayout.revision),assigned_to_mode:'replace',assigned_to_previous:before.staffAssignmentState.assigned_to.previous,assigned_to:'Fixture staff',assigned_to_staff_id:'300'};
+   assertFailure(await call(edit.action,args(state,form({...replacement,assigned_to_staff_id:'200'}))),'Foreign staff identity rejected');
+   assertFailure(await call(edit.action,args(state,form({...replacement,assigned_to:'Forged display'}))),'Name and identity mismatch rejected');
+   assertSaved(await call(edit.action,args(state,form(replacement))),'Same display name resolves explicit ID');
+   assert.equal(row(state).assigned_to_staff_ids,'[300]');
+   assertFailure(await call(edit.action,args(state,form({...replacement,assigned_to_staff_id:'100'}))),'Stale prior assignment rejected');
+   const reloaded=await edit.loader(args(state,undefined,1,'GET'));
+   assert.deepEqual(Array.from(reloaded.staffAssignmentState.assigned_to.initialIds),[300]);
+   const raced={...replacement,assigned_to_previous:reloaded.staffAssignmentState.assigned_to.previous,assigned_to_staff_id:'100'};
+   state.beforeBatch=sql=>sql.exec("UPDATE customer_release_fields SET assigned_to_staff_ids='[300,100]' WHERE customer_id=1");
+   assertFailure(await call(edit.action,args(state,form({...raced,name:'Cannot commit stale name'}))),'Concurrent assignment CAS rolls back full edit');
+   assert.equal(row(state).assigned_to_staff_ids,'[300,100]');
+   assert.notEqual(row(state).name,'Cannot commit stale name');
+   state.beforeCustomerInsert=sql=>sql.exec("UPDATE staff SET is_active=0 WHERE id=300");
+   assertFailure(await call(create.action,args(state,newForm({assigned_to:'Fixture staff',assigned_to_mode:'replace',assigned_to_staff_id:'300'}))),'Concurrent staff deactivation rejects Add atomically');
+   assert.equal(sqlite.prepare("SELECT count(*) n FROM customers WHERE client_code='FIXTURE-NEW'").get().n,0);
+   assert.equal(state.beforeCustomerInsert,null);
+   sqlite.exec("UPDATE staff SET is_active=1 WHERE id=300");
+   const newSelection=newForm({assigned_to:'Fixture staff',assigned_to_mode:'replace',assigned_to_staff_id:'100'});
+   newSelection.append('assigned_to','Fixture staff');newSelection.append('assigned_to_staff_id','300');
+   assertSaved(await call(create.action,args(state,newSelection)),'Two distinct IDs sharing one display name');
+   const created=sqlite.prepare("SELECT c.assigned_to,e.assigned_to_staff_ids FROM customers c JOIN customer_release_fields e ON e.customer_id=c.id WHERE c.client_code='FIXTURE-NEW'").get();
+   assert.equal(created.assigned_to,'Fixture staff; Fixture staff');assert.equal(created.assigned_to_staff_ids,'[100,300]');
+ }finally{sqlite.close();}
+}
+{
+ const state=fixture(),{sqlite,env}=state;
+ try{
+   realCreateFixtures.add(env.DB);principal=actor();
+   sqlite.exec("ALTER TABLE customers ADD COLUMN connected_by_staff_ids TEXT");
+   assertFailure(await call(create.action,args(state,newForm())),'Partial identity schema fails closed rather than creating stale assignment');
+   assert.equal(sqlite.prepare("SELECT count(*) n FROM customers WHERE client_code='FIXTURE-NEW'").get().n,0);
+ }finally{sqlite.close();}
+}
+console.log('PASS migrated stable ID Add/Edit, ambiguous names, cross-scope/forged/stale rejection, atomic concurrent CAS, legacy preservation and partial schema guard');

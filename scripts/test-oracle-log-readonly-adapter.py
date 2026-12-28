@@ -153,11 +153,57 @@ class AdapterTest(unittest.TestCase):
                 with closing(a.open_receiver(path)) as db, closing(a.forwarder.open_spool(Path(tmp)/"spool.db",1,"s")) as spool:
                     stage=a.sync_once(db,spool,"s","s",1,100)
                     self.assertEqual((stage["staged"],stage["last_rowid"],stage["pending_batches"]),(1,1,1))
+                    self.assertTrue(stage["capacity"]["pending_limit_reached"])
+                    self.assertFalse(stage["capacity"]["ledger_limit_reached"])
+                    self.assertEqual(stage["capacity"]["pending_slots"],0)
                     def ack(*_):
                         return 200,{"success":True,"accepted":1,"event_type":"nat_mapping_batch"}
                     drained=a.sync_once(db,spool,"s","s",1,100,True,"a"*64,send=ack,pause=lambda _:None)
                     self.assertTrue(drained["capacity_limited"])
                     self.assertEqual((drained["staged"],drained["last_rowid"],drained["acked_batches"],drained["pending_batches"]),(0,1,1,0))
+                    self.assertFalse(drained["capacity"]["pending_limit_reached"])
+                    self.assertEqual(drained["capacity"]["pending_slots"],1)
                     resumed=a.sync_once(db,spool,"s","s",1,100,True,"a"*64,send=ack,pause=lambda _:None)
                     self.assertEqual((resumed["staged"],resumed["last_rowid"],resumed["acked_batches"]),(1,2,1))
+    def test_acknowledged_ledger_exhaustion_is_visible_and_survives_restart(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/"receiver.db"
+            queue=Path(tmp)/"sync.db"
+            now=dt.datetime.now(dt.timezone.utc).isoformat(timespec="milliseconds")
+            record={"private_ip":"10.0.0.1","private_port":1,"public_ip":"203.0.113.1",
+                    "public_port":60000,"protocol":"tcp","mapping_started_at":now}
+            with closing(sqlite3.connect(path)) as db:
+                db.execute("CREATE TABLE events(event_id TEXT PRIMARY KEY,source TEXT NOT NULL,payload TEXT NOT NULL,received_at TEXT NOT NULL)")
+                for eid in ("e1","e2","e3"):
+                    event={"event_id":eid,"source":"s","event_type":"nat_mapping_batch",
+                           "timestamp":now,"records":[record]}
+                    db.execute("INSERT INTO events VALUES(?,?,?,?)",(eid,"s",json.dumps(event),now))
+                db.commit()
+            before=path.read_bytes()
+            sent=[]
+            def ack(*args):
+                sent.append(args[2])
+                return 200,{"success":True,"accepted":1,"event_type":"nat_mapping_batch"}
+            with patch.object(a.forwarder,"MAX_ROWS",2), patch.object(a.forwarder,"MAX_PENDING",10):
+                with closing(a.open_receiver(path)) as db, closing(a.forwarder.open_spool(queue,1,"s")) as spool:
+                    first=a.sync_once(db,spool,"s","s",1,100,True,"a"*64,send=ack,pause=lambda _:None)
+                    self.assertEqual((first["last_rowid"],first["staged"],first["acked_batches"],first["pending_batches"]),(2,2,2,0))
+                    self.assertEqual(len(sent),2)
+                    self.assertTrue(first["capacity_limited"])
+                    self.assertEqual(first["capacity"],{
+                        "unacked_batches":0,"pending_limit":10,"pending_slots":10,
+                        "ledger_rows":2,"ledger_limit":2,"ledger_slots":0,
+                        "pending_limit_reached":False,"ledger_limit_reached":True})
+                    ledger=spool.execute("SELECT event_id,digest,state FROM spool ORDER BY rowid").fetchall()
+                    self.assertEqual(len(ledger),2)
+                    self.assertTrue(all(row[1] and row[2]=="acked" for row in ledger))
+                with closing(a.open_receiver(path)) as db, closing(a.forwarder.open_spool(queue,1,"s")) as spool:
+                    resumed=a.sync_once(db,spool,"s","s",1,100,True,"a"*64,
+                                        send=lambda *_:self.fail("Full acknowledged ledger must not send unstaged rows"))
+                    self.assertEqual((resumed["examined"],resumed["staged"],resumed["acked_batches"],resumed["last_rowid"]),(0,0,0,2))
+                    self.assertTrue(resumed["capacity_limited"])
+                    self.assertEqual(resumed["capacity"],first["capacity"])
+                    self.assertEqual(spool.execute("SELECT last_rowid FROM oracle_sync_checkpoint").fetchone()[0],2)
+                    self.assertEqual(spool.execute("SELECT event_id,digest,state FROM spool ORDER BY rowid").fetchall(),ledger)
+            self.assertEqual(path.read_bytes(),before)
 if __name__=="__main__":unittest.main()

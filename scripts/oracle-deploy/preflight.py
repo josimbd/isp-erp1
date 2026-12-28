@@ -10,6 +10,9 @@ import subprocess
 import sys
 from urllib.request import Request, urlopen
 
+SMS_LOGS="2026-12-22-sms-logs.sql"
+SMS_COMPAT="2026-12-24-sms-delivery-projection.sql"
+LEGACY_SMS_SCHEMA="7b796ec1e087dd79f5eea3b5766f2b1d76f0ad0a89959c906c1a7cb469ae723f"
 REVIEWED = (
     "2026-11-29-staff-session-d1-authority.sql",
     "2026-11-29-staff-passkey-recovery.sql",
@@ -27,8 +30,17 @@ REVIEWED = (
     "2026-12-20-bkash-v2-credential-controls.sql",
     "2026-12-20-payment-suite.sql",
     "2026-12-22-worker-reliability.sql",
+    SMS_LOGS,
+    "2026-12-24-portable-forensic-jobs.sql",
+    "2026-12-28-activation-billing.sql",
+    "2026-12-28-pos-client-sales.sql",
 )
 REVIEWED_SHA256 = {
+    "2026-12-28-activation-billing.sql": "710daf237b052adc526d004d12bcf5716de94ce614281265a59c7d023e2db11e",
+    "2026-12-28-pos-client-sales.sql": "5e4622c3f58f381c47a6a3258064832a1322ede0d2ddcab2a05d060ed7cd8a1c",
+    "2026-12-24-portable-forensic-jobs.sql": "49ccb83250e61e5bc33d9300f8d935809c3d5564dc14b191ea7c0833ed16919f",
+    "2026-12-24-sms-delivery-projection.sql": "387be29f7756707a43c3a165d016990720ebae6366c36d9e57d15728c10bad66",
+    "2026-12-22-sms-logs.sql": "7582b5d0a324ed16745394f1eddfe6352f06ff726dd2b64618a35b7c3eea61d6",
     "2026-12-22-worker-reliability.sql": "3885174be1d0506119c6e0d164f17aef203ef9a0595dd221a71520d46a86dd7a",
     "2026-12-20-payment-suite.sql": "bb977952bbe5072c5443bd8684974baebd49cefcaca28f371cd9f780a288173e",
     "2026-12-20-bkash-tokenized-v2.sql": "e3e8b55bf70b8230c56785a93b8c66988e8f4d4e94f6667cf151f68dd3147276",
@@ -43,6 +55,30 @@ REVIEWED_SHA256 = {
     "2026-12-12-commercial-licenses.sql": "619358acdd4cd8c4ca77fd7420d7b3d5ea480ef4a2bf2f54f91b5f44effa9017",
     "0102_zero_code_master_studio.sql": "96456eeeebeb50b621edebf91fa9b3995ca2a42659840e3d42b32a32e000d3a7",
     "2026-12-13-zero-code-page-inspector.sql": "dbbc26c62a0165a5eaabe6e1f7486b2702fc8b1c5e28f1d16830852a262601ff",
+}
+
+MASTER_SHA256 = {
+    '2026-12-22-bandwidth-buy.sql': 'ecbfb81d3e63c514dbd4b1fe68d9eed3f029adf19bd2eb0f3f2ca05a22c88293',
+    '2026-12-22-bandwidth-sale.sql': 'a6299f2a24da1a936a1443e8db3163ca3774c471f53944435854972f5d36f67b',
+    '2026-12-22-client-request-workflow.sql': '246ae97c375bd5bb96d397a92e69c7c56a2b37d670183823e92fa94ff970959d',
+    '2026-12-22-customer-staff-identity.sql': '062dfbf26c0bacc1b557ec17af3a43a937a63870f2754beb606fef13ed7b8df2',
+    '2026-12-22-left-client-recovery-workflow.sql': 'd6804c9b34c37f0e79af79885f7038987c8c65e0b27a4acf946b9373ea9a68bb',
+    '2026-12-24-ai-constitution.sql': 'd3efcf86908210d88f9d284c951506ee1e8e3672a6bba7453369910f2510135c',
+    '2026-12-24-platform-security-audit.sql': 'bc2ab421b849f9ab465056240712698c173f8b63ebe3435b399826e6e285d6f7',
+    '2026-12-24-system-hub-security.sql': 'a84cd723f2f32db409233860ac2e54746acffbf16e8a5842a113f8fbd022189f',
+    '2026-12-25-customer-connected-device-history.sql': '51aba0b9bbb328678cc542cf4a2d913e552c4243fb12b221e36b2f0ae1e80584',
+    '2026-12-25-customer-fiber-traces.sql': '1f2f1f90f77cf4a8268373d8c5b9e65ab88ef4b68550104d518a89d650e22662',
+    '2026-12-27-ai-command-center.sql': 'eb190c67eaa9f7acafb7f11ee97fcc0fee310c787b49e5839fbf399e18dc3fa4',
+    '2026-12-27-ai-command-storage.sql': 'beadb7ad1031aa474556fbd4bd258c69415f36957043fd165a019e0d875a70e9',
+    '2026-12-27-optical-distribution-proposed.sql': '3069ca503a9b1f33852aa61df0ccab1306affc2d8084d094a75b18e6a30564cb',
+    '2026-12-27-permanent-monthly-discount.sql': '0f4b50a52e3c2f681fefe8b3092df0f1c665076649ca6dd5f770f949cbae0d69',
+    '2026-12-28-activation-discount-compatibility.sql': '1e2f52449abd5ecf5e51060dcdaee162783c6e4dd9474c83d7c83a18056ee581',
+    '2026-12-28-btrc-upstream-vat.sql': 'b085a6e555f8a5104d461b9cbbdacc4f2c77a437db07ee5ed3a2e3f85cb6aa1f',
+    '2026-12-28-commercial-lifecycle-review.sql': 'd2e81591ad55cd7d0c5c752020e4907b5f3702f96ba057cf96503736c730e9ca',
+    '2026-12-28-hrm-salary-advances.sql': '6a08e86bc25e2b56f9ec6c63673a2d78f2c9be4281393e11c86d1c260798d244',
+    'add_cache_server_module.sql': '464da5740b1a9adfe654242f2756594687dace6446997b5f1895ae3252dade6e',
+    'add_cache_enrollment_intents.sql': '6430cac7cfb99fc51d784b030d1911e2b3881885f2366481a9b5759627d74a44',
+    'add_cache_storage_selection.sql': '7f142a447e0b59556ee708cb85552cef4e1a71af6f8f933fa70746f10cb31bc6',
 }
 
 # One-use recovery only; the historical SQL is never sent to D1.
@@ -156,7 +192,7 @@ def verify_studio_readback(path):
     if ready[0]["results"] != [{"ready":1}]:
         raise ValueError("Studio page, theme or native tool template differs")
 
-def main():
+def main(master=False):
     if len(sys.argv) != 4 and sys.argv[4:] != ["--before-migrations"]:
         raise ValueError("Expected built config, live SHA, candidate SHA and optional --before-migrations")
     cfg = json.loads(Path(sys.argv[1]).read_text())
@@ -172,18 +208,19 @@ def main():
         if name in cfg.get("vars", {}) or bindings.get(name, {}).get("type") != "secret_text":
             raise ValueError("Missing or shadowed production Worker secret: " + name)
     rows = request("/d1/database/"+db+"/query","SELECT name FROM d1_migrations")[0]
-    reviewed = set(REVIEWED)
+    reviewed = set(REVIEWED) | (set(MASTER_SHA256) if master else set())
     required = set(reviewed)
     checkout=Path(sys.argv[1]).resolve().parents[2]
     old,new=sys.argv[2:4]
     recovery = old == "cf:adb19b2c-a234-42d0-aed6-6b83757cbb5d"
-    if recovery:
+    master_recovery = master and old == "cf:3f1ae070-fe36-4fb1-81b1-9ae940929fc6"
+    if recovery or master_recovery:
         identity = subprocess.check_output([sys.executable, "-I", "/usr/local/lib/jupiter-oracle-deploy/release-identity.py", "--publisher", new], text=True).strip()
         if identity != old:
             raise ValueError("Recovery predecessor identity changed")
         # Recorded ancestor for conservative migration-history comparison only;
         # never represent it as the active Worker's source SHA.
-        old = "6d10927cd9debb23ad8d3b3e5d237117c017a420"
+        old = "4523266bf5f781a547ff563d2da6a5da095503f3" if master_recovery else "6d10927cd9debb23ad8d3b3e5d237117c017a420"
         print("Recovery ancestry comparison uses recorded Oracle ancestor; Cloudflare version verified.", file=sys.stderr)
     if not all(re.fullmatch("[a-f0-9]{40}",sha) for sha in (old,new)):
         raise ValueError("Unverified live or candidate revision")
@@ -191,13 +228,14 @@ def main():
     subprocess.run([*git,"merge-base","--is-ancestor",old,new],check=True)
     # These are the separately reviewed additions to the installed bundle.
     # Check committed bytes even when a ledger row already exists.
-    for name, digest in REVIEWED_SHA256.items():
+    for name, digest in (REVIEWED_SHA256 | (MASTER_SHA256 if master else {})).items():
         source = subprocess.check_output([*git,"cat-file","blob",new+":migrations/"+name])
         if hashlib.sha256(source).hexdigest() != digest:
             raise ValueError("Reviewed migration digest differs: " + name)
     changes=subprocess.check_output([*git,"diff","--no-ext-diff","--no-renames","--name-status",old,new,
                                      "--","migrations/*.sql"],text=True)
     recovery_scope_seen = set()
+    master_scope_seen = set()
     for change in changes.splitlines():
         status, path=change.split("\t",1)
         if status!="A":
@@ -209,13 +247,28 @@ def main():
             checked_recovery_source(git, new, path, RECOVERY_OUTBOX_SHA256)
             recovery_scope_seen.add(path)
             continue
+        if master_recovery:
+            master_scope_seen.add(Path(path).name)
         required.add(Path(path).name)
+    if master_recovery and master_scope_seen != set(MASTER_SHA256) | {"2026-12-28-activation-billing.sql", "2026-12-28-pos-client-sales.sql"}:
+        raise ValueError("Master recovery migration scope differs from owner approval")
     if recovery:
         if recovery_scope_seen != set(RECOVERY_SCHEMA_SOURCES) | {RECOVERY_OUTBOX_PATH}:
             raise ValueError("Recovery migration scope differs from the reviewed historical additions")
         verify_recovery_schema("/d1/database/" + db + "/query", git, new)
         print("Verified dedicated Storage Outbox migration scope; excluded only from ERP recovery ledger.", file=sys.stderr)
-    missing = required - {r["name"] for r in rows["results"]}
+    # Both source digests are pinned. Exactly one SMS layout is installed.
+    history = request("/d1/database/"+db+"/query",
+        "SELECT sql FROM sqlite_schema WHERE type='table' AND name='sms_logs'")[0]["results"]
+    legacy_sms = bool(history and hashlib.sha256(" ".join(history[0]["sql"].split()).encode()).hexdigest()==LEGACY_SMS_SCHEMA)
+    selected, unused = (SMS_COMPAT, SMS_LOGS) if legacy_sms else (SMS_LOGS, SMS_COMPAT)
+    applied = {r["name"] for r in rows["results"]}
+    if unused in applied:
+        raise ValueError("SMS ledger conflicts with the installed table")
+    reviewed.add(SMS_COMPAT)
+    required.discard(unused)
+    required.add(selected)
+    missing = required - applied
     before = sys.argv[4:] == ["--before-migrations"]
     if missing - reviewed or (missing and not before):
         raise ValueError("Unapplied migrations: " + ", ".join(sorted(missing)))
@@ -241,7 +294,20 @@ def main():
             raise ValueError("V2 live invoice in-flight index replacement not verified")
         request("/d1/database/"+db+"/query","SELECT t.scope,p.merchant_invoice_number,v.ciphertext,m.environment,c.enabled,x.client_code,o.invoice_id FROM bkash_v2_token t,bkash_v2_transactions p,bkash_v2_credential_vault v,bkash_v2_mode_control m,bkash_v2_erp_test_control c,bkash_v2_erp_test_customers x,bkash_v2_erp_test_orders o LIMIT 0")
 
+        request("/d1/database/"+db+"/query","SELECT tenant_id,id,node_id,node_token_digest,staff_id,created_ms,expires_ms,status,lease,query_envelope,result_envelope,result_digest FROM portable_forensic_jobs LIMIT 0")
+        endpoint="/d1/database/"+db+"/query"
+        request(endpoint,"SELECT id,cycle_start,next_cycle,due_on,charge FROM first_service_cycle LIMIT 0")
+        request(endpoint,"SELECT s.tenant_id,s.customer_id,s.total_minor,l.line_minor,r.amount FROM pos_client_sales s,pos_service_lines l,pos_recorded_cash r LIMIT 0")
+        guards=request(endpoint,"SELECT COUNT(*) AS n FROM sqlite_schema WHERE type='trigger' AND name IN ("
+                       "'issue_first_service_bill','bill_on_client_creation','bill_on_first_activation',"
+                       "'permanent_billing_update','permanent_billing_delete','permanent_billing_replace',"
+                       "'pos_validate_client_sale','pos_validate_receipt','pos_check_corrected_receipt')")[0]["results"]
+        if guards != [{"n":9}] or not request(endpoint,"SELECT id FROM monthly_billing_settings WHERE id=1 AND enabled=1")[0]["results"]:
+            raise ValueError("Permanent billing and client sale guards not verified")
+        projection="sms_delivery_projection" if legacy_sms else "sms_logs"
+        request("/d1/database/"+db+"/query","SELECT tenant_id,source_system_log_id,source,provider,recipient,status,provider_http_status,response_shape,counted,created_at FROM "+projection+" LIMIT 0")
+
 if __name__ == "__main__":
     subprocess.run(["/usr/bin/bash", "/usr/local/lib/jupiter-oracle-deploy/design-gate.sh", "publish", sys.argv[3]], check=True)
-    main()
+    main(master=True)
 

@@ -7,17 +7,23 @@ export const masterGroups = [
  {id:"staff",en:"Staff, Security & UI Studio",bn:"স্টাফ, নিরাপত্তা ও ডিজাইন"},
 ] as const;
 export type MasterGroupId=(typeof masterGroups)[number]["id"];
-export type PlatformSettingsArea="subscription"|"collector"|"storage"|"recovery"|"ui_studio";
+export type PlatformSettingsArea="subscription"|"collector"|"storage"|"recovery"|"ui_studio"|"system_hub"|"constitution"|"security_audit";
 export const mobileSettingsPaths=["/mobile-app","/downloads/android","/settings/mobile-presentation"] as const;
 export function isMobileSettingsLink(to:string){
  const path=to.split(/[?#]/,1)[0].replace(/\/$/,"");
  return mobileSettingsPaths.some(x=>path===x||path.startsWith(x+"/"))||/\/[^/]+\.apk$/i.test(path);
 }
 export const platformSettingsRoutes:Readonly<Record<string,PlatformSettingsArea>>={
+ "/system-hub":"system_hub",
+ "/api/system-hub":"system_hub",
+ "/api/system-hub/commercial-lifecycle":"system_hub",
+ "/settings/security-audit-monitor":"security_audit",
+ "/api/security-audit-monitor":"security_audit",
  "/settings/software-subscription":"subscription",
  "/network/collector/ubuntu":"collector",
  "/storage-governance":"storage",
  "/settings/disaster-recovery":"recovery",
+ "/settings/ai-constitution":"constitution",
  "/settings/customizer":"ui_studio",
  "/settings/nocode-studio":"ui_studio",
 };
@@ -30,10 +36,10 @@ export function settingsAreaForPath(pathname:string):PlatformSettingsArea|undefi
 export const masterGroupTargets:Readonly<Record<MasterGroupId,readonly string[]>>={
  company:["/settings","/modules/settings","/settings/software-subscription","/settings/software-subscription#license-manager","/portal-notices","/modules/vas"],
  billing:["/settings/payments","/settings/payments/bkash-paybill-v14","/settings/payments#nagad","/settings/payments?tab=mfs","/billing/payment-settlements","/settings/invoice-brand","/settings/billing-grace","/settings/automatic-activity","/finance/reseller-wallets","/finance/journal"],
- server:["/settings/network-connectors","/network/collector/ubuntu","/storage-governance","/btrc/settings","/backup-settings","/settings/disaster-recovery"],
- network:["/settings/upstream-failover","/network/collector","/configuration/zone","/configuration/sub-zone","/configuration/box","/configuration/district","/configuration/upazila","/configuration/package","/configuration/protocol-type","/configuration/connection-type","/configuration/client-type","/configuration/billing-status","/network/ip-management"],
+ server:["/settings/cache-server","/settings/cache-licenses","/settings/cache-enrollment","/settings/network-connectors","/network/collector/ubuntu","/storage-governance","/backup-settings","/settings/disaster-recovery"],
+ network:["/settings/optical-distribution","/settings/upstream-failover","/network/collector","/configuration/zone","/configuration/sub-zone","/configuration/box","/configuration/district","/configuration/upazila","/configuration/package","/configuration/protocol-type","/configuration/connection-type","/configuration/client-type","/configuration/billing-status","/network/ip-management"],
  notifications:["/settings/list-layout/clients","/settings/list-layout/billing","/settings/master#report-export-controls"],
- staff:["/staff-permissions","/settings/attendance-shifts","/security-geofence","/settings/master#login-location","/security-activity","/field/tasks","/settings/customizer?tab=menu","/settings/nocode-studio?tab=menu","/settings/nocode-studio?tab=card","/settings/nocode-studio?tab=inspect","/settings/nocode-studio?tab=field","/modules/settings#appearance-display","/settings/nocode-studio?tab=theme","/settings/nocode-studio?tab=text","/settings/nocode-studio"],
+ staff:["/settings/ai-command-center","/staff-permissions","/settings/attendance-shifts","/security-geofence","/settings/master#login-location","/security-activity","/field/tasks","/settings/customizer?tab=menu","/settings/nocode-studio?tab=menu","/settings/nocode-studio?tab=card","/settings/nocode-studio?tab=inspect","/settings/nocode-studio?tab=field","/modules/settings#appearance-display","/settings/nocode-studio?tab=theme","/settings/nocode-studio?tab=text","/settings/nocode-studio","/settings/ai-constitution","/settings/security-audit-monitor"],
 };
 export function groupMasterRows<T extends {href:string}>(rows:readonly T[]){
  const byHref=new Map<string,T>();

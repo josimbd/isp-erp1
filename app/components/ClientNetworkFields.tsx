@@ -8,7 +8,7 @@ export function ClientNetworkFields({policy,inventory,packageId,current,onProtoc
  policy={...policy,mode};
  const selector=<label className="client-form-field">Client network mode
   <select name="net_client_form_mode" value={mode} onChange={e=>setChoice(e.target.value==="package"?"package":"selectable")}>
-   <option value="selectable" disabled={locked}>Option 1 · Form Selectable</option>
+   {!locked&&<option value="selectable">Option 1 · Form Selectable</option>}
    <option value="package">Option 2 · Package Auto-Bind</option>
   </select></label>;
  const [router,setRouter]=useState(visibleNetworkField(policy,"mikrotik_router_id")?String(current?.mikrotik_router_id??pkg?.router_id??""):String(pkg?.router_id??""));

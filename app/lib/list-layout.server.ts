@@ -1,3 +1,4 @@
+import {customerValues,countValues,dependencyMessage} from "./studio-dependencies.server";
 import {pageColumnsFor} from "./ui-fields.server";
 import { validConnectionButtonDesign } from "./erp-appearance";
 import {entryValueTable} from "./customer-entry-storage";
@@ -112,9 +113,16 @@ export async function saveList(db:D1Database,list:ListName,layout:ListLayout) {
   const usesReferenceOrder=list==="billing"?billingRosterUsesReferenceOrder:clientRosterUsesReferenceOrder;
   const rosterOrder=usesReferenceOrder(layout.items)?"reference":"custom";
   const next=JSON.stringify({...(connectionButton?{connectionButton}:{}),version:3,rosterVersion:4,rosterOrder,rosterActionsVersion:1,...(list==="billing"?{billingRosterVersion:1}:{clientRosterVersion:1}),revision:layout.revision+1,items:layout.items});
+  const retained=new Set(layout.items.filter(i=>i.place==="column").map(i=>i.id));
+  const removed=layout.revision>0?(await readListLayout(db,list)).items.filter(i=>i.place==="column"&&i.id.startsWith("custom_")&&!retained.has(i.id)).map(i=>i.id):[];
+  const q=removed.length?customerValues(await entryValueTable(db),removed):null;
   const result=layout.revision===0
     ? await db.prepare("INSERT OR IGNORE INTO settings(key,value) VALUES(?,?)").bind(settingKey(list),next).run()
-    : await db.prepare("UPDATE settings SET value=?,updated_at=CURRENT_TIMESTAMP WHERE key=? AND json_extract(value,'$.revision')=?")
-      .bind(next,settingKey(list),layout.revision).run();
+    : await db.prepare("UPDATE settings SET value=?,updated_at=CURRENT_TIMESTAMP WHERE key=? AND json_extract(value,'$.revision')=?"+(q?" AND NOT EXISTS("+q.sql+")":""))
+      .bind(next,settingKey(list),layout.revision,...(q?.args??[])).run();
+  if(!result.meta.changes&&q){
+    const count=await countValues(db,q);
+    if(count)return {error:dependencyMessage(count),count,status:409};
+  }
   return result.meta.changes ? {error:"",status:200} : {error:"List settings changed. Reload before saving.",status:409};
 }

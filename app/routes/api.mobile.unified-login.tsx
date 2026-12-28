@@ -40,6 +40,12 @@ export async function action(args: ActionFunctionArgs) {
   if (!response.ok) {
     // Keep the unified endpoint neutral about which account type exists. Web
     // login handlers keep their existing responses, limits and audit behavior.
+    // Preserve the canonical staff-factor error only after password verification.
+    // Unknown, ambiguous, disabled and invalid-password attempts stay neutral.
+    if (kind === "staff" && response.status === 401) {
+      const failure = await response.clone().json().catch(() => null) as {code?: string} | null;
+      if (failure?.code === "MFA_VERIFICATION_FAILED") return response;
+    }
     if (response.status === 401 || response.status === 429) {
       const error = response.status === 429 ? "Too many login attempts. Try again in 15 minutes." : "Unable to sign in with these credentials. Contact support if needed.";
       return Response.json({success:false,error},{status:response.status,headers:response.headers});

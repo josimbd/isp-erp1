@@ -58,7 +58,7 @@ async function rowFor(db:D1Database,id:number){
  return db.prepare("SELECT d.id,lower(coalesce(d.device_type,d.type,'')) AS kind,coalesce(d.management_host,d.ip_address) AS host,s.snmp_port AS port,s.snmp_version AS version,s.connection_mode AS mode,s.snmp_credential_ciphertext AS ciphertext,d.branch_id,d.pop_id,d.status,s.polling_enabled FROM network_devices d LEFT JOIN nms_device_settings s ON s.device_id=d.id WHERE d.id=?").bind(id).first<DeviceRow>();
 }
 async function candidate(env:OracleSyncEnv,r:DeviceRow|null,name:string,oid:string,authorizationNonce:string){
- if(!r||!["olt","switch"].includes(r.kind)||String(r.status||"").toLowerCase()==="archived"||!r.ciphertext||!r.host||
+ if(!r||!["olt","switch"].includes(r.kind)||["archived","inactive","disabled","retired"].includes(String(r.status||"").trim().toLowerCase())||!r.ciphertext||!r.host||
     !Number.isSafeInteger(r.port)||Number(r.port)<1||Number(r.port)>65535||r.polling_enabled!==0||!validIdentity(name,oid))return null;
  const path=ipv4Mode(r.host);
  if((r.mode==="wireguard_snmp"?path!=="private":r.mode==="direct_snmp"?path!=="dst_nat":true)||

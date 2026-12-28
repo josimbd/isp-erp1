@@ -167,6 +167,30 @@
   ],
   "owner_unfreeze_records": [
     {
+      "id": "owner-20261228-exact-release-predecessor-recovery",
+      "status": "approved-pending-live-confirmation",
+      "owner_approval": "2026-12-28 16:55 Asia/Dhaka: owner approved the exact tenant release and one-time current Worker predecessor recovery, conditional on verified encrypted backup and restoration; Sentinel_4b36260297d88191ad5aa5506788ee7b. No general missing-header exception.",
+      "reason": "Replace only the retired one-use predecessor Worker version literal with the verified current version 3f1ae070-fe36-4fb1-81b1-9ae940929fc6 (deployment b6be47ae-db18-4638-9b34-7be84e6c6b9d); retain every canonical publisher gate and historical approval.",
+      "previous_baseline": "9bf6e631a662513c59d7a17b87521a84a0c3cb49; the owner-confirmed lifetime baseline remains immutable.",
+      "affected_boundaries": [
+        "phase1-additional-current-release-predecessor-recovery"
+      ],
+      "affected_files": [
+        "scripts/oracle-auto-deploy.sh",
+        "docs/mikrotik-pppoe-installer-freeze.json",
+        "scripts/test-phase1-api-baseline.mjs"
+      ],
+      "approved_changes": [
+        {
+          "path": "scripts/oracle-auto-deploy.sh",
+          "baseline_sha256": "1889aa66138e947c6e35b5e97f7cb797a15a7e4ad6512647f89b92dde2e5c754",
+          "previous_candidate_sha256": "435bbd2757bbc4767e312ff2bdc8bd1c5c5691036344daaff2291201d9275368",
+          "candidate_sha256": "8bde77a2a832a90f2ddef57c684f60f536b0d7952a8a690dee675c9d56dc919a"
+        }
+      ],
+      "acceptance_evidence": "Candidate differs from the prior exact publisher hash solely by the fixed Worker version literal; the guard verifies both the new hash and byte-for-byte reverse-substitution to the prior approved hash. Root owner authorization, expiry, exact qualified Main, encrypted backup/restore, migration readback and actual new live identity remain required; production release not yet verified."
+    },
+    {
       "id": "owner-20261220-one-use-release-identity-recovery",
       "status": "approved-pending-live-confirmation",
       "owner_approval": "2026-12-20 Asia/Dhaka: owner explicitly approved one-time fixed Cloudflare deployment/version identity recovery; no general missing-header exception.",
@@ -780,6 +804,42 @@
         }
       ],
       "acceptance_evidence": "Normalized SHA-256 matches owner-confirmed baseline, PR #1048 merged source and current Main. Local Node 24 exact Phase 1 guard (86 rejection fixtures and CRLF) and synthetic exact-vault tests passed: global tenant/profile/provider/environment/account scope, legacy branch/POP compatibility, wrong-key/cross-scope denial and invalid envelope rejection. Exact PR/Main and canonical Node 22 build, independent live verification and post-live owner acceptance still required."
+    },
+    {
+      "id": "owner-20261223-payment-gateway-form-uat-config",
+      "status": "approved-pending-live-confirmation",
+      "owner_warning": "PR #1098 exact isolated Phase 1 guard rejected settings-payments.tsx drift from 13d72a004b9b180a6b8ea51fe0fc0e3e13fd683c2c40799c6f799f6b9bbd2c17 to df251c86610fca0bb8d9117694948f11325b02a6ac5a4f42aaa72d8664763170. Only the exact candidate may be authorized; no other security lock or vault changes.",
+      "owner_approval": "2026-12-23 Asia/Dhaka: হ্যাঁ, আমি অনুমোদন দিচ্ছি। app/routes/settings-payments.tsx ফাইলের এই নির্দিষ্ট Candidate SHA-256 (df251c86610fca0bb8d9117694948f11325b02a6ac5a4f42aaa72d8664763170) অনুমোদিত। অন্য সব security lock ও encrypted vault সুরক্ষা অক্ষত রেখে এখন QA, Main Merge এবং erp.jupiterbd.net-এ নিরাপদ Production Release সম্পন্ন করো।",
+      "reason": "Record the exact PR #1098 payment settings form candidate only. Scoped credential/endpoint edits, UTC validity metadata and saved merchant selection; encrypted vault, tenant isolation, UAT allowlist and verified settlement safeguards remain enforced.",
+      "source_commit": "877a60675db1422922c424c4295d373211541850",
+      "previous_baseline": "f19548f91310f26ffc4816a11ace2a3c04d7cc8a; retain historical accepted settings-payments.tsx baseline and prior owner-approved candidate 13d72a004b9b180a6b8ea51fe0fc0e3e13fd683c2c40799c6f799f6b9bbd2c17.",
+      "affected_boundaries": [
+        "phase1-additional-payment-gateway-form-uat-config"
+      ],
+      "affected_files": [
+        "app/routes/settings-payments.tsx",
+        "docs/mikrotik-pppoe-installer-freeze.json",
+        "scripts/test-phase1-api-baseline.mjs"
+      ],
+      "approved_changes": [
+        {
+          "path": "app/routes/settings-payments.tsx",
+          "baseline_sha256": "61a56067c9fa1b5244efb0e318d4d4ad043d74af7a4c063c7905eddb86b1090a",
+          "previous_candidate_sha256": "13d72a004b9b180a6b8ea51fe0fc0e3e13fd683c2c40799c6f799f6b9bbd2c17",
+          "candidate_sha256": "df251c86610fca0bb8d9117694948f11325b02a6ac5a4f42aaa72d8664763170"
+        }
+      ],
+      "acceptance_evidence": "Exact source 877a60675db1422922c424c4295d373211541850: Validate ERP Build run 51344908027 passed; push ERP Preflight 51344895790 passed. PR isolated check 51344907686 rejected the previous owner-locked hash. Revised exact PR and Main checks, safe production release and post-live verification still required."
+    },
+    {
+      "owner_approval": "2026-12-24 owner approved exact frozen reference relocation and private constitution staging, with no production deploy or history rewrite.",
+      "reason": "Move two byte-identical executable reference fences to a neutral data asset; retain the original policy-region verification until encrypted baseline import is verified.",
+      "previous_baseline": "b6b0dd4aa92cf10c032400c6c14c5d67eda13e70",
+      "affected_boundaries": [
+        "legacy-owner-reference",
+        "freeze-guard"
+      ],
+      "acceptance_evidence": "Local exact fence hash and full protected-boundary verification; private source cutover requires separate verified import receipt."
     }
   ],
   "protected": [
@@ -800,9 +860,9 @@
     {"id":"legacy-command-contract","path":"app/lib/customer-connection.server.ts","kind":"typescript-declarations","names":["DesiredConnection","validPositive","validState","pullConnectionCommands","acknowledgeConnectionCommand"],"sha256":"47d29a5e1d1591cd6e991eba150f4598ba8ed43a9c11a2d4dc73098ece3fc5d7"},
     {"id":"worker-route-identifiers","path":"workers/app.ts","kind":"typescript-declarations","names":["publicPppoeAgent","publicMikrotikInstaller"],"sha256":"d7056a45689c886f2cc8fa3173261e366237001708b2b271e66f08c4d0c6e8cb"},
     {"id":"worker-agent-routes","path":"workers/app.ts","kind":"typescript-if","conditions":["publicMikrotikInstaller","path===\"/api/mikrotik/tasks/poll\"||path===\"/api/mikrotik/tasks/ack\"","path === \"/api/mikrotik/agent/poll\"","path === \"/api/mikrotik/agent/ack\"","publicPppoeAgent"],"sha256":"bb591991247ee319a34b7e709c77de2de823139350da0e2a4cda38eb5918b755"},
-    {"id":"legacy-owner-reference","path":"AI_RULES.md","kind":"markdown-fences","language":"routeros","count":2,"sha256":"d7b8a560a2df530ddc34372a43bee13df8b29a1fa82b5d5b216e27aecd46d27c"},
+    {"id":"legacy-owner-reference","path":"app/lib/mikrotik-v7-frozen-reference.txt","kind":"markdown-fences","language":"routeros","count":2,"sha256":"d7b8a560a2df530ddc34372a43bee13df8b29a1fa82b5d5b216e27aecd46d27c"},
     {"id":"owner-freeze-policy","path":"AI_RULES.md","kind":"text-region","start":"<!-- BEGIN owner-approved PPPoE installer lifetime freeze -->","end":"<!-- END owner-approved PPPoE installer lifetime freeze -->","sha256":"3b2d37e88953eda36e48aa9755805006f3fb2cd298a499b2e7ce4d488d0a279b"},
-    {"id":"freeze-guard","path":"scripts/test-mikrotik-pppoe-freeze.mjs","kind":"file","sha256":"d83a7ae152e3bd1816acc062c4e299103b668caec8fcf06cd96d745c12bcfa6b"},
+    {"id":"freeze-guard","path":"scripts/test-mikrotik-pppoe-freeze.mjs","kind":"file","sha256":"dc5ff694f7759f80056f067713edf35caf6fa9fe4d33bb4c4ad664238a4b256c"},
     {"id":"shared-connection-control","path":"app/components/customer-connection-control.tsx","kind":"typescript-declarations","names":["State","Control","AgentStatus","Read","connectionStatusBadge","CustomerConnectionControl"],"sha256":"e1df9c915daee243d3df5b19af61b84c9a27ba109d436e3208204d5e7eecee15"},
     {"id":"shared-connection-control-style","path":"app/components/customer-connection-control.css","kind":"file","sha256":"ec02b31dd0d49884ec6869a097219b725fb7c6651d70867f1ff9c1fa6a81cb89"},
     {"id":"customer-zone-selection","path":"app/routes/customers.$customerId.edit.tsx","kind":"typescript-declarations","names":["CustomerLocationSelection","locationOptionId","readCustomerLocation"],"sha256":"cf76963c534be7ce0979c66483ca9420c49ebf119687f6b5f2f396c8a98b009c"},

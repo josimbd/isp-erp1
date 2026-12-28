@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import {createNativeStorageAdapter,makeStorageRecord,openStorageRecord,retentionExpiry,routeStorageRecord,nativeProviderKinds,sha256,createTelegramBackupAdapter,validateFcmConnection} from "../app/lib/storage-provider-native.server.mjs";
 const tenant="fixture-a",id="11111111-1111-4111-8111-111111111111",key="ab".repeat(32),now=Date.now();
-assert.equal(nativeProviderKinds.length,16);
+assert.equal(nativeProviderKinds.length,18);
 assert.equal(retentionExpiry("ping",now),now+86400000);
 assert.equal(retentionExpiry("monitoring",now),now+90*86400000);
 assert.equal(retentionExpiry("btrc",now),0);
@@ -319,3 +319,83 @@ const custom=await createNativeStorageAdapter(customProfile,customCredentials,te
 assert.equal((await custom.put(backup)).state,"verified");
 assert.equal(await custom.get(backup),backup.wire);
 console.log("PASS Firebase Storage/Firestore, secondary Cloudflare KV, admitted S3/custom REST, private scope and uncertain-write barriers.");
+
+// WebDAV: server is an admitted existing private collection, all requests
+// synthetic, immutable conditional PUT, exact readback, no public endpoint.
+const davProfile={id,kind:"webdav",accountRef:"dav-fixture",resourceRef:"https://dav.example.com/private/archives/"};
+const davCredentials={username:"fixture-user",password:crypto.randomUUID()};
+const davAdmission={tenant,profileId:id,kind:"webdav",origin:"https://dav.example.com",archive:davProfile.resourceRef};
+const davObjects=new Map();let davPuts=0,davCalls=0,davPublic=false,davLost=false;
+const davFetch=async(url,init)=>{
+ davCalls++;const u=new URL(url);
+ assert.equal(u.origin,davAdmission.origin);assert.equal(init.redirect,"error");
+ if(!init.headers?.Authorization){assert.equal(init.method,"HEAD");return new Response(null,{status:davPublic?200:401})}
+ assert.equal(init.headers.Authorization,"Basic "+btoa(davCredentials.username+":"+davCredentials.password));
+ if(init.method==="OPTIONS")return new Response(null,{status:200,headers:{DAV:"1, 2"}});
+ if(init.method==="HEAD")return new Response(null,{status:200});
+ assert.match(u.pathname,/^\/private\/archives\/erp-[a-f0-9]{64}\.json$/);
+ if(init.method==="PUT"){
+  assert.equal(init.headers["If-None-Match"],"*");
+  assert.ok(!init.body.includes("synthetic customer fixture"));davPuts++;
+  if(davObjects.has(url))return new Response(null,{status:412});
+  davObjects.set(url,init.body);
+  if(davLost)throw Error("lost response");
+  return new Response(null,{status:201});
+ }
+ assert.equal(init.method,"GET");
+ return davObjects.has(url)?new Response(davObjects.get(url)):new Response(null,{status:404});
+};
+const dav=await createNativeStorageAdapter(davProfile,davCredentials,tenant,davFetch,[davAdmission]);
+assert.equal((await dav.test()).write_verified,false);
+assert.equal((await dav.put(backup)).duplicate,false);
+assert.equal((await dav.put(backup)).duplicate,true);
+assert.equal(await dav.get(backup),backup.wire);assert.equal(davPuts,1);
+const beforeDav=davCalls;
+await assert.rejects(()=>dav.put({...backup,tenant:"fixture-b"}));assert.equal(davCalls,beforeDav);
+await assert.rejects(()=>createNativeStorageAdapter(davProfile,davCredentials,tenant,davFetch,[]));
+await assert.rejects(()=>createNativeStorageAdapter({...davProfile,resourceRef:"https://dav.example.com/another/"},davCredentials,tenant,davFetch,[davAdmission]));
+await assert.rejects(()=>createNativeStorageAdapter({...davProfile,resourceRef:"https://dav.example.com/private/%2e%2e/"},davCredentials,tenant,davFetch,[davAdmission]));
+davPublic=true;await assert.rejects(()=>dav.test());davPublic=false;
+davLost=true;
+const secondDav=await makeStorageRecord({tenant,family:"backup",id:"snapshot-2",createdAt:now,payload:"synthetic second fixture",keyHex:key});
+assert.equal((await dav.put(secondDav)).duplicate,true);
+assert.equal(await dav.get(secondDav),secondDav.wire);
+assert.equal(davPuts,2);
+console.log("PASS admitted private HTTPS WebDAV, conditional no-overwrite, tenant isolation, public rejection and exact readback after lost acknowledgement.");
+
+// GitLab private project + push-capable existing branch; create-only POST;
+// exact file-path, encoding, content size and digest validate readback.
+const glProfile={id,kind:"gitlab_private_vault",accountRef:"https://git.example.com/",resourceRef:"123456"};
+const glCredentials={token:"synthetic-gitlab-token",branch:"archives"};
+const glAdmission={tenant,profileId:id,kind:"gitlab_private_vault",origin:"https://git.example.com",archive:glProfile.resourceRef};
+const glObjects=new Map();let glPosts=0,glCalls=0,glPublic=false,glPush=true,glLost=false,glTamper=false;
+const glFetch=async(url,init)=>{
+ glCalls++;const u=new URL(url);assert.equal(u.origin,glAdmission.origin);assert.equal(init.redirect,"error");assert.equal(init.headers["PRIVATE-TOKEN"],glCredentials.token);
+ const base="/api/v4/projects/123456";
+ if(u.pathname===base)return Response.json({id:123456,visibility:glPublic?"public":"private",archived:false,default_branch:"main"});
+ if(u.pathname===base+"/repository/branches/archives")return Response.json({name:"archives",can_push:glPush});
+ const file=decodeURIComponent(u.pathname.slice((base+"/repository/files/").length));assert.match(file,/^erp-v1\/fixture-a\/backup\//);
+ if(init.method==="POST"){
+  const body=JSON.parse(init.body);assert.equal(body.branch,"archives");assert.equal(body.encoding,"base64");
+  assert.equal(glObjects.has(file),false);glPosts++;glObjects.set(file,body.content);
+  if(glLost)throw Error("lost response");
+  return Response.json({file_path:file,branch:body.branch},{status:201});
+ }
+ assert.equal(u.searchParams.get("ref"),"archives");
+ const content=glObjects.get(file);if(content===undefined)return new Response(null,{status:404});
+ const raw=Buffer.from(content,"base64");
+ return Response.json({file_path:file,encoding:"base64",size:raw.length,content,content_sha256:glTamper?"0".repeat(64):await sha256(new Uint8Array(raw))});
+};
+const gl=await createNativeStorageAdapter(glProfile,glCredentials,tenant,glFetch,[glAdmission]);
+assert.equal((await gl.test()).write_verified,false);
+assert.equal((await gl.put(backup)).duplicate,false);
+assert.equal((await gl.put(backup)).duplicate,true);assert.equal(glPosts,1);
+assert.equal(await gl.get(backup),backup.wire);
+let beforeGl=glCalls;await assert.rejects(()=>gl.put({...backup,tenant:"fixture-b"}));assert.equal(glCalls,beforeGl);
+await assert.rejects(()=>createNativeStorageAdapter(glProfile,glCredentials,tenant,glFetch,[]));
+await assert.rejects(()=>createNativeStorageAdapter({...glProfile,resourceRef:"222222"},glCredentials,tenant,glFetch,[glAdmission]));
+glPublic=true;await assert.rejects(()=>gl.test());glPublic=false;
+glPush=false;await assert.rejects(()=>gl.test());glPush=true;
+glLost=true;assert.equal((await gl.put(secondDav)).duplicate,true);assert.equal(glPosts,2);
+glTamper=true;await assert.rejects(()=>gl.get(secondDav));glTamper=false;
+console.log("PASS admitted GitLab private project, create-only archive, branch permission, exact readback/tamper detection and no duplicate on lost response.");

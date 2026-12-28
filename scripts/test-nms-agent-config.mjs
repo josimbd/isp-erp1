@@ -11,15 +11,19 @@ const db = new DatabaseSync(":memory:");
 db.exec(`
   CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT);
   CREATE TABLE nms_agent_registrations(id INTEGER PRIMARY KEY,token_hash TEXT,is_active INTEGER);
-  CREATE TABLE network_devices(id INTEGER PRIMARY KEY,name TEXT,management_host TEXT,ip_address TEXT);
+  CREATE TABLE network_devices(id INTEGER PRIMARY KEY,name TEXT,management_host TEXT,ip_address TEXT,device_type TEXT,type TEXT,status TEXT,mikrotik_router_id INTEGER);
+  CREATE TABLE erp_mikrotik_routers(id INTEGER PRIMARY KEY,is_active INTEGER);
+  INSERT INTO erp_mikrotik_routers VALUES(10,1);
   CREATE TABLE nms_agent_device_map(agent_id INTEGER,device_id INTEGER);
   CREATE TABLE nms_device_settings(device_id INTEGER PRIMARY KEY,snmp_port INTEGER,snmp_version TEXT,
     snmp_credential_ciphertext TEXT,connection_mode TEXT,polling_enabled INTEGER);
-  INSERT INTO network_devices VALUES
+  INSERT INTO network_devices(id,name,management_host,ip_address) VALUES
     (1,'router one','192.0.2.1',NULL),(2,'switch two','192.0.2.2',NULL),
     (3,'other agent','192.0.2.3',NULL),(4,'paused device','192.0.2.4',NULL),
     (5,'direct transport','192.0.2.5',NULL),(6,'unconfigured secret','192.0.2.6',NULL),
     (7,'invalid host','not/a/host',NULL),(8,'invalid secret','192.0.2.8',NULL);
+  UPDATE network_devices SET device_type='router',mikrotik_router_id=10 WHERE id=1;
+  UPDATE network_devices SET device_type='switch',status='online' WHERE id=2;
   INSERT INTO nms_device_settings VALUES
     (1,161,'v2c','fixture-one','outbound_agent',1),(2,1161,'v3','fixture-two','outbound_agent',1),
     (3,161,'v2c','fixture-three','outbound_agent',1),(4,161,'v2c','fixture-four','outbound_agent',0),
@@ -78,6 +82,17 @@ assert.deepEqual(ids(body), [1, 2], "default policy preserves active assigned ou
 assert.equal(body.devices[1].port, 1161);
 assert.equal(body.devices[1].version, "v3");
 assert.deepEqual(ids(await (await request(tokenTwo)).json()), [3], "agent cannot receive another agent's inventory");
+db.exec("UPDATE erp_mikrotik_routers SET is_active=0 WHERE id=10");
+assert.deepEqual(ids(await (await request()).json()), [2], "inactive router credentials are never distributed");
+db.exec("UPDATE erp_mikrotik_routers SET is_active=1 WHERE id=10");
+for(const status of [" inactive ","ARCHIVED","disabled","retired"]){
+ db.prepare("UPDATE network_devices SET status=? WHERE id=2").run(status);
+ assert.deepEqual(ids(await (await request()).json()), [1], "inactive switch is excluded");
+}
+db.exec("UPDATE network_devices SET status='offline' WHERE id=2");
+assert.deepEqual(ids(await (await request()).json()), [1,2], "offline is not inactive: polling can recover");
+assert.equal(db.prepare("SELECT snmp_credential_ciphertext FROM nms_device_settings WHERE device_id=1").get().snmp_credential_ciphertext,"fixture-one");
+
 
 set(controlKey, JSON.stringify({ ...policy.collectorControlDefaults(), enabled: false }));
 decryptions.length = 0;

@@ -4,6 +4,8 @@ import path from "node:path";
 import {DatabaseSync} from "node:sqlite";
 import {runInNewContext} from "node:vm";
 import ts from "typescript";
+import * as rawExports from "../packages/portable-log-agent/forensics.mjs";
+import {randomUUID,randomBytes,createHash} from "node:crypto";
 const agent=readFileSync("packages/portable-log-agent/agent.mjs","utf8");
 const reserve=Function("fs","path","dir","cfg","extra",agent.slice(agent.indexOf("async function segments()"),agent.indexOf("let flushWork=null;"))+"return reserve(extra)");
 const MiB=1024*1024,now=Date.now();
@@ -25,14 +27,16 @@ d=volume(500*MiB);assert.ok(await d.go({...standard,days:548}));assert.deepEqual
 d=volume(500*MiB);assert.ok(await d.go({...standard,days:730}));assert.deepEqual(d.deleted,[d.oldest]);
 function moduleFrom(file,deps={}){
  const code=ts.transpileModule(readFileSync(file,"utf8"),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,exports={};
- runInNewContext(code,{exports,require:k=>deps[k],crypto,Request,Response,URL,TextEncoder,TextDecoder});return exports;
+ runInNewContext(code,{exports,require:k=>deps[k],crypto,Request,Response,URL,TextEncoder,TextDecoder,btoa,atob});return exports;
 }
 const policies=moduleFrom("app/lib/local-archive-policy.ts");
-const {logControlAction,logControlLoader}=moduleFrom("app/lib/tenant-log-control.server.ts",{"./local-archive-policy":policies,"./auth.server":{getStaffSession:async()=>({staffId:1,role:"admin"}),isSameOrigin:()=>true}});
-const sql=new DatabaseSync(":memory:");sql.exec("PRAGMA foreign_keys=ON;CREATE TABLE erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,after_json);");
-for(const p of ["2026-11-29-tenant-log-control.sql","2026-11-30_btrc_local_archive_policy.sql"])sql.exec(readFileSync("migrations/"+p,"utf8"));
+let staffId=1;
+const vault=moduleFrom("app/lib/payment-merchant-vault.server.ts");
+const {logControlAction,logControlLoader}=moduleFrom("app/lib/tenant-log-control.server.ts",{"../../packages/portable-log-agent/forensics.mjs":rawExports,"./payment-merchant-vault.server":vault,"./local-archive-policy":policies,"./auth.server":{getStaffSession:async()=>({staffId,role:"admin"}),isSameOrigin:()=>true}});
+const sql=new DatabaseSync(":memory:");sql.exec("PRAGMA foreign_keys=ON;CREATE TABLE erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,after_json); CREATE TABLE staff(id INTEGER PRIMARY KEY,role TEXT,is_active INT); INSERT INTO staff VALUES(1,'admin',1),(2,'admin',1); CREATE TABLE hrm_staff_account_controls(staff_id INT,login_enabled INT); CREATE TABLE enterprise_staff_scopes(staff_id INT); CREATE TABLE staff_branch_scopes(staff_id INT); CREATE TABLE staff_direct_pop_scopes(staff_id INT);");
+for(const p of ["2026-11-29-tenant-log-control.sql","2026-11-30_btrc_local_archive_policy.sql","2026-12-24-portable-forensic-jobs.sql"])sql.exec(readFileSync("migrations/"+p,"utf8"));
 const db={prepare(q){const stmt=sql.prepare(q);let args=[];return{bind(...v){args=v;return this},async first(){return stmt.get(...args)},async all(){return {results:stmt.all(...args)}},async run(){return {meta:stmt.run(...args)}}}},async batch(items){sql.exec("BEGIN");try{const results=[];for(const s of items)results.push(await s.run());sql.exec("COMMIT");return results}catch(e){sql.exec("ROLLBACK");throw e}}};
-const context={cloudflare:{env:{DB:db,PAYMENT_POLICY_MODE:"owner_standalone"}}};
+const context={cloudflare:{env:{DB:db,PAYMENT_POLICY_MODE:"owner_standalone",LOG_PAIRING_ROOT_KEY:randomBytes(32).toString("hex")}}};
 const get=async()=>await(await logControlLoader({context,request:new Request("https://erp.invalid/api/dnsb-collectors?suite=logs")})).json();
 const change=(op,data,token)=>logControlAction({context,request:new Request("https://erp.invalid/api/dnsb-collectors?op="+op,{method:"POST",headers:{"Content-Type":"application/json",...(token?{Authorization:"Bearer "+token}:{})},body:JSON.stringify(data)})});
 const initial=await get();assert.equal(initial.settings.retention_days,1095);assert.equal(initial.settings.disk_threshold_percent,90);
@@ -48,3 +52,49 @@ const current=(await get()).servers[0],custom={...current,retention_days:30,rete
 assert.equal((await change("configure",custom)).status,200);assert.equal((await change("configure",{...custom,retention_days:1})).status,409);
 assert.equal((await(await change("heartbeat",beat,token)).json()).archive_policy.retention_days,30);
 console.log("PASS retention presets, lifetime, thresholds, physical free-space checks, unchanged backup and active files, isolated configuration, stale revision and old-agent safeguards.");
+
+const node=randomUUID(),nodeToken=randomBytes(32).toString("hex"),nodeHash=createHash("sha256").update(nodeToken).digest("hex");
+sql.prepare("INSERT INTO tenant_log_servers(id,tenant_id,server_name,os_type,connection_mode,listen_bind_ip,syslog_port,query_api_port,pairing_tag_token_encrypted,pairing_token_digest,priority_role,max_storage_gb,retention_days,status,last_heartbeat_at) VALUES(?,'owner_standalone','Synthetic collector','ubuntu_linux','local_lan','127.0.0.1',5514,8000,'fixture',?,'backup',10,90,'online',datetime('now'))").run(node,nodeHash);
+const raw=JSON.stringify({source:"raw_syslog",truncated:false,rows:[{received_at:"2026-01-01T00:00:01Z",source_ip:"192.0.2.1",raw:"=SYNTHETIC PRIVATE MARKER"}]});
+const queue=await change("remote-request",{node,from:"2026-01-01T00:00:00Z",to:"2026-01-01T00:01:00Z",pppoe:"synthetic"});assert.equal(queue.status,201);
+const queued=await queue.json(),bad=await change("remote-poll",{node},randomBytes(32).toString("hex"));assert.equal(bad.status,401);
+const job=(await(await change("remote-poll",{node},nodeToken)).json()).job;assert.equal(job.id,queued.id);
+assert.equal((await(await change("remote-poll",{node},nodeToken)).json()).job,null);
+const accepted={node,id:job.id,lease:job.lease,result:raw,digest:createHash("sha256").update(raw).digest("hex")};
+assert.equal((await change("remote-complete",{...accepted,digest:"0".repeat(64)},nodeToken)).status,400);
+assert.equal((await change("remote-complete",{...accepted,lease:randomUUID()},nodeToken)).status,409);
+assert.equal((await change("remote-complete",accepted,nodeToken)).status,200);
+assert.equal((await change("remote-complete",accepted,nodeToken)).status,200);
+const atRest=sql.prepare("SELECT query_envelope,result_envelope FROM portable_forensic_jobs WHERE id=?").get(job.id);
+assert.ok(!JSON.stringify(atRest).includes("SYNTHETIC PRIVATE MARKER"));assert.ok(!JSON.stringify(atRest).includes("synthetic"));
+staffId=2;assert.equal((await change("remote-result",{id:job.id})).status,404);staffId=1;
+assert.equal((await(await change("remote-result",{id:job.id})).json()).result.rows[0].raw,"=SYNTHETIC PRIVATE MARKER");
+assert.match(await(await change("remote-result",{id:job.id,format:"csv"})).text(),/'=SYNTHETIC PRIVATE MARKER/);
+for(const name of ["enterprise_staff_scopes","staff_branch_scopes","staff_direct_pop_scopes"]){
+ sql.exec("INSERT INTO "+name+" VALUES(1)");
+ for(const format of ["pdf","csv",undefined])assert.equal((await change("remote-result",{id:job.id,format})).status,403);
+ sql.exec("DELETE FROM "+name);
+}
+assert.equal((await change("remote-result",{id:job.id,format:"txt"})).status,400);
+context.cloudflare.env.PAYMENT_POLICY_TENANT_ID="other";
+for(const format of ["csv","pdf"])assert.equal((await change("remote-result",{id:job.id,format})).status,403);
+delete context.cloudflare.env.PAYMENT_POLICY_TENANT_ID;
+const pdf=await change("remote-result",{id:job.id,format:"pdf"});assert.equal(pdf.headers.get("Content-Type"),"application/pdf");assert.ok((await pdf.text()).startsWith("%PDF-1.4"));
+sql.prepare("UPDATE portable_forensic_jobs SET expires_ms=0 WHERE id=?").run(job.id);assert.equal((await change("remote-result",{id:job.id})).status,404);
+assert.ok(!JSON.stringify(sql.prepare("SELECT * FROM erp_audit_logs").all()).includes("SYNTHETIC PRIVATE MARKER"));
+sql.prepare("INSERT INTO staff_direct_pop_scopes VALUES(1)").run();
+assert.equal((await change("remote-request",{node,from:"2026-01-01T00:00:00Z",to:"2026-01-01T00:01:00Z",ip:"192.0.2.1"})).status,403);
+sql.exec("DELETE FROM staff_direct_pop_scopes");
+const revoked=await(await change("remote-request",{node,from:"2026-01-01T00:00:00Z",to:"2026-01-01T00:01:00Z",ip:"192.0.2.1"})).json();
+sql.prepare("UPDATE staff SET is_active=0 WHERE id=1").run();
+assert.equal((await(await change("remote-poll",{node},nodeToken)).json()).job,null);
+assert.equal((await change("remote-result",{id:revoked.id})).status,403);
+sql.exec("UPDATE staff SET is_active=1 WHERE id=1; UPDATE portable_forensic_jobs SET expires_ms=0 WHERE status='pending'");
+const second=await(await change("remote-request",{node,from:"2026-01-01T00:00:00Z",to:"2026-01-01T00:01:00Z",ip:"192.0.2.1"})).json();
+const client=rawExports.remoteForensicClient({endpoint:"https://erp.invalid/api/dnsb-collectors?suite=logs",token:nodeToken,node,search:async q=>{assert.equal(q.ip,"192.0.2.1");return JSON.parse(raw);},fetcher:async(url,options)=>change(url.searchParams.get("op"),JSON.parse(options.body),nodeToken)});
+await client.poll();assert.equal((await(await change("remote-result",{id:second.id})).json()).status,"ready");
+sql.prepare("UPDATE tenant_log_servers SET pairing_token_digest=? WHERE id=?").run("0".repeat(64),node);
+assert.equal((await change("remote-result",{id:second.id})).status,404);assert.equal((await change("remote-poll",{node},nodeToken)).status,401);
+console.log("PASS isolated encrypted remote forensic queue, atomic lease, token/staff denial, digest, exact retry, PDF/CSV, expiry, agent poll and revocation");
+
+await import("./test-collector-dual-mode.mjs");

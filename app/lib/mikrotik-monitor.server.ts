@@ -79,7 +79,7 @@ export async function monitorPath(env:CascadeEnv,tenant:string,id:number,policy:
     if(typeof resource?.version!=="string"||typeof name!=="string")throw Error("Router identity and version were not confirmed.");
     return {mode:key,identity:name,version:resource.version,uptime:resource.uptime,cpu:number(resource["cpu-load"]),free:number(resource["free-memory"]),total:number(resource["total-memory"]),checkedAt:now(),startedAt};
   };
-  if(key==="api"||key==="api_ssl")return withNativeApi(env,id,get,{mode:key,tenantId:tenant,verifyIdentity:true});
+  if(key==="api"||key==="api_ssl"||key==="cf_direct")return withNativeApi(env,id,get,{mode:key,tenantId:tenant,verifyIdentity:true});
   const mode=(await modesFor(env.DB,id,tenant)).find(m=>m.enabled&&m.mode_key===key);
   if(!mode)throw Error("Endpoint not configured.");
   return withRest(env,router,mode,get,tenant,{verifyIdentity:true});
@@ -88,7 +88,7 @@ export async function monitorInPriorityOrder(env:CascadeEnv,tenant:string,id:num
   try{await routerTransportTenant(env,id,tenant)}catch{return null}
   const {guardedPoll}=await import("../../src/core/circuitBreaker");
   return guardedPoll(env.DB,tenant,id,async signal=>{
-  for(const key of orderedPaths(policy,["api","api_ssl","direct_rest","outbound_agent","snmp","tunnel_rest"])){
+  for(const key of orderedPaths(policy,["api","api_ssl","cf_direct","direct_rest","outbound_agent","snmp","tunnel_rest"])){
     signal.throwIfAborted();
     const startedAt=now();
     let observation:Measurement;

@@ -5,7 +5,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import vm from "node:vm";
-import { stripTypeScriptTypes } from "node:module";
+import { stripTypeScriptTypes,createRequire } from "node:module";
+const {fixtureCascade}=createRequire(import.meta.url)("./fixtures/cascade-route-fixture.cjs");
 const s = readFileSync("app/routes/daily-collection.tsx", "utf8");
 assert.match(s, /const initialCustomerId=Number\(url\.searchParams\.get\("customer_id"\)\)/);
 assert.match(s, /Number\.isSafeInteger\(initialCustomerId\)&&initialCustomerId>0/);
@@ -47,7 +48,7 @@ assert.ok(routeSlice,"Extract the actual Daily Collection loader without its TSX
 const directorySource=readFileSync("app/lib/payment-staff.server.ts","utf8").replaceAll("export ","");
 const code=stripTypeScriptTypes(scopeSource+"\n"+directorySource+"\n"+routeSlice.replace("export async function loader","async function loader"));
 const loader=vm.runInNewContext(code+"\nloader;",{Request,Response,URL,Intl,Date,console,
-  getStaffSession:async()=>staff,hasPermission:(session,permission)=>session.permissions.includes(permission)});
+  cascade:(env,actor)=>fixtureCascade(env,actor,actor.role==="admin"?[]:db.prepare("SELECT branch_id,pop_id FROM enterprise_staff_scopes WHERE staff_id=?").all(actor.staffId)),getStaffSession:async()=>staff,hasPermission:(session,permission)=>session.permissions.includes(permission)});
 const ledger=query=>loader({request:new Request('https://erp.test/billing/collections?'+query),context:{cloudflare:{env:{DB:{prepare:statement}}}}});
 
 // Run real scoped SQL against a historical paid invoice, a newer paid

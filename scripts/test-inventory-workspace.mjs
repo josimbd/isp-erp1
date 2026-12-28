@@ -36,9 +36,31 @@ let uiData;
 const fixtureRouter={...router,useActionData:()=>undefined,useLoaderData:()=>uiData,
  useFetcher:()=>({}),Form:({children,...props})=>React.createElement('form',props,children),
  Link:({to,children,...props})=>React.createElement('a',{...props,href:to},children)};
+const catalogView=load('app/routes/inventory-industry.tsx',{
+ 'react/jsx-runtime':jsxRuntime,'react':React,'react-router':{...fixtureRouter,useSearchParams:()=>[new URLSearchParams()]},
+ '../lib/use-ui-language':{useUiLanguage:()=>({language:'en',toggle:()=>{}})},'../lib/inventory-usage-policy.server':policyFixture,
+ '../lib/inventory-industry.server':{},'../lib/inventory-crm.server':{},'../lib/auth.server':auth,
+ '../lib/inventory-products.server':{},'../components/expired-portal.css':{}
+});
+const catalogMarkup=renderToStaticMarkup(React.createElement(catalogView.IndustryCatalogView,{
+ workspace:'/modules/inventory?tab=catalog',catalog:{selection:'ISP',options:[{code:'ISP',title:'ISP',product_count:2}],
+ preset:{title:'Networking',categories:['Router','ONU'],units:['piece'],warranties:[],products:[
+ {name:'Example router',category:'Router',key:'router-a',unit:'piece',image_path:'M4 4H50'},
+ {name:'Example access device',category:'ONU',key:'onu-a',unit:'piece'}]},products:null,branches:[],blank:false}
+}));
+assert.match(catalogMarkup,/<option>ONU<\/option>/);
+assert.match(catalogMarkup,/<option>Router<\/option>/);
+assert.match(catalogMarkup,/M4 4H50/);
+assert.match(catalogMarkup,/M12 18l24-9/);
+assert.doesNotMatch(catalogMarkup,/Enterprise Control &amp; Setup|Sync assigned industry/);
 let PurchaseView;
+const demo=load('app/components/InventorySerialDemo.tsx',{'react/jsx-runtime':jsxRuntime,'../lib/use-ui-language':{useUiLanguage:()=>({language:'bn'})}});
+const demoMarkup=renderToStaticMarkup(React.createElement(demo.InventorySerialDemo));
+assert.match(demoMarkup,/DEMO-ONU-001/);
+assert.match(demoMarkup,/ডেমো/);
+assert.doesNotMatch(demoMarkup,/<(?:form|input|button)\b/);
 const route=load('app/routes/jos-inventory.tsx',{...policyMocks,
- 'react/jsx-runtime':jsxRuntime,'react':React,'react-router':fixtureRouter,'../components/InventoryVendorsPanel':{},'../components/StudioTable':{StudioTable:({children})=>React.createElement('table',null,children)},'../components/UnifiedSearchBar':{UnifiedSearchBar:()=>null},'../lib/use-ui-language':{useUiLanguage:()=>({t:x=>x})},
+ 'react/jsx-runtime':jsxRuntime,'react':React,'react-router':fixtureRouter,'../components/InventoryVendorsPanel':{},'../components/InventorySerialDemo':demo,'../components/InventoryMenuIcon':load('app/components/InventoryMenuIcon.tsx',{'react/jsx-runtime':jsxRuntime}),'../components/StudioTable':{StudioTable:({children})=>React.createElement('table',null,children)},'../components/UnifiedSearchBar':{UnifiedSearchBar:()=>null},'../lib/use-ui-language':{useUiLanguage:()=>({t:x=>x})},
  '../lib/auth.server':auth,'../lib/inventory-workspace-scope.server':scope,
  '../lib/installation-identity.server':{installationTenant:async env=>env.tenant},
  '../lib/enterprise-inventory.server':{inventorySetupAccess:async env=>env.tenant,readInventorySetup:async()=>({})},
@@ -217,7 +239,11 @@ const stockAdapter={prepare:stockStatement,async batch(statements){
  catch(error){stockDb.exec('ROLLBACK');throw error;}
 }};
 const finance=load('app/lib/inventory-vendor-finance.server.ts',{});
-const realPos=load('app/routes/inventory-pos.tsx',{...policyMocks,'../lib/inventory-workspace-scope.server':{inventoryGlobalAccess:async()=>true},
+const posSales=load("app/lib/pos-sales.server.ts",{
+ "./auth.server":auth,"./inventory-workspace-scope.server":{inventoryGlobalAccess:async()=>true},
+ "./inventory-usage-policy.server":policyFixture,"./cascade.server":{cascade:async()=>({permission:()=>true,pathLevel:()=>3})}
+});
+const realPos=load('app/routes/inventory-pos.tsx',{...policyMocks,'../lib/pos-sales.server':posSales,'../lib/inventory-workspace-scope.server':{inventoryGlobalAccess:async()=>true},
  'react/jsx-runtime':jsxRuntime,'react':React,'react-router':{...fixtureRouter,redirect:location=>new Response(null,{status:302,headers:{Location:location}})},
  '../components/StudioTable':{},'../components/expired-portal.css':{},
  '../lib/auth.server':auth,'../lib/installation-identity.server':{installationTenant:async()=> 'a'},
@@ -297,6 +323,11 @@ await assert.rejects(route.action(args('?tab=catalog',{intent:'import-products'}
 flags.industryCatalog=true;
 const readyMarkup=stockMarkup(stockWithLedger);
 assert.match(readyMarkup,/name="vendor_id"/);
+assert.match(readyMarkup,/data-inventory-demo="display-only"/);
+flags.serialTracking=false;
+assert.doesNotMatch(stockMarkup(stockWithLedger),/DEMO-ONU-001/);
+flags.serialTracking=true;
+
 assert.match(readyMarkup,/>Vendor<\/option>/);
 assert.doesNotMatch(readyMarkup,/Saved vendor linking is unavailable/);
 console.log('Stock-In workspace rendering: explicit manual fallback without schema, active selector with schema passed');
@@ -320,3 +351,68 @@ const scopedPurchases=await realPos.loader(readStockArgs,'purchase');
 assert.deepEqual(scopedPurchases.docs.map(doc=>doc.ref),[linked,manual]);
 assert.ok((await realPos.loader(readStockArgs,'sale')).docs.every(doc=>doc.kind==='sale'));
 console.log('Recent receipt scope: older purchases remain visible after 52 newer sales; other tenants excluded');
+
+const history=(customer=29,tenant="a",branches="[2]")=>posSales.clientSales(stockAdapter,{tenant,branches},customer,null,null,1);
+assert.equal((await history()).rows[0].paid,null);
+stockDb.exec("CREATE TABLE enterprise_staff_scopes(staff_id INTEGER)");
+migrateStock("2026-12-28-pos-client-sales.sql");
+migrateStock("2026-12-28-pos-client-sales.sql");
+const submitSale=body=>realPos.action({...readStockArgs,request:new Request("https://erp.test/inventory/pos",{
+ method:"POST",headers:{Origin:"https://erp.test"},body:new URLSearchParams(body)})});
+const svc={kind:"sale",ref:crypto.randomUUID(),branch:"2",subscriber_id:"29",item:"service",service:"Installation",
+ qty:"1",price:"100",serial:"",mac:"",cash:"40",record_sale:"1"};
+await assert.rejects(submitSale(svc),{status:403});
+testActor.permissions.push("payments.create","payments.view");
+const beforeStock=stockDb.prepare("SELECT count(*) n FROM jos_inventory_stock_ledger").get().n;
+assert.equal((await submitSale(svc)).status,302);
+assert.equal((await submitSale(svc)).status,302);
+assert.equal(stockDb.prepare("SELECT count(*) n FROM jos_inventory_stock_ledger").get().n,beforeStock);
+const row=(await history()).rows[0];
+assert.equal(row.paid,4000);assert.equal(row.total,10000);assert.equal(row.outstanding,6000);
+assert.equal(row.unknown,1);assert.equal(row.services,10000);
+assert.equal((await history(30)).rows.length,0);
+assert.equal((await history(29,"b")).rows.length,0);
+assert.equal((await history(29,"a","[1]")).rows.length,0);
+const receive={intent:"sale-cash",ref:crypto.randomUUID(),cash:"60",document:String(row.id)};
+assert.equal((await submitSale(receive)).status,302);
+assert.equal((await submitSale(receive)).status,302);
+assert.equal((await submitSale({...receive,ref:crypto.randomUUID()})).init.status,409);
+assert.equal((await history()).rows[0].outstanding,0);
+assert.equal(stockDb.prepare("SELECT sum(net_minor) paid FROM accounting_vouchers WHERE reference LIKE 'POS-%'").get().paid,10000);
+assert.equal((await submitSale({...svc,ref:crypto.randomUUID(),cash:"0",subscriber_id:undefined}).catch(e=>e)).status,400);
+const walk={...svc,ref:crypto.randomUUID(),name:"Test subscriber",cash:"0"};delete walk.subscriber_id;
+assert.equal((await submitSale(walk)).status,302);
+assert.equal((await history()).rows.length,2);
+console.log("PASS client sales, legacy unknown payment, service-only stock isolation, cash balance, retry, walk-in and branch scope");
+const mixed=new URLSearchParams({...svc,ref:crypto.randomUUID(),cash:"0"});
+for(const [key,val] of Object.entries({item:"1",service:"",qty:"1",price:"20",serial:"LINK-ONU",mac:""}))mixed.append(key,val);
+assert.equal((await submitSale(mixed)).status,302);
+const mixedRow=(await history()).rows[0];
+assert.equal(mixedRow.goods,2000);
+assert.equal(mixedRow.services,10000);
+assert.equal(mixedRow.total,12000);
+assert.equal(mixedRow.paid,0);
+assert.equal(stockDb.prepare("SELECT count(*) n FROM jos_inventory_stock_ledger").get().n,beforeStock+1);
+mixed.set("ref",crypto.randomUUID());
+assert.ok((await submitSale(mixed)).error);
+assert.equal((await history()).rows.length,3);
+const preset=await realPos.loader({...readStockArgs,request:new Request("https://erp.test/inventory/pos?new=sale&subscriber=29")});
+assert.equal(preset.initialClient.id,29);
+const doc=await realPos.loader({...readStockArgs,request:new Request("https://erp.test/inventory/pos?invoice="+mixedRow.id)});
+assert.equal(doc.lines.length,2);assert.equal(doc.linkedClient.id,29);
+console.log("PASS mixed invoice stock rollback, preselected client and itemized receipt");
+const formHtml=renderToStaticMarkup(React.createElement(realPos.InventoryPosView,{d:preset,workspacePolicy:preset.workspacePolicy}));
+assert.match(formHtml,/New Sale/);
+assert.match(formHtml,/name="subscriber_id" value="29"/);
+assert.match(formHtml,/Service · no stock/);
+assert.match(formHtml,/Cash received/);
+assert.doesNotMatch(formHtml,/Stock purchase/);
+console.log("PASS sales form renders existing ISP selection, service picker and separate cash input");
+const salesMonth=stockDb.prepare("SELECT strftime('%Y-%m','now','+6 hours') m").get().m;
+const summary=(tenant,branches,products=true)=>posSales.currentSales(stockAdapter,{tenant,branches},salesMonth,products,true);
+assert.equal((await summary("a","[2]")).products,3000);
+assert.equal((await summary("a","[2]")).services,30000);
+assert.equal((await summary("a","[2]",false)).products,null);
+assert.equal((await summary("b","[2]")).services,0);
+assert.equal((await summary("a","[1]")).products,0);
+console.log("PASS masked monthly dashboard totals by line type, tenant and stock branch");

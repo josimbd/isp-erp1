@@ -1,3 +1,6 @@
+import {releaseTenantSql} from "./customer-release-fields";
+import {assignmentIds,staffAssignmentGuard,staffAssignmentFields,type StaffAssignment,type StaffAssignmentField} from "./customer-onboarding-options.server";
+import type {PermanentDiscount} from "./billing-discount";
 import {customerPackageQuote} from "./customer-package-price.server";
 import type {AppliedNetwork} from "./package-network";
 import {ipType,ipv4,type IpObservation} from "./ipam";
@@ -208,7 +211,7 @@ export async function getCustomersPaginated(
     ? "CASE WHEN lower(trim(COALESCE(c.billing_status,''))) = 'pending' THEN 0 ELSE 1 END, " + secondaryOrder
     : secondaryOrder;
   const { results } = await db.prepare(`
-    SELECT c.id, c.name, c.phone, c.email, c.address, ${includePhoto?"CASE WHEN length(trim(c.customer_photo_key))>0 THEN 1 ELSE 0 END AS has_profile_photo,":""} c.present_address, c.permanent_address,
+    SELECT c.id, c.name, c.phone, c.email, c.address, ${includePhoto?"CASE WHEN substr(c.customer_photo_key,1,10)='customers/' AND length(c.customer_photo_key)>10 THEN 1 ELSE 0 END AS has_profile_photo,":""} c.present_address, c.permanent_address,
       c.package_id,c.status,c.billing_status,c.client_type,c.client_profile,c.mikrotik_profile,c.connection_type,
       c.device_serial,c.monthly_bill,c.balance,c.connection_date,c.expire_date,c.client_code,c.username,c.server_name,
       c.is_vip,c.created_at,c.updated_at,p.name AS package_name,p.speed_mbps,
@@ -226,7 +229,7 @@ export async function getCustomersPaginated(
 }
 
 /** Insert a customer from an allowlist of profile fields. Use the active package price unless the caller supplies a validated, authorized monthly charge. */
-export async function createCustomer(db: D1Database, input: Record<string, unknown>, encryptionKey?: string, nidEncryptionKey?: string, monthlyBillOverride?:number, customValues?:Record<string,string>, layoutRevision?:number, extensions:D1PreparedStatement[] = [], binding?:AppliedNetwork, nameBn = "", metadata:D1PreparedStatement[] = []) {
+export async function createCustomer(db: D1Database, input: Record<string, unknown>, encryptionKey?: string, nidEncryptionKey?: string, monthlyBillOverride?:number, customValues?:Record<string,string>, layoutRevision?:number, extensions:D1PreparedStatement[] = [], binding?:AppliedNetwork, nameBn = "", metadata:D1PreparedStatement[] = [], receipt?:D1PreparedStatement, permanent?:{rule:PermanentDiscount;tenant:string},staffIdentity?:{actor:StaffSession;fields:Partial<Record<StaffAssignmentField,StaffAssignment>>}) {
   const name = typeof input.name === "string" ? input.name.trim().slice(0, 150) : "";
   const phone = typeof input.phone === "string" ? input.phone.trim().slice(0, 30) : "";
   const email = typeof input.email === "string" ? input.email.trim().slice(0, 254) : null;
@@ -306,14 +309,16 @@ export async function createCustomer(db: D1Database, input: Record<string, unkno
     value("assigned_to",150),value("affiliate_id",60),encryptedSecret,value("customer_photo_key",500),value("nid_photo_key",500),value("registration_form_photo_key",500)
   ];
   if(binding){columns.push("mikrotik_router_id");values.push(binding.mikrotik_router_id);}
-  const duplicate = await db.prepare(`
-    SELECT id, client_code, username FROM customers
-    WHERE lower(trim(client_code)) = lower(trim(?))
+  const activateAfterExtension=Boolean(permanent&&String(values[columns.indexOf("billing_status")]).toLowerCase()==="active");
+  if(activateAfterExtension)values[columns.indexOf("billing_status")]="pending";
+  const identifierPredicate = `lower(trim(client_code)) = lower(trim(?))
        OR (? IS NOT NULL AND lower(trim(username)) = lower(trim(?)))
        OR (? IS NOT NULL AND lower(trim(username)) = lower(trim(?)))
-       OR (? IS NOT NULL AND lower(trim(client_code)) = lower(trim(?)))
-    LIMIT 1
-  `).bind(clientCode, pppoeUsername, pppoeUsername, clientCode, clientCode, pppoeUsername, pppoeUsername).first<{ id: number; client_code: string; username: string }>();
+       OR (? IS NOT NULL AND lower(trim(client_code)) = lower(trim(?)))`;
+  const identifierArgs=[clientCode,pppoeUsername,pppoeUsername,clientCode,clientCode,pppoeUsername,pppoeUsername];
+  const findDuplicate=()=>db.prepare("SELECT id,client_code,username FROM customers WHERE "+identifierPredicate+" LIMIT 1")
+    .bind(...identifierArgs).first<{id:number;client_code:string;username:string}>();
+  const duplicate=await findDuplicate();
   if (duplicate) {
     const existingCode = String(duplicate.client_code || "").trim().toLowerCase();
     const existingUsername = String(duplicate.username || "").trim().toLowerCase();
@@ -334,15 +339,32 @@ export async function createCustomer(db: D1Database, input: Record<string, unkno
       SELECT CAST(last_insert_rowid() AS TEXT),?,? WHERE changes()=1`).bind(binding.pppoe_server,binding.ip_pool);
     extensions=[profile,...extensions];
   }
-  const placeholders = columns.map(() => "?").join(", ");
+  const valueSlots=columns.map(()=>"?");
+  const extensionColumns=["customer_id","tenant_id"],extensionSlots=["last_insert_rowid()",releaseTenantSql],extensionArgs:(string|number|null)[]=[];
+  if(permanent){extensionColumns.push("discount_type","discount_value","discount_note","vat_enabled");extensionSlots.push("?","?","?","?");extensionArgs.push(permanent.rule.discount_type,permanent.rule.discount_value,permanent.rule.discount_note,permanent.rule.vat_enabled);}
+  if(staffIdentity)for(const field of staffAssignmentFields){
+    const assignment=staffIdentity.fields[field];
+    if(!assignment)continue;
+    const guard=staffAssignmentGuard(staffIdentity.actor,assignment);
+    extensionColumns.push(field+"_staff_ids");
+    extensionSlots.push(`CASE WHEN ${guard.sql} THEN ? ELSE json('invalid staff assignment') END`);
+    extensionArgs.push(...guard.args,assignmentIds(assignment));
+  }
+  const placeholders=valueSlots.join(", ");
+  // Race-safe across concurrent D1 Workers. A preliminary SELECT is useful
+  // for field feedback but must not be the only unique identifier check.
   const fromValues = layoutRevision === undefined
-    ? `VALUES (${placeholders})`
-    : `SELECT ${placeholders} FROM customer_entry_layout WHERE id=1 AND revision=?`;
-  const insert = db.prepare(`INSERT INTO customers (${columns.join(", ")}) ${fromValues}`);
-  const statement=insert.bind(...(layoutRevision === undefined ? values : [...values, layoutRevision]));
-  const extraWrites=[...metadata,...(banglaEntry?[banglaEntry,...extensions]:extensions)];
+    ? `SELECT ${placeholders} WHERE NOT EXISTS(SELECT 1 FROM customers WHERE ${identifierPredicate})`
+    : `SELECT ${placeholders} FROM customer_entry_layout WHERE id=1 AND revision=? AND NOT EXISTS(SELECT 1 FROM customers WHERE ${identifierPredicate})`;
+  const insert = db.prepare(`INSERT INTO customers (${columns.join(", ")}) ${fromValues}${permanent?" AND EXISTS(SELECT 1 FROM reseller_wallet_installation WHERE singleton=1 AND tenant_id=?)":""}`);
+  const statement=insert.bind(...values,...(layoutRevision===undefined?[]:[layoutRevision]),...identifierArgs,...(permanent?[permanent.tenant]:[]));
+  // The extension preserves the customer's rowid; activate only after the rule is present in the same transaction.
+  const extraFields=extensionColumns.length>2?[db.prepare(`INSERT INTO customer_release_fields(${extensionColumns.join(",")}) SELECT ${extensionSlots.join(",")} WHERE changes()=1`).bind(...extensionArgs)]:[];
+  const activate=activateAfterExtension?[db.prepare("UPDATE customers SET billing_status='active' WHERE id=last_insert_rowid() AND changes()=1")]:[];
+  const extraWrites=[...extraFields,...activate,...(receipt?[receipt]:[]),...metadata,...(banglaEntry?[banglaEntry,...extensions]:extensions)];
   const result=extraWrites.length?(await db.batch([statement,...extraWrites]))[0]:await statement.run();
-  if (layoutRevision !== undefined && !result.meta.changes) {
+  if (!result.meta.changes) {
+    if(await findDuplicate())throw new CustomerFieldError("client_code","Customer Code or PPPoE Username already exists.");
     throw new CustomerFieldError("", "The form settings changed. Review the updated fields and save again.");
   }
   const customerId = Number(result.meta?.last_row_id || 0);

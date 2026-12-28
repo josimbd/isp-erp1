@@ -1,3 +1,8 @@
+import {presetOptions,savePresets} from "../lib/onboarding-settings.server";
+import {syncNext} from "../lib/onboarding-sync.server";
+import {PresetSettings,BillingPolicy,ExpirationPolicy} from "../components/ClientPresetSettings";
+import {readBillingSchedule} from "../lib/billing-schedule.server";
+import {billPreferences} from "../lib/billing-portal.server";
 import {Form,useActionData,useLoaderData,type LoaderFunctionArgs,type ActionFunctionArgs} from "react-router";
 import {getStaffSession,hasPermission,isSameOrigin,readActiveRoles,type AuthEnv} from "../lib/auth.server";
 import {defaultGraceRules} from "../lib/customer-grace";
@@ -26,8 +31,12 @@ async function manager({context,request}:LoaderFunctionArgs|ActionFunctionArgs){
   return {db:env.DB,env,actor,owner};
 }
 export async function loader(input:LoaderFunctionArgs){
-  const {db,env,owner}=await manager(input);
-  const rows=await db.prepare("SELECT key,value FROM settings WHERE key IN ('auto_off_grace_days','suspend_grace_days')").all<{key:string;value:string}>();
+  const {db,env,owner,actor}=await manager(input);
+  const wide=owner&&!await db.prepare("SELECT 1 FROM staff_branch_scopes WHERE staff_id=? LIMIT 1").bind(actor.staffId).first();
+  const presets=wide?await presetOptions(env,actor):null;
+  const schedule=wide&&hasPermission(actor,"billing.view")&&hasPermission(actor,"billing.create_invoice")?await readBillingSchedule(db).catch(()=>null):null;
+  const canRestrict=wide&&hasPermission(actor,"payments.settlement.settings")&&(actor.role==="super_admin"||hasPermission(actor,"payment.configure"));
+  const rows=await db.prepare("SELECT key,value FROM settings WHERE key IN ('auto_off_grace_days','suspend_grace_days','auto_off_enabled','auto_off_time_dhaka')").all<{key:string;value:string}>();
   let subjects:{key:string;name:string}[]=[],limits:Limit[]=[];
   if(owner){
     const tenant=await installationTenant(env);
@@ -38,11 +47,18 @@ export async function loader(input:LoaderFunctionArgs){
       db.prepare("SELECT * FROM staff_grace_limits WHERE tenant_id=?").bind(tenant).all<Limit>()]);
     subjects=people.results;limits=rows.results;
   }
-  return {values:Object.fromEntries(rows.results.map(r=>[r.key,r.value])) as Record<string,string>,owner,subjects,limits};
+  const values=Object.fromEntries(rows.results.map(r=>[r.key,r.value])) as Record<string,string>;
+  const prefs=canRestrict?await billPreferences(env):null;
+  const profiles=prefs?(await db.prepare("SELECT r.id,r.name,p.profile_name,p.remote_address FROM mikrotik_ppp_profiles p JOIN erp_mikrotik_routers r ON r.id=p.router_id WHERE r.is_active=1 AND length(trim(p.remote_address)) BETWEEN 1 AND 128 ORDER BY r.name,p.profile_name").all<{id:number;name:string;profile_name:string;remote_address:string}>()).results.filter(p=>!/^([\d.:/,\-]+)$|[\x00-\x1f]/.test(p.remote_address)):[];
+  const saved=prefs?(await db.prepare("SELECT router_id,profile_name,pool_name,radius_enabled,hotspot_enabled FROM billing_expired_access WHERE tenant_id=?").bind(prefs.tenant).all<{router_id:number;profile_name:string;pool_name:string;radius_enabled:number;hotspot_enabled:number}>()).results:[];
+  const expiry=wide?{automatic:values.auto_off_enabled==="true",time:values.auto_off_time_dhaka||"00:05",grace:Number(values.auto_off_grace_days??7),redirect:!!prefs?.redirect,restrict:canRestrict,profiles,saved}:null;
+  return {presets,expiry,schedule,values,owner,subjects,limits};
 }
 export async function action(input:ActionFunctionArgs){
   if(input.request.method!=="POST"||!isSameOrigin(input.request))throw new Response("Invalid request",{status:403});
   const {db,actor,env,owner}=await manager(input), form=await input.request.formData(), rule=String(form.get("rule")||""), value=String(form.get("days")??""), previous=String(form.get("previous")??"");
+  if(form.get("intent")==="presets")return savePresets(env,actor,form);
+  if(form.get("intent")==="sync-comments")return syncNext(env,actor,input.request,form);
   if(form.get("intent")==="limits"){
     if(!owner)throw new Response("Installation owner required",{status:403});
     await ensureGraceLimits(db);
@@ -90,8 +106,12 @@ function LimitEditor({subjects,limits}:{subjects:{key:string;name:string}[];limi
    </Form></section>;
 }
 export default function BillingGraceSettings(){
-  const {values,owner,subjects,limits}=useLoaderData<typeof loader>(),result=useActionData<{error:string}>(),{t}=useUiLanguage();
-  return <main className="subscription-settings"><h1>{t("Default grace period")}</h1>
+  const {presets,schedule,expiry,values,owner,subjects,limits}=useLoaderData<typeof loader>(),result=useActionData<{error:string}>(),{t}=useUiLanguage();
+  return <main className="subscription-settings"><h1>{t("Billing & Client Form Presets")}</h1>
+    {presets&&<PresetSettings key={presets.p.revision} data={presets}/>}
+    {schedule&&<BillingPolicy key={JSON.stringify(schedule)} data={schedule}/>}
+    {expiry&&<ExpirationPolicy data={expiry}/>}
+    <h2>{t("Default grace period")}</h2>
     {Object.entries(defaultGraceRules).map(([rule,label])=><Form method="post" key={rule+values[rule]}>
       <input type="hidden" name="rule" value={rule}/><input type="hidden" name="previous" value={values[rule]||""}/>
       <label>{t(label)} · {t("Days")}<input type="number" name="days" min={0} max={90} step={1} required defaultValue={values[rule]??7}/></label>

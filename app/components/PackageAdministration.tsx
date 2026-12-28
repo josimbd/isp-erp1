@@ -1,22 +1,42 @@
-import {Form} from "react-router";
+import {Form,useSearchParams} from "react-router";
+import {StudioTable} from "./StudioTable";
+import {useUiLanguage} from "../lib/use-ui-language";
 import {useState} from "react";
 import type {packageAdministration} from "../lib/package-tariff.server";
 import {networkFieldNames,protocolNames} from "../lib/package-network";
 type Data=NonNullable<Awaited<ReturnType<typeof packageAdministration>>>;
-export function PackageAdministration({data,packages,tariffOnly=false}:{tariffOnly?:boolean;data:Data;packages:{operational_id:number;name:string;price:number}[]}){
- const [pkg,setPkg]=useState(String(packages[0]?.operational_id??"")), [scope,setScope]=useState("global");
+type Plan={operational_id:number;name:string;price:number;duration_days?:number;server_name?:string|null;profile_name?:string|null};
+export function PackageAdministration({data,packages,tariffOnly=false}:{tariffOnly?:boolean;data:Data;packages:Plan[]}){
+ const {t}=useUiLanguage();
+ const [params]=useSearchParams();
+ const requestedScope=params.get("scope")??"global";
+ const validScope=requestedScope==="global"||data.pops.some(p=>"pop:"+p.id===requestedScope)||data.branches.some(b=>"branch:"+b.id===requestedScope);
+ const [pkg,setPkg]=useState(String(packages[0]?.operational_id??"")), [scope,setScope]=useState(tariffOnly&&validScope?requestedScope:"global");
+ const [query,setQuery]=useState(""),[page,setPage]=useState(1),[size,setSize]=useState(100);
+ const scopeName=(key:string)=>key==="global"?t("Global default"):key.startsWith("pop:")?(data.pops.find(p=>"pop:"+p.id===key)?.name):data.branches.find(b=>"branch:"+b.id===key)?.name;
+ const planIndex=new Map(packages.map(p=>[p.operational_id,p]));
+ const list=data.rates.filter(r=>planIndex.has(r.package_id)&&Boolean(scopeName(r.scope))).filter(r=>{
+  const plan=planIndex.get(r.package_id)!;
+  return [plan.name,scopeName(r.scope),plan.server_name,plan.profile_name].some(v=>String(v??"").toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
+ });
+ const pages=Math.max(1,Math.ceil(list.length/size)),visiblePage=Math.min(page,pages);
+ const edit=(id:number,key:string)=>{setPkg(String(id));setScope(key);document.getElementById("pop-tariff-editor")?.scrollIntoView({block:"nearest"});};
+ const amount=(n:number|undefined)=>n===undefined?"—":(n/100).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
  const global=data.rates.find(r=>String(r.package_id)===pkg&&r.scope==="global");
  const custom=data.rates.find(r=>String(r.package_id)===pkg&&r.scope===scope);
  const overrides=data.rates.filter(r=>String(r.package_id)===pkg&&r.scope!=="global"&&!r.use_global).length;
  const rate=custom&&!custom.use_global?custom:global;
  return <section className="package-admin" data-erp-style="package-administration"><h2>{tariffOnly?"Package tariff matrix":"Client network settings & package tariffs"}</h2>
+ {tariffOnly&&data.tariffsReady&&<section data-erp-style="pop-tariff-directory" className="pop-tariff-directory"><style>{`.pop-tariff-directory{min-width:0;margin:16px 0 24px}.pop-tariff-toolbar{display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin:12px 0}.pop-tariff-toolbar h3{margin:0 auto 0 0}.pop-tariff-toolbar label{display:flex;align-items:center;gap:6px;flex-wrap:wrap}.pop-tariff-table{max-width:100%;overflow:auto}.pop-tariff-table table{min-width:900px;width:100%}.pop-tariff-table td,.pop-tariff-table th{padding:10px;text-align:left}.pop-tariff-table td button{white-space:nowrap}`}</style><div className="pop-tariff-toolbar"><h3>{t("Saved tariff rates")}</h3><label>{t("Search")} <input value={query} onChange={e=>{setQuery(e.target.value);setPage(1);}}/></label><label>{t("Rows per page")} <select value={size} onChange={e=>{setSize(Number(e.target.value));setPage(1);}}>{[10,25,50,100,250].map(n=><option key={n}>{n}</option>)}</select></label><button type="button" onClick={()=>document.getElementById("pop-tariff-editor")?.scrollIntoView({block:"nearest"})}>{t("Configure tariff")}</button></div>
+ <div className="pop-tariff-table"><StudioTable tableId="pop-tariff-rates"><thead><tr>{["Package","Assigned scope","Server","Profile","Validity days","Main ISP monthly bill","Reseller buy rate","Reseller sell price","Source","Action"].map(label=><th scope="col" key={label}>{t(label)}</th>)}</tr></thead><tbody>{list.slice((visiblePage-1)*size,visiblePage*size).map(r=>{const plan=planIndex.get(r.package_id)!,inherited=r.use_global===1,active=inherited?data.rates.find(g=>g.package_id===r.package_id&&g.scope==="global"):r;return <tr key={r.package_id+":"+r.scope}><td>{plan.name}</td><td>{scopeName(r.scope)}</td><td>{plan.server_name||"—"}</td><td>{plan.profile_name||"—"}</td><td>{plan.duration_days??"—"}</td><td>{amount(active?.monthly_minor)}</td><td>{amount(active?.buy_minor)}</td><td>{amount(active?.sell_minor)}</td><td>{t(inherited?"Global default":"Saved rate")}</td><td><button type="button" onClick={()=>edit(r.package_id,r.scope)}>{t("Edit")}</button></td></tr>;})}</tbody></StudioTable></div>
+ {!list.length&&<p role="status">{t("No matching records")}</p>}<div className="pop-tariff-toolbar"><button type="button" disabled={visiblePage<=1} onClick={()=>setPage(visiblePage-1)}>{t("Previous")}</button><span>{visiblePage} / {pages}</span><button type="button" disabled={visiblePage>=pages} onClick={()=>setPage(visiblePage+1)}>{t("Next")}</button></div></section>}
  {!tariffOnly&&
  <Form method="post"><fieldset><legend>Client form mode</legend><select name="mode" defaultValue={data.policy?.mode??"selectable"}><option value="selectable">Option 1 · Form Selectable</option><option value="package">Option 2 · Package Auto-Bind</option></select>
  <p>Enabled protocols</p>{Object.entries(protocolNames).map(([id,name])=><label key={id}><input type="checkbox" name="protocols" value={id} defaultChecked={data.policy?data.policy.protocols.some(x=>x===id):true}/>{name} </label>)}
  <p>Show in selectable mode</p>{Object.entries(networkFieldNames).map(([id,name])=><label key={id}><input type="checkbox" name="fields" value={id} defaultChecked={data.policy?data.policy.fields.some(x=>x===id):true}/>{name} </label>)}
  <label><input type="checkbox" name="require_connected" defaultChecked={data.policy?.requireConnected===true}/> Require Connected Router / সংযুক্ত রাউটার আবশ্যক</label>
  <button name="intent" value="network-policy">Save network policy</button></fieldset></Form>}
- {data.tariffsReady?<><Form method="post"><fieldset><legend>Global default rate & custom override · BDT</legend><label>Package <select name="package_id" value={pkg} onChange={e=>setPkg(e.target.value)}>{packages.map(p=><option key={p.operational_id} value={p.operational_id}>{p.name}</option>)}</select></label>
+ {data.tariffsReady?<><Form method="post" id={tariffOnly?"pop-tariff-editor":undefined}><fieldset><legend>Global default rate & custom override · BDT</legend><label>Package <select name="package_id" value={pkg} onChange={e=>setPkg(e.target.value)}>{packages.map(p=><option key={p.operational_id} value={p.operational_id}>{p.name}</option>)}</select></label>
  <label> Applies to <select name="scope" value={scope} onChange={e=>setScope(e.target.value)}><option value="global">Global default</option>{data.branches.map(b=><option key={b.id} value={"branch:"+b.id}>Branch · {b.name}</option>)}{data.pops.map(p=><option key={p.id} value={"pop:"+p.id}>POP · {p.name}</option>)}</select></label>
  <div key={[pkg,scope,rate?.monthly_minor,rate?.buy_minor,rate?.sell_minor].join("/")}>{(["monthly","buy","sell"] as const).map((field,i)=><label key={field}>{["Main ISP monthly bill","Reseller buy rate","Reseller sell price"][i]} <input name={field} type="number" required min="0" step=".01" defaultValue={rate?rate[(field+"_minor") as "monthly_minor"|"buy_minor"|"sell_minor"]/100:field==="buy"?"":packages.find(p=>String(p.operational_id)===pkg)?.price}/></label>)}</div>
  <button name="intent" value="tariff-save">Save rate</button>{scope!=="global"&&<button formNoValidate name="intent" value="tariff-reset">Reset to global default</button>}</fieldset></Form>

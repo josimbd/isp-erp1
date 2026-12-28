@@ -1,9 +1,11 @@
+import {displayBdt} from "../lib/display-format";
 import type {LoaderFunctionArgs} from "react-router";
 import {useLoaderData} from "react-router";
 import {useUiLanguage} from "../lib/use-ui-language";
 import {getStaffSession,hasPermission,type AuthEnv,type StaffSession} from "../lib/auth.server";
+import {hrmFinanceScope} from "../lib/hrm-finance-scope.server";
 const admin=(s:StaffSession)=>s.role==="admin"||s.role==="super_admin";
-const money=(v:unknown)=>"৳"+Number(v||0).toLocaleString("en-BD",{minimumFractionDigits:2,maximumFractionDigits:2});
+const money=(v:unknown)=>displayBdt(v||0, {minimumFractionDigits:2,maximumFractionDigits:2});
 export async function loader({request,context,params}:LoaderFunctionArgs){
  const env=context.cloudflare.env as AuthEnv,s=await getStaffSession(env,request);
  if(!s)throw new Response("Authentication required",{status:401});
@@ -17,8 +19,9 @@ export async function loader({request,context,params}:LoaderFunctionArgs){
  const selfAllowed=own&&(admin(s)||hasPermission(s,"hrm.payroll.payslip.self"));
  const reviewer=admin(s)||hasPermission(s,"hrm.payroll.view");
  if(!selfAllowed&&!reviewer)throw new Response("Payslip permission denied",{status:403});
- if(!own&&!admin(s)){
-  const scoped=await env.DB.prepare("SELECT 1 FROM staff_branch_scopes v JOIN staff_branch_scopes m ON v.branch_id=m.branch_id AND (v.pop_id IS NULL OR v.pop_id=m.pop_id) WHERE v.staff_id=? AND m.staff_id=? LIMIT 1").bind(s.staffId,row.staff_id).first();
+ if(!own){
+  const scope=hrmFinanceScope(s,"p.staff_id");
+  const scoped=await env.DB.prepare("SELECT 1 FROM payroll p WHERE p.id=? AND "+scope.sql).bind(id,...scope.args).first();
   if(!scoped)throw new Response("Payslip outside permitted Branch/POP scope",{status:403});
  }
  if(own&&!reviewer&&!["approved","paid"].includes(row.status))throw new Response("Payslip is available to staff after approval",{status:403});

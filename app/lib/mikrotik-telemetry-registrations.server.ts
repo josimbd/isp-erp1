@@ -12,12 +12,12 @@ export type TelemetryRegistration = {
 export async function listTelemetryRegistrations(db: D1Database, role: string, standaloneOnly = false): Promise<TelemetryRegistration[]> {
   // A standalone registration has no Branch/POP owner. Only administrators see it.
   if (role !== "admin" && role !== "super_admin") return [];
-  const { results } = await db.prepare(`SELECT r.id,r.name,r.is_active,r.mikrotik_router_id,
+  const { results } = await db.prepare(`SELECT r.id,r.name,CASE WHEN r.is_active=1 AND (r.mikrotik_router_id IS NULL OR m.is_active=1) THEN 1 ELSE 0 END AS is_active,r.mikrotik_router_id,
     COALESCE(c.last_seen_at,r.last_seen_at) AS last_seen_at,
-    CASE WHEN COALESCE(c.last_seen_at,r.last_seen_at)>=datetime('now','-120 seconds') THEN 1 ELSE 0 END AS telemetry_online
-    FROM network_ingest_routers r LEFT JOIN network_ingest_credentials c ON c.router_id=r.id
+    CASE WHEN r.is_active=1 AND (r.mikrotik_router_id IS NULL OR m.is_active=1) AND COALESCE(c.last_seen_at,r.last_seen_at)>=datetime('now','-120 seconds') THEN 1 ELSE 0 END AS telemetry_online
+    FROM network_ingest_routers r LEFT JOIN network_ingest_credentials c ON c.router_id=r.id LEFT JOIN erp_mikrotik_routers m ON m.id=r.mikrotik_router_id
     ${standaloneOnly ? "WHERE r.mikrotik_router_id IS NULL" : ""}
-    ORDER BY r.is_active DESC,r.name,r.id`).all<TelemetryRegistration>();
+    ORDER BY is_active DESC,r.name,r.id`).all<TelemetryRegistration>();
   return results;
 }
 

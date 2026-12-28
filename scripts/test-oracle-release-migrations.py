@@ -23,14 +23,26 @@ class Database:
     def __init__(self):
         self.cx = sqlite3.connect(":memory:")
         self.cx.execute("PRAGMA foreign_keys=ON")
-        for name in ("staff", "pops", "customers", "invoices", "payments", "branches", "erp_mikrotik_routers",
+        for name in ("staff", "pops", "payments", "branches", "erp_mikrotik_routers",
                      "mikrotik_agent_commands", "network_devices", "nms_splitters", "nms_olt_onus", "payment_merchant_accounts"):
             self.cx.execute(f"CREATE TABLE {name}(id INTEGER PRIMARY KEY)")
         for name in ("network_router_ping_samples", "network_traffic_samples", "network_router_link_events", "network_accounting_events"):
             self.cx.execute(f"CREATE TABLE {name}(router_id INTEGER, received_at TEXT)")
         self.cx.execute("CREATE TABLE hrm_staff_account_controls(staff_id INTEGER PRIMARY KEY)")
-        self.cx.execute("ALTER TABLE customers ADD COLUMN district TEXT")
-        self.cx.execute("ALTER TABLE customers ADD COLUMN upazila TEXT")
+        self.cx.executescript("""
+            CREATE TABLE customers(id INTEGER PRIMARY KEY,district TEXT,upazila TEXT,package_id,monthly_bill,billing_day,archived_at,status,billing_status,client_type,billing_start_month,connection_date,phone,email);
+            CREATE TABLE invoices(id INTEGER PRIMARY KEY,invoice_number,customer_id,package_id,amount,status,issue_date,due_date,notes,billing_period,billing_run_id);
+            CREATE TABLE monthly_billing_settings(id INTEGER PRIMARY KEY,enabled,generation_mode,fixed_billing_day,invoice_due_day,notify_sms,notify_email);
+            INSERT INTO monthly_billing_settings VALUES(1,1,'client_billing_date',1,5,0,0);
+            CREATE TABLE inventory_pos_documents(id INTEGER PRIMARY KEY,tenant_id,kind);
+            CREATE TABLE accounting_vouchers(id INTEGER PRIMARY KEY);
+            CREATE TABLE accounting_journal_corrections(id INTEGER PRIMARY KEY,original_voucher_id,replacement_voucher_id);
+            CREATE TABLE accounting_journal_documents(id INTEGER PRIMARY KEY,tenant_id,posted_on,reference,actor_id,net_minor,vat_minor,sd_minor,posting_sign,reversed_by_reference,kind);
+            CREATE TABLE inventory_pos_lines(document_id,line_minor);
+            CREATE TABLE settings(key TEXT PRIMARY KEY,value);
+            CREATE TABLE invoice_generation_runs(id INTEGER PRIMARY KEY,run_id,billing_period,due_date,initiated_by_name,initiated_by_email,source,invoice_count,total_amount,sms_requested,email_requested);
+            CREATE TABLE invoice_notification_queue(id INTEGER PRIMARY KEY,invoice_id,channel);
+        """)
         self.cx.execute("CREATE TABLE packages(id INTEGER PRIMARY KEY)")
         self.cx.execute("CREATE TABLE config_options(id INTEGER PRIMARY KEY,category TEXT,name TEXT,code TEXT,description TEXT,status TEXT)")
         self.cx.execute("CREATE TABLE d1_migrations(id INTEGER PRIMARY KEY, name TEXT UNIQUE)")
@@ -208,11 +220,28 @@ class MigrationTest(unittest.TestCase):
         self.assertEqual(self.db.execute("SELECT * FROM customers").fetchall(),before)
         self.assertEqual(self.db.execute("SELECT count(*) FROM bkash_v2_erp_test_control").fetchone(),(0,))
         self.assertEqual(self.db.execute("SELECT count(*) FROM sqlite_schema WHERE name='bkash_v2_stage_control'").fetchone(),(0,))
-        self.assertEqual(release.planner.RELEASE[-4:],(*release.planner.BKASH_V2,release.planner.PAYMENT_SUITE,"2026-12-22-worker-reliability.sql"))
+        self.assertEqual(release.planner.RELEASE[-8:],(*release.planner.BKASH_V2,release.planner.PAYMENT_SUITE,"2026-12-22-worker-reliability.sql","2026-12-22-sms-logs.sql","2026-12-24-portable-forensic-jobs.sql","2026-12-28-activation-billing.sql","2026-12-28-pos-client-sales.sql"))
         self.assertFalse(self.db.execute("PRAGMA foreign_key_check").fetchall())
 
+    def test_billing_upgrade_is_replayable_and_rejects_drift(self):
+        with patch.object(release.planner,"RELEASE",release.planner.RELEASE[:-2]):
+            self.run_release()
+        self.run_release()
+        self.assertEqual(self.db.execute("SELECT count(*) FROM invoices").fetchone(),(0,))
+        self.db.execute("INSERT INTO customers(id,status,billing_status,monthly_bill) VALUES(38,'pending','active',800)")
+        self.db.execute("UPDATE customers SET status='active' WHERE id=38")
+        self.db.execute("UPDATE customers SET status='pending' WHERE id=38")
+        self.db.execute("UPDATE customers SET status='active' WHERE id=38")
+        self.db.cx.commit()
+        self.run_release()
+        self.assertEqual(self.db.execute("SELECT customer_id FROM invoices").fetchall(),[(38,)])
+        self.assertEqual(self.db.batches,2)
+        self.db.execute("DROP VIEW pos_recorded_cash")
+        with self.assertRaisesRegex(ValueError,"Ledger/schema mismatch"):
+            release.planner.plan_statements(self.db)
+
     def test_reliability_upgrade_is_additive_and_keeps_receipts(self):
-        with patch.object(release.planner,"RELEASE",release.planner.RELEASE[:-1]):
+        with patch.object(release.planner,"RELEASE",release.planner.RELEASE[:-3]):
             self.run_release()
         before=self.db.execute("SELECT * FROM customers").fetchall()
         self.run_release()
@@ -222,6 +251,33 @@ class MigrationTest(unittest.TestCase):
         self.assertEqual(self.db.execute("SELECT revision FROM erp_reliability_state WHERE event_key='tx1'").fetchone(),("once",))
         self.assertEqual(self.db.execute("SELECT * FROM customers").fetchall(),before)
         self.assertEqual(self.db.batches,2)
+
+    def test_history_and_forensics_are_isolated_and_replayable(self):
+        self.db.execute("CREATE TABLE sms_logs ( id INTEGER PRIMARY KEY AUTOINCREMENT, customer_id INTEGER REFERENCES customers(id) ON DELETE SET NULL, mobile TEXT NOT NULL, message TEXT NOT NULL, category TEXT NOT NULL DEFAULT 'General' CHECK (category IN ('Due Reminder','Money Receipt','Payment Confirmation','General')), status TEXT NOT NULL DEFAULT 'Queued' CHECK (status IN ('Sent','Failed','Skipped','Queued')), provider_response TEXT, sent_at TEXT NOT NULL DEFAULT (datetime('now')) )")
+        self.db.execute("INSERT INTO sms_logs(id,mobile,message) VALUES(1,'fixture','preserve')")
+        self.db.cx.commit()
+        self.run_release()
+        self.run_release()
+        self.assertEqual(self.db.batches,1)
+        self.backup.assert_called_once()
+        self.assertEqual(self.db.execute("SELECT mobile,message FROM sms_logs").fetchall(),[("fixture","preserve")])
+        self.assertEqual(self.db.execute("SELECT count(*) FROM sms_delivery_projection").fetchone(),(0,))
+        ledger={r[0] for r in self.db.execute("SELECT name FROM d1_migrations").fetchall()}
+        self.assertNotIn(release.planner.SMS_LOGS,ledger)
+        self.assertIn(release.planner.SMS_COMPAT,ledger)
+        self.assertIn(release.planner.FORENSIC,ledger)
+        for index in ("portable_forensic_node_status","portable_forensic_staff_expiry"):
+            self.assertEqual(self.db.execute("SELECT tbl_name FROM sqlite_schema WHERE type='index' AND name=?",(index,)).fetchone(),("portable_forensic_jobs",))
+        self.db.execute("INSERT INTO d1_migrations(name) VALUES(?)",(release.planner.SMS_LOGS,))
+        with self.assertRaisesRegex(ValueError,"SMS ledger conflicts"):
+            self.run_release()
+
+    def test_unrecognized_sms_history_aborts_before_backup(self):
+        self.db.execute("CREATE TABLE sms_logs(id INTEGER PRIMARY KEY, message TEXT)")
+        with self.assertRaisesRegex(ValueError,"Existing object differs: sms_logs"):
+            self.run_release()
+        self.backup.assert_not_called()
+        self.assertEqual(self.db.batches,0)
 
     def test_backup_failure(self):
         self.backup.side_effect = ValueError("backup failed")
@@ -473,8 +529,13 @@ class MigrationTest(unittest.TestCase):
 
     def test_reviewed_hashes_and_unreviewed_filename(self):
         expected={
+            "2026-12-28-activation-billing.sql":"710daf237b052adc526d004d12bcf5716de94ce614281265a59c7d023e2db11e",
+            "2026-12-28-pos-client-sales.sql":"5e4622c3f58f381c47a6a3258064832a1322ede0d2ddcab2a05d060ed7cd8a1c",
             "2026-12-20-bkash-tokenized-v2.sql":"e3e8b55bf70b8230c56785a93b8c66988e8f4d4e94f6667cf151f68dd3147276",
             "2026-12-20-bkash-v2-credential-controls.sql":"4003806b7ec7336e624be3fb0c1008bd146f5152ceec6b6177ca433ab7000b29",
+            "2026-12-24-portable-forensic-jobs.sql":"49ccb83250e61e5bc33d9300f8d935809c3d5564dc14b191ea7c0833ed16919f",
+            "2026-12-24-sms-delivery-projection.sql":"387be29f7756707a43c3a165d016990720ebae6366c36d9e57d15728c10bad66",
+            "2026-12-22-sms-logs.sql":"7582b5d0a324ed16745394f1eddfe6352f06ff726dd2b64618a35b7c3eea61d6",
             "2026-12-22-worker-reliability.sql":"3885174be1d0506119c6e0d164f17aef203ef9a0595dd221a71520d46a86dd7a",
             "2026-12-20-payment-suite.sql":"bb977952bbe5072c5443bd8684974baebd49cefcaca28f371cd9f780a288173e",
             "2026-12-06-unified-configuration.sql":"73183a55097fe53a1e9d6e5d8565700fae0f1004d208950d7e737b5e7215fe0a",
@@ -527,6 +588,64 @@ class IsolatedRestoreTest(unittest.TestCase):
                 self.assertEqual(cx.execute("SELECT count(*) FROM d1_migrations").fetchone(),(len(release.planner.RELEASE),))
             self.assertEqual(db.execute("SELECT count(*) FROM d1_migrations").fetchone(),(0,))
 
+
+
+class MasterReleaseTest(unittest.TestCase):
+    def test_exact_master_sources(self):
+        p=release.planner
+        self.assertEqual(len(p.MASTER_ADDITIONS),21)
+        self.assertEqual(set(p.MASTER_ADDITIONS),set(p.MASTER_SHA256))
+        self.assertFalse(set(p.MASTER_ADDITIONS)&set(p.RELEASE))
+        for name in p.MASTER_ADDITIONS:
+            self.assertTrue(list(p.master_statements(name)))
+        with self.assertRaisesRegex(ValueError,"Unreviewed"):
+            list(p.master_statements("2026-12-27-cache-licenses.sql"))
+
+    def test_missing_historical_ledger_holds(self):
+        with sqlite3.connect(":memory:") as cx:
+            cx.execute("CREATE TABLE d1_migrations(name TEXT)")
+            with self.assertRaisesRegex(ValueError,"Historical migration is missing"):
+                release.planner.master_plan_statements(cx)
+
+    def test_master_columns_reject_untracked_or_changed_definition(self):
+        p=release.planner
+        name="2026-12-27-permanent-monthly-discount.sql"
+        cols=[s for s in p.master_statements(name) if s.startswith("ALTER TABLE invoices")]
+        with sqlite3.connect(":memory:") as cx:
+            cx.execute("CREATE TABLE invoices(id INTEGER PRIMARY KEY)")
+            for sql in cols:
+                self.assertTrue(p.check_master_column(cx,name,sql,False))
+                cx.execute(sql)
+                self.assertFalse(p.check_master_column(cx,name,sql,True))
+                with self.assertRaisesRegex(ValueError,"Untracked"):
+                    p.check_master_column(cx,name,sql,False)
+            with self.assertRaisesRegex(ValueError,"definition differs"):
+                p.check_master_column(cx,name,cols[0].replace("DEFAULT NULL","DEFAULT 1"),True)
+
+    def test_d1_column_limit_is_cumulative(self):
+        p=release.planner
+        with sqlite3.connect(":memory:") as cx:
+            cx.execute("CREATE TABLE customers(id INTEGER PRIMARY KEY,"+",".join(f"fixture_{i} TEXT" for i in range(98))+")")
+            p.verify_d1_column_capacity(cx,["ALTER TABLE customers ADD COLUMN first TEXT;"])
+            with self.assertRaisesRegex(ValueError,"D1 table column limit"):
+                p.verify_d1_column_capacity(cx,["ALTER TABLE customers ADD COLUMN first TEXT;","ALTER TABLE customers ADD COLUMN second TEXT;"])
+            corrected=list(p.master_statements("2026-12-22-customer-staff-identity.sql"))
+            p.verify_d1_column_capacity(cx,corrected)
+            self.assertFalse(any(s.startswith("ALTER TABLE customers") for s in corrected))
+
+    def test_original_records_must_survive_additive_rehearsal(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            original=Path(tmp)/"original.sqlite"
+            with sqlite3.connect(original) as cx:
+                cx.executescript("CREATE TABLE customers(id INTEGER PRIMARY KEY, name TEXT); INSERT INTO customers VALUES(1,'fixture'); CREATE TABLE permissions(id INTEGER PRIMARY KEY); INSERT INTO permissions VALUES(1);")
+            with sqlite3.connect(":memory:") as migrated:
+                with sqlite3.connect(original) as prior:
+                    prior.backup(migrated)
+                migrated.executescript("ALTER TABLE customers ADD COLUMN extra TEXT; INSERT INTO permissions VALUES(2);")
+                release.verify_original_rows(original,migrated)
+                migrated.execute("UPDATE customers SET name='changed'")
+                with self.assertRaisesRegex(ValueError,"Existing records changed"):
+                    release.verify_original_rows(original,migrated)
 
 if __name__ == "__main__":
     unittest.main()

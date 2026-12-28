@@ -14,6 +14,7 @@ const { default: worker } = await import("../build/server/index.js");
 const origin = JSON.parse(readFileSync("app/config/license-authority.json","utf8")).authority;
 const token = randomBytes(32).toString("hex");
 let role = "staff";
+let grantedPermissions=[];
 const scopes = new DatabaseSync(":memory:");
 scopes.exec(`
   CREATE TABLE staff(id INTEGER PRIMARY KEY);
@@ -31,7 +32,9 @@ const env = {
   CACHE: { get: async key => key === "auth:session:" + token ? JSON.stringify({staffId:1,createdAt:Date.now()}) : null },
   DB: { prepare(sql) {
     if (sql === "SELECT 1 AS ready FROM sqlite_master WHERE type='table' AND name=?" ||
-        /\bFROM enterprise_staff_scopes sc\s+LEFT JOIN scope_hardware_permissions p\b/i.test(sql)) {
+        (/\bFROM enterprise_staff_scopes sc\s+LEFT JOIN scope_hardware_permissions p\b/i.test(sql)||
+         sql==="SELECT 1 FROM enterprise_staff_scopes WHERE staff_id=? LIMIT 1"||
+         sql==="SELECT branch_id,pop_id FROM enterprise_staff_scopes WHERE staff_id=? ORDER BY branch_id,pop_id")) {
       const statement = scopes.prepare(sql);
       return {bind: (...args) => ({
         first: async () => statement.get(...args) ?? null,
@@ -41,6 +44,7 @@ const env = {
     return {
       bind(){return this;},
       async first() {
+        if(sql==="SELECT id,name,role FROM staff WHERE id=? AND is_active=1")return {id:1,role,name:"Test"};
         if (sql.includes("FROM staff s LEFT JOIN hrm_staff_account_controls")) {
           return {id:1, role, name:"Test", email:"test@example.test", is_active:1, login_enabled:1, revoked_after_ms:0};
         }
@@ -49,6 +53,7 @@ const env = {
       },
       async all() {
         if (sql.includes("FROM settings WHERE key LIKE")) return {results: workspaceEnabled?[]:[{key:"enterprise.owner_standalone.mikrotik_workspace",value:"off"}]};
+        if(sql.startsWith("SELECT DISTINCT p.permission_key FROM staff_role_assignments"))return {results:grantedPermissions.map(permission_key=>({permission_key}))};
         if (sql.includes("staff_role_assignments") || sql.includes("hrm_staff_permission_overrides")) return {results:[]};
         throw Error("Unexpected query: " + sql);
       }
@@ -110,6 +115,8 @@ scopes.exec(`
   INSERT INTO scope_hardware_permissions VALUES ('branch:3','[]'),('pop:7','["mikrotik.view"]');
 `);
 const setupRequest = () => request("/modules/mikrotik/telemetry/setup", {headers:{Authorization:"Bearer "+token,Accept:"text/html"}});
+assert.equal((await setupRequest()).status,403,"Scoped admin cannot regain wildcard access without a live network view grant");
+grantedPermissions=["network.mikrotik.view"];
 workspaceEnabled=false;
 assert.equal((await setupRequest()).status,404);
 workspaceEnabled=true;
@@ -118,6 +125,10 @@ assert.equal(denied.status,403);
 assert.equal((await denied.json()).error,"Hardware permission denied");
 scopes.exec("INSERT INTO staff_direct_pop_scopes(staff_id,pop_id) VALUES(1,7)");
 assert.equal((await setupRequest()).status,200);
+grantedPermissions=[];
+const revokedNetwork=await setupRequest();
+assert.equal(revokedNetwork.status,403,"Hardware grant cannot revive revoked ordinary permission");
+assert.equal((await revokedNetwork.json()).required_permission,"network.mikrotik.view");
 scopes.exec("DELETE FROM staff_branch_scopes; DELETE FROM staff_direct_pop_scopes");
 // Exercise the compiled routes: React Router wraps route exports with its own props.
 for(const [path,section] of [
@@ -137,11 +148,17 @@ console.log("PASS compiled Worker renders distinct diagram, telemetry setup and 
 
 // Standalone mode dispatches only installed, origin-bound monitoring requests
 // through the same session, agent, and permission checks as integrated ERP.
-let installation="fixture-monitor";
+let installation="fixture-monitor",monitorPageLocked=false;
 const isolated={...env,ISP_PRODUCT_MODE:"monitoring",ERP_INSTALL_ORIGIN:origin,PAYMENT_POLICY_MODE:"central_managed",
   PAYMENT_POLICY_TENANT_ID:"fixture-monitor",PAYMENT_POLICY_DB:{prepare(sql){
-    assert.match(sql,/^SELECT blocked,public_key,last_signed_ms FROM saas_installation_guard WHERE tenant_id=\?$/);
-    return {bind(tenant){assert.equal(tenant,"fixture-monitor");return {first:async()=>null};}};
+    if(/^SELECT blocked,public_key,last_signed_ms FROM saas_installation_guard WHERE tenant_id=\?$/.test(sql))
+      return {bind(tenant){assert.equal(tenant,"fixture-monitor");return {first:async()=>null};}};
+    return {bind(tenant){assert.equal(tenant,"fixture-monitor");return {all:async()=>{
+      if(sql.includes("FROM saas_enterprise_controls"))return {results:monitorPageLocked?[{control_key:"level.page.network-nms",policy:"locked"}]:[]};
+      if(sql.includes("FROM saas_module_grants"))return {results:[{module_key:"mikrotik"},{module_key:"olt_onu"},{module_key:"switch_monitoring"}]};
+      if(sql.includes("FROM saas_payment_grants"))return {results:[]};
+      throw Error("Unexpected monitoring registry query: "+sql);
+    }};}};
   }},DB:{prepare(sql){
     if(sql.includes("FROM tenant_installation_state"))return {all:async()=>({results:[{tenant_id:installation}]})};
     return env.DB.prepare(sql);
@@ -149,6 +166,10 @@ const isolated={...env,ISP_PRODUCT_MODE:"monitoring",ERP_INSTALL_ORIGIN:origin,P
 const monitor=(path,opts={})=>worker.fetch(new Request(origin+path,opts),isolated,{});
 assert.equal((await monitor("/")).headers.get("location"),origin+"/network/nms");
 assert.equal((await monitor("/_root.data")).headers.get("X-Remix-Redirect"),"/network/nms");
+monitorPageLocked=true;
+assert.equal((await monitor("/network/nms")).status,403,"Allowed product route still obeys the module policy lock");
+monitorPageLocked=false;
+assert.equal((await monitor("/network/nms")).status,302,"Enabled monitoring page still requires login");
 for(const path of ["/billing/list","/billing/list.data","/client","/api/payments","/api/global-search"]){
   assert.equal((await monitor(path,{headers:{Authorization:"Bearer "+token}})).status,404,path);
 }
