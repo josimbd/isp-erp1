@@ -7,12 +7,19 @@ import {ModuleHealth} from "./ModuleHealth";
 import {CommercialLifecycleWorkspace} from "./CommercialLifecycleWorkspace";
 import type {HubProjection,HubSection} from "../lib/system-hub-projections.server";
 type Status={ready:boolean;pinConfigured:boolean;unlocked:boolean;passkeyReady:boolean;expiresAt?:number|null};
-type HubData={status:Status;section:HubSection;projection:HubProjection|null;legacyLicenseAvailable?:boolean;moduleHealthAvailable?:boolean};
+type HubData={status:Status;section:HubSection;projection:HubProjection|null;legacyLicenseAvailable?:boolean;moduleHealthAvailable?:boolean;releaseTrackerAvailable?:boolean};
 type AuditRow=Record<string,string|number|null>;
 type Answer={ok?:boolean;challenge?:string;rpId?:string;credentialId?:string;audit?:AuditRow[];status?:Status};
-const sections:readonly HubSection[]=["overview","vault","sessions","audit","backup","storage","collector","constitution","security-monitor","licenses","module-health"];
-const labels:Record<string,string>={overview:"Overview",vault:"Vault metadata",sessions:"Login & sessions",audit:"Operational audit",backup:"Backup & recovery",storage:"Storage governance",collector:"Collector & nodes",constitution:"AI & System Rules","security-monitor":"Platform Security Audit Monitor",licenses:"License & Expiry Manager","module-health":"Module health"};
+const sections:readonly HubSection[]=["overview","vault","sessions","audit","backup","storage","collector","constitution","security-monitor","licenses","module-health","release-tracker"];
+const labels:Record<string,string>={overview:"Overview",vault:"Vault metadata",sessions:"Login & sessions",audit:"Operational audit",backup:"Backup & recovery",storage:"Storage governance",collector:"Collector & nodes",constitution:"AI & System Rules","security-monitor":"Platform Security Audit Monitor",licenses:"License & Expiry Manager","module-health":"Module health","release-tracker":"Release & QA Tracker"};
 const bn:Record<string,string>={
+ "Release & QA Tracker":"রিলিজ ও QA ট্র্যাকার","Open private Release Tracker":"ব্যক্তিগত রিলিজ ট্র্যাকার খুলুন",
+ "The existing tracker opens separately and keeps its own sign-in. ERP does not send credentials or import tracker records.":"বিদ্যমান ট্র্যাকার আলাদা খুলবে এবং নিজস্ব লগইন ব্যবহার করবে। ERP কোনো ক্রেডেনশিয়াল পাঠায় না বা ট্র্যাকার ডাটা আনে না।",
+ "Manual tracker records are not verified live status. Review PR, build, QA, migration, recovery and deployment evidence in the tracker.":"ট্র্যাকারে হাতে দেওয়া তথ্য যাচাইকৃত লাইভ অবস্থা নয়। ট্র্যাকারে PR, বিল্ড, QA, মাইগ্রেশন, রিকভারি ও ডিপ্লয়মেন্ট প্রমাণ দেখুন।",
+ "Running Worker response SHA":"চলমান Worker-এর রেসপন্স SHA","Read Worker identity":"Worker পরিচয় যাচাই করুন",
+ "Worker identity is not proof of CI, QA or deployment completion.":"Worker পরিচয় CI, QA বা ডিপ্লয়মেন্ট সম্পন্ন হওয়ার প্রমাণ নয়।",
+ "Worker identity unavailable":"Worker পরিচয় পাওয়া যায়নি",
+
  "License & Expiry Manager":"লাইসেন্স ও মেয়াদ ব্যবস্থাপনা","Module health":"মডিউলের অবস্থা","Open software subscription preferences":"সফটওয়্যার সাবস্ক্রিপশন পছন্দ খুলুন","Open native Cache License Manager":"বিদ্যমান ক্যাশ লাইসেন্স ম্যানেজার খুলুন","Open native Cache Node Enrollment":"বিদ্যমান ক্যাশ নোড নিবন্ধন খুলুন",
  "Managed communication services":"পরিচালিত যোগাযোগ পরিষেবা","Central Email / WhatsApp / SMS and quota: OFF — separate commercial service not yet qualified.":"কেন্দ্রীয় ইমেইল / হোয়াটসঅ্যাপ / এসএমএস ও কোটা: বন্ধ — পৃথক বাণিজ্যিক পরিষেবা এখনো যাচাইকৃত নয়।",
  "AI & System Rules":"এআই ও সিস্টেম নিয়ম","Platform Security Audit Monitor":"প্ল্যাটফর্ম নিরাপত্তা অডিট","Open native AI & System Rules":"বিদ্যমান এআই ও সিস্টেম নিয়ম খুলুন","Open native Platform Security Audit Monitor":"বিদ্যমান প্ল্যাটফর্ম নিরাপত্তা অডিট খুলুন",
@@ -43,6 +50,29 @@ const bn:Record<string,string>={
 function post(body:Record<string,unknown>){
  return fetch("/api/system-hub",{method:"POST",credentials:"same-origin",cache:"no-store",headers:{"Content-Type":"application/json","Accept":"application/json"},body:JSON.stringify(body)});
 }
+function ReleaseTrackerPanel({url,t}:{url:string; t:(value:string)=>string}){
+ const [identity,setIdentity]=useState<string|null>(null),[busy,setBusy]=useState(false);
+ const request=useRef<AbortController|null>(null);
+ useEffect(()=>()=>request.current?.abort(),[]);
+ async function readIdentity(){
+  if(request.current)return;
+  const controller=new AbortController();request.current=controller;setBusy(true);setIdentity(null);
+  try{
+   const response=await fetch("/api/system-hub?section=release-tracker",{credentials:"same-origin",cache:"no-store",redirect:"error",signal:controller.signal});
+   const data=response.ok?await response.json() as {ok?:boolean}:null,sha=response.headers.get("X-Jupiter-Release-SHA");
+   if(!controller.signal.aborted)setIdentity(data?.ok&&sha&&/^[a-f0-9]{40}$/i.test(sha)?sha:"");
+  }catch{if(!controller.signal.aborted)setIdentity("");}
+  finally{if(!controller.signal.aborted){request.current=null;setBusy(false);}}
+ }
+ return <div className="hub-native">
+  <p>{t("The existing tracker opens separately and keeps its own sign-in. ERP does not send credentials or import tracker records.")}</p>
+  <a href={url} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">{t("Open private Release Tracker")}</a>
+  <p>{t("Manual tracker records are not verified live status. Review PR, build, QA, migration, recovery and deployment evidence in the tracker.")}</p>
+  <div className="hub-metric"><span>{t("Running Worker response SHA")}</span><strong style={{overflowWrap:"anywhere"}} aria-live="polite">{identity===null?"—":identity||t("Worker identity unavailable")}</strong></div>
+  <button className="hub-secondary" disabled={busy} onClick={readIdentity}>{t(busy?"Working…":"Read Worker identity")}</button>
+  <p>{t("Worker identity is not proof of CI, QA or deployment completion.")}</p>
+ </div>;
+}
 export function SystemHubWorkspace({data}:{data:HubData}){
  const {language}=useUiLanguage(),t=(s:string)=>language==="bn"?(bn[s]??s):s;
  const revalidator=useRevalidator(),navigation=useNavigation();
@@ -69,6 +99,8 @@ export function SystemHubWorkspace({data}:{data:HubData}){
  const unlocked=root?.platformOwner===true&&data.status.unlocked&&!expired&&!visibilityPending&&navigation.state==="idle";
  const licenseVisible=unlocked&&data.legacyLicenseAvailable===true&&!root?.hiddenMenuPaths?.includes("/settings/software-subscription");
  const healthVisible=unlocked&&data.moduleHealthAvailable===true;
+ const trackerVisible=unlocked&&data.releaseTrackerAvailable===true;
+ const activeSection=data.section==="release-tracker"&&!trackerVisible?"overview":data.section;
  const beginBusy=()=>{if(inFlight.current)return false;inFlight.current=true;setBusy(true);setMessage("");return true;};
  const endBusy=()=>{inFlight.current=false;setBusy(false);};
  const fail=(status:number)=>setMessage(status===429?"Too many attempts. Try again after the security hold.":"Verification failed or access expired. Try again securely.");
@@ -135,15 +167,16 @@ export function SystemHubWorkspace({data}:{data:HubData}){
     {!data.status.pinConfigured||reset?<>{!data.status.pinConfigured&&<p>{t("PIN setup is required before opening System Hub.")}</p>}{setupForm}</>:<form className="hub-form" onSubmit={unlock}>{pinInput("pin","Security PIN")}<button type="submit" disabled={busy}>{t(busy?"Working…":"Unlock")}</button><button className="hub-secondary" type="button" disabled={busy} onClick={()=>setReset(true)}>{t("Reset PIN")}</button></form>}
    </section>:
    <div className="hub-layout">
-    <nav className="hub-rail" aria-label={t("System Hub")}>{sections.filter(section=>section!=="licenses"||licenseVisible).filter(section=>section!=="module-health"||healthVisible).map(section=><Link key={section} to={"/system-hub?section="+section} aria-current={data.section===section?"page":undefined} className={data.section===section?"hub-current":""}>{t(labels[section])}</Link>)}</nav>
-    <section className="hub-panel"><h2>{t(labels[data.section])}</h2>
-     {data.section==="audit"?<><p>{t("Audit review requires a new one-use PIN confirmation.")}</p><form className="hub-form" onSubmit={review}>{pinInput("pin","Security PIN")}<label className="hub-check"><input name="confirm" type="checkbox" required/>{t("I confirm this read-only, redacted audit review.")}</label><button type="submit" disabled={busy}>{t(busy?"Working…":"Review audit")}</button></form>{auditRows!==null&&table(auditRows)}</>:
-     data.projection?.section===data.section?<><div className="hub-metrics">{data.projection.metrics.map(metric=><div className="hub-metric" key={metric.label}><span>{t(metric.label)}</span><strong>{metric.value===null?"—":t(String(metric.value))}</strong></div>)}</div>
+    <nav className="hub-rail" aria-label={t("System Hub")}>{sections.filter(section=>section!=="licenses"||licenseVisible).filter(section=>section!=="module-health"||healthVisible).filter(section=>section!=="release-tracker"||trackerVisible).map(section=><Link key={section} to={"/system-hub?section="+section} aria-current={activeSection===section?"page":undefined} className={activeSection===section?"hub-current":""}>{t(labels[section])}</Link>)}</nav>
+    <section className="hub-panel"><h2>{t(labels[activeSection])}</h2>
+     {activeSection==="audit"?<><p>{t("Audit review requires a new one-use PIN confirmation.")}</p><form className="hub-form" onSubmit={review}>{pinInput("pin","Security PIN")}<label className="hub-check"><input name="confirm" type="checkbox" required/>{t("I confirm this read-only, redacted audit review.")}</label><button type="submit" disabled={busy}>{t(busy?"Working…":"Review audit")}</button></form>{auditRows!==null&&table(auditRows)}</>:
+     data.projection?.section===activeSection?<><div className="hub-metrics">{data.projection.metrics.map(metric=><div className="hub-metric" key={metric.label}><span>{t(metric.label)}</span><strong>{metric.value===null?"—":t(String(metric.value))}</strong></div>)}</div>
       {data.projection.rows&&table(data.projection.rows)}
       {!!data.projection.links?.length&&<div className="hub-native"><p>{t("Native modules use their own access controls.")}</p>{data.projection.links.filter(link=>root?.platformOwner===true&&!root.hiddenMenuPaths?.includes(link.to)).map(link=><Link key={link.to} to={link.to}>{t(link.label)}</Link>)}</div>}
-      {data.section==="licenses"&&licenseVisible&&<><div className="license-workspace"><LicenseManager/></div><CommercialLifecycleWorkspace english={language!=="bn"} nativeLicenseVisible={false}/></>}
-      {data.section==="module-health"&&healthVisible&&<ModuleHealth bn={language==="bn"}/>}
-      {data.section==="overview"&&<><section aria-label={t("Managed communication services")}><h3>{t("Managed communication services")}</h3><p>{t("Central Email / WhatsApp / SMS and quota: OFF — separate commercial service not yet qualified.")}</p></section><button className="hub-secondary" type="button" disabled={busy} onClick={()=>{setAuditRows(null);setReset(true);}}>{t("Reset PIN")}</button></>}</>:<p>{t("No authorized information is available.")}</p>}
+      {activeSection==="licenses"&&licenseVisible&&<><div className="license-workspace"><LicenseManager/></div><CommercialLifecycleWorkspace english={language!=="bn"} nativeLicenseVisible={false}/></>}
+      {activeSection==="release-tracker"&&trackerVisible&&data.projection.externalTrackerUrl&&<ReleaseTrackerPanel url={data.projection.externalTrackerUrl} t={t}/>}
+      {activeSection==="module-health"&&healthVisible&&<ModuleHealth bn={language==="bn"}/>}
+      {activeSection==="overview"&&<><section aria-label={t("Managed communication services")}><h3>{t("Managed communication services")}</h3><p>{t("Central Email / WhatsApp / SMS and quota: OFF — separate commercial service not yet qualified.")}</p></section><button className="hub-secondary" type="button" disabled={busy} onClick={()=>{setAuditRows(null);setReset(true);}}>{t("Reset PIN")}</button></>}</>:<p>{t("No authorized information is available.")}</p>}
     </section>
    </div>}
  </main>;

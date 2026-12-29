@@ -36,3 +36,31 @@ owner eligibility from a tenant administrator role or browser-only flag.
 
 This review needs exact-head full release gates and the existing deployment
 authorizations when eventually selected. No production migration is included.
+
+## Release & QA Tracker (separate stacked review)
+
+The owner-authorized source is the existing private ChatGPT Site:
+https://jupiterbd-erp-release-tracker.considerategourd2.chatgpt.site/
+
+When this separate review is selected for release, configure the existing
+owner installation's server-only Worker variable
+`SYSTEM_HUB_RELEASE_TRACKER_URL` to that exact URL. It is unset by default in
+source and this review does not set a production variable. With no valid HTTPS
+ChatGPT Site root URL configured, nav and direct API access stay OFF. Do not
+publish this config to any customer's installer or public browser bundle.
+
+The unlocked owner section opens the separate Site explicitly, in its own tab
+with no opener or referrer. It does not iframe, prefetch, or pull its database,
+and passes neither session tokens nor ERP business data. The existing Site
+retains its own authentication and sharing settings. Tracker entries (PRs,
+branches, build/preflight/QA, runners, migration/recovery, Cloudflare versions,
+previews, issues and workflow status) remain the Site's separately maintained
+records, not proof of live ERP deployment.
+
+The user may explicitly check the currently responding Worker's exact
+`X-Jupiter-Release-SHA` header through the existing owner-PIN System Hub API.
+Only a successful response with a validated 40-character Git SHA is shown.
+This is identity evidence, not CI, QA, recovery or Cloudflare version evidence.
+Native persistence, GitHub/Cloudflare evidence connectors and Site database
+synchronization would require their own separately qualified authorization,
+review and data boundary; none is added here.

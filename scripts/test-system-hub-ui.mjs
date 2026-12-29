@@ -31,7 +31,7 @@ const {SystemHubWorkspace}=load("app/components/SystemHubWorkspace.tsx",{
 const unlocked={ready:true,pinConfigured:true,unlocked:true,passkeyReady:true,expiresAt:Date.now()+600_000};
 const locked={...unlocked,unlocked:false,expiresAt:null};
 const poison={section:"vault",metrics:[{label:"SECRET_FIXTURE",value:"DO_NOT_RENDER"}],rows:[{secret:"FORBIDDEN_FIXTURE"}],links:[{to:"/storage-governance",label:"FORBIDDEN_LINK"}]};
-const render=(status,section="overview",projection=null)=>renderToStaticMarkup(React.createElement(router.MemoryRouter,null,React.createElement(SystemHubWorkspace,{data:{status,section,projection,legacyLicenseAvailable:true,moduleHealthAvailable:true}})));
+const render=(status,section="overview",projection=null,releaseTrackerAvailable=false)=>renderToStaticMarkup(React.createElement(router.MemoryRouter,null,React.createElement(SystemHubWorkspace,{data:{status,section,projection,legacyLicenseAvailable:true,moduleHealthAvailable:true,releaseTrackerAvailable}})));
 const lockHTML=render(locked,"vault",poison);
 assert.match(lockHTML,/Unlock required/);
 assert.match(lockHTML,/type="password"/);
@@ -53,6 +53,15 @@ const audit=render(unlocked,"audit",poison);
 assert.match(audit,/I confirm this read-only, redacted audit review/);
 assert.match(audit,/type="password"/);
 assert.doesNotMatch(audit,/SECRET_FIXTURE|DO_NOT_RENDER|FORBIDDEN_FIXTURE/);
+const trackerProjection={section:"release-tracker",metrics:[],externalTrackerUrl:"https://fixture.chatgpt.site/"};
+assert.doesNotMatch(render(locked,"release-tracker",trackerProjection,true),/fixture.chatgpt.site|Release &amp; QA Tracker/);
+assert.doesNotMatch(render(unlocked,"release-tracker",trackerProjection,false),/fixture.chatgpt.site|Release &amp; QA Tracker/);
+const tracker=render(unlocked,"release-tracker",trackerProjection,true);
+assert.match(tracker,/href="https:\/\/fixture.chatgpt.site\/" target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer"/i);
+assert.match(tracker,/Manual tracker records are not verified live status/);
+assert.match(tracker,/Running Worker response SHA/);
+root={...root,platformOwner:false}; assert.doesNotMatch(render(unlocked,"release-tracker",trackerProjection,true),/fixture.chatgpt.site|Release &amp; QA Tracker/);
+root={...root,platformOwner:true};
 const vaultProjection={section:"vault",metrics:[{label:"Encrypted payment profiles",value:2}],links:[{to:"/storage-governance",label:"Open native Storage Governance"},{to:"/settings/payments",label:"Open native Payment Gateways"}]};
 const vault=render(unlocked,"vault",vaultProjection);
 assert.match(vault,/Encrypted payment profiles/);
@@ -81,13 +90,19 @@ const fakeDb={prepare(sql){
  }};
 }};
 let nativeOwner=true;
-const {hubProjection,hubAuditReview}=load("app/lib/system-hub-projections.server.ts",{
+const {hubProjection,hubAuditReview,releaseTrackerUrl}=load("app/lib/system-hub-projections.server.ts",{
  "./auth.server":{hasPermission:()=>true},
  "./master-settings-access.server":{platformSettingsOwner:async()=>nativeOwner},
  "./storage-governance.server":{readStorageGovernance:async()=>({d1_bytes:11,d1_usage_percent:25})},
  "./storage-routing-draft.server":{readStorageRoutingDraft:async()=>({draft:{profiles:[]}})}
 });
+assert.equal(releaseTrackerUrl("https://fixture.chatgpt.site/"),"https://fixture.chatgpt.site/");
+for(const url of ["http://fixture.chatgpt.site/","https://fixture.chatgpt.site.evil.invalid/","https://fixture.chatgpt.site/path","https://user:secret@fixture.chatgpt.site/","https://fixture.chatgpt.site/?secret=token","https://fixture.chatgpt.site/#fragment","https://fixture.chatgpt.site:444/","javascript:alert(1)","https://chatgpt.site/",null])assert.equal(releaseTrackerUrl(url),null);
 const c={env:{DB:fakeDb},tenant:"fixture-tenant",actor:{staffId:7,role:"super_admin"}};
+const queryCount=queries.length;
+assert.equal((await hubProjection(c,"release-tracker")).externalTrackerUrl,undefined);
+assert.equal((await hubProjection({...c,env:{...c.env,SYSTEM_HUB_RELEASE_TRACKER_URL:"https://fixture.chatgpt.site/"}},"release-tracker")).externalTrackerUrl,"https://fixture.chatgpt.site/");
+assert.equal(queries.length,queryCount);
 for(const [section,to,label] of [["constitution","/settings/ai-constitution","Open native AI & System Rules"],["security-monitor","/settings/security-audit-monitor","Open native Platform Security Audit Monitor"]]){
  const start=queries.length; const p=await hubProjection(c,section); assert.equal(queries.length,start);
  assert.equal(p.links?.length,1);assert.equal(p.links?.[0]?.to,to);assert.equal(p.links?.[0]?.label,label);

@@ -3,7 +3,7 @@ import {platformSettingsOwner} from "./master-settings-access.server";
 import {paymentPortalTenant} from "./payment-tenant-policy.server";
 import {configuredPasskeyScope,loadStaffPasskey,verifyNativeAssertion,toBase64Url,type AssertionWire,type PasskeyScope} from "./staff-webauthn.server";
 
-export type HubEnv=AuthEnv&{SYSTEM_HUB_PIN_PEPPER?:string};
+export type HubEnv=AuthEnv&{SYSTEM_HUB_PIN_PEPPER?:string;SYSTEM_HUB_RELEASE_TRACKER_URL?:string};
 export const hubHeaders={"Cache-Control":"private, no-store","Vary":"Cookie","X-Content-Type-Options":"nosniff"};
 const fail=(status:number):never=>{throw Response.json({ok:false},{status,headers:hubHeaders});};
 const readTTL=10*60_000, actionTTL=2*60_000, quotaTTL=15*60_000;

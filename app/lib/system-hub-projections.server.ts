@@ -4,11 +4,18 @@ import {platformSettingsOwner} from "./master-settings-access.server";
 import {readStorageGovernance} from "./storage-governance.server";
 import {readStorageRoutingDraft} from "./storage-routing-draft.server";
 
-export const hubSections=["overview","vault","sessions","audit","backup","storage","collector","constitution","security-monitor","licenses","module-health"] as const;
+export const hubSections=["overview","vault","sessions","audit","backup","storage","collector","constitution","security-monitor","licenses","module-health","release-tracker"] as const;
 export type HubSection=typeof hubSections[number];
 export const hubSection=(v:string|null):HubSection=>hubSections.includes(v as HubSection)?v as HubSection:"overview";
 type Metric={label:string;value:number|string|null};
-export type HubProjection={section:HubSection;metrics:Metric[];rows?:Record<string,string|number|null>[];links?:{to:string;label:string}[]};
+export type HubProjection={section:HubSection;metrics:Metric[];rows?:Record<string,string|number|null>[];externalTrackerUrl?:string;links?:{to:string;label:string}[]};
+export function releaseTrackerUrl(raw:unknown){
+ if(typeof raw!=="string"||raw.length>512)return null;
+ try{
+  const url=new URL(raw);
+  return url.protocol==="https:"&&!url.username&&!url.password&&!url.port&&!url.search&&!url.hash&&url.pathname==="/"&&url.hostname.endsWith(".chatgpt.site")?url.origin+"/":null;
+ }catch{return null;}
+}
 const numberOrNull=(v:unknown)=>typeof v==="number"&&Number.isSafeInteger(v)&&v>=0?v:null;
 const timestamp=(v:unknown)=>typeof v==="number"&&Number.isSafeInteger(v)&&v>0&&v<=8640000000000000?new Date(v).toISOString():typeof v==="string"&&/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z?$/.test(v)?v:null;
 const eventLabels=new Set(["login","login_success","login_failed","logout","login_attempt","session_revoked","session_expired","password_change","passkey_enrolled","login_denied","failed","success"]);
@@ -45,6 +52,10 @@ export async function hubProjection(c:HubContext,section:HubSection):Promise<Hub
    ...result.results.map(r=>({source:"Session",staff_id:safeId(r.staff_id),role:typeof r.role==="string"&&roles.has(r.role)?r.role:null,status:r.is_active!==1||r.login_enabled!==1?"Disabled":r.revoked_at_ms!==null||Number(r.created_at_ms)<=Number(r.account_revoked_after_ms)?"Revoked":Number(r.expires_at_ms)<=Date.now()?"Expired":"Active",login_at:timestamp(r.created_at_ms),last_active:timestamp(r.last_activity_at_ms),revoked_at:timestamp(r.revoked_at_ms??(Number(r.created_at_ms)<=Number(r.account_revoked_after_ms)?r.account_revoked_after_ms:null)),ip:null,browser:null})),
    ...logs.results.map(r=>({source:"Login event",staff_id:safeId(r.staff_id),role:typeof r.role==="string"&&roles.has(r.role)?r.role:null,status:eventLabel(r.event_type),login_at:timestamp(r.created_at),last_active:null,revoked_at:null,ip:maskedIp(r.ip_address),browser:browser(r.user_agent)}))
   ]};
+ }
+ if(section==="release-tracker"){
+  const url=releaseTrackerUrl(c.env.SYSTEM_HUB_RELEASE_TRACKER_URL);
+  return {section,metrics:[],...(url?{externalTrackerUrl:url}:{})};
  }
  if(section==="audit"||section==="module-health")return {section,metrics:[]};
  if(section==="licenses"){
