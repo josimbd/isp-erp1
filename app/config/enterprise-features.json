@@ -19,5 +19,6 @@
  "migration_wizard": "Excel and MikroTik migration",
  "field_onu_barcode": "Technician ONU barcode binding",
  "network_config_backup": "Encrypted network configuration backup",
+ "monthly_audit_reports": "Monthly compliance and finance audit / মাসিক কমপ্লায়েন্স ও আর্থিক অডিট",
  "inventory_public_verify": "Public POS invoice verification / পাবলিক POS ইনভয়েস যাচাই"
 }
