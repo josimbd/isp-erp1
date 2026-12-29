@@ -1248,7 +1248,7 @@ export default function DashboardPage() {
       .jbd-dashboard [data-studio-width="one"]{grid-column:span 1!important}.jbd-dashboard [data-studio-width="two"]{grid-column:span 2!important}.jbd-dashboard [data-studio-width="full"]{grid-column:1/-1!important}}
       @media(max-width:650px){.jbd-dashboard [data-studio-width]:not([data-studio-width="native"]){grid-column:1/-1!important}}`}</style>
     <DashboardCardRows order={sharedLayout.order}>
-      <CardRow className="jbd-kpis jbd-summary-grid" label={tr("Dashboard cards")}>
+      <CardRow className="jbd-summary-grid jbd-client-summary" label={tr("Dashboard cards")}>
         {summaryCards.map(([label,value,note,,icon,to])=>
           <Link key={String(label)} {...cardLayout.cardProps("extra:"+label,true)} to={String(to)} className="jbd-kpi" data-tone={cardTones[String(label)]||"blue"}>
             <span className="jbd-kpi-icon" aria-hidden="true">{icon}</span>
