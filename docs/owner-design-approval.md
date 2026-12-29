@@ -1,9 +1,0 @@
-# Approval of the JupiterBD default design
-
-The first owner-invoked pinned Oracle installer records a fingerprint of the reviewed desktop design and its release checks in a root-owned, read-only file at `/usr/local/share/jupiter-owner-design/approved.sha256`. The fingerprint covers names, Git modes and contents. The installed release tools check it before executing candidate build code and before migrations or publication. A reinstall preserves the approval. A changed design stops publication.
-
-The watched paths are listed in `scripts/oracle-deploy/repository.sh` and mirrored in CODEOWNERS. Some shared page and component files contain both presentation and behavior. Edits to those files require review even when they only change behavior. Staff column preferences and tenant Appearance settings remain editable and do not change the fingerprint.
-
-For an intentional redesign the repository owner must review the exact commit, visual previews and checks. An Oracle administrator acting with the owner’s explicit approval may compute the new digest with the root-installed `owner_design_fingerprint` function for the reviewed Git object. Record the old and new digests and commit in the change record, then atomically replace the approval file with a root-owned 0444 file in the same root-owned directory. Do not delete the anchor to bypass review. If the watched path list itself changes, review the policy change and its new digest independently before installing revised tools.
-
-This gate applies to the installed Oracle publisher. Root administrators and Cloudflare administrators can change infrastructure outside it. Restrict those roles to the owner or explicitly trusted operators. GitHub CODEOWNERS requests a review. Enforcement by GitHub depends on repository plan and protection settings.

@@ -1,4 +1,0 @@
--- Deprecated safe wrapper: location samples now live only in demo_locations.
--- Run migrations and then scripts/seed-demo-branch-finance.sql.
--- This file intentionally performs no writes to production config_options or zones.
--- To remove location demo rows, run scripts/cleanup-demo-data.sql.

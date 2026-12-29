@@ -1,3 +1,0 @@
-﻿import type { LoaderFunctionArgs, ActionFunctionArgs } from "react-router";
-export async function loader({ context, request }: LoaderFunctionArgs) { const env = context.cloudflare.env as Env; const {results} = await env.DB.prepare("SELECT cl.*, c.name as customer_name, c.phone, c.status, p.name as package_name FROM customer_locations cl JOIN customers c ON cl.customer_id=c.id LEFT JOIN packages p ON c.package_id=p.id ORDER BY c.name ASC").all(); return Response.json({ success: true, data: results }); }
-export async function action() { return Response.json({ success: false, error: "Customer locations can only be updated from the customer's authenticated portal after live PPPoE session verification." }, { status: 403, headers: { "Cache-Control": "no-store" } }); }

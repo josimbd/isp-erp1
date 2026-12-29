@@ -1,6 +1,0 @@
-.j-shell .j-main>.j-content{box-sizing:border-box;width:100%;min-width:0;padding:20px 24px!important}@media(max-width:767px){.j-shell .j-main>.j-content{padding:16px!important}}
-.package-admin {display:grid;gap:1rem;color:inherit}
-.package-admin form {display:grid;gap:.65rem}
-.package-admin fieldset {display:flex;gap:.8rem;flex-wrap:wrap;align-items:center;padding:1rem;border:1px solid var(--erp-border,#94a3b8);border-radius:.55rem}
-.package-admin legend {font-weight:700}
-.package-admin select,.package-admin input[type=number] {display:block;max-width:100%;padding:.4rem}

@@ -1,5 +1,0 @@
-.gis-tools{position:absolute;z-index:700;right:12px;bottom:24px;max-width:calc(100% - 24px);color:var(--color-text-main,CanvasText)}
-.gis-tools aside{position:absolute;inset:auto 0 calc(100% + .4rem) auto;width:min(340px,calc(100vw - 70px));max-height:50vh;overflow:auto;background:var(--bg-surface,Canvas);border:1px solid var(--color-border,GrayText);border-radius:12px;padding:12px;box-shadow:0 6px 20px #0002}
-.gis-tools fieldset,.gis-tools details{padding:8px;margin:0 0 6px;border:1px solid var(--color-border,GrayText);border-radius:8px}.gis-tools label,.gis-tools form{display:grid;gap:5px}.gis-tools label,.gis-tools small{margin:5px 0}
-.gis-tools summary{cursor:pointer}.gis-tools button[aria-pressed=true]{outline:2px solid var(--color-primary,Highlight)}
-@media(prefers-reduced-motion:no-preference){.gis-outage{animation:gis-outage-pulse 1.3s ease-in-out infinite alternate}@keyframes gis-outage-pulse{from{stroke-opacity:.35}to{stroke-opacity:1}}}

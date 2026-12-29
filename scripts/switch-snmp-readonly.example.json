@@ -1,8 +1,0 @@
-{
-  "_note": "Read-only SNMP v2c must be enforced on the switch device ACL. No community or token in this file.",
-  "endpoint": "https://erp.jupiterbd.net/api/switch/collector",
-  "interval_seconds": 60,
-  "switches": [
-    {"device_id": 1, "host": "192.0.2.10", "port": 161, "community_env": "SWITCH_SNMP_COMMUNITY"}
-  ]
-}

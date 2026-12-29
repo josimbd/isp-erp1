@@ -1,8 +1,0 @@
-.monitor-shell{min-height:100vh;color:var(--color-text-main,CanvasText);background:var(--bg-page,Canvas);font-family:var(--font-family,inherit)}
-.monitor-shell>header{display:flex;align-items:center;justify-content:space-between;gap:1rem;flex-wrap:wrap;padding:1rem 1.5rem;background:var(--bg-surface,Canvas);border-bottom:1px solid var(--color-border,GrayText)}
-.monitor-shell nav,.monitor-filters{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem}
-.monitor-inventory{padding:1rem;margin-block:1rem;background:var(--bg-surface,Canvas);color:var(--color-text-main,CanvasText);border:1px solid var(--color-border,GrayText);border-radius:12px;min-width:0}
-.monitor-scroll{overflow:auto;max-height:26rem}.monitor-scroll table{border-collapse:collapse;width:100%;text-align:left}.monitor-scroll th,.monitor-scroll td{padding:.5rem;border-bottom:1px solid var(--color-border,GrayText)}
-.monitor-filters button[aria-pressed=true]{background:var(--color-primary,Highlight);color:var(--color-on-primary,HighlightText)}
-.monitor-inventory form{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,12rem),1fr));gap:.65rem}.monitor-inventory label{display:grid}.monitor-inventory details{margin-top:1rem}
-@media(max-width:680px){.monitor-shell main{padding:1rem!important}.monitor-shell main>section{grid-template-columns:minmax(0,1fr)!important}.monitor-shell header{padding:1rem}.monitor-shell :is(select,input,textarea){max-width:100%}.monitor-shell main>section>div{min-width:0}}

@@ -1,9 +1,0 @@
-[Unit]
-Description=Look for new ERP main commits every minute
-[Timer]
-OnBootSec=45s
-OnUnitInactiveSec=60s
-AccuracySec=5s
-Unit=jupiter-oracle-deploy.service
-[Install]
-WantedBy=timers.target
