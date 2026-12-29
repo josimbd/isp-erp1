@@ -79,3 +79,159 @@ for sql in ["DELETE FROM reseller_wallet_clawback_reversals","DELETE FROM resell
     except sqlite3.IntegrityError:pass
     else:raise AssertionError(sql)
 print("Atomic clawback reversal, replay, tenant scope and immutable ledger passed")
+
+# Use the actual immutable wallet and expiry gates in a separate synthetic DB.
+from tempfile import TemporaryDirectory
+from concurrent.futures import ThreadPoolExecutor
+
+def service_fixture(path):
+    connection=sqlite3.connect(path,timeout=10)
+    connection.executescript("""
+    PRAGMA foreign_keys=ON;
+    CREATE TABLE payment_settlements(id INTEGER PRIMARY KEY,customer_id,pop_id,status,settlement_mode,verified_at,verification_source,transaction_id,currency,amount);
+    CREATE TABLE expired_portal_reseller_customers(tenant_id,customer_id,reseller_id);
+    CREATE TABLE staff(id INTEGER PRIMARY KEY,is_active,role);
+    CREATE TABLE staff_branch_scopes(staff_id,branch_id,pop_id);
+    CREATE TABLE finance_accounts(id INTEGER PRIMARY KEY,account_name,branch_id,pop_id,status);
+    CREATE TABLE finance_ledger_entries(id INTEGER PRIMARY KEY,account_id,direction,amount,currency,entry_type,reference_type,reference_id,description,created_by,created_at,branch_id,pop_id);
+    CREATE TABLE enterprise_staff_scopes(staff_id INTEGER);
+    CREATE TABLE customers(id INTEGER PRIMARY KEY,status,billing_status,client_type,monthly_bill,is_vip,expire_date,connection_date,package_id,mikrotik_router_id,archived_at);
+    CREATE TABLE packages(id INTEGER PRIMARY KEY,duration_days,is_active,mikrotik_router_id);
+    CREATE TABLE erp_mikrotik_routers(id INTEGER PRIMARY KEY,branch_id,pop_id,is_active);
+    CREATE TABLE customer_network_devices(customer_id,router_id,status);
+    CREATE TABLE mikrotik_managed_routers(router_id,tenant_id);
+    CREATE TABLE pops(id INTEGER PRIMARY KEY,branch_id,status,archived_at);
+    CREATE TABLE bw_resellers(id INTEGER PRIMARY KEY,status);
+    CREATE TABLE tariff_merchant_owners(merchant_id INTEGER PRIMARY KEY,owner);
+    CREATE TABLE wallet_service_permissions(tenant_id,scope,minus_create,minus_renew);
+    CREATE TABLE invoice_tariff_settlements(invoice_id);
+    CREATE TABLE invoices(id PRIMARY KEY,customer_id);
+    CREATE TABLE package_tariff_rates(package_id,scope,buy_minor,use_global,PRIMARY KEY(package_id,scope));
+    INSERT INTO staff VALUES(10,1,'admin');
+    INSERT INTO packages VALUES(1,30,1,11),(2,30,1,22),(3,30,1,11);
+    INSERT INTO pops VALUES(1,1,'active',NULL),(2,2,'active',NULL);
+    INSERT INTO bw_resellers VALUES(5,'active');
+    INSERT INTO erp_mikrotik_routers VALUES(11,1,1,1),(22,2,2,1);
+    INSERT INTO package_tariff_rates VALUES(1,'global',500,0),(1,'pop:1',300,0),(2,'global',600,0),(1,'branch:1',400,0);
+    """)
+    for file in ['2026-11-30-reseller-wallets.sql','2026-12-01-wallet-credit-returns.sql','2026-12-29-wallet-service-debits-review.sql']:
+        connection.executescript(Path('migrations',file).read_text())
+    connection.executescript("""
+    INSERT INTO reseller_wallet_installation VALUES(1,'tenant-a');
+    INSERT INTO reseller_wallets(id,tenant_id,scope,mode,rate_bps,credit_limit_minor,enabled) VALUES
+    (1,'tenant-a','pop:1','prepaid',0,0,1),(2,'tenant-a','pop:2','postpaid',0,500,1),(3,'tenant-a','reseller:5','prepaid',0,0,1);
+    INSERT INTO reseller_wallet_entries(wallet_id,ref,kind,delta_minor,actor_id) VALUES(1,'operator:opening','funding',1000,10),(2,'operator:opening','funding',100,10),(3,'operator:opening','funding',500,10);
+    """)
+    return connection
+
+def service_activate(connection,customer,package=1,state='active',billing='active',vip=0):
+    connection.execute("""INSERT INTO customers VALUES(?,?,?,'regular',100,?,date('now','+6 hours','+30 days'),date('now','+6 hours'),?,NULL,NULL)""",
+                       (customer,state,billing,vip,package))
+
+def balance(connection,wallet=1):
+    return connection.execute("SELECT coalesce(sum(delta_minor),0) FROM reseller_wallet_entries WHERE wallet_id=?",(wallet,)).fetchone()[0]
+
+def reject(connection,sql,values=()):
+    try:
+        connection.execute(sql,values)
+    except sqlite3.IntegrityError:
+        return
+    raise AssertionError(sql)
+
+with TemporaryDirectory() as temp:
+    path=Path(temp,'wallet.db')
+    svc=service_fixture(path)
+    service_activate(svc,1)
+    assert balance(svc)==1000, 'OFF must not post'
+    reject(svc,"INSERT INTO wallet_service_debit_policy VALUES(1,'wrong-tenant',1,1,10)")
+    svc.execute("INSERT INTO staff VALUES(12,1,'staff')")
+    reject(svc,"INSERT INTO wallet_service_debit_policy VALUES(1,'tenant-a',1,1,12)")
+    svc.execute("INSERT INTO wallet_service_debit_policy VALUES(1,'tenant-a',1,1,10)")
+    service_activate(svc,2,state='active',billing='pending')
+    assert balance(svc)==1000
+    svc.execute("UPDATE customers SET billing_status='active' WHERE id=2")
+    assert balance(svc)==700
+    svc.execute("UPDATE customers SET status='inactive' WHERE id=2")
+    svc.execute("UPDATE customers SET status='active' WHERE id=2")
+    assert balance(svc)==700,'same service period must not debit twice'
+    service_activate(svc,3,vip=1)
+    assert balance(svc)==700
+    # Staff renewal is an update plus one service request in the same transaction.
+    before=svc.execute("SELECT expire_date FROM customers WHERE id=2").fetchone()[0]
+    svc.commit()
+    with svc:
+        svc.execute("UPDATE customers SET expire_date=date(expire_date,'+30 days') WHERE id=2")
+        svc.execute("INSERT INTO wallet_service_debit_request VALUES(2,?,10)",(before,))
+    assert balance(svc)==400
+    renewed=svc.execute("SELECT expire_date FROM customers WHERE id=2").fetchone()[0]
+    svc.execute("INSERT INTO wallet_service_debit_request VALUES(2,?,10)",(before,))
+    assert balance(svc)==400
+    reject(svc,"UPDATE reseller_wallet_entries SET delta_minor=0 WHERE ref LIKE 'service-cycle:%'")
+    reject(svc,"DELETE FROM reseller_wallet_entries WHERE ref LIKE 'service-cycle:%'")
+    reject(svc,"INSERT INTO tariff_merchant_owners VALUES(1,'local')")
+    # A failed renewal rolls back the expiry change too.
+    svc.commit()
+    try:
+        with svc:
+            svc.execute("UPDATE customers SET expire_date=date(expire_date,'+60 days') WHERE id=2")
+            svc.execute("INSERT INTO wallet_service_debit_request VALUES(2,?,10)",(renewed,))
+    except sqlite3.IntegrityError:
+        pass
+    else:
+        raise AssertionError("unreviewed term")
+    assert svc.execute("SELECT expire_date FROM customers WHERE id=2").fetchone()==(renewed,)
+    assert balance(svc)==400
+    # Only one of two concurrent 300-paisa charges fits a 400-paisa balance.
+    svc.commit()
+    def contender(customer):
+        session=sqlite3.connect(path,timeout=10)
+        try:
+            with session:
+                service_activate(session,customer)
+            return True
+        except sqlite3.IntegrityError:
+            return False
+        finally:
+            session.close()
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        assert sorted(pool.map(contender,[4,5]))==[False,True]
+    assert balance(svc)==100
+    assert svc.execute("SELECT count(*) FROM customers WHERE id IN(4,5)").fetchone()==(1,)
+    reject(svc,"UPDATE customers SET status='active',billing_status='active',is_vip=0 WHERE id=3")
+    # Credit limit and expiry use the existing ledger triggers, not a second balance.
+    svc.execute("INSERT INTO wallet_service_debit_policy VALUES(2,'tenant-a',1,1,10)")
+    svc.execute("INSERT INTO wallet_service_permissions VALUES('tenant-a','pop:2',0,1)")
+    try:service_activate(svc,6,2)
+    except sqlite3.IntegrityError:pass
+    else:raise AssertionError("legacy minus-create prohibition ignored")
+    svc.execute("UPDATE wallet_service_permissions SET minus_create=1 WHERE scope='pop:2'")
+    service_activate(svc,6,2)
+    assert balance(svc,2)==-500
+    reject(svc,"UPDATE wallet_service_debit_policy SET tenant_id='tenant-b',revision=2 WHERE wallet_id=2")
+    svc.execute("UPDATE reseller_wallets SET credit_expires_ms=1,credit_limit_minor=5000 WHERE id=2")
+    try:service_activate(svc,7,2)
+    except sqlite3.IntegrityError:pass
+    else:raise AssertionError("expired credit bypass")
+    # Explicit reseller identity takes priority rather than charging both owners.
+    svc.execute("INSERT INTO wallet_service_debit_policy VALUES(3,'tenant-a',1,1,10)")
+    service_activate(svc,8,state='active',billing='pending')
+    svc.execute("INSERT INTO expired_portal_reseller_customers VALUES('tenant-a',8,5)")
+    svc.execute("UPDATE customers SET billing_status='active' WHERE id=8")
+    assert balance(svc,3)==200 and balance(svc)==100
+    # Unmapped package tariff, mismatched device and foreign ownership fail closed.
+    service_activate(svc,9,3,state='active',billing='pending')
+    reject(svc,"UPDATE customers SET billing_status='active' WHERE id=9")
+    service_activate(svc,10,state='active',billing='pending')
+    svc.execute("INSERT INTO customer_network_devices VALUES(10,22,'active')")
+    reject(svc,"UPDATE customers SET billing_status='active' WHERE id=10")
+    svc.execute("UPDATE reseller_wallets SET enabled=0 WHERE id=1")
+    assert svc.execute("SELECT enabled FROM wallet_service_debit_policy WHERE wallet_id=1").fetchone()==(0,)
+    service_activate(svc,11)
+    assert balance(svc)==100
+    svc.execute("UPDATE wallet_service_debit_policy SET enabled=0,revision=revision+1 WHERE enabled=1")
+    svc.execute("INSERT INTO tariff_merchant_owners VALUES(1,'local')")
+    svc.execute("UPDATE reseller_wallets SET enabled=1 WHERE id=1")
+    reject(svc,"UPDATE wallet_service_debit_policy SET enabled=1,revision=revision+1 WHERE wallet_id=1")
+    svc.close()
+
+print("PASS service debit OFF, pending/activation, tariff precedence, renewal replay/rollback, parallel credit race, ownership, credit expiry, immutable ledger and provider conflict")

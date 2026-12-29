@@ -10,21 +10,25 @@ async function access(env:AuthEnv,request:Request,write=true){
  if(!actor)throw new Response("Staff required",{status:401});
  const scoped=!!await env.DB.prepare("SELECT 1 FROM enterprise_staff_scopes WHERE staff_id=? LIMIT 1").bind(actor.staffId).first();
  const legacyScoped=await env.DB.prepare("SELECT 1 FROM staff_branch_scopes WHERE staff_id=? LIMIT 1").bind(actor.staffId).first();
- const manage=!legacyScoped&&!scoped&&["admin","super_admin"].includes(actor.role)&&hasPermission(actor,"payments.settlement.settings");
- if(!manage&&(write||!scoped||!hasPermission(actor,"payments.branch_ledger.view")))throw new Response("Wallet permission required",{status:403});
- return {tenant:await installationTenant(env),actor,manage};
+ const directReady=!!await env.DB.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='staff_direct_pop_scopes'").first();
+ const directScoped=directReady&&!!await env.DB.prepare("SELECT 1 FROM staff_direct_pop_scopes WHERE staff_id=? LIMIT 1").bind(actor.staffId).first();
+ const manage=!legacyScoped&&!directScoped&&!scoped&&["admin","super_admin"].includes(actor.role)&&hasPermission(actor,"payments.settlement.settings");
+ if(!manage&&(write||(!scoped&&!directScoped)||!hasPermission(actor,"payments.branch_ledger.view")))throw new Response("Wallet permission required",{status:403});
+ return {tenant:await installationTenant(env),actor,manage,directReady};
 }
-type Wallet={id:number;scope:string;enabled:number;mode:string;rate_bps:number;credit_limit_minor:number;credit_expires_ms:number|null;balance:number;revision:number};
+type Wallet={id:number;scope:string;enabled:number;mode:string;rate_bps:number;credit_limit_minor:number;credit_expires_ms:number|null;balance:number;available_minor:number;revision:number};
+type DebitPolicy={wallet_id:number;enabled:number;revision:number};
 type Account={id:number;account_name:string};
 type Entry={reversible:number|null;balance_after:number;actor_id:number|null;actor_name:string|null;reason:string|null;scope:string;ref:string;kind:string;delta_minor:number;gross_minor:number;tenant_minor:number;noted_at:string};
 async function loadWallets({context,request}:LoaderFunctionArgs){
- const env=context.cloudflare.env as AuthEnv,{tenant,actor,manage}=await access(env,request,false);
- const fence=manage?"":` AND w.enabled=1 AND EXISTS(SELECT 1 FROM enterprise_staff_scopes sc WHERE sc.staff_id=? AND
+ const env=context.cloudflare.env as AuthEnv,{tenant,actor,manage,directReady}=await access(env,request,false);
+ const fence=manage?"":` AND w.enabled=1 AND (EXISTS(SELECT 1 FROM enterprise_staff_scopes sc WHERE sc.staff_id=? AND
    ((sc.pop_id IS NULL AND w.scope='branch:'||sc.branch_id) OR EXISTS(SELECT 1 FROM pops p WHERE w.scope='pop:'||p.id
-     AND p.branch_id IS sc.branch_id AND (sc.pop_id IS NULL OR sc.pop_id=p.id))))`;
- const args=manage?[tenant]:[tenant,actor.staffId];
+     AND p.branch_id IS sc.branch_id AND (sc.pop_id IS NULL OR sc.pop_id=p.id))))${directReady?" OR EXISTS(SELECT 1 FROM staff_direct_pop_scopes sc JOIN pops p ON p.id=sc.pop_id AND p.branch_id IS NULL WHERE sc.staff_id=? AND w.scope='pop:'||p.id)":""})`;
+ const args=manage?[tenant]:[tenant,actor.staffId,...(directReady?[actor.staffId]:[])];
  const [wallets,entries]=await Promise.all([
-   env.DB.prepare(`SELECT w.*,coalesce(sum(e.delta_minor),0) balance FROM reseller_wallets w LEFT JOIN reseller_wallet_entries e ON w.id=e.wallet_id
+   env.DB.prepare(`SELECT w.*,coalesce(sum(e.delta_minor),0) balance,
+     coalesce(sum(e.delta_minor),0)+CASE WHEN w.mode='postpaid' AND (w.credit_expires_ms IS NULL OR w.credit_expires_ms>unixepoch()*1000) THEN w.credit_limit_minor ELSE 0 END AS available_minor FROM reseller_wallets w LEFT JOIN reseller_wallet_entries e ON w.id=e.wallet_id
      WHERE w.tenant_id=?${fence} GROUP BY w.id ORDER BY scope`).bind(...args).all<Wallet>(),
    env.DB.prepare(`SELECT w.scope,e.ref,CASE WHEN e.ref GLOB 'clawback:*' THEN 'BALANCE_CLAWBACK' WHEN e.ref GLOB 'clawback-reversal:*' THEN 'BALANCE_CLAWBACK_REVERSAL' ELSE e.kind END AS kind,
      e.delta_minor,e.gross_minor,e.tenant_minor,e.noted_at,e.actor_id,CASE WHEN e.ref GLOB 'clawback-reversal:*' THEN r.reason ELSE c.reason END reason, CASE WHEN e.ref GLOB 'clawback:*' AND r.clawback_id IS NULL THEN c.id END reversible,
@@ -36,7 +40,10 @@ async function loadWallets({context,request}:LoaderFunctionArgs){
  const choices=manage?(await env.DB.prepare(`SELECT 'branch:'||id scope,name FROM branches WHERE status='active' UNION ALL
    SELECT 'pop:'||id,name FROM pops WHERE status='active' UNION ALL SELECT 'reseller:'||id,name FROM bw_resellers WHERE status='active' ORDER BY name`).all<{scope:string;name:string}>()).results:[];
  const accounts=manage?(await env.DB.prepare("SELECT id,account_name FROM finance_accounts WHERE branch_id IS NULL AND pop_id IS NULL AND status='active' ORDER BY account_name").all<Account>()).results:[];
- return {returns:manage?await returnWorkspace(env.DB,tenant):null,wallets:wallets.results,entries:entries.results,accounts,choices,manage};
+ const autoDebitReady=!!await env.DB.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='wallet_service_debit_policy'").first();
+ const autoDebitPolicies=autoDebitReady?(await env.DB.prepare(`SELECT p.wallet_id,p.enabled,p.revision FROM wallet_service_debit_policy p
+   JOIN reseller_wallets w ON w.id=p.wallet_id AND w.tenant_id=p.tenant_id WHERE p.tenant_id=?${manage?"":" AND p.enabled=1"}${fence}`).bind(...args).all<DebitPolicy>()).results:[];
+ return {returns:manage?await returnWorkspace(env.DB,tenant):null,wallets:wallets.results,entries:entries.results,accounts,choices,manage,autoDebitReady,autoDebitPolicies};
 }
 function amount(v:FormDataEntryValue|null){
  const value=String(v??"").trim();
@@ -50,6 +57,21 @@ async function updateWallet({context,request}:ActionFunctionArgs){
  if(["service-terms","save-return-policy","approve-return","request-return"].includes(intent))return handleReturn(env.DB,tenant,actor.staffId,f);
  const match=/^(branch|pop|reseller):([1-9]\d*)$/.exec(scope);if(!match)throw new Response("Invalid owner",{status:400});
  const wallet=await env.DB.prepare("SELECT * FROM reseller_wallets WHERE tenant_id=? AND scope=?").bind(tenant,scope).first<Wallet>();
+ if(intent==="service-auto-debit"){
+  if(!wallet?.enabled||!["pop","reseller"].includes(match[1]))throw new Response("Active POP or reseller wallet required",{status:409});
+  const enabled=f.get("enabled")==="1"?1:f.get("enabled")==="0"?0:null,revision=Number(f.get("revision"));
+  if(enabled===null||!Number.isSafeInteger(revision)||revision<0)throw new Response("Invalid service policy",{status:400});
+  if(!await env.DB.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='wallet_service_debit_policy'").first())throw new Response("Wallet service debit is unavailable",{status:503});
+  const write=revision===0?env.DB.prepare(`INSERT INTO wallet_service_debit_policy(wallet_id,tenant_id,enabled,updated_by)
+    SELECT id,tenant_id,?,? FROM reseller_wallets WHERE id=? AND tenant_id=? AND enabled=1 ON CONFLICT DO NOTHING`)
+    .bind(enabled,actor.staffId,wallet.id,tenant):env.DB.prepare(`UPDATE wallet_service_debit_policy SET enabled=?,revision=revision+1,updated_by=?
+     WHERE wallet_id=? AND tenant_id=? AND revision=?`).bind(enabled,actor.staffId,wallet.id,tenant,revision);
+  try{
+   const [result]=await env.DB.batch([write,env.DB.prepare(`INSERT INTO erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,after_json)
+    SELECT ?,'wallet.service_debit.setting','payments','wallet',?,? WHERE changes()=1`).bind(actor.staffId,String(wallet.id),JSON.stringify({enabled,revision}))]);
+   return {message:result.meta.changes?"Service debit setting saved":"Wallet setting changed. Reload first."};
+  }catch(error){if(String(error).includes("provider tariff modes"))return {message:"Provider tariff settlement is already configured. Review the debit model before enabling."};throw error;}
+ }
  if(intent==="clawback"){
   if(!wallet?.enabled)throw new Response("Wallet unavailable",{status:409});
   const reference=String(f.get("ref")||"").trim(),reason=String(f.get("reason")||"").trim();
@@ -119,6 +141,16 @@ function Terms({w,choices}:{w?:Wallet;choices:{scope:string;name:string}[]}){
  <small>After expiry, new debits can use the positive balance. মেয়াদ শেষে জমা টাকা খরচ করা যাবে, নতুন ঋণ নেওয়া যাবে না।</small></>}
  <label><input type="checkbox" name="enabled" defaultChecked={!!w?.enabled}/> Enable wallet and commission</label><button>Save terms</button></Form>;
 }
+function ServiceAutoDebit({w,policy,manage}:{w:Wallet;policy?:DebitPolicy;manage:boolean}){
+ const enabled=policy?.enabled===1;
+ const available=Number.isSafeInteger(w.available_minor)?money(Math.max(0,w.available_minor)):"—";
+ return <>{manage&&<Form method="post" className="expired-grid"><input type="hidden" name="intent" value="service-auto-debit"/>
+  <input type="hidden" name="scope" value={w.scope}/><input type="hidden" name="revision" value={policy?.revision??0}/>
+  <label>Automatic service debit · স্বয়ংক্রিয় সার্ভিস চার্জ<select name="enabled" defaultValue={enabled?"1":"0"}><option value="0">OFF</option><option value="1">ON</option></select></label>
+  <button>Save service debit</button></Form>}
+  {enabled&&<section className="expired-editor"><p>Available service credit · ব্যবহারযোগ্য ব্যালেন্স ৳ {available}</p>
+   <small>Charges use the saved package buy rate for activation or a staff renewal of one package term. Verified provider tariff settlement needs separate reconciliation.</small></section>}</>;
+}
 function WalletClawbacks({wallets,accounts,choices}:{wallets:Wallet[];accounts:Account[];choices:{scope:string;name:string}[]}){
  const enabled=wallets.filter(wallet=>wallet.enabled);
  const [owner,setOwner]=useState("");
@@ -156,16 +188,17 @@ export async function action(args:ActionFunctionArgs){
   throw new Response("Wallet schema unavailable",{status:503,headers:{"Cache-Control":"no-store"}});
  }
 }
+export function headers(){return {"Cache-Control":"no-store"};}
 export default function Wallets(){
  const data=useLoaderData<typeof loader>(),result=useActionData<typeof action>();
  if(!data.ready)return <main className="support-workspace"><h1>Branch, POP &amp; reseller wallets</h1><p role="status">Wallet setup is pending. Balances and transactions are unavailable until the wallet migrations are applied.</p></main>;
- const {wallets,entries,choices,accounts,manage,returns}=data;
+ const {wallets,entries,choices,accounts,manage,returns,autoDebitReady,autoDebitPolicies}=data;
  return <main className="support-workspace"><h1>Branch Funding &amp; Wallet</h1><a href="/pop/funding?view=register">Funding register / আগের তহবিলের হিসাব</a>{result&&<p role="status">{result.message}</p>}
  {manage&&<WalletClawbacks wallets={wallets} accounts={accounts} choices={choices}/>}
  {returns&&<WalletReturns data={returns} scopes={wallets.filter(w=>w.enabled&&/^(branch|pop):/.test(w.scope)).map(w=>w.scope)}/>}
  {manage&&<details open><summary>Add wallet · ওয়ালেট তৈরি</summary><Terms choices={choices.filter(c=>!wallets.some(w=>w.scope===c.scope))}/></details>}
  {wallets.map(w=><section className="expired-editor" key={w.id}><h2>{choices.find(c=>c.scope===w.scope)?.name||w.scope}</h2>{manage&&<details open><summary>Prepaid / Postpaid · ওয়ালেটের ঋণসীমা</summary><Terms w={w} choices={choices} key={w.revision}/></details>}
- {!!w.enabled&&<><p>Balance · BDT {money(w.balance)}</p>{manage&&<Form method="post" id={"fund-"+w.scope} className="expired-grid"><input type="hidden" name="scope" value={w.scope}/><input type="hidden" name="intent" value="entry"/><label>Transaction<select name="kind"><option value="funding">Funding</option><option value="charge">Charge</option></select></label><label>Amount (BDT)<input name="amount" type="number" min=".01" step=".01" required/></label><label>Unique reference<input name="ref" required/></label><button>Record entry</button></Form>}
+ {!!w.enabled&&<><p>Balance · BDT {money(w.balance)}</p>{autoDebitReady&&/^(pop|reseller):/.test(w.scope)&&(manage||autoDebitPolicies.some(p=>p.wallet_id===w.id&&p.enabled===1))&&<ServiceAutoDebit key={autoDebitPolicies.find(p=>p.wallet_id===w.id)?.revision??0} w={w} policy={autoDebitPolicies.find(p=>p.wallet_id===w.id)} manage={manage}/>}{manage&&<Form method="post" id={"fund-"+w.scope} className="expired-grid"><input type="hidden" name="scope" value={w.scope}/><input type="hidden" name="intent" value="entry"/><label>Transaction<select name="kind"><option value="funding">Funding</option><option value="charge">Charge</option></select></label><label>Amount (BDT)<input name="amount" type="number" min=".01" step=".01" required/></label><label>Unique reference<input name="ref" required/></label><button>Record entry</button></Form>}
  <StudioTable tableId="t1"><caption>Recent entries (BDT)</caption><thead><tr>{["Date","Reference","Movement","Previous balance / আগের ব্যালান্স","Credit or debit / জমা বা খরচ","New balance / নতুন ব্যালান্স","Gross collected","ISP share","Created by / এন্ট্রিকারী","Reason / কারণ"].map(h=><th key={h}>{h}</th>)}</tr></thead><tbody>{entries.filter(e=>e.scope===w.scope).map(e=><tr key={e.ref}><td>{e.noted_at}</td><td>{e.ref}</td><td>{e.kind}</td><td>{money(e.balance_after-e.delta_minor)}</td><td>{money(e.delta_minor)}</td><td>{money(e.balance_after)}</td><td>{money(e.gross_minor)}</td><td>{money(e.tenant_minor)}</td><td>{e.actor_name??e.actor_id??"System / সিস্টেম"}</td><td>{e.reason??"—"}{manage&&e.reversible&&<details><summary>Reverse clawback / টাকা ফেরত দিন</summary>
  <Form method="post"><input type="hidden" name="intent" value="reverse-clawback"/><input type="hidden" name="scope" value={w.scope}/>
  <input type="hidden" name="clawback_id" value={e.reversible}/><label>Reason / কারণ<input name="reason" required maxLength={500}/></label>
