@@ -1,3 +1,4 @@
+import {OutageNoticePanel} from "../components/OutageNoticePanel";
 import {useStaffListRefresh} from "../components/use-staff-list-refresh";
 import {RestoreSectionDefaults} from "../components/RestoreSectionDefaults";
 import "../styles/settings-workspace.css";
@@ -61,7 +62,8 @@ export async function loader({ context, params, request }: LoaderFunctionArgs) {
  const ownerSms=params.module==="sms"&&(env as SmsUiEnv).PAYMENT_POLICY_MODE==="owner_standalone"&&!(env as SmsUiEnv).PAYMENT_POLICY_TENANT_ID&&!(env as SmsUiEnv).PAYMENT_POLICY_DB;
  const smsTemplates=ownerSms?await readSmsTemplateLibrary(db):[];
  const smsPops=ownerSms&&hasPermission(session,"customers.view")?(await db.prepare("SELECT id,name FROM pops WHERE archived_at IS NULL ORDER BY name").all<{id:number;name:string}>()).results:[];
- return {routers:[] as RouterRow[],smsModuleEnabled:enabled,canManageSms,smsProviders,smsTemplates,smsPops,smsVaultAvailable:Boolean(ctx),smsLiveEnabled:Boolean(ctx&&await smsVaultLiveAllowed(db,(env as SmsUiEnv).SMS_VAULT_LIVE_ENABLED)),smsLiveGateLocked:smsVaultLiveLocked((env as SmsUiEnv).SMS_VAULT_LIVE_ENABLED)};
+ const outageNotice=ownerSms&&enabled&&canManageSms?await import("../lib/outage-notice.server").then(m=>m.noticeControl(env,session)):null;
+ return {routers:[] as RouterRow[],outageNotice,smsModuleEnabled:enabled,canManageSms,smsProviders,smsTemplates,smsPops,smsVaultAvailable:Boolean(ctx),smsLiveEnabled:Boolean(ctx&&await smsVaultLiveAllowed(db,(env as SmsUiEnv).SMS_VAULT_LIVE_ENABLED)),smsLiveGateLocked:smsVaultLiveLocked((env as SmsUiEnv).SMS_VAULT_LIVE_ENABLED)};
  }
  if(params.module==="mikrotik"||params.module==="olts"||params.module==="switches"){
   const access=await hardwareAccess(db,session);
@@ -1162,7 +1164,7 @@ export default function ModulePlaceholder() {
     return <>{module==="sms"&&manage&&<Form id="master-sms" method="post" style={{display:"flex",gap:12,alignItems:"center",flexWrap:"wrap",marginBottom:16}}>
     <input type="hidden" name="intent" value="update_sms_switch"/>
     <label>{t("Master SMS")} <select key={String(enabled)} name="sms_module_enabled" defaultValue={enabled?"1":"0"}><option value="0">OFF</option><option value="1">ON</option></select></label><button type="submit">{t("Save")}</button>
-    </Form>}{module==="settings"?<AdminSecuritySettings/>:manage?<SmsMessagingPanel providers={"smsProviders" in data?data.smsProviders:[]} vaultAvailable={"smsVaultAvailable" in data&&data.smsVaultAvailable===true} masterEnabled={enabled} liveEnabled={"smsLiveEnabled" in data&&data.smsLiveEnabled===true} liveGateLocked={"smsLiveGateLocked" in data&&data.smsLiveGateLocked===true} templates={"smsTemplates" in data?data.smsTemplates:[]} pops={"smsPops" in data?data.smsPops:[]}/>:null}</>;
+    </Form>}{module==="sms"&&manage&&enabled&&"outageNotice" in data&&data.outageNotice&&<OutageNoticePanel enabled={data.outageNotice.enabled} providers={"smsProviders" in data?data.smsProviders:[]} live={"smsLiveEnabled" in data&&data.smsLiveEnabled===true}/>} {module==="settings"?<AdminSecuritySettings/>:manage?<SmsMessagingPanel providers={"smsProviders" in data?data.smsProviders:[]} vaultAvailable={"smsVaultAvailable" in data&&data.smsVaultAvailable===true} masterEnabled={enabled} liveEnabled={"smsLiveEnabled" in data&&data.smsLiveEnabled===true} liveGateLocked={"smsLiveGateLocked" in data&&data.smsLiveGateLocked===true} templates={"smsTemplates" in data?data.smsTemplates:[]} pops={"smsPops" in data?data.smsPops:[]}/>:null}</>;
   }
   if (module === "staff" || module === "hr-payroll") return <StaffHrmPage/>;
   if (module === "mikrotik") { const moduleData = data as { canAdd?:boolean;routers: RouterRow[]; canEditTelemetry?:boolean; routerLoadError?: boolean; branches:any[]; pops:any[]; canManage:boolean; frozenV7?:FrozenV7PreviewData|null }; return <MikroTikPage canAdd={Boolean(moduleData.canAdd)} routers={moduleData.routers || []} canEditTelemetry={Boolean(moduleData.canEditTelemetry)} routerLoadError={Boolean(moduleData.routerLoadError)} branches={moduleData.branches||[]} pops={moduleData.pops||[]} canManage={Boolean(moduleData.canManage)} frozenV7={moduleData.frozenV7}/>; }
