@@ -34,6 +34,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         global polls
         if self.path == "/fixture.rsc":
             self.send_response(200)
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Content-Length", str(len(fixture_program)))
             self.end_headers()
             self.wfile.write(fixture_program)
             return
@@ -49,6 +51,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self.send_error(500)
                 return
         self.send_response(200)
+        self.send_header("Content-Length", "2")
         self.end_headers()
         self.wfile.write(b"ok")
 
