@@ -4,6 +4,7 @@
   "version": "1.0.0",
   "type": "module",
   "scripts": {
+    "test:isp-demo": "node --experimental-strip-types tests/isp-demo.mjs",
     "dev": "vite dev",
     "generate:access": "node scripts/build-access-catalog.mjs",
     "test:studio-access": "node scripts/test-cascading-access.mjs && node scripts/test-studio-shell.mjs && node scripts/test-studio-dependencies.mjs",

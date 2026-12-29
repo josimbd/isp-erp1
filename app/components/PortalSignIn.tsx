@@ -2,7 +2,7 @@ import {useRouteLoaderData} from "react-router";
 import {defaultLoginDesign} from "../lib/ui-catalog";
 import type {UiBrand} from "../lib/ui-types";
 import {PublicAuthFrame} from "./PublicAuthFrame";
-import { useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useUiLanguage } from "../lib/use-ui-language";
 import {authenticateBrowserPasskey} from "../lib/passkey-browser";
 type Notice = { text: string; error: boolean } | null;
@@ -11,6 +11,16 @@ export function PortalSignIn({previewBrand}:{previewBrand?:UiBrand}) {
  const design=(previewBrand??publishedBrand)?.loginDesign??defaultLoginDesign;
   const {language,t}=useUiLanguage();
  const [notice,setNotice]=useState<Notice>(null);const [busy,setBusy]=useState(false);
+ const [demo,setDemo]=useState<boolean|null>(null);
+ useEffect(()=>{
+   if(previewBrand)return;
+   const controller=new AbortController();
+   fetch("/isp-demo/status",{cache:"no-store",redirect:"error",signal:controller.signal})
+     .then(res=>res.ok?res.json():null)
+     .then(value=>{if(value && typeof value==="object" && "signup" in value && typeof value.signup==="boolean")setDemo(value.signup);})
+     .catch(()=>{});
+   return ()=>controller.abort();
+ },[previewBrand]);
  const submitting=useRef(false);
  async function login(event:FormEvent<HTMLFormElement>){
    event.preventDefault();
@@ -71,5 +81,9 @@ export function PortalSignIn({previewBrand}:{previewBrand?:UiBrand}) {
          <div className="entry-options"><label><input type="checkbox" name="rememberMe"/>{t("Remember me")}</label><a href="/forgot-password">{t("Forgot password?")}</a></div>
          <button data-erp-style="staff-login-submit" className="entry-submit" type="submit" disabled={busy}>{busy?t("Signing in…"):design.submitButton.buttonLabel[language]||t("Sign in")}</button>
        </form>
+       {demo!==null&&<nav className="entry-options" data-erp-style="isp-demo-links">
+         {demo&&<a href="/isp-demo/register">{bn?"নতুন ISP নিবন্ধন":"Register ISP"}</a>}
+         <a href="/isp-demo/login">{bn?"ডেমো লগইন":"Demo login"}</a>
+       </nav>}
  </PublicAuthFrame>;
 }

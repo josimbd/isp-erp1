@@ -1,3 +1,5 @@
+import {slotInfo,slots} from "../app/lib/demo-slots.server";
+import {ispDemo} from "./isp-demo";
 import {forbidden,denial,checkAction} from "../app/lib/access-levels";
 import {invoiceOutcome,smsFailure} from "../src/core/retryQueue";
 import {installationTenant} from "../app/lib/installation-identity.server";
@@ -1836,6 +1838,20 @@ export default {
     if(licenseResponse)return securityHeaders(licenseResponse);
     const gate=await installationGate(env,url.origin);
     if(gate)return securityHeaders(gate);
+    const demoRuntime=env as Env & {ISP_DEMO_TENANT?:string};
+    if(demoRuntime.ISP_DEMO_TENANT){
+      const slot=await slotInfo(env.DB,"local");
+      if(!slot||slot.origin!==url.origin||slot.tenant!==demoRuntime.ISP_DEMO_TENANT||
+         (env as AuthEnv).PAYMENT_POLICY_MODE!=="central_managed"||slot.tenant!==await installationTenant(env))
+        return new Response("Invalid ISP assignment",{status:403});
+      if(!slot.activated){
+        if(path==="/"||path==="/login")return Response.redirect(url.origin+(slot.account?"/isp-demo/login":"/isp-demo/register"),303);
+        if(!path.startsWith("/isp-demo/")&&path!=="/isp-demo")return new Response("Pending activation",{status:403});
+        return await ispDemo(request,env.DB,Boolean(slot.account));
+      }
+      if(path==="/isp-demo/status")return Response.json({signup:false},{status:404});
+      if(path==="/isp-demo"||path.startsWith("/isp-demo/"))return Response.redirect(url.origin+"/login",303);
+    }
     const page = documentPath(path);
     if((env as MonitoringEnvironment).ISP_PRODUCT_MODE==="monitoring"){
       const productResponse=await monitoringGate(env as MonitoringEnvironment,request,page);
@@ -1843,6 +1859,10 @@ export default {
     }
     const moduleResponse=await moduleGate(env,path);
     if(moduleResponse)return securityHeaders(moduleResponse);
+    if(path==="/isp-demo"||path.startsWith("/isp-demo/")){
+      try{const available=path==='/isp-demo/register'?(await slots(env)).filter(s=>!s.account&&s.origin!==url.origin).map(s=>s.origin):[];return await ispDemo(request,env.DB,false,available);}
+      catch{return new Response("Demo unavailable",{status:503,headers:{"Cache-Control":"no-store"}});}
+    }
     const transfer=await import("../app/lib/transfer-access.server").then(m=>m.transferRequest(env,request));
     if(transfer)return securityHeaders(transfer);
     const inventoryVerification=(page.startsWith("/verify/") || page.startsWith("/inventory/verify/"));
@@ -2154,6 +2174,11 @@ export default {
   },
 
   async scheduled(event: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
+    const assigned=(env as Env & {ISP_DEMO_TENANT?:string}).ISP_DEMO_TENANT;
+    if(assigned){
+      const slot=await slotInfo(env.DB,"local");
+      if(!slot?.activated||slot.tenant!==assigned||assigned!==await installationTenant(env))return;
+    }
     if(await commercialGate(env,undefined,ctx))return;
     if(event.cron==="5 18 * * *")await syncTenantPackage(env).catch(()=>console.warn("Tenant package refresh unavailable"));
     if(await installationGate(env))return;
