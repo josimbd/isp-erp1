@@ -1,7 +1,7 @@
 import { useRef, useState, type ReactNode } from "react";
 import { Link, useLocation, useRouteLoaderData } from "react-router";
 import {moduleFor} from "../../src/config/sidebarMenuConfig";
-import { groupMasterRows, isMobileSettingsLink, masterGroups,settingsAreaForPath } from "../lib/master-settings-groups";
+import { groupMasterRows, isMobileSettingsLink, masterGroups,settingsAreaForPath,hubOwnerNativePath } from "../lib/master-settings-groups";
 import { destinations, label } from "../lib/ui-catalog";
 import type { UiNavItem } from "../lib/ui-types";
 import { useUiLanguage } from "../lib/use-ui-language";
@@ -13,6 +13,7 @@ import "../styles/master-settings-workspace.css";
 const masterGroupNumber=(id:string)=>masterGroups.findIndex(group=>group.id===id)+1;
 const home = "/settings/master";
 export function isMasterSettingsLocation(path: string, search: string, directory: ReadonlySet<string>, tools?: NativeTool[]) {
+  if(path==="/system-hub"||hubOwnerNativePath(path))return false;
   if(path==="/payments"||path.startsWith("/payments/")||path==="/billing/payment-settlements")return false;
   const params = new URLSearchParams(search);
   return nativeSettingsPath(path) || directory.has(path) || params.get("workspace") === "master" ||
@@ -69,7 +70,7 @@ export function MasterSettingsWorkspace({ menu, enabled, children }: {
   const rows = directorySections(menu, language).filter(row => {
     const area=settingsAreaForPath(settingsPath(row.href));
     const target=settingsPath(row.href);
-    return target!=="/settings/payments"&&!target.startsWith("/settings/payments/")&&target!=="/payments"&&!target.startsWith("/payments/")&&target!=="/billing/payment-settlements"&&!isMobileSettingsLink(row.href)&&settings.visible(row.href)&&(!area||shell?.platformOwner||area==="ui_studio"&&shell?.delegatedStudio);
+    return !hubOwnerNativePath(target)&&target!=="/settings/payments"&&!target.startsWith("/settings/payments/")&&target!=="/payments"&&!target.startsWith("/payments/")&&target!=="/billing/payment-settlements"&&!isMobileSettingsLink(row.href)&&settings.visible(row.href)&&(!area||shell?.platformOwner||area==="ui_studio"&&shell?.delegatedStudio);
   });
   const permissions=shell?.sessionPermissions??[];
   const has=(key:string)=>permissions.includes("*")||permissions.includes(key);
@@ -82,9 +83,6 @@ export function MasterSettingsWorkspace({ menu, enabled, children }: {
   add("/settings/optical-distribution","Optical Distribution Settings",shell?.opticalSettingsAvailable,undefined,undefined,"অপটিক্যাল ডিস্ট্রিবিউশন সেটিংস");
   add("/network/collector","Vendor MIB",shell?.vendorMib);
   add("/settings/cache-server","Cache Server Settings",shell?.cacheVisibility?.manage);
-  add("/settings/cache-licenses","Cache Licenses",shell?.cacheVisibility?.license);
-  add("/settings/cache-enrollment","Cache Node Enrollment",shell?.cacheVisibility?.license);
-  add("/settings/software-subscription#license-manager","License Manager",shell?.licenseManager,"/settings/software-subscription");
   add("/finance/reseller-wallets","POP & reseller wallets",has("payments.settlement.settings")||has("payments.branch_ledger.view"));
   add("/finance/journal","Accounting & VAT journal",has("finance.journal.manage"));
   add("/field/tasks","Field dispatch",has("field.dispatch.manage")||has("field.dispatch.work"));
@@ -109,7 +107,8 @@ export function MasterSettingsWorkspace({ menu, enabled, children }: {
     return <>{children}</>;
   }
 
-  const homeTitle = settings.token(home)?.[language] || (language === "bn" ? "মাস্টার সেটিংস" : t("Master Settings"));
+  const publishedTitle = settings.token(home)?.[language];
+  const homeTitle = publishedTitle && !["Master Settings","মাস্টার সেটিংস"].includes(publishedTitle) ? publishedTitle : language === "bn" ? "আইএসপি সেটিংস" : "ISP Settings";
   const atHome = path === home;
   const expanded = disclosure?.at === location.key ? disclosure.open : atHome;
   const needle = query.trim().toLocaleLowerCase();

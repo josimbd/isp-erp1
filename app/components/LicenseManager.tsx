@@ -1,8 +1,6 @@
 import {useEffect, useRef, useState, type FormEvent} from "react";
-import {Link} from "react-router";
 import {useUiLanguage} from "../lib/use-ui-language";
 import {UnifiedSearchBar} from "./UnifiedSearchBar";
-import {useSettingsMenu} from "./SettingsWorkspaceNav";
 
 import type {LicenseSummary as License} from "../lib/commercial-license-registry.server";
 
@@ -16,7 +14,6 @@ const todayInDhaka=()=>new Intl.DateTimeFormat("sv-SE",{timeZone:"Asia/Dhaka"}).
 // query strings, the license list or persistent browser storage.
 export function LicenseManager(){
   const {language,t}=useUiLanguage(),bn=language==="bn";
-  const menu=useSettingsMenu();
   const [licenses,setLicenses]=useState<License[]>([]);
   const [query,setQuery]=useState("");
   const [reload,setReload]=useState(0);
@@ -30,6 +27,8 @@ export function LicenseManager(){
   const [notice,setNotice]=useState("");
   const modal=useRef<HTMLDialogElement>(null);
   const secretField=useRef<HTMLInputElement>(null);
+  const saveRequest=useRef<AbortController|null>(null);
+  useEffect(()=>()=>saveRequest.current?.abort(),[]);
   const [revealed,setRevealed]=useState(false);
   const today=todayInDhaka();
   useEffect(()=>{
@@ -86,9 +85,12 @@ export function LicenseManager(){
       customerName:String(fields.get("customerName")).trim(),expiryDate:fields.get("expiryDate"),
       status:fields.get("status"),revision:current?.revision
     };
+    const pin=String(fields.get("pin")??"");
+    const pinField=event.currentTarget.querySelector<HTMLInputElement>('input[name="pin"]');if(pinField)pinField.value="";
+    const controller=new AbortController();saveRequest.current=controller;
     setError("");setSaving(true);
     try{
-      const response=await fetch(endpoint,{...options,method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(input)});
+      const response=await fetch(endpoint,{...options,method:"POST",headers:{"Content-Type":"application/json"},signal:controller.signal,body:JSON.stringify({...input,pin})});
       if(response.status===403||response.status===401){
         setEditing(null);setLoadError(true);setLicenses([]);return;
       }
@@ -114,7 +116,7 @@ export function LicenseManager(){
       setEditing(null);
     }catch{
       setError(bn?"পরিবর্তন নিশ্চিত করা যায়নি। আবার চেষ্টা করার আগে তালিকা রিফ্রেশ করুন।":"Could not confirm the change. Refresh the list before retrying.");
-    }finally{setSaving(false);}
+    }finally{if(saveRequest.current===controller)saveRequest.current=null;if(!controller.signal.aborted)setSaving(false);}
   }
 
   const rows=licenses.filter(row=>(row.domain+" "+row.customerName).toLowerCase().includes(query.trim().toLowerCase()));
@@ -128,12 +130,8 @@ export function LicenseManager(){
   const refresh=bn?"রিফ্রেশ":"Refresh",code=bn?"লাইসেন্স কী":"License key";
 
   return <section className="license-manager" id="license-manager" aria-labelledby="license-title">
-    <nav aria-label={t("Settings")}>
-      {menu.visible("/settings/master")&&<><Link to="/settings/master">{bn?"মাস্টার সেটিংস":"Master Settings"}</Link><span aria-hidden="true"> / </span></>}
-      {t("Software Subscription")}
-    </nav>
     <header>
-      <h1 id="license-title">{heading}</h1>
+      <h3 id="license-title">{heading}</h3>
       <button type="button" className="license-primary" disabled={loading||loadError} onClick={()=>start({action:"create"})}>{add}</button>
     </header>
     <p id="license-lock-policy">{bn?"মেয়াদ শেষ হলে সফটওয়্যার স্বয়ংক্রিয়ভাবে লক হবে। এখনই লক করতে স্থগিত নির্বাচন করুন। পুনরায় চালু করতে বৈধ মেয়াদ ও সক্রিয় অবস্থা লাগবে।":"Access locks automatically after expiry. Select Suspended to lock early. Restoring access requires Active status and a valid expiry date."}</p>
@@ -184,6 +182,7 @@ export function LicenseManager(){
             <option value="active">{active}</option><option value="suspended">{suspended}</option>
           </select></label>
         </>}
+        <label>{bn?"সিকিউরিটি পিন":"Security PIN"}<input name="pin" type="password" autoComplete="off" inputMode="numeric" pattern="[0-9]{8,16}" minLength={8} maxLength={16} required/></label>
         {error&&<p role="alert">{error}</p>}
         <div className="license-actions">
           <button type="button" onClick={close} disabled={saving}>{t("Cancel")}</button>

@@ -5,13 +5,13 @@ import {hasStudioTables} from "./lib/ui-fields.server";
 import {StudioWorkspace} from "./components/StudioWorkspace";
 import {MasterSettingsWorkspace,isMasterSettingsLocation} from "./components/MasterSettingsWorkspace";
 import {settingsPath} from "./components/SettingsWorkspaceNav";
+import {hubOwnerNativePath} from "./lib/master-settings-groups";
 import {masterSettingsNavigation} from "./lib/master-settings-menu";
 import {platformSettingsOwner,settingsAreaAccess,tenantSettingsAdmin} from "./lib/master-settings-access.server";
 import {isMobileSettingsLink,platformSettingsRoutes} from "./lib/master-settings-groups";
 import {settingsTabAccess} from "./lib/payment-settings-access.server";
 import {readPaymentPolicy,permitsGateway} from "./lib/payment-tenant-policy.server";
 import {canManageFeatures} from "./lib/enterprise-controls.server";
-import {canManageLicenses} from "./lib/commercial-license-registry.server";
 import {openStudio,studioState,dictionary,nativeTools,pageGrid} from "./services/zeroCodeEngine.server";
 import {StudioGridContext} from "./components/StudioTable";
 import {StudioDictionaryContext} from "./lib/ui-language-context";
@@ -239,11 +239,10 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
   if(!isAdmin||!await tenantSettingsAdmin(env,session))hiddenEnterpriseRoutes.add("/staff-permissions");
   const centralMenu=await centralControls(env).catch(()=>null);
   const delegatedStudio=!platformOwner&&await settingsAreaAccess(env,session,"ui_studio",centralMenu);
-  const [paymentTabs,paymentPolicy,masterInlineControls,licenseManager]=await Promise.all([
+  const [paymentTabs,paymentPolicy,masterInlineControls]=await Promise.all([
     settingsTabAccess(env,session).catch(()=>({payments:false,mfs:false,roles:false,settlements:false})),
     readPaymentPolicy(env).catch(()=>new Set<string>()),
     canManageFeatures(env,session).catch(()=>false),
-    platformOwner?canManageLicenses(env,request,session).catch(()=>false):false,
   ]);
   const canSeeNagad=paymentTabs.payments&&(permitsGateway(paymentPolicy,"nagad")||permitsGateway(paymentPolicy,"NAGAD_PAYBILL"));
   const restrictedPaths=Object.entries(platformSettingsRoutes).filter(([,area])=>!platformOwner&&!(area==="ui_studio"&&delegatedStudio)).map(([to])=>to);
@@ -293,7 +292,7 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
   const studioPages=studio?(await env.DB.prepare("SELECT id,en,bn FROM studio_default WHERE kind='inspector_page' ORDER BY en,id").all<{id:string;en:string;bn:string}>()).results
     .filter(page=>isAdmin||approvedPages.has(page.id)):[];
   const syncOwner=await import("./lib/installation-identity.server").then(({installationTenant})=>installationTenant(env as AuthEnv)).then(tenant=>JSON.stringify([tenant,session.staffId])).catch(()=>null);
-  return { syncOwner,grid,hiddenWidgets:Object.keys(resources).filter(k=>k.startsWith("widget.")&&!rights.cards(k)).map(k=>k.slice(7)),canManageTeam:rights.canManage,capabilities:[...rights.allowed],groupedSidebar:!!projectedItems,showSmsVisibilityControl:canManageSms&&visibleKeys.has("modules-sms")&&!hiddenEnterpriseRoutes.has("/modules/sms"),studioPages:platformOwner||delegatedStudio?studioPages:[],studioTools:studio?(await nativeTools(env.DB)).filter(tool=>!hiddenMenuPaths.includes(tool.href)&&!isMobileSettingsLink(tool.href)&&(!tool.permission||hasPermission(session,tool.permission))):undefined,studioWords:studio?dictionary(studio.items):undefined,studioTheme:studio?.items.find(i=>i.kind==="theme"),studioCards:studio?.items.filter(i=>i.kind==="card"),watchLicense,collectorManager,collectorOperator,captureExempt,platformOwner,delegatedStudio,tenantStudioTools,vendorMib,paymentTabs,canSeeNagad,masterInlineControls,cacheVisibility,aiCommandVisible,opticalSettingsAvailable,licenseManager,enterpriseRoutes,contextualMenu,hiddenMenuPaths,menuTokens,devicesVisible,showBackupShortcut:access.has("backup_restore")&&!!projection&&!menuNodes(menuSource?.config.navigation.items??[]).some(n=>n.routeKey===routeKey("/backup-settings")),
+  return { syncOwner,grid,hiddenWidgets:Object.keys(resources).filter(k=>k.startsWith("widget.")&&!rights.cards(k)).map(k=>k.slice(7)),canManageTeam:rights.canManage,capabilities:[...rights.allowed],groupedSidebar:!!projectedItems,showSmsVisibilityControl:canManageSms&&visibleKeys.has("modules-sms")&&!hiddenEnterpriseRoutes.has("/modules/sms"),studioPages:platformOwner||delegatedStudio?studioPages:[],studioTools:studio?(await nativeTools(env.DB)).filter(tool=>!hiddenMenuPaths.includes(tool.href)&&!isMobileSettingsLink(tool.href)&&(!tool.permission||hasPermission(session,tool.permission))):undefined,studioWords:studio?dictionary(studio.items):undefined,studioTheme:studio?.items.find(i=>i.kind==="theme"),studioCards:studio?.items.filter(i=>i.kind==="card"),watchLicense,collectorManager,collectorOperator,captureExempt,platformOwner,delegatedStudio,tenantStudioTools,vendorMib,paymentTabs,canSeeNagad,masterInlineControls,cacheVisibility,aiCommandVisible,opticalSettingsAvailable,enterpriseRoutes,contextualMenu,hiddenMenuPaths,menuTokens,devicesVisible,showBackupShortcut:access.has("backup_restore")&&!!projection&&!menuNodes(menuSource?.config.navigation.items??[]).some(n=>n.routeKey===routeKey("/backup-settings")),
     showMenuManager:(platformOwner||delegatedStudio)&&!!projection&&hasPermission(session,"ui.customize")&&menuNodes(projection.navigation.items).some(n=>n.routeKey===routeKey("/settings/customizer")),hardware,showNocDesk,smsModuleEnabled,canManageSms,language,ui:uiSnapshot?projection:null,brand,portalStudio:null,appearance, stats:{openTickets:readSupport?stats?.openTickets??null:null,
     unpaidInvoices:readBilling?stats?.unpaidInvoices??null:null,
     pendingShortcutAllowed:pendingBadge?.allowed===true,pendingClientCount:pendingBadge?.allowed?pendingBadge.count:null},
@@ -404,13 +403,14 @@ export default function App() {
     const panel=inventoryPanels.find(item=>inventoryPanelHref(item.id)===href);
     return panel?!hidden?.includes(panel.policyPath):!hidden?.includes(href)&&!hidden?.includes(href.split(/[?#]/)[0]);
   };
-  const hardwareVisible=(path:string)=>{if(!menuVisible(path))return false;if(path==="/network/collector/ubuntu")return !!(rootData&&"collectorOperator" in rootData&&rootData.collectorOperator);if(path==="/network/collector")return !!(rootData&&"vendorMib" in rootData&&rootData.vendorMib);if(["/customers/turbo-boost","/customer-retention"].includes(path))return !!(rootData&&"enterpriseRoutes" in rootData&&rootData.enterpriseRoutes?.includes(path));if(path==="/network/devices")return !!(rootData&&"devicesVisible" in rootData&&rootData.devicesVisible);const rights=hardwareRouteRights(path);return !rights.length||rights.some(r=>rootData&&"hardware" in rootData&&rootData.hardware?.includes(r));};
+  const hardwareVisible=(path:string)=>{if(hubOwnerNativePath(path)||!menuVisible(path))return false;if(path==="/network/collector/ubuntu")return !!(rootData&&"collectorOperator" in rootData&&rootData.collectorOperator);if(path==="/network/collector")return !!(rootData&&"vendorMib" in rootData&&rootData.vendorMib);if(["/customers/turbo-boost","/customer-retention"].includes(path))return !!(rootData&&"enterpriseRoutes" in rootData&&rootData.enterpriseRoutes?.includes(path));if(path==="/network/devices")return !!(rootData&&"devicesVisible" in rootData&&rootData.devicesVisible);const rights=hardwareRouteRights(path);return !rights.length||rights.some(r=>rootData&&"hardware" in rootData&&rootData.hardware?.includes(r));};
   const showNocLink=rootData&&"showNocDesk" in rootData&&rootData.showNocDesk&&menuVisible("/support/noc");
   const visibleMenu=(items:UiNavItem[]):UiNavItem[]=>items.flatMap(item=>{
     if(!item.visible)return [];
     const path=item.routeKey&&destinations[item.routeKey]?.path;
     // Reserved owner-only fixed System Hub is rendered once at the bottom, never from a custom menu.
     if(path===systemHubLink.to)return [];
+    if(path&&hubOwnerNativePath(path))return [];
     if(path&&(!menuVisible(path)||(!smsEnabled&&path==="/modules/sms")))return [];
     const children=visibleMenu(item.children);
     const routeKey=path&&!hardwareVisible(path)?null:item.routeKey;
@@ -784,8 +784,8 @@ export default function App() {
             directory={{
               sections:masterSections,
               analyzer:canUseMaster,
-              health:Boolean(rootData&&"platformOwner" in rootData&&rootData.platformOwner&&(sessionPermissions.includes("*")||sessionPermissions.includes("roles.manage"))),
-              licenses:Boolean(rootData&&"licenseManager" in rootData&&rootData.licenseManager),
+              health:false,
+              licenses:false,
               payments:Boolean(rootData&&"paymentTabs" in rootData&&rootData.paymentTabs?.payments),
             }}
             activeRouteKey={masterActive?"settings-master":["/payments/bkash-v2","/payments/bkash-paybill-v14"].includes(location.pathname.replace(/\/$/,""))?"payments":undefined}/>:navGroups.map((group) => (
@@ -835,7 +835,7 @@ export default function App() {
                       {menuVisible("/customers/left")&&<NavLink to="/customers/left" end>{t("Left Client")}</NavLink>}
                     </>}
                     {item.children.filter(child=>{
-                      if(!menuVisible(child.to))return false;
+                      if(hubOwnerNativePath(child.to)||!menuVisible(child.to))return false;
                       if(item.label==="Clients"&&["/customers/requests","/customers/new","/customers",inactivePendingClientsLink.to,clientMonitoringLink.to,"/customers/left"].includes(child.to))return false;
                       if(item.to==="/support"&&(!menuVisible(item.to)||!menuVisible(child.to)))return false;
                       if(child.to==="/modules/sms"&&!smsEnabled)return false;

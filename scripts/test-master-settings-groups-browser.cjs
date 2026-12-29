@@ -107,7 +107,7 @@ async function checkSettingsRail(browser) {
    await page.evaluate(()=>document.fonts.ready);
    assert.equal(await headings.count(),6);
    assert.deepEqual((await headings.allTextContents()).map(s=>s.slice(0,2)),["1.","2.","3.","4.","5.","6."]);
-   assert.equal(await page.locator('a[href="/settings/software-subscription"]').count(),role==="owner"?1:0);
+   assert.equal(await page.locator('a[href="/settings/software-subscription"]').count(),0);
    assert.equal(await page.locator('a[href="/settings/mobile-presentation"],a[href="/modules/sms"]').count(),0);
    assert.equal(await page.locator('#master-settings-menu a[href^="/settings/payments"], #master-settings-menu a[href^="/payments"]').count(),0);
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);

@@ -20,6 +20,12 @@ export const platformSettingsRoutes:Readonly<Record<string,PlatformSettingsArea>
  "/settings/security-audit-monitor":"security_audit",
  "/api/security-audit-monitor":"security_audit",
  "/settings/software-subscription":"subscription",
+ "/settings/cache-licenses":"subscription",
+ "/settings/cache-enrollment":"collector",
+ "/api/superadmin/cache-licenses":"subscription",
+ "/api/superadmin/cache-enrollment":"collector",
+ "/api/cache/download/windows":"collector",
+ "/api/cache/download/ubuntu":"collector",
  "/network/collector/ubuntu":"collector",
  "/storage-governance":"storage",
  "/settings/disaster-recovery":"recovery",
@@ -62,4 +68,20 @@ export function protectedPlatformRequest(pathname:string,method:string,query:URL
  const read=method==="GET"||method==="HEAD";
  if(path==="/api/collector/hosts")return !(read&&query.has("telemetry")&&!query.has("origins")&&!query.has("retention"));
  return path==="/api/backup-preflight"||path==="/api/collector/automation"||path==="/api/collector/evidence"||path==="/api/collector/profiles"&&!read;
+}
+
+/** Owner-native controls are not ordinary ISP settings or dashboard shortcuts.
+ * The legacy URLs are deliberately retained; tenant-delegated UI studio and
+ * tenant-native backup/network/settings keep their existing rights. */
+export function hubOwnerNativePath(href:string){
+ const area=settingsAreaForPath(href.split(/[?#]/,1)[0]);
+ return !!area&&area!=="ui_studio"&&area!=="system_hub";
+}
+export function requiresHubEntry(pathname:string,method:string,query:URLSearchParams){
+ let path=pathname;
+ try{path=decodeURIComponent(path);}catch{return false;}
+ path=path.toLowerCase().replace(/\/+$/,"").replace(/\.data$/,"");
+ if(path==="/api/system/module-health")return true;
+ if(settingsAreaForPath(path)==="system_hub")return false;
+ return protectedPlatformRequest(path,method,query);
 }

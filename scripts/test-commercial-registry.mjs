@@ -1,7 +1,7 @@
 // Real registry, authorization helpers, migration and in-memory SQLite transactions.
 // No production data, network requests or network credentials are involved.
 import assert from "node:assert/strict";
-import {randomBytes, createHash} from "node:crypto";
+import {randomBytes, createHash,createHmac} from "node:crypto";
 import {readFileSync} from "node:fs";
 import {dirname, resolve} from "node:path";
 import {DatabaseSync} from "node:sqlite";
@@ -24,11 +24,14 @@ function load(file) {
   return out;
 }
 const {canManageLicenses, manageLicenses, readLicense} = load(resolve("app/lib/commercial-license-registry.server.ts"));
+const {hashPassword}=load(resolve("app/lib/auth.server.ts"));
+const {hubAction}=load(resolve("app/lib/system-hub-access.server.ts"));
 const {authority} = JSON.parse(read("app/config/license-authority.json"));
 const migration = read("migrations/2026-12-12-commercial-licenses.sql");
 const sqlite = new DatabaseSync(":memory:");
 sqlite.exec(`
  CREATE TABLE staff(id INTEGER PRIMARY KEY, name TEXT, email TEXT, is_active INTEGER, role TEXT);
+ CREATE TABLE staff_auth(staff_id INTEGER PRIMARY KEY,password_hash TEXT,password_salt TEXT,iterations INTEGER);
  CREATE TABLE hrm_staff_account_controls(staff_id INTEGER PRIMARY KEY, login_enabled INTEGER, revoked_after_ms INTEGER);
  CREATE TABLE erp_audit_logs(actor_staff_id INTEGER, action TEXT, module TEXT, entity_type TEXT, entity_id TEXT, before_json TEXT, after_json TEXT);
  CREATE TABLE pops(id INTEGER PRIMARY KEY); INSERT INTO pops VALUES(12);
@@ -46,6 +49,8 @@ sqlite.exec(`
 `);
 sqlite.exec(read("migrations/2026-12-02-direct-pop-scopes.sql"));
 sqlite.exec(read("migrations/2026-11-29-staff-session-d1-authority.sql"));
+sqlite.exec(read("migrations/2026-11-29-staff-passkey-recovery.sql"));
+sqlite.exec(read("migrations/2026-12-24-system-hub-security.sql"));
 sqlite.exec(migration);
 const randomHex = () => randomBytes(32).toString("hex");
 const sha = value => createHash("sha256").update(value).digest("hex");
@@ -58,14 +63,14 @@ for (const [id, token] of [[1, owner],[2, admin]]) {
 let beforeBatch;
 const statement = (sql, args = []) => ({
   bind: (...params) => statement(sql, params),
-  first: async () => sqlite.prepare(sql).get(...args) ?? null,
+  first: async (column) => {const row=sqlite.prepare(sql).get(...args)??null;return column?row?.[column]??null:row},
   all: async () => ({results:sqlite.prepare(sql).all(...args)}),
   run: async () => ({meta:sqlite.prepare(sql).run(...args)}),
 });
 const env = {
   PAYMENT_POLICY_MODE:"owner_standalone", STAFF_SESSION_D1_MODE:"authoritative",
   STAFF_WEBAUTHN_ORIGIN:authority, MASTER_INSTALLATION:"true",
-  LICENSE_SIGNING_SECRET:randomHex(),
+  LICENSE_SIGNING_SECRET:randomHex(),SYSTEM_HUB_PIN_PEPPER:randomHex(),
   DB:{prepare:statement, async batch(queries) {
     beforeBatch?.();
     beforeBatch = null;
@@ -81,11 +86,24 @@ const env = {
     }
   }},
 };
+// Enrol a synthetic already-approved passkey/PIN fixture. The actual Hub
+// unlock route verifies the PIN and establishes the session-bound cookie.
+const pin="31415926",pinMaterial=createHmac("sha256",Buffer.from(env.SYSTEM_HUB_PIN_PEPPER,"hex")).update(JSON.stringify(["system-hub-pin-v1","owner_standalone",1,pin])).digest("hex");
+const password=await hashPassword(randomHex()),encoded=await hashPassword(pinMaterial);
+sqlite.prepare("INSERT INTO staff_auth VALUES(?,?,?,?)").run(1,password.passwordHash,password.passwordSalt,password.iterations);
+sqlite.prepare("UPDATE hrm_staff_account_controls SET staff_passkey_required=1 WHERE staff_id=1").run();
+const {publicKey}=await crypto.subtle.generateKey({name:"ECDSA",namedCurve:"P-256"},true,["sign","verify"]);
+const jwk=await crypto.subtle.exportKey("jwk",publicKey);
+sqlite.prepare("INSERT INTO staff_passkey_credentials VALUES(?,?,?,?,?,?,?,?,?)").run("owner_standalone",1,randomBytes(32).toString("base64url"),authority,jwk.x,jwk.y,0,crypto.randomUUID(),Date.now());
+sqlite.prepare("INSERT INTO system_hub_pin_credentials(tenant_id,staff_id,revision,pin_hash,salt,iterations,updated_at_ms) VALUES(?,?,?,?,?,?,?)").run("owner_standalone",1,1,encoded.passwordHash,encoded.passwordSalt,encoded.iterations,Date.now());
+const unlock=async()=>hubAction(env,new Request(authority+"/api/system-hub",{method:"POST",headers:{Cookie:"jupiter_session="+owner,Origin:authority,"Content-Type":"application/json"},body:JSON.stringify({op:"unlock",pin})}),async()=>[]);
+let unlockResponse=await unlock();assert.equal(unlockResponse.status,200);
+let grant=unlockResponse.headers.get("set-cookie").split(";")[0];
 const route = "/api/license/manage";
-const request = (data, {site=authority, token=owner, origin=site, method=data?"POST":"GET", query="", type="application/json"} = {}) =>
+const request = (data, {site=authority, token=owner, origin=site, method=data?"POST":"GET", query="", type="application/json", hub=grant, newPin=pin} = {}) =>
   new Request(site+route+query, {
-    method, headers:{Cookie:"jupiter_session="+token, "Content-Type":type, ...(origin?{Origin:origin}:{})},
-    body: data ? JSON.stringify(data) : undefined,
+    method, headers:{Cookie:"jupiter_session="+token+(hub?"; "+hub:""), "Content-Type":type, ...(origin?{Origin:origin}:{})},
+    body: data ? JSON.stringify({...data,...(newPin===null?{}:{pin:newPin})}) : undefined,
   });
 async function api(status, data, options, overrides) {
   const result = await manageLicenses({...env, ...overrides}, request(data, options));
@@ -100,6 +118,10 @@ const domain = "isp.example.test";
 const create = {action:"create", domain, customerName:"পরীক্ষা আইএসপি", expiryDate:"2032-02-29", status:"active"};
 const site = "https://" + domain;
 await api(401, null, {token:randomHex()});
+await api(403,null,{hub:""});await api(403,null,{hub:"__Host-system_hub="+randomBytes(32).toString("base64url")});
+await api(403,create,{newPin:null});await api(403,create,{newPin:"27182818"});
+assert.equal(sqlite.prepare("SELECT count(*) n FROM commercial_licenses").get().n,0);
+
 await api(403, null, {token:admin});
 await api(403, create, {token:admin});
 await api(403, create, {origin:site});
@@ -139,7 +161,7 @@ assert.deepEqual(Object.keys(issued.license).sort(), ["customerName","domain","e
 const digest = sha(issued.licenseKey);
 sqlite.exec(migration); // safe re-application, including issued keys
 const dbRow = () => sqlite.prepare("SELECT * FROM commercial_licenses WHERE domain=?").get(domain);
-const audit = () => sqlite.prepare("SELECT * FROM erp_audit_logs").all();
+const audit = () => sqlite.prepare("SELECT * FROM erp_audit_logs WHERE module='security'").all();
 assert.equal(dbRow().key_hash,digest);
 assert.equal(JSON.stringify(dbRow()).includes(issued.licenseKey),false);
 assert.deepEqual(await readLicense(env,domain), {
@@ -185,6 +207,9 @@ sqlite.exec("DELETE FROM staff_branch_scopes");
 beforeBatch = () => sqlite.exec("UPDATE staff_auth_session_records SET revoked_at_ms=created_at_ms WHERE staff_id=1");
 await api(409,next);
 sqlite.exec("UPDATE staff_auth_session_records SET revoked_at_ms=NULL WHERE staff_id=1");
+beforeBatch=()=>sqlite.exec("UPDATE system_hub_unlock_grants SET consumed_at_ms=issued_at_ms WHERE purpose='entry'");
+await api(409,next);
+unlockResponse=await unlock();assert.equal(unlockResponse.status,200);grant=unlockResponse.headers.get("set-cookie").split(";")[0];
 assert.deepEqual(dbRow(),unchanged);
 assert.equal(audit().length,4);
 const results = await Promise.all([manageLicenses(env,request(next)), manageLicenses(env,request(next))]);

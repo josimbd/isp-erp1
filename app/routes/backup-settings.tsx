@@ -19,7 +19,7 @@ export async function loader({context,request}:LoaderFunctionArgs){
  const settings=await env.DB.prepare("SELECT daily_enabled,weekly_enabled,monthly_enabled,recipient_email,timezone,daily_hour,daily_minute,weekly_day,monthly_day,retention_daily_days,retention_weekly_weeks,retention_monthly_months FROM erp_backup_settings WHERE id=1").first();
  const {results:history}=await env.DB.prepare("SELECT id,backup_type,status,size_bytes,table_count,file_count,started_at,completed_at,error_message FROM erp_backup_runs ORDER BY id DESC LIMIT 20").all();
  const network=await networkBackupBoard(env,session);
- const platform=await platformSettingsOwner(env,session);
+ const platform=await platformSettingsOwner(env,session)&&await import("../lib/system-hub-access.server").then(m=>m.requireHubEntry(env,request)).then(()=>true).catch(()=>false);
  return {network,platform,canRecover:platform&&linked(env as RecoveryEnv)&&hasPermission(session,"backup.view")&&!await env.DB.prepare("SELECT 1 FROM enterprise_staff_scopes WHERE staff_id=? LIMIT 1").bind(session.staffId).first(),settings,history:history||[],canManage:session.role==="admin"||session.role==="super_admin"||hasPermission(session,"backup.manage")};
 }
 const initial={daily_enabled:false,weekly_enabled:false,monthly_enabled:false,recipient_email:"",daily_hour:2,daily_minute:0,weekly_day:5,monthly_day:1,retention_daily_days:30,retention_weekly_weeks:12,retention_monthly_months:24};

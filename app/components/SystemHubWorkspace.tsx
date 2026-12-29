@@ -2,15 +2,19 @@ import {useEffect,useRef,useState,type FormEvent} from "react";
 import {Link,useNavigation,useRevalidator,useRouteLoaderData} from "react-router";
 import {useUiLanguage} from "../lib/use-ui-language";
 import {authenticateBrowserPasskey} from "../lib/passkey-browser";
+import {LicenseManager} from "./LicenseManager";
+import {ModuleHealth} from "./ModuleHealth";
 import {CommercialLifecycleWorkspace} from "./CommercialLifecycleWorkspace";
 import type {HubProjection,HubSection} from "../lib/system-hub-projections.server";
 type Status={ready:boolean;pinConfigured:boolean;unlocked:boolean;passkeyReady:boolean;expiresAt?:number|null};
-type HubData={status:Status;section:HubSection;projection:HubProjection|null};
+type HubData={status:Status;section:HubSection;projection:HubProjection|null;legacyLicenseAvailable?:boolean;moduleHealthAvailable?:boolean};
 type AuditRow=Record<string,string|number|null>;
 type Answer={ok?:boolean;challenge?:string;rpId?:string;credentialId?:string;audit?:AuditRow[];status?:Status};
-const sections:readonly HubSection[]=["overview","vault","sessions","audit","backup","storage","collector","constitution","security-monitor"];
-const labels:Record<string,string>={overview:"Overview",vault:"Vault metadata",sessions:"Login & sessions",audit:"Operational audit",backup:"Backup & recovery",storage:"Storage governance",collector:"Collector & nodes",constitution:"AI & System Rules","security-monitor":"Platform Security Audit Monitor"};
+const sections:readonly HubSection[]=["overview","vault","sessions","audit","backup","storage","collector","constitution","security-monitor","licenses","module-health"];
+const labels:Record<string,string>={overview:"Overview",vault:"Vault metadata",sessions:"Login & sessions",audit:"Operational audit",backup:"Backup & recovery",storage:"Storage governance",collector:"Collector & nodes",constitution:"AI & System Rules","security-monitor":"Platform Security Audit Monitor",licenses:"License & Expiry Manager","module-health":"Module health"};
 const bn:Record<string,string>={
+ "License & Expiry Manager":"লাইসেন্স ও মেয়াদ ব্যবস্থাপনা","Module health":"মডিউলের অবস্থা","Open software subscription preferences":"সফটওয়্যার সাবস্ক্রিপশন পছন্দ খুলুন","Open native Cache License Manager":"বিদ্যমান ক্যাশ লাইসেন্স ম্যানেজার খুলুন","Open native Cache Node Enrollment":"বিদ্যমান ক্যাশ নোড নিবন্ধন খুলুন",
+ "Managed communication services":"পরিচালিত যোগাযোগ পরিষেবা","Central Email / WhatsApp / SMS and quota: OFF — separate commercial service not yet qualified.":"কেন্দ্রীয় ইমেইল / হোয়াটসঅ্যাপ / এসএমএস ও কোটা: বন্ধ — পৃথক বাণিজ্যিক পরিষেবা এখনো যাচাইকৃত নয়।",
  "AI & System Rules":"এআই ও সিস্টেম নিয়ম","Platform Security Audit Monitor":"প্ল্যাটফর্ম নিরাপত্তা অডিট","Open native AI & System Rules":"বিদ্যমান এআই ও সিস্টেম নিয়ম খুলুন","Open native Platform Security Audit Monitor":"বিদ্যমান প্ল্যাটফর্ম নিরাপত্তা অডিট খুলুন",
  "System Hub":"সিস্টেম হাব","Overview":"সংক্ষিপ্ত বিবরণ","Vault metadata":"ভল্টের তথ্য","Login & sessions":"লগইন ও সেশন","Operational audit":"অপারেশনাল অডিট",
  "Backup & recovery":"ব্যাকআপ ও পুনরুদ্ধার","Storage governance":"স্টোরেজ নিয়ন্ত্রণ","Collector & nodes":"কালেক্টর ও নোড",
@@ -62,7 +66,9 @@ export function SystemHubWorkspace({data}:{data:HubData}){
   document.addEventListener("visibilitychange",vis);
   return()=>{if(timer!==undefined)window.clearTimeout(timer);document.removeEventListener("visibilitychange",vis);};
  },[data.status.unlocked,expiry]);
- const unlocked=data.status.unlocked&&!expired&&!visibilityPending&&navigation.state==="idle";
+ const unlocked=root?.platformOwner===true&&data.status.unlocked&&!expired&&!visibilityPending&&navigation.state==="idle";
+ const licenseVisible=unlocked&&data.legacyLicenseAvailable===true&&!root?.hiddenMenuPaths?.includes("/settings/software-subscription");
+ const healthVisible=unlocked&&data.moduleHealthAvailable===true;
  const beginBusy=()=>{if(inFlight.current)return false;inFlight.current=true;setBusy(true);setMessage("");return true;};
  const endBusy=()=>{inFlight.current=false;setBusy(false);};
  const fail=(status:number)=>setMessage(status===429?"Too many attempts. Try again after the security hold.":"Verification failed or access expired. Try again securely.");
@@ -129,13 +135,15 @@ export function SystemHubWorkspace({data}:{data:HubData}){
     {!data.status.pinConfigured||reset?<>{!data.status.pinConfigured&&<p>{t("PIN setup is required before opening System Hub.")}</p>}{setupForm}</>:<form className="hub-form" onSubmit={unlock}>{pinInput("pin","Security PIN")}<button type="submit" disabled={busy}>{t(busy?"Working…":"Unlock")}</button><button className="hub-secondary" type="button" disabled={busy} onClick={()=>setReset(true)}>{t("Reset PIN")}</button></form>}
    </section>:
    <div className="hub-layout">
-    <nav className="hub-rail" aria-label={t("System Hub")}>{sections.map(section=><Link key={section} to={"/system-hub?section="+section} aria-current={data.section===section?"page":undefined} className={data.section===section?"hub-current":""}>{t(labels[section])}</Link>)}</nav>
+    <nav className="hub-rail" aria-label={t("System Hub")}>{sections.filter(section=>section!=="licenses"||licenseVisible).filter(section=>section!=="module-health"||healthVisible).map(section=><Link key={section} to={"/system-hub?section="+section} aria-current={data.section===section?"page":undefined} className={data.section===section?"hub-current":""}>{t(labels[section])}</Link>)}</nav>
     <section className="hub-panel"><h2>{t(labels[data.section])}</h2>
      {data.section==="audit"?<><p>{t("Audit review requires a new one-use PIN confirmation.")}</p><form className="hub-form" onSubmit={review}>{pinInput("pin","Security PIN")}<label className="hub-check"><input name="confirm" type="checkbox" required/>{t("I confirm this read-only, redacted audit review.")}</label><button type="submit" disabled={busy}>{t(busy?"Working…":"Review audit")}</button></form>{auditRows!==null&&table(auditRows)}</>:
      data.projection?.section===data.section?<><div className="hub-metrics">{data.projection.metrics.map(metric=><div className="hub-metric" key={metric.label}><span>{t(metric.label)}</span><strong>{metric.value===null?"—":t(String(metric.value))}</strong></div>)}</div>
       {data.projection.rows&&table(data.projection.rows)}
       {!!data.projection.links?.length&&<div className="hub-native"><p>{t("Native modules use their own access controls.")}</p>{data.projection.links.filter(link=>root?.platformOwner===true&&!root.hiddenMenuPaths?.includes(link.to)).map(link=><Link key={link.to} to={link.to}>{t(link.label)}</Link>)}</div>}
-      {data.section==="overview"&&<>{root?.platformOwner===true&&<CommercialLifecycleWorkspace english={language!=="bn"} nativeLicenseVisible={!root.hiddenMenuPaths?.includes("/settings/software-subscription")}/>}<button className="hub-secondary" type="button" disabled={busy} onClick={()=>{setAuditRows(null);setReset(true);}}>{t("Reset PIN")}</button></>}</>:<p>{t("No authorized information is available.")}</p>}
+      {data.section==="licenses"&&licenseVisible&&<><div className="license-workspace"><LicenseManager/></div><CommercialLifecycleWorkspace english={language!=="bn"} nativeLicenseVisible={false}/></>}
+      {data.section==="module-health"&&healthVisible&&<ModuleHealth bn={language==="bn"}/>}
+      {data.section==="overview"&&<><section aria-label={t("Managed communication services")}><h3>{t("Managed communication services")}</h3><p>{t("Central Email / WhatsApp / SMS and quota: OFF — separate commercial service not yet qualified.")}</p></section><button className="hub-secondary" type="button" disabled={busy} onClick={()=>{setAuditRows(null);setReset(true);}}>{t("Reset PIN")}</button></>}</>:<p>{t("No authorized information is available.")}</p>}
     </section>
    </div>}
  </main>;

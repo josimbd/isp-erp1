@@ -28,7 +28,7 @@ const find=(items,key)=>items.find(n=>n.routeKey===key)||items.flatMap(n=>n.chil
 for(const [route,section] of [["dashboard","overview"],["branches","clients"],["settings-list-layout-clients","clients"],
  ["settings-invoice-brand","billing"],["settings-network-connectors","network"],
  ["modules-mikrotik","network"],["modules-sms","communication"],["settings-attendance-shifts","communication"],
- ["settings-customizer","system"],["staff-permissions","system"],["settings-software-subscription","system"]])
+ ["settings-customizer","system"],["staff-permissions","system"]])
  assert.ok(find(groups.find(g=>g.id===section).items,route),route)
 function render(items,lang,grant,current="/billing/list"){
  const {sidebar,sections}=masterSettingsNavigation(items)
@@ -90,8 +90,8 @@ for(const lang of ["en","bn"]){
  assert.ok(billing.indexOf("section.billing.settings")>=0 && billing.indexOf("/payments?tab=gateways")>billing.indexOf("section.billing.settings"),"Gateway remains under Billing & Payment Settings")
  assert.ok(hrefs.includes("/modules/sms#master-sms"))
  assert.ok(hrefs.includes("/#overview-heading"))
- assert.ok(hrefs.includes("/settings/software-subscription#license-manager"))
- assert.equal(html.match(/class="module-health"/g)?.length,1)
+ assert.ok(!hrefs.includes("/settings/software-subscription#license-manager"))
+ assert.doesNotMatch(html,/class="module-health"/)
  assert.equal(html.match(/data-network-section=/g)?.length,5)
  assert.ok(!render(initial,lang,false).match(/module-health|#license-manager|#overview-heading|tab=gateways/))
  const hidden=structuredClone(initial)

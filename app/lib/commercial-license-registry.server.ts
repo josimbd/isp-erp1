@@ -1,4 +1,5 @@
-import { digestHex, getStaffSession, isSameOrigin, readSessionToken, type AuthEnv, type StaffSession } from "./auth.server";
+import { digestHex, getStaffSession, isSameOrigin, type AuthEnv, type StaffSession } from "./auth.server";
+import {requireHubEntry,hubNativeFence,type HubContext} from "./system-hub-access.server";
 import { toBase64Url } from "./staff-webauthn.server";
 import { validCalendarDate } from "./customer-grace";
 import { paymentPortalTenant } from "./payment-tenant-policy.server";
@@ -26,27 +27,14 @@ const conflict = () => fail(409, "License already exists or changed. Reload and 
 // account and Branch/POP checks in the actual read or write statement.
 const owner = `SELECT 1 FROM staff s LEFT JOIN hrm_staff_account_controls c ON c.staff_id=s.id
   WHERE s.id=? AND s.role='super_admin' AND s.is_active=1 AND COALESCE(c.login_enabled,1)=1
-    AND NOT EXISTS (SELECT 1 FROM enterprise_staff_scopes e WHERE e.staff_id=s.id)`;
+    AND NOT EXISTS (SELECT 1 FROM enterprise_staff_scopes e WHERE e.staff_id=s.id)
+    AND NOT EXISTS (SELECT 1 FROM staff_branch_scopes b WHERE b.staff_id=s.id)
+    AND NOT EXISTS (SELECT 1 FROM staff_direct_pop_scopes p WHERE p.staff_id=s.id)`;
 
 export async function canManageLicenses(env: AuthEnv, request: Request, session: StaffSession): Promise<boolean> {
   if (session.role !== "super_admin" || paymentPortalTenant(env) !== "owner_standalone" ||
       !isLicenseAuthority(env, request)) return false;
   return !!await env.DB.prepare(owner).bind(session.staffId).first();
-}
-
-async function accessFence(env: AuthEnv, request: Request, session: StaffSession) {
-  if (env.STAFF_SESSION_D1_MODE !== "authoritative") {
-    return { sql: "EXISTS (" + owner + ")", args: [session.staffId] };
-  }
-  // Also fence a D1 session revoked while a request body was being received.
-  const token = readSessionToken(request);
-  if (!token) throw Error("Session unavailable");
-  return {
-    sql: `EXISTS (${owner} AND EXISTS (SELECT 1 FROM staff_auth_session_records r
-      WHERE r.tenant_id='owner_standalone' AND r.staff_id=s.id AND r.session_digest=?
-        AND r.revoked_at_ms IS NULL AND r.created_at_ms>COALESCE(c.revoked_after_ms,0) AND r.expires_at_ms>?))`,
-    args: [session.staffId, await digestHex(token), Date.now()],
-  };
 }
 
 export async function hashLicenseKey(key: string): Promise<string> {
@@ -87,12 +75,12 @@ export async function readLicense(env: AuthEnv, domain: string) {
   return {keyHash: row.key_hash, expiresAt, status: row.status};
 }
 
-async function list(env: AuthEnv, request: Request, actor: StaffSession, query: URLSearchParams) {
+async function list(env: AuthEnv, request: Request, hub: HubContext, query: URLSearchParams) {
   const raw = query.get("after");
   const cursor = raw === null ? "" : normalizeLicenseDomain(raw);
   if (cursor === null || [...query.keys()].some(k => k !== "after") || query.getAll("after").length > 1)
     return fail(400, "Invalid license cursor.");
-  const fence = await accessFence(env, request, actor);
+  const fence = await hubNativeFence(hub,request);
   const {results} = await env.DB.prepare(`SELECT ${fields} FROM commercial_licenses
     WHERE domain>? AND ${fence.sql} ORDER BY domain LIMIT ?`)
     .bind(cursor, ...fence.args, pageSize + 1).all<LicenseSummary>();
@@ -101,27 +89,30 @@ async function list(env: AuthEnv, request: Request, actor: StaffSession, query: 
   return Response.json({success: true, licenses, nextCursor}, {headers});
 }
 
-async function mutate(env: AuthEnv, request: Request, actor: StaffSession, url: URL) {
+async function mutate(env: AuthEnv, request: Request, hub: HubContext, url: URL) {
   if (url.search) return fail(400, "Use a JSON request body.");
   if (request.headers.get("Content-Type")?.split(";")[0].trim().toLowerCase() !== "application/json")
     return fail(415, "Use application/json.");
   let body: Record<string, unknown>;
   try { body = await readLicenseJSON(request, 4096); }
   catch { return fail(400, "Invalid or oversized request."); }
-  const { action, revision } = body;
+  const { action, revision, pin } = body;
+  const actor=hub.actor;
   const domain = normalizeLicenseDomain(body.domain);
   if (!domain || domain === url.hostname) return fail(400, "Enter a valid customer domain.");
   if ((action !== "create" && action !== "rotate" && action !== "update") ||
-      Object.keys(body).some(k => !["action", "domain", "revision", "customerName", "expiryDate", "status"].includes(k)) ||
+      Object.keys(body).some(k => !["action", "domain", "revision", "customerName", "expiryDate", "status", "pin"].includes(k)) ||
       (action === "create" ? Object.hasOwn(body, "revision") : typeof revision !== "string" || !uuid.test(revision)))
     return fail(400, "Invalid license request.");
+  // Require a fresh PIN before selecting existing license details or issuing a key.
+  await hubNativeFence(hub,request,pin,true);
   if (action !== "update" && !signingReady(env)) return fail(503, "License signing is unavailable.");
   const old = action === "create" ? null : await env.DB.prepare(
     `SELECT ${fields} FROM commercial_licenses WHERE domain=?`).bind(domain).first<LicenseSummary & {id:string}>();
   if (action !== "create" && (!old || old.revision !== revision)) return conflict();
 
   // Key rotation must never also resume a suspended license or change the expiry.
-  const compactRotation = action === "rotate" && Object.keys(body).length === 3;
+  const compactRotation = action === "rotate" && Object.keys(body).length === 4;
   const input = compactRotation && old ? details(old) : details(body);
   if (!input) return fail(400, "Check the customer name, expiry date and license status.");
   if (action === "rotate" && old && (input.status !== old.status || input.customerName !== old.customerName ||
@@ -131,7 +122,7 @@ async function mutate(env: AuthEnv, request: Request, actor: StaffSession, url: 
   const id = old?.id ?? crypto.randomUUID();
   const licenseKey = action === "update" ? undefined : "JOS-" + toBase64Url(crypto.getRandomValues(new Uint8Array(32)));
   const digest = licenseKey ? await hashLicenseKey(licenseKey) : null;
-  const fence = await accessFence(env, request, actor);
+  const fence = await hubNativeFence(hub,request);
   const write = old
     ? env.DB.prepare(`UPDATE commercial_licenses SET customer_name=?,expiry_date=?,status=?,
         key_hash=COALESCE(?,key_hash),revision=?,updated_at=CURRENT_TIMESTAMP
@@ -164,8 +155,10 @@ export async function manageLicenses(env: AuthEnv, request: Request): Promise<Re
     const actor = await getStaffSession(env, request, false, {throwOnError:true});
     if (!actor) return fail(401, "Sign in required.");
     if (!await canManageLicenses(env, request, actor)) return fail(403, "Owner Super Admin required.");
-    return request.method === "GET" ? await list(env, request, actor, url.searchParams) : await mutate(env, request, actor, url);
-  } catch {
+    const hub=await requireHubEntry(env,request);
+    return request.method === "GET" ? await list(env, request, hub, url.searchParams) : await mutate(env, request, hub, url);
+  } catch (error) {
+    if(error instanceof Response)return fail(error.status,"Unlock System Hub and verify your PIN.");
     return fail(503, "License management is temporarily unavailable.");
   }
 }

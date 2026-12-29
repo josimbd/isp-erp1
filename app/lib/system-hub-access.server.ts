@@ -154,3 +154,24 @@ export async function hubStatus(env:HubEnv,request:Request){
  const c=await hubContext(env,request),expiresAt=await entryExpiry(c,request);
  return {c,status:{ready:ready(c),pinConfigured:!!c.pin,unlocked:expiresAt!==null,passkeyReady:!!c.scope&&!!c.credential&&c.credential.origin===c.scope.origin,expiresAt}};
 }
+
+/** A direct native owner route may only be used with the existing, current
+ * session-bound PIN grant. Unlock/setup endpoints themselves remain outside
+ * this fence, so an owner can recover access through the normal Hub flow. */
+export async function requireHubEntry(env:HubEnv,request:Request){
+ const c=await hubContext(env,request);
+ if(!await hubUnlocked(c,request))return fail(403);
+ return c;
+}
+/** Exact current entry cookie + authoritative account fence, reusable inside
+ * native SQL writes; optional fresh PIN is verified for each sensitive
+ * license mutation and never returned or logged. */
+export async function hubNativeFence(c:HubContext,request:Request,pin?:unknown,confirmPin=false){
+ if(!await hubUnlocked(c,request))return fail(403);
+ if(confirmPin)await requirePin(c,pin);
+ const token=validGrantCookie(request);if(!token||!c.pin||!ready(c))return fail(403);
+ const now=Date.now(),digest=await scoped(c,"entry",token);
+ if(!await hubUnlocked(c,request))return fail(403);
+ return {sql:"("+ownerSQL+" AND "+currentPinSql+" AND EXISTS(SELECT 1 FROM system_hub_unlock_grants WHERE "+grantWhere+"))",
+  args:[...ownerBind(c,now),...revisionBind(c),c.tenant,c.actor.staffId,c.sessionDigest,digest,"entry",c.pin.revision,c.accountFence,now]};
+}

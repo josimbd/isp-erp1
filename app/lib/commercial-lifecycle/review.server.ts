@@ -107,7 +107,7 @@ function reminderDrafts(row:License,p:Preferences|undefined,today:string){
 }
 export async function lifecycleProjection(c:HubContext,url:URL){
  const ready=await installed(c),pref=ready?await settings(c):defaults,enabled=ready&&pref.enabled===1;
- const links={nativeLicenseManager:"/settings/software-subscription#license-manager",centralCatalog:centralOrigin(c)?centralOrigin(c)+"/saas":null};
+ const links={nativeLicenseManager:"/system-hub?section=licenses#license-manager",centralCatalog:centralOrigin(c)?centralOrigin(c)+"/saas":null};
  if(!enabled)return {ok:true,installed:ready,enabled:false,settings:pref,summary:null,tenants:[],events:[],next:null,links};
  const today=calendar(Date.now()),cursor=url.searchParams.get("after");
  if(cursor!==null&&normalizeLicenseDomain(cursor)!==cursor||[...url.searchParams.keys()].some(k=>k!=="after")||url.searchParams.getAll("after").length>1)fail(400,"Invalid lifecycle cursor");

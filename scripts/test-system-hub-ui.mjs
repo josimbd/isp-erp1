@@ -24,17 +24,24 @@ const {SystemHubWorkspace}=load("app/components/SystemHubWorkspace.tsx",{
  react:React,"react/jsx-runtime":jsx,"react-router":{...router,useRevalidator:()=>({revalidate(){throw Error("No mutation in SSR")}}),useNavigation:()=>({state:"idle"}),useRouteLoaderData:()=>root},
  "../lib/use-ui-language":{useUiLanguage:()=>({language})},
  "../lib/passkey-browser":{authenticateBrowserPasskey:()=>{throw Error("No credential request during SSR")}},
- "./CommercialLifecycleWorkspace":{CommercialLifecycleWorkspace}
+ "./CommercialLifecycleWorkspace":{CommercialLifecycleWorkspace},
+ "./LicenseManager":{LicenseManager:()=>React.createElement("div",null,"Native license manager fixture")},
+ "./ModuleHealth":{ModuleHealth:()=>React.createElement("div",null,"Module health fixture")}
 });
 const unlocked={ready:true,pinConfigured:true,unlocked:true,passkeyReady:true,expiresAt:Date.now()+600_000};
 const locked={...unlocked,unlocked:false,expiresAt:null};
 const poison={section:"vault",metrics:[{label:"SECRET_FIXTURE",value:"DO_NOT_RENDER"}],rows:[{secret:"FORBIDDEN_FIXTURE"}],links:[{to:"/storage-governance",label:"FORBIDDEN_LINK"}]};
-const render=(status,section="overview",projection=null)=>renderToStaticMarkup(React.createElement(router.MemoryRouter,null,React.createElement(SystemHubWorkspace,{data:{status,section,projection}})));
+const render=(status,section="overview",projection=null)=>renderToStaticMarkup(React.createElement(router.MemoryRouter,null,React.createElement(SystemHubWorkspace,{data:{status,section,projection,legacyLicenseAvailable:true,moduleHealthAvailable:true}})));
 const lockHTML=render(locked,"vault",poison);
 assert.match(lockHTML,/Unlock required/);
 assert.match(lockHTML,/type="password"/);
 assert.doesNotMatch(lockHTML,/SECRET_FIXTURE|DO_NOT_RENDER|FORBIDDEN_FIXTURE|FORBIDDEN_LINK|hub-rail|Commercial lifecycle review/);
-assert.match(render(unlocked,"overview",{section:"overview",metrics:[]}),/Commercial lifecycle review/);
+assert.doesNotMatch(render(unlocked,"overview",{section:"overview",metrics:[]}),/Commercial lifecycle review|Native license manager fixture/);
+assert.match(render(unlocked,"overview",{section:"overview",metrics:[]}),/OFF/);
+assert.match(render(unlocked,"licenses",{section:"licenses",metrics:[]}),/Commercial lifecycle review/);
+assert.match(render(unlocked,"licenses",{section:"licenses",metrics:[]}),/Native license manager fixture/);
+assert.doesNotMatch(render(locked,"licenses",poison),/Native license manager fixture|SECRET_FIXTURE/);
+assert.match(render(unlocked,"module-health",{section:"module-health",metrics:[]}),/Module health fixture/);
 const setup=render({...locked,pinConfigured:false});
 assert.match(setup,/Set PIN with passkey/);
 assert.match(setup,/Current ERP password/);

@@ -4,7 +4,7 @@ import {platformSettingsOwner} from "./master-settings-access.server";
 import {readStorageGovernance} from "./storage-governance.server";
 import {readStorageRoutingDraft} from "./storage-routing-draft.server";
 
-export const hubSections=["overview","vault","sessions","audit","backup","storage","collector","constitution","security-monitor"] as const;
+export const hubSections=["overview","vault","sessions","audit","backup","storage","collector","constitution","security-monitor","licenses","module-health"] as const;
 export type HubSection=typeof hubSections[number];
 export const hubSection=(v:string|null):HubSection=>hubSections.includes(v as HubSection)?v as HubSection:"overview";
 type Metric={label:string;value:number|string|null};
@@ -46,7 +46,11 @@ export async function hubProjection(c:HubContext,section:HubSection):Promise<Hub
    ...logs.results.map(r=>({source:"Login event",staff_id:safeId(r.staff_id),role:typeof r.role==="string"&&roles.has(r.role)?r.role:null,status:eventLabel(r.event_type),login_at:timestamp(r.created_at),last_active:null,revoked_at:null,ip:maskedIp(r.ip_address),browser:browser(r.user_agent)}))
   ]};
  }
- if(section==="audit")return {section,metrics:[]};
+ if(section==="audit"||section==="module-health")return {section,metrics:[]};
+ if(section==="licenses"){
+  if(hasPermission(c.actor,"settings.subscription.manage"))links.push({to:"/settings/software-subscription",label:"Open software subscription preferences"});
+  return {section,metrics,links};
+ }
  if(section==="backup"){
   if(hasPermission(c.actor,"backup.view")){
    metrics.push({label:"Existing backup run records",value:await count(c,"SELECT count(*) n FROM erp_backup_runs")},{label:"Recovery agent jobs",value:await count(c,"SELECT count(*) n FROM recovery_agent_jobs WHERE tenant_id=?",c.tenant)});
@@ -63,6 +67,7 @@ export async function hubProjection(c:HubContext,section:HubSection):Promise<Hub
   return {section,metrics,links};
  }
  if(section==="collector"){
+  if(hasPermission(c.actor,"cache.server.license"))links.push({to:"/settings/cache-licenses",label:"Open native Cache License Manager"},{to:"/settings/cache-enrollment",label:"Open native Cache Node Enrollment"});
   const {canOperateCollector}=await import("./collector-profiles.server");
   if(await canOperateCollector(c.env,c.actor)){
    metrics.push({label:"Enabled enrolled collectors",value:await count(c,"SELECT count(*) n FROM collector_hosts WHERE tenant_id=? AND enabled=1 AND token_hash IS NOT NULL",c.tenant)});

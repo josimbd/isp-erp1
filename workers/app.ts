@@ -3,7 +3,7 @@ import {invoiceOutcome,smsFailure} from "../src/core/retryQueue";
 import {installationTenant} from "../app/lib/installation-identity.server";
 import {storeRouterTelemetry,type CollectorTelemetryEnv} from "../app/lib/collector-telemetry.server";
 import {routerConfigStamp} from "../app/lib/router-connection-evidence.server";
-import {protectedPlatformRequest} from "../app/lib/master-settings-groups";
+import {protectedPlatformRequest,requiresHubEntry} from "../app/lib/master-settings-groups";
 import {noteOverviewFailure} from "../app/lib/overview-failures.server";
 import {commercialGate,requireLicensedAction} from "../app/lib/commercial-license.server";
 import {isInventoryVerifyPath} from "../app/lib/inventory-public-path";
@@ -2027,6 +2027,11 @@ export default {
       if (protectedPlatformRequest(page,request.method,url.searchParams) &&
         !await import("../app/lib/master-settings-access.server").then(m=>m.platformSettingsOwner(env as AuthEnv,session)))
         return securityHeaders(Response.json({error:"Platform settings access required"},{status:403,headers:{"Cache-Control":"private, no-store"}}));
+      // Native owner control routes share the existing authoritative System Hub PIN session.
+      if(requiresHubEntry(page,request.method,url.searchParams)){
+        try{await import("../app/lib/system-hub-access.server").then(m=>m.requireHubEntry(env,request));}
+        catch(e){return securityHeaders(new Response("Unlock System Hub first",{status:e instanceof Response?e.status:503,headers:{"Cache-Control":"private, no-store"}}));}
+      }
       const permission = requiredPermission(page, request.method);
       const rights=await import("../app/lib/cascade.server").then(m=>m.cascade(env as AuthEnv,session));
       const level=rights.pathLevel(page);
