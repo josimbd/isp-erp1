@@ -1,0 +1,41 @@
+name: Isolated CHR receipt diagnostic
+on:
+  pull_request:
+    branches: [diagnostic/r5-receipt-only-base-20261229]
+    paths:
+      - '.github/workflows/r5-receipt-diagnostic.yml'
+      - 'scripts/diagnostic-r5-receipt.py'
+permissions:
+  contents: read
+jobs:
+  diagnostic:
+    if: github.repository == 'josimbd/isp-erp1' && github.event.repository.private == false && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    container:
+      image: ubuntu:24.04@sha256:2cdbdced2e493da98397988c0b9d4da21e8d4e4294a9bda51ee17d2df95e246a
+      options: --security-opt=no-new-privileges
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Prepare isolated fixture tools
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$RUNNER_OS" = Linux
+          test "$RUNNER_ARCH" = X64
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates curl git qemu-system-x86 netcat-openbsd python3-pexpect unzip
+          qemu-system-x86_64 --version | grep -E '^QEMU emulator version 8[.]2[.]'
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify baseline and run diagnostic
+        run: |
+          printf '%s  %s\n' 570e24e9cc27858087c7d623f6b3a4b81f2a030d0fd207ba5911308991028464 scripts/test-r5-monitor-import.py f31688795bc59b7a0f036d887617d15f8664ddddb83a0d732589d4fe9a615b45 app/lib/mikrotik-router-agent-installer.ts | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/receipt-chr"
+          curl --fail --location --retry 2 https://download.mikrotik.com/routeros/7.24.5/chr-7.24.5.img.zip -o "$RUNNER_TEMP/receipt-chr/chr.zip"
+          unzip -p "$RUNNER_TEMP/receipt-chr/chr.zip" 'chr-7.24.5.img' > "$RUNNER_TEMP/receipt-chr/chr.img"
+          /usr/bin/python3 scripts/diagnostic-r5-receipt.py "$RUNNER_TEMP/receipt-chr/chr.img"
