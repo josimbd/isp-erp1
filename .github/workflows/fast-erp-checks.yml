@@ -21,6 +21,9 @@ on:
       smart_heavy:
         type: boolean
         required: true
+      reuse_full:
+        type: boolean
+        default: false
   workflow_dispatch:
 
 permissions:
@@ -80,9 +83,13 @@ jobs:
         run: echo 'Owner-approved test-phase Build-Only; no full QA claim.' >> "$GITHUB_STEP_SUMMARY"
 
   client-roster-browser:
+    # All active primary visual artifact admission/upload runs share one lane.
+    concurrency:
+      group: erp-primary-visual-artifact
+      cancel-in-progress: false
     # Keep the existing internal-PR execution boundary.
     # Reuse the same suites for verified core changes, main releases and manual QA.
-    if: github.repository == 'josimbd/isp-erp1' && github.event.repository.private == false && ((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name == 'workflow_dispatch' || inputs.smart_heavy == true))
+    if: github.repository == 'josimbd/isp-erp1' && github.event.repository.private == false && ((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name == 'workflow_dispatch' || inputs.smart_heavy == true)) && !(github.event_name == 'push' && github.ref == 'refs/heads/main' && inputs.reuse_full == true)
     runs-on: ubuntu-latest
     # Actual ARM64 browser run reached the former 15-minute job limit after 110 PASS lines.
     # Leave time for all remaining browser assertions and visual evidence; no checks waived.
@@ -367,7 +374,7 @@ jobs:
   network-and-mobile:
     # Keep the existing internal-PR execution boundary.
     # Reuse the same suites for verified core changes, main releases and manual QA.
-    if: github.repository == 'josimbd/isp-erp1' && github.event.repository.private == false && ((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name == 'workflow_dispatch' || inputs.smart_heavy == true))
+    if: github.repository == 'josimbd/isp-erp1' && github.event.repository.private == false && ((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name == 'workflow_dispatch' || inputs.smart_heavy == true)) && !(github.event_name == 'push' && github.ref == 'refs/heads/main' && inputs.reuse_full == true)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -503,7 +510,7 @@ jobs:
   dashboard-and-billing-regressions:
     # Keep the existing internal-PR execution boundary.
     # Reuse the same suites for verified core changes, main releases and manual QA.
-    if: github.repository == 'josimbd/isp-erp1' && github.event.repository.private == false && ((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name == 'workflow_dispatch' || inputs.smart_heavy == true))
+    if: github.repository == 'josimbd/isp-erp1' && github.event.repository.private == false && ((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name == 'workflow_dispatch' || inputs.smart_heavy == true)) && !(github.event_name == 'push' && github.ref == 'refs/heads/main' && inputs.reuse_full == true)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:

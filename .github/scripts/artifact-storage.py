@@ -16,7 +16,7 @@ import urllib.request
 import urllib.parse
 
 CAP = 400_000_000
-ADMISSION_CAP = 380_000_000
+ADMISSION_CAP = 395_000_000
 REPORT_CAP = 5_000_000
 TARGET = "josimbd/isp-erp1"
 EVIDENCE_DIR = "artifacts/client-roster"
@@ -25,10 +25,16 @@ COMPLETE_ARCHIVE = "artifacts/client-roster-complete.zip"
 COMPACT_ARCHIVE = "artifacts/client-roster-review.zip"
 REVIEW_META = "artifacts/client-roster-review.json"
 REVIEW_METRICS = "artifacts/client-roster/metrics.json"
+BACKUP_REVIEW_METRICS = f"{EVIDENCE_DIR}/backup-review-metrics.json"
+BACKUP_REVIEW_VARIANTS = {(name, width, theme, language) for name, width, theme, language in (
+    ("desktop-light", 1440, "light", "en"), ("desktop-dark", 1440, "dark", "en"),
+    ("mobile-light", 390, "light", "bn"), ("mobile-dark", 390, "dark", "bn"))}
+BACKUP_REVIEW_SHOTS = tuple(sorted(f"{EVIDENCE_DIR}/backup-review-{name}.png"
+                                   for name, _, _, _ in BACKUP_REVIEW_VARIANTS))
 REVIEW_SHOTS = tuple(f"{EVIDENCE_DIR}/{name}-{width}-{theme}.png" for name, width, theme in (
     ("customers", 360, "light"), ("customers", 1440, "dark"),
     ("billing", 360, "dark"), ("billing", 1440, "light"),
-    ("monitoring", 360, "light"), ("monitoring", 1440, "dark")))
+    ("monitoring", 360, "light"), ("monitoring", 1440, "dark"))) + BACKUP_REVIEW_SHOTS
 REVIEW_STEPS = ("grouped", "roster", "brand", "master", "cross_list", "language", "calendar", "olt")
 TRANSIENT_HTTP = {429, 500, 502, 503, 504}
 
@@ -132,7 +138,8 @@ def output(key, value):
 
 
 def admitted(total, proposed):
-    # Reserve headroom for concurrent jobs and compression/metadata overhead.
+    # The primary visual producer is serialized across branches/runs; reserve
+    # 5 MB below the 400 MB ceiling plus 1 MB for metadata/packing overhead.
     return proposed >= 0 and total + proposed + 1_000_000 < ADMISSION_CAP
 
 
@@ -240,6 +247,18 @@ def success_report(source, manifest):
     captures = {(row.get("name"), row.get("width"), row.get("theme")) for row in metrics["captures"]}
     if metrics["failures"] != [] or not expected.issubset(captures):
         raise ValueError("Incomplete or failed viewport outcome report")
+    if BACKUP_REVIEW_METRICS not in entries or not all(name in entries for name in BACKUP_REVIEW_SHOTS):
+        raise ValueError("Missing required backup preview evidence")
+    backup = json.loads(files[BACKUP_REVIEW_METRICS].read_text(encoding="utf-8"))
+    backup_captures = backup.get("captures", [])
+    observed = {(row.get("name"), row.get("width"), row.get("theme"), row.get("language"))
+                for row in backup_captures}
+    if (backup.get("failures") != [] or observed != BACKUP_REVIEW_VARIANTS
+            or len(backup_captures) != len(BACKUP_REVIEW_VARIANTS)
+            or any(row.get("status") != "pass" or row.get("ownerOnly") is not True
+                   or row.get("holdDenied") is not True or row.get("previewNoApi") is not True
+                   or row.get("screenshot") != f"backup-review-{row.get('name')}.png" for row in backup_captures)):
+        raise ValueError("Incomplete or failed backup preview outcome report")
     outcomes = json.loads(os.environ["QA_STEP_OUTCOMES"])
     if set(outcomes) != set(REVIEW_STEPS) or any(value != "success" for value in outcomes.values()):
         raise ValueError("Not all required Browser steps passed")
@@ -253,7 +272,7 @@ def success_report(source, manifest):
     if run <= 0 or attempt <= 0:
         raise ValueError("Invalid review evidence run identity")
     manifest_bytes = manifest.read_bytes()
-    selected = (REVIEW_METRICS, *REVIEW_SHOTS)
+    selected = (REVIEW_METRICS, BACKUP_REVIEW_METRICS, *REVIEW_SHOTS)
     metadata = {"kind": "compact_success_report_not_full_archive", "repository": TARGET,
                 "tested_commit": tested, "tree": tree, "run_id": run, "attempt": attempt,
                 "step_outcomes": outcomes, "source_files_verified": len(entries),

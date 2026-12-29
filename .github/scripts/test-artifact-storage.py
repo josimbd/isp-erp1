@@ -42,10 +42,26 @@ class StorageTest(unittest.TestCase):
         self.assertEqual(storage.cleanup_plan([], NOW), ([], 0))
         rows = [artifact(1, 200, 2, "client-roster-visual-review-123-1"), artifact(2, 200, 1)]
         self.assertEqual([x["id"] for x in storage.cleanup_plan(rows, NOW)[0]], [1])
-        self.assertFalse(storage.admitted(379_000_000, 0))
+        self.assertTrue(storage.admitted(378_360_164, 5_000_000))
+        self.assertFalse(storage.admitted(394_000_000, 0))
         self.assertTrue(storage.admitted(370_000_000, 5_000_000))
-        self.assertFalse(storage.admitted(390_000_000, 1))
+        self.assertTrue(storage.admitted(390_000_000, 1))
+        self.assertFalse(storage.admitted(389_000_000, 5_000_000))
         self.assertFalse(storage.admitted(0, -1))
+
+    def test_active_primary_visual_artifact_admission_serialized(self):
+        workflows = pathlib.Path(__file__).resolve().parent.parent / "workflows"
+        producers = {p.name for p in workflows.glob("*.yml")
+                     if "actions/upload-artifact@" in p.read_text(encoding="utf-8")}
+        self.assertEqual(producers, {"fast-erp-checks.yml", "build-mobile-apk.yml"})
+        fast = (workflows / "fast-erp-checks.yml").read_text(encoding="utf-8")
+        browser = fast.split("  client-roster-browser:\n",1)[1]
+        self.assertIn("    concurrency:\n      group: erp-primary-visual-artifact\n      cancel-in-progress: false", browser)
+        self.assertEqual(browser.count("actions/upload-artifact@"),1)
+        apk = (workflows / "build-mobile-apk.yml").read_text(encoding="utf-8")
+        self.assertIn("if: github.repository != 'josimbd/isp-erp1'", apk)
+        self.assertEqual(storage.CAP,400_000_000)
+        self.assertEqual(storage.REPORT_CAP,5_000_000)
 
     def test_paginated_and_inconsistent_inventories(self):
         first = [artifact(i, 1, 1) for i in range(100)]
@@ -115,6 +131,15 @@ class StorageTest(unittest.TestCase):
                             captures.append({"name": name, "width": width, "theme": theme})
                             (source / f"{name}-{width}-{theme}.png").write_bytes((name+str(width)+theme).encode()*1000)
                 (source / "metrics.json").write_text(json.dumps({"captures": captures, "failures": []}))
+                backup_captures = []
+                for name, width, theme, language in sorted(storage.BACKUP_REVIEW_VARIANTS):
+                    shot = f"backup-review-{name}.png"
+                    (source / shot).write_bytes((name+str(width)+theme).encode()*1000)
+                    backup_captures.append({"name":name, "width":width, "theme":theme, "language":language,
+                                            "screenshot":shot, "status":"pass", "ownerOnly":True,
+                                            "holdDenied":True, "previewNoApi":True})
+                backup_metrics = pathlib.Path(storage.BACKUP_REVIEW_METRICS)
+                backup_metrics.write_text(json.dumps({"captures":backup_captures, "failures":[]}))
                 (source / "other.bin").write_bytes(b"synthetic" * 30000)
                 manifest = pathlib.Path(storage.EVIDENCE_MANIFEST)
                 def update_manifest():
@@ -128,11 +153,11 @@ class StorageTest(unittest.TestCase):
                     self.assertEqual(path, storage.COMPACT_ARCHIVE)
                     self.assertEqual(size,pathlib.Path(path).stat().st_size)
                     with zipfile.ZipFile(path) as z:
-                        self.assertEqual(set(z.namelist()), set(storage.REVIEW_SHOTS)|{storage.REVIEW_META,storage.REVIEW_METRICS,storage.EVIDENCE_MANIFEST})
+                        self.assertEqual(set(z.namelist()), set(storage.REVIEW_SHOTS)|{storage.REVIEW_META,storage.REVIEW_METRICS,storage.BACKUP_REVIEW_METRICS,storage.EVIDENCE_MANIFEST})
                         self.assertEqual(z.read(storage.EVIDENCE_MANIFEST),manifest.read_bytes())
                         meta = json.loads(z.read(storage.REVIEW_META))
                         self.assertEqual(meta["kind"],"compact_success_report_not_full_archive")
-                        self.assertEqual(meta["source_files_verified"],26)
+                        self.assertEqual(meta["source_files_verified"],31)
                         self.assertEqual(meta["tree"],"b"*40)
                         for shot in storage.REVIEW_SHOTS:
                             self.assertEqual(z.read(shot),pathlib.Path(shot).read_bytes())
@@ -145,6 +170,19 @@ class StorageTest(unittest.TestCase):
                         verify.assert_called_once()
                     with patch.dict(os.environ, {"QA_STEP_OUTCOMES": json.dumps({key:"failure" for key in storage.REVIEW_STEPS})}), self.assertRaises(ValueError):
                         storage.prepare_visual(False)
+                    backup_metrics.write_text(json.dumps({"captures":backup_captures[:-1], "failures":[]}))
+                    update_manifest()
+                    with self.assertRaises(ValueError):
+                        storage.prepare_visual(False)
+                    backup_metrics.write_text(json.dumps({"captures":backup_captures, "failures":[]}))
+                    missing = pathlib.Path(storage.BACKUP_REVIEW_SHOTS[0])
+                    existing = missing.read_bytes()
+                    missing.unlink()
+                    update_manifest()
+                    with self.assertRaises(ValueError):
+                        storage.prepare_visual(False)
+                    missing.write_bytes(existing)
+                    update_manifest()
                     (source/"other.bin").write_bytes(b"tampered")
                     with self.assertRaises(ValueError):
                         storage.prepare_visual(False)

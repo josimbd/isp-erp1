@@ -580,7 +580,7 @@ export default function DashboardPage() {
     ["New Client",countLabel(directory?.registered),"Recently registered this month","blue","+","/customers?registered="+dhakaMonth],
     ["Renewed Clients",countLabel(operations[6]?.total),"Clients who paid this month","teal","↻",monthlyCollections],
     ["Deactivated Clients",statusesAvailable?customerStatusCount("deactivated"):"—","Deactivated status clients","purple","◉","/customers?status=deactivated"],
-    ["Left Clients",statusesAvailable?customerStatusCount("left"):"—","Clients marked as left","dark","↩","/customers/left"],
+    ["Left Clients",statusesAvailable?customerStatusCount("left"):"—","Clients marked as left","dark","↩","/customers/left?scope=current"],
     ["Billing Clients",countLabel(billingCounts.billingClients),"Clients with invoices","blue","▤",invoiceList+"billed"],
     ["Paid Clients",countLabel(billingCounts.paidClients),"Clients with paid invoices","teal","✓",invoiceList+"paid"],
     ["Partially Paid",countLabel(billingCounts.partialClients),"Clients with partial payment","purple","◒",invoiceList+"partial"],

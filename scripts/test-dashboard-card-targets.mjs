@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import ts from "typescript";
 import { DatabaseSync } from "node:sqlite";
 
 const source = readFileSync("app/routes/_index.tsx", "utf8");
@@ -12,7 +13,7 @@ for (const label of ["Online Devices","Offline Clients","Unknown / Stale Clients
 assert.equal(cards.size,40);
 for (const label of cards.keys()) assert.ok(symbols.has(label),label);
 for (const [label,target] of Object.entries({
-  "New Client":"/customers?registered=", "Left Clients":"/customers/left",
+  "New Client":"/customers?registered=", "Left Clients":"/customers/left?scope=current",
   "Running Clients":"billing_status=active", "Enabled POP Clients":"pop_linked=1&internet_state=on",
   "Disabled POP Clients":"pop_linked=1&internet_state=off", "Total POP Clients":"pop_linked=1",
   "Paid Clients":'invoiceList+"paid"', "Partially Paid":'invoiceList+"partial"',
@@ -52,5 +53,25 @@ const condition=source.match(/const directoryRows="([^"]+)"/)[1];
 const sql=source.match(/SELECT COUNT\(\*\) AS total,\s+COUNT\(CASE WHEN lower\(trim\(coalesce\(c.billing_status[\s\S]*?\$\{customerScope\}/)[0]
  .replace('$'+'{directoryRows}',condition).replace('$'+'{customerScope}','c.branch=?');
 assert.deepEqual({...db.prepare(sql).get('2026-12',1)},{total:5,active:4,inactive:0,registered:1});
+// Exercise the current-left count and list against the actual filter and history join.
+// History defaults to all records; the dashboard link counts each currently-left customer once.
+const leftSource=readFileSync("app/routes/customers-left.tsx","utf8");
+const queryFunction=leftSource.slice(leftSource.indexOf("function queryFor("),leftSource.indexOf("function filtersFrom("));
+const queryFor=new Function(ts.transpileModule(queryFunction+"\nreturn queryFor;",{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.None}}).outputText)();
+const current=queryFor({scope:"current"}),history=queryFor({scope:""});
+assert.ok(leftSource.includes('filters.scope==="current"?await unrestrictedDashboardScope(db,session):await leftGlobalAccess(db,session)'));
+assert.ok(leftSource.includes('Object.entries({scope:d.filters.scope')&&leftSource.includes('name="scope" value="current"'));
+db.exec(`CREATE TABLE customer_left_history(id INTEGER PRIMARY KEY,customer_id INTEGER);
+INSERT INTO customers VALUES(9,'active','left','home',NULL,1,NULL),(10,'active','left','home',NULL,2,NULL),
+ (11,'left','left','home','archived',1,NULL),(12,'active','active','home',NULL,1,NULL);
+INSERT INTO customer_left_history VALUES(1,4),(2,4),(3,9),(4,12),(5,10),(6,11);`);
+const join=leftSource.match(/LEFT JOIN customer_left_history h ON h.customer_id=c.id (\$\{filters.scope[\s\S]*?\}) LEFT JOIN packages/)[1];
+const renderJoin=new Function("filters","return `"+join+"`;");
+const scopeFilter="c.branch=1";
+const list=f=>db.prepare("SELECT c.id FROM customers c LEFT JOIN customer_left_history h ON h.customer_id=c.id "+renderJoin({scope:f===current?"current":""})+" "+f.where+" AND "+scopeFilter+" AND (h.id IS NOT NULL OR NOT ("+condition+")) ORDER BY c.id").all().map(r=>r.id);
+const countSql=source.match(/SELECT CASE WHEN \$\{directoryRows\} THEN lower\(trim\(c.status\)\) ELSE 'left' END AS status,[\s\S]*?GROUP BY 1/)[0].replace("${directoryRows}",condition).replace("${customerScope}",scopeFilter);
+assert.equal(db.prepare(countSql).all().find(r=>r.status==="left").total,2);
+assert.deepEqual(list(current),[4,9]);
+assert.deepEqual(list(history),[4,4,9,12]);
 db.close();
 console.log("PASS: 40 primary icons, card targets, duplicate guards, monthly invoice states, branch scope and Dhaka registration boundary.");
