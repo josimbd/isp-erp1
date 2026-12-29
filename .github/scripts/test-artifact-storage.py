@@ -1,6 +1,7 @@
 import datetime as dt
 import hashlib
 import io
+import json
 import urllib.error
 import zipfile
 import importlib.util
@@ -55,7 +56,7 @@ class StorageTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             storage.list_artifacts(lambda m, p: {"total_count": 2, "artifacts": [artifact(1, 1, 1)]})
 
-    def test_compact_report_and_full_fallback(self):
+    def test_complete_failure_archive(self):
         old = os.getcwd()
         with tempfile.TemporaryDirectory() as root:
             try:
@@ -67,14 +68,7 @@ class StorageTest(unittest.TestCase):
                 manifest = pathlib.Path(storage.EVIDENCE_MANIFEST)
                 manifest.write_text("".join(f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.as_posix()}\n" for p in sorted(folder.iterdir())))
                 manifest_size = manifest.stat().st_size
-                path, size, full = storage.prepare_visual(True, False)
-                self.assertFalse(full)
-                self.assertEqual(size, manifest_size)
-                self.assertEqual(sorted(x.name for x in pathlib.Path(path).iterdir()), ["sha256.txt"])
-                path, size, full = storage.prepare_visual(True, True)
-                self.assertEqual(size, manifest_size + 100)
-                self.assertEqual(len(list(pathlib.Path(path).glob("*.png"))), 1)
-                path, size, full = storage.prepare_visual(False, True)
+                path, size, full = storage.prepare_visual(True)
                 self.assertTrue(full)
                 self.assertEqual(path, storage.COMPLETE_ARCHIVE)
                 archive = pathlib.Path(path)
@@ -84,7 +78,7 @@ class StorageTest(unittest.TestCase):
                     self.assertEqual(z.read(str(folder / "a.png")), b"x" * 100)
                     self.assertEqual(z.read(storage.EVIDENCE_MANIFEST), manifest.read_bytes())
                 original = archive.read_bytes()
-                storage.prepare_visual(False, False)
+                storage.prepare_visual(True)
                 self.assertEqual(archive.read_bytes(), original)
                 run, attempt = 12, 3
                 name = f"client-roster-visual-review-{run}-{attempt}"
@@ -98,13 +92,67 @@ class StorageTest(unittest.TestCase):
                     with patch.object(storage, "api", return_value={"total_count": 2, "artifacts": [accepted, accepted]}), self.assertRaises(ValueError):
                         storage.reconcile_visual(name)
                 (folder / "a.png").write_bytes(b"tampered")
-                for cache in (True, False):
-                    with self.assertRaises(ValueError):
-                        storage.prepare_visual(cache, False)
+                with self.assertRaises(ValueError):
+                    storage.prepare_visual(True)
                 (folder / "a.png").write_bytes(b"x" * 100)
                 manifest.write_text(manifest.read_text() + manifest.read_text())
                 with self.assertRaises(ValueError):
-                    storage.prepare_visual(False, False)
+                    storage.prepare_visual(True)
+            finally:
+                os.chdir(old)
+
+    def test_compact_success_keeps_all_hashes_and_required_originals(self):
+        old = os.getcwd()
+        with tempfile.TemporaryDirectory() as root:
+            try:
+                os.chdir(root)
+                source = pathlib.Path(storage.EVIDENCE_DIR)
+                source.mkdir(parents=True)
+                captures = []
+                for name in ("customers", "billing", "monitoring"):
+                    for width in (1536, 1440, 390, 360):
+                        for theme in ("light", "dark"):
+                            captures.append({"name": name, "width": width, "theme": theme})
+                            (source / f"{name}-{width}-{theme}.png").write_bytes((name+str(width)+theme).encode()*1000)
+                (source / "metrics.json").write_text(json.dumps({"captures": captures, "failures": []}))
+                (source / "other.bin").write_bytes(b"synthetic" * 30000)
+                manifest = pathlib.Path(storage.EVIDENCE_MANIFEST)
+                def update_manifest():
+                    manifest.write_text("".join(f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.as_posix()}\n" for p in sorted(source.iterdir())))
+                update_manifest()
+                env = {"GITHUB_REPOSITORY": storage.TARGET, "GITHUB_SHA": "a"*40, "GITHUB_RUN_ID": "12",
+                       "GITHUB_RUN_ATTEMPT": "3", "QA_STEP_OUTCOMES": json.dumps({key:"success" for key in storage.REVIEW_STEPS})}
+                with patch.dict(os.environ, env), patch.object(storage.subprocess, "check_output", side_effect=lambda args, **kw: ("a"*40 if args[-1]=="HEAD" else "b"*40)+"\n"):
+                    path,size,full = storage.prepare_visual(False)
+                    self.assertFalse(full)
+                    self.assertEqual(path, storage.COMPACT_ARCHIVE)
+                    self.assertEqual(size,pathlib.Path(path).stat().st_size)
+                    with zipfile.ZipFile(path) as z:
+                        self.assertEqual(set(z.namelist()), set(storage.REVIEW_SHOTS)|{storage.REVIEW_META,storage.REVIEW_METRICS,storage.EVIDENCE_MANIFEST})
+                        self.assertEqual(z.read(storage.EVIDENCE_MANIFEST),manifest.read_bytes())
+                        meta = json.loads(z.read(storage.REVIEW_META))
+                        self.assertEqual(meta["kind"],"compact_success_report_not_full_archive")
+                        self.assertEqual(meta["source_files_verified"],26)
+                        self.assertEqual(meta["tree"],"b"*40)
+                        for shot in storage.REVIEW_SHOTS:
+                            self.assertEqual(z.read(shot),pathlib.Path(shot).read_bytes())
+                    original=pathlib.Path(path).read_bytes()
+                    storage.prepare_visual(False)
+                    self.assertEqual(pathlib.Path(path).read_bytes(),original)
+                    accepted={"id":7,"name":"client-roster-visual-review-12-3","size_in_bytes":size,"expired":False}
+                    with patch.object(storage,"api",return_value={"total_count":1,"artifacts":[accepted]}), patch.object(storage,"download_verified") as verify:
+                        self.assertTrue(storage.reconcile_visual(accepted["name"],False))
+                        verify.assert_called_once()
+                    with patch.dict(os.environ, {"QA_STEP_OUTCOMES": json.dumps({key:"failure" for key in storage.REVIEW_STEPS})}), self.assertRaises(ValueError):
+                        storage.prepare_visual(False)
+                    (source/"other.bin").write_bytes(b"tampered")
+                    with self.assertRaises(ValueError):
+                        storage.prepare_visual(False)
+                    (source/"other.bin").unlink()
+                    (source/"monitoring-390-dark.png").unlink()
+                    update_manifest()
+                    with self.assertRaises(ValueError):
+                        storage.prepare_visual(False)
             finally:
                 os.chdir(old)
 

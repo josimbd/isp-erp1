@@ -45,7 +45,7 @@ for(const [file,names] of [
   ['app/lib/sms.ts',['isSmsModuleEnabled']],
   ['app/lib/dashboard-layout.ts',['defaultDashboardLayout','readDashboardLayout','isDashboardLayout','layoutKey']],
   ['app/lib/software-subscription.ts',['readSoftwareSubscription','subscriptionKey','validSubscription']],
-  ['app/lib/db.ts',['getDashboardStats','getTickets']],
+  ['app/lib/db.ts',['getDashboardStats','getTickets','CUSTOMER_DIRECTORY_ROUTER_MATCH_SQL']],
   ['app/lib/hrm-staff-document-access.server.ts',['permittedStaffDocumentAction']],
   ['src/core/cacheLayer.ts',['dashboardCounters','unrestrictedDashboardScope']],
   ['app/lib/customer-presence-summary.ts',['getCustomerPresenceCounts']],

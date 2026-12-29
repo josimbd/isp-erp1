@@ -164,16 +164,46 @@ def output_reuse(value):
         f.write("reuse=" + str(value).lower() + "\n")
 
 
+def prove_identity(event, tested, tree, parents, get):
+    base, head = parents
+    event_base = sha(event["base"]["sha"])
+    number = event["number"]
+    if (type(number) is not int or number <= 0 or event["base"]["ref"] != "main"
+            or event["head"]["repo"]["full_name"] != REPO
+            or sha(event["head"]["sha"]) != head):
+        raise ValueError("PR event identity does not match checkout")
+    current = get("/git/ref/heads/main")
+    pr = get(f"/pulls/{number}")
+    merge = get(f"/git/commits/{tested}")
+    if (current.get("ref") != "refs/heads/main" or current.get("object", {}).get("sha") != base
+            or pr.get("number") != number or pr.get("state") != "open"
+            or pr.get("base", {}).get("ref") != "main"
+            or pr.get("base", {}).get("repo", {}).get("full_name") != REPO
+            or pr.get("head", {}).get("repo", {}).get("full_name") != REPO
+            or pr.get("head", {}).get("sha") != head or pr.get("merge_commit_sha") != tested
+            or merge.get("sha") != tested or merge.get("tree", {}).get("sha") != tree
+            or [item["sha"] for item in merge.get("parents", [])] != parents):
+        raise ValueError("PR proof current identity does not match exact tested merge")
+    if event_base != base:
+        comparison = get(f"/compare/{event_base}...{base}")
+        if (comparison.get("status") != "ahead" or comparison.get("behind_by") != 0
+                or not isinstance(comparison.get("ahead_by"), int) or comparison["ahead_by"] <= 0
+                or comparison.get("base_commit", {}).get("sha") != event_base
+                or comparison.get("merge_base_commit", {}).get("sha") != event_base):
+            raise ValueError("PR event base is not an ancestor of exact tested main")
+        print("Stale PR event base reconciled against authenticated exact current merge")
+    return number
+
+
 def main():
     mode = sys.argv[1]
     if mode == "prove":
         tested, tree, parents = revision()
         event = json.load(open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8"))["pull_request"]
-        if (os.environ["GITHUB_REPOSITORY"] != REPO or event["base"]["ref"] != "main"
-                or event["head"]["repo"]["full_name"] != REPO
-                or parents != [event["base"]["sha"], event["head"]["sha"]]):
-            raise ValueError("PR proof identity does not match checkout")
-        print(MARKER + json.dumps({"repo": REPO, "pr": event["number"],
+        if os.environ["GITHUB_REPOSITORY"] != REPO or os.environ["GITHUB_EVENT_NAME"] != "pull_request":
+            raise ValueError("PR proof requires the internal pull request event")
+        number = prove_identity(event, tested, tree, parents, request)
+        print(MARKER + json.dumps({"repo": REPO, "pr": number,
                                   "head": parents[1], "base": parents[0], "tested": tested,
                                   "tree": tree, "run": int(os.environ["GITHUB_RUN_ID"]),
                                   "attempt": int(os.environ["GITHUB_RUN_ATTEMPT"])}, sort_keys=True))
