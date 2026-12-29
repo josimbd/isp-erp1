@@ -15,9 +15,9 @@ const allow={
  firebase_rtdb:["ping","graph"],upstash_redis:["ping","graph"],
  supabase_storage:["media","backup"],cloudflare_r2:["media","backup","monitoring","btrc","ping","graph"],
  backblaze_b2:["media","backup"],cloudinary:["media"],
- github_private_vault:["backup"],cloudflare_d1_backup:["backup"],
+ github_private_vault:["backup"],gitlab_private_vault:["backup"],cloudflare_d1_backup:["backup"],
  firebase_storage:families,firebase_firestore:families,cloudflare_kv:families,
- s3_compatible:families,custom_rest:families,
+ s3_compatible:families,custom_rest:families,webdav:["backup","media"],
  oracle_storage:["ping","graph","monitoring","btrc","media","backup"],external_storage:["monitoring","btrc"],prometheus_grafana:["ping","graph"],
 };
 export const nativeProviderKinds=Object.freeze(Object.keys(allow));
@@ -274,6 +274,31 @@ export async function createNativeStorageAdapter(profile,credentials,tenant,fetc
   probe=async()=>!!await s3Request(p,c,fetcher,origin,"HEAD","");
   read=async k=>readText(await s3Request(p,c,fetcher,origin,"GET",k));
   write=async(k,r)=>{await s3Request(p,c,fetcher,origin,"PUT",k,r.wire)};
+ }else if(p.kind==="webdav"){
+  // RFC 4918 WebDAV and RFC 9110 conditional PUT. The platform admits the
+  // exact existing private HTTPS collection; do not create directories, accept
+  // redirects, contact private IPs, or follow server-provided links.
+  let collection;try{collection=new URL(p.resourceRef)}catch{fail("endpoint")}
+  if(collection.href!==p.resourceRef||collection.pathname==="/"||
+   !/^\/(?:[A-Za-z0-9][A-Za-z0-9._-]*\/)+$/.test(collection.pathname)||
+   collection.pathname.length>480||collection.username||collection.password||collection.port||collection.search||collection.hash)fail("endpoint");
+  admittedOrigin(collection.origin+"/",p,tenant,archiveAdmissions,p.resourceRef);
+  const user=c.username,password=required(c,"password");
+  if(typeof user!=="string"||user.length<1||user.length>256||/[:\x00-\x20\x7f]/.test(user))fail("credentials");
+  const headers={Authorization:"Basic "+base64(bytes(user+":"+password))};
+  const url=async k=>collection.href+"erp-"+await sha256(k)+".json";
+  probe=async()=>{
+   // A public collection must never be admitted as an encrypted backup target.
+   // A private collection may return 401 or 403 before authentication.
+   let naked;try{naked=await fetcher(collection.href,{method:"HEAD",redirect:"error",signal:AbortSignal.timeout(12000)})}catch{fail("unavailable")}
+   if(naked.status!==401&&naked.status!==403)return false;
+   const opts=await request(fetcher,collection.href,{method:"OPTIONS",headers});
+   const capabilities=(opts.headers.get("dav")??"").split(",").map(x=>x.trim());
+   if(!capabilities.includes("1"))return false;
+   return !!await request(fetcher,collection.href,{method:"HEAD",headers});
+  };
+  read=async k=>readText(await request(fetcher,await url(k),{method:"GET",headers},true));
+  write=async(k,r)=>{await request(fetcher,await url(k),{method:"PUT",headers:{...headers,"Content-Type":"application/octet-stream","If-None-Match":"*"},body:r.wire})};
  }else if(p.kind==="backblaze_b2"){
   probe=async()=>!!await b2Request(p,c,fetcher,"HEAD","");
   read=async k=>readText(await b2Request(p,c,fetcher,"GET",k));
@@ -286,6 +311,34 @@ export async function createNativeStorageAdapter(profile,credentials,tenant,fetc
   const url=k=>base+"/contents/"+path(k);
   read=async k=>{const v=await jsonRequest(fetcher,url(k)+"?ref="+encodeURIComponent(c.branch),{headers},true);if(v===null)return null;if(!obj(v)||v.type!=="file"||v.encoding!=="base64"||typeof v.content!=="string"||v.path!==k)fail("integrity");const b=unbase64(v.content);if(b.length>MAX_BYTES)fail("response_size");return new TextDecoder("utf-8",{fatal:true}).decode(b)};
   write=async(k,r)=>{await request(fetcher,url(k),{method:"PUT",headers:{...headers,...jsonHeaders},body:JSON.stringify({message:"Add encrypted ERP archive chunk",branch:c.branch,content:base64(bytes(r.wire))})})};
+ }else if(p.kind==="gitlab_private_vault"){
+  // Repository files API: POST creates a new file only; no update/force push.
+  // Require the exact independently admitted HTTPS instance/project pair.
+  if(typeof p.resourceRef!=="string"||!/^[1-9][0-9]{0,14}$/.test(p.resourceRef)||
+   typeof c.branch!=="string"||!/^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$/.test(c.branch)||c.branch.includes(".."))fail("credentials");
+  const origin=admittedOrigin(p.accountRef,p,tenant,archiveAdmissions,p.resourceRef);
+  const base=origin+"/api/v4/projects/"+p.resourceRef,headers={ "PRIVATE-TOKEN":required(c,"token") };
+  probe=async()=>{
+   const project=await jsonRequest(fetcher,base,{headers});
+   if(!obj(project)||String(project.id)!==p.resourceRef||project.visibility!=="private"||project.archived!==false||typeof project.default_branch!=="string")return false;
+   const branch=await jsonRequest(fetcher,base+"/repository/branches/"+encodeURIComponent(c.branch),{headers});
+   return obj(branch)&&branch.name===c.branch&&branch.can_push===true;
+  };
+  const url=k=>base+"/repository/files/"+encodeURIComponent(k);
+  read=async k=>{
+   const v=await jsonRequest(fetcher,url(k)+"?ref="+encodeURIComponent(c.branch),{headers},true);
+   if(v===null)return null;
+   if(!obj(v)||v.file_path!==k||v.encoding!=="base64"||typeof v.content!=="string"||
+      !Number.isSafeInteger(v.size)||v.size<0||v.size>MAX_BYTES||typeof v.content_sha256!=="string")fail("integrity");
+   const b=unbase64(v.content);
+   if(b.length!==v.size||await sha256(b)!==v.content_sha256)fail("integrity");
+   return new TextDecoder("utf-8",{fatal:true}).decode(b);
+  };
+  write=async(k,r)=>{
+   const v=await jsonRequest(fetcher,url(k),{method:"POST",headers:{...headers,...jsonHeaders},
+     body:JSON.stringify({branch:c.branch,commit_message:"Add encrypted ERP archive chunk",encoding:"base64",content:base64(bytes(r.wire))})});
+   if(!obj(v)||v.file_path!==k||v.branch!==c.branch)fail("uncertain");
+  };
  }else if(p.kind==="cloudflare_d1_backup"){
   if(!uuid(p.resourceRef))fail("profile");
   const base=cloudBase(p)+"/d1/database/"+p.resourceRef,headers={...auth(required(c,"token")),...jsonHeaders};
@@ -322,6 +375,19 @@ export async function createNativeStorageAdapter(profile,credentials,tenant,fetc
   kind:p.kind,
   async test(){await ready();return {state:"verified_read",write_verified:false,applied:false}},
   async get(record){const k=await validateRecord(record,tenant,p.kind);await ready();const actual=await read(k);if(actual===null)return null;if(await sha256(actual)!==record.digest)fail("integrity");return actual},
+  // Read only an exact content-addressed object in this admitted tenant,
+  // family and object ID. Verify the downloaded wire digest and envelope
+  // before giving the internal restore verifier the encrypted record.
+  async readVerifiedKey(family,id,key){
+   if(!allow[p.kind].includes(family)||!segment(id,128))fail("record");
+   const prefix="erp-v1/"+tenant+"/"+family+"/"+id+"/";
+   if(typeof key!=="string"||!key.startsWith(prefix)||! /^[a-f0-9]{64}\.json$/.test(key.slice(prefix.length)))fail("record");
+   const digest=key.slice(prefix.length,-5);
+   await ready();const wire=await read(key);if(wire===null||await sha256(wire)!==digest)fail("integrity");
+   let v;try{v=JSON.parse(wire)}catch{fail("integrity")}
+   const record={tenant,family,id,createdAt:v.createdAt,expiresAt:v.expiresAt,wire,digest};
+   if(await validateRecord(record,tenant,p.kind)!==key)fail("integrity");return record;
+  },
   async put(record){
    const k=await validateRecord(record,tenant,p.kind);
    // Redis is only a short-lived live cache. All providers are content-addressed.

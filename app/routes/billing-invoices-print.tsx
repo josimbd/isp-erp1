@@ -3,7 +3,7 @@ import {useState} from "react";
 import {Link,useLoaderData,useLocation,type LoaderFunctionArgs} from "react-router";
 import {getStaffSession,hasPermission,type AuthEnv} from "../lib/auth.server";
 import {STAFF_CUSTOMER_SCOPE_SQL} from "../lib/customer-branch-scope.server";
-import {invoiceBrandPermission,printableInvoiceQuery,printedBrand,type PrintedInvoice} from "../lib/invoice-presentation";
+import {invoiceBrandPermission,printableInvoiceQueryFor,printedBrand,type PrintedInvoice} from "../lib/invoice-presentation";
 import {defaultInvoicePaperMode,invoicePaperCss,isInvoicePaperMode,type InvoicePaperMode} from "../lib/invoice-paper";
 import {InvoiceSheet} from "../components/InvoiceSheet";
 import {useUiLanguage} from "../lib/use-ui-language";
@@ -20,7 +20,7 @@ export async function loader({request,context}:LoaderFunctionArgs) {
   if(invoiceRaw!==null||customerRaw!==null){
     const validId=(raw:string|null)=>raw!==null&&/^[1-9]\d*$/.test(raw)&&Number.isSafeInteger(Number(raw));
     if(!validId(invoiceRaw)||!validId(customerRaw))throw new Response("Select the exact invoice and customer.",{status:400});
-    const invoice=await env.DB.prepare(printableInvoiceQuery+
+    const invoice=await env.DB.prepare((await printableInvoiceQueryFor(env.DB))+
       " AND i.id=? AND c.id=? AND lower(i.status) NOT IN ('cancelled','canceled')"+(all?"":" AND "+STAFF_CUSTOMER_SCOPE_SQL)+
       " LIMIT 1").bind(Number(invoiceRaw),Number(customerRaw),...(all?[]:[staff.staffId])).first<PrintedInvoice>();
     if(!invoice)throw new Response("Invoice unavailable",{status:404});
@@ -29,7 +29,7 @@ export async function loader({request,context}:LoaderFunctionArgs) {
   const raw=params.get("customer_ids")||"";
   const ids=[...new Set(raw.split(",").map(Number).filter(id=>Number.isSafeInteger(id)&&id>0))].slice(0,100);
   if(!ids.length) throw new Response("Select at least one customer.",{status:400});
-  const {results:invoices}=await env.DB.prepare(printableInvoiceQuery+
+  const {results:invoices}=await env.DB.prepare((await printableInvoiceQueryFor(env.DB))+
     " AND c.id IN ("+ids.map(()=>"?").join(",")+")"+(all?"":" AND "+STAFF_CUSTOMER_SCOPE_SQL)+
     " ORDER BY c.name,i.created_at DESC,i.id DESC LIMIT 1000").bind(...ids,...(all?[]:[staff.staffId])).all<PrintedInvoice>();
   return brandResponse(invoices);

@@ -1,5 +1,5 @@
 import type {AuthEnv,StaffSession} from "./auth.server";
-import {getStaffSession,hasPermission,verifyPassword} from "./auth.server";
+import {getStaffSession,hasPermission} from "./auth.server";
 import {installationTenant} from "./installation-identity.server";
 import {encryptMerchant,decryptMerchant} from "./payment-merchant-vault.server";
 import {readStorageRoutingDraft,readStorageRoutingJson,type StorageProviderProfile} from "./storage-routing-draft.server";
@@ -56,19 +56,14 @@ export async function testAndSaveProviderCredentials(env:Env,request:Request,act
  if(!await noScopedAdmin(env,actor))return fail("Unscoped backup administrator required",403);
  const vaultRoot=root(env),tenant=await installationTenant(env);
  const input=await readStorageRoutingJson(request);
- if(Object.keys(input).length!==4||typeof input.profileId!=="string"||!uuid.test(input.profileId)||typeof input.revision!=="string"||!uuid.test(input.revision)||
-    typeof input.password!=="string"||!input.password.length||input.password.length>1024)return fail("Invalid credential request");
+ if(Object.keys(input).some(k=>!["profileId","revision","credentials","password"].includes(k))||typeof input.profileId!=="string"||!uuid.test(input.profileId)||typeof input.revision!=="string"||!uuid.test(input.revision))return fail("Invalid credential request");
  const saved=await readStorageRoutingDraft(env,tenant);
  if(saved.draft.revision!==input.revision)return fail("Profile changed; save the draft first",409);
  const profile=saved.draft.profiles.find(p=>p.id===input.profileId);
  if(!profile)return fail("Storage profile unavailable",404);
  const credentials=credentialData(profile.kind,input.credentials);
- const claim=await env.DB.prepare("INSERT INTO system_logs(level,category,message,staff_id) SELECT 'info','storage-reauth','storage provider verification attempt',? WHERE (SELECT COUNT(*) FROM system_logs WHERE category='storage-reauth' AND staff_id=? AND created_at>=datetime('now','-10 minutes'))<5").bind(actor.staffId,actor.staffId).run();
- if(Number(claim.meta.changes)!==1)return fail("Too many verification attempts",429);
  const row=await env.DB.prepare("SELECT a.* FROM staff_auth a JOIN staff s ON s.id=a.staff_id WHERE s.id=? AND s.is_active=1").bind(actor.staffId).first<Record<string,unknown>>();
- const iterations=row?.password_iterations??row?.iterations;
- if(!row||typeof row.password_hash!=="string"||typeof row.password_salt!=="string"||typeof iterations!=="number"||
-    !await verifyPassword(input.password,row.password_hash,row.password_salt,iterations))return fail("Re-authentication failed",403);
+ if(!row||typeof row.password_hash!=="string")return fail("Active administrator required",403);
  try{
   const driver=profile.kind==="telegram_backup"?await createTelegramBackupAdapter(profile,credentials,tenant,fetcher):await createNativeStorageAdapter(profile,credentials,tenant,fetcher,storageArchiveAdmissions(env));
   const receipt=await driver.test();

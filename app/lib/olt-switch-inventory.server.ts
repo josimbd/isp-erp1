@@ -32,18 +32,19 @@ export async function legacyInventory(env:OltEnv,s:Scope){
  const old=await deviceInventory(env,s);
  const devices:Device[]=old.devices.filter(d=>d.family!=="collector").map(d=>{
  const numeric=(...keys:string[])=>{for(const k of keys){const v=d.metrics[k];if(v!=null&&v!==""&&Number.isFinite(Number(v)))return Number(v)}return null};
- return {id:(d.family==="mikrotik"?"router:":"inventory:")+d.id,name:d.name,device_category:d.family==="olt"?"OLT":d.family==="mikrotik"||d.role.toLowerCase()==="router"?"ROUTER":"SWITCH",
+ return {id:(d.family==="mikrotik"?"router:":"inventory:")+d.id,name:d.name,inactive:!!d.inactive,
+ canSync:!d.inactive&&d.canEdit&&["pull","both"].includes(d.direction)&&d.collection?.discovery!==false&&d.modes.some(m=>m.enabled)&&!s.disabled.includes("action.sync"),source:d.seen&&d.online===true?"Collector":null,device_category:d.family==="olt"?"OLT":d.family==="mikrotik"||d.role.toLowerCase()==="router"?"ROUTER":"SWITCH",
  branch_id:d.branch_id,pop_id:d.pop_id,host:String(d.metrics["Public IP"]??d.modes.find(x=>x.host)?.host??""),snmp_port:null,snmp_version:"",polling_interval_sec:d.interval,
  snmp_ro_enabled:Number(d.modes.some(m=>m.enabled&&["snmp","snmp2","snmp3"].includes(m.key))),snmp_rw_enabled:0,revision:0,high_temp_c:null,rx_warning_dbm:null,rx_critical_dbm:null,uptime_text:d.metrics.Uptime==null?null:String(d.metrics.Uptime),
- cpu_usage_pct:numeric("CPU %","cpu_usage_pct","cpu_load"),ram_usage_pct:numeric("ram_usage_pct"),temperature_c:numeric("temperature_c"),oper_status:d.online===null?"unknown":d.online?"online":"offline",last_sample:d.seen&&Number.isFinite(Date.parse(d.seen))?Date.parse(d.seen)/1000:null,readonly:true,canEdit:d.family!=="mikrotik"&&d.family!=="collector"&&d.canEdit};
+ cpu_usage_pct:numeric("CPU %","cpu_usage_pct","cpu_load"),ram_usage_pct:numeric("ram_usage_pct"),temperature_c:numeric("temperature_c"),oper_status:d.inactive?"inactive":d.online===null?"unknown":d.online?"online":"stale",last_sample:d.seen&&Number.isFinite(Date.parse(d.seen))?Date.parse(d.seen)/1000:null,readonly:true,canEdit:d.family!=="mikrotik"&&d.family!=="collector"&&d.canEdit};
  });
  return {devices,branches:old.branches,pops:old.pops,canAdd:categories.filter(c=>old.canAdd.includes(family(c)))};
 }
 export async function inventory(env:OltEnv,s:Scope):Promise<Inventory>{
  const old=await legacyInventory(env,s),db=env.DB;
  const rows=await db.prepare("SELECT "+cols+" FROM network_olt_switches WHERE tenant_id=? AND archived_at IS NULL ORDER BY name").bind(s.tenant).all<Device>();
- const owned=rows.results.filter(d=>s.grant(family(d.device_category),"view",d));
- const overlay=await Promise.all(owned.map(async d=>({...d,readonly:false,oper_status:stale(d),canEdit:await writable(db,s,d.device_category,"edit",d.branch_id,d.pop_id)})));
+ const owned=rows.results.filter(d=>s.grant(family(d.device_category),"view",d)&&(!d.id.startsWith("inventory:")||old.devices.some(o=>o.id===d.id&&o.device_category===d.device_category&&o.branch_id===d.branch_id&&o.pop_id===d.pop_id)));
+ const overlay=await Promise.all(owned.map(async d=>({...d,inactive:old.devices.find(o=>o.id===d.id)?.inactive??false,source:d.last_sample!=null?"SNMP":null,readonly:false,oper_status:old.devices.find(o=>o.id===d.id)?.inactive?"inactive":stale(d),canEdit:await writable(db,s,d.device_category,"edit",d.branch_id,d.pop_id)})));
  const overlayIds=new Set(overlay.map(d=>d.id));
  const devices=[...old.devices.filter(d=>!overlayIds.has(d.id)),...overlay].sort((a,b)=>a.name.localeCompare(b.name));
  const ids=JSON.stringify(owned.map(d=>d.id)),legacyIds=JSON.stringify(old.devices.filter(d=>d.id.startsWith("inventory:")).map(d=>Number(d.id.slice(10))));
@@ -61,7 +62,7 @@ export async function inspect(env:OltEnv,s:Scope,id:string):Promise<Detail>{
  const source=isLegacy?(await legacyInventory(env,s)).devices.find(d=>d.id===id):null;
  if(isLegacy&&!source)return unavailable(404,"Device unavailable.");
  const overlay=(!isLegacy||id.startsWith("inventory:")&&await db.prepare("SELECT 1 FROM network_olt_switches WHERE tenant_id=? AND id=? AND archived_at IS NULL").bind(s.tenant,id).first())?await ownDevice(db,s,id):null;
- const d=overlay??source;
+ const d=overlay?{...overlay,inactive:source?.inactive??false,source:overlay.last_sample!=null?"SNMP":source?.source??null,canSync:source?.canSync??false,oper_status:source?.inactive?"inactive":overlay.oper_status}:source;
  if(!d)return unavailable(404,"Device unavailable.");
  const detail:Detail={device:d,pon_ports:[],interfaces:[],uplink_interfaces:[],connected_onus:[],operations:[]};
  if(id.startsWith("router:"))return detail;

@@ -336,3 +336,45 @@ assert.equal(localWrites[0].family,"switch");assert.equal(localWrites[0].source,
 assert.equal(localWrites[0].payload.ports[0].if_index,1);assert.equal(batchCalls,beforeLocal);
 """],check=True)
 print("Switch receiver storage failure/identical retry and validation status regression passed")
+
+# Actual OLT receiver: transient storage failures must never emit a receipt.
+# The shared transport retries the original payload without repolling.
+subprocess.run(["node", "--input-type=module", "-e", r"""
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {stripTypeScriptTypes} from 'node:module';
+import {deliverSnmpBatch} from './scripts/snmp-collector-delivery.mjs';
+const source=stripTypeScriptTypes(readFileSync('app/routes/api.olt-collector.tsx','utf8')).replace(/^import .*$/gm,'').replace(/^export /gm,'');
+const action=new Function('safeSecretEqual','canWriteD1Telemetry',source+'\nreturn action;')((a,b)=>a===b,async()=>true);
+const token='x'.repeat(32),endpoint='https://erp.example.test/api/olt/collector';
+const batch={device_id:7,snmp_version:'v2c',source_timestamp:new Date().toISOString(),readings:[{type:'onu',key:'ONU-1',status:'online'}]};
+let failAt=null,registered=true,batchCalls=0;
+const db={prepare(sql){
+ if(failAt==='prepare')throw Error('private database detail');
+ return {bind(...args){return {sql,args,first:async()=>{
+ if(failAt==='read')throw Error('private database detail');
+ return registered?{id:7,vendor:'fixture',host:'10.0.0.2'}:null;
+ }};}};
+},async batch(writes){batchCalls++;assert.equal(writes.length,2);if(failAt==='batch')throw Error('private database detail');}};
+const send=(payload,auth=token)=>action({request:new Request(endpoint,{method:'POST',headers:{Authorization:'Bearer '+auth,'Content-Type':'application/json'},body:JSON.stringify(payload)}),context:{cloudflare:{env:{DB:db,OLT_COLLECTOR_TOKEN:token}}}});
+for(const phase of ['prepare','read','batch']){
+ failAt=phase;const result=await send(batch);
+ assert.equal(result.status,503);
+ assert.deepEqual(await result.json(),{success:false,error:'Could not store OLT observations'});
+}
+failAt=null;const before=batchCalls;
+assert.equal((await send({...batch,readings:[]})).status,422);
+assert.equal((await send({...batch,source_timestamp:new Date(Date.now()-11*60_000).toISOString()})).status,422);
+registered=false;assert.equal((await send(batch)).status,404);registered=true;
+assert.equal((await send(batch,'wrong')).status,401);
+assert.equal(batchCalls,before);
+const bodies=[],delays=[];
+const ack=await deliverSnmpBatch(endpoint,token,batch,{fetcher:async(_u,o)=>{
+ bodies.push(o.body);failAt=bodies.length===1?'batch':null;
+ return send(JSON.parse(o.body));
+},pause:async ms=>delays.push(ms)});
+assert.deepEqual(ack,{success:true,device_id:7,accepted:1,timestamp:batch.source_timestamp});
+assert.deepEqual(bodies,[JSON.stringify(batch),JSON.stringify(batch)]);
+assert.deepEqual(delays,[1000]);
+"""],check=True)
+print("OLT receiver storage failure and identical retry regression passed")

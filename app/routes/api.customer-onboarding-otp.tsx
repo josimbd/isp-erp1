@@ -64,24 +64,21 @@ export async function action({ request, context }: ActionFunctionArgs) {
       return json({ success: false, error: "The configured SMS gateway URL is invalid." }, 503);
     }
 
-    const [phoneCount, staffCount, ipCount] = await Promise.all([
-      env.DB.prepare("SELECT COUNT(*) AS n FROM customer_onboarding_otp_challenges WHERE phone_hash=? AND created_at>=datetime('now','-1 hour')").bind(phoneHash).first<{n:number}>(),
-      env.DB.prepare("SELECT COUNT(*) AS n FROM customer_onboarding_otp_challenges WHERE staff_id=? AND created_at>=datetime('now','-1 hour')").bind(staff.staffId).first<{n:number}>(),
-      env.DB.prepare("SELECT COUNT(*) AS n FROM customer_onboarding_otp_challenges WHERE ip_hash=? AND created_at>=datetime('now','-1 hour')").bind(ipHash).first<{n:number}>()
-    ]);
-    if (Number(phoneCount?.n || 0) >= 3 || Number(staffCount?.n || 0) >= 30 || Number(ipCount?.n || 0) >= 15) {
-      return json({ success: false, error: "OTP rate limit reached. Try again later." }, 429);
-    }
-
     const challengeId = crypto.randomUUID();
     const random = new Uint16Array(1);
     crypto.getRandomValues(random);
     const code = String(random[0] % 10000).padStart(4, "0");
     const otpHash = await customerOtpHmacHex(secret, "code:" + challengeId + ":" + code);
-    await env.DB.prepare(
+    // Admission and rate limits are checked in the same SQLite write.
+    const inserted = await env.DB.prepare(
       "INSERT INTO customer_onboarding_otp_challenges(challenge_id,phone_hash,ip_hash,staff_id,otp_hash,status,attempt_count,otp_expires_at) " +
-      "VALUES(?,?,?,?,?,'pending',0,datetime('now','+5 minutes'))"
-    ).bind(challengeId, phoneHash, ipHash, staff.staffId, otpHash).run();
+      "SELECT ?,?,?,?,?,'pending',0,datetime('now','+5 minutes') " +
+      "WHERE (SELECT COUNT(*) FROM customer_onboarding_otp_challenges WHERE phone_hash=? AND created_at>=datetime('now','-1 hour'))<3 " +
+      "AND (SELECT COUNT(*) FROM customer_onboarding_otp_challenges WHERE staff_id=? AND created_at>=datetime('now','-1 hour'))<30 " +
+      "AND (SELECT COUNT(*) FROM customer_onboarding_otp_challenges WHERE ip_hash=? AND created_at>=datetime('now','-1 hour'))<15"
+    ).bind(challengeId, phoneHash, ipHash, staff.staffId, otpHash, phoneHash, staff.staffId, ipHash).run();
+    if (inserted?.success !== true) return json({ success: false, error: "Could not verify the OTP request. Try again later." }, 503);
+    if (inserted.meta?.changes !== 1) return json({ success: false, error: "OTP rate limit reached. Try again later." }, 429);
 
     let sent = false;
     try {
@@ -110,23 +107,24 @@ export async function action({ request, context }: ActionFunctionArgs) {
       "WHERE challenge_id=? AND phone_hash=? AND staff_id=? AND otp_expires_at>datetime('now') LIMIT 1"
     ).bind(challengeId, phoneHash, staff.staffId).first<{challenge_id:string;otp_hash:string;status:string;attempt_count:number}>();
     if (!challenge) return json({ success: false, error: "OTP expired or could not be verified. Send a new code." }, 400);
-    if (challenge.status === "verified") return json({ success: true, challengeId, verified: true });
+    const submittedHash = await customerOtpHmacHex(secret, "code:" + challengeId + ":" + code);
+    if (challenge.status === "verified" && submittedHash === challenge.otp_hash) return json({ success: true, challengeId, verified: true });
     if (challenge.status !== "pending" || Number(challenge.attempt_count) >= 5) {
       return json({ success: false, error: "OTP is no longer valid. Send a new code." }, 400);
     }
-    const submittedHash = await customerOtpHmacHex(secret, "code:" + challengeId + ":" + code);
     if (submittedHash !== challenge.otp_hash) {
-      const attempts = Number(challenge.attempt_count) + 1;
-      await env.DB.prepare(
-        "UPDATE customer_onboarding_otp_challenges SET attempt_count=?,status=? WHERE challenge_id=? AND status='pending'"
-      ).bind(attempts, attempts >= 5 ? "failed" : "pending", challengeId).run();
-      return json({ success: false, error: attempts >= 5 ? "Too many wrong codes. Send a new OTP." : "The OTP does not match." }, 400);
+      const updated = await env.DB.prepare(
+        "UPDATE customer_onboarding_otp_challenges SET attempt_count=attempt_count+1,status=CASE WHEN attempt_count+1>=5 THEN 'failed' ELSE 'pending' END " +
+        "WHERE challenge_id=? AND phone_hash=? AND staff_id=? AND status='pending' AND attempt_count<5 AND otp_expires_at>datetime('now')"
+      ).bind(challengeId, phoneHash, staff.staffId).run();
+      if (updated?.success !== true || updated.meta?.changes !== 1) return json({ success: false, error: "OTP expired or could not be verified. Send a new code." }, 409);
+      return json({ success: false, error: "The OTP does not match." }, 400);
     }
     const updated = await env.DB.prepare(
       "UPDATE customer_onboarding_otp_challenges SET status='verified',verified_at=datetime('now') " +
-      "WHERE challenge_id=? AND phone_hash=? AND staff_id=? AND status='pending' AND otp_expires_at>datetime('now')"
+      "WHERE challenge_id=? AND phone_hash=? AND staff_id=? AND status='pending' AND attempt_count<5 AND otp_expires_at>datetime('now')"
     ).bind(challengeId, phoneHash, staff.staffId).run();
-    if (Number(updated.meta?.changes || 0) !== 1) return json({ success: false, error: "OTP expired or was already used. Send a new code." }, 409);
+    if (updated?.success !== true || updated.meta?.changes !== 1) return json({ success: false, error: "OTP expired or was already used. Send a new code." }, 409);
     await audit(env, staff.staffId, "customer.onboarding.otp.verified", challengeId, { phone_hash: phoneHash });
     return json({ success: true, challengeId, verified: true });
   }

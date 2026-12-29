@@ -8,18 +8,18 @@ type Overview={success:boolean;error?:string;month:string;staff_id:number;staff_
  salary:{id:number;month:string;net_salary:number;status:string;paid_date:string|null}|null};
 const card:React.CSSProperties={border:"1px solid #dce6ef",padding:13,borderRadius:11,background:"#fff",minWidth:0};
 const stamp=(v:string|null)=>v?String(v).replace("T"," ").replace("+06:00","").slice(11,16):"—";
-export default function StaffSelfSummary({month}:{month:string}){
+export default function StaffSelfSummary({month,refreshRevision=0}:{month:string;refreshRevision?:number}){
  const {t}=useUiLanguage();
  const [data,setData]=useState<Overview|null>(null),[error,setError]=useState(""),[loading,setLoading]=useState(true);
  useEffect(()=>{
-  let active=true;setLoading(true);
-  fetch("/api/hrm/my-overview?month="+encodeURIComponent(month),{credentials:"same-origin",cache:"no-store"})
+  let active=true;const controller=new AbortController();setLoading(true);setData(null);setError("");
+  fetch("/api/hrm/my-overview?month="+encodeURIComponent(month),{credentials:"same-origin",cache:"no-store",signal:controller.signal})
    .then(async r=>{const j=await r.json() as Overview;if(!r.ok||!j.success)throw Error(j.error||"My attendance unavailable");return j;})
    .then(j=>{if(active){setData(j);setError("");}})
    .catch(e=>{if(active){setError(String(e.message||e));setData(null);}})
    .finally(()=>{if(active)setLoading(false);});
-  return()=>{active=false};
- },[month]);
+  return()=>{active=false;controller.abort();};
+ },[month,refreshRevision]);
  return <section style={{...card,display:"grid",gap:11}}>
   <h2 style={{fontSize:17,margin:0}}>{t("My Monthly Attendance")} · {month}</h2>
   {loading?<p style={{fontSize:12,color:"#64748b"}}>{t("Loading my report…")}</p>:null}

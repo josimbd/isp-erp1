@@ -23,7 +23,9 @@ foreach($ace in (Get-Acl -LiteralPath $Config).Access){
  $sid=$ace.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value
  if($ace.AccessControlType -eq 'Allow' -and $sid -notin $Allowed){throw 'Unexpected credential ACL; secure directory before installation'}
 }
-Copy-Item (Join-Path $PSScriptRoot 'agent.mjs') $Root -Force
+foreach($asset in @('agent.mjs','disk-policy.mjs','critical-alerts.mjs','alert-transports.mjs','standalone-auth.mjs','standalone-store.mjs','cloud-sync.mjs','forensics.mjs','archive-offload.mjs','read-only-telemetry.py','oracle-api-ssl-probe.py','oracle-inspector-snmp.py','standalone-license.mjs','control-panel.mjs','panel.html','panel.js','panel.css')){
+ Copy-Item -LiteralPath (Join-Path $PSScriptRoot $asset) -Destination $Root -Force
+}
 Copy-Item (Join-Path $PSScriptRoot 'run-windows.bat') $Root -Force
 $Data=Join-Path $Root 'data'
 New-Item -ItemType Directory -Path $Data -Force | Out-Null
@@ -33,10 +35,12 @@ if($LASTEXITCODE -ne 0){throw 'Data ACL setup failed'}
 $Runner=@'
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $MyInvocation.MyCommand.Path
+$env:LOG_PRESERVE_UNVERIFIED='1'
 $c=Get-Content -LiteralPath (Join-Path $root 'agent-env.json') -Raw | ConvertFrom-Json
-foreach($key in @('ERP_LOG_URL','ERP_PAIRING_TOKEN','LOG_SERVER_ID','LOG_ALLOWED_SOURCE_IPS','LOG_PUBLIC_IP')){
+foreach($key in @('ERP_LOG_URL','ERP_PAIRING_TOKEN','LOG_SERVER_ID','LOG_ALLOWED_SOURCE_IPS','LOG_PUBLIC_IP','LOG_MODE','LOG_AUTO_DISK','LOG_BIND_IP','LOG_SYSLOG_PORT','LOG_MAX_STORAGE_GB','LOG_LICENSE_PUBLIC_KEY_FILE','LOG_LICENSE_FILE','LOG_PANEL_BIND','LOG_PANEL_PORT','LOG_PANEL_TLS_CERT','LOG_PANEL_TLS_KEY','LOG_PANEL_AUTH_FILE','LOG_EXPECTED_ROUTER_INTERVAL_SECONDS','LOG_PRESERVE_UNVERIFIED','LOG_ALERT_PROFILES_FILE','LOG_HOST_MANAGEMENT_ENABLED','LOG_HOST_CREDENTIALS_FILE','LOG_REMOTE_FORENSICS_ENABLED','LOG_ARCHIVE_OFFLOAD_ENABLED','LOG_ARCHIVE_PRUNE_ENABLED','LOG_READONLY_TELEMETRY_CONFIG')){
  if($null -ne $c.$key){[Environment]::SetEnvironmentVariable($key,[string]$c.$key,'Process')}
 }
+$env:LOG_PRESERVE_UNVERIFIED='1'
 $env:LOG_DATA_DIR=Join-Path $root 'data'
 & '__NODE__' (Join-Path $root 'agent.mjs')
 exit $LASTEXITCODE

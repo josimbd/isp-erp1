@@ -1,7 +1,7 @@
 import type {LoaderFunctionArgs} from "react-router";
 import {renderToStaticMarkup} from "react-dom/server";
 import {InvoiceSheet} from "../components/InvoiceSheet";
-import {printedBrand,printableInvoiceQuery,type PrintedInvoice} from "../lib/invoice-presentation";
+import {printedBrand,printableInvoiceQueryFor,type PrintedInvoice} from "../lib/invoice-presentation";
 import {invoicePaperCss} from "../lib/invoice-paper";
 import printStyle from "../styles/invoice-sheet.css?inline";
 export async function loader({context,params,request}:LoaderFunctionArgs){
@@ -11,7 +11,7 @@ export async function loader({context,params,request}:LoaderFunctionArgs){
   const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(token));
   const hash=Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,"0")).join("");
   const db=(context.cloudflare.env as Env).DB;
-  const invoice=await db.prepare(printableInvoiceQuery+" AND i.access_token_hash=? AND i.access_expires_at>datetime('now') LIMIT 1").bind(hash).first<PrintedInvoice>();
+  const invoice=await db.prepare((await printableInvoiceQueryFor(db))+" AND i.access_token_hash=? AND i.access_expires_at>datetime('now') LIMIT 1").bind(hash).first<PrintedInvoice>();
   if(!invoice)return missing();
   const brand=await printedBrand(db),lang=new URL(request.url).searchParams.get("lang")==="en"?"en":"bn",bn=lang==="bn";
   const html=renderToStaticMarkup(<html lang={lang}><head><meta charSet="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/>

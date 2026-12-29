@@ -83,20 +83,27 @@ export function IndustryCatalogView({catalog,imported,workspace}:{catalog:Awaite
  const {options,preset,products,branches,blank,editRevision}=catalog,{language,toggle}=useUiLanguage();
  const [query]=useSearchParams(),selection=query.get('industry')??catalog.selection;
  const [filter,setFilter]=useState('');
+ const [categoryChoice,setCategoryChoice]=useState({selection,category:''});
+ const category=categoryChoice.selection===selection?categoryChoice.category:'';
+ const categories=[...new Set(preset?.products.map(row=>row.category)??[])].sort((a,b)=>a.localeCompare(b));
+ const activeCategory=categories.includes(category)?category:'';
+ const keyword=filter.trim().toLowerCase();
+ const visiblePresets=(preset?.products??[]).filter(row=>(!activeCategory||row.category===activeCategory)&&
+   [row.name,row.category,row.key].some(value=>value.toLowerCase().includes(keyword)));
  const Root=workspace?'section':'main';
  const selectionUrl=(code:string)=>workspace?workspace+'&industry='+encodeURIComponent(code):'?industry='+encodeURIComponent(code);
  const formAction=selection?selectionUrl(selection):workspace??'/inventory/industry';
  const text=(en:string,bn:string)=>language==='bn'?bn:en;
  return <Root className="support-workspace" data-section-key="inventory-industry-catalog">
-  <header><Link to="/settings/enterprise-control">{text('Enterprise Control & Setup','এন্টারপ্রাইজ সেটআপ')}</Link>{' '}
-   <button type="button" onClick={toggle} aria-label={text('Switch to Bangla','ইংরেজিতে বদলান')}>বাংলা / English</button>
+  <header>{!workspace&&<><Link to="/settings/enterprise-control">{text('Enterprise Control & Setup','এন্টারপ্রাইজ সেটআপ')}</Link>{' '}
+   <button type="button" onClick={toggle} aria-label={text('Switch to Bangla','ইংরেজিতে বদলান')}>বাংলা / English</button></>}
    {workspace?<h2>{text('Industry catalog preview','শিল্পভিত্তিক ক্যাটালগ প্রিভিউ')}</h2>:<h1>{text('Industry catalog preview','শিল্পভিত্তিক ক্যাটালগ প্রিভিউ')}</h1>}
    {workspace&&options.some(row=>row.product_count>0)&&<p>
      {options.filter(row=>row.product_count>0).length.toLocaleString(language)} {text("industries","শিল্প")} · {options.reduce((n,row)=>n+row.product_count,0).toLocaleString(language)} {text("preset items","প্রিসেট পণ্য")}
    </p>}
   </header>
-  <Form method="post" action={workspace?formAction:undefined}><button name="intent" value="sync">{text('Sync assigned industry to setup','নির্ধারিত শিল্প সেটআপে সংরক্ষণ করুন')}</button></Form>
-  {!!options.length&&<nav aria-label={text('Industries','শিল্পের তালিকা')}>{options.map(row=><p key={row.code}><Link to={selectionUrl(row.code)}>{row.title}</Link></p>)}</nav>}
+  {!workspace&&<Form method="post"><button name="intent" value="sync">{text('Sync assigned industry to setup','নির্ধারিত শিল্প সেটআপে সংরক্ষণ করুন')}</button></Form>}
+  {!!options.length&&<nav className="flex flex-wrap gap-2" aria-label={text('Industries','শিল্পের তালিকা')}>{options.map(row=><Link key={row.code} to={selectionUrl(row.code)} aria-current={row.code===selection?'page':undefined} className="rounded-lg border px-3 py-2 aria-[current=page]:font-bold">{row.title}</Link>)}</nav>}
   {preset&&<section className="expired-editor"><h2>{preset.title}</h2><p>{text("Preset products","প্রিসেট পণ্য")}: {preset.products.length.toLocaleString(language)}</p>
     {editRevision!=null&&<details data-section-key="standalone-industry-editor"><summary>{text('Edit standalone preset','স্ট্যান্ডঅ্যালোন প্রিসেট সম্পাদনা')}</summary>
       <Form method="post" action={formAction} key={`${selection}:${editRevision}`}>
@@ -112,13 +119,26 @@ export function IndustryCatalogView({catalog,imported,workspace}:{catalog:Awaite
     {!!preset.warranties.length&&<p>{text('Warranty policies','ওয়ারেন্টি নীতি')}: {preset.warranties.map(w=>`${w.name} (${w.days})`).join(', ')}</p>}
     {!blank&&<Form method="post" action={formAction}><button name="intent" value="import-defaults">{text('Add missing categories, units and warranty policies','অনুপস্থিত ক্যাটাগরি, ইউনিট ও ওয়ারেন্টি নীতি যোগ করুন')}</button></Form>}
     {imported&&('products' in imported?<p role="status">{text('Products added','যোগ হওয়া পণ্য')}: {imported.products}</p>:<p role="status">{text('Added categories / units / warranty policies','যোগ হয়েছে: ক্যাটাগরি / ইউনিট / ওয়ারেন্টি নীতি')}: {imported.categories} / {imported.units} / {imported.warranties}</p>)}
-    {!!preset.products.length&&<label>{text('Search by product, category, or SKU','পণ্য, ক্যাটাগরি বা SKU দিয়ে খুঁজুন')}<input type="search" value={filter} onChange={e=>setFilter(e.target.value)}/></label>}
-    <ul className="expired-grid">{preset.products.filter(row=>[row.name,row.category,row.key].some(value=>value.toLowerCase().includes(filter.trim().toLowerCase()))).map(row=><li key={row.key}>
-      {row.image_path&&<svg width="72" height="56" viewBox="0 0 72 56" fill="none" stroke="currentColor" aria-hidden="true"><path d={row.image_path} strokeWidth="2"/></svg>}
-      <div><strong>{row.name}</strong><p>{row.category} · {row.unit} · {row.key}</p></div>
+    {!!preset.products.length&&<div className="flex flex-wrap items-end gap-3">
+      <label>{text('Search by product, category, or SKU','পণ্য, ক্যাটাগরি বা SKU দিয়ে খুঁজুন')}<input type="search" value={filter} onChange={e=>setFilter(e.target.value)}/></label>
+      <label>{text('Category','ক্যাটাগরি')}<select value={activeCategory} onChange={e=>setCategoryChoice({selection,category:e.target.value})}>
+        <option value="">{text('All categories','সব ক্যাটাগরি')}</option>{categories.map(name=><option key={name}>{name}</option>)}
+      </select></label>
+      <p role="status">{visiblePresets.length} / {preset.products.length} {text('products','পণ্য')}</p>
+    </div>}
+    <p>{text('Preview only. Add the products you need when ready; illustrations are not product photos.','এটি শুধু প্রিভিউ। প্রয়োজন হলে পরে পণ্য যোগ করুন। আঁকা ছবিগুলো আসল পণ্যের ফটো নয়।')}</p>
+    {visiblePresets.length===0&&<p>{text('No products match these filters.','এই ফিল্টারে কোনো পণ্য পাওয়া যায়নি।')}</p>}
+    <ul className="grid list-none grid-cols-1 gap-3 p-0 sm:grid-cols-2 xl:grid-cols-4">{visiblePresets.map(row=><li key={row.key} className="flex min-w-0 items-start gap-3 rounded-lg border p-3">
+      <span className="grid h-16 w-20 shrink-0 place-items-center rounded border" aria-hidden="true">
+        <svg width="72" height="56" viewBox="0 0 72 56" fill="none" stroke="currentColor" aria-hidden="true"><path d={row.image_path||"M12 18l24-9 24 9v24l-24 9-24-9zM12 18l24 9 24-9M36 27v24"} strokeWidth="2"/></svg>
+      </span>
+      <div className="min-w-0 break-words"><strong>{row.name}</strong><p>{row.category} · {row.unit}</p><p className="text-xs">{row.key}</p></div>
     </li>)}</ul>
-    {products&&branches.length>0&&preset.products.length>0&&<Form method="post" action={formAction} className="expired-editor" data-section-key="industry-product-import">
-      <h3>{text('Add sample products to POS','নমুনা পণ্য POS-এ যোগ করুন')}</h3>
+    {products&&branches.length>0&&preset.products.length>0&&<details className="rounded-lg border p-3" open={imported&&'products' in imported?true:undefined}>
+      <summary className="cursor-pointer font-semibold">{text('Import products when needed','প্রয়োজন হলে পণ্য ইমপোর্ট করুন')}</summary>
+      <Form method="post" action={formAction} className="expired-editor" data-section-key="industry-product-import">
+      <h3>{text('Import products into your inventory','নিজের ইনভেন্টরিতে পণ্য ইমপোর্ট করুন')}</h3>
+      <p>{text('Submitting this form creates real catalog records. Keep opening stock at zero if you are only setting up products.','এই ফর্ম জমা দিলে আসল পণ্যের রেকর্ড তৈরি হবে। শুধু পণ্য সেটআপ করলে প্রারম্ভিক স্টক শূন্য রাখুন।')}</p>
       <label>{text('Opening stock branch','স্টকের শাখা')}<select name="branch" required><option value="">—</option>{branches.map(b=><option key={b.id} value={b.id}>{b.name}</option>)}</select></label>
       {preset.products.map(row=><fieldset key={row.key} className="expired-grid"><legend>{row.name}</legend>
         <label>{text('Purchase price','ক্রয়মূল্য')}<input name={`purchase:${row.key}`} type="number" min="0" step=".01" defaultValue="0" required/></label>
@@ -126,7 +146,7 @@ export function IndustryCatalogView({catalog,imported,workspace}:{catalog:Awaite
         <label>{text('Opening stock','প্রারম্ভিক স্টক')}<input name={`opening:${row.key}`} type="number" min="0" step=".001" defaultValue="0" required/></label>
       </fieldset>)}
       <button name="intent" value="import-products">{text('Import missing products','অনুপস্থিত পণ্য ইমপোর্ট করুন')}</button>
-    </Form>}
+    </Form></details>}
     {products&&branches.length>0&&preset.products.length>0&&<PresetPriceSheet key={formAction} action={formAction} branches={branches} keys={preset.products.map(p=>p.key)}/>}
     {!!products?.length&&<section><h3>{text('Imported products','ইমপোর্ট করা পণ্য')}</h3>{products.map(p=><details key={p.id}>
       <summary>{p.name} · {text('Branch stock','শাখার স্টক')} {p.available_quantity}</summary>

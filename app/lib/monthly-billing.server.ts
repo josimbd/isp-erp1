@@ -1,5 +1,6 @@
+import {recurringDiscountReady} from "./billing-discount";
 import { ACTIVE_BILLING_CUSTOMER_SQL } from "./billing-eligibility";
-import {prorateActivation,activationCycleSql} from "./billing-proration.server";
+import {prorateActivation,activationCycleSql,permanentAutoBilling} from "./billing-proration.server";
 import { STAFF_CUSTOMER_SCOPE_SQL } from "./customer-branch-scope.server";
 
 /** Evaluate installation-wide admin access and current assignments in the same query. */
@@ -55,11 +56,13 @@ export async function generateMonthlyInvoices(db: D1Database, input: MonthlyBill
   const day=input.generationMode==="client_billing_date"?"coalesce(c.billing_day,cycle.fixed_billing_day)":"cycle.fixed_billing_day";
   const cycle=activationCycleSql(issueDateExpr,day,"'"+input.asOfDate+"'");
   const amount=enabled?cycle.amount:"round(c.monthly_bill, 2)";
-  const activationFilter=enabled?"AND EXISTS(SELECT 1 FROM settings WHERE key='billing.prorate_activation_cycle' AND value='1') AND "+cycle.eligible+(input.activationCatchUp?" AND "+cycle.start+">"+issueDateExpr+" AND "+cycle.end+">'"+input.asOfDate+"'":""):input.activationCatchUp?"AND 0":"";
+  const startFilter = await permanentAutoBilling(db) ? "AND (nullif(c.billing_start_month,'') IS NULL OR c.billing_start_month <= cycle.period) AND (nullif(c.connection_date,'') IS NULL OR date(c.connection_date)<='"+input.asOfDate+"')" : "";
+  const activationFilter=startFilter+" "+(enabled?"AND EXISTS(SELECT 1 FROM settings WHERE key='billing.prorate_activation_cycle' AND value='1') AND "+cycle.eligible+(input.activationCatchUp?" AND "+cycle.start+">"+issueDateExpr+" AND "+cycle.end+">'"+input.asOfDate+"'":""):input.activationCatchUp?"AND 0":"");
   const billedOn=enabled?"max("+issueDateExpr+",coalesce("+cycle.start+","+issueDateExpr+"))":issueDateExpr;
   const nextDueMonth="date("+dueDateExpr+",'start of month','+1 month')";
   const nextDue="date("+nextDueMonth+",printf('+%d days',min(cycle.due_day,cast(strftime('%d',date("+nextDueMonth+",'+1 month','-1 day')) as integer))-1))";
   const payableOn=enabled?"CASE WHEN "+dueDateExpr+"<"+billedOn+" THEN "+nextDue+" ELSE "+dueDateExpr+" END":dueDateExpr;
+  const withDiscount=await recurringDiscountReady(db);
   const statements = [
     db.prepare(`
       INSERT OR IGNORE INTO invoices
@@ -81,7 +84,7 @@ export async function generateMonthlyInvoices(db: D1Database, input: MonthlyBill
             AND (existing.billing_period = cycle.period
               OR (existing.billing_period IS NULL AND substr(existing.issue_date, 1, 7) = cycle.period))
         )
-    `).bind(input.period, issueDate, input.dueDate, runId, input.dueDay, input.fixedBillingDay,
+    `.replace("billing_period, billing_run_id)",withDiscount?"billing_period, billing_run_id, permanent_discount_pending)":"billing_period, billing_run_id)").replace("cycle.period, cycle.run_id",withDiscount?"cycle.period, cycle.run_id, 1":"cycle.period, cycle.run_id")).bind(input.period, issueDate, input.dueDate, runId, input.dueDay, input.fixedBillingDay,
       ...(input.generationMode === "client_billing_date" ? [input.asOfDate] : []), ...scope.args),
     db.prepare(`
       INSERT OR IGNORE INTO invoice_notification_queue (invoice_id, channel)

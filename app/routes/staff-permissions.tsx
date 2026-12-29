@@ -1,3 +1,5 @@
+import {tenantSettingsAdmin} from "../lib/master-settings-access.server";
+import {moduleAccess} from "../lib/module-access.server";
 import {settingsTabAccess} from "../lib/payment-settings-access.server";
 import { useUiLanguage } from "../lib/use-ui-language";
 import { SettingsWorkspaceNav } from "../components/SettingsWorkspaceNav";
@@ -9,13 +11,14 @@ import { getStaffSession, type AuthEnv } from "../lib/auth.server";
 export async function loader({context,request}:LoaderFunctionArgs) {
   const env=context.cloudflare.env as AuthEnv;
   const session=await getStaffSession(env,request);
-  if(!session || (session.role!=="admin" && session.role!=="super_admin")) throw new Response("Administrator permission required",{status:403});
+  if(!session || !await tenantSettingsAdmin(env,session)) throw new Response("Administrator permission required",{status:403});
   const [roles,staff,permissions]=await Promise.all([
     env.DB.prepare("SELECT id,role_key,role_name,description,is_active,is_system FROM roles WHERE role_key NOT IN ('admin','super_admin') ORDER BY role_name").all(),
     env.DB.prepare("SELECT s.id,s.name,s.email,s.role,s.is_active,GROUP_CONCAT(r.role_key) AS assigned_roles FROM staff s LEFT JOIN staff_role_assignments a ON a.staff_id=s.id LEFT JOIN roles r ON r.id=a.role_id GROUP BY s.id ORDER BY s.name").all(),
     env.DB.prepare("SELECT p.permission_key,p.module,p.action,p.description,r.role_key,COALESCE(rp.allowed,0) AS allowed FROM permissions p CROSS JOIN roles r LEFT JOIN role_permissions rp ON rp.permission_id=p.id AND rp.role_id=r.id WHERE r.role_key NOT IN ('admin','super_admin') ORDER BY r.role_name,p.module,p.action").all()
   ]);
-  return {roles:roles.results,staff:staff.results,permissions:permissions.results,tabs:await settingsTabAccess(env,session)};
+  const access=await moduleAccess(env);
+  return {branches:access.has("branches"),roles:roles.results,staff:staff.results,permissions:permissions.results.filter(p=>access.permissionAllowed(String(p.module),String(p.permission_key))),tabs:await settingsTabAccess(env,session)};
 }
 
 type AccessLevel="none"|"read"|"write"|"full";
@@ -23,14 +26,15 @@ function permissionForLevel(action:string,level:AccessLevel) {
   if(level==="none") return false;
   if(level==="full") return true;
   const name=action.toLowerCase();
-  const read=/(view|read|list|search|history|report|export|dashboard|status)/.test(name);
+  if(/export|download|delete/.test(name))return false;
+  const read=/(view|read|list|search|history|report|dashboard|status)/.test(name);
   if(level==="read") return read;
   return read || /(create|add|update|edit|upload|record|collect|receive|issue|reply|respond|resolve|close)/.test(name);
 }
 
 export default function StaffPermissionsPage() {
     const { t } = useUiLanguage();
-const {roles,staff,permissions,tabs}=useLoaderData<typeof loader>();
+const {roles,staff,permissions,tabs,branches}=useLoaderData<typeof loader>();
   const [staffId,setStaffId]=useState("");
   const [staffRole,setStaffRole]=useState("billing_staff");
   const [roleKey,setRoleKey]=useState("billing_staff");
@@ -42,11 +46,6 @@ const {roles,staff,permissions,tabs}=useLoaderData<typeof loader>();
   const [overrides,setOverrides]=useState<Record<string,boolean>>({});
   const [levels,setLevels]=useState<Record<string,AccessLevel|"custom">>({});
   const selected=(permissions as any[]).filter(p=>p.role_key===roleKey);
-  async function savePermission(permissionKey:string,allowed:boolean) {
-    const response=await fetch("/api/roles/permissions",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({role_key:roleKey,permission_key:permissionKey,allowed})});
-    const result=await response.json() as {success?:boolean;error?:string;message?:string};
-    if(!response.ok||!result.success) throw new Error(result.error||"Could not save permission");
-  }
   async function post(url:string,payload:Record<string,unknown>) {
     setSaving(url);setNotice("");setError("");
     try {
@@ -62,7 +61,11 @@ const {roles,staff,permissions,tabs}=useLoaderData<typeof loader>();
     const items=selected.filter(p=>p.module===module);
     setSaving("level:"+module);setNotice("");setError("");
     try {
-      for(const p of items) await savePermission(p.permission_key,permissionForLevel(p.action,level));
+      const changes=items.map(p=>({permission_key:p.permission_key,allowed:permissionForLevel(p.action,level)}));
+      const response=await fetch("/api/roles/permissions",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({role_key:roleKey,changes})});
+      const result=await response.json() as {success?:boolean;error?:string};
+      if(!response.ok||!result.success)throw Error(result.error||"Could not save permission");
+      setLevels(o=>({...o,[module]:level}));
       setOverrides(o=>{const next={...o};for(const p of items)next[p.permission_key]=permissionForLevel(p.action,level);return next;});
       setNotice(module+" module access set to "+level.toUpperCase()+".");
     } catch(e) {setError(e instanceof Error?e.message:"Could not apply access level");}
@@ -111,17 +114,17 @@ const {roles,staff,permissions,tabs}=useLoaderData<typeof loader>();
     </section>}
     {activeTab==="matrix"&&    <section style={{background:"#fff",border:"1px solid #e2e8f0",borderRadius:12,padding:18}}>
       <h2 style={{fontSize:17,marginTop:0}}>{t("Role permission matrix")}</h2>
-      <label style={{display:"grid",gap:6,maxWidth:320,fontSize:12}}>{t("Choose role")}<select value={roleKey} onChange={e=>{setRoleKey(e.target.value);setOverrides({});setLevels({});}} style={control}>{(roles as any[]).map(r=><option key={r.role_key} value={r.role_key}>{r.role_name}</option>)}</select></label>
+      <a href="/team-access">{t("Data access and delegation")}</a> · {branches&&<a href="/branches">{t("Assign Branch / POP scope")}</a>}
+      <label style={{display:"grid",gap:6,maxWidth:320,fontSize:12}}>{t("Choose role")}<select disabled={!!saving} value={roleKey} onChange={e=>{setRoleKey(e.target.value);setOverrides({});setLevels({});}} style={control}>{(roles as any[]).map(r=><option key={r.role_key} value={r.role_key}>{r.role_name}</option>)}</select></label>
       <div style={{display:"flex",flexWrap:"wrap",gap:12,margin:"14px 0",fontSize:12,color:"#475569"}}><span><b>Read:</b> View records only</span><span><b>Write:</b> Read + Create + Update</span><span><b>Full:</b> All module actions, including delete/approval</span></div>
-      <p style={{fontSize:12,color:"#64748b"}}>Choose an access level for each module and press Apply. You can still customize individual permissions below. Full access should be limited to trusted roles.</p>
+      <p style={{fontSize:12,color:"#64748b"}}>Select a level to save it immediately. Export is separate from Read and Write. You can still customize individual permissions below. Full access should be limited to trusted roles.</p>
       {[...groups.entries()].map(([module,items])=><div key={module} style={{marginTop:16,border:"1px solid #e2e8f0",borderRadius:9,padding:"12px 14px"}}>
         <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:10,flexWrap:"wrap"}}>
           <h3 style={{fontSize:14,textTransform:"capitalize",margin:0}}>{module}</h3>
           <div style={{display:"flex",gap:7,alignItems:"center",flexWrap:"wrap"}}>
             <div role="group" aria-label={module+" access level"} style={{display:"flex",border:"1px solid #bfdbfe",borderRadius:8,overflow:"hidden"}}>
-              {(["none","read","write","full"] as AccessLevel[]).map(level=><button key={level} type="button" aria-pressed={levels[module]===level} onClick={()=>setLevels(o=>({...o,[module]:level}))} style={{border:0,padding:"7px 9px",fontSize:11,fontWeight:700,background:levels[module]===level?"#1d4ed8":"#eff6ff",color:levels[module]===level?"#fff":"#1e40af"}}>{level==="none"?"View":level==="read"?"Read":level==="write"?"Write":"Full"}</button>)}
+              {(["none","read","write","full"] as AccessLevel[]).map(level=><button key={level} type="button" aria-pressed={levels[module]===level} disabled={!!saving} onClick={()=>void applyLevel(module,level)} style={{border:0,padding:"7px 9px",fontSize:11,fontWeight:700,background:levels[module]===level?"#1d4ed8":"#eff6ff",color:levels[module]===level?"#fff":"#1e40af"}}>{level==="none"?"Hide":level==="read"?"Show / Read":level==="write"?"Write":"Full"}</button>)}
             </div>
-            <button disabled={!levels[module]||levels[module]==="custom"||!!saving} onClick={()=>{const level=levels[module];if(level&&level!=="custom")void applyLevel(module,level);}} style={smallButton}>{saving==="level:"+module?"Applying…":"Apply"}</button>
           </div>
         </div>
         <button type="button" style={smallButton} onClick={()=>setDrawerModule(module)}>Open sub-actions ({items.length})</button>
@@ -131,7 +134,7 @@ const {roles,staff,permissions,tabs}=useLoaderData<typeof loader>();
     {drawerModule&&<><button aria-label="Close permission drawer" onClick={()=>setDrawerModule("")} style={{position:"fixed",inset:0,zIndex:20,border:0,background:"#0f172a66"}}/>
       <aside role="dialog" aria-modal="true" aria-label={drawerModule+" permission actions"} style={{position:"fixed",zIndex:21,top:0,right:0,bottom:0,width:"min(480px,92vw)",overflowY:"auto",padding:20,background:"#fff",boxShadow:"-12px 0 40px #0f172a33"}}>
         <div style={{display:"flex",justifyContent:"space-between",alignItems:"center"}}><h2 style={{textTransform:"capitalize"}}>{drawerModule} actions</h2><button style={smallButton} onClick={()=>setDrawerModule("")}>Close</button></div>
-        {selected.filter(p=>p.module===drawerModule).map(p=>{const checked=overrides[p.permission_key]??(Number(p.allowed)===1);return <div key={p.permission_key} style={{display:"flex",justifyContent:"space-between",gap:12,padding:"10px 0",borderBottom:"1px solid #e2e8f0"}}><div><b>{p.action.replaceAll("_"," ")}</b><small style={{display:"block",color:"#64748b"}}>{p.description||p.permission_key}</small></div><label style={{display:"flex",alignItems:"center",gap:6}}><input type="checkbox" checked={checked} onChange={e=>setOverrides(o=>({...o,[p.permission_key]:e.target.checked}))}/>Allow</label><button style={smallButton} disabled={!!saving} onClick={()=>post("/api/roles/permissions",{role_key:roleKey,permission_key:p.permission_key,allowed:checked})}>Save</button></div>})}
+        {selected.filter(p=>p.module===drawerModule).map(p=>{const checked=overrides[p.permission_key]??(Number(p.allowed)===1);return <div key={p.permission_key} style={{display:"flex",justifyContent:"space-between",gap:12,padding:"10px 0",borderBottom:"1px solid #e2e8f0"}}><div><b>{p.action.replaceAll("_"," ")}</b><small style={{display:"block",color:"#64748b"}}>{p.description||p.permission_key}</small></div><label style={{display:"flex",alignItems:"center",gap:6}}><input type="checkbox" checked={checked} onChange={e=>{const value=e.target.checked;setLevels(o=>({...o,[p.module]:"custom"}));setOverrides(o=>({...o,[p.permission_key]:value}));}}/>Allow</label><button style={smallButton} disabled={!!saving} onClick={()=>post("/api/roles/permissions",{role_key:roleKey,permission_key:p.permission_key,allowed:checked})}>Save</button></div>})}
       </aside></>}
     <p style={{fontSize:11,color:"#64748b",marginTop:14}}>Security note: permission changes are recorded in the audit log. Staff should sign in again to refresh their session permissions.</p>
   </main>;

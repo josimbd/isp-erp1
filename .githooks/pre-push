@@ -1,0 +1,4 @@
+#!/bin/sh
+# Install once in a trusted checkout: git config core.hooksPath .githooks
+set -eu
+exec node scripts/source-privacy-scan.mjs --pre-push

@@ -104,7 +104,7 @@ const DB = {
           async first() {
             if (sql.endsWith(" AS enabled")) return {enabled:collectionEnabled?1:0};
             if (sql.includes("token_hash=?")) return { id: 1, token_hash: params[0], is_active: 1 };
-            if (sql.includes("nms_agent_device_map")) return { authorized: true };
+            if (sql.includes("nms_agent_device_map")) return { active: 1 };
             if (sql.includes("FROM nms_ingest_events")) return savedEvent;
             throw new Error("Unexpected query");
           },
@@ -208,13 +208,13 @@ sqlite.exec(`
  CREATE TABLE staff(id INTEGER PRIMARY KEY);
  CREATE TABLE branches(id INTEGER PRIMARY KEY);
  CREATE TABLE pops(id INTEGER PRIMARY KEY);
- CREATE TABLE network_devices(id INTEGER PRIMARY KEY,branch_id INTEGER,pop_id INTEGER);
+ CREATE TABLE network_devices(id INTEGER PRIMARY KEY,branch_id INTEGER,pop_id INTEGER,device_type TEXT,type TEXT,status TEXT,mikrotik_router_id INTEGER);
  CREATE TABLE customers(id INTEGER PRIMARY KEY);
  CREATE TABLE roles(id INTEGER PRIMARY KEY,role_key TEXT);
  CREATE TABLE permissions(id INTEGER PRIMARY KEY,permission_key TEXT UNIQUE,module TEXT,action TEXT,description TEXT);
  CREATE TABLE role_permissions(role_id INTEGER,permission_id INTEGER,allowed INTEGER,PRIMARY KEY(role_id,permission_id));
  INSERT INTO branches VALUES(1); INSERT INTO pops VALUES(1);
- INSERT INTO network_devices VALUES(1,1,1); INSERT INTO customers VALUES(1),(2);
+ INSERT INTO network_devices(id,branch_id,pop_id,device_type,status) VALUES(1,1,1,'olt','online'); INSERT INTO customers VALUES(1),(2);
  CREATE TABLE erp_mikrotik_routers(id INTEGER PRIMARY KEY,is_active INTEGER,branch_id INTEGER,pop_id INTEGER);
  CREATE TABLE network_ingest_routers(id INTEGER PRIMARY KEY,mikrotik_router_id INTEGER,is_active INTEGER);
  CREATE TABLE network_device_router_links(device_id INTEGER,router_id INTEGER,removed_at TEXT);
@@ -274,6 +274,15 @@ assert.equal(sqlite.prepare("SELECT COUNT(*) AS n FROM nms_metric_samples WHERE 
 sqlite.exec("UPDATE nms_onu_pppoe_mappings SET confidence='manual'");
 assert.equal((await snapshot("s4",t4,400,1,"online",macA)).status,200);
 const newest=state();
+sqlite.exec("UPDATE network_devices SET status='inactive' WHERE id=1");
+assert.equal((await snapshot("paused-status",t4,777,2,"los",macA)).status,503);
+assert.deepEqual(state(),newest,"inactive OLT does not accept new observations");
+assert.equal((await snapshot("s4",t4,400,1,"online",macA)).status,200,"existing receipt acknowledged while inactive");
+sqlite.exec("UPDATE network_devices SET status='online',mikrotik_router_id=11 WHERE id=1; UPDATE erp_mikrotik_routers SET is_active=0 WHERE id=11");
+assert.equal((await snapshot("paused-router",t4,777,2,"los",macA)).status,503);
+assert.deepEqual(state(),newest,"inactive linked router pauses new NMS observations");
+sqlite.exec("UPDATE erp_mikrotik_routers SET is_active=1 WHERE id=11; UPDATE network_devices SET mikrotik_router_id=NULL WHERE id=1");
+
 assert.equal(newest.iface.last_in_octets,400);
 assert.equal(JSON.parse(newest.previous.snapshot_json).learned_mac,macB);
 assert.deepEqual(newest.mapping,{customer_id:2,confidence:"manual"});
@@ -362,6 +371,8 @@ assert.ok(hashStart>=0&&hashEnd>hashStart&&ingestStart>=0&&ingestEnd>ingestStart
 const snapshotDb=new DatabaseSync(":memory:");
 snapshotDb.exec(`
  CREATE TABLE network_ingest_routers(id INTEGER PRIMARY KEY,mikrotik_router_id INTEGER,is_active INTEGER,last_seen_at TEXT);
+ CREATE TABLE erp_mikrotik_routers(id INTEGER PRIMARY KEY,is_active INTEGER);
+ INSERT INTO erp_mikrotik_routers VALUES(17,1),(18,1);
  CREATE TABLE network_ingest_credentials(router_id INTEGER PRIMARY KEY,token_hash TEXT,last_seen_at TEXT,updated_at TEXT);
  CREATE TABLE network_ingest_rate_limits(router_id INTEGER PRIMARY KEY,window_started_at INTEGER,request_count INTEGER);
  CREATE TABLE network_ingest_events(router_id INTEGER,event_id TEXT,event_type TEXT,device_id INTEGER,status TEXT,latency_ms REAL,packet_loss REAL,source_timestamp TEXT,UNIQUE(router_id,event_id));
@@ -402,6 +413,11 @@ async function sendSnapshot(changes={},options={}){
   ...(raw instanceof ReadableStream?{duplex:"half"}:{})});
  return handleSnapshot(request,{DB:snapshotStorage},id,ipamOnly);
 }
+const priorInactiveSnapshot=snapshotState();
+snapshotDb.exec("UPDATE erp_mikrotik_routers SET is_active=0 WHERE id=17");
+assert.equal((await sendSnapshot()).status,401,"inactive router direct monitor cannot ingest");
+assert.deepEqual(snapshotState(),priorInactiveSnapshot);
+snapshotDb.exec("UPDATE erp_mikrotik_routers SET is_active=1 WHERE id=17");
 const payloadDiagnostic=(code,error,fields=["body"])=>({message:"Router telemetry payload rejected",code,error,fields});
 const envelopeDiagnostic=fields=>payloadDiagnostic("invalid_event_envelope","Invalid event_id, event_type, or timestamp.",fields);
 async function rejectSnapshot(changes,status=400,diagnostic,options){
@@ -516,3 +532,74 @@ try{
 }finally{snapshotDb.close();}
 console.log("PASS: real RouterOS snapshot ingest accepts bounded printable metadata; fixed body/UTF-8/JSON/envelope diagnostics omit values and credentials; auth/linkage/method/size/rate gates, numeric checks, successful heartbeat and collection pause remain enforced");
 console.log("PASS: real traffic ingest rejects the former empty numeric JSON literal with400, accepts authenticated typed rates and measured zeros with200, preserves numeric storage and deduplicates retries");
+
+// Execute the actual ERP inventory lifecycle handler against isolated SQLite.
+// The historical archive action remains protected; the explicit inactive action
+// preserves all saved configuration while turning off the existing activity gate.
+const lifecycleStart=workerSource.indexOf('if(op==="archive"||op==="restore"||op==="deactivate"||op==="activate")');
+const lifecycleEnd=workerSource.indexOf('if(op!=="save-test")',lifecycleStart);
+assert.ok(lifecycleStart>=0&&lifecycleEnd>lifecycleStart);
+const lifecycleDb=new DatabaseSync(":memory:");
+lifecycleDb.exec(`
+ CREATE TABLE reseller_wallet_installation(singleton INTEGER PRIMARY KEY,tenant_id TEXT);
+ INSERT INTO reseller_wallet_installation VALUES(1,'fixture-tenant');
+ CREATE TABLE erp_mikrotik_routers(id INTEGER PRIMARY KEY,name TEXT,branch_id INTEGER,pop_id INTEGER,is_active INTEGER,updated_at TEXT,connection_config_at TEXT, password_ciphertext TEXT);
+ INSERT INTO erp_mikrotik_routers VALUES(1,'fixture-router',10,20,1,NULL,NULL,'fixture-ciphertext'),(2,'foreign-router',10,20,1,NULL,NULL,'other-ciphertext');
+ CREATE TABLE mikrotik_managed_routers(router_id INTEGER,tenant_id TEXT,endpoints_json TEXT);
+ INSERT INTO mikrotik_managed_routers VALUES(1,'fixture-tenant','["snmp","api","api_ssl","direct_rest","tunnel_rest","outbound_agent","vpn"]'),(2,'foreign-tenant','[]');
+ CREATE TABLE packages(mikrotik_router_id INTEGER);
+ CREATE TABLE customer_network_devices(router_id INTEGER,status TEXT);
+ CREATE TABLE network_ingest_routers(id INTEGER,mikrotik_router_id INTEGER,is_active INTEGER);
+ CREATE TABLE settings(key TEXT,value TEXT);
+ CREATE TABLE mikrotik_router_agent_tokens(router_id INTEGER,token_hash TEXT);
+ CREATE TABLE mikrotik_ppp_profiles(router_id INTEGER,profile_name TEXT);
+ CREATE TABLE erp_audit_logs(actor_staff_id INTEGER,action TEXT,module TEXT,entity_type TEXT,entity_id TEXT,after_json TEXT);
+ INSERT INTO packages VALUES(1);
+ INSERT INTO customer_network_devices VALUES(1,'active');
+ INSERT INTO network_ingest_routers VALUES(5,1,1);
+ INSERT INTO settings VALUES('network.mikrotik.collection.inventory.1','{"monitoring":true,"discovery":false,"ping":true,"graph":true}');
+ INSERT INTO mikrotik_router_agent_tokens VALUES(1,'fixture-agent-token-hash');
+ INSERT INTO mikrotik_ppp_profiles VALUES(1,'fixture-profile');
+`);
+const lifecycleStorage={
+ prepare(sql){return {bind(...args){const stmt=lifecycleDb.prepare(sql);return{
+  async first(){return stmt.get(...args)??null;},execute(){return {meta:{changes:Number(stmt.run(...args).changes)}}}
+ };}};},
+ async batch(stmts){lifecycleDb.exec("BEGIN");try{const result=stmts.map(s=>s.execute());lifecycleDb.exec("COMMIT");return result;}catch(e){lifecycleDb.exec("ROLLBACK");throw e;}}
+};
+const actualLifecycle=new Function("networkIsAdmin","hasPermission","isSameOrigin","tenantForWorkspace","networkBranchPopAllowed","routerConfigStamp",
+ stripTypeScriptTypes("async function lifecycle(request,env,session,form,op){const db=env.DB;"+workerSource.slice(lifecycleStart,lifecycleEnd)+"}")+"\nreturn lifecycle;"
+)(
+ s=>s.role==="admin",s=>s.manage===true,()=>true,async e=>e.tenant,async(_db,s,branch,pop)=>s.branch===branch&&s.pop===pop,async()=>({update:",connection_config_at=datetime('now')",args:[]})
+);
+const actor={role:"admin",staffId:5,manage:true,branch:10,pop:20};
+const lifecycle=(op,id=1,s=actor,tenant="fixture-tenant")=>actualLifecycle({}, {DB:lifecycleStorage,tenant},s,new Map([["id",id]]),op);
+const preservedConfig=()=>JSON.stringify([
+ ...["mikrotik_managed_routers","packages","customer_network_devices","network_ingest_routers","settings","mikrotik_router_agent_tokens","mikrotik_ppp_profiles"].map(table=>lifecycleDb.prepare("SELECT * FROM "+table).all()),
+ lifecycleDb.prepare("SELECT password_ciphertext FROM erp_mikrotik_routers ORDER BY id").all()
+]);
+const lifecycleState=()=>lifecycleDb.prepare("SELECT is_active FROM erp_mikrotik_routers WHERE id=1").get().is_active;
+const preservedBefore=preservedConfig();
+assert.equal((await lifecycle("archive")).status,409,"legacy archive still protects referenced routers");
+assert.equal((await lifecycle("deactivate",1,{...actor,role:"staff"})).status,403);
+assert.equal((await lifecycle("deactivate",1,{...actor,manage:false})).status,403);
+assert.equal((await lifecycle("deactivate",1,{...actor,pop:99})).status,403);
+assert.equal((await lifecycle("deactivate",2)).status,404,"foreign managed router is never mutated");
+assert.equal((await lifecycle("deactivate",1,actor,"wrong-tenant")).status,404);
+assert.equal(lifecycleState(),1);
+assert.equal((await lifecycle("deactivate")).status,200);
+assert.equal(lifecycleState(),0);
+assert.equal(preservedConfig(),preservedBefore);
+assert.equal(lifecycleDb.prepare("SELECT action FROM erp_audit_logs").get().action,"mikrotik.router.deactivated");
+assert.equal((await (await lifecycle("deactivate")).json()).unchanged,true);
+assert.equal(lifecycleDb.prepare("SELECT count(*) n FROM erp_audit_logs").get().n,1);
+lifecycleDb.exec("CREATE TRIGGER fixture_fail_audit BEFORE INSERT ON erp_audit_logs BEGIN SELECT RAISE(ABORT,'fixture audit unavailable'); END");
+await assert.rejects(lifecycle("activate"),/fixture audit unavailable/);
+assert.equal(lifecycleState(),0,"audit failure rolls back state atomically");
+lifecycleDb.exec("DROP TRIGGER fixture_fail_audit");
+assert.equal((await lifecycle("activate")).status,200);
+assert.equal(lifecycleState(),1);
+assert.equal(preservedConfig(),preservedBefore);
+assert.equal(lifecycleDb.prepare("SELECT action FROM erp_audit_logs ORDER BY rowid DESC LIMIT 1").get().action,"mikrotik.router.activated");
+lifecycleDb.close();
+console.log("PASS real router lifecycle: RBAC/tenant boundary, protected legacy archive, inactive/reactivation, idempotent audit, rollback, all saved settings/credentials/history preserved");

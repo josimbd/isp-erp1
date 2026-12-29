@@ -53,7 +53,7 @@ try {
     } else if (req.url === "/api/bkash-paybill-v14/settings") {
       if (req.method === "GET") {
         res.writeHead(200, { "Content-Type": "application/json" })
-          .end(JSON.stringify({ success: true, configured, ready }));
+          .end(JSON.stringify({ success: true, configured, ready, enabled:false, ingress:false }));
         return;
       }
       assert.equal(req.method, "POST");
@@ -87,9 +87,9 @@ try {
   page.setDefaultTimeout(7000);
   const fixture = { username: "synthetic-ui-fixture", password: "synthetic-password", keyValue: "synthetic-key" };
   const fill = async () => {
-    await page.getByLabel("UserName", { exact: true }).fill(fixture.username);
-    await page.getByLabel("Password", { exact: true }).fill(fixture.password);
-    await page.getByLabel("keyValue", { exact: true }).fill(fixture.keyValue);
+    await page.getByLabel(/^UserName(?:\s*Configured)?$/).fill(fixture.username);
+    await page.getByLabel(/^Password(?:\s*Configured)?$/).fill(fixture.password);
+    await page.getByLabel(/^keyValue(?:\s*Configured)?$/).fill(fixture.keyValue);
   };
   await page.goto(base);
   await page.getByText("No credentials saved.").waitFor({ state: "attached" });

@@ -350,3 +350,26 @@ for (const sql of [
   assert.equal(row(f,'invoices',1).status,'unpaid');assert.equal(count(f,'erp_audit_logs'),0);
 }
 console.log('PASS retained cancellation, exact scope, mandatory reason, linked payment/advance/checkout locks, concurrency, role revocation and transactional audit');
+
+// The exact manual POST path opts into recurring discounts only for an
+// explicit month, applies the authorized amount once, and audits the final bill.
+{
+ const f=fixture();
+ f.sqlite.exec("ALTER TABLE permissions ADD COLUMN module TEXT;ALTER TABLE permissions ADD COLUMN action TEXT;ALTER TABLE permissions ADD COLUMN description TEXT;CREATE TABLE package_configuration_details(package_id INTEGER PRIMARY KEY,vat_percent REAL);CREATE TABLE reseller_wallet_installation(singleton INTEGER PRIMARY KEY,tenant_id TEXT);INSERT INTO reseller_wallet_installation VALUES(1,'fixture');");
+ f.sqlite.exec(readFileSync("migrations/2026-12-22-customer-staff-identity.sql","utf8"));
+ f.sqlite.exec(readFileSync("migrations/2026-12-27-permanent-monthly-discount.sql","utf8"));
+ f.sqlite.exec("INSERT INTO package_configuration_details VALUES(1,5);INSERT INTO customer_release_fields(customer_id,tenant_id,discount_type,discount_value,vat_enabled) VALUES(1,'fixture','fixed',100,1);");
+ const original=row(f,'invoices',1),payload={customer_id:1,package_id:1,amount:300,billing_period:'2029-03',notify:false};
+ const issued=await invoke(f,request('POST',payload));assert.equal(issued.status,201,JSON.stringify(issued.body));
+ const actual=f.sqlite.prepare("SELECT base_amount,discount_amount,net_amount,vat_amount,amount,permanent_discount_pending FROM invoices WHERE id=?").get(issued.body.invoice_id);
+ assert.deepEqual({...actual},{base_amount:300,discount_amount:100,net_amount:200,vat_amount:10,amount:210,permanent_discount_pending:0});
+ assert.equal(JSON.parse(f.sqlite.prepare("SELECT after_json FROM erp_audit_logs WHERE action='invoice.manual.create' AND entity_id=?").get(String(issued.body.invoice_id)).after_json).amount,210);
+ assert.equal((await invoke(f,request('POST',payload))).status,409);
+ assert.equal((await invoke(f,request('POST',{...payload,customer_id:2,billing_period:'2029-04'}))).status,404);
+ f.sqlite.exec("UPDATE customer_release_fields SET discount_value=200 WHERE customer_id=1");
+ assert.deepEqual(row(f,'invoices',1),original);
+ assert.equal(row(f,'invoices',issued.body.invoice_id).amount,210);
+ const charge=await invoke(f,request('POST',{customer_id:1,package_id:1,amount:300,notify:false}));
+ assert.equal(charge.status,201);assert.equal(row(f,'invoices',charge.body.invoice_id).amount,300);assert.equal(row(f,'invoices',charge.body.invoice_id).base_amount,null);
+}
+console.log('PASS permanent monthly manual invoice override, amount audit, scope and duplicate guards, history and nonrecurring fees');

@@ -10,6 +10,7 @@ services:
     env_file: .agent.env
     environment:
       LOG_DATA_DIR: /data
+      LOG_PRESERVE_UNVERIFIED: "1"
     ports:
       - "${LOG_HOST_BIND_IP:?set host bind IP}:${LOG_HOST_PORT:?set host port}:${LOG_CONTAINER_PORT:?set container port}/udp"
       - "${LOG_HOST_BIND_IP:?set host bind IP}:${LOG_HOST_PORT:?set host port}:${LOG_CONTAINER_PORT:?set container port}/tcp"

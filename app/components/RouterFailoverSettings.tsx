@@ -68,10 +68,10 @@ export function RouterFailoverSettings({id,name,canManage,onInstall,autoProbe=tr
      <form onSubmit={e=>{e.preventDefault();const value=delay??String(maintenance.outage_delay_minutes??"");void updateMaintenance(!!maintenance.paused,value===""?null:Number(value));}}>
       <label>{t("Outage alert delay (minutes)")} <input type="number" min="1" max="1440" value={delay??maintenance.outage_delay_minutes??""} placeholder={t("Use alert rule")} onChange={e=>setDelay(e.target.value)}/></label> <button disabled={busy||delay===null}>{t("Save delay")}</button>
      </form></div>}
-    {live.length>0&&<strong>{active?"⚡ "+t("Active path")+" · "+t(labels[active.mode_key]):t("No confirmed active path")}</strong>}
+    {live.length>0&&<strong>{active?t("Active path")+" · "+t(labels[active.mode_key]):t("No confirmed active path")}</strong>}
     {(draft??live).filter(m=>!endpointsOnly||m.mode_key!=="outbound_agent").map(m=>{
       const state=live.find(r=>r.mode_key===m.mode_key)??m;
-      const badge=!state.enabled?t("Disabled"):state.health_status==="connected"?"🟢 "+t("Connected"):state.health_status==="stale"?t("Last check expired"):state.health_status==="not_tested"?t("Not tested"):state.health_status==="unreachable"?"⚠️ "+t("Unreachable"):"🔴 "+t("Disconnected");
+      const badge=!state.enabled?t("Disabled"):state.health_status==="connected"?t("Connected"):state.health_status==="stale"?t("Last check expired"):state.health_status==="not_tested"?t("Not tested"):state.health_status==="unreachable"?t("Unreachable"):t("Disconnected");
       return <fieldset data-mode={m.mode_key} key={m.mode_key} disabled={!canManage||busy} style={{display:"grid",gap:6}}>
         <legend>{t(labels[m.mode_key])}</legend><strong>{badge}</strong>
         {!endpointsOnly&&<><label className="nm-mode-switch"><input name={m.mode_key+"-enabled"} type="checkbox" role="switch" checked={!!m.enabled} onChange={e=>edit(m.mode_key,{enabled:Number(e.target.checked)})}/> {t("Enabled")}</label>

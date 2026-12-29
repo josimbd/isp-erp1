@@ -12,7 +12,34 @@ export const mikrotikDestinations = [
 export const mikrotikMenuItems=mikrotikDestinations.filter(link=>"catalogIndex" in link);
 
 type NetworkLink = {key:string;to:string;label:string;bn:string};
+export const systemHubLink:NetworkLink={key:"system.hub",to:"/system-hub",label:"System Hub",bn:"সিস্টেম হাব"};
 export const inactivePendingClientsLink:NetworkLink={key:"nav0.1.inactive-pending",to:"/customers/inactive-pending",label:"Pending & Inactive List",bn:"অপেক্ষমাণ ও নিষ্ক্রিয় গ্রাহক তালিকা"};
+export const clientLifecycleLinks = {
+  pending:{to:inactivePendingClientsLink.to+"?billing_status=pending",label:"Pending Client",bn:"অপেক্ষমাণ গ্রাহক"},
+  inactive:{to:inactivePendingClientsLink.to+"?billing_status=inactive",label:"Inactive Client",bn:"নিষ্ক্রিয় গ্রাহক"}
+} as const;
+export function clientLifecycleStatus(path:string,search:string){
+  if(path.replace(/\/$/,"")!==inactivePendingClientsLink.to)return null;
+  const status=new URLSearchParams(search).get("billing_status")?.trim().toLowerCase();
+  return status==="pending"||status==="inactive"?status:null;
+}
+export type DashboardHeaderPill={id:string;to:string;label:string;title?:string};
+export type DashboardHeaderReceipt={staffId:number;permissions:string;pills:DashboardHeaderPill[]};
+export function dashboardRoleTitle(role:string|null|undefined,assigned:readonly string[],lang:"en"|"bn"){
+  const labels={admin:["Admin Dashboard","অ্যাডমিন ড্যাশবোর্ড"],hrm:["HRM Dashboard","মানবসম্পদ ড্যাশবোর্ড"],technician:["Technician Dashboard","টেকনিশিয়ান ড্যাশবোর্ড"],billing:["Billing Dashboard","বিলিং ড্যাশবোর্ড"],support:["Support Dashboard","সাপোর্ট ড্যাশবোর্ড"],pop:["POP Dashboard","পপ ড্যাশবোর্ড"],staff:["Staff Dashboard","স্টাফ ড্যাশবোর্ড"]} as const;
+  const identify=(value:string)=>{
+    const words=value.toLowerCase().split(/[^a-z]+/);
+    if(words.includes("hr")||words.includes("hrm")||words.includes("payroll"))return "hrm";
+    if(words.includes("technician")||words.includes("noc"))return "technician";
+    if(words.includes("billing")||words.includes("accounts")||words.includes("accounting"))return "billing";
+    if(words.includes("support")||words.includes("ticket"))return "support";
+    if(words.includes("pop")||words.includes("branch")||words.includes("reseller"))return "pop";
+    return null;
+  };
+  const categories=[...new Set(assigned.map(identify).filter(v=>v!==null))];
+  const category=role==="admin"||role==="super_admin"?"admin":identify(role||"")??(categories.length===1?categories[0]:"staff");
+  return labels[category][lang==="bn"?1:0];
+}
 export const clientMonitoringLink:NetworkLink={key:"nav0.4.3",to:"/network/online-clients",label:"Client Monitoring List",bn:"গ্রাহক মনিটরিং তালিকা"};
 // The Worker requires network.view and the page loader also checks client access.
 export function canVisitClientMonitoring(role:string|null|undefined,permissions:readonly string[]){
@@ -35,6 +62,7 @@ export const networkSections:{key:string;label:string;bn:string;items:NetworkLin
   ]},
   {key:"nav0.4.maps",label:"FTTH GIS Map",bn:"FTTH GIS ম্যাপ",items:[
     {key:"nav0.4.5.5",to:"/network/ftth-gis",label:"GIS map & fiber routes",bn:"GIS ম্যাপ ও ফাইবার রুট"},
+    {key:"nav0.4.optical-distribution",to:"/network/optical-distribution",label:"Optical Distribution",bn:"অপটিক্যাল ডিস্ট্রিবিউশন"},
     {key:"nav0.4.0",to:"/network",label:"Network diagram",bn:"নেটওয়ার্ক ডায়াগ্রাম"},
     {key:"nav0.4.5.3.0",to:"/network/router-topology",label:"Router topology",bn:"রাউটার টপোলজি"}
   ]},
@@ -99,8 +127,8 @@ export const navGroups: { title: string; items: NavItem[] }[] = [
       {to:"/branches",label:"Branch"},
       {to:"/pop/package",label:"Branch Package"},
       {to:"/pop/tariff-config",label:"Package Tariff Matrix"},
-      {to:"/pop/add",label:"Add Branch"},
-      {to:"/pop/list",label:"Branch List"},
+      {to:"/pop/add",label:"Add POP"},
+      {to:"/pop/list",label:"POP List"},
       {to:"/pop/funding",label:"Branch Funding"},
       {to:"/pop/payments",label:"Client PGW Payments"},
       {to:"/pop/settlement",label:"PGW Transaction Settlement"},
@@ -127,10 +155,12 @@ export const navGroups: { title: string; items: NavItem[] }[] = [
     { to: "/modules/settings", label: "Settings", icon: "âš™", children: [
       // Preserve the original menu IDs used by published layouts and role grants.
       {to:"/settings",label:"General Settings"},
+      {to:"/settings/ai-command-center",label:"AI Command Center",bn:"এআই কমান্ড সেন্টার",menuKey:"settings.ai-command-center"},
       {to:"/settings/master",label:"Master Settings",bn:"মাস্টার সেটিংস",menuKey:"settings.master"},
+      {to:"/settings/ai-constitution",label:"AI & System Rules",bn:"এআই ও সিস্টেম নিয়ম",menuKey:"settings.ai-constitution"},
       {to:"/settings/customizer",catalogIndex:1,label:"Menu Organizer"},
       {to:"/settings/invoice-brand",catalogIndex:2,label:"Invoice settings"},
-      {to:"/settings/billing-grace",catalogIndex:3,label:"Default grace period"},
+      {to:"/settings/billing-grace",catalogIndex:3,label:"Billing & Client Form Presets",bn:"বিলিং ও ক্লায়েন্ট প্রিসেট"},
       {to:"/settings/software-subscription",catalogIndex:4,label:"Software Subscription"},
       {to:"/settings/automatic-activity",catalogIndex:6,label:"Automatic Activity"},
       {to:"/modules/configuration",catalogIndex:7,label:"Configuration",children:[
@@ -149,13 +179,18 @@ export const navGroups: { title: string; items: NavItem[] }[] = [
       {to:"/portal-notices",catalogIndex:10,label:"Customer Portal Notices"},
       {to:"/staff-permissions",catalogIndex:11,label:"Staff & Permissions"},
       {to:"/security-activity",catalogIndex:12,label:"Security Activity"},
+      {to:"/settings/security-audit-monitor",label:"Platform Security Audit Monitor",bn:"প্ল্যাটফর্ম নিরাপত্তা অডিট",menuKey:"settings.security_audit"},
       {to:"/security-geofence",catalogIndex:13,label:"Employee Geo Security"},
       {to:"/settings/list-layout/clients",label:"Client List Settings",catalogIndex:30},
       {to:"/settings/list-layout/billing",label:"Billing List Settings",catalogIndex:31},
       ...networkEngineSettings.map(link=>({...link,menuKey:link.key})),
+      {to:"/settings/cache-server",label:"Cache Server Settings",bn:"ক্যাশ সার্ভার সেটিংস",menuKey:"settings.cache-server"},
+      {to:"/settings/cache-licenses",label:"Cache Licenses",bn:"ক্যাশ লাইসেন্স",menuKey:"settings.cache-licenses"},
+      {to:"/settings/cache-enrollment",label:"Cache Node Enrollment",bn:"ক্যাশ নোড এনরোলমেন্ট",menuKey:"settings.cache-enrollment"},
     ] },
     {to:"/payments",label:"Payments",icon:"৳",menuKey:"payments.workspace",end:true},
     {to:"/modules/sms",label:"SMS",bn:"এসএমএস",icon:"✉",menuKey:"nav0.11.9",end:true},
+    { to: "/network/cache-server", label: "Cache Server", bn:"ক্যাশ সার্ভার", icon:"▤", menuKey:"cache.server" },
 
   ]},
 ];

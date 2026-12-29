@@ -10,7 +10,7 @@ const load=(path,imports={})=>{
  return exports;
 };
 const source=load("app/lib/mikrotik-router-agent-installer.ts",{"./mikrotik-telemetry-source":{}});
-const policy=read("AI_RULES.md");
+const policy=read("app/lib/mikrotik-v7-frozen-reference.txt");
 assert.equal(source.resolveV7ScriptSlug({organizationName:"Jupiter Online Services"}),"jupiter");
 assert.equal(source.resolveV7ScriptSlug({organizationName:"SpeedNet"}),"speednet");
 assert.equal(source.resolveV7ScriptSlug({organizationName:"বাংলা প্রতিষ্ঠান"}),"isp");

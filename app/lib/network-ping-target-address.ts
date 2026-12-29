@@ -5,7 +5,8 @@ const domainPattern = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+
 export function normalizePingTargetAddress(value: unknown): string | null {
   const address = String(value ?? "").trim().toLowerCase();
   if (ipv4Pattern.test(address) || domainPattern.test(address)) return address;
-  if (!address.includes(":") || address.includes("%") || address.startsWith("[") || address.endsWith("]")) return null;
+  // Validate the literal before URL parsing, which otherwise accepts paths, ports, and stripped control characters.
+  if (!address.includes(":") || !/^[0-9a-f:.]+$/.test(address)) return null;
   try {
     const hostname = new URL(`http://[${address}]/`).hostname;
     return hostname.startsWith("[") && hostname.endsWith("]")

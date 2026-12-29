@@ -147,7 +147,24 @@ def sync_once(db,spool,source,namespace,router,limit,enable_send=False,token="",
     if result["delivery_attempted"]:
         result["acked_batches"]=forwarder.drain(spool,router,token,drain_limit,
                                                   send=send,pause=pause,retry_attempts=retry_attempts)
-    result["pending_batches"]=spool.execute("SELECT COUNT(*) FROM spool WHERE state='pending'").fetchone()[0]
+    # Report post-drain headroom separately from the pre-stage window flag.
+    # ACKed rows still consume the durable event-ID/digest ledger limit.
+    # Never roll over, purge, or increase either limit automatically.
+    pending,unacked,total=spool.execute("""SELECT
+        COUNT(CASE WHEN state='pending' THEN 1 END),
+        COUNT(CASE WHEN state!='acked' THEN 1 END),
+        COUNT(*) FROM spool""").fetchone()
+    result["pending_batches"]=pending
+    result["capacity"]={
+        "unacked_batches":unacked,
+        "pending_limit":forwarder.MAX_PENDING,
+        "pending_slots":max(0,forwarder.MAX_PENDING-unacked),
+        "ledger_rows":total,
+        "ledger_limit":forwarder.MAX_ROWS,
+        "ledger_slots":max(0,forwarder.MAX_ROWS-total),
+        "pending_limit_reached":unacked>=forwarder.MAX_PENDING,
+        "ledger_limit_reached":total>=forwarder.MAX_ROWS,
+    }
     return result
 
 def main():

@@ -19,6 +19,12 @@ function setup(t){
   t.after(()=>sql.close())
   sql.exec(migration)
   sql.exec(migration)
+  sql.exec(`CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
+    CREATE TABLE system_logs(level TEXT,category TEXT,message TEXT,created_at TEXT DEFAULT CURRENT_TIMESTAMP);
+    CREATE TABLE enterprise_staff_scopes(staff_id INTEGER);
+    CREATE TABLE staff_branch_scopes(staff_id INTEGER);
+    CREATE TABLE staff_direct_pop_scopes(staff_id INTEGER);
+    CREATE TABLE customer_connection_control(customer_id INTEGER PRIMARY KEY,version INTEGER,desired_state TEXT,sync_state TEXT)`)
   const db={prepare(query){
     const stmt=sql.prepare(query)
     let args=[]
@@ -88,25 +94,30 @@ test("wallet deduplication requires the original actor, tenant, operation and de
 })
 test("cache only approved aggregates, enforce 45s TTL, fresh tenant generation and scoped bypass",async t=>{
   const {env,db,rows}=setup(t)
-  const query=async()=>[{month:"2026-12",billed:100,collected:20,due:80}]
-  const read=async(admin=true)=> (await core.dashboardCounters(env,admin))("monthly",query)
+  const actor={staffId:1,role:"admin"}
+  const query=async()=>({total:100,active:20})
+  const read=async(admin=true)=> (await core.dashboardCounters(env,admin,actor))("packageMetadata",query)
   await read()
   assert.equal(rows.size,1)
   const entry=[...rows.values()][0]
-  entry.value[0].due=2
-  assert.equal((await read())[0].due,2)
-  assert.equal((await read(false))[0].due,80)
+  entry.value.active=2
+  assert.equal((await read()).active,2)
+  assert.equal((await read(false)).active,20)
   entry.stored-=45000
-  assert.equal((await read())[0].due,80)
-  await core.reportOptics(db,tenant,"olt1",true)
+  assert.equal((await read()).active,20)
+  await core.committedSummaryChange(env,"PACKAGE_UPDATED")
   await read()
   assert.equal(rows.size,2)
-  const aggregate=await core.dashboardCounters(env,true)
+  const aggregate=await core.dashboardCounters(env,true,actor)
   await aggregate("optical",async()=>({sampled:4,weak:0,wallet:123}))
-  for(const key of ["verification","wallet","disconnect","enable","status"])assert.equal(core.countersOnly(key,{id:1}),false)
+  for(const key of ["monthly","verification","wallet","disconnect","enable","status"])assert.equal(core.countersOnly(key,{id:1}),false)
   assert.equal(rows.size,2)
   await core.invalidateSummary(db,"another")
   await read()
+  assert.equal(rows.size,2)
+  db.prepare("INSERT INTO staff_direct_pop_scopes VALUES(1)").run()
+  assert.equal(await core.unrestrictedDashboardScope(db,actor),false)
+  assert.equal((await read()).active,20)
   assert.equal(rows.size,2)
 })
 function seed(db){
@@ -164,3 +175,158 @@ test("monthly SMS operator retry atomically resets only the matching original qu
   core.invoiceOutcome(db,tenant,row,1,null).run()
   assert.equal(sql.prepare("SELECT status FROM failed_jobs").get().status,"done")
 })
+
+test("SMS gates use settings CAS, tenant/profile isolation, stale replies and one half-open probe",async t=>{
+  const {db,sql}=setup(t),rev="a".repeat(64),other="b".repeat(64),now=Date.now()
+  const permits=await Promise.all(Array.from({length:3},()=>core.enterSmsCircuit(db,tenant,rev,now)))
+  await Promise.all(permits.map(p=>core.recordSmsCircuit(db,tenant,p,false,now)))
+  await assert.rejects(core.enterSmsCircuit(db,tenant,rev,now+1),/CIRCUIT_OPEN/)
+  assert.deepEqual(await core.openCircuits(db,tenant),[],"SMS is only historical alert, not stale active diagnostic")
+  await core.recordSmsCircuit(db,tenant,permits[0],true,now+2)
+  await assert.rejects(core.enterSmsCircuit(db,tenant,rev,now+3),/CIRCUIT_OPEN/)
+  assert.ok(await core.enterSmsCircuit(db,"other",rev,now+3))
+  assert.ok(await core.enterSmsCircuit(db,tenant,other,now+3))
+  const probes=await Promise.allSettled(Array.from({length:2},()=>core.enterSmsCircuit(db,tenant,rev,now+60000)))
+  const winner=probes.filter(p=>p.status==="fulfilled")
+  assert.equal(winner.length,1)
+  await core.recordSmsCircuit(db,tenant,winner[0].value,true,now+60001)
+  assert.ok(await core.enterSmsCircuit(db,tenant,rev,now+60002))
+  assert.equal(sql.prepare("SELECT COUNT(*) n FROM system_logs").get().n,1)
+  assert.ok(sql.prepare("SELECT value FROM settings").all().every(r=>Object.keys(JSON.parse(r.value)).sort().join(",")==="epoch,failures,until"))
+})
+test("customer receipt transaction and actor mismatch prevent repeated writes",async t=>{
+  const {db,sql,env}=setup(t)
+  sql.exec("CREATE TABLE clients(id INTEGER PRIMARY KEY AUTOINCREMENT)")
+  const make=(staff,input)=>core.customerCreationReceipt(env,staff,"create-abc",input)
+  const a=await make(4,{name:"synthetic"}),b=await make(4,{name:"synthetic"})
+  assert.equal(await a.replay(),null)
+  const commit=g=>db.batch([db.prepare("INSERT INTO clients DEFAULT VALUES"),g.stamp()])
+  const result=await Promise.allSettled([commit(a),commit(b)])
+  assert.equal(result.filter(r=>r.status==="fulfilled").length,1)
+  assert.equal(sql.prepare("SELECT COUNT(*) n FROM clients").get().n,1)
+  assert.deepEqual(await b.replay(),{customerId:1,completed:false})
+  await a.complete(1)
+  assert.deepEqual(await b.replay(),{customerId:1,completed:true})
+  const conflict=await make(5,{name:"synthetic"})
+  await assert.rejects(conflict.replay(),e=>e.status===409)
+  assert.ok(!sql.prepare("SELECT data FROM erp_reliability_state WHERE kind='receipt'").get().data.includes("synthetic"))
+})
+test("connection action replays confirmed status and blocks ambiguous transport",async t=>{
+  const {db,sql}=setup(t)
+  let sent=0
+  const execute=(key,version=0,actor=1)=>core.connectionActionReceipt(db,tenant,actor,12,"on",version,key,async()=>{
+    sent++
+    sql.prepare("INSERT OR REPLACE INTO customer_connection_control VALUES(12,1,'on','synced')").run()
+    return Response.json({success:true,version:1})
+  })
+  const responses=await Promise.all([execute("click-1"),execute("click-1")])
+  assert.equal(sent,1)
+  assert.ok(responses.some(r=>r.ok))
+  const replay=await execute("click-1")
+  assert.equal((await replay.json()).replayed,true)
+  assert.equal((await execute("click-1",0,2)).status,409)
+  await assert.rejects(core.connectionActionReceipt(db,tenant,1,12,"on",1,"unknown",async()=>{throw Error("timeout")}))
+  assert.equal((await execute("unknown",1)).status,409)
+  assert.equal(sent,1)
+})
+
+ test("frozen legacy connection UI deduplicates by exact actor/desired/version identity",async t=>{
+   const {db,sql}=setup(t);let writes=0
+   const send=()=>core.connectionActionReceipt(db,tenant,1,20,"off",0,null,async()=>{
+     writes++
+     sql.prepare("INSERT INTO customer_connection_control VALUES(20,1,'off','pending')").run()
+     return Response.json({success:true,version:1,sync_state:"pending"})
+   })
+   await send()
+   assert.equal((await (await send()).json()).replayed,true)
+   assert.equal(writes,1)
+ })
+
+// Isolated existing GET adapters: no production API, payment or message calls.
+const directReadDefs=[
+  {
+    "path": "app/routes/hrm-staff.tsx",
+    "start": " async function load(quiet=false){",
+    "end": " useEffect(()=>{void load();},[]);",
+    "name": "load"
+  },
+  {
+    "path": "app/routes/hrm-attendance-history.tsx",
+    "start": " async function load(quiet=false){",
+    "end": " useEffect(()=>{void load();},[month,scope,source]);",
+    "name": "load"
+  },
+  {
+    "path": "app/routes/hrm-attendance-report.tsx",
+    "start": " async function load(quiet=false){",
+    "end": " useEffect(()=>{setSelected(null);",
+    "name": "load"
+  },
+  {
+    "path": "app/routes/module-placeholder.tsx",
+    "start": " const loadLogs=async(filtered=false,quiet=false)=>{",
+    "end": " useEffect(()=>{void loadLogs();},[]);",
+    "name": "loadLogs"
+  }
+];
+function compileDirectRead(index,ctx){
+ const {path,start,end,name}=directReadDefs[index],source=fs.readFileSync(path,"utf8");
+ const i=source.indexOf(start),j=source.indexOf(end,i);
+ assert.ok(i>=0&&j>i,"exact adapter function must exist");
+ const keys=Object.keys(ctx);
+ const compiled=buildSync({stdin:{contents:"export function make(ctx:any){const {"+keys.join(",")+"}=ctx;\n"+source.slice(i,j)+"\nreturn "+name+"}",loader:"ts"},write:false,format:"cjs",platform:"node"});
+ const module={exports:{}};
+ new Function("module",compiled.outputFiles[0].text)(module);
+ return module.exports.make(ctx);
+}
+const ref=value=>({current:value});
+const setter=(state,key)=>value=>{state[key]=value;};
+const ok=data=>new Response(JSON.stringify(data),{status:200,headers:{"content-type":"application/json"}});
+const failed=()=>new Response("unavailable",{status:503});
+const denied=()=>new Response("denied",{status:403});
+const scopeFor=keys=>{const state={},scope={};for(const key of keys)scope[key]=setter(state,key);return {state,scope};};
+const mock=()=>{
+ const calls=[],responses=[];let concurrent=0,peak=0;
+ const fetch=async(url,options)=>{calls.push({url,options});assert.equal(options.method,undefined);assert.equal(options.credentials,"same-origin");assert.equal(options.cache,"no-store");concurrent++;peak=Math.max(peak,concurrent);try{assert.ok(responses.length,"unexpected external read");const reply=responses.shift();return await (typeof reply==="function"?reply():reply);}finally{concurrent--;}};
+ return {calls,responses,fetch,peak:()=>peak};
+};
+test("direct staff list reads reuse scoped GET, serialize and fail closed without disturbing draft",async()=>{
+ const {state,scope}=scopeFor(["setData","setError"]),m=mock(),pendingRead=ref(null);
+ const load=compileDirectRead(0,{...scope,pendingRead,fetch:m.fetch});
+ let release; m.responses.push(()=>new Promise(resolve=>{release=resolve;}),ok({success:true,staff:[{id:2}]}));
+ const first=load(true);const second=load(true);const manual=load(false);
+ assert.equal(m.calls.length,1);release(ok({success:true,staff:[{id:1}]}));
+ await Promise.all([first,second,manual]);assert.equal(m.peak(),1);assert.equal(m.calls.length,2);
+ assert.deepEqual(state.setData.staff,[{id:2}]);assert.ok(m.calls.every(c=>c.url==="/api/hrm/staff"));
+ m.responses.push(failed());await assert.rejects(load(true));assert.deepEqual(state.setData.staff,[{id:2}]);
+ m.responses.push(denied());await assert.rejects(load(true));assert.equal(state.setData,null);
+});
+test("attendance history refresh is scoped to current filter, ordinary JSON only, not CSV",async()=>{
+ const {state,scope}=scopeFor(["setData","setError","setLoading"]),m=mock(),pending=ref(null),latestFilter=ref("month=2026-12&scope=self&source=all"),mounted=ref(true);
+ const load=compileDirectRead(1,{...scope,pending,latestFilter,mounted,filterKey:latestFilter.current,fetch:m.fetch});
+ const data={success:true,records:[{id:1}],summary:{}};
+ m.responses.push(ok(data));await load(true);assert.deepEqual(state.setData,data);
+ assert.equal(state.setLoading,undefined);assert.equal(m.calls[0].url,"/api/hrm/events?month=2026-12&scope=self&source=all");
+ m.responses.push(failed());await assert.rejects(load(true));assert.deepEqual(state.setData,data);
+ m.responses.push(denied());await assert.rejects(load(true));assert.equal(state.setData,null);
+});
+test("attendance summary refresh never reloads payroll rule or tolerance draft",async()=>{
+ const keys=["setRows","setSummary","setCanExport","setCanTrack","setError","setRule","setCanManage","setCanManageMixedSource","setTolerance"],{state,scope}=scopeFor(keys),m=mock();
+ state.setTolerance="unsaved";state.setRule={rule_name:"Draft"};
+ const load=compileDirectRead(2,{...scope,pendingReport:ref(null),latestMonth:ref("2026-12"),month:"2026-12",fetch:m.fetch});
+ m.responses.push(ok({success:true,records:[{id:7}],summary:{staff:1},canExport:true}));await load(true);
+ assert.equal(m.calls.length,1);assert.equal(m.calls[0].url,"/api/hrm/attendance-report?month=2026-12");assert.equal(state.setTolerance,"unsaved");assert.equal(state.setRule.rule_name,"Draft");
+ m.responses.push(failed());await assert.rejects(load(true));assert.deepEqual(state.setRows,[{id:7}]);
+ m.responses.push(denied());await assert.rejects(load(true));assert.deepEqual(state.setRows,[]);
+});
+test("SMS log refresh uses applied GET filters, never refreshes provider or balance draft",async()=>{
+ const {state,scope}=scopeFor(["setLogs","setKpi","setBalances","setLogCoverage","setNotice"]),m=mock(),appliedLogFilters=ref(""),pendingLogs=ref(null);
+ const load=compileDirectRead(3,{...scope,pendingLogs,appliedLogFilters,logQuery:"gateway",logStatus:"delivered",logSource:"",from:"2026-12-01",to:"2026-12-29",fetch:m.fetch});
+ m.responses.push(ok({data:[{id:1}],kpi:{sent:1},balances:{existing:9},coverage:{complete:true}}));await load(true);
+ const url=m.calls[0].url;assert.match(url,/^\/api\/sms-logs\?q=gateway&status=delivered/);assert.equal(state.setBalances.existing,9);
+ m.responses.push(ok({data:[{id:2}],kpi:{sent:2},balances:{existing:99},coverage:{complete:true}}));await load(false,true);
+ assert.equal(m.calls[1].url,url);assert.equal(state.setBalances.existing,9);assert.deepEqual(state.setLogs,[{id:2}]);
+ m.responses.push(failed());await assert.rejects(load(false,true));assert.deepEqual(state.setLogs,[{id:2}]);
+ m.responses.push(denied());await assert.rejects(load(false,true));assert.equal(state.setLogs,null);
+ assert.ok(m.calls.every(c=>c.url.startsWith("/api/sms-logs?")));
+});

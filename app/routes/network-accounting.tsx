@@ -28,7 +28,8 @@ function stamp(v: unknown) { if (!v) return "—"; const d = new Date(String(v))
 function cell(v: unknown) { return v == null || v === "" ? "—" : String(v); }
 export async function loader({ context, request }: LoaderFunctionArgs) {
  const env = context.cloudflare.env as AuthEnv;
- const session = await getStaffSession(env, request);
+ const session = await getStaffSession(env, request, false, {throwOnError:true})
+   .catch(()=>{throw new Response("Session verification temporarily unavailable; retry shortly",{status:503,headers:{"Cache-Control":"private, no-store"}});});
  if (!session) throw new Response("Unauthorized", { status: 401 });
  if (!(session.role === "admin" || session.role === "super_admin" || hasPermission(session, "btrc.accounting.view"))) throw new Response("Forbidden", { status: 403 });
  return {canManage:session.role==="admin"||session.role==="super_admin"||hasPermission(session,"btrc.accounting.manage")};

@@ -1,3 +1,4 @@
+import {displayCalendarDate,displayMobile} from "../lib/display-format";
 import {createContext,useContext,useEffect,useRef,useState,type ReactNode} from "react";
 import {ledgerNetworkLabels,type NetworkField} from "../lib/ledger-network";
 import {billingStatusLabel} from "../lib/billing-status";
@@ -56,20 +57,51 @@ export function StaffLedgerProvider({list,owner,view,fields,children,showPresenc
 }
 const money=(v:unknown)=>v==null||v===""||!Number.isFinite(Number(v))?"—":Number(v).toLocaleString("en-BD",{minimumFractionDigits:2,maximumFractionDigits:2});
 const text=(v:unknown)=>v==null||v===""?"—":String(v);
-const ledgerDate=(v:unknown,day=false)=>{const s=text(v),m=/^(\d{4})-(\d{2})-(\d{2})/.exec(s);if(!m)return s;const month=Number(m[2]);if(month<1||month>12)return s;return day?String(Number(m[3])):["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"][month-1]+"-"+m[3]+"-"+m[1]};
+const ledgerDate=(v:unknown,day=false)=>{const s=text(v),m=/^(\d{4})-(\d{2})-(\d{2})/.exec(s);if(!m)return s;const month=Number(m[2]);if(month<1||month>12)return s;return day?String(Number(m[3])):displayCalendarDate(s)};
 /** Authorized photo only. The existing scoped document route remains the
  * source of truth; no NID/document keys or external storage URLs are exposed. */
 export function RosterPhoto({id,name,photo,className,children}:{id:number;name:string;photo:boolean;className:string;children?:ReactNode}){
- const {t}=useUiLanguage(),trigger=useRef<HTMLButtonElement>(null),dialog=useRef<HTMLDialogElement>(null);
- const [failed,setFailed]=useState(""),[container,setContainer]=useState<HTMLElement|null>(null);
+ const {t}=useUiLanguage(),trigger=useRef<HTMLButtonElement>(null),dialog=useRef<HTMLDialogElement>(null),stage=useRef<HTMLDivElement>(null);
+ const [failed,setFailed]=useState(""),[container,setContainer]=useState<HTMLElement|null>(null),[zoom,setZoom]=useState(100);
  const src="/api/customer-documents/"+Number(id)+"/photo";
  const initials=name.trim().split(/\s+/u).slice(0,2).map(word=>Array.from(word)[0]).join("");
  const available=photo&&Number.isSafeInteger(id)&&id>0&&failed!==src;
  useEffect(()=>{if(container&&available&&dialog.current&&!dialog.current.open)dialog.current.showModal();},[container,available,src]);
  useEffect(()=>{if(!available)setContainer(null)},[available]);
+ const adjust=(step:number)=>setZoom(value=>Math.min(400,Math.max(100,value+step)));
+ useEffect(()=>{
+  const element=stage.current;
+  if(!container||!available||!element)return;
+  let distance=0;
+  const wheel=(event:WheelEvent)=>{
+   if(event.ctrlKey||event.metaKey||!event.deltaY)return;
+   event.preventDefault();
+   const delta=event.deltaY*(event.deltaMode===1?16:event.deltaMode===2?120:1);
+   setZoom(value=>Math.min(400,Math.max(100,value-Math.sign(delta)*Math.min(25,Math.max(1,Math.round(Math.abs(delta)/4))))));
+  };
+  const pinch=(event:TouchEvent)=>{
+   if(event.touches.length!==2){distance=0;return;}
+   if(event.cancelable)event.preventDefault();
+   const [a,b]=Array.from(event.touches),next=Math.hypot(a.clientX-b.clientX,a.clientY-b.clientY);
+   if(distance>0&&next>0){const ratio=next/distance;setZoom(value=>Math.min(400,Math.max(100,value*ratio)));}
+   distance=next;
+  };
+  element.addEventListener("wheel",wheel,{passive:false});
+  element.addEventListener("touchstart",pinch,{passive:false});
+  element.addEventListener("touchmove",pinch,{passive:false});
+  element.addEventListener("touchend",pinch);
+  element.addEventListener("touchcancel",pinch);
+  return ()=>{
+   element.removeEventListener("wheel",wheel);element.removeEventListener("touchstart",pinch);element.removeEventListener("touchmove",pinch);
+   element.removeEventListener("touchend",pinch);element.removeEventListener("touchcancel",pinch);
+  };
+ },[container,available,src]);
  const close=()=>{setContainer(null);trigger.current?.focus({preventScroll:true});};
- return <span className={className}><span aria-hidden="true">{initials||"•"}</span>{available&&<button ref={trigger} className="roster-photo-trigger" type="button" aria-label={t("View customer photo")+" · "+name} aria-haspopup="dialog" onClick={event=>{event.stopPropagation();const shell=event.currentTarget.closest<HTMLElement>(".j-shell");if(shell)setContainer(shell);}}><img src={src} alt="" loading="lazy" decoding="async" onError={()=>setFailed(src)}/></button>}{children}
- {container&&available&&createPortal(<dialog ref={dialog} className="roster-photo-dialog" aria-label={t("Customer photo")+" · "+name} onClose={close} onClick={event=>{if(event.target===event.currentTarget)event.currentTarget.close()}}><header><strong>{name}</strong><button type="button" autoFocus onClick={()=>dialog.current?.close()}>{t("Close")}</button></header><img src={src} alt={name} onError={()=>setFailed(src)}/></dialog>,container)}</span>;
+ return <span className={className}><span aria-hidden="true">{initials||"•"}</span>{available&&<button ref={trigger} className="roster-photo-trigger" type="button" aria-label={t("View customer photo")+" · "+name} aria-haspopup="dialog" onClick={event=>{event.stopPropagation();const shell=event.currentTarget.closest<HTMLElement>(".j-shell");if(shell){setZoom(100);setContainer(shell);}}}><img src={src} alt="" loading="lazy" decoding="async" onError={()=>setFailed(src)}/></button>}{children}
+ {container&&available&&createPortal(<dialog ref={dialog} className="roster-photo-dialog" aria-label={t("Customer photo")+" · "+name} onClose={close} onClick={event=>{if(event.target===event.currentTarget)event.currentTarget.close()}}><header><strong>{name}</strong><button type="button" autoFocus onClick={()=>dialog.current?.close()}>{t("Close")}</button></header><div ref={stage} tabIndex={0} className="roster-photo-stage" aria-label={t("Photo zoom")} onKeyDown={event=>{
+  if(["+","=","-","0"].includes(event.key)){event.preventDefault();if(event.key==="0")setZoom(100);else adjust(event.key==="-"?-25:25);}
+ }}><img src={src} alt={name} className="roster-photo-full" style={{width:zoom+"%",maxWidth:"none",maxHeight:zoom===100?"calc(100dvh - 150px)":"none"}} onError={()=>setFailed(src)}/></div>
+ <div className="roster-photo-controls" role="group" aria-label={t("Photo zoom")}><button type="button" aria-label={t("Zoom out")} onClick={()=>adjust(-25)} disabled={zoom<=100}>−</button><button type="button" aria-label={t("Reset zoom")} onClick={()=>setZoom(100)}>{Math.round(zoom)}%</button><button type="button" aria-label={t("Zoom in")} onClick={()=>adjust(25)} disabled={zoom>=400}>+</button></div></dialog>,container)}</span>;
 }
 function LedgerName({id,name,photo,status,checkedAt,children}:{id:number;name:string;photo:boolean;status:unknown;checkedAt:unknown;children?:ReactNode}){
  const {t}=useUiLanguage(),refresh=useContext(portraitRefresh);
@@ -121,7 +153,7 @@ function CheckRemoteIp({id,list}:{id:number;list:LedgerList}){
  </button>;
 }
 export function StaffLedgerCells({list,view,row,fields}:{list:"clients"|"billing"|"monitoring",view?:ListView,row?:Record<string,any>,fields?:Record<string,boolean>}){
- const {t,language}=useUiLanguage(),{sources,groups}=useLedgerGroups(),bill=list==="billing",r=row||{},value:Record<string,unknown>={...r.ledgerNetworkValues,code:r.client_code,username:r.username,name:r.name,phone:r.mobile_number||r.phone,zone:r.zone_name,clientType:r.client_type,connectionType:r.connection_type,package:r.package_name||r.mikrotik_profile,speed:r.speed_label||(r.speed_mbps==null?undefined:String(r.speed_mbps)+" Mbps"),expire:ledgerDate(r.expire_date,true),monthly:money(r.monthly_bill),received:money(bill?r.period_received:r.received),vat:money(r.customer_vat),due:money(bill?r.period_due:r.due),advance:money(r.advance),paymentDate:ledgerDate(bill?r.period_last_payment:r.last_payment||r.payment_date),server:r.server_name,address:r.address,presence:r.live_status||r.connection_status,billState:billingStatusLabel(r.billing_status,language==="bn")};
+ const {t,language}=useUiLanguage(),{sources,groups}=useLedgerGroups(),bill=list==="billing",r=row||{},value:Record<string,unknown>={...r.ledgerNetworkValues,code:r.client_code,username:r.username,name:r.name,phone:displayMobile(r.mobile_number||r.phone),zone:r.zone_name,clientType:r.client_type,connectionType:r.connection_type,package:r.package_name||r.mikrotik_profile,speed:r.speed_label||(r.speed_mbps==null?undefined:String(r.speed_mbps)+" Mbps"),expire:ledgerDate(r.expire_date,true),monthly:money(r.monthly_bill),received:money(bill?r.period_received:r.received),vat:money(bill?r.period_vat:r.customer_vat),due:money(bill?r.period_due:r.due),advance:money(r.advance),paymentDate:ledgerDate(bill?r.period_last_payment:r.last_payment||r.payment_date),server:r.server_name,address:r.address,presence:r.live_status||r.connection_status,billState:billingStatusLabel(r.billing_status,language==="bn")};
  // Authorization is evaluated by each loader. Only a verified current PPPoE
  // observation can supply the ID/IP line. Never substitute the assigned address.
  const sample=list==="monitoring"?r.network:r.live_traffic;
@@ -134,6 +166,9 @@ export function StaffLedgerCells({list,view,row,fields}:{list:"clients"|"billing
  const address=remote&&<span data-list-col={bill?"c17":"c18"} data-ledger-live-ip>
   <span data-list-col={bill?"c18":"c19"}><ClientRemoteIpLink ip={remote} state="live"/></span>
  </span>;
+ // Only tone an amount already present in the authorized Due cell.
+ const due=bill?r.period_due:r.due;
+ const balanceTone=value.due==="—"||Number(due)<0?undefined:Number(due)>0?"due":"clear";
  return <>{ledgerColumns.map(([key,label,clientId,billId])=>{
   const index=bill?billId:clientId,field="c"+index,item=view?.items.find(x=>x.place==="column"&&x.id===field);
   if((view&&(!item||item.enabled===false))||fields?.[key]===false)return null;
@@ -147,7 +182,7 @@ export function StaffLedgerCells({list,view,row,fields}:{list:"clients"|"billing
    if(!v.trim()||v==="—")return null;
    return <span key={id} className="ledger-extra-line" data-ledger-extra={id} data-source-field={src.field}>{id==="remoteAddress"?address:v}</span>;
   });
-  return <td {...attr} key={key} title={key==="expire"?text(r.expire_date):text(value[key])}>
+  return <td {...attr} key={key} data-balance-tone={key==="due"?balanceTone:undefined} title={key==="expire"?text(r.expire_date):text(value[key])}>
    {key==="name"&&row.id?<LedgerName id={row.id} name={text(value[key])} photo={Number(row.has_profile_photo)===1} status={list==="monitoring"?r.live_status:r.connection_status} checkedAt={r.last_checked_at}>{extra}</LedgerName>:
     <>{text(value[key])}{key==="username"&&(address||manual)}{extra}</>}
   </td>;

@@ -1,3 +1,4 @@
+import {RestoreSectionDefaults} from "./RestoreSectionDefaults";
 import {useEffect,useState,type FormEvent} from "react";
 import {Link,useFetcher} from "react-router";
 import {useUiLanguage} from "../lib/use-ui-language";
@@ -93,6 +94,11 @@ export default function StorageRoutingDraftPanel({initial,destinations,unavailab
         })}
       </div>
       <button type="submit" disabled={busy} style={{marginTop:12,padding:"9px 14px",border:0,borderRadius:8,background:"var(--color-primary,var(--erp-primary,#0088CC))",color:"#fff",fontWeight:700}}>{busy?t("Saving…"):t("Save storage configuration")}</button>
+      <RestoreSectionDefaults busy={busy} description={["Turn off draft routes and clear their destinations. Keep saved accounts and live routes.","খসড়া রুট বন্ধ করে গন্তব্য নির্বাচন সরানো হবে। সংরক্ষিত অ্যাকাউন্ট ও চালু রুট অপরিবর্তিত থাকবে।"]}
+       restore={()=>{
+        const rules=Object.fromEntries(Object.keys(initial.rules).map(key=>[key,{enabled:false,mode:"failover",destinations:[]}]));
+        fetcher.submit({revision:initial.revision,rules,profiles:initial.profiles},{method:"post",encType:"application/json"});
+       }}/>
       <p role="status" style={{fontSize:13}}>{fetcher.data?(fetcher.data.success?t("Storage configuration saved. Live routing is inactive."):t(fetcher.data.error||"Unable to save configuration")):t("Provider connections are optional. No live routing is activated by this page.")}</p>
     </form>
     <StorageCredentialPanel saved={initial}/>

@@ -16,10 +16,12 @@ for(const name of ["Clients","Billing","Settings","Branch & POPs","Network"])
  assert.ok(menu.some(item=>item.label.en===name),name);
 const {menuNodes}=require("../app/lib/sidebar-menu.ts");
 const links=menuNodes(menu);
-for(const key of ["settings-payments","modules-mikrotik","modules-olts","modules-sms"])
+for(const key of ["payments","modules-mikrotik","modules-olts","modules-sms"])
  assert.equal(links.filter(item=>item.routeKey===key).length,1,key+" remains reachable once");
 const settings=menu.find(item=>item.label.en==="Settings").children;
-assert.ok(settings.some(item=>item.label.en==="Payment Gateways"&&item.routeKey==="settings-payments"));
+assert.equal(settings.some(item=>["settings-payments","payments"].includes(item.routeKey)),false,"No duplicate payment catalog entry");
+assert.equal(links.filter(item=>item.routeKey==="settings-payments").length,0,"Legacy settings alias stays hidden");
+assert.equal(menu.filter(item=>item.routeKey==="payments"&&item.visible).length,1,"Keep one visible payment authorization entry for the gated settings link");
 assert.ok(menu.find(item=>item.label.en==="Support & Ticketing").children.every(item=>item.routeKey!=="finance-reseller-wallets"));
 validateUi(config);
 const sqlite=new DatabaseSync(":memory:");

@@ -1,3 +1,4 @@
+import {RestoreSectionDefaults} from "../components/RestoreSectionDefaults";
 import {platformSettingsOwner} from "../lib/master-settings-access.server";
 import {linked,type RecoveryEnv} from "../lib/disaster-recovery.server";
 import { useEffect, useState } from "react";
@@ -30,11 +31,11 @@ export default function BackupSettings(){
  const [preflight,setPreflight]=useState<any>(null),[checking,setChecking]=useState(true);
  useEffect(()=>{if(!data.platform)return;let active=true;fetch("/api/backup-preflight",{headers:{"Accept":"application/json"}}).then(async response=>{const result=await response.json() as any;if(!response.ok||!result.success)throw new Error(result.error||"Preflight check failed");if(active)setPreflight(result);}).catch(error=>{if(active)setPreflight({ready:false,checks:{preflight:{status:"error",detail:error instanceof Error?error.message:"Preflight check failed"}}});}).finally(()=>{if(active)setChecking(false);});return()=>{active=false;};},[data.platform]);
  const update=(key:string,value:any)=>setForm((old:any)=>({...old,[key]:value}));
- async function save(){
+ async function save(values=form){
   setSaving(true);setMessage("");
-  try{const response=await fetch("/api/backup-settings",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(form)});
+  try{const response=await fetch("/api/backup-settings",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(values)});
    const result=await response.json() as any;if(!response.ok||!result.success)throw new Error(result.error||"Save failed");
-   setMessage("Backup settings saved.");}
+   setForm(values);setMessage(t("Backup settings saved."));}
   catch(e){setMessage(e instanceof Error?e.message:"Could not save settings");}
   finally{setSaving(false);}
  }
@@ -65,7 +66,8 @@ export default function BackupSettings(){
    <label style={{display:"grid",gap:5,fontSize:13}}>{t("Backup notification email")}<input type="email" value={form.recipient_email||""} onChange={e=>update("recipient_email",e.target.value)} placeholder="your-email@example.com" disabled={!data.canManage} style={{padding:10,border:"1px solid #cbd5e1",borderRadius:8}}/></label>
    <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(160px,1fr))",gap:12,marginTop:14}}>{field("Daily retention (days)","retention_daily_days",7,365)}{field("Weekly retention (weeks)","retention_weekly_weeks",4,104)}{field("Monthly retention (months)","retention_monthly_months",6,120)}</div>
    <p style={{fontSize:12,color:"#64748b"}}>{t("Email delivery and failure alerts will become active after the dedicated backup storage, encryption and verified backup runner are configured.")}</p>
-   {data.canManage&&<button onClick={save} disabled={saving} style={{marginTop:16,padding:"10px 18px",border:0,borderRadius:8,background:"#12344a",color:"white",fontWeight:700,cursor:"pointer"}}>{saving?t("Saving…"):t("Save backup settings")}</button>}
+   {data.canManage&&<RestoreSectionDefaults busy={saving} description={["Turn off scheduled backups and restore the schedule defaults. Stored backups are kept.","নির্ধারিত ব্যাকআপ বন্ধ করে সময়সূচি আগের অবস্থায় ফিরবে। সংরক্ষিত ব্যাকআপ থাকবে।"]} restore={()=>save({...initial})}/>}
+   {data.canManage&&<button onClick={()=>save()} disabled={saving} style={{marginTop:16,padding:"10px 18px",border:0,borderRadius:8,background:"#12344a",color:"white",fontWeight:700,cursor:"pointer"}}>{saving?t("Saving…"):t("Save backup settings")}</button>}
    {message&&<p role="status" style={{color:message.includes("saved")?"#15803d":"#b91c1c"}}>{t(message)}</p>}
   </section>
   <section style={{background:"white",border:"1px solid #e2e8f0",borderRadius:14,padding:20,overflowX:"auto"}}>

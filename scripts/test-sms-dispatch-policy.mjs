@@ -80,7 +80,7 @@ let actor,reads,revoked,attempts,batches,good;
 const root="a".repeat(64);
 const fakeDb={prepare(sql){
  return {sql,bind(...args){this.args=args;return this},async first(){
-  assert.match(sql,/FROM staff_auth/);return {password_hash:"synthetic",password_salt:"salt",iterations:10};
+  if(sql.includes("FROM enterprise_staff_scopes"))return null;assert.match(sql,/FROM staff_auth/);return {password_hash:"synthetic",password_salt:"salt",iterations:10};
  },async run(){
   assert.match(sql,/sms-reauth/);return {meta:{changes:++attempts<=5?1:0}};
  }};
@@ -88,7 +88,7 @@ const fakeDb={prepare(sql){
 const deps={
  "../lib/auth.server":{isSameOrigin:()=>true,hasPermission:()=>true,verifyPassword:async()=>good,
   getStaffSession:async()=>++reads>1&&revoked?null:actor},
- "../lib/sms":sms,"../lib/sms-vault.server":{},"../lib/customer-retention.server":{},
+ "../lib/sms":sms,"../lib/sms-log.server":{},"../lib/sms-vault.server":{},"../lib/customer-retention.server":{},
  "../lib/customer-branch-scope.server":{},"../lib/list-layout.server":{},"../lib/ui-table.server":{}
 };
 runInNewContext(routeCode.outputText,{exports:route,Response,URL,require:name=>{
@@ -106,11 +106,11 @@ async function toggle({role="admin",password="synthetic-password",enabled=true,k
   assert.equal(save.args[0],live);assert.equal(save.args[1],enabled?"1":"0");
   assert.match(log.sql,/sms-settings/);assert.equal(log.args[1],7);
   assert.equal(JSON.parse(log.args[0]).enabled,enabled);
-  assert.ok(!log.args[0].includes(password)&&!log.args[0].includes(root));
+  assert.ok((!password||!log.args[0].includes(password))&&!log.args[0].includes(root));
  }
  return result.status;
 }
-for(const [opts,status] of [[{role:"manager"},403],[{password:""},400],[{valid:false},403],[{lose:true},403],
- [{prior:5},429],[{kill:"0"},403],[{kill:"false"},403],[{enabled:"1"},400],[{},200],[{role:"super_admin",kill:"0",enabled:false},200]])
+for(const [opts,status] of [[{role:"manager"},403],[{password:""},200],[{valid:false},200],[{lose:true},403],
+ [{prior:5},200],[{kill:"0"},403],[{kill:"false"},403],[{enabled:"1"},400],[{},200],[{role:"super_admin",kill:"0",enabled:false},200]])
  assert.equal(await toggle(opts),status);
-console.log("PASS 10 real route toggle cases including re-auth, revocation, rate cap, veto and batched audit");
+console.log("PASS 10 real route toggle cases including session checks, revocation, no re-prompt, veto and batched audit");

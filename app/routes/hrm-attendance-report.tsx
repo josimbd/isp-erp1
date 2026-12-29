@@ -1,6 +1,8 @@
 import { StudioTable } from "../components/StudioTable";
 import { useUiLanguage } from "../lib/use-ui-language";
-import {useEffect,useState} from "react";
+import {MAX_MIXED_ATTENDANCE_SECONDS} from "../lib/hrm-mixed-attendance";
+import {useEffect,useRef,useState} from "react";
+import {useStaffListRefresh} from "../components/use-staff-list-refresh";
 import HrmAttendanceHistory from "./hrm-attendance-history";
 import EmployeeTracking from "../components/EmployeeTracking";
 type ReportRow={staff_id:number;staff_name:string;staff_username:string;department:string;recorded_days:number;present_days:number;absent_days:number;late_days:number;work_hours:number;overtime_hours:number;weekly_off_days:number;weekly_off_worked:number;unconfigured_days:number;unverified_days:number;paid_leave_days:number;unpaid_leave_days:number;scheduled_workdays:number;lunch_minutes:number;lunch_days:number};
@@ -20,6 +22,7 @@ export default function HrmAttendanceReport(){
   return tab==="sources"?"sources":tab==="tracking"?"tracking":"summary";
  });
  const [activeCard,setActiveCard]=useState<keyof Summary|null>(()=>{const metric=new URLSearchParams(typeof window==="undefined"?"":window.location.search).get("metric");return (["staff","present","absent","unconfigured","unverified","paidLeave","unpaidLeave","scheduledWorkdays","weeklyOff","late","hours","overtime","lunchMinutes","lunchDays"] as string[]).includes(metric||"")?metric as keyof Summary:null;});
+ const [canManageMixedSource,setCanManageMixedSource]=useState(false),[tolerance,setTolerance]=useState("0");
  const [canManage,setCanManage]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(""),[message,setMessage]=useState("");
  const [detailDate,setDetailDate]=useState(""),[selected,setSelected]=useState<{id:number;name:string;username:string}|null>(null),[details,setDetails]=useState<{date:string;status:string;check_in:string|null;check_out:string|null;check_in_source:string|null;check_out_source:string|null;work_hours:number;overtime_hours:number;break_minutes:number|null;lunch_out:string|null;lunch_in:string|null;notes:string|null;reviewable?:boolean;review_decision?:string|null;review_reason?:string|null;reviewed_by_name?:string|null;reviewed_at?:string|null}[]>([]),[detailBusy,setDetailBusy]=useState(false),[detailError,setDetailError]=useState(""),[canReviewDetail,setCanReviewDetail]=useState(false),[reviewBusy,setReviewBusy]=useState(false),[reviewDrafts,setReviewDrafts]=useState<Record<string,{decision:string;reason:string}>>({});
  async function openDetails(id:number,name:string,username:string){
@@ -44,22 +47,50 @@ export default function HrmAttendanceReport(){
   }catch(e){setDetailError(e instanceof Error?e.message:"Attendance review failed");}finally{setReviewBusy(false);}
  }
 
- async function load(){
-  try{const [a,b]=await Promise.all([fetch("/api/hrm/attendance-report?month="+encodeURIComponent(month),{credentials:"same-origin",cache:"no-store"}),fetch("/api/hrm/payroll-rules",{credentials:"same-origin",cache:"no-store"})]);
-   const ra=await a.json() as any,rb=await b.json() as any;
-   if(!a.ok||!ra.success)throw Error(ra.error||"HR attendance report unavailable");
-   setRows(ra.records||[]);setSummary(ra.summary);setCanExport(!!ra.canExport);setCanTrack(!!ra.canTrack);setError("");
-   if(b.ok&&rb.success){setRule(rb.rule||null);setCanManage(!!rb.canManage);}
-   else{setRule(null);setCanManage(false);}
-  }catch(e){setError(e instanceof Error?e.message:"Report unavailable");setRows([]);setSummary(null);setCanTrack(false);}
+ const pendingReport=useRef<Promise<void>|null>(null),latestMonth=useRef(month);
+ latestMonth.current=month;
+ async function load(quiet=false){
+  const selectedMonth=month;
+  while(pendingReport.current){if(quiet)return;try{await pendingReport.current;}catch{}if(latestMonth.current!==selectedMonth)return;}
+  const task=(async()=>{
+   try{
+    const report=fetch("/api/hrm/attendance-report?month="+encodeURIComponent(selectedMonth),{credentials:"same-origin",cache:"no-store"});
+    const payroll=quiet?Promise.resolve(null):fetch("/api/hrm/payroll-rules",{credentials:"same-origin",cache:"no-store"});
+    const [a,b]=await Promise.all([report,payroll]);
+    if(latestMonth.current!==selectedMonth)return;
+    if(a.status===401||a.status===403){setRows([]);setSummary(null);setCanTrack(false);setCanExport(false);}
+    const ra=await a.json() as {success?:boolean;error?:string;records?:ReportRow[];summary:Summary;canExport?:boolean;canTrack?:boolean};
+    if(latestMonth.current!==selectedMonth)return;
+    if(!a.ok||!ra.success)throw Error(ra.error||"HR attendance report unavailable");
+    setRows(ra.records||[]);setSummary(ra.summary);setCanExport(!!ra.canExport);setCanTrack(!!ra.canTrack);
+    if(!quiet&&b){
+     const rb=await b.json() as {success?:boolean;rule?:Rule;canManage?:boolean;canManageMixedSource?:boolean;mixedSourceToleranceSeconds?:number};
+     if(latestMonth.current!==selectedMonth)return;
+     setError("");
+     if(b.ok&&rb.success){setRule(rb.rule||null);setCanManage(!!rb.canManage);setCanManageMixedSource(!!rb.canManageMixedSource);setTolerance(String(rb.mixedSourceToleranceSeconds??0));}
+     else{setRule(null);setCanManage(false);setCanManageMixedSource(false);}
+    }
+   }catch(error){if(quiet)throw error;if(latestMonth.current===selectedMonth){setError(error instanceof Error?error.message:"Report unavailable");setRows([]);setSummary(null);setCanTrack(false);}}
+  })();
+  pendingReport.current=task;
+  try{await task;}finally{if(pendingReport.current===task)pendingReport.current=null;}
  }
  useEffect(()=>{setSelected(null);setDetails([]);void load();},[month]);
+ useStaffListRefresh({revalidator:{state:"idle",revalidate:()=>load(true)},navigation:{state:"idle"},root:".j-content",revision:rows,
+  refreshKey:month,defaultInterval:120_000,active:reportTab==="summary",busy:!!(busy||selected||detailBusy||reviewBusy),guard:()=>!pendingReport.current});
  async function saveRule(e:React.FormEvent<HTMLFormElement>){
   e.preventDefault();if(!rule)return;setBusy(true);setError("");setMessage("");
   try{const r=await fetch("/api/hrm/payroll-rules",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({...rule,absent_deduction_enabled:Boolean(Number(rule.absent_deduction_enabled))})});
    const j=await r.json() as any;if(!r.ok||!j.success)throw Error(j.error||"Could not update payroll rules");
    setMessage(j.message||"Saved");await load();
   }catch(e){setError(e instanceof Error?e.message:"Unable to save settings");}finally{setBusy(false);}
+ }
+ async function saveTolerance(e:React.FormEvent<HTMLFormElement>){
+  e.preventDefault();const seconds=Number(tolerance);if(!canManageMixedSource||!/^\d+$/.test(tolerance)||!Number.isSafeInteger(seconds)||seconds>MAX_MIXED_ATTENDANCE_SECONDS)return;
+  setBusy(true);setError("");setMessage("");
+  try{const r=await fetch("/api/hrm/payroll-rules",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({operation:"mixed_source_tolerance",seconds})});
+   const j=await r.json() as {success:boolean;error?:string;message?:string};if(!r.ok||!j.success)throw Error(j.error||t("Settings unavailable"));setMessage(t(j.message||"Saved"));await load();
+  }catch(e){setError(e instanceof Error?e.message:t("Settings unavailable"));}finally{setBusy(false);}
  }
  const timeFirst=(v:string|null)=>{if(!v)return "—";const match=v.match(/^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}:\d{2})(.*)$/);return match?match[2]+" · "+match[1]+(match[3]?" "+match[3]:""):v;};
  const fmt=(v:unknown)=>Number(v||0).toLocaleString("en-BD",{maximumFractionDigits:2});
@@ -134,6 +165,8 @@ export default function HrmAttendanceReport(){
     <label style={label}>{t("Absent deduction")}<select style={input} value={String(rule.absent_deduction_enabled)} onChange={e=>setRule(v=>v?{...v,absent_deduction_enabled:Number(e.target.value)}:v)}><option value="1">{t("Enabled")}</option><option value="0">{t("Disabled")}</option></select></label>
     <button disabled={busy} style={{...button,alignSelf:"end"}}>{busy?"Saving…":"Save Payroll Rules"}</button>
    </form></section>:null}
+  {canManageMixedSource&&<section style={panel}><h2 style={{fontSize:17,margin:"0 0 8px"}}>{t("Mixed-source attendance evidence")}</h2><p style={{fontSize:12}}>{t("Optional GPS and device corroboration for a single shift. Zero keeps the existing strict review behavior. Approved payroll and old attendance are not recalculated.")}</p>
+   <form onSubmit={saveTolerance} style={{display:"flex",gap:12,alignItems:"end",flexWrap:"wrap"}}><label style={label}>{t("Evidence tolerance (seconds)")}<input style={input} type="number" min={0} max={MAX_MIXED_ATTENDANCE_SECONDS} step={1} required value={tolerance} onChange={e=>setTolerance(e.target.value)}/></label><button style={button} disabled={busy}>{t("Save evidence tolerance")}</button></form></section>}
   </>}
  </main>;
 }

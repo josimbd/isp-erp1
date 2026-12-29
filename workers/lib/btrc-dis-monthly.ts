@@ -1,3 +1,4 @@
+import {confirmedSyntheticExclusionSql,validActivationSql,verifiedNetTariffSql,btrcMonthlyNetSql,btrcMonthlyGrossSql} from "../../app/lib/btrc-client-eligibility";
 import type { CollectorTelemetryEnv } from "../../app/lib/collector-telemetry.server";
 type BtrcDisStatement = {
   bind(...values: unknown[]): BtrcDisStatement;
@@ -42,8 +43,15 @@ export async function generateMonthlyBtrcDisReport(db: BtrcDisDb, month: string,
     ? "JOIN json_each(?) participation ON json_extract(participation.value,'$.customer_id')=c.id"
     : "JOIN network_pppoe_sessions s ON s.customer_id=c.id";
   const sessionCountExpression=participants ? "json_extract(participation.value,'$.session_count')" : "COUNT(s.id)";
-  const criteria=participants ? "" : "WHERE s.started_at < ? AND COALESCE(s.ended_at, s.last_seen_at, s.started_at) >= ? GROUP BY c.id";
-  const argumentsForQuery=participants ? [JSON.stringify(participants)] : [end,start];
+  // Preserve original snapshots. For newly generated evidence, require a
+  // real activation on/before the selected month's final Bangladesh date;
+  // apply only explicit installation-confirmed synthetic designations.
+  const nextMonthLocal=new Date(Date.parse(end)+6*60*60*1000).toISOString().slice(0,10);
+  const eligibility=validActivationSql+" AND c.connection_date<? AND "+confirmedSyntheticExclusionSql;
+  const criteria=participants ? "WHERE "+eligibility : "WHERE s.started_at < ? AND COALESCE(s.ended_at, s.last_seen_at, s.started_at) >= ? AND "+eligibility+" GROUP BY c.id";
+  const argumentsForQuery=participants ? [JSON.stringify(participants),nextMonthLocal] : [end,start,nextMonthLocal];
+  const monthlyNetSql=await btrcMonthlyNetSql(db);
+  const monthlyGrossSql=await btrcMonthlyGrossSql(db);
   const result = await db.prepare(`
     SELECT c.id AS customer_id,
       COALESCE(c.client_type,'') AS client_type,
@@ -62,14 +70,15 @@ export async function generateMonthlyBtrcDisReport(db: BtrcDisDb, month: string,
       COALESCE(c.address,c.present_address,'') AS address,
       COALESCE(c.mobile_number,c.phone,'') AS client_mobile,
       COALESCE(c.email,'') AS client_email,
-      c.monthly_bill AS selling_price_bdt_excluding_vat,
+      ${monthlyNetSql??verifiedNetTariffSql} AS selling_price_bdt_excluding_vat,
+      ${monthlyGrossSql??"NULL"} AS verified_gross_price,
       ${sessionCountExpression} AS session_count
     FROM customers c
     ${participationJoin}
     LEFT JOIN packages p ON p.id=c.package_id
     ${criteria}
     ORDER BY c.id
-  `).bind(...argumentsForQuery).all<Record<string, unknown>>();
+  `).bind(...(monthlyNetSql?[month,month]:[]),...(monthlyGrossSql?[month,month]:[]),...argumentsForQuery).all<Record<string, unknown>>();
 
   const rows = (result.results || []).map((r) => ({
     client_username: String(r.client_username || ""),
@@ -80,6 +89,9 @@ export async function generateMonthlyBtrcDisReport(db: BtrcDisDb, month: string,
     allocated_ip: String(r.allocated_ip || ""),
     activation_date: r.activation_date == null ? "" : String(r.activation_date).slice(0, 10),
     selling_price_bdt_excluding_vat: r.selling_price_bdt_excluding_vat == null ? "" : Number(r.selling_price_bdt_excluding_vat),
+    ...(typeof r.verified_gross_price==="number"&&Number.isFinite(r.verified_gross_price)&&
+      typeof r.selling_price_bdt_excluding_vat==="number"&&Number.isFinite(r.selling_price_bdt_excluding_vat)&&
+      r.verified_gross_price>=r.selling_price_bdt_excluding_vat?{selling_price_bdt_including_vat:r.verified_gross_price,price_snapshot_source:"certified_invoice_vat_v1"}:{}),
     _session_count: Number(r.session_count || 0)
   }));
   if (!rows.length) return { created: false, reason: "no_session_data", month };

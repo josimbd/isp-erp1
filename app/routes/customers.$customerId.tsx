@@ -1,3 +1,6 @@
+import {useStaffListRefresh} from "../components/use-staff-list-refresh";
+import {displayBdt,displayCalendarDate,displayMobile} from "../lib/display-format";
+import {saleScope,clientSales} from "../lib/pos-sales.server";
 import type { CollectorTelemetryEnv } from "../lib/collector-telemetry.server";
 import {useRef} from "react";
 import {featureEnabled} from "../lib/enterprise-controls.server";
@@ -9,11 +12,11 @@ import { CustomerBillsPanel } from "../components/CustomerBillsPanel";
 import { CustomerConnectionControl } from "../components/customer-connection-control";
 import "../styles/client-premium.css";
 import { useUiLanguage } from "../lib/use-ui-language";
-import { useEffect } from "react";
 import { Link, useLoaderData, useNavigation, useRevalidator, useSearchParams } from "react-router";
 import type { LoaderFunctionArgs } from "react-router";
 import { decryptNid, maskNid } from "../lib/nid-encryption.server";
 import { getStaffSession, hasPermission, type AuthEnv } from "../lib/auth.server";
+import {installationTenant} from "../lib/installation-identity.server";
 import { STAFF_CUSTOMER_SCOPE_SQL } from "../lib/customer-branch-scope.server";
 import { getLatestNidBackDocument } from "../lib/customer-documents.server";
 import { buildTrafficSeries, parseTrafficTimestamp, trafficPointX } from "../lib/traffic-graph";
@@ -22,7 +25,7 @@ import { invoiceCustomerDue } from "../lib/invoice-editor.server";
 import { receiptCancellationOptions } from "../lib/receive-cancel.server";
 import { ReceiveCancel } from "../components/ReceiveCancel";
 import { requirePrint } from "../lib/ui-settings.server";
-import { getPaymentSettlementScope } from "../lib/payment-settlement.server";
+import { paymentReviewAllowed } from "../lib/payment-review-scope.server";
 
 // A retained PPPoE session is only historical until a fresh authenticated
 // Router Agent observation confirms it. Never turn stale session/device rows
@@ -118,6 +121,10 @@ export async function loader({ context, params, request }: LoaderFunctionArgs) {
  } else if(customer.nid_number&&!canViewNid) { customer.nid_number=maskNid(String(customer.nid_number)); }
  delete customer.nid_number_ciphertext;
  delete customer.pppoe_secret_ciphertext;
+ delete customer.connected_by_staff_ids;
+ delete customer.assigned_to_staff_ids;
+ // Discount rule metadata (especially the private note) is only projected by the authorized Edit loader.
+ for(const key of ["discount_type","discount_value","discount_note","vat_enabled"])delete customer[key];
  if(!canViewInvoices&&!canViewPayments){for(const key of ["monthly_bill","balance","advance","due","received"])delete customer[key];}
  let nidBackAvailable=false;
  let nidBackUnavailable=false;
@@ -177,7 +184,14 @@ FROM daily ORDER BY daily.usage_date DESC LIMIT 500`).bind(id,usageFrom,usageFro
  safeRows("audit",db.prepare("SELECT a.id,a.action,a.changes_json,a.created_at,s.name AS created_by_name FROM customer_audit_logs a LEFT JOIN staff s ON s.id=CAST(json_extract(a.changes_json,'$.created_by_staff_id') AS INTEGER) WHERE a.customer_id=? AND (? IS NULL OR date(a.created_at)>=?) AND (? IS NULL OR date(a.created_at)<=?) ORDER BY a.created_at DESC,a.id DESC LIMIT 500").bind(id,from,from,to,to).all()),
  canViewInvoices?safeRows("messages",db.prepare("SELECT n.id,n.channel,n.recipient,n.status,n.detail,n.created_at,i.invoice_number FROM invoice_notifications n JOIN invoices i ON i.id=n.invoice_id WHERE i.customer_id=? AND (? IS NULL OR date(n.created_at)>=?) AND (? IS NULL OR date(n.created_at)<=?) ORDER BY n.created_at DESC,n.id DESC LIMIT 500").bind(id,from,from,to,to).all()):Promise.resolve([]),
  safeRows("devices",db.prepare("SELECT id,customer_id,device_type,ownership,mac_address,ip_address,hostname,brand,model,serial_number,firmware_version,pppoe_username,router_id,olt_name,pon_port,connection_source,status,last_seen_at,notes,created_at,updated_at FROM customer_network_devices WHERE customer_id=? AND status!='retired' ORDER BY CASE status WHEN 'online' THEN 0 WHEN 'offline' THEN 1 ELSE 2 END,last_seen_at DESC,id DESC").bind(id).all()),
- safeRows("deviceHistory",db.prepare("SELECT h.id,h.event_type,h.old_mac_address,h.new_mac_address,h.snapshot_json,h.source,h.created_at FROM customer_connected_device_history h WHERE h.customer_id=? ORDER BY h.created_at DESC,h.id DESC LIMIT 100").bind(id).all())
+ safeRows("deviceHistory",(async()=>{
+  // Optional history is scoped to the authenticated installation and the
+  // customer already authorized above. Missing history is not invented.
+  const tenant=await installationTenant(env as AuthEnv);
+  const exists=await db.prepare("SELECT 1 FROM sqlite_schema WHERE name='customer_connected_device_history' AND type='table'").first();
+  if(!exists)return {results:[]};
+  return db.prepare("SELECT h.id,h.event_type,h.old_mac_address,h.new_mac_address,h.source,h.created_at FROM customer_connected_device_history h JOIN reseller_wallet_installation i ON i.singleton=1 AND i.tenant_id=h.tenant_id WHERE h.tenant_id=? AND h.customer_id=? ORDER BY h.created_at DESC,h.id DESC LIMIT 100").bind(tenant,id).all();
+ })())
  ]);
  // Current ledger totals also refresh when an issued bill is edited in another tab.
  // A missing or restricted ledger is unknown, never a fabricated zero balance.
@@ -185,7 +199,7 @@ FROM daily ORDER BY daily.usage_date DESC LIMIT 500`).bind(id,usageFrom,usageFro
  const historySelected=canViewPayments&&url.searchParams.get("tab")==="payments";
  const [cancelOptions,canPrintReceipt]=historySelected?await Promise.all([
    invoiceBalance==null?Promise.resolve({}):receiptCancellationOptions(env as AuthEnv,staff,id,from,to,payments).catch(()=>({})),
-   Promise.all([requirePrint(db,staff,"receipt"),getPaymentSettlementScope(db,id,staff)]).then(([,scope])=>scope.allowed).catch(()=>false)
+   Promise.all([requirePrint(db,staff,"receipt"),paymentReviewAllowed(db,id,staff)]).then(([,allowed])=>allowed).catch(()=>false)
  ]):[{},false] as const;
  // Read-only source diagnostics: router heartbeat, session verification and
  // accounting are independent signals. Do not invent client connectivity from
@@ -279,13 +293,17 @@ FROM daily ORDER BY daily.usage_date DESC LIMIT 500`).bind(id,usageFrom,usageFro
    ?await import("../lib/inventory-stock-operations.server").then(m=>m.customerInventoryDevices(env as AuthEnv,staff,id)).catch(()=>null):null;
  const customData:Record<string,string>=JSON.parse(customer.custom_form_data||"{}");
  const extraRows=Object.keys(customData).length?(await readEntryLayout(db)).fields.filter(f=>f.kind!=="standard" && customData[f.id]!==undefined).map(f=>[f.label,customData[f.id]] as [string,string]):[];
- return {cancelOptions:cancelOptions as Record<string,string>,canPrintReceipt,showTimeline:await featureEnabled(env as AuthEnv,"client_timeline"),canReceivePayment:Boolean(staff&&hasPermission(staff,"payments.view")&&hasPermission(staff,"payments.create")),canViewInvoices,canViewPayments,extraRows,customer,payments,tickets,usage,liveTrafficSamples,networkObservation,sessions,audit,messages,devices,deviceHistory,inventoryDevices,monitoringSources,routerAgentState,lastPppoeCommand,from,to,rangeValid,nidBackAvailable,nidBackUnavailable,canViewSensitiveDocuments:canViewNid,canToggle: Boolean(staff && (staff.role === "admin" || staff.role === "super_admin" || hasPermission(staff,"customers.update"))), canInternet: Boolean(staff && hasPermission(staff,"customers.update") && hasPermission(staff,"network.mikrotik.manage"))};
+ const salesScope=canViewInvoices&&canViewPayments?await saleScope(env as AuthEnv,staff,{profile:true}).catch(()=>null):null;
+ const salesPage=Number(url.searchParams.get("sales_page"));
+ const sales=salesScope&&url.searchParams.get("tab")==="sales"&&rangeValid
+   ?await clientSales(db,salesScope,id,from,to,Number.isSafeInteger(salesPage)&&salesPage>0&&salesPage<=Number.MAX_SAFE_INTEGER/25?salesPage:1).catch(()=>null):null;
+ return {sales,canSell:!!salesScope,cancelOptions:cancelOptions as Record<string,string>,canPrintReceipt,showTimeline:await featureEnabled(env as AuthEnv,"client_timeline"),canReceivePayment:Boolean(staff&&hasPermission(staff,"payments.view")&&hasPermission(staff,"payments.create")),canViewInvoices,canViewPayments,extraRows,customer,payments,tickets,usage,liveTrafficSamples,networkObservation,sessions,audit,messages,devices,deviceHistory,inventoryDevices,monitoringSources,routerAgentState,lastPppoeCommand,from,to,rangeValid,nidBackAvailable,nidBackUnavailable,canViewSensitiveDocuments:canViewNid,canToggle: Boolean(staff && (staff.role === "admin" || staff.role === "super_admin" || hasPermission(staff,"customers.update"))), canInternet: Boolean(staff && hasPermission(staff,"customers.update") && hasPermission(staff,"network.mikrotik.manage"))};
 }
-const money=(v:any)=>v==null||v===""?"—":"৳"+Number(v).toLocaleString("en-BD");
-const date=(v:any)=>v?String(v).replace("T"," ").slice(0,19):"—";
+const money=(v:any)=>v==null||v===""?"—":displayBdt(v);
+const date=(v:unknown)=>displayCalendarDate(v,true);
 function monitoringDate(value:unknown,compact=false):string {
  // A billing/usage calendar date is not a UTC timestamp and must not shift days.
- if(typeof value==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(value))return value;
+ if(typeof value==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(value))return displayCalendarDate(value);
  const time=parseTrafficTimestamp(value);
  if(!Number.isFinite(time))return "—";
  return new Date(time).toLocaleString("en-GB",{
@@ -367,34 +385,17 @@ function CustomerTrafficGraph({samples,customer}:{samples:CustomerTrafficSample[
 export default function CustomerProfile(){
    const { t, language } = useUiLanguage(), bn=language==="bn";
 const timelineDialog=useRef<HTMLDialogElement>(null);
-const {cancelOptions,canPrintReceipt,showTimeline,canReceivePayment,canViewInvoices,canViewPayments,extraRows,customer:c,payments,tickets,usage,liveTrafficSamples,networkObservation,sessions,audit,messages,devices,deviceHistory,inventoryDevices,monitoringSources,routerAgentState,lastPppoeCommand,from,to,rangeValid,nidBackAvailable,nidBackUnavailable,canViewSensitiveDocuments,canInternet}=useLoaderData<typeof loader>();
+const {sales,canSell,cancelOptions,canPrintReceipt,showTimeline,canReceivePayment,canViewInvoices,canViewPayments,extraRows,customer:c,payments,tickets,usage,liveTrafficSamples,networkObservation,sessions,audit,messages,devices,deviceHistory,inventoryDevices,monitoringSources,routerAgentState,lastPppoeCommand,from,to,rangeValid,nidBackAvailable,nidBackUnavailable,canViewSensitiveDocuments,canInternet}=useLoaderData<typeof loader>();
  const revalidator=useRevalidator();
  const navigation=useNavigation();
  const [params,setParams]=useSearchParams();
- const tabs=[["service","Service Information"],["monitoring","Monitoring"],["network","Network & Product Information"],["personal","Personal Information"],["invoices","Generated & Updated Bill/Invoices"],["payments","Received Bill History"],["tickets","Complain History"],["remarks","Remarks History"],["messages","Message History"],["changelog","Customer Change Log"],["statuslog","Customer Enable/Disable Log"],["sales","Product & Service Sales Invoices"]].filter(([key])=>key!=="invoices"||canViewInvoices).filter(([key])=>key!=="payments"||canViewPayments);
+ const tabs=[["service","Service Information"],["monitoring","Monitoring"],["network","Network & Product Information"],["personal","Personal Information"],["invoices","Generated & Updated Bill/Invoices"],["payments","Received Bill History"],["sales","Product & Service Sales Invoices"],["tickets","Complain History"],["remarks","Remarks History"],["messages","Message History"],["changelog","Customer Change Log"],["statuslog","Customer Enable/Disable Log"]].filter(([key])=>key!=="sales"||canSell).filter(([key])=>key!=="invoices"||canViewInvoices).filter(([key])=>key!=="payments"||canViewPayments);
  const monitoringTabs=[["monitoring","Overview / Live Traffic"],["usage","Usage & Sessions"],["devices","Connected Devices"]];
  const active=params.get("tab")||"service";
+ const totals=sales?.rows[0];
+ const salesUrl=(page:number)=>"?"+new URLSearchParams({...Object.fromEntries(params),tab:"sales",sales_page:String(page)});
  const monitoringActive=monitoringTabs.some(([key])=>key===active);
- useEffect(()=>{
-   if(!monitoringActive)return;
-   let stopped=false,inFlight=false;
-   let timer:ReturnType<typeof window.setInterval>|undefined;
-   const refresh=async()=>{
-     if(stopped||document.visibilityState!=="visible"||revalidator.state!=="idle"||navigation.state!=="idle"||inFlight)return;
-     inFlight=true;
-     try{await revalidator.revalidate();}catch{/* React Router owns loader error presentation. */}
-     finally{inFlight=false;}
-   };
-   const startTimer=()=>{timer=window.setInterval(()=>{void refresh();},30_000);};
-   const visibilityChanged=()=>{
-     if(timer!==undefined)window.clearInterval(timer);
-     timer=undefined;
-     if(!stopped&&document.visibilityState==="visible"){startTimer();void refresh();}
-   };
-   if(document.visibilityState==="visible")startTimer();
-   document.addEventListener("visibilitychange",visibilityChanged);
-   return()=>{stopped=true;if(timer!==undefined)window.clearInterval(timer);document.removeEventListener("visibilitychange",visibilityChanged);};
- },[active,monitoringActive,c.id,revalidator,navigation.state]);
+ useStaffListRefresh({revalidator,navigation,root:".j-content",revision:c,eventOnly:!monitoringActive,refreshKey:c.id+":"+active});
  const setTab=(k:string)=>setParams(k==="service"?{}:{tab:k});
  const monitoringParams=(tab:string)=>{const next=new URLSearchParams(params);next.set("tab",tab);return next;};
  const info=(items:any)=><Info items={items}/>;
@@ -583,14 +584,14 @@ const {cancelOptions,canPrintReceipt,showTimeline,canReceivePayment,canViewInvoi
  {active==="network"&&<>{section("Network & Product Information",info([["Zone",c.zone_name],["Sub Zone",c.sub_zone_name],["Box",c.box_name],["Server",c.server_name],["Protocol",c.protocol_type],["Connection",c.connection_type],["Device Type",c.device_type],["Vendor",c.vendor],["Device Serial",c.device_serial],["Fiber Code",c.fiber_code],["Core Number",c.core_number],["Core Color",c.core_color],["Cable Requirement (m)",c.cable_requirement_m],["Latitude",c.latitude],["Longitude",c.longitude]]))}<p className="cp-muted">{t("Live ONU/MikroTik status will appear after the router and OLT integrations are connected.")}</p></>}
  {active==="personal" && extraRows.length>0 && section("Custom fields",info(extraRows))}
  {active==="personal"&&<>{section("Personal Information",info([["Name",c.name],["Phone",c.phone],["Mobile",c.mobile_number],["Email",c.email],["Gender",c.gender],["Date of Birth",c.date_of_birth],["NID",c.nid_number],["Registration Form",c.registration_form_no],["Occupation",c.occupation],["Father",c.father_name],["Mother",c.mother_name],["District",c.district],["Upazila",c.upazila],["Present Address",c.present_address||c.address],["Permanent Address",c.permanent_address],["Road",c.road_number],["House",c.house_number],["Special Note",c.special_note]]))}{section("Customer Documents",<div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(180px,1fr))",gap:14}}>{([["photo","Customer Photo",Boolean(c.customer_photo_key)],["nid","NID Front",Boolean(c.nid_photo_key)],["nid-back","NID Back",nidBackAvailable]] as const).map(([kind,label,key])=><div key={kind}><strong style={{display:"block",marginBottom:8}}>{label}</strong>{kind!=="photo"&&!canViewSensitiveDocuments?<p className="cp-muted">{t("NID view permission required.")}</p>:kind==="nid-back"&&nidBackUnavailable?<p className="cp-muted">{t("Saved back image status is unavailable. Try again later.")}</p>:key?<a href={`/api/customer-documents/${c.id}/${kind}`} target="_blank" rel="noopener noreferrer"><img src={`/api/customer-documents/${c.id}/${kind}`} alt={label} loading="lazy" style={{width:"100%",maxWidth:260,maxHeight:260,objectFit:"contain",border:"1px solid #dfe5eb",borderRadius:8}}/></a>:<p className="cp-muted">Not uploaded.</p>}</div>)}</div>)}</>}
- {["invoices","payments","tickets","remarks","messages","changelog","statuslog","sales","usage"].includes(active)&&<form method="get" style={{display:"flex",flexWrap:"wrap",alignItems:"end",gap:10,marginBottom:16,padding:12,background:"#f4f7fb",borderRadius:8}}>
+ {(active!=="sales"||canSell)&&["invoices","payments","tickets","remarks","messages","changelog","statuslog","sales","usage"].includes(active)&&<form method="get" style={{display:"flex",flexWrap:"wrap",alignItems:"end",gap:10,marginBottom:16,padding:12,background:"#f4f7fb",borderRadius:8}}>
  <input type="hidden" name="tab" value={active}/>
  {active==="invoices"&&<><input type="hidden" name="invoice_status" value={invoiceStatusFilter}/><input type="hidden" name="invoice_q" value={params.get("invoice_q")||""}/></>}
  <label>{t("From Date")} <input type="date" name="from" defaultValue={from||""}/></label>
  <label>{t("To Date")} <input type="date" name="to" defaultValue={to||""}/></label>
  <button type="submit">{t("Filter Dates")}</button><Link to={`/customers/${c.id}?tab=${active}`}>{t("Clear Dates")}</Link>
  {!rangeValid&&<span role="alert">{t("Start date must not be after end date.")}</span>}
- {["remarks","sales"].includes(active)&&<small>{t("Historical records are not yet available for this tab; dates will apply when its data source is connected.")}</small>}
+ {active==="remarks"&&<small>{t("Historical records are not yet available for this tab; dates will apply when its data source is connected.")}</small>}
  </form>}
  {active==="invoices"&&(canViewInvoices?<><BillReceiveButton id={Number(c.id)} paid={false} allowed={canReceivePayment} customerName={String(c.name||"")} customerCode={String(c.client_code||"")} phone={String(c.mobile_number||c.phone||"")} label={t("Receive Bill")} /><CustomerBillsPanel customerId={Number(c.id)} from={from} to={to} initialQuery={params.get("invoice_q")||""} initialStatus={invoiceStatusFilter}/></>:<p role="alert">{t("Billing view permission required")}</p>)}
  {active==="payments"&&canViewPayments&&section("Received Bill History",<>
@@ -605,7 +606,7 @@ const {cancelOptions,canPrintReceipt,showTimeline,canReceivePayment,canViewInvoi
  {active==="usage"&&<>{section("Recorded Traffic Usage",usageSummary)}{section("Daily Data Usage",<Table headers={["Date","Download","Upload","Total","Peak Mbps","Online Hours","IP"]} rows={usageRows} empty="No usage telemetry recorded for this customer."/>)}{section("Session History",<Table headers={["Start","End","Duration","Download","Upload","IP","Status"]} rows={sessionRows} empty="No MikroTik/RADIUS session history available."/>)}</>}
  {active==="monitoring"&&<>
   <section className="cp-connectivity" aria-label={t("Connectivity Information")} data-erp-style="item:customer-monitoring-connectivity">
-   <div className="cp-connectivity-heading"><div><h2>{t("Connectivity Information")}</h2><strong>{c.name||"—"}</strong><p>{c.client_code||"—"}{c.phone?" · "+c.phone:""}</p></div><span className="cp-monitoring-badge" data-status={currentStatus}>{t(currentStatus==="online"?"Online":currentStatus==="offline"?"Offline":"Unknown")}</span></div>
+   <div className="cp-connectivity-heading"><div><h2>{t("Connectivity Information")}</h2><strong>{c.name||"—"}</strong><p>{c.client_code||"—"}{c.phone?" · "+displayMobile(c.phone):""}</p></div><span className="cp-monitoring-badge" data-status={currentStatus}>{t(currentStatus==="online"?"Online":currentStatus==="offline"?"Offline":"Unknown")}</span></div>
    <dl className="cp-connectivity-grid">
     <div data-erp-style="item:customer-monitoring-username"><dt>{t("PPPoE Username")}</dt><dd>{c.username||"—"}</dd></div>
     <div data-erp-style="item:customer-monitoring-ip"><dt>{t("Live PPPoE IP")}</dt><dd>{liveIp||"—"}</dd>{!liveIp&&<small>{ipStatusLabel}</small>}</div>
@@ -638,6 +639,22 @@ const {cancelOptions,canPrintReceipt,showTimeline,canReceivePayment,canViewInvoi
  {active==="messages"&&section("Message History",<Table headers={["Date","Channel","Recipient","Status","Invoice","Details"]} rows={messages.map((m:any)=>({id:m.id,cells:[date(m.created_at),m.channel,m.recipient,m.status,m.invoice_number,m.detail]}))} empty="No SMS or email delivery records found."/>) }
   {active==="changelog"&&section("Customer Change Log",<Table headers={["Date","Action","Details"]} rows={(audit.some((a:any)=>a.action==="customer_created")?audit:[{id:"customer-created-fallback",action:"customer_created",created_at:c.created_at,changes_json:"{}"},...audit]).map((a:any)=>{const details=safeChanges(a.changes_json);const created=a.action==="customer_created";const description=created?`${t("Created by")}: ${a.created_by_name||`${t("Staff ID")} ${details.created_by_staff_id??"—"}`} (${profileStatus(details.created_by_role||"staff",t)})`:Object.entries(details).filter(([k])=>!["created_by_staff_id","created_by_role"].includes(k)).map(([k,v]:any)=>`${["status","billing_status"].includes(k)?t(k==="status"?"Client Status":"Billing Status"):k}: ${["status","billing_status"].includes(k)?profileStatus(auditValue(v,"from"),t):auditValue(v,"from")??"—"} → ${["status","billing_status"].includes(k)?profileStatus(auditValue(v,"to"),t):auditValue(v,"to")??"—"}`).join("; ");return {id:a.id,cells:[date(a.created_at),created?t("Customer Created"):a.action,description||"—"]};})} empty="No customer creation or change records found."/>) }
  {active==="statuslog"&&section("Customer Enable/Disable Log",<Table headers={["Date","Status Change"]} rows={audit.filter((a:any)=>{const changes=safeChanges(a.changes_json);return Object.keys(changes).some(k=>["status","billing_status"].includes(k));}).map((a:any)=>({id:a.id,cells:[date(a.created_at),Object.entries(safeChanges(a.changes_json)).filter(([k])=>["status","billing_status"].includes(k)).map(([k,v]:any)=>`${t(k==="status"?"Client Status":"Billing Status")}: ${profileStatus(auditValue(v,"from"),t)??"—"} → ${profileStatus(auditValue(v,"to"),t)??"—"}`).join("; ")]}))} empty="No customer enable/disable changes recorded."/>) }
- {active==="sales"&&section("Product & Service Sales Invoices",<p className="cp-muted">{t("A separate product/service sales invoice source is not yet available in the database. Billing invoices appear in the Generated & Updated Bill/Invoices tab and are not duplicated here.")}</p>)}
+ {active==="sales"&&canSell&&section("Product & Service Sales Invoices",<div data-section-key="client-pos-sales">
+   <Link className="cp-btn" data-menu-key="client-new-sale" to={"/inventory/pos?new=sale&subscriber="+c.id}>＋ {t("New Sale")}</Link>
+   {rangeValid&&(!sales?<p role="alert">{t("Sales history is temporarily unavailable.")}</p>:<>
+     {totals&&<div className="cp-info">
+       <div><span>{t("Sales")}</span><strong>{money(totals.billed/100)}</strong></div>
+       <div><span>{t("Paid")}</span><strong>{money(totals.received==null?null:totals.received/100)}</strong></div>
+       <div><span>{t("Sales due")}</span><strong>{money(totals.outstanding==null?null:totals.outstanding/100)}</strong></div>
+       {totals.unknown>0&&<p>{t("Excluded from paid and due because payment was not recorded")} · {totals.unknown}</p>}
+     </div>}
+     <Table headers={["Date","Invoice","Branch","Products","Services","Total","Paid","Due","Status"]} empty={t("No sales found")}
+       rows={sales.rows.map(r=>({id:r.id,cells:[date(r.issued_at),<Link to={"/inventory/pos?invoice="+r.id}>#{r.id}</Link>,r.branch,
+         money((r.goods??0)/100),money((r.services??0)/100),money(r.total/100),money(r.paid==null?null:r.paid/100),
+         money(r.paid==null?null:(r.total-r.paid)/100),t(r.paid==null?"Not recorded":r.paid===r.total?"Paid":r.paid?"Partial":"Due")]}))}/>
+     {sales.page>1&&<Link to={salesUrl(sales.page-1)}>{t("Previous")}</Link>}{" "}
+     {totals&&totals.n>sales.page*25&&<Link to={salesUrl(sales.page+1)}>{t("Next")}</Link>}
+   </>)}
+ </div>)}
  </div></section></div></main>;
 }

@@ -1,0 +1,17 @@
+import assert from 'node:assert/strict';
+import {opticalBudget} from '../app/lib/optical/optical-budget.ts';
+const cf={olt_sfp_tx_dbm:3.7,fiber_loss_db_per_km:.42,connector_loss_db:1.2,warning_rx_dbm:-19,critical_rx_dbm:-22,optical_config_evidence:"synthetic manufacturer fixture"};
+const loss={insertion_loss_db:8.1,loss_configured:1};
+const result=opticalBudget(cf,[loss,loss],2000,-23);
+assert.equal(result.estimated_rx_dbm,-14.54);
+assert.equal(result.estimated_state,'SAFE');
+assert.equal(result.measured_state,'CRITICAL');
+assert.equal(opticalBudget(cf,[loss],null,-21).estimated_state,'UNKNOWN');
+assert.equal(opticalBudget(cf,[{...loss,loss_configured:0}],2000,null).estimated_rx_dbm,null);
+assert.equal(opticalBudget(cf,[{...loss,custom_loss_db:4.3}],2000,null).estimated_rx_dbm,null);
+assert.equal(opticalBudget(cf,[{...loss,custom_loss_db:4.3,custom_loss_evidence:'measured fixture'}],2000,null).estimated_rx_dbm,-2.64);
+assert.equal(opticalBudget({...cf,optical_config_evidence:null},[loss],2000,null).estimated_rx_dbm,null);
+assert.equal(opticalBudget({...cf,warning_rx_dbm:null},[loss],2000,-21).measured_state,'UNKNOWN');
+assert.equal(opticalBudget(cf,[loss],2000,-21).measured_state,'MARGINAL');
+assert.equal(opticalBudget({...cf,warning_rx_dbm:-30,critical_rx_dbm:-32},[loss],2000,-21).measured_state,'SAFE');
+console.log('PASS 11 optical budget assertions (synthetic configurable evidence only)');

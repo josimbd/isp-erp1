@@ -30,7 +30,7 @@ export const isRetiredInventoryRoute=(key:string|null)=>key==='modules-purchase'
 export function inventorySuiteMenu(items:UiNavItem[],defaults:UiNavItem[]):UiNavItem[]{
  const source=canonicalMenu(items),seed=defaults.find(n=>n.children.some(child=>child.key==='inventory.stock-serials'));
  if(!seed)return source;
- const root=menuNodes(source).find(n=>n.key===seed.key)??menuNodes(source).find(n=>n.routeKey==='modules-inventory'&&n.children.length>0);
+ const root=menuNodes(source).find(n=>n.key===seed.key)??menuNodes(source).find(n=>n.routeKey==='modules-inventory');
  if(!root)return source;
  const oldNodes=menuNodes(root.children);
  const visible=new Map<UiNavItem,boolean>();
@@ -223,4 +223,35 @@ export function smsSuiteMenu(items:UiNavItem[],defaults:UiNavItem[]):UiNavItem[]
  });
  const result=strip(canonicalMenu(items));if(saved)result.push(saved);else result.push({...seed,visible:false,children:[]});
  return result;
+}
+
+/** Apply the owner-approved Billing and Branch ordering to saved and default menus. */
+export function billingSidebarMenu(items: UiNavItem[]): UiNavItem[] {
+  const roots = canonicalMenu(items);
+  const billing = roots.find(n => n.routeKey === "billing-list");
+  const branch = roots.find(n => n.routeKey === "branches");
+  if (!billing) return roots;
+  const walletRoute = "finance-reseller-wallets";
+  let wallet: UiNavItem | undefined;
+  function removeWallet(nodes: UiNavItem[], visible: boolean): UiNavItem[] {
+    return nodes.flatMap(n => {
+      const shown = visible && n.visible;
+      if (n.routeKey === walletRoute) {
+        wallet = { ...n, visible: shown };
+        return [];
+      }
+      return [{ ...n, children: removeWallet(n.children, shown) }];
+    });
+  }
+  // Retain the original menu key and inherited visibility when moving the link.
+  const result = removeWallet(roots, true);
+  const target = result.find(n => n.routeKey === "billing-list");
+  if (target && wallet) target.children.push(wallet);
+  const branchIndex = result.findIndex(n => n.routeKey === "branches");
+  if (branch && branchIndex >= 0) {
+    const [entry] = result.splice(branchIndex, 1);
+    const billingIndex = result.findIndex(n => n.routeKey === "billing-list");
+    result.splice(billingIndex + 1, 0, entry);
+  }
+  return result;
 }

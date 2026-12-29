@@ -2,7 +2,7 @@ import {connectTunnelNative,relayTunnelRest,assertTunnelNodeBinding,privateGatew
 
 type Route={tenantId:string;routerId:number;profileId:string;generation:string;address:string;createdOperation:string|null;state:string;nodeId?:string|null;nodeConfigurationSha256?:string|null};
 const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
-function privateAddress(host:string){
+export function privateAddress(host:string){
   if(!/^(?:0|[1-9]\d{0,2})(?:\.(?:0|[1-9]\d{0,2})){3}$/.test(host))return false;
   const n=host.split(".").map(Number);return n.every(v=>v<256)&&(n[0]===10||n[0]===172&&n[1]>=16&&n[1]<=31||n[0]===192&&n[1]===168);
 }

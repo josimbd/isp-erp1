@@ -66,3 +66,46 @@ test("Oracle isolated matrix uses its pinned schema interpreter",()=>{
   assert.ok(gate.includes('process.env.ORACLE_SCHEMA_PYTHON||"python3"'))
   assert.ok(gate.includes('f==="test-white-label-schema.py"?schemaPython:"python3"'))
 })
+
+// Chromium lives in the separately provisioned Browser job (not the fast lock-only preflight).
+test("mobile header regression is executed in both canonical browser entrypoints",()=>{
+  const worker=readFileSync("scripts/cloudflare-workers-build.sh","utf8")
+  const qa=readFileSync(".github/workflows/fast-erp-checks.yml","utf8")
+  const brand=readFileSync("scripts/test-brand-shell-browser.cjs","utf8")
+  assert.match(worker,/^  node scripts\/test-brand-shell-browser\.cjs$/m)
+  assert.match(brand,/\.then\(\(\)=>require\("\.\/test-mobile-header\.cjs"\)\(\)\)/)
+  assert.doesNotMatch(worker,/^  node scripts\/test-mobile-header\.cjs$/m)
+  assert.match(qa,/^        run: node scripts\/test-brand-shell-browser\.cjs\r?$/m)
+  assert.doesNotMatch(qa,/^        run: node scripts\/test-mobile-header\.cjs\r?$/m)
+  assert.ok(qa.indexOf("playwright\" install chromium")>=0)
+  assert.ok(qa.indexOf("playwright\" install chromium")<qa.indexOf("node scripts/test-brand-shell-browser.cjs"))
+})
+
+// Workflow event deduplication must never remove an actual release gate.
+test("ERP Preflight runs once on PR revisions, retaining main, merge queue and manual events",()=>{
+  const workflow=readFileSync(".github/workflows/preflight-check.yml","utf8").replaceAll("\r", "")
+  const eventBlock=workflow.slice(workflow.indexOf("\non:\n")+5,workflow.indexOf("\nconcurrency:"))
+  const eventLines=eventBlock.split("\n").filter(line=>line.trim()&&!line.trim().startsWith("#"))
+  assert.deepEqual(eventLines,["  push:","    branches: [main]","  pull_request:","  merge_group:","  workflow_dispatch:"])
+  assert.match(workflow,/name: ERP preflight\n/)
+  assert.match(workflow,/name: Deny fork execution before checkout[\s\S]*?exit 1/)
+  assert.match(workflow,/name: Check out exact event revision[\s\S]*?ref: \$\{\{ github.sha \}\}/)
+  assert.match(workflow,/run: node scripts\/preflight\.js --bail/)
+  assert.match(workflow,/run: node scripts\/smart-test\.mjs --plan/)
+  assert.match(workflow,/test "\$\(git rev-parse HEAD\)" = "\$GITHUB_SHA"/)
+  assert.match(workflow,/node scripts\/preflight\.js\n/)
+  assert.match(workflow,/smart:\n    needs: preflight\n    uses: \.\/\.github\/workflows\/smart-test\.yml/)
+  const fast=readFileSync(".github/workflows/fast-erp-checks.yml","utf8").replaceAll("\r", "")
+  assert.match(fast,/push:\n    branches: \[main\]/)
+  assert.match(fast,/erp-build-only:[\s\S]*?github.event_name == 'push'/)
+})
+
+test("only a superseded PR can cancel its earlier preflight; release and manual runs stay isolated",()=>{
+  const workflow=readFileSync(".github/workflows/preflight-check.yml","utf8")
+  const group="  group: ${{ github.event_name == 'pull_request' && format('erp-preflight-pr-{0}', github.event.pull_request.number) || format('erp-preflight-run-{0}', github.run_id) }}"
+  const cancel="  cancel-in-progress: ${{ github.event_name == 'pull_request' }}"
+  const actual=workflow.split("\nconcurrency:\n")[1].split("\n\n")[0].split("\n")
+  assert.deepEqual(actual,[group,cancel])
+  // No shared branch key can cancel an exact Main, merge-group or manual run.
+  assert.doesNotMatch(actual.join("\n"),/github\.ref|github\.head_ref|github\.sha/)
+})

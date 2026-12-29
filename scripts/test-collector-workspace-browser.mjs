@@ -1,5 +1,4 @@
 // Real CollectorHosts component against isolated browser fixtures; no host, device or production writes.
-import assert from "node:assert/strict";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
@@ -81,7 +80,7 @@ const query=new URLSearchParams(location.search),empty=query.has("empty");
 window.requests=[];
 let receiverPair="";
 const control={enabled:true,version:"v1",primary_node_id:"node-a",backup_node_id:"node-b",failover_enabled:true,offline_after_seconds:180,selected_node_id:"node-a",selection_only:true,automatic_handover_available:false,valid:true};
-const nodes=empty?[]:[{id:"node-a",name:"Primary fixture",pop_id:1,enabled:1,enrolled:1,online:1,last_seen_at:"2026-12-02 02:03:00",version:"abc123",capabilities:JSON.stringify(["inspector-snmp-read","start","stop","restart","ping","vault-sync","vault-restore-drill","rotate-logs","clean-cache","instance-create"]),targets:JSON.stringify(["collector","messaging-bridge","radius"]),metrics:JSON.stringify({cpu_percent:12.5,ram_percent:33,disk_percent:21,uptime_seconds:300})},{id:"node-b",name:"Backup fixture",pop_id:1,enabled:1,enrolled:1,online:0,last_seen_at:null,version:null,capabilities:JSON.stringify(["inspector-snmp-read"]),targets:"[]",metrics:"{"}];
+const nodes=empty?[]:[{id:"node-a",name:"Primary fixture",pop_id:1,enabled:1,enrolled:1,online:1,last_seen_at:"2026-12-02 02:03:00",version:"abc123",capabilities:JSON.stringify(["inspector-snmp-read","start","stop","restart","ping","vault-sync","vault-restore-drill","rotate-logs","clean-cache","instance-create","instance-start","instance-stop"]),targets:JSON.stringify(["collector","messaging-bridge","radius"]),metrics:JSON.stringify({cpu_percent:12.5,ram_percent:33,disk_percent:90,uptime_seconds:300,disk_basis:"selected_data",selected_storage:{observed_at_ms:Date.now(),used_bytes:90,total_bytes:100,threshold_percent:87},service_health:{observed_at_ms:Date.now(),states:{collector:"active","messaging-bridge":"failed"}}})},{id:"node-b",name:"Backup fixture",pop_id:1,enabled:1,enrolled:1,online:0,last_seen_at:null,version:null,capabilities:JSON.stringify(["inspector-snmp-read"]),targets:JSON.stringify(["collector"]),metrics:JSON.stringify({cpu_percent:99,selected_storage:{observed_at_ms:Date.now(),used_bytes:10,total_bytes:100,threshold_percent:90},service_health:{observed_at_ms:Date.now(),states:{collector:"active"}}})}];
 let profiles=empty?[]:[{id:7,kind:"router",name:"Fixture router",identity_key:"mikrotik:4",control_kind:"inventory",control_id:4,configured_enabled:true,control_version:null,can_toggle:true,enabled:1,collection_active:true,last_ingest_at:"2026-12-02 02:02:00",edit_href:"/modules/mikrotik?router_id=4",policy:{discovery:false,ping:true,graph:false,monitoring:true}}];
 const board=()=>({nodes,actions:[],releases:[],pops:[{id:1,name:"Fixture POP"}],devices:[{id:4,name:"Fixture router",pop_id:1}],vaultDownloads:false,scope:{selected:"fixture-a",options:[{id:"fixture-a",label:"Fixture ISP"}],multiTenant:false},control,health:{enrollment_required:empty,enrolled:nodes.length,online:nodes.filter(n=>n.online).length},reports:{btrc_href:"/btrc",dis_href:"/api/v1/billing/export-btrc-csv?month=2026-12&vat_mode=without_vat"}});
 const disk={log_module_enabled:1,local_btrc_disk_log_enabled:1,max_local_log_gb:20,retention_days:1095,retention_mode:"preset",disk_threshold_percent:80,auto_purge_enabled:1,alert_on_server_offline:1};
@@ -145,13 +144,47 @@ const server=http.createServer((request,response)=>{
 await new Promise(resolve=>server.listen(Number(process.env.COLLECTOR_PREVIEW_PORT)||0,process.env.COLLECTOR_PREVIEW_ONLY?"0.0.0.0":"127.0.0.1",resolve));
 const origin="http://127.0.0.1:"+server.address().port;
 if(process.env.COLLECTOR_PREVIEW_ONLY){console.log("Collector synthetic preview ready: "+origin+"/network/collector/ubuntu")}else{
-const browser=[process.env.BROWSER_BIN,"/usr/bin/chromium","/usr/bin/chromium-browser","/usr/bin/google-chrome"].find(p=>p&&fs.existsSync(p)&&spawnSync(p,["--version"],{encoding:"utf8"}).status===0);
-assert.ok(browser,"Set BROWSER_BIN to an installed Chromium browser.");
+// The canonical lane installs a pinned headless shell beside the full Chrome path supplied by Playwright.
+const ci=process.env.GITHUB_ACTIONS==="true",explicit=process.env.BROWSER_BIN;
+const chromeDir=path.dirname(path.dirname(explicit||"")),revision=/^chromium-(\d+)$/.exec(path.basename(chromeDir))?.[1];
+const cache=ci&&revision?path.dirname(chromeDir):process.env.PLAYWRIGHT_BROWSERS_PATH||path.join(os.homedir(),".cache","ms-playwright");
+const shellDirs=ci?(revision?["chromium_headless_shell-"+revision]:[]):fs.existsSync(cache)?fs.readdirSync(cache).filter(name=>name.startsWith("chromium_headless_shell-")).sort():[];
+const shells=shellDirs.flatMap(name=>["chrome-headless-shell-linux64/chrome-headless-shell","chrome-linux/headless_shell","chrome-headless-shell-win64/chrome-headless-shell.exe"].map(file=>path.join(cache,name,file)));
+const candidates=ci?shells:[explicit,...shells,"/usr/bin/chromium","/usr/bin/chromium-browser","/usr/bin/google-chrome"];
+const browser=candidates.find(file=>file&&fs.existsSync(file)&&spawnSync(file,["--version"],{encoding:"utf8",timeout:5000}).status===0);
+if(!browser){server.closeAllConnections();server.close();throw Error(ci?"Pinned Playwright Chromium headless shell missing from the CI browser cache.":"Set BROWSER_BIN to an installed Chromium browser.")}
 const profile=fs.mkdtempSync(path.join(os.tmpdir(),"collector-workspace-"));
-const proc=spawn(browser,["--headless=new","--no-sandbox","--disable-gpu","--disable-extensions","--disable-background-networking","--remote-debugging-pipe","--user-data-dir="+profile,"about:blank"],{stdio:["ignore","ignore","ignore","pipe","pipe"]});
-let seq=0,session,buffer="",navigation;const pending=new Map();
-proc.stdio[4].on("data",chunk=>{buffer+=chunk.toString();let end;while((end=buffer.indexOf("\0"))!==-1){const msg=JSON.parse(buffer.slice(0,end));buffer=buffer.slice(end+1);if(msg.method==="Page.lifecycleEvent")navigation?.onEvent(msg);pending.get(msg.id)?.(msg)}});
-function call(method,params={},timeout=20000){return new Promise((resolve,reject)=>{const id=++seq,timer=setTimeout(()=>{pending.delete(id);reject(Error(method+" timed out"))},timeout);pending.set(id,msg=>{clearTimeout(timer);pending.delete(id);msg.error?reject(Error(msg.error.message)):resolve(msg.result)});proc.stdio[3].write(JSON.stringify({id,method,params,sessionId:session})+"\0")})}
+console.log("Collector fixture browser:",path.basename(browser));
+const proc=spawn(browser,["--headless=new","--no-sandbox","--disable-gpu","--disable-dev-shm-usage","--disable-extensions","--disable-background-networking","--remote-debugging-pipe","--user-data-dir="+profile,"about:blank"],{stdio:["ignore","ignore","pipe","pipe","pipe"]});
+let seq=0,session,buffer="",navigation,transportError=null,closed=false,stderr="";
+proc.stderr.on("data",chunk=>{stderr=(stderr+chunk.toString()).slice(-4096)});
+const pending=new Map();
+const closedPromise=new Promise(resolve=>proc.once("close",()=>{closed=true;resolve()}));
+function broken(error){
+ if(transportError)return;
+ transportError=Error("Collector Chromium CDP transport ended: "+error.message);
+ for(const done of [...pending.values()])done(null,transportError);
+}
+proc.on("error",broken);
+proc.on("exit",(code,signal)=>broken(Error("exit "+code+" / "+signal)));
+for(const fd of [3,4])proc.stdio[fd].on("error",broken);
+proc.stdio[4].on("data",chunk=>{
+ buffer+=chunk.toString();let end;
+ while((end=buffer.indexOf("\0"))!==-1){
+  let msg;try{msg=JSON.parse(buffer.slice(0,end))}catch(error){broken(error);return}
+  buffer=buffer.slice(end+1);
+  if(msg.method==="Page.lifecycleEvent")navigation?.onEvent(msg);
+  pending.get(msg.id)?.(msg);
+ }
+});
+function call(method,params={},timeout=20000){
+ return new Promise((resolve,reject)=>{
+  if(transportError)return reject(transportError);
+  const id=++seq,timer=setTimeout(()=>{pending.delete(id);reject(Error(method+" timed out"))},timeout);
+  pending.set(id,(msg,error)=>{clearTimeout(timer);pending.delete(id);error?reject(error):msg.error?reject(Error(msg.error.message)):resolve(msg.result)});
+  proc.stdio[3].write(JSON.stringify({id,method,params,sessionId:session})+"\0",error=>{if(error)broken(error)});
+ });
+}
 async function evaluate(fn,arg){const result=await call("Runtime.evaluate",{expression:"("+fn.toString()+")("+JSON.stringify(arg)+")",returnByValue:true,awaitPromise:true});if(result.exceptionDetails)throw Error(result.exceptionDetails.exception?.description||result.exceptionDetails.text);return result.result.value}
 let cases=0,activeCase="setup",activePhase="setup";
 try{
@@ -180,7 +213,8 @@ try{
     check(!!telemetry.querySelector('a[href$="format='+format+'"]'),"Telemetry export link missing");
    }
    check(all(".cw-stat").length===4,"Four summary cards missing");
-   check(all(".cw-rail nav a").length===7,"Expected seven workspace menus");
+   check(all(".cw-rail nav a").length===8,"Expected eight workspace menus");
+   check(all('.cw-rail nav [data-menu-key="collector-view-sync"]').length===1,"Expected one scoped Sync Logs entry");
    check(all("[data-device-key]").length===1,"Verified duplicate source row was not deduplicated");
    check(one('[data-section-key="collector-summary-isps"] strong').textContent==="1","Cross-ISP count fabricated");
    check(one('[data-section-key="collector-scope-note"]').textContent.includes("Fixture ISP"),"Scope label absent");
@@ -207,6 +241,16 @@ try{
    check(all('.cw-table-scroll tbody tr').length===2,"Node list missing");
    one('[data-field-key="collector-selected-node"] select').value="node-a";one('[data-field-key="collector-selected-node"] select').dispatchEvent(new Event("change",{bubbles:true}));
    await wait(()=>one(".cw-health dd"),"Host metrics missing");check(one(".cw-health dd").textContent==="12.5%","Host metric was fabricated or lost");
+   check(one('[data-field-key="collector-selected-storage"]').textContent.includes("90 / 100"),"Selected volume observation missing");
+   check(one('[data-field-key="collector-selected-storage"]').textContent.includes("87%")&&one('[data-field-key="collector-selected-storage"]').textContent.includes("At or above threshold"),"Configured storage threshold not reflected");
+   check(one('[data-field-key="collector-selected-storage"]').textContent.includes("cleanup is not verified"),"Capacity was presented as cleanup proof");
+   check(one('[data-field-key="collector-service-state-collector"]').textContent==="Running"&&one('[data-field-key="collector-service-state-messaging-bridge"]').textContent==="Failed","Observed service states missing");
+   one('[data-field-key="collector-selected-node"] select').value="node-b";one('[data-field-key="collector-selected-node"] select').dispatchEvent(new Event("change",{bubbles:true}));
+   await wait(()=>one('[data-field-key="collector-selected-storage"]')?.textContent.includes("Not reported"),"Offline evidence should be unknown");
+   check(one('[data-field-key="collector-service-state-collector"]').textContent==="Unknown","Offline service state must not look live");
+   check(all(".cw-service button").length===0,"Offline controls must be unavailable");
+   one('[data-field-key="collector-selected-node"] select').value="node-a";one('[data-field-key="collector-selected-node"] select').dispatchEvent(new Event("change",{bubbles:true}));
+   await wait(()=>one('[data-field-key="collector-service-state-collector"]')?.textContent==="Running","Online host did not recover current evidence");
    all(".cw-service button").find(b=>b.textContent==="Restart").click();await wait(()=>window.requests.some(r=>r.body?.op==="restart"&&r.body.phase==="confirm"),"Existing passkey host action did not run");
    globalThis.__collectorFixturePhase="onboarding";
    one('[data-menu-key="collector-view-onboarding"]').click();await wait(()=>one('[data-section-key="collector-enrollment"]'),"Onboarding tab failed");
@@ -245,7 +289,20 @@ try{
   },{width,theme});
   reportCollectorCheck("passed",activeCase+"-scenario");cases++;
   activePhase="capture";
-  if(process.env.COLLECTOR_PREVIEW_DIR){fs.mkdirSync(process.env.COLLECTOR_PREVIEW_DIR,{recursive:true});const screenshot=await call("Page.captureScreenshot",{format:"png",captureBeyondViewport:true});fs.writeFileSync(path.join(process.env.COLLECTOR_PREVIEW_DIR,`collector-${width}-${theme}.png`),Buffer.from(screenshot.data,"base64"))}
+  if(process.env.COLLECTOR_PREVIEW_DIR){
+   fs.mkdirSync(process.env.COLLECTOR_PREVIEW_DIR,{recursive:true});
+   const screenshot=await call("Page.captureScreenshot",{format:"png",captureBeyondViewport:true});fs.writeFileSync(path.join(process.env.COLLECTOR_PREVIEW_DIR,`collector-${width}-${theme}.png`),Buffer.from(screenshot.data,"base64"));
+   await evaluate(async()=>{
+    const wait=async(fn)=>{for(let i=0;i<200;i++){if(fn())return;await new Promise(r=>setTimeout(r,25))}throw Error("Selected storage preview unavailable")};
+    document.querySelector('[data-menu-key="collector-view-nodes"]').click();
+    await wait(()=>document.querySelector('[data-field-key="collector-selected-node"] select'));
+    const select=document.querySelector('[data-field-key="collector-selected-node"] select');
+    select.value="node-a";select.dispatchEvent(new Event("change",{bubbles:true}));
+    await wait(()=>document.querySelector('[data-field-key="collector-selected-storage"]')?.textContent.includes("90 / 100"));
+   });
+   const nodesShot=await call("Page.captureScreenshot",{format:"png",captureBeyondViewport:true});
+   fs.writeFileSync(path.join(process.env.COLLECTOR_PREVIEW_DIR,`collector-nodes-${width}-${theme}.png`),Buffer.from(nodesShot.data,"base64"));
+  }
  }
  for(const [query,label] of [["?empty=1&view=nodes","empty"],["?isp=foreign","foreign"]]){
   activeCase=label;activePhase="navigation";reportCollectorCheck("started",activeCase+"-navigation");
@@ -257,7 +314,8 @@ try{
    else{await wait(()=>document.querySelector('[role="alert"]'));if(document.querySelector('[data-device-key]')||document.querySelector('[data-menu-key="collector-master-polling"]'))throw Error("Foreign ISP exposed controls");if(!document.querySelector('[role="alert"]').textContent.includes("outside"))throw Error("Wrong foreign-scope error")}
   },label);reportCollectorCheck("passed",activeCase+"-scenario");cases++;
  }
- console.log(`PASS Collector browser: ${cases} scenarios; desktop/mobile Normal/Dark, 220px rail, seven tabs, scoped totals, identity dedup, CAS master/device toggles, passkey service action, automation OFF defaults/scope, pending enrollment, empty/foreign scope and exports.`);
+ if(transportError)throw transportError;
+ console.log(`PASS Collector browser: ${cases} scenarios; desktop/mobile Normal/Dark, 220px rail, eight tabs, scoped totals, identity dedup, CAS master/device toggles, passkey service action, automation OFF defaults/scope, pending enrollment, empty/foreign scope and exports.`);
  console.log("Synthetic preview: "+origin+"/network/collector/ubuntu");
  }catch(error){
   if(activePhase==="scenario"){
@@ -268,13 +326,13 @@ try{
    }catch{}
   }
   reportCollectorCheck("failed",activeCase==="setup"?"setup":activeCase+"-"+activePhase);
+  if(transportError&&stderr)console.error("Collector Chromium stderr (tail):",stderr);
   throw error;
  }finally{
  navigation?.dispose();
- if(proc.exitCode===null&&proc.signalCode===null){
-  const done=new Promise(resolve=>proc.once("exit",resolve));
+ if(!closed){
   const force=setTimeout(()=>proc.kill(),4000);
-  try{await call("Browser.close",{},1500).catch(()=>{});await done}finally{clearTimeout(force)}
+  try{await call("Browser.close",{},1500).catch(()=>{});await closedPromise}finally{clearTimeout(force)}
  }
  fs.rmSync(profile,{recursive:true,force:true,maxRetries:12,retryDelay:150});
  if(!process.env.COLLECTOR_PREVIEW_PORT){server.closeAllConnections();server.close()}

@@ -140,8 +140,8 @@ const db = {
   async batch(statements) {
     sqlite.exec("BEGIN");
     try {
-      for (const s of statements) await s.run();
-      sqlite.exec("COMMIT");
+      const results=[];for (const s of statements) results.push(await s.run());
+      sqlite.exec("COMMIT");return results;
     } catch (e) {
       sqlite.exec("ROLLBACK");
       throw e;
@@ -327,3 +327,156 @@ assert.equal(
 console.log(
   "PASS — headers, CSV, identifiers, validation, tenant binding, Branch/POP, PDF toggle, skip/update, retries and 250+2 atomic chunks.",
 );
+
+// Router discovery imports use the observed service, mapping and package ID,
+// rather than treating a Hotspot username as a legacy PPPoE username.
+sqlite.exec(readFileSync("migrations/2026-12-05-mikrotik-sync-workspace.sql","utf8"));
+for(const [table,column] of [["customers","protocol_type"],["packages","network_protocol"],["packages","mikrotik_profile_name"]]){
+ if(!sqlite.prepare("SELECT 1 FROM pragma_table_info(?) WHERE name=?").get(table,column))sqlite.exec("ALTER TABLE "+table+" ADD COLUMN "+column+" TEXT");
+}
+sqlite.exec(`INSERT INTO packages(id,name,price,is_active,mikrotik_router_id,network_protocol) VALUES
+ (901,'PPP demo',100,1,11,'pppoe'),(902,'Hotspot demo',50,1,11,'hotspot'),(903,'Remote Hotspot',50,1,12,'hotspot');
+ INSERT INTO mikrotik_sync_snapshots VALUES('tenant-a',11,'test-service-gen',datetime('now'),'fixture');
+ INSERT INTO mikrotik_sync_objects VALUES
+ ('tenant-a',11,'pppoe','service-ppp','shared',0,'test-service-gen'),
+ ('tenant-a',11,'hotspot','service-hotspot','shared',0,'test-service-gen'),
+ ('tenant-a',11,'hotspot','unmapped-hotspot','no-map',0,'test-service-gen'),
+ ('tenant-a',11,'hotspot','stale-hotspot','changed',0,'test-service-gen');
+ INSERT INTO mikrotik_sync_mappings VALUES
+ ('tenant-a',11,'profile','shared',901),('tenant-a',11,'hotspot_profile','shared',902),
+ ('tenant-a',11,'hotspot_profile','changed',902);`);
+const discovery=(service,username,profile,package_id,operation='preview',job_id=randomUUID())=>
+ server.processChunk(unrestricted,{operation,format:'rsc',job_id,router_id:11,offset:0,total:1,rows:[{username,name:username,profile,package_id}]},service);
+const beforeDiscovery=sqlite.prepare('SELECT count(*) n FROM customers').get().n;
+assert.equal((await discovery('hotspot','service-hotspot','shared',901)).review,1,'Same name PPP package cannot map Hotspot');
+assert.equal((await discovery('hotspot','service-hotspot','shared',903)).review,1,'Other router package fails');
+assert.equal((await discovery('hotspot','unmapped-hotspot','no-map',902)).review,1,'Missing observed service map fails');
+assert.equal((await discovery('hotspot','service-hotspot','other-profile',902)).review,1,'Changed profile fails');
+const hotspotJob=randomUUID();
+assert.equal((await discovery('hotspot','service-hotspot','shared',902,'preview',hotspotJob)).ready,1);
+assert.equal(sqlite.prepare('SELECT count(*) n FROM customers').get().n,beforeDiscovery);
+assert.equal((await discovery('hotspot','service-hotspot','shared',902,'commit',hotspotJob)).ready,1);
+const hs=sqlite.prepare("SELECT protocol_type,pppoe_username,package_id FROM customers WHERE username='service-hotspot'").get();
+assert.equal(hs.protocol_type,'hotspot');assert.equal(hs.pppoe_username,null);assert.equal(hs.package_id,902);
+assert.equal((await discovery('hotspot','service-hotspot','shared',902,'commit',hotspotJob)).ready,1);
+assert.equal(sqlite.prepare("SELECT count(*) n FROM customers WHERE username='service-hotspot'").get().n,1);
+assert.equal((await discovery('pppoe','service-ppp','shared',901,'commit')).ready,1);
+const pp=sqlite.prepare("SELECT protocol_type,pppoe_username,package_id FROM customers WHERE username='service-ppp'").get();
+assert.equal(pp.protocol_type,'pppoe');assert.equal(pp.pppoe_username,'service-ppp');assert.equal(pp.package_id,901);
+const staleJob=randomUUID();
+assert.equal((await discovery('hotspot','stale-hotspot','changed',902,'preview',staleJob)).ready,1);
+sqlite.exec("UPDATE mikrotik_sync_mappings SET package_id=901 WHERE kind='hotspot_profile' AND name='changed'");
+await assert.rejects(discovery('hotspot','stale-hotspot','changed',902,'commit',staleJob),e=>e.status===409);
+assert.equal(sqlite.prepare("SELECT count(*) n FROM customers WHERE username='stale-hotspot'").get().n,0);
+sqlite.exec("INSERT INTO mikrotik_sync_objects VALUES('tenant-a',11,'hotspot','mixed-good','shared',0,'test-service-gen')");
+const mixedJob=randomUUID(),mixedRows=[{username:"mixed-good",profile:"shared",package_id:902},{username:"unmapped-hotspot",profile:"no-map",package_id:902}];
+await assert.rejects(server.processChunk(unrestricted,{operation:"commit",format:"rsc",job_id:mixedJob,router_id:11,offset:0,total:2,rows:mixedRows},"hotspot"),e=>e.status===409);
+assert.equal(sqlite.prepare("SELECT count(*) n FROM customers WHERE username IN ('mixed-good','unmapped-hotspot')").get().n,0,"No partial discovery import if one reviewed row changes");
+console.log("PASS discovery service identity, exact current mapping, scope, read-only preview, stale mapping and idempotent typed imports");
+
+// Exercise the real workspace route with local SQLite and a stubbed hardware
+// authorization boundary. No transport, router, collector or external I/O.
+sqlite.exec(`CREATE TABLE IF NOT EXISTS erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,after_json);
+ INSERT INTO mikrotik_sync_objects VALUES('tenant-a',11,'hotspot','route-guest','route-profile',0,'test-service-gen');`);
+const routeExport={};
+const routeCode=ts.transpileModule(readFileSync("app/routes/api.mikrotik.workspace.ts","utf8"),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText;
+const deny=(status,error)=>{throw Response.json({error},{status});};
+const routeDeps={
+ "../lib/auth.server":{getStaffSession:async()=>env.staff,hasPermission:()=>true,isSameOrigin:()=>true},
+ "../lib/hardware-permissions":{hardwareAllowed:()=>true},
+ "../lib/client-import.server":server,
+ "../lib/mikrotik-workspace.server":{
+  unavailable:deny,currentObjects:"mikrotik_sync_objects o JOIN mikrotik_sync_snapshots s USING(tenant_id,router_id,generation)",
+  routerAccess:async(_env,_staff,id)=>{if(id!==11)deny(403,"Outside fixture scope");return {tenant:"tenant-a",router:{id,branch_id:1,pop_id:2},access:{head:true}};},
+  workspacePolicy:async()=>({policy:{pull:true,push:false,tabs:["discovery","unmapped"]}}),requireTab:()=>{},
+ },
+ "../lib/device-visibility.server":{deviceOverrides:async()=>[],effectiveRouterPolicy:p=>p},
+ "../lib/mikrotik-collection.server":{routerCollection:async()=>({discovery:true})},
+ "../lib/router-maintenance.server":{routerMaintenance:async()=>({paused:false})},
+};
+Function("exports","require",routeCode)(routeExport,key=>routeDeps[key]??new Proxy({}, {get(){throw Error("Unrelated router operation must not execute: "+key);}}));
+const workspaceAction=async(op,data={})=>routeExport.action({request:new Request("https://fixture.invalid/api/mikrotik/workspace",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({op,router_id:11,...data})}),context:{cloudflare:{env}}});
+assert.equal((await workspaceAction("map",{kind:"hotspot_profile",name:"route-profile",package_id:901})).status,409);
+assert.equal((await workspaceAction("map",{kind:"hotspot_profile",name:"route-profile",package_id:902})).status,200);
+assert.equal(sqlite.prepare("SELECT package_id FROM mikrotik_sync_mappings WHERE kind='hotspot_profile' AND name='route-profile'").get().package_id,902);
+const routeJob=randomUUID(),input={kind:"hotspot",names:["route-guest"],job_id:routeJob};
+const previewResponse=await workspaceAction("import-preview",input);
+assert.equal(previewResponse.status,200,await previewResponse.clone().text());
+const previewData=await previewResponse.json();
+assert.equal(previewData.outcome.ready,1);
+assert.equal(sqlite.prepare("SELECT count(*) n FROM customers WHERE username='route-guest'").get().n,0);
+assert.equal(sqlite.prepare("SELECT count(*) n FROM mikrotik_sync_imports WHERE job_id=?").get(routeJob).n,0);
+assert.equal((await workspaceAction("import",input)).status,409);
+assert.equal((await workspaceAction("import",{...input,review_id:"wrong"})).status,409);
+assert.equal((await workspaceAction("import-preview",{...input,router_id:12})).status,403);
+sqlite.exec("UPDATE mikrotik_sync_mappings SET package_id=901 WHERE kind='hotspot_profile' AND name='route-profile'");
+assert.equal((await workspaceAction("import",{...input,review_id:previewData.review_id})).status,409);
+sqlite.exec("UPDATE mikrotik_sync_mappings SET package_id=902 WHERE kind='hotspot_profile' AND name='route-profile'");
+const confirmed=await workspaceAction("import",{...input,review_id:previewData.review_id});
+assert.equal(confirmed.status,200,await confirmed.clone().text());
+assert.equal(sqlite.prepare("SELECT protocol_type FROM customers WHERE username='route-guest'").get().protocol_type,"hotspot");
+console.log("PASS actual router workspace explicit Hotspot mapping, no-write preview, review token mismatch/stale mapping, scoped import and no router operation");
+
+// Existing customer must be updated at most once per import job, even when
+// distinct source identifiers resolve to the same customer.
+const sameCustomer = [
+  {client_code:"00007", name:"First customer row"},
+  {username:"000013", name:"Second customer row"},
+];
+const sameJob = randomUUID();
+const samePreview = await post(unrestricted, sameCustomer, {job_id:sameJob, operation:"preview"});
+assert.deepEqual(samePreview.rows.map(r=>r.decision),["update","skip"]);
+const sameCommit = await post(unrestricted, sameCustomer, {job_id:sameJob});
+assert.deepEqual(sameCommit.rows.map(r=>r.decision),["update","skip"]);
+assert.equal(sqlite.prepare("SELECT name FROM customers WHERE client_code='00007'").get().name,"First customer row");
+const crossJob = randomUUID();
+assert.equal((await post(unrestricted,[sameCustomer[0]],{job_id:crossJob,total:2})).rows[0].decision,"update");
+assert.equal((await post(unrestricted,[sameCustomer[1]],{job_id:crossJob,total:2,offset:1})).rows[0].decision,"skip");
+assert.equal(sqlite.prepare("SELECT name FROM customers WHERE client_code='00007'").get().name,"First customer row");
+
+assert.equal(common.detectField("Old Customer ID"),"legacy_client_code");
+assert.equal(common.normalizeRow({name:"Legacy fixture","Old Customer ID":"00007190"}).row.legacy_client_code,"00007190");
+assert.ok(common.normalizeRow({name:"Legacy fixture",legacy_client_code:7190}).issues.length);
+assert.ok(common.normalizeRow({name:"Legacy fixture",legacy_client_code:"invoice for old code"}).issues.length);
+// Reuse the existing legacy identifier guard/recording trigger. No import writes its mappings.
+sqlite.exec(readFileSync(new URL("../migrations/2026-11-28-paybill-legacy-client-codes.sql",import.meta.url),"utf8"));
+assert.equal((await post(unrestricted,[{username:"legacy-fixture",client_code:"00007190",name:"Legacy fixture"}],{router_id:11})).rows[0].decision,"create");
+sqlite.exec("UPDATE customers SET client_code='LATEST-7190' WHERE username='legacy-fixture'");
+const legacyOwner=sqlite.prepare("SELECT id FROM customers WHERE username='legacy-fixture'").get().id;
+const legacyRow={legacy_client_code:"00007190",name:"Reviewed legacy"};
+const legacyCount=sqlite.prepare("SELECT count(*) n FROM legacy_client_codes").get().n;
+const legacyJob=randomUUID();
+const preview=await post(unrestricted,[legacyRow],{job_id:legacyJob,operation:"preview"});
+assert.equal(preview.rows[0].decision,"update");
+assert.equal(preview.rows[0].match_ref,legacyOwner);
+assert.equal(sqlite.prepare("SELECT name FROM customers WHERE id=?").get(legacyOwner).name,"Legacy fixture");
+const legacyCommit={...legacyRow,expected_decision:"update",expected_match_ref:preview.rows[0].match_ref};
+assert.equal((await post(unrestricted,[legacyCommit],{job_id:legacyJob})).rows[0].decision,"update");
+assert.equal(sqlite.prepare("SELECT name FROM customers WHERE id=?").get(legacyOwner).name,"Reviewed legacy");
+assert.equal((await post(unrestricted,[legacyCommit],{job_id:legacyJob})).rows[0].decision,"update");
+assert.equal((await post(unrestricted,[{...legacyRow,name:"Missing review"}])).rows[0].decision,"review");
+let unknown=await post(unrestricted,[{legacy_client_code:"00000000",name:"Do not create"}],{operation:"preview"});
+assert.equal(unknown.rows[0].decision,"review");assert.equal(unknown.rows[0].match_ref,undefined);
+const unknownCommit=await post(unrestricted,[{legacy_client_code:"00000000",name:"Do not create",expected_decision:"create"}]);
+assert.equal(unknownCommit.rows[0].decision,"review");
+assert.equal(sqlite.prepare("SELECT count(*) n FROM customers WHERE name='Do not create'").get().n,0);
+const conflicting=await post(unrestricted,[{...legacyRow,username:"outside"}],{operation:"preview"});
+assert.equal(conflicting.rows[0].decision,"review");assert.equal(conflicting.rows[0].match_ref,undefined);
+const hidden=await post(scoped,[legacyRow],{operation:"preview",router_id:12});
+assert.equal(hidden.rows[0].decision,"review");assert.equal(hidden.rows[0].match_ref,undefined);
+assert.deepEqual(hidden.rows[0].issues,unknown.rows[0].issues);
+const validAfterInvalid=await post(unrestricted,[{client_code:"LATEST-7190",legacy_client_code:"unknown-code",name:"Invalid first"},{...legacyRow}],{operation:"preview"});
+assert.deepEqual(validAfterInvalid.rows.map(r=>r.decision),["review","update"]);
+const foreignId=sqlite.prepare("SELECT id FROM customers WHERE username='outside'").get().id;
+const stale=await post(unrestricted,[{...legacyCommit,expected_match_ref:foreignId,name:"Wrong reviewed owner"}]);
+assert.equal(stale.rows[0].decision,"review");
+assert.equal(sqlite.prepare("SELECT name FROM customers WHERE id=?").get(legacyOwner).name,"Reviewed legacy");
+const newRow={username:"new-after-preview",name:"Review candidate"};
+const newJob=randomUUID();
+assert.equal((await post(unrestricted,[newRow],{operation:"preview",job_id:newJob})).rows[0].decision,"create");
+assert.equal((await post(unrestricted,[{...newRow,name:"Winner from another import"}])).rows[0].decision,"create");
+assert.equal((await post(unrestricted,[{...newRow,expected_decision:"create"}],{job_id:newJob})).rows[0].decision,"review");
+assert.equal(sqlite.prepare("SELECT name FROM customers WHERE username='new-after-preview'").get().name,"Winner from another import");
+assert.equal(sqlite.prepare("SELECT count(*) n FROM legacy_client_codes").get().n,legacyCount);
+assert.equal(sqlite.prepare("SELECT count(*) n FROM client_import_results WHERE payload!='{}'").get().n,0);
+console.log("PASS: canonical duplicate targets across identifiers/chunks, exact previously reserved legacy lookup, match-bound review, stale create/owner denial, scoped response privacy, unchanged alias table.");

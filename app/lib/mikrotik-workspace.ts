@@ -5,6 +5,7 @@ export const transports = {
   outbound_agent: "Router Agent",
   snmp: "SNMP (read-only)",
   tunnel_rest: "VPN / Tunnel",
+  cf_direct: "Cloudflare Direct API",
 } as const;
 export type Transport = keyof typeof transports;
 export const workspaceTabs = {
@@ -33,7 +34,8 @@ export function validPolicy(value: unknown): value is SyncPolicy {
     return Array.isArray(value) && new Set(value).size === value.length &&
       value.every(k => typeof k === "string" && Object.hasOwn(keys, k));
   }
-  return Array.isArray(p.routes) && p.routes.length === Object.keys(transports).length &&
+  return Array.isArray(p.routes) && (p.routes.length === Object.keys(transports).length ||
+    (p.routes.length === Object.keys(transports).length - 1 && !p.routes.some(r=>r?.key==="cf_direct"))) &&
     p.routes.every(r => r && Object.hasOwn(transports, r.key) && typeof r.enabled === "boolean") &&
     new Set(p.routes.map(r => r.key)).size === p.routes.length &&
     subset(p.tabs, workspaceTabs) && p.tabs.includes("routers") && subset(p.metrics, metricLabels) &&
@@ -55,7 +57,7 @@ export function legacyPolicy(legacy: {mode_key:string;enabled:number;priority:nu
   for (const key of defaults) {
     // A selectable mode is independent of endpoint readiness. Preserve an
     // operator's explicit OFF choice; absent preferences start open.
-    if (!routes.some(r=>r.key===key)) routes.push({key,enabled:true});
+    if (!routes.some(r=>r.key===key)) routes.push({key,enabled:key!=="cf_direct"});
   }
   return {routes,tabs:Object.keys(workspaceTabs) as WorkspaceTab[],metrics:Object.keys(metricLabels) as SyncPolicy["metrics"],
     pull:true,push:true,interval:null,retries:null};

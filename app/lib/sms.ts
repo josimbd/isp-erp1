@@ -21,7 +21,7 @@ async function readLivePolicy(db:D1Database,deploymentSetting:string|undefined,l
   } catch {return false;}
 }
 export const SMS_DISABLED_RESULT = { success: false, skipped: true, error: "SMS module is disabled" } as const;
-export type SmsResult = { success: boolean; skipped?: boolean; error?: string; providerMessageId?:string; providerProfileId?:string; providerHttpStatus?:number; providerResponseShape?:"json_object"|"json_array"|"other" };
+export type SmsResult = { requestPreview?:string; responsePreview?:string; definiteRejection?:boolean; success: boolean; skipped?: boolean; error?: string; providerMessageId?:string; providerProfileId?:string; providerHttpStatus?:number; providerResponseShape?:"json_object"|"json_array"|"other" };
 
 /** Settings are installation-scoped; only the explicit persisted value 1 enables delivery. */
 export async function isSmsModuleEnabled(db: D1Database, deploymentSetting?:string): Promise<boolean> {
@@ -95,7 +95,14 @@ export const SMS_GATEWAY_PRESETS = {
   twilio:"twilio", vonage:"vonage", infobip:"infobip", meta_whatsapp_cloud:"meta",
   whatsapp_qr_api:"relay", telegram_bot:"telegram", viber:"viber", android_sim_gateway:"relay"
 } as const;
-export type SmsGatewayProvider=keyof typeof SMS_GATEWAY_PRESETS;
+export type SmsPresetProvider=keyof typeof SMS_GATEWAY_PRESETS;
+export type SmsGatewayProvider=SmsPresetProvider|`custom_${string}`;
+export function isCustomSmsProvider(provider:unknown):provider is `custom_${string}` {
+ return typeof provider==="string"&&/^custom_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(provider);
+}
+export function isSmsGatewayProvider(provider:unknown):provider is SmsGatewayProvider {
+ return typeof provider==="string"&&(isCustomSmsProvider(provider)||Object.hasOwn(SMS_GATEWAY_PRESETS,provider));
+}
 
 // These providers use independent ERP relay profiles. A portal is never an API endpoint.
 export const SMS_BD_RELAY_LABELS = {
@@ -189,12 +196,12 @@ export const SMS_PROVIDER_HINTS:Readonly<Partial<Record<SmsGatewayProvider,strin
  telegram_bot:"bot token · verified chat ID",
  meta_whatsapp_cloud:"Graph API · account-specific phone number ID · access token",
  khudebarta_v2:"JSON POST · apikey · secretkey · callerID · toUser · messageContent · verified HTTPS required",
- sms_bangladesh:"user · password · from (masking) · to · text; secure body authentication pending",
+ sms_bangladesh:"Editable user · password · from (masking) · to · text mapping; verify response contract",
  bulk24_sms_bd:"POST · customer_id · api_key · mobile_no · message; masking via provider account. Unverified response is not delivery proof."
 };
 /** Provider-specific readiness, not a permanent activation policy. No invented success schemas or secret-bearing GET URLs. */
 export const SMS_PENDING_NATIVE_CONTRACT:Readonly<Partial<Record<SmsGatewayProvider,string>>>={
- sms_bangladesh:"Provider supports GET with credentials in the URL. Secure POST/body confirmation required by owner."
+ sms_bangladesh:"Configure the provider-confirmed HTTPS POST body and parameter/response mapping to enable. SMSBangladesh credentials must not be sent in a URL."
 };
 /** Official public provider sites/portals. Generic QR/SIM/custom gateways
  * have no universal portal: the operator can save its own HTTPS link. */

@@ -8,27 +8,30 @@ type DailyRecord={staff_id:number;check_in:string|null;check_out:string|null;wor
 export async function loader({request,context}:LoaderFunctionArgs){
  const env=context.cloudflare.env as AuthEnv,s=await getStaffSession(env,request);
  if(!s)return json({success:false,error:"Authentication required"},401);
- const isAdmin=s.role==="admin"||s.role==="super_admin";
+ const isAdmin=(s.role==="admin"||s.role==="super_admin")&&!await env.DB.prepare("SELECT 1 FROM enterprise_staff_scopes WHERE staff_id=? LIMIT 1").bind(s.staffId).first();
  if(!isAdmin&&!hasPermission(s,"hrm.attendance.tracking.view"))return json({success:false,error:"Team employee tracking permission required"},403);
  const today=new Date(Date.now()+6*3600000).toISOString().slice(0,10);
  const url=new URL(request.url),date=url.searchParams.get("date")||today;
  if(!/^20[0-9]{2}-(0[1-9]|1[0-2])-([0-2][0-9]|3[01])$/.test(date)||Number.isNaN(Date.parse(date+"T00:00:00Z"))||new Date(date+"T00:00:00Z").toISOString().slice(0,10)!==date||date>today)
   return json({success:false,error:"Select a valid current or past Bangladesh calendar date"},400);
  // Each query repeats the authorization scope; no caller-provided staff ID can broaden it.
- const scope="(?=1 OR EXISTS (SELECT 1 FROM staff_branch_scopes member JOIN staff_branch_scopes viewer ON member.branch_id=viewer.branch_id AND (viewer.pop_id IS NULL OR member.pop_id=viewer.pop_id) WHERE member.staff_id=s.id AND viewer.staff_id=?))";
- const members=await env.DB.prepare("SELECT s.id,s.name,s.department,s.email FROM staff s WHERE s.is_active=1 AND "+scope+" ORDER BY s.name,s.id LIMIT 1000").bind(isAdmin?1:0,s.staffId).all<StaffInfo>();
+ const scope="((?=1 AND NOT EXISTS(SELECT 1 FROM enterprise_staff_scopes WHERE staff_id=?)) OR EXISTS (SELECT 1 FROM enterprise_staff_scopes member JOIN enterprise_staff_scopes viewer ON member.branch_id IS viewer.branch_id AND (viewer.pop_id IS NULL OR member.pop_id=viewer.pop_id) WHERE member.staff_id=s.id AND viewer.staff_id=?))";
+ const scopeArgs=[isAdmin?1:0,s.staffId,s.staffId];
+ const members=await env.DB.prepare("SELECT s.id,s.name,s.department,s.email FROM staff s WHERE s.is_active=1 AND "+scope+" ORDER BY s.name,s.id LIMIT 1000").bind(...scopeArgs).all<StaffInfo>();
  const [eventRows,dailyRows]=await Promise.all([
-  env.DB.prepare("SELECT e.id,e.staff_id,e.occurred_at,e.punch_type,e.source,e.processing_status,e.latitude,e.longitude,e.location_accuracy,e.selfie_r2_key,e.raw_payload_json FROM hrm_attendance_events e JOIN staff s ON s.id=e.staff_id WHERE substr(e.occurred_at,1,10)=? AND s.is_active=1 AND "+scope+" ORDER BY e.occurred_at,e.id LIMIT 6000").bind(date,isAdmin?1:0,s.staffId).all<EventRecord>(),
-  env.DB.prepare("SELECT a.staff_id,a.check_in,a.check_out,a.work_hours,a.break_minutes,a.status FROM employee_attendance a JOIN staff s ON s.id=a.staff_id WHERE a.date=? AND s.is_active=1 AND "+scope+" LIMIT 1000").bind(date,isAdmin?1:0,s.staffId).all<DailyRecord>()
+  env.DB.prepare("SELECT e.id,e.staff_id,e.occurred_at,e.punch_type,e.source,e.processing_status,e.latitude,e.longitude,e.location_accuracy,e.selfie_r2_key,e.raw_payload_json FROM hrm_attendance_events e JOIN staff s ON s.id=e.staff_id WHERE substr(e.occurred_at,1,10)=? AND s.is_active=1 AND "+scope+" ORDER BY e.occurred_at,e.id LIMIT 6000").bind(date,...scopeArgs).all<EventRecord>(),
+  env.DB.prepare("SELECT a.staff_id,a.check_in,a.check_out,a.work_hours,a.break_minutes,a.status FROM employee_attendance a JOIN staff s ON s.id=a.staff_id WHERE a.date=? AND s.is_active=1 AND "+scope+" LIMIT 1000").bind(date,...scopeArgs).all<DailyRecord>()
  ]);
  const canSelfies=isAdmin||hasPermission(s,"hrm.attendance.events.view");
  const byStaff=new Map<number,TrackingPunch[]>();
  for(const e of eventRows.results||[]){
   let meta:any={};try{if(e.raw_payload_json)meta=JSON.parse(e.raw_payload_json)}catch{}
+  const verified=e.processing_status==="processed";
+  const validGps=verified&&typeof e.latitude==="number"&&Number.isFinite(e.latitude)&&Math.abs(e.latitude)<=90&&typeof e.longitude==="number"&&Number.isFinite(e.longitude)&&Math.abs(e.longitude)<=180;
   const punch:TrackingPunch={id:e.id,punch_type:e.punch_type,occurred_at:e.occurred_at,source:e.source,processing_status:e.processing_status,
-   latitude:e.latitude,longitude:e.longitude,location_accuracy:e.location_accuracy,
-   location_name:typeof meta?.attendance_location==="string"?meta.attendance_location:null,
-   selfie_url:canSelfies&&e.selfie_r2_key?"/api/hrm/selfie/"+e.id:null};
+   latitude:validGps?e.latitude:null,longitude:validGps?e.longitude:null,location_accuracy:validGps&&typeof e.location_accuracy==="number"&&Number.isFinite(e.location_accuracy)&&e.location_accuracy>=0?e.location_accuracy:null,
+   location_name:validGps&&typeof meta?.attendance_location==="string"?meta.attendance_location:null,
+   selfie_url:verified&&canSelfies&&e.selfie_r2_key?"/api/hrm/selfie/"+e.id:null};
   if(!byStaff.has(e.staff_id))byStaff.set(e.staff_id,[]);
   byStaff.get(e.staff_id)!.push(punch);
  }

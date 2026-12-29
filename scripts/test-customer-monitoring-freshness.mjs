@@ -39,30 +39,52 @@ const traffic={};
 runInNewContext(ts.transpileModule(readFileSync(new URL("../app/lib/traffic-graph.ts",import.meta.url),"utf8"),{
  compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022},
 }).outputText,{exports:traffic,Date});
+const displayFormat={};
+runInNewContext(ts.transpileModule(readFileSync(new URL("../app/lib/display-format.ts",import.meta.url),"utf8"),{
+ compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022},
+}).outputText,{exports:displayFormat,Intl,Date});
 const compiled=ts.transpileModule(code+"\nexport {monitoringDate as monitoringDateForTest,date as dateForTest,Table as TableForTest,CustomerTrafficGraph as TrafficGraphForTest};",{
  fileName:"customers.$customerId.tsx",
  compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX},reportDiagnostics:true,
 });
 assert.equal(compiled.diagnostics?.length||0,0);
+const hookJs=ts.transpileModule(readFileSync(new URL("../app/components/use-staff-list-refresh.ts",import.meta.url),"utf8"),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
+const busJs=ts.transpileModule(readFileSync(new URL("../src/core/eventBus.ts",import.meta.url),"utf8"),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
 function profileFixture({tab="monitoring",visible=true,from="",to=""}={}){
  const timers=new Map(),listeners=new Set(),hooks=[],effects=[],calls=[];
  let nextTimer=0,cursor=0,hold=false,fail=false;
  let search=new URLSearchParams({tab});if(from)search.set("from",from);if(to)search.set("to",to);
- const document={visibilityState:visible?"visible":"hidden",addEventListener(name,fn){assert.equal(name,"visibilitychange");listeners.add(fn);},removeEventListener(name,fn){assert.equal(name,"visibilitychange");listeners.delete(fn);}};
- const window={setInterval(fn,ms){timers.set(++nextTimer,{fn,ms});return nextTimer;},clearInterval(id){timers.delete(id);}};
+ const inputs=new Map(),windowInputs=new Map(),root={isConnected:true,querySelector:()=>null,querySelectorAll:()=>[],contains:()=>false};
+ const document={visibilityState:visible?"visible":"hidden",activeElement:null,querySelector(selector){return selector===".j-content"?root:null;},addEventListener(name,fn){if(name==="visibilitychange")listeners.add(fn);else inputs.set(name,fn);},removeEventListener(name,fn){if(name==="visibilitychange")listeners.delete(fn);else if(inputs.get(name)===fn)inputs.delete(name);}};
+ const window={scrollY:0,innerHeight:844,setTimeout(fn,ms){timers.set(++nextTimer,{fn,ms});return nextTimer;},clearTimeout(id){timers.delete(id);},addEventListener(name,fn){windowInputs.set(name,fn);},removeEventListener(name,fn){if(windowInputs.get(name)===fn)windowInputs.delete(name);}};
+ const runTimers=(onlyImmediate=false)=>{for(const [id,{fn,ms}] of [...timers]){if(!timers.has(id)||(onlyImmediate&&ms!==0))continue;timers.delete(id);fn();}};
+ const immediate=()=>{for(let n=0;n<10&&[...timers.values()].some(t=>t.ms===0);n++)runTimers(true);};
  const navigation={state:"idle"};
  const revalidator={state:"idle",revalidate(){const call={};calls.push(call);return hold?new Promise(resolve=>{call.resolve=resolve;}):fail?Promise.reject(Error("Loader unavailable")):Promise.resolve();}};
  const data={customer:{id:7,name:"Sample Client",connection_status:"unknown"},extraRows:[],invoices:[],payments:[],tickets:[],usage:[],liveTrafficSamples:[],sessions:[],audit:[],messages:[],devices:[],deviceHistory:[],monitoringSources:{},routerAgentState:null,lastPppoeCommand:null,from,to,rangeValid:true};
  const unused=new Proxy({},{get(){return()=>{throw Error("Profile rendering must not invoke server or child-control handlers");};}});
+ const useEffect=(effect,deps)=>{const index=cursor++,previous=hooks[index];if(!previous||deps.some((value,i)=>!Object.is(value,previous.deps[i]))){const slot=hooks[index]=previous||{};slot.deps=deps;effects.push(()=>{slot.cleanup?.();slot.cleanup=effect();});}};
+ const react={useRef(value){const index=cursor++;return hooks[index]??={current:value};},useEffect,useLayoutEffect:useEffect,useContext:()=>null};
+ const bus={},refresh={};
+ runInNewContext(busJs,{exports:bus,Date,console});
+ runInNewContext(hookJs,{exports:refresh,window,document,Date,console,require(name){
+  if(name==="react")return react;
+  if(name==="../lib/staff-auto-sync")return {AutoSyncContext:null,appliesCustomerEvent:()=>true};
+  if(name==="../lib/customer-updates")return {subscribeCustomerUpdates:()=>()=>{}};
+  if(name==="../../src/core/eventBus")return bus;
+  throw Error("Unexpected refresh import "+name);
+ }});
  const values={};
  runInNewContext(compiled.outputText,{
   exports:values,window,document,Date,URLSearchParams,console,
   require(name){
-   if(name==="react")return {useRef(value){const index=cursor++;return hooks[index]??={current:value};},useEffect(effect,deps){const index=cursor++,previous=hooks[index];if(!previous||deps.some((value,i)=>!Object.is(value,previous.deps[i]))){const slot=hooks[index]=previous||{};slot.deps=deps;effects.push(()=>{slot.cleanup?.();slot.cleanup=effect();});}}};
+   if(name==="react")return react;
+   if(name==="../components/use-staff-list-refresh")return refresh;
    if(name==="react/jsx-runtime")return jsxRuntime;
    if(name==="react-router")return {Link:props=>React.createElement("a",{href:props.to},props.children),useLoaderData:()=>data,useRevalidator:()=>revalidator,useNavigation:()=>navigation,useSearchParams:()=>[new URLSearchParams(search),next=>{search=new URLSearchParams(next);fixture.render();}]};
    if(name==="../lib/use-ui-language")return {useUiLanguage:()=>({t:value=>value})};
-   if(name==="../lib/traffic-graph")return traffic;
+   if(name==="../lib/display-format")return displayFormat;
+  if(name==="../lib/traffic-graph")return traffic;
    if(name.endsWith(".css"))return {};
    if(name.startsWith("../components/"))return new Proxy({},{get(){return()=>null;}});
    assert.ok(name.startsWith("../lib/")||name.startsWith("../components/"),"Unexpected profile import: "+name);
@@ -73,11 +95,11 @@ function profileFixture({tab="monitoring",visible=true,from="",to=""}={}){
   render(){cursor=0;fixture.tree=values.default();for(const effect of effects.splice(0))effect();},
   tab(value){search.set("tab",value);fixture.render();},
   params(){return new URLSearchParams(search);},
-  visible(value){document.visibilityState=value?"visible":"hidden";for(const fn of [...listeners])fn();},
-  tick(){for(const {fn}of [...timers.values()])fn();},
+  visible(value){document.visibilityState=value?"visible":"hidden";for(const fn of [...listeners])fn();immediate();},
+  tick(){runTimers();immediate();},
   hold(value){hold=value;},fail(value){fail=value;},
   unmount(){for(const hook of hooks)hook.cleanup?.();},
-  async flush(){for(let i=0;i<4;i++)await Promise.resolve();},
+  async flush(){for(let i=0;i<12;i++){await Promise.resolve();immediate();}},
  };
  fixture.render();return fixture;
 }
@@ -98,7 +120,7 @@ f.revalidator.state="loading";f.tick();await f.flush();assert.equal(f.calls.leng
 f.revalidator.state="idle";f.navigation.state="loading";f.render();f.tick();await f.flush();
 assert.equal(f.calls.length,started+1,"Navigation blocks background revalidation");
 f.navigation.state="idle";f.render();f.fail(true);f.tick();await f.flush();
-const failed=f.calls.length;f.fail(false);f.tick();await f.flush();
+const failed=f.calls.length;assert.deepEqual([...f.timers.values()].map(timer=>timer.ms),[60_000],"failed refresh backs off rather than hammering the listener");f.fail(false);f.tick();await f.flush();
 assert.equal(f.calls.length,failed+1,"Router-owned loader failures do not leave the poll locked forever");
 const oldTick=[...f.timers.values()][0].fn;
 f.data.customer.id=8;f.render();oldTick();await f.flush();
@@ -111,6 +133,41 @@ f.unmount();assert.equal(f.timers.size,0);assert.equal(f.listeners.size,0);depar
 f=profileFixture({visible:false});assert.equal(f.timers.size,0);f.tick();assert.equal(f.calls.length,0);f.visible(true);await f.flush();assert.equal(f.calls.length,1);f.unmount();
 console.log("PASS customer monitoring refresh: 30-second visible-tab cadence, foreground resume, no overlap, manual/navigation guards, failure recovery and cleanup.");
 
+{
+ let time=0,counter=0,subscriber,profile=true,editor=true,reads=0;
+ const timers=new Map(),effects=[],drawer={querySelector:()=>null,contains:()=>false};
+ const root={querySelector:()=>null,querySelectorAll:()=>[],contains:()=>false,isConnected:true};
+ const document={visibilityState:"visible",activeElement:null,querySelector(selector){
+  if(selector===".fixture")return root;
+  if(selector.startsWith("dialog[open].client-profile"))return profile?drawer:null;
+  if(selector.startsWith("dialog[open]:not"))return editor?{}:null;
+  if(selector.startsWith("dialog[open],"))return profile||editor?{}:null;
+  return null;
+ },addEventListener(){},removeEventListener(){}};
+ const window={scrollY:0,innerHeight:800,setTimeout(fn,ms){timers.set(++counter,{fn,at:time+ms});return counter;},clearTimeout(id){timers.delete(id);},addEventListener(){},removeEventListener(){}};
+ const context={key:"fixture",policy:{module:"clients",dedicated:true},ready:true,enabled:true,busy:false,interval:30000,manual:0,update(){}};
+ const bus={},hook={};
+ runInNewContext(busJs,{exports:bus});
+ runInNewContext(hookJs,{exports:hook,window,document,Date:class extends Date{static now(){return time;}},require(name){
+  if(name==="react")return {useContext:()=>context,useRef:value=>({current:value}),useEffect:fn=>effects.push(fn),useLayoutEffect:()=>{}};
+  if(name.endsWith("staff-auto-sync"))return {AutoSyncContext:{},appliesCustomerEvent:()=>true};
+  if(name.endsWith("customer-updates"))return {subscribeCustomerUpdates(fn){subscriber=fn;return()=>{};}};
+  if(name.endsWith("eventBus"))return bus;
+  throw Error(name);
+ }});
+ hook.useStaffListRefresh({root:".fixture",revision:0,navigation:{state:"idle"},revalidator:{state:"idle",revalidate:async()=>{reads++;}}});
+ const cleanup=effects.map(fn=>fn()).find(value=>typeof value==="function");
+ async function advance(ms){time+=ms;for(let i=0;i<12;i++){await Promise.resolve();for(const [id,timer] of [...timers])if(timer.at<=time&&timers.delete(id))timer.fn();}await Promise.resolve();}
+ await advance(30000);await advance(1);assert.equal(reads,0,"Timer cannot interrupt the invoice editor");
+ subscriber({customerId:1});await advance(50);assert.equal(reads,0,"Committed event waits for the invoice editor");
+ editor=false;await advance(1500);assert.equal(reads,1,"Committed event outranks deferred polling when only the read-only profile remains open");
+ await advance(30000);await advance(1);assert.equal(reads,1,"Ordinary polling stays deferred in an open profile");
+ profile=false;await advance(1500);assert.equal(reads,2,"Polling resumes after the profile closes");
+ cleanup();assert.equal(timers.size,0);
+ console.log("PASS committed event refreshes read-only drawer; editors block refresh and timers cannot suppress committed changes");
+}
+
+
 const format=f.values.monitoringDateForTest;
 const local=format("2026-11-23 15:58:06");
 assert.ok(local.includes("23 Nov 2026")&&local.includes("21:58:06")&&local.endsWith("(Asia/Dhaka)"));
@@ -118,8 +175,8 @@ assert.equal(format("2026-11-23T15:58:06Z"),local);
 assert.equal(format("2026-11-23T21:58:06+06:00"),local,"Explicit offsets and SQLite UTC timestamps describe the same instant");
 assert.ok(format("2026-11-23T19:30:00Z").includes("24 Nov 2026"),"Dhaka midnight rolls over the displayed day");
 assert.ok(format("2026-11-23 15:58:06",true).includes("21:58:06"),"Graph and monitoring tables use the same local clock");
-assert.equal(format("2026-11-23"),"2026-11-23","Calendar dates remain calendar dates");
-assert.equal(f.values.dateForTest("2026-11-23"),"2026-11-23","Existing billing/customer date formatting is unchanged");
+assert.equal(format("2026-11-23"),"23-11-2026","Calendar dates remain calendar dates");
+assert.equal(f.values.dateForTest("2026-11-23"),"23-11-2026","Customer dates use day-month-year without shifting the calendar day");
 assert.equal(format(null),"—");assert.equal(format("invalid"),"—");
 const table=props=>renderToStaticMarkup(React.createElement(f.values.TableForTest,props));
 const empty=table({headers:["Start","End","Duration","Download","Upload","IP","Status"],rows:[],empty:"No MikroTik/RADIUS session history available."});
@@ -240,7 +297,9 @@ async function loadProfileFixture({tab="monitoring",allowed=true,admin=true,scop
    loadClientNetworkObservations:async(_db,ids,actor,allocations)=>{observations.push({ids,actor,allocations});return {observations:new Map([[7,{live_pppoe_ip:"192.0.2.7",ip_state:"live"}]])};},
    loadClientConnectionHistory:async(_db,ids,actor)=>{histories.push({ids,actor});return new Map([[7,{state:"unknown",lastConnectedAt:null,lastDisconnectedAt:null}]]);},
   };
+  if(name==="../lib/display-format")return displayFormat;
   if(name==="../lib/traffic-graph")return traffic;
+  if(name==="../lib/pos-sales.server")return {saleScope:async()=>null};
   return {};
  }},{timeout:2000});
  const pending=values.loader({context:{cloudflare:{env:{DB:db}}},params:{customerId:"7"},request:{url:"https://example.invalid/customers/7?tab="+tab+"&from=2026-11-01&to=2026-11-15"}});

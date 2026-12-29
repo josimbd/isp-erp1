@@ -11,6 +11,7 @@
   font-size: 1.2rem;
 }
 .bulk-box {
+  min-width: 0;
   margin: 1rem 0;
   padding: 1rem;
   border: 1px solid #8896a855;
@@ -21,11 +22,14 @@
   font-weight: 600;
 }
 .bulk-client fieldset {
+  min-width: 0;
   border: 0;
   padding: 0.4rem 0;
 }
 .bulk-client label {
   display: inline-flex;
+  flex-wrap: wrap;
+  max-width: 100%;
   align-items: center;
   gap: 0.5rem;
   margin: 0.5rem 0.85rem 0.5rem 0;
@@ -34,6 +38,8 @@
 .bulk-client select,
 .bulk-client button {
   font: inherit;
+  min-width: 0;
+  max-width: 100%;
 }
 .bulk-client select,
 .bulk-client input[type="number"],
@@ -51,11 +57,14 @@
   cursor: default;
 }
 .bulk-scroll {
+  min-width: 0;
+  max-width: 100%;
   overflow-x: auto;
 }
 .bulk-client table {
   border-collapse: collapse;
   width: 100%;
+  min-width: 40rem;
 }
 .bulk-client th,
 .bulk-client td {
@@ -63,6 +72,15 @@
   padding: 0.45rem;
   border-bottom: 1px solid #8896a844;
   overflow-wrap: anywhere;
+}
+.bulk-client th,
+.bulk-client .bulk-identifier {
+  white-space: nowrap;
+  overflow-wrap: normal;
+}
+.bulk-client td:last-child {
+  min-width: 10rem;
+  overflow-wrap: normal;
 }
 .bulk-client [role="alert"] {
   font-weight: 600;

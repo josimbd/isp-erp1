@@ -1,0 +1,21 @@
+
+.storage-workspace{--sp-bg:var(--bg-surface,var(--erp-surface,#fff));--sp-border:var(--surface-border,var(--erp-border,#cbd5e1));--sp-text:var(--color-text-main,var(--erp-text,#1e293b));--sp-primary:var(--color-primary,var(--erp-primary,#1e5c86));display:grid;grid-template-columns:minmax(180px,230px) minmax(0,1fr);gap:14px;align-items:start;min-width:0}
+.storage-workspace-rail{position:sticky;top:12px;display:grid;gap:8px;min-width:0}
+.storage-workspace-nav{display:grid;gap:5px}
+.storage-workspace-nav button,.storage-workspace-toggle{color:inherit;background:transparent;text-align:start;border:1px solid transparent;padding:11px 10px;border-radius:8px;overflow-wrap:anywhere;font-weight:600;cursor:pointer}
+.storage-workspace-nav button[aria-current="page"]{background:var(--sp-bg);border-color:var(--sp-border);color:var(--sp-text);box-shadow:inset 3px 0 0 var(--sp-text)}
+.storage-workspace button:focus-visible{outline:2px solid currentColor;outline-offset:2px}
+.storage-workspace-toggle{display:none}
+.storage-provider-split{display:flex;flex-direction:column;gap:12px;width:100%;min-width:0;align-items:stretch}
+.storage-provider-master,.storage-provider-detail{background:var(--sp-bg);border:1px solid var(--sp-border);border-radius:10px;min-width:0;overflow:hidden}
+.storage-provider-master{max-height:560px;overflow:auto}
+.storage-provider-detail{flex:1;padding:12px}
+.storage-provider-group{font-size:12px;margin:0;padding:8px 10px;border-bottom:1px solid var(--sp-border);font-weight:600}
+.storage-provider-list-item{font-size:12px;width:100%;display:flex;align-items:center;gap:7px;text-align:left;background:transparent;color:inherit;border:0;border-bottom:1px solid var(--sp-border);border-inline-start:3px solid transparent;border-radius:0;padding:8px 10px;min-width:0;min-height:42px;cursor:pointer;overflow-wrap:anywhere}
+.storage-provider-list-item[aria-pressed=true]{border-inline-start-color:var(--sp-primary);background:color-mix(in srgb,var(--sp-primary) 9%,var(--sp-bg))}
+.storage-provider-logo{flex:none}
+.storage-provider-identity{display:flex;align-items:center;gap:8px;min-width:0;flex-wrap:wrap}
+.storage-provider-identity strong{overflow-wrap:anywhere}
+.storage-provider-badge{font-size:10px;line-height:1.3;border:1px solid var(--sp-border);border-radius:5px;padding:2px 5px}
+@media(min-width:1024px){.storage-provider-split{flex-direction:row;align-items:flex-start}.storage-provider-master{flex:0 0 34%;min-width:210px;max-width:260px;max-height:680px}}
+@media(max-width:760px){.storage-workspace{grid-template-columns:minmax(0,1fr)}.storage-workspace-rail{position:static}.storage-workspace-toggle{display:block}.storage-workspace[data-menu-open="false"] .storage-workspace-nav{display:none}}

@@ -22,7 +22,8 @@ const iso = () => new Date(now).toISOString();
 let fetchController = () => { throw Error('Unexpected fixture network'); };
 function load(file) {
   let full = path.resolve(ROOT, file);
-  if (!/\.(?:ts|tsx|mjs|json)$/.test(full)) full += '.ts';
+  if(fs.existsSync(path.join(full,"index.ts")))full=path.join(full,"index.ts");
+ if(!/\.(?:ts|tsx|mjs|json)$/.test(full)) full += '.ts';
   if (modules.has(full)) return modules.get(full);
   if (full.endsWith('.json')) return JSON.parse(fs.readFileSync(full, 'utf8'));
   if (path.basename(full)==='auth.server.ts') return {

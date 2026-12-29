@@ -76,51 +76,55 @@ export async function action({ request, context }: ActionFunctionArgs) {
     seen.add(dedup);
     verified.push({ type: type as string, key, status: r.status as string, pon, rx, tx, distance });
   }
-  const device = await env.DB.prepare(
-    "SELECT id,COALESCE(NULLIF(vendor,''),NULLIF(brand,''),'unknown') AS vendor," +
-    "COALESCE(NULLIF(management_host,''),NULLIF(ip_address,'')) AS host " +
-    "FROM network_devices WHERE id=? AND (device_type='olt' OR (device_type IS NULL AND lower(type)='olt'))"
-  ).bind(deviceId).first<{ id: number; vendor: string; host: string | null }>();
-  if (!device || !device.host) return respond({ success: false, error: "Registered OLT with management host required" }, 404);
+  try {
+    const device = await env.DB.prepare(
+      "SELECT id,COALESCE(NULLIF(vendor,''),NULLIF(brand,''),'unknown') AS vendor," +
+      "COALESCE(NULLIF(management_host,''),NULLIF(ip_address,'')) AS host " +
+      "FROM network_devices WHERE id=? AND lower(trim(coalesce(status,''))) NOT IN ('archived','inactive','disabled','retired') AND (device_type='olt' OR (device_type IS NULL AND lower(type)='olt'))"
+    ).bind(deviceId).first<{ id: number; vendor: string; host: string | null }>();
+    if (!device || !device.host) return respond({ success: false, error: "Registered OLT with management host required" }, 404);
 
-  // Additive connector metadata only. Do not enable remote polling, alter SNMP secrets,
-  // update manual PON/customer rows, or assign a MikroTik router.
-  const statements = [
-    env.DB.prepare(
-      "INSERT INTO olt_connector_configs " +
-      "(device_id,vendor_key,management_host,snmp_version,polling_enabled,connection_status,last_attempt_at,last_success_at) " +
-      "VALUES(?,?,?,?,0,'online',datetime('now'),datetime('now')) " +
-      "ON CONFLICT(device_id) DO UPDATE SET connection_status='online'," +
-      "last_attempt_at=datetime('now'),last_success_at=datetime('now'),last_error_code=NULL,updated_at=datetime('now')"
-    ).bind(deviceId, device.vendor.toLowerCase().slice(0, 40), device.host, data.snmp_version)
-  ];
-  async function invalidateOpticalSummary(){
-    try{
-      const {installationTenant}=await import("../lib/installation-identity.server");
-      const {reportOptics}=await import("../../src/core/opticalEvents.server");
-      await reportOptics(env.DB,await installationTenant(env as Parameters<typeof installationTenant>[0]),"inventory:"+deviceId,true);
-    }catch{console.error("[OLT_SNMP]",new Date().toISOString())}
+    // Additive connector metadata only. Do not enable remote polling, alter SNMP secrets,
+    // update manual PON/customer rows, or assign a MikroTik router.
+    const statements = [
+      env.DB.prepare(
+        "INSERT INTO olt_connector_configs " +
+        "(device_id,vendor_key,management_host,snmp_version,polling_enabled,connection_status,last_attempt_at,last_success_at) " +
+        "VALUES(?,?,?,?,0,'online',datetime('now'),?) " +
+        "ON CONFLICT(device_id) DO UPDATE SET connection_status='online'," +
+        "last_attempt_at=datetime('now'),last_success_at=excluded.last_success_at,last_error_code=NULL,updated_at=datetime('now') WHERE olt_connector_configs.last_success_at IS NULL OR julianday(excluded.last_success_at)>=julianday(olt_connector_configs.last_success_at)"
+      ).bind(deviceId, device.vendor.toLowerCase().slice(0, 40), device.host, data.snmp_version,timestamp)
+    ];
+    async function invalidateOpticalSummary(){
+      try{
+        const {installationTenant}=await import("../lib/installation-identity.server");
+        const {reportOptics}=await import("../../src/core/opticalEvents.server");
+        await reportOptics(env.DB,await installationTenant(env as Parameters<typeof installationTenant>[0]),"inventory:"+deviceId,true);
+      }catch{console.error("[OLT_SNMP]",new Date().toISOString())}
+    }
+    if(env.COLLECTOR_TELEMETRY_MODE){
+      const {storeCollectorSample}=await import("../lib/collector-telemetry.server");
+      const payload={device_id:deviceId,source_timestamp:timestamp,readings:verified};
+      try {
+        await storeCollectorSample(env,"olt","device:"+deviceId,await digestHex(JSON.stringify(payload)),payload);
+        await env.DB.batch(statements);
+        await invalidateOpticalSummary();
+        return respond({success:true,device_id:deviceId,accepted:verified.length,timestamp});
+      } catch { return respond({success:false,error:"Collector OLT storage unavailable"},503); }
+    }
+    if(!await canWriteD1Telemetry(env.DB))return respond({success:false,error:"D1 telemetry storage guard active"},503);
+    for (const r of verified) {
+      const meta = JSON.stringify({ origin: "snmp-readonly", pon_key: r.pon, distance_m: r.distance });
+      statements.push(env.DB.prepare(
+        "INSERT INTO olt_connector_samples(device_id,sample_type,item_key,status,rx_power_dbm,tx_power_dbm,source_timestamp,payload_json) " +
+        "SELECT ?,?,?,?,?,?,?,? WHERE NOT EXISTS (" +
+        "SELECT 1 FROM olt_connector_samples WHERE device_id=? AND sample_type=? AND item_key=? AND source_timestamp=?)"
+      ).bind(deviceId,r.type,r.key,r.status,r.rx,r.tx,timestamp,meta,deviceId,r.type,r.key,timestamp));
+    }
+    await env.DB.batch(statements);
+        await invalidateOpticalSummary();
+    return respond({ success: true, device_id: deviceId, accepted: verified.length, timestamp });
+  } catch {
+    return respond({ success: false, error: "Could not store OLT observations" }, 503);
   }
-  if(env.COLLECTOR_TELEMETRY_MODE){
-    const {storeCollectorSample}=await import("../lib/collector-telemetry.server");
-    const payload={device_id:deviceId,source_timestamp:timestamp,readings:verified};
-    try {
-      await storeCollectorSample(env,"olt","device:"+deviceId,await digestHex(JSON.stringify(payload)),payload);
-      await env.DB.batch(statements);
-      await invalidateOpticalSummary();
-      return respond({success:true,device_id:deviceId,accepted:verified.length,timestamp});
-    } catch { return respond({success:false,error:"Collector OLT storage unavailable"},503); }
-  }
-  if(!await canWriteD1Telemetry(env.DB))return respond({success:false,error:"D1 telemetry storage guard active"},503);
-  for (const r of verified) {
-    const meta = JSON.stringify({ origin: "snmp-readonly", pon_key: r.pon, distance_m: r.distance });
-    statements.push(env.DB.prepare(
-      "INSERT INTO olt_connector_samples(device_id,sample_type,item_key,status,rx_power_dbm,tx_power_dbm,source_timestamp,payload_json) " +
-      "SELECT ?,?,?,?,?,?,?,? WHERE NOT EXISTS (" +
-      "SELECT 1 FROM olt_connector_samples WHERE device_id=? AND sample_type=? AND item_key=? AND source_timestamp=?)"
-    ).bind(deviceId,r.type,r.key,r.status,r.rx,r.tx,timestamp,meta,deviceId,r.type,r.key,timestamp));
-  }
-  await env.DB.batch(statements);
-      await invalidateOpticalSummary();
-  return respond({ success: true, device_id: deviceId, accepted: verified.length, timestamp });
 }

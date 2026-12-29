@@ -4,10 +4,11 @@ const ts=require("typescript");
 const {DatabaseSync}=require("node:sqlite");
 
 function load(name){
- const source=fs.readFileSync("app/lib/"+name+".ts","utf8");
+ if(name.endsWith("?raw"))return {default:fs.readFileSync("app/lib/"+name.slice(0,-4),"utf8")};
+ const source=fs.readFileSync("app/lib/"+name.replace(/\.ts$/,"")+".ts","utf8");
  const code=ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText;
  const exports={};
- Function("exports","require",code)(exports,path=>path==="./auth.server"?{}:path==="./customer-connection.server"?{linkedCustomerRouter:async()=>({router_id:1,branch_id:1,pop_id:2})}:load(path.replace(/^\.\//,"")));
+ Function("exports","require",code)(exports,path=>path==="./auth.server"?{digestHex:require("./fixtures/cascade-route-fixture.cjs").auth.digestHex}:path==="./customer-connection.server"?{linkedCustomerRouter:async()=>({router_id:1,branch_id:1,pop_id:2})}:load(path.replace(/^\.\//,"")));
  return exports;
 }
 const sql=new DatabaseSync(":memory:");
@@ -22,6 +23,7 @@ const db={prepare:statement,batch:async statements=>{
  catch(error){sql.exec("ROLLBACK");console.error("Fixture transaction rolled back",error.message);throw error;}
 }};
 sql.exec(`
+CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT);
 CREATE TABLE staff(id INTEGER PRIMARY KEY);
 CREATE TABLE pops(id INTEGER PRIMARY KEY,branch_id,status,archived_at); INSERT INTO pops VALUES(2,1,'active',NULL),(7,NULL,'active',NULL);
 CREATE TABLE bw_resellers(id INTEGER PRIMARY KEY,status);

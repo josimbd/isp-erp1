@@ -1,5 +1,6 @@
 """Apply only the installed, reviewed migrations for the qualified Oracle release."""
 from contextlib import closing
+from collections import Counter
 from itertools import zip_longest
 import datetime
 import hashlib
@@ -30,7 +31,7 @@ origin = "https://github.com/jupiteronlinebd-oss/isp-erp.git"
 database = "12bd8dda-c561-44aa-ba1b-8786ff61e6ae"
 
 
-def check_revision(sha):
+def check_revision(sha, master=False):
     requested = Path("/var/lib/jupiter-oracle-publish/request").read_text().strip()
     if not re.fullmatch(r"[0-9a-f]{40}", sha) or requested != sha or (qa / "qualified").read_text().strip() != sha:
         raise ValueError("Expected the requested Oracle-qualified commit")
@@ -39,7 +40,7 @@ def check_revision(sha):
     if head != [sha, "refs/heads/main"]:
         raise ValueError("GitHub main moved")
     checkout = qa / "source"
-    for filename in planner.RELEASE:
+    for filename in (*planner.RELEASE, planner.SMS_COMPAT, *(planner.MASTER_ADDITIONS if master else ())):
         contents = subprocess.check_output(["git", "-c", "safe.directory=" + str(checkout), "-C", str(checkout),
                                             "cat-file", "blob", f"{sha}:migrations/{filename}"])
         if contents != (planner.MIGRATIONS / filename).read_bytes():
@@ -128,7 +129,28 @@ def verify_studio_records(original, migrated):
                 raise ValueError("Studio tenant data changed in rehearsal: " + table)
 
 
-def backup(db, state, credentials, sha, expected):
+def verify_original_rows(original, migrated):
+    def ident(name):
+        return '"' + name.replace('"', '""') + '"'
+
+    with closing(sqlite3.connect(original.resolve().as_uri() + "?mode=ro", uri=True)) as prior:
+        for (table,) in prior.execute("SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name"):
+            cols = [r[1] for r in prior.execute(f"PRAGMA table_xinfo({ident(table)})") if r[6] != 1]
+            projection = ", ".join(ident(c) for c in cols)
+            order = ", ".join(f"typeof({ident(c)}), {ident(c)} COLLATE BINARY" for c in cols)
+            query = f"SELECT {projection} FROM {ident(table)} ORDER BY {order}"
+            if table in ("d1_migrations", "permissions", "role_permissions"):
+                # Only the pinned release ledger and permission seeds may append.
+                before, after = Counter(prior.execute(query)), Counter(migrated.execute(query))
+                changed = bool(before - after)
+            else:
+                changed = any(a != b for a,b in zip_longest(prior.execute(query), migrated.execute(query)))
+            if changed:
+                raise ValueError("Existing records changed in migration rehearsal: " + table)
+
+
+def backup(db, state, credentials, sha, expected, master=False):
+    plan=planner.master_plan_statements if master else planner.plan_statements
     vault = load_module("collector_vault", scripts / "mikrotik/collector-vault.py")
     metadata = db.call("GET", "")
     if (metadata.get("uuid"), metadata.get("name")) != (database, "isp-erp-db"):
@@ -163,16 +185,18 @@ def backup(db, state, credentials, sha, expected):
         shutil.copyfile(original, rehearsal)
         with closing(sqlite3.connect(rehearsal)) as cx:
             cx.execute("PRAGMA foreign_keys=ON")
-            if planner.plan_statements(cx) != expected:
+            if plan(cx) != expected:
                 raise ValueError("Restored schema differs from the live plan")
             for _ in range(2):
                 with cx:
                     cx.execute("BEGIN")
-                    for stmt in planner.plan_statements(cx):
+                    for stmt in plan(cx):
                         cx.execute(stmt)
-            if planner.plan(cx) or cx.execute("PRAGMA integrity_check").fetchall() != [("ok",)] or cx.execute("PRAGMA foreign_key_check").fetchone():
+            if plan(cx) or cx.execute("PRAGMA integrity_check").fetchall() != [("ok",)] or cx.execute("PRAGMA foreign_key_check").fetchone():
                 raise ValueError("Migration rehearsal failed postflight")
             verify_studio_records(original, cx)
+            if master:
+                verify_original_rows(original, cx)
         receipt = {"release": sha, "database": database, "export_bookmark": bookmark, "sql_sha256": digest,
                    "ciphertext_sha256": vault.hash_file(encrypted), "restore": proof,
                    "plan_sha256": hashlib.sha256("\n".join(expected).encode()).hexdigest()}
@@ -184,9 +208,13 @@ def backup(db, state, credentials, sha, expected):
         return dest.name
 
 
-def migrate(db, state, credentials, sha):
-    check_revision(sha)
-    remaining = planner.plan_statements(db)
+def migrate(db, state, credentials, sha, master=False):
+    plan=planner.master_plan_statements if master else planner.plan_statements
+    if master:
+        check_revision(sha, master=True)
+    else:
+        check_revision(sha)
+    remaining = plan(db)
     pending = state / "submitting.json"
     if pending.exists():
         prior = json.loads(pending.read_text())
@@ -203,13 +231,16 @@ def migrate(db, state, credentials, sha):
         rejection = json.loads(denied.read_text())
         if rejection["credential"] == credential_id and time.time() < rejection["retry_after"]:
             raise ApiRejected("Previous D1 write was denied; backing off full exports for 24 hours")
-    snapshot = backup(db, state, credentials, sha, remaining)
-    if planner.plan_statements(db) != remaining:
+    snapshot = backup(db, state, credentials, sha, remaining, master=True) if master else backup(db, state, credentials, sha, remaining)
+    if plan(db) != remaining:
         raise ValueError("Live schema changed during backup")
     bookmark = db.call("GET", "/time_travel/bookmark")["bookmark"]
     if not isinstance(bookmark, str) or not bookmark.strip():
         raise ValueError("Missing pre-DDL Time Travel bookmark")
-    check_revision(sha)
+    if master:
+        check_revision(sha, master=True)
+    else:
+        check_revision(sha)
     intent = {"release": sha, "database": database, "snapshot": snapshot, "pre_ddl_bookmark": bookmark,
               "plan_sha256": hashlib.sha256("\n".join(remaining).encode()).hexdigest()}
     record(pending, intent)
@@ -219,7 +250,7 @@ def migrate(db, state, credentials, sha):
         record(denied, {"credential": credential_id, "retry_after": time.time() + 86400})
         pending.unlink()
         raise
-    if len(result) != len(remaining) or not all(row.get("success") for row in result) or planner.plan_statements(db):
+    if len(result) != len(remaining) or not all(row.get("success") for row in result) or plan(db):
         raise RuntimeError("D1 batch or postflight incomplete; publication held")
     record(state / "applied.json", intent)
     pending.unlink()
@@ -235,4 +266,4 @@ if __name__ == "__main__":
         raise ValueError("Unexpected production account")
     cfg = {"account": account, "database": database, "d1_token": (creds / "token").read_text().strip(),
            "max_sql_bytes": shutil.disk_usage(state).free // 4}
-    migrate(D1(cfg), state, creds, (qa / "qualified").read_text().strip())
+    migrate(D1(cfg), state, creds, (qa / "qualified").read_text().strip(), master=True)

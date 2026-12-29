@@ -1,0 +1,15 @@
+# Payment review reconciliation — #1005 (review only)
+
+Source: #1005, `fix/daily-collection-admin-self-approval-20261211`, 0b4765eb. The old migration weakened the self-review guard by accepting either entry or receipt ownership and replacing an unknown installed trigger. Do not cherry-pick it. The review API already uses an explicit daily-collection context, but that context is absent from the release migration bundle. The existing installed-shape fixture and legacy 0012 differ.
+
+## Recovered and hardened behavior
+
+- Ordinary pending cash collection review: active admin/super-admin may approve their own eligible receipt only when both entry and receiver match, via the explicit transaction context. Independent approval remains supported; self-rejection and provider/assigned-unmatched self-review remain denied.
+- Staff scope: the list, receipt, customer details, ordinary review transaction and manual settlement entry point now enforce the existing enterprise/branch/direct-POP membership mapping. A scoped administrator is not an installation-wide administrator. Scope changes between read and write abort the transaction. Existing protected gateway/settlement engine is unchanged; it still does not support direct-POP-only non-admin manual gateway settlement. That action remains unavailable, rather than bypassing the engine.
+- `scripts/fixtures/daily-collection-review-v2.sql` is a proposed SQL artifact, not an automatically applied migration. `scripts/daily-collection-guard-review.py` returns an exact predecessor-specific plan only on recognized shapes and an empty context. It preserves the known scoped guard, rejects unknown triggers and incomplete schemas, and never connects to a production database. The synthetic tests prove unchanged payment rows during rehearsal; they do not prove the actual installed schema.
+
+## Release gate and rollback
+
+No production DDL, migration manifest or deployment changes are included. Before enabling this guard for an installation, separately verify the actual schema/trigger fingerprints and empty context, review the exact proposed SQL, obtain explicit permission for those statements, and verify a recovery snapshot. Until then, installations lacking the context/guard must treat admin self-review as unavailable. Keep the existing trigger when the predecessor is unknown. Reverting the application commit restores the prior entrypoint behavior, but would also restore the scoped-admin vulnerability: prefer disabling the affected review permission until a corrected release is available. Any database rollback must restore only the exact reviewed predecessor, with no historical payment or invoice changes.
+
+Tests: real in-memory SQLite legacy and installed-shape rehearsals; ordinary approval API and manual settlement adapter with an inert synthetic writer; independent/mixed approval, self-rejection, direct POP, scope revocation, rollback, receipt and engine-result indexing. No customer data, external services, real payment or router command were used.

@@ -12,7 +12,7 @@ import {createHash} from "node:crypto";
 // These synthetic adapters intentionally replace only ERP authentication/policy/settlement.
 // Never contacts bKash, Cloudflare, D1 production, or existing ERP customer data.
 const stub={
- "auth.server":'export const getStaffSession=async()=>({staffId:1}); export const isSameOrigin=r=>r.headers.get("Origin")===new URL(r.url).origin;',
+ "auth.server":'export const getStaffSession=async()=>({staffId:1,role:"super_admin"}); export const isSameOrigin=r=>r.headers.get("Origin")===new URL(r.url).origin;',
  "client-auth.server":'export const getClientSession=async()=>null;',
  "payment-settings-access.server":'export const settingsTabAccess=async()=>({mfs:true});',
  "payment-tenant-policy.server":'export const paymentPortalTenant=()=>"test"; export const readPaymentPolicy=async()=>new Set(); export const permitsFeature=()=>false; export const permitsGateway=()=>false; export const permitsMerchantPortal=async()=>false;',
@@ -29,7 +29,7 @@ const {handleBkashV2Request,verifiedResult}=await import("../app/lib/bkash-v2.se
 const db=new DatabaseSync(":memory:");
 db.exec("PRAGMA foreign_keys=ON; CREATE TABLE customers(id INTEGER PRIMARY KEY,expire_date TEXT); INSERT INTO customers VALUES(1,'2030-01-01'); CREATE TABLE invoices(id INTEGER PRIMARY KEY,status TEXT); INSERT INTO invoices VALUES(1,'unpaid'); CREATE TABLE payments(id INTEGER PRIMARY KEY); CREATE TABLE payment_merchant_accounts(id INTEGER PRIMARY KEY);");
 const migration=readFileSync(new URL("../migrations/2026-12-20-bkash-tokenized-v2.sql",import.meta.url),"utf8");
-db.exec(migration);db.exec(migration);db.exec(readFileSync(new URL("../scripts/fixtures/2026-12-20-bkash-v2-test001-preview.sql",import.meta.url),"utf8"));db.exec(readFileSync(new URL("../migrations/2026-12-20-bkash-v2-credential-controls.sql",import.meta.url),"utf8"));
+db.exec(migration);db.exec(migration);db.exec("CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT,updated_at TEXT); CREATE TABLE IF NOT EXISTS erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,after_json)");db.exec(readFileSync(new URL("../scripts/fixtures/2026-12-20-bkash-v2-test001-preview.sql",import.meta.url),"utf8"));db.exec(readFileSync(new URL("../migrations/2026-12-20-bkash-v2-credential-controls.sql",import.meta.url),"utf8"));
 const DB={prepare(sql){return {bind(...args){return {async first(){return db.prepare(sql).get(...args)??null},async all(){return {results:db.prepare(sql).all(...args)}},async run(){return {meta:db.prepare(sql).run(...args)}}}}}},async batch(stmts){db.exec("BEGIN");try{const result=[];for(const stmt of stmts)result.push(await stmt.run());db.exec("COMMIT");return result;}catch(e){db.exec("ROLLBACK");throw e;}}};
 const e={DB,BKASH_V2_ENVIRONMENT:"sandbox",BKASH_V2_ENABLED:"true",BKASH_V2_BASE_URL:"https://sandbox.example.test/v2/",BKASH_V2_API_HOST:"sandbox.example.test",BKASH_V2_CHECKOUT_HOSTS:"checkout.sandbox.example.test",BKASH_V2_CALLBACK_ORIGIN:"https://erp.example.test",BKASH_V2_APP_KEY:"mock-app-key",BKASH_V2_APP_SECRET:"mock-secret",BKASH_V2_USERNAME:"mock-user",BKASH_V2_PASSWORD:"mock-password",BKASH_V2_TOKEN_ENCRYPTION_KEY:"a".repeat(64),BKASH_V2_AUTH_STYLE:"raw",BKASH_V2_EVIDENCE:"true"};
 let calls={grant:0,refresh:0,create:0,execute:0,query:0,search:0,refund:0,status:0},payment,refundRows=[];

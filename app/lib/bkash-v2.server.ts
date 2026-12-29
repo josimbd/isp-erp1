@@ -1,6 +1,9 @@
-import {suiteChannelAllowed,suiteSettings} from "./payments-suite-policy.server";
+import {parseValidity} from "./payment-validity.ts";
+import {updateMerchantValidity,type ValidityMerchant} from "./payment-merchant-validity.server.ts";
+import {checkoutKey,reservation,mayReserve} from "./bkash-v2-live-uat.server.ts";
+import {suiteChannelAllowed} from "./payments-suite-policy.server";
 import {controlTest,testInvoices,requireTest,TEST_SOURCE,type TestEnv} from "./bkash-v2-erp-test-policy.server";
-import {activeMode,profileEnv,saveCredentials,readCredentials,setMode,configuredProfiles,saveV2Preference,pendingOrders,liveEndpoint,saveLiveEndpoint,type VaultEnv} from "./bkash-v2-vault.server";
+import {activeMode,profileEnv,saveCredentials,saveCredentialsFromForm,saveV2Validity,readCredentials,setMode,configuredProfiles,saveV2Preference,pendingOrders,liveEndpoint,saveLiveEndpoint,type VaultEnv} from "./bkash-v2-vault.server";
 import {stageScope,STAGE_TENANT,type Stage,type StageEnv} from "./bkash-v2-stage-policy.server";
 import {getStaffSession,isSameOrigin} from "./auth.server";
 import {getClientSession} from "./client-auth.server";
@@ -33,6 +36,8 @@ export async function checkV2Connection(e:V2Env,environment?:string,merchantId?:
 // identity as the global V2 profile, not simply another merchant with a valid token.
 async function matchingLiveMerchant(e:V2Env,id:number,allowDraft=false){
  const row=await one<import("./payment-merchant-vault.server").MerchantEnvelope & {id:number;status:string;activation_at_ms:number|null;expiry_at_ms:number|null}>(e,"SELECT id,provider,account_name,branch_id,pop_id,environment,status,activation_at_ms,expiry_at_ms,encrypted_credentials,encryption_iv FROM payment_merchant_accounts WHERE id=? AND provider=? AND environment='live' AND status IN('draft','verified') AND (activation_at_ms<=? OR (?=1 AND status='draft' AND activation_at_ms IS NULL)) AND (expiry_at_ms IS NULL OR expiry_at_ms>?)",id,V2_PROVIDER,clock(),allowDraft?1:0,clock());
+ const tenant=paymentPortalTenant(e);
+ if(!tenant||await one(e,"SELECT 1 FROM payment_gateway_extended_scopes WHERE merchant_account_id=? AND tenant_id<>?",id,tenant))throw new V2Error("MERCHANT_SCOPE_DENIED",403);
  if(!row||(!allowDraft&&row.status!=="verified"))throw new V2Error("VERIFIED_V2_MERCHANT_REQUIRED",403);
  const key=(e as V2Env & {PAYMENT_CREDENTIAL_ENCRYPTION_KEY?:string}).PAYMENT_CREDENTIAL_ENCRYPTION_KEY;
  if(!key)throw new V2Error("MERCHANT_CREDENTIAL_VAULT_REQUIRED",503);
@@ -58,7 +63,7 @@ async function liveMerchant(e:V2Env,t:string,s:Settings,customerId:number,invoic
  return id;
 }
 async function create(e:V2Env,r:Request,t:string,body:Record<string,unknown>){
- const {c,s}=await enabled(e,t);let customerId:number|null=null,invoiceId:number|null=null,merchantId:number|null=null,sandboxInvoice:string|null=null,amount:number;
+ const {c,s}=await enabled(e,t);let clientCode:string|undefined,customerId:number|null=null,invoiceId:number|null=null,merchantId:number|null=null,sandboxInvoice:string|null=null,amount:number;
  if(c.mode==="sandbox"){
   const actor=await admin(e,r);
   if(body.erpTest===true){
@@ -77,25 +82,32 @@ async function create(e:V2Env,r:Request,t:string,body:Record<string,unknown>){
  }else{
   const client=await getClientSession(e,r,{touch:false,throwOnError:true});if(!client||body.customerCode!==client.clientCode)throw new V2Error("CLIENT_REQUIRED",403);
   customerId=client.customerId;invoiceId=positive(body.invoiceId);
+  clientCode=client.clientCode;
   if(!await suiteChannelAllowed(e,customerId,"checkout"))throw new V2Error("CHECKOUT_SCOPE_DISABLED",403);
   merchantId=await liveMerchant(e,t,s,customerId,invoiceId);
   const due=await one<{due:number}>(e,"SELECT ROUND((i.amount-COALESCE((SELECT SUM(p.amount+COALESCE(p.discount_amount,0)) FROM payments p WHERE p.invoice_id=i.id AND p.payment_status='completed'),0))*100) AS due FROM invoices i JOIN customers c ON c.id=i.customer_id WHERE i.id=? AND i.customer_id=? AND i.archived_at IS NULL AND c.archived_at IS NULL AND i.status IN ('unpaid','partial','overdue') AND NOT EXISTS(SELECT 1 FROM payments p WHERE p.invoice_id=i.id AND p.payment_status='pending')",invoiceId,customerId);
   if(!due||!Number.isSafeInteger(due.due)||due.due<=0)throw new V2Error("INVOICE_NOT_PAYABLE",409);amount=due.due;
-  const controls=await suiteSettings(e),requested=minor(body.amount);
-  if(controls?.partial_enabled&&requested!==amount){if(!Number.isSafeInteger(requested)||requested<controls.min_minor||requested>controls.max_minor||requested>amount)throw new V2Error("PARTIAL_AMOUNT_OUTSIDE_LIMITS",409);amount=requested;}
+  // Charge only the full current balance, calculated by the server.
  }
  if(minor(body.amount)!==amount)throw new V2Error("INVOICE_AMOUNT_MISMATCH",409);
- return launchCheckout(e,t,{customerId,invoiceId,merchantId,sandboxInvoice,amount});
+ return launchCheckout(e,t,{customerId,invoiceId,merchantId,sandboxInvoice,amount,clientCode});
 }
-export async function launchCheckout(e:V2Env,t:string,input:{customerId:number|null;invoiceId:number|null;merchantId:number|null;sandboxInvoice:string|null;amount:number},stageOrder?:{stage:Stage;invoiceId:number},erpOrder?:{customerId:number;invoiceId:number}){
+export async function launchCheckout(e:V2Env,t:string,input:{clientCode?:string;customerId:number|null;invoiceId:number|null;merchantId:number|null;sandboxInvoice:string|null;amount:number},stageOrder?:{stage:Stage;invoiceId:number},erpOrder?:{customerId:number;invoiceId:number}){
  const c=cfg(e),{customerId,invoiceId,merchantId,sandboxInvoice,amount}=input;
  if(stageOrder){
   const checked=await stageScope(e as StageEnv);
   if(c.mode!=="sandbox"||t!==STAGE_TENANT||checked.stage_id!==stageOrder.stage.stage_id||!checked.enabled||customerId!==null||invoiceId!==null||merchantId!==null)throw new V2Error("PREVIEW_ONLY",403);
  }else if(t===STAGE_TENANT)throw new V2Error("PREVIEW_ONLY",403);
  if(erpOrder){if(stageOrder||c.mode!=="sandbox"||sandboxInvoice!=="ERP-"+erpOrder.invoiceId)throw new V2Error("ERP_SANDBOX_ONLY",403);await requireTest(e as TestEnv,t);}
+ const guard=c.mode==="live"&&customerId&&merchantId&&invoiceId&&input.clientCode
+  ?reservation(t,merchantId,customerId,input.clientCode,invoiceId,amount):null;
+ if(c.mode==="live"&&(!guard||!await mayReserve(e,guard)))throw new V2Error("CHECKOUT_UNAVAILABLE_OR_BALANCE_CHANGED",409);
  const existing=await one<Tx>(e,"SELECT * FROM bkash_v2_transactions WHERE tenant_id=? AND environment=? AND ((?='sandbox' AND sandbox_invoice=?) OR (?='live' AND invoice_id=? AND customer_id=?)) AND status<>'retryable' AND (environment<>'live' OR status<>'settled')",t,c.mode,c.mode,sandboxInvoice,c.mode,invoiceId,customerId);
- if(existing)return {...display(existing),checkoutUrl:existing.status==="initiated"?existing.checkout_url:null};
+ if(existing){
+  if(guard&&(existing.amount_minor!==amount||existing.merchant_account_id!==merchantId||!await mayReserve(e,guard)))
+   throw new V2Error("CHECK_EXISTING_PAYMENT",409);
+  return {...display(existing),checkoutUrl:existing.status==="initiated"?existing.checkout_url:null};
+ }
  const id=orderId(),nonce=randomKey(),payer=orderId(),now=clock();
  const insert=e.DB.prepare("INSERT INTO bkash_v2_transactions(merchant_invoice_number,tenant_id,environment,merchant_account_id,customer_id,invoice_id,sandbox_invoice,payer_reference,amount_minor,callback_key,status,created_at_ms,updated_at_ms) VALUES(?,?,?,?,?,?,?,?,?,?,'creating',?,?)").bind(id,t,c.mode,merchantId,customerId,invoiceId,sandboxInvoice,payer,amount,nonce,now,now);
  if(stageOrder){
@@ -109,8 +121,9 @@ export async function launchCheckout(e:V2Env,t:string,input:{customerId:number|n
  }else if(c.mode==="live"){
   // Nagad and bKash must never reserve the same live invoice concurrently.
   // The existing NOT NULL order ID constraint rolls the whole batch back.
-  try{await e.DB.batch([insert,e.DB.prepare("INSERT INTO payment_checkout_attempts(internal_order_id,merchant_account_id,gateway,customer_id,invoice_id,amount_minor,currency,environment,status) VALUES(CASE WHEN EXISTS(SELECT 1 FROM payment_checkout_attempts WHERE gateway='nagad' AND environment='live' AND invoice_id=? AND status IN('draft','pending','initiated','verified','review')) THEN NULL ELSE ? END,?,'bkash',?,?,?,'BDT','live','draft')").bind(invoiceId,id,merchantId,customerId,invoiceId,amount)]);}
-  catch(err){if(await one(e,"SELECT 1 FROM payment_checkout_attempts WHERE gateway='nagad' AND environment='live' AND invoice_id=? AND status IN('draft','pending','initiated','verified','review')",invoiceId))throw new V2Error("NAGAD_PAYMENT_ALREADY_PENDING",409);throw err;}
+   if(!guard)throw new V2Error("CHECKOUT_UNAVAILABLE",409);
+  try{await e.DB.batch([insert,e.DB.prepare("INSERT INTO payment_checkout_attempts(internal_order_id,merchant_account_id,gateway,customer_id,invoice_id,amount_minor,currency,environment,status) VALUES(CASE WHEN NOT ("+guard.condition+") OR EXISTS(SELECT 1 FROM payment_checkout_attempts WHERE gateway='nagad' AND environment='live' AND invoice_id=? AND status IN('draft','pending','initiated','verified','review')) THEN NULL ELSE ? END,?,'bkash',?,?,?,'BDT','live','draft')").bind(...guard.bindings,invoiceId,id,merchantId,customerId,invoiceId,amount)]);}
+  catch(err){if(!await mayReserve(e,guard))throw new V2Error("CHECKOUT_UNAVAILABLE_OR_BALANCE_CHANGED",409);if(await one(e,"SELECT 1 FROM payment_checkout_attempts WHERE gateway='nagad' AND environment='live' AND invoice_id=? AND status IN('draft','pending','initiated','verified','review')",invoiceId))throw new V2Error("NAGAD_PAYMENT_ALREADY_PENDING",409);throw err;}
  }else await insert.run();
  const p=await find(e,t,c.mode,id),callbackURL=c.origin+"/api/payments/bkash-v2/callback/"+nonce;
  try{
@@ -320,9 +333,12 @@ export async function handleBkashV2Request(e:V2Env,r:Request){
   if(r.method!=="POST"||!isSameOrigin(r))throw new V2Error("SAME_ORIGIN_POST_REQUIRED",403);
   const raw=await r.text();if(raw.length>8192)throw new V2Error("REQUEST_TOO_LARGE",413);
   const b=JSON.parse(raw) as Record<string,unknown>;if(!b||typeof b!=="object"||Array.isArray(b))throw new V2Error("INVALID_JSON");
+  const switchRevision=op==="settings"&&b.enabled===true?await one<{updated_at_ms:number}>(base,"SELECT updated_at_ms FROM bkash_v2_mode_control WHERE tenant_id=?",t):null;
   const mode=await activeMode(base,t);
   if(op==="create")return json(await create(await profileEnv(base,t,mode),r,t,b));
   const s=await admin(base,r);
+  // Retired UAT requests cannot grant access or change the active Master.
+  if(op==="uat-control")throw new V2Error("USE_PAYMENT_MASTER",410);
   if(op==="erp-test-control"){
    if(s.role!=="admin"&&s.role!=="super_admin")throw new V2Error("OWNER_REQUIRED",403);
    return json(await controlTest({...base,BKASH_V2_ENVIRONMENT:mode} as TestEnv,t,s.staffId,b.enabled===true,b.confirmation));
@@ -336,8 +352,8 @@ export async function handleBkashV2Request(e:V2Env,r:Request){
    const policy=await readPaymentPolicy(base);if(!permitsGateway(policy,V2_PROVIDER)||b.environment==="live"&&!permitsFeature(policy,"live_mode"))throw new V2Error("PAYMENT_POLICY_DENIED",403);
    const control=await one<{enabled:number}>(base,"SELECT enabled FROM bkash_v2_mode_control WHERE tenant_id=?",t);
    const old=await setting(base,t,mode);
-   if((control?.enabled??old?.enabled??0)===1)throw new V2Error("TURN_MASTER_OFF_BEFORE_CREDENTIAL_CHANGE",409);
-   try{return json(await saveCredentials(base,t,b.environment,b,s.staffId));}
+   if(mode===b.environment&&(control?.enabled??old?.enabled??0)===1&&b.formPause!==true)throw new V2Error("TURN_MASTER_OFF_BEFORE_CREDENTIAL_CHANGE",409);
+   try{return json(b.formPause===true?await saveCredentialsFromForm(base,t,b.environment,b,s.staffId):await saveCredentials(base,t,b.environment,b,s.staffId));}
    catch(x){
     const code=x instanceof V2Error?x.code:"CREDENTIAL_VAULT_SAVE_FAILED";
     await run(base,"INSERT INTO erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,after_json) VALUES(?,'payments.bkash_v2.credentials_save_failed','payments','bkash_v2_profile',?,?)",s.staffId,t+":"+b.environment,JSON.stringify({code})).catch(()=>{});
@@ -379,9 +395,22 @@ export async function handleBkashV2Request(e:V2Env,r:Request){
    const policy=await readPaymentPolicy(base);if(!permitsGateway(policy,V2_PROVIDER)||b.environment==="live"&&!permitsFeature(policy,"live_mode"))throw new V2Error("PAYMENT_POLICY_DENIED",403);
    return json(await setMode(base,t,b.environment));
   }
+  if(op==="merchant-validity"){
+   const policy=await readPaymentPolicy(base),id=positive(b.merchantAccountId),validity=parseValidity(b.activationDate,b.expiryDate);
+   if(!validity)throw new V2Error("INVALID_MERCHANT_VALIDITY_DATES",400);
+   const row=await one<ValidityMerchant>(base,"SELECT id,provider,environment,branch_id,pop_id,status,activation_at_ms,expiry_at_ms FROM payment_merchant_accounts WHERE id=? AND environment='live' AND provider IN('BKASH_TOKENIZED_CHECKOUT','bkash')",id);
+   if(!row||!permitsGateway(policy,row.provider)||!permitsFeature(policy,"configure_credentials")||!permitsFeature(policy,"live_mode"))throw new V2Error("PAYMENT_POLICY_DENIED",403);
+   if(!await updateMerchantValidity(base.DB,t,row,validity,s.staffId))throw new V2Error("MERCHANT_VALIDITY_CHANGE_BLOCKED_OR_CHANGED",409);
+   return json({success:true,...validity});
+  }
+  if(op==="profile-validity"){
+   const policy=await readPaymentPolicy(base);
+   if((b.environment!=="sandbox"&&b.environment!=="live")||!permitsGateway(policy,V2_PROVIDER)||!permitsFeature(policy,"configure_credentials")||b.environment==="live"&&!permitsFeature(policy,"live_mode"))throw new V2Error("PAYMENT_POLICY_DENIED",403);
+   return json(await saveV2Validity(base,t,b.environment,b.activationDate,b.expiryDate,s.staffId));
+  }
   if(op==="production-endpoint"){
    const policy=await readPaymentPolicy(base);if(!permitsGateway(policy,V2_PROVIDER)||!permitsFeature(policy,"live_mode")||!permitsFeature(policy,"configure_credentials"))throw new V2Error("PAYMENT_POLICY_DENIED",403);
-   return json(await saveLiveEndpoint(base,t,b.baseUrl,s.staffId));
+   return json(await saveLiveEndpoint(base,t,b.baseUrl,s.staffId,b.formPause===true));
   }
   if(op==="connection"){
    const target=b.environment==="sandbox"||b.environment==="live"?b.environment:mode;
@@ -401,9 +430,6 @@ export async function handleBkashV2Request(e:V2Env,r:Request){
   if(op==="verify-live-merchant"){
    const policy=await readPaymentPolicy(base);
    if(!permitsGateway(policy,V2_PROVIDER)||!permitsFeature(policy,"live_mode")||!permitsFeature(policy,"configure_credentials"))throw new V2Error("PAYMENT_POLICY_DENIED",403);
-   const control=await one<{enabled:number}>(base,"SELECT enabled FROM bkash_v2_mode_control WHERE tenant_id=?",t);
-   const liveSettings=await setting(base,t,"live");
-   if((control?.enabled??liveSettings?.enabled??0)===1||await pendingOrders(base,t))throw new V2Error("TURN_MASTER_OFF_AND_RESOLVE_PENDING_PAYMENTS",409);
    const profile=await profileEnv(base,t,"live"),id=positive(b.merchantAccountId);
    const row=await matchingLiveMerchant(profile,id,true);
    const observation:{source:"provider"|"cached"}={source:"cached"};await getV2Token(profile,t,v=>{observation.source=v;});
@@ -419,32 +445,55 @@ export async function handleBkashV2Request(e:V2Env,r:Request){
    }else await run(base,"INSERT INTO erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,after_json) VALUES(?,'payments.bkash_v2.merchant_verified','payments','merchant_account',?,?)",s.staffId,String(id),auditJson);
    return json({success:true,merchantAccountId:id,status:"verified",source:observation.source,message:"Matching merchant connection verified; payment remains disabled"});
   }
-  if(op==="settings"&&b.enabled!==true){
+  if(op==="settings"&&typeof b.enabled!=="boolean")throw new V2Error("INVALID_SWITCH",400);
+  if(op==="settings"&&b.enabled===false){
    // OFF blocks new orders only; previously authorized receipts still settle.
-   await run(base,"INSERT INTO bkash_v2_mode_control(tenant_id,environment,enabled,updated_at_ms) VALUES(?,?,0,?) ON CONFLICT(tenant_id) DO UPDATE SET enabled=0,updated_at_ms=excluded.updated_at_ms",t,mode,clock());
+   await base.DB.batch([
+    base.DB.prepare("INSERT INTO bkash_v2_mode_control(tenant_id,environment,enabled,updated_at_ms) VALUES(?,?,0,?) ON CONFLICT(tenant_id) DO UPDATE SET enabled=0,updated_at_ms=excluded.updated_at_ms").bind(t,mode,clock()),
+    base.DB.prepare("DELETE FROM settings WHERE key=?").bind(checkoutKey(t)),
+    base.DB.prepare("INSERT INTO erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,after_json) VALUES(?,'payments.bkash_v2.master','payments','gateway',?,?)").bind(s.staffId,t,JSON.stringify({environment:mode,enabled:false}))
+   ]);
    return json({environment:mode,enabled:false});
   }
   if(op==="sandbox-evidence-export"){
    const historyEnv={...base,BKASH_V2_ENVIRONMENT:mode};
    return json(await s3Evidence(historyEnv,t,await s3Order(historyEnv,t,b.merchantInvoiceNumber,true)));
   }
-  e=await profileEnv(base,t,mode);const c=cfg(e);
+  // Inspection follows the selected profile even with Master OFF. A query
+  // always resolves the original order inside that tenant and environment.
+  const inspect=op==="history"||op==="query"||op==="search";
+  const target=inspect&&(b.environment==="sandbox"||b.environment==="live")?b.environment:mode;
+  if(op==="history")return json(await all(base,"SELECT merchant_invoice_number,environment,invoice_id,sandbox_invoice,amount_minor,payment_id,trx_id,status,external_code,error_message_en,created_at_ms FROM bkash_v2_transactions WHERE tenant_id=? AND environment=? ORDER BY created_at_ms DESC LIMIT 100",t,target));
+  e=await profileEnv(base,t,target);const c=cfg(e);
   if(op==="settings"){
    const enable=b.enabled===true;
-   if(enable)cfg(e);
+   if(b.environment!==undefined&&b.environment!==mode)throw new V2Error("ENVIRONMENT_CHANGED",409);
    let merchantId:number|null=null,auto=0;
    if(c.mode==="live"&&enable){
-    if(b.confirmation!=="APPROVE V2 LIVE")throw new V2Error("CONFIRM_PRODUCTION_ENABLE",400);
+    if(b.environment!=="live")throw new V2Error("CONFIRM_PRODUCTION_ENABLE",400);
     merchantId=positive(b.merchantAccountId??e.BKASH_V2_MERCHANT_ACCOUNT_ID);
     const previousMerchant=(await setting(e,t,"live"))?.merchant_account_id;
-    if(previousMerchant&&previousMerchant!==merchantId&&await pendingOrders(e,t))throw new V2Error("PENDING_PAYMENT_MERCHANT_CHANGE_BLOCKED",409);
+    if(previousMerchant&&previousMerchant!==merchantId&&await pendingOrders(e,t,"live"))throw new V2Error("PENDING_PAYMENT_MERCHANT_CHANGE_BLOCKED",409);
     const policy=await readPaymentPolicy(e);
     if(!permitsFeature(policy,"live_mode")||!permitsFeature(policy,"auto_settlement_renewal")||!permitsGateway(policy,V2_PROVIDER))throw new V2Error("PAYMENT_POLICY_DENIED",403);
     await matchingLiveMerchant(e,merchantId);
     await getV2Token(e,t);auto=1;
    }
-   await run(e,"INSERT INTO bkash_v2_settings(tenant_id,environment,enabled,auto_settle,merchant_account_id,updated_by,updated_at_ms) VALUES(?,?,?,?,?,?,?) ON CONFLICT(tenant_id,environment) DO UPDATE SET enabled=excluded.enabled,auto_settle=excluded.auto_settle,merchant_account_id=excluded.merchant_account_id,updated_by=excluded.updated_by,updated_at_ms=excluded.updated_at_ms",t,c.mode,enable?1:0,auto,merchantId,s.staffId,clock());
-   await run(e,"INSERT INTO bkash_v2_mode_control(tenant_id,environment,enabled,updated_at_ms) VALUES(?,?,1,?) ON CONFLICT(tenant_id) DO UPDATE SET enabled=1,environment=excluded.environment,updated_at_ms=excluded.updated_at_ms",t,c.mode,clock());
+   const now=clock();
+   // An asynchronous provider test must not restore a switch another admin turned off.
+   const revision=e.BKASH_V2_CREDENTIAL_UPDATED_AT_MS??null;
+   // Consent to customer checkout comes from this explicit switch, never
+   // from the prior test allowlist. Persist switch and audit atomically.
+   await e.DB.batch([
+    e.DB.prepare(`INSERT INTO bkash_v2_settings(tenant_id,environment,enabled,auto_settle,merchant_account_id,updated_by,updated_at_ms)
+      VALUES(CASE WHEN (SELECT updated_at_ms FROM bkash_v2_mode_control WHERE tenant_id=?) IS ?
+        AND (SELECT updated_at_ms FROM bkash_v2_credential_vault WHERE tenant_id=? AND environment=?) IS ?
+        THEN ? ELSE NULL END,?,1,?,?,?,?) ON CONFLICT(tenant_id,environment) DO UPDATE SET enabled=1,auto_settle=excluded.auto_settle,merchant_account_id=excluded.merchant_account_id,updated_by=excluded.updated_by,updated_at_ms=excluded.updated_at_ms`).bind(t,switchRevision?.updated_at_ms??null,t,c.mode,revision,t,c.mode,auto,merchantId,s.staffId,now),
+    e.DB.prepare("INSERT INTO bkash_v2_mode_control(tenant_id,environment,enabled,updated_at_ms) VALUES(?,?,1,?) ON CONFLICT(tenant_id) DO UPDATE SET enabled=1,updated_at_ms=excluded.updated_at_ms WHERE bkash_v2_mode_control.environment=excluded.environment").bind(t,c.mode,now),
+    e.DB.prepare("INSERT INTO settings(key,value,updated_at) VALUES(?,?,datetime('now')) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at").bind(checkoutKey(t),String(merchantId??"off")),
+    e.DB.prepare("INSERT INTO erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,after_json) VALUES(?,'payments.bkash_v2.master','payments','gateway',?,?)").bind(s.staffId,t,JSON.stringify({enabled:true,environment:c.mode,merchantId}))
+   ]);
+   if(await activeMode(base,t)!==mode)throw new V2Error("ENVIRONMENT_CHANGED",409);
    return json({enabled:enable,environment:c.mode});
   }
   if(op==="sandbox-evidence-start"){
@@ -464,7 +513,6 @@ export async function handleBkashV2Request(e:V2Env,r:Request){
    await run(e,"INSERT INTO bkash_v2_sandbox_invoices(tenant_id,invoice_number,customer_code,amount_minor) VALUES(?,?,?,?)",t,id,code,amount);
    return json({invoiceId:id,customerCode:code,amount:money(amount)});
   }
-  if(op==="history")return json(await all(e,"SELECT merchant_invoice_number,environment,invoice_id,sandbox_invoice,amount_minor,payment_id,trx_id,status,external_code,error_message_en,created_at_ms FROM bkash_v2_transactions WHERE tenant_id=? AND environment=? ORDER BY created_at_ms DESC LIMIT 100",t,c.mode));
   if(op==="logs"){
    if(c.mode!=="sandbox")throw new V2Error("SANDBOX_ONLY",403);
    return json(await all(e,"SELECT operation,request_json,response_json,http_status,duration_ms,created_at_ms FROM bkash_v2_api_logs WHERE tenant_id=? ORDER BY id DESC LIMIT 100",t));
@@ -488,7 +536,16 @@ export async function handleBkashV2Request(e:V2Env,r:Request){
 }
 export async function recoverBkashV2(e:V2Env){
  if(e.BKASH_V2_ENABLED!=="true")return;
- const t=tenant(e);e=await profileEnv(e as VaultEnv,t,await activeMode(e as VaultEnv,t));const c=cfg(e);
+ const t=tenant(e);
+ // Active mode only selects new orders. Recovery keeps each original profile.
+ const profiles=await all<{environment:Mode}>(e,"SELECT DISTINCT environment FROM bkash_v2_transactions WHERE tenant_id=? AND (status IN ('executing','query_pending','verified') OR EXISTS(SELECT 1 FROM bkash_v2_refunds r WHERE r.merchant_invoice_number=bkash_v2_transactions.merchant_invoice_number AND r.status IN ('sending','unknown')))",t);
+ for(const row of profiles){
+  try{await recoverProfile(await profileEnv(e as VaultEnv,t,row.environment),t);}
+  catch{console.warn("Payment recovery unavailable for "+row.environment);}
+ }
+}
+async function recoverProfile(e:V2Env,t:string){
+ const c=cfg(e);
  // Bound each cron invocation. Never re-execute or re-refund; only query/status.
  const rows=await all<Tx>(e,"SELECT * FROM bkash_v2_transactions WHERE tenant_id=? AND environment=? AND status IN ('executing','query_pending','verified') AND updated_at_ms<? ORDER BY updated_at_ms LIMIT 1",t,c.mode,clock()-120000);
  for(const p of rows){

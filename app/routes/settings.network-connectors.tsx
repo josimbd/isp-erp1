@@ -12,10 +12,11 @@ async function administrator(env:SupportEnv,request:Request) {
 }
 export async function loader({context,request}:LoaderFunctionArgs){
   const env=context.cloudflare.env as SupportEnv;
-  await administrator(env,request);
+  const actor=await administrator(env,request);
   const config=await assistantConfig(env.DB,await supportTenant(env));
+  const opticalAvailable=await import("../lib/optical/optical-identity.server").then(m=>m.opticalScopeForActor(env,actor,"configure")).then(()=>true).catch(()=>false);
   const technicians=await env.DB.prepare("SELECT id,name FROM staff WHERE is_active=1 AND lower(role)='technician' ORDER BY name,id").all<{id:number;name:string}>();
-  return {config,technicians:technicians.results,bindings:{acs:!!env.GENIEACS_WIFI,cpe:!!env.ONU_CPE_WIFI}};
+  return {config,opticalAvailable,technicians:technicians.results,bindings:{acs:!!env.GENIEACS_WIFI,cpe:!!env.ONU_CPE_WIFI}};
 }
 export async function action({context,request}:ActionFunctionArgs){
   const env=context.cloudflare.env as SupportEnv;
@@ -38,10 +39,10 @@ export async function action({context,request}:ActionFunctionArgs){
   return {saved:true};
 }
 export default function NetworkConnectors(){
-  const {config:c,technicians,bindings}=useLoaderData<typeof loader>(),saved=useActionData<typeof action>();
+  const {config:c,technicians,bindings,opticalAvailable}=useLoaderData<typeof loader>(),saved=useActionData<typeof action>();
   const {language}=useUiLanguage(),bn=language==="bn";
   return <main className="support-workspace"><nav aria-label="Settings"><Link to="/settings">Settings</Link> / <Link to="/settings/network-connectors" aria-current="page">Network &amp; Connectors</Link></nav>
-    <h1>Network &amp; Connectors</h1><Form method="post"><fieldset><legend>WiFi Password Change</legend>
+    <h1>Network &amp; Connectors</h1>{opticalAvailable&&<div className="master-settings-shortcuts"><Link to="/settings/optical-distribution">{bn?"অপটিক্যাল সেটিংস":"Optical Distribution Settings"}</Link></div>}<Form method="post"><fieldset><legend>WiFi Password Change</legend>
       <p>{bn?"প্রথমে GenieACS, তারপর ONU/CPE। কোনোটিতে সহায়তা না পেলে রাউটার গাইড ও টেকনিশিয়ানের টিকিট চালু থাকে।":"Try GenieACS, then ONU/CPE. Unsupported or unconfigured devices use the router guide and technician ticket."}</p>
       <label><input type="checkbox" name="acs" disabled={!bindings.acs} defaultChecked={!!c.acs_enabled&&bindings.acs}/> ACS / TR-069 (GenieACS) {bindings.acs?"":"· "+(bn?"সংযোগ স্থাপন করা হয়নি":"Adapter unconfigured")}</label>
       <label><input type="checkbox" name="cpe" disabled={!bindings.cpe} defaultChecked={!!c.cpe_enabled&&bindings.cpe}/> ONU / CPE Management API {bindings.cpe?"":"· "+(bn?"সংযোগ স্থাপন করা হয়নি":"Adapter unconfigured")}</label>

@@ -1,3 +1,4 @@
+import {managedPatch,ownedComment,customerMarker} from "./managed-pppoe-comment.server";
 import {orderedPaths,validPolicy,type SyncPolicy} from "./mikrotik-workspace";
 import {routerMaintenance} from "./router-maintenance.server";
 import { decryptRouterPassword, routerEndpointHostValid, routerEndpointCredentialScope } from "./mikrotik-credentials.server";
@@ -102,6 +103,7 @@ function restMutation(path:string,method:string,body?:Record<string,string>){
   if(!attrs.every(([,value])=>typeof value==="string"&&value.length<=512&&!/[\u0000-\u001f\u007f]/.test(value)))throw Error("Unsupported router operation.");
   const pieces=path.split("/");let record:string;try{record=decodeURIComponent(pieces.at(-1)??"")}catch{throw Error("Unsupported router operation.");}
   const base=pieces.slice(0,-1).join("/"),id=/^\*[0-9a-f]+$/i.test(record);
+  if(id&&method==="PATCH"&&base==="/ppp/secret"&&managedPatch(body))return;
   if(id&&method==="DELETE"&&["/ppp/secret","/ip/hotspot/user","/ppp/active"].includes(base)&&attrs.length===0)return;
   if(id&&method==="PATCH"&&["/ppp/secret","/ip/hotspot/user"].includes(base)&&attrs.length===1&&["true","false"].includes(body?.disabled??""))return;
   if(path==="/ppp/secret"&&method==="PUT"&&body?.service==="pppoe"&&body.name&&body.name.length<=255&&body.password&&body.profile&&body.profile.length<=128&&
@@ -306,8 +308,8 @@ export async function probeModes(env:CascadeEnv,router:Router,rows:RouteMode[],e
 }
 class AccountConflict extends Error {}
 type Subject={customerId:number;username:string;enabled:boolean;create:boolean;provisionMissing?:boolean;profile?:string; ciphertext?:string|null};
-async function applyPppoe(call:Rest,subject:Subject,env:CascadeEnv) {
-  const marker="JupiterBD ERP customer "+subject.customerId;
+async function applyPppoe(call:Rest,subject:Subject,env:CascadeEnv,tenant:string,routerId:number) {
+  const marker=customerMarker(subject.customerId);
   const fields="?.proplist=.id,name,service,disabled,profile,comment&name="+encodeURIComponent(subject.username);
   const list=()=>call("/ppp/secret"+fields);
   const initial=await list();
@@ -316,7 +318,7 @@ async function applyPppoe(call:Rest,subject:Subject,env:CascadeEnv) {
   let createdProfile:string|undefined;
   if(existing){
     if(existing.name!==subject.username || !["pppoe","any"].includes(existing.service) || !/^\*[0-9a-f]+$/i.test(existing[".id"]))throw new AccountConflict("Invalid secret");
-    if(subject.create && (existing.profile!==requestedProfile || existing.comment!==marker))throw new AccountConflict("Existing account does not match the provisioning request");
+    if(subject.create && (existing.profile!==requestedProfile || !await ownedComment(env,{tenant,routerId,customerId:subject.customerId,username:subject.username},existing.comment)))throw new AccountConflict("Existing account does not match the provisioning request");
     if(String(existing.disabled)!==disabled)await call("/ppp/secret/"+encodeURIComponent(existing[".id"]),"PATCH",{disabled});
   } else {
     if((!subject.create&&!subject.provisionMissing)||!subject.ciphertext)throw Error("Missing provisioning data");
@@ -366,7 +368,7 @@ export type PppoeDispatchFailure={transport:string;message:string;mutationStarte
 export async function dispatchPppoe(env:CascadeEnv,router:Router,rows:RouteMode[],subject:Subject,queue:()=>Promise<boolean>,policy?:SyncPolicy,options:{beforeWrite?:(transport:string)=>Promise<void>;onFailure?:(failure:PppoeDispatchFailure)=>void}={}) {
   if(policy&&!policy.push){options.onFailure?.({transport:"policy",message:"ERP-to-router sync is off.",mutationStarted:false});return "failed";}
   const tenant=await routerTransportTenant(env,router.id);
-  const paths=policy?orderedPaths(policy,["direct_rest","tunnel_rest","outbound_agent","api","api_ssl"]):
+  const paths=policy?orderedPaths(policy,["direct_rest","tunnel_rest","outbound_agent","api","api_ssl","cf_direct"]):
     [...rows].filter(m=>m.enabled).sort((a,b)=>a.priority-b.priority).map(m=>m.mode_key);
   if((await routerMaintenance(env.DB,router.id)).paused){
     // A pause must never turn an explicitly disabled Agent into a command path.
@@ -390,7 +392,7 @@ export async function dispatchPppoe(env:CascadeEnv,router:Router,rows:RouteMode[
       options.onFailure?.({transport:path,message:"Router Agent did not accept this command.",mutationStarted:false});
       continue;
     }
-    if(path!=="api"&&path!=="api_ssl"&&!mode?.enabled)continue;
+    if(path!=="api"&&path!=="api_ssl"&&path!=="cf_direct"&&!mode?.enabled)continue;
     const start=Date.now();let error:string|null=null,wrote=false,authorizationFailed=false;
     const apply=(call:Rest)=>applyPppoe(async(resource,method,body)=>{
       if(method&&method!=="GET"){
@@ -398,9 +400,9 @@ export async function dispatchPppoe(env:CascadeEnv,router:Router,rows:RouteMode[
         wrote=true;
       }
       return call(resource,method,body);
-    },subject,env);
+    },subject,env,tenant,router.id);
     try{
-      if(path==="api"||path==="api_ssl"){
+      if(path==="api"||path==="api_ssl"||path==="cf_direct"){
         const {withNativeApi}=await import("./mikrotik-native.server");
         await withNativeApi(env,router.id,apply,{mode:path,tenantId:tenant,verifyIdentity:true});
       }else await withRest(env,router,mode!,apply,tenant,{verifyIdentity:true});
@@ -416,7 +418,8 @@ export async function dispatchPppoe(env:CascadeEnv,router:Router,rows:RouteMode[
 async function dbQueueMaintenance(db:D1Database,routerId:number,customerId:number){
   await db.prepare(`INSERT INTO mikrotik_agent_commands(router_id,customer_id,operation,status)
    SELECT ?,?,'sync','pending' WHERE NOT EXISTS(SELECT 1 FROM mikrotik_agent_commands
-   WHERE router_id=? AND customer_id=? AND status='pending')`).bind(routerId,customerId,routerId,customerId).run();
+   WHERE router_id=? AND customer_id=? AND status IN ('pending','claimed'))
+   ON CONFLICT(router_id,customer_id) WHERE status IN ('pending','claimed') DO NOTHING`).bind(routerId,customerId,routerId,customerId).run();
 }
 export async function queueCascade(db:D1Database,routerId:number,customerId:number) {
   const results=await db.batch([
@@ -435,7 +438,7 @@ export async function dispatchLeaseSeconds(env:CascadeEnv,id:number,policy:SyncP
   const timeout=await env.DB.prepare("SELECT timeout_seconds FROM erp_mikrotik_routers WHERE id=? AND is_active=1")
     .bind(id).first<number>("timeout_seconds");
   if(!Number.isSafeInteger(timeout)||!timeout||timeout<1||timeout>300)throw Error("Configure a valid router timeout.");
-  const attempts=orderedPaths(policy,["api","api_ssl","direct_rest","tunnel_rest"]).length;
+  const attempts=orderedPaths(policy,["api","api_ssl","cf_direct","direct_rest","tunnel_rest"]).length;
   return Math.max(60,timeout*attempts+30);
 }
 export async function withCustomerDispatch(db:D1Database,customerId:number,work:(assertLease:()=>Promise<void>)=>Promise<Response>,leaseSeconds=60) {

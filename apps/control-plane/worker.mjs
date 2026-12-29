@@ -1,5 +1,7 @@
 import {enterpriseMatrix} from "./enterprise-matrix.mjs";
 import {ispLicensing} from "./isp-licenses.mjs";
+import {cacheLicensing} from "./cache-licenses.mjs";
+import {cacheTrialClaims} from "./cache-trial-claims.mjs";
 import {grantSubscriptionAccess} from "./subscription-access.mjs";
 import {publicDemo,manageDemoLinks} from "./demo-links.mjs";
 // Standalone control-plane Worker. Never bind the ERP DB/CACHE or deploy via the ERP workflow.
@@ -34,8 +36,8 @@ async function listTenants(db,after){
  if(!Array.isArray(data?.results))throw Error("Registry query failed");
  return {tenants:data.results.slice(0,100),next:data.results.length>100?data.results[99].tenant_id:null};
 }
-function page(result,licenseReady){
- const rows=result.tenants.map(t=>"<tr><td>"+esc(t.tenant_id)+"</td><td>"+esc(t.display_name)+"</td><td>"+esc(t.state)+"</td><td>"+esc(t.term||"Not assigned")+"</td><td>"+esc(t.expires_at_ms===null&&t.term==="lifetime"?"Lifetime":Number.isSafeInteger(t.expires_at_ms)&&t.expires_at_ms<=8640000000000000?new Date(t.expires_at_ms).toISOString().slice(0,10):"—")+"</td><td>"+esc(t.verified_domains)+" / "+esc(t.domains)+"</td><td>"+esc(t.enabled_modules)+"</td><td>"+(t.state==="pending"?'<a href="/tenants/configure?tenant_id='+encodeURIComponent(t.tenant_id)+'">Configure</a>':"—")+(licenseReady?' <a href="/saas/license-terms?tenant_id='+encodeURIComponent(t.tenant_id)+'">License package</a>':'')+' <a href="/tenants/payment-permissions?tenant_id='+encodeURIComponent(t.tenant_id)+'">Payments</a> <a href="/tenants/feature-matrix?tenant_id='+encodeURIComponent(t.tenant_id)+'">Feature matrix</a> <a href="/tenants/demo-links?tenant_id='+encodeURIComponent(t.tenant_id)+'">Demo links</a></td></tr>').join("");
+function page(result,licenseReady,cacheLicenseReady){
+ const rows=result.tenants.map(t=>"<tr><td>"+esc(t.tenant_id)+"</td><td>"+esc(t.display_name)+"</td><td>"+esc(t.state)+"</td><td>"+esc(t.term||"Not assigned")+"</td><td>"+esc(t.expires_at_ms===null&&t.term==="lifetime"?"Lifetime":Number.isSafeInteger(t.expires_at_ms)&&t.expires_at_ms<=8640000000000000?new Date(t.expires_at_ms).toISOString().slice(0,10):"—")+"</td><td>"+esc(t.verified_domains)+" / "+esc(t.domains)+"</td><td>"+esc(t.enabled_modules)+"</td><td>"+(t.state==="pending"?'<a href="/tenants/configure?tenant_id='+encodeURIComponent(t.tenant_id)+'">Configure</a>':"—")+(licenseReady?' <a href="/saas/license-terms?tenant_id='+encodeURIComponent(t.tenant_id)+'">License package</a>':'')+' <a href="/tenants/payment-permissions?tenant_id='+encodeURIComponent(t.tenant_id)+'">Payments</a> <a href="/tenants/feature-matrix?tenant_id='+encodeURIComponent(t.tenant_id)+'">Feature matrix</a> <a href="/tenants/demo-links?tenant_id='+encodeURIComponent(t.tenant_id)+'">Demo links</a>'+(cacheLicenseReady?' <a href="/tenants/cache-licenses?tenant_id='+encodeURIComponent(t.tenant_id)+'">Cache licenses</a>':'')+'</td></tr>').join("");
  const next=result.next?'<a href="/?after='+encodeURIComponent(result.next)+'">Next page</a>':"";
  return '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ISP Platform · Master Admin</title><style>:root{color-scheme:light dark;font:15px system-ui,sans-serif}body{margin:0}header{background:#153660;color:white;padding:20px}main{max-width:1100px;margin:auto;padding:20px}section{border:1px solid #8791a2;border-radius:12px;padding:16px;margin-bottom:20px}form{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px;align-items:end}label{display:grid;gap:6px}input,button{font:inherit;padding:10px;border:1px solid #8791a2;border-radius:6px;background:Canvas;color:CanvasText}button{background:#2357a1;color:white}table{border-collapse:collapse;width:100%;text-align:left}th,td{padding:9px;border-bottom:1px solid #8791a2;white-space:nowrap}.table{overflow:auto}small{display:block;margin-top:8px}a{display:inline-block;padding:8px}h1,h2{margin:0 0 10px}</style></head><body><header><h1>ISP Platform · Master Admin</h1>Isolated tenant registry · <a href="/saas">Platform branding &amp; service catalog</a></header><main><section><h2>New ISP — pending setup</h2><form method="post" action="/tenants"><label>ISP ID<input name="tenant_id" required maxlength="63" pattern="[a-z0-9]+(?:-[a-z0-9]+)*"></label><label>Company name<input name="display_name" required maxlength="120"></label><label>ERP domain (unverified)<input name="hostname" required maxlength="253" placeholder="erp.example.com"></label><button type="submit">Create pending ISP</button></form><small>Does not allocate resources, enable modules or activate service. Domain and storage ownership require independent verification.</small></section><section><h2>ISP registry</h2><div class="table"><table><thead><tr><th>ISP ID</th><th>Company</th><th>State</th><th>License</th><th>Expiry (UTC)</th><th>Verified domains</th><th>Enabled modules</th><th>Setup</th></tr></thead><tbody>'+ (rows||'<tr><td colspan="8">No registered ISPs.</td></tr>')+'</tbody></table></div>'+next+'</section></main></body></html>';
 }
@@ -396,11 +398,11 @@ async function saveClientPortal(db,env,principal,issuer,form){
 async function handleClientPortal(request,env,ctx,origin){
  const db=env.CONTROL_DB,url=new URL(request.url);
  if(!db)return reply("Portal unavailable",503);
- if(!["/client","/client/attachment","/client/receipt"].includes(url.pathname))return reply("Not found",404);
+ if(!["/client","/client/attachment","/client/receipt","/client/cache-trial"].includes(url.pathname))return reply("Not found",404);
  if(request.method==="POST"&&request.headers.get("Origin")!==origin)return reply("Forbidden",403);
  if(!["GET","POST"].includes(request.method))return reply("Method not allowed",405);
  let principal,issuer;
- try{principal=await clientPrincipal(db,env,ctx);if(!principal)return reply("Forbidden",403);issuer=await catalogTenant(db,env);if(!issuer)return reply("Portal unavailable",503)}catch{return reply("Portal unavailable",503)}
+ try{principal=await clientPrincipal(db,env,ctx);if(!principal)return reply("Forbidden",403);if(url.pathname==="/client/cache-trial")return await cacheTrialClaims(request,env,origin,reply,readBoundedForm,{principal});issuer=await catalogTenant(db,env);if(!issuer)return reply("Portal unavailable",503)}catch{return reply("Portal unavailable",503)}
  if(url.pathname==="/client/receipt"){
   if(request.method!=="GET")return reply("Method not allowed",405);
   const id=url.searchParams.get("id")||"";
@@ -477,6 +479,8 @@ export default {
   if(url.pathname==="/tenants/feature-matrix"){try{return await enterpriseMatrix(request,db,actor,origin,reply,readBoundedForm,esc)}catch{return reply("Feature matrix unavailable",503)}}
   if(url.pathname==="/tenants/industry-presets"){try{return await industryPresets(request,db,actor,origin,reply,readBoundedForm,esc)}catch{return reply("Industry settings unavailable or invalid",409)}}
   if(url.pathname==="/saas/license-terms"){try{return await ispLicensing(request,env,actor,origin,reply)}catch{return reply("License terms unavailable",409)}}
+  if(url.pathname==="/tenants/cache-trials"){return cacheTrialClaims(request,env,origin,reply,readBoundedForm,{actor})}
+  if(url.pathname==="/tenants/cache-licenses"){try{return await cacheLicensing(request,db,actor,origin,reply,readBoundedForm,esc)}catch{return reply("Cache license registry unavailable",503)}}
   if(url.pathname==="/saas/members"){try{return await masterClientMembership(request,db,actor,origin)}catch{return reply("Client account unavailable or record conflict",409)}}
   if(url.pathname==="/saas"){
    if(!["GET","POST"].includes(request.method))return reply("Method not allowed",405);
@@ -491,7 +495,7 @@ export default {
   if(request.method==="GET"&&(url.pathname==="/"||url.pathname==="/api/tenants")){
    const after=url.searchParams.get("after")||"";
    if(url.searchParams.getAll("after").length>1||(after&&!SLUG.test(after)))return reply("Invalid page cursor",400);
-   try{const result=await listTenants(db,after);return url.pathname==="/api/tenants"?json(result):reply(page(result,!!env.SAAS_LICENSE_ED25519_PKCS8),200,{"Content-Type":"text/html; charset=utf-8"})}catch{return reply("Registry unavailable",503)}
+   try{const result=await listTenants(db,after);if(url.pathname==="/api/tenants")return json(result);let cacheLicenseReady=false;try{cacheLicenseReady=!!await db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='saas_cache_licenses'").first()}catch{}return reply(page(result,!!env.SAAS_LICENSE_ED25519_PKCS8,cacheLicenseReady),200,{"Content-Type":"text/html; charset=utf-8"})}catch{return reply("Registry unavailable",503)}
   }
   if(url.pathname==="/tenants"&&request.method==="POST"){
    if(request.headers.get("Origin")!==origin)return reply("Forbidden",403);

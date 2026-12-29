@@ -65,13 +65,13 @@ live_sha() {
 recovery_check() {
   local helper_digest
   helper_digest=$(git cat-file blob "$sha:scripts/oracle-deploy/release-identity.py" | sha256sum) || return 1
-  [[ ${helper_digest%% *} == 3f04975f7135f0d5bc79222e62d5205fb6f6273a069d7e80601c1cc1cfc23b65 ]] || return 1
+  [[ ${helper_digest%% *} == 327cf4cca101f79612c71a810f2db5045af6521a2f260a795099ff0c086ca167 ]] || return 1
   git cat-file blob "$sha:scripts/oracle-deploy/release-identity.py" | sudo /usr/bin/python3 -I - "$1" "$sha"
 }
 live=$(live_sha)
 if [[ -z $live ]]; then
   live=$(recovery_check --check-armed-root)
-  [[ $live == cf:adb19b2c-a234-42d0-aed6-6b83757cbb5d ]]
+  [[ $live == cf:3f1ae070-fe36-4fb1-81b1-9ae940929fc6 ]]
 else
   [[ $live =~ ^[0-9a-f]{40}$ ]] || { echo "A valid live release header is unavailable. Stopped." >&2; exit 1; }
 fi

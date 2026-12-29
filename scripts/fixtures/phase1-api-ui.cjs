@@ -35,6 +35,7 @@ function harness(kind,initialProps,handler,{clipboard=async()=>{},formData=FormD
  const child=name=>{if(!children.has(name))children.set(name,()=>null);return children.get(name);};
  const sandbox={module,exports:module.exports,require(id){
   if(id==="react")return react;if(id==="react/jsx-runtime")return jsx;
+  if(id.endsWith("/GlobalLoadingProvider"))return {useBeginUiAction:()=>()=>()=>{}};
   if(id==="react-router")return {Link:child("Link")};
   if(id==="./ReferenceDesign")return {MetricTile:child("MetricTile"),ReferenceIcon:child("ReferenceIcon")};
   if(id==="../lib/use-ui-language")return {useUiLanguage:()=>({t:value=>value})};

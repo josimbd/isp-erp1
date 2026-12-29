@@ -188,6 +188,13 @@ principal = actor(100, 'manager', ['*']);
 await denied(args(2, 'nid'), 404, 'Wildcard permissions cannot bypass Branch/POP scope');
 principal = actor(1, 'admin', ['*']);
 for (const id of [2, 3, 4, 5, 6]) assert.equal((await loader(args(id, 'nid'))).status, 200, 'Administrator document access preserved');
+// An assignment may be committed after the session was verified as head office.
+sqlite.exec("INSERT INTO staff_branch_scopes VALUES(1,10,1)");
+await denied(args(2,'nid'),404);
+await denied(args(1,'photo'),404);
+sqlite.exec("DELETE FROM staff_branch_scopes WHERE staff_id=1");
+assert.equal((await loader(args(1,'photo'))).status,200);
+
 principal = actor();
 sqlite.exec('DELETE FROM staff_branch_scopes WHERE staff_id=100');
 await denied(args(), 404, 'Revoked scopes take effect immediately');

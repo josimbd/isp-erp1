@@ -5,6 +5,8 @@ const root=path.join(__dirname,'..');
 const instances=new Map();
 const fixture={posted:false,settle:0,merchantAllowed:true,approval:null,customerAllowed:true,settleConflict:false,duplicate:false,remaining:500,invoiceState:'unpaid'};
 const modules={
+ 'payments-suite-proxy.server':{forwardLegacy:async()=>{throw Error("Unexpected legacy routing")}},
+ 'payments-suite-policy.server':{suiteSettings:async()=>({routing_enabled:false}),suiteChannelAllowed:async()=>true},
  'installation-identity.server':{installationTenant:async env=>env.fixtureTenant||'owner_standalone'},
  'payment-tenant-policy.server':{merchantWithinValidity:()=>true,permitsFeature:()=>true,permitsGateway:()=>fixture.merchantAllowed,permitsMerchantPortal:async()=>fixture.merchantAllowed,readPaymentPolicy:async()=>new Set()},
  'payment-settlement.server':{getPaymentSettlementScope:async()=>({branch_id:fixture.customerAllowed?7:19,pop_id:4}),resolvePaybillCustomerCode:async(db,code)=>code==='TEST-42'?{matched:true,customerId:42}:{matched:false},resolvePaybillOutstandingInvoices:async()=>({matched:true,customerId:42,invoices:[{invoiceId:31,outstandingAmount:fixture.remaining}]})},
@@ -29,7 +31,7 @@ const localDB=()=>{const db=new DatabaseSync(':memory:');db.exec(fs.readFileSync
  for(const file of ['0140_payment_checkout_attempts.sql','2026-12-17-bkash-paybill-v14-review.sql','2026-12-17-bkash-paybill-v14-review.sql'])db.exec(fs.readFileSync(path.join(root,'migrations',file),'utf8'));
  // Legacy relations are exercised in the engine's own suite; the v1.4
  // component fixtures use synthetic merchant/customer read models here.
- db.exec('PRAGMA foreign_keys=OFF');
+ db.exec('PRAGMA foreign_keys=OFF; CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT,updated_at TEXT)');
  function prep(sql,args=[]){return {bind:(...v)=>prep(sql,v),
   run:async()=>({meta:db.prepare(sql).run(...args)}),
   all:async()=>({results:sql.startsWith('SELECT a.customer_id')?fixture.posted?[{customer_id:42,client_code:'TEST-42',trx:'FIXTURE-42',amount_minor:50000,billing_period:'2026-12',approved_at:'2026-12-17 12:10:00',reference_number:55}]:[]:sql.includes('FROM invoices WHERE')?Array.from({length:fixture.duplicate?2:1},()=>({id:31,billing_period:'2026-12',due_date:'2026-12-28'})):db.prepare(sql).all(...args)}),
@@ -151,4 +153,16 @@ test('concurrent verified callbacks create just one immutable bookkeeping order'
  const responses=await Promise.all([api.handleBkashPaybillV14(env,request('payBill',pay)),api.handleBkashPaybillV14(env,request('payBill',pay,{origin:'https://test-root.example'}))]);
  for(const r of responses)await expected(r,'200');
  assert.equal(env.DB.db.prepare("SELECT count(*) n FROM payment_checkout_attempts WHERE status='settled'").get().n,1);
+});
+
+test('tenant PayBill OFF rejects new queries and charges without settlement',async()=>{
+ const env=await setup();
+ env.DB.db.prepare("INSERT INTO settings(key,value) VALUES(?,?)").run(api.paybillSwitchKey("owner_standalone"),"0");
+ assert.equal(await api.acceptingPaybill(env,"owner_standalone"),false);
+ assert.equal(await api.acceptingPaybill(env,"other"),true);
+ for(const [op,body] of [["queryBill",fields],["payBill",pay]]){
+  const response=await api.handleBkashPaybillV14(env,request(op,body));
+  assert.equal(response.status,503);
+ }
+ assert.equal(fixture.settle,0);
 });

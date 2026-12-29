@@ -88,7 +88,7 @@ assert.equal(queue,null);
 assert.equal((await webhook.merchantWebhook(env,tokenClaim("valid-token"))).status,202);
 assert.equal(queue.status,"pending");assert.equal(settlements,2);
 let captured=null;
-const route=compile("app/routes/api.payments.provider-profile.ts",{"./settings-payments":{action:async a=>{captured=a.profileForm;return Response.json({success:true});}},"../lib/auth.server":{isSameOrigin:r=>r.headers.get("Origin")===new URL(r.url).origin}});
+const route=compile("app/routes/api.payments.provider-profile.ts",{"../lib/nagad-sandbox.server":{nagadSandboxAction:()=>assert.fail("Profile requests must stay out of the sandbox checkout")},"./settings-payments":{action:async a=>{captured=a.profileForm;return Response.json({success:true});}},"../lib/auth.server":{isSameOrigin:r=>r.headers.get("Origin")===new URL(r.url).origin}});
 const request=(origin,op,values)=>route.action({request:new Request("https://test.invalid/api/payments/provider-profile/"+op,{method:"POST",headers:{"content-type":"application/json",Origin:origin},body:JSON.stringify(values)}),params:{op}});
 assert.equal((await request("https://other.invalid","profile-save",{provider:"nagad"})).status,403);
 assert.equal((await request("https://test.invalid","profile-save",{provider:"bkash"})).status,400);

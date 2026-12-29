@@ -1,25 +1,26 @@
 import {installationTenant} from "../../app/lib/installation-identity.server"
 import type {PaymentPolicyEnv} from "../../app/lib/payment-tenant-policy.server"
-import {createEventBus} from "./eventBus"
+import {createEventBus, report, failure} from "./eventBus"
 
 const fields = {
   presence:["online","offline","total","unknown","available"],
   network:["olts","routers","switches","onlineSwitches","offlineSwitches","pops","online","offline","onlineOlts",
     "offlineOlts","onlineRouters","offlineRouters","onlineLinks","offlineLinks","total"],
   optical:["sampled","weak"],
-  monthly:["month","billed","collected","due"],
+  packageMetadata:["total","active"],
+  settingsMetadata:["total","active"],
+  menuMetadata:["publishedRevision"],
 }
 type Name = keyof typeof fields
 // No generic request cache. Reject IDs, strings, arbitrary metadata, partial
 // or unavailable results on both sides of the KV boundary.
 export function countersOnly(name:Name,value:unknown){
   const rows=Array.isArray(value)?value:[value]
-  if((name==="monthly")!==Array.isArray(value)||rows.length>120||!Object.hasOwn(fields,name))return false
+  if(Array.isArray(value)||!Object.hasOwn(fields,name))return false
   return rows.every(row=>row && typeof row==="object" && !Array.isArray(row)
     && fields[name].every(k=>Object.hasOwn(row,k))
     && Object.entries(row).every(([key,n])=>fields[name].includes(key) &&
-      (key==="month"?typeof n==="string"&&/^\d{4}-\d{2}$/.test(n):
-       key==="available"?n===true:n===null||typeof n==="number"&&Number.isFinite(n))))
+      (key==="available"?n===true:typeof n==="number"&&Number.isSafeInteger(n)&&n>=0)))
 }
 
 export async function invalidateSummary(db:D1Database,tenant:string) {
@@ -31,21 +32,44 @@ export async function invalidateSummary(db:D1Database,tenant:string) {
 export function summaryEvents(db:D1Database,tenant:string){
   const bus=createEventBus(tenant)
   bus.on("OLT_TELEMETRY_UPDATED","UI_PORTAL",()=>invalidateSummary(db,tenant))
+  bus.on("CLIENT_UPDATED","UI_PORTAL",()=>invalidateSummary(db,tenant))
+  bus.on("SETTINGS_SAVED","UI_PORTAL",()=>invalidateSummary(db,tenant))
+  bus.on("PACKAGE_UPDATED","UI_PORTAL",()=>invalidateSummary(db,tenant))
+  bus.on("MENU_PUBLISHED","UI_PORTAL",()=>invalidateSummary(db,tenant))
   return bus
 }
 
-export async function dashboardCounters(env:PaymentPolicyEnv & {CACHE?:KVNamespace},unrestricted:boolean){
+/** No actor or payload is stored in a shared cache-generation event. The
+ * verified installation and committed mutation own the call. A failed
+ * invalidation never makes the client repeat a successful mutation. */
+export async function committedSummaryChange(env:PaymentPolicyEnv,event:"CLIENT_UPDATED"|"SETTINGS_SAVED"|"PACKAGE_UPDATED"|"MENU_PUBLISHED"){
+  try{
+    const tenant=await installationTenant(env)
+    await summaryEvents(env.DB,tenant).publish(tenant,event,{})
+  }catch{report(failure("UI_PORTAL"))}
+}
+
+/** Check raw assignments as well as the read view; partial/stale schema fails closed. */
+export async function unrestrictedDashboardScope(db:D1Database,actor:{staffId:number;role:string}){
+  if(!["admin","super_admin"].includes(actor.role))return false
+  try{return !await db.prepare(`SELECT 1 FROM enterprise_staff_scopes WHERE staff_id=?
+    UNION ALL SELECT 1 FROM staff_branch_scopes WHERE staff_id=?
+    UNION ALL SELECT 1 FROM staff_direct_pop_scopes WHERE staff_id=? LIMIT 1`)
+    .bind(actor.staffId,actor.staffId,actor.staffId).first()}catch{return false}
+}
+
+export async function dashboardCounters(env:PaymentPolicyEnv & {CACHE?:KVNamespace},unrestricted:boolean,actor?:{staffId:number;role:string}){
   const live=<T>(_name:Name,query:()=>Promise<T>)=>query()
   // Branch/POP assignments may change between requests. Never share a cache
   // entry with scoped staff. The loader enforces each read permission first.
-  if(!unrestricted||!env.CACHE||!env.PAYMENT_POLICY_MODE)return live
+  if(!unrestricted||!actor||!await unrestrictedDashboardScope(env.DB,actor)||!env.CACHE||!env.PAYMENT_POLICY_MODE)return live
   const kv=env.CACHE
   let prefix:string
   try{
     const tenant=await installationTenant(env)
     const state=await env.DB.prepare(`SELECT revision FROM erp_reliability_state
       WHERE tenant_id=? AND kind='summary' AND event_key='dashboard'`).bind(tenant).first<{revision:string}>()
-    prefix="erp:counters:v1:"+encodeURIComponent(tenant)+":"+(state?.revision??"initial")+":"
+    prefix="erp:counters:v2:"+encodeURIComponent(tenant)+":"+(state?.revision??"initial")+":"
   }catch{return live}
   // A strong D1 generation read fences eventual consistency and a concurrent
   // stale fill. Old generations expire naturally without a KV list operation.

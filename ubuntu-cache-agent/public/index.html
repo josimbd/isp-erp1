@@ -1,0 +1,12 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cache Agent</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font:16px system-ui}.theme-toggle{position:absolute;left:1rem;top:1.15rem}.page{--bg:#f5f7fa;--card:#fff;--text:#172033;--border:#dce2ea;--accent:#8c3c12;--btn:#eef2f6;min-height:100vh;background:var(--bg);color:var(--text);padding:3rem 1rem 1rem}.theme-toggle:checked+.page{--bg:#18202d;--card:#222e3d;--text:#eff3fb;--border:#3d4c63;--accent:#ffd599;--btn:#303f53}.wrap{max-width:760px;margin:auto}.theme-label{position:absolute;top:1rem;left:2.5rem;cursor:pointer}section{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:1rem;margin:1rem 0}button{font:inherit;padding:12px;border:1px solid var(--border);border-radius:8px;color:var(--text);background:var(--btn);cursor:pointer;margin:.3rem 0;max-width:100%}pre{white-space:pre-wrap;overflow-wrap:anywhere}strong{color:var(--accent)}.disk-choice{display:block;padding:.6rem .3rem;border-bottom:1px solid var(--border);overflow-wrap:anywhere}
+</style>
+</head><body><input class="theme-toggle" id="dark" type="checkbox" aria-label="Dark mode"><main class="page"><label class="theme-label" for="dark">Dark mode / ডার্ক মোড</label><div class="wrap">
+<h1>Local Cache Agent</h1><section><strong>REVIEW / BYPASS ONLY</strong><p>No caching engine, open proxy or DNS resolver. Acceleration inactive.</p><pre>{{STATUS}}</pre></section>
+<section><h2>Available disks / উপলব্ধ ডিস্ক</h2>{{DISKS}}</section><section><h2>Owner controls</h2><form method="post" action="/sync"><input type="hidden" name="csrf" value="{{CSRF}}"><button>Sync measured telemetry</button></form><form method="post" action="/cleanup-preview"><input type="hidden" name="csrf" value="{{CSRF}}"><button>Preview verified FIFO files (no deletion)</button></form></section>
+</div></main></body></html>

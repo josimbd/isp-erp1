@@ -56,9 +56,9 @@ for prior in "${predecessors[@]}"; do
 done
 [[ $(owner_design_fingerprint "$PWD" "$commit") == "$expected" ]]
 launcher=$(git rev-parse "$commit:scripts/oracle-pinned-release.sh")
-[[ $launcher == 5a4880eb8b14a12b56e583d5966d5cb5102b112b ]]
+[[ $launcher == d5257f0fad52c99cc13a2c0742d55eab9bfa6028 ]]
 sum=$(git cat-file blob "$launcher" | sha256sum)
-[[ ${sum%% *} == 8550f685886f1cfc98b5b387f9d50ce9209016fa5940743a49156b47aaddb42b ]]
+[[ ${sum%% *} == 38520b90846e9d237523853e1e6f8b1ed176892db7641531a284948daf2a869c ]]
 launch() {
   git cat-file blob "$launcher" | bash -s -- "$commit" "$archive" 4cef4754dcb4078128b3ce8bc10269a8 "$1"
 }
@@ -71,17 +71,19 @@ live_sha() {
 recovery_check() {
   local helper_digest
   helper_digest=$(git cat-file blob "$commit:scripts/oracle-deploy/release-identity.py" | sha256sum) || return 1
-  [[ ${helper_digest%% *} == 3f04975f7135f0d5bc79222e62d5205fb6f6273a069d7e80601c1cc1cfc23b65 ]] || return 1
+  [[ ${helper_digest%% *} == 327cf4cca101f79612c71a810f2db5045af6521a2f260a795099ff0c086ca167 ]] || return 1
   git cat-file blob "$commit:scripts/oracle-deploy/release-identity.py" | sudo /usr/bin/python3 -I - "$1" "$commit"
 }
 launch --verify
 live=$(live_sha)
 recovery=false
 if [[ -z $live ]]; then
-  [[ -n $approved_commit && $(git rev-parse "$commit^1") == a88017f4abf1f71e3006c1c4cbb065964bc20f1a ]]
+  [[ $approved_commit == 4a39a5cc128ae579d8d8b2d9933ff64386764c20 &&
+     $approved_design == 4a44a0ccf811811b94fa8fd9e0bbdb42a8fdc4f4bddbdb22264bffdbb0fea53a ]]
+  git merge-base --is-ancestor 4523266bf5f781a547ff563d2da6a5da095503f3 "$commit"
   [[ " ${allowed_live[*]} " == *" 6d10927cd9debb23ad8d3b3e5d237117c017a420 "* ]]
   live=$(recovery_check --check-root)
-  [[ $live == cf:adb19b2c-a234-42d0-aed6-6b83757cbb5d ]]
+  [[ $live == cf:3f1ae070-fe36-4fb1-81b1-9ae940929fc6 ]]
   recovery=true
 fi
 known_live=false

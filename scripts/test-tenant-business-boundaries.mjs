@@ -2,6 +2,7 @@
 // authentication with two completely independent synthetic D1/KV environments.
 // No network requests, real accounts, customer records or live deployments.
 import assert from "node:assert/strict";
+import {createRequire} from "node:module";
 import {readFileSync} from "node:fs";
 import {runInNewContext} from "node:vm";
 import {webcrypto} from "node:crypto";
@@ -19,7 +20,7 @@ function loadTs(path,imports={}){
  }},{filename:path,timeout:5000});
  return exports;
 }
-const auth=loadTs("app/lib/auth.server.ts");
+const {auth}=createRequire(import.meta.url)("./fixtures/cascade-route-fixture.cjs");
 const clients=loadTs("app/lib/client-auth.server.ts",{"./auth.server":auth});
 const policy=loadTs("app/lib/payment-tenant-policy.server.ts");
 // Load the real settlement policies in the same network-free fixture context.
@@ -70,6 +71,10 @@ async function fixture(tag,amount,port,digit){
  sqlite.exec([
  "ALTER TABLE erp_mikrotik_routers ADD COLUMN connection_mode TEXT;",
  "CREATE TABLE staff(id INTEGER PRIMARY KEY,name,email,role,is_active);",
+ "CREATE TABLE enterprise_staff_scopes(staff_id,branch_id,pop_id);",
+ "CREATE TABLE permissions(permission_key TEXT);",
+ "CREATE TABLE tenant_installation_state(tenant_id TEXT);",
+
  "CREATE TABLE hrm_staff_account_controls(staff_id PRIMARY KEY,login_enabled,revoked_after_ms);",
  "CREATE TABLE staff_geo_active_sessions(session_digest PRIMARY KEY,staff_id,last_verified_ms);",
  "CREATE TABLE customers(id INTEGER PRIMARY KEY,name,client_code,username,ip_address,status,archived_at);",
@@ -80,6 +85,7 @@ async function fixture(tag,amount,port,digit){
  "CREATE TABLE network_ingest_routers(id INTEGER PRIMARY KEY,mikrotik_router_id);",
  "CREATE TABLE mikrotik_router_agent_tokens(router_id INTEGER PRIMARY KEY,token_hash TEXT UNIQUE,is_active,profiles_synced_at,pending_token_hash);"
  ].join("\n"));
+ sqlite.prepare("INSERT INTO tenant_installation_state VALUES(?)").run("isp-"+tag);
  const name="ISP "+tag.toUpperCase(),password="synthetic-"+tag+"-password";
  const hashed=await auth.hashPassword(password);
  sqlite.prepare("INSERT INTO staff VALUES(1,?,?,'admin',1)").run(name+" Staff","same@example.test");
@@ -152,8 +158,11 @@ try{
 
  // D1 session authority is opt-in, tenant-bound, revocable, and independent
  // of KV availability. Legacy tokens are never promoted on a storage outage.
- const d1a={...a.env,STAFF_SESSION_D1_MODE:"authoritative",PAYMENT_POLICY_MODE:"central_managed",PAYMENT_POLICY_TENANT_ID:"isp-a",PAYMENT_POLICY_DB:{}};
- const d1b={...b.env,STAFF_SESSION_D1_MODE:"authoritative",PAYMENT_POLICY_MODE:"central_managed",PAYMENT_POLICY_TENANT_ID:"isp-b",PAYMENT_POLICY_DB:{}};
+ const registry=new DatabaseSync(":memory:");
+ registry.exec(readFileSync(new URL("../apps/control-plane/schema.sql",import.meta.url),"utf8"));
+ const registryDb={prepare(sql){return {bind(...args){return {async all(){return {results:registry.prepare(sql).all(...args)}}}}}}};
+ const d1a={...a.env,STAFF_SESSION_D1_MODE:"authoritative",PAYMENT_POLICY_MODE:"central_managed",PAYMENT_POLICY_TENANT_ID:"isp-a",PAYMENT_POLICY_DB:registryDb};
+ const d1b={...b.env,STAFF_SESSION_D1_MODE:"authoritative",PAYMENT_POLICY_MODE:"central_managed",PAYMENT_POLICY_TENANT_ID:"isp-b",PAYMENT_POLICY_DB:registryDb};
  const down=async()=>{throw Error("KV temporary timeout")};
  d1a.CACHE={get:down,put:down,delete:down};
  d1b.CACHE={get:down,put:down,delete:down};

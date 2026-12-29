@@ -21,7 +21,11 @@ export function MikrotikRouterForm({id,branches,pops,close,saved,visibleModes}:N
  const [requestId]=useState(()=>crypto.randomUUID());
  useEffect(()=>{
   if(!id)return;const ctrl=new AbortController();
-  routerJson<LoadedRouter>("/api/mikrotik/routers/"+id,{signal:ctrl.signal}).then(d=>{if(!ctrl.signal.aborted)set(d)}).catch(e=>{if(!ctrl.signal.aborted)setError(e.message)});
+  routerJson<LoadedRouter>("/api/mikrotik/routers/"+id,{signal:ctrl.signal}).then(d=>{if(ctrl.signal.aborted)return;
+   if(!d.policy.routes.some(r=>r.key==="cf_direct")&&(!visibleModes||visibleModes.includes("cf_direct"))){
+    d.policy.routes.push({key:"cf_direct",enabled:false});
+   }
+   set(d)}).catch(e=>{if(!ctrl.signal.aborted)setError(e.message)});
   return ()=>ctrl.abort();
  },[id]);
  if(!draft)return <p role={error?"alert":"status"}>{error||t("Loading router settings.")}</p>;
@@ -53,12 +57,22 @@ export function MikrotikRouterForm({id,branches,pops,close,saved,visibleModes}:N
  {enabled.length>0&&<label>{t("Primary failover mode")}<select value={enabled[0].key} onChange={e=>move(e.target.value as Transport,0)}>{enabled.map(m=><option key={m.key} value={m.key}>{t(transports[m.key])}</option>)}</select></label>}</fieldset>
  {enabled.map(({key})=>{
   if(key==="outbound_agent")return <fieldset key={key}><legend>{t("Router Agent")}</legend><p>{t("The router connects outbound.")} {id?t("Existing keys are preserved when you save."):t("Saving creates separate PPPoE and monitoring credentials.")}</p></fieldset>;
-  const v=d.endpoints[key]??blankEndpoint(),snmp=key==="snmp",tls=["api_ssl","direct_rest","tunnel_rest"].includes(key);
+  const v=d.endpoints[key]??blankEndpoint(),snmp=key==="snmp",plain=key==="cf_direct"&&v.protocol==="api",directApi=key==="cf_direct"&&v.protocol==="direct_api",tls=!plain&&!directApi&&["api_ssl","cf_direct","direct_rest","tunnel_rest"].includes(key);
   const configured=!!v.hasSecret||[v.host,v.port,v.username,v.password,v.community].some(value=>String(value??"").trim()!=="");
   return <fieldset key={key} disabled={busy}><legend>{t(transports[key])}</legend>
+   {key==="cf_direct"&&<label>{t("Protocol")}<select name="router_cf_direct_protocol" value={v.protocol??"api_ssl"} onChange={e=>{
+    const protocol=e.target.value==="direct_api"?"direct_api":e.target.value==="api"?"api":"api_ssl";
+    endpoint(key,{protocol,tlsVerify:protocol==="api_ssl",password:"",hasSecret:false,port:"",host:""});
+   }}>
+    <option value="api_ssl">{t("API-SSL (TLS)")}</option>
+    <option value="direct_api">{t("Direct API (no TLS)")}</option>
+    <option value="api">{t("API (private tunnel)")}</option>
+   </select></label>}
+   {directApi&&<p role="alert">{t("Direct API sends your router password and data without encryption. Use API-SSL on public networks.")}</p>}
+   {plain&&<p>{t("Use this router’s private tunnel IP. No RouterOS certificate is needed.")}</p>}
    <p>{configured?t("This endpoint is configured. Complete all connection fields; saved credentials are preserved."):t("Enabled for failover. Add an endpoint when ready; this mode is skipped until configured.")}</p>
-   <label>{t("Host IP / domain")}<input name={"router_"+key+"_host"} value={v.host} onChange={e=>endpoint(key,{host:e.target.value})} required={configured}/></label>
-   <label>{snmp?t("SNMP port"):key==="api"?t("API port"):key==="api_ssl"?t("API-SSL port"):t("HTTPS port")}<input name={"router_"+key+"_port"} type="number" min="1" max="65535" value={v.port} onChange={e=>endpoint(key,{port:e.target.value})} required={configured}/></label>
+   <label>{plain?t("Private tunnel IP"):t("Host IP / domain")}<input name={"router_"+key+"_host"} value={v.host} onChange={e=>endpoint(key,{host:e.target.value})} required={configured}/></label>
+   <label>{snmp?t("SNMP port"):(key==="api"||plain||directApi)?t("API port"):(key==="api_ssl"||key==="cf_direct")?t("API-SSL port"):t("HTTPS port")}<input name={"router_"+key+"_port"} type="number" min="1" max="65535" value={v.port} onChange={e=>endpoint(key,{port:e.target.value})} required={configured}/></label>
    {!snmp&&<label>{t("RouterOS username")}<input name={"router_"+key+"_username"} value={v.username} autoComplete="off" onChange={e=>endpoint(key,{username:e.target.value})} required={configured}/></label>}
    <label>{snmp?t("Read-only SNMP community"):t("RouterOS password")}<input name={"router_"+key+"_credential"} type="password" autoComplete="new-password" placeholder={v.hasSecret?t("Saved credential"):undefined} required={configured&&!v.hasSecret} value={snmp?v.community:v.password} onChange={e=>endpoint(key,snmp?{community:e.target.value}:{password:e.target.value})}/></label>
    {tls&&<label><input name={"router_"+key+"_verify_tls"} type="checkbox" checked={v.tlsVerify} onChange={e=>endpoint(key,{tlsVerify:e.target.checked})} required={configured}/>{t("Verify TLS certificate (required for configured endpoints)")}</label>}

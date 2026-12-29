@@ -32,6 +32,12 @@ sqlite.exec(`
  CREATE TABLE hrm_staff_account_controls(staff_id INTEGER PRIMARY KEY, login_enabled INTEGER, revoked_after_ms INTEGER);
  CREATE TABLE erp_audit_logs(actor_staff_id INTEGER, action TEXT, module TEXT, entity_type TEXT, entity_id TEXT, before_json TEXT, after_json TEXT);
  CREATE TABLE pops(id INTEGER PRIMARY KEY); INSERT INTO pops VALUES(12);
+ CREATE TABLE permissions(id INTEGER PRIMARY KEY,permission_key TEXT);
+ CREATE TABLE roles(id INTEGER PRIMARY KEY,is_active INTEGER);
+ CREATE TABLE role_permissions(role_id,permission_id,allowed);
+ CREATE TABLE staff_role_assignments(staff_id,role_id);
+ CREATE TABLE hrm_staff_permission_overrides(staff_id,permission_id,allowed);
+ CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT);
  CREATE TABLE staff_branch_scopes(staff_id INTEGER, branch_id INTEGER, pop_id INTEGER);
  INSERT INTO staff VALUES(1,'Owner','owner@example.invalid',1,'super_admin'),(2,'Admin','admin@example.invalid',1,'admin');
  INSERT INTO hrm_staff_account_controls VALUES(1,1,0);

@@ -709,7 +709,10 @@ class ReviewedMigrationTests(unittest.TestCase):
                "2026-12-12-commercial-licenses.sql",
                "0102_zero_code_master_studio.sql","2026-12-13-zero-code-page-inspector.sql",
                "2026-12-20-bkash-tokenized-v2.sql","2026-12-20-bkash-v2-credential-controls.sql","2026-12-20-payment-suite.sql",
-               "2026-12-22-worker-reliability.sql")
+               "2026-12-22-worker-reliability.sql","2026-12-22-sms-logs.sql",
+               "2026-12-24-portable-forensic-jobs.sql",
+               "2026-12-28-activation-billing.sql","2026-12-28-pos-client-sales.sql")
+    COMPAT="2026-12-24-sms-delivery-projection.sql"
     TOOLS=("scripts/collector-release-plan.py","scripts/mikrotik/collector-vault.py",
            "scripts/oracle-deploy/migrate.py")
     DATABASE="11111111-1111-1111-1111-111111111111"
@@ -728,7 +731,7 @@ class ReviewedMigrationTests(unittest.TestCase):
             target.parent.mkdir(parents=True,exist_ok=True)
             shutil.copyfile(SCRIPTS.parent/name,target)
         self.live=self.commit()
-        for name in self.ADDITIONS:
+        for name in self.ADDITIONS+(self.COMPAT,):
             shutil.copyfile(SCRIPTS.parent/"migrations"/name,self.repo/"migrations"/name)
         self.candidate=self.commit()
         self.config=self.repo/"build/server/wrangler.json"
@@ -747,8 +750,18 @@ class ReviewedMigrationTests(unittest.TestCase):
             CREATE TABLE d1_migrations(name TEXT PRIMARY KEY);
             CREATE TABLE staff(id INTEGER PRIMARY KEY);
             CREATE TABLE pops(id INTEGER PRIMARY KEY);
-            CREATE TABLE customers(id INTEGER PRIMARY KEY,district TEXT,upazila TEXT);
-            CREATE TABLE invoices(id INTEGER PRIMARY KEY);
+            CREATE TABLE customers(id INTEGER PRIMARY KEY,district TEXT,upazila TEXT,package_id,monthly_bill,billing_day,archived_at,status,billing_status,client_type,billing_start_month,connection_date,phone,email);
+            CREATE TABLE invoices(id INTEGER PRIMARY KEY,invoice_number,customer_id,package_id,amount,status,issue_date,due_date,notes,billing_period,billing_run_id);
+            CREATE TABLE monthly_billing_settings(id INTEGER PRIMARY KEY,enabled,generation_mode,fixed_billing_day,invoice_due_day,notify_sms,notify_email);
+            INSERT INTO monthly_billing_settings VALUES(1,1,'client_billing_date',1,5,0,0);
+            CREATE TABLE inventory_pos_documents(id INTEGER PRIMARY KEY,tenant_id,kind);
+            CREATE TABLE accounting_vouchers(id INTEGER PRIMARY KEY);
+            CREATE TABLE accounting_journal_corrections(id INTEGER PRIMARY KEY,original_voucher_id,replacement_voucher_id);
+            CREATE TABLE accounting_journal_documents(id INTEGER PRIMARY KEY,tenant_id,posted_on,reference,actor_id,net_minor,vat_minor,sd_minor,posting_sign,reversed_by_reference,kind);
+            CREATE TABLE inventory_pos_lines(document_id,line_minor);
+            CREATE TABLE settings(key TEXT PRIMARY KEY,value);
+            CREATE TABLE invoice_generation_runs(id INTEGER PRIMARY KEY,run_id,billing_period,due_date,initiated_by_name,initiated_by_email,source,invoice_count,total_amount,sms_requested,email_requested);
+            CREATE TABLE invoice_notification_queue(id INTEGER PRIMARY KEY,invoice_id,channel);
             CREATE TABLE payment_merchant_accounts(id INTEGER PRIMARY KEY);
             CREATE TABLE packages(id INTEGER PRIMARY KEY);
             CREATE TABLE config_options(id INTEGER PRIMARY KEY,category TEXT,name TEXT,code TEXT,description TEXT,status TEXT);
@@ -807,6 +820,19 @@ class ReviewedMigrationTests(unittest.TestCase):
         self.assertTrue(any("commercial_licenses LIMIT 0" in sql for sql in self.reads))
         self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(),[])
 
+    def test_legacy_sms_requires_separate_ledger_and_readback(self):
+        self.db.execute("CREATE TABLE sms_logs ( id INTEGER PRIMARY KEY AUTOINCREMENT, customer_id INTEGER REFERENCES customers(id) ON DELETE SET NULL, mobile TEXT NOT NULL, message TEXT NOT NULL, category TEXT NOT NULL DEFAULT 'General' CHECK (category IN ('Due Reminder','Money Receipt','Payment Confirmation','General')), status TEXT NOT NULL DEFAULT 'Queued' CHECK (status IN ('Sent','Failed','Skipped','Queued')), provider_response TEXT, sent_at TEXT NOT NULL DEFAULT (datetime('now')) )")
+        self.apply([n for n in self.ADDITIONS if n!=self.preflight.SMS_LOGS])
+        self.invoke(before=True)
+        with self.assertRaisesRegex(ValueError,"Unapplied migrations:.*sms-delivery-projection"):
+            self.invoke()
+        self.apply([self.COMPAT])
+        self.invoke()
+        self.assertTrue(any("FROM sms_delivery_projection LIMIT 0" in sql for sql in self.reads))
+        self.db.execute("INSERT INTO d1_migrations(name) VALUES(?)",(self.preflight.SMS_LOGS,))
+        with self.assertRaisesRegex(ValueError,"SMS ledger conflicts"):
+            self.invoke()
+
     def test_master_secrets_required_before_migration_and_publish(self):
         self.apply(self.ADDITIONS)
         original=self.config.read_text()
@@ -863,7 +889,7 @@ class ReviewedMigrationTests(unittest.TestCase):
 
     def test_changed_reviewed_bytes_rejected_even_with_ledger(self):
         self.apply(self.ADDITIONS)
-        for name in self.ADDITIONS:
+        for name in self.ADDITIONS+(self.COMPAT,):
             with self.subTest(name=name):
                 path=self.repo/"migrations"/name
                 original=path.read_bytes()
@@ -884,6 +910,12 @@ class ReviewedMigrationTests(unittest.TestCase):
     def test_ledger_does_not_replace_schema_probe(self):
         self.db.executemany("INSERT INTO d1_migrations(name) VALUES(?)",((n,) for n in self.ADDITIONS))
         with self.assertRaisesRegex(sqlite3.OperationalError,"no such table: network_config_backup_schedules"):
+            self.invoke()
+
+    def test_missing_activation_trigger_prevents_publish(self):
+        self.apply(self.ADDITIONS)
+        self.db.execute("DROP TRIGGER bill_on_first_activation")
+        with self.assertRaisesRegex(ValueError,"client sale guards"):
             self.invoke()
 
     def test_router_clock_ledger_requires_physical_column(self):
@@ -907,6 +939,35 @@ class ReviewedMigrationTests(unittest.TestCase):
         with self.assertRaises(subprocess.CalledProcessError):
             self.invoke(before=True,live=self.candidate,candidate=self.live)
 
+    def test_master_release_pins_and_install_bundle(self):
+        installer=(SCRIPTS/"oracle-deploy/install.sh").read_text()
+        names=self.preflight.MASTER_SHA256
+        for name in names:
+            shutil.copyfile(SCRIPTS.parent/"migrations"/name,self.repo/"migrations"/name)
+        candidate=self.commit()
+        argv=["preflight.py",str(self.config),self.live,candidate,"--before-migrations"]
+        with patch.object(sys,"argv",argv),patch.object(self.preflight,"request",self.request):
+            self.preflight.main(master=True)
+        begin=installer.index("verify_master_release_sql() {")
+        function=installer[begin:installer.index("\n}\n",begin)+3]
+        start=installer.index("for file in migrations/2026-12-22-bandwidth-buy.sql")
+        loop=installer[start:installer.index("\ndone\n",start)+6]
+        bundle=self.root/"master-bundle"
+        (bundle/"migrations").mkdir(parents=True)
+        script="set -Eeuo pipefail\nrepo=$1\nsha=$2\nbundle=$3\n"+function+"\nverify_master_release_sql\n"+loop
+        def install(sha):
+            return subprocess.run([shutil.which("bash") or r"C:\Program Files\Git\bin\bash.exe","-c",script,"fixture",self.repo.as_posix(),sha,bundle.as_posix()],capture_output=True,timeout=90)
+        self.assertEqual(install(candidate).returncode,0)
+        self.assertEqual({p.name for p in (bundle/"migrations").iterdir()},set(names))
+        first=next(iter(names))
+        path=self.repo/"migrations"/first
+        path.write_bytes(path.read_bytes()+b"\n-- tampered\n")
+        amended=self.commit()
+        self.assertNotEqual(install(amended).returncode,0)
+        with patch.object(sys,"argv",[argv[0],argv[1],argv[2],amended,argv[4]]),patch.object(self.preflight,"request",self.request):
+            with self.assertRaisesRegex(ValueError,"Reviewed migration digest differs"):
+                self.preflight.main(master=True)
+
     def test_installer_checks_pins_then_installs_only_fixed_bundle(self):
         installer=(SCRIPTS/"oracle-deploy/install.sh").read_text()
         begin=installer.index("verify_reviewed_release_sql() {")
@@ -923,12 +984,12 @@ class ReviewedMigrationTests(unittest.TestCase):
                                    self.repo.as_posix(),revision,bundle.as_posix()],capture_output=True,timeout=90)
         result=install(candidate)
         self.assertEqual(result.returncode,0,result.stderr)
-        expected=set(self.TOOLS)|{"migrations/"+n for n in self.ORIGINAL+self.ADDITIONS}
+        expected=set(self.TOOLS)|{"migrations/"+n for n in self.ORIGINAL+self.ADDITIONS+(self.COMPAT,)}
         self.assertEqual({p.relative_to(bundle).as_posix() for p in bundle.rglob("*") if p.is_file()},expected)
         for name in expected:
             self.assertEqual((bundle/name).read_bytes(),(self.repo/name).read_bytes())
         shutil.rmtree(bundle)
-        for name in self.ADDITIONS:
+        for name in self.ADDITIONS+(self.COMPAT,):
             with self.subTest(name=name):
                 path=self.repo/"migrations"/name
                 original=path.read_bytes()

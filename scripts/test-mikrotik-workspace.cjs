@@ -63,10 +63,13 @@ const env={DB:db,PAYMENT_POLICY_MODE:"owner_standalone",NID_ENCRYPTION_KEY:"ab".
    if(u.pathname.endsWith("/ip/neighbor")) return neighborReply===null?new Response(null,{status:403}):Response.json(neighborReply);
    if(u.pathname.endsWith("/ppp/active"))return Response.json([{name:"unmapped-ppp",service:"pppoe"},{name:"unmapped-ppp",service:"pppoe"},{name:"radius",service:"pppoe"}]);
    const values=u.pathname.endsWith("/secret")?[{name:"unmapped-ppp",service:"pppoe",disabled:"false",profile:"Home"}]:
-     u.pathname.endsWith("/user")?[{name:"guest",disabled:"true"}]:[{name:"sample"}];return Response.json(values)};
+     u.pathname.endsWith("/user")?[{name:"guest",disabled:"true",profile:"Home"}]:[{name:"sample"}];return Response.json(values)};
  const result=await discoverRouter(env,tenant,1,p);assert.equal(result.transport,"direct_rest");assert.equal(result.count,6);
  assert.equal(sql.prepare("SELECT count(*) n FROM mikrotik_sync_objects WHERE kind='interface'").get().n,1,"API discovery includes interfaces without changing the frozen Agent kinds");
  assert.equal(calls[0],"tunnel.example.org/rest/ppp/secret");assert.deepEqual((await workspaceRows(db,tenant,1,"unmapped",true)).map(r=>r.name),["guest","unmapped-ppp"]);
+ const discoveryRows=await workspaceRows(db,tenant,1,"discovery",true);
+ assert.ok(discoveryRows.some(row=>row.kind==="hotspot_profile"&&row.name==="Home"),"Hotspot profile mapping comes from observed Hotspot users, never a guessed PPP profile");
+ assert.ok(!discoveryRows.some(row=>row.kind==="hotspot_profile"&&row.name==="guest"));
  const counts=sql.prepare("SELECT total,online,offline,disabled FROM mikrotik_pppoe_card_samples WHERE tenant_id=? AND router_id=1").get(tenant);
  assert.deepEqual({...counts},{total:1,online:1,offline:0,disabled:0});
  const neighbors=()=>readNeighbors(db,tenant,1,0);
@@ -134,5 +137,10 @@ const env={DB:db,PAYMENT_POLICY_MODE:"owner_standalone",NID_ENCRYPTION_KEY:"ab".
  sql.prepare("UPDATE reseller_wallet_installation SET tenant_id='different'").run();
  await assert.rejects(tenantForWorkspace(env),e=>e.status===403);
  assert(validPolicy(legacyPolicy([],false)));
+ assert.deepEqual(legacyPolicy([],false).routes.at(-1),{key:"cf_direct",enabled:false});
+ const backup={...p,routes:[...p.routes,{key:"cf_direct",enabled:true}]};
+ assert(validPolicy(backup));
+ assert.deepEqual(orderedPaths(backup,["cf_direct","api_ssl"]),["api_ssl","cf_direct"]);
+ assert(!validPolicy({...backup,routes:backup.routes.slice(1)}));
  console.log("PASS six selectable transports, priority fallback, read-only capability filtering, revision conflicts, D1 migration replay, tenant and location boundaries, 5000-object pagination and generation replacement/race isolation, preserved tokens, snapshots and ambiguous write handling.");
 })().catch(async e=>{console.error(e instanceof Response?await e.text():e);process.exitCode=1});

@@ -178,7 +178,7 @@ export async function handleSystemApiWebhook(request:Request,env:AuthEnv):Promis
     const eventId="v1."+await digest(JSON.stringify([tenant,key!.id,input.event_id]));
     const previous=await env.DB.prepare("SELECT result FROM mikrotik_webhook_events WHERE event_id=?").bind(eventId).first<{result:string}>();
     if(previous){const receipt=readReceipt(previous.result);if(!receipt||receipt.payload_digest!==payloadDigest)fail(409,"event_id was already used with a different request.");return receiptResponse(receipt!,true);}
-    if(!dispatchPolicy.push||!orderedPaths(dispatchPolicy,["api","api_ssl","direct_rest","tunnel_rest","outbound_agent"]).length)fail(409,"All ERP-to-router command routes are disabled.");
+    if(!dispatchPolicy.push||!orderedPaths(dispatchPolicy,["api","api_ssl","cf_direct","direct_rest","tunnel_rest","outbound_agent"]).length)fail(409,"All ERP-to-router command routes are disabled.");
     if(input.action!=="set_service"){
       if(!dispatchPolicy.routes.some(route=>route.key==="outbound_agent"&&route.enabled))fail(409,"Profile and secret synchronization require an enabled Router Agent route.");
       const agent=await env.DB.prepare(`SELECT 1 FROM erp_mikrotik_routers r JOIN mikrotik_router_agent_tokens t ON t.router_id=r.id AND t.is_active=1

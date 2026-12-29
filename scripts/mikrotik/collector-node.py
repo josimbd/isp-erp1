@@ -365,6 +365,22 @@ def installed_targets(policy):
     return services+slots
 
 
+def observed_service_health(targets):
+    """Read the current state of advertised fixed services, not container/guest inventory."""
+    states = {}
+    known = {"active", "inactive", "failed", "activating", "deactivating", "reloading"}
+    for key in targets:
+        if key not in SERVICES:
+            continue
+        try:
+            state = command([SYSTEMCTL, "show", "-p", "ActiveState", "--value", SERVICES[key]], timeout=4)
+            text = state.stdout.strip()
+            states[key] = text if state.returncode == 0 and text in known else "unknown"
+        except (OSError, subprocess.SubprocessError):
+            states[key] = "unknown"
+    return {"observed_at_ms": time.time_ns() // 1_000_000, "states": states} if states else None
+
+
 def execute(job, policy, state):
     op,target=job["operation"],job["target"]
     if op not in available(policy):
@@ -451,6 +467,8 @@ def forward_release_events(state, submit):
 
 def host_metrics():
     metrics = host_health()
+    if "disk_percent" in metrics:
+        metrics["disk_basis"] = "root"
     try:
         release = platform.freedesktop_os_release()
     except (AttributeError, OSError):
@@ -480,7 +498,12 @@ def cycle(cfg,state):
         else:
             submit(saved)
             receipt.unlink()
-    job=submit({"op":"poll","capabilities":available(policy),"targets":installed_targets(policy),"metrics":host_metrics(),"version":agent_version()}).get("job")
+    targets=installed_targets(policy)
+    metrics=host_metrics()
+    health=observed_service_health(targets)
+    if health:
+        metrics["service_health"]=health
+    job=submit({"op":"poll","capabilities":available(policy),"targets":targets,"metrics":metrics,"version":agent_version()}).get("job")
     if not job:
         return
     if job["expires_ms"]<=int(time.time()*1000):

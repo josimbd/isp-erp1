@@ -4,7 +4,7 @@ import {allowedPunches,punchButtonStatus,verifiedPunchTime,bdWorkDate,type HrmPu
 import StaffSelfSummary from "./StaffSelfSummary";
 type Attendance={id:number;date:string;check_in:string|null;check_out:string|null;status:string;gross_hours:number;break_minutes:number;work_hours:number;overtime_hours:number};
 type Punch={id:number;occurred_at:string;punch_type:string;source:string;processing_status:string};
-type AttendanceResponse={success?:boolean;sharedKiosk?:boolean;multiShift?:boolean;allowedToday?:Record<HrmPunchName,boolean>;error?:string;attendance?:Attendance[];punches?:Punch[];location?:string;location_verification?:string;gps_accuracy_m?:number;requires_review?:boolean};
+type AttendanceResponse={success?:boolean;sharedKiosk?:boolean;multiShift?:boolean;allowedToday?:Record<HrmPunchName,boolean>;error?:string;attendance?:Attendance[];punches?:Punch[];location?:string;location_verification?:string;gps_accuracy_m?:number;requires_review?:boolean;review_queued?:boolean};
 async function readAttendanceResponse(response:Response):Promise<AttendanceResponse|null> {
  const data:unknown=await response.json().catch(()=>null);
  return data && typeof data==="object" && "success" in data && typeof data.success==="boolean" ? data as AttendanceResponse : null;
@@ -26,6 +26,7 @@ export default function MyMobileAttendance({compact=false,onRecorded}:{compact?:
  const [busy,setBusy]=useState(false),[loading,setLoading]=useState(true),[ready,setReady]=useState(false),[error,setError]=useState(""),[notice,setNotice]=useState("");
  const [multi,setMulti]=useState(false),[todayAllowed,setTodayAllowed]=useState<Record<HrmPunchName,boolean>|null>(null);
  const [sharedKiosk,setSharedKiosk]=useState(false);
+ const [summaryRevision,setSummaryRevision]=useState(0);
  const [activePunch,setActivePunch]=useState<HrmPunchName|null>(null);
  async function reload(){
   setLoading(true);setReady(false);setError("");
@@ -113,7 +114,8 @@ export default function MyMobileAttendance({compact=false,onRecorded}:{compact?:
    if(!r.ok||!data.success){const message=String(data.error||"");if(message.startsWith("আজকের Mobile GPS "))throw Error("Today’s Mobile GPS punch is already recorded. The device punch remains in separate history.");throw Error(message||"Attendance was not recorded");}
    const punchLabel=punch==="check_in"?t("Check In"):punch==="check_out"?t("Check Out"):punch==="break_start"?t("Lunch Out"):t("Lunch In");
    const gpsNotice=data.location_verification==="approximate"?(language==="bn"?"আনুমানিক GPS ±":"Approximate GPS ±")+Math.round(Number(data.gps_accuracy_m||0))+" m":"";
-   setNotice((data.requires_review?punchLabel+" · "+t("HR review pending"):punchLabel+" · "+t("Saved"))+(data.location?" · "+data.location:"")+(gpsNotice?" · "+gpsNotice:""));
+   setNotice((data.requires_review?punchLabel+" · "+t(data.review_queued===false?"Summary not confirmed. Contact HR before retrying.":"HR review pending"):punchLabel+" · "+t("Saved"))+(data.location?" · "+data.location:"")+(gpsNotice?" · "+gpsNotice:""));
+   setSummaryRevision(value=>value+1);
    await reload();onRecorded?.();
   }catch(e){setError(e instanceof Error?e.message:t("Camera/GPS verification failed. Allow access and retry."));}
   finally{setBusy(false);setActivePunch(null);}
@@ -169,7 +171,7 @@ export default function MyMobileAttendance({compact=false,onRecorded}:{compact?:
      <input type="month" aria-label={t("My attendance report month")} value={month} onChange={e=>setMonth(e.target.value)}
       style={{padding:"9px 12px",borderRadius:8,border:"1px solid #cedbe5",minWidth:0}}/>
     </div>
-    <StaffSelfSummary month={month}/>
+    <StaffSelfSummary month={month} refreshRevision={summaryRevision}/>
     <div style={{display:"flex",gap:12,flexWrap:"wrap",fontSize:13}}>
      <a href="/modules/hrm-attendance-history" style={{color:"#136892",fontWeight:700}}>{t("My GPS / Selfie History")}</a>
      <a href="/modules/leave" style={{color:"#136892",fontWeight:700}}>{t("My Leave Requests")}</a>

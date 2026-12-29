@@ -1,3 +1,4 @@
+import {customerDiscountBreakdown} from "./permanent-discount.server";
 import {approvedPayBills,maskedPhone,portalPppoeName,type BillingPortalEnv} from "./billing-portal.server";
 import {billingAudience,resolvedTemplate,type Audience} from "./expired-portal-scope.server";
 import {fieldLabels,type Kind,type Identity,type Block,defaultTemplate} from "./expired-portal";
@@ -55,6 +56,10 @@ export async function projectPortal(env:BillingPortalEnv,customer:number|null,si
       if(!out.links.length)continue;
     }
     blocks.push(out);
+  }
+  if(signedIn&&customer&&audience.scope!=="unresolved"&&audience.scope!=="public"&&visible.some(b=>b.kind==="info"&&b.fields.includes("due"))){
+    const invoices=await customerDiscountBreakdown(env.DB,customer);
+    for(const invoice of invoices)blocks.push({id:"monthly-discount-"+invoice.billing_period+"-"+blocks.length,kind:"info",en:"Monthly bill breakdown · "+invoice.billing_period,bn:"মাসিক বিলের হিসাব",style:"info",items:[{label:"Package Price · প্যাকেজ মূল্য",value:String(invoice.base_amount)},{label:"Permanent Discount · স্থায়ী ছাড়",value:String(invoice.discount_amount)},{label:"Net Monthly Bill · মাসিক নিট বিল",value:String(invoice.net_amount)},{label:"VAT · ভ্যাট",value:String(invoice.vat_amount)},{label:"Invoice Total · মোট বিল",value:String(invoice.amount)}]});
   }
   return {identity,blocks};
 }

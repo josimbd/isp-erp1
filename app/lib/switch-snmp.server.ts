@@ -40,7 +40,7 @@ export async function ingestSwitchSnmpPayload(db:D1Database,payload:SwitchSnmpPa
   if(!Number.isSafeInteger(payload.device_id)||Number(payload.device_id)<1)throw new SwitchSnmpValidationError("Invalid switch ID");
   const deviceId=Number(payload.device_id);
   const device=await db.prepare(
-    "SELECT id FROM network_devices WHERE id=? AND lower(coalesce(device_type,type))='switch' AND lower(coalesce(status,''))!='archived'"
+    "SELECT id FROM network_devices WHERE id=? AND lower(coalesce(device_type,type))='switch' AND lower(trim(coalesce(status,''))) NOT IN ('archived','inactive','disabled','retired')"
   ).bind(deviceId).first();
   if(!device)throw new SwitchSnmpValidationError("Registered active Switch not found");
   if(typeof payload.source_timestamp!=="string"||payload.source_timestamp.length>48)throw new SwitchSnmpValidationError("Invalid sample timestamp");

@@ -54,19 +54,38 @@ jobs:
   client-roster-browser:
     # Never execute fork PR code on a persistent owner-managed runner.
     # Reuse the same suites for verified core changes, main releases and manual QA.
-    if: github.event_name == 'workflow_dispatch' || inputs.smart_heavy == true
-    runs-on: [self-hosted, Linux, ARM64, oracle-dnsb-log]
+    if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name == 'workflow_dispatch' || inputs.smart_heavy == true)
+    runs-on: ${{ fromJSON(vars.ERP_QA_POOL_ENABLED == 'true' && '["self-hosted","Linux","erp-qa","qa-heavy-slot"]' || '["self-hosted","Linux","ARM64","oracle-dnsb-log"]') }}
     # Actual ARM64 browser run reached the former 15-minute job limit after 110 PASS lines.
     # Leave time for all remaining browser assertions and visual evidence; no checks waived.
-    timeout-minutes: 30
+    timeout-minutes: 120
     steps:
+      # Only the owner-enabled QA pool uses new runner-local scratch.
+      - name: Verify QA runner boundary and isolate job scratch
+        if: vars.ERP_QA_POOL_ENABLED == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(id -u)" -ne 0
+          if id -Gn | tr ' ' '\n' | grep -Eq '^(sudo|wheel|docker|lxd|libvirt|disk|adm)$'; then
+            echo '::error::QA runner account has privileged group membership.'
+            exit 1
+          fi
+          test "${STATE_DIRECTORY:-}" != /var/lib/jupiter-oracle-qa
+          qa_scratch="$(mktemp -d "$RUNNER_TEMP/erp-qa.XXXXXXXX")"
+          mkdir -m 700 "$qa_scratch"/{tmp,cache,npm,playwright}
+          printf 'TMPDIR=%s\nXDG_CACHE_HOME=%s\nnpm_config_cache=%s\nPLAYWRIGHT_BROWSERS_PATH=%s\n' \
+            "$qa_scratch/tmp" "$qa_scratch/cache" "$qa_scratch/npm" "$qa_scratch/playwright" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
       - name: Install application and isolated browser test dependencies
         run: |
-          npm install --include=optional
+          npm ci --include=dev --include=optional --no-audit --no-fund
           # Match Oracle QA: browser tools must not re-resolve application dependencies.
           jupiter_browser_tools="$(mktemp -d "$RUNNER_TEMP/jupiter-browser.XXXXXXXX")"
           npm install --prefix "$jupiter_browser_tools" --no-save --ignore-scripts --no-audit --no-fund playwright@1.62.1
@@ -78,9 +97,18 @@ jobs:
       - name: Verify actual grouped fields and payment approval states
         run: |
           node scripts/test-client-roster-ui.cjs
+          node scripts/test-first-service-preview-browser.cjs
           node scripts/test-billing-status-action.mjs
+          node scripts/test-erp-display-copy.cjs
+          node scripts/test-commercial-lifecycle-browser.mjs
+          node scripts/test-btrc-vat-browser.cjs
+          node scripts/test-roster-photo-browser.cjs
+          node scripts/test-client-import-review-browser.cjs
+          BROWSER_BIN="$(node -p 'require("playwright").chromium.executablePath()')" node scripts/test-collector-workspace-browser.mjs
       - name: Render actual Client and Billing pages at desktop and phone widths
         run: node scripts/test-client-roster-browser.cjs
+      - name: Verify canonical Brand Shell and mobile header regression
+        run: node scripts/test-brand-shell-browser.cjs
       - name: Verify role-scoped Master settings and tenant license controls
         run: |
           node scripts/test-master-settings-groups-browser.cjs
@@ -89,6 +117,8 @@ jobs:
         run: node scripts/test-billing-reference-cross-list-browser.cjs
       - name: Verify built-in language persistence and mobile/desktop layout
         run: node scripts/test-built-in-language-browser.cjs
+      - name: Verify global calendar date and datetime form compatibility
+        run: node scripts/test-global-date-picker-browser.cjs
       - name: Verify read-only OLT and Switch controls in Chromium (EN/BN)
         run: |
           BROWSER_BIN="$(node -e 'process.stdout.write(require("playwright").chromium.executablePath())')" node scripts/test-olt-switch-browser.cjs
@@ -139,11 +169,30 @@ jobs:
   security-and-billing:
     # Never execute fork PR code on a persistent owner-managed runner.
     # Reuse the same suites for verified core changes, main releases and manual QA.
-    if: github.event_name == 'workflow_dispatch' || inputs.smart_heavy == true
-    runs-on: [self-hosted, Linux, ARM64, oracle-dnsb-log]
+    if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name == 'workflow_dispatch' || inputs.smart_heavy == true)
+    runs-on: ${{ fromJSON(vars.ERP_QA_POOL_ENABLED == 'true' && '["self-hosted","Linux","erp-qa","qa-heavy-slot"]' || '["self-hosted","Linux","ARM64","oracle-dnsb-log"]') }}
     timeout-minutes: 15
     steps:
+      # Only the owner-enabled QA pool uses new runner-local scratch.
+      - name: Verify QA runner boundary and isolate job scratch
+        if: vars.ERP_QA_POOL_ENABLED == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(id -u)" -ne 0
+          if id -Gn | tr ' ' '\n' | grep -Eq '^(sudo|wheel|docker|lxd|libvirt|disk|adm)$'; then
+            echo '::error::QA runner account has privileged group membership.'
+            exit 1
+          fi
+          test "${STATE_DIRECTORY:-}" != /var/lib/jupiter-oracle-qa
+          qa_scratch="$(mktemp -d "$RUNNER_TEMP/erp-qa.XXXXXXXX")"
+          mkdir -m 700 "$qa_scratch"/{tmp,cache,npm,playwright}
+          printf 'TMPDIR=%s\nXDG_CACHE_HOME=%s\nnpm_config_cache=%s\nPLAYWRIGHT_BROWSERS_PATH=%s\n' \
+            "$qa_scratch/tmp" "$qa_scratch/cache" "$qa_scratch/npm" "$qa_scratch/playwright" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -153,7 +202,7 @@ jobs:
         with:
           python-version: '3.13'
       - name: Install root test dependencies
-        run: npm install --ignore-scripts --no-audit --no-fund
+        run: npm ci --ignore-scripts --include=dev --include=optional --no-audit --no-fund
       - name: Typecheck the complete web ERP without a Cloudflare Build
         run: npm run typecheck
       - name: Settings optional navigation and payment logo authorization
@@ -176,6 +225,11 @@ jobs:
         run: |
           node scripts/test-saas-paybill.mjs
           node scripts/test-phase2-business.mjs
+          node scripts/test-commercial-lifecycle-review.mjs
+          node scripts/test-system-hub.mjs
+          node scripts/test-ai-constitution.mjs
+          node scripts/test-system-hub-ui.mjs
+          node scripts/test-security-audit-monitor.mjs
       - name: POP authorization and scope
         run: |
           node scripts/test-pop-authorization.mjs
@@ -215,11 +269,30 @@ jobs:
   network-and-mobile:
     # Never execute fork PR code on a persistent owner-managed runner.
     # Reuse the same suites for verified core changes, main releases and manual QA.
-    if: github.event_name == 'workflow_dispatch' || inputs.smart_heavy == true
-    runs-on: [self-hosted, Linux, ARM64, oracle-dnsb-log]
+    if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name == 'workflow_dispatch' || inputs.smart_heavy == true)
+    runs-on: ${{ fromJSON(vars.ERP_QA_POOL_ENABLED == 'true' && '["self-hosted","Linux","erp-qa","qa-heavy-slot"]' || '["self-hosted","Linux","ARM64","oracle-dnsb-log"]') }}
     timeout-minutes: 15
     steps:
+      # Only the owner-enabled QA pool uses new runner-local scratch.
+      - name: Verify QA runner boundary and isolate job scratch
+        if: vars.ERP_QA_POOL_ENABLED == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(id -u)" -ne 0
+          if id -Gn | tr ' ' '\n' | grep -Eq '^(sudo|wheel|docker|lxd|libvirt|disk|adm)$'; then
+            echo '::error::QA runner account has privileged group membership.'
+            exit 1
+          fi
+          test "${STATE_DIRECTORY:-}" != /var/lib/jupiter-oracle-qa
+          qa_scratch="$(mktemp -d "$RUNNER_TEMP/erp-qa.XXXXXXXX")"
+          mkdir -m 700 "$qa_scratch"/{tmp,cache,npm,playwright}
+          printf 'TMPDIR=%s\nXDG_CACHE_HOME=%s\nnpm_config_cache=%s\nPLAYWRIGHT_BROWSERS_PATH=%s\n' \
+            "$qa_scratch/tmp" "$qa_scratch/cache" "$qa_scratch/npm" "$qa_scratch/playwright" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -227,7 +300,7 @@ jobs:
         with:
           python-version: '3.13'
       - name: Install root test dependencies
-        run: npm install --ignore-scripts --no-audit --no-fund
+        run: npm ci --ignore-scripts --include=dev --include=optional --no-audit --no-fund
       - name: Interactive Fiber GIS and standalone monitoring profiles
         run: |
           node scripts/test-fiber-gis.mjs
@@ -321,11 +394,30 @@ jobs:
   dashboard-and-billing-regressions:
     # Never execute fork PR code on a persistent owner-managed runner.
     # Reuse the same suites for verified core changes, main releases and manual QA.
-    if: github.event_name == 'workflow_dispatch' || inputs.smart_heavy == true
-    runs-on: [self-hosted, Linux, ARM64, oracle-dnsb-log]
+    if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name == 'workflow_dispatch' || inputs.smart_heavy == true)
+    runs-on: ${{ fromJSON(vars.ERP_QA_POOL_ENABLED == 'true' && '["self-hosted","Linux","erp-qa","qa-heavy-slot"]' || '["self-hosted","Linux","ARM64","oracle-dnsb-log"]') }}
     timeout-minutes: 15
     steps:
+      # Only the owner-enabled QA pool uses new runner-local scratch.
+      - name: Verify QA runner boundary and isolate job scratch
+        if: vars.ERP_QA_POOL_ENABLED == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(id -u)" -ne 0
+          if id -Gn | tr ' ' '\n' | grep -Eq '^(sudo|wheel|docker|lxd|libvirt|disk|adm)$'; then
+            echo '::error::QA runner account has privileged group membership.'
+            exit 1
+          fi
+          test "${STATE_DIRECTORY:-}" != /var/lib/jupiter-oracle-qa
+          qa_scratch="$(mktemp -d "$RUNNER_TEMP/erp-qa.XXXXXXXX")"
+          mkdir -m 700 "$qa_scratch"/{tmp,cache,npm,playwright}
+          printf 'TMPDIR=%s\nXDG_CACHE_HOME=%s\nnpm_config_cache=%s\nPLAYWRIGHT_BROWSERS_PATH=%s\n' \
+            "$qa_scratch/tmp" "$qa_scratch/cache" "$qa_scratch/npm" "$qa_scratch/playwright" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -333,7 +425,7 @@ jobs:
         with:
           python-version: '3.13'
       - name: Install root test dependencies
-        run: npm install --ignore-scripts --no-audit --no-fund
+        run: npm ci --ignore-scripts --include=dev --include=optional --no-audit --no-fund
       - name: Shared kiosk, attendance and staff audit isolation
         run: |
           node scripts/test-shared-browser-kiosk.mjs

@@ -1,10 +1,14 @@
+import {RestoreSectionDefaults} from "../components/RestoreSectionDefaults";
+import {DependencyConflict,relocate} from "../lib/studio-dependencies.server";
+import {platformSettingsOwner} from "../lib/master-settings-access.server";
+import {StudioShell} from "../components/StudioShell";
 import { settingsAreaAccess, tenantSettingsAdmin, tenantStudioKindAllowed } from "../lib/master-settings-access.server";
 import { useRouteLoaderData } from "react-router";
 import { menuNodes } from "../lib/sidebar-menu";
 import type { UiNavItem } from "../lib/ui-types";
 import { nativeToolLink } from "../components/StudioWorkspace";
 import { getStaffSession } from "../lib/auth.server";
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import {
   Form,
   Link,
@@ -110,6 +114,7 @@ async function adminData(
     q,
     mayTheme: hasPermission(actor, "settings.appearance.manage"),
     mayReset: hasPermission(actor, "ui.reset"),
+    mayMove: !narrow&&hasPermission(actor,"ui.reset")&&await platformSettingsOwner(env,actor),
   };
 }
 export async function loader(args: LoaderFunctionArgs) {
@@ -136,6 +141,8 @@ export async function action(args: ActionFunctionArgs) {
     );
   const { env, actor } = await access(args);
   const form = await args.request.formData();
+  if(["kind","op","revision","id","target","confirm","snapshot","erase"].some(k=>form.getAll(k).length>1))
+    return Response.json({key:"invalid"},{status:400,headers:privacyHeaders});
   const wide=await settingsAreaAccess(env,actor,"ui_studio");
   if(!wide&&(!await tenantSettingsAdmin(env,actor)||!tenantStudioKindAllowed(form.get("kind"),form.get("op"))||
     form.getAll("kind").length!==1||form.getAll("op").length!==1))
@@ -153,9 +160,23 @@ export async function action(args: ActionFunctionArgs) {
   )
     throw new Response(null, { status: 403, headers: privacyHeaders });
   try {
-    await mutateStudio(await openStudio(env), actor.staffId, form);
+    const store=await openStudio(env);
+    if(["transfer","purge"].includes(String(form.get("op")))){
+      if(!wide||!hasPermission(actor,"ui.reset")||!await platformSettingsOwner(env,actor))
+        throw new Response(null,{status:403,headers:privacyHeaders});
+      const moved=await relocate(store,actor.staffId,form);
+      return Response.json({key:"saved",moved},{headers:privacyHeaders});
+    }
+    await mutateStudio(store, actor.staffId, form);
+    if(form.get("op")==="check")return Response.json({key:"empty",count:0},{headers:privacyHeaders});
     return Response.json({ key: "saved" }, { headers: privacyHeaders });
   } catch (e) {
+    if(e instanceof DependencyConflict)
+      return Response.json({key:"dependencies",count:e.count,snapshot:e.snapshot,error:e.message},{status:409,headers:privacyHeaders});
+    if(e instanceof Response&&e.status===409)
+      return Response.json({key:"conflict",error:await e.text()},{status:409,headers:privacyHeaders});
+    if(String(e).includes("studio_conflict"))
+      return Response.json({key:"conflict"},{status:409,headers:privacyHeaders});
     if (e instanceof StudioError)
       return Response.json(
         { key: e.key },
@@ -228,6 +249,7 @@ function Editor({
   entity: string;
   parent?: string;
 }) {
+  const bn=lang==="bn";
   const fetcher = useFetcher<{ key: string }>(),
     [type, setType] = useState(
       row?.spec.type || (kind === "field" ? "shortText" : "kpi"),
@@ -274,7 +296,7 @@ function Editor({
       {kind !== "theme" &&
         (["en", "bn"] as const).map((key) => (
           <label key={key}>
-            {t(key)}
+            {kind==="field"?(bn?"ফিল্ডের নাম":"Field name")+" · "+t(key):t(key)}
             <input
               name={key}
               lang={key}
@@ -348,7 +370,7 @@ function Editor({
           {!row && (
             <Picker
               name="scope"
-              title={t("entity")}
+              title={bn?"কোন পাতায়":"Target page"}
               options={local(entities)}
               initial={entity}
             />
@@ -356,7 +378,7 @@ function Editor({
           {!row && (
             <Picker
               name="type"
-              title={t("kind")}
+              title={bn?"ধরন":"Type"}
               options={local(fields)}
               initial={type}
               change={setType}
@@ -378,7 +400,9 @@ function Editor({
               />
             </label>
           )}
-          <label>
+          <details>
+           <summary>{bn?"আরও অপশন":"More options"}</summary>
+           <label>
             {t("order")}
             <input
               type="number"
@@ -401,6 +425,7 @@ function Editor({
             title={t("required")}
             initial={spec.required}
           />
+          </details>
         </>
       )}
       {kind === "theme" && (
@@ -434,14 +459,12 @@ function Editor({
           ))}
         </div>
       )}
-      <button
-        type="submit"
-        disabled={busy}
-        name="op"
-        value={preview.length ? "save" : "review"}
-      >
-        {t(preview.length ? "save" : "review")}
-      </button>
+      <div className="pg-actions studio-preview">
+        <button type="submit" disabled={busy} name="op" value="review">{t("review")}</button>
+        <button className="pg-primary" type="submit" disabled={busy} name="op" value="save">
+          {bn?"পরিবর্তন সংরক্ষণ করুন":"Save Changes"}
+        </button>
+      </div>
       {fetcher.data && (
         <output aria-live="polite">{t(fetcher.data.key)}</output>
       )}
@@ -449,6 +472,7 @@ function Editor({
   );
 }
 function Controls({
+  data,
   row,
   revision,
   t,
@@ -458,6 +482,7 @@ function Controls({
   reset,
   appearanceRevision,
 }: {
+  data:Data;
   appearanceRevision?: string;
   row: Item;
   revision: number;
@@ -467,7 +492,21 @@ function Controls({
   archive: boolean;
   reset?: boolean;
 }) {
-  const f = useFetcher<{ key: string }>();
+  const f=useFetcher<{key:string;count?:number;snapshot?:string;error?:string;moved?:number}>();
+  const bn=useUiLanguage().language==="bn";
+  const [target,setTarget]=useState("");
+  const destinations=data.mayMove&&row.kind==="field"?data.items.filter(other=>
+    other.kind==="field"&&other.id!==row.id&&other.enabled&&other.scope===row.scope&&other.spec.type===row.spec.type):[];
+  const transfer=(purge=false)=>{
+    if(!f.data?.snapshot||!f.data.count||!data.mayMove||row.kind!=="field")return;
+    const to=destinations.find(d=>d.id===target);
+    const name=row[bn?"bn":"en"],n=f.data.count;
+    if(purge){
+      if(window.prompt(bn?name+" থেকে "+n+"টি মান স্থায়ীভাবে মুছতে DELETE লিখুন।":"Type DELETE to erase "+n+" saved values from "+name+".")!=="DELETE")return;
+    }else if(!to||!window.confirm(bn?name+" থেকে "+to.bn+" ফিল্ডে "+n+"টি মান সরাবেন?":"Move "+n+" values from "+name+" to "+to.en+"?"))return;
+    f.submit({kind:"field",id:row.id,op:purge?"purge":"transfer",target:purge?"":target,revision:String(revision),
+      snapshot:f.data.snapshot,confirm:row.id,erase:purge?"DELETE":""},{method:"post"});
+  };
   const button = (op: string, label: string, disabled = false) => (
     <button
       type="submit"
@@ -491,7 +530,8 @@ function Controls({
         />
       )}
       {row.kind === "theme" ? (
-        reset && button("reset", t("reset"))
+        reset && <RestoreSectionDefaults busy={f.state!=="idle"} description={["Restore display colors only.","শুধু পর্দার রং আগের অবস্থায় ফিরবে।"]}
+         restore={()=>f.submit({kind:row.kind,id:row.id,op:"reset",revision:String(revision),appearanceRevision:String(appearanceRevision)},{method:"post"})}/>
       ) : (
         <>
           {button("up", t("up"), first)}
@@ -500,15 +540,31 @@ function Controls({
             type="submit"
             name="op"
             value="toggle"
-            aria-pressed={Boolean(row.enabled)}
+            className="studio-toggle"
+            role="switch"
+            aria-label={row[bn?"bn":"en"]}
+            aria-checked={Boolean(row.enabled)}
             disabled={f.state !== "idle"}
           >
-            {t(row.enabled ? "on" : "off")}
+            {row.enabled?(bn?"দেখান":"Show"):(bn?"লুকান":"Hide")}
           </button>
-          {archive && button("archive", t("archive"))}
+          {archive && button("archive", t("archive"),!!f.data?.count)}
+          {archive && !!f.data?.count && button("check",bn?"আবার যাচাই করুন":"Check again")}
         </>
       )}
-      {f.data && <output aria-live="polite">{t(f.data.key)}</output>}
+      {f.data&&<output aria-live="polite">{f.data.error??(f.data.key==="empty"?(bn?"কোনো তথ্য নেই।":"No saved entries."):t(f.data.key))}</output>}
+      {f.data?.snapshot&&f.data.count&&data.mayMove&&row.kind==="field"?(
+        <div className="studio-group">
+         <label>{bn?"অন্য ফিল্ডে তথ্য সরান":"Transfer Data to Another Field"}
+          <select value={target} onChange={e=>setTarget(e.target.value)}>
+           <option value="">{bn?"একই ধরনের ফিল্ড বেছে নিন":"Choose a matching field"}</option>
+           {destinations.map(d=><option key={d.id} value={d.id}>{d[bn?"bn":"en"]}</option>)}
+          </select>
+         </label>
+         <button type="button" disabled={!target||f.state!=="idle"} onClick={()=>transfer()}>{bn?"তথ্য সরান":"Transfer Data"}</button>
+         <button type="button" disabled={f.state!=="idle"} onClick={()=>transfer(true)}>{bn?"শুধু এই ফিল্ডের মান মুছুন":"Clear this field’s values"}</button>
+        </div>
+      ):null}
     </f.Form>
   );
 }
@@ -529,7 +585,36 @@ function MasterStudio({ data }: { data: Data }) {
     : data.inspector.catalog.length
       ? "inspect"
       : data.narrow?"text":"menu";
+  const bn=lang==="bn",l=(en:string,bd:string)=>bn?bd:en;
   const [entity, setEntity] = useState("customer");
+  const drag=useRef<{scope:string;index:number;revision:number}|null>(null);
+  const defaults=useFetcher<{key:string}>();
+  const move=useFetcher<{key:string}>();
+  const [notice,setNotice]=useState("");
+  const pending=useRef<{id:string;scope:string;index:number;dest:number;revision:number;tab:string}|null>(null);
+  const nextStep=()=>{
+    const job=pending.current;
+    if(!job)return;
+    move.submit({id:job.id,kind:"menu",revision:String(job.revision),op:job.index<job.dest?"down":"up"},{method:"post"});
+  };
+  useEffect(()=>{
+    const job=pending.current;
+    if(!job||move.state!=="idle")return;
+    const siblings=data.items.filter(r=>r.kind==="menu"&&r.scope===job.scope);
+    const index=job.index+(job.index<job.dest?1:-1);
+    if(tab!==job.tab||move.data?.key!=="saved"||data.revision!==job.revision+1||siblings[index]?.id!==job.id){
+      pending.current=null;
+      setNotice(l("Reordering stopped. Check the current order before moving again.","তালিকা সরানো থেমেছে। আবার সরানোর আগে বর্তমান ক্রম দেখুন।"));
+      return;
+    }
+    if(index===job.dest){
+      pending.current=null;
+      setNotice(t("saved"));
+      return;
+    }
+    pending.current={...job,index,revision:data.revision};
+    nextStep();
+  },[move.state,move.data,data.revision,tab]);
   const t = (key: string) => data.labels["studio." + key]?.[lang] ?? "";
   const theme = data.items.find((i) => i.kind === "theme");
   const edit = (kind: Kind, row?: Item) => (
@@ -549,11 +634,27 @@ function MasterStudio({ data }: { data: Data }) {
   function list(scope = ""): ReactNode {
     return (groups.get(scope) || []).map((row, i, items) => (
       <article className="studio-item" key={row.id}>
+        <div className="studio-entry" onDragOver={e=>{
+          if(drag.current?.scope===scope)e.preventDefault();
+        }} onDrop={e=>{
+          const origin=drag.current;
+          if(!origin||origin.scope!==scope||origin.index===i||origin.revision!==data.revision||pending.current)return;
+          e.preventDefault();drag.current=null;
+          pending.current={id:items[origin.index].id,scope,index:origin.index,dest:i,revision:data.revision,tab};
+          setNotice("");nextStep();
+        }}>
+        {tab==="menu"&&items.length>1&&<span className="studio-drag" title={l("Drag to reorder","টেনে সাজান")}
+          draggable={move.state==="idle"}
+          onDragStart={e=>{
+            drag.current={scope,index:i,revision:data.revision};
+            e.dataTransfer.effectAllowed="move";
+            e.dataTransfer.setData("text/plain",row[lang]);
+          }} onDragEnd={()=>{drag.current=null}}>⠿</span>}
         <details>
           <summary>{row[lang]}</summary>
           {edit(row.kind, row)}
         </details>
-        <Controls
+        <Controls data={data}
           row={row}
           revision={data.revision}
           t={t}
@@ -561,53 +662,31 @@ function MasterStudio({ data }: { data: Data }) {
           last={i === items.length - 1}
           archive={!groups.has(row.id)}
         />
+        </div>
         {tab === "menu" && groups.has(row.id) && (
           <div className="studio-children">{list(row.id)}</div>
         )}
       </article>
     ));
   }
+  const active=tab==="menu"||tab==="card"||tab==="field"?tab:tab==="theme"||tab==="text"?"brand":"field";
+  const tools = [
+    ...(data.inspector.catalog.length?[["inspect",l("Edit by page","পাতা ধরে সাজান")]]:[]),
+    ...(available.includes("theme")?[["theme",l("Display colors","পর্দার রং")]]:[]),
+    ...(available.includes("text")?[["text",l("Edit wording","লেখা বদলান")]]:[]),
+  ];
+  const page=({customer:"/customers",billing:"/billing/list",inventory:"/inventory/items",network:"/network"} as Record<string,string>)[entity];
+  const columns=data.inspector.catalog.find(entry=>entry.id===page);
+  const canShowColumns=columns&&(data.mayLists||!["/customers","/billing/list"].includes(page));
   return (
-    <section className="master-studio" data-erp-style="nocode-studio">
-      <style>{`
-    .master-studio{color:var(--color-text-main);max-width:72rem;min-width:0;margin-inline:auto}
-    .master-studio *{box-sizing:border-box;min-width:0;overflow-wrap:anywhere}
-    .master-studio h1{font-size:clamp(1.25rem,3vw,1.9rem)}
-    .master-studio nav,.studio-controls,.studio-filter{display:flex;flex-wrap:wrap;gap:.4rem;align-items:center}
-    .master-studio :is(button,nav a,.studio-filter a){font:inherit;color:inherit;background:var(--bg-surface);border:1px solid var(--surface-border);border-radius:var(--radius-card);padding:.45rem .75rem;cursor:pointer}
-    .master-studio nav [aria-current=page],.master-studio [aria-pressed=true]{background:var(--brand-gradient);color:var(--color-on-primary)}
-    .master-studio button:disabled{opacity:.5;cursor:default}
-    .studio-item,.studio-add,.studio-preview,.studio-theme{background:var(--bg-surface);border:1px solid var(--surface-border);border-radius:var(--radius-card);margin-block:.6rem;padding:.7rem}
-    .master-studio summary{cursor:pointer;font-weight:600;padding-block:.4rem}
-    .studio-controls{margin-block:.4rem}.studio-children{border-inline-start:2px solid var(--surface-border);padding-inline-start:.6rem}
-    .studio-form{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,14rem),1fr));gap:.65rem;align-items:end;margin:.65rem 0}
-    .studio-form label{display:grid;gap:.25rem}.studio-form .studio-check{display:flex;align-items:center;gap:.5rem}
-    .master-studio :is(input:not([type=checkbox]),select,textarea){max-width:100%;width:100%;font:inherit;color:inherit;background:var(--bg-surface);border:1px solid var(--surface-border);padding:.4rem;border-radius:.3rem}
-    .studio-form input[type=color]{min-height:2.6rem}.studio-preview{grid-column:1/-1}.studio-preview i{display:inline-block;width:1.4em;height:1em;vertical-align:middle}
-    .master-studio table{width:100%;table-layout:fixed;border-collapse:collapse}.master-studio :is(td,th){text-align:start;vertical-align:top;border-block-end:1px solid var(--surface-border);padding:.45rem}
-    .studio-filter{margin-block:.65rem}.studio-filter label{flex:1}.studio-filter a{display:inline-block}
-    @media(max-width:40rem){.studio-children{padding-inline-start:0;border:0}.master-studio td:has(details[open]){width:auto}.master-studio table,.master-studio tbody,.master-studio tr,.master-studio td{display:block}.master-studio thead{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}.studio-controls button{min-height:2.5rem}}
-    `}</style>
-      <h1>{data.narrow?(tab==="theme"?t("theme"):t("text")):t("title")}</h1>
-      <nav aria-label={t("title")}>
-        {!!data.inspector.catalog.length && (
-          <Link
-            to="?tab=inspect"
-            aria-current={tab === "inspect" ? "page" : undefined}
-          >
-            {t("inspect.mode")}
-          </Link>
-        )}
-        {available.map((k) => (
-          <Link
-            key={k}
-            to={"?tab=" + k}
-            aria-current={k === tab ? "page" : undefined}
-          >
-            {t(k)}
-          </Link>
-        ))}
-      </nav>
+    <StudioShell active={active} narrow={data.narrow} title={tools.find(([key])=>tab===key)?.[1]}
+      extra={<div className="studio-tools studio-more">
+        {tools.map(([key,label])=><Link key={key} to={"?tab="+key} aria-current={tab===key?"page":undefined}>{label}</Link>)}
+      </div>}>
+      <section className="master-studio" data-erp-style="nocode-studio">
+      {tab==="menu"&&<p role="status" className="pg-muted">
+        {move.state!=="idle"?l("Saving order…","ক্রম সংরক্ষণ হচ্ছে…"):notice||l("Drag a menu or use the arrows. Open its name to rename it.","টেনে বা ওপর–নিচ বাটনে সাজান। নাম বদলাতে মেনুর নাম খুলুন।")}
+      </p>}
       {tab === "inspect" && (
         <Inspector
           data={data}
@@ -617,35 +696,37 @@ function MasterStudio({ data }: { data: Data }) {
         />
       )}
       {tab === "field" && (
-        <Picker
-          name="entityFilter"
-          title={t("entity")}
-          initial={entity}
-          change={setEntity}
-          options={entities.map((k) => [k, t(k)])}
-        />
+        <div className="studio-row">
+         <Picker name="entityFilter" title={l("Show fields for","যে পাতার ফিল্ড দেখবেন")}
+           initial={entity} change={setEntity} options={entities.map((k) => [k, t(k)])}/>
+         {canShowColumns&&<Link to={"?tab=inspect&surface="+encodeURIComponent(page)}>
+           {l("Show in Table","টেবিলে দেখান")} · {columns[lang]}
+         </Link>}
+        </div>
       )}
       {["menu", "card", "field"].includes(tab) && (
         <div key={tab}>
           <details className="studio-add">
             <summary>
-              {t(
-                tab === "menu"
-                  ? "addMenu"
-                  : tab === "card"
-                    ? "addCard"
-                    : "addField",
-              )}
+              {tab==="field"?l("+ Add New Field","+ নতুন ফিল্ড যোগ করুন"):t(tab==="menu"?"addMenu":"addCard")}
             </summary>
             {edit(tab as Kind)}
           </details>
           {list(tab === "field" ? entity : "")}
         </div>
       )}
+      {data.mayReset&&["menu","card","field"].includes(tab)&&
+       <div className="studio-row">
+        <RestoreSectionDefaults busy={defaults.state!=="idle"||move.state!=="idle"}
+         description={[t(tab)+": restore the original layout and hide additions. Keep all saved data.",
+           t(tab)+" বিভাগে মূল বিন্যাস ফিরবে। বাড়তি আইটেম লুকাবে। সংরক্ষিত তথ্য থাকবে।"]}
+         restore={()=>defaults.submit({op:"reset",kind:tab,revision:String(data.revision),scope:tab==="field"?entity:""},{method:"post"})}/>
+        {defaults.data&&<output>{t(defaults.data.key)}</output>}
+       </div>}
       {tab === "theme" && theme && (
         <div className="studio-theme">
           {edit("theme", theme)}
-          <Controls
+          <Controls data={data}
             row={theme}
             t={t}
             revision={data.revision}
@@ -735,7 +816,8 @@ function MasterStudio({ data }: { data: Data }) {
           </div>
         </>
       )}
-    </section>
+      </section>
+    </StudioShell>
   );
 }
 
@@ -753,6 +835,7 @@ function ColumnControl({
   const f = useFetcher<{ key: string }>(),
     { page, hidden } = data.inspector;
   const shown = !hidden.includes(id);
+  const bn=useUiLanguage().language==="bn";
   return (
     <f.Form method="post" className="studio-controls">
       <input type="hidden" name="kind" value="column" />
@@ -763,11 +846,12 @@ function ColumnControl({
       <input type="hidden" name="enabled" value={shown ? "0" : "1"} />
       <button
         type="submit"
+        className="studio-toggle"
         aria-pressed={shown}
         disabled={f.state !== "idle"}
         aria-label={label + " · " + t("visibility")}
       >
-        {t(shown ? "on" : "off")}
+        {bn?"টেবিলে দেখান":"Show in Table"}
       </button>
       <span>{label}</span>
       {f.data && <output>{t(f.data.key)}</output>}
@@ -820,7 +904,7 @@ function Inspector({
           <summary>{r[lang]}</summary>
           {editor(r.kind, r)}
         </details>
-        <Controls
+        <Controls data={data}
           row={r}
           revision={data.revision}
           t={t}
@@ -838,7 +922,7 @@ function Inspector({
         <select value={page} onChange={(e) => select(e.target.value)}>
           {catalog.map((p) => (
             <option key={p.id} value={p.id}>
-              {menus.find((r) => route(r) === p.id)?.[lang] || p[lang]} · {p.id}
+              {menus.find((r) => route(r) === p.id)?.[lang] || p[lang]}
             </option>
           ))}
         </select>

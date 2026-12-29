@@ -1,3 +1,4 @@
+import {archiveGuard,assertEmpty,dependencies} from "../lib/studio-dependencies.server";
 import {
   appearanceKey,
   validAppearance,
@@ -253,9 +254,34 @@ export async function mutateStudio(
     op = value("op");
   if (
     !["menu", "card", "field", "theme", "text"].includes(kind) ||
-    !["save", "toggle", "up", "down", "archive", "reset"].includes(op)
+    !["save", "toggle", "up", "down", "archive", "check", "reset"].includes(op)
   )
     invalid();
+  if(op==="reset"&&kind!=="theme"){
+    if(!["menu","card","field"].includes(kind)||value("id")||
+      (kind==="field"&&!entities.includes(value("scope"))))invalid();
+    const scope=kind==="field"?value("scope"):"";
+    const templates=kind==="menu"?JSON.stringify(flatten(defaultMenu())):"[]";
+    // Never delete definitions or values. Keep the parent, destination and
+    // account bindings. Hide local additions until explicitly shown again.
+    const reset=db.prepare(`WITH template AS MATERIALIZED (
+      SELECT id,en,bn,sort_order,1 AS enabled,spec FROM studio_default WHERE kind=? AND kind<>'menu'
+      UNION ALL SELECT value->>'id',value->>'en',value->>'bn',value->>'sort',value->>'enabled',NULL FROM json_each(?)
+     )
+     UPDATE studio_item AS i SET
+       enabled=coalesce((SELECT enabled FROM template WHERE id=i.id),0),
+       en=coalesce((SELECT en FROM template WHERE id=i.id),en),
+       bn=coalesce((SELECT bn FROM template WHERE id=i.id),bn),
+       sort_order=coalesce((SELECT sort_order FROM template WHERE id=i.id),sort_order),
+       spec=CASE WHEN kind='card' THEN coalesce((SELECT spec FROM template WHERE id=i.id),spec) ELSE spec END,
+       revision=? WHERE tenant_id=? AND archived=0 AND kind=? AND (kind<>'field' OR scope=?)`)
+      .bind(kind,templates,base+1,tenant,kind,scope);
+    try{
+      await db.batch([db.prepare("INSERT INTO studio_change(tenant_id,revision,actor_id,operation,item_kind,item_id) VALUES(?,?,?,'reset',?,?)")
+       .bind(tenant,base+1,actor,kind,scope||kind),reset]);
+    }catch(error){if(String(error).includes("studio_conflict"))conflict();throw error;}
+    return;
+  }
   const id = value("id") || crypto.randomUUID();
   const oldRow = await db
     .prepare(selectItems + " AND kind=? AND id=? AND archived=0")
@@ -271,6 +297,7 @@ export async function mutateStudio(
     !(op === "reset" && kind === "theme")
   )
     invalid();
+  let guard:Awaited<ReturnType<typeof dependencies>>|undefined;
   const statements = [
     db
       .prepare(
@@ -340,17 +367,12 @@ export async function mutateStudio(
       );
     }
   } else if (op === "toggle") statements.push(update("enabled=1-enabled"));
-  else if (op === "archive") {
-    if (
-      kind === "menu" &&
-      (await db
-        .prepare(
-          "SELECT 1 FROM studio_item WHERE tenant_id=? AND kind='menu' AND scope=? AND archived=0 LIMIT 1",
-        )
-        .bind(tenant, id)
-        .first())
-    )
-      invalid();
+  else if (op === "archive" || op === "check") {
+    if(!old)conflict();
+    guard=await dependencies(store,old);
+    await assertEmpty(store,guard,kind==="field");
+    if(op==="check")return;
+    statements[0]=archiveGuard(store,guard,old,actor,base+1);
     statements.push(update("archived=1,enabled=0"));
   } else if (op === "reset") {
     statements.push(
@@ -444,6 +466,13 @@ export async function mutateStudio(
         invalid();
       spec = { type, required: value("required") === "on", options };
     }
+    // A save that removes a binding has the same race window as archive.
+    if(old&&((kind==="card"&&old.spec.source!==spec.source)||
+       (kind==="field"&&old.spec.type==="dropdown"&&old.spec.options?.some(o=>!spec.options?.includes(o))))){
+      guard=await dependencies(store,old,spec.options);
+      await assertEmpty(store,guard,false);
+      statements[0]=archiveGuard(store,guard,old,actor,base+1,"save");
+    }
     let sort = old?.sort_order;
     if (kind === "field") sort = integer(value("order"), -1000000000);
     if (old)
@@ -527,7 +556,10 @@ export async function mutateStudio(
   try {
     await db.batch(statements);
   } catch (error) {
-    if (String(error).includes("studio_conflict")) conflict();
+    if (String(error).includes("studio_conflict")) {
+      if(guard)await assertEmpty(store,guard,op==="archive"&&kind==="field");
+      conflict();
+    }
     throw error;
   }
 }

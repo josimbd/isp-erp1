@@ -1,3 +1,4 @@
+import {displayBdt} from "../lib/display-format";
 import { UnifiedSearchBar } from "./UnifiedSearchBar";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { createPortal } from "react-dom";
@@ -23,7 +24,7 @@ type InvoiceProfile = {
   currentPackageRestriction?: string; message?: string; error?: string; limit?: number;
 };
 type Editor = { invoice: ProfileInvoice | null; customer: InvoiceProfile["customer"] };
-const money = (value: unknown) => "৳" + Number(value || 0).toLocaleString("en-BD", { maximumFractionDigits: 2 });
+const money = (value: unknown) => displayBdt(value || 0, { maximumFractionDigits: 2 });
 const amountOf = (value: unknown) => Math.round(Number(value || 0) * 100) / 100;
 const currentMonth = () => { const parts = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Dhaka", year: "numeric", month: "2-digit" }).formatToParts(new Date()); return parts.find(item => item.type === "year")!.value + "-" + parts.find(item => item.type === "month")!.value; };
 const monthOf = (row: ProfileInvoice) => String(row.billing_period || row.issue_date || "").slice(0, 7);

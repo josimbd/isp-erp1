@@ -1,3 +1,4 @@
+import {displayBdt} from "../lib/display-format";
 import { StudioTable } from "../components/StudioTable";
 import { useUiLanguage } from "../lib/use-ui-language";
 import { useEffect, useState } from "react";
@@ -11,7 +12,7 @@ export default function PaymentTransfersPage(){
  async function load(){setLoading(true);try{const r=await fetch("/api/payment-transfers",{credentials:"same-origin",cache:"no-store"});const j=await r.json() as any;if(!r.ok||!j.success)throw new Error(j.error||"Transfer list unavailable");setRows(j.data||[]);}catch(e){setError(e instanceof Error?e.message:"Could not load transfers");}finally{setLoading(false);}}
  useEffect(()=>{void load();void fetch("/api/finance-accounts",{credentials:"same-origin",cache:"no-store"}).then(r=>r.ok?r.json() as Promise<{success?:boolean;data?:any[]}>:null).then(j=>{if(j?.success)setAccounts(j.data||[])}).catch(()=>{});},[]);
  async function submit(e:React.FormEvent){e.preventDefault();setSaving(true);setError("");setNotice("");try{const r=await fetch("/api/payment-transfers",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({from_account:from,to_account:to,amount:Number(amount),reference,reason})});const j=await r.json() as any;if(!r.ok||!j.success)throw new Error(j.error||"Transfer request failed");setNotice(j.message||("Request "+j.request_number+" submitted"));setFrom("");setTo("");setAmount("");setReference("");setReason("");await load();}catch(e){setError(e instanceof Error?e.message:"Could not submit transfer");}finally{setSaving(false);}}
- const money=(v:number)=>"৳"+Number(v||0).toLocaleString("en-BD",{minimumFractionDigits:2,maximumFractionDigits:2});
+ const money=(v:number)=>displayBdt(v||0, {minimumFractionDigits:2,maximumFractionDigits:2});
  const field:React.CSSProperties={width:"100%",padding:10,border:"1px solid #cbd5e1",borderRadius:8,background:"#fff",marginTop:5};
  return <main style={{maxWidth:1100,margin:"0 auto",color:"#1e293b"}}>
   <header style={{marginBottom:18}}><div style={{fontSize:12,color:"#64748b"}}>{t("Finance / Controls")}</div><h1 style={{fontSize:25,margin:"5px 0"}}>{t("Payment Account Transfers")}</h1><p style={{fontSize:12,color:"#64748b",margin:0}}>{t("Submit inter-account transfer requests. Every request requires a different authorized approver.")}</p></header>

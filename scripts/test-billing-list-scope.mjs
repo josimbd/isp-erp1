@@ -15,6 +15,8 @@ let authOutage = false;
 let smsReads = 0;
 const { pageColumnsFor } = await import('../app/lib/ui-fields.server.ts');
 const context = vm.createContext({ Response, Request, URL, Date, Intl, console, pageColumnsFor });
+const {fixtureCascade}=createRequire(import.meta.url)('./fixtures/cascade-route-fixture.cjs');
+context.cascade=(env,actor)=>fixtureCascade(env,actor,sqlite.prepare("SELECT branch_id,pop_id FROM enterprise_staff_scopes WHERE staff_id=? ORDER BY branch_id,pop_id").all(actor.staffId));
 const scopeSource = fs.readFileSync('app/lib/customer-branch-scope.server.ts', 'utf8');
 vm.runInContext(scopeSource.replace('export const', 'const') + '\nglobalThis.STAFF_CUSTOMER_SCOPE_SQL=STAFF_CUSTOMER_SCOPE_SQL;', context);
 context.getStaffSession = async () => {
@@ -54,7 +56,13 @@ context.loadClientConnectionHistory=async(db,ids,scope)=>{
 };
 let networkReads=0,networkSamples=new Map();
 context.loadClientNetworkObservations=async(db,ids)=>{networkReads++;return {observations:new Map(ids.map(id=>[id,networkSamples.get(id)||{live_pppoe_ip:null,ip_state:'waiting',download_bps:null,upload_bps:null,rate_sampled_at:null,rate_history:[]}]))};};
+context.saleScope=async()=>null;
 context.getSmsConfig = async () => { smsReads++; return { apiUrl: 'https://sms.example.invalid/' }; };
+Object.assign(context,await import('../app/lib/billing-discount.ts'));
+context.staffIdentitySchema=(await import('../app/lib/customer-staff-identity-schema.server.ts')).staffIdentitySchema;
+context.releaseFieldSql=(await import('../app/lib/customer-release-fields.ts')).releaseFieldSql;
+const discountReader=fs.readFileSync('app/lib/permanent-discount.server.ts','utf8').replace(/^import .*;$/gm,'');
+vm.runInContext(stripTypeScriptTypes(discountReader,{mode:'strip'}).replace(/export /g,'')+'\nglobalThis.fillDiscountIndicators=fillDiscountIndicators;',context);
 const source = fs.readFileSync('app/routes/billing-list.tsx', 'utf8');
 const loaderSource = source.slice(source.indexOf('const PAGE_SIZES'), source.indexOf('\nconst money='));
 vm.runInContext(stripTypeScriptTypes(loaderSource, { mode: 'strip' }).replace('export async function', 'async function') + '\nglobalThis.loader=loader;', context);
@@ -109,6 +117,7 @@ sqlite.exec(`
 `);
 // Older debt must still count; pending payments and archived invoices must not.
 sqlite.exec("ALTER TABLE customers ADD COLUMN customer_photo_key TEXT");
+sqlite.exec("UPDATE customers SET customer_photo_key='customers/fixture/portrait-private' WHERE id=1; UPDATE customers SET customer_photo_key='invalid-portrait-private' WHERE id=3");
 sqlite.prepare("INSERT INTO invoices(id,customer_id,amount,status,archived_at,billing_period,issue_date) VALUES(100,1,500,'unpaid',NULL,'2000-01','2000-01-01')").run();
 sqlite.prepare("INSERT INTO payments VALUES(100,100,1,50,5,'completed','2000-01-02')").run();
 sqlite.prepare("INSERT INTO payments VALUES(101,1,1,5000,0,'pending',?)").run(`${period}-02`);
@@ -278,6 +287,21 @@ console.log('PASS V4 Billing month: invoice-period balances/receipts, real statu
 // filter/sort results. Exercise the real listForStaff row redaction too.
 principal=actor(100);
 const denyField=(id,key='permission')=>async()=>({revision:1,items:listLayoutModule.initialItems('billing').map(item=>item.id===id?{...item,[key]:'payments.view'}:item)});
+{
+ const nameId='c'+listLayoutModule.columnNames.billing.indexOf('Customer Name');
+ principal=actor(100,['billing.view','customers.view']);
+ const visible=await call('?limit=all');
+ assert.deepEqual(sortedIds(visible.rows.filter(row=>Number(row.has_profile_photo)===1)),[1],'Only valid same-scope photo pointers project a flag');
+ assert.ok(!JSON.stringify(visible.rows).includes('portrait-private'));
+ for(const hide of [{permission:'fixture.denied'},{enabled:false}]){
+  context.readListLayout=async()=>({revision:1,items:listLayoutModule.initialItems('billing').map(item=>item.id===nameId?{...item,...hide}:item)});
+  const before=executed.length,hidden=await call('?limit=all');
+  assert.ok(hidden.rows.every(r=>!r.has_profile_photo),'Hidden identity must not expose the photo flag');
+  assert.ok(executed.slice(before).every(q=>!q.includes('customer_photo_key')),'Hidden identity must not look up the photo key');
+ }
+ context.readListLayout=normalLayout;principal=actor(100);
+}
+
 for(const [id,key,rowKeys,summaryKeys,monthKeys] of [
   ['c14','permission',['due','period_due','list_payment_status','period_payment_status'],['due','paid_clients','unpaid_clients'],['due','paid_clients','unpaid_clients','partial_clients','due_clients','no_invoice_clients']],
   ['c12','resourcePermission',['received','period_received','list_payment_status','period_payment_status'],['received','paid_clients','unpaid_clients'],['collected','paid_clients','unpaid_clients','partial_clients','due_clients','no_invoice_clients']],
@@ -451,6 +475,7 @@ const params=new URLSearchParams({q:'Client 1',limit:'25',server:'server-1',paym
 let pageData=await call('?'+params);
 const require=createRequire(import.meta.url),pageExports={};
 const durationLibrary=await import('../app/lib/connection-duration.ts');
+const displayFormat=await import('../app/lib/display-format.ts');
 const durationComponents={};
 vm.runInNewContext(ts.transpileModule(fs.readFileSync('app/components/connection-duration.tsx','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}}).outputText,{
   exports:durationComponents,Date,
@@ -546,6 +571,7 @@ vm.runInNewContext(ts.transpileModule(source,{compilerOptions:{module:ts.ModuleK
     if(name.endsWith('/BillingStatusAction'))return {BillingStatusAction:()=>null};
     if(name.endsWith('/customer-connection-control'))return {...connectionComponents,CustomerConnectionControl:props=>React.createElement('span',{'data-observed-control':props.observedStatus||'unknown','data-control-presentation':props.presentation},React.createElement(connectionComponents.CustomerConnectionControl,props)),CustomerConnectionBulkControl:()=>null};
     if(name.endsWith('/billing-status'))return {directoryStatusFilters,directoryStatusOptions};
+    if(name.endsWith('/display-format'))return displayFormat;
     if(name.startsWith('../lib/')||name.endsWith('.css'))return {};
     if(name.endsWith('/BillingReferenceListFrame'))return billingReferenceComponents;
     if(name.endsWith('/UnifiedSearchBar'))return require('./unified-search-fixture.cjs');
@@ -577,7 +603,7 @@ console.log('PASS actual Billing List GET search: one local submit, query/filter
 const beforeHeaderData=pageData;
 const headerView={revision:0,canManage:true,items:listLayoutModule.initialItems('billing')};
 const renderHeader=(view=headerView,generate=true)=>{
-  pageData={...beforeHeaderData,listView:view,canGenerate:generate};
+  pageData={...beforeHeaderData,listView:view,canSell:generate,canGenerate:generate};
   return renderToStaticMarkup(React.createElement(pageExports.default)).match(/<header class="bl-topbar[\s\S]*?<\/header>/)[0];
 };
 const operationalHeader = renderHeader();
@@ -590,7 +616,9 @@ assert.equal((defaultHeader.match(/data-menu-key="billing-refresh"/g)||[]).lengt
 assert.equal((defaultHeader.match(/data-menu-key="billing-excel"/g)||[]).length,1);
 assert.equal((defaultHeader.match(/data-menu-key="billing-csv"/g)||[]).length,1);
 assert.match(defaultHeader,/data-menu-key="billing-generate-bill"/);
-assert.match(defaultHeader,/<button[^>]*data-menu-key="billing-import"[^>]*disabled=""/,'Unsupported invoice import stays honestly disabled');
+assert.match(defaultHeader,/data-menu-key="billing-new-sale"[^>]+href="\/inventory\/pos\?new=sale"/);
+assert.doesNotMatch(defaultHeader,/Create Invoice/);
+assert.doesNotMatch(defaultHeader,/data-menu-key="billing-import"/,'Unsupported invoice import is absent');
 const exportMenu=defaultHeader.match(/<details class="list-menu roster-page-export"[\s\S]*?<\/details>/)[0];
 assert.match(exportMenu,/data-menu-key="billing-excel"/);assert.match(exportMenu,/data-menu-key="billing-csv"/);
 assert.doesNotMatch(exportMenu,/billing-refresh|billing-settings/);
@@ -599,7 +627,7 @@ assert.ok(!moreMenu.includes('data-menu-key="billing-refresh"'),'Default Refresh
 for(const key of ['billing-print','billing-grace-settings','billing-settings','billing-action-settings'])assert.ok(moreMenu.includes('data-menu-key="'+key+'"'),key+' remains available inside overflow');
 assert.doesNotMatch(defaultHeader,/data-menu-key="billing-customize"|>Tools<\/summary>/,'No separate legacy Tools or customization gear in default header');
 const restrictedHeader=renderHeader({...headerView,canManage:false,items:headerView.items.filter(item=>!['excel','csv','refresh','grace-settings'].includes(item.id))},false);
-assert.doesNotMatch(restrictedHeader,/billing-export|billing-excel|billing-csv|billing-refresh|billing-grace-settings|billing-settings|billing-action-settings|billing-generate-bill|billing-import/,'Denied actions and configuration links are not recreated');
+assert.doesNotMatch(restrictedHeader,/billing-export|billing-excel|billing-csv|billing-refresh|billing-grace-settings|billing-settings|billing-action-settings|billing-generate-bill|billing-new-sale|billing-import/,'Denied actions and configuration links are not recreated');
 const savedHeader=renderHeader({...headerView,revision:7,items:headerView.items.map(item=>item.id==='refresh'?{...item,label:'Saved refresh',text:'#123456',background:'#fedcba'}:item)});
 assert.equal((savedHeader.match(/class="list-menu roster-page-more"/g)||[]).length,1,'Saved layouts use the same single V4 overflow');
 assert.equal((savedHeader.match(/class="list-menu roster-page-export"/g)||[]).length,1,'Saved layouts use the same actual export choices');
@@ -612,13 +640,13 @@ console.log('PASS actual Billing header: primary actions, real export formats, o
 
 pageData={...noBills,listView:headerView,rows:noBills.rows.filter(row=>row.id===1)};
 const noInvoiceHtml=renderToStaticMarkup(React.createElement(pageExports.default));
-assert.match(noInvoiceHtml,/Billed clients <b>0<\/b>/);
+assert.match(noInvoiceHtml,/All <b>0<\/b>/);
 assert.match(noInvoiceHtml,/data-menu-key="billing-billed-month"[^>]*>Billed this month <b>0<\/b>/);
 assert.match(noInvoiceHtml,/data-menu-key="billing-no-invoice"[^>]*>No Invoice <b>6<\/b>/);
 assert.doesNotMatch(noInvoiceHtml,/data-client-id=/,"No rows when there are no bills");
 pageData={...periodView,listView:headerView,rows:periodView.rows.filter(row=>row.id===1).map(row=>({...row,period_payment_status:"no-invoice",period_invoice_count:0}))};
 const billedHtml=renderToStaticMarkup(React.createElement(pageExports.default));
-assert.match(billedHtml,/<small class="bl-package-charge" data-list-col="c11" title="Monthly package charge" aria-label="Monthly package charge: ৳1,001">Package: ৳1,001<\/small>/,'Configured charge stays distinct and accessible without repeating a long label in every row');
+assert.match(billedHtml,/<small class="bl-package-charge" data-list-col="c11" title="Monthly package charge" aria-label="Monthly package charge: ৳ 1,001">Package: ৳ 1,001<\/small>/,'Configured charge stays distinct and accessible without repeating a long label in every row');
 pageData={...pageData,listView:{...headerView,items:headerView.items.filter(item=>item.id!=='c11')}};
 assert.doesNotMatch(renderToStaticMarkup(React.createElement(pageExports.default)),/<small class="bl-package-charge"/,'A denied Monthly Bill field cannot reappear under the payment group');
 pageData={...pageData,canFilterPayment:false};
@@ -806,6 +834,8 @@ assert.ok(clientSource.includes('Session verification temporarily unavailable'))
 principal = actor(100); failure = 'visible_billing_customers';
 const failedBefore = executed.length;
 await assert.rejects(call(), /Fixture scoped read failure/);
-assert.ok(executed.slice(failedBefore).every(sql => sql.includes('visible_billing_customers')), 'Scope failures must never retry an unscoped fallback');
+const failureReads = executed.slice(failedBefore);
+assert.equal(failureReads.shift(), "SELECT count(*) AS n FROM pragma_table_info('invoices') WHERE name IN ('base_amount','discount_amount','net_amount','vat_amount','vat_rate','net_tariff_verified','permanent_discount_pending')", 'Only the exact pre-migration metadata check may precede scoped reads');
+assert.ok(failureReads.length > 0 && failureReads.every(sql => sql.includes('visible_billing_customers')), 'Scope failures must never retry an unscoped fallback');
 sqlite.close();
 console.log('PASS billing-list loader: Branch/POP rows, pagination, financial cards, options, wildcard role boundaries, all-target audit scope and fail-closed reads; admin totals preserved.');

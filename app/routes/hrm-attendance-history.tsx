@@ -1,6 +1,7 @@
 import { StudioTable } from "../components/StudioTable";
 import { useUiLanguage } from "../lib/use-ui-language";
-import {useEffect,useState} from "react";
+import {useEffect,useRef,useState} from "react";
+import {useStaffListRefresh} from "../components/use-staff-list-refresh";
 type EventItem={id:number;staff_id:number;staff_name:string;occurred_at:string;punch_type:string;source:string;processing_status:string;latitude:number|null;longitude:number|null;accuracy_m:number|null;device_name:string|null;device_uid:string|null;branch_name:string|null;location_name:string|null;attendance_site:string|null;external_employee_id:string|null;selfie_url:string|null;location_verification?:string|null;gps_review_reason?:string|null};
 type Payload={success:boolean;error?:string;scope:"self"|"team";canManage:boolean;canReview:boolean;canExport:boolean;records:EventItem[];summary:{totalEvents:number;mobileEvents:number;deviceEvents:number;processedEvents:number;pendingReview:number;uniqueStaffDays:number;uniqueStaff:number};note:string};
 const thisMonth=()=>new Date(Date.now()+6*3600000).toISOString().slice(0,7);
@@ -11,13 +12,34 @@ export default function HrmAttendanceHistory({embedded=false,reportMonth}:{embed
  const [month,setMonth]=useState(()=>reportMonth||thisMonth()),[scope,setScope]=useState(embedded?"team":"self"),[source,setSource]=useState("all");
  useEffect(()=>{if(reportMonth)setMonth(reportMonth);},[reportMonth]);
  const [data,setData]=useState<Payload|null>(null),[error,setError]=useState(""),[notice,setNotice]=useState(""),[reviewing,setReviewing]=useState<number|null>(null),[loading,setLoading]=useState(false);
- const params=new URLSearchParams({month,scope,source});
- useEffect(()=>{let active=true;setLoading(true);
-  fetch("/api/hrm/events?"+new URLSearchParams({month,scope,source}),{credentials:"same-origin",cache:"no-store"})
-   .then(async r=>{const j=await r.json() as any;if(!r.ok||!j.success)throw Error(j.error||"Attendance history unavailable");return j as Payload;})
-   .then(j=>{if(active){setData(j);setError("");}}).catch(e=>{if(active){setData(null);setError(String(e.message||e));}})
-   .finally(()=>{if(active)setLoading(false);});return()=>{active=false;};
- },[month,scope,source]);
+ const params=new URLSearchParams({month,scope,source}),filterKey=params.toString();
+ const pending=useRef<Promise<void>|null>(null),latestFilter=useRef(filterKey),mounted=useRef(false);
+ latestFilter.current=filterKey;
+ useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;};},[]);
+ async function load(quiet=false){
+  const key=filterKey;
+  while(pending.current){if(quiet)return;try{await pending.current;}catch{}if(!mounted.current||latestFilter.current!==key)return;}
+  if(!quiet)setLoading(true);
+  const task=(async()=>{
+   try{
+    const response=await fetch("/api/hrm/events?"+key,{credentials:"same-origin",cache:"no-store"});
+    if(!mounted.current||latestFilter.current!==key)return;
+    if(response.status===401||response.status===403)setData(null);
+    const result=await response.json() as Payload;
+    if(!mounted.current||latestFilter.current!==key)return;
+    if(!response.ok||!result.success)throw Error(result.error||"Attendance history unavailable");
+    setData(result);if(!quiet)setError("");
+   }catch(error){
+    if(quiet)throw error;
+    if(mounted.current&&latestFilter.current===key){setData(null);setError(error instanceof Error?error.message:"Attendance history unavailable");}
+   }finally{if(!quiet&&mounted.current&&latestFilter.current===key)setLoading(false);}
+  })();
+  pending.current=task;
+  try{await task;}finally{if(pending.current===task)pending.current=null;}
+ }
+ useEffect(()=>{void load();},[month,scope,source]);
+ useStaffListRefresh({revalidator:{state:"idle",revalidate:()=>load(true)},navigation:{state:"idle"},root:".j-content",revision:data,defaultInterval:120_000,refreshKey:filterKey,active:!embedded,
+  busy:loading||reviewing!==null,guard:()=>!pending.current});
  const t=data?.summary;
  const mapLink=(e:EventItem)=>e.latitude===null||e.longitude===null?null:
   "https://www.google.com/maps?q="+encodeURIComponent(String(e.latitude)+","+String(e.longitude));
@@ -27,6 +49,7 @@ export default function HrmAttendanceHistory({embedded=false,reportMonth}:{embed
   if(!note.trim()){setError(tr("A review note is required."));return;}
   setReviewing(e.id);setError("");setNotice("");
   try{
+   if(pending.current)await pending.current.catch(()=>{});
    const response=await fetch("/api/hrm/events",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({event_id:e.id,decision,note:note.trim()})});
    const result=await response.json() as any;
    if(!response.ok||!result.success)throw new Error(result.error||tr("Attendance review failed."));

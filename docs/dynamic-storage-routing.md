@@ -56,3 +56,41 @@ Node 22: run typecheck, Vite build, test-storage-dynamic.mjs and the existing
 native adapter, draft, storage guard, and frozen RouterOS regressions. Tests use
 synthetic accounts/storage only. No provider traffic, deployment or paid
 subscription was used.
+
+## Offline review of archive-only provisioning
+
+The guarded SQL lives in `scripts/storage-outbox/2026-12-22-dynamic-storage-mirror-targets.sql`.
+Keep it outside the ERP migration set. Raw execution has no bound installation or
+schema snapshot and must fail. Never copy it to the generic release planner.
+The base queue, its tenant marker and prior receipts must already exist on
+the dedicated database. An empty queue is allowed. No installation is created.
+
+`scripts/storage-outbox/provision.mjs` exports an internal maintenance function
+`provisionArchive(env, {inventory, approvedId, recovery, baseSQL, mirrorSQL})`.
+Bundle it with the existing local TypeScript resolver. Supply both reviewed files as
+UTF-8 text. The base file is used only for schema comparison. The authorized caller
+must pause routing and writers, resolve the full D1 inventory from the trusted
+deployment configuration (binding, database_id, handle), pin the independently
+approved archive UUID, and authenticate the fresh encrypted recovery receipt.
+The evidence must cover the same binding, databaseId and tenant with encrypted
+set to true, integrity equal to ok, and equal sourceDigest and restoredDigest.
+Never use HTTP request data or synthetic receipts as authorization. D1 handle
+identity alone cannot prove distinct physical IDs. Release policy, authorization,
+backup provenance, locking and evidence retention remain with the publisher.
+
+The helper accepts only exact base objects and compatible additive objects,
+excluding SQLite internals and the D1 _cf_KV table. A different definition or
+unexpected application object stops the operation. The prepared D1 batch checks
+the catalog and tenant before and after the three additive statements. On failure
+keep routing paused, reconcile the actual schema against the trusted backup, and
+preserve all rows and receipts. Roll back application use by leaving the feature
+off. Never remove tables or restore over ERP. No publisher, binding, credential,
+deployment or provider is installed by this patch.
+
+Run `node scripts/test-storage-outbox.mjs --strict-off` from the project root for
+the synthetic checks, including all-destinations-disabled enqueue behavior.
+A local SQLite result cannot certify D1, a live provider or a production restore.
+This Main revision lacks the PR mirror runtime. The optional enqueue
+guard rejects an empty active route for both record and binary producers.
+It rechecks configuration before persistence. The provisioning helper never
+enables routing. In-flight network operations are outside this enqueue guard.

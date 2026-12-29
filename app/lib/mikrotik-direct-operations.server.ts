@@ -4,13 +4,13 @@ import {withNativeApi} from "./mikrotik-native.server";
 import {orderedPaths,transports,type SyncPolicy} from "./mikrotik-workspace";
 import {routerMaintenance} from "./router-maintenance.server";
 
-export type DirectTransport="api"|"api_ssl"|"direct_rest"|"tunnel_rest";
+export type DirectTransport="api"|"api_ssl"|"cf_direct"|"direct_rest"|"tunnel_rest";
 export type DirectSession={session_id:string;proof:string;observed_at:string;transport:DirectTransport};
 export type DirectOperations={available:boolean;transport:DirectTransport|null;reason?:string};
 type Client={id:number;name:string;control_version?:number;[key:string]:unknown};
 type SessionProof={version:1;tenant:string;router:number;customer:number;actor:number;username:string;controlVersion:number;
   transport:DirectTransport;recordId:string;sessionId:string;uptime:number;observedAt:number;expiresAt:number};
-const directModes=["api","api_ssl","direct_rest","tunnel_rest"] as const;
+const directModes=["api","api_ssl","cf_direct","direct_rest","tunnel_rest"] as const;
 const activeFields=".id,name,service,session-id,uptime";
 const headers={"Cache-Control":"private, no-store"};
 function reject(status:number,error:string):never{throw Response.json({success:false,error},{status,headers});}
@@ -65,7 +65,7 @@ async function decodeProof(env:CascadeEnv,value:unknown):Promise<SessionProof>{
 }
 export async function withDirectTransport<T>(env:CascadeEnv,tenant:string,id:number,transport:DirectTransport,work:(call:Rest)=>Promise<T>,options:{signal?:AbortSignal}={}){
   await routerTransportTenant(env,id,tenant);
-  if(transport==="api"||transport==="api_ssl")return withNativeApi(env,id,work,{mode:transport,tenantId:tenant,verifyIdentity:true,signal:options.signal});
+  if(transport==="api"||transport==="api_ssl"||transport==="cf_direct")return withNativeApi(env,id,work,{mode:transport,tenantId:tenant,verifyIdentity:true,signal:options.signal});
   const router=await routerFor(env.DB,id,tenant),mode=(await modesFor(env.DB,id,tenant)).find(r=>r.enabled&&r.mode_key===transport);
   if(!router||!mode)throw Error("Configured direct API route unavailable.");
   return withRest(env,router,mode,work,tenant,{verifyIdentity:true,signal:options.signal});

@@ -172,11 +172,20 @@ const realFetch = global.fetch;
   }).outputText;
   const monthlyModule = { exports: {} };
   new Function("module", "exports", "require", monthlyCompiled)(monthlyModule, monthlyModule.exports, name => {
+    if(name==="../../app/lib/btrc-client-eligibility"){
+      const source=fs.readFileSync("app/lib/btrc-client-eligibility.ts","utf8");
+      const compiled=ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText;
+      const helpers={exports:{}};
+      const helperSource=ts.transpileModule(fs.readFileSync("app/lib/customer-release-fields.ts","utf8"),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText;
+      new Function("module","exports",helperSource)(helpers,helpers.exports);
+      const result={exports:{}};new Function("module","exports","require",compiled)(result,result.exports,name=>{assert.equal(name,"./customer-release-fields");return helpers.exports;});return result.exports;
+    }
     assert.equal(name, "../../app/lib/collector-telemetry.server");
     return mod.exports;
   });
   const {generateMonthlyBtrcDisReport} = monthlyModule.exports;
   const archived = [];
+  let fiscalSchema=false;
   global.fetch = async (url, options) => {
     if (options.method === "POST") {
       const event = JSON.parse(options.body);
@@ -187,7 +196,7 @@ const realFetch = global.fetch;
     }
     if(url.pathname==="/dis-participants"){
       assert.equal(url.searchParams.get("after"),"0");
-      assert.equal(url.searchParams.get("start"),"2026-10-31T18:00:00.000Z");
+      assert.equal(url.searchParams.get("start"),fiscalSchema?"2026-11-30T18:00:00.000Z":"2026-10-31T18:00:00.000Z");
       return Response.json({rows:[{customer_id:1,session_count:2}]});
     }
     assert.equal(url.searchParams.get("source"), "dis-monthly");
@@ -196,14 +205,25 @@ const realFetch = global.fetch;
   };
   const reportDb = {prepare(sql) {
     if(sql.startsWith("SELECT report_month")) return {bind(){return {all:async()=>({results:[]})};}};
+    if(sql==="SELECT count(*) AS n FROM pragma_table_info('invoices') WHERE name IN ('net_amount','net_tariff_verified')")return {all:async()=>({results:[{n:fiscalSchema?2:0}]})};
+    if(sql==="SELECT count(*) AS n FROM pragma_table_info('invoices') WHERE name IN ('billing_period','amount','net_amount','vat_amount','vat_rate','net_tariff_verified','archived_at','status')")return {all:async()=>({results:[{n:fiscalSchema?8:0}]})};
     assert.match(sql,/JOIN json_each/);
     assert.doesNotMatch(sql,/network_pppoe_sessions/);
-    return {bind() {return {all:async()=>({results:[{client_username:"subscriber-1",session_count:2}]})};}};
+    if(fiscalSchema)assert.match(sql,/COUNT\(\*\) FROM invoices/);else assert.match(sql,/NULL AS verified_gross_price/);
+    return {bind(...args) {
+      assert.equal(args.length,fiscalSchema?6:2);
+      return {all:async()=>({results:[{client_username:"subscriber-1",session_count:2,...(fiscalSchema?{selling_price_bdt_excluding_vat:50,verified_gross_price:55}:{})}]})};}};
   }};
   assert.equal((await generateMonthlyBtrcDisReport(reportDb,"2026-11",env)).created,true);
   assert.equal(archived[0].payload.rows[0].client_username,"subscriber-1");
   assert.equal((await generateMonthlyBtrcDisReport(reportDb,"2026-11",env)).reason,"already_exists");
   assert.equal(archived.length,1);
+  assert.equal(archived[0].payload.rows[0].price_snapshot_source,undefined);
+  fiscalSchema=true;
+  assert.equal((await generateMonthlyBtrcDisReport(reportDb,"2026-12",env)).created,true);
+  assert.equal(archived[1].payload.rows[0].selling_price_bdt_including_vat,55);
+  assert.equal(archived[1].payload.rows[0].price_snapshot_source,"certified_invoice_vat_v1");
+  assert.equal(archived.length,2);
   const delivered = [];
   const alert = {id:3,rule_id:9,device_id:4,severity:"critical",message:"temperature",detected_at:"2026-12-11T12:00:00Z"};
   let claimed = false;

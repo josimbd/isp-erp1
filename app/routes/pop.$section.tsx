@@ -49,12 +49,16 @@ export async function loader({context,params,request}:LoaderFunctionArgs){
  const legacy=new URL(request.url).searchParams.get("view")==="register";
  if(!legacy){
   if(section==="package"&&["admin","super_admin"].includes(actor.role))throw Response.redirect(new URL("/configuration/package",request.url),302);
-  if(section==="add"||section==="list")throw Response.redirect(new URL(section==="add"?"/branches?create=branch":"/branches?tab=pops",request.url),302);
+  if(section==="add"||section==="list")throw Response.redirect(new URL(section==="add"?"/branches?tab=pops&create=pop":"/branches?tab=pops",request.url),302);
   if(section==="funding"&&(["admin","super_admin"].includes(actor.role)||actor.permissions.includes("payments.branch_ledger.view")))throw Response.redirect(new URL("/finance/reseller-wallets",request.url),302);
   if(section==="tariff-config"){
    const tariffs=await packageAdministration(db,actor);
    if(tariffs){
-    const plans=await db.prepare("SELECT id AS operational_id,name,price FROM packages ORDER BY name").all<{operational_id:number;name:string;price:number}>();
+    const baseSql="SELECT id AS operational_id,name,price FROM packages ORDER BY name";
+    type Plan={operational_id:number;name:string;price:number;duration_days?:number;server_name?:string|null;profile_name?:string|null};
+    let plans;
+    try{plans=await db.prepare("SELECT pkg.id AS operational_id,pkg.name,pkg.price,pkg.duration_days,r.name AS server_name,pkg.mikrotik_profile_name AS profile_name FROM packages pkg LEFT JOIN erp_mikrotik_routers r ON r.id=pkg.mikrotik_router_id ORDER BY pkg.name").all<Plan>();}
+    catch(error){if(!/no such (column|table)/i.test(String(error)))throw error;plans=await db.prepare(baseSql).all<Plan>();}
     return {tariffs,plans:plans.results};
    }
   }

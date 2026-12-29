@@ -1,0 +1,7 @@
+# Source qualification reconciliation — #988 (offline only)
+
+Historical exact tip 81155106cc3e64884b62659687af5971f8811232 proposed an optional root-installed automatic R2 source producer and a source failover consumer. Current protected Oracle repository identity, design fingerprint, installer, QA/migration and publisher remain unchanged. The source mirror, credential provisioning, host install/timer and R2 transfer have not been revived or enabled.
+
+Recovered safe qualification: tools/disaster-recovery/source_bundle.py checks an explicitly owned private, hash-pinned, complete source bundle against independently supplied candidate, ancestor and tree. It uses a fresh bare repository, bounded subprocess memory/file/time, no external transports or inherited Git settings and no checkout. Thin/incomplete, extra/forged refs, hidden unrelated pack objects, invalid hashes/ancestry/tree and symlinks fail closed. The receipt cannot approve a release. The synthetic fixture in scripts/test-source-bundle-review.py uses actual Git repositories and malformed bundles; no current source history, private bucket or host access is copied or exercised.
+
+Limitations: this is an offline verifier, not automatic source archival, secret scanning of the historical bundle or live recovery. An approved producer and verified private storage/retention and actual Oracle acceptance remain separate. No deployment or host mutation. Rollback: omit the new verifier/test/docs from the review branch; no persisted production state.

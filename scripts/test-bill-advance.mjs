@@ -12,7 +12,14 @@ new Function("module",bundle.outputFiles[0].text)(receiptModule);
 
 const db=new DatabaseSync(":memory:");
 db.exec(`
-  CREATE TABLE customers(id INTEGER PRIMARY KEY,client_code,archived_at);
+  CREATE TABLE customers(id INTEGER PRIMARY KEY,client_code,archived_at,mikrotik_router_id,package_id);
+  CREATE TABLE packages(id INTEGER PRIMARY KEY,mikrotik_router_id);
+  CREATE TABLE erp_mikrotik_routers(id INTEGER PRIMARY KEY,is_active,branch_id,pop_id);
+  CREATE TABLE customer_network_devices(customer_id,router_id,status);
+  CREATE TABLE staff_branch_scopes(staff_id,branch_id,pop_id);
+  CREATE TABLE pops(id INTEGER PRIMARY KEY,branch_id);
+  INSERT INTO pops VALUES(63,NULL),(64,NULL);
+  ${readFileSync("migrations/2026-12-02-direct-pop-scopes.sql","utf8")}
   CREATE TABLE invoices(id INTEGER PRIMARY KEY,customer_id,amount,status,archived_at,paid_date);
   CREATE TABLE payments(id INTEGER PRIMARY KEY,invoice_id INTEGER NOT NULL,customer_id,amount,advance_amount REAL NOT NULL DEFAULT 0,discount_amount,payment_method,
     transaction_id UNIQUE,reference,notes,payment_status,payment_date,entry_by,received_by,entered_customer_code,payer_name,payer_phone,approved_by,approved_at);
@@ -22,7 +29,7 @@ db.exec(`
   CREATE TABLE staff(id INTEGER PRIMARY KEY,name,role,is_active);
   CREATE TABLE payment_settlements(payment_id INTEGER PRIMARY KEY,status);
   INSERT INTO staff VALUES(1,'Collector','admin',1),(2,'Approver','admin',1);
-  INSERT INTO customers VALUES(1,'TEST',NULL);
+  INSERT INTO customers(id,client_code,archived_at) VALUES(1,'TEST',NULL);
   INSERT INTO invoices VALUES(1,1,525,'unpaid',NULL,NULL);
   INSERT INTO finance_accounts VALUES(1,'cash','active');
 `);
@@ -51,10 +58,13 @@ const scopeSource=readFileSync("app/lib/customer-branch-scope.server.ts","utf8")
 const STAFF_CUSTOMER_SCOPE_SQL=vm.runInNewContext(stripTypeScriptTypes(scopeSource)+"\nSTAFF_CUSTOMER_SCOPE_SQL");
 const directorySource=readFileSync("app/lib/payment-staff.server.ts","utf8").replaceAll("export ","");
 const PAYMENT_STAFF_SCOPE_SQL=vm.runInNewContext(stripTypeScriptTypes(directorySource)+"\nPAYMENT_STAFF_SCOPE_SQL");
+const reviewScopeModule={exports:{}};
+new Function("module",buildSync({entryPoints:["app/lib/payment-review-scope.server.ts"],write:false,bundle:true,platform:"node",format:"cjs"}).outputFiles[0].text)(reviewScopeModule);
+const reviewScope=reviewScopeModule.exports;
 function route(path){
   const source=readFileSync(path,"utf8").replace(/^import .*;\s*$/gm,"").replaceAll("export async function","async function");
   const context=vm.createContext({paymentReceipt:receiptModule.exports.paymentReceipt,Response,Request,crypto,Intl,Date,console,requireLicensedAction:async()=>null,
-    normalizeReferencedMonths,STAFF_CUSTOMER_SCOPE_SQL,PAYMENT_STAFF_SCOPE_SQL,getStaffSession:()=>({role:actorRole,staffId}),isSameOrigin:()=>true,hasPermission:(_actor,permission)=>permission!==deniedPermission,getPaymentSettlementScope:(_db,customerId)=>({allowed:customerId!==deniedCustomer})});
+    normalizeReferencedMonths,STAFF_CUSTOMER_SCOPE_SQL,PAYMENT_STAFF_SCOPE_SQL,getStaffSession:()=>({role:actorRole,staffId}),isSameOrigin:()=>true,hasPermission:(_actor,permission)=>permission!==deniedPermission,...reviewScope,paymentReviewAllowed:(db,customerId,actor)=>customerId!==deniedCustomer&&reviewScope.paymentReviewAllowed(db,customerId,actor)});
   return vm.runInContext(stripTypeScriptTypes(source)+"\naction",context);
 }
 const receive=route("app/routes/api.payments.tsx"),approve=route("app/routes/api.payment-approvals.tsx");
@@ -157,13 +167,6 @@ assert.equal((await pay(525,{...rowContext,...monthTags,expected_remaining_paisa
 assert.equal((await pay(100,{...rowContext,...monthTags,expected_remaining_paisa:0,notes:"   "})).status,400,"Month tags cannot satisfy mandatory human Remarks");
 assert.deepEqual(counts(),beforeTags);
 db.exec(`
- ALTER TABLE customers ADD COLUMN mikrotik_router_id;
- ALTER TABLE customers ADD COLUMN package_id;
- CREATE TABLE packages(id INTEGER PRIMARY KEY,mikrotik_router_id);
- CREATE TABLE erp_mikrotik_routers(id INTEGER PRIMARY KEY,is_active,branch_id,pop_id);
- CREATE TABLE customer_network_devices(customer_id,router_id,status);
- CREATE TABLE staff_branch_scopes(staff_id,branch_id,pop_id);
-  ${process.getBuiltinModule('fs').readFileSync('migrations/2026-12-02-direct-pop-scopes.sql','utf8')}
  INSERT INTO erp_mikrotik_routers VALUES(42,1,60,61);
  UPDATE customers SET mikrotik_router_id=42 WHERE id=1;
  INSERT INTO staff_branch_scopes VALUES(9,60,62),(8,70,61);
@@ -220,9 +223,9 @@ const receiptSource=readFileSync("app/routes/billing-payment-receipt.tsx","utf8"
 const readReferencedMonths=vm.runInNewContext(stripTypeScriptTypes(metadataSource)+"\nreadReferencedMonths");
 let inReceiptScope=true, canPrintReceipt=true, capabilityReads=0;
 const receiptLoader=vm.runInNewContext(stripTypeScriptTypes(receiptSource)+"\nloader",{
- Request,Response,URL,readReferencedMonths,hasPermission:()=>true,getStaffSession:()=>({staffId:2}),
+ Request,Response,URL,readReferencedMonths,hasPermission:()=>true,getStaffSession:()=>({staffId:2,role:"admin"}),
  requirePrint:()=>{if(!canPrintReceipt)throw new Response("Denied",{status:403});},
- getPaymentSettlementScope:()=>({allowed:inReceiptScope}),printedBrand:()=>({})
+ paymentReviewAllowed:(db,customerId,actor)=>inReceiptScope&&reviewScope.paymentReviewAllowed(db,customerId,actor),printedBrand:()=>({})
 });
 const receiptId=db.prepare("SELECT id FROM payments WHERE transaction_id=?").get(discountedTags.receipt_id).id;
 const loadReceipt=()=>receiptLoader({request:new Request("https://fixture.invalid/receipt?payment_id="+receiptId),
@@ -234,6 +237,12 @@ await assert.rejects(loadReceipt(),error=>error.status===403);
 inReceiptScope=true;canPrintReceipt=false;
 await assert.rejects(loadReceipt(),error=>error.status===403);
 assert.equal(capabilityReads,0,"No metadata read before print and Branch/POP gates");
+canPrintReceipt=true;
+db.exec("INSERT INTO staff_branch_scopes VALUES(2,70,NULL)");
+await assert.rejects(loadReceipt(),error=>error.status===403,"Scoped admin cannot print another branch's receipt");
+db.exec("DELETE FROM staff_branch_scopes WHERE staff_id=2");
+assert.equal(capabilityReads,0,"Scope denial occurs before receipt metadata");
+
 canPrintReceipt=true;
 const receipt=await (await loadReceipt()).json();
 assert.equal(receipt.payment.billing_period,"2026-11","Official invoice month remains authoritative");
@@ -257,6 +266,8 @@ const clean=()=>assert.equal(db.prepare("SELECT COUNT(*) n FROM daily_collection
 const setRole=role=>{
   actorRole=role;
   db.prepare("UPDATE staff SET role=?,is_active=1 WHERE id=1").run(role);
+ db.exec("DELETE FROM staff_branch_scopes WHERE staff_id=1");
+ if(role==="manager"||role==="staff")db.exec("INSERT INTO staff_branch_scopes VALUES(1,60,61)");
 };
 const review=(fields,decision="approve")=>post(approve,1,{...fields,decision,reason:"Fixture reason"});
 for(const role of ["manager","staff","admin","super_admin"]){
@@ -320,6 +331,27 @@ for(const change of [
   assert.equal(entry(q).payment_status,"pending");assert.equal(entry(p).approved_by,null);
   assert.deepEqual(counts(),before);clean();
 }
+// A scoped admin must never inherit the global bypass, even on a race.
+setRole("admin");
+db.exec("UPDATE finance_accounts SET status='active';INSERT INTO staff_branch_scopes VALUES(1,70,NULL)");
+const wrongBranch=createPending(2),beforeScope=counts();
+assert.equal((await review({payment_id:wrongBranch})).status,403);
+assert.deepEqual(counts(),beforeScope);clean();
+db.exec("DELETE FROM staff_branch_scopes WHERE staff_id=1;INSERT INTO staff_branch_scopes VALUES(1,60,61)");
+const revoked=createPending(),revokedPeer=createPending(2),beforeRevoke=counts();
+beforeBatch=()=>db.exec("UPDATE staff_branch_scopes SET pop_id=62 WHERE staff_id=1");
+assert.equal((await review({payment_ids:[revoked,revokedPeer]})).status,409);
+assert.equal(entry(revoked).payment_status,"pending");assert.equal(entry(revokedPeer).payment_status,"pending");
+assert.deepEqual(counts(),beforeRevoke);clean();
+db.exec("DELETE FROM staff_branch_scopes WHERE staff_id=1;");
+db.exec("INSERT INTO erp_mikrotik_routers VALUES(43,1,NULL,63);UPDATE customers SET mikrotik_router_id=43 WHERE id=1;INSERT INTO staff_direct_pop_scopes(staff_id,pop_id) VALUES(1,63)");
+assert.equal((await review({payment_id:createPending()})).success,true,"Direct POP administrator has only the exact mapped POP");
+const directDenied=createPending(2);
+db.exec("UPDATE staff_direct_pop_scopes SET pop_id=64 WHERE staff_id=1");
+assert.equal((await review({payment_id:directDenied})).status,403);
+db.exec("DELETE FROM staff_direct_pop_scopes WHERE staff_id=1;UPDATE customers SET mikrotik_router_id=42 WHERE id=1");
+console.log("PASS scoped administrator denial, commit-time scope revocation rollback, direct POP approval and exact POP denial");
+
 const failed=createPending(),beforeFailure=counts();
 db.exec("CREATE TRIGGER reject_posting BEFORE INSERT ON finance_ledger_entries BEGIN SELECT RAISE(ABORT,'fixture ledger failure'); END");
 assert.equal((await review({payment_id:failed})).status,500);
@@ -369,3 +401,84 @@ assert.deepEqual(db.prepare("SELECT invoice_id,amount,payment_status FROM paymen
 assert.equal(db.prepare("SELECT count(*) AS n FROM payment_reference_registry WHERE normalized_reference='months-ok'").get().n,1);
 assert.equal((await pay(750,{...months})).status,409);
 console.log("PASS atomic multi-month cash allocation, exact totals, duplicate rejection, pending approval and rollback.");
+
+// Exercise the real approval API after upgrading only this known in-memory
+// fixture. The Python review planner separately verifies exact schema adoption.
+const knownGuard=db.prepare("SELECT sql FROM sqlite_schema WHERE name='trg_payment_no_self_approval'").get().sql;
+assert.ok(readFileSync("scripts/fixtures/daily-collection-review.sql","utf8").includes(knownGuard),"The local fixture is the exact known predecessor");
+assert.equal(db.prepare("SELECT COUNT(*) n FROM daily_collection_review_context").get().n,0);
+db.exec("BEGIN; DROP TRIGGER trg_payment_no_self_approval;"+readFileSync("scripts/fixtures/daily-collection-review-v2.sql","utf8")+"\nCOMMIT;");
+setRole("admin");
+const upgraded=createPending(),upgradedPeer=createPending(2),beforeUpgradePosting=cash();
+assert.equal((await review({payment_ids:[upgraded,upgradedPeer]})).success,true);
+assert.equal(cash(),beforeUpgradePosting+3);clean();
+assert.equal(reviewLog(upgraded).selfApproval,true);
+const upgradedDeny=createPending();
+assert.equal((await review({payment_id:upgradedDeny},"reject")).status,403);
+assert.equal(entry(upgradedDeny).payment_status,"pending");clean();
+console.log("PASS actual ordinary approval API with proposed v2 guard and mixed self/independent settlement, exact ledger and no context residue");
+
+// The wrapper preserves the protected engine's original batch result indexes,
+// and runs the scope assertion before any synthetic writer statement.
+db.exec("CREATE TABLE fixture_settlement_effect(payment_id INTEGER,marker TEXT)");
+const scopedId=createPending(2),scopeActor={staffId:1,role:"admin"};
+db.exec("INSERT INTO staff_branch_scopes VALUES(1,60,61)");
+const makeGuard=()=>reviewScope.guardStaffSettlement(env.DB,scopeActor,scopedId,1);
+const sideEffect=()=>env.DB.prepare("INSERT INTO fixture_settlement_effect VALUES(?,?)").bind(scopedId,"fixture");
+const deniedGuard=makeGuard();
+beforeBatch=()=>db.exec("UPDATE staff_branch_scopes SET pop_id=62 WHERE staff_id=1");
+await assert.rejects(deniedGuard.batch([sideEffect()]));
+assert.equal(db.prepare("SELECT COUNT(*) n FROM fixture_settlement_effect").get().n,0);
+await assert.rejects(deniedGuard.batch([sideEffect()]),/unavailable/);
+assert.equal(db.prepare("SELECT COUNT(*) n FROM fixture_settlement_effect").get().n,0);
+db.exec("UPDATE staff_branch_scopes SET pop_id=61 WHERE staff_id=1");
+const guard=makeGuard(), guardedResult=await guard.batch([sideEffect()]);
+assert.equal(guardedResult.length,1);assert.equal(guardedResult[0].meta.changes,1);
+assert.equal(db.prepare("SELECT COUNT(*) n FROM fixture_settlement_effect").get().n,1);
+db.exec("DELETE FROM staff_branch_scopes WHERE staff_id=1;DELETE FROM fixture_settlement_effect");
+console.log("PASS staff settlement transaction wrapper denies a revoked POP before any writer and preserves engine result indexes");
+
+// Actual manual settlement action and list with the protected engine replaced
+// by an inert writer fixture. No provider, router, or real payment is used.
+db.exec(`
+ ALTER TABLE payments ADD COLUMN created_at TEXT;
+ ALTER TABLE payment_settlements ADD COLUMN id INTEGER;
+ ALTER TABLE payment_settlements ADD COLUMN sender_number TEXT;
+ ALTER TABLE payment_settlements ADD COLUMN transaction_id TEXT;
+ ALTER TABLE payment_settlements ADD COLUMN branch_id INTEGER;
+ ALTER TABLE payment_settlements ADD COLUMN pop_id INTEGER;
+ ALTER TABLE payment_settlements ADD COLUMN settlement_mode TEXT;
+ ALTER TABLE pops ADD COLUMN name TEXT;
+ CREATE TABLE branches(id INTEGER PRIMARY KEY,name TEXT);
+ INSERT INTO branches VALUES(60,'Fixture branch');
+ INSERT INTO pops(id,branch_id,name) VALUES(61,60,'Fixture POP');
+`);
+let engineCalls=0;
+class FixtureSettlementError extends Error {}
+const engine=async(guarded,paymentId)=>{
+  engineCalls++;
+  await guarded.batch([guarded.prepare("INSERT INTO fixture_settlement_effect VALUES(?,?)").bind(paymentId,"manual")]);
+  return {payment_id:paymentId,status:"fixture"};
+};
+const manualSrc=readFileSync("app/routes/payment-settlements.tsx","utf8").split("const cell:")[0].replace(/^import .*;\s*$/gm,"").replaceAll("export async function","async function");
+const manualRoute=vm.runInNewContext(stripTypeScriptTypes(manualSrc)+"\n({loader,action})",{
+  Response,Request,URL,console,getStaffSession:()=>({staffId,role:actorRole}),hasPermission:()=>true,isSameOrigin:()=>true,canViewPaymentSettings:()=>true,
+  executeFinalSettlement:engine,rejectManualSettlement:engine,SettlementError:FixtureSettlementError,...reviewScope
+});
+const manualPost=async(paymentId,operation="approve")=>manualRoute.action({context:{cloudflare:{env}},request:new Request("https://fixture.invalid/manual",{method:"POST",body:new URLSearchParams({payment_id:String(paymentId),operation})})});
+const manualList=async()=>manualRoute.loader({context:{cloudflare:{env}},request:new Request("https://fixture.invalid/manual?tab=pending")});
+staffId=1;actorRole="admin";
+db.exec("INSERT INTO staff_branch_scopes VALUES(1,70,NULL)");
+const wrongList=await (await manualList()).json();
+assert.ok(!wrongList.rows.some(row=>row.customer_id===1),"Scoped admin settlement list cannot expose another branch");
+assert.equal((await manualPost(scopedId)).status,403);assert.equal(engineCalls,0);
+db.exec("UPDATE staff_branch_scopes SET branch_id=60,pop_id=61 WHERE staff_id=1");
+assert.ok((await (await manualList()).json()).rows.some(row=>row.id===scopedId));
+beforeBatch=()=>db.exec("UPDATE staff_branch_scopes SET pop_id=62 WHERE staff_id=1");
+assert.equal((await manualPost(scopedId)).status,500);assert.equal(engineCalls,1);
+assert.equal(db.prepare("SELECT COUNT(*) n FROM fixture_settlement_effect").get().n,0);
+db.exec("UPDATE staff_branch_scopes SET pop_id=61 WHERE staff_id=1");
+assert.equal((await manualPost(scopedId)).status,200);assert.equal(engineCalls,2);
+assert.equal(db.prepare("SELECT COUNT(*) n FROM fixture_settlement_effect").get().n,1);
+db.exec("DELETE FROM staff_branch_scopes WHERE staff_id=1");
+console.log("PASS manual settlement list and action enforce scoped admin and atomic authorization without modifying protected gateway code");

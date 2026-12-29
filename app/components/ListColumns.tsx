@@ -204,7 +204,7 @@ export function ListActionDisclosure({summary,summaryProps,className="list-row-a
   useEffect(()=>{if(open)position();},[open,children]);
   return <details className={className} ref={root} onToggle={()=>{const next=Boolean(root.current?.open);setOpen(next);if(next)position();else if(panel.current)delete panel.current.dataset.anchorReady;onToggle?.(next);}}
     onBlur={event=>{if(event.relatedTarget instanceof Node&&!event.currentTarget.contains(event.relatedTarget))close();}}>
-    <summary {...summaryProps} ref={trigger} onClick={e=>{if(!root.current?.open&&panel.current)delete panel.current.dataset.anchorReady;summaryProps?.onClick?.(e)}}>{summary}</summary>
+    <summary {...summaryProps} ref={trigger} onClick={e=>{if(!root.current?.open&&panel.current)delete panel.current.dataset.anchorReady;summaryProps?.onClick?.(e)}}>{summary==="⋯"?<span className="j-more-dots" aria-hidden="true">⋯</span>:summary}</summary>
     <nav data-anchor-panel className={`roster-menu-panel ${panelClassName}`.trim()} ref={panel}>{children}</nav>
   </details>;
 }
@@ -297,39 +297,45 @@ export function SelectedSync({list,view,ids,disabled=false,onUpdated}:{
   list:ListName|"monitoring";view:ListView;ids:readonly number[];disabled?:boolean;onUpdated:()=>void;
 }){
   const {t,language}=useUiLanguage();
-  const [busy,setBusy]=useState(false);
+  const [busy,setBusy]=useState(false),[notice,setNotice]=useState<{message:string;failed:boolean}|null>(null);
+  useEffect(()=>{if(!notice)return;const timer=window.setTimeout(()=>setNotice(null),8000);return()=>window.clearTimeout(timer);},[notice]);
+  const feedback=notice&&createPortal(<div className="connection-sync-toast" data-selected-sync-feedback={notice.failed?"failed":"success"} role={notice.failed?"alert":"status"}><span>{notice.message}</span><button type="button" aria-label={t("Close")} onClick={()=>setNotice(null)}>×</button></div>,document.body);
   const inFlight=useRef(false);
   const item=view.items.find(i=>i.id==="sync"&&i.enabled);
-  if(!item||!ids.length)return null;
+  if(!item||!ids.length)return feedback;
   const label=item.label==="Sync Selected PPPoE Status"
     ? (language==="bn"?"নির্বাচিত সিঙ্ক":"Selected Sync")
     : language==="bn"&&item.labelBn?item.labelBn:t(item.label);
   async function sync(){
     if(disabled||inFlight.current||!ids.length||ids.length>100)return;
-    const prompt=t("Read and sync live PPPoE status for {count} selected customers from MikroTik? Router configuration will not change.");
-    if(!window.confirm(prompt.replace("{count}",String(ids.length))))return;
     inFlight.current=true;
-    setBusy(true);
+    setBusy(true);setNotice(null);
     try{
       const response=await fetch("/api/mikrotik/sync-selected-clients",{
-        method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({ids})
+        method:"POST",headers:{"Content-Type":"application/json","Accept":"application/json"},body:JSON.stringify({ids})
       });
-      const result=await response.json() as {success?:boolean;error?:string;message?:string;synced?:number;online?:number;offline?:number;unmapped?:number;errors?:Array<{router?:string;error?:string}>};
-      if(!response.ok||!result.success)throw Error(result.error||result.message||t("MikroTik status sync failed"));
+      const failure=t("MikroTik status sync failed. Refresh the list before retrying.");
+      if(response.status===401||response.redirected)throw Error(t("Authentication required"));
+      if(!response.headers.get("Content-Type")?.toLowerCase().includes("application/json"))throw Error(failure);
+      const result=await response.json().catch(()=>null) as {success?:boolean;error?:string;message?:string;synced?:number;online?:number;offline?:number;unmapped?:number;errors?:Array<{router?:string;error?:string}>}|null;
+      if(!result||!response.ok||!result.success){
+        if(typeof result?.synced==="number"&&result.synced>0)onUpdated();
+        throw Error(t(result?.error||result?.message||failure));
+      }
       const messages=[
         result.message||t("{count} client statuses synced").replace("{count}",String(result.synced||0)),
         t("Online")+": "+(result.online||0)+" · "+t("Offline")+": "+(result.offline||0)+" · "+t("Unmapped")+": "+(result.unmapped||0)
       ];
       for(const error of result.errors||[])messages.push((error.router||t("Router"))+": "+(error.error||t("MikroTik status sync failed")));
-      window.alert(messages.join("\n"));
+      setNotice({message:messages.join("\n"),failed:!!result.errors?.length});
       onUpdated();
     }catch(error){
-      window.alert(error instanceof Error?error.message:t("MikroTik status sync failed"));
+      setNotice({message:error instanceof Error?error.message:t("MikroTik status sync failed"),failed:true});
     }finally{inFlight.current=false;setBusy(false);}
   }
-  return <button type="button" data-menu-key={list+"-sync"} data-selected-sync="" style={paint(item)}
+  return <><button type="button" data-menu-key={list+"-sync"} data-selected-sync="" style={paint(item)}
     disabled={disabled||busy||ids.length>100} aria-busy={busy} aria-label={label+" ("+ids.length+")"}
-    title={t(item.label)} onClick={sync}>{busy?t("Refreshing…"):actionFace(item,label)} ({ids.length})</button>;
+    title={t(item.label)} onClick={sync}>{busy?t("Refreshing…"):actionFace(item,label)} ({ids.length})</button>{feedback}</>;
 }
 
 export function ListActions({list,view,commands,selected=0,row,mode,compact=false,exclude=[],receiveAllowed=false,receivePeriod,returnTo,rowDetails}:{list:ListName;view:ListView;commands:ListCommands;selected?:number;row?:any;mode:"page"|"row";compact?:boolean;exclude?:string[];receiveAllowed?:boolean;receivePeriod?:string;returnTo?:"clients"|"billing"|"monitoring";rowDetails?:ReactNode}) {
@@ -368,7 +374,7 @@ export function ListActions({list,view,commands,selected=0,row,mode,compact=fals
   const at=(place:Place)=>view.items.filter(i=>i.place===place&&!exclude.includes(i.id)).map(render).filter(Boolean);
   const menu=(items:ReactNode[],label:string,perRow=false)=>(items.length>0||(perRow&&Boolean(rowDetails)))&&(perRow
     ?<ListActionDisclosure onToggle={open=>{if(!open)setShowMore(false)}} panelClassName={items.length>3&&!showMore?"roster-primary-only":""}
-      summary={<span aria-hidden="true">⋯</span>} summaryProps={{"data-menu-key":list+"-row-actions","aria-label":label+" · "+String(row?.name||row?.client_code||""),title:label} as ComponentPropsWithoutRef<"summary">}>
+      summary="⋯" summaryProps={{"data-menu-key":list+"-row-actions","aria-label":label+" · "+String(row?.name||row?.client_code||""),title:label} as ComponentPropsWithoutRef<"summary">}>
       {items}{rowDetails}
       {items.length>3&&<button type="button" className="roster-more-actions" data-menu-key={list+"-more-actions"} aria-expanded={showMore} onClick={()=>setShowMore(v=>!v)}>
         {language==="bn"?(showMore?"কম দেখুন":"আরও"):(showMore?"Show less":"More")} <span aria-hidden="true">{showMore?"▴":"▾"}</span>

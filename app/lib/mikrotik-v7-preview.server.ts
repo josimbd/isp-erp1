@@ -1,4 +1,4 @@
-import policyText from "../../AI_RULES.md?raw";
+import policyText from "./mikrotik-v7-frozen-reference.txt?raw";
 import {hasPermission,type StaffSession} from "./auth.server";
 import {paymentPortalTenant,type PaymentPolicyEnv} from "./payment-tenant-policy.server";
 import {published} from "./ui-settings.server";

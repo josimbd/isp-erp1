@@ -12,7 +12,9 @@ function declaration(name){const found=source.statements.filter(node=>ts.isFunct
 const code=ts.transpileModule(declaration("networkBranchPopAllowed")+"\n"+declaration("handleStaffConnectionControl")+"\nexports.handle=handleStaffConnectionControl;",{
  compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
 const exported={};
-vm.runInNewContext(code,{exports:exported,...cascade,...workspace,...control,Response,Request,URL,console,
+vm.runInNewContext(code,{exports:exported,require(id){
+ assert.equal(id,"../src/core/idempotency");return require("../src/core/idempotency.ts");
+ },...cascade,...workspace,...control,Response,Request,URL,console,
  hasPermission:(actor,key)=>actor.permissions.includes("*")||actor.permissions.includes(key),
  isSameOrigin:request=>request.headers.get("Origin")===new URL(request.url).origin,
  getStaffSession:async env=>env.session,
@@ -48,6 +50,7 @@ function fixture(){
  CREATE TABLE customer_connection_control(customer_id INTEGER PRIMARY KEY,desired_state TEXT,sync_state TEXT,version INTEGER,requested_pppoe_username TEXT,
  requested_by_staff_id INTEGER,requested_at TEXT,last_error TEXT,next_retry_at TEXT,retry_count INTEGER,last_attempt_at TEXT,last_synced_at TEXT,last_synced_state TEXT);
  CREATE TABLE erp_audit_logs(actor_staff_id INTEGER,action TEXT,module TEXT,entity_type TEXT,entity_id TEXT,after_json TEXT);`);
+ sql.exec(fs.readFileSync("migrations/2026-12-22-worker-reliability.sql","utf8"));
  sql.exec(fs.readFileSync("migrations/0157_mikrotik_connection_mode_health.sql","utf8"));
  const policy=legacyPolicy([],"api");
  sql.prepare("INSERT INTO mikrotik_sync_policy(tenant_id,router_id,config_json) VALUES('owner_standalone',1,?)").run(JSON.stringify(policy));

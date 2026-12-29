@@ -1,3 +1,4 @@
+import {cascade} from "../lib/cascade.server";
 import { UnifiedSearchBar, SearchButton } from "../components/UnifiedSearchBar";
 import type { LoaderFunctionArgs } from "react-router";
 import { Form, Link, useLoaderData } from "react-router";
@@ -7,11 +8,12 @@ import { useUiLanguage } from "../lib/use-ui-language";
 export const headers=()=>noStore;
 export async function loader(args:LoaderFunctionArgs){
   const ctx=await logContext(args);
+  const canExport=ctx.canExport&&(await cascade(ctx.env,ctx.session)).allowed.has("btrc_logs.export");
   try {
     const routers=await readLogRouters(ctx);
     const records=ctx.filters.start?await readLogRows(ctx,PAGE_SIZE+1,(ctx.filters.page-1)*PAGE_SIZE):[];
-    const history=ctx.canExport?await readLogExportHistory(ctx).then(rows=>({rows,unavailable:false})).catch(()=>({rows:[],unavailable:true})):{rows:[],unavailable:false};
-    return {filters:ctx.filters,routers,rows:records.slice(0,PAGE_SIZE),hasNext:records.length>PAGE_SIZE,canExport:ctx.canExport,history};
+    const history=canExport?await readLogExportHistory(ctx).then(rows=>({rows,unavailable:false})).catch(()=>({rows:[],unavailable:true})):{rows:[],unavailable:false};
+    return {filters:ctx.filters,routers,rows:records.slice(0,PAGE_SIZE),hasNext:records.length>PAGE_SIZE,canExport,history};
   }catch{throw new Response("Log source temporarily unavailable",{status:503,headers:noStore});}
 }
 const input={padding:"8px",border:"1px solid #94a3b8",borderRadius:7,background:"transparent",color:"inherit",width:"100%",minWidth:0,boxSizing:"border-box" as const};
@@ -36,7 +38,7 @@ export default function CloudIpLogReport(){
       <label style={{fontSize:12}}>{t("Protocol")}<select name="protocol" defaultValue={f.protocol} style={input}><option value="">{t("All")}</option>{["tcp","udp","icmp","icmpv6","gre","esp","other"].map(p=><option key={p} value={p}>{p.toUpperCase()}</option>)}</select></label>
       <div style={{display:"flex",alignItems:"end",gap:9}}><SearchButton type="submit" /><Link to="/reports/btrc-ip-log">{t("Reset")}</Link></div>
     </Form>
-    <section style={card}><div style={{display:"flex",flexWrap:"wrap",justifyContent:"space-between",gap:8}}><strong>{t("Jupiter Online Log Report")}</strong>{canExport&&f.start&&<div style={{display:"flex",gap:12,flexWrap:"wrap"}}><a href={"/reports/btrc-ip-log.csv?"+params()}>{t("Download CSV")}</a><a href={"/reports/btrc-ip-log.xlsx?"+params()}>{t("Download Excel")}</a><a href={"/reports/btrc-ip-log.print?"+params()} target="_blank" rel="noopener noreferrer">{t("Print / Save PDF")}</a><small>{t("Maximum 1,000 matching records per export")}</small></div>}</div>
+    <section style={card}><div style={{display:"flex",flexWrap:"wrap",justifyContent:"space-between",gap:8}}><strong>{t("Jupiter Online Log Report")}</strong>{canExport&&f.start&&<div style={{display:"flex",gap:12,flexWrap:"wrap"}}><a href={"/reports/btrc-ip-log.csv?"+params()}>{t("Download CSV")}</a><a href={"/reports/btrc-ip-log.xlsx?"+params()}>{t("Download Excel")}</a><a href={"/reports/btrc-ip-log.print?"+params()+"&format=pdf"}>{t("Download PDF")}</a><a href={"/reports/btrc-ip-log.print?"+params()} target="_blank" rel="noopener noreferrer">{t("Print / Save PDF")}</a><small>{t("Maximum 1,000 matching records per export")}</small></div>}</div>
       <p style={{fontSize:12}}>{t("Router IP and MAC are shown only when matching historical PPPoE session evidence exists (NAS IP and caller ID). Missing fields stay blank; no live IP substitution.")}</p>
       <div style={{overflowX:"auto"}}><table style={{borderCollapse:"collapse",width:"100%",minWidth:1000,fontSize:12}}><thead><tr>{LOG_HEADERS.map((h,i)=><th key={i} style={{textAlign:"left",padding:7,border:"1px solid #94a3b866"}}>{t(h)}</th>)}</tr></thead><tbody>
       {rows.map(row=><tr key={row.id}>{rowCells(row).map((v,i)=><td key={i} style={{padding:7,border:"1px solid #94a3b866",overflowWrap:"anywhere"}}>{v??"—"}</td>)}</tr>)}

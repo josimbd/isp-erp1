@@ -12,7 +12,7 @@ const text=(value:unknown,max:number):value is string=>typeof value==="string"&&
 // CHR System IDs use an opaque, case-sensitive alphabet that includes '+' and
 // '/'; do not reject or normalize a valid ID as if it were a RouterBOARD serial.
 const serial=(value:unknown):value is string=>typeof value==="string"&&/^[A-Za-z0-9_+/-]{4,64}={0,2}$/.test(value)&&!/^(unknown|none|null|0+)$/i.test(value);
-const modes=new Set(["api","api_ssl","direct_rest","tunnel_rest"]);
+const modes=new Set(["api","api_ssl","cf_direct","direct_rest","tunnel_rest"]);
 const own=`EXISTS(SELECT 1 FROM reseller_wallet_installation i JOIN erp_mikrotik_routers r ON r.id=?
   WHERE i.singleton=1 AND i.tenant_id=? AND r.is_active=1
   AND NOT EXISTS(SELECT 1 FROM mikrotik_managed_routers m WHERE m.router_id=r.id AND m.tenant_id<>i.tenant_id))`;

@@ -5,7 +5,7 @@ type BarcodeHit = { rawValue?: string };
 type Detector = { detect(source: HTMLVideoElement): Promise<BarcodeHit[]> };
 type DetectorConstructor = new (options?: { formats?: string[] }) => Detector;
 
-export default function CustomerMacScanner({ targetName = "device_serial", mode="mac" }: { targetName?: string;mode?:"mac"|"onu" }) {
+export default function CustomerMacScanner({ targetName = "device_serial", mode="mac", compactLabel }: { compactLabel?: string; targetName?: string;mode?:"mac"|"onu" }) {
   const [open, setOpen] = useState(false);
   const [status, setStatus] = useState("");
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -85,7 +85,7 @@ export default function CustomerMacScanner({ targetName = "device_serial", mode=
 
   return <div style={{ display: "grid", gap: 8, justifyItems: "start" }}>
     <button type="button" onClick={() => { setStatus(""); void start(); }} style={{ padding: "9px 12px", border: "1px solid #21465e", borderRadius: 8, background: "#fff", color: "#21465e", fontWeight: 700 }}>
-      Scan device QR / barcode
+      {compactLabel ?? "Scan device QR / barcode"}
     </button>
     {status && <small role="status" style={{ color: "#475569" }}>{status}</small>}
     {open && <div role="dialog" aria-label={"Scan device "+label} style={{ position: "fixed", inset: 0, zIndex: 3000, background: "rgba(15,23,42,.85)", display: "grid", placeItems: "center", padding: 18 }}>

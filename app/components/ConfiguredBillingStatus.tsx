@@ -7,5 +7,5 @@ export function ConfiguredBillingStatus({options,value}:{options:{value:string;l
  const key=String(value??"").trim().toLowerCase();
  if(!key)return null;
  const current=options?.find(o=>String(o.value??"").trim().toLowerCase()===key);
- return <span className="customer-status">{current?.label||billingStatusLabel(value,language==="bn")}</span>;
+ return <span className="customer-status" data-service-state={key}>{current?.label||billingStatusLabel(value,language==="bn")}</span>;
 }

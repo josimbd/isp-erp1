@@ -10,7 +10,11 @@ import { DatabaseSync } from 'node:sqlite';
 import { buildSync } from 'esbuild';
 
 let principal=null;
+let cardLevels={};
+const {fixtureCascade,accessLevels,moduleAccess}=createRequire(import.meta.url)('./fixtures/cascade-route-fixture.cjs');
 const context=vm.createContext({canAccessPopSection,Response,Request,URL,Headers,Date,Intl,console:{...console,error(){}},crypto});
+context.cascade=(env,actor)=>fixtureCascade(env,actor,sqlite.prepare("SELECT branch_id,pop_id FROM enterprise_staff_scopes WHERE staff_id=? ORDER BY branch_id,pop_id").all(actor.staffId),[],cardLevels);
+Object.assign(context,accessLevels,moduleAccess);
 context.staffProjection=async()=>({navigation:{items:[]}});
 context.centralControls=async()=>({});
 context.published=async()=>({revision:0,config:{navigation:{items:[]}}});
@@ -43,13 +47,15 @@ for(const [file,names] of [
   ['app/lib/software-subscription.ts',['readSoftwareSubscription','subscriptionKey','validSubscription']],
   ['app/lib/db.ts',['getDashboardStats','getTickets']],
   ['app/lib/hrm-staff-document-access.server.ts',['permittedStaffDocumentAction']],
-  ['src/core/cacheLayer.ts',['dashboardCounters']],
+  ['src/core/cacheLayer.ts',['dashboardCounters','unrestrictedDashboardScope']],
   ['app/lib/customer-presence-summary.ts',['getCustomerPresenceCounts']],
   ['app/lib/customer-branch-scope.server.ts',['STAFF_CUSTOMER_SCOPE_SQL']],
-  ['app/lib/daily-billing-preflight.ts',['dhakaCalendarDate','addUtcCalendarDays']]
+  ['app/lib/daily-billing-preflight.ts',['dhakaCalendarDate','addUtcCalendarDays']],
+  ['app/lib/provider-payment-history.server.ts',['sandboxPaymentSql','invoiceReportingDueSql']]
 ]){const module=await load(file);if(module.status!=='evaluated')await module.evaluate();for(const name of names)context[name]=module.namespace[name];}
 context.readCentralOverview=async()=>null; // Covered separately with two installation identities.
 context.getStaffSession=async()=>principal;
+context.saleScope=async()=>null;
 context.hasPermission=(actor,key)=>actor?.permissions.some(p=>p==='*'||p===key);
 const source=fs.readFileSync('app/routes/_index.tsx','utf8');
 const loaderSource=source.slice(source.indexOf('export async function loader'),source.indexOf('\nconst money='));
@@ -70,6 +76,12 @@ const settingsDependencies=buildSync({
     export {canManageLicenses} from './app/lib/commercial-license-registry.server';
     export {canonicalRoute} from './app/lib/sidebar-menu';
     export {inventoryPanels,inventoryPanelHref} from './app/lib/inventory-navigation';
+    export {readListLayout,listActionGranted} from './app/lib/list-layout.server';
+    export {mergeTable,tableSettings} from './app/lib/ui-table.server';
+    export {readPendingClientCard,readPendingClientCount} from './app/lib/pending-clients.server';
+    export {inactivePendingClientsLink} from './app/lib/ui-navigation';
+    export {initialItems} from './app/lib/list-layout';
+    export {readHardwareHealth,readWeakOptics,healthCounts} from './app/lib/olt-network-health.server';
   `},
   bundle:true,platform:'node',format:'cjs',write:false,
 }).outputFiles[0].text;
@@ -79,7 +91,7 @@ Object.assign(context,settingsModule.exports);
 const layoutLoader=rootSource.slice(rootSource.indexOf('const publicShellPath ='),rootSource.indexOf('\nexport function Layout'));
 vm.runInContext(stripTypeScriptTypes(layoutLoader,{mode:'strip'}).replace('export async function loader','async function layoutLoader')+'\nglobalThis.layoutLoader=layoutLoader;',context,{
   async importModuleDynamically(specifier){
-    const stubs=specifier==="./lib/enterprise-controls.server"?{featureEnabled:async()=>false}:
+    const stubs=specifier==="./lib/cascade.server"?{cascade:context.cascade}:specifier==="./lib/enterprise-controls.server"?{featureEnabled:async()=>false}:
       specifier==="./lib/collector-profiles.server"?{canManageCollector:async()=>false,canOperateCollector:async()=>false}:null;
     if(!stubs)throw Error("Optional dashboard dependency unavailable: "+specifier);
     const mod=new vm.SyntheticModule(Object.keys(stubs),function(){for(const [name,value] of Object.entries(stubs))this.setExport(name,value);},{context});
@@ -100,6 +112,8 @@ sqlite.exec(`
   ${process.getBuiltinModule('fs').readFileSync('migrations/2026-12-02-direct-pop-scopes.sql','utf8')}
   CREATE TABLE invoices(id INTEGER PRIMARY KEY,customer_id INTEGER,amount REAL,status TEXT,archived_at TEXT,created_at TEXT,due_date TEXT);
   CREATE TABLE payments(id INTEGER PRIMARY KEY,invoice_id INTEGER,customer_id INTEGER,amount REAL,payment_status TEXT,payment_method TEXT,payment_date TEXT,received_by INTEGER,entry_by INTEGER);
+  CREATE TABLE payment_settlements(payment_id INTEGER,invoice_id INTEGER,customer_id INTEGER,verification_source TEXT,verified_at TEXT);
+  CREATE TABLE erp_audit_logs(actor_staff_id INTEGER,action TEXT,module TEXT,entity_type TEXT,entity_id TEXT,after_json TEXT);
   CREATE TABLE tickets(id INTEGER PRIMARY KEY,ticket_number TEXT,customer_id INTEGER,subject TEXT,description TEXT,priority TEXT,status TEXT,assigned_to INTEGER,created_at TEXT,updated_at TEXT);
   CREATE TABLE staff(id INTEGER PRIMARY KEY,name TEXT,role TEXT,is_active INTEGER);
   CREATE TABLE hrm_staff_account_controls(staff_id INTEGER PRIMARY KEY,login_enabled INTEGER);
@@ -138,13 +152,39 @@ sqlite.exec(`
   ALTER TABLE invoices ADD COLUMN issue_date TEXT;
   ALTER TABLE payments ADD COLUMN advance_amount REAL NOT NULL DEFAULT 0;
   ALTER TABLE payments ADD COLUMN discount_amount REAL DEFAULT 0;
-  CREATE TABLE nms_olt_onus(olt_device_id INT,last_seen_at TEXT,rx_power_dbm REAL);
-  INSERT INTO nms_olt_onus VALUES(10,datetime('now'),-29),(10,datetime('now','-1 hour'),-30),(11,datetime('now'),-22);
+  ALTER TABLE network_devices ADD COLUMN device_type TEXT;
+  ALTER TABLE network_devices ADD COLUMN name TEXT;
+  ALTER TABLE network_devices ADD COLUMN last_seen TEXT;
+  UPDATE network_devices SET name='Fixture device '||id;
+  CREATE TABLE reseller_wallet_installation(singleton INTEGER PRIMARY KEY,tenant_id TEXT);
+  INSERT INTO reseller_wallet_installation VALUES(1,'owner_standalone');
+  CREATE TABLE network_workspace_visibility(tenant_id,role,disabled_json);
+  CREATE TABLE network_workspace_devices(device_id,tenant_id,config_json);
+  CREATE TABLE network_monitoring(id INTEGER PRIMARY KEY,device_id,status,checked_at);
+  CREATE TABLE olt_connector_configs(device_id,connection_status,last_success_at,last_attempt_at);
+  CREATE TABLE olt_connector_samples(id INTEGER PRIMARY KEY,device_id,sample_type,item_key,status,rx_power_dbm,tx_power_dbm,source_timestamp,received_at,payload_json);
+  CREATE TABLE nms_metric_samples(id INTEGER PRIMARY KEY,device_id,agent_id,source_timestamp);
+  CREATE TABLE switch_snmp_ports_latest(device_id,source_timestamp);
+  CREATE TABLE network_olt_switches(tenant_id,id,name,device_category,branch_id,pop_id,last_sample,polling_interval_sec,oper_status,rx_warning_dbm,snmp_ro_enabled,archived_at);
+  CREATE TABLE network_olt_onus(tenant_id,device_id,pon_key,onu_key,serial,mac_address,rx_power_dbm,tx_power_dbm,last_sample,oper_status);
+  ALTER TABLE customers ADD COLUMN username TEXT;
+  ALTER TABLE customers ADD COLUMN branch_id INTEGER;
+  ALTER TABLE customers ADD COLUMN pop_id INTEGER;
+  CREATE TABLE nms_onu_pppoe_mappings(onu_id,customer_id);
+  CREATE TABLE nms_alert_rules(rule_type,is_enabled,branch_id,pop_id,threshold);
+  INSERT INTO nms_alert_rules VALUES('onu_power',1,NULL,NULL,-26);
+  CREATE TABLE nms_olt_onus(id INTEGER PRIMARY KEY,olt_device_id INT,pon_port_key,onu_key,serial_number,learned_mac,last_seen_at TEXT,rx_power_dbm REAL,tx_power_dbm,status);
+  INSERT INTO nms_olt_onus VALUES(1,10,'1','1',NULL,NULL,datetime('now'),-29,NULL,'online'),(2,10,'1','2',NULL,NULL,datetime('now','-1 hour'),-30,NULL,'online'),(3,11,'1','1',NULL,NULL,datetime('now'),-22,NULL,'online'),(4,11,'1','2',NULL,NULL,datetime('now'),-27,NULL,'online');
+  INSERT INTO olt_connector_configs VALUES(11,'online',datetime('now'),datetime('now'));
+  INSERT INTO switch_snmp_ports_latest VALUES(20,datetime('now'));
   CREATE TABLE pops(id INTEGER PRIMARY KEY,branch_id INTEGER);
   CREATE TABLE pop_funding(pop_id INTEGER,entry_type TEXT,amount REAL,entry_date TEXT);
   INSERT INTO pops VALUES(100,1),(200,2);
   INSERT INTO pop_funding VALUES(100,'expense',100,date('now','+6 hours')),(200,'expense',200,date('now','+6 hours'));
 `);
+sqlite.exec(`CREATE TABLE IF NOT EXISTS staff_direct_pop_scopes(id INTEGER PRIMARY KEY,staff_id,pop_id);
+CREATE TABLE IF NOT EXISTS scope_hardware_permissions(scope TEXT PRIMARY KEY,grants_json TEXT);
+CREATE VIEW IF NOT EXISTS enterprise_staff_scopes AS SELECT rowid AS id,staff_id,branch_id,pop_id FROM staff_branch_scopes UNION ALL SELECT -id,staff_id,NULL,pop_id FROM staff_direct_pop_scopes;`);
 let failedQuery='';let queries=0;
 const executedSql=[];
 function statement(sql,args=[]){return{bind(...values){return statement(sql,values);},async run(){const r=sqlite.prepare(sql).run(...args);return {meta:{changes:r.changes}};},async first(){queries++;executedSql.push(sql);if(failedQuery&&sql.includes(failedQuery))throw Error('Fixture D1 read failure');return sqlite.prepare(sql).get(...args)??null;},async all(){queries++;executedSql.push(sql);if(failedQuery&&sql.includes(failedQuery))throw Error('Fixture D1 read failure');return{results:sqlite.prepare(sql).all(...args)};}};}
@@ -178,7 +218,7 @@ for(const [id,customers,total,cash,digital,other,devices,payroll] of [[100,[1,3]
   assert.ok(data.recentCollections.every(p=>customers.some(id=>p.customer_name==='Client '+id)),'Recent collection leak');
   assert.equal(data.operations[3],null,'Unowned legacy inventory must be unavailable');
   const layout=await layoutCall();
-  assert.deepEqual(plain(layout.stats),{openTickets:customers.length,unpaidInvoices:customers.length},'Shared layout only exposes scoped authorized badge totals');
+  assert.deepEqual(plain(layout.stats),{openTickets:customers.length,unpaidInvoices:customers.length,pendingShortcutAllowed:true,pendingClientCount:null},'Shared layout only exposes scoped authorized badge totals');
   assert.equal(layout.subscription,null,'Customer invoices must not create a software subscription badge');
 }
 principal=actor(1,['*'],'admin');const admin=await call();
@@ -205,7 +245,24 @@ try{assert.equal((await layoutCall()).smsModuleEnabled,false,'Unavailable switch
 assert.equal(context.validSubscription({...softwarePlan,dueDate:'2026-02-31'}),false);
 assert.equal(context.validSubscription({...softwarePlan,portalUrl:'http://provider.example/login'}),false);
 assert.equal(context.validSubscription({...softwarePlan,portalUrl:'https://account:secret@provider.example/'}),false);
-assert.deepEqual(plain(admin.optical),{sampled:2,weak:1});
+assert.deepEqual(plain(admin.optical),{sampled:2,weak:1,configured:true});
+assert.equal(admin.hardwareSummary.olt.total,1);assert.equal(admin.hardwareSummary.olt.online,1);
+assert.equal(admin.hardwareSummary.switch.total,1);assert.equal(admin.hardwareSummary.switch.online,1);
+principal=actor(3,["*"],"super_admin");
+const scopedHardware=await call();assert.equal(scopedHardware.hardwareSummary.olt.total,0);assert.equal(scopedHardware.hardwareSummary.switch.total,0);
+principal=actor(1,["*"],"admin");
+sqlite.exec("BEGIN");
+try{
+  sqlite.exec(`INSERT INTO network_olt_switches VALUES('owner_standalone','inventory:11','Overlay','OLT',1,101,strftime('%s','now'),60,'online',-28,1,NULL);
+    INSERT INTO network_olt_switches VALUES('foreign','other','Foreign','OLT',1,101,strftime('%s','now'),60,'online',-22,1,NULL);
+    INSERT INTO network_olt_switches VALUES('owner_standalone','inventory:999','Archived overlay','SWITCH',1,101,strftime('%s','now'),60,'online',NULL,1,NULL);`);
+  const overlay=await call();assert.equal(overlay.hardwareSummary.olt.total,1,"No duplicate or cross-tenant overlay");
+  assert.equal(overlay.optical.weak,0,"Per-device saved threshold takes precedence");
+  sqlite.exec("UPDATE network_devices SET status='inactive' WHERE id=11");
+  const paused=await call();assert.equal(paused.hardwareSummary.olt.total,1);assert.equal(paused.hardwareSummary.olt.online,0);assert.equal(paused.optical.weak,null);
+  sqlite.exec("INSERT INTO network_workspace_visibility VALUES('owner_standalone','*','[\"family.olt\"]')");
+  assert.equal((await call()).hardwareSummary.view.olt,false);
+}finally{sqlite.exec("ROLLBACK");}
 assert.equal(admin.popExpenses.total,300);
 assert.equal(admin.stats.customers,6,'Admin retains full unarchived customer visibility');
 assert.equal(admin.operations[3].total,1,'Admin retains existing inventory summary');
@@ -219,12 +276,43 @@ const hiddenBillingReads=executedSql.slice(scopedSqlStart).filter(sql=>
 assert.deepEqual(hiddenBillingReads,[],'Dashboard-only sessions must not execute unpaid customer list/count reads');
 assert.equal(limited.todayCollection,null);assert.equal(limited.billingHistory,null);assert.equal(limited.zoneSummary,null);
 assert.deepEqual(plain(limited.tickets),[]);assert.deepEqual(plain(limited.unpaid),[]);assert.equal(limited.stats.customers,0);
-const limitedLayout=await layoutCall();assert.deepEqual(plain(limitedLayout.stats),{openTickets:null,unpaidInvoices:null});assert.equal(limitedLayout.subscription,null);
+const limitedLayout=await layoutCall();assert.deepEqual(plain(limitedLayout.stats),{openTickets:null,unpaidInvoices:null,pendingShortcutAllowed:false,pendingClientCount:null});assert.equal(limitedLayout.subscription,null);
 // The actual API and shared-layout callers must also suppress unauthorized reads.
 const apiReadStart=queries;const limitedApi=await apiCall();
 assert.equal(limitedApi.status,200);assert.equal(limitedApi.headers.get('Cache-Control'),'no-store');
 assert.ok(Object.values((await limitedApi.json()).data).every(value=>value===0));
 assert.equal(queries,apiReadStart,'Dashboard-only API must not read module totals');
+// These are real persisted-level decisions in the isolated cascade store,
+// not a mocked `cards()` return. Both card ceilings and module read permission
+// must independently redact the actual route's JSON. A scoped grant still
+// returns exactly the assigned POP's two customer counts.
+principal=actor(100,['dashboard.view','customers.view']);
+try {
+  for (const [levels,total,active] of [
+    [{},2,2],
+    [{'card.total_client':0},0,2],
+    [{'card.running_clients':0},2,0],
+    [{'widget.clients':0},2,0],
+    [{'card.total_client':0,'card.running_clients':0},0,0],
+  ]) {
+    cardLevels=levels;
+    const response=await apiCall();
+    assert.equal(response.status,200);
+    assert.equal(response.headers.get('Cache-Control'),'no-store');
+    const {data}=await response.json();
+    assert.equal(data.customers,total,JSON.stringify(levels));
+    assert.equal(data.activeCustomers,active,JSON.stringify(levels));
+  }
+  cardLevels={'action.customers.view':0};
+  const before=queries;
+  const response=await apiCall();
+  assert.equal(response.status,200);
+  const {data}=await response.json();
+  assert.equal(data.customers,0);
+  assert.equal(data.activeCustomers,0);
+  assert.equal(queries,before,'A revoked customer read must not query customer totals');
+} finally {cardLevels={};}
+
 const domainTables={
   billing:/\b(?:FROM|JOIN) (?:invoices|payments)\b/i,
   support:/\b(?:FROM|JOIN) tickets\b/i,
@@ -246,7 +334,11 @@ for(const [permission,allowed] of [
     if(!allowed.includes(domain))assert.equal(statements.filter(sql=>pattern.test(sql)).length,0,permission+' must not read '+domain);
   }
   if(permission==='customers.view')assert.equal(result.stats.customers,2,'Allowed customer aggregate retains scope');
-  if(permission==='billing.view')assert.equal(result.finance.billed,2000,'Allowed finance aggregate retains scope');
+  if(permission==='billing.view'){
+    assert.equal(result.finance.billed,2000,'Allowed finance aggregate retains scope');
+    assert.deepEqual(plain(result.unpaid),[],'Billing-only reader cannot receive customer-level unpaid rows');
+    assert.ok(!statements.some(sql=>/SELECT\s+c\.id,c\.name,c\.phone/i.test(sql)),'Billing-only reader cannot query customer-level unpaid rows');
+  }
   if(permission==='support.view')assert.equal(result.tickets.length,2,'Allowed support rows retain scope');
   if(permission.endsWith('.update'))assert.equal(statements.length,0,'Write-only permission does not grant read access');
 }
@@ -257,8 +349,8 @@ for(const [permission,allowed] of [['support.view',['support']],['billing.view',
 }
 principal=actor(100,['*']);const wildcard=await call();
 assert.equal(wildcard.stats.customers,2,'Wildcard module permissions do not bypass Branch/POP scope');
-principal=actor(100,['support.view']);assert.deepEqual(plain((await layoutCall()).stats),{openTickets:2,unpaidInvoices:null},'Support-only staff cannot see billing badges');
-principal=actor(100,['billing.view']);assert.deepEqual(plain((await layoutCall()).stats),{openTickets:null,unpaidInvoices:2},'Billing-only staff cannot see support badges');
+principal=actor(100,['support.view']);assert.deepEqual(plain((await layoutCall()).stats),{openTickets:2,unpaidInvoices:null,pendingShortcutAllowed:false,pendingClientCount:null},'Support-only staff cannot see billing badges');
+principal=actor(100,['billing.view']);assert.deepEqual(plain((await layoutCall()).stats),{openTickets:null,unpaidInvoices:2,pendingShortcutAllowed:false,pendingClientCount:null},'Billing-only staff cannot see support badges');
 const before=queries;principal=null;await assert.rejects(call(),e=>e.status===401);assert.equal(queries,before,'Unauthenticated loader cannot query D1');
 assert.equal((await apiCall()).status,401);assert.equal(queries,before,'Unauthenticated API cannot query D1');
 assert.equal((await layoutCall()).stats,null);assert.equal(queries,before,'Public layout with no staff principal cannot query D1');
@@ -287,7 +379,7 @@ principal=actor(100,['billing.view','support.view']);
 context.getDashboardStats=async()=>{throw Error('Fixture optional badge reader unavailable');};
 try {
   const degraded=await layoutCall();
-  assert.deepEqual(plain(degraded.stats),{openTickets:null,unpaidInvoices:null},
+  assert.deepEqual(plain(degraded.stats),{openTickets:null,unpaidInvoices:null,pendingShortcutAllowed:false,pendingClientCount:null},
     'Root badge failure is unavailable, never a 500 or fabricated 0');
   assert.equal(degraded.sessionRole,'manager','Degraded chrome must retain authenticated role');
 } finally { context.getDashboardStats=originalBadgeStats; }
@@ -321,7 +413,7 @@ const noSession=await context.getDashboardStats(env.DB,null);
 assert.equal(noSession.customers,0);assert.equal(noSession.devices,0);assert.equal(noSession.staff,0);
 // Dhaka midnight: verify the actual production collection SQL with mixed case,
 // whitespace, unknown methods, pending records and an adjacent-day boundary.
-const dailySql=source.match(/const todayCollection=readBilling\?await db\.prepare\(`([\s\S]*?)`\)/)[1].replace('${customerScope}',context.STAFF_CUSTOMER_SCOPE_SQL);
+const dailySql=source.match(/const todayCollection=readBilling\?await db\.prepare\(`([\s\S]*?)`\)/)[1].replace('${billingScope}',context.STAFF_CUSTOMER_SCOPE_SQL).replace('${realReceipt}','NOT '+context.sandboxPaymentSql('p'));
 sqlite.exec("UPDATE payments SET payment_date='2026-11-21 17:59:59'; UPDATE payments SET payment_date='2026-11-21 18:00:00',payment_method=' CaSh ' WHERE id=1; UPDATE payments SET payment_date='2026-11-21 18:00:00',payment_method='BANK_TRANSFER' WHERE id=3");
 assert.deepEqual({...sqlite.prepare(dailySql).get('2026-11-22',100)},{total:400,cash:100,digital:300,other:0},'Dhaka midnight follows recorded timestamps');
 // The dashboard embeds the same self-attendance component as HRM.
@@ -349,7 +441,7 @@ vm.runInContext(stripTypeScriptTypes(photoSource.slice(photoSource.indexOf("cons
   .replace("export async function loader","async function serveDocument")+"\nglobalThis.serveDocument=serveDocument;",context);
 for(const column of ["title","notes","original_filename","byte_size","sha256","r2_key","expires_on","uploaded_by"]) sqlite.exec("ALTER TABLE hrm_staff_documents ADD COLUMN "+column+" TEXT");
 sqlite.exec("UPDATE hrm_staff_documents SET original_filename='example.jpg',r2_key='hrm/staff-private/'||staff_id||'/example.jpg'");
-sqlite.exec("CREATE TABLE erp_audit_logs(actor_staff_id INTEGER,action TEXT,module TEXT,entity_type TEXT,entity_id TEXT,after_json TEXT)");
+// The common ERP audit fixture was created before financial reporting reads.
 const photoEnv={...env,CUSTOMER_DOCUMENTS:{get:async()=>({body:"sample"})}};
 const getPhoto=(id,extra="")=>context.serveDocument({context:{cloudflare:{env:photoEnv}},params:{id:String(id)},request:new Request("https://erp.example.invalid/api/hrm/staff-document/"+id+"?selfPhoto=1"+extra)});
 principal=actor(100,["dashboard.view","hrm.staff.documents.self.view"]);
@@ -501,6 +593,152 @@ assert.equal(JSON.parse(storedAppearance().value).revision,nextAppearance.revisi
  assert.equal(assistantReads,2);assert.equal(calls.length,6);for(const call of calls)assert.deepEqual(call,[false,true]);
  console.log('PASS support loader: outage 503/no-store, no reads before auth, genuine 403, admin and super-admin, selected ticket, optional support assistant, no activity touch');
  }
+
+// Sandbox payments are intentionally posted into ordinary ERP invoices by
+// the provider UAT flows. Keep the test records intact, but exclude their
+// money from real collections and recompute those paid-status balances.
+sqlite.exec("BEGIN");
+try{
+  principal=actor(100);
+  const current=new Date().toISOString();
+  sqlite.prepare("UPDATE payments SET payment_date=?,discount_amount=10,advance_amount=30 WHERE id=1").run(current);
+  sqlite.prepare("UPDATE payments SET payment_date=?,discount_amount=20,advance_amount=40 WHERE id=3").run(current);
+  sqlite.prepare("INSERT INTO payments(id,invoice_id,customer_id,amount,payment_status,payment_method,payment_date,received_by,entry_by) VALUES(101,1,1,890,'completed','bkash',?,100,100),(102,3,3,680,'completed','upay',?,100,100)").run(current,current);
+  sqlite.exec(`
+    INSERT INTO payment_settlements VALUES(101,1,1,'provider-server-verify:bkash-v2-erp-test',datetime('now'));
+    UPDATE payments SET discount_amount=99 WHERE id IN (101,102);
+    INSERT INTO erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id) VALUES(NULL,'payment.upay_sandbox.auto_settled','payments','payment','102');
+    -- A staff-owned audit entry cannot establish provider Sandbox provenance.
+    INSERT INTO erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id) VALUES(100,'payment.upay_sandbox.auto_settled','payments','payment','1');
+    UPDATE invoices SET status='paid' WHERE id IN (1,3);
+  `);
+  const data=await call();
+  assert.equal(data.todayCollection.total,470);
+  assert.equal(data.operations[9].total,470);
+  assert.equal(data.operations[9].discount,30);
+  assert.equal(data.finance.due,1570);
+  assert.equal(data.billingHistory.reduce((v,r)=>v+r.due,0),1570);
+  assert.equal(data.billingHistory.reduce((v,r)=>v+r.collected,0),470);
+  assert.equal(data.unpaidClientCount,2);
+  assert.ok(data.recentCollections.every(p=>p.id!==101&&p.id!==102));
+  // A later committed real collection reappears on the next read, not a TTL
+  // or scheduled receipt event; discount and advance are not interchangeable.
+  sqlite.prepare("INSERT INTO payments(id,invoice_id,customer_id,amount,payment_status,payment_method,payment_date,received_by,entry_by,advance_amount,discount_amount) VALUES(103,1,1,100,'completed','cash',?,100,100,7,10)").run(current);
+  const next=await call();
+  assert.equal(next.todayCollection.total,577);
+  assert.equal(next.operations[9].discount,40);
+  assert.equal(next.unpaid.reduce((v,row)=>v+row.due,0),next.finance.due);
+  for(const role of ["admin","super_admin"]){
+    // Existing persisted POP assignment limits both customer-identifying
+    // Top Unpaid rows and all affected money KPIs; no hidden foreign receipts.
+    principal=actor(3,["*"],role);
+    const scoped=await call();
+    assert.equal(scoped.finance.due,1460);
+    assert.equal(scoped.operations[9].total,577);
+    assert.equal(scoped.operations[9].discount,40);
+    assert.equal(scoped.todayCollection.total,577);
+    assert.equal(scoped.unpaidClientCount,2);
+    assert.deepEqual(Array.from(scoped.unpaid,(row)=>row.id).sort((a,b)=>a-b),[1,3]);
+    assert.ok(scoped.recentCollections.every(p=>[1,3,103].includes(p.id)));
+  }
+
+  assert.equal(next.finance.due,1460);
+  assert.equal(next.billingHistory.reduce((v,r)=>v+r.collected,0),577);
+  // Direct POP scope is independent of a Branch/POP pair.
+  sqlite.exec(`
+    INSERT INTO staff(id,name,role,is_active) VALUES(4,'Direct POP admin','admin',1);
+    INSERT INTO pops(id,branch_id) VALUES(300,NULL);
+    INSERT INTO erp_mikrotik_routers(id,branch_id,pop_id,is_active) VALUES(50,NULL,300,1);
+    INSERT INTO staff_direct_pop_scopes(staff_id,pop_id) VALUES(4,300);
+    INSERT INTO customers(id,name,phone,mikrotik_router_id,status,monthly_bill,archived_at) VALUES(8,'Direct POP only','fixture',50,'active',100,NULL);
+  `);
+  sqlite.prepare("INSERT INTO invoices(id,customer_id,amount,status,created_at,issue_date) VALUES(8,8,100,'partial',?,?)").run(current,current);
+  sqlite.prepare("INSERT INTO payments(id,invoice_id,customer_id,amount,payment_status,payment_method,payment_date,advance_amount,discount_amount) VALUES(104,8,8,20,'completed','cash',?,2,5)").run(current);
+  principal=actor(4,["*"],"admin");
+  const direct=await call();
+  assert.equal(direct.finance.due,75);
+  assert.equal(direct.todayCollection.total,22);
+  assert.equal(direct.operations[9].discount,5);
+  assert.deepEqual(Array.from(direct.unpaid,row=>row.id),[8]);
+  // An unexpectedly stale canonical view must deny rather than expand the
+  // direct-only admin to the whole tenant. Underlying scope is still present.
+  sqlite.exec(`DROP VIEW enterprise_staff_scopes;
+    CREATE VIEW enterprise_staff_scopes AS SELECT rowid AS id,staff_id,branch_id,pop_id FROM staff_branch_scopes;`);
+  const stale=await call();
+  assert.equal(stale.finance.due,0);
+  assert.deepEqual(Array.from(stale.unpaid,row=>row.id),[]);
+  sqlite.exec(`DROP VIEW enterprise_staff_scopes;
+    CREATE VIEW enterprise_staff_scopes AS SELECT rowid AS id,staff_id,branch_id,pop_id FROM staff_branch_scopes
+    UNION ALL SELECT -id AS id,staff_id,NULL AS branch_id,pop_id FROM staff_direct_pop_scopes;`);
+  principal=actor(200);
+  assert.ok((await call()).recentCollections.every(p=>p.id!==101&&p.id!==102&&p.id!==103));
+  assert.equal(sqlite.prepare("SELECT count(*) AS n FROM payments WHERE id IN (101,102)").get().n,2,"Synthetic evidence rows are not rewritten or deleted by reporting");
+}finally{sqlite.exec("ROLLBACK");}
+console.log("PASS real Dashboard receipts, discounts, advances, Sandbox-paid debt, fresh committed receipt, Branch/POP scope and source preservation");
+// Exercise the actual new pending-client read without contaminating
+// unrelated financial, dashboard or cache fixtures.
+sqlite.exec("BEGIN");
+try{
+  sqlite.exec(`ALTER TABLE customers ADD COLUMN mobile_number TEXT;
+    ALTER TABLE customers ADD COLUMN billing_status TEXT;
+    ALTER TABLE packages ADD COLUMN name TEXT;
+    ALTER TABLE config_options ADD COLUMN code TEXT;
+    ALTER TABLE config_options ADD COLUMN status TEXT;
+    UPDATE packages SET name='Fixture Package' WHERE id=1;
+    UPDATE customers SET billing_status='Pending' WHERE id IN(1,2,3,6);
+    UPDATE customers SET billing_status='inactive' WHERE id=4;
+    UPDATE customers SET status='left',billing_status='pending' WHERE id=5;
+    UPDATE customers SET mobile_number='01700000001' WHERE id=1;
+    INSERT INTO config_options(id,name,category,code,status) VALUES(9999,'Active','billing-status','active','active');`);
+  principal=actor(1,['*'],'admin');const pending=await call();
+  assert.equal(pending.pendingClientAccess.read,true);
+  assert.equal(pending.pendingClientAccess.approve,true);
+  assert.deepEqual(plain(await context.readPendingClientCount(env.DB,principal)),{allowed:true,count:3});
+  assert.equal(pending.topUnpaidAccess.read,true,"Authorized master sees existing debt summary");
+  assert.equal(pending.topUnpaidAccess.receive,true,"Authorized master retains existing receive action");
+  assert.deepEqual(Array.from(pending.pendingClients,row=>row.id).sort((a,b)=>a-b),[1,2,3],"Verified pending rows exclude inactive, Left and archived");
+  assert.equal(pending.pendingClients.find(row=>row.id===1).mobile,"01700000001");
+  assert.equal(pending.pendingClients.find(row=>row.id===3).package_name,"Fixture Package");
+  assert.equal(pending.pendingClients.find(row=>row.id===1).request_date,timestamp);
+  principal=actor(3,['*'],'super_admin');const scoped=await call();
+  assert.deepEqual(Array.from(scoped.pendingClients,row=>row.id).sort((a,b)=>a-b),[1,3],"Scoped administrator is not a head-office reader");
+  assert.deepEqual(plain(await context.readPendingClientCount(env.DB,principal)),{allowed:true,count:2});
+  const rootBadge=await layoutCall();
+  assert.equal(rootBadge.stats.pendingShortcutAllowed,true);assert.equal(rootBadge.stats.pendingClientCount,2);
+  const badge=await context.apiLoader({context:{cloudflare:{env}},request:new Request('https://erp.example.invalid/api/dashboard?view=pending-clients')});
+  assert.equal(badge.status,200);assert.deepEqual(await badge.json(),{success:true,data:{allowed:true,count:2}});
+  assert.equal(badge.headers.get("Cache-Control"),"no-store");
+  sqlite.exec(`DROP VIEW enterprise_staff_scopes; CREATE VIEW enterprise_staff_scopes AS SELECT rowid AS id,staff_id,branch_id,pop_id FROM staff_branch_scopes WHERE 0;`);
+  assert.deepEqual(plain(await context.readPendingClientCount(env.DB,principal)),{allowed:true,count:0},"Stale scope view never widens pending count");
+  assert.deepEqual(plain((await call()).pendingClients),[],"Stale scope view never widens pending rows");
+  sqlite.exec(`DROP VIEW enterprise_staff_scopes; CREATE VIEW enterprise_staff_scopes AS SELECT rowid AS id,staff_id,branch_id,pop_id FROM staff_branch_scopes UNION ALL SELECT -id AS id,staff_id,NULL AS branch_id,pop_id FROM staff_direct_pop_scopes;`);
+
+  principal=actor(1,['dashboard.view','customers.view'],'admin');
+  assert.equal((await call()).pendingClientAccess.approve,false,"View-only actor cannot see approval control");
+  assert.equal((await call()).topUnpaidAccess.read,false,"Customer view alone does not grant debt summary");
+  assert.equal((await call()).topUnpaidAccess.receive,false,"No payment permission means no Receive action");
+  principal=actor(100,['dashboard.view','customers.view'],'manager');
+  assert.deepEqual(plain(await context.readPendingClientCount(env.DB,principal)),{allowed:true,count:2},"Header count follows non-master Branch/POP permission");
+  const start=executedSql.length;assert.equal((await call()).pendingClientAccess.read,false);
+  assert.ok(!executedSql.slice(start).some(q=>q.includes("AS request_date")),"Non-master session does not read pending rows");
+  principal=actor(1,['dashboard.view','customers.update'],'admin');
+  assert.equal((await call()).pendingClientAccess.read,false,"Write-only session cannot read pending rows");
+  assert.deepEqual(plain(await context.readPendingClientCount(env.DB,principal)),{allowed:false,count:null});
+  assert.equal((await context.apiLoader({context:{cloudflare:{env}},request:new Request('https://erp.example.invalid/api/dashboard?view=pending-clients')})).status,403);
+  principal=actor(1,['*'],'admin');
+  const hiddenStatus=context.initialItems("clients").map(item=>item.id==="c22"?{...item,enabled:false}:item);
+  sqlite.prepare("INSERT INTO settings(key,value) VALUES('staff_list_layout_v1:clients',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify({version:1,revision:1,items:hiddenStatus,rosterVersion:4,rosterOrder:"custom",clientRosterVersion:1}));
+  const hiddenStart=executedSql.length;
+  assert.deepEqual(plain(await context.readPendingClientCount(env.DB,principal)),{allowed:false,count:null},"OFF status excludes pending badge count");
+  assert.ok(!executedSql.slice(hiddenStart).some(q=>q.includes("SELECT COUNT(*) AS total FROM customers c")),"OFF status performs no pending count");
+  sqlite.exec("DELETE FROM settings WHERE key='staff_list_layout_v1:clients'");
+
+  principal=actor(1,['*'],'admin');failedQuery="AS request_date";
+  assert.equal((await call()).pendingClients,null,"Read failure is unavailable, not a verified zero");
+  failedQuery="";
+}finally{failedQuery="";sqlite.exec("ROLLBACK");}
+console.log("PASS real pending client read: normalized status, no Left/archived/inactive, scoped admin, read/edit grants, unavailable state");
+
 
 sqlite.close();
 console.log('PASS dashboard loader: Branch/POP/customer/network/staff isolation, Cash/Digital/Other, Dhaka boundary, null/error and negative RBAC');

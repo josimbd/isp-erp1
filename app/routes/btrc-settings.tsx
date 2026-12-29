@@ -1,15 +1,33 @@
 import { useEffect, useState } from "react";
-import { Link } from "react-router";
+import { Form, Link, useActionData } from "react-router";
 import { useLoaderData } from "react-router";
 import { useUiLanguage } from "../lib/use-ui-language";
-import type { LoaderFunctionArgs } from "react-router";
-import { getStaffSession, hasPermission, type AuthEnv } from "../lib/auth.server";
+import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
+import { getStaffSession, hasPermission, isSameOrigin, type AuthEnv } from "../lib/auth.server";
 
+import {readUpstreamDefaults,saveUpstreamDefaults,readConfirmedSynthetic,saveConfirmedSynthetic,readVerifiedNetTariff,saveVerifiedNetTariff,requireTenantReportAccess,reportHeaders} from "../lib/btrc-reporting.server";
+
+export async function action({context,request}:ActionFunctionArgs){
+ const env=context.cloudflare.env as AuthEnv,session=await getStaffSession(env,request,false,{throwOnError:true});
+ if(!session||!hasPermission(session,"btrc.upstream.manage")||!hasPermission(session,"btrc.accounting.manage")||!isSameOrigin(request))throw new Response("Forbidden",{status:403,headers:reportHeaders});
+ const tenant=await requireTenantReportAccess(env,session),form=await request.formData();
+ if(form.get("intent")==="synthetic_exclusions"){
+  if(form.get("verified")!=="yes")throw new Response("Confirm every listed customer is synthetic",{status:400,headers:reportHeaders});
+  await saveConfirmedSynthetic(env,tenant,session.staffId,String(form.get("customer_ids")||""));
+  return {saved:true};
+ }
+ if(form.get("intent")==="net_tariff"){await saveVerifiedNetTariff(env,tenant,session.staffId,form.get("verified_net_tariff")==="yes");return {saved:true};}
+ if(form.get("intent")!=="upstream_defaults")throw new Response("Invalid operation",{status:400,headers:reportHeaders});
+ await saveUpstreamDefaults(env,tenant,{operator_type:String(form.get("operator_type")||"").trim(),operator_name:String(form.get("operator_name")||"").trim(),bw_distribution_point:String(form.get("bw_distribution_point")||"").trim()});
+ return {saved:true};
+}
 export async function loader({context,request}:LoaderFunctionArgs){
  const env=context.cloudflare.env as AuthEnv;const session=await getStaffSession(env,request);
  if(!session)throw new Response("Unauthorized",{status:401});
  if(!(session.role==="admin"||session.role==="super_admin"||hasPermission(session,"btrc.accounting.manage")))throw new Response("Forbidden",{status:403});
- return {haAdmin:session.role==="admin"||session.role==="super_admin"};
+ let defaults:null|Awaited<ReturnType<typeof readUpstreamDefaults>>=null,synthetic:null|Awaited<ReturnType<typeof readConfirmedSynthetic>>=null,netTariff:boolean|null=null;
+ if(hasPermission(session,"btrc.upstream.manage")&&hasPermission(session,"btrc.accounting.manage")){try{const tenant=await requireTenantReportAccess(env,session);[defaults,synthetic,netTariff]=await Promise.all([readUpstreamDefaults(env,tenant),readConfirmedSynthetic(env,tenant),readVerifiedNetTariff(env,tenant)]);}catch(e){if(!(e instanceof Response)||e.status!==403)throw e;}}
+ return {haAdmin:session.role==="admin"||session.role==="super_admin",defaults,synthetic,netTariff};
 }
 type Setting={router_id:number;router_name:string;accounting_enabled:number;session_enabled:number;usage_enabled:number;flow_enabled:number;nat_enabled:number;dns_enabled:number;sampling_interval_seconds:number;retention_days:number};
 const card:React.CSSProperties={background:"#fff",border:"1px solid #e2e8f0",borderRadius:12,padding:15};
@@ -17,7 +35,7 @@ const label:React.CSSProperties={fontSize:12,color:"#475569",fontWeight:650,disp
 const input:React.CSSProperties={padding:9,border:"1px solid #cbd5e1",borderRadius:7,width:"100%",background:"#fff"};
 export default function BtrcSettings(){
  const {t}=useUiLanguage();
- const {haAdmin}=useLoaderData<typeof loader>();
+ const {haAdmin,defaults,synthetic,netTariff}=useLoaderData<typeof loader>(),savedDefaults=useActionData<typeof action>();
  const [rows,setRows]=useState<Setting[]>([]),[loading,setLoading]=useState(true),[saving,setSaving]=useState<number|null>(null),[error,setError]=useState(""),[message,setMessage]=useState("");
  const load=()=>{setLoading(true);fetch("/api/btrc-accounting-settings",{cache:"no-store"}).then(async r=>{const j=await r.json() as any;if(!r.ok||!j.success)throw new Error(j.error||"Settings load failed");setRows(j.routers||[])}).catch(e=>setError(e.message)).finally(()=>setLoading(false))};
  useEffect(()=>{load()},[]);
@@ -26,6 +44,16 @@ export default function BtrcSettings(){
  const toggle=(row:Setting,key:"accounting_enabled"|"session_enabled"|"usage_enabled"|"flow_enabled"|"nat_enabled"|"dns_enabled",title:string)=><label style={{display:"flex",gap:8,alignItems:"center",fontSize:12,color:"#334155"}}><input type="checkbox" checked={!!row[key]} disabled={key!=="accounting_enabled"&&!row.accounting_enabled} onChange={e=>change(row.router_id,key,e.target.checked?1:0)}/>{t(title)}</label>;
  return <main style={{maxWidth:1200,margin:"0 auto",padding:18,color:"#1e293b"}}>
  <header style={{marginBottom:16}}><h1 style={{fontSize:24,margin:"0 0 5px"}}>{t("BTRC Accounting Settings")}</h1><Link to="/btrc/log-control" style={{display:"inline-block",marginTop:8,padding:"8px 12px",borderRadius:8,background:"#174ea6",color:"#fff",textDecoration:"none",fontWeight:700}}>{t("Open Log & BTRC Control")}</Link><p style={{fontSize:12,color:"#64748b",margin:0}}>{t("Router-wise collection controls. New routers remain disabled until an authorized user enables collection.")}</p></header>
+ {defaults&&<section style={{border:"1px solid var(--surface-border)",background:"var(--bg-surface)",color:"var(--color-text-main)",padding:15,borderRadius:12,marginBottom:14}}>
+ <h2>{t("Upstream report defaults")}</h2>{savedDefaults?.saved&&<p role="status">{t("Settings saved")}</p>}
+ <Form method="post" style={{display:"grid",gap:10}}><input type="hidden" name="intent" value="upstream_defaults"/>
+ {(["operator_type","operator_name","bw_distribution_point"] as const).map(key=><label key={key}>{t(({operator_type:"Operator Type",operator_name:"Operator Name",bw_distribution_point:"Bandwidth Distribution Point"})[key])}<input style={{...input,background:"var(--bg-surface)",color:"var(--color-text-main)",borderColor:"var(--surface-border)"}} name={key} defaultValue={defaults[key]} maxLength={200}/></label>)}
+ <button type="submit">{t("Save settings")}</button></Form></section>}
+ {synthetic&&<section style={{border:"1px solid var(--surface-border)",background:"var(--bg-surface)",color:"var(--color-text-main)",padding:15,borderRadius:12,marginBottom:14}}>
+ <h2>{t("Confirmed test customer exclusions")}</h2><p>{t("Enter only confirmed synthetic customer IDs (comma or space separated). Payment sandbox eligibility alone is not a test-customer designation. No accounts or historical snapshots are deleted.")}</p>
+ <Form method="post" style={{display:"grid",gap:10}}><input type="hidden" name="intent" value="synthetic_exclusions"/><label>{t("Customer IDs")}<textarea name="customer_ids" rows={3} maxLength={10000} defaultValue={synthetic.map(r=>r.customer_id).join(", ")} style={{...input,background:"var(--bg-surface)",color:"var(--color-text-main)",borderColor:"var(--surface-border)"}}/></label><label><input type="checkbox" name="verified" value="yes" required/> {t("I confirm the listed accounts are synthetic test customers")}</label><button type="submit">{t("Save settings")}</button></Form></section>}
+ {netTariff!==null&&<section style={{border:"1px solid var(--surface-border)",background:"var(--bg-surface)",color:"var(--color-text-main)",padding:15,borderRadius:12,marginBottom:14}}>
+ <h2>{t("BTRC VAT-exclusive tariff verification")}</h2><p>{t("The legacy monthly bill has no stored VAT breakdown. Confirm only if all stored monthly tariffs exclude VAT; otherwise net prices remain blank in new reports. Existing snapshots are unchanged.")}</p><Form method="post"><input type="hidden" name="intent" value="net_tariff"/><label><input type="checkbox" name="verified_net_tariff" value="yes" defaultChecked={netTariff}/> {t("I confirm stored monthly tariffs are VAT-exclusive")}</label><button type="submit">{t("Save settings")}</button></Form></section>}
  <div style={{...card,background:"#fffbeb",borderColor:"#fde68a",fontSize:12,color:"#92400e",marginBottom:14}}>{t("Safety: Flow, NAT and DNS domain metadata can generate high-volume or sensitive records. Keep them OFF unless separately approved and tested. Retention is enforced automatically: operational, network and audit logs plus Monthly BTRC DIS snapshots are retained for 1825 days (5 years). Financial accounting records (invoices, payments and ledger) are retained for the lifetime of the ERP.")}</div>
  {error?<p style={{color:"#b91c1c",fontSize:13}}>{t(error)}</p>:null}{message?<p style={{color:"#166534",fontSize:13}}>{message.startsWith("Saved settings for ")?`${t("Saved settings for")} ${message.slice("Saved settings for ".length)}`:t(message)}</p>:null}
  {loading?<p>{t("Loading routers…")}</p>:rows.length===0?<div style={card}>{t("No registered network-ingest routers found. Register routers first; settings will appear here.")}</div>:<div style={{display:"grid",gap:12}}>{rows.map(row=><section key={row.router_id} style={card}>

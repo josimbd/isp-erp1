@@ -89,7 +89,7 @@ const sqlite=new DatabaseSync(':memory:');sqlite.exec(`
  CREATE TABLE customers(id INTEGER PRIMARY KEY,name,client_code,status,expire_date,updated_at,archived_at,package_id,mikrotik_router_id,phone,mobile_number);
  CREATE TABLE staff(id INTEGER PRIMARY KEY,is_active);CREATE TABLE packages(id,mikrotik_router_id);
  CREATE TABLE erp_mikrotik_routers(id,is_active,branch_id,pop_id);CREATE TABLE customer_network_devices(customer_id,router_id,status);
- CREATE TABLE enterprise_staff_scopes(staff_id,branch_id,pop_id);CREATE TABLE staff_branch_scopes(staff_id,branch_id,pop_id);
+ CREATE TABLE enterprise_staff_scopes(staff_id,branch_id,pop_id);CREATE TABLE staff_branch_scopes(staff_id,branch_id,pop_id);CREATE TABLE staff_direct_pop_scopes(staff_id,pop_id);
  CREATE TABLE customer_connection_state(customer_id,connection_status,offline_since,last_checked_at);
  CREATE TABLE customer_notification_consent(customer_id INTEGER PRIMARY KEY,sms_opt_in,whatsapp_opt_in,opted_in_at,opted_out_at,updated_at);
  CREATE TABLE tickets(id INTEGER PRIMARY KEY,ticket_number,customer_id,subject,description,priority,status,created_at DEFAULT CURRENT_TIMESTAMP);
@@ -128,11 +128,11 @@ await retention.recordRetentionAction(businessEnv,access,review,{...action,reque
 assert.equal(sqlite.prepare('SELECT sms_opt_in FROM customer_notification_consent WHERE customer_id=1').get().sms_opt_in,0);
 assert.deepEqual({...sqlite.prepare('SELECT status,expire_date FROM customers WHERE id=1').get()},{status:'inactive',expire_date:'2020-01-01'});
 
-const api=load('app/routes/api.sms-send.tsx',{'../lib/auth.server':auth,'../lib/customer-branch-scope.server':scope,'../lib/list-layout.server':layouts,'../lib/ui-table.server':tables,'../lib/sms':sms,'../lib/sms-vault.server':{revealSmsGatewayCredentials:async()=>{throw Error('Unexpected credential disclosure')},sendSmsViaVault:async()=>{throw Error('Unexpected encrypted gateway dispatch')},smsGatewayConfigured:async()=>false,smsGatewayEnabled:async()=>false,setSmsGatewayEnabled:async()=>{throw Error('Unexpected gateway state change')},updateSmsGatewayCredentials:async()=>{throw Error('Unexpected gateway credential update')}},'../lib/customer-retention.server':retention});
+const api=load('app/routes/api.sms-send.tsx',{'../lib/auth.server':auth,'../lib/customer-branch-scope.server':scope,'../lib/list-layout.server':layouts,'../lib/ui-table.server':tables,'../lib/sms':sms,'../lib/sms-log.server':load('app/lib/sms-log.server.ts'),'../lib/sms-vault.server':{revealSmsGatewayCredentials:async()=>{throw Error('Unexpected credential disclosure')},sendSmsViaVault:async()=>{throw Error('Unexpected encrypted gateway dispatch')},smsGatewayConfigured:async()=>false,smsGatewayEnabled:async()=>false,setSmsGatewayEnabled:async()=>{throw Error('Unexpected gateway state change')},updateSmsGatewayCredentials:async()=>{throw Error('Unexpected gateway credential update')}},'../lib/customer-retention.server':retention});
 const submit=async(id,snapshot)=>api.action({request:new Request('https://erp.example.test/api/sms-send',{method:'POST',headers:{Origin:'https://erp.example.test','Content-Type':'application/json'},body:JSON.stringify({customer_id:1,request_id:id,message:'Please contact support if you would like help.',purpose:'retention',retention_snapshot:snapshot})}),context:{cloudflare:{env:businessEnv}},params:{}});
 review=await retention.retentionPreview(businessEnv,access,1);
 assert.equal((await submit(crypto.randomUUID(),review.snapshot)).status,409);assert.equal(dispatches,0,'No consent means no dispatch');
-sqlite.exec('UPDATE customer_notification_consent SET sms_opt_in=1 WHERE customer_id=1');review=await retention.retentionPreview(businessEnv,access,1);
+sqlite.exec('UPDATE customer_notification_consent SET sms_opt_in=1,opted_out_at=NULL WHERE customer_id=1');review=await retention.retentionPreview(businessEnv,access,1);
 sqlite.exec("UPDATE settings SET value='0' WHERE key='sms_module_enabled'");assert.equal((await submit(crypto.randomUUID(),review.snapshot)).status,403);assert.equal(dispatches,0,'Master OFF means no dispatch');
 sqlite.exec("UPDATE settings SET value='1' WHERE key='sms_module_enabled'");
 // Exercise the actual form adapter too. An extensionless import selects the obsolete .ts placeholder.
@@ -186,8 +186,20 @@ const masterSettingsAccess=load("app/lib/master-settings-access.server.ts",{
  "./enterprise-controls.server":{centralControls:async()=>{throw Error("Restricted staff must not load the registry")}},
  "./master-settings-groups":load("app/lib/master-settings-groups.ts"),
 });
+const unexpectedSettingsUi=()=>{throw Error("The restricted loader must not invoke settings form controls")};
 const masterSettings=load("app/routes/settings.master.tsx",{
+ "../components/LoadingSubmitButton":{LoadingSubmitButton:unexpectedSettingsUi,useSubmissionGuard:unexpectedSettingsUi},
+ "../lib/ui-loading":{matchesSubmission:unexpectedSettingsUi},
+ "../lib/module-access.server":(await import("./fixtures/cascade-route-fixture.cjs")).default.moduleAccess,
  "../lib/master-settings-access.server":masterSettingsAccess,
+ "../lib/billing-vat.server":load("app/lib/billing-vat.server.ts",{
+  "./billing-discount":load("app/lib/billing-discount.ts"),
+  "./auth.server":auth,
+  "./installation-identity.server":{installationTenant:async()=>{throw Error("Restricted staff must not resolve VAT tenant")}},
+  "./master-settings-access.server":masterSettingsAccess,
+  "./customer-release-fields":load("app/lib/customer-release-fields.ts"),
+ }),
+ "../../src/core/cacheLayer":{committedSummaryChange:()=>{throw Error("Restricted settings loader must not publish a mutation")}},
  "../lib/commercial-license-registry.server":{canManageLicenses:async()=>{throw Error("Restricted staff must not load the registry")}},
  "../lib/login-location.server":{loginLocationRequired:async()=>{throw Error("Do not read global settings for restricted staff")}},
  "react":{},"react/jsx-runtime":{},"react-router":{},
@@ -203,18 +215,22 @@ try {
  const result=await masterSettings.loader({request,context:{cloudflare:{env:{DB:wrap(oldDb)}}}});
  // 472c31da moved the three payment destinations out of the general card list.
  const visible=result.sections.map(x=>[x.to,x.show]);
- assert.deepEqual(visible,[["/modules/settings",true],["/staff-permissions",false],["/settings/customizer",false],["/settings/invoice-brand",false],["/storage-governance",false]]);
+ assert.deepEqual(visible,[["/modules/settings",true],["/staff-permissions",false],["/settings/customizer",false],["/settings/invoice-brand",false],["/settings/ai-constitution",false],["/settings/security-audit-monitor",false],["/storage-governance",false]]);
  const payments=["/settings/payments","/settings/payments?tab=mfs","/billing/payment-settlements"];
  const groups=load("app/lib/master-settings-groups.ts").masterGroupTargets;
  assert.deepEqual(groups.billing.filter(href=>payments.includes(href)),payments);
- assert.equal(new Set([...visible.map(([href])=>href),...payments]).size,8);
+ assert.equal(new Set([...visible.map(([href])=>href),...payments]).size,10);
  const paths=readFileSync("app/routes.ts","utf8");
  for(const path of ["settings/payments","payments","billing/payment-settlements"])assert.ok(paths.includes('route("'+path+'"'));
  assert.match(readFileSync("app/routes/settings-payments.tsx","utf8"),/activeTab==="mfs"&&data\.canManageMfs/);
  assert.equal(result.canConfigureWallets,false);
+ assert.equal(result.vatPreset,null);
  assert.equal(result.canPostJournal,false);
  assert.equal(result.loginLocationRequired,null);assert.equal(result.canManageLicenses,false);
+ assert.equal(result.showInventorySetup,false);
  assert.equal(result.sections.find(x=>x.to==="/settings/customizer").show,false);
+ assert.equal(result.sections.find(x=>x.to==="/settings/ai-constitution").show,false);
+ assert.equal(result.sections.find(x=>x.to==="/settings/security-audit-monitor").show,false);
  assert.equal(result.sections.find(x=>x.to==="/modules/settings").show,true);
 } finally {oldDb.close();}
 console.log("PASS Master Settings legacy schema and destination permissions");

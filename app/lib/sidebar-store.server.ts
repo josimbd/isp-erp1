@@ -3,6 +3,7 @@ import type { PaymentPolicyEnv } from "./payment-tenant-policy.server";
 import type { UiNavigation } from "./ui-types";
 import { defaultMenu } from "./ui-catalog";
 import {
+  billingSidebarMenu,
   canonicalRoute,
   menuAliases,
   menuNodes,
@@ -57,7 +58,7 @@ export function menuState(
   aliases: MenuAliases = {},
 ): MenuState {
   return {
-    navigation: { ...navigation, items: networkMenu(navigation.items,defaultMenu()) },
+    navigation: { ...navigation, items: billingSidebarMenu(networkMenu(navigation.items,defaultMenu())) },
     aliases: menuAliases(navigation.items, aliases),
   };
 }

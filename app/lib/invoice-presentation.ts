@@ -37,6 +37,7 @@ export type PrintedInvoice = {
   id:number; invoice_number:string; amount:number; status:string; issue_date:string; due_date:string;
   billing_period:string; customer_name:string; client_code:string; username:string; phone:string;
   address:string; package_name:string; speed_mbps:number; payments_json:string;
+  base_amount?:number|null; discount_amount?:number; net_amount?:number|null; vat_amount?:number|null; vat_rate?:number|null;
 };
 export const printableInvoiceQuery = `SELECT i.id,i.invoice_number,i.amount,i.status,i.issue_date,i.due_date,i.billing_period,
   c.name AS customer_name,c.client_code,c.username,COALESCE(NULLIF(c.mobile_number,''),c.phone) AS phone,c.address,
@@ -59,4 +60,9 @@ export function invoiceTotals(invoice:PrintedInvoice) {
   const status= !["paid","partial","unpaid","overdue"].includes(stored) ? invoice.status :
     balance===0 ? "Paid" : paid+discount>0 ? "Partially paid" : "Unpaid";
   return {payments,paid:paid/100,discount:discount/100,due:balance/100,status};
+}
+
+export async function printableInvoiceQueryFor(db:D1Database){
+ const row=await db.prepare("SELECT count(*) AS n FROM pragma_table_info('invoices') WHERE name IN ('base_amount','discount_amount','net_amount','vat_amount','vat_rate')").first<{n:number}>();
+ return row?.n===5?printableInvoiceQuery.replace("SELECT i.id,","SELECT i.base_amount,i.discount_amount,i.net_amount,i.vat_amount,i.vat_rate,i.id,"):printableInvoiceQuery;
 }

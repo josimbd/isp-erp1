@@ -384,6 +384,13 @@ unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U
  .j-shell.appearance-shell[data-jupiter-brand] .j-content [data-staff-list-root="clients"] .client-reference-filter-controls>.ref-client-filter{grid-column:2!important;grid-row:2!important}
  .j-shell.appearance-shell[data-jupiter-brand] .j-content [data-staff-list-root="clients"] .client-reference-filter-controls>.list-columns{grid-column:3!important;grid-row:2!important}
  .j-shell.appearance-shell[data-jupiter-brand] .j-content [data-staff-list-root="clients"] .billing-reference-filters[data-filters-open=false] .client-reference-filter-controls>select{display:none!important}
+ /* Match Billing's single-row closed mobile search/tools layout. Keep the
+    full-width search and separate rows when advanced filters are expanded. */
+ @media screen and (min-width:350px){
+  .j-shell.appearance-shell[data-jupiter-brand] .j-content [data-staff-list-root="clients"] .billing-reference-filters[data-filters-open=false] .client-reference-filter-controls>.list-search{grid-column:1!important;grid-row:1!important}
+  .j-shell.appearance-shell[data-jupiter-brand] .j-content [data-staff-list-root="clients"] .billing-reference-filters[data-filters-open=false] .client-reference-filter-controls>:is(.ref-client-filter,.list-columns){grid-row:1!important}
+ }
+
  .j-shell.appearance-shell[data-jupiter-brand] .j-content [data-staff-list-root="clients"] .billing-reference-filters[data-filters-open=true] .client-reference-filter-controls>select{min-width:0;max-width:none;width:100%;grid-column:span 1}
  .j-shell.appearance-shell[data-jupiter-brand] .j-content [data-staff-list-root="clients"] .billing-reference-filters[data-filters-open=true] .client-reference-filter-controls>select:first-of-type{grid-column:1/-1}
 }

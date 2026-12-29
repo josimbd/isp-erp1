@@ -20,13 +20,34 @@ jobs:
   build:
     # Do not execute fork PR code on a persistent self-hosted machine.
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: [self-hosted, Linux, ARM64, oracle-dnsb-log]
+    runs-on: ${{ fromJSON(vars.ERP_QA_POOL_ENABLED == 'true' && '["self-hosted","Linux","erp-qa","qa-heavy-slot"]' || '["self-hosted","Linux","ARM64","oracle-dnsb-log"]') }}
     defaults:
       run:
         shell: bash
+    env:
+      WRANGLER_SEND_METRICS: 'false'
     steps:
+      # Only the owner-enabled QA pool uses new runner-local scratch.
+      - name: Verify QA runner boundary and isolate job scratch
+        if: vars.ERP_QA_POOL_ENABLED == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(id -u)" -ne 0
+          if id -Gn | tr ' ' '\n' | grep -Eq '^(sudo|wheel|docker|lxd|libvirt|disk|adm)$'; then
+            echo '::error::QA runner account has privileged group membership.'
+            exit 1
+          fi
+          test "${STATE_DIRECTORY:-}" != /var/lib/jupiter-oracle-qa
+          qa_scratch="$(mktemp -d "$RUNNER_TEMP/erp-qa.XXXXXXXX")"
+          mkdir -m 700 "$qa_scratch"/{tmp,cache,npm,playwright}
+          printf 'TMPDIR=%s\nXDG_CACHE_HOME=%s\nnpm_config_cache=%s\nPLAYWRIGHT_BROWSERS_PATH=%s\n' \
+            "$qa_scratch/tmp" "$qa_scratch/cache" "$qa_scratch/npm" "$qa_scratch/playwright" >> "$GITHUB_ENV"
       - name: Checkout source
         uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:

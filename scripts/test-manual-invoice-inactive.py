@@ -21,7 +21,7 @@ INVOICE_SQL_MATCH = re.search(
     SOURCE, re.S)
 AUDIT_SQL_MATCH = re.search(
     r"INSERT INTO erp_audit_logs\(actor_staff_id,action,module,entity_type,entity_id,after_json\)"
-    r"\s*SELECT \?, 'invoice\.manual\.create', 'billing', 'invoice', CAST\(i\.id AS TEXT\), \?\s*"
+    r"\s*SELECT \?, 'invoice\.manual\.create', 'billing', 'invoice', CAST\(i\.id AS TEXT\), json_set\(\?, '\$\.amount', i\.amount\)\s*"
     r"FROM invoices i WHERE i\.invoice_number=\?",
     SOURCE, re.S)
 

@@ -1,100 +1,23 @@
-name: Gemini Auto-Fix & Auto-Commit
-
+name: Owner AI Task Safety Check
 on:
-  issues:
-    types: [opened, labeled]
   workflow_dispatch:
-    inputs:
-      task:
-        description: 'কী ফিক্স বা পরিবর্তন করতে হবে তা লিখুন'
-        required: true
-        type: string
-      create_pr:
-        description: 'সরাসরি main-এ পুশ না করে Pull Request বানাবেন?'
-        required: false
-        type: boolean
-        default: false
-
 permissions:
-  contents: write
-  pull-requests: write
-  issues: write
-
-concurrency:
-  group: gemini-auto-fix-${{ github.ref }}
-  cancel-in-progress: false
-
+  contents: read
 jobs:
-  auto-fix:
-    if: github.event_name == 'workflow_dispatch' || contains(github.event.issue.labels.*.name, 'ai-fix')
+  review:
+    if: github.actor == github.repository_owner && github.ref == 'refs/heads/main'
     runs-on: [self-hosted, Linux, ARM64, oracle-dnsb-log]
-
+    timeout-minutes: 10
     steps:
-      - name: Checkout Repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
-          fetch-depth: 0
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
           node-version: '22'
-          cache: 'npm'
-
-      - name: Install Dependencies & Gemini CLI
-        run: |
-          npm ci --ignore-scripts || npm install
-          if ! command -v gemini >/dev/null 2>&1; then
-            npm install -g @google/gemini-cli
-          fi
-
-      - name: Run AI Auto-Fix
-        env:
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          GEMINI_CLI_TRUST_WORKSPACE: "true"
-          TASK_PROMPT: ${{ github.event.inputs.task || format('{0}\n{1}', github.event.issue.title, github.event.issue.body) }}
-        run: |
-          gemini -p "Follow AI_RULES.md strictly (no hardcoding, strict multi-tenant isolation, preserve RBAC, preserve frozen RouterOS scripts PR #912, preserve existing UI theme/colors, and do not modify database schema or unrelated logic). Task: $TASK_PROMPT. Edit the necessary files directly, run npm run build and node --experimental-vm-modules scripts/test-dashboard-scope.mjs to verify, and leave clean changes." --yolo --skip-trust
-
-      - name: Verify Tests & Build
-        run: |
-          npm run build
-          node --experimental-vm-modules scripts/test-dashboard-scope.mjs
-          npm run test:appearance
-
-      - name: Auto Commit, Push or Create PR
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          CREATE_PR: ${{ github.event.inputs.create_pr == true }}
-          ISSUE_NUMBER: ${{ github.event.issue.number }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: |
-          git config user.name "JupiterBD-AI-Bot"
-          git config user.email "bot@jupiterbd.net"
-
-          if [[ -z $(git status -s) ]]; then
-            echo "No changes made."
-            exit 0
-          fi
-
-          CHANGED_FILES=$(git status -s | awk '{print $2}' | head -n 20 | tr '\n' ' ')
-          git add -A
-          git commit -m "fix(ai): auto-applied requested fix (#${{ github.run_number }})"
-
-          if [[ "$CREATE_PR" == "true" ]]; then
-            BRANCH="ai-fix/${{ github.run_id }}"
-            git checkout -b "$BRANCH"
-            git push -u origin "$BRANCH"
-            gh pr create \
-              --title "AI Auto-Fix #${{ github.run_number }}" \
-              --body "Automated fix verified with \`npm run build\` and \`test-dashboard-scope.mjs\`.\n\n**Changed files:** ${CHANGED_FILES}\n**Workflow run:** ${RUN_URL}" \
-              --base main \
-              --head "$BRANCH"
-          else
-            git push
-          fi
-
-          if [[ -n "$ISSUE_NUMBER" ]]; then
-            gh issue comment "$ISSUE_NUMBER" \
-              --body "✅ **AI Auto-Fix সম্পন্ন হয়েছে!**\n\n- **Changed files:** \`${CHANGED_FILES}\`\n- **Build & Tests:** Passed\n- **Run:** ${RUN_URL}"
-          fi
+          package-manager-cache: false
+      - name: Privacy gate for manually reviewed AI work
+        run: node scripts/source-privacy-scan.mjs
+      # No issue-triggered runner execution, external AI, or automated commits.
+      # Owner-authorized changes use isolated feature branches and ordinary QA.

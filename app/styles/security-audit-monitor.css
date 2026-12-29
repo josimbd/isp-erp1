@@ -1,0 +1,12 @@
+.security-monitor{color:var(--erp-text,var(--jos-ink,var(--color-text-main)));width:100%;min-width:0}
+.security-monitor-layout{display:grid;grid-template-columns:minmax(11rem,16rem) minmax(0,1fr);gap:1rem;align-items:start}
+.security-monitor nav,.security-monitor-card{border:1px solid var(--erp-border,var(--jos-line,currentColor));background:var(--erp-card,var(--jos-paper,var(--bg-surface)));border-radius:.7rem;padding:1rem;min-width:0}
+.security-monitor nav{display:grid;gap:.5rem;position:sticky;top:1rem}
+.security-monitor button{font:inherit;color:inherit;min-height:44px;border:1px solid var(--erp-border,var(--jos-line,currentColor));background:transparent;border-radius:.5rem;padding:.5rem .8rem;cursor:pointer}
+.security-monitor button[aria-current=page]{border-color:var(--erp-primary,var(--color-primary));font-weight:700}
+.security-monitor form{display:grid;gap:.7rem;border-block-start:1px solid var(--erp-border,var(--jos-line,currentColor));padding:1rem 0}
+.security-monitor label{display:grid;gap:.35rem}
+.security-monitor input:not([type=checkbox]){width:100%;min-width:0;min-height:44px;padding:.5rem;border:1px solid var(--erp-border,var(--jos-line,currentColor));border-radius:.4rem;color:inherit;background:transparent}
+.security-monitor label:has(input[type=checkbox]){display:flex;align-items:center}
+.security-monitor dl div{display:flex;flex-wrap:wrap;justify-content:space-between;gap:.5rem;padding:.5rem 0;border-block-end:1px solid var(--erp-border,var(--jos-line,currentColor))}
+@media(max-width:720px){.security-monitor-layout{grid-template-columns:minmax(0,1fr)}.security-monitor nav{position:static}}

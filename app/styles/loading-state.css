@@ -1,0 +1,60 @@
+/* Loading-only decoration; all colors resolve through existing ERP theme tokens. */
+.erp-loading-progress {
+  position: fixed; inset: 0 0 auto; height: 3px; overflow: hidden;
+  z-index: 1100; pointer-events: none;
+  background: color-mix(in srgb, var(--color-primary, currentColor) 14%, transparent);
+}
+.erp-loading-progress > span {
+  display: block; width: 35%; height: 100%;
+  background: var(--color-primary, currentColor);
+  animation: erp-loading-slide 1.25s ease-in-out infinite;
+}
+@keyframes erp-loading-slide { from { transform: translateX(-105%); } to { transform: translateX(290%); } }
+.erp-loading-spinner {
+  display: inline-block; width: 1em; height: 1em; box-sizing: border-box;
+  border: 2px solid currentColor; border-inline-end-color: transparent;
+  border-radius: 50%; vertical-align: -.12em;
+  animation: erp-loading-spin .8s linear infinite;
+}
+@keyframes erp-loading-spin { to { transform: rotate(1turn); } }
+
+.erp-loading-skeleton {
+  min-width: 0; padding: 1rem; color: var(--color-text-main, inherit);
+  background: var(--bg-surface, var(--surface));
+  border: 1px solid color-mix(in srgb, currentColor 12%, transparent);
+  border-radius: var(--radius-card, .5rem);
+}
+.erp-loading-caption { font-size: .875rem; font-weight: 600; }
+.erp-loading-skeleton-body { display: grid; gap: .75rem; margin-block-start: .8rem; }
+.erp-loading-ghost {
+  display: block; height: .75rem; border-radius: .35rem;
+  background: color-mix(in srgb, currentColor 13%, transparent);
+  animation: erp-loading-pulse 1.4s ease-in-out infinite alternate;
+}
+@keyframes erp-loading-pulse { to { opacity: .48; } }
+.erp-loading-title { width: min(48%, 15rem); height: 1rem; }
+.erp-loading-card-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .75rem; }
+.erp-loading-card { display: grid; gap: 1rem; min-height: 6rem; padding: .9rem; align-content: center;
+  border: 1px solid color-mix(in srgb, currentColor 12%, transparent); border-radius: .5rem; }
+.erp-loading-card > :last-child { width: 55%; height: 1.3rem; }
+.erp-loading-list { display: grid; gap: .25rem; }
+.erp-loading-row { display: grid; grid-template-columns: 2fr 1fr 1fr; min-height: 2.7rem;
+  gap: 1rem; align-items: center; border-bottom: 1px solid color-mix(in srgb, currentColor 10%, transparent); }
+.erp-loading-row > :last-child { width: 65%; }
+
+/* Existing direct-child layout stays untouched when idle. Only the outgoing
+ * content panel is hidden while a different heavy route's loader is pending. */
+.j-content:has(> .erp-loading-skeleton-overlay) { position: relative; min-height: 15rem; }
+.j-content:has(> .erp-loading-skeleton-overlay) > :not(.erp-loading-skeleton-overlay),
+.j-content:has(> .erp-loading-skeleton-overlay) > :not(.erp-loading-skeleton-overlay) * {
+  visibility: hidden !important;
+}
+.j-content > .erp-loading-skeleton-overlay { position: absolute; inset: 0 0 auto; min-height: 14rem; z-index: 2; }
+@media (max-width: 760px) {
+  .erp-loading-card-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .erp-loading-row { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem; min-height: 4rem; }
+  .erp-loading-row > :first-child { grid-column: 1 / -1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .erp-loading-progress > span, .erp-loading-spinner, .erp-loading-ghost { animation: none; }
+}

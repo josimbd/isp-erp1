@@ -9,7 +9,9 @@ export function getCustomerOtpSecret(env: CustomerOtpSecretEnv): string | null {
 }
 
 export function normalizeBangladeshMobile(value: string): string | null {
-  const digits = String(value || "").replace(/\D/g, "");
+  const input = String(value || "").trim();
+  if (!/^\+?[0-9 -]+$/.test(input)) return null;
+  const digits = input.replace(/[ +-]/g, "");
   if (/^01[3-9]\d{8}$/.test(digits)) return "+880" + digits.slice(1);
   if (/^8801[3-9]\d{8}$/.test(digits)) return "+" + digits;
   if (/^1[3-9]\d{8}$/.test(digits)) return "+880" + digits;
@@ -40,7 +42,7 @@ export async function reserveVerifiedCustomerOtp(
     "WHERE challenge_id=? AND phone_hash=? AND staff_id=? AND status='verified' " +
     "AND verified_at>=datetime('now','-10 minutes')"
   ).bind(challengeId, phoneHash, staffId).run();
-  if (Number(result.meta?.changes || 0) !== 1) return null;
+  if (result?.success !== true || result.meta?.changes !== 1) return null;
   return { challengeId, phoneHash };
 }
 

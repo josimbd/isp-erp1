@@ -7,7 +7,7 @@ const compile=(path,imports={})=>{
  const exports={};new Function("exports","require",js)(exports,id=>{if(!(id in imports))throw Error("Unexpected import "+id);return imports[id]});return exports;
 };
 const vault=compile("app/lib/payment-merchant-vault.server.ts");
-const profiles=compile("app/lib/payment-global-profile.server.ts",{"./payment-merchant-vault.server":vault,"./nagad-checkout-provider.server":{}});
+const profiles=compile("app/lib/payment-global-profile.server.ts",{"./payment-validity.ts":compile("app/lib/payment-validity.ts"),"./payment-merchant-vault.server":vault,"./nagad-checkout-provider.server":{}});
 const db=new DatabaseSync(":memory:"),legacy=new Map();
 db.exec("CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT,updated_at TEXT); CREATE TABLE erp_audit_logs(actor_staff_id INTEGER,action TEXT,module TEXT,entity_type TEXT,entity_id TEXT,after_json TEXT)");
 const records={get size(){return db.prepare("SELECT COUNT(*) n FROM settings WHERE key LIKE 'payments:global-vault:%'").get().n;},*[Symbol.iterator](){yield*db.prepare("SELECT key,value FROM settings ORDER BY key").all();}};

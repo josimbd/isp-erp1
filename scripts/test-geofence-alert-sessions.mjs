@@ -14,7 +14,8 @@ function loadTs(file,imports={},source=readFileSync(file,'utf8')){
  runInNewContext(code,{exports,require(id){assert.ok(Object.hasOwn(imports,id),'Unexpected import '+id);return imports[id]},crypto:webcrypto,TextEncoder,TextDecoder,URL,Request,Response,Headers,Date:Clock,console,setTimeout},{filename:file,timeout:5000});
  return exports;
 }
-const auth=loadTs('app/lib/auth.server.ts');
+const access=createRequire(import.meta.url)('./fixtures/cascade-route-fixture.cjs');
+const auth=loadTs('app/lib/auth.server.ts',{'./cascade.server':{cascade:access.cascade}});
 const continuity=loadTs('app/lib/session-continuity.server.ts');
 const geo=loadTs('app/lib/hrm-login-geofence.ts');
 const route=loadTs('app/routes/api.session-location.tsx',{'../lib/auth.server':auth,'../lib/hrm-login-geofence':geo});
@@ -37,6 +38,10 @@ workerImports['../app/lib/master-settings-groups']=loadTs('app/lib/master-settin
 workerImports['../app/lib/commercial-license.server']={commercialGate:async()=>null};
 workerImports['../app/lib/installation-guard.server']={installationGate:async()=>null};
 workerImports['../app/lib/auth.server']=auth;
+workerImports['../app/lib/module-access.server']=access.moduleAccess;
+workerImports['../app/lib/access-levels']=access.accessLevels;
+workerImports['../app/lib/cascade.server']={cascade:access.cascade};
+workerImports['../app/lib/transfer-access.server']=access.transferAccess;
 workerImports['../app/lib/session-continuity.server']=continuity;
 workerImports['react-router']={createRequestHandler:()=>async(request,context)=>{
  dispatched++;
@@ -63,6 +68,8 @@ async function fixture({mode='alert',role='staff',age=300_000,geoEnforced=true,g
   CREATE TABLE permissions(id INTEGER PRIMARY KEY,permission_key TEXT);
   CREATE TABLE hrm_staff_permission_overrides(staff_id INTEGER,permission_id INTEGER,allowed INTEGER);
   CREATE TABLE staff_branch_scopes(staff_id INTEGER,branch_id INTEGER,pop_id INTEGER);
+  ${readFileSync('migrations/2026-12-02-direct-pop-scopes.sql','utf8')}
+  CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT);
   CREATE TABLE hrm_attendance_locations(id INTEGER PRIMARY KEY,name TEXT,latitude REAL,longitude REAL,radius_m REAL,is_active INTEGER,branch_id INTEGER);
   CREATE TABLE staff_geo_session_checkpoints(id INTEGER PRIMARY KEY,staff_id INTEGER,event_type TEXT,verdict TEXT,latitude REAL,longitude REAL,accuracy_m REAL,nearest_location_id INTEGER,ip_address TEXT);
   CREATE TABLE erp_audit_logs(id INTEGER PRIMARY KEY,actor_staff_id INTEGER,action TEXT,module TEXT,entity_type TEXT,entity_id TEXT,after_json TEXT);
@@ -89,7 +96,7 @@ async function fixture({mode='alert',role='staff',age=300_000,geoEnforced=true,g
   async all(){queries.push(sql);if(failures.sql?.(sql))throw Error('Fixture private DB outage');return{results:sqlite.prepare(sql).all(...args)}},
   async run(){queries.push(sql);if(failures.sql?.(sql))throw Error('Fixture private DB outage');const result=sqlite.prepare(sql).run(...args);return{success:true,meta:{changes:Number(result.changes),last_row_id:Number(result.lastInsertRowid)}}}
  }}
- const env={DB:{prepare:statement},CACHE:{
+ const env={PAYMENT_POLICY_MODE:"owner_standalone",DB:{prepare:statement},CACHE:{
   async get(key){if(failures.kv)throw Error('Fixture private KV outage');if(failures.beforeGet)failures.beforeGet(key);return cache.get(key)??null},
   async put(key,value,options){puts.push({key,value,options});cache.set(key,value)},
   async delete(key){deletes.push(key);cache.delete(key)}
@@ -115,7 +122,7 @@ async function fixture({mode='alert',role='staff',age=300_000,geoEnforced=true,g
  }
  const verified=()=>sqlite.prepare('SELECT last_verified_ms FROM staff_geo_active_sessions WHERE session_digest=?').get(digest)?.last_verified_ms;
  const events=()=>sqlite.prepare('SELECT * FROM staff_geo_session_checkpoints ORDER BY id').all();
- const unchangedSession=()=>{assert.equal(cache.get(sessionKey),original);assert.equal(deletes.length,0);assert.equal(puts.filter(p=>p.key===sessionKey).length,0,'GPS must not extend or recreate the auth KV session')};
+ const unchangedSession=(expectedDeletes=[])=>{assert.equal(cache.get(sessionKey),original);assert.deepEqual(deletes,expectedDeletes);assert.equal(puts.filter(p=>p.key===sessionKey).length,0,'GPS must not extend or recreate the auth KV session')};
  return{sqlite,env,cache,puts,deletes,queries,failures,request,call,workerCall,verified,events,unchangedSession,close:()=>sqlite.close()};
 }
 test('alert and default policy survive five stale minutes, preserve RBAC, then refresh fresh GPS',async()=>{
@@ -155,11 +162,23 @@ test('current policy changes apply to the same monitored session without replaci
 test('current admin promotion and disabled policy immediately stop the GPS requirement',async()=>{
  for(const options of [{role:'admin',mode:'block'},{role:'super_admin',mode:'block'},{mode:'disabled'}]){
   const f=await fixture(options);try{
+   if(options.role)f.sqlite.exec('DELETE FROM staff_branch_scopes WHERE staff_id=11');
    assert.equal((await auth.getStaffSession(f.env,f.request()))?.staffId,11);
    for(const request of [{},{method:'POST',payload:{}}]){const r=await f.call(request);assert.equal(r.status,200);assert.equal(r.body.required,false);assert.equal(r.body.timeout_enforced,false)}
    assert.equal(f.verified(),now-300_000);assert.equal(f.events().length,0);f.unchangedSession();
    assert.equal(f.queries.filter(q=>q.includes('SELECT last_verified_ms')).length,0,'Exempt accounts must not depend on geo metadata');
   }finally{f.close()}
+ }
+});
+test('scoped administrator retains explicit geofence restrictions',async()=>{
+ for(const role of ['admin','super_admin']){
+  const active=await fixture({mode:'block',role,age:30_000});
+  try{
+   assert.equal((await auth.getStaffSession(active.env,active.request()))?.role,'scoped_admin');
+   const response=await active.call();assert.equal(response.body.required,true);assert.equal(response.body.timeout_enforced,true);
+  }finally{active.close()}
+  const expired=await fixture({mode:'block',role});
+  try{assert.equal(await auth.getStaffSession(expired.env,expired.request()),null)}finally{expired.close()}
  }
 });
 test('sessions originally without GPS retain their existing contract',async()=>{
@@ -407,6 +426,163 @@ test('signed continuity survives two transient read retries without granting rou
   f.env.CACHE.get=async key=>key==='auth:revoked:'+token?'1':read(key);
   const revoked=await worker.fetch(doc('/staff-permissions',cookie),f.env,{});assert.equal(revoked.status,302);assert.equal(revoked.headers.get('X-Session-State'),null);
   const initial=now;try{now+=300000;assert.equal(await continuity.hasContinuity(f.env,doc('/',cookie),'staff',token),false)}finally{now=initial}
+ }finally{f.close()}
+});
+test('a superseded D1 activity heartbeat cannot log out a still-valid staff session',async()=>{
+ const heartbeat=loadTs('app/routes/api.session-heartbeat.tsx',{
+  '../lib/auth.server':auth,'../lib/session-continuity.server':continuity,
+  '../lib/client-auth.server':new Proxy({},{get(){return()=>{throw Error('Unexpected client authentication')}}})
+ });
+ for(const outcome of ['normal','newer','revoked','expired','disabled','permission-change','block','read-failure','transient-recovered','transient-exhausted','foreign-identity','other-tenant','role-disabled','grace-exhausted']){
+  const f=await fixture();try{
+   f.env.STAFF_SESSION_D1_MODE='authoritative';
+   f.env.PAYMENT_POLICY_MODE='owner_standalone';
+   f.sqlite.exec('CREATE TABLE staff_auth_session_records(tenant_id TEXT,session_digest TEXT,staff_id INTEGER,created_at_ms INTEGER,last_activity_at_ms INTEGER,expires_at_ms INTEGER,geo_enforced INTEGER,remember_me INTEGER,revoked_at_ms INTEGER,PRIMARY KEY(tenant_id,session_digest))');
+   f.sqlite.prepare('INSERT INTO staff_auth_session_records VALUES(?,?,?,?,?,?,?,?,NULL)').run('owner_standalone',digest,11,now-86400000,now-181000,now+86400000,1,1);
+   if(outcome==='foreign-identity'){
+    f.sqlite.exec("INSERT INTO staff VALUES(12,'Other fixture','other@example.invalid','staff',1); INSERT INTO hrm_staff_account_controls VALUES(12,1,0)");
+   }
+   const original=f.env.DB.prepare;let touches=0,reads=0,unavailable=false,remainingReadFailures=0;
+   f.env.DB.batch=async statements=>{f.sqlite.exec('BEGIN');try{const results=[];for(const s of statements)results.push(await s.run());f.sqlite.exec('COMMIT');return results;}catch(error){f.sqlite.exec('ROLLBACK');throw error;}};
+   f.env.DB.prepare=sql=>{
+    const stmt=original(sql);
+    return {...stmt,bind(...args){const bound=stmt.bind(...args);return {...bound,
+     async first(){if(sql.includes('FROM staff_auth_session_records')){reads++;if(unavailable)throw Error('Fixture private session read failure');if(remainingReadFailures>0){remainingReadFailures--;throw Error('D1_ERROR: temporarily unavailable');}}return bound.first()},
+     async run(){
+      if(sql.startsWith('UPDATE staff_auth_session_records SET last_activity_at_ms=')){
+       touches++;
+       if(outcome!=='normal'){
+        // Another request's newer heartbeat commits before this older write.
+        f.sqlite.prepare('UPDATE staff_auth_session_records SET last_activity_at_ms=?,expires_at_ms=? WHERE tenant_id=? AND session_digest=?').run(now+50,now+86400050,'owner_standalone',digest);
+        if(outcome==='revoked')f.sqlite.prepare('UPDATE staff_auth_session_records SET revoked_at_ms=?').run(now);
+        if(outcome==='expired')f.sqlite.prepare('UPDATE staff_auth_session_records SET expires_at_ms=?').run(now-1);
+        if(outcome==='disabled')f.sqlite.exec('UPDATE hrm_staff_account_controls SET login_enabled=0');
+        if(outcome==='permission-change')f.sqlite.exec('UPDATE hrm_staff_permission_overrides SET allowed=0 WHERE permission_id=3');
+        if(outcome==='block')f.sqlite.exec("UPDATE staff_geo_login_policies SET mode='block'");
+        if(outcome==='read-failure')unavailable=true;
+        if(outcome==='transient-recovered')remainingReadFailures=1;
+        if(outcome==='transient-exhausted'||outcome==='grace-exhausted')remainingReadFailures=3;
+        if(outcome==='foreign-identity')f.sqlite.prepare('UPDATE staff_auth_session_records SET staff_id=12 WHERE tenant_id=? AND session_digest=?').run('owner_standalone',digest);
+        if(outcome==='other-tenant')f.sqlite.prepare("UPDATE staff_auth_session_records SET tenant_id='other' WHERE tenant_id=? AND session_digest=?").run('owner_standalone',digest);
+        if(outcome==='role-disabled')f.sqlite.exec('UPDATE roles SET is_active=0 WHERE id=1');
+       }
+      }
+      return bound.run();
+     }
+    }}};
+   };
+   let cookie='jupiter_session='+token;
+   const makeRequest=()=>new Request(origin+'/api/session-heartbeat',{method:'POST',headers:{Origin:origin,Cookie:cookie,'Content-Type':'application/json'},body:'{}'});
+   if(outcome==='grace-exhausted'){
+    f.env.SESSION_GRACE_HMAC_KEY='b'.repeat(64);
+    const headers=new Headers();
+    await continuity.issueContinuity(f.env,makeRequest(),'staff',token,headers);
+    cookie+='; '+headers.get('Set-Cookie').split(';')[0];
+   }
+   const request=makeRequest();
+   const response=await heartbeat.action({request,context:{cloudflare:{env:f.env}}});
+   const result=await response.json();
+   const valid=['normal','newer','permission-change','transient-recovered','role-disabled','grace-exhausted'].includes(outcome);
+   const retryable=['read-failure','transient-exhausted'].includes(outcome);
+   assert.equal(response.status,valid?200:retryable?503:401,outcome);
+   assert.equal(Boolean(result.should_logout),!valid&&!retryable,outcome);
+   assert.equal(touches,1,'Never retry the activity mutation');
+   assert.equal(reads,outcome==='normal'?1:outcome==='transient-recovered'?3:['transient-exhausted','grace-exhausted'].includes(outcome)?4:2,'Only ambiguous zero-row activity needs re-verification; retry transient reads only');
+   const row=f.sqlite.prepare('SELECT * FROM staff_auth_session_records').get();
+   assert.equal(row.last_activity_at_ms,outcome==='normal'?now:now+50,'An older heartbeat must not overwrite newer activity');
+   if(outcome==='permission-change'||outcome==='role-disabled'){
+    const session=await auth.getStaffSession(f.env,f.request(),false,{throwOnError:true});
+    assert.ok(session);assert.deepEqual([...session.permissions].sort(),outcome==='permission-change'?['customers.view']:['reports.view']);
+   }
+   if(outcome==='grace-exhausted'){
+    assert.equal(result.session_state,'grace');
+    assert.equal(response.headers.get('Set-Cookie'),null,'An unverified heartbeat must not renew the continuity receipt or session');
+   }
+   if(outcome==='revoked'||outcome==='disabled'||outcome==='block')assert.notEqual(row.revoked_at_ms,null);
+   if(retryable)assert.equal(result.retryable,true);
+   assert.equal(f.puts.length,0,'D1 sessions never fall back to KV');
+  }finally{f.close()}
+ }
+});
+
+test('client heartbeat rejects corrupt stored sessions without confusing them with storage outages',async()=>{
+ const clientAuth=loadTs('app/lib/client-auth.server.ts',{'./auth.server':auth});
+ const heartbeat=loadTs('app/routes/api.session-heartbeat.tsx',{
+  '../lib/auth.server':auth,'../lib/session-continuity.server':continuity,'../lib/client-auth.server':clientAuth
+ });
+ const scenarios=[
+  ...['{bad JSON','null','true','1','"fixture"','[]','{}','{"customerId":true}','{"customerId":[1]}','{"customerId":{}}','{"customerId":null}','{"customerId":0}','{"customerId":-1}','{"customerId":1.5}','{"customerId":""}','{"customerId":"invalid"}'].map(raw=>({raw,status:401,reads:0,writes:0})),
+  {raw:null,status:401,reads:0,writes:0},
+  {raw:'{"customerId":1}',status:401,reads:0,writes:0,revoked:true},
+  {raw:'{"customerId":1}',status:401,reads:1,writes:0,disabled:true},
+  {raw:'{"customerId":1}',status:503,reads:1,writes:0,fail:'db'},
+  {raw:'{"customerId":1}',status:503,reads:0,writes:0,fail:'kv'},
+  {raw:'{"customerId":1}',status:200,reads:1,writes:1},
+  {raw:'{"customerId":"1"}',status:200,reads:1,writes:1}
+ ];
+ for(const scenario of scenarios){
+  const f=await fixture();try{
+   f.sqlite.exec("CREATE TABLE customers(id INTEGER PRIMARY KEY,name TEXT,client_code TEXT,status TEXT); CREATE TABLE customer_portal_auth(customer_id INTEGER PRIMARY KEY,is_enabled INTEGER); INSERT INTO customers VALUES(1,'Synthetic customer','FIXTURE','active'); INSERT INTO customer_portal_auth VALUES(1,1)");
+   const key='client-auth:session:'+token,revokedKey='client-auth:revoked:'+token;
+   if(scenario.raw!==null)f.cache.set(key,scenario.raw);
+   if(scenario.revoked)f.cache.set(revokedKey,'1');
+   if(scenario.disabled)f.sqlite.exec('UPDATE customer_portal_auth SET is_enabled=0 WHERE customer_id=1');
+   if(scenario.fail==='db')f.failures.sql=sql=>sql.includes('FROM customers c');
+   if(scenario.fail==='kv')f.failures.kv=true;
+   const req=new Request(origin+'/api/client/session-heartbeat',{method:'POST',headers:{Origin:origin,Cookie:'jupiter_client_session='+token,'Content-Type':'application/json'},body:'{}'});
+   const response=await heartbeat.action({request:req,context:{cloudflare:{env:f.env}}});
+   const result=await response.json();
+   assert.equal(response.status,scenario.status,JSON.stringify(scenario));
+   assert.equal(Boolean(result.should_logout),scenario.status===401);
+   assert.equal(Boolean(result.retryable),scenario.status===503);
+   assert.equal(f.queries.filter(sql=>sql.includes('FROM customers c')).length,scenario.reads);
+   assert.equal(f.puts.filter(p=>p.key===key).length,scenario.writes);
+   assert.equal((response.headers.get('Set-Cookie')||'').includes('jupiter_client_session='),scenario.status===200);
+   assert.equal(response.headers.get('Cache-Control'),'no-store');
+   // Authoritative disabled-account verification removes only its client KV session.
+   // Corrupt, missing, revoked and unavailable reads must not delete any session.
+   assert.equal(f.cache.get(key),scenario.disabled||scenario.raw===null?undefined:scenario.raw,JSON.stringify(scenario));
+   f.unchangedSession(scenario.disabled?[key]:[]);
+  }finally{f.close()}
+ }
+});
+
+test('corrupt client receipts cannot abort password-change revocation across KV pages',async()=>{
+ const clientAuth=loadTs('app/lib/client-auth.server.ts',{'./auth.server':auth});
+ const f=await fixture();try{
+  f.sqlite.exec("CREATE TABLE customers(id INTEGER PRIMARY KEY,name TEXT,client_code TEXT,status TEXT); CREATE TABLE customer_portal_auth(customer_id INTEGER PRIMARY KEY,password_hash TEXT,password_salt TEXT,iterations INTEGER,is_enabled INTEGER,password_changed_at TEXT,updated_at TEXT); INSERT INTO customers VALUES(1,'Synthetic A','FIXTURE-A','active'),(2,'Synthetic B','FIXTURE-B','active'); INSERT INTO customer_portal_auth VALUES(1,'old-a','salt',1,1,NULL,NULL),(2,'old-b','salt',1,1,NULL,NULL)");
+  const prefix='client-auth:session:',rev='client-auth:revoked:';
+  const id=n=>String(n).padStart(64,'0');
+  const receipts=['null','{broken','{"customerId":true}','{"customerId":[1]}','{"customerId":1}','{"customerId":"1"}','{"customerId":2}','[]','{"customerId":0}','{"customerId":"2"}'];
+  for(let n=1;n<=receipts.length;n++)f.cache.set(prefix+id(n),receipts[n-1]);
+  const cursors=[];
+  f.env.CACHE.list=async({prefix:requested,cursor})=>{
+   assert.equal(requested,prefix);cursors.push(cursor);
+   const nums=cursor?[6,7,8,9,10,11]:[1,2,3,4,5];
+   return {keys:nums.map(n=>({name:prefix+id(n)})),list_complete:Boolean(cursor),cursor:cursor?undefined:'fixture-next-page'};
+  };
+  const password=['synthetic','password','only'].join('-');
+  await clientAuth.setClientPassword(f.env,1,password);
+  assert.deepEqual(cursors,[undefined,'fixture-next-page']);
+  for(const n of [1,2,3,4,8,9]){
+   assert.equal(f.cache.has(prefix+id(n)),false);
+   assert.equal(f.cache.has(rev+id(n)),false);
+  }
+  for(const n of [5,6]){
+   assert.equal(f.cache.has(prefix+id(n)),false);
+   assert.equal(f.cache.get(rev+id(n)),'1');
+   assert.equal(await clientAuth.getClientSession(f.env,new Request(origin,{headers:{Cookie:'jupiter_client_session='+id(n)}})),null);
+  }
+  for(const n of [7,10]){
+   assert.equal(f.cache.get(prefix+id(n)),receipts[n-1]);
+   assert.equal(f.cache.has(rev+id(n)),false);
+   assert.equal((await clientAuth.getClientSession(f.env,new Request(origin,{headers:{Cookie:'jupiter_client_session='+id(n)}})))?.customerId,2);
+  }
+  const changed=f.sqlite.prepare('SELECT password_hash,password_salt,iterations FROM customer_portal_auth WHERE customer_id=1').get();
+  assert.equal(await auth.verifyPassword(password,changed.password_hash,changed.password_salt,changed.iterations),true);
+  assert.equal(f.sqlite.prepare('SELECT password_hash FROM customer_portal_auth WHERE customer_id=2').get().password_hash,'old-b');
+  assert.equal(f.cache.get(sessionKey),JSON.stringify({staffId:11,createdAt:now-86_400_000,geoEnforced:true,rememberMe:true}));
+  assert.equal(f.deletes.includes(sessionKey),false);
  }finally{f.close()}
 });
 let failed=0;

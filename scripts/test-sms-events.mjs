@@ -12,7 +12,7 @@ const uri=file=>pathToFileURL(resolve(file)).href
 const transform=src=>stripTypeScriptTypes(src,{mode:"transform"})
 let network=0, calls=[], outcome={success:true}
 globalThis.fetch=async()=>{network++;throw Error("Network forbidden")}
-globalThis.__fakeVault=async(...args)=>{calls.push(args);return outcome}
+globalThis.__fakeVault=async(...args)=>{calls.push(args);return typeof outcome==="function"?outcome(...args):outcome}
 const hooks=registerHooks({
   resolve(name,ctx,next){
     if(name.endsWith("/sms-vault.server")) return {url:"fixture:vault",shortCircuit:true}
@@ -55,7 +55,7 @@ function setup(t) {
   s.exec("CREATE TABLE erp_mikrotik_routers(id INTEGER PRIMARY KEY);CREATE TABLE nms_olt_onus(id INTEGER PRIMARY KEY,status,last_seen_at)")
   for(const file of ["schema.sql","migrations/0025_whatsapp_support_offline_notifications.sql",
     "migrations/2026-11-13_customer_connection_queue.sql","migrations/2026-11-30_smart_noc_support_assistant.sql",
-    "migrations/2026-12-22-worker-reliability.sql"])s.exec(read(file))
+    "migrations/2026-12-22-worker-reliability.sql","migrations/2026-12-22-sms-logs.sql"])s.exec(read(file))
   s.exec(`
     ALTER TABLE customers ADD COLUMN mobile_number TEXT;
     ALTER TABLE customers ADD COLUMN client_code TEXT;
@@ -69,6 +69,10 @@ function setup(t) {
     ALTER TABLE invoices ADD COLUMN archived_at TEXT;
     ALTER TABLE payments ADD COLUMN discount_amount REAL;
     ALTER TABLE payments ADD COLUMN payment_status TEXT;
+    ALTER TABLE payments ADD COLUMN advance_amount REAL DEFAULT 0;
+    ALTER TABLE payments ADD COLUMN approved_by INTEGER;
+    ALTER TABLE payments ADD COLUMN approved_at TEXT;
+    ALTER TABLE payments ADD COLUMN reference TEXT;
     CREATE TABLE IF NOT EXISTS invoice_notifications(invoice_id,channel,recipient,status,detail);
     CREATE TABLE erp_ui_publication(singleton,revision_id);
     CREATE TABLE erp_ui_revisions(id,config_json);
@@ -81,7 +85,7 @@ function setup(t) {
   const db={prepare(q){
     const stmt=s.prepare(q);let args=[]
     return {bind(...a){args=a;return this},async all(){return {results:stmt.all(...args)}},
-      async first(){return stmt.get(...args)??null},run(){return {meta:stmt.run(...args)}}}
+      async first(){return stmt.get(...args)??null},run(){const result=stmt.run(...args);return {meta:{...result,last_row_id:Number(result.lastInsertRowid)}}}}
   },async batch(items){
     s.exec("BEGIN")
     try{const result=items.map(i=>i.run());s.exec("COMMIT");return result}
@@ -237,11 +241,26 @@ test("no saved monthly setting leaves existing transactional copy and policy int
 test("ticket stages reuse customer outbox, unchanged staff and WhatsApp, foreign tenant ignored",async t=>{
   const {env,customer,tpl,ticket,s}=setup(t);customer();tpl("ticket_update","{TicketNo} {TicketStatus}")
   for(const stage of ["created","claimed","closed"])ticket(stage)
-  ticket("created","staff");ticket("created","customer","whatsapp");ticket("created","customer","sms","other")
+  ticket("created","staff");s.exec("UPDATE customer_notification_consent SET whatsapp_opt_in=1");ticket("created","customer","whatsapp");ticket("created","customer","sms","other")
   await deliverSupportNotifications(env);await deliverSupportNotifications(env)
   assert.deepEqual(calls.map(c=>c[3]),["T05 created","T05 claimed","T05 closed","original","original"])
   assert.deepEqual(calls.map(c=>c[4]),["support:1","support:2","support:3","support:4","support:5"])
   assert.equal(s.prepare("SELECT status FROM notification_outbox WHERE support_tenant='other'").get().status,"pending")
+})
+test("unconfigured templates cannot bypass consent; WhatsApp group and revoked customer never dispatch",async t=>{
+  const {s,env,customer,ticket}=setup(t);customer();
+  ticket("created","customer","whatsapp");ticket("created","group","whatsapp");ticket("created","customer","sms");
+  s.exec("UPDATE customer_notification_consent SET sms_opt_in=0");
+  await deliverSupportNotifications(env);assert.equal(calls.length,0);
+  assert.equal(s.prepare("SELECT count(*) n FROM notification_outbox WHERE status='skipped'").get().n,3);
+  assert.match(s.prepare("SELECT error_message FROM notification_outbox WHERE recipient_type='group'").get().error_message,/Verified group adapter required/);
+  s.exec("UPDATE customer_notification_consent SET whatsapp_opt_in=1, opted_out_at=NULL");
+  ticket("created","customer","whatsapp");await deliverSupportNotifications(env);assert.equal(calls.length,1);
+  ticket("created","customer","whatsapp");s.exec("UPDATE customer_notification_consent SET opted_out_at=CURRENT_TIMESTAMP");await deliverSupportNotifications(env);
+  assert.equal(calls.length,1);
+  s.exec("UPDATE customer_notification_consent SET opted_out_at=NULL");
+  ticket("created","customer","whatsapp");s.exec("UPDATE notification_outbox SET recipient_phone='changed' WHERE status='pending'");await deliverSupportNotifications(env);
+  assert.equal(calls.length,1);
 })
 test("creation-only ticket copy is never used for a close",async t=>{
   const {env,customer,tpl,ticket}=setup(t);customer();tpl("ticket_update","Received {TicketNo}");ticket("closed")
@@ -255,14 +274,15 @@ test("ticket recipient changes and opt-outs are suppressed",async t=>{
 })
 test("verified receipt path still skips initial history, sandbox, Live OFF, opt-out and repeated delivery",async t=>{
   const {s,env,customer,tpl,setting}=setup(t);customer();tpl("payment_confirmation","Receipt {ReceiptNo}")
-  s.exec(`CREATE TABLE erp_audit_logs(id INTEGER PRIMARY KEY,entity_id,action,module,entity_type,after_json,created_at DEFAULT CURRENT_TIMESTAMP);
-    CREATE TABLE payment_settlements(payment_id,customer_id,invoice_id,status,verified_at,amount,transaction_id,gateway);
+  s.exec(`CREATE TABLE erp_audit_logs(id INTEGER PRIMARY KEY,entity_id TEXT,action,module,entity_type,after_json,created_at DEFAULT CURRENT_TIMESTAMP,actor_staff_id);
+    CREATE TABLE payment_settlements(payment_id,customer_id,invoice_id,status,verified_at,amount,transaction_id,gateway,approved_by,verification_source,approved_at);
+    CREATE TABLE finance_ledger_entries(reference_type,reference_id,entry_type,direction,created_by,amount,account_id,currency);
     CREATE TABLE payment_checkout_attempts(id,customer_id,invoice_id,provider_transaction_id,gateway,amount_minor,environment,status,verified_at);
     CREATE TABLE mikrotik_agent_commands(customer_id,router_id,status,operation);`)
   function seed(i,mode="live"){
     s.exec(`INSERT INTO invoices(id,invoice_number,customer_id,amount,status) VALUES(${i},'i${i}',1,50,'paid');
       INSERT INTO payments(id,invoice_id,customer_id,amount,payment_status,transaction_id) VALUES(${i},${i},1,50,'completed','tx${i}');
-      INSERT INTO payment_settlements VALUES(${i},1,${i},'auto_settled',CURRENT_TIMESTAMP,50,'tx${i}','test');
+      INSERT INTO payment_settlements VALUES(${i},1,${i},'auto_settled',CURRENT_TIMESTAMP,50,'tx${i}','test',NULL,'provider-server-verify:fixture',NULL);
       INSERT INTO payment_checkout_attempts VALUES(${i},1,${i},'tx${i}','test',5000,'${mode}','settled',CURRENT_TIMESTAMP);
       INSERT INTO erp_audit_logs(id,entity_id,action,module,entity_type,after_json)
         VALUES(${i},'${i}','payment.settlement.auto_settled','payments','payment','{"order_id":${i}}')`)
@@ -276,6 +296,46 @@ test("verified receipt path still skips initial history, sandbox, Live OFF, opt-
   assert.deepEqual(calls.map(c=>c[3]),["Receipt 5"])
   assert.equal(calls[0][4],"receipt:"+tenant+":5")
   assert.equal(s.prepare("SELECT count(*) n FROM failed_jobs WHERE payment_id=5 AND status='done'").get().n,2)
+  const logs=s.prepare("SELECT message FROM system_logs WHERE category='sms-auto-diagnostic'").all().map(r=>JSON.parse(r.message));
+  assert.equal(logs.length,1);assert.equal(logs[0].payment_id,5);assert.equal(logs[0].status,"accepted");
+  assert.ok(!JSON.stringify(logs).includes("receipt:"+tenant+":")&&!JSON.stringify(logs).includes(phone));
+
+})
+test("approved receipt events include ordinary partial/advance and manual settlement, never pending, sandbox, duplicate or old",async t=>{
+  const {s,env,customer,tpl}=setup(t);customer();tpl("payment_confirmation","Receipt {ReceiptNo}: {PaidAmount}")
+  s.exec(`CREATE TABLE erp_audit_logs(id INTEGER PRIMARY KEY,entity_id TEXT,action,module,entity_type,after_json,created_at DEFAULT CURRENT_TIMESTAMP,actor_staff_id);
+    CREATE TABLE payment_settlements(payment_id,customer_id,invoice_id,status,verified_at,amount,transaction_id,gateway,approved_by,verification_source,approved_at);
+    CREATE TABLE payment_checkout_attempts(id,customer_id,invoice_id,provider_transaction_id,gateway,amount_minor,environment,status,verified_at);
+    CREATE TABLE finance_ledger_entries(reference_type,reference_id,entry_type,direction,created_by,amount,account_id,currency);
+    CREATE TABLE mikrotik_agent_commands(customer_id,router_id,status,operation);`)
+  function seed(i,{status="completed",audit="payment.completed",invoice="partial",amount=30,advance=0,ledger=true,proof=null,actor=9,currency="BDT",account=4,auditAccount=4,approval=crypto.randomUUID(),manualApproved=true,manualStatus="manual_settled",reference=null,sandbox=false}={}){
+    s.prepare("INSERT INTO invoices(id,invoice_number,customer_id,amount,status) VALUES(?,?,1,50,?)").run(i,"i"+i,invoice)
+    s.prepare("INSERT INTO payments(id,invoice_id,customer_id,amount,payment_status,transaction_id,advance_amount,approved_by,approved_at,reference) VALUES(?,?,1,?,?,?, ?,?,CURRENT_TIMESTAMP,?)").run(i,i,amount,status,"tx"+i,advance,actor,reference)
+    s.prepare("INSERT INTO erp_audit_logs(id,entity_id,action,module,entity_type,after_json,actor_staff_id) VALUES(?,?,?,'payments','payment',?,?)")
+      .run(i,String(i),audit,JSON.stringify({decision:"completed",approval_operation:approval,approver:actor,finance_account_id:auditAccount,status:manualStatus}),actor)
+    if(ledger)s.prepare("INSERT INTO finance_ledger_entries VALUES('payment',?,'customer_payment','in',?,?,?,?)").run(String(i),actor,amount+advance,account,currency)
+    if(proof||audit==="payment.settlement.manual_settled")s.prepare("INSERT INTO payment_settlements VALUES(?,?,?,'manual_settled',CURRENT_TIMESTAMP,?,'tx'||?,'bkash',?,?,CASE WHEN ? THEN CURRENT_TIMESTAMP END)").run(i,1,i,amount,i,actor,proof,manualApproved?1:0)
+    if(sandbox)s.prepare("INSERT INTO payment_checkout_attempts VALUES(?,?,?,?,'bkash',?,'sandbox','settled',CURRENT_TIMESTAMP)").run(i,1,i,reference||"tx"+i,amount*100)
+  }
+  // Old manual audit exists before the expansion is installed. Do not backfill.
+  seed(1);await dispatchReceipts(env)
+  seed(2,{status:"pending",audit:"payment.created"});seed(3,{ledger:false})
+  seed(4,{proof:"provider-server-verify:bkash-v2-erp-test"})
+  seed(5,{audit:"payment.settlement.manual_settled",amount:50,invoice:"paid"})
+  seed(6,{amount:30,advance:15});seed(7,{status:"rejected"})
+  seed(8,{currency:"USD"});seed(9,{account:5});seed(10,{approval:"invalid"});
+  seed(11,{audit:"payment.settlement.manual_settled",manualApproved:false});
+  seed(12,{audit:"payment.settlement.manual_settled",manualStatus:"wrong"});
+  seed(13,{sandbox:true,reference:"sandbox-ref"});
+  seed(14,{audit:"payment.settlement.manual_settled",advance:10});
+  seed(15,{amount:50,invoice:"paid"})
+  await Promise.all([dispatchReceipts(env),dispatchReceipts(env)]);await dispatchReceipts(env)
+  assert.deepEqual(calls.map(c=>c[3]).sort(),["Receipt 15: 50","Receipt 5: 50","Receipt 6: 45"])
+  for(const i of [1,2,3,4,7,8,9,10,11,12,13,14])assert.equal(s.prepare("SELECT count(*) n FROM failed_jobs WHERE payment_id=?").get(i).n,0)
+  for(const i of [5,6,15])assert.equal(s.prepare("SELECT count(*) n FROM failed_jobs WHERE payment_id=? AND status='done'").get(i).n,2)
+  assert.equal(s.prepare("SELECT count(*) n FROM erp_reliability_state WHERE tenant_id=? AND kind='receipt'").get(tenant).n,1)
+  assert.equal(s.prepare("SELECT count(*) n FROM erp_reliability_state WHERE tenant_id=? AND kind='summary'").get(tenant).n,1)
+  assert.equal(s.prepare("SELECT count(*) n FROM mikrotik_agent_commands").get().n,0)
 })
 test("a suppressed SMS does not starve email behind a full page",async t=>{
   const {env,monthly,s}=setup(t);monthly()
@@ -319,4 +379,35 @@ test("negative control for disabled, stale and cross-tenant notice lookups",asyn
   assert.equal(await queuedBody(env,"MONTHLY_BILL_QUEUED",1,"stale"),null)
   assert.equal(await queuedBody({...env,PAYMENT_POLICY_TENANT_ID:"invalid"},"MONTHLY_BILL_QUEUED",1,phone),null)
   assert.equal(await queuedBody({...env,SMS_VAULT_LIVE_ENABLED:"0"},"MONTHLY_BILL_QUEUED",1,phone),null)
+})
+
+test("custom priority and failover only after explicit rejection; OFF/ambiguous/accepted never repeat",async(t)=>{
+ const {env,setting,s}=setup(t);
+ const {activeSmsRoutes,submitSmsRoutes}=await mod("src/modules/SMS_Gateway/routing.server.ts");
+ const first="custom_00000000-0000-4000-8000-000000000001",second="custom_00000000-0000-4000-8000-000000000002";
+ const prefix="sms_vault:"+tenant+":";
+ setting(prefix+"android_sim_gateway:enabled","0");
+ setting(prefix+first+":enabled","1");setting(prefix+first+":priority","1");
+ setting(prefix+second+":enabled","1");setting(prefix+second+":priority","2");
+ const routes=await activeSmsRoutes(env.DB,tenant);
+ assert.deepEqual(routes,[first,second]);
+ const ctx={db:env.DB,tenantId:tenant,rootSecret:env.SMS_VAULT_ROOT_KEY,approvedEndpoints:{}};
+ outcome=(_ctx,provider)=>provider===first?{success:false,error:"Gateway rejected message",definiteRejection:true}:{success:true};
+ assert.equal((await submitSmsRoutes(ctx,routes,phone,"fixture","fixture")).success,true);
+ assert.deepEqual(calls.map(c=>c[1]),[first,second]);
+ assert.deepEqual(s.prepare("SELECT provider,status,counted FROM sms_logs ORDER BY source_system_log_id").all().map(r=>[r.provider,r.status,r.counted]),[[first,"rejected",0],[second,"accepted",0]]);
+ assert.equal(s.prepare("SELECT count(*) n FROM system_logs WHERE category='sms-auto-diagnostic' AND json_extract(message,'$.payment_id') IS NOT NULL").get().n,0);
+ calls=[];await submitSmsRoutes(ctx,routes,phone,"fixture","receipt:"+tenant+":29");
+ assert.deepEqual(s.prepare("SELECT json_extract(message,'$.payment_id') id FROM system_logs WHERE category='sms-auto-diagnostic' AND json_extract(message,'$.payment_id') IS NOT NULL").all().map(r=>r.id),[29,29]);
+ for(const id of ["receipt:other:30","receipt:"+tenant+":01","receipt:"+tenant+":9999999999999999","receipt:"+tenant+":29:secret"]){
+   await submitSmsRoutes(ctx,[second],phone,"fixture",id);
+ }
+ assert.equal(s.prepare("SELECT count(*) n FROM system_logs WHERE category='sms-auto-diagnostic' AND json_extract(message,'$.payment_id') IS NOT NULL").get().n,2);
+
+ for(const result of [{success:false,error:"Gateway acceptance unconfirmed"},{success:false,skipped:true},{success:true}]){
+   calls=[];outcome=result;await submitSmsRoutes(ctx,routes,phone,"fixture","fixture");assert.equal(calls.length,1);
+ }
+ setting(prefix+second+":priority","1");
+ await assert.rejects(activeSmsRoutes(env.DB,tenant),/ambiguous/);
+ setting(prefix+second+":enabled","0");assert.deepEqual(await activeSmsRoutes(env.DB,tenant),[first]);
 })

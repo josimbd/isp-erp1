@@ -230,3 +230,36 @@
 .sms-provider-identity>div{min-width:0;flex:1}
 .sms-provider-identity a{font-size:12px;text-decoration:underline;display:inline-block;margin-top:4px}
 @media(max-width:600px){.sms-service-controls{grid-template-columns:1fr}.sms-provider-row{align-items:start}.sms-service-control{gap:7px}}
+
+/* Shared module-settings rail. Only the already-authorized navigation is
+   rendered. Desktop keeps the rail available; the same rail is a mobile
+   disclosure. Individual module routes and forms keep their own state. */
+.settings-rail-layout{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;align-items:start;width:100%;min-width:0}
+.settings-rail-layout>.settings-rail-panel{min-width:0;width:100%;max-width:100%}
+.settings-rail-layout>.settings-rail-nav{min-width:0;max-width:100%;overflow-wrap:anywhere}
+.settings-rail-toggle{display:inline-flex;align-items:center;justify-content:space-between;gap:.5rem;min-height:44px}
+.settings-rail-layout[data-mobile-expanded="false"]>.settings-rail-nav{display:none}
+.settings-rail-nav :is(a,button){min-width:0;text-align:start;white-space:normal;overflow-wrap:anywhere}
+.settings-rail-nav :is(a,button):focus-visible{outline:2px solid var(--erp-primary,var(--color-primary));outline-offset:2px}
+@media(min-width:1101px){
+ .settings-rail-toggle{display:none!important}
+ .settings-rail-layout:has(>.settings-rail-nav){grid-template-columns:clamp(12rem,18vw,15rem) minmax(0,1fr)}
+ .settings-rail-layout>.settings-rail-nav,.settings-rail-layout[data-mobile-expanded="false"]>.settings-rail-nav{
+  display:block;position:sticky;top:calc(var(--erp-topbar-height,62px) + .75rem);max-height:calc(100vh - var(--erp-topbar-height,62px) - 2rem);max-height:calc(100dvh - var(--erp-topbar-height,62px) - 2rem);overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable;
+ }
+}
+@media(max-device-width:760px){
+ .settings-rail-toggle{display:inline-flex!important}
+ .settings-rail-layout:has(>.settings-rail-nav){grid-template-columns:minmax(0,1fr)}
+ .settings-rail-layout>.settings-rail-nav{position:static;max-height:none}
+ .settings-rail-layout[data-mobile-expanded="false"]>.settings-rail-nav{display:none}
+}
+.sms-upgrade .settings-rail-layout>.sms-tabs{display:grid;grid-template-columns:minmax(0,1fr);align-content:start}
+.sms-upgrade .settings-rail-layout[data-mobile-expanded="false"]>.sms-tabs{display:none}
+.sms-upgrade .settings-rail-layout>.sms-tabs button{min-height:44px;text-align:start}
+.sms-upgrade .settings-rail-layout>.sms-tabs button[aria-pressed=true]{box-shadow:inset 3px 0 var(--erp-primary,var(--color-primary))}
+.sms-upgrade .settings-rail-panel{display:grid;gap:12px}
+@media(min-width:1101px) and (min-device-width:761px){
+ .sms-upgrade .settings-rail-layout[data-mobile-expanded="false"]>.sms-tabs{display:grid}
+}
+@media(max-width:1370px){.sms-upgrade .settings-rail-panel .sms-gateway-grid{grid-template-columns:minmax(0,1fr)}}

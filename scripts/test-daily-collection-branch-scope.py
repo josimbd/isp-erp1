@@ -98,24 +98,38 @@ print("PASS: dashboard expiry read uses branch/POP scope and excludes VIP/unmapp
 
 # Dashboard zone-summary must be Branch/POP scoped BEFORE aggregation, not
 # filtered client-side after company-wide totals were serialized.
-assert 'const scopeAdmin=session.role==="admin"||session.role==="super_admin";' in dashboard
+assert 'const scopeAdmin=await unrestrictedDashboardScope(db,session);' in dashboard
+scope_guard=Path("src/core/cacheLayer.ts").read_text("utf8").split("export async function unrestrictedDashboardScope",1)[1].split("export async function dashboardCounters",1)[0]
+assert '["admin","super_admin"].includes(actor.role)' in scope_guard
+for scope_table in ("enterprise_staff_scopes","staff_branch_scopes","staff_direct_pop_scopes"):
+    assert scope_table in scope_guard
+assert "catch{return false}" in scope_guard
 assert 'const customerScope=scopeAdmin?"1=1":STAFF_CUSTOMER_SCOPE_SQL;' in dashboard
 assert 'const scopeArgs=scopeAdmin?[]:[session.staffId];' in dashboard
 zone_marker = "readBilling && readCustomers ? db.prepare("
 assert dashboard.count(zone_marker) == 1
 balances = dashboard.split("const invoiceBalances = `", 1)[1].split("`;", 1)[0]
+reporting = Path("app/lib/provider-payment-history.server.ts").read_text("utf8")
+sandbox_template = reporting.split("export function sandboxPaymentSql",1)[1].split("return `",1)[1].split("`;",1)[0]
+due_template = reporting.split("export function invoiceReportingDueSql",1)[1].split("return `",1)[1].split("`;",1)[0]
+sandbox_for = lambda alias: sandbox_template.replace("${alias}",alias)
+real_due = due_template.replace("${invoice}","i").replace('${sandboxPaymentSql("proof")}',sandbox_for("proof")).replace('${sandboxPaymentSql("real")}',sandbox_for("real"))
+balances = balances.replace("${reportingDue}",real_due).replace("${realReceipt}","NOT "+sandbox_for("p"))
+
 zone_call = dashboard.split(zone_marker, 1)[1]
 zone_sql = zone_call.split(chr(96), 2)[1].replace("${invoiceBalances}", balances)
-scope_placeholder = "${customerScope}"
+scope_placeholder = "${billingScope}"
 assert zone_sql.count(scope_placeholder) == 1
-assert "bind(...scopeArgs)" in zone_call.split(".all<", 1)[0]
+assert "bind(...billingScopeArgs)" in zone_call.split(".all<", 1)[0]
 
 db.executescript("""
 ALTER TABLE customers ADD COLUMN box_id INTEGER;
 CREATE TABLE invoices(id INTEGER PRIMARY KEY,customer_id INTEGER,amount REAL,status TEXT,billing_period TEXT,issue_date TEXT,created_at TEXT,archived_at TEXT);
-CREATE TABLE payments(invoice_id INTEGER,amount REAL,discount_amount REAL,payment_status TEXT);
+CREATE TABLE payments(id INTEGER PRIMARY KEY,invoice_id INTEGER,customer_id INTEGER,amount REAL,discount_amount REAL,payment_status TEXT);
+CREATE TABLE payment_settlements(payment_id INTEGER,invoice_id INTEGER,customer_id INTEGER,verification_source TEXT,verified_at TEXT);
+CREATE TABLE erp_audit_logs(actor_staff_id INTEGER,action TEXT,module TEXT,entity_type TEXT,entity_id TEXT);
 INSERT INTO invoices SELECT id,id,100,'partial',strftime('%Y-%m','now','+6 hours'),NULL,NULL,NULL FROM customers;
-INSERT INTO payments SELECT id,25,0,'completed' FROM invoices;
+INSERT INTO payments SELECT id,id,customer_id,25,0,'completed' FROM invoices;
 ALTER TABLE payments ADD COLUMN advance_amount REAL NOT NULL DEFAULT 0;
 CREATE TABLE config_options(id INTEGER PRIMARY KEY,name TEXT,category TEXT,parent_id INTEGER);
 INSERT INTO config_options VALUES
@@ -136,4 +150,7 @@ assert zones(10) == [], zones(10)
 assert zones(0) == [], zones(0)
 admin_zones = {row[1]: (row[2], row[3]) for row in db.execute(admin_zone_sql)}
 assert admin_zones == {"North": (600,150), "South": (300,75), "Unassigned": (200,50)}, admin_zones
+scoped_admin_sql = zone_sql.replace(scope_placeholder,"(NOT EXISTS(SELECT 1 FROM enterprise_staff_scopes WHERE staff_id=? UNION ALL SELECT 1 FROM staff_branch_scopes WHERE staff_id=? UNION ALL SELECT 1 FROM staff_direct_pop_scopes WHERE staff_id=?) OR "+predicate+")")
+assert [(row[1], row[2], row[3]) for row in db.execute(scoped_admin_sql,(7,7,7,7))] == zones(7)
+assert {row[1]:(row[2],row[3]) for row in db.execute(scoped_admin_sql,(0,0,0,0))} == admin_zones
 print("PASS: billed and collected zone totals respect Branch/POP scope and archive status")

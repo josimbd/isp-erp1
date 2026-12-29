@@ -1,10 +1,11 @@
+import {tenantSettingsAdmin} from "../lib/master-settings-access.server";
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 import { getStaffSession, isSameOrigin, type AuthEnv } from "../lib/auth.server";
 
 export async function loader({context,request}:LoaderFunctionArgs) {
   const env=context.cloudflare.env as AuthEnv;
   const session=await getStaffSession(env,request);
-  if(!session || (session.role!=="admin" && session.role!=="super_admin")) {
+  if(!session || !await tenantSettingsAdmin(env,session)) {
     return Response.json({success:false,error:"Administrator permission required"},{status:403});
   }
   const {results:roles}=await env.DB.prepare(
@@ -22,7 +23,7 @@ export async function action({context,request}:ActionFunctionArgs) {
   if(request.method!=="POST") return Response.json({success:false,error:"Method not allowed"},{status:405});
   const env=context.cloudflare.env as AuthEnv;
   const session=await getStaffSession(env,request);
-  if(!session || (session.role!=="admin" && session.role!=="super_admin")) {
+  if(!session || !await tenantSettingsAdmin(env,session)) {
     return Response.json({success:false,error:"Administrator permission required"},{status:403});
   }
   if(!isSameOrigin(request)) return Response.json({success:false,error:"Invalid request origin"},{status:403});

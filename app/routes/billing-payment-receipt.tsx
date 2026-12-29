@@ -6,7 +6,7 @@ import { useUiLanguage } from "../lib/use-ui-language";
 import { useLoaderData } from "react-router";
 import type { LoaderFunctionArgs } from "react-router";
 import { getStaffSession, hasPermission, type AuthEnv } from "../lib/auth.server";
-import { getPaymentSettlementScope } from "../lib/payment-settlement.server";
+import { paymentReviewAllowed } from "../lib/payment-review-scope.server";
 
 export async function loader({ context, request }: LoaderFunctionArgs) {
   const env = context.cloudflare.env as AuthEnv;
@@ -38,8 +38,7 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
   `).bind(paymentId).first<any>();
   if (!payment) throw new Response("Approved payment receipt not found", { status: 404 });
 
-  const scope = await getPaymentSettlementScope(env.DB, Number(payment.customer_id), session);
-  if (!scope.allowed) throw new Response("Payment outside assigned Branch / POP", { status: 403 });
+  if (!await paymentReviewAllowed(env.DB, Number(payment.customer_id), session)) throw new Response("Payment outside assigned Branch / POP", { status: 403 });
 
   const hasReferencedMonths=(await env.DB.prepare("PRAGMA table_info(payments)").all<{name:string}>()).results.some(column=>column.name==="referenced_months_json");
   const metadata=hasReferencedMonths?await env.DB.prepare(`SELECT referenced_months_json FROM payments

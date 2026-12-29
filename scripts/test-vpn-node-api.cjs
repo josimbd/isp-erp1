@@ -7,7 +7,8 @@ const ROOT=path.resolve(__dirname,'..'),modules=new Map(),ORIGIN='https://erp.fi
 const admin={staffId:1,role:'admin',permissions:['*'],name:'Synthetic admin',email:'admin@fixture.invalid'};
 let session=admin,menuVisible=true,sourceAvailable=true,afterIdentity=null,probeHook=null,probeCalls=0;
 const noNetwork=()=>{throw Error('Unexpected network in offline API fixture');};
-function load(file){let full=path.resolve(ROOT,file);if(!/\.(?:ts|tsx|mjs|json)$/.test(full))full+='.ts';if(modules.has(full))return modules.get(full);
+function load(file){let full=path.resolve(ROOT,file);if(fs.existsSync(path.join(full,"index.ts")))full=path.join(full,"index.ts");
+ if(!/\.(?:ts|tsx|mjs|json)$/.test(full))full+='.ts';if(modules.has(full))return modules.get(full);
  if(full.endsWith('.json'))return JSON.parse(fs.readFileSync(full,'utf8'));
  if(path.basename(full)==='auth.server.ts')return {getStaffSession:async()=>session,currentStaffPermissions:async(_db,_id,role)=>['admin','super_admin'].includes(role)?['*']:[],
    hasPermission:(actor,key)=>actor.permissions.includes('*')||actor.permissions.includes(key),isSameOrigin:req=>req.headers.get('Origin')===new URL(req.url).origin};

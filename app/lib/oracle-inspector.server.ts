@@ -113,7 +113,7 @@ async function acknowledgeRouterInspector(env:OracleSyncEnv,c:RouterLeaseContext
 const eligibleDevice=`d.archived_at IS NULL AND d.collector_hash IS NULL AND d.snmp_ro_enabled=1 AND (d.snmp_version='2c' OR (d.snmp_version='3' AND d.device_category IN ('OLT','SWITCH')))
     AND (d.id NOT LIKE 'inventory:%' OR EXISTS(SELECT 1 FROM network_devices n
       LEFT JOIN network_workspace_devices w ON w.device_id=n.id
-      WHERE d.id='inventory:'||n.id AND lower(coalesce(n.status,''))<>'archived' AND n.branch_id IS d.branch_id AND n.pop_id IS d.pop_id
+      WHERE d.id='inventory:'||n.id AND lower(trim(coalesce(n.status,''))) NOT IN ('archived','inactive','disabled','retired') AND n.branch_id IS d.branch_id AND n.pop_id IS d.pop_id
       AND (w.tenant_id IS NULL OR w.tenant_id=d.tenant_id) AND coalesce(json_extract(w.config_json,'$.collection.monitoring'),1)=1))`;
 const collectionEnabled=`(${collectionAllowedSql("inspector","d.id")}) AND
   (d.id NOT LIKE 'inventory:%' OR (${collectionDeviceSql("device","substr(d.id,11)")}))`;

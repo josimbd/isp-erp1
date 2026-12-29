@@ -6,6 +6,8 @@ import { UiText } from "../components/UiText";
 import { Form, Link, redirect, useLoaderData, useRevalidator } from "react-router";
 import type { LoaderFunctionArgs } from "react-router";
 import { getStaffSession, hasPermission, type AuthEnv } from "../lib/auth.server";
+import {readHardwareHealth} from "../lib/olt-network-health.server";
+import "./network-olt-switch.css";
 
 type OltRow = {
   id:number; name:string; vendor:string|null; model:string|null;
@@ -34,7 +36,8 @@ const ageMinutes=(v:string|null|undefined)=>{
   if(!v)return Infinity;
   const normalized=String(v).trim().replace(" ","T");
   const ms=Date.parse(/(?:Z|[+-]\d{2}:\d{2})$/.test(normalized)?normalized:normalized+"Z");
-  return Number.isFinite(ms)?(Date.now()-ms)/60000:Infinity;
+  const elapsed=Date.now()-ms;
+  return Number.isFinite(ms)&&elapsed>=0?elapsed/60000:Infinity;
 };
 
 export async function loader({context,request}:LoaderFunctionArgs){
@@ -46,27 +49,34 @@ export async function loader({context,request}:LoaderFunctionArgs){
   const isAdmin=session.role==="admin"||session.role==="super_admin";
   if(!isAdmin&&!hasPermission(session,"network.olt.view"))throw new Response("OLT view permission required",{status:403});
   const canManage=isAdmin||hasPermission(session,"network.olt.manage");
-  const canCustomerDetails=isAdmin||hasPermission(session,"customers.view")||hasPermission(session,"customers.list");
+  const canCustomerDetails=hasPermission(session,"customers.view")||hasPermission(session,"customers.list");
   const url=new URL(request.url);
   const q=String(url.searchParams.get("q")||"").trim().slice(0,80);
+  const ponParam=url.searchParams.get("pon_id")||"";
+  const requestedPonId=ponParam&&/^[1-9]\d*$/.test(ponParam)?Number(ponParam):null;
+  if(ponParam&&(!Number.isSafeInteger(requestedPonId)||Number(requestedPonId)<=0))throw new Response("PON port not found",{status:404});
+
   const requestedFilter=url.searchParams.get("filter");
   const filter=requestedFilter==="all"||requestedFilter==="online"?"all"===requestedFilter?"all":"online":"down";
-  const db=env.DB;
+  const db=env.DB,health=await readHardwareHealth(env,session,key=>hasPermission(session,key));
+  if(!health.view.olt)throw new Response("OLT view permission required",{status:403});
+  const healthDevices=health.devices.filter(d=>d.kind==="olt");
+  const allowedIds=healthDevices.flatMap(d=>d.legacyId===null?[]:[d.legacyId]);
   const deviceResult=await db.prepare(
     "SELECT d.id,d.name,COALESCE(d.vendor,d.brand) AS vendor,d.model,d.status,b.name AS branch_name,p.name AS pop_name "+
     "FROM network_devices d LEFT JOIN branches b ON b.id=d.branch_id LEFT JOIN pops p ON p.id=d.pop_id "+
     "WHERE (d.device_type='olt' OR (d.device_type IS NULL AND lower(d.type)='olt')) "+
-    "AND (?=1 OR EXISTS (SELECT 1 FROM staff_branch_scopes s WHERE s.staff_id=? AND s.branch_id=d.branch_id "+
-    "AND (s.pop_id IS NULL OR s.pop_id=d.pop_id))) ORDER BY d.name LIMIT 500"
-  ).bind(isAdmin?1:0,session.staffId).all<Pick<OltRow,"id"|"name"|"vendor"|"model"|"status"|"branch_name"|"pop_name">>();
+    "AND d.id IN (SELECT value FROM json_each(?)) ORDER BY d.name LIMIT 500"
+  ).bind(JSON.stringify(allowedIds)).all<Pick<OltRow,"id"|"name"|"vendor"|"model"|"status"|"branch_name"|"pop_name">>();
   const registered=deviceResult.results||[];
   if(!registered.length){
-    return {olts:[] as OltRow[],pons:[] as PonRow[],customers:[] as CustomerRow[],
+    if(requestedPonId)throw new Response("PON port not found",{status:404});
+    return {selectedPonId:null,healthDevices,olts:[] as OltRow[],pons:[] as PonRow[],customers:[] as CustomerRow[],
       totals:{total:0,online:0,down:0,los:0,unknown:0,liveOnline:null as number|null,liveTotal:null as number|null,pppoeOnline:null as number|null,pppoeChecked:0},
       q,filter,canManage,canCustomerDetails,incidentPons:[] as PonRow[],incidentCount:0,hasMore:false,connectionNote:"No OLT registered in your permitted Branch / POP."};
   }
   const ids=registered.map(d=>Number(d.id));
-  const placeholders=ids.map(()=>"?").join(",");
+  const placeholders="SELECT value FROM json_each(?)",idJson=JSON.stringify(ids);
   const [summaryResult,ponResult,connectorResult,liveResult,hasConnectionState]=await Promise.all([
     db.prepare(
       "SELECT p.device_id,COUNT(pc.id) AS total,"+
@@ -75,7 +85,7 @@ export async function loader({context,request}:LoaderFunctionArgs){
       "SUM(CASE WHEN lower(trim(coalesce(pc.ont_status,'')))='los' THEN 1 ELSE 0 END) AS recorded_los,"+
       "SUM(CASE WHEN pc.id IS NOT NULL AND lower(trim(coalesce(pc.ont_status,''))) NOT IN ('online','offline','los','down','disconnected') THEN 1 ELSE 0 END) AS unknown "+
       "FROM olt_pon_ports p LEFT JOIN pon_port_customers pc ON pc.pon_port_id=p.id WHERE p.device_id IN ("+placeholders+") GROUP BY p.device_id"
-    ).bind(...ids).all<{device_id:number;total:number;recorded_online:number;recorded_down:number;recorded_los:number;unknown:number}>(),
+    ).bind(idJson).all<{device_id:number;total:number;recorded_online:number;recorded_down:number;recorded_los:number;unknown:number}>(),
     db.prepare(
       "SELECT p.id,p.device_id,p.pon_number,p.pon_name,COUNT(pc.id) AS total,"+
       "SUM(CASE WHEN lower(trim(coalesce(pc.ont_status,'')))='online' THEN 1 ELSE 0 END) AS recorded_online,"+
@@ -83,27 +93,31 @@ export async function loader({context,request}:LoaderFunctionArgs){
       "SUM(CASE WHEN lower(trim(coalesce(pc.ont_status,'')))='los' THEN 1 ELSE 0 END) AS recorded_los "+
       "FROM olt_pon_ports p LEFT JOIN pon_port_customers pc ON pc.pon_port_id=p.id "+
       "WHERE p.device_id IN ("+placeholders+") GROUP BY p.id ORDER BY p.device_id,p.pon_number"
-    ).bind(...ids).all<PonRow>(),
+    ).bind(idJson).all<PonRow>(),
     db.prepare("SELECT device_id,connection_status,last_success_at,last_attempt_at FROM olt_connector_configs WHERE device_id IN ("+placeholders+")")
-      .bind(...ids).all<ConnectorRow>().catch(()=>({results:[] as ConnectorRow[]})),
+      .bind(idJson).all<ConnectorRow>().catch(()=>({results:[] as ConnectorRow[]})),
     env.COLLECTOR_TELEMETRY_MODE?import("../lib/collector-telemetry.server").then(async ({readDeviceSnapshots})=>({
       results:(await readDeviceSnapshots<LiveRow & {sample_type:string}>(env,"olt",ids.map(Number))).filter(row=>row.sample_type==="onu")
     })):
     db.prepare(
-      "SELECT s.device_id,s.item_key,s.status,s.source_timestamp FROM olt_connector_samples s "+
-      "WHERE s.sample_type='onu' AND s.device_id IN ("+placeholders+") "+
-      "AND s.id IN (SELECT MAX(t.id) FROM olt_connector_samples t WHERE t.sample_type='onu' "+
-      "AND t.device_id IN ("+placeholders+") GROUP BY t.device_id,t.item_key) "+
-      "AND julianday(s.source_timestamp)>=julianday('now','-5 minutes') LIMIT 20000"
-    ).bind(...ids,...ids).all<LiveRow>().catch(()=>({results:[] as LiveRow[]})),
+      "SELECT device_id,item_key,status,source_timestamp FROM ("+
+      "SELECT s.device_id,s.item_key,s.status,s.source_timestamp,ROW_NUMBER() OVER(PARTITION BY s.device_id,s.item_key ORDER BY julianday(s.source_timestamp) DESC,s.id DESC) AS position "+
+      "FROM olt_connector_samples s WHERE s.sample_type='onu' AND s.device_id IN ("+placeholders+") "+
+      "AND julianday(s.source_timestamp) BETWEEN julianday('now','-5 minutes') AND julianday('now')) WHERE position=1 LIMIT 20000"
+    ).bind(idJson).all<LiveRow>().catch(()=>({results:[] as LiveRow[]})),
     db.prepare("SELECT 1 AS ok FROM sqlite_master WHERE type='table' AND name='customer_connection_state'").first<{ok:number}>().then(v=>!!v).catch(()=>false)
   ]);
   const connectors=new Map((connectorResult.results||[]).map(d=>[Number(d.device_id),d]));
-  const freshByDevice=new Map<number,{online:number;total:number}>();
+  const latest=new Map<string,LiveRow>();
   for(const sample of liveResult.results||[]){
     const cfg=connectors.get(Number(sample.device_id));
     if(!cfg||cfg.connection_status!=="online"||ageMinutes(cfg.last_success_at)>5)continue;
     if(ageMinutes(sample.source_timestamp)>5)continue;
+    const key=JSON.stringify([Number(sample.device_id),sample.item_key]),previous=latest.get(key);
+    if(!previous||ageMinutes(sample.source_timestamp)<ageMinutes(previous.source_timestamp))latest.set(key,sample);
+  }
+  const freshByDevice=new Map<number,{online:number;total:number}>();
+  for(const sample of latest.values()){
     const entry=freshByDevice.get(Number(sample.device_id))||{online:0,total:0};
     entry.total++;
     if(String(sample.status||"").toLowerCase()==="online")entry.online++;
@@ -111,11 +125,14 @@ export async function loader({context,request}:LoaderFunctionArgs){
   }
   const summaries=new Map((summaryResult.results||[]).map(s=>[Number(s.device_id),s]));
   const pons=ponResult.results||[];
+  const selectedPonId=requestedPonId&&pons.some(p=>Number(p.id)===requestedPonId)?requestedPonId:null;
+  if(requestedPonId&&!selectedPonId)throw new Response("PON port not found",{status:404});
   const olts:OltRow[]=registered.map(d=>{
     const s=summaries.get(Number(d.id));
     const cfg=connectors.get(Number(d.id));
-    const live=freshByDevice.get(Number(d.id));
-    const monitoring_status= !cfg||!cfg.last_attempt_at?"Not configured":
+    const healthState=healthDevices.find(h=>h.legacyId===d.id);
+    const live=healthState?.polling?freshByDevice.get(Number(d.id)):undefined;
+    const monitoring_status= healthState?.polling===false?"Inactive":!cfg||!cfg.last_attempt_at?"Not configured":
       ageMinutes(cfg.last_attempt_at)>5?"Stale":
       cfg.connection_status==="online"&&ageMinutes(cfg.last_success_at)<=5?"Online":
       cfg.connection_status==="offline"?"Offline":"Pending / unavailable";
@@ -141,12 +158,13 @@ export async function loader({context,request}:LoaderFunctionArgs){
       "SELECT COUNT(*) AS checked,SUM(CASE WHEN ccs.connection_status='online' THEN 1 ELSE 0 END) AS online "+
       "FROM pon_port_customers pc JOIN olt_pon_ports p ON p.id=pc.pon_port_id "+
       "JOIN customer_connection_state ccs ON ccs.customer_id=pc.customer_id "+
-      "WHERE p.device_id IN ("+placeholders+") AND ccs.last_checked_at>=datetime('now','-5 minutes')"
-    ).bind(...ids).first<{checked:number;online:number}>().catch(()=>null);
+      "WHERE p.device_id IN ("+placeholders+") AND julianday(ccs.last_checked_at) BETWEEN julianday('now','-5 minutes') AND julianday('now')"
+    ).bind(idJson).first<{checked:number;online:number}>().catch(()=>null);
     if(onlineRow){totals.pppoeOnline=asNumber(onlineRow.online);totals.pppoeChecked=asNumber(onlineRow.checked);}
   }
   const conditions=["p.device_id IN ("+placeholders+")"];
-  const bindings:(number|string)[]=[...ids];
+  const bindings:(number|string)[]=[idJson];
+  if(selectedPonId){conditions.push("p.id=?");bindings.push(selectedPonId);}
   if(filter==="down")conditions.push("lower(trim(coalesce(pc.ont_status,''))) IN ('offline','los','down','disconnected')");
   if(filter==="online")conditions.push("lower(trim(coalesce(pc.ont_status,'')))='online'");
   if(q){
@@ -157,21 +175,21 @@ export async function loader({context,request}:LoaderFunctionArgs){
     for(let i=0;i<(canCustomerDetails?5:2);i++)bindings.push(search);
   }
   const stateSelect=hasConnectionState?
-    "CASE WHEN ccs.last_checked_at>=datetime('now','-5 minutes') THEN coalesce(ccs.connection_status,'unknown') ELSE 'unknown' END AS client_live_status,ccs.last_checked_at,ccs.offline_since":
+    "CASE WHEN julianday(ccs.last_checked_at) BETWEEN julianday('now','-5 minutes') AND julianday('now') THEN coalesce(ccs.connection_status,'unknown') ELSE 'unknown' END AS client_live_status,ccs.last_checked_at,ccs.offline_since":
     "'unknown' AS client_live_status,NULL AS last_checked_at,NULL AS offline_since";
   const query=
-    "SELECT pc.id,pc.customer_id,pc.ont_name,pc.ont_serial,pc.ont_status,pc.ont_rx_power_dbm,pc.ont_tx_power_dbm,pc.ont_distance_m,"+
+    "SELECT pc.id,"+(canCustomerDetails?"c.id":"NULL")+" AS customer_id,pc.ont_name,pc.ont_serial,pc.ont_status,pc.ont_rx_power_dbm,pc.ont_tx_power_dbm,pc.ont_distance_m,"+
     "p.pon_number,p.pon_name,d.name AS olt_name,"+
     (canCustomerDetails?"c.name AS customer_name,c.client_code,c.username AS pppoe_username,":"NULL AS customer_name,NULL AS client_code,NULL AS pppoe_username,")+
     stateSelect+" FROM pon_port_customers pc "+
     "JOIN olt_pon_ports p ON p.id=pc.pon_port_id JOIN network_devices d ON d.id=p.device_id "+
-    "LEFT JOIN customers c ON c.id=pc.customer_id "+
+    "LEFT JOIN customers c ON c.id=pc.customer_id AND c.archived_at IS NULL AND c.branch_id IS d.branch_id AND (d.pop_id IS NULL OR c.pop_id IS d.pop_id) "+
     (hasConnectionState?"LEFT JOIN customer_connection_state ccs ON ccs.customer_id=pc.customer_id ":"")+
     "WHERE "+conditions.join(" AND ")+" ORDER BY CASE WHEN lower(trim(coalesce(pc.ont_status,''))) IN ('offline','los','down','disconnected') THEN 0 ELSE 1 END,p.device_id,p.pon_number,pc.id LIMIT 101";
   const rows=(await db.prepare(query).bind(...bindings).all<CustomerRow>()).results||[];
-  const incidentAll=pons.filter(p=>asNumber(p.recorded_down)>=3).sort((a,b)=>asNumber(b.recorded_down)-asNumber(a.recorded_down));
+  const incidentAll=pons.filter(p=>healthDevices.some(d=>d.legacyId===p.device_id&&d.polling)&&asNumber(p.recorded_down)>=3).sort((a,b)=>asNumber(b.recorded_down)-asNumber(a.recorded_down));
   const incidentPons=incidentAll.slice(0,5);
-  return {olts,pons,customers:rows.slice(0,100),totals,q,filter,canManage,canCustomerDetails,incidentPons,incidentCount:incidentAll.length,
+  return {selectedPonId,healthDevices,olts,pons,customers:rows.slice(0,100),totals,q,filter,canManage,canCustomerDetails,incidentPons,incidentCount:incidentAll.length,
     hasMore:rows.length>100,
     connectionNote:liveDevices.length?
       "Verified recent ONU connector samples are available for some OLTs. Other values are saved inventory / ONU records.":
@@ -196,7 +214,7 @@ const heading:React.CSSProperties={color:"#142e45",margin:"0 0 6px",fontSize:21}
 const subText:React.CSSProperties={color:"#66798a",fontSize:12,margin:0};
 export default function OltDashboard(){
   const {t}=useUiLanguage();
-  const {olts,pons,customers,totals,q,filter,canManage,canCustomerDetails,incidentPons,incidentCount,hasMore,connectionNote}=useLoaderData<typeof loader>();
+  const {selectedPonId,healthDevices,olts,pons,customers,totals,q,filter,canManage,canCustomerDetails,incidentPons,incidentCount,hasMore,connectionNote}=useLoaderData<typeof loader>();
   const revalidator=useRevalidator();
   const totalPons=pons.length;
   const connectorMissing=olts.filter(o=>o.monitoring_status==="Not configured").length;
@@ -204,7 +222,7 @@ export default function OltDashboard(){
   const labels={down:"Down lines",all:"All ONU records",online:"Recorded online"};
   const firstIncident=incidentPons[0];
   const firstOlt=olts.find(o=>o.id===firstIncident?.device_id);
-  return <div style={{maxWidth:1350,margin:"0 auto",display:"grid",gap:15,color:"#20354a"}}>
+  return <div className="os-page" style={{maxWidth:1350,margin:"0 auto",display:"grid",gap:15,color:"#20354a"}}>
     <header style={{display:"flex",alignItems:"flex-start",justifyContent:"space-between",flexWrap:"wrap",gap:14}}>
       <div><div style={{fontSize:11,fontWeight:800,letterSpacing:2,color:"#087f71"}}><UiText value={"NETWORK WORKSPACE / OLT MANAGER"} /></div>
         <h1 style={{fontSize:27,margin:"7px 0 3px",color:"#12344a"}}><UiText value={"OLT Network Overview"} /></h1>
@@ -217,6 +235,12 @@ export default function OltDashboard(){
         <Link style={{...miniButton,background:"#0d3150",color:"#fff"}} to="/modules/olts">{canManage?t("+ Add OLT / Settings"):t("OLT Devices")}</Link>
       </div>
     </header>
+    <section className="os-box os-scroll">
+      <h2>{t("Registered OLT")} · {healthDevices.filter(d=>d.state==="online").length} / {healthDevices.length}</h2>
+      <table className="os-table"><thead><tr>{["OLT","Status","Connection source","Last collected","Actions"].map(label=><th key={label}>{t(label)}</th>)}</tr></thead>
+      <tbody>{healthDevices.map(d=><tr key={d.id}><td>{d.name}</td><td><span className={"os-pill "+(d.state==="online"?"good":d.state==="offline"?"bad":"")}>{t(d.state)}</span></td><td>{d.source??"—"}</td><td>{bdTime(d.seen)}</td><td><Link to={"/network/olt-switch?device="+encodeURIComponent(d.id)}>{t("View")}</Link></td></tr>)}</tbody></table>
+      {!healthDevices.length&&<p>{t("No matching records")}</p>}
+    </section>
     <section role="note" style={{background:"#e8f5fd",border:"1px solid #b8dfed",padding:"11px 14px",borderRadius:10,color:"#23566f",fontSize:12}}>
       {t(connectionNote)}
     </section>
@@ -246,11 +270,11 @@ export default function OltDashboard(){
       <span><UiText value={"Saved ONU online:"} trailingSpace />{number(totals.online)} <UiText value={"· Unclassified:"} leadingSpace trailingSpace />{number(totals.unknown)}</span>
     </section>
     {firstIncident&&<section role="alert" style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:14,flexWrap:"wrap",background:"#fff2f1",border:"1px solid #efc7ca",borderLeft:"6px solid #bd3447",borderRadius:10,padding:"13px 16px"}}>
-      <div><strong style={{color:"#98283b"}}><UiText value={"⚠ Multiple ONU Down on one PON (recorded)"} /></strong>
+      <div><strong style={{color:"#98283b"}}><UiText value={"Multiple ONU Down on one PON (recorded)"} /></strong>
         <div style={{fontSize:13,marginTop:4}}>{firstOlt?.name||"OLT"} <UiText value={"/"} leadingSpace trailingSpace />{firstIncident.pon_name||"PON "+firstIncident.pon_number} <UiText value={"—"} leadingSpace trailingSpace />{number(firstIncident.recorded_down)} <UiText value={"saved down statuses"} leadingSpace /></div>
         <small style={{color:"#7c5260"}}><UiText value={"This is a record-based alert; it does not confirm that multiple lines went down at once or that the feeder is faulty."} /></small>
       </div>
-      <Link style={{...miniButton,background:"#ac1d36",border:0,color:"#fff"}} to="?filter=down"><UiText value={"View down lines →"} /></Link>
+      <Link style={{...miniButton,background:"#ac1d36",border:0,color:"#fff"}} to={"?filter=down&pon_id="+firstIncident.id}><UiText value={"View down lines →"} /></Link>
     </section>}
     <section>
       <div style={{display:"flex",alignItems:"baseline",justifyContent:"space-between",gap:8,flexWrap:"wrap",marginBottom:10}}>
@@ -291,9 +315,13 @@ export default function OltDashboard(){
       <Form method="get" style={{display:"flex",gap:8,margin:"15px 0 10px",flexWrap:"wrap"}}>
         <input type="hidden" name="filter" value={filter}/>
         <UnifiedSearchBar name="q" aria-label={t("Search ONU, customer code or PPPoE username")} defaultValue={q} placeholder={canCustomerDetails?t("Customer ID / PPPoE username / ONU serial or name"):t("ONU serial or name")} maxLength={80} />
+        <select key={selectedPonId??"all"} name="pon_id" aria-label={t("PON port")} defaultValue={selectedPonId??""} style={{minWidth:0,maxWidth:"100%"}}>
+          <option value="">{t("All PON ports")}</option>
+          {pons.map(p=><option key={p.id} value={p.id}>{olts.find(o=>o.id===p.device_id)?.name||"OLT"} · {p.pon_name||"PON "+p.pon_number}</option>)}
+        </select>
       </Form>
       <div style={{display:"flex",gap:7,flexWrap:"wrap",marginBottom:12}}>
-        {filters.map(value=><Link key={value} to={"?filter="+value+(q?"&q="+encodeURIComponent(q):"")} style={{...miniButton,padding:"7px 11px",background:filter===value?"#174866":"#f5f8fb",color:filter===value?"#fff":"#344961"}}>{t(labels[value])}</Link>)}
+        {filters.map(value=><Link key={value} to={"?filter="+value+(q?"&q="+encodeURIComponent(q):"")+(selectedPonId?"&pon_id="+selectedPonId:"")} style={{...miniButton,padding:"7px 11px",background:filter===value?"#174866":"#f5f8fb",color:filter===value?"#fff":"#344961"}}>{t(labels[value])}</Link>)}
       </div>
       <div style={{overflowX:"auto",border:"1px solid #e3eaf1",borderRadius:9}}>
         <table style={{width:"100%",borderCollapse:"collapse",fontSize:12,minWidth:850}}>

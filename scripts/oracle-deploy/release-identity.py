@@ -6,8 +6,8 @@ from urllib.request import Request, urlopen
 from urllib.error import HTTPError
 
 ACCOUNT = "4cef4754dcb4078128b3ce8bc10269a8"
-DEPLOYMENT = "7fb68bd1-5929-4c0f-a494-173d1a2764e4"
-VERSION = "adb19b2c-a234-42d0-aed6-6b83757cbb5d"
+DEPLOYMENT = "b6be47ae-db18-4638-9b34-7be84e6c6b9d"
+VERSION = "3f1ae070-fe36-4fb1-81b1-9ae940929fc6"
 ANCESTRY = "6d10927cd9debb23ad8d3b3e5d237117c017a420"
 IDENTITY = "cf:" + VERSION
 MARKER = Path("/usr/local/lib/jupiter-oracle-deploy/identity-recovery.json")

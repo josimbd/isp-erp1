@@ -15,7 +15,7 @@ export function headers(){return billingHeaders}
 export default function PublicBillLookup(){
   const result=useActionData() as {error?:string;portal?:PortalView}|undefined,base=useLoaderData<typeof loader>();
   return <main className="expired-page"><ExpiredPortal portal={result?.portal??base.portal}/><h1>বিল অনুসন্ধান · Billing lookup</h1><Form method="post" autoComplete="off" reloadDocument>
-    <label>Client code<UnifiedSearchBar name="code" required separateButton maxLength={80}/></label><label>Registered mobile<input type="tel" name="mobile" required maxLength={25}/></label><SearchButton/>
+    <label>Client code<UnifiedSearchBar name="code" required separateButton maxLength={80}/></label><label>Registered mobile<input type="password" inputMode="tel" autoComplete="off" name="mobile" required maxLength={25}/></label><SearchButton/>
   </Form>{result?.error?<p role="alert">{result.error}</p>:null}
   <Link to="/login">Customer sign-in</Link></main>;
 }

@@ -154,6 +154,8 @@ vm.runInNewContext(output, {
     };
     if (specifier.startsWith("../lib/hardware-permissions")) return loadLocalTypescript("app/lib/"+specifier.split("/").at(-1)+".ts");
     if (specifier === '../lib/mikrotik-workspace.server') return {tenantForWorkspace:async()=>"test-installation"};
+    if (specifier === '../components/use-staff-list-refresh') return loadLocalTypescript('app/components/use-staff-list-refresh.ts');
+    if (specifier === '../components/RestoreSectionDefaults') return loadLocalTypescript('app/components/RestoreSectionDefaults.tsx');
     if (specifier === '../components/StudioWorkspace') return loadLocalTypescript('app/components/StudioWorkspace.tsx');
     if (specifier === '../components/DeviceForm') return loadLocalTypescript('app/components/DeviceForm.tsx');
     if (specifier === '../components/MikrotikOneLineInstaller') return loadLocalTypescript('app/components/MikrotikOneLineInstaller.tsx');
@@ -164,6 +166,7 @@ vm.runInNewContext(output, {
     if (specifier === '../components/RouterFailoverSettings') return {RouterFailoverSettings:()=>null};
     if (specifier === '../components/MikrotikPppoeAgentSetup') return { default: () => null };
     if (specifier === '../lib/mikrotik-router-agent-installer') return { buildMikrotikRouterAgentInstaller: unexpected };
+    if (specifier === '../lib/master-settings-access.server') return {tenantSettingsAdmin:unexpected};
     if (specifier === '../lib/auth.server') return {
       getStaffSession: async () => loaderSession,
       isSameOrigin: unexpected,
@@ -354,6 +357,8 @@ function installerLifecycleFixture(file,exportName,initialProps,options={}) {
     require(specifier){
       if(specifier==='react')return react;
       if(specifier==='react/jsx-runtime')return require(specifier);
+      // This hook simulator runs outside React's context dispatcher.
+      if(specifier==='./GlobalLoadingProvider')return {useBeginUiAction:()=>()=>()=>{}};
       if(specifier==='../components/StudioWorkspace')return {useLocalSettingsControls:()=>false};
       if(specifier==='react-router'&&file==='app/routes/network-devices.tsx')return {useRevalidator:()=>({state:'idle',revalidate:async()=>{}})};
       if(specifier==='../lib/use-ui-language')return {useUiLanguage:()=>({language:'en',t:value=>value})};
@@ -883,11 +888,14 @@ async function verifyNetworkInventoryLoaderFailures() {
   const network=navGroups[0].items.find(item=>item.to==='/network');
   assert.equal(network.label,'Network');
   assert.deepEqual(Array.from(networkSections,section=>section.label),['Graphs','Ping','Monitoring','FTTH GIS Map','All Devices']);
-  // VPN node onboarding adds one destination to All Devices; these are menu
-  // item counts, independent of the read-only inventory queries above.
-  assert.deepEqual(Array.from(networkSections,section=>section.items.length),[3,1,3,3,7]);
-  assert.equal(network.children.length,17);
-  assert.equal(new Set(network.children.map(item=>item.to)).size,17);
+  // The new Optical Distribution catalog entry is feature-gated by the root loader.
+  // Preserve all legacy destinations and require exactly one new GIS child.
+  assert.deepEqual(Array.from(networkSections,section=>section.items.length),[3,1,3,4,7]);
+  assert.equal(network.children.length,18);
+  assert.equal(new Set(network.children.map(item=>item.to)).size,18);
+  const opticalLinks=networkSections[3].items.filter(item=>item.to==='/network/optical-distribution');
+  assert.equal(opticalLinks.length,1,'GIS must expose exactly one feature-gated Optical Distribution destination');
+  assert.equal(opticalLinks[0].key,'nav0.4.optical-distribution');
   const vpnNodeLinks=networkSections[4].items.filter(item=>item.key==='network.vpn-nodes'||item.to==='/network/vpn-nodes');
   assert.equal(vpnNodeLinks.length,1,'All Devices must expose exactly one VPN Nodes destination');
   assert.equal(vpnNodeLinks[0].key,'network.vpn-nodes');
@@ -901,16 +909,34 @@ async function verifyNetworkInventoryLoaderFailures() {
   assert.ok(!JSON.stringify(network).includes('/modules/mikrotik/telemetry/setup'));
   const shell=fs.readFileSync('app/root.tsx','utf8');
   assert.ok(!shell.includes('mikrotik-workspace-tabs'));
+  assert.match(shell,/if\(!await import\("\.\/lib\/optical\/optical-identity\.server"\)\.then\(m=>m\.opticalMenuVisible\(env,session\)\)\.catch\(\(\)=>false\)\)hiddenEnterpriseRoutes\.add\("\/network\/optical-distribution"\)/,'Optical menu fails closed when disabled or authorization cannot be established');
   assert.ok(!shell.includes('<details className="j-monitor-menu"'),'Network destinations live in the vertical sidebar');
   assert.match(shell,/data-menu-key=\{item\.label\}/,'The original Network appearance identity remains stable');
-  assert.ok(shell.includes('<StaffAccountMenu')&&shell.includes('className="j-language-tabs"')&&shell.includes('aria-label={t("Open tickets")}')&&shell.includes('aria-label={t("Unpaid invoices")}'));
+  assert.ok(shell.includes('<StaffAccountMenu')&&shell.includes('className="j-language-tabs"'));
+  // The compact header keeps both links, adding the ticket count (or its
+  // localized unavailable state) to the accessible name of the support pill.
+  assert.match(shell,/data-header-shortcut="support"\s+aria-label=\{t\("Open tickets"\)\+" "\+\(stats\?\.openTickets==null\?t\("Unavailable"\):headerBadgeText\(stats.openTickets\)\)\}/);
+  assert.match(shell,/item.id==="tickets"\?showSupportShortcut:/);
+  assert.match(shell,/item.id!=="tickets"\|\|showSupportShortcut/);
+  assert.match(shell,/menuVisible\("\/billing\/list"\) && <NavLink[^\n]*to="\/billing\/list\?payment_status=due" aria-label=\{t\("Unpaid invoices"\)\}/);
   const labelsEn=loadLocalTypescript("app/locales/en.ts").en;
   const labelsBn=loadLocalTypescript("app/locales/bn.ts").bn;
   for(const [key,text] of [["Open tickets","খোলা সাপোর্ট টিকিট"],["Unpaid invoices","অপরিশোধিত ইনভয়েস"]]){
     assert.equal(labelsEn[key],key);
     assert.equal(labelsBn[key],text);
   }
-  assert.ok(shell.includes('["/network","Network"') && shell.includes('hardwareVisible(path)') && shell.includes('to={path}'),'The existing dashboard shortcut remains Network');
+  // The owner moved dashboard actions into a four-action receipt. Keep the
+  // Network destination in the permission-filtered mobile dock, and ensure
+  // Router Online uses its existing MikroTik route rather than a duplicate
+  // customer-monitoring shortcut. The real browser suite checks visibility,
+  // action order and targets across permissions, themes and screen widths.
+  const {defaultTopMenu,topMenuItems}=loadLocalTypescript('app/lib/dashboard-layout.ts');
+  assert.deepEqual(Array.from(defaultTopMenu),['routers','newClient','receive','tickets']);
+  assert.equal(topMenuItems.find(item=>item.id==='routers').to,'/modules/mikrotik');
+  assert.match(shell,/\{path:"\/network",name:"Network",icon:[^,]+,permission:"network\.view"\}/,'Network remains a mobile destination');
+  assert.match(shell,/staffDock\.filter\(\(\{path,permission\}\)=>hardwareVisible\(path\)/,'Network uses the projected hardware permissions');
+  assert.match(shell,/item\.to!==clientMonitoringLink\.to&&hardwareVisible\(item\.to\)/,'Dashboard quick actions exclude the monitoring shortcut and retain route permissions');
+  assert.match(shell,/data-header-shortcut=\{item\.id\}/);
   const telemetry=loadLocalTypescript('app/routes/modules-mikrotik-telemetry.tsx');
   for(const section of ['setup','live']){
     routeData=telemetry.loader({params:{section}});
@@ -982,6 +1008,42 @@ async function verifyNetworkInventoryLoaderFailures() {
   assert.doesNotMatch(html, /Save Device/);
   assert.doesNotMatch(html, /Delete \(Archive\)/);
 }
+async function verifySwitchDetailsSession() {
+  const switchExports={};let actor=null,outage=false,authCalls=[],queries=[];
+  vm.runInNewContext(ts.transpileModule(fs.readFileSync('app/routes/network-switch-details.tsx','utf8'),{
+    compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}
+  }).outputText,{
+    exports:switchExports,Response,Date,require(specifier){
+      if(specifier==='../lib/olt-network-health.server')return {readHardwareHealth:async(_env,session)=>({devices:session.staffId===19?[{kind:'switch',legacyId:77,polling:true}]:[]})};
+      if(['../lib/use-network-label','../lib/use-ui-language'].includes(specifier))return {};
+      if(specifier==='react/jsx-runtime'||specifier==='react-router'||specifier==='../components/UiText')return {};
+      if(specifier==='../lib/auth.server')return {getStaffSession:async(_env,_request,touch,options)=>{
+        authCalls.push([touch,options?.throwOnError]);
+        if(outage){if(options?.throwOnError)throw Error('private fixture failure');return null;}
+        return actor;
+      },hasPermission:(session,permission)=>session.permissions.includes(permission)};
+      throw Error('Unexpected switch detail import: '+specifier);
+    }
+  });
+  const DB={prepare(sql){queries.push(sql);return {bind(...args){return {first:async()=>{
+    assert.match(sql,/network_devices/);assert.deepEqual(args,[77,77]);return actor.staffId===19?{id:77}:null;
+  },all:async()=>{assert.match(sql,/switch_snmp_ports_latest/);assert.deepEqual(args,[77]);return {results:[]};}};}};}};
+  const request=new Request('https://erp.test/network/switch/77');
+  const load=(switchId='77')=>switchExports.loader({context:{cloudflare:{env:{DB}}},params:{switchId},request});
+  const status=n=>error=>error instanceof Response&&error.status===n;
+  outage=true;actor={role:'staff',staffId:19,permissions:['network.switch.view']};
+  await assert.rejects(load(),error=>status(503)(error)&&error.headers.get('Cache-Control')==='private, no-store'&&!error.headers.has('Location'));
+  assert.deepEqual(authCalls,[[false,true]]);assert.equal(queries.length,0);
+  outage=false;actor=null;await assert.rejects(load(),status(401));
+  actor={role:'staff',staffId:19,permissions:[]};await assert.rejects(load(),status(403));
+  actor.permissions=['network.switch.view'];await assert.rejects(load('invalid'),status(400));assert.equal(queries.length,0);
+  actor.staffId=20;await assert.rejects(load(),status(404));assert.equal(queries.length,0);
+  actor.staffId=19;const data=await load();assert.equal(data.device.id,77);assert.equal(data.ports.length,0);assert.equal(queries.length,2);
+  actor={role:'admin',staffId:19,permissions:[]};assert.equal((await load()).device.id,77);assert.equal(queries.length,4);
+  console.log('PASS switch detail session outage: retryable 503, real expiry 401, RBAC 403, invalid ID 400, out-of-scope 404, authorized reads.');
+}
+
+
 async function verifyGlobalNetworkNavigation() {
   const catalog=loadLocalTypescript('app/lib/ui-catalog.ts');
   const {defaultMenu,defaultUi,routeKey,label,capability}=catalog;
@@ -1032,7 +1094,10 @@ async function verifyGlobalNetworkNavigation() {
   }).outputText,{
     exports:settings,
     require(specifier){
+      if(specifier==='./studio-dependencies.server')return loadLocalTypescript('app/lib/studio-dependencies.server.ts');
+      if(specifier==='./customer-entry-storage')return loadLocalTypescript('app/lib/customer-entry-storage.ts');
       if(specifier==='./sidebar-menu')return loadLocalTypescript('app/lib/sidebar-menu.ts');
+       if(specifier==='./owner-settings-menu')return loadLocalTypescript('app/lib/owner-settings-menu.ts');
       if(specifier==='./sidebar-store.server')return new Proxy({},{get:()=>unexpected});
       if(specifier==='./ui-catalog')return catalog;
       if(specifier==='./ui-navigation')return loadLocalTypescript('app/lib/ui-navigation.ts');
@@ -1145,6 +1210,7 @@ async function verifyGlobalNetworkNavigation() {
 
 verifyNetworkInventoryLoaderFailures().then(async () => {
   console.log('PASS OLT/Switch loader: normal, missing devices, synchronous prepare failure, Branch/POP failures, MikroTik read-only fallback, RBAC, 401 and unavailable SSR.');
+  await verifySwitchDetailsSession();
   await verifyGlobalNetworkNavigation();
   await verifyInstallerCredentialLifecycle();
   await verifyInstallerSnmpChoiceLifecycle();
@@ -1159,7 +1225,7 @@ verifyNetworkInventoryLoaderFailures().then(async () => {
  assert.match(source,/name="password" type="password" autoComplete="new-password"/);
  assert.match(source,/<InventoryDeviceForm key=.*?family=\{deviceType\} id=\{selected\?\.id\?\?null\}/);
  const workerSource=fs.readFileSync('workers/app.ts','utf8');
- const routerEdit=workerSource.slice(workerSource.indexOf('if(op==="edit-api-ssl")'),workerSource.indexOf('if(op==="archive"||op==="restore")'));
+ const routerEdit=workerSource.slice(workerSource.indexOf('if(op==="edit-api-ssl")'),workerSource.indexOf('if(op==="archive"||op==="restore"||op==="deactivate"||op==="activate")'));
  assert.match(routerEdit,/networkIsAdmin\(session\)/);
  assert.match(routerEdit,/networkBranchPopAllowed/);
  assert.match(routerEdit,/original\.serial!==verified\.serial/);

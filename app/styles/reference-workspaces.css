@@ -24,6 +24,18 @@
    --staff-column-rule:#42536a;
    --staff-column-edge:#42536a;
   }
+  .j-shell[data-workspace-surface=default] {
+   --billing-reference-header-paper:color-mix(in srgb,var(--jos-cyan) 5%,var(--ws-card));
+   --billing-reference-header-ink:var(--ws-ink);
+   --staff-column-rule:var(--ws-stroke);
+   --staff-column-edge:var(--ws-stroke);
+  }
+  .j-shell[data-workspace-surface=default][data-theme="dark"] {
+   --billing-reference-header-paper:color-mix(in srgb,var(--jos-cyan) 11%,var(--ws-card));
+   --billing-reference-header-ink:var(--ws-ink);
+   --staff-column-rule:var(--ws-stroke);
+   --staff-column-edge:var(--ws-stroke);
+  }
   :is(.j-shell[data-jupiter-brand],.monitor-shell) table:not(.quick-collect-dialog *, .jos-invoice *, .pg-page *) > thead {
    &, & > tr, & > tr > :is(th,td) {
     background:var(--billing-reference-header-paper)!important;
@@ -91,7 +103,8 @@
 .j-shell[data-jupiter-brand] .central-overview .overview-groups{grid-template-columns:repeat(auto-fit,minmax(210px,1fr))}
 }
 @media screen and (max-width:850px){
-.j-shell[data-jupiter-brand] .j-main .j-topbar .ref-mobile-title{display:inline-block;flex:1;min-width:0;font-size:18px;font-weight:700;line-height:1.1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#fff}
+.j-shell[data-jupiter-brand][data-theme="light"] .j-topbar{--mobile-header-ink:var(--staff-rail-ink,currentColor)}
+.j-shell[data-jupiter-brand] .j-main .j-topbar .ref-mobile-title{display:inline-block;flex:1;min-width:0;font-size:18px;font-weight:700;line-height:1.1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--mobile-header-ink,#fff)}
 .j-shell[data-jupiter-brand] .j-main .j-topbar:has(.ref-mobile-title) .j-list-mobile-brand{display:none!important}
 .j-shell[data-jupiter-brand] :is(.mk-w-head,.vn-mast,.cw-header){border-radius:12px;border:1px solid var(--ref-line);background:var(--ref-white);padding:10px}
 .j-shell[data-jupiter-brand] .mk-w-split.mk-w-wide-workspace{display:flex;flex-direction:column;gap:8px}
@@ -139,15 +152,15 @@
 
 .ref-mobile-filter,.ref-mobile-card-toggle,.ref-mobile-pay-actions{display:none!important}
 @media screen and (max-width:600px){
- .j-shell.appearance-shell[data-jupiter-brand][data-theme] .j-main>.j-topbar {display:grid!important;grid-template-rows:40px!important;grid-template-columns:34px minmax(49px,1fr) 30px auto!important;gap:4px!important;align-items:center!important;align-content:center!important;min-height:49px!important;height:49px!important;padding:4px 7px!important;overflow:visible}
+ .j-shell.appearance-shell[data-jupiter-brand][data-theme] .j-main>.j-topbar {display:grid!important;grid-template-rows:40px!important;grid-template-columns:34px minmax(49px,1fr) 30px auto!important;gap:4px!important;align-items:center!important;align-content:center!important;padding-block:4px!important;overflow:visible}
  .j-shell[data-jupiter-brand] .j-main>.j-topbar :is(.j-menu-toggle,.ref-mobile-title,.j-top-search-wrap,.j-top-actions){grid-row:1!important;width:auto!important;min-width:0!important;margin:0!important}
- .j-shell[data-jupiter-brand] .j-main>.j-topbar .j-menu-toggle{grid-column:1!important;border:0!important;background:transparent!important;color:white!important;font-size:24px}
+ .j-shell[data-jupiter-brand] .j-main>.j-topbar .j-menu-toggle{grid-column:1!important;border:0!important;background:transparent!important;color:var(--mobile-header-ink,white)!important;padding:0;font-size:24px}
  .j-shell[data-jupiter-brand] .j-main>.j-topbar .ref-mobile-title{grid-column:2!important}
  .j-shell[data-jupiter-brand] .j-main>.j-topbar .j-top-actions{grid-column:4!important;display:flex!important;flex-wrap:nowrap!important;gap:3px!important}
  .j-shell[data-jupiter-brand] .j-topbar .j-top-actions>:is(a,button),.j-shell[data-jupiter-brand] .j-topbar .j-top-actions>div>button {max-width:30px!important;min-width:25px!important;min-height:31px!important;padding:3px!important;font-size:11px;overflow:hidden}
  .j-shell[data-jupiter-brand] .j-main>.j-topbar .j-top-search-wrap{grid-column:3!important;position:relative!important;justify-self:end;z-index:3}
  .j-shell[data-jupiter-brand] .j-topbar .j-top-search-wrap:not(:focus-within) {width:30px!important;height:32px!important;overflow:hidden}
- .j-shell[data-jupiter-brand] .j-topbar .j-top-search-wrap:not(:focus-within)::after{content:"";position:absolute;inset:5px 6px;pointer-events:none;background:center/20px no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='2'%3E%3Ccircle cx='10' cy='10' r='7'/%3E%3Cpath d='m15 15 6 6'/%3E%3C/svg%3E")}
+ .j-shell[data-jupiter-brand] .j-topbar .j-top-search-wrap:not(:focus-within)::after{content:"";position:absolute;inset:5px 4px;pointer-events:none;background:var(--mobile-header-ink,white);mask:center/20px no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='2'%3E%3Ccircle cx='10' cy='10' r='7'/%3E%3Cpath d='m15 15 6 6'/%3E%3C/svg%3E")}
  .j-shell[data-jupiter-brand] .j-topbar .j-top-search-wrap:not(:focus-within) :is(form,.erp-search-bar,input){width:30px!important;min-width:30px!important;max-width:30px!important;height:32px!important;min-height:32px!important;padding:0!important;margin:0!important;border:0!important;background:transparent!important}
  .j-shell[data-jupiter-brand] .j-topbar .j-top-search-wrap:not(:focus-within) input{color:transparent!important;cursor:text}.j-shell[data-jupiter-brand] .j-topbar .j-top-search-wrap:not(:focus-within) input::placeholder{color:transparent}
  .j-shell[data-jupiter-brand] .j-topbar .j-top-search-wrap:focus-within{position:absolute!important;top:3px;left:40px;right:6px;width:auto!important;padding:3px;background:var(--ref-white);border-radius:9px}
@@ -362,12 +375,11 @@
 .j-shell[data-jupiter-brand][data-theme=light] .bl-page[data-reference-invoice=true] .bl-head .ref-bill-intro,.j-shell[data-jupiter-brand][data-theme=light] .bl-page[data-reference-invoice=true] .bl-head h1{color:#10233f!important}
 }
 
+@media(max-width:850px){
+.j-shell[data-jupiter-brand] .j-topbar .ref-bill-platform{display:block;white-space:nowrap;line-height:1.2;font-size:9px;font-weight:400;color:var(--mobile-header-ink,#deeffc)}
+.j-shell[data-jupiter-brand] .j-topbar .ref-mobile-title:has(.ref-bill-platform){display:block!important;line-height:1.1;font-size:clamp(14px,3vw,18px);white-space:normal;overflow-wrap:anywhere}
+}
 @media(max-width:600px){
-.j-shell[data-jupiter-brand] .j-topbar .ref-bill-platform{display:block;white-space:nowrap;line-height:1.2;font-size:9px;font-weight:400;color:#deeffc}
-.j-shell[data-jupiter-brand] .j-topbar .ref-mobile-title:has(.ref-bill-platform){display:block!important;line-height:1.2}
-.j-shell[data-jupiter-brand][data-theme=light]:has(.bl-page[data-reference-invoice=true]) .j-staff-dock{background:#fff!important;border-top:1px solid #e2e8f0!important}
-.j-shell[data-jupiter-brand][data-theme=light]:has(.bl-page[data-reference-invoice=true]) .j-staff-dock :is(a,button){color:#19334e!important}
-.j-shell[data-jupiter-brand][data-theme=light]:has(.bl-page[data-reference-invoice=true]) .j-staff-dock [aria-current=page]{background:color-mix(in srgb,var(--color-primary) 16%,white)!important;color:var(--color-primary)!important;border-radius:11px}
 .j-shell[data-jupiter-brand] .customers-page .roster-filterbar[data-filters-open=true] .list-search{grid-column:1/-1!important}
 .j-shell[data-jupiter-brand] .customers-page .roster-filterbar[data-filters-open=true] .ref-client-filter{grid-column:2!important;grid-row:auto!important}
 }
@@ -421,9 +433,6 @@
 .j-shell[data-jupiter-brand] .bl-page .ref-bill-refresh .list-tools{margin:0!important}
 .bl-page[data-reference-invoice=true] .bl-filterbar .erp-search-input::placeholder{font-size:10px}
 .bl-page[data-reference-invoice=true]>.bl-copy-notice:empty{display:none}
-.j-shell[data-jupiter-brand][data-theme=light]:has(.bl-page[data-reference-invoice=true]) .j-staff-dock>a[href="/network/online-clients"]{display:none!important}
-.j-shell[data-jupiter-brand][data-theme=light]:has(.bl-page[data-reference-invoice=true]) .j-staff-dock{display:flex!important;justify-content:space-evenly}
-.j-shell[data-jupiter-brand][data-theme=light]:has(.bl-page[data-reference-invoice=true]) .j-staff-dock>a[href="/billing/list"]{background:color-mix(in srgb,var(--color-primary) 16%,white)!important;color:#08648f!important;border-radius:10px}
 }
 
 .ref-stat-mobile{display:none}
@@ -468,7 +477,7 @@
 /* Keep the sidebar and its divider together while the staff workspace scrolls.
    The sidebar retains its own rail width, collapsed state and Appearance colors. */
 @media screen and (min-width:1101px) and (min-device-width:761px){
- .j-shell[data-jupiter-brand]{--staff-divider:var(--staff-rail-color);--staff-divider-line:color-mix(in srgb,var(--staff-divider) 92%,white);--staff-desktop-head-height:62px;--staff-page-inset:clamp(10px,1vw,16px)}
+ .j-shell[data-jupiter-brand]{--staff-divider:var(--staff-rail-color);--staff-divider-line:var(--surface-border)}
  .j-shell.appearance-shell[data-jupiter-brand]:not([data-nav-placement="topbar"])>.j-sidebar{
   position:sticky!important;inset-block-start:0;align-self:flex-start;flex-shrink:0;
   height:100vh;height:100dvh;max-height:100dvh;min-height:0!important;margin:0;
@@ -477,13 +486,11 @@
  }
  .j-shell.appearance-shell[data-jupiter-brand]:not([data-nav-placement="topbar"])>.j-main{margin-inline:0;min-width:0}
  .j-shell.appearance-shell[data-jupiter-brand]:not([data-nav-placement="topbar"])>.j-main>.j-content{padding-inline:var(--staff-page-inset)!important;padding-block:var(--staff-page-inset)!important;box-sizing:border-box}
- .j-shell.appearance-shell[data-jupiter-brand][data-theme]:not([data-nav-placement="topbar"])>.j-main>.j-topbar{position:sticky;inset-block-start:0;padding-inline:var(--staff-page-inset)!important;border-block-end:1px solid var(--staff-divider-line)!important;box-sizing:border-box;box-shadow:none!important}
+
  /* Both desktop header boxes end on the same pixel, including their one-pixel rule. */
  .j-shell.appearance-shell[data-jupiter-brand][data-theme]:not([data-nav-placement="topbar"])>:is(.j-sidebar,.j-main)>:is(.j-brand,.j-topbar){
-   box-sizing:border-box!important;height:var(--staff-desktop-head-height)!important;min-height:var(--staff-desktop-head-height)!important;max-height:var(--staff-desktop-head-height)!important;
    border-block-end:1px solid var(--staff-divider-line)!important
  }
- .j-shell.appearance-shell[data-jupiter-brand][data-theme]:not([data-nav-placement="topbar"])>.j-sidebar>.j-brand{flex:0 0 var(--staff-desktop-head-height)!important;padding-block:6px!important}
  .j-shell.appearance-shell[data-jupiter-brand]:not([data-nav-placement="topbar"])>.j-sidebar :is(nav,[class*="sidebar-nav"],[class*="sidebar-menu"]){scrollbar-color:color-mix(in srgb,var(--staff-divider) 68%,white) var(--staff-divider);scrollbar-width:thin}
 }
 
@@ -723,5 +730,661 @@
  :is([data-billing-reference-workspace],.ocm-page,.connection-design-preview) .connection-list-control .connection-pill[data-connection-state="on"]{
   color:var(--connection-switch-on-ink,#fff)!important;
   background-color:var(--connection-switch-on,#047857)!important;
+ }
+}
+
+/* Budget 1,188px for the default desktop ledger plus the frame. Leave
+   personalized tracks, the mini rail and the tablet drawer alone. */
+@media screen and (min-width:1101px) and (max-width:1509px) {
+ .j-shell.appearance-shell[data-reference-chrome]:not([data-nav-placement="topbar"]):not([data-nav-mode="mini"]) > .j-sidebar {
+   width:clamp(200px,100vw - 1240px,240px);
+ }
+ .j-shell.appearance-shell[data-reference-chrome][data-theme] > .j-sidebar .j-brand .j-brand-mark {
+   width:36px!important;height:36px!important;flex-basis:36px!important;
+ }
+ .j-shell.appearance-shell[data-reference-chrome]:has([data-staff-list-root]) {--staff-page-inset:8px}
+ .j-shell.appearance-shell[data-reference-chrome] .j-content [data-staff-list-root] {padding-inline:6px!important}
+}
+
+/* Preserve the billing period and all four amounts at phone widths. */
+.central-overview .ref-bills dl {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,5em),1fr));row-gap:8px}
+.central-overview .ref-bills :is(dt,dd) {overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.central-overview .ref-bills [data-erp-style="dashboard.advance"] dd {color:var(--color-accent)}
+.central-overview .ref-bills dl div:last-child {border-inline-end:0}
+@media (max-width:399px) {
+ .central-overview .ref-bills dl {grid-template-columns:repeat(2,minmax(0,1fr))}
+ .central-overview .ref-bills dl div:nth-child(even) {border-inline-end:0}
+}
+.j-shell .collector-workspace .ref-collector-tabs {flex-wrap:nowrap;gap:4px}
+.j-shell .collector-workspace .ref-collector-tabs a {display:grid;align-items:center;min-height:40px;white-space:nowrap}
+
+/* Give category filters their own row when a settings panel shares the page. */
+.j-shell .pg-page .pg-toolbar {flex-wrap:wrap}
+.j-shell .pg-page .pg-toolbar :is(.pg-pills,.pg-filters,.pg-toolbar-actions) {flex-wrap:wrap;max-width:100%}
+.j-shell .pg-page .pg-toolbar .pg-pills {flex:1 1 auto}
+@media screen and (min-width:1024px) {
+ .j-shell .pg-page .pg-toolbar {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px 16px}
+ .j-shell .pg-page .pg-toolbar-actions {grid-area:1/2}
+ .j-shell .pg-page .pg-filters {grid-area:2/1}
+ .j-shell .pg-page .pg-toolbar .pg-pills {grid-area:2/2;justify-content:flex-end}
+}
+@media screen and (max-width:850px) {
+ .j-shell.appearance-shell[data-jupiter-brand] .j-content [data-staff-list-root="monitoring"] [data-staff-head] .billing-reference-actions {
+   flex-wrap:wrap!important;justify-content:flex-start;row-gap:6px!important;
+ }
+ .j-shell[data-jupiter-brand] .mk-workspace .mk-w-toolbar {flex-wrap:wrap}
+ .j-shell[data-jupiter-brand] .mk-workspace .mk-w-toolbar h2 {flex:1 0 100%;min-width:0;overflow-wrap:anywhere}
+ .j-shell[data-jupiter-brand] .mk-workspace .mk-w-toolbar > button {
+   flex:1 1 auto;white-space:normal;min-height:40px;font-size:12px;padding-inline:7px;
+ }
+ .j-shell[data-jupiter-brand] .mk-workspace .mk-w-wide-workspace > aside nav {
+   display:grid;grid-auto-flow:column;grid-auto-columns:calc((100% - 5px)/2);width:100%;scroll-snap-type:x proximity;
+ }
+ .j-shell[data-jupiter-brand] .mk-workspace .mk-w-wide-workspace > aside nav button {
+   white-space:normal;min-height:40px;overflow-wrap:anywhere;scroll-snap-align:start;
+ }
+}
+
+/* Gateway-only access also needs readable provider status lines. */
+.j-shell .pg-page .pg-detail .pg-panel.pg-sv-stack {display:grid;gap:8px;min-width:0}
+
+/* Size the gateway cards against the space beside the existing settings panel. */
+@media screen and (min-width:1024px) {
+ .j-shell .pg-page .pg-split {
+   display:grid;grid-template-columns:minmax(0,1fr) minmax(420px,39%);align-items:start;
+ }
+ .j-shell .pg-page .pg-master {
+   display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,195px),1fr));gap:10px;
+   min-width:0;max-width:none;background:none;border:none;overflow:visible;
+ }
+ .j-shell .pg-page .pg-master-title {grid-column:1/-1;padding-inline:0}
+ .j-shell .pg-page .pg-master .pg-list-item {
+   position:relative;display:grid;grid-template-columns:32px minmax(0,1fr) auto;
+   grid-template-rows:auto 1fr;align-items:center;gap:8px;
+   padding:12px;border:1px solid var(--pg-border);border-top:3px solid var(--accent,var(--pg-blue));
+   border-radius:12px;background:var(--pg-bg);box-shadow:0 2px 5px #10233f0e;
+ }
+ .j-shell .pg-page .pg-list-item .pg-list-name {
+   grid-column:1/-1;grid-row:2;align-self:start;
+ }
+ .j-shell .pg-page .pg-list-item .pg-status {grid-row:1;grid-column:2;justify-self:end;white-space:normal}
+ .j-shell .pg-page .pg-list-item .pg-list-name small {margin-top:4px;white-space:normal}
+ .j-shell .pg-page .pg-master .pg-list-item:is(:hover,:focus-visible,[aria-pressed="true"]) {
+   background:var(--pg-tint);box-shadow:0 0 0 2px var(--pg-blue);
+ }
+ .j-shell .pg-page .pg-detail {max-width:100%;overflow-wrap:anywhere;border-radius:12px;box-shadow:0 2px 10px #10233f0d}
+ .j-shell .pg-page .pg-detail .pg-workspace {grid-template-columns:minmax(0,1fr)}
+}
+@media screen and (min-width:1536px) {
+ .j-shell .pg-page .pg-master {grid-template-columns:repeat(3,minmax(0,1fr))}
+}
+@media screen and (max-width:850px) {
+ .j-shell[data-reference-chrome] .j-content .nm-workspace[data-network-workspace] .nm-workspace-header {
+   padding:4px 10px;font-size:12px;
+ }
+ .j-shell[data-reference-chrome] .nm-workspace-copy .nm-workspace-eyebrow {display:none}
+ .j-shell[data-reference-chrome] .nm-workspace-copy strong {font-size:14px}
+ .j-shell[data-reference-chrome] .j-content .nm-workspace[data-network-workspace] .nm-primary {
+   display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,93px),1fr));padding:5px;gap:4px;
+ }
+ .j-shell[data-reference-chrome] .j-content .nm-workspace[data-network-workspace] .nm-primary a {
+   font-size:12px;line-height:1.25;padding:5px;white-space:normal;text-align:center;
+   justify-content:center;border-radius:9px;border:0;background:var(--bg-app);
+ }
+ .j-shell[data-reference-chrome] .j-content .nm-workspace[data-network-workspace] .nm-primary a[aria-current="page"] {
+   background:var(--staff-banner);color:#fff;
+ }
+}
+.j-shell .pg-page .pg-master .pg-suite-module-heading {grid-column:1/-1}
+.j-shell[data-reference-chrome] .ref-network-kpis .ref-tone-blue {background:#e6f4ff}
+.j-shell[data-reference-chrome] .ref-network-kpis .ref-tone-green {background:#e1f8ef}
+.j-shell[data-reference-chrome] .ref-network-kpis .ref-tone-red {background:#ffebf1}
+.j-shell[data-reference-chrome] .ref-network-kpis .ref-tone-purple {background:#f0eafe}
+.j-shell[data-reference-chrome] .ref-network-kpis .ref-tone-amber {background:#fff3d9}
+.j-shell[data-reference-chrome] :is(.ref-collector-card,.ref-vpn-card,.router-wide-card) {
+  box-shadow:0 2px 6px #10233f0c;border-radius:13px;
+}
+.j-shell .ref-collector-card .cw-host-readings {display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.j-shell .ref-collector-card .cw-host-readings span {flex:1;min-width:76px;padding:6px 9px}
+.cw-host-readings progress {display:block;accent-color:var(--color-primary);width:100%;height:6px;margin-top:4px}
+.cw-host-readings span:nth-child(2) progress {accent-color:var(--color-accent)}
+.j-shell[data-reference-chrome] .ref-collector-card .cw-host-readings span:first-child {background:#e6f4ff}
+.j-shell[data-reference-chrome] .ref-collector-card .cw-host-readings span:nth-child(2) {background:#f0eafe}
+.j-shell[data-reference-chrome] .ref-compact-actions :is(a,button) {
+  border-radius:9px;min-height:40px;background:#e6f4ff;color:#084e7f;
+}
+.j-shell[data-reference-chrome] .ref-compact-actions :is(a,button):nth-child(2) {
+  background:#f0eafe;color:#65277a;
+}
+@media screen and (max-width:600px) {
+ .j-shell[data-reference-chrome] .j-content .jbd-dashboard .central-overview {
+   padding:0;background:transparent!important;border:0;box-shadow:none;
+ }
+ .j-shell[data-reference-chrome] .central-overview .ref-client-grid .ref-metric strong {font-size:19px}
+ .j-shell[data-reference-chrome] .central-overview .ref-client-grid .ref-metric small {font-size:11px}
+ .j-shell[data-reference-chrome] .central-overview .ref-bills :is(dt,dd) {font-size:12px}
+ .j-shell[data-reference-chrome] .central-overview .ref-bills dl {grid-template-columns:repeat(4,minmax(0,1fr))}
+ .j-shell[data-reference-chrome] .central-overview .ref-bills dl div:not(:last-child) {border-inline-end:1px solid var(--ref-line)}
+ .j-shell[data-reference-chrome] [data-erp-style="network.all-devices"] .mk-w-head > div {
+   display:grid;width:100%;grid-template-columns:repeat(auto-fit,minmax(min(100%,124px),1fr));gap:5px;
+ }
+ .j-shell[data-reference-chrome] [data-erp-style="network.all-devices"] .mk-w-head button {
+   min-height:40px;font-size:12px;white-space:normal;
+ }
+ .j-shell[data-reference-chrome] .mk-workspace nav.mk-w-category-tabs {
+   display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,94px),1fr));gap:4px;
+ }
+ .j-shell[data-reference-chrome] .mk-workspace nav.mk-w-category-tabs > button {
+   flex-direction:column-reverse;justify-content:center;min-height:54px;gap:4px;
+   white-space:normal;font-size:12px;padding:5px;border-radius:8px;background:var(--bg-app);
+ }
+ .j-shell[data-reference-chrome] .mk-workspace nav.mk-w-category-tabs > button[aria-current=page] {
+   background:var(--staff-banner);color:white;
+ }
+ .j-shell[data-reference-chrome] .mk-workspace div.mk-w-category-tabs {
+   display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);align-items:end;
+ }
+ .j-shell[data-reference-chrome] .mk-workspace div.mk-w-category-tabs > button {grid-column:1/-1;justify-content:center}
+ .j-shell[data-reference-chrome] .mk-workspace .mk-w-category-tabs > label {
+   display:grid;grid-template-columns:minmax(0,1fr);margin:0;gap:3px;width:100%;font-size:12px;
+ }
+ .j-shell[data-reference-chrome] .mk-workspace .mk-w-category-tabs select {width:100%;min-width:0;min-height:40px}
+ .j-shell[data-reference-chrome] .ref-network-kpis .ref-metric {display:flex;flex-direction:column;align-items:center;gap:3px;text-align:center}
+ .j-shell[data-reference-chrome] .ref-network-kpis .ref-metric small {font-size:11px}
+ .j-shell[data-reference-chrome] .ref-network-kpis .ref-metric strong {font-size:17px}
+}
+@media screen and (max-width:375px) {
+ .j-shell.appearance-shell[data-jupiter-brand] .j-content [data-staff-list-root="clients"] [data-staff-head] .billing-reference-actions :is(button,summary,a) {
+   padding-inline:3px!important;
+ }
+}
+@media screen and (max-width:355px) {
+ .j-shell.appearance-shell[data-jupiter-brand] .j-content [data-staff-list-root="clients"] [data-staff-head] .billing-reference-actions {
+   flex-wrap:wrap!important;justify-content:flex-start;
+ }
+ /* Share the right column with the expiry date on narrow phones. */
+ .j-shell.appearance-shell[data-jupiter-brand] .j-content .customers-page #customer-list-table > tbody > tr[data-client-id][data-ref-expanded=false]:has(>[data-roster-order=default]):has(.roster-details-item[aria-expanded=false]) {
+   grid-template-columns:98px minmax(0,1fr) 38px!important;
+   grid-template-areas:"photo id more" "photo pkg pkg" "ctrl date date" "ctrl status status"!important;
+ }
+}
+
+/* A single page inset avoids stacking outer gutters with inner card margins.
+   Keep toolbar hit areas, the dock's safe area and saved grid widths intact. */
+@media screen {
+ .j-shell.appearance-shell[data-jupiter-brand] {
+   --staff-header-height:48px;
+   --staff-page-inset:clamp(8px,.75vw,12px);
+   --staff-gap:8px;
+ }
+ .j-shell.appearance-shell[data-jupiter-brand]>.j-main>.j-content {
+   padding:var(--staff-page-inset)!important;
+ }
+ /* A single row size for the logo and the search/account controls on every route. */
+ .j-shell.appearance-shell[data-jupiter-brand][data-theme]>.j-main>.j-topbar,
+ .j-shell.appearance-shell[data-jupiter-brand][data-theme]:not([data-nav-placement="topbar"])>.j-sidebar>.j-brand {
+   box-sizing:border-box;
+   height:var(--staff-header-height)!important;
+   min-height:var(--staff-header-height)!important;
+   max-height:var(--staff-header-height)!important;
+   padding-inline:var(--staff-page-inset)!important;
+ }
+ .j-shell.appearance-shell[data-jupiter-brand][data-theme]>.j-main>.j-topbar {
+   padding-block:0!important;align-content:center;
+ }
+ .j-shell.appearance-shell[data-jupiter-brand][data-theme]:not([data-nav-placement="topbar"])>.j-sidebar>.j-brand {
+   flex:0 0 var(--staff-header-height)!important;
+   padding-block:3px!important;
+ }
+ .j-shell.appearance-shell[data-jupiter-brand][data-theme]>.j-sidebar>.j-brand .j-brand-identity :is(.j-brand-name,.j-brand-sub) {
+   white-space:nowrap!important;overflow:hidden;text-overflow:ellipsis;
+ }
+ .j-shell[data-jupiter-brand] .j-content .jbd-dashboard.jbd-overview {
+   --staff-gap:6px;
+   padding:0 0 var(--staff-gap)!important;
+ }
+ .j-shell[data-jupiter-brand] .j-content .jbd-dashboard>.jbd-panel.central-overview {
+   padding:var(--staff-gap);
+ }
+ .j-shell[data-jupiter-brand="default"][data-theme="dark"] .central-overview .ref-tone-primary {
+   background:linear-gradient(110deg,color-mix(in srgb,var(--color-primary) 65%,#10233f),color-mix(in srgb,var(--color-primary) 80%,#10233f));
+ }
+ .j-shell[data-jupiter-brand="default"][data-theme="dark"] .central-overview .ref-tone-primary :is(strong,small) {color:#fff!important}
+ .j-shell[data-jupiter-brand] .j-content .central-overview>.ref-client-grid {
+   gap:var(--staff-gap);margin-block:var(--staff-gap);
+ }
+ .j-shell[data-jupiter-brand][data-theme] .j-content .central-overview :is(.overview-groups,.ref-chart) {
+   margin-top:var(--staff-gap);gap:var(--staff-gap);
+ }
+ .j-shell[data-jupiter-brand][data-theme] .j-content .central-overview :is(.ref-metric,.ref-bills,.ref-chart,.ref-revenue),
+ .j-shell[data-jupiter-brand][data-theme] .j-content .central-overview .overview-groups>div:not(.overview-business) {
+   padding:var(--staff-gap);
+ }
+ .j-shell[data-jupiter-brand][data-theme] .j-content .central-overview .overview-groups:empty {display:none}
+ .j-shell[data-jupiter-brand] .j-content .central-overview .overview-groups>div {min-width:0;overflow-wrap:anywhere}
+ .j-shell[data-jupiter-brand] .j-content .central-overview .overview-groups>div[aria-live] {line-height:1.35}
+ .j-shell[data-jupiter-brand] .central-overview :is(.ref-bills,.ref-chart,.overview-groups) h3 {margin-bottom:4px}
+ .j-shell[data-jupiter-brand] .central-overview .overview-groups ul {margin-block:2px;padding-inline-start:16px}
+ .j-shell[data-jupiter-brand] .central-overview .ref-bills dl {padding-top:3px}
+ .j-shell[data-jupiter-brand] .central-overview .ref-bills :is(dt,dd) {line-height:1.25;overflow-wrap:anywhere}
+ .j-shell[data-jupiter-brand] .central-overview .ref-revenue {min-height:0}
+ .j-shell[data-jupiter-brand] .central-overview .ref-revenue strong {line-height:1.2;overflow-wrap:anywhere}
+ .j-shell[data-jupiter-brand] .central-overview .ref-chart dl>div:last-child {margin-bottom:0}
+ .j-shell[data-jupiter-brand] .central-overview .ref-chart :is(header small,.ref-axis) {font-size:11px}
+ .j-shell[data-jupiter-brand] .j-content :is(.nm-workspace,.mk-w-head,.cw-header,.cw-scope,.vn-summary,.vn-scope,.roster-breadcrumb,.bl-head,.bl-filter,.bl-stats) {
+   margin-block-end:var(--staff-gap);
+ }
+ .j-shell[data-jupiter-brand] .j-content :is(.mk-w-grid,.router-wide-content,.vn-layout,.vn-mast,.cw-header-tools,.ref-collector-inventory,.package-admin,.settings-workspace) {
+   gap:var(--staff-gap);
+ }
+ .j-shell[data-jupiter-brand] .j-content :is(.mk-w-category-tabs,.mk-w-modes,.router-wide-metrics dl,.ref-device-search,.ref-network-kpis) {
+   margin-block:var(--staff-gap);
+ }
+ .j-shell[data-jupiter-brand] .router-wide-card :is(.router-wide-metrics,footer) {padding-top:var(--staff-gap)}
+ .j-shell[data-jupiter-brand] .router-wide-card footer {margin-top:var(--staff-gap)}
+}
+@media screen and (max-width:850px) {
+ .j-shell.appearance-shell[data-jupiter-brand] {--staff-gap:6px}
+ /* Preserve the existing mobile safe area when the shared page inset
+    overrides workspace-theme's less-specific padding shorthand. */
+ .j-shell.appearance-shell[data-jupiter-brand]>.j-main>.j-content {
+   padding-block-end:calc(72px + env(safe-area-inset-bottom))!important;
+ }
+ html:has(.j-shell.appearance-shell[data-jupiter-brand]>.j-staff-dock) {
+   scroll-padding-block-end:calc(72px + env(safe-area-inset-bottom));
+ }
+ .j-shell[data-jupiter-brand] .j-content .jbd-dashboard>.jbd-panel.central-overview {
+   padding:0;border:0!important;box-shadow:none;background:transparent!important;
+ }
+ .j-shell[data-jupiter-brand] .central-overview .ref-chart dl {font-size:12px;line-height:1.35}
+ .j-shell[data-jupiter-brand] .central-overview .ref-chart dl>div {padding:6px}
+ .j-shell[data-jupiter-brand] .central-overview .ref-chart dd {font-weight:700}
+ .j-shell[data-jupiter-brand] .central-overview .ref-chart-inner {grid-template-columns:minmax(88px,29%) minmax(0,1fr);align-items:center}
+ .j-shell[data-jupiter-brand] .central-overview .ref-client-grid .ref-metric small {font-size:11px;font-weight:600}
+ .j-shell[data-jupiter-brand] .j-content :is(.customers-page,.new-customer-page,.customer-edit-page) {padding-inline:2px}
+ .j-shell[data-jupiter-brand] .j-content :is(.cw-header,.vn-mast,.mk-w-head,.vn-sidebar,.ref-collector-card,.ref-vpn-card,.router-wide-card) {padding:7px}
+ .j-shell[data-jupiter-brand] .j-content :is(.cw-header,.vn-mast,.mk-w-head) h1 {font-size:18px;line-height:1.3}
+ .j-shell[data-jupiter-brand] .j-content :is(.cw-header,.vn-mast,.mk-w-head) p {font-size:13px;line-height:1.4;margin-block:3px}
+ .j-shell[data-jupiter-brand] .j-content .ocm-live-note {margin-top:3px}
+ .j-shell[data-jupiter-brand] .j-content .ocm-filters {margin-top:5px}
+ .j-shell[data-jupiter-brand] .j-content [data-staff-list-root] table.client-roster-table tbody {row-gap:4px}
+}
+@media screen {
+ .j-shell[data-jupiter-brand] .central-overview .overview-groups h3 {margin-block:0 5px}
+ .j-shell[data-jupiter-brand] .central-overview .overview-groups.ref-secondary {display:flex;flex-wrap:wrap}
+ .j-shell[data-jupiter-brand] .central-overview .ref-secondary>div {flex:1 1 300px;min-width:0}
+ .j-shell[data-jupiter-brand] .central-overview .ref-secondary>.overview-business {flex:1 1 100%}
+ .j-shell[data-jupiter-brand][data-theme] .j-content .central-overview .ref-secondary>.overview-business dl {
+   grid-template-columns:repeat(auto-fit,minmax(min(100%,140px),1fr));
+ }
+ .j-shell[data-jupiter-brand] .central-overview .ref-secondary>div dl>div {
+   display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;
+   gap:2px 10px;padding-block:2px;overflow-wrap:anywhere;
+ }
+}
+
+@media screen and (min-width:1200px) {
+ /* Keep the billing totals beside revenue and alerts only if both groups exist. */
+ .j-shell[data-jupiter-brand] .j-content .jbd-dashboard>.central-overview:has(>.ref-bills + .overview-groups:not(:empty)) {
+   display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:var(--staff-gap);
+ }
+ .j-shell[data-jupiter-brand] .central-overview>:is(small,.ref-client-grid,.ref-chart,.ref-secondary) {grid-column:1/-1}
+ .j-shell[data-jupiter-brand][data-theme] .j-content .central-overview>.ref-bills + .overview-groups:not(:empty) {
+   margin-top:0;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));
+ }
+ .j-shell[data-jupiter-brand] .central-overview :is(.ref-revenue,.ref-bills) {
+   display:flex;flex-direction:column;justify-content:center;
+ }
+ .j-shell[data-jupiter-brand] .central-overview .ref-bills dd {font-size:clamp(18px,1.45vw,22px)}
+ /* Let the visible indicators fill the row without overriding saved column widths. */
+ .j-shell[data-jupiter-brand] .j-content .jbd-dashboard .jbd-command-mini:has(>.jbd-client-status):not(:has(>[data-studio-width])) {
+   grid-template-columns:minmax(270px,1.65fr) repeat(auto-fit,minmax(145px,1fr));
+   gap:var(--staff-gap);
+ }
+}
+@media screen and (min-width:1280px) and (min-device-width:761px) {
+ /* Exactly five existing visible operational cards; preserve Studio widths and
+    avoid blank sixth slots when the permission-filtered section has five. */
+ .j-shell[data-jupiter-brand] .j-content .jbd-dashboard .jbd-command-mini:has(>.jbd-client-status):has(>:nth-child(5)):not(:has(>:nth-child(6),>[data-studio-width])) {
+   grid-template-columns:minmax(0,1.35fr) repeat(4,minmax(0,1fr));
+ }
+}
+@media screen and (min-width:360px) {
+ .j-shell[data-jupiter-brand] .central-overview .ref-secondary [data-erp-style="item:overview-billing-status"] dl {
+   display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:clamp(12px,2vw,20px);
+ }
+}
+@media screen and (max-width:850px) {
+ .j-shell[data-jupiter-brand] .j-content .jbd-dashboard.jbd-overview {--staff-gap:5px}
+ .j-shell[data-staff-typography="default"] .j-content .central-overview h3 {font-size:14px}
+ .j-shell[data-staff-typography="default"] .j-content .central-overview .overview-groups ul {font-size:12px}
+ .j-shell[data-jupiter-brand] .j-content .central-overview .overview-groups>div[aria-live] ul {padding-inline-start:13px}
+ .j-shell[data-jupiter-brand] .central-overview .overview-groups:not(.ref-secondary):has(>.ref-revenue + div) {
+   grid-template-columns:minmax(0,.9fr) minmax(0,1.1fr);
+ }
+ .j-shell[data-jupiter-brand] .central-overview .ref-secondary>div dl>div {padding-block:4px}
+}
+@media screen and (max-width:375px) {
+ /* Give the title room without shrinking the menu or account buttons. */
+ .j-shell.appearance-shell[data-jupiter-brand][data-theme]>.j-main>.j-topbar {column-gap:3px!important}
+}
+
+/* The compact table and its phone cards are the same rows. Keep this layer
+   ahead of workspace's legacy !important rules. Do not change column
+   visibility, saved widths, the switch, the timer, print or the app shell. */
+#billing-list-table :is(.roster-code,.roster-package,.ref-invoice-date)>svg {display:none}
+.j-shell [data-billing-reference-master=billing] :is(.roster-kpi-icon,.bl-stat-icon)>svg {width:1em;height:1em}
+@layer subscriber-lists {
+ @media screen {
+  .j-shell[data-workspace-surface=default] [data-billing-reference-master=billing] {
+   --list-sheet:var(--ws-card);
+   --list-stripe:color-mix(in srgb,var(--jos-cyan) 3%,var(--list-sheet));
+   --list-rule:var(--ws-stroke);
+   --list-ink:var(--ws-ink);
+   --list-copy:#293e61;
+   --list-blue:var(--ws-sky);
+   --list-green:#007640;
+   --list-red:#bd163e;
+   --list-amber:#994500;
+   --list-purple:var(--ws-violet);
+   --list-cta:linear-gradient(115deg,var(--jos-plum),var(--jos-brand-action));
+   --list-shadow:0 3px 10px rgb(39 69 132 / .055);
+   --billing-reference-header-ink:var(--ws-ink);
+   --billing-reference-header-paper:color-mix(in srgb,var(--jos-cyan) 5%,var(--list-sheet));
+   --staff-column-rule:var(--ws-stroke);
+   --staff-column-edge:var(--list-rule);
+
+   & [data-staff-head] h1, & .ref-mobile-list-title {color:var(--list-ink)!important}
+   & [data-staff-head] .ref-heading-icon {
+    background:var(--list-cta)!important;
+    color:white!important;border-radius:10px!important;
+   }
+   & :is(.ref-bill-intro,.roster-title-count,.ocm-live-note,.ref-mobile-list-title small) {
+    color:var(--ws-muted)!important;
+   }
+   & :is(.erp-search-bar,.ref-mobile-filter,.ref-client-filter,.ref-mobile-list-title input) {
+    color:var(--list-copy)!important;background:var(--list-sheet)!important;
+    border-color:var(--list-rule)!important;border-radius:10px!important;
+   }
+   & .erp-search-input {color:var(--list-ink)!important}
+   & .erp-search-input::placeholder {color:var(--ws-muted)!important;opacity:1}
+   & .erp-search-bar:focus-within {outline:2px solid var(--list-blue);outline-offset:1px}
+   & .billing-reference-pills>a {
+    background:var(--list-stripe)!important;color:var(--list-copy)!important;
+    border-color:var(--list-rule)!important;
+   }
+   & :is(.billing-reference-pills>a[aria-current=page],
+         .billing-reference-actions [data-menu-key=billing-generate-bill],
+         .billing-reference-actions [data-menu-key=clients-new]:not([style*="background"]),
+         .billing-reference-actions .billing-reference-add-client) {
+    color:#fff!important;background:var(--list-cta)!important;border-color:transparent!important;
+   }
+   & .billing-reference-pills>a[aria-current=page] b {color:white!important;background:#ffffff29!important}
+   & [data-menu-key=billing-generate-bill] {border-radius:9px!important}
+   & .billing-reference-actions:has([data-menu-key=billing-generate-bill]) .billing-reference-add-client {
+    background:var(--list-stripe)!important;color:var(--list-blue)!important;border-color:var(--list-rule)!important;
+   }
+
+   /* Keep the selected cards and their personal size and color choices. */
+   & [data-staff-kpis]>[data-summary-card]:not([data-card-color]) {
+    --metric:var(--list-blue);
+    --wash:var(--jos-connector);
+    &:is([data-status=online],[data-status=paid],[data-status=collected],[data-connection-card=online],[data-tone=green]) {
+     --metric:var(--list-green);--wash:#13cf7c;
+    }
+    &:is([data-status=offline],[data-status=due],[data-status=outstanding],[data-connection-card=offline],[data-tone=red]) {
+     --metric:var(--list-red);--wash:#ff5578;
+    }
+    &:is([data-status=partial],[data-tone=amber]) {--metric:var(--list-amber);--wash:#ffb225}
+    &:is([data-status=unknown],[data-status=overdue],[data-tone=purple]) {--metric:var(--list-purple);--wash:var(--jos-plum)}
+    background:linear-gradient(115deg,color-mix(in srgb,var(--wash) 7%,var(--list-sheet)),color-mix(in srgb,var(--wash) 17%,var(--list-sheet)))!important;
+    border:1px solid color-mix(in srgb,var(--wash) 26%,var(--list-sheet))!important;
+    color:var(--list-ink)!important;box-shadow:var(--list-shadow)!important;
+    &:is([aria-current=page],:hover) {border-color:color-mix(in srgb,var(--metric) 65%,var(--list-sheet))!important}
+    & :is(.roster-kpi-icon,.bl-stat-icon) {
+     background:color-mix(in srgb,var(--wash) 15%,var(--list-sheet))!important;
+     color:var(--metric)!important;
+    }
+    & strong {color:var(--list-ink)!important}
+    & small {color:var(--list-copy)!important}
+   }
+   & [data-staff-kpis]>[data-summary-card]:not([data-card-size]) {
+    border-radius:13px!important;
+    & :is(.roster-kpi-icon,.bl-stat-icon) {
+     display:inline-grid!important;place-items:center;flex:none;
+     width:36px!important;height:36px!important;border-radius:11px!important;
+     & svg {width:58%!important;height:58%!important}
+    }
+   }
+
+   & .client-roster-table {
+    & .list-row-actions>summary {
+     color:var(--list-copy)!important;background:var(--list-stripe)!important;
+     border-color:var(--list-rule)!important;border-radius:8px!important;
+    }
+    & .list-row-actions:is([open],:hover,:focus-within)>summary {
+     /* The bright Dark text token is not a white-ink button surface. */
+     background:var(--jos-plum)!important;color:#fff!important;
+    }
+    & :is(.roster-avatar,.ledger-portrait) {
+     border-radius:10px!important;background:color-mix(in srgb,var(--list-blue) 12%,var(--list-sheet))!important;
+     color:var(--list-blue)!important;
+    }
+    & td[data-ledger-key=code]:not([data-list-ink]), & .ocm-down {color:var(--list-blue)!important}
+    & :is(.ocm-up,.roster-paid,[data-balance-tone=clear]):not([data-list-ink],[data-list-ink] *) {color:var(--list-green)!important}
+    & :is(.roster-due,[data-balance-tone=due]):not([data-list-ink],[data-list-ink] *) {color:var(--list-red)!important}
+    & tr:has(.bill-state[data-payment-state=partial])>td[data-balance-tone=due]:not([data-list-ink]) {color:var(--list-amber)!important}
+    & :is(.roster-name,.ledger-name-text):not([data-list-ink] *) {color:var(--list-ink)!important}
+    & :is(.roster-name,.ledger-name-text):hover {text-decoration:underline}
+    & :is(.bill-state,.customer-status):not([data-list-ink] *,[data-list-paper] *) {
+     --badge:var(--list-purple);
+     &:is([data-payment-state=paid],[data-service-state=active]) {--badge:var(--list-green)}
+     &:is([data-payment-state=partial],[data-service-state=pending]) {--badge:var(--list-amber)}
+     &:is([data-payment-state=unpaid],[data-payment-state=expired],[data-service-state=inactive],[data-service-state=due],[data-service-state=expired],[data-service-state=disabled]) {--badge:var(--list-red)}
+     background:color-mix(in srgb,var(--badge) 12%,var(--list-sheet))!important;
+     color:var(--badge)!important;border:0!important;border-radius:20px!important;
+     padding:3px 7px!important;line-height:1.2!important;
+    }
+    & .billing-status-button:is(.paid,[data-menu-key=receive-bill]:enabled) {
+     background:var(--billing-status-custom-background,var(--list-cta))!important;
+     color:var(--billing-status-custom-color,#fff)!important;border-radius:7px!important;
+    }
+    & .bill-invoice {color:var(--list-purple)!important;background:var(--list-stripe)!important;border-color:var(--list-rule)!important}
+   }
+  }
+  .j-shell[data-workspace-surface=default][data-theme=dark] [data-billing-reference-master=billing] {
+   --list-sheet:var(--ws-card);
+   --list-stripe:color-mix(in srgb,var(--jos-cyan) 4%,var(--list-sheet));
+   --list-rule:var(--ws-stroke);
+   --list-ink:var(--ws-ink);
+   --list-copy:#d0def3;
+   --list-blue:var(--ws-sky);
+   --list-green:#5de9a9;
+   --list-red:#ff91a5;
+   --list-amber:#ffcd70;
+   --list-purple:var(--ws-violet);
+   --list-cta:linear-gradient(115deg,var(--jos-plum),var(--jos-brand-action));
+   --list-shadow:0 3px 10px rgb(0 0 0 / .12);
+   --billing-reference-header-paper:color-mix(in srgb,var(--jos-cyan) 11%,var(--list-sheet));
+   --billing-reference-header-ink:var(--ws-ink);
+   --staff-column-rule:var(--ws-stroke);
+  }
+  .j-shell[data-staff-typography=default] [data-billing-reference-master=billing] {
+   & :is([data-staff-head] h1,.ref-mobile-list-title,.roster-name,.ledger-name-text,[data-staff-kpis] strong,.ref-invoice-amount) {
+    font-family:var(--workspace-font)!important;font-weight:800!important;
+   }
+   & :is(.roster-code,.ocm-code,.roster-package,.ref-invoice-date,[data-staff-kpis] small,.billing-reference-pills a,.staff-ledger-cell) {
+    font-family:var(--workspace-font)!important;font-weight:600!important;
+   }
+   & :is(.bill-state,.customer-status,td[data-balance-tone],td[data-ledger-key=code]) {font-weight:750!important}
+  }
+ }
+
+ @media screen and (min-width:1000px) {
+  .j-shell[data-workspace-surface=default] [data-billing-reference-master=billing] {
+   & [data-staff-head] .ref-heading-icon {width:40px!important;height:40px!important}
+   & :is([data-staff-filters],[data-staff-results]) {
+    background:var(--list-sheet)!important;border-color:var(--list-rule)!important;
+    box-shadow:var(--list-shadow)!important;
+   }
+   & [data-staff-kpis]>[data-summary-card]:not([data-card-size]) {
+    min-height:68px!important;padding:9px clamp(8px,1vw,16px)!important;
+    gap:clamp(5px,.6vw,10px)!important;align-items:center!important;
+    &>span:last-child {display:flex;flex-direction:column;gap:3px;min-width:0}
+    & small {order:-1}
+   }
+   & .client-roster-table {
+    --roster-rule:var(--list-rule);
+    & tbody>tr[data-client-id] {
+     --staff-paper:var(--list-sheet)!important;
+     &:nth-child(even) {--staff-paper:var(--list-stripe)!important}
+     &:is(:focus-within,:hover) {--staff-paper:color-mix(in srgb,var(--list-blue) 7%,var(--list-sheet))!important}
+     &:has(>.roster-select input:checked) {--staff-paper:color-mix(in srgb,var(--list-blue) 13%,var(--list-sheet))!important}
+     &>td:not([data-list-paper]) {background:var(--staff-paper)!important;border-bottom-color:var(--list-rule)!important}
+     &>td.staff-ledger-cell:not([data-list-ink],[data-ledger-key=code],[data-balance-tone]) {color:var(--list-copy)!important}
+    }
+   }
+  }
+  .j-shell[data-staff-typography=default] [data-billing-reference-master=billing] {
+   & [data-staff-head] h1 {font-size:clamp(20px,1.5vw,24px)!important}
+   & [data-staff-kpis]>[data-summary-card]:not([data-card-size]) {
+    & strong {font-size:clamp(17px,1.4vw,23px)!important;line-height:1.2!important;white-space:normal!important;overflow-wrap:anywhere}
+    & small {font-size:12px!important;line-height:1.25!important}
+   }
+   & .client-roster-table :is(td.staff-ledger-cell,.ledger-name-text) {font-size:clamp(11px,.83vw,13px)!important}
+  }
+ }
+
+ @media screen and (max-width:600px) {
+  .j-shell[data-workspace-surface] [data-billing-reference-master=billing] {
+   & [data-staff-kpis] {
+    display:flex!important;flex-flow:row nowrap!important;gap:5px!important;
+    padding-inline:0!important;overflow-x:auto!important;scrollbar-width:thin;
+   }
+   & [data-staff-kpis]>[data-summary-card]:not([data-card-size]) {
+    box-sizing:border-box;flex:0 0 calc((100% - 15px)/4)!important;
+    min-width:0!important;min-height:54px!important;height:auto!important;padding:5px 3px!important;
+    grid-template-columns:auto minmax(0,1fr)!important;
+    justify-content:center!important;align-items:center!important;gap:3px!important;
+    &>span:last-child {display:flex!important;flex-direction:column;gap:2px!important;min-width:0!important}
+    & strong {order:-1}
+    & :is(strong,small) {line-height:1.2!important;white-space:normal!important;overflow-wrap:anywhere!important}
+    & :is(.bl-stat-icon,.roster-kpi-icon) {width:clamp(18px,5.5vw,26px)!important;height:clamp(18px,5.5vw,26px)!important;border-radius:7px!important}
+    /* Currency values need the full width of a compact tile. */
+    &:is([data-status=balance],[data-status=collected],[data-status=outstanding]) {
+     position:relative;
+     & .bl-stat-icon {position:absolute;inset:auto 3px 3px auto;opacity:.13}
+     & .bill-figure {width:100%}
+     & :is(strong,small) {text-align:center!important}
+    }
+   }
+   & .client-roster-table>tbody>tr[data-client-id] {
+    box-sizing:border-box;margin-bottom:5px!important;border-radius:13px!important;
+    & .roster-avatar {border-radius:10px!important}
+   }
+   /* Compact rows share three visual areas. Use the original cell and
+      disclosure whenever a customer, column or action is unavailable. */
+   & :is(#customer-list-table,#monitoring-list-table)>tbody>tr[data-client-id][data-ref-expanded=false]:not(:has(>[data-roster-order=custom])):has(.roster-details-item[aria-expanded=false]) {
+    grid-template-columns:max(98px,var(--connection-switch-width,56px)) minmax(0,1fr) clamp(62px,17vw,80px) 28px!important;
+    grid-template-areas:"photo id id more" "ctrl pkg status status" "ctrl date status status"!important;
+    grid-template-rows:minmax(40px,auto) min-content min-content!important;
+    gap:2px 5px!important;padding:6px!important;
+    &>td[data-roster-group=identity] {grid-area:id!important}
+    &>td[data-roster-group=actions] {grid-area:more!important}
+    &>td[data-roster-group=control] {grid-area:ctrl!important;align-self:start!important;justify-self:stretch!important;padding-block:0!important}
+    &>td[data-roster-group=package] {grid-area:pkg!important}
+    &>td[data-roster-group=payment] {grid-area:date!important}
+    &>td[data-roster-group=status] {grid-area:status!important;align-self:center!important}
+    & .roster-avatar {top:6px!important;left:19px!important}
+    /* Center the portrait, saved switch and status without replacing owner sizing. */
+    &:is(#customer-list-table tr) {
+     --client-card-portrait:60px;
+     --client-card-control-span:max(var(--client-card-portrait),var(--connection-switch-width,56px));
+     grid-template-rows:minmax(var(--client-card-portrait),auto) min-content min-content!important;
+     @media screen and (max-width:360px) {
+      padding-bottom:3px!important;row-gap:1px!important;
+      &>td[data-roster-group=payment] .cbs-trigger {padding-block:0!important}
+      &>td[data-roster-group=payment] .roster-expiry {line-height:1.2!important}
+     }
+     & .roster-avatar {
+      left:calc(7px + (var(--client-card-control-span) - var(--client-card-portrait))/2)!important;box-sizing:border-box!important;
+      width:var(--client-card-portrait)!important;height:var(--client-card-portrait)!important;
+      max-width:var(--client-card-portrait)!important;max-height:var(--client-card-portrait)!important;
+      & img {width:100%!important;height:100%!important;object-fit:cover}
+     }
+     &>td[data-roster-group=control]:has(.connection-pill) {
+      box-sizing:border-box!important;justify-self:start!important;
+      width:var(--client-card-control-span)!important;margin:0 0 0 1px!important;padding:0!important;border:0!important;
+      & .connection-list-control {
+       display:flex!important;flex-direction:column!important;align-items:center!important;
+       width:100%!important;margin:0!important;padding:0!important;border:0!important;
+       & .connection-pill {margin-inline:auto!important}
+       & .connection-status-line {justify-content:center!important;text-align:center;margin-inline:auto}
+      }
+     }
+     &>.roster-select {inset:7px auto auto calc(12px + (var(--client-card-control-span) + var(--client-card-portrait))/2)!important}
+    }
+    &>.roster-select {inset:7px auto auto 72px!important}
+   }
+   & #billing-list-table>tbody>tr[data-ref-expanded=false]:has(>[data-roster-order=default]) {
+    grid-template-columns:max(80px,var(--connection-switch-width,56px)) minmax(0,1fr) clamp(62px,18vw,84px) 28px!important;
+    grid-template-rows:minmax(40px,auto) min-content min-content!important;
+    grid-template-areas:"avatar id state more" "ctrl pkg amount amount" "ctrl date pay pay"!important;
+    /* Keep the compact invoice within the phone card height without
+       shrinking its actual invoice/payment buttons or typography. */
+    padding:5px 7px!important;gap:2px 5px!important;
+    & .bl-avatar {top:5px!important;left:23px!important}
+    &>td[data-roster-group=control] {align-self:start!important;padding-block:0!important}
+    & :is(.roster-code,.roster-package,.ref-invoice-date)>svg {
+     display:inline-block!important;vertical-align:-2px;width:13px;height:13px;margin-inline-end:4px;
+     color:var(--list-blue,currentColor);
+    }
+    & .ref-invoice-state .bill-state {white-space:normal!important;overflow-wrap:anywhere;padding-inline:5px!important}
+    & :is(.ref-invoice-state,.ref-invoice-amount) {align-self:center!important}
+   }
+   & #monitoring-list-table>tbody>tr[data-client-id][data-ref-expanded=false]:not(:has(>[data-roster-order=custom])):has(.roster-details-item[aria-expanded=false]) {
+    --phone-switch-span:max(72px,var(--connection-switch-width,56px));
+    & .roster-avatar {left:calc(6px + (var(--phone-switch-span) - 46px)/2)!important}
+    &>.roster-select {inset-inline-start:max(72px,calc(12px + (var(--phone-switch-span) + 46px)/2))!important}
+   }
+   & #billing-list-table>tbody>tr[data-ref-expanded=false]:has(>[data-roster-order=default]) {
+    --phone-switch-span:max(78px,var(--connection-switch-width,56px));
+    & .bl-avatar {left:calc(7px + (var(--phone-switch-span) - 46px)/2)!important}
+   }
+   & :is(#monitoring-list-table>tbody>tr[data-client-id][data-ref-expanded=false]:not(:has(>[data-roster-order=custom])):has(.roster-details-item[aria-expanded=false]),#billing-list-table>tbody>tr[data-client-id][data-ref-expanded=false]:has(>[data-roster-order=default]))>td[data-roster-group=control]:has(.connection-pill) {
+    box-sizing:border-box!important;justify-self:start!important;width:var(--phone-switch-span)!important;margin:0!important;padding:0!important;border:0!important;
+    & .connection-list-control {
+     display:flex!important;flex-direction:column!important;align-items:center!important;
+     width:100%!important;margin:0!important;padding:0!important;border:0!important;
+     & .connection-pill {margin-inline:auto!important}
+     & .connection-status-line {justify-content:center!important;text-align:center;margin-inline:auto}
+    }
+   }
+  }
+  .j-shell[data-workspace-surface=default] [data-billing-reference-master=billing] {
+   & [data-staff-head] .ref-heading-icon {width:31px!important;height:31px!important;margin-right:7px!important}
+   & [data-staff-results] {background:transparent!important;border-color:transparent!important;box-shadow:none!important}
+   & .client-roster-table>tbody>tr[data-client-id] {
+    color:var(--list-copy)!important;background:var(--list-sheet)!important;
+    border:1px solid var(--list-rule)!important;box-shadow:var(--list-shadow)!important;
+    &:has(>.roster-select input:checked) {border-color:var(--list-blue)!important}
+    &>td:not([data-list-paper]) {background:transparent!important}
+    & :is(.roster-code,.roster-package,.ocm-code,.ref-invoice-date):not([data-list-ink],[data-list-ink] *) {color:var(--list-copy)!important}
+    & .ref-invoice-amount:not([data-list-ink]) {color:var(--list-ink)!important}
+    & .list-row-actions:not([open],:hover,:focus-within)>summary {background:transparent!important;border-color:transparent!important;color:var(--list-ink)!important}
+   }
+  }
+  .j-shell[data-staff-typography=default] [data-billing-reference-master=billing] {
+   & [data-staff-kpis]>[data-summary-card]:not([data-card-size]) {
+    & small {font-size:clamp(9px,2.5vw,11px)!important}
+    & strong {font-size:clamp(13px,3.8vw,17px)!important}
+    &:is([data-status=balance],[data-status=collected],[data-status=outstanding]) strong {font-size:clamp(11px,2.9vw,14px)!important}
+   }
+   & .client-roster-table tr[data-ref-expanded=false] {
+    & .roster-name {font-size:clamp(13px,3.55vw,16px)!important;line-height:1.25!important;overflow-wrap:anywhere}
+    & :is(.roster-code,.ocm-code,.roster-package,.ref-invoice-date) {font-size:clamp(10px,2.65vw,12px)!important;line-height:1.26!important}
+    & .ref-invoice-amount {font-size:clamp(15px,4vw,18px)!important;overflow-wrap:anywhere}
+   }
+  }
  }
 }

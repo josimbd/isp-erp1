@@ -17,6 +17,36 @@ const walletLabel=(value:string|null)=>value&&/^\+?[0-9]{8,20}$/.test(value.trim
 // Payment channel is derived from server-owned settlement evidence, never
 // from free-text notes or the wallet name alone. Sandbox remains distinct.
 export const paymentSourceKeys=["bkash_pgw","nagad_pgw","bkash_paybill","nagad_paybill","merchant_webhook","cash_manual","sandbox","unknown"] as const;
+// These exact server-owned records are written in the same atomic D1 batches
+// as Sandbox payments. A customer name, reference prefix, free-text note,
+// provider name or current gateway mode cannot establish payment provenance.
+// upay UAT is intentionally not in payment_settlements (legacy CHECK).
+export function sandboxPaymentSql(alias="p"){
+ if(!/^[a-z][a-z0-9_]*$/i.test(alias))throw Error("Invalid reporting payment alias");
+ return `(EXISTS(SELECT 1 FROM payment_settlements sandbox_settlement
+   WHERE sandbox_settlement.payment_id=${alias}.id
+     AND sandbox_settlement.invoice_id=${alias}.invoice_id
+     AND sandbox_settlement.customer_id=${alias}.customer_id
+     AND sandbox_settlement.verified_at IS NOT NULL
+     AND sandbox_settlement.verification_source IN ('provider-server-verify:bkash-v2-erp-test','provider-server-verify:bkash-v2-preview','provider-server-verify:upay-sandbox'))
+   OR EXISTS(SELECT 1 FROM erp_audit_logs sandbox_audit
+     WHERE sandbox_audit.entity_type='payment' AND sandbox_audit.entity_id=CAST(${alias}.id AS TEXT)
+       AND sandbox_audit.module='payments' AND sandbox_audit.actor_staff_id IS NULL
+       AND sandbox_audit.action='payment.upay_sandbox.auto_settled'))`;
+}
+// Keep genuine legacy paid invoices closed. A paid status caused by an
+// authorized Sandbox receipt must not silently erase the real balance.
+export function invoiceReportingDueSql(invoice="i"){
+ if(!/^[a-z][a-z0-9_]*$/i.test(invoice))throw Error("Invalid reporting invoice alias");
+ return `CASE WHEN lower(${invoice}.status)='paid' AND NOT EXISTS(
+   SELECT 1 FROM payments proof WHERE proof.invoice_id=${invoice}.id
+   AND proof.customer_id=${invoice}.customer_id AND ${sandboxPaymentSql("proof")}
+ ) THEN 0 ELSE MAX(0,${invoice}.amount-COALESCE((
+   SELECT SUM(real.amount+COALESCE(real.discount_amount,0)) FROM payments real
+   WHERE real.invoice_id=${invoice}.id AND real.customer_id=${invoice}.customer_id
+   AND lower(real.payment_status)='completed' AND NOT ${sandboxPaymentSql("real")}
+ ),0)) END`;
+}
 export function paybillEvidenceSql(hasOrders:boolean){
  return hasOrders?`s.verified_at IS NOT NULL AND EXISTS(
  SELECT 1 FROM payment_checkout_attempts o JOIN payment_merchant_accounts m ON m.id=o.merchant_account_id

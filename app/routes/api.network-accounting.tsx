@@ -3,7 +3,12 @@ import { getStaffSession, hasPermission, type AuthEnv } from "../lib/auth.server
 
 export async function loader({ context, request }: LoaderFunctionArgs) {
   const env = context.cloudflare.env as AuthEnv;
-  const session = await getStaffSession(env, request);
+  let session;
+  try {
+    session = await getStaffSession(env, request, false, {throwOnError:true});
+  } catch {
+    return Response.json({success:false,error:"Session verification temporarily unavailable; retry shortly",retryable:true},{status:503,headers:{"Cache-Control":"private, no-store"}});
+  }
   if (!session) return Response.json({ success: false, error: "Authentication required" }, { status: 401 });
   if (!(session.role === "admin" || session.role === "super_admin" || hasPermission(session, "btrc.accounting.view"))) return Response.json({ success: false, error: "BTRC accounting view permission required" }, { status: 403 });
   const url = new URL(request.url);

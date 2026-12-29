@@ -49,6 +49,7 @@ export function CustomerSearch({t}:{t:(label:string)=>string}) {
           setActive(next);
           document.getElementById(id+"-"+next)?.scrollIntoView({block:"nearest"});
         }}/>
+      <kbd aria-hidden="true">Ctrl K</kbd>
     </form>
     {open && <div className="j-search-results" id={listId} role="listbox" aria-label={t("Search results")}>
       {result?.term !== term ? <div className="j-search-state" role="status">{t("Searching…")}</div>

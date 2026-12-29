@@ -10,6 +10,7 @@ const bundle=buildSync({stdin:{resolveDir:process.cwd(),loader:'tsx',contents:`
   import {RouterTunnelSetup} from "./app/components/RouterTunnelSetup";
   import {UiLanguageContext} from "./app/lib/ui-language-context";
   import {themeVariables} from "./app/components/PublishedUi";import {defaultUi} from "./app/lib/ui-catalog";
+  localStorage.setItem("jupiter-ui-language","en");
   const root=createRoot(document.getElementById("app"));window.unmountFixture=()=>root.unmount();
   const mode=window.fixtureMode||"light",theme=defaultUi().theme;
   root.render(<MemoryRouter><UiLanguageContext.Provider value="en"><main className="j-shell" data-theme={mode} data-customized="yes" style={{...themeVariables(theme,mode),maxWidth:860,margin:"24px auto",padding:24,borderRadius:16,background:"var(--jos-paper)",color:"var(--jos-ink)"}}><RouterTunnelSetup routerId={7} routerName="Fixture Core Router" routerOsVersion="7.24.5"/></main></UiLanguageContext.Provider></MemoryRouter>);

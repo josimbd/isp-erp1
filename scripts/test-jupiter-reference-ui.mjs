@@ -28,14 +28,22 @@ assert.ok(shell.includes('import "./styles/jupiter-reference-ui.css";'), "Refere
 
 // No replacement form, action route or separate submission endpoint is introduced.
 assert.equal(add.split('<Form method="post" encType="multipart/form-data"').length - 1, 1, "New Customer must keep its one multipart form");
-assert.equal(edit.split('<Form className="customer-edit-form" method="post" encType="multipart/form-data"').length - 1, 1, "Edit Customer must keep its one multipart form");
+assert.equal((edit.match(/<Form\b[^>]*\bclassName="customer-edit-form"\s+method="post"\s+encType="multipart\/form-data"/g)||[]).length, 1, "Edit Customer must keep its one multipart form");
 for (const section of ["Personal Information", "Contact Information", "Network & Product Information", "Service Information"]) {
   assert.ok(read("app/lib/customer-entry.ts").includes('"'+section+'"') && add.includes("layout.sections.map("), "New Customer section missing: " + section);
 }
-for (const name of ["name","phone","username","client_code","package_id","billing_status","pppoe_secret","customer_photo","registration_form_photo"]) {
+for (const name of ["name","phone","username","client_code","package_id","pppoe_secret","customer_photo","registration_form_photo"]) {
   assert.ok(add.includes('name="' + name + '"'), "Existing new-client field missing: " + name);
   assert.ok(edit.includes('name="' + name + '"') || edit.includes('fieldNode("' + name + '"') || edit.includes('select("' + name + '"') || edit.includes('configuredSelect("' + name + '"'), "Existing edit-client field missing: " + name);
 }
+const workflow = read("app/components/ClientWorkflow.tsx");
+const lifecycle = workflow.slice(workflow.indexOf("export function ClientLifecycleStatus("), workflow.indexOf("export function Cycle("));
+for (const form of [add, edit]) {
+  assert.equal((form.match(/billing_status:<ClientLifecycleStatus\b/g)||[]).length, 1, "Each form retains one shared billing status field");
+  assert.ok(!form.includes('name="billing_status"') && !form.includes("<ClientStatus "), "No duplicate legacy status field");
+}
+assert.equal((lifecycle.match(/name="billing_status"/g)||[]).length, 1, "Shared selector retains exactly one named billing status value");
+assert.ok(lifecycle.includes('name="billing_status" value={next.billing_status}'), "Shared selector submits the original billing status field");
 assert.ok(add.includes("<CustomerNidDocuments") && edit.includes("<CustomerNidDocuments"), "Both multipart forms must render the shared NID fields");
 for (const name of ["nid_photo", "nid_back_photo"]) {
   assert.equal(nidFields.split('name="' + name + '"').length - 1, 1, "Each NID side must have exactly one named upload control");
@@ -44,9 +52,9 @@ assert.ok(add.includes("<CustomerKycOcr"), "Existing Smart KYC was removed from 
 assert.ok(edit.includes("<CustomerKycOcr"), "Existing Smart KYC was removed from Edit Customer");
 assert.ok(add.includes("<CustomerMapPicker"), "Existing New Customer map was removed");
 assert.ok(edit.includes("<CustomerMapPicker"), "Existing Edit Customer map was removed");
-assert.ok(add.includes('className="new-customer-action-bar"'), "New Customer sticky Save area missing");
+assert.ok(add.includes('className="new-customer-action-bar"'), "New Customer Save footer missing");
 // Owner request #826 replaces the former tabbed layout with the configured Add layout.
-assert.ok(edit.includes('className="new-customer-action-bar"'), "Edit uses the Add Customer sticky Save area");
+assert.ok(edit.includes('className="new-customer-action-bar"'), "Edit uses the Add Customer Save footer");
 assert.ok(edit.includes('layout.sections.map(') && edit.includes('layout.fields.filter(f=>f.section===section&&!f.hidden)'), "Edit must follow the same published section order and field visibility");
 assert.ok(edit.includes('name="entry_revision" value={layout.revision}'), "Edit must submit the current layout revision");
 assert.ok(edit.includes('(hidden?current[key]:form.get(key)) ?? (parity?current[key]??"":"")'), "Omitted profile fields must retain existing values");
@@ -59,7 +67,7 @@ assert.ok(!edit.includes('data-edit-tab-panel="personal"'), "Edit must not use a
 for (const key of ["jbd-command-bar", "jbd-executive-grid", "jbd-command-mini", "jbd-reference-row", "jbd-operations-panels"]) {
   assert.ok(dashboard.includes(key), "Command Center section not retained: " + key);
 }
-assert.match(dashboard, /getDashboardStats\(db,\s*session,\s*\{customers:readCustomers,invoices:readBilling,payments:readBilling,support:readSupport,network:readNetwork,staff:readPayroll\}\)/, "Live dashboard metrics must retain authenticated Branch/POP scope and module read gates");
+assert.match(dashboard, /getDashboardStats\(db,\s*scopedSession,\s*\{customers:readCustomers,invoices:readBilling,payments:readBilling,support:readSupport,network:readNetwork,staff:readPayroll\}\)/, "Live dashboard metrics must retain authenticated Branch/POP scope and module read gates");
 assert.match(dashboard, /const session = await getStaffSession\(env as AuthEnv,\s*request,\s*false,\s*\{throwOnError:true\}\)/, "Live dashboard principal must come from explicit server authentication (without treating KV/D1 outages as logout)");
 assert.match(dashboard, /if\s*\(!session\)\s*throw new Response\(/, "Anonymous requests must stop before live dashboard reads");
 assert.ok(theme.includes(".jbd-dashboard:not([data-theme=\"dark\"])"), "Dashboard must preserve dark-mode design");
@@ -95,6 +103,8 @@ vm.runInNewContext(ts.transpileModule(read("app/components/PublishedUi.tsx"), {
   require(name) {
     if (name === "react/jsx-runtime") return require(name);
     if (name === "react-router") return {};
+    if (name === "./ReferenceDesign") return loadThemeFixture("app/components/ReferenceDesign.tsx", {react:require("react"),"react/jsx-runtime":require("react/jsx-runtime")});
+    if (name === "./InventoryMenuIcon") return {}; // PublishedRules does not render menu icons.
     if (name === "./ModuleHealth") return loadThemeFixture("app/components/ModuleHealth.tsx", {react:require("react"),"react/jsx-runtime":require("react/jsx-runtime")});
     if (name === "../../src/config/sidebarMenuConfig") return loadThemeFixture("src/config/sidebarMenuConfig.ts", {"../../app/lib/sidebar-menu":sidebar});
     if (name === "../lib/sidebar-menu") return sidebar;

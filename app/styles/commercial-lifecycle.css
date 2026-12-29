@@ -1,0 +1,14 @@
+.life-workspace{display:grid;gap:12px;min-width:0;padding-top:14px;border-top:1px solid var(--surface-border);color:inherit}
+.life-head,.life-tenant>summary,.life-evidence>summary{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.life-head h3,.life-tenant-body h4{margin:0 0 6px}.life-head p,.life-workspace p{margin:0;line-height:1.5}
+.life-head>div{min-width:0}.life-kpis,.life-two{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr));gap:8px;min-width:0}
+.life-form{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,165px),1fr));gap:8px;align-items:end;min-width:0}
+.life-form label{display:grid;gap:5px;min-width:0;font-size:.875rem;font-weight:600}.life-form input:not([type=checkbox]),.life-form select{width:100%;min-width:0;min-height:44px;padding:8px;border:1px solid var(--surface-border);border-radius:var(--radius-card,.75rem);background:var(--bg-surface);color:var(--erp-text,var(--color-text-main));font:inherit}
+.life-form .life-switch{display:flex;align-items:center;gap:8px;min-height:44px}.life-form .life-meta{grid-column:1/-1}
+.life-tenant,.life-evidence,.life-history,.life-two section,.life-draft{padding:12px;border:1px solid var(--surface-border);border-radius:var(--radius-card,.75rem);min-width:0;overflow-wrap:anywhere;background:var(--bg-surface)}
+.life-tenant>summary,.life-evidence>summary,.life-history>summary{cursor:pointer;list-style-position:inside;min-height:44px}.life-tenant>summary span{min-width:0;display:grid;gap:3px}.life-tenant>summary small,.life-two small{display:block;font-size:.8rem}
+.life-tenant-body,.life-tenants,.life-evidence-list{display:grid;gap:8px;min-width:0}.life-tenant-body{padding-top:12px}
+.life-meta,.life-count{font-size:.8rem;color:inherit}.life-links{display:flex;gap:8px;flex-wrap:wrap;min-width:0}.life-links a{display:flex;align-items:center;min-height:44px;padding:8px;border:1px solid var(--surface-border);border-radius:var(--radius-card,.75rem);color:inherit;text-decoration:none;overflow-wrap:anywhere}
+.life-evidence[open]>summary,.life-history[open]>summary{margin-bottom:8px}.life-evidence>summary span{font-size:.8rem}.life-history p{font-size:.8rem;margin:6px 0}
+.life-workspace :is(a,button,input,select,summary):focus-visible{outline:2px solid var(--erp-primary,var(--color-primary));outline-offset:2px}
+@media(max-width:550px){.life-head,.life-tenant>summary,.life-evidence>summary{align-items:flex-start}.life-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.life-two,.life-form{grid-template-columns:minmax(0,1fr)}.life-tenant,.life-evidence,.life-history{padding:8px}.life-tenant>summary span{width:100%}}

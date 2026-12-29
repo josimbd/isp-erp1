@@ -1,6 +1,7 @@
 import { StudioTable } from "../components/StudioTable";
 import { UnifiedSearchBar } from "../components/UnifiedSearchBar";
-import {useEffect,useMemo,useState} from "react";
+import {useEffect,useMemo,useRef,useState} from "react";
+import {useStaffListRefresh} from "../components/use-staff-list-refresh";
 import {useUiLanguage} from "../lib/use-ui-language";
 import LegacyEmployeeImport from "../components/LegacyEmployeeImport";
 import StaffOnboardingForm from "../components/StaffOnboardingForm";
@@ -38,8 +39,25 @@ export default function HrmStaffDirectory(){
   }catch(e){setError(e instanceof Error?e.message:"Lifecycle change failed");}finally{setBusy(false);}
  }
 
- async function load(){try{const r=await fetch("/api/hrm/staff",{credentials:"same-origin",cache:"no-store"});const j=await r.json() as any;if(!r.ok||!j.success)throw Error(j.error||"Staff directory unavailable");setData(j);setError("");}catch(e){setError(e instanceof Error?e.message:"Unable to load staff");setData(null);}}
+ const pendingRead=useRef<Promise<void>|null>(null);
+ async function load(quiet=false){
+  while(pendingRead.current){if(quiet)return;try{await pendingRead.current;}catch{}}
+  const task=(async()=>{
+   try{
+    const r=await fetch("/api/hrm/staff",{credentials:"same-origin",cache:"no-store"});
+    if(r.status===401||r.status===403)setData(null);
+    const j=await r.json() as Data&{error?:string};
+    if(!r.ok||!j.success)throw Error(j.error||"Staff directory unavailable");
+    setData(j);if(!quiet)setError("");
+   }catch(error){if(quiet)throw error;setError(error instanceof Error?error.message:"Unable to load staff");setData(null);}
+  })();
+  pendingRead.current=task;
+  try{await task;}finally{if(pendingRead.current===task)pendingRead.current=null;}
+ }
  useEffect(()=>{void load();},[]);
+ useStaffListRefresh({revalidator:{state:"idle",revalidate:()=>load(true)},navigation:{state:"idle"},root:".j-content",revision:data,defaultInterval:120_000,
+  busy:!!(busy||edit||lifecycleStaff||selectedStaff||documentsStaff||securityStaff),guard:()=>!pendingRead.current});
+
  const filtered=useMemo(()=>(data?.staff||[]).filter(x=>[x.name,x.email,x.employee_code||"",x.phone||"",x.department||"",x.position_name||"",x.branches||""].join(" ").toLowerCase().includes(search.toLowerCase())),[data,search]);
  async function save(e:React.FormEvent<HTMLFormElement>){e.preventDefault();if(!edit)return;setBusy(true);setError("");setNotice("");
   try{const payload:Record<string,unknown>={staff_id:edit.id,name:edit.name,phone:edit.phone||"",department:edit.department||"operations",hire_date:(edit.hire_date||"").slice(0,10)};

@@ -1,3 +1,5 @@
+import {InventorySerialDemo} from "../components/InventorySerialDemo";
+import {InventoryMenuIcon} from "../components/InventoryMenuIcon";
 import {syncInventoryLocations,transferInventoryStock,assignInventoryDevice} from "../lib/inventory-stock-operations.server";
 import {InventoryLabelScanner} from "../components/InventoryLabelScanner";
 import {InventoryWorkspaceSettingsPanel} from "../components/InventoryWorkspaceSettingsPanel";
@@ -197,7 +199,7 @@ export async function action(args:ActionFunctionArgs){
    return data({productCreated:result.created},{headers:privateHeaders});
  }
  const expected=panel==="pos"?"sale":"purchase";
- const nonDocument=panel==="pos"&&["crm-lookup","subscriber-lookup","public-issue","public-revoke"].includes(String(intent));
+ const nonDocument=panel==="pos"&&["crm-lookup","subscriber-lookup","public-issue","public-revoke","sale-cash"].includes(String(intent));
  if(!nonDocument&&(intent!==null||form.get("kind")!==expected))throw new Response("Invalid inventory operation",{status:400,headers:privateHeaders});
  return workspaceResult(await postPos(args),panel,request);
 }
@@ -279,11 +281,13 @@ export default function JosInventory() {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
   return <main className="mx-auto max-w-7xl space-y-6 p-4 sm:p-6">
-    <header><h1 className="text-2xl font-bold">{t("Inventory & POS")}</h1></header>
-    <nav aria-label={t("Inventory sections")} className="flex flex-wrap gap-2 print:hidden">
+    <header><p className="mb-2 text-sm opacity-75">{t("Inventory & POS")} / {t(inventoryPanels.find(entry=>entry.id===panel)?.label??"Inventory & POS")}</p>
+      <h1 className="text-2xl font-bold">{t(panel==="stock"?"Inventory & POS":inventoryPanels.find(entry=>entry.id===panel)?.label??"Inventory & POS")}</h1>
+    </header>
+    <nav aria-label={t("Inventory sections")} className="flex gap-2 overflow-x-auto border-b print:hidden sm:gap-3">
       {inventoryPanels.filter(({id})=>id==="settings"?canSettings:policy.flags.inventory&&
         (id==="pos"?canSell&&policy.flags.pos:id==="catalog"?canSetup:id==="vendors"?canVendors:true)).map(({id,label})=>
-       <Link key={id} to={panelUrl(id)} aria-current={panel===id?"page":undefined} className="rounded-lg border px-3 py-2 aria-[current=page]:font-bold">{t(label)}</Link>)}
+       <Link key={id} to={panelUrl(id)} aria-current={panel===id?"page":undefined} className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap border-b-2 border-transparent px-2 py-3 text-sm aria-[current=page]:border-[var(--erp-primary,#2563eb)] aria-[current=page]:font-semibold aria-[current=page]:text-[color:var(--erp-primary,#2563eb)]"><InventoryMenuIcon panel={id}/>{t(label)}</Link>)}
     </nav>
     {panel==="settings"&&canSettings&&"revision" in policy&&<>
       {policy.flags.inventory&&<section className="support-workspace" data-section-key="inventory-location-sync">
@@ -316,8 +320,8 @@ export default function JosInventory() {
            <button name="intent" value={op.kind}>{t(op.title)}</button>
           </Form>)}
        </section>}
-      {manualRef&&pos&&pos.branches.length>0&&<section className="rounded-xl border p-4 expired-editor">
-        <h2 className="font-bold">{t("Create a product")}</h2>
+      {manualRef&&pos&&pos.branches.length>0&&<details className="rounded-xl border p-4 expired-editor print:hidden" open={feedback&&"productCreated" in feedback?true:undefined}>
+        <summary className="cursor-pointer font-bold">{t("Create a product")}</summary>
         {feedback&&"productCreated" in feedback&&<p role="status">{t(feedback.productCreated?"Product created. Use Stock purchase to add units and serials.":"This submission is already recorded.")}</p>}
         <Form method="post" action={panelUrl("stock")} className="expired-grid">
           <input type="hidden" name="ref" value={manualRef}/>
@@ -330,16 +334,19 @@ export default function JosInventory() {
           <label>{t("Selling price")}<input name="selling" type="number" min="0" step=".01" required/></label>
           <button name="intent" value="create-manual-product">{t("Create product")}</button>
         </Form>
-      </section>}
+      </details>}
       {stockVendorLinksUnavailable&&<p role="status">{t("Saved vendor linking is unavailable. You can still enter a supplier manually; that purchase will not appear in the vendor ledger.")}</p>}
-      {pos&&!pos.selected&&stockVendors&&<Form method="get" action={workspace} className="expired-grid print:hidden">
+      {pos&&!pos.selected&&stockVendors&&<details className="rounded-xl border p-3 print:hidden" open={stockVendorSearch?true:undefined}>
+        <summary className="cursor-pointer font-semibold">{t("Filter active vendors before starting the purchase")}</summary>
+        <Form method="get" action={workspace} className="expired-grid">
         <input type="hidden" name="tab" value="stock"/>
         <label>{t("Filter active vendors before starting the purchase")}<input name="vendor_q" type="search" maxLength={140} defaultValue={stockVendorSearch}/></label>
         <button>{t("Find vendors")}</button>
         {stockVendorSearch&&<Link to={panelUrl("stock")}>{t("Clear vendor filter")}</Link>}
-      </Form>}
+      </Form></details>}
       {pos&&<InventoryPosView key="purchase" d={pos} result={posFeedback} workspacePolicy={policy} mode="purchase" vendors={stockVendors}
         workspace={panelUrl("stock")+(stockVendorSearch?"&vendor_q="+encodeURIComponent(stockVendorSearch):"")}/>}
+      {canSell&&policy.flags.serialTracking&&<InventorySerialDemo/>}
     </>}
     {(panel==="overview"||panel==="stock")&&<>
     <section className="rounded-xl border bg-white p-4">

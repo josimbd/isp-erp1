@@ -1,3 +1,4 @@
+import {recurringDiscountReady} from "../lib/billing-discount";
 import {studioWritesFor} from "../lib/ui-fields.server";
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 import { getInvoices } from "../lib/db";
@@ -122,6 +123,8 @@ export async function action({ context, request }: ActionFunctionArgs) {
     amount, package_id: packageId, due_date: dueDate || null, billing_period: billingPeriod, notifications_requested: notify
   });
   let result: D1Result;
+  const withDiscount=billingPeriod!==null&&await recurringDiscountReady(env.DB);
+  let billedAmount=amount;
   try {
     const statements = await env.DB.batch([
       env.DB.prepare(`
@@ -135,12 +138,12 @@ export async function action({ context, request }: ActionFunctionArgs) {
             EXISTS(SELECT 1 FROM staff WHERE id=? AND role IN ('admin','super_admin')) OR selected.is_active=1 AND selected_router.is_active=1 AND EXISTS(
               SELECT 1 FROM staff_branch_scopes target_scope WHERE target_scope.staff_id=? AND target_scope.branch_id=selected_router.branch_id
                 AND (target_scope.pop_id IS NULL OR target_scope.pop_id=selected_router.pop_id))))` : ""}
-      `).bind(invoiceNumber, packageId, amount, dueDate || null, notes || null, billingPeriod, customerId, ...scopeArgs, ...createGuard.values, ...(billingPeriod ? [billingPeriod] : []), ...(packageId ? [packageId, session.staffId, session.staffId] : [])),
+      `.replace("notes, billing_period)",withDiscount?"notes, billing_period, permanent_discount_pending)":"notes, billing_period)").replace("SELECT ?, c.id, ?, ?, 'unpaid', ?, ?, ?",withDiscount?"SELECT ?, c.id, ?, ?, 'unpaid', ?, ?, ?, 1":"SELECT ?, c.id, ?, ?, 'unpaid', ?, ?, ?")).bind(invoiceNumber, packageId, amount, dueDate || null, notes || null, billingPeriod, customerId, ...scopeArgs, ...createGuard.values, ...(billingPeriod ? [billingPeriod] : []), ...(packageId ? [packageId, session.staffId, session.staffId] : [])),
       ...studioWrites,
       ...fieldWrites(env.DB,"billing",session.staffId,extra),
       env.DB.prepare(`
         INSERT INTO erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,after_json)
-        SELECT ?, 'invoice.manual.create', 'billing', 'invoice', CAST(i.id AS TEXT), ?
+        SELECT ?, 'invoice.manual.create', 'billing', 'invoice', CAST(i.id AS TEXT), json_set(?, '$.amount', i.amount)
         FROM invoices i WHERE i.invoice_number=?
       `).bind(session.staffId, auditDetails, invoiceNumber)
     ]);
@@ -177,8 +180,9 @@ export async function action({ context, request }: ActionFunctionArgs) {
     invoice_number: invoiceNumber, billing_period: billingPeriod, invoice_url: invoiceUrl, invoice_link_ready: !!invoiceUrl,
     notifications_requested: false, sms_sent: false, email_sent: false, email_status: "not_requested", meta: result.meta
   }, { status: 201, headers: { "Cache-Control": "no-store" } });
+  try{const persisted=await env.DB.prepare("SELECT amount FROM invoices WHERE id=? AND customer_id=?").bind(invoiceId,customerId).first<{amount:number}>();if(!persisted)throw Error("Invoice unavailable");billedAmount=Number(persisted.amount);}catch{invoiceUrl=null;}
   const smsMessage = invoiceUrl
-    ? `JupiterBD: Invoice ${invoiceNumber} for BDT ${amount.toFixed(2)} is generated. Due: ${dueDate || "Please check invoice"}. View/download: ${invoiceUrl}`
+    ? `JupiterBD: Invoice ${invoiceNumber} for BDT ${billedAmount.toFixed(2)} is generated. Due: ${dueDate || "Please check invoice"}. View/download: ${invoiceUrl}`
     : "";
   // Invoice creation has already committed. Notification/provider failures must
   // not turn the successful creation into a 500 (and prompt duplicate retries).
@@ -204,7 +208,7 @@ export async function action({ context, request }: ActionFunctionArgs) {
   if (customer.email && invoiceUrl) {
     try {
       emailResult = await sendInvoiceEmail(env as Env & { RESEND_API_KEY?: string; INVOICE_FROM_EMAIL?: string; INVOICE_FROM_NAME?: string }, {
-        to: customer.email, customerName: customer.name, invoiceNumber, amount,
+        to: customer.email, customerName: customer.name, invoiceNumber, amount:billedAmount,
         dueDate: dueDate || null, invoiceUrl
       });
     } catch { emailResult = {success:false,error:"Email delivery unavailable"}; }

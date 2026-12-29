@@ -313,7 +313,7 @@ export function ErpAppearance({ saved, mode, path, canEdit, onAppliedChange, t }
 
 export function AppearanceModeToggle({mode,t}: Pick<Props,"mode"|"t">) {
   return (
-      <div className="erp-theme-tools" data-appearance-editor="">
+      <div className="erp-theme-tools" data-appearance-editor="" data-menu-key="appearance-mode">
         <button
           type="button"
           aria-label={t(
@@ -324,7 +324,12 @@ export function AppearanceModeToggle({mode,t}: Pick<Props,"mode"|"t">) {
           )}
           onClick={() => changeMode(mode === "dark" ? "light" : "dark")}
         >
-          {mode === "dark" ? "☀" : "☾"}
+          <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            {mode === "dark" ? <>
+              <circle cx="12" cy="12" r="4"/>
+              <path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/>
+            </> : <path d="M21 13A9 9 0 0 1 11 3a9 9 0 1 0 10 10Z"/>}
+          </svg>
         </button>
 
       </div>

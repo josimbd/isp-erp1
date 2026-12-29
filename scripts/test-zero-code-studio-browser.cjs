@@ -20,6 +20,10 @@ for (const ext of [".ts", ".tsx"])
       }).outputText,
       p,
     );
+// Node loads only the server side of the TSX. Supply the real CSS to
+// the browser page below, without evaluating styles as CommonJS.
+require.extensions[".css"] = () => {};
+const css=fs.readFileSync(path.join(root,"app/styles/studio-shell.css"),"utf8");
 const { chromium } = require("playwright"),
   route = require(path.join(root, "app/routes/settings.nocode-studio.tsx"));
 const token = require("node:crypto").randomBytes(32).toString("hex");
@@ -32,7 +36,7 @@ async function run() {
       contents: `
 import React from 'react';import{createRoot}from'react-dom/client';import{createBrowserRouter,RouterProvider}from'react-router';
 import Studio from './app/routes/settings.nocode-studio';import {UiLanguageContext} from './app/lib/ui-language-context';
-const router=createBrowserRouter([{id:'root',path:'*',loader:async({request})=>{const r=await fetch('/data'+new URL(request.url).search);if(!r.ok)throw r;return r.json()},action:async({request})=>{const r=await fetch('/data'+new URL(request.url).search,{method:'POST',body:await request.formData()});const data=await r.json();return data},Component:Studio}]);
+const router=createBrowserRouter([{id:'root',path:'*',loader:async({request})=>{const r=await fetch('/data'+new URL(request.url).search);if(!r.ok)throw r;return {...await r.json(),platformOwner:true,canManageTeam:true,sessionPermissions:["*"]}},action:async({request})=>{const r=await fetch('/data'+new URL(request.url).search,{method:'POST',body:await request.formData()});const data=await r.json();return data},Component:Studio}]);
 createRoot(document.querySelector('#root')).render(<UiLanguageContext.Provider value="en"><RouterProvider router={router}/></UiLanguageContext.Provider>);`,
       loader: "tsx",
       resolveDir: root,
@@ -40,6 +44,7 @@ createRoot(document.querySelector('#root')).render(<UiLanguageContext.Provider v
     jsx: "automatic",
     write: false,
     bundle: true,
+    loader: {".css":"empty"},
     platform: "browser",
     logLevel: "silent",
     plugins: [
@@ -86,7 +91,7 @@ createRoot(document.querySelector('#root')).render(<UiLanguageContext.Provider v
         await db.batch(sql.slice(i, i + 12));
     }
     await db.exec(
-      "CREATE TABLE staff(id INTEGER PRIMARY KEY,name TEXT,email TEXT,role TEXT,is_active INTEGER);\nCREATE TABLE hrm_staff_account_controls(staff_id INTEGER,login_enabled INTEGER,revoked_after_ms INTEGER);\nCREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT);\nINSERT INTO staff VALUES(7,'Studio admin','admin@example.invalid','admin',1);",
+      "CREATE TABLE enterprise_staff_scopes(staff_id INTEGER);\nCREATE TABLE staff_branch_scopes(staff_id INTEGER);\nCREATE TABLE staff_direct_pop_scopes(staff_id INTEGER);\nCREATE TABLE staff(id INTEGER PRIMARY KEY,name TEXT,email TEXT,role TEXT,is_active INTEGER);\nCREATE TABLE hrm_staff_account_controls(staff_id INTEGER,login_enabled INTEGER,revoked_after_ms INTEGER);\nCREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT);\nINSERT INTO staff VALUES(7,'Studio admin','admin@example.invalid','admin',1);",
     );
     await cache.put(
       "auth:session:" + token,
@@ -117,6 +122,10 @@ createRoot(document.querySelector('#root')).render(<UiLanguageContext.Provider v
       }),
       (r) => r.status === 403,
     );
+    const signed=()=>mkReq(url,{Cookie:"jupiter_session="+token});
+    await assert.rejects(route.loader({request:signed(),context:ctx}),(e)=>e.status===403);
+    await db.exec("INSERT INTO staff VALUES(8,'Owner fixture','owner@example.invalid','super_admin',1);");
+    await cache.put("auth:session:"+token,JSON.stringify({staffId:8,createdAt:Date.now(),lastActivityAt:Date.now()}));
     server = http.createServer(async (req, res) => {
       try {
         const base = "http://" + req.headers.host;
@@ -149,7 +158,7 @@ createRoot(document.querySelector('#root')).render(<UiLanguageContext.Provider v
         } else {
           res.writeHead(200, { "Content-Type": "text/html" });
           res.end(
-            '<meta name="viewport" content="width=device-width,initial-scale=1"><style>body{font:16px Arial;margin:8px;--bg-surface:white;--surface-border:#ddd;--color-text-main:#222;--radius-card:12px}</style><div id="root"></div><script src="/app.js"></script>',
+            '<meta name="viewport" content="width=device-width,initial-scale=1"><style>body{font:16px Arial;margin:8px;--bg-surface:white;--surface-border:#ddd;--color-text-main:#222;--radius-card:12px}'+css+'</style><div id="root"></div><script src="/app.js"></script>',
           );
         }
       } catch (e) {
@@ -204,13 +213,17 @@ createRoot(document.querySelector('#root')).render(<UiLanguageContext.Provider v
         })
         .isVisible(),
     );
-    const tabs = page.locator(".master-studio > nav");
+    const tabs=page.locator(".studio-shell");
+    const menu=page.locator("nav.pg-master");
+    assert.deepEqual(await menu.getByRole("link").allTextContents(),["Brand & Colors","Menus & Sidebar","Dashboard Cards","Form & Table Builder","3-Tier Permissions"]);
+    assert.equal(await menu.locator("a").first().getAttribute("href"),"/settings/customizer");
+    assert.equal(await menu.locator("a").last().getAttribute("href"),"/team-access");
     for (const [label, key] of [
-      ["Menus", "menu"],
-      ["Dashboard cards", "card"],
-      ["Custom fields", "field"],
-      ["Theme", "theme"],
-      ["UI dictionary", "text"],
+      ["Menus & Sidebar", "menu"],
+      ["Dashboard Cards", "card"],
+      ["Form & Table Builder", "field"],
+      ["Display colors", "theme"],
+      ["Edit wording", "text"],
     ]) {
       await tabs.getByRole("link", { name: label, exact: true }).click();
       await page.waitForFunction(
@@ -225,20 +238,20 @@ createRoot(document.querySelector('#root')).render(<UiLanguageContext.Provider v
       );
     }
     await tabs
-      .getByRole("link", { name: "Custom fields", exact: true })
+      .getByRole("link", { name: "Form & Table Builder", exact: true })
       .click();
     const add = page.locator(".studio-add").first();
-    await add.locator("summary").click();
-    await add.getByLabel("English", { exact: true }).fill("Road number");
-    await add.getByLabel("Bengali", { exact: true }).fill("সড়ক নম্বর");
+    await add.locator(":scope > summary").filter({hasText: "Add New Field"}).click();
+    await add.getByLabel("Field name · English", { exact: true }).fill("Road number");
+    await add.getByLabel("Field name · Bengali", { exact: true }).fill("সড়ক নম্বর");
     await add.getByRole("button", { name: "Review changes" }).click();
-    await add.getByRole("button", { name: "Save", exact: true }).click();
+    await add.getByRole("button", { name: "Save Changes", exact: true }).click();
     await page
       .locator(".studio-item summary")
       .filter({ hasText: "Road number" })
       .waitFor();
     await tabs
-      .getByRole("link", { name: "Page-by-Page Inspector", exact: true })
+      .getByRole("link", { name: "Edit by page", exact: true })
       .click();
     await page.getByLabel("Select a page").selectOption("/customers/new");
     await page

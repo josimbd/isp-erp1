@@ -167,6 +167,9 @@ async function submit(f, input, origin="https://example.invalid"){
   f.sqlite.exec("UPDATE role_permissions SET allowed=0 WHERE permission_id=5");
   assert.equal(await submit(f,input),403);
   f.sqlite.exec("UPDATE staff SET role='admin' WHERE id=3; UPDATE finance_accounts SET branch_id=NULL,pop_id=NULL; UPDATE finance_ledger_entries SET branch_id=NULL,pop_id=NULL");
+  // Changing a title does not grant global access while a POP assignment remains.
+  assert.equal(await submit(f,input),403);
+  f.sqlite.exec("DELETE FROM staff_branch_scopes WHERE staff_id=3; DELETE FROM enterprise_staff_scopes WHERE staff_id=3");
   const adminOptions=await receiptCancellationOptions(f.env,{...role,role:"admin",permissions:["*"]},1,null,null,[shown]);
   assert.equal(await submit(f,{...input,expected_snapshot:adminOptions[11]}),200);
 }

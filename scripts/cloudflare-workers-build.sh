@@ -103,6 +103,8 @@ node scripts/test-nms-ingest-body.mjs
 python3 scripts/test-nms-runtime-schema.py
 python3 scripts/test-mobile-unified-login.py
 node scripts/test-tenant-business-boundaries.mjs
+node scripts/test-ai-constitution.mjs
+node scripts/test-source-privacy.mjs
 node scripts/test-native-staff-passkey.mjs
 # Commercial CRM uses the existing isolated control-plane schema and Worker.
 node --check apps/control-plane/worker.mjs
@@ -240,6 +242,7 @@ FONTCONFIG_EOF
   echo "Running mandatory Chromium visual regression with user-space libraries"
   node scripts/test-olt-switch-browser.cjs
   node scripts/test-client-roster-browser.cjs
+  node scripts/test-global-date-picker-browser.cjs
   node scripts/test-brand-shell-browser.cjs
 )
 npm run build

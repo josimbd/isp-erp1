@@ -332,3 +332,138 @@ own CEF spool, commits each complete record to the same SQLite replay
 queue, then advances its local checkpoint. Source routing to the syslog
 listener is managed by the network. Session-page transactions use a separate
 path.
+
+### Portable log agent: standalone mode (candidate, not a production installation)
+
+The existing portable log agent has two mutually exclusive modes. The default
+`LOG_MODE=erp` continues its authenticated outbound HTTPS heartbeat/configuration
+protocol; there is no new inbound ERP administration port. Router-to-receiver
+syslog still needs an authorized LAN, private VPN, or explicitly secured network
+path. Standalone mode does not call ERP or upload existing raw history.
+
+Download the code-only archive from the authenticated ERP Log Agent Downloads
+page and compare its SHA-256 with the value displayed there **before** extraction
+or elevating privileges. The private host configuration and entitlement are
+separate and must not be placed in the archive. Do not copy a token into a shell
+command or URL. Use the existing dedicated service account and provisioned
+environment file. New installs default to `LOG_PRESERVE_UNVERIFIED=1`.
+The macOS installer requires an explicitly provisioned non-root service account
+and private environment-file path; Linux/Windows/macOS service installation and
+reboot acceptance require dedicated test hosts.
+
+Standalone requires `LOG_MODE=standalone`, `LOG_LICENSE_PUBLIC_KEY_FILE`,
+`LOG_LICENSE_FILE`, `LOG_BIND_IP`, `LOG_SYSLOG_PORT`,
+`LOG_MAX_STORAGE_GB`, and `LOG_ALLOWED_SOURCE_IPS`. The offline license envelope
+contains base64url payload and Ed25519 signature. The separately provisioned
+trusted public key is **not** a self-service issuer: only the established
+commercial licensing authority may issue an entitlement. Actual entitlement
+issuance/provisioning remains outside this candidate. The local agent only
+verifies the signature, product identifier, expiry, and not-before claims.
+
+For the local operator panel, explicitly set `LOG_PANEL_BIND`,
+`LOG_PANEL_PORT`, and `LOG_PANEL_AUTH_FILE`. The latter is a private JSON file
+with a random 16-byte hex salt and a 32-byte hex scrypt verifier of a strong
+operator-provisioned password. Never store the password in that file. Non-loopback
+panel access requires trusted TLS via `LOG_PANEL_TLS_CERT`,
+`LOG_PANEL_TLS_KEY`. No automatic public exposure is supported. Local panel
+sessions expire, require CSRF tokens for controls, and lock after repeated
+failed login attempts. Only Start, Stop and Restart of the receiver are exposed;
+not shell commands or arbitrary service control.
+
+`LOG_DATA_DIR` retains the explicitly configured data location. When no location
+is supplied, `LOG_AUTO_DISK=1` selects the largest eligible fixed writable local
+volume when classification is available; unknown/removable/network volumes and
+linked paths are not implicitly adopted. Pre-provision a writable approved
+mount for the service account; an inaccessible disk will not be elevated or
+formatted. The new preservation mode enforces no more than 90% capacity with
+headroom and pauses with a critical alert rather than prune unverified evidence.
+Legacy installations with explicitly preserved configuration retain their
+previous policy; switching to the new guarded policy must be a reviewed adoption.
+Archive-confirmed FIFO deletion is not implemented yet; until an independently
+verified receipt protocol is available, no new mode automatically deletes
+evidence. No existing log directory is moved.
+
+The authenticated local dashboard adds, edits, disables and removes authorized router source profiles atomically with revision-fenced saves, and shows receiver state, disk
+capacity and dropped record count. `LOG_EXPECTED_ROUTER_INTERVAL_SECONDS` is
+optional and must reflect the router's expected syslog interval; absent data is
+not proof of a disconnected router. Local raw search is a bounded literal match
+and all results are labelled raw syslog, not verified subscriber attribution.
+CSV is formula-safe; browser Print / Save PDF is a local convenience only.
+Canonical NAT/PPPoE attribution remains on the existing audited ERP path.
+
+Optional `LOG_ALERT_PROFILES_FILE` is privately provisioned JSON. Explicitly enabled generic HTTPS webhook profiles (id, kind=webhook, enabled=true, endpoint URL and optional authorization/x-api-key headers) are accepted. A named sms/email/telegram/discord/slack/whatsapp channel requires transport=json-relay and an opaque relay_profile identifier for an existing owner-managed relay that implements the documented JSON contract. No direct unverified vendor API is attempted. OFF profiles produce no request or failures. The adapter sends
+event class and timestamp only, never router IP, raw records or credentials.
+HTTP acceptance is not a delivered-notification receipt. Ambiguous outcomes are
+not automatically retried. Direct provider sends, PWA push, remote forensic jobs, archive offload verification and live provider acceptance remain pending; do not enable unverified providers or advertise those
+capabilities as working. No frozen RouterOS source is changed.
+
+Optional outbound host control (ERP mode only): provision a distinct host
+identity through existing passkey-approved Collector Hosts enrollment, and set
+`LOG_HOST_MANAGEMENT_ENABLED=1` plus `LOG_HOST_CREDENTIALS_FILE`, a private JSON
+file containing only the pre-enrolled node UUID and permanent token. It must
+not reuse the log pairing token or the credentials of another running agent.
+No new enrollment authority or arbitrary command route is introduced. The
+adapter offers only typed collector receiver Start/Stop/Restart, keeps a
+durable claim/receipt and stopped intent, rejects unsupported target actions,
+and never returns raw log evidence in the immutable host action result. Lost
+ACKs are retried exactly; an interrupted transition is not re-executed and
+is reported as unknown. Firmware, router configuration, systemd, Docker and
+other host actions remain on the existing separately authorized agents. The
+optional host-management credential is not used at all in standalone mode.
+Remote search needs an approved secure isolated result protocol; the existing
+host audit result is deliberately not repurposed for sensitive log content.
+
+#### Portable remote search, read-only telemetry, and archive admission
+
+New ERP chunks written while remote search or verified offload is enabled
+carry a private ownership marker bound to the ERP origin, collector ID,
+size and content digest. A collector reassigned to another installation
+must use a separate data directory. Older or unmarked evidence stays local.
+The agent skips such files during remote searches and verified offload.
+Keep the original directory and its markers together when backing it up.
+
+Remote raw search is optional on an enrolled ERP portable agent
+(`LOG_REMOTE_FORENSICS_ENABLED=1`); standalone archives are never silently
+uploaded or searched. The existing authenticated BTRC page has a separate
+remote raw search panel. Only an admin in the verified isolated owner
+installation can enqueue a bounded 24-hour query for an online collector.
+The existing log pairing token authenticates a distinct outbound poll and
+lease; the result is encrypted in its own temporary additive queue table,
+bound to the exact tenant, node credential digest, requesting staff, job and
+purpose. A replacement token cannot claim or retrieve an old job. Jobs and
+results expire after ten minutes. There is no raw evidence in host action ACKs
+or audit payloads; canonical attribution remains separately labelled. Download
+PDF or CSV only as the original requester. PDF escapes non-ASCII/control
+characters as code points and rejects oversized exports rather than silently
+truncating; CSV retains original field text with formula safety. A failed or
+expired agent claim is not automatically re-executed. No production migration
+has been applied by the development task.
+
+Optional `LOG_READONLY_TELEMETRY_CONFIG` points to a privately provisioned
+configuration JSON with explicit authorized_sources, private_networks,
+the existing Oracle API probe's validated api configuration, and SNMP
+task profiles for the existing fixed scalar inspector. Python 3 and its
+existing platform transports must be available. The same approved helper
+sources are included in the downloadable package; no RouterOS script or
+protocol implementation is replaced. API/API-SSL measurement uses fixed
+read-only commands, pinned identity, and trusted TLS when required; SNMP
+uses only the existing private scoped GETs. Unsupported/failed probes are
+reported unavailable, not invented as online. The local panel receives bounded
+observations; it does not write raw telemetry or credentials to ERP. Existing
+ERP network collectors remain authoritative for ERP dashboards. Never use
+production polling as a development test; actual device/platform acceptance
+still requires authorized hardware and a maintenance plan.
+
+For ERP-connected safe-retention mode, `LOG_ARCHIVE_OFFLOAD_ENABLED=1`
+permits marked new owned compressed chunks to enter the existing independently
+provisioned Storage Manager encrypted non-expiring backup outbox. An enabled backup
+rule and provider, fresh quota admission, exact source digest and every
+fragment's verified readback are required. Queue insertion alone never permits
+pruning. `LOG_ARCHIVE_PRUNE_ENABLED=1` additionally permits removal of the
+oldest marked unchanged owned chunk only under actual disk/quota pressure,
+after a fresh full fragment restore/readback and source digest verification against the currently enabled non-expiring destination. Existing
+unmarked chunks, other paths, symlinks and protected BTRC source data are
+never automatically adopted or deleted. Standalone without ERP cannot offload
+via this bridge; it pauses under pressure. Storage providers must be
+configured and admitted separately; real provider restore/recovery proof
+and native installation tests remain release requirements.

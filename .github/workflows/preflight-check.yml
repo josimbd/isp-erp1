@@ -1,9 +1,19 @@
 name: ERP Preflight
 on:
+  # A review branch is qualified by its pull_request merge revision, not by
+  # a second full run of the feature-branch push. Branches without a PR may
+  # use local preflight or an explicit workflow_dispatch; neither is a release.
   push:
+    branches: [main]
   pull_request:
   merge_group:
   workflow_dispatch:
+
+# Only obsolete revisions of the same PR may be cancelled. Main, merge groups
+# and explicit manual qualification each keep a unique group; no result reuse.
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('erp-preflight-pr-{0}', github.event.pull_request.number) || format('erp-preflight-run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -37,6 +47,8 @@ jobs:
         with:
           node-version: '22'
           package-manager-cache: false
+      - name: Privacy scan before dependencies
+        run: node scripts/source-privacy-scan.mjs
       - name: Locked analysis dependencies
         run: npm ci --ignore-scripts --include=dev --include=optional --no-audit --no-fund
       - name: Fast preflight before path selection

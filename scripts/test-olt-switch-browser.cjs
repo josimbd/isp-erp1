@@ -12,7 +12,12 @@ const state={showVendorProfiles:true,canConfigureOracle:true,devices:[d,src,unas
 function binary(){
  const cache=process.env.PLAYWRIGHT_BROWSERS_PATH||path.join(os.homedir(),".cache","ms-playwright");
  const shells=fs.existsSync(cache)?fs.readdirSync(cache).filter(p=>p.startsWith("chromium_headless_shell-")).flatMap(p=>["chrome-headless-shell-linux64/chrome-headless-shell","chrome-linux/headless_shell","chrome-headless-shell-win64/chrome-headless-shell.exe"].map(n=>path.join(cache,p,n))):[];
- return [process.env.BROWSER_BIN,...shells,"/usr/bin/chromium","C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe","C:/Program Files/Google/Chrome/Application/chrome.exe"].find(p=>p&&fs.existsSync(p));
+ // CI installs a pinned Playwright browser and headless shell together. The
+ // earlier full-browser executable override bypassed the headless shell used
+ // by the other passing fixtures. Prefer the installed shell in CI only;
+ // preserve an explicit executable choice for local diagnostic runs.
+ const candidates=process.env.GITHUB_ACTIONS==="true"&&process.env.PLAYWRIGHT_BROWSERS_PATH?[...shells,process.env.BROWSER_BIN]:[process.env.BROWSER_BIN,...shells];
+ return [...candidates,"/usr/bin/chromium","C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe","C:/Program Files/Google/Chrome/Application/chrome.exe"].find(p=>p&&fs.existsSync(p));
 }
 (async()=>{
  const fixture=`
@@ -62,11 +67,16 @@ function binary(){
  }
  res.setHeader("content-type","text/html");res.end('<!doctype html><meta charset="utf-8"><style>'+fs.readFileSync("app/routes/network-olt-switch.css","utf8")+fs.readFileSync("app/components/mikrotik-workspace.css","utf8")+'</style><div id="root"></div><script>window.fixture='+JSON.stringify(state)+'</script><script src="/app.js"></script>')});
  await new Promise(r=>server.listen(0,"127.0.0.1",r));
- const profile=fs.mkdtempSync(path.join(os.tmpdir(),"olt-switch-test-")),bin=binary();assert.ok(bin,"Chromium required");
- const proc=spawn(bin,["--headless=new","--no-sandbox","--disable-gpu","--disable-extensions","--disable-background-networking","--remote-debugging-pipe","--user-data-dir="+profile,"about:blank"],{stdio:["ignore","ignore","ignore","pipe","pipe"],windowsHide:true});
- const pending=new Map();let n=0,session,buffer="";
- proc.stdio[4].on("data",chunk=>{buffer+=chunk.toString();let i;while((i=buffer.indexOf("\0"))!==-1){const msg=JSON.parse(buffer.slice(0,i));buffer=buffer.slice(i+1);pending.get(msg.id)?.(msg)}});
- function call(method,params={}){return new Promise((resolve,reject)=>{const id=++n;const timer=setTimeout(()=>{pending.delete(id);reject(Error(method+" timed out"))},20000);pending.set(id,m=>{clearTimeout(timer);pending.delete(id);m.error?reject(Error(m.error.message)):resolve(m.result)});proc.stdio[3].write(JSON.stringify({id,method,params,sessionId:session})+"\0")})}
+ const bin=binary();if(!bin){server.closeAllConnections();server.close();throw Error("Chromium required")}
+ const profile=fs.mkdtempSync(path.join(os.tmpdir(),"olt-switch-test-"));console.log("OLT fixture browser:",path.basename(bin));
+ const proc=spawn(bin,["--headless=new","--no-sandbox","--disable-gpu","--disable-dev-shm-usage","--disable-extensions","--disable-background-networking","--remote-debugging-pipe","--user-data-dir="+profile,"about:blank"],{stdio:["ignore","ignore","pipe","pipe","pipe"],windowsHide:true});
+ const pending=new Map();let n=0,session,buffer="",stderr="",transportError=null;
+ proc.stderr.on("data",chunk=>{stderr=(stderr+chunk.toString()).slice(-4096)});
+ function broken(error){if(!transportError){transportError=Error("Chromium CDP transport ended: "+error.message);for(const done of pending.values())done(null,transportError)}}
+ proc.on("error",broken);proc.on("exit",(code,signal)=>broken(Error("exit "+code+" / "+signal)));
+ for(const fd of [3,4])proc.stdio[fd].on("error",broken);
+ proc.stdio[4].on("data",chunk=>{buffer+=chunk.toString();let i;while((i=buffer.indexOf("\0"))!==-1){let msg;try{msg=JSON.parse(buffer.slice(0,i))}catch(error){broken(error);return}buffer=buffer.slice(i+1);pending.get(msg.id)?.(msg)}});
+ function call(method,params={}){return new Promise((resolve,reject)=>{if(transportError)return reject(transportError);const id=++n;const timer=setTimeout(()=>{pending.delete(id);reject(Error(method+" timed out"))},20000);pending.set(id,(m,e)=>{clearTimeout(timer);pending.delete(id);e?reject(e):m.error?reject(Error(m.error.message)):resolve(m.result)});proc.stdio[3].write(JSON.stringify({id,method,params,sessionId:session})+"\0",error=>{if(error)broken(error)})})}
  try{
  const {targetId}=await call("Target.createTarget",{url:"about:blank"});session=(await call("Target.attachToTarget",{targetId,flatten:true})).sessionId;
  for(const lang of ["en","bn"]){
@@ -142,7 +152,7 @@ function binary(){
      await wait(()=>modes().filter(i=>i.checked).length===1,"Agent mode did not enable");
      const f=document.querySelector("form");
      for(const [k,v] of Object.entries({name:"Preview "+family,interval:"60",retries:"1"}))f.elements[k].value=v;
-     f.requestSubmit();await wait(()=>document.querySelector("h2")?.textContent.startsWith("Edit")&&monitoring().length===4,"Edit did not reopen");
+     const saveButton=()=>Array.from(f.querySelectorAll("footer button")).find(b=>b.textContent.trim()==="Save Device");await wait(()=>saveButton()&&!saveButton().disabled,"Save Device did not become ready");saveButton().click();await wait(()=>document.querySelector("h2")?.textContent.startsWith("Edit")&&monitoring().length===4,"Edit did not reopen");
      if(modes().length!==6||monitoring().map(i=>Number(i.checked)).join("")!=="0101"||modes().filter(i=>i.checked).length!==1)throw Error("Saved device choices lost: "+JSON.stringify([family,monitoring().map(i=>i.checked),modes().map(i=>i.checked),f.elements.name.value]));
    }.toString()+")("+JSON.stringify(family)+")";
    const result=await call("Runtime.evaluate",{expression,returnByValue:true,awaitPromise:true});if(result.exceptionDetails)throw Error(result.exceptionDetails.exception?.description||result.exceptionDetails.text);
@@ -152,5 +162,6 @@ function binary(){
    }
  }
  console.log("PASS Chromium EN/BN inspector, missing enrollment, Oracle start/stop, switch and OLT add/edit round trips with six modes and four saved monitoring settings.");
- }finally{if(proc.exitCode===null&&proc.signalCode===null){const done=new Promise(r=>proc.once("exit",r)),force=setTimeout(()=>proc.kill(),4000);try{await call("Browser.close",{}).catch(()=>{});await done}finally{clearTimeout(force)}}server.closeAllConnections();server.close();fs.rmSync(profile,{recursive:true,force:true,maxRetries:12,retryDelay:150})}
+ }catch(error){if(stderr)console.error("Chromium diagnostic tail:\n"+stderr);throw error}
+ finally{if(proc.pid&&proc.exitCode===null&&proc.signalCode===null){const done=new Promise(r=>proc.once("exit",r)),force=setTimeout(()=>proc.kill("SIGKILL"),4000);try{await call("Browser.close",{}).catch(()=>{});await done}finally{clearTimeout(force)}}server.closeAllConnections();server.close();fs.rmSync(profile,{recursive:true,force:true,maxRetries:12,retryDelay:150})}
 })().catch(e=>{console.error(e);process.exitCode=1});

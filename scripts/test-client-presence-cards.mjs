@@ -60,7 +60,7 @@ db.close();
 const dashboard = readFileSync(new URL("../app/routes/_index.tsx", import.meta.url), "utf8");
 const directory = readFileSync(new URL("../app/routes/customers._index.tsx", import.meta.url), "utf8");
 const customerQueries = readFileSync(new URL("../app/lib/db.ts", import.meta.url), "utf8");
-assert.match(dashboard, /getCustomerPresenceCounts\(db(?:,\s*session)?(?:,\s*true)?\)/);
+assert.match(dashboard, /getCustomerPresenceCounts\(db,\s*scopedSession\)/);
 assert.match(directory, /getCustomerPresenceCounts\(db,\s*session,\s*true,\s*inactivePendingOnly\)/,
   "directory must preserve staff scope, Left exclusion and dedicated-list counts");
 const dedicatedRoute=readFileSync(new URL("../app/routes/customers.inactive-pending.tsx",import.meta.url),"utf8");

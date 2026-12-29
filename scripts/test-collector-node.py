@@ -5,6 +5,7 @@ import http.client
 import json
 from pathlib import Path
 import sys
+import subprocess
 import tempfile
 import types
 import unittest
@@ -154,6 +155,25 @@ class HostTests(unittest.TestCase):
             self.assertEqual(read.call_args.args[2],18161)
             self.assertEqual(assembled.observe({**task,"version":"2c","community":"blocked"},[],True),{"result":"host_policy"})
             self.assertEqual(read.call_count,1)
+
+    def test_observed_service_health_reads_fixed_units_only(self):
+        def fake_command(argv,**kwargs):
+            self.assertEqual(argv[:4],[node.SYSTEMCTL,"show","-p","ActiveState"])
+            self.assertEqual(argv[4],"--value")
+            self.assertIn(argv[5],node.SERVICES.values())
+            if argv[5]==node.SERVICES["collector"]:
+                return types.SimpleNamespace(returncode=0,stdout="active")
+            if argv[5]==node.SERVICES["chr"]:
+                raise subprocess.TimeoutExpired(argv,4)
+            return types.SimpleNamespace(returncode=0,stdout="unknown-unit-state")
+        with patch.object(node,"command",side_effect=fake_command) as check:
+            observed=node.observed_service_health(["collector","chr","radius","untrusted","messaging-bridge"])
+            self.assertEqual(observed["states"],{"collector":"active","chr":"unknown","messaging-bridge":"unknown"})
+            self.assertEqual(check.call_count,3)
+            self.assertIsInstance(observed["observed_at_ms"],int)
+        with patch.object(node,"command") as check:
+            self.assertIsNone(node.observed_service_health(["radius","untrusted"]))
+            check.assert_not_called()
 
     def test_management_cycle_is_independent_of_read_timeouts(self):
         with tempfile.TemporaryDirectory() as tmp:

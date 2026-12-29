@@ -20,6 +20,11 @@ export async function checkLicense(worker) {
  function binding(sqlite){
    function prepare(sql,args=[]){
      if(sql.includes("FROM staff s LEFT JOIN hrm_staff_account_controls"))return {bind(){return this},first:async()=>({id:1,role:"super_admin",name:"Example",email:"test@example.test",is_active:1,login_enabled:1,revoked_after_ms:0})};
+     // The synthetic license holder is an unscoped super admin; the new
+     // session and cascade checks must observe this, not fail on a fixture
+     // missing D1.first(). The actual license write recheck remains asserted.
+     if(sql==="SELECT 1 FROM enterprise_staff_scopes WHERE staff_id=? LIMIT 1")return {bind(){return this},first:async()=>null};
+     if(sql==="SELECT id,name,role FROM staff WHERE id=? AND is_active=1")return {bind(){return this},first:async()=>({id:1,name:"Example",role:"super_admin"})};
      if(/staff_role_assignments|hrm_staff_permission_overrides|enterprise_staff_scopes/.test(sql))return {bind(){return this},all:async()=>({results:[]})};
      const stmt=sqlite.prepare(sql);
      return {bind:(...params)=>prepare(sql,params), all:async()=>({results:stmt.all(...args)}),first:async()=>stmt.get(...args)??null,run:async()=>({meta:stmt.run(...args)})};

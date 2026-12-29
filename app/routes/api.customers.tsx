@@ -1,3 +1,6 @@
+import {customerCreationReceipt} from "../../src/core/idempotency";
+import {committedSummaryChange,unrestrictedDashboardScope} from "../../src/core/cacheLayer";
+import {cascade} from "../lib/cascade.server";
 import {choicesSql,configuredProtocols,invalidConfiguration} from "../lib/configuration-options";
 import {featureEnabled} from "../lib/enterprise-controls.server";
 import {headquarters,networkPolicy,networkInventory} from "../lib/package-network.server";
@@ -34,6 +37,7 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
       await listForStaff(env.DB,session,list,[customer],layout);
     }
     if(!hasPermission(session,"billing.view")&&!hasPermission(session,"payments.view")){delete customer.monthly_bill;delete customer.billing_status;}
+    if(!(await cascade(env,session)).allowed.has("clients.phone")){delete customer.phone;delete customer.mobile_number;}
     return Response.json({success:true,customer_id:id,customer,canViewBilling:hasPermission(session,"billing.view")},{headers:{"Cache-Control":"no-store"}});
   }
   const rawPage = url.searchParams.get("page") ?? "1";
@@ -54,6 +58,7 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
     return Response.json({ success: false, message: "Invalid customer status" }, { status: 400 });
   }
   const result = await getCustomersPaginated(env.DB, search, page, limit, status, {}, "default", "desc", session);
+  if(!(await cascade(env,session)).allowed.has("clients.phone"))for(const row of result.data){Reflect.deleteProperty(row,"phone");Reflect.deleteProperty(row,"mobile_number");}
   if(!hasPermission(session,"billing.view")&&!hasPermission(session,"payments.view")){
     for(const row of result.data)delete (row as Record<string,unknown>).list_payment_status;
   }
@@ -102,6 +107,24 @@ export async function action({ context, request }: ActionFunctionArgs) {
     if (!allowed) return Response.json({success:false,message:"An assigned package is required"},{status:403});
   }
   try {
+    const supplied=request.headers.get("Idempotency-Key")??input.request_id;
+    if(supplied!=null&&typeof supplied!=="string")return Response.json({success:false,message:"Invalid customer submission key"},{status:400});
+    // Legacy integrations without a request key retain their stable natural
+    // customer identifier, atomically fenced by createCustomer. A key is
+    // required when both natural identifiers would otherwise be generated.
+    if(supplied==null&&![input.client_code,input.username].some(v=>typeof v==="string"&&v.trim()))
+      return Response.json({success:false,message:"Provide an Idempotency-Key or stable customer identifier"},{status:400});
+    const receipt=typeof supplied==="string"?await customerCreationReceipt(env,session.staffId,supplied,input):null;
+    const replay=async()=>{
+      const prior=await receipt?.replay();
+      if(!prior)return null;
+      const head=await unrestrictedDashboardScope(env.DB,session);
+      if(!await env.DB.prepare("SELECT c.id FROM customers c WHERE c.id=? AND c.archived_at IS NULL AND "+(head?"1=1":STAFF_CUSTOMER_SCOPE_SQL)).bind(prior.customerId,...(head?[]:[session.staffId])).first())
+        return Response.json({success:false,message:"Customer submission unavailable in your scope"},{status:404});
+      return Response.json({success:true,message:prior.completed?"Customer already created":"Customer already saved; check follow-up records",replayed:true,meta:{last_row_id:prior.customerId,changes:0}},
+        {status:201,headers:{"Cache-Control":"no-store"}});
+    };
+    const saved=await replay();if(saved)return saved;
     const keys = env as Env & { PPPOE_ENCRYPTION_KEY?: string; NID_ENCRYPTION_KEY?: string };
     const basePolicy=await networkPolicy(env.DB);
     const policy=basePolicy?configuredProtocols(basePolicy,(await env.DB.prepare(choicesSql).all<{category:string;name:string;code:string;status:string}>()).results):null;
@@ -109,12 +132,17 @@ export async function action({ context, request }: ActionFunctionArgs) {
     if(binding)Object.assign(input,binding);
     const invalid=await invalidConfiguration(env.DB,input);
     if(invalid)return Response.json({success:false,message:"Select an active configured option.",field:invalid},{status:400});
-    const result = await createCustomer(env.DB,input,keys.PPPOE_ENCRYPTION_KEY,keys.NID_ENCRYPTION_KEY,undefined,undefined,undefined,[],binding);
+    let result;
+    try{result=await createCustomer(env.DB,input,keys.PPPOE_ENCRYPTION_KEY,keys.NID_ENCRYPTION_KEY,undefined,undefined,undefined,[],binding,"",[],receipt?.stamp());}
+    catch(error){const previous=await replay();if(previous)return previous;throw error;}
+    await committedSummaryChange(env,"CLIENT_UPDATED");
+    if(receipt)await receipt.complete(Number(result.meta.last_row_id));
     return Response.json(
       { success: true, message: "Customer created", meta: result.meta },
       { status: 201, headers: { "Cache-Control": "no-store" } }
     );
   } catch (error) {
+    if(error instanceof Response)return error;
     const message = error instanceof Error ? error.message : "Could not create customer";
     const status = message.includes("already") || message.includes("UNIQUE") ? 409 : 400;
     return Response.json({ success: false, message }, { status });
