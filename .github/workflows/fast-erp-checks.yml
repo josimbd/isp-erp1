@@ -4,9 +4,16 @@ name: Fast ERP checks (Oracle ARM64)
 on:
   push:
     branches: [main]
-    paths-ignore:
-      - '**/*.md'
-      - 'docs/**'
+    paths:
+      - '**'
+      - '!README.md'
+      - '!README.*.md'
+      - '!CHANGELOG.md'
+      - '!docs/**/*.md'
+      - '!docs/**/*.rst'
+      - '!docs/**/*.txt'
+      - 'docs/**/AGENTS.md'
+      - 'docs/**/AI_RULES.md'
   pull_request:
     branches: [main]
   workflow_call:
@@ -25,8 +32,8 @@ env:
   WRANGLER_SEND_METRICS: 'false'
 
 concurrency:
-  group: fast-erp-${{ inputs.smart_heavy && github.run_id || github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  group: ${{ inputs.smart_heavy && format('fast-erp-full-run-{0}', github.run_id) || (github.event_name == 'pull_request' && format('fast-erp-pr-{0}', github.event.pull_request.number) || format('fast-erp-run-{0}', github.run_id)) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && inputs.smart_heavy != true }}
 
 jobs:
   erp-build-only:
@@ -39,8 +46,21 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: Restore bounded npm content cache
+        id: npm_cache
+        env:
+          GH_TOKEN: ${{ github.token }}
+        uses: ./.github/actions/npm-cache-restore
       - name: Install locked dependencies
         run: npm ci --include=dev --include=optional --no-audit --no-fund
+      - name: Save bounded npm content cache
+        if: steps.npm_cache.outputs.allow == 'true' && steps.npm_cache.outputs.cache-hit != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        uses: ./.github/actions/npm-cache-save
+        with:
+          path: ${{ steps.npm_cache.outputs.path }}
+          key: ${{ steps.npm_cache.outputs.key }}
       - name: Module and dependency preflight
         run: node scripts/preflight.js --bail
       - name: Fixture preflight
@@ -84,6 +104,11 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: Restore bounded npm content cache
+        id: npm_cache
+        env:
+          GH_TOKEN: ${{ github.token }}
+        uses: ./.github/actions/npm-cache-restore
       - name: Install application and isolated browser test dependencies
         run: |
           npm ci --include=dev --include=optional --no-audit --no-fund
@@ -95,6 +120,14 @@ jobs:
           node -e 'const assert=require("node:assert/strict"); assert.equal(require("playwright/package.json").version,"1.62.1"); assert.ok(require.resolve("playwright").startsWith(process.env.NODE_PATH+"/"));'
           # Chromium OS libraries are provisioned on the isolated runner, never via CI sudo.
           "$jupiter_browser_tools/node_modules/.bin/playwright" install chromium
+      - name: Save bounded npm content cache
+        if: steps.npm_cache.outputs.allow == 'true' && steps.npm_cache.outputs.cache-hit != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        uses: ./.github/actions/npm-cache-save
+        with:
+          path: ${{ steps.npm_cache.outputs.path }}
+          key: ${{ steps.npm_cache.outputs.key }}
       - name: Verify actual grouped fields and payment approval states
         run: |
           node scripts/test-client-roster-ui.cjs
@@ -133,8 +166,14 @@ jobs:
           find artifacts/client-roster -type f -print0 | sort -z | xargs -0 sha256sum > artifacts/client-roster-sha256.txt
           test -s artifacts/client-roster-sha256.txt
           echo "Evidence files: $count" >> "$GITHUB_STEP_SUMMARY"
-      - name: Preserve complete synthetic browser evidence in Actions cache
+      - name: Check aggregate cache capacity for full evidence
         if: always() && steps.visual_manifest.outcome == 'success'
+        id: visual_cache_budget
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/npm-cache-budget.py visual
+      - name: Preserve complete synthetic browser evidence in Actions cache
+        if: always() && steps.visual_cache_budget.outputs.allow == 'true'
         id: visual_cache
         continue-on-error: true
         uses: actions/cache/save@v4
@@ -214,8 +253,21 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
+      - name: Restore bounded npm content cache
+        id: npm_cache
+        env:
+          GH_TOKEN: ${{ github.token }}
+        uses: ./.github/actions/npm-cache-restore
       - name: Install root test dependencies
         run: npm ci --ignore-scripts --include=dev --include=optional --no-audit --no-fund
+      - name: Save bounded npm content cache
+        if: steps.npm_cache.outputs.allow == 'true' && steps.npm_cache.outputs.cache-hit != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        uses: ./.github/actions/npm-cache-save
+        with:
+          path: ${{ steps.npm_cache.outputs.path }}
+          key: ${{ steps.npm_cache.outputs.key }}
       - name: Typecheck the complete web ERP without a Cloudflare Build
         run: npm run typecheck
       - name: Settings optional navigation and payment logo authorization
@@ -312,8 +364,21 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
+      - name: Restore bounded npm content cache
+        id: npm_cache
+        env:
+          GH_TOKEN: ${{ github.token }}
+        uses: ./.github/actions/npm-cache-restore
       - name: Install root test dependencies
         run: npm ci --ignore-scripts --include=dev --include=optional --no-audit --no-fund
+      - name: Save bounded npm content cache
+        if: steps.npm_cache.outputs.allow == 'true' && steps.npm_cache.outputs.cache-hit != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        uses: ./.github/actions/npm-cache-save
+        with:
+          path: ${{ steps.npm_cache.outputs.path }}
+          key: ${{ steps.npm_cache.outputs.key }}
       - name: Interactive Fiber GIS and standalone monitoring profiles
         run: |
           node scripts/test-fiber-gis.mjs
@@ -437,8 +502,21 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
+      - name: Restore bounded npm content cache
+        id: npm_cache
+        env:
+          GH_TOKEN: ${{ github.token }}
+        uses: ./.github/actions/npm-cache-restore
       - name: Install root test dependencies
         run: npm ci --ignore-scripts --include=dev --include=optional --no-audit --no-fund
+      - name: Save bounded npm content cache
+        if: steps.npm_cache.outputs.allow == 'true' && steps.npm_cache.outputs.cache-hit != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        uses: ./.github/actions/npm-cache-save
+        with:
+          path: ${{ steps.npm_cache.outputs.path }}
+          key: ${{ steps.npm_cache.outputs.key }}
       - name: Shared kiosk, attendance and staff audit isolation
         run: |
           node scripts/test-shared-browser-kiosk.mjs

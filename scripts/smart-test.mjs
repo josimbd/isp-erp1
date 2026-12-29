@@ -39,8 +39,12 @@ export function select(paths,main=false){
   }
   return {heavy,groups:heavy?Object.keys(suites):[...groups].sort()}
 }
+export function docsOnly(paths){
+  return paths.length>0&&paths.every(p=>/^(?:README(?:\.[a-z-]+)?\.md|CHANGELOG\.md|docs\/(?:[^/]+\/)*[^/]+\.(?:md|rst|txt))$/i.test(p)&&!/(?:^|\/)(?:AGENTS|AI_RULES)\.md$/i.test(p))
+}
 export function plan(event,name,ref,git){
-  if(name==="push"&&ref==="refs/heads/main")return select([],true)
+  if(name==="workflow_dispatch"||name==="merge_group")return select([],true)
+  if(name==="push"&&ref==="refs/heads/main"&&!/^[a-f0-9]{40}$/.test(event.before??""))return select([],true)
   const base=name==="pull_request"?event.pull_request?.base?.sha:
     name==="merge_group"?event.merge_group?.base_sha:event.before
   // A first branch push has no before SHA. Use its common ancestor, never HEAD^.
@@ -48,7 +52,7 @@ export function plan(event,name,ref,git){
     git("merge-base","HEAD","origin/main").trim():base
   assert.match(start??"",/^[a-f0-9]{40}$/,"Missing trusted base")
   const files=git("diff","--name-only","--no-renames","-z",start,"HEAD","--").split("\0").filter(Boolean)
-  return select(files)
+  return docsOnly(files)?{heavy:false,groups:[]}:select(files,true)
 }
 export function run(groups) {
   assert.ok(Array.isArray(groups)&&groups.every(s=>Object.hasOwn(suites,s)),"Invalid suite")

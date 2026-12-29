@@ -1,0 +1,37 @@
+name: Record verified stable source before production release
+on:
+  workflow_dispatch:
+    inputs:
+      stable_sha:
+        description: Exact currently live source commit
+        type: string
+        required: true
+      candidate_sha:
+        description: Exact reviewed candidate Main commit
+        type: string
+        required: true
+      confirmation:
+        description: Type RECORD-STABLE-CHECKPOINT
+        type: string
+        required: true
+permissions:
+  contents: write
+concurrency:
+  group: isp-erp-production
+  cancel-in-progress: false
+jobs:
+  checkpoint:
+    if: github.repository == 'josimbd/isp-erp1' && github.ref == 'refs/heads/main' && inputs.confirmation == 'RECORD-STABLE-CHECKPOINT'
+    runs-on: [self-hosted, Linux, ARM64, oracle-dnsb-log]
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+      - name: Create date-stamped tag of verified prior live source
+        env:
+          STABLE_SHA: ${{ inputs.stable_sha }}
+          CANDIDATE_SHA: ${{ inputs.candidate_sha }}
+          ERP_RELEASE_HEALTH_URL: ${{ vars.ERP_RELEASE_HEALTH_URL }}
+        run: python3 .github/scripts/release-checkpoint.py create --stable "$STABLE_SHA" --candidate "$CANDIDATE_SHA"
