@@ -651,6 +651,9 @@
    border-color:color-mix(in srgb,var(--dash-card-accent,var(--ws-sky)) 32%,var(--ws-stroke))!important;
    border-top:3px solid var(--dash-card-accent,var(--ws-sky))!important;
  }
+ .j-shell[data-workspace-surface=default][data-theme] .jbd-dashboard .jbd-summary-grid .jbd-finance[data-brand-hero="true"]:not([data-card-color]) {
+   color:var(--ws-ink)!important;
+ }
  .j-shell[data-workspace-surface=default][data-theme=dark] .jbd-dashboard :is(
    .metric-card:not(.metric-collection),.jbd-panel:not(.jbd-ops-row),.jbd-mini-card,
    .jbd-ops-panel,.jbd-executive-card,.jbd-added-cards>article,.jbd-kpi,.jbd-finance

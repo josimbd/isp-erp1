@@ -68,7 +68,8 @@ print("PASS: collection row/aggregate scope wiring and isolated Branch/POP, unma
 # Daily Collection; never serialize a company-wide count to branch-limited staff.
 dashboard = Path("app/routes/_index.tsx").read_text("utf8")
 assert 'import { STAFF_CUSTOMER_SCOPE_SQL } from "../lib/customer-branch-scope.server";' in dashboard
-assert 'const expiryAdmin=session?.role==="admin"||session?.role==="super_admin";' in dashboard
+assert 'const scopeAdmin=await unrestrictedDashboardScope(db,session);' in dashboard
+assert 'const expiryAdmin=scopeAdmin;' in dashboard
 assert 'const expiryScope=expiryAdmin?"":" AND "+STAFF_CUSTOMER_SCOPE_SQL;' in dashboard
 assert '${expiryScope}' in dashboard
 assert '...(expiryAdmin?[]:[session?.staffId??0])' in dashboard

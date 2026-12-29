@@ -197,6 +197,36 @@ const brandRun=(async()=>{
     }));
     const rowCount=width<=900?10:5;
     assert.deepEqual(dashboardRows,[[20,rowCount],[20,rowCount]],"Dashboard client and finance rows "+theme+" "+language+" "+width);
+    const primaryCards=page.locator(".jbd-summary-grid:not(.jbd-problem-grid)>a");
+    const audit=await primaryCards.evaluateAll(cards=>cards.map(card=>({
+      id:card.dataset.dashCard,path:card.querySelector("svg path")?.getAttribute("d"),
+      href:card.getAttribute("href"),width:card.getBoundingClientRect().width,
+      visible:card.scrollWidth<=card.clientWidth+1,
+      hero:card.dataset.brandHero==="true",ink:getComputedStyle(card.querySelector(".jbd-fin-value")).color,
+      foreground:getComputedStyle(card).color
+    })));
+    assert.equal(new Set(audit.map(c=>c.id)).size,40);
+    assert.equal(new Set(audit.map(c=>c.path)).size,40);
+    for(const card of audit){
+      assert.ok(card.path&&card.href?.startsWith("/"),card.id+" has a link and icon");
+      assert.ok(card.visible,card.id+" fits at "+width+" "+language);
+      assert.ok(Math.abs(card.width-audit[0].width)<=1,card.id+" column width");
+      if(card.hero){
+        assert.equal(card.ink,card.foreground,card.id+" consistent text");
+        const rgb=card.ink.match(/\d+/g).slice(0,3).map(Number);
+        const brightness=rgb[0]*0.2126+rgb[1]*0.7152+rgb[2]*0.0722;
+        assert.ok(theme==="dark"?brightness>165:brightness<115,card.id+" contrast on "+theme+" tinted surface: "+card.ink);
+      }
+    }
+    for(const id of ["due","month","clients","sms"])assert.equal(await page.locator('[data-dash-card="'+id+'"]').count(),0,"Duplicate "+id);
+    if(process.env.ERP_BROWSER_EVIDENCE_DIR&&language==="en"&&[390,1440].includes(width)){
+      for(const grid of ["jbd-client-summary","jbd-finance-grid"]){
+        await page.locator("."+grid+".jbd-summary-grid").screenshot({
+          path:path.join(process.env.ERP_BROWSER_EVIDENCE_DIR,grid+"-"+theme+"-"+width+".png"),animations:"disabled"
+        });
+      }
+      await page.evaluate(()=>window.scrollTo({top:0,behavior:"instant"}));
+    }
     assert.equal(await page.locator(".jbd-ticket-counts>a").count(),4);
     assert.equal(await page.locator('[data-dash-card="top-unpaid-clients"]').count(),1);
     const metrics=await topbar.evaluate(async bar=>{
