@@ -1,0 +1,40 @@
+name: Dual release read-only readiness
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: erp-live-mirror-single
+  cancel-in-progress: false
+jobs:
+  readiness:
+    if: github.repository == 'josimbd/isp-erp1' && github.ref == 'refs/heads/main' && github.ref_protected && vars.ERP_DUAL_REVIEW_ENABLED == 'true'
+    runs-on: [self-hosted, Linux, ARM64, oracle-dnsb-log]
+    timeout-minutes: 15
+    environment: erp-dual-release-readiness
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - name: Synthetic tests without credentials
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 -B -I scripts/test-live-release-mirror.py
+          python3 -B -I scripts/test-dual-release-readiness.py
+          node scripts/source-privacy-scan.mjs
+      - name: Verify pinned primary and mirrored source; commercial release held
+        env:
+          ERP_DUAL_REVIEW_ENABLED: ${{ vars.ERP_DUAL_REVIEW_ENABLED }}
+          ERP_DUAL_APPROVAL_JSON: ${{ vars.ERP_DUAL_APPROVAL_JSON }}
+          ERP_DUAL_APPROVAL_SHA256: ${{ vars.ERP_DUAL_APPROVAL_SHA256 }}
+          ERP_DUAL_PRIMARY_READ: ${{ secrets.ERP_DUAL_PRIMARY_READ }}
+          ERP_DUAL_COMMERCIAL_READ: ${{ secrets.ERP_DUAL_COMMERCIAL_READ }}
+          ERP_DUAL_OLD_REPO_READ: ${{ secrets.ERP_DUAL_OLD_REPO_READ }}
+          ERP_DUAL_CI_READ: ${{ github.token }}
+        run: python3 -B -I scripts/dual-release-readiness.py
