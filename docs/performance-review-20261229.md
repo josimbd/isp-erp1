@@ -19,7 +19,7 @@ References: https://developers.cloudflare.com/workers/ci-cd/builds/git-integrati
 
 ## 3. Bundle splitting / build measurement
 
-React Router route modules are already split; heavy dependencies are imported only as needed (OCR in CustomerKycOcr/nid-slot-ocr, ExcelJS in ui-files.client, XLSX/PDF.js in client-import-files.client, ZXing in inventory-label.client and Leaflet in nms). Runtime module imports and server-only code remain untouched. The new `node scripts/audit-built-bundles.mjs` inspects the actual React Router build manifest and verifies the heavy spreadsheet, PDF, barcode and map chunks are not initial dependencies of login or dashboard.
+React Router route modules are already split; heavy dependencies are imported only as needed (OCR in CustomerKycOcr/nid-slot-ocr, ExcelJS in ui-files.client, XLSX/PDF.js in client-import-files.client, ZXing in inventory-label.client and Leaflet in nms). Runtime module imports and server-only code remain untouched. The new `npm run audit:built-bundles` inspects the actual React Router build manifest and verifies the heavy spreadsheet, PDF, barcode and map chunks are not initial dependencies of login or dashboard.
 
 Local locked npm install: 481 packages, about 1 minute, Node 24.24.0, clean temporary Linux checkout. One isolated minified Vite build: client 59.21s, SSR about 63s, 128.15s total. Production output checks passed (600 files, 494 fingerprinted static assets). This is a local build, not a hosted CI pass. No before/after build time reduction was measured; static caching targets browser repeat requests rather than compilation.
 
@@ -45,7 +45,7 @@ Read-only repository index declarations: customers 7 (status, box, normalized im
 - Daily Collection: pagination with explicit `all` option. Settlements cap 200, client-history cap 500. SMS API default 50/hard 100; union KPI aggregation is separate from paged rows. Explicit user workflows and report/export behavior remain untouched; controlled large-list caps/keyset redesign are follow-up review items.
 - Most list queries include date functions, normalization or leading-wildcard searches. A plain status/date index is not a guarantee the optimizer can use the exact filter.
 
-`python3 scripts/audit-local-query-plans.py` inventories source declarations and examines three candidate indexes solely in a disposable in-memory SQLite database with 100,000 synthetic rows per table. All queried result sets remained identical. Example measurements from one run (median ten local warm executions, not production D1):
+`npm run audit:local-query-plans` inventories source declarations and examines three candidate indexes solely in a disposable in-memory SQLite database with 100,000 synthetic rows per table. All queried result sets remained identical. Example measurements from one run (median ten local warm executions, not production D1):
 
 | Shape | Existing plan | Candidate plan | Median ms before → after |
 | --- | --- | --- | --- |
@@ -69,3 +69,5 @@ Review gate note: the prior base had privacy findings (`.github/scripts/release-
 ## Current reconciled candidate verification
 
 On the reconciled Main candidate, a clean locked install under checksum-verified Node 22.24.0 (484 packages), local Vite client/SSR compilation (157 seconds, excluding the full CI suites), actual production-output guard (600 files, 494 content-fingerprinted assets), and route-manifest audit all passed. Current login/dashboard initial JS/CSS gzip estimates remained 526/568 KiB; the optional spreadsheet/PDF/barcode/map files did not preload. The four synthetic cache cases, source privacy (2221 tracked entries), 67 frozen source boundaries, and identical-result in-memory query-plan comparisons all passed again. No production latency or cost improvement is claimed; the two local build times are not comparable performance benchmarks. Full automatic mandatory CI and actual deployed HTTP response verification remain required.
+
+The three standalone review utilities are explicitly executable through package scripts (including `npm run test:static-cache-policy`); the preflight orphan guard remains unchanged. No runtime dependency or lockfile change.
