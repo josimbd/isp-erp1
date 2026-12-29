@@ -1,3 +1,4 @@
+# HOLD in the new hosted-QA repository: this legacy job needs separate owner-controlled qualification or publication.
 name: QA pool isolation smoke
 on:
   workflow_dispatch:
@@ -15,7 +16,7 @@ concurrency:
 jobs:
   synthetic:
     # Do not dispatch from a review branch or PR, and never check out repository code.
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.confirmation == 'VERIFY-QA-POOL' && vars.ERP_QA_POOL_ENABLED != 'true'
+    if: github.repository != 'josimbd/isp-erp1' && (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.confirmation == 'VERIFY-QA-POOL' && vars.ERP_QA_POOL_ENABLED != 'true')
     runs-on: [self-hosted, Linux, erp-qa, qa-heavy-slot]
     timeout-minutes: 3
     strategy:

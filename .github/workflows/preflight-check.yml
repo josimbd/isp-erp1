@@ -17,24 +17,31 @@ concurrency:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   preflight:
+    if: github.repository == 'josimbd/isp-erp1' && github.event.repository.private == false
     name: ERP preflight
     outputs:
       heavy: ${{ steps.paths.outputs.heavy }}
       groups: ${{ steps.paths.outputs.groups }}
-    runs-on: [self-hosted, Linux, ARM64, oracle-dnsb-log]
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     defaults:
       run:
         shell: bash
     steps:
+      - name: Verify standard hosted x64 runner
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$RUNNER_OS" = Linux
+          test "$RUNNER_ARCH" = X64
       # Fail explicitly. A skipped job must not count as a green required check.
       - name: Deny fork execution before checkout
         if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
         run: |
-          echo "::error::Fork code cannot run on this persistent runner. Review in a trusted internal branch."
+          echo "::error::Fork code is outside the approved internal QA scope. Review in a trusted internal branch."
           exit 1
       - name: Check out exact event revision
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -56,6 +63,10 @@ jobs:
       - name: Select changed paths
         id: paths
         run: node scripts/smart-test.mjs --plan
+      - name: Provision isolated schema interpreter
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
       - name: Run isolated checks
         if: steps.paths.outputs.heavy == 'true' || github.event_name == 'workflow_dispatch'
         run: |
@@ -65,7 +76,7 @@ jobs:
           # jsonschema can predate Registry support. Never change system packages.
           schema_dir="$(mktemp -d "$RUNNER_TEMP/erp-schema.XXXXXXXX")"
           trap 'rm -rf -- "$schema_dir"' EXIT
-          /usr/bin/python3 -I -m venv "$schema_dir"
+          python3 -I -m venv "$schema_dir"
           export ORACLE_SCHEMA_PYTHON="$schema_dir/bin/python"
           "$ORACLE_SCHEMA_PYTHON" -I -m pip --isolated --disable-pip-version-check install \
             --only-binary=:all: -r scripts/oracle-deploy/schema-requirements.txt
@@ -74,6 +85,7 @@ jobs:
           test -z "$(git status --porcelain --untracked-files=normal)"
 
   smart:
+    if: github.repository == 'josimbd/isp-erp1' && github.event.repository.private == false
     needs: preflight
     uses: ./.github/workflows/smart-test.yml
     with:

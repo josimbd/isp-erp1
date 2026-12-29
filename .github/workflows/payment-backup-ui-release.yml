@@ -1,3 +1,4 @@
+# HOLD in the new hosted-QA repository: this legacy job needs separate owner-controlled qualification or publication.
 # Owner-authorized, one-release publisher. Oracle timer and Cloudflare auto-build retired.
 # Scoped V2-only runtime/UI: no migration, DB writes during publishing, secret provisioning or dual publisher.
 name: Publish bKash V2 No-Code configuration (one release)
@@ -14,7 +15,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   release:
-    if: github.ref == 'refs/heads/main'
+    if: github.repository != 'josimbd/isp-erp1' && (github.ref == 'refs/heads/main')
     runs-on: [self-hosted, Linux, ARM64, oracle-dnsb-log]
     timeout-minutes: 30
     env:

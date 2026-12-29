@@ -1,3 +1,4 @@
+# HOLD in the new hosted-QA repository: this legacy job needs separate owner-controlled qualification or publication.
 # Cost control: self-hosted execution only; see AI_RULES.md.
 name: Verify Oracle receiver SSH (read only)
 
@@ -14,7 +15,7 @@ permissions:
 
 jobs:
   ssh-check:
-    if: github.event_name == 'workflow_dispatch' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.number == 526)
+    if: github.repository != 'josimbd/isp-erp1' && (github.event_name == 'workflow_dispatch' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.number == 526))
     runs-on: [self-hosted, Linux, ARM64, oracle-dnsb-log]
     defaults:
       run:

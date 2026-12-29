@@ -19,7 +19,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   inventory-migration:
-    if: (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'workflow_dispatch' && inputs.confirmation == 'APPLY-JOS-INVENTORY')
+    if: github.repository != 'josimbd/isp-erp1' && ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'workflow_dispatch' && inputs.confirmation == 'APPLY-JOS-INVENTORY'))
     runs-on: [self-hosted, Linux, ARM64, oracle-dnsb-log]
     defaults:
       run:
@@ -63,7 +63,7 @@ jobs:
               safe_index = re.match(r'^CREATE\s+INDEX\s+IF\s+NOT\s+EXISTS\s+idx_jos_[a-z0-9_]+\s+ON\s+jos_inventory_[a-z0-9_]+\s*\(', statement, re.IGNORECASE | re.DOTALL)
               if not (safe_table or safe_index):
                   raise SystemExit(f'Blocked non-additive inventory SQL: {statement[:100]}')
-          print(f'Validated {len(statements)} strictly additive pinned inventory SQL statements.')
+          print(f'Validated {len(statements)} strictly additive reviewed inventory SQL statements.')
           PYTHON
       - name: Apply only additive JOS Inventory tables
         if: github.event_name == 'workflow_dispatch' && inputs.confirmation == 'APPLY-JOS-INVENTORY'
@@ -79,3 +79,36 @@ jobs:
           npx wrangler d1 execute isp-erp-db --remote --file="$branch_sql"
           npx wrangler d1 execute isp-erp-db --remote --command "SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'jos_inventory_%' ORDER BY name"
 
+  hosted-inventory-sql-review:
+    if: github.repository == 'josimbd/isp-erp1' && github.event.repository.private == false && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate reviewed additive SQL (read-only)
+        run: |
+          python3 <<'PYTHON'
+          from pathlib import Path
+          import re
+
+          foundation_sql = Path('migrations/2026-11-10-jos-inventory-foundation.sql').read_text(encoding='utf-8-sig')
+          branch_sql = Path('migrations/2026-11-10-jos-inventory-branch-rbac.sql').read_text(encoding='utf-8-sig')
+          if not re.search(r'CREATE TABLE IF NOT EXISTS jos_inventory_serial_units', foundation_sql, re.IGNORECASE):
+              raise SystemExit('Serial unit table not found')
+          if not re.search(r'CREATE TABLE IF NOT EXISTS jos_inventory_branch_stock', branch_sql, re.IGNORECASE):
+              raise SystemExit('Branch stock table not found')
+          combined = foundation_sql + '\n' + branch_sql
+          without_comments = re.sub(r'(?m)^\s*--.*(?:\r?\n|$)', '', combined)
+          statements = [part.strip() for part in without_comments.split(';') if part.strip()]
+          if not statements:
+              raise SystemExit('No SQL statements found')
+          for statement in statements:
+              safe_table = re.match(r'^CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS\s+jos_inventory_[a-z0-9_]+\s*\(', statement, re.IGNORECASE | re.DOTALL)
+              safe_index = re.match(r'^CREATE\s+INDEX\s+IF\s+NOT\s+EXISTS\s+idx_jos_[a-z0-9_]+\s+ON\s+jos_inventory_[a-z0-9_]+\s*\(', statement, re.IGNORECASE | re.DOTALL)
+              if not (safe_table or safe_index):
+                  raise SystemExit(f'Blocked non-additive inventory SQL: {statement[:100]}')
+          print(f'Validated {len(statements)} strictly additive reviewed inventory SQL statements.')
+          PYTHON
