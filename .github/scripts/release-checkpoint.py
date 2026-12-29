@@ -71,7 +71,7 @@ def main():
         stable = sha(args.stable)
         verify_stable(stable, candidate, url)
         tag = dt.datetime.now(dt.timezone.utc).strftime("stable-before-%Y%m%dT%H%M%SZ-") + stable[:12] + "-" + candidate[:12]
-        git("-c", "user.name=JupiterBD Release", "-c", "user.email=actions@users.noreply.github.com",
+        git("-c", "user.name=JupiterBD Release", "-c", "user.email=jupiterbd-release@example.invalid",
             "tag", "-a", tag, stable, "-m", f"Stable: {stable}\nCandidate: {candidate}")
         git("push", "origin", "refs/tags/" + tag)
         git("fetch", "origin", "refs/tags/" + tag + ":refs/tags/" + tag)
