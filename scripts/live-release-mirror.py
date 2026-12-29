@@ -281,14 +281,16 @@ def current_head(git, repo):
 def run(apply):
     require(os.environ.get("GITHUB_REPOSITORY") == SOURCE
             and os.environ.get("GITHUB_REPOSITORY_ID") == str(SOURCE_ID)
+            and os.environ.get("ERP_MIRROR_SOURCE_PUBLIC") == "true"
             and os.environ.get("GITHUB_REF") == "refs/heads/main"
             and os.environ.get("GITHUB_REF_PROTECTED") == "true"
             and os.environ.get("GITHUB_EVENT_NAME") in ("schedule", "workflow_dispatch"),
-            "Mirror runs only on the protected source Main")
+            "Mirror runs only on the public, protected source Main")
     require(os.environ.get("ERP_LIVE_MIRROR_ENABLED") == "true", "Mirror is disabled")
     target_token = os.environ.get("ERP_MIRROR_TARGET_TOKEN", "")
     cf_token = os.environ.get("ERP_MIRROR_CF_READ_TOKEN", "")
-    require(target_token and cf_token, "Required isolated mirror credentials not configured")
+    require(target_token and cf_token and target_token != cf_token,
+            "Required distinct isolated mirror credentials not configured")
     gh = lambda path: github(path, target_token)
     cf = lambda path, **kwargs: cloudflare(path, cf_token, **kwargs)
     with tempfile.TemporaryDirectory(prefix="erp-live-mirror-") as scratch:

@@ -56,8 +56,9 @@ class MirrorTests(unittest.TestCase):
         env = {"GITHUB_REPOSITORY": mirror.SOURCE, "GITHUB_REPOSITORY_ID": str(mirror.SOURCE_ID),
                "GITHUB_REF": "refs/heads/main", "GITHUB_REF_PROTECTED": "true",
                "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_SHA": source,
-               "ERP_LIVE_MIRROR_ENABLED": "true", "ERP_MIRROR_TARGET_TOKEN": "synthetic",
-               "ERP_MIRROR_CF_READ_TOKEN": "synthetic"}
+               "ERP_LIVE_MIRROR_ENABLED": "true", "ERP_MIRROR_SOURCE_PUBLIC": "true",
+               "ERP_MIRROR_TARGET_TOKEN": "synthetic-target",
+               "ERP_MIRROR_CF_READ_TOKEN": "synthetic-cf"}
         for apply, live, expect_push in ((True, destination, False), (False, source, False),
                                         (True, source, True)):
             instance = MagicMock()
@@ -180,7 +181,8 @@ class MirrorTests(unittest.TestCase):
         import os
         sample = {"GITHUB_REPOSITORY": mirror.TARGET, "GITHUB_REPOSITORY_ID": str(mirror.TARGET_ID),
                   "GITHUB_REF": "refs/heads/main", "GITHUB_REF_PROTECTED": "true",
-                  "GITHUB_EVENT_NAME": "schedule", "ERP_LIVE_MIRROR_ENABLED": "true"}
+                  "GITHUB_EVENT_NAME": "schedule", "ERP_LIVE_MIRROR_ENABLED": "true",
+                  "ERP_MIRROR_SOURCE_PUBLIC": "true"}
         with patch.dict(os.environ, sample, clear=True):
             with self.assertRaises(mirror.Blocked):
                 mirror.run(True)
@@ -190,13 +192,37 @@ class MirrorTests(unittest.TestCase):
             with self.assertRaises(mirror.Blocked):
                 mirror.run(True)
 
+        sample.update({"GITHUB_REF_PROTECTED": "true", "ERP_MIRROR_SOURCE_PUBLIC": "false",
+                       "ERP_MIRROR_TARGET_TOKEN": "synthetic-target", "ERP_MIRROR_CF_READ_TOKEN": "synthetic-cf"})
+        with patch.dict(os.environ, sample, clear=True), patch.object(mirror, "Git") as git:
+            with self.assertRaises(mirror.Blocked):
+                mirror.run(True)
+            git.assert_not_called()
+
+    def test_unknown_legacy_secret_is_not_accepted(self):
+        env = {"GITHUB_REPOSITORY": mirror.SOURCE, "GITHUB_REPOSITORY_ID": str(mirror.SOURCE_ID),
+               "GITHUB_REF": "refs/heads/main", "GITHUB_REF_PROTECTED": "true",
+               "GITHUB_EVENT_NAME": "schedule", "ERP_LIVE_MIRROR_ENABLED": "true",
+               "ERP_MIRROR_SOURCE_PUBLIC": "true", "TARGET_REPO_TOKEN": "old-unknown-scope",
+               "ERP_MIRROR_CF_READ_TOKEN": "synthetic-cf"}
+        with patch.dict(mirror.os.environ, env, clear=True), patch.object(mirror, "Git") as git:
+            with self.assertRaises(mirror.Blocked):
+                mirror.run(True)
+            git.assert_not_called()
+
     def test_workflow_default_off_and_no_production_credentials(self):
         workflow = (Path(__file__).resolve().parent.parent / ".github/workflows/live-release-mirror.yml").read_text()
         self.assertIn("vars.ERP_LIVE_MIRROR_ENABLED == 'true'", workflow)
         self.assertIn("github.ref_protected", workflow)
         self.assertIn("github.repository == 'josimbd/isp-erp1'", workflow)
         self.assertIn("cancel-in-progress: false", workflow)
-        self.assertIn("oracle-dnsb-log", workflow)
+        self.assertIn("runs-on: ubuntu-latest", workflow)
+        self.assertIn("github.event.repository.visibility == 'public'", workflow)
+        self.assertIn("github.repository_id == '1507480534'", workflow)
+        self.assertIn("environment: erp-live-mirror", workflow)
+        self.assertNotIn("oracle-dnsb-log", workflow)
+        self.assertNotIn("self-hosted", workflow)
+        self.assertNotIn("TARGET_REPO_TOKEN", workflow)
         self.assertIn("python3 -I scripts/test-live-release-mirror.py", workflow)
         self.assertNotIn("CLOUDFLARE_API_TOKEN", workflow)
         self.assertNotIn("wrangler deploy", workflow)

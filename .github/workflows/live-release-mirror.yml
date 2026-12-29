@@ -1,4 +1,4 @@
-# Owner-managed Oracle only; no paid fallback or competing production publisher.
+# Owner-approved standard public-repo runner for source-only mirror; no paid/larger runner.
 name: Mirror verified live ERP source
 on:
   schedule:
@@ -16,8 +16,8 @@ concurrency:
   cancel-in-progress: false
 jobs:
   mirror:
-    if: github.repository == 'josimbd/isp-erp1' && github.ref == 'refs/heads/main' && github.ref_protected && vars.ERP_LIVE_MIRROR_ENABLED == 'true'
-    runs-on: [self-hosted, Linux, ARM64, oracle-dnsb-log]
+    if: github.repository == 'josimbd/isp-erp1' && github.repository_id == '1507480534' && github.event.repository.visibility == 'public' && github.ref == 'refs/heads/main' && github.ref_protected && vars.ERP_LIVE_MIRROR_ENABLED == 'true'
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     environment: erp-live-mirror
     steps:
@@ -37,6 +37,7 @@ jobs:
           python3 -I scripts/test-live-release-mirror.py
       - name: Read-only live verification then single guarded source mirror
         env:
+          ERP_MIRROR_SOURCE_PUBLIC: ${{ github.event.repository.visibility == 'public' }}
           ERP_LIVE_MIRROR_ENABLED: ${{ vars.ERP_LIVE_MIRROR_ENABLED }}
           ERP_MIRROR_TARGET_TOKEN: ${{ secrets.ERP_MIRROR_TARGET_TOKEN }}
           ERP_MIRROR_CF_READ_TOKEN: ${{ secrets.ERP_MIRROR_CF_READ_TOKEN }}
