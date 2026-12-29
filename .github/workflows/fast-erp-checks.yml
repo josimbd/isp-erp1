@@ -149,7 +149,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           CACHE_OK: ${{ steps.visual_cache.outcome == 'success' }}
-          QA_FAILED: ${{ failure() }}
+          QA_FAILED: ${{ job.status != 'success' }}
         run: python3 .github/scripts/artifact-storage.py visual --cache-ok "$CACHE_OK" --failed "$QA_FAILED"
       - name: Save necessary 30-day review evidence
         if: always() && steps.visual_budget.outputs.allow == 'true'
