@@ -64,6 +64,7 @@ export default [
   route("system-hub", "routes/system-hub.tsx"),
   route("api/system-hub", "routes/api.system-hub.ts"),
   route("api/system-hub/commercial-lifecycle", "routes/api.system-hub.commercial-lifecycle.ts"),
+  route("api/system-hub/dedicated-fleet", "routes/api.system-hub.dedicated-fleet.ts"),
   route("settings/security-audit-monitor", "routes/settings.security-audit-monitor.tsx"),
   route("api/security-audit-monitor", "routes/api.security-audit-monitor.ts"),
   route("settings/master", "routes/settings.master.tsx", {id:"settings-master"}),

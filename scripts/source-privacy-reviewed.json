@@ -2,7 +2,8 @@
   "fixtureSql": {
     "scripts/fixtures/inventory/sku-allocation.sql": "dc6949fcdf9d7848b6d0cc5c1e90a8681d605fe51069da77bf3b6acb656cf53b",
     "scripts/fixtures/inventory/transfer-transit.sql": "63efccfcff957e0ca108f69e08a9b9d5ba99bba7b89061dafc0a480df2aac2cf",
-    "scripts/fixtures/daily-collection-review-v2.sql": "a64851df20fda4427c06f64286f72dc65d2ac300ffc6ba27cda41729615e396a"
+    "scripts/fixtures/daily-collection-review-v2.sql": "a64851df20fda4427c06f64286f72dc65d2ac300ffc6ba27cda41729615e396a",
+    "review/dedicated-fleet/schema.sql": "c7c23942d171f9204c17fe1505d18d39d80f18d03fdb13b847278ecc44638cdf"
   },
   "sql": [
     "348bb2a130f5428697bf5265633b500049ca5900f8533d778fa64c0e1fd94625",

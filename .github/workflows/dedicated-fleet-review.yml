@@ -1,0 +1,28 @@
+name: Dedicated Fleet readiness review
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: dedicated-fleet-review
+  cancel-in-progress: false
+jobs:
+  hold:
+    if: github.repository == 'josimbd/isp-erp1' && github.repository_id == '1507480534' && github.event.repository.visibility == 'public' && github.ref == 'refs/heads/main' && github.ref_protected && vars.DEDICATED_FLEET_REVIEW_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    environment: dedicated-fleet-review
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Isolated synthetic qualification checks
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          node scripts/test-fleet-release-guards.mjs
+          python3 -B -I scripts/test-fleet-schema.py
+      - name: Hold unqualified provisioning
+        run: |
+          echo "HOLD: no qualified dedicated provider, installation manifest or private OIDC broker"
+          exit 1

@@ -154,3 +154,10 @@ export async function hubStatus(env:HubEnv,request:Request){
  const c=await hubContext(env,request),expiresAt=await entryExpiry(c,request);
  return {c,status:{ready:ready(c),pinConfigured:!!c.pin,unlocked:expiresAt!==null,passkeyReady:!!c.scope&&!!c.credential&&c.credential.origin===c.scope.origin,expiresAt}};
 }
+
+// Fleet review mutations reuse the existing rate-limited PIN and live entry grant.
+export async function hubFleetPin(c:HubContext,request:Request,pin:unknown){
+ if(!isSameOrigin(request)||!await hubUnlocked(c,request))return fail(403);
+ await requirePin(c,pin);
+ if(!await hubUnlocked(c,request))return fail(403);
+}

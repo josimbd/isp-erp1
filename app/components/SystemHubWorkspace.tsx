@@ -2,10 +2,11 @@ import {useEffect,useRef,useState,type FormEvent} from "react";
 import {Link,useNavigation,useRevalidator,useRouteLoaderData} from "react-router";
 import {useUiLanguage} from "../lib/use-ui-language";
 import {authenticateBrowserPasskey} from "../lib/passkey-browser";
+import {DedicatedFleetWorkspace} from "./DedicatedFleetWorkspace";
 import {CommercialLifecycleWorkspace} from "./CommercialLifecycleWorkspace";
 import type {HubProjection,HubSection} from "../lib/system-hub-projections.server";
 type Status={ready:boolean;pinConfigured:boolean;unlocked:boolean;passkeyReady:boolean;expiresAt?:number|null};
-type HubData={status:Status;section:HubSection;projection:HubProjection|null};
+type HubData={fleetEnabled?:boolean;status:Status;section:HubSection;projection:HubProjection|null};
 type AuditRow=Record<string,string|number|null>;
 type Answer={ok?:boolean;challenge?:string;rpId?:string;credentialId?:string;audit?:AuditRow[];status?:Status};
 const sections:readonly HubSection[]=["overview","vault","sessions","audit","backup","storage","collector","constitution","security-monitor"];
@@ -135,7 +136,7 @@ export function SystemHubWorkspace({data}:{data:HubData}){
      data.projection?.section===data.section?<><div className="hub-metrics">{data.projection.metrics.map(metric=><div className="hub-metric" key={metric.label}><span>{t(metric.label)}</span><strong>{metric.value===null?"—":t(String(metric.value))}</strong></div>)}</div>
       {data.projection.rows&&table(data.projection.rows)}
       {!!data.projection.links?.length&&<div className="hub-native"><p>{t("Native modules use their own access controls.")}</p>{data.projection.links.filter(link=>root?.platformOwner===true&&!root.hiddenMenuPaths?.includes(link.to)).map(link=><Link key={link.to} to={link.to}>{t(link.label)}</Link>)}</div>}
-      {data.section==="overview"&&<>{root?.platformOwner===true&&<CommercialLifecycleWorkspace english={language!=="bn"} nativeLicenseVisible={!root.hiddenMenuPaths?.includes("/settings/software-subscription")}/>}<button className="hub-secondary" type="button" disabled={busy} onClick={()=>{setAuditRows(null);setReset(true);}}>{t("Reset PIN")}</button></>}</>:<p>{t("No authorized information is available.")}</p>}
+      {data.section==="overview"&&<>{root?.platformOwner===true&&data.fleetEnabled===true&&<DedicatedFleetWorkspace english={language!=="bn"}/>} {root?.platformOwner===true&&<CommercialLifecycleWorkspace english={language!=="bn"} nativeLicenseVisible={!root.hiddenMenuPaths?.includes("/settings/software-subscription")}/>}<button className="hub-secondary" type="button" disabled={busy} onClick={()=>{setAuditRows(null);setReset(true);}}>{t("Reset PIN")}</button></>}</>:<p>{t("No authorized information is available.")}</p>}
     </section>
    </div>}
  </main>;
