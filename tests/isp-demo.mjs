@@ -18,6 +18,7 @@ const a={company:'Alpha',email:'a@example.test',password:'sample-pass-1234'}
 assert.equal((await call('/register')).status,503)
 sql.exec('INSERT INTO isp_demo_policy VALUES(1,1,7,60,20,60,10)')
 assert.equal((await call('/register',a,'','https://other.test')).status,403)
+assert.deepEqual(await (await call('/status')).json(),{signup:true})
 const one=cookie(await call('/register',a))
 assert.equal((await call('/register',a)).status,409)
 const two=cookie(await call('/register',{...a,email:'b@example.test',company:'Beta'}))
