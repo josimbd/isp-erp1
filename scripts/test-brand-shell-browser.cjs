@@ -191,6 +191,14 @@ const brandRun=(async()=>{
    assert.equal(await pending.locator("b").innerText(),language==="bn"?"৪":"4");
    for(const width of [320,360,390,412,768,980,1101,1280,1440,1536]){
     await page.setViewportSize({width,height:860});
+    const dashboardRows=await page.locator(".jbd-summary-grid:not(.jbd-problem-grid)").evaluateAll(grids=>grids.map(grid=>{
+      const cards=Array.from(grid.children);
+      return [cards.length,new Set(cards.map(card=>card.getBoundingClientRect().top)).size];
+    }));
+    const rowCount=width<=900?10:5;
+    assert.deepEqual(dashboardRows,[[20,rowCount],[20,rowCount]],"Dashboard client and finance rows "+theme+" "+language+" "+width);
+    assert.equal(await page.locator(".jbd-ticket-counts>a").count(),4);
+    assert.equal(await page.locator('[data-dash-card="top-unpaid-clients"]').count(),1);
     const metrics=await topbar.evaluate(async bar=>{
      await document.fonts.ready;
      await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
