@@ -1,0 +1,50 @@
+# Owner-managed Oracle only; no paid fallback or competing production publisher.
+name: Mirror verified live ERP source
+on:
+  schedule:
+    - cron: '17,47 * * * *'
+  workflow_dispatch:
+    inputs:
+      apply:
+        description: Push the verified exact live tree (unchecked is dry run)
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: erp-live-mirror-single
+  cancel-in-progress: false
+jobs:
+  mirror:
+    if: github.repository == 'josimbd/isp-erp1' && github.ref == 'refs/heads/main' && github.ref_protected && vars.ERP_LIVE_MIRROR_ENABLED == 'true'
+    runs-on: [self-hosted, Linux, ARM64, oracle-dnsb-log]
+    timeout-minutes: 15
+    environment: erp-live-mirror
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          fetch-depth: 1
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - name: Verify invocation and test mirror guards without credentials
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          node scripts/source-privacy-scan.mjs
+          python3 -I scripts/test-live-release-mirror.py
+      - name: Read-only live verification then single guarded source mirror
+        env:
+          ERP_LIVE_MIRROR_ENABLED: ${{ vars.ERP_LIVE_MIRROR_ENABLED }}
+          ERP_MIRROR_TARGET_TOKEN: ${{ secrets.ERP_MIRROR_TARGET_TOKEN }}
+          ERP_MIRROR_CF_READ_TOKEN: ${{ secrets.ERP_MIRROR_CF_READ_TOKEN }}
+          MIRROR_APPLY: ${{ github.event_name == 'schedule' || inputs.apply }}
+        run: |
+          set -euo pipefail
+          if [ "$MIRROR_APPLY" = "true" ]; then
+            python3 -I scripts/live-release-mirror.py --apply
+          else
+            python3 -I scripts/live-release-mirror.py
+          fi
