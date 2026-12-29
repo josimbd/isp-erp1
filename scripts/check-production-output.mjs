@@ -50,5 +50,5 @@ const worker = JSON.parse(readFileSync("build/server/wrangler.json", "utf8"));
 assert.notEqual(worker.upload_source_maps, true);
 assert.equal(worker.no_bundle, true);
 const cached = verifyStaticCache("public", "build/client");
-console.log(`PASS immutable static cache policy: ${cached} fingerprinted assets; authenticated responses remain no-store`);
+console.log(`PASS immutable static cache policy: ${cached} fingerprinted assets; rule confined to the static asset namespace`);
 console.log(`PASS production output: ${outputs.length} files, minification, source maps, selective logging, error/warn and argument effects preserved`);

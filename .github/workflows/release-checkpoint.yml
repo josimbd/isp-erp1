@@ -1,3 +1,4 @@
+# HOLD in the new hosted-QA repository: production source-tag creation is owner-controlled.
 name: Record verified stable source before production release
 on:
   workflow_dispatch:
@@ -21,7 +22,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   checkpoint:
-    if: github.repository == 'josimbd/isp-erp1' && github.ref == 'refs/heads/main' && inputs.confirmation == 'RECORD-STABLE-CHECKPOINT'
+    if: github.repository != 'josimbd/isp-erp1' && github.ref == 'refs/heads/main' && inputs.confirmation == 'RECORD-STABLE-CHECKPOINT'
     runs-on: [self-hosted, Linux, ARM64, oracle-dnsb-log]
     timeout-minutes: 5
     steps:

@@ -1,5 +1,5 @@
 import {useLocalSettingsControls} from "./StudioWorkspace";
-import { Children, cloneElement, isValidElement, useEffect, useLayoutEffect, useRef, useState, type ComponentPropsWithoutRef, type CSSProperties, type ReactElement, type ReactNode } from "react";
+import { Children, cloneElement, isValidElement, useContext, useEffect, useLayoutEffect, useRef, useState, type ComponentPropsWithoutRef, type CSSProperties, type ReactElement, type ReactNode } from "react";
 import { Link } from "react-router";
 import { createPortal } from "react-dom";
 import { columnNames,rosterActionIds,type ListLayout,type ListName,type ListItem,type Place } from "../lib/list-layout";
@@ -11,6 +11,7 @@ import { BrandIcon } from "./BrandIcon";
 import { CustomerBillsPanel } from "./CustomerBillsPanel";
 import { CustomerBillingSettings } from "./CustomerBillingSettings";
 import { subscribeCustomerUpdates } from "../lib/customer-updates";
+import {AutoSyncContext} from "../lib/staff-auto-sync";
 import "../styles/client-roster.css";
 
 export type ListView=ListLayout & {canManage:boolean};
@@ -209,6 +210,12 @@ export function ListActionDisclosure({summary,summaryProps,className="list-row-a
   </details>;
 }
 
+export function ListPageDisclosure({available=true,children,...props}:ListActionDisclosureProps&{available?:boolean}){
+  const menu=useContext(AutoSyncContext)?.menu;
+  if(!available&&!menu)return null;
+  return <ListActionDisclosure {...props}>{available&&children}{menu}</ListActionDisclosure>;
+}
+
 function actionFace(item:ListItem, label:string) {
   if (!item.display || item.display==="text") return label;
   return <><span className={item.image?"list-action-image":"list-action-symbol"} data-action-icon={item.id} aria-hidden="true">{item.image?null:item.symbol||"◆"}</span>
@@ -405,7 +412,7 @@ export function ListActions({list,view,commands,selected=0,row,mode,compact=fals
       {create&&render({...create,label:create.label==="Add Customer"?"Add Client":create.label})}
       {importAction&&render({...importAction,label:importAction.label==="Bulk Import Preview"?"Import":importAction.label})}
       {exports.length>0&&<ListActionDisclosure className="list-menu roster-page-export" summary={t("Export")} summaryProps={{"data-menu-key":"clients-export"} as ComponentPropsWithoutRef<"summary">}>{exports}</ListActionDisclosure>}
-      {(defaultMore.length>0||customization)&&<ListActionDisclosure className="list-menu roster-page-more" summary="⋯" summaryProps={{"data-menu-key":"clients-tools","aria-label":t("Tools"),title:t("Tools")} as ComponentPropsWithoutRef<"summary">}>{defaultMore}{customization}</ListActionDisclosure>}
+      <ListPageDisclosure available={defaultMore.length>0||!!customization} className="list-menu roster-page-more" summary="⋯" summaryProps={{"data-menu-key":"clients-tools","aria-label":t("Tools"),title:t("Tools")} as ComponentPropsWithoutRef<"summary">}>{defaultMore}{customization}</ListPageDisclosure>
     </>:<>{at("toolbar")}{menu(at("menu"),t("Tools"))}</>}
     {selected>0&&menu(at("selected"),t("Selected clients")+" ("+selected+")")}
     {!referenceToolbar&&view.canManage&&(compact?<details className="list-menu roster-customize"><summary data-menu-key={list+"-customize"} aria-label={t("Customize list")}>⚙</summary><nav className="list-menu-items">{customization}</nav></details>:<><Link data-menu-key={list+"-settings"} className="list-config-link" to={"/settings/list-layout/"+list}>⚙ {t("Customize list")}</Link><Link data-menu-key={list+"-action-settings"} to={"/settings/list-layout/"+list+"?tab=row-actions"}>{language==="bn"?"Action মেনু সাজান":"Customize actions"}</Link></>)}

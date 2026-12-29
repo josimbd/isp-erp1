@@ -1,4 +1,4 @@
-# Cost control: owner-managed runners only; no hosted fallback (AI_RULES.md).
+# Owner-approved public repository QA: standard ephemeral GitHub-hosted Ubuntu only.
 name: JOS-R5 RouterOS import
 on:
   pull_request:
@@ -11,12 +11,33 @@ permissions:
   contents: read
 jobs:
   routeros:
-    # Never execute fork PR code on a persistent owner-managed runner.
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: [self-hosted, Linux, ARM64, oracle-dnsb-log]
-    timeout-minutes: 25
+    # Keep the existing internal-PR execution boundary.
+    if: github.repository == 'josimbd/isp-erp1' && github.event.repository.private == false && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    # Keep the standard hosted x64 VM while using the Ubuntu 24.04 userspace
+    # and QEMU 8.2 package family for this isolated native fixture only.
+    container:
+      image: ubuntu:24.04@sha256:2cdbdced2e493da98397988c0b9d4da21e8d4e4294a9bda51ee17d2df95e246a
+      options: --security-opt=no-new-privileges
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
     steps:
+      - name: Provision isolated Noble RouterOS test prerequisites
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$RUNNER_OS" = Linux
+          test "$RUNNER_ARCH" = X64
+          . /etc/os-release
+          test "$ID" = ubuntu && test "$VERSION_ID" = 24.04
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates curl git qemu-system-x86 netcat-openbsd python3-pexpect unzip openssl
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -26,6 +47,9 @@ jobs:
             command -v "$tool" >/dev/null || { echo "::error::Required runner tool is missing: $tool"; exit 1; }
           done
           /usr/bin/python3 -c 'import pexpect'
+          qemu-system-x86_64 --version
+          qemu-system-x86_64 --version | grep -E '^QEMU emulator version 8[.]2[.]'
+          dpkg-query -W qemu-system-x86 python3-pexpect netcat-openbsd
       - name: Prepare RouterOS 7.24.5 and fixture
         run: |
           mkdir -p "$RUNNER_TEMP/r5-chr"
@@ -36,8 +60,10 @@ jobs:
           openssl req -new -newkey rsa:2048 -nodes -subj "/CN=10.0.2.100" -keyout "$certdir/server.key" -out "$certdir/server.csr"
           echo 'subjectAltName=IP:10.0.2.100' > "$certdir/server.ext"
           openssl x509 -req -in "$certdir/server.csr" -CA "$certdir/ca.crt" -CAkey "$certdir/ca.key" -CAcreateserial -out "$certdir/server.crt" -days 2 -extfile "$certdir/server.ext"
-          git fetch --no-tags --depth=1 origin 403317b0d8bc16de87162b4f32111bac76409674
-          git show 403317b0d8bc16de87162b4f32111bac76409674:public/downloads/JOS-R5-monitor-update.rsc > "$RUNNER_TEMP/r5-chr/previous.rsc"
+          # The disposable container UID differs from the mounted checkout UID.
+          # Trust only the GitHub-provided checkout path for these two invocations.
+          git -c safe.directory="$GITHUB_WORKSPACE" fetch --no-tags --depth=1 origin 403317b0d8bc16de87162b4f32111bac76409674
+          git -c safe.directory="$GITHUB_WORKSPACE" show 403317b0d8bc16de87162b4f32111bac76409674:public/downloads/JOS-R5-monitor-update.rsc > "$RUNNER_TEMP/r5-chr/previous.rsc"
           echo "1ba7e0d26fa74992aadae08e4327deaaec4b73c41c26847a92970798d8ec748c  $RUNNER_TEMP/r5-chr/previous.rsc" | sha256sum -c -
           node --experimental-strip-types --input-type=module -e '
             import { buildMikrotikTelemetrySource } from "./app/lib/mikrotik-telemetry-source.ts";
