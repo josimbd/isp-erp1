@@ -154,6 +154,7 @@ fixture_digest = hashlib.sha512((served / "fixture.txt").read_bytes()).hexdigest
 
 events = []
 stream_started = threading.Event()
+legacy_graph_flow = {"requests": 0, "active": False, "bytes": 0}
 
 
 class FixtureHttpStatus(Exception):
@@ -410,16 +411,19 @@ class FixtureServer(http.server.SimpleHTTPRequestHandler):
         canonical_flow = self.path == "/canonical-traffic-stream"
         chunk = bytes(4096)
         self.send_response(200)
-        # The legacy flow remains unchanged. The canonical input has a nominal
-        # 180-second, 1,800-chunk duration, covering its existing 90-second launch
-        # deadline, new 20-second measured warmup, and unchanged 60-second call.
-        blocks = 1800 if canonical_flow else 800
+        # Both fixture inputs remain active through native readiness sampling.
+        # 180 seconds covers the measured warmup and both legacy 30s scheduler
+        # windows, including guest/host timing variation on the hosted runner.
+        blocks = 1800
         self.send_header("Content-Length", str(blocks * len(chunk)))
         self.end_headers()
-        if canonical_flow:
-            with canonical_fixture.lock:
+        with canonical_fixture.lock:
+            if canonical_flow:
                 canonical_fixture.graph_flow_requests += 1
                 canonical_fixture.graph_flow_active = True
+            else:
+                legacy_graph_flow["requests"] += 1
+                legacy_graph_flow["active"] = True
         stream_started.set()
         try:
             for _ in range(blocks):
@@ -428,14 +432,18 @@ class FixtureServer(http.server.SimpleHTTPRequestHandler):
                     self.wfile.flush()
                 except (BrokenPipeError, ConnectionResetError):
                     return
-                if canonical_flow:
-                    with canonical_fixture.lock:
+                with canonical_fixture.lock:
+                    if canonical_flow:
                         canonical_fixture.graph_flow_bytes += len(chunk)
+                    else:
+                        legacy_graph_flow["bytes"] += len(chunk)
                 time.sleep(0.1)
         finally:
-            if canonical_flow:
-                with canonical_fixture.lock:
+            with canonical_fixture.lock:
+                if canonical_flow:
                     canonical_fixture.graph_flow_active = False
+                else:
+                    legacy_graph_flow["active"] = False
 
     def do_POST(self):
         if self.path.startswith("/api/"):
@@ -633,7 +641,7 @@ def graph_counters(timeout):
     return tuple(map(int, values.groups()))
 
 
-def require_graph_flow(initial_counters):
+def require_graph_flow(initial_counters, *, legacy=False):
     # A received HTTP header is not evidence that the guest has received a
     # sustained body. Observe two real positive rate windows and byte growth;
     # never seed the canonical monitor's jupiterTrafficRx/Tx globals.
@@ -656,9 +664,14 @@ def require_graph_flow(initial_counters):
         if time.monotonic() >= deadline:
             break
         with canonical_fixture.lock:
-            assert canonical_fixture.graph_flow_requests == 1 and canonical_fixture.graph_flow_active, "The exact canonical traffic input remains active"
-            body_written = canonical_fixture.graph_flow_bytes >= 4 * 4096
-        if body_written and int(rates[1]) > 0 and current[0] - initial_counters[0] >= 4 * 4096 and current[0] > previous[0] and current[1] > previous[1]:
+            if legacy:
+                assert legacy_graph_flow["requests"] == 1 and legacy_graph_flow["active"], "The exact legacy traffic input remains active"
+                body_written = legacy_graph_flow["bytes"] >= 4 * 4096
+            else:
+                assert canonical_fixture.graph_flow_requests == 1 and canonical_fixture.graph_flow_active, "The exact canonical traffic input remains active"
+                body_written = canonical_fixture.graph_flow_bytes >= 4 * 4096
+        rates_positive = int(rates[1]) > 0 and (not legacy or int(rates[2]) > 0)
+        if body_written and rates_positive and current[0] - initial_counters[0] >= 4 * 4096 and current[0] > previous[0] and current[1] > previous[1]:
             positive_windows += 1
         else:
             positive_windows = 0
@@ -666,7 +679,7 @@ def require_graph_flow(initial_counters):
             return
         previous = current
         time.sleep(min(1, max(0, deadline - time.monotonic())))
-    raise AssertionError("Canonical fixture did not establish two sustained positive Ethernet rate windows")
+    raise AssertionError(("Legacy" if legacy else "Canonical") + " fixture did not establish two sustained positive Ethernet rate windows")
 
 
 try:
@@ -751,19 +764,28 @@ try:
         time.sleep(2)
     else:
         raise AssertionError("CHR did not settle below the sampling CPU limit")
+    initial_counters = graph_counters(timeout=8)
+    readiness_files = serial_file_count
     command(':execute { /tool fetch url=http://10.0.2.100/traffic-stream output=none }')
     assert stream_started.wait(8), "No fixture traffic"
+    require_graph_flow(initial_counters, legacy=True)
+    assert serial_file_count == readiness_files, "Legacy graph readiness must not generate HTTP helper-file traffic"
     command('/system scheduler add name=r5-test interval=30s on-event="/system script run r5-fixture" policy=ftp,read,test')
     for _ in range(150):
         if len(events) >= 4:
             break
         time.sleep(0.5)
+    with canonical_fixture.lock:
+        assert legacy_graph_flow["active"], "The known traffic input must cover both scheduler windows"
     command('/system scheduler disable [find where name="r5-test"]')
     print("Scheduler state across runs:", command('/log print without-paging where message~"^r5-fixture-pass="'), flush=True)
     print("Guest warnings:", command('/log print without-paging where topics~"warning"'), flush=True)
     print("Observed traffic samples:", events, flush=True)
     assert {event["interface_name"] for event in events} == {"aggregate", "ether1"}, events
     assert len({event["event_id"] for event in events}) >= 4, "Two scheduled runs must each emit both series"
+    aggregate_windows = {event["event_id"].removeprefix("traffic-") for event in events if event["interface_name"] == "aggregate"}
+    port_windows = {event["event_id"].removeprefix("port-") for event in events if event["interface_name"] == "ether1"}
+    assert aggregate_windows == port_windows and len(aggregate_windows) >= 2, "Both real series must be emitted for each measured scheduler window"
     for event in events:
         assert event["event_type"] == "traffic_sample"
         assert isinstance(event["rx_bps"], int) and event["rx_bps"] > 0
