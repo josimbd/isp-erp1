@@ -80,6 +80,10 @@ jobs:
         run: echo 'Owner-approved test-phase Build-Only; no full QA claim.' >> "$GITHUB_STEP_SUMMARY"
 
   client-roster-browser:
+    # All active primary visual artifact admission/upload runs share one lane.
+    concurrency:
+      group: erp-primary-visual-artifact
+      cancel-in-progress: false
     # Keep the existing internal-PR execution boundary.
     # Reuse the same suites for verified core changes, main releases and manual QA.
     if: github.repository == 'josimbd/isp-erp1' && github.event.repository.private == false && ((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name == 'workflow_dispatch' || inputs.smart_heavy == true))

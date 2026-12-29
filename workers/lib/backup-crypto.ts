@@ -8,6 +8,21 @@
  */
 const encoder = new TextEncoder();
 
+export type BackupScope = {tenant:string;date:string};
+export function backupRunPrefix(runId:string,scope?:BackupScope){
+  if(!/^[a-zA-Z0-9_-]{8,128}$/.test(runId))throw new Error("Invalid backup run identifier");
+  if(!scope)return "backups/"+runId+"/";
+  if(!/^(?:owner_standalone|[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)$/.test(scope.tenant)||
+      !/^\d{4}-\d{2}-\d{2}$/.test(scope.date)||!Number.isFinite(Date.parse(scope.date))||
+      new Date(scope.date).toISOString().slice(0,10)!==scope.date)throw new Error("Invalid backup installation scope");
+  return "backups/tenant-"+scope.tenant+"/"+scope.date+"/"+runId+"/";
+}
+export function backupObjectPathAllowed(runId:string,key:string,scope?:BackupScope){
+  const prefix=backupRunPrefix(runId,scope);
+  return typeof key==="string"&&key.startsWith(prefix)&&!key.includes("..")&&key.length<=900&&
+    (!scope||/^[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*$/.test(key.slice(prefix.length)));
+}
+
 export type BackupObjectReceipt = {
   key: string;
   plaintextBytes: number;
@@ -51,9 +66,10 @@ export async function writeVerifiedBackupChunk(
   runId: string,
   key: string,
   plain: Uint8Array,
+  scope?: BackupScope,
 ): Promise<BackupObjectReceipt> {
   if (!/^[a-zA-Z0-9_-]{8,128}$/.test(runId)) throw new Error("Invalid backup run identifier");
-  if (!key.startsWith("backups/" + runId + "/") || key.includes("..") || key.length > 900) {
+  if (!backupObjectPathAllowed(runId,key,scope)) {
     throw new Error("Invalid backup object path");
   }
   if (plain.byteLength === 0 || plain.byteLength > 4 * 1024 * 1024) {
@@ -68,10 +84,12 @@ export async function writeVerifiedBackupChunk(
   packed.set(iv);
   packed.set(encrypted, iv.length);
   const digest = await sha256(packed);
-  await bucket.put(key, packed, {
+  const written=await bucket.put(key, packed, {
     httpMetadata: { contentType: "application/octet-stream" },
     customMetadata: { format: "jupiterbd-backup-chunk-v1", sha256: digest },
+    ...(scope?{onlyIf:new Headers({"If-None-Match":"*"}),sha256:digest}:{})
   });
+  if(scope&&!written)throw new Error("Backup object already exists");
   const stored = await bucket.get(key);
   if (!stored) throw new Error("Encrypted backup object could not be read back");
   const storedBytes = new Uint8Array(await stored.arrayBuffer());
@@ -87,9 +105,10 @@ export async function readVerifiedBackupCiphertext(
   bucket: R2Bucket,
   runId: string,
   receipt: BackupObjectReceipt,
+  scope?: BackupScope,
 ): Promise<Uint8Array> {
   if (!/^[a-zA-Z0-9_-]{8,128}$/.test(runId) || receipt.format!=="jupiterbd-backup-chunk-v1" ||
-      !receipt.key.startsWith("backups/" + runId + "/") || receipt.key.includes("..") ||
+      !backupObjectPathAllowed(runId,receipt.key,scope) ||
       !Number.isSafeInteger(receipt.plaintextBytes) || receipt.plaintextBytes<1 || receipt.plaintextBytes>4*1024*1024 ||
       receipt.ciphertextBytes!==receipt.plaintextBytes+28 || !/^[a-f0-9]{64}$/i.test(receipt.sha256)) {
     throw new Error("Invalid backup receipt path");
@@ -110,8 +129,9 @@ export async function decryptVerifiedBackupChunk(
   secret: string,
   runId: string,
   receipt: BackupObjectReceipt,
+  scope?: BackupScope,
 ): Promise<Uint8Array> {
-  const packed=await readVerifiedBackupCiphertext(bucket,runId,receipt);
+  const packed=await readVerifiedBackupCiphertext(bucket,runId,receipt,scope);
   const plain = new Uint8Array(await crypto.subtle.decrypt(
     { name: "AES-GCM", iv: packed.slice(0, 12), additionalData: aad(runId, receipt.key) },
     await objectKey(secret, runId, receipt.key, ["decrypt"]), packed.slice(12)

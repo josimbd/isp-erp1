@@ -1,8 +1,10 @@
 import {useEffect,useRef,useState,type FormEvent} from "react";
 import {Link,useNavigation,useRevalidator,useRouteLoaderData} from "react-router";
 import {useUiLanguage} from "../lib/use-ui-language";
+import {displayCalendarDate} from "../lib/display-format";
 import {authenticateBrowserPasskey} from "../lib/passkey-browser";
 import {CommercialLifecycleWorkspace} from "./CommercialLifecycleWorkspace";
+import type {SafetyBackupReview} from "../lib/platform-backup-review.server";
 import type {HubProjection,HubSection} from "../lib/system-hub-projections.server";
 type Status={ready:boolean;pinConfigured:boolean;unlocked:boolean;passkeyReady:boolean;expiresAt?:number|null};
 type HubData={status:Status;section:HubSection;projection:HubProjection|null};
@@ -11,6 +13,19 @@ type Answer={ok?:boolean;challenge?:string;rpId?:string;credentialId?:string;aud
 const sections:readonly HubSection[]=["overview","vault","sessions","audit","backup","storage","collector","constitution","security-monitor"];
 const labels:Record<string,string>={overview:"Overview",vault:"Vault metadata",sessions:"Login & sessions",audit:"Operational audit",backup:"Backup & recovery",storage:"Storage governance",collector:"Collector & nodes",constitution:"AI & System Rules","security-monitor":"Platform Security Audit Monitor"};
 const bn:Record<string,string>={
+ "Mandatory same-account D1 safety backup":"বাধ্যতামূলক একই অ্যাকাউন্টের D1 নিরাপত্তা ব্যাকআপ",
+ "Review only — no backup, deletion or restore is executed here.":"শুধু যাচাই — এখান থেকে ব্যাকআপ, ডিলিট বা রিস্টোর চালানো হয় না।",
+ "Optional ISP Multi-Storage copies do not replace or disable this protection.":"ISP-এর ঐচ্ছিক মাল্টি-স্টোরেজ কপি এই সুরক্ষা বাতিল বা প্রতিস্থাপন করে না।",
+ "Signed provider evidence review ready":"স্বাক্ষরিত প্রোভাইডার প্রমাণ যাচাইয়ের জন্য প্রস্তুত","HOLD — verification required":"অপেক্ষমাণ — যাচাই প্রয়োজন",
+ "Not configured or qualified":"সেটআপ বা যোগ্যতা যাচাই হয়নি","Evidence unavailable":"প্রমাণ পাওয়া যায়নি","Ownership or signature mismatch":"মালিকানা বা স্বাক্ষর মেলেনি","Stale or incomplete evidence":"তথ্য পুরোনো বা অসম্পূর্ণ",
+ "Verified restore evidence unavailable":"যাচাইকৃত রিস্টোর প্রমাণ পাওয়া যায়নি","Retention and last-good protection prevent the target":"রিটেনশন ও শেষ ভালো ব্যাকআপ সুরক্ষার কারণে লক্ষ্য পূরণ সম্ভব নয়","Too many candidates for one safe review":"একবারের নিরাপদ পর্যালোচনার জন্য অনেক বেশি ব্যাকআপ",
+ "Retention days":"রিটেনশন দিন","Configured capacity budget":"নির্ধারিত ধারণক্ষমতা","Capacity watermark":"ধারণক্ষমতার সতর্কতা সীমা","Observed usage":"পর্যবেক্ষিত ব্যবহার","Capacity checked":"ধারণক্ষমতা যাচাইয়ের সময়","days":"দিন",
+ "Estimated after dry run":"ড্রাই রান শেষে আনুমানিক ব্যবহার","Time Travel window":"টাইম ট্রাভেল মেয়াদ","Signed verification time":"স্বাক্ষরিত যাচাইয়ের সময়","Verified archives":"যাচাইকৃত আর্কাইভ",
+ "Oldest-first retention candidates (preview only)":"পুরোনো আর্কাইভ আগে (শুধু পূর্বরূপ)","No eligible retention candidates":"রিটেনশনের উপযোগী আর্কাইভ নেই",
+ "Restore preview":"রিস্টোর পূর্বরূপ","Preview isolated restore":"আইসোলেটেড রিস্টোরের পূর্বরূপ","Archive":"আর্কাইভ","Created":"তৈরির সময়","Verified at":"যাচাইয়ের সময়",
+ "The restore must use an isolated target in the same installation account. It requires fresh verified recovery evidence and explicit owner approval; this preview does not queue an action.":"রিস্টোর একই ইনস্টলেশন অ্যাকাউন্টের আলাদা টার্গেটে করতে হবে। নতুন যাচাইকৃত রিকভারি প্রমাণ ও মালিকের স্পষ্ট অনুমতি প্রয়োজন; এই পূর্বরূপ কোনো কাজ চালু করে না।",
+ "No restore qualifies for preview":"পূর্বরূপের উপযোগী রিস্টোর নেই","The byte budget is operator-configured, not the R2 free-tier GB-month allowance.":"বাইট সীমা অপারেটরের নির্ধারিত; এটি R2 ফ্রি-টিয়ারের GB-month বরাদ্দ নয়।",
+
  "AI & System Rules":"এআই ও সিস্টেম নিয়ম","Platform Security Audit Monitor":"প্ল্যাটফর্ম নিরাপত্তা অডিট","Open native AI & System Rules":"বিদ্যমান এআই ও সিস্টেম নিয়ম খুলুন","Open native Platform Security Audit Monitor":"বিদ্যমান প্ল্যাটফর্ম নিরাপত্তা অডিট খুলুন",
  "System Hub":"সিস্টেম হাব","Overview":"সংক্ষিপ্ত বিবরণ","Vault metadata":"ভল্টের তথ্য","Login & sessions":"লগইন ও সেশন","Operational audit":"অপারেশনাল অডিট",
  "Backup & recovery":"ব্যাকআপ ও পুনরুদ্ধার","Storage governance":"স্টোরেজ নিয়ন্ত্রণ","Collector & nodes":"কালেক্টর ও নোড",
@@ -38,6 +53,38 @@ const bn:Record<string,string>={
 };
 function post(body:Record<string,unknown>){
  return fetch("/api/system-hub",{method:"POST",credentials:"same-origin",cache:"no-store",headers:{"Content-Type":"application/json","Accept":"application/json"},body:JSON.stringify(body)});
+}
+function SafetyBackupPanel({data,t}:{data:SafetyBackupReview;t:(value:string)=>string}){
+ const [selected,setSelected]=useState<string|null>(null);
+ const archive=data.restores.find(x=>x.id===selected);
+ const bytes=(v:number|null)=>v===null?"—":(v/2**30).toFixed(2)+" GiB";
+ const time=(v:string|null)=>{const stamp=displayCalendarDate(v,true);return stamp==="—"?stamp:stamp+" UTC";};
+ const reason:Record<SafetyBackupReview["reason"],string>={not_configured:"Not configured or qualified",evidence_unavailable:"Evidence unavailable",ownership_or_signature_invalid:"Ownership or signature mismatch",stale_or_incomplete:"Stale or incomplete evidence",restore_evidence_missing:"Verified restore evidence unavailable",retention_floor:"Retention and last-good protection prevent the target",bounded_review:"Too many candidates for one safe review",ready:"Signed provider evidence review ready"};
+ const metric=(label:string,value:string|number|null)=><div key={label} className="hub-metric"><span>{t(label)}</span><strong>{value??"—"}</strong></div>;
+ return <section className="hub-native" aria-label={t("Mandatory same-account D1 safety backup")}>
+  <h3>{t("Mandatory same-account D1 safety backup")}</h3>
+  <p>{t("Review only — no backup, deletion or restore is executed here.")}</p>
+  <p>{t("Optional ISP Multi-Storage copies do not replace or disable this protection.")}</p>
+  <p role="status"><strong>{t(data.status==="HOLD"?"HOLD — verification required":"Signed provider evidence review ready")}</strong>{data.status==="HOLD"&&<> · {t(reason[data.reason])}</>}</p>
+  <div className="hub-metrics">
+   {metric("Retention days",data.retentionDays)}
+   {metric("Configured capacity budget",bytes(data.capacityBytes))}
+   {metric("Capacity watermark",data.watermarkPercent===null?null:data.watermarkPercent+"%")}
+   {metric("Observed usage",bytes(data.usedBytes))}
+   {metric("Capacity checked",time(data.observedAt))}
+   {metric("Estimated after dry run",bytes(data.afterBytes))}
+   {metric("Time Travel window",data.timeTravelDays===null?null:data.timeTravelDays+" "+t("days"))}
+   {metric("Signed verification time",time(data.timeTravelCheckedAt))}
+   {metric("Verified archives",data.verifiedArchives)}
+  </div>
+  <p>{t("The byte budget is operator-configured, not the R2 free-tier GB-month allowance.")}</p>
+  <h3>{t("Oldest-first retention candidates (preview only)")}</h3>
+  {data.fifo.length?<ul>{data.fifo.map(a=><li key={a.id}>{time(a.createdAt)} · {bytes(a.bytes)}</li>)}</ul>:<p>{t("No eligible retention candidates")}</p>}
+  <h3>{t("Restore preview")}</h3>
+  {data.status==="review_ready"&&data.restores.length?data.restores.map(a=><button type="button" key={a.id} className="hub-secondary" onClick={()=>setSelected(a.id)}>{t("Preview isolated restore")} · {time(a.createdAt)}</button>):<p>{t("No restore qualifies for preview")}</p>}
+  {archive&&data.status==="review_ready"&&<div className="hub-metric" role="status"><span>{t("Archive")}: {archive.id}</span><span>{t("Created")}: {time(archive.createdAt)}</span><span>{t("Verified at")}: {time(archive.verifiedAt)}</span>
+   <p>{t("The restore must use an isolated target in the same installation account. It requires fresh verified recovery evidence and explicit owner approval; this preview does not queue an action.")}</p></div>}
+ </section>;
 }
 export function SystemHubWorkspace({data}:{data:HubData}){
  const {language}=useUiLanguage(),t=(s:string)=>language==="bn"?(bn[s]??s):s;
@@ -135,6 +182,7 @@ export function SystemHubWorkspace({data}:{data:HubData}){
      data.projection?.section===data.section?<><div className="hub-metrics">{data.projection.metrics.map(metric=><div className="hub-metric" key={metric.label}><span>{t(metric.label)}</span><strong>{metric.value===null?"—":t(String(metric.value))}</strong></div>)}</div>
       {data.projection.rows&&table(data.projection.rows)}
       {!!data.projection.links?.length&&<div className="hub-native"><p>{t("Native modules use their own access controls.")}</p>{data.projection.links.filter(link=>root?.platformOwner===true&&!root.hiddenMenuPaths?.includes(link.to)).map(link=><Link key={link.to} to={link.to}>{t(link.label)}</Link>)}</div>}
+      {data.section==="backup"&&root?.platformOwner===true&&data.projection.safetyBackup&&<SafetyBackupPanel data={data.projection.safetyBackup} t={t}/>}
       {data.section==="overview"&&<>{root?.platformOwner===true&&<CommercialLifecycleWorkspace english={language!=="bn"} nativeLicenseVisible={!root.hiddenMenuPaths?.includes("/settings/software-subscription")}/>}<button className="hub-secondary" type="button" disabled={busy} onClick={()=>{setAuditRows(null);setReset(true);}}>{t("Reset PIN")}</button></>}</>:<p>{t("No authorized information is available.")}</p>}
     </section>
    </div>}
