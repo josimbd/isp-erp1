@@ -25,7 +25,7 @@ MAIN, TREE, BASE, HEAD, TESTED = [x * 40 for x in "abcde"]
 
 def fixture():
     pr = {"number": 8, "merged_at": NOW.isoformat(), "merge_commit_sha": MAIN,
-          "base": {"ref": "main"}, "head": {"sha": HEAD, "repo": {"full_name": qa.REPO}}}
+          "base": {"ref": "main", "repo": {"full_name": qa.REPO}}, "head": {"sha": HEAD, "repo": {"full_name": qa.REPO}}}
     run = {"id": 77, "run_attempt": 2, "event": "pull_request", "status": "completed",
            "conclusion": "success", "head_sha": HEAD, "updated_at": NOW.isoformat(),
            "repository": {"full_name": qa.REPO}, "head_repository": {"full_name": qa.REPO},
@@ -151,11 +151,43 @@ class CIOptimization(unittest.TestCase):
     def test_sensitive_path_requires_full_gate(self):
         for path in ["migrations/001.sql", "app/foo.sql", "scripts/test-foo.mjs",
                      ".github/workflows/qa.yml", "package-lock.json", "wrangler.jsonc",
-                     "app/routes/test/foo.ts", "app/foo.test.ts", "workers/schema.json"]:
+                     "app/routes/test/foo.ts", "app/foo.test.ts", "workers/schema.json", "workers/lib/schema.ts", "app/lib/migration.ts"]:
             with patch.object(qa, "git", return_value=path + "\0"):
                 self.assertFalse(qa.app_only(BASE, MAIN), path)
-        with patch.object(qa, "git", return_value="app/routes/clients.tsx\0workers/lib/client.ts\0"):
+        with patch.object(qa, "git", side_effect=["app/routes/clients.tsx\0workers/lib/client.ts\0", "-old\n+new"]):
             self.assertTrue(qa.app_only(BASE, MAIN))
+
+    def test_embedded_schema_change_requires_full_gate(self):
+        for ddl in ["+CREATE TABLE IF NOT EXISTS a (id int)", "+ALTER TABLE a ADD COLUMN b TEXT",
+                    "+DROP INDEX xyz", "+CREATE UNIQUE INDEX xy ON a(b)", "+CREATE\n+TABLE a (id int)",
+                    "+PRAGMA table_info(a)", "+schema_version = 3"]:
+            with patch.object(qa, "git", side_effect=["workers/lib/client.ts\0", ddl]):
+                self.assertFalse(qa.app_only(BASE, MAIN), ddl)
+
+    def test_main_gate_and_failure_fallback(self):
+        env = {"GITHUB_REPOSITORY": qa.REPO, "GITHUB_EVENT_NAME": "push", "GITHUB_REF": "refs/heads/main", "QA_REUSE_ENABLED": "true"}
+        with (patch.dict(os.environ, env, clear=True),
+              patch.object(qa.sys, "argv", ["qa-tree-proof.py", "verify"]),
+              patch.object(qa, "revision", return_value=(MAIN, TREE, [BASE, HEAD])),
+              patch.object(qa, "app_only", return_value=True),
+              patch.object(qa, "verify", return_value=77) as verify,
+              patch.object(qa, "output_reuse") as out):
+            qa.main()
+            out.assert_called_with(True)
+            for key, value in [("GITHUB_EVENT_NAME", "pull_request"), ("GITHUB_EVENT_NAME", "workflow_dispatch"),
+                               ("GITHUB_EVENT_NAME", "merge_group"), ("GITHUB_REF", "refs/heads/feature"),
+                               ("GITHUB_REPOSITORY", "fork/repo"), ("QA_REUSE_ENABLED", "false")]:
+                with patch.dict(os.environ, {key: value}):
+                    verify.reset_mock()
+                    qa.main()
+                    verify.assert_not_called()
+                    out.assert_called_with(False)
+            with patch.object(qa, "verify", side_effect=PermissionError("missing authenticated evidence")):
+                qa.main()
+                out.assert_called_with(False)
+            with patch.object(qa, "app_only", return_value=False):
+                qa.main()
+                out.assert_called_with(False)
 
     def test_cache_headroom(self):
         self.assertTrue(cache.within_budget(0, 1))
@@ -168,10 +200,20 @@ class CIOptimization(unittest.TestCase):
         workflow = pathlib.Path(".github/workflows")
         preflight = (workflow / "preflight-check.yml").read_text()
         self.assertIn("heavy: ${{ needs.preflight.outputs.heavy == 'true' }}", preflight)
-        self.assertNotIn("needs.preflight.outputs.reuse_full", preflight)
+        self.assertIn("needs.preflight.outputs.reuse_full == 'true'", preflight)
         self.assertIn("name: Run isolated checks", preflight)
-        self.assertNotIn("QA_REUSE_ENABLED:", preflight)
-        self.assertNotIn("qa-tree-proof.py verify", preflight)
+        self.assertIn("QA_REUSE_ENABLED: 'true'", preflight)
+        self.assertIn("qa-tree-proof.py verify", preflight)
+        smart = (workflow / "smart-test.yml").read_text()
+        self.assertIn("needs: selected", smart)
+        self.assertIn("github.event_name == 'push' && github.ref == 'refs/heads/main' && inputs.reuse_full", smart)
+        fast = (workflow / "fast-erp-checks.yml").read_text()
+        for name in ["client-roster-browser", "network-and-mobile", "dashboard-and-billing-regressions"]:
+            job = fast.split("  " + name + ":\n", 1)[1].split("\n    runs-on:", 1)[0]
+            self.assertIn("!(github.event_name == 'push' && github.ref == 'refs/heads/main' && inputs.reuse_full == true)", job)
+        security = fast.split("  security-and-billing:\n", 1)[1].split("\n    runs-on:", 1)[0]
+        self.assertNotIn("reuse_full", security)
+        self.assertIn("inputs.smart_heavy == true", security)
         self.assertIn("qa-tree-proof.py prove", preflight)
         self.assertIn("needs: [preflight, smart]", preflight)
         self.assertIn("github.event.repository.private == false", preflight)
