@@ -35,6 +35,7 @@ export async function ispDemo(req:Request,db:D1Database){
   data=new URLSearchParams(await req.text());
  }
  const value=(key:string)=>data.get(key)?.trim()||"";
+ if(path==="/status"&&!post)return Response.json({signup:policy.signup===1},{headers:{"Cache-Control":"no-store"}});
  if(path==="/register"||path==="/login"){
   const create=path==="/register";
   if(create&&!policy.signup)return page("নিবন্ধন বন্ধ। <a href='/isp-demo/login'>ডেমো লগইন</a>",403);
