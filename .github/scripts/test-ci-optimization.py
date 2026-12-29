@@ -1,0 +1,168 @@
+import datetime as dt
+import importlib.util
+import json
+import pathlib
+import unittest
+from unittest.mock import patch
+
+
+def load(name):
+    spec = importlib.util.spec_from_file_location(name, pathlib.Path(__file__).with_name(name + ".py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+qa = load("qa-tree-proof")
+cache = load("npm-cache-budget")
+release = load("release-checkpoint")
+NOW = dt.datetime(2026, 12, 29, tzinfo=dt.timezone.utc)
+MAIN, TREE, BASE, HEAD, TESTED = [x * 40 for x in "abcde"]
+
+
+def fixture():
+    pr = {"number": 8, "merged_at": NOW.isoformat(), "merge_commit_sha": MAIN,
+          "base": {"ref": "main"}, "head": {"sha": HEAD, "repo": {"full_name": qa.REPO}}}
+    run = {"id": 77, "run_attempt": 2, "event": "pull_request", "status": "completed",
+           "conclusion": "success", "head_sha": HEAD, "updated_at": NOW.isoformat(),
+           "repository": {"full_name": qa.REPO}, "head_repository": {"full_name": qa.REPO},
+           "pull_requests": [{"number": 8}]}
+    build = {**run, "id": 76}
+    full = [{"id": i, "name": n, "conclusion": "success", "status": "completed"}
+            for i, n in enumerate(sorted(qa.FULL_JOBS | {qa.PROOF_JOB, "smart / selected (all)"}), 100)]
+    proof_job = next(j for j in full if j["name"] == qa.PROOF_JOB)
+    proof = {"repo": qa.REPO, "pr": 8, "head": HEAD, "base": BASE, "tree": TREE,
+             "run": 77, "attempt": 2, "tested": TESTED}
+    commit = {"sha": TESTED, "tree": {"sha": TREE}, "parents": [{"sha": BASE}, {"sha": HEAD}]}
+    build_jobs = [{"name": "build", "conclusion": "success", "status": "completed"}]
+    def get(path, raw=False):
+        if path == f"/commits/{MAIN}/pulls?per_page=100":
+            return [pr]
+        if path.startswith("/actions/workflows/validate.yml/runs?"):
+            return {"workflow_runs": [build]}
+        if path.startswith("/actions/workflows/preflight-check.yml/runs?"):
+            return {"workflow_runs": [run]}
+        if path == "/actions/runs/76/attempts/2/jobs?per_page=100":
+            return {"jobs": build_jobs, "total_count": len(build_jobs)}
+        if path == "/actions/runs/77/attempts/2/jobs?per_page=100":
+            return {"jobs": full, "total_count": len(full)}
+        if path == f"/actions/jobs/{proof_job['id']}/logs":
+            return "2026-12-29T00:00:00Z " + qa.MARKER + json.dumps(proof) + "\n"
+        if path == f"/git/commits/{TESTED}":
+            return commit
+        raise AssertionError(path)
+    return get, pr, run, full, proof, commit, build_jobs
+
+
+class CIOptimization(unittest.TestCase):
+    def check(self, get):
+        return qa.verify(get, MAIN, TREE, [BASE, HEAD], NOW)
+
+    def test_exact_verified_proof(self):
+        self.assertEqual(self.check(fixture()[0]), 77)
+
+    def test_wrong_tree_head_parent_attempt_and_pr(self):
+        for key, value in [("tree", "f"*40), ("head", "f"*40), ("base", "f"*40), ("pr", 9), ("attempt", 1), ("run", 76)]:
+            get, _, _, _, proof, _, _ = fixture()
+            proof[key] = value
+            with self.subTest(key=key):
+                self.assertIsNone(self.check(get))
+
+    def test_wrong_or_stale_runs(self):
+        for key, value in [("event", "push"), ("status", "in_progress"),
+                           ("conclusion", "failure"), ("head_sha", "f"*40),
+                           ("head_repository", {"full_name": "fork/repo"}),
+                           ("pull_requests", [{"number": 9}]),
+                           ("updated_at", (NOW-dt.timedelta(days=8)).isoformat())]:
+            get, _, run, _, _, _, _ = fixture()
+            run[key] = value
+            with self.subTest(key=key):
+                self.assertIsNone(self.check(get))
+
+    def test_missing_jobs_or_failed_build(self):
+        for name in qa.FULL_JOBS | {qa.PROOF_JOB, "smart / selected (all)"}:
+            get, _, _, full, _, _, _ = fixture()
+            next(j for j in full if j["name"] == name)["conclusion"] = "skipped"
+            with self.subTest(name=name):
+                self.assertIsNone(self.check(get))
+        get, _, _, _, _, _, builds = fixture()
+        builds[0]["conclusion"] = "failure"
+        self.assertIsNone(self.check(get))
+
+    def test_wrong_git_tree_and_parents(self):
+        for key, value in [("tree", {"sha": "f"*40}), ("parents", [{"sha": HEAD}, {"sha": BASE}])]:
+            get, _, _, _, _, commit, _ = fixture()
+            commit[key] = value
+            self.assertIsNone(self.check(get))
+
+    def test_direct_or_fork_merge_and_ambiguous_proof(self):
+        for key, value in [("merge_commit_sha", "f"*40), ("merged_at", None),
+                           ("head", {"sha": HEAD, "repo": {"full_name": "fork/repo"}})]:
+            get, pr, _, _, _, _, _ = fixture()
+            pr[key] = value
+            self.assertIsNone(self.check(get))
+        with self.assertRaises(ValueError):
+            qa.proof_from_log("")
+        with self.assertRaises(ValueError):
+            qa.proof_from_log(qa.MARKER + "{}\n" + qa.MARKER + "{}")
+
+    def test_sensitive_path_requires_full_gate(self):
+        for path in ["migrations/001.sql", "app/foo.sql", "scripts/test-foo.mjs",
+                     ".github/workflows/qa.yml", "package-lock.json", "wrangler.jsonc",
+                     "app/routes/test/foo.ts", "app/foo.test.ts", "workers/schema.json"]:
+            with patch.object(qa, "git", return_value=path + "\0"):
+                self.assertFalse(qa.app_only(BASE, MAIN), path)
+        with patch.object(qa, "git", return_value="app/routes/clients.tsx\0workers/lib/client.ts\0"):
+            self.assertTrue(qa.app_only(BASE, MAIN))
+
+    def test_cache_headroom(self):
+        self.assertTrue(cache.within_budget(0, 1))
+        self.assertTrue(cache.within_budget(6_000_000_000, 600_000_000))
+        self.assertFalse(cache.within_budget(6_400_000_000, 600_000_000))
+        self.assertFalse(cache.within_budget(0, 600_000_001))
+        self.assertFalse(cache.within_budget(-1, 0))
+
+    def test_workflow_contracts(self):
+        workflow = pathlib.Path(".github/workflows")
+        preflight = (workflow / "preflight-check.yml").read_text()
+        self.assertIn("heavy: ${{ needs.preflight.outputs.heavy == 'true' }}", preflight)
+        self.assertNotIn("needs.preflight.outputs.reuse_full", preflight)
+        self.assertIn("name: Run isolated checks", preflight)
+        self.assertNotIn("QA_REUSE_ENABLED:", preflight)
+        self.assertNotIn("qa-tree-proof.py verify", preflight)
+        self.assertIn("qa-tree-proof.py prove", preflight)
+        self.assertIn("needs: [preflight, smart]", preflight)
+        self.assertIn("github.event.repository.private == false", preflight)
+        self.assertNotIn("runs-on: [self-hosted", preflight)
+        self.assertIn("QA_FAILED: ${{ job.status != 'success' }}", (workflow / "fast-erp-checks.yml").read_text())
+        for f in ["deploy.yml", "github-ubuntu-deploy.yml", "payment-backup-ui-release.yml", "release-checkpoint.yml"]:
+            text = (workflow / f).read_text()
+            self.assertIn("isp-erp-production", text)
+            if f != "deploy.yml":
+                self.assertIn("cancel-in-progress: false", text)
+        for f in ["validate.yml", "fast-erp-checks.yml"]:
+            text = (workflow / f).read_text()
+            self.assertIn("github.event_name == 'pull_request'", text)
+            self.assertIn("'docs/**/AI_RULES.md'", text)
+            self.assertNotIn("'docs/**'\n", text)
+        checkpoint = (workflow / "release-checkpoint.yml").read_text()
+        self.assertIn("workflow_dispatch:", checkpoint)
+        self.assertIn("github.repository != 'josimbd/isp-erp1'", checkpoint)
+        self.assertNotIn("schedule:", checkpoint)
+        self.assertNotIn("wrangler deploy", checkpoint)
+        self.assertNotIn("d1 migrations", checkpoint)
+
+    def test_checkpoint_stable_tag_validation(self):
+        self.assertTrue(release.tag_pattern("stable-before-20261229T120000Z-aaaaaaaaaaaa-bbbbbbbbbbbb"))
+        for bad in ["latest", "stable-before-20261229-aaaa", "../main", "refs/tags/stable"]:
+            self.assertFalse(release.tag_pattern(bad))
+        with patch.object(release.subprocess, "run"), patch.object(release, "live_sha", return_value=BASE):
+            release.verify_stable(BASE, MAIN, "https://example.test/login")
+            with self.assertRaises(ValueError):
+                release.verify_stable(HEAD, MAIN, "https://example.test/login")
+            with self.assertRaises(ValueError):
+                release.verify_stable(MAIN, MAIN, "https://example.test/login")
+
+
+if __name__ == "__main__":
+    unittest.main()

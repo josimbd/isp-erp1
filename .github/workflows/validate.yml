@@ -4,17 +4,25 @@ name: Validate ERP Build
 on:
   pull_request:
     branches: [main]
-    paths-ignore:
-      - '**/*.md'
-      - 'docs/**'
+    paths:
+      - '**'
+      - '!README.md'
+      - '!README.*.md'
+      - '!CHANGELOG.md'
+      - '!docs/**/*.md'
+      - '!docs/**/*.rst'
+      - '!docs/**/*.txt'
+      - 'docs/**/AGENTS.md'
+      - 'docs/**/AI_RULES.md'
   workflow_dispatch:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.event_name == 'pull_request' && format('erp-validate-pr-{0}', github.event.pull_request.number) || format('erp-validate-run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:
@@ -54,8 +62,21 @@ jobs:
         run: |
           command -v python3 >/dev/null || { echo "::error::Install Python 3 on the approved isolated runner before running this workflow"; exit 1; }
           python3 --version
+      - name: Restore bounded npm content cache
+        id: npm_cache
+        env:
+          GH_TOKEN: ${{ github.token }}
+        uses: ./.github/actions/npm-cache-restore
       - name: Install locked dependencies
         run: npm ci --include=dev --include=optional --no-audit --no-fund
+      - name: Save bounded npm content cache
+        if: steps.npm_cache.outputs.allow == 'true' && steps.npm_cache.outputs.cache-hit != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        uses: ./.github/actions/npm-cache-save
+        with:
+          path: ${{ steps.npm_cache.outputs.path }}
+          key: ${{ steps.npm_cache.outputs.key }}
       - name: Module and dependency preflight
         run: node scripts/preflight.js --bail
       - name: Fixture preflight

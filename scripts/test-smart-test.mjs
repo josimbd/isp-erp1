@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import {unreachable} from "./dead-code.mjs"
-import {select,plan,suites} from "./smart-test.mjs"
+import {select,plan,suites,docsOnly} from "./smart-test.mjs"
 for(const [p,g] of [
  ["app/styles/main.css","ui"], ["app/lib/sidebar-menu.ts","ui"], ["src/config/sidebarMenuConfig.ts","ui"],
  ["app/routes/billing.tsx","Billing"],["app/routes/api.sms-send.tsx","SMS_Gateway"],
@@ -35,8 +35,13 @@ const paths=plan({pull_request:{base:{sha}}},"pull_request","",(...args)=>{
  assert.deepEqual(args,["diff","--name-only","--no-renames","-z",sha,"HEAD","--"])
  return "app/lib/sms.ts\0app/routes/billing.tsx\0"
 })
-assert.deepEqual(paths,{heavy:false,groups:["Billing","SMS_Gateway"]})
+assert.equal(paths.heavy,true);assert.deepEqual(paths.groups,Object.keys(suites))
 assert.equal(plan({before:"0".repeat(40)},"push","refs/heads/t",op=>op==="merge-base"?sha:"src/core/new.ts\0").heavy,true)
+for(const p of ["README.md","docs/guide.md","docs/setup/help.txt","CHANGELOG.md"])assert.equal(docsOnly([p]),true,p)
+for(const p of ["app/root.tsx","migrations/001.sql","docs/script.sql","AI_RULES.md","docs/AGENTS.md","docs/config.json","package-lock.json",".github/workflows/check.yml"])assert.equal(docsOnly([p]),false,p)
+assert.equal(plan({before:sha},"push","refs/heads/main",()=>"docs/guide.md\0").heavy,false)
+assert.equal(plan({before:sha},"push","refs/heads/main",()=>"docs/guide.md\0migrations/001.sql\0").heavy,true)
+assert.equal(plan({},"workflow_dispatch","refs/heads/main",()=>assert.fail()).heavy,true)
 const graph=new Map([["start",["a"]],["a",[]],["b",["c"]],["c",["b"]],["orphan",[]]])
 assert.deepEqual(unreachable(graph,["start"]),["b","c","orphan"])
 assert.deepEqual(unreachable(graph,["start","b"]),["orphan"])

@@ -41,7 +41,20 @@ jobs:
         with:
           node-version: '22'
           package-manager-cache: false
+      - name: Restore bounded npm content cache
+        id: npm_cache
+        env:
+          GH_TOKEN: ${{ github.token }}
+        uses: ./.github/actions/npm-cache-restore
       - run: npm ci --ignore-scripts --include=dev --include=optional --no-audit --no-fund
+      - name: Save bounded npm content cache
+        if: steps.npm_cache.outputs.allow == 'true' && steps.npm_cache.outputs.cache-hit != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        uses: ./.github/actions/npm-cache-save
+        with:
+          path: ${{ steps.npm_cache.outputs.path }}
+          key: ${{ steps.npm_cache.outputs.key }}
       - run: node scripts/preflight.js --bail
       - name: Run selected checks
         env:

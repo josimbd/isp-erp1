@@ -5,6 +5,11 @@ name: Manual Emergency Backup Release (self-hosted Ubuntu)
 on:
   workflow_dispatch:
     inputs:
+      stable_checkpoint_tag:
+        description: Required for deploy or any schema apply; prior verified live tag
+        type: string
+        default: ''
+        required: false
       release_schema:
         description: 'Check or apply the selected additive ERP schema release'
         required: false
@@ -18,7 +23,7 @@ permissions:
 
 concurrency:
   # Serialize manual production deploys; do not cancel in-progress deploys.
-  group: isp-erp-github-ubuntu-fallback
+  group: isp-erp-production
   cancel-in-progress: false
 
 jobs:
@@ -30,6 +35,13 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 0
+      - name: Verify prior live release checkpoint
+        if: startsWith(inputs.release_schema, 'apply')
+        env:
+          CHECKPOINT_TAG: ${{ inputs.stable_checkpoint_tag }}
+          ERP_RELEASE_HEALTH_URL: ${{ vars.ERP_RELEASE_HEALTH_URL }}
+        run: python3 .github/scripts/release-checkpoint.py verify --candidate "$GITHUB_SHA" --tag "$CHECKPOINT_TAG"
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -82,6 +94,14 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Verify prior live release checkpoint
+        env:
+          CHECKPOINT_TAG: ${{ inputs.stable_checkpoint_tag }}
+          ERP_RELEASE_HEALTH_URL: ${{ vars.ERP_RELEASE_HEALTH_URL }}
+        run: python3 .github/scripts/release-checkpoint.py verify --candidate "$GITHUB_SHA" --tag "$CHECKPOINT_TAG"
       - uses: actions/setup-node@v4
         with:
           node-version: '22'

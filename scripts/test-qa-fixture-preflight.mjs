@@ -322,6 +322,7 @@ test('new public repository uses only standard hosted QA; privileged lanes remai
     'oracle-receiver-validate.yml:validate',
     'pop-scope-regression.yml:pop-scope-regression',
     'preflight-check.yml:preflight',
+    'preflight-check.yml:qa-tree-proof',
     'r5-monitor-import.yml:routeros',
     'runner-compatibility-preflight.yml:preflight',
     'saas-control-plane-checks.yml:registry-and-entitlements',

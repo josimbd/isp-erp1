@@ -9,6 +9,10 @@ name: Build and deploy ISP ERP
 on:
   workflow_dispatch:
     inputs:
+      stable_checkpoint_tag:
+        description: Verified dated tag of the currently live source
+        type: string
+        required: true
       apply_db_migrations:
         description: 'Apply general D1 migrations (explicit approval required)'
         type: boolean
@@ -53,6 +57,15 @@ jobs:
     steps:
       - name: Checkout source
         uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify prior live release checkpoint
+        env:
+          CHECKPOINT_TAG: ${{ inputs.stable_checkpoint_tag }}
+          ERP_RELEASE_HEALTH_URL: ${{ vars.ERP_RELEASE_HEALTH_URL }}
+        run: python3 .github/scripts/release-checkpoint.py verify --candidate "$GITHUB_SHA" --tag "$CHECKPOINT_TAG"
 
       - name: Set up Node.js
         uses: actions/setup-node@v4

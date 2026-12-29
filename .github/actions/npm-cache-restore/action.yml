@@ -1,0 +1,33 @@
+name: Bounded npm cache restore
+description: Restore lock-keyed npm content only; never restore node_modules.
+outputs:
+  path:
+    description: Runner scratch npm content directory
+    value: ${{ steps.policy.outputs.path }}
+  key:
+    description: OS architecture Node and lockfile identity
+    value: ${{ steps.key.outputs.key }}
+  cache-hit:
+    description: Whether the exact cache was restored
+    value: ${{ steps.restore.outputs.cache-hit }}
+  allow:
+    description: Whether capacity policy allowed a restore
+    value: ${{ steps.policy.outputs.allow }}
+runs:
+  using: composite
+  steps:
+    - id: key
+      shell: bash
+      run: |
+        test -s package-lock.json
+        echo "key=erp-npm-${{ runner.os }}-${{ runner.arch }}-node22-${{ hashFiles('package-lock.json') }}" >> "$GITHUB_OUTPUT"
+    - id: policy
+      shell: bash
+      run: python3 .github/scripts/npm-cache-budget.py restore
+    - id: restore
+      if: steps.policy.outputs.allow == 'true'
+      continue-on-error: true
+      uses: actions/cache/restore@v4
+      with:
+        path: ${{ steps.policy.outputs.path }}
+        key: ${{ steps.key.outputs.key }}
