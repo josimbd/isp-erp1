@@ -24,7 +24,7 @@ import { translateText } from "../locales";
 import type { LoaderFunctionArgs } from "react-router";
 import { getStaffSession, hasPermission, type AuthEnv } from "../lib/auth.server";
 import { canAccessPopSection } from "../lib/pop-authorization.server.mjs";
-import { getDashboardStats, getTickets } from "../lib/db";
+import { CUSTOMER_DIRECTORY_ROUTER_MATCH_SQL, getDashboardStats, getTickets } from "../lib/db";
 import {dashboardCounters,unrestrictedDashboardScope} from "../../src/core/cacheLayer";
 import { getCustomerPresenceCounts } from "../lib/customer-presence-summary";
 import { addUtcCalendarDays, dhakaCalendarDate } from "../lib/daily-billing-preflight";
@@ -68,6 +68,35 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
   const scopedSession=scopeAdmin?session:{...session,role:"scoped"};
   const scopeArgs=scopeAdmin?[]:[session.staffId];
   const customerScope=scopeAdmin?"1=1":STAFF_CUSTOMER_SCOPE_SQL;
+  const canReadFinance=(isAdmin||hasPermission(session,"dashboard.finance.view"))&&rights.permission("dashboard.finance.view");
+  const canReadProblems=readSupport&&widget("support");
+  const canReadPop=readPop&&canAccessPopSection(session,"list")&&rights.pathLevel("/pop/list")>0;
+  const canCountClients=canReadPop&&readCustomers&&(scopeAdmin||hasPermission(session,"customers.view"));
+  const canCountControls=canCountClients&&readNetwork&&(scopeAdmin||hasPermission(session,"network.nms.view"));
+  const metric=(key:string)=>rights.cards("card."+key)&&(isAdmin||hasPermission(session,"dashboard.cards."+key+".view"));
+  const countClients=canCountClients&&metric("total_pop_clients");
+  const countEnabled=canCountControls&&metric("enabled_pop_clients");
+  const countDisabled=canCountControls&&metric("disabled_pop_clients");
+  // Count before ticket pagination. POP membership uses the directory's verified router mapping.
+  const summaryReads=Promise.all([
+    canReadProblems&&widget("tickets")?db.prepare(`SELECT
+      COUNT(CASE WHEN lower(trim(t.status)) IN ('open','pending') THEN 1 END) AS pending,
+      COUNT(CASE WHEN lower(trim(t.status))='in_progress' THEN 1 END) AS processing
+      FROM tickets t LEFT JOIN customers c ON c.id=t.customer_id WHERE ${customerScope}`)
+      .bind(...scopeArgs).first<{pending:number;processing:number}>().catch(()=>null):null,
+    countClients||countEnabled||countDisabled?db.prepare(`SELECT
+      ${countClients?"COUNT(*)":"NULL"} AS total,
+      ${countEnabled?`COUNT(CASE WHEN EXISTS(SELECT 1 FROM customer_connection_control ctl
+        WHERE ctl.customer_id=c.id AND ctl.sync_state='synced' AND ctl.desired_state='on') THEN 1 END)`:"NULL"} AS enabled,
+      ${countDisabled?`COUNT(CASE WHEN EXISTS(SELECT 1 FROM customer_connection_control ctl
+        WHERE ctl.customer_id=c.id AND ctl.sync_state='synced' AND ctl.desired_state='off') THEN 1 END)`:"NULL"} AS disabled
+      FROM customers c LEFT JOIN packages p ON p.id=c.package_id
+      JOIN erp_mikrotik_routers directory_router ON ${CUSTOMER_DIRECTORY_ROUTER_MATCH_SQL}
+      JOIN pops pop ON pop.id=directory_router.pop_id AND pop.branch_id IS directory_router.branch_id
+      WHERE c.archived_at IS NULL AND lower(trim(coalesce(c.status,'')))<>'left'
+        AND lower(trim(coalesce(c.billing_status,'')))<>'left' AND ${customerScope}`)
+      .bind(...scopeArgs).first<{total:number|null;enabled:number|null;disabled:number|null}>().catch(()=>null):null
+  ]).then(([counts,clients])=>({counts,clients}));
   const realReceipt=`NOT ${sandboxPaymentSql("p")}`;
   const reportingDue=invoiceReportingDueSql("i");
   // Financial rows and KPIs use the same authorized customer population.
@@ -158,7 +187,7 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
       readSupport?db.prepare(`SELECT COALESCE(z.name,'Unassigned') AS name,COUNT(*) AS total FROM tickets t LEFT JOIN customers c ON c.id=t.customer_id LEFT JOIN config_options bx ON bx.id=c.box_id AND bx.category='box' LEFT JOIN config_options sz ON sz.id=bx.parent_id AND sz.category='sub-zone' LEFT JOIN config_options z ON z.id=sz.parent_id AND z.category='zone' WHERE lower(t.status) IN ('open','pending','in_progress') AND ${customerScope} GROUP BY z.name ORDER BY total DESC LIMIT 8`).bind(...scopeArgs).all().then(r=>r.results).catch(()=>[]):Promise.resolve([]),
       readSupport?db.prepare(`SELECT COALESCE(sz.name,'Unassigned') AS name,COUNT(*) AS total FROM tickets t LEFT JOIN customers c ON c.id=t.customer_id LEFT JOIN config_options bx ON bx.id=c.box_id AND bx.category='box' LEFT JOIN config_options sz ON sz.id=bx.parent_id AND sz.category='sub-zone' WHERE lower(t.status) IN ('open','pending','in_progress') AND ${customerScope} GROUP BY sz.name ORDER BY total DESC LIMIT 8`).bind(...scopeArgs).all().then(r=>r.results).catch(()=>[]):Promise.resolve([]),
       readSupport?db.prepare(`SELECT COALESCE(s.name,'Unassigned') AS name,COUNT(*) AS total FROM tickets t LEFT JOIN customers c ON c.id=t.customer_id LEFT JOIN staff s ON s.id=t.assigned_to WHERE lower(t.status) IN ('resolved','closed') AND ${customerScope} GROUP BY s.name ORDER BY total DESC LIMIT 8`).bind(...scopeArgs).all().then(r=>r.results).catch(()=>[]):Promise.resolve([]),
-      readSupport?db.prepare(`SELECT t.subject AS name,COUNT(*) AS total FROM tickets t LEFT JOIN customers c ON c.id=t.customer_id WHERE t.created_at >= date('now','start of month') AND ${customerScope} GROUP BY t.subject ORDER BY total DESC LIMIT 8`).bind(...scopeArgs).all().then(r=>r.results).catch(()=>[]):Promise.resolve([])
+      readSupport?db.prepare(`SELECT t.subject AS name,COUNT(*) AS total FROM tickets t LEFT JOIN customers c ON c.id=t.customer_id WHERE strftime('%Y-%m',t.created_at,'+6 hours')=strftime('%Y-%m','now','+6 hours') AND ${customerScope} GROUP BY t.subject ORDER BY total DESC LIMIT 8`).bind(...scopeArgs).all().then(r=>r.results).catch(()=>[]):Promise.resolve([])
     ]),
     readCustomers?aggregate("presence",()=>getCustomerPresenceCounts(db,scopedSession)).catch(() => ({total:0,online:0,offline:0,unknown:0,available:false})):Promise.resolve({total:0,online:0,offline:0,unknown:0,available:false})
   ]);
@@ -296,6 +325,10 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
     recentCollections:widget("collections")?recentCollections:[],
     pendingClients,pendingClientAccess,
     topUnpaidAccess,
+    canReadFinance,canReadProblems,summary:await summaryReads,
+    canReadTasks:canReadProblems&&rights.pathLevel("/modules/tasks")>0&&(isAdmin||canRead("tasks")),
+    popCount:canReadPop&&metric("total_pop")?await db.prepare(`SELECT COUNT(*) AS total FROM pops p WHERE ${popScope}`)
+      .bind(...scopeArgs).first<{total:number}>().catch(()=>null):null,
     stats:scopedStats,
     tickets:readSupport&&widget("support")?tickets:[],
     unpaid:widget("top-unpaid-clients")&&topUnpaidAccess.read?unpaid:[],
@@ -437,7 +470,7 @@ const dashboardBn: Record<string,string> = {
 "Clients with an outstanding balance":"বকেয়া আছে এমন ক্লায়েন্ট","Online registered network devices":"নিবন্ধিত অনলাইন নেটওয়ার্ক ডিভাইস",
 "Clients marked as blocked":"ব্লক হিসেবে চিহ্নিত ক্লায়েন্ট","Active clients past expiry date":"মেয়াদ পার হওয়া সক্রিয় ক্লায়েন্ট",
 "Extension metrics unavailable":"এক্সটেনশনের তথ্য নেই","Registered POP locations":"নিবন্ধিত POP লোকেশন",
-"Customer records linked to PON ports":"PON পোর্টের সঙ্গে যুক্ত ক্লায়েন্ট রেকর্ড","Enablement metrics unavailable":"সক্রিয়করণের তথ্য নেই",
+"Customer records linked to PON ports":"PON পোর্টের সঙ্গে যুক্ত ক্লায়েন্ট রেকর্ড","Clients linked to a POP":"পপের সঙ্গে যুক্ত ক্লায়েন্ট","Confirmed enabled connections":"যাচাইকৃত চালু সংযোগ","Confirmed disabled connections":"যাচাইকৃত বন্ধ সংযোগ",
 "Zone Wise Problem Occurrence":"জোন অনুযায়ী সমস্যার সংখ্যা","Sub-Zone Wise Problem Occurrence":"সাব-জোন অনুযায়ী সমস্যার সংখ্যা",
 "Pending Tickets":"অপেক্ষমাণ টিকিট","Processing Tickets":"প্রক্রিয়াধীন টিকিট","Pending Task":"অপেক্ষমাণ কাজ","Processing Task":"প্রক্রিয়াধীন কাজ",
 "Support requests waiting":"অপেক্ষমাণ সাপোর্ট অনুরোধ","Support requests in progress":"চলমান সাপোর্ট অনুরোধ",
@@ -470,9 +503,20 @@ function DashboardIcon({name}:{name:keyof typeof dashboardIcons}){
   return <svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round"><path d={dashboardIcons[name]}/></svg>;
 }
 
+type DashboardBar = {name:string;total:number};
+function DashboardBars({title,rows,empty,format}:{title:string;rows:DashboardBar[];empty:string;format:(n:number)=>string}){
+  const peak=Math.max(1,...rows.map(row=>row.total));
+  return <section className="jbd-panel insight-panel">
+    <h2>{title}</h2>
+    {rows.length?<ol className="jbd-summary-bars">{rows.map(({name,total},index)=>
+      <li key={index}><span title={name}>{name}</span><i aria-hidden="true" style={{width:100*total/peak+"%"}}/><b>{format(total)}</b></li>
+    )}</ol>:<div className="jbd-empty">{empty}</div>}
+  </section>;
+}
+
 export default function DashboardPage() {
   const {language:lang,word,t}=useUiLanguage();
-  const dashboardAccess=useRouteLoaderData("root") as {studioCards?:Item[];canManageSms?:boolean;smsModuleEnabled?:boolean;hiddenMenuPaths?:string[];ui?:{widgets?:{page:string;renderer:string;key:string;visible:boolean}[]}}|undefined;
+  const dashboardAccess=useRouteLoaderData("root") as {hiddenWidgets?:string[];studioCards?:Item[];canManageSms?:boolean;smsModuleEnabled?:boolean;hiddenMenuPaths?:string[];ui?:{widgets?:{page:string;renderer:string;key:string;visible:boolean}[]}}|undefined;
   const showSms=dashboardAccess?.canManageSms===true&&dashboardAccess.smsModuleEnabled===true&&!dashboardAccess.hiddenMenuPaths?.includes("/modules/sms");
   const studioCards=dashboardAccess?.studioCards??[];
   const cardTitles=new Map(studioCards.filter(c=>c.revision||c.spec?.type!=="builtin").map(c=>[c.id,c[lang]]));
@@ -494,35 +538,36 @@ export default function DashboardPage() {
   const cards=[
     ["Total Client",countLabel(stats.customers),"All registered clients","blue","♙","/customers"],
     ["Running Clients",countLabel(stats.activeCustomers),"Active subscriptions","teal","✓","/customers?status=active"],
-    ["Online Clients",presence.available?presence.online:"—","Verified PPPoE · last 5 minutes","teal","●","/customers?connection_status=online"],
-    ["Offline Clients",presence.available?presence.offline:"—","Verified PPPoE · last 5 minutes","purple","●","/customers?connection_status=offline"],
-    ["Unknown / Stale Clients",presence.available?presence.unknown:"—","No recent PPPoE verification","dark","?","/customers?connection_status=unknown"],
-    ["Inactive Clients",customerStatusCount("inactive"),"Clients marked inactive","purple","⊗","/customers?status=inactive"],
-    ["Waiver Clients",customerStatusCount("waiver"),"Waiver status clients","dark","⊘","/customers?status=waiver"],
+    ["Inactive Clients",statusesAvailable?customerStatusCount("inactive"):"—","Clients marked inactive","purple","⊗","/customers?status=inactive"],
+    ["Waiver Clients",statusesAvailable?customerStatusCount("waiver"):"—","Waiver status clients","dark","⊘","/customers?status=waiver"],
     ["New Client",monthlyAvailable?Number(monthly.find((m:any)=>String(m.month)===dhakaCalendarDate(new Date()).slice(0,7))?.total||0):"Unavailable","Recently registered this month","blue","+","/customers/new"],
     ["Renewed Clients",countLabel(operations[6]?.total),"Clients who paid this month","teal","↻","/billing/collections"],
-    ["Deactivated Clients",customerStatusCount("deactivated"),"Deactivated status clients","purple","◉","/customers?status=deactivated"],
-    ["Left Clients",customerStatusCount("left"),"Clients marked as left","dark","↩","/customers?status=left"],
+    ["Deactivated Clients",statusesAvailable?customerStatusCount("deactivated"):"—","Deactivated status clients","purple","◉","/customers?status=deactivated"],
+    ["Left Clients",statusesAvailable?customerStatusCount("left"):"—","Clients marked as left","dark","↩","/customers?status=left"],
     ["Billing Clients",countLabel(billingCounts.billingClients),"Clients with invoices","blue","▤","/billing/list"],
     ["Paid Clients",countLabel(billingCounts.paidClients),"Clients with paid invoices","teal","✓","/billing/list?payment_status=paid"],
     ["Partially Paid",countLabel(billingCounts.partialClients),"Clients with partial payment","purple","◒","/billing/list?payment_status=partial"],
     ["Unpaid Clients",countLabel(unpaidClientCount),"Clients with an outstanding balance","dark","৳","/billing/list?payment_status=due"],
-    ["Online Devices",countLabel(stats.onlineDevices),"Online registered network devices","blue","▥","/network"],
-    ["Blocked Clients",customerStatusCount("blocked"),"Clients marked as blocked","teal","⊘","/customers?status=blocked"],
+    ["Online Clients",presence.available?presence.online:"—","Verified PPPoE · last 5 minutes","teal","●","/customers?connection_status=online"],
+    ["Blocked Clients",statusesAvailable?customerStatusCount("blocked"):"—","Clients marked as blocked","teal","⊘","/customers?status=blocked"],
     ["Bill Date Expire",countLabel(operations[7]?.total),"Active clients past expiry date","purple","◷","/customers?status=active&expire_to="+dashboardExpiredThrough],
     ["Unpaid Extension","—","Extension metrics unavailable","dark","◷","/billing/list?payment_status=due"],
-    ["Total POP",Number(network.pops||0),"Registered POP locations","blue","⌖","/pop/list"],
-    ["Total POP Clients",countLabel(operations[1]?.total),"Customer records linked to PON ports","teal","♧","/network/olt-dashboard"],
-    ["Enabled POP Clients","—","Enablement metrics unavailable","purple","✓","/pop/list"],
-    ["Disabled POP Clients","—","Enablement metrics unavailable","dark","×","/pop/list"]
+    ["Total POP",countLabel(dashboardData.popCount?.total),"Registered POP locations","blue","⌖","/pop/list"],
+    ["Total POP Clients",countLabel(dashboardData.summary.clients?.total),"Clients linked to a POP","teal","♧","/pop/list"],
+    ["Enabled POP Clients",countLabel(dashboardData.summary.clients?.enabled),"Confirmed enabled connections","purple","✓","/pop/list"],
+    ["Disabled POP Clients",countLabel(dashboardData.summary.clients?.disabled),"Confirmed disabled connections","dark","×","/pop/list"],
+    ["Offline Clients",presence.available?presence.offline:"—","Verified PPPoE · last 5 minutes","purple","●","/customers?connection_status=offline"],
+    ["Unknown / Stale Clients",presence.available?presence.unknown:"—","No recent PPPoE verification","dark","?","/customers?connection_status=unknown"],
+    ["Online Devices",countLabel(stats.onlineDevices),"Online registered network devices","blue","▥","/network"]
   ];
+  const optionalMetrics=new Set(["Offline Clients","Unknown / Stale Clients","Online Devices","Overdue Clients","Expiring Clients"]);
   const allowedCards=new Set(cardPermissions as string[]);
   const isSuperUser=allowedCards.has("*");
   // A dashboard widget is visible only when the staff role has a read-level
   // permission for the underlying module. Write-only permissions do not expose data.
   const canViewModule=(...modules:string[])=>isSuperUser||((cardPermissions as string[]).some(key=>modules.some(module=>key===module+".view"||key===module+".read"||key===module+".list"||key.startsWith(module+".")&&/\.(view|read|list|dashboard)$/.test(key))));
   const dashboardKey=(label:unknown)=>"dashboard.cards."+String(label).toLowerCase().replace(/[^a-z0-9]+/g,"_").replace(/^_|_$/g,"")+".view";
-  const cardModule:Record<string,string[]>={ "Total Client":["customers"],"Running Clients":["customers"],"Online Clients":["customers"],"Offline Clients":["customers"],"Unknown / Stale Clients":["customers"],"Inactive Clients":["customers"],"Waiver Clients":["customers"],"New Client":["customers"],"Renewed Clients":["billing"],"Deactivated Clients":["customers"],"Left Clients":["customers"],"Billing Clients":["billing"],"Paid Clients":["billing"],"Partially Paid":["billing"],"Unpaid Clients":["billing"],"Online Devices":["network"],"Blocked Clients":["customers"],"Bill Date Expire":["billing"],"Unpaid Extension":["billing"],"Total POP":["pop"],"Total POP Clients":["network.olt"],"Enabled POP Clients":["pop"],"Disabled POP Clients":["pop"]};
+  const cardModule:Record<string,string[]>={ "Total Client":["customers"],"Running Clients":["customers"],"Online Clients":["customers"],"Offline Clients":["customers"],"Unknown / Stale Clients":["customers"],"Inactive Clients":["customers"],"Waiver Clients":["customers"],"New Client":["customers"],"Renewed Clients":["billing"],"Deactivated Clients":["customers"],"Left Clients":["customers"],"Billing Clients":["billing"],"Paid Clients":["billing"],"Partially Paid":["billing"],"Unpaid Clients":["billing"],"Online Devices":["network"],"Blocked Clients":["customers"],"Bill Date Expire":["billing"],"Unpaid Extension":["billing"],"Total POP":["pop"],"Total POP Clients":["pop"],"Enabled POP Clients":["pop"],"Disabled POP Clients":["pop"]};
   const hidden=new Set<string>(dashboardData?.hiddenResources??[]);
   const showCard=(label:unknown)=>!hidden.has("card."+dashboardKey(label).slice("dashboard.cards.".length,-5));
   const visibleCards=cards.filter(([label,,,,,to])=>showCard(label)&&!dashboardAccess?.hiddenMenuPaths?.includes(String(to).split("?")[0])).filter(([label])=>isSuperUser||allowedCards.has(dashboardKey(label))&&canViewModule(...(cardModule[String(label)]||[])));
@@ -555,7 +600,7 @@ export default function DashboardPage() {
     ["Purchase Paid Amount","—","Purchase payments","/modules/purchase","purchase"],
     ["Cash On Hand","—","Daily account","/modules/daily-account","daily_account"]
   ] as const;
-  const visibleFinanceCards=financeCards.filter(([label, , ,to,module])=>(module!=="sales"||dashboardData.monthlySales!=null)&&showCard(label)&&!dashboardAccess?.hiddenMenuPaths?.includes(to.split("?")[0])&&(module!=="sms"||showSms)&&canViewModule(module));
+  const visibleFinanceCards=financeCards.filter(([label, , ,to,module])=>dashboardData.canReadFinance&&(module!=="sales"||dashboardData.monthlySales!=null)&&showCard(label)&&!dashboardAccess?.hiddenMenuPaths?.includes(to.split("?")[0])&&(module!=="sms"||showSms)&&canViewModule(module));
   // User-local presentation preferences; permissions remain enforced by visibleCards.
   const [hiddenDashboardCards,setHiddenDashboardCards]=useState<string[]>([]);
   const [customizeDashboard,setCustomizeDashboard]=useState(false);
@@ -697,7 +742,10 @@ export default function DashboardPage() {
   useEffect(()=>{if(setHeaderPills){setHeaderPills(JSON.parse(headerPillsJson));}},[setHeaderPills,headerPillsJson]);
   useEffect(()=>()=>{setHeaderPills?.(null)},[setHeaderPills]);
   const canSetOrder=loadedLayout!==null && ["admin","super_admin"].includes(dashboardData.dashboardRole);
-  const cardLayout = useDashboardCardPreferences(dashboardData.staffId,sharedLayout.extras);
+  // Keep explicit team choices, including cards switched off in an existing layout.
+  const summaryIds=loadedLayout==null?[]:visibleCards.filter(([label])=>!optionalMetrics.has(String(label))).map(([label])=>"extra:"+label);
+  const teamLayout={...sharedLayout,extras:[...sharedLayout.extras,...summaryIds.filter(id=>!sharedLayout.order.includes(id))]};
+  const cardLayout = useDashboardCardPreferences(dashboardData.staffId,teamLayout.extras);
   const showTopUnpaidClients=masterDashboard&&dashboardData.topUnpaidAccess?.read===true&&
     !dashboardAccess?.hiddenMenuPaths?.includes("/billing/list");
   const pendingStatus=shell?.pendingStatus;
@@ -737,9 +785,31 @@ export default function DashboardPage() {
     {id:"support",label:"Active Support Tickets",allowed:showSupport},
     {id:"pending-clients",label:"Pending Clients",allowed:showPendingClients},
     {id:"top-unpaid-clients",label:"Top Unpaid Clients",allowed:showTopUnpaidClients},
+    ...visibleFinanceCards.map(([label])=>({id:"finance:"+label,label,allowed:true})),
   ].filter(card=>card.allowed&&!hidden.has("widget."+card.id)&&!studioCards.some(i=>i.id===card.id&&(!i.enabled||i.archived))).map(c=>({...c,label:cardTitles.get(c.id)??c.label}));
   const extraChoices = primaryCards.map(([label])=>({id:"extra:"+label,label:String(label),extra:true}));
-  const shownExtras = primaryCards.filter(([label])=>!cardLayout.cardProps("extra:"+label,true).hidden);
+  const shownExtras=primaryCards.filter(([label])=>optionalMetrics.has(String(label))&&!cardLayout.cardProps("extra:"+label,true).hidden);
+  const summaryCards=visibleCards.filter(([label])=>!optionalMetrics.has(String(label))&&!hiddenDashboardCards.includes(String(label)));
+  const widgetVisible=(id:string)=>!dashboardAccess?.hiddenWidgets?.includes(id)&&!hidden.has("widget."+id)&&!cardLayout.cardProps(id).hidden&&
+    !dashboardAccess?.ui?.widgets?.some(w=>w.page==="dashboard"&&w.renderer!=="shortcut"&&w.key===id&&!w.visible)&&
+    !studioCards.some(card=>card.id===id&&(!card.enabled||card.archived));
+  const showProblems=showSupport&&dashboardData.canReadProblems&&widgetVisible("support")&&!dashboardAccess?.hiddenMenuPaths?.includes("/support");
+  const showTicketCounts=showProblems&&widgetVisible("tickets");
+  const showTasks=widgetVisible("tickets")&&dashboardData.canReadTasks&&!dashboardAccess?.hiddenMenuPaths?.includes("/modules/tasks");
+  const hasSummary=(name:string)=>summaryCards.some(([label])=>label===name)&&widgetVisible("extra:"+name)&&!cardLayout.cardProps("extra:"+name,true).hidden;
+  const showRegistrations=hasSummary("New Client");
+  const showPerformance=hasSummary("Running Clients")&&widgetVisible("clients");
+  const registrationMonths=Array.from({length:12},(_,i)=>new Date(Date.UTC(dhakaYear,dhakaMonthNumber-12+i,1)).toISOString().slice(0,7));
+  const problemChart=(title:string,index:number)=>{
+    const source=operations[index];
+    const rows=Array.isArray(source)?source.map(row=>({name:String(row.name??"—"),total:Number(row.total)})):[];
+    return <DashboardBars title={tr(title)} rows={rows} format={countLabel} empty={tr("No data")}/>;
+  };
+  const workCount=(label:string,total:number|undefined,to:string)=>
+    <Link to={to} className="jbd-mini-card">
+      <span>{tr(label)}</span><strong>{total==null?"—":countLabel(total)}</strong>
+      {total==null&&<small>{tr(to==="/modules/tasks"?"Task data not available":"Unavailable")}</small>}
+    </Link>;
 
   const target = operations[8]?.total;
   const receipts = operations[9]?.total;
@@ -1135,6 +1205,29 @@ export default function DashboardPage() {
       }
     `}</style>
     <style>{workspaceStyles}</style>
+    <style>{`
+      .jbd-dashboard .jbd-summary-grid,.jbd-dashboard .jbd-summary-pair,.jbd-dashboard .jbd-ticket-counts{display:grid;gap:12px;margin-bottom:12px;min-width:0}
+      .jbd-dashboard .jbd-summary-grid{grid-template-columns:repeat(4,minmax(0,1fr))}
+      .jbd-dashboard .jbd-summary-pair{grid-template-columns:repeat(2,minmax(0,1fr))}
+      .jbd-dashboard .jbd-summary-pair>:only-child{grid-column:1/-1}
+      .jbd-dashboard :is(.jbd-summary-grid,.jbd-summary-pair,.jbd-ticket-counts)>*{min-width:0;margin:0;overflow-wrap:anywhere}
+      .jbd-summary-grid .jbd-finance>span:last-child{min-width:0}
+      .jbd-summary-pair .jbd-reference-table-scroll{max-height:22rem;overflow:auto}
+      .jbd-summary-bars{display:grid;gap:6px;padding:0;list-style:none}
+      .jbd-summary-bars li{display:grid;align-items:center;grid-template-columns:minmax(0,38%) minmax(0,1fr) auto;gap:8px}
+      .jbd-summary-bars span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+      .jbd-summary-bars i{height:.6em;border-radius:1em;background:var(--dash-card-accent,var(--ws-sky,currentColor))}
+      @media(max-width:900px){
+        .jbd-dashboard .jbd-summary-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+        .jbd-dashboard .jbd-summary-pair{grid-template-columns:minmax(0,1fr)}
+      }
+      @media(max-width:560px){
+        .jbd-dashboard .jbd-summary-grid{gap:8px}
+        .jbd-dashboard .jbd-summary-grid :is(.jbd-finance,.jbd-kpi){flex-direction:column;align-items:flex-start;padding:10px;gap:6px}
+        .jbd-dashboard .jbd-summary-grid :is(.jbd-fin-value,.jbd-kpi-value){overflow-wrap:anywhere;white-space:normal}
+        .jbd-dashboard .jbd-problem-grid{grid-template-columns:minmax(0,1fr)}
+      }
+`}</style>
     <header className="jbd-compact-title" aria-label={roleDashboard}>
       <h1 className="jbd-dashboard-heading-sr">{roleDashboard}</h1>
       <DashboardCardRows order={[]}>
@@ -1154,6 +1247,73 @@ export default function DashboardPage() {
     <style>{`@media(min-width:651px){.jbd-dashboard div:has(>[data-studio-width="one"],>[data-studio-width="two"],>[data-studio-width="full"]){display:grid;grid-template-columns:repeat(4,minmax(0,1fr))!important}
       .jbd-dashboard [data-studio-width="one"]{grid-column:span 1!important}.jbd-dashboard [data-studio-width="two"]{grid-column:span 2!important}.jbd-dashboard [data-studio-width="full"]{grid-column:1/-1!important}}
       @media(max-width:650px){.jbd-dashboard [data-studio-width]:not([data-studio-width="native"]){grid-column:1/-1!important}}`}</style>
+    <DashboardCardRows order={sharedLayout.order}>
+      <CardRow className="jbd-kpis jbd-summary-grid" label={tr("Dashboard cards")}>
+        {summaryCards.map(([label,value,note,,icon,to])=>
+          <Link key={String(label)} {...cardLayout.cardProps("extra:"+label,true)} to={String(to)} className="jbd-kpi" data-tone={cardTones[String(label)]||"blue"}>
+            <span className="jbd-kpi-icon" aria-hidden="true">{icon}</span>
+            <span><span className="jbd-kpi-label">{tr(String(label))}</span>
+              <span className="jbd-kpi-value">{typeof value==="number"?countLabel(value):value}</span>
+              <span className="jbd-kpi-note">{tr(String(note))}</span></span>
+          </Link>)}
+      </CardRow>
+    </DashboardCardRows>
+    {showProblems&&<div className="jbd-summary-grid jbd-problem-grid">
+      {problemChart("Zone Wise Problem Occurrence",10)}
+      {problemChart("Sub-Zone Wise Problem Occurrence",11)}
+      {(showTicketCounts||showTasks)&&<div className="jbd-ticket-counts">
+        {showTicketCounts&&<>
+          {workCount("Pending Tickets",dashboardData.summary.counts?.pending,"/support")}
+          {workCount("Processing Tickets",dashboardData.summary.counts?.processing,"/support")}
+        </>}
+        {showTasks&&<>
+          {workCount("Pending Task",undefined,"/modules/tasks")}
+          {workCount("Processing Task",undefined,"/modules/tasks")}
+        </>}
+      </div>}
+      {problemChart("Monthly Problem Occurrence",13)}
+    </div>}
+    {(showProblems||showRegistrations)&&<div className="jbd-summary-pair">
+      {showProblems&&problemChart("Most Problem Solver (Quantity)",12)}
+      {showRegistrations&&<DashboardBars title={tr("Monthly New Client")} format={countLabel} empty={tr("Unavailable")}
+        rows={monthlyAvailable?registrationMonths.map(month=>({name:month,total:Number(monthly.find((m:any)=>m.month===month)?.total??0)})):[]}/>}
+    </div>}
+    <DashboardCardRows order={[]}>
+    <CardRow className="jbd-summary-pair">
+      {showPerformance&&<section className="jbd-panel insight-panel" data-dash-card="active-performance">
+        <h2>{tr("Company Performance (Active Client)")}</h2>
+        <div className="jbd-network-count">{countLabel(stats.activeCustomers)}</div>
+        <small>{tr("Running Clients")} · {dhakaMonth}</small>
+      </section>}
+      {showTopUnpaidClients&&<section className="jbd-panel" {...cardLayout.cardProps("top-unpaid-clients")}>
+        <div className="jbd-panel-head"><h2><i className="jbd-section-icon"><DashboardIcon name="coins"/></i>{(cardTitles.get("top-unpaid-clients")??tr("Top Unpaid Clients"))}</h2>
+          <Link className="jbd-pill" to="/billing/list?payment_status=due">{tr("View All →")}</Link></div>
+        {dashboardData.unpaid===null?<div className="jbd-empty" role="status">{tr("Unpaid clients unavailable; values are not verified.")}</div>:
+          dashboardData.unpaid.length?<div className="jbd-reference-table-scroll"><table className="jbd-table" aria-label={tr("Top Unpaid Clients")}>
+            <thead><tr>{["Customer","Mobile Number","Bill Amount","Due","Action"].map(label=><th key={label} scope="col">{tr(label)}</th>)}</tr></thead>
+            <tbody>{dashboardData.unpaid.map((client:any)=><tr key={client.id}>
+              <td data-caption={tr("Customer")}>{client.name||"—"}</td><td data-caption={tr("Mobile Number")}>{client.phone||"—"}</td>
+              <td data-caption={tr("Bill Amount")}>{money(client.bill)}</td><td data-caption={tr("Due")}>{money(client.due)}</td>
+              <td data-caption={tr("Action")}><div className="jbd-pending-actions">
+                {dashboardData.topUnpaidAccess.receive&&<Link className="jbd-pill" to={`/billing/collections?customer_id=${client.id}`}>{tr("Receive Bill")}</Link>}
+                {dashboardData.topUnpaidAccess.view&&<Link className="jbd-pill" to={`/customers/${client.id}`}>{tr("View")}</Link>}
+              </div></td>
+            </tr>)}</tbody>
+          </table></div>:<div className="jbd-empty">{tr("No unpaid invoice records.")}</div>}
+      </section>}
+    </CardRow>
+    </DashboardCardRows>
+    <DashboardCardRows order={[]}>
+      <CardRow className="jbd-finance-grid jbd-summary-grid" label={tr("Monthly Account Summary")}>
+        {visibleFinanceCards.map(([label,value,note,to,module])=>
+          <Link key={label} {...cardLayout.cardProps("finance:"+label)} to={to} className="jbd-finance" data-brand-hero={label==="Monthly Bill"||label==="Collected Bill"?"true":undefined}>
+            <span className="jbd-fin-icon"><DashboardIcon name={module==="pop"||module==="bandwidth"?"network":module==="sales"||module==="purchase"?"stock":"coins"}/></span>
+            <span><span className="jbd-fin-label">{tr(label)}</span><span className="jbd-fin-value">{value==="Unavailable"?tr(value):value}</span>
+              <span className="jbd-fin-note">{tr(note)}</span></span>
+          </Link>)}
+      </CardRow>
+    </DashboardCardRows>
+
     <DashboardCardRows order={sharedLayout.order}>
     <CardRow className="jbd-executive-grid executive-metrics" label="Executive KPI overview">
       {showBilling&&available("/billing/collections")&&<Link to="/billing/collections" className="metric-card metric-collection" {...cardLayout.cardProps("today")}>
@@ -1293,22 +1453,6 @@ export default function DashboardPage() {
     <CardRow className="jbd-reference-tables">
       {showBilling&&<section className="jbd-panel" {...cardLayout.cardProps("collections")}><div className="jbd-panel-head"><h2><i className="jbd-section-icon"><DashboardIcon name="coins"/></i>{(cardTitles.get("collections")??tr("Recent Bill Collections"))}</h2><Link className="jbd-pill" to="/billing/collections">{tr("View All →")}</Link></div>{recentCollections===null?<div className="jbd-empty" role="status">{tr("Recent bill collections unavailable; values are not verified.")}</div>:recentCollections.length?<div className="jbd-reference-table-scroll"><table className="jbd-table" aria-label="Five most recent verified bill collections with payment method and collector when recorded"><thead><tr><th scope="col">{tr("Customer")}</th><th scope="col">{tr("Method")}</th><th scope="col">{tr("Collected by")}</th><th scope="col">{tr("Amount")}</th><th scope="col">{tr("Date")}</th></tr></thead><tbody>{recentCollections.map((p:any,i:number)=><tr key={p.id||i}><td data-caption={tr("Customer")}>{String(p.customer_name||"—")}</td><td data-caption={tr("Method")}><span className="jbd-record-tag" data-method={String(p.payment_method||"").toLowerCase()}>{String(p.payment_method||"—")}</span></td><td data-caption={tr("Collected by")}>{String(p.collector_name||"—")}</td><td data-caption={tr("Amount")} className="jbd-receipt-amount">{money(p.amount)}</td><td data-caption={tr("Date")}>{String(p.payment_date||"—").slice(0,16)}</td></tr>)}</tbody></table></div>:<div className="jbd-empty">{tr("No completed collection records found.")}</div>}</section>}
       {showSupport&&<section className="jbd-panel" {...cardLayout.cardProps("support")}><div className="jbd-panel-head"><h2><i className="jbd-section-icon"><DashboardIcon name="ticket"/></i>{(cardTitles.get("support")??tr("Active Support Tickets"))}</h2><Link className="jbd-pill" to="/support">{tr("View All →")}</Link></div>{activeSupportTickets.length?<div className="jbd-reference-table-scroll"><table className="jbd-table" aria-label="Active support tickets with priority, zone and assigned staff"><thead><tr><th scope="col">{tr("Issue / Ticket")}</th><th scope="col">{tr("Customer")}</th><th scope="col">{tr("Zone")}</th><th scope="col">{tr("Assigned to")}</th><th scope="col">{tr("Priority")}</th><th scope="col">{tr("Status")}</th></tr></thead><tbody>{activeSupportTickets.map((ticket:any,i:number)=><tr key={ticket.id||i}><td data-caption={tr("Issue / Ticket")}>{String(ticket.subject||ticket.title||"Support ticket")}</td><td data-caption={tr("Customer")}>{String(ticket.customer_name||ticket.customerName||"—")}</td><td data-caption={tr("Zone")}>{String(ticket.zone_name||"—")}</td><td data-caption={tr("Assigned to")}>{String(ticket.assigned_name||"—")}</td><td data-caption={tr("Priority")}><span className="jbd-record-tag" data-priority={String(ticket.priority||"").toLowerCase()}>{String(ticket.priority||"—")}</span></td><td data-caption={tr("Status")}>{String(ticket.status||"—")}</td></tr>)}</tbody></table></div>:<div className="jbd-empty">{tr("No active support ticket records available.")}</div>}</section>}
-      {showTopUnpaidClients&&<section className="jbd-panel" {...cardLayout.cardProps("top-unpaid-clients")}>
-        <div className="jbd-panel-head"><h2><i className="jbd-section-icon"><DashboardIcon name="coins"/></i>{(cardTitles.get("top-unpaid-clients")??tr("Top Unpaid Clients"))}</h2>
-          <Link className="jbd-pill" to="/billing/list?payment_status=due">{tr("View All →")}</Link></div>
-        {dashboardData.unpaid===null?<div className="jbd-empty" role="status">{tr("Unpaid clients unavailable; values are not verified.")}</div>:
-          dashboardData.unpaid.length?<div className="jbd-reference-table-scroll"><table className="jbd-table" aria-label={tr("Top Unpaid Clients")}>
-            <thead><tr>{["Customer","Mobile Number","Bill Amount","Due","Action"].map(label=><th key={label} scope="col">{tr(label)}</th>)}</tr></thead>
-            <tbody>{dashboardData.unpaid.map((client:any)=><tr key={client.id}>
-              <td data-caption={tr("Customer")}>{client.name||"—"}</td><td data-caption={tr("Mobile Number")}>{client.phone||"—"}</td>
-              <td data-caption={tr("Bill Amount")}>{money(client.bill)}</td><td data-caption={tr("Due")}>{money(client.due)}</td>
-              <td data-caption={tr("Action")}><div className="jbd-pending-actions">
-                {dashboardData.topUnpaidAccess.receive&&<Link className="jbd-pill" to={`/billing/collections?customer_id=${client.id}`}>{tr("Receive Bill")}</Link>}
-                {dashboardData.topUnpaidAccess.view&&<Link className="jbd-pill" to={`/customers/${client.id}`}>{tr("View")}</Link>}
-              </div></td>
-            </tr>)}</tbody>
-          </table></div>:<div className="jbd-empty">{tr("No unpaid invoice records.")}</div>}
-      </section>}
     </CardRow>
     <CardRow className="jbd-added-cards" label={tr("Added cards")}>
       {shownExtras.map(([label,value,note,,,to])=><article key={String(label)} {...cardLayout.cardProps("extra:"+label,true)}>
@@ -1323,7 +1467,7 @@ export default function DashboardPage() {
     <CardChoices cards={[...dashboardChoices,...extraChoices]} layout={cardLayout} tr={tr} tab={settingsTab} onTab={setSettingsTab} canSetOrder={canSetOrder}/>
     {settingsTab==="menu" && shell?.showMenuManager && <Link to="/settings/customizer?tab=menu">{lang==="bn"?"সাইডবার মেনু ম্যানেজার":"Sidebar Menu Manager"}</Link>}
     {settingsTab==="menu" && canSetOrder && <DashboardTopMenuEditor saved={sharedLayout} onSave={setSharedLayout} tr={tr}/>}
-    {settingsTab==="team" && canSetOrder && <DashboardLayoutEditor cards={[...dashboardChoices.filter(card=>card.id!=="attendance"),...extraChoices]} saved={sharedLayout} onSave={setSharedLayout} tr={tr}/>}
+    {settingsTab==="team" && canSetOrder && <DashboardLayoutEditor cards={[...dashboardChoices.filter(card=>card.id!=="attendance"&&!card.id.startsWith("finance:")),...extraChoices]} saved={teamLayout} onSave={setSharedLayout} tr={tr}/>}
     <details className="jbd-appearance-details"><summary>{tr("Appearance & other metrics")}</summary>
     <div className="jbd-view-controls" style={{display:"flex",justifyContent:"flex-end",gap:8,marginBottom:10,flexWrap:"wrap"}}>
       <button type="button" onClick={()=>setCustomizeDashboard(v=>!v)} aria-expanded={customizeDashboard}
