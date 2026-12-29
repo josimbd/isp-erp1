@@ -46,8 +46,8 @@ export async function loader({context,request}:LoaderFunctionArgs){
   const page=Math.max(1,Number.parseInt(url.searchParams.get("page")||"1",10)||1);
   const limitRaw=url.searchParams.get("limit")||"";
   const showAll=limitRaw.toLowerCase()==="all";
-  const requestedLimit=Number(limitRaw)||25;
-  const selectedLimit=PAGE_SIZES.includes(requestedLimit)?requestedLimit:25;
+  const requestedLimit=Number(limitRaw)||50;
+  const selectedLimit=PAGE_SIZES.includes(requestedLimit)?requestedLimit:50;
  const todayDhaka=new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Dhaka"}).format(new Date());
  const periodRaw=url.searchParams.get("period");
  const period=["daily","monthly","yearly","custom"].includes(periodRaw||"")?(periodRaw||""):(url.searchParams.has("from")||url.searchParams.has("to")?"custom":"daily");

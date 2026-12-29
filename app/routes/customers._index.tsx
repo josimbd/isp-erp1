@@ -82,8 +82,8 @@ async function loadCustomerDirectory({ context, request }: LoaderFunctionArgs, i
 
   const search = (url.searchParams.get("q") || "").trim().slice(0,100);
   const uiTable=await tableSettings(db,"clients");
-  const limitParam = (url.searchParams.get("limit") || String(uiTable?.pageSize||100)).toLowerCase();
-  const pageSize = limitParam === "all" ? Number.MAX_SAFE_INTEGER : [10,25,50,100,250,500,1000].includes(Number(limitParam)) ? Number(limitParam) : 100;
+  const limitParam = (url.searchParams.get("limit") || String(uiTable?.pageSize||50)).toLowerCase();
+  const pageSize = limitParam === "all" ? Number.MAX_SAFE_INTEGER : [10,25,50,100,250,500,1000].includes(Number(limitParam)) ? Number(limitParam) : 50;
   const sortParam = url.searchParams.get("sort") || "default";
   const sort = ["code","username","zone","expire","due","name","package","amount","received","state","presence","server","monthly","phone","clientType","connectionType","speed","advance","paymentDate"].includes(sortParam) ? sortParam : "default";
   const direction = url.searchParams.get("dir") === "asc" ? "asc" : "desc";
