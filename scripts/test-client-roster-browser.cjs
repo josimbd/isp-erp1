@@ -2507,6 +2507,7 @@ async function run(){
     await main();
     execFileSync(process.execPath,[path.join(repo,'scripts/test-hrm-checkout-summary-browser.cjs')],{cwd:repo,stdio:'inherit',env:process.env});
     execFileSync(process.execPath,[path.join(repo,'scripts/test-hrm-salary-advances-browser.cjs')],{cwd:repo,stdio:'inherit',env:process.env});
+    execFileSync(process.execPath,[path.join(repo,'scripts/test-field-tickets-browser.cjs')],{cwd:repo,stdio:'inherit',env:process.env});
     for(const script of ['test-cache-management-browser.cjs','test-cache-bypass-browser.cjs','test-cache-enrollment-browser.cjs'])execFileSync(process.execPath,[path.join(repo,'scripts',script)],{cwd:repo,stdio:'inherit',env:{...process.env,CHROMIUM_EXECUTABLE_PATH:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE||process.env.CHROMIUM_EXECUTABLE_PATH,CACHE_SCREENSHOT_DIR:path.join(output,'cache-management')}});
     execFileSync(process.execPath,[path.join(repo,'scripts/test-ai-command-browser.cjs')],{cwd:repo,stdio:'inherit',env:{...process.env,AI_SCREENSHOT_DIR:path.join(output,'ai-command')}});
     // New additive optical fixture coverage in the existing isolated browser lane.
