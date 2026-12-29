@@ -1,5 +1,8 @@
 import datetime as dt
 import importlib.util
+import io
+import os
+import urllib.error
 import json
 import pathlib
 import unittest
@@ -57,6 +60,45 @@ def fixture():
 class CIOptimization(unittest.TestCase):
     def check(self, get):
         return qa.verify(get, MAIN, TREE, [BASE, HEAD], NOW)
+
+    def test_cache_inventory_diagnostics(self):
+        with patch.dict(os.environ, {"GITHUB_REPOSITORY": cache.TARGET, "GH_TOKEN": "synthetic-token"}):
+            error = urllib.error.HTTPError("https://example.invalid", 403, "fixture", {}, None)
+            with patch.object(cache.urllib.request, "urlopen", side_effect=error):
+                with self.assertRaises(cache.CacheInventoryError) as caught:
+                    cache.usage()
+                self.assertEqual((caught.exception.endpoint, caught.exception.status), ("storage-limit", "HTTP 403"))
+            with patch.object(cache.urllib.request, "urlopen", side_effect=[io.BytesIO(b'{"max_cache_size_gb": 10}'), io.BytesIO(b'{"active_caches_size_in_bytes": 123}')]):
+                self.assertEqual(cache.usage(), 123)
+            with patch.object(cache.urllib.request, "urlopen", return_value=io.BytesIO(b'{"max_cache_size_gb": 11}')):
+                with self.assertRaises(cache.CacheInventoryError):
+                    cache.usage()
+
+    def test_prove_stale_event_base_requires_authenticated_current_identity(self):
+        event = {"number":8,"base":{"ref":"main","sha":BASE},"head":{"sha":HEAD,"repo":{"full_name":qa.REPO}}}
+        current = {"ref":"refs/heads/main","object":{"sha":MAIN}}
+        pr = {"number":8,"state":"open","base":{"ref":"main","repo":{"full_name":qa.REPO}},
+              "head":{"sha":HEAD,"repo":{"full_name":qa.REPO}},"merge_commit_sha":TESTED}
+        commit = {"sha":TESTED,"tree":{"sha":TREE},"parents":[{"sha":MAIN},{"sha":HEAD}]}
+        comparison = {"status":"ahead","ahead_by":4,"behind_by":0,"base_commit":{"sha":BASE},"merge_base_commit":{"sha":BASE}}
+        def get(path):
+            return {"/git/ref/heads/main":current,"/pulls/8":pr,
+                    f"/git/commits/{TESTED}":commit,f"/compare/{BASE}...{MAIN}":comparison}[path]
+        self.assertEqual(qa.prove_identity(event,TESTED,TREE,[MAIN,HEAD],get),8)
+        with patch.dict(current,{"object":{"sha":BASE}}), self.assertRaises(ValueError):
+            qa.prove_identity(event,TESTED,TREE,[MAIN,HEAD],get)
+        with patch.dict(pr,{"merge_commit_sha":MAIN}), self.assertRaises(ValueError):
+            qa.prove_identity(event,TESTED,TREE,[MAIN,HEAD],get)
+        with patch.dict(pr,{"head":{"sha":HEAD,"repo":{"full_name":"fork/repo"}}}), self.assertRaises(ValueError):
+            qa.prove_identity(event,TESTED,TREE,[MAIN,HEAD],get)
+        with patch.dict(commit,{"tree":{"sha":BASE}}), self.assertRaises(ValueError):
+            qa.prove_identity(event,TESTED,TREE,[MAIN,HEAD],get)
+        with patch.dict(comparison,{"behind_by":1}), self.assertRaises(ValueError):
+            qa.prove_identity(event,TESTED,TREE,[MAIN,HEAD],get)
+        with patch.dict(event["head"],{"sha":BASE}), self.assertRaises(ValueError):
+            qa.prove_identity(event,TESTED,TREE,[MAIN,HEAD],get)
+        with patch.dict(event["base"],{"sha":MAIN}):
+            self.assertEqual(qa.prove_identity(event,TESTED,TREE,[MAIN,HEAD],get),8)
 
     def test_exact_verified_proof(self):
         self.assertEqual(self.check(fixture()[0]), 77)

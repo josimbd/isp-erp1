@@ -133,7 +133,17 @@ jobs:
         with:
           path: ${{ steps.npm_cache.outputs.path }}
           key: ${{ steps.npm_cache.outputs.key }}
+      - name: Create canonical synthetic browser evidence directory
+        run: |
+          set -euo pipefail
+          test "$(pwd -P)" = "$(realpath "$GITHUB_WORKSPACE")"
+          mkdir -p artifacts/client-roster
+          test ! -L artifacts && test ! -L artifacts/client-roster
+          test "$(realpath artifacts/client-roster)" = "$(realpath "$GITHUB_WORKSPACE")/artifacts/client-roster"
+          echo "ERP_BROWSER_EVIDENCE_DIR=artifacts/client-roster" >> "$GITHUB_ENV"
+          echo "ERP_BROWSER_EVIDENCE_MANIFEST=artifacts/client-roster-sha256.txt" >> "$GITHUB_ENV"
       - name: Verify actual grouped fields and payment approval states
+        id: qa_grouped
         run: |
           node scripts/test-client-roster-ui.cjs
           node scripts/test-first-service-preview-browser.cjs
@@ -145,34 +155,45 @@ jobs:
           node scripts/test-client-import-review-browser.cjs
           BROWSER_BIN="$(node -p 'require("playwright").chromium.executablePath()')" node scripts/test-collector-workspace-browser.mjs
       - name: Render actual Client and Billing pages at desktop and phone widths
+        id: qa_roster
         run: node scripts/test-client-roster-browser.cjs
       - name: Verify canonical Brand Shell and mobile header regression
+        id: qa_brand
         run: node scripts/test-brand-shell-browser.cjs
       - name: Verify role-scoped Master settings and tenant license controls
+        id: qa_master
         run: |
           node scripts/test-master-settings-groups-browser.cjs
           node scripts/test-license-manager-browser.cjs
       - name: Render actual four-list Billing-reference matrix at 8 widths in both themes
+        id: qa_cross_list
         run: node scripts/test-billing-reference-cross-list-browser.cjs
       - name: Verify built-in language persistence and mobile/desktop layout
+        id: qa_language
         run: node scripts/test-built-in-language-browser.cjs
       - name: Verify global calendar date and datetime form compatibility
+        id: qa_calendar
         run: node scripts/test-global-date-picker-browser.cjs
       - name: Verify read-only OLT and Switch controls in Chromium (EN/BN)
+        id: qa_olt
         run: |
           BROWSER_BIN="$(node -e 'process.stdout.write(require("playwright").chromium.executablePath())')" node scripts/test-olt-switch-browser.cjs
       - name: Inventory and hash synthetic browser evidence
         if: always()
         id: visual_manifest
         run: |
-          test -d artifacts/client-roster
-          count="$(find artifacts/client-roster -type f | wc -l)"
+          set -euo pipefail
+          test "$ERP_BROWSER_EVIDENCE_DIR" = artifacts/client-roster
+          test "$ERP_BROWSER_EVIDENCE_MANIFEST" = artifacts/client-roster-sha256.txt
+          test -d "$ERP_BROWSER_EVIDENCE_DIR" && test ! -L artifacts && test ! -L "$ERP_BROWSER_EVIDENCE_DIR"
+          test "$(realpath "$ERP_BROWSER_EVIDENCE_DIR")" = "$(realpath "$GITHUB_WORKSPACE")/artifacts/client-roster"
+          count="$(find "$ERP_BROWSER_EVIDENCE_DIR" -type f | wc -l)"
           test "$count" -gt 0
-          find artifacts/client-roster -type f -print0 | sort -z | xargs -0 sha256sum > artifacts/client-roster-sha256.txt
-          test -s artifacts/client-roster-sha256.txt
+          find "$ERP_BROWSER_EVIDENCE_DIR" -type f -print0 | sort -z | xargs -0 sha256sum > "$ERP_BROWSER_EVIDENCE_MANIFEST"
+          test -s "$ERP_BROWSER_EVIDENCE_MANIFEST"
           echo "Evidence files: $count" >> "$GITHUB_STEP_SUMMARY"
       - name: Check aggregate cache capacity for full evidence
-        if: always() && steps.visual_manifest.outcome == 'success'
+        if: always() && failure() && steps.visual_manifest.outcome == 'success'
         id: visual_cache_budget
         env:
           GH_TOKEN: ${{ github.token }}
@@ -184,17 +205,17 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: |
-            artifacts/client-roster/
-            artifacts/client-roster-sha256.txt
+            ${{ env.ERP_BROWSER_EVIDENCE_DIR }}/
+            ${{ env.ERP_BROWSER_EVIDENCE_MANIFEST }}
           key: erp-client-roster-visual-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Check artifact budget and prepare compact report
         if: always() && steps.visual_manifest.outcome == 'success'
         id: visual_budget
         env:
           GH_TOKEN: ${{ github.token }}
-          CACHE_OK: ${{ steps.visual_cache.outcome == 'success' }}
           QA_FAILED: ${{ job.status != 'success' }}
-        run: python3 .github/scripts/artifact-storage.py visual --cache-ok "$CACHE_OK" --failed "$QA_FAILED"
+          QA_STEP_OUTCOMES: '{"grouped": "${{ steps.qa_grouped.outcome }}", "roster": "${{ steps.qa_roster.outcome }}", "brand": "${{ steps.qa_brand.outcome }}", "master": "${{ steps.qa_master.outcome }}", "cross_list": "${{ steps.qa_cross_list.outcome }}", "language": "${{ steps.qa_language.outcome }}", "calendar": "${{ steps.qa_calendar.outcome }}", "olt": "${{ steps.qa_olt.outcome }}"}'
+        run: python3 .github/scripts/artifact-storage.py visual --failed "$QA_FAILED"
       - name: Save necessary 30-day review evidence
         if: always() && steps.visual_budget.outputs.allow == 'true'
         id: visual_upload
@@ -205,22 +226,31 @@ jobs:
           path: ${{ steps.visual_budget.outputs.path }}
           if-no-files-found: error
           retention-days: 30
+          compression-level: 0
+      - name: Reconcile ambiguous complete evidence upload
+        if: always() && steps.visual_budget.outcome == 'success' && steps.visual_upload.outcome == 'failure'
+        id: visual_reconcile
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          QA_STEP_OUTCOMES: '{"grouped": "${{ steps.qa_grouped.outcome }}", "roster": "${{ steps.qa_roster.outcome }}", "brand": "${{ steps.qa_brand.outcome }}", "master": "${{ steps.qa_master.outcome }}", "cross_list": "${{ steps.qa_cross_list.outcome }}", "language": "${{ steps.qa_language.outcome }}", "calendar": "${{ steps.qa_calendar.outcome }}", "olt": "${{ steps.qa_olt.outcome }}"}'
+        run: python3 .github/scripts/artifact-storage.py reconcile --name "client-roster-visual-review-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" --full "${{ steps.visual_budget.outputs.full }}"
       - name: Enforce screenshot evidence retention
         if: always()
         run: |
           test "${{ steps.visual_manifest.outcome }}" = "success"
-          if [ "${{ steps.visual_cache.outcome }}" = "success" ]; then
-            echo "Complete synthetic evidence cached with SHA256 manifest." >> "$GITHUB_STEP_SUMMARY"
-            echo "Cache key: erp-client-roster-visual-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}" >> "$GITHUB_STEP_SUMMARY"
-            if [ "${{ steps.visual_upload.outcome }}" = "success" ]; then
-              echo "Compact 30-day report saved." >> "$GITHUB_STEP_SUMMARY"
-            else
-              echo "Compact report upload unavailable; full evidence retained in cache." >> "$GITHUB_STEP_SUMMARY"
-            fi
-          elif [ "${{ steps.visual_budget.outputs.full }}" = "true" ] && [ "${{ steps.visual_upload.outcome }}" = "success" ]; then
-            echo "Complete visual evidence preserved as necessary artifact." >> "$GITHUB_STEP_SUMMARY"
+          test "${{ steps.visual_budget.outcome }}" = "success"
+          if [ "${{ steps.visual_upload.outcome }}" != "success" ] && [ "${{ steps.visual_reconcile.outputs.accepted }}" != "true" ]; then
+            echo "Required 30-day evidence could not be preserved: fail closed." >&2
+            exit 1
+          fi
+          if [ "${{ steps.visual_budget.outputs.full }}" = "true" ]; then
+            echo "Complete visual failure evidence preserved as necessary artifact." >> "$GITHUB_STEP_SUMMARY"
+            echo "Extract client-roster-complete.zip and verify artifacts/client-roster-sha256.txt with sha256sum -c from the extraction root." >> "$GITHUB_STEP_SUMMARY"
+          elif [ "${{ steps.visual_budget.outputs.full }}" = "false" ]; then
+            echo "30-day compact success report: exact tested tree, all source hashes, metrics and six retained original screenshots (not a full screenshot archive)." >> "$GITHUB_STEP_SUMMARY"
           else
-            echo "Evidence could not be preserved: fail closed." >&2
+            echo "Invalid evidence preservation mode: fail closed." >&2
             exit 1
           fi
   security-and-billing:

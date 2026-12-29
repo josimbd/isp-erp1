@@ -132,4 +132,6 @@ jobs:
           test "$RUNNER_OS" = Linux
           test "$RUNNER_ARCH" = X64
       - name: Bind checked tree and merge parents to successful run
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: python3 .github/scripts/qa-tree-proof.py prove

@@ -5,10 +5,25 @@ import re
 import sys
 import tempfile
 import urllib.request
+import urllib.error
 
 LIMIT = 7_000_000_000
 MAX_ENTRY = 600_000_000
 TARGET = "josimbd/isp-erp1"
+
+
+class CacheInventoryError(Exception):
+    def __init__(self, endpoint, status):
+        self.endpoint = endpoint
+        self.status = status
+
+
+def unavailable(error):
+    if isinstance(error, CacheInventoryError):
+        print(f"Cache quota read unavailable: {error.endpoint} ({error.status})")
+    else:
+        print(f"Cache quota read unavailable ({type(error).__name__})")
+
 
 
 def size_under(path):
@@ -38,14 +53,19 @@ def usage():
                      "Authorization": "Bearer " + os.environ["GH_TOKEN"],
                      "X-GitHub-Api-Version": "2022-11-28"},
         )
-        with urllib.request.urlopen(req, timeout=15) as response:
-            return json.load(response)
+        try:
+            with urllib.request.urlopen(req, timeout=15) as response:
+                return json.load(response)
+        except urllib.error.HTTPError as error:
+            raise CacheInventoryError(endpoint, f"HTTP {error.code}") from None
+        except (OSError, ValueError) as error:
+            raise CacheInventoryError(endpoint, type(error).__name__) from None
     limit = get("storage-limit")["max_cache_size_gb"]
-    if not isinstance(limit, int) or not 0 < limit <= 10:
-        raise ValueError("Included repository cache storage limit not verified")
+    if type(limit) is not int or not 0 < limit <= 10:
+        raise CacheInventoryError("storage-limit", "UnverifiedLimit")
     used = get("usage")["active_caches_size_in_bytes"]
-    if not isinstance(used, int) or used < 0:
-        raise ValueError("Invalid cache usage")
+    if type(used) is not int or used < 0:
+        raise CacheInventoryError("usage", "InvalidUsage")
     return used
 
 
@@ -70,7 +90,8 @@ def main():
         path = root / "_cacache"
         try:
             allowed = within_budget(usage())
-        except Exception:
+        except Exception as error:
+            unavailable(error)
             allowed = False
         outputs(allowed, path)
         print("npm content cache restoration " + ("eligible" if allowed else "skipped; quota unavailable or high"))
@@ -81,15 +102,21 @@ def main():
         try:
             n = size_under(path)
             allowed = n > 0 and within_budget(usage(), n)
-        except Exception:
+        except Exception as error:
+            unavailable(error)
             allowed = False
         outputs(allowed, path)
         print("npm content cache save " + ("eligible" if allowed else "skipped; quota unavailable or high"))
     elif mode == "visual":
         try:
-            n = size_under(pathlib.Path("artifacts/client-roster")) + pathlib.Path("artifacts/client-roster-sha256.txt").stat().st_size
+            source = os.environ.get("ERP_BROWSER_EVIDENCE_DIR", "artifacts/client-roster")
+            manifest = os.environ.get("ERP_BROWSER_EVIDENCE_MANIFEST", "artifacts/client-roster-sha256.txt")
+            if source != "artifacts/client-roster" or manifest != "artifacts/client-roster-sha256.txt":
+                raise ValueError("Noncanonical evidence path")
+            n = size_under(pathlib.Path(source)) + pathlib.Path(manifest).stat().st_size
             allowed = n > 0 and within_budget(usage(), n)
-        except Exception:
+        except Exception as error:
+            unavailable(error)
             allowed = False
         outputs(allowed)
         print("Visual evidence cache " + ("eligible" if allowed else "skipped; quota unavailable or high"))
