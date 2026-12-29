@@ -167,6 +167,28 @@
   ],
   "owner_unfreeze_records": [
     {
+      "id": "owner-20261229-chr-competitor-receipt-only",
+      "status": "approved-pending-live-confirmation",
+      "owner_approval": "2026-12-29 22:39:55 Asia/Dhaka, Sentinel_0a67b90c72788191be49b0bce2b15df0 replying to Sentinel_07e7ed92489481918510571b041e3b7c: ‘হ্যাঁ, শুধু এই frozen test ও descriptor সংশোধন অনুমোদিত’. Only native regression completion receipt and overlap fixture, not production RouterOS code, other protected boundaries, timing budgets or safety assertions.",
+      "reason": "Actual isolated CHR 7.24.5 on standard hosted Ubuntu24/QEMU8.2 confirmed script early return suppresses appended evaluated receipt. Track distinct returned background job identity, verified run-count increment, actual job disappearance and fresh nonce for each observation, retain exact ten-second competitor budget and verify exactly one HTTP while held and after release; keep original first-poll preparation, hold and cleanup budgets.",
+      "previous_baseline": "3bd67ff3f21519c0b3f8e2ef485878183f990c1e, routeros-native-regression SHA256 570e24e9cc27858087c7d623f6b3a4b81f2a030d0fd207ba5911308991028464. Owner-confirmed lifetime baseline remains unchanged.",
+      "affected_boundaries": [
+        "routeros-native-regression"
+      ],
+      "affected_files": [
+        "scripts/test-r5-monitor-import.py",
+        "docs/mikrotik-pppoe-installer-freeze.json"
+      ],
+      "approved_changes": [
+        {
+          "path": "scripts/test-r5-monitor-import.py",
+          "previous_candidate_sha256": "570e24e9cc27858087c7d623f6b3a4b81f2a030d0fd207ba5911308991028464",
+          "candidate_sha256": "35ceceab33464d47ae9eeb974283b3c5bf4387dbb283146861bb4c301d8fc3cb"
+        }
+      ],
+      "acceptance_evidence": "Original exact hosted failure: https://github.com/josimbd/isp-erp1/actions/runs/52560527788/job/162626261342. Isolated native diagnostics https://github.com/josimbd/isp-erp1/actions/runs/52564672311/job/162640655171 and https://github.com/josimbd/isp-erp1/actions/runs/52565463384/job/162643411705 proved early-return receipt suppression, exact overlap guard and one HTTP during ten-second window; second diagnostic additional job-count expectation failed, no full QA PASS claimed. Local focused synthetic checks: accepted one invocation with expected run-count/job evidence, rejected missing nonce/prompt-only, unobservable held job, duplicate request, wrong job ID, double/missing run count, lingering job/deadline, post-release duplicate and fixture error. Original serial transport functions, original timeout and hold/cleanup controls retained. Exact candidate native CHR/full automated mandatory CI and post-live owner confirmation remain required."
+    },
+    {
       "id": "owner-20261228-exact-release-predecessor-recovery",
       "status": "approved-pending-live-confirmation",
       "owner_approval": "2026-12-28 16:55 Asia/Dhaka: owner approved the exact tenant release and one-time current Worker predecessor recovery, conditional on verified encrypted backup and restoration; Sentinel_4b36260297d88191ad5aa5506788ee7b. No general missing-header exception.",
@@ -890,7 +912,7 @@
     {"id":"billing-observed-presence","path":"app/routes/billing-list.tsx","kind":"typescript-declarations","names":["observedPresence"],"sha256":"ab7ac6da09d7ad4909853d5720b865c2371aed64432c915c66408c5b2c831ac7"},
     {"id":"connection-control-regressions","path":"scripts/test-customer-connection-polling.mjs","kind":"file","sha256":"27f29bb2126c4f2cac5d09cbc0f6c420541b1bdc24f37dc2315f6ac63ab9be83"},
     {"id":"connection-control-browser-regressions","path":"scripts/test-client-roster-browser.cjs","kind":"typescript-declarations","names":["assertConnectionFill","assertPillGeometry","assertConnectionBadges","checkConnectionPills","checkDirectConnectionToggle"],"sha256":"6b1155158c41fc9fc3687e13678fb20e2efe575d84e3dc62adcff9e803c0a8e8"},
-    {"id":"routeros-native-regression","path":"scripts/test-r5-monitor-import.py","kind":"file","sha256":"570e24e9cc27858087c7d623f6b3a4b81f2a030d0fd207ba5911308991028464"},
+    {"id":"routeros-native-regression","path":"scripts/test-r5-monitor-import.py","kind":"file","sha256":"35ceceab33464d47ae9eeb974283b3c5bf4387dbb283146861bb4c301d8fc3cb"},
     {"id":"connection-roster-legacy-exclusion-1","path":"app/styles/client-roster.css","kind":"text-region","start":"/* BEGIN owner-freeze: connection-roster-legacy-exclusion-1 */","end":"/* END owner-freeze: connection-roster-legacy-exclusion-1 */","sha256":"af33f057a15ea4f879f383603b3d444ff8513f23307acc889b0842aa196d7cf4"},
     {"id":"connection-roster-legacy-exclusion-2","path":"app/styles/client-roster.css","kind":"text-region","start":"/* BEGIN owner-freeze: connection-roster-legacy-exclusion-2 */","end":"/* END owner-freeze: connection-roster-legacy-exclusion-2 */","sha256":"89a289fbd030682e2698e312ca2f5bb4c589dc43ad0a35a1fef6299a174b9355"},
     {"id":"connection-roster-legacy-exclusion-3","path":"app/styles/client-roster.css","kind":"text-region","start":"/* BEGIN owner-freeze: connection-roster-legacy-exclusion-3 */","end":"/* END owner-freeze: connection-roster-legacy-exclusion-3 */","sha256":"8348c494ad3c01f0b313f10b7e447b7faf57d247079558793ef039ed62487a12"},
