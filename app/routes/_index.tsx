@@ -553,9 +553,9 @@ export default function DashboardPage() {
     ["Bill Date Expire",countLabel(operations[7]?.total),"Active clients past expiry date","purple","◷","/customers?status=active&expire_to="+dashboardExpiredThrough],
     ["Unpaid Extension","—","Extension metrics unavailable","dark","◷","/billing/list?payment_status=due"],
     ["Total POP",countLabel(dashboardData.popCount?.total),"Registered POP locations","blue","⌖","/pop/list"],
-    ["Total POP Clients",countLabel(dashboardData.summary.clients?.total),"Clients linked to a POP","teal","♧","/pop/list"],
-    ["Enabled POP Clients",countLabel(dashboardData.summary.clients?.enabled),"Confirmed enabled connections","purple","✓","/pop/list"],
-    ["Disabled POP Clients",countLabel(dashboardData.summary.clients?.disabled),"Confirmed disabled connections","dark","×","/pop/list"],
+    ["Total POP Clients",countLabel(dashboardData.summary?.clients?.total),"Clients linked to a POP","teal","♧","/pop/list"],
+    ["Enabled POP Clients",countLabel(dashboardData.summary?.clients?.enabled),"Confirmed enabled connections","purple","✓","/pop/list"],
+    ["Disabled POP Clients",countLabel(dashboardData.summary?.clients?.disabled),"Confirmed disabled connections","dark","×","/pop/list"],
     ["Offline Clients",presence.available?presence.offline:"—","Verified PPPoE · last 5 minutes","purple","●","/customers?connection_status=offline"],
     ["Unknown / Stale Clients",presence.available?presence.unknown:"—","No recent PPPoE verification","dark","?","/customers?connection_status=unknown"],
     ["Online Devices",countLabel(stats.onlineDevices),"Online registered network devices","blue","▥","/network"]
@@ -1263,8 +1263,8 @@ export default function DashboardPage() {
       {problemChart("Sub-Zone Wise Problem Occurrence",11)}
       {(showTicketCounts||showTasks)&&<div className="jbd-ticket-counts">
         {showTicketCounts&&<>
-          {workCount("Pending Tickets",dashboardData.summary.counts?.pending,"/support")}
-          {workCount("Processing Tickets",dashboardData.summary.counts?.processing,"/support")}
+          {workCount("Pending Tickets",dashboardData.summary?.counts?.pending,"/support")}
+          {workCount("Processing Tickets",dashboardData.summary?.counts?.processing,"/support")}
         </>}
         {showTasks&&<>
           {workCount("Pending Task",undefined,"/modules/tasks")}

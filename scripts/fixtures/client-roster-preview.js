@@ -558,6 +558,14 @@ const demoHealth={online:3,offline:1,stale:0,unknown:0};
 const analyzerPreview={asOf:Date.now(),customers:{total:6,active:5,expired:1},billingStatuses:demoLabels.map((label,i)=>({label,value:label.toLowerCase(),count:i===0?4:i===2?2:0})),cash:{today:500,month:2900,advance:250},debt:{amount:1000},routers:demoHealth,collector:demoHealth,tunnels:demoHealth,olt:demoHealth,spikes:{total:0},paybill:{stamp:null},monthly:{stamp:null},preflight:{stamp:null},canOpenCollector:true};
 const dashboardPreview={hardwareSummary:{view:{olt:true,switch:true,optical:true}},centralOverview:analyzerPreview,staffId:1,staffDisplayName:"Operator",dashboardRole:"super_admin",cardPermissions:["*"],canPunchAttendance:false,optical:{},popExpenses:[],readPopExpenses:false,recentCollections:[],expiringClients:1,sharedLayout:null,todayCollection:{total:500,cash:500,digital:0,other:0},billingHistory:[{month:new Date().toISOString().slice(0,7),billed:3900,collected:2900,due:1000}],zoneSummary:[],stats:{customers:6,activeCustomers:5},tickets:[],unpaid:[],unpaidClientCount:1,monthly:[],monthlyAvailable:true,finance:{collected:2900,due:1000,billed:3900},billingCounts:{billingClients:6,paidClients:4,partialClients:1,unpaidClients:1},statuses:[],statusesAvailable:true,presence:{total:6,available:true,online:4,offline:2,unknown:0},network:{onlineRouters:2},operations:[]};
 
+if(page==="dashboard"&&search.get("header_shortcuts")==="fresh"){
+ Object.assign(dashboardPreview,{
+   sharedLayout:{order:[],extras:[],revision:""},canReadFinance:true,canReadProblems:true,canReadTasks:true,
+   summary:{counts:{pending:2,processing:1},clients:{total:5,enabled:3,disabled:2}},popCount:{total:1},
+   monthlySales:{products:30000,services:18000},topUnpaidAccess:{read:true,view:false,receive:false}
+ });
+ Object.assign(rootData,{canManageSms:true,smsModuleEnabled:true});
+}
 if(page==="dashboard"&&search.get("color_preview")==="1"){
  dashboardPreview.readPopExpenses=true;dashboardPreview.popExpenses={total:0};
  rootData.canManageSms=true;rootData.smsModuleEnabled=true;
