@@ -4,6 +4,7 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: jupiterbd-mobile-eas-production
   cancel-in-progress: false
@@ -39,6 +40,10 @@ jobs:
           node -e 'const a=require("./app.json").expo; const e=require("./eas.json"); if(a.owner!=="jupiterbd" || a.extra?.eas?.projectId!=="2a22ea50-2904-4f62-8171-57a399d4d454" || a.android?.package!=="bd.jupiter.erp.mobile" || e.build?.production?.android?.buildType!=="apk" || e.build?.production?.autoIncrement!==true) process.exit(1); console.log("Existing JupiterBD Expo project, Android package and production APK profile verified");'
       - name: Authenticate with existing Expo account
         run: npx --yes eas-cli@27.10.0 whoami --non-interactive
+      - name: Check artifact budget before signed build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 ../../.github/scripts/artifact-storage.py guard --reserve 1000000
       - name: Build signed production APK using existing EAS credentials
         run: npx --yes eas-cli@27.10.0 build --platform android --profile production --non-interactive --freeze-credentials --wait --json > eas-build.json
       - name: Record exact signed APK provenance
@@ -68,6 +73,10 @@ jobs:
           fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,
             `### Signed Android APK\nSource: \`${release.sourceSha}\`\n\n[Download APK](${release.apkUrl}) · [Build details](${release.buildUrl})\n`);
           NODE
+      - name: Recheck essential manifest storage budget
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 ../../.github/scripts/artifact-storage.py guard --reserve 1000000
       - name: Preserve signed APK release manifest
         uses: actions/upload-artifact@v4
         with:

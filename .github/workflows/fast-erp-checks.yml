@@ -18,6 +18,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 env:
   # Type generation is local; CI must not send Cloudflare telemetry or publish artifacts there.
@@ -132,36 +133,48 @@ jobs:
           find artifacts/client-roster -type f -print0 | sort -z | xargs -0 sha256sum > artifacts/client-roster-sha256.txt
           test -s artifacts/client-roster-sha256.txt
           echo "Evidence files: $count" >> "$GITHUB_STEP_SUMMARY"
-      - name: Save synthetic-data visual review evidence
+      - name: Preserve complete synthetic browser evidence in Actions cache
         if: always() && steps.visual_manifest.outcome == 'success'
-        id: visual_upload
-        continue-on-error: true
-        uses: actions/upload-artifact@v4
-        with:
-          name: client-roster-visual-review
-          path: |
-            artifacts/client-roster/
-            artifacts/client-roster-sha256.txt
-          if-no-files-found: error
-          retention-days: 7
-      - name: Preserve visual evidence in separate Actions cache if artifact quota is full
-        if: always() && steps.visual_manifest.outcome == 'success' && steps.visual_upload.outcome == 'failure'
         id: visual_cache
+        continue-on-error: true
         uses: actions/cache/save@v4
         with:
           path: |
             artifacts/client-roster/
             artifacts/client-roster-sha256.txt
           key: erp-client-roster-visual-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Check artifact budget and prepare compact report
+        if: always() && steps.visual_manifest.outcome == 'success'
+        id: visual_budget
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CACHE_OK: ${{ steps.visual_cache.outcome == 'success' }}
+          QA_FAILED: ${{ failure() }}
+        run: python3 .github/scripts/artifact-storage.py visual --cache-ok "$CACHE_OK" --failed "$QA_FAILED"
+      - name: Save necessary 30-day review evidence
+        if: always() && steps.visual_budget.outputs.allow == 'true'
+        id: visual_upload
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: client-roster-visual-review-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ steps.visual_budget.outputs.path }}
+          if-no-files-found: error
+          retention-days: 30
       - name: Enforce screenshot evidence retention
         if: always()
         run: |
           test "${{ steps.visual_manifest.outcome }}" = "success"
-          if [ "${{ steps.visual_upload.outcome }}" = "success" ]; then
-            echo "Evidence archived as GitHub Actions artifact." >> "$GITHUB_STEP_SUMMARY"
-          elif [ "${{ steps.visual_cache.outcome }}" = "success" ]; then
-            echo "GitHub artifact quota blocked upload; evidence saved in Actions cache with SHA256 manifest." >> "$GITHUB_STEP_SUMMARY"
+          if [ "${{ steps.visual_cache.outcome }}" = "success" ]; then
+            echo "Complete synthetic evidence cached with SHA256 manifest." >> "$GITHUB_STEP_SUMMARY"
             echo "Cache key: erp-client-roster-visual-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}" >> "$GITHUB_STEP_SUMMARY"
+            if [ "${{ steps.visual_upload.outcome }}" = "success" ]; then
+              echo "Compact 30-day report saved." >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "Compact report upload unavailable; full evidence retained in cache." >> "$GITHUB_STEP_SUMMARY"
+            fi
+          elif [ "${{ steps.visual_budget.outputs.full }}" = "true" ] && [ "${{ steps.visual_upload.outcome }}" = "success" ]; then
+            echo "Complete visual evidence preserved as necessary artifact." >> "$GITHUB_STEP_SUMMARY"
           else
             echo "Evidence could not be preserved: fail closed." >&2
             exit 1
