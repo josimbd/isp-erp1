@@ -1344,12 +1344,21 @@
    }
    & #monitoring-list-table>tbody>tr[data-client-id][data-ref-expanded=false]:not(:has(>[data-roster-order=custom])):has(.roster-details-item[aria-expanded=false]) {
     --phone-switch-span:max(72px,var(--connection-switch-width,56px));
-    & .roster-avatar {left:calc(6px + (var(--phone-switch-span) - 46px)/2)!important}
-    &>.roster-select {inset-inline-start:max(72px,calc(12px + (var(--phone-switch-span) + 46px)/2))!important}
+    --phone-card-portrait:60px;
+    grid-template-rows:minmax(var(--phone-card-portrait),auto) min-content min-content!important;
+    & .roster-avatar {left:calc(6px + (var(--phone-switch-span) - var(--phone-card-portrait))/2)!important}
+    &>.roster-select {inset-inline-start:max(72px,calc(12px + (var(--phone-switch-span) + var(--phone-card-portrait))/2))!important}
    }
    & #billing-list-table>tbody>tr[data-ref-expanded=false]:has(>[data-roster-order=default]) {
     --phone-switch-span:max(78px,var(--connection-switch-width,56px));
-    & .bl-avatar {left:calc(7px + (var(--phone-switch-span) - 46px)/2)!important}
+    --phone-card-portrait:60px;
+    grid-template-rows:minmax(var(--phone-card-portrait),auto) min-content min-content!important;
+    & .bl-avatar {left:calc(7px + (var(--phone-switch-span) - var(--phone-card-portrait))/2)!important}
+   }
+   & :is(#monitoring-list-table>tbody>tr[data-client-id][data-ref-expanded=false]:not(:has(>[data-roster-order=custom])):has(.roster-details-item[aria-expanded=false]),#billing-list-table>tbody>tr[data-client-id][data-ref-expanded=false]:has(>[data-roster-order=default])) :is(.roster-avatar,.bl-avatar) {
+    box-sizing:border-box!important;width:var(--phone-card-portrait)!important;height:var(--phone-card-portrait)!important;
+    max-width:var(--phone-card-portrait)!important;max-height:var(--phone-card-portrait)!important;border-radius:10px!important;
+    & img {width:100%!important;height:100%!important;object-fit:cover}
    }
    & :is(#monitoring-list-table>tbody>tr[data-client-id][data-ref-expanded=false]:not(:has(>[data-roster-order=custom])):has(.roster-details-item[aria-expanded=false]),#billing-list-table>tbody>tr[data-client-id][data-ref-expanded=false]:has(>[data-roster-order=default]))>td[data-roster-group=control]:has(.connection-pill) {
     box-sizing:border-box!important;justify-self:start!important;width:var(--phone-switch-span)!important;margin:0!important;padding:0!important;border:0!important;
