@@ -1,4 +1,4 @@
-# Cost control: owner-managed runners only; no hosted fallback (AI_RULES.md).
+# Owner-approved public repository QA: standard ephemeral GitHub-hosted Ubuntu only.
 name: Isolated backup crypto smoke test
 on:
   pull_request:
@@ -9,19 +9,23 @@ on:
       - "scripts/test-backup-d1-export.mjs"
       - ".github/workflows/backup-isolated-test.yml"
   workflow_dispatch:
+permissions:
+  contents: read
 jobs:
   isolated-test:
-    # Never execute fork PR code on a persistent owner-managed runner.
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: [self-hosted, Linux, ARM64, oracle-dnsb-log]
+    # Keep the existing internal-PR execution boundary.
+    if: github.repository == 'josimbd/isp-erp1' && github.event.repository.private == false && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: npm install --include=dev --include=optional --no-audit --no-fund
+      - run: npm ci --include=dev --include=optional --no-audit --no-fund
       - run: node scripts/test-backup-isolated.mjs
       - run: node scripts/test-backup-d1-verify.mjs
       - run: node scripts/test-backup-d1-export.mjs

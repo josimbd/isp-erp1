@@ -77,8 +77,8 @@ test("mobile header regression is executed in both canonical browser entrypoints
   assert.doesNotMatch(worker,/^  node scripts\/test-mobile-header\.cjs$/m)
   assert.match(qa,/^        run: node scripts\/test-brand-shell-browser\.cjs\r?$/m)
   assert.doesNotMatch(qa,/^        run: node scripts\/test-mobile-header\.cjs\r?$/m)
-  assert.ok(qa.indexOf("playwright\" install chromium")>=0)
-  assert.ok(qa.indexOf("playwright\" install chromium")<qa.indexOf("node scripts/test-brand-shell-browser.cjs"))
+  assert.ok(qa.indexOf("playwright\" install --with-deps chromium")>=0)
+  assert.ok(qa.indexOf("playwright\" install --with-deps chromium")<qa.indexOf("node scripts/test-brand-shell-browser.cjs"))
 })
 
 // Workflow event deduplication must never remove an actual release gate.
@@ -94,7 +94,7 @@ test("ERP Preflight runs once on PR revisions, retaining main, merge queue and m
   assert.match(workflow,/run: node scripts\/smart-test\.mjs --plan/)
   assert.match(workflow,/test "\$\(git rev-parse HEAD\)" = "\$GITHUB_SHA"/)
   assert.match(workflow,/node scripts\/preflight\.js\n/)
-  assert.match(workflow,/smart:\n    needs: preflight\n    uses: \.\/\.github\/workflows\/smart-test\.yml/)
+  assert.match(workflow,/smart:\n    if: [^\n]+\n    needs: preflight\n    uses: \.\/\.github\/workflows\/smart-test\.yml/)
   const fast=readFileSync(".github/workflows/fast-erp-checks.yml","utf8").replaceAll("\r", "")
   assert.match(fast,/push:\n    branches: \[main\]/)
   assert.match(fast,/erp-build-only:[\s\S]*?github.event_name == 'push'/)
