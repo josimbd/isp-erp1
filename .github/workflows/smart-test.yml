@@ -9,6 +9,9 @@ on:
       heavy:
         type: boolean
         required: true
+      reuse_full:
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -67,3 +70,4 @@ jobs:
     uses: ./.github/workflows/fast-erp-checks.yml
     with:
       smart_heavy: true
+      reuse_full: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && inputs.reuse_full }}

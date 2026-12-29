@@ -27,6 +27,7 @@ jobs:
     outputs:
       heavy: ${{ steps.paths.outputs.heavy }}
       groups: ${{ steps.paths.outputs.groups }}
+      reuse_full: ${{ steps.qa_reuse.outputs.reuse }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     defaults:
@@ -101,15 +102,22 @@ jobs:
           "$ORACLE_SCHEMA_PYTHON" -I -m pip check
           node scripts/preflight.js
           test -z "$(git status --porcelain --untracked-files=normal)"
+      - name: Verify exact successful PR QA tree for Main reuse
+        id: qa_reuse
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.paths.outputs.heavy == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          QA_REUSE_ENABLED: 'true'
+        run: python3 .github/scripts/qa-tree-proof.py verify
 
   smart:
     if: github.repository == 'josimbd/isp-erp1' && github.event.repository.private == false
     needs: preflight
     uses: ./.github/workflows/smart-test.yml
     with:
-      # Current owner rollout requires full QA; tree proof is recorded but not used to skip.
       heavy: ${{ needs.preflight.outputs.heavy == 'true' }}
       groups: ${{ needs.preflight.outputs.groups }}
+      reuse_full: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.preflight.outputs.reuse_full == 'true' }}
 
 
   qa-tree-proof:
