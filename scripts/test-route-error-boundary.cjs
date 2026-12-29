@@ -121,7 +121,7 @@ vm.runInNewContext(transpileFixture('app/components/use-staff-list-refresh.ts'),
 });
 const autoSyncShell = {};
 vm.runInNewContext(transpileFixture('app/components/GlobalAutoSync.tsx'), {
-  exports: autoSyncShell, console,
+  exports: autoSyncShell, console, URLSearchParams,
   require(name) {
     if(name==='react'||name==='react/jsx-runtime')return require(name);
     if(name==='react-router')return {

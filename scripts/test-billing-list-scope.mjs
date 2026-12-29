@@ -531,6 +531,7 @@ vm.runInNewContext(ts.transpileModule(fs.readFileSync('app/components/ListColumn
     if(name.endsWith('/CustomerBillsPanel'))return {CustomerBillsPanel:()=>null};
     if(name.endsWith('/CustomerBillingSettings'))return {CustomerBillingSettings:({triggerProps,children,label,expiry})=>React.createElement('button',{...triggerProps,type:'button','aria-haspopup':'dialog'},children||label||expiry)};
     if(name.endsWith('/customer-updates'))return {subscribeCustomerUpdates:()=>()=>{}};
+    if(name.endsWith('/staff-auto-sync'))return {AutoSyncContext:React.createContext(null)};
     if(name.endsWith('/StaffLedgerCells'))return {StaffLedgerCells:()=>null,StaffLedgerProvider:({children})=>children,RosterPhoto:({name,className})=>React.createElement("span",{className},name)};
     if(name.endsWith('/StaffSummaryCards'))return {StaffSummaryCards:({children})=>children};
     if(name.endsWith('/StaffListTools'))return {StaffListTools:()=>null};
