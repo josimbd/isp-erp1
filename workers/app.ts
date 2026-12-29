@@ -1,3 +1,4 @@
+import {ispDemo} from "./isp-demo";
 import {invoiceOutcome,smsFailure} from "../src/core/retryQueue";
 import {installationTenant} from "../app/lib/installation-identity.server";
 import {storeRouterTelemetry,type CollectorTelemetryEnv} from "../app/lib/collector-telemetry.server";
@@ -1761,6 +1762,10 @@ export default {
     if(licenseResponse)return securityHeaders(licenseResponse);
     const gate=await installationGate(env,url.origin);
     if(gate)return securityHeaders(gate);
+    if(path==="/isp-demo"||path.startsWith("/isp-demo/")){
+      try{return await ispDemo(request,env.DB);}
+      catch{return new Response("Demo unavailable",{status:503,headers:{"Cache-Control":"no-store"}});}
+    }
     const page = documentPath(path);
     const inventoryVerification=(page.startsWith("/verify/") || page.startsWith("/inventory/verify/"));
     if(inventoryVerification&&request.method!=="GET"&&request.method!=="HEAD")return securityHeaders(new Response(null,{status:405,headers:{Allow:"GET, HEAD","Referrer-Policy":"no-referrer"}}));
