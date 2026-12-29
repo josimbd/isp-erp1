@@ -137,7 +137,11 @@ class CIOptimization(unittest.TestCase):
         for f in ["validate.yml", "fast-erp-checks.yml"]:
             text = (workflow / f).read_text()
             self.assertIn("github.event_name == 'pull_request'", text)
-            self.assertIn("'docs/**/AI_RULES.md'", text)
+            if f == "fast-erp-checks.yml":
+                self.assertIn("'docs/**/AI_RULES.md'", text)
+            else:
+                self.assertIn("steps.paths.outputs.heavy == 'true'", text)
+                self.assertNotIn("paths:", text.split("permissions:", 1)[0])
             self.assertNotIn("'docs/**'\n", text)
         checkpoint = (workflow / "release-checkpoint.yml").read_text()
         self.assertIn("workflow_dispatch:", checkpoint)

@@ -26,6 +26,8 @@ jobs:
     outputs:
       heavy: ${{ steps.paths.outputs.heavy }}
       groups: ${{ steps.paths.outputs.groups }}
+      scoped: ${{ steps.paths.outputs.scoped }}
+      browser: ${{ steps.paths.outputs.browser }}
       reuse_full: ${{ steps.reuse.outputs.reuse }}
     runs-on: [self-hosted, Linux, ARM64, oracle-dnsb-log]
     timeout-minutes: 30
@@ -80,7 +82,6 @@ jobs:
           QA_REUSE_ENABLED: ${{ vars.ERP_TREE_QA_REUSE_ENABLED }}
         run: python3 .github/scripts/qa-tree-proof.py verify
       - name: Run isolated checks
-        if: steps.paths.outputs.heavy == 'true' || github.event_name == 'workflow_dispatch'
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
@@ -93,7 +94,11 @@ jobs:
           "$ORACLE_SCHEMA_PYTHON" -I -m pip --isolated --disable-pip-version-check install \
             --only-binary=:all: -r scripts/oracle-deploy/schema-requirements.txt
           "$ORACLE_SCHEMA_PYTHON" -I -m pip check
-          node scripts/preflight.js
+          if [ "${{ steps.paths.outputs.heavy }}" = "true" ]; then
+            node scripts/preflight.js
+          else
+            node scripts/smart-test.mjs --run-core
+          fi
           test -z "$(git status --porcelain --untracked-files=normal)"
 
   smart:
@@ -102,6 +107,8 @@ jobs:
     with:
       heavy: ${{ needs.preflight.outputs.heavy == 'true' && needs.preflight.outputs.reuse_full != 'true' }}
       groups: ${{ needs.preflight.outputs.groups }}
+      scoped: ${{ needs.preflight.outputs.scoped == 'true' }}
+      browser: ${{ needs.preflight.outputs.browser == 'true' }}
 
 
   qa-tree-proof:

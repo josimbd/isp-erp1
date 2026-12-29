@@ -9,6 +9,12 @@ on:
       heavy:
         type: boolean
         required: true
+      scoped:
+        type: boolean
+        default: false
+      browser:
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -23,7 +29,7 @@ jobs:
         include:
           - groups: ${{ inputs.groups }}
     runs-on: [self-hosted, Linux, ARM64, oracle-dnsb-log]
-    timeout-minutes: 20
+    timeout-minutes: 45
     steps:
       - name: Deny fork code before checkout
         if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
@@ -54,10 +60,72 @@ jobs:
       - name: Run selected checks
         env:
           TEST_GROUPS: ${{ matrix.groups }}
-        run: node scripts/smart-test.mjs --run
+        run: |
+          if [ "${{ inputs.scoped }}" = "true" ]; then
+            node scripts/smart-test.mjs --run-scoped
+          else
+            node scripts/smart-test.mjs --run
+          fi
+      - run: test -z "$(git status --porcelain --untracked-files=normal)"
+  scoped-browser:
+    if: inputs.scoped && inputs.browser
+    runs-on: ${{ fromJSON(vars.ERP_QA_POOL_ENABLED == 'true' && '["self-hosted","Linux","erp-qa","qa-heavy-slot"]' || '["self-hosted","Linux","ARM64","oracle-dnsb-log"]') }}
+    timeout-minutes: 120
+    steps:
+      - name: Deny fork code before checkout
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
+        run: exit 1
+      - name: Isolate unprivileged browser scratch
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(id -u)" -ne 0
+          if id -Gn | tr ' ' '\n' | grep -Eq '^(sudo|wheel|docker|lxd|libvirt|disk|adm)$'; then exit 1; fi
+          test "${STATE_DIRECTORY:-}" != /var/lib/jupiter-oracle-qa
+          qa_scratch="$(mktemp -d "$RUNNER_TEMP/erp-qa.XXXXXXXX")"
+          mkdir -m 700 "$qa_scratch"/{tmp,cache,npm,playwright}
+          printf 'TMPDIR=%s\nXDG_CACHE_HOME=%s\nnpm_config_cache=%s\nPLAYWRIGHT_BROWSERS_PATH=%s\n' "$qa_scratch/tmp" "$qa_scratch/cache" "$qa_scratch/npm" "$qa_scratch/playwright" >> "$GITHUB_ENV"
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - name: Restore bounded npm content cache
+        id: npm_cache
+        env:
+          GH_TOKEN: ${{ github.token }}
+        uses: ./.github/actions/npm-cache-restore
+      - name: Install locked app and isolated browser dependencies
+        run: |
+          npm ci --include=dev --include=optional --no-audit --no-fund
+          browser_tools="$(mktemp -d "$RUNNER_TEMP/jupiter-browser.XXXXXXXX")"
+          npm install --prefix "$browser_tools" --no-save --ignore-scripts --no-audit --no-fund playwright@1.62.1
+          export NODE_PATH="$browser_tools/node_modules"
+          node -e 'const assert=require("node:assert/strict"); assert.equal(require("playwright/package.json").version,"1.62.1"); assert.ok(require.resolve("playwright").startsWith(process.env.NODE_PATH+"/"));'
+          "$browser_tools/node_modules/.bin/playwright" install chromium
+          printf 'NODE_PATH=%s\nBROWSER_BIN=%s\n' "$NODE_PATH" "$(node -p 'require("playwright").chromium.executablePath()')" >> "$GITHUB_ENV"
+      - name: Save bounded npm content cache
+        if: steps.npm_cache.outputs.allow == 'true' && steps.npm_cache.outputs.cache-hit != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        uses: ./.github/actions/npm-cache-save
+        with:
+          path: ${{ steps.npm_cache.outputs.path }}
+          key: ${{ steps.npm_cache.outputs.key }}
+      - name: Run module browser regression fixtures
+        env:
+          TEST_GROUPS: ${{ inputs.groups }}
+        run: node scripts/smart-test.mjs --run-browser
+      - name: Record targeted browser evidence
+        if: always()
+        run: |
+          echo 'Targeted synthetic browser QA; complete release evidence remains mandatory on Main.' >> "$GITHUB_STEP_SUMMARY"
+          if [ -d artifacts ]; then find artifacts -type f -print0 | sort -z | xargs -0 -r sha256sum >> "$GITHUB_STEP_SUMMARY"; fi
       - run: test -z "$(git status --porcelain --untracked-files=normal)"
   full:
-    needs: selected
     if: inputs.heavy
     uses: ./.github/workflows/fast-erp-checks.yml
     with:

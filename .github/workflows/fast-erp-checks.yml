@@ -69,6 +69,8 @@ jobs:
         run: echo "Owner-approved Build-Only phase - freeze guard skipped, manual Full QA retained."
       - name: ERP Build
         run: npm run build
+      - name: Verify built Worker login and navigation behavior
+        run: node scripts/test-worker-navigation.mjs
       - name: Build-Only qualification (heavy suites not run)
         run: echo 'Owner-approved test-phase Build-Only; no full QA claim.' >> "$GITHUB_STEP_SUMMARY"
 
@@ -141,6 +143,15 @@ jobs:
           BROWSER_BIN="$(node -p 'require("playwright").chromium.executablePath()')" node scripts/test-collector-workspace-browser.mjs
       - name: Render actual Client and Billing pages at desktop and phone widths
         run: node scripts/test-client-roster-browser.cjs
+      - name: Verify additional module browser fixtures
+        run: |
+          node scripts/test-billing-run-browser.cjs
+          node scripts/test-router-live-preview-browser.cjs
+          node scripts/test-mikrotik-tunnel-browser.cjs
+          node scripts/test-optical-distribution-browser.cjs
+          node scripts/test-optical-settings-browser.cjs
+          node scripts/test-hrm-checkout-summary-browser.cjs
+          node scripts/test-hrm-salary-advances-browser.cjs
       - name: Verify canonical Brand Shell and mobile header regression
         run: node scripts/test-brand-shell-browser.cjs
       - name: Verify role-scoped Master settings and tenant license controls
