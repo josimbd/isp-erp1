@@ -4,7 +4,7 @@ import type {Item as StudioItem} from "../services/zeroCodeEngine.server";
 import {inventorySuiteMenu,isRetiredInventoryRoute,networkMenu,paymentsSuiteMenu,smsSuiteMenu,menuAliases,menuNodes,type MenuAliases} from "./sidebar-menu";
 import {sidebarTenant,menuState,readMenu,draftMenuWrite,revisionMenuWrite,revisionNavigation} from "./sidebar-store.server";
 import {inventoryPanels} from "./inventory-navigation";
-import {ownerSettingsLinks} from "./owner-settings-menu";
+import {ownerSettingsLinks,releaseModuleLinks,releaseModuleRoutes} from "./owner-settings-menu";
 import type {PaymentPolicyEnv} from "./payment-tenant-policy.server";
 import {getStaffSession,hasPermission,isSameOrigin,type AuthEnv,type StaffSession} from "./auth.server";
 import {mikrotikMenuItems,networkSections,clientMonitoringLink,canVisitClientMonitoring,inactivePendingClientsLink} from "./ui-navigation";
@@ -89,7 +89,7 @@ export async function staffProjection(db:D1Database,staff:StaffSession,{revision
  // Keep previously published group locks effective for destinations restored to the default sidebar.
  const rootGroups=["dashboard","clients","billing","hr","network","branch","support","network","inventory","billing","reports","reports","billing","network","fiber","sms"];
  const oldSections:Record<string,string>={
-  "network-collector":"network","network-collector-ubuntu":"network","network-vpn-nodes":"network",
+  "network-collector":"network","network-collector-ubuntu":"network","network-vpn-nodes":"network","network-cache-server":"network",
   "modules-olts":"fiber","modules-switches":"fiber","modules-sms":"sms","settings-billing-grace":"clients",
   "settings-payments":"billing","settings-invoice-brand":"billing","security-geofence":"hr","finance-reseller-wallets":"branch",
   "customers-turbo-boost":"clients","customer-retention":"clients","finance-journal":"billing","field-tasks":"support","inventory-pos":"inventory","inventory-vendors":"inventory","settings-upstream-failover":"network","settings-attendance-shifts":"hr"
@@ -106,8 +106,9 @@ export async function staffProjection(db:D1Database,staff:StaffSession,{revision
  const routeAliases=menuAliases(config.navigation.items,defaultMenuAliases);
  const permitsItem=(n:MenuIdentity)=>{
    const keys=n.routeKey?new Set([n.key,...(routeAliases[n.routeKey]||[]),...(publishedAliases[n.routeKey]||[])]):[n.key];
+   const adopted=!!n.routeKey&&releaseModuleRoutes.has(n.routeKey)&&!publishedAliases[n.routeKey]?.length;
    return [...keys].every(key=>allowed("menu",key)&&controls["menu."+key]!=="locked"&&
-      (config.navigation.items.length>0||controls["menu."+key]!=="default_off"));
+      ((!adopted&&config.navigation.items.length>0)||controls["menu."+key]!=="default_off"));
  };
  const groupedNetwork=!config.navigation.items.length||menuNodes(config.navigation.items).some(n=>
    networkSections.some(section=>section.key===n.key));
@@ -143,7 +144,7 @@ export async function staffProjection(db:D1Database,staff:StaffSession,{revision
  }
  const configuredMenu=config.navigation.items.length?(groupedNetwork?config.navigation.items:legacyRouterMenu(config.navigation.items)):defaultMenu();
  const defaults=defaultMenu();
- const native=ownerSettingsLinks(smsSuiteMenu(paymentsSuiteMenu(inventorySuiteMenu(networkMenu(configuredMenu,defaults),defaults),defaults),defaults),defaults,platformOwner);
+ const native=releaseModuleLinks(ownerSettingsLinks(smsSuiteMenu(paymentsSuiteMenu(inventorySuiteMenu(networkMenu(configuredMenu,defaults),defaults),defaults),defaults),defaults,platformOwner),defaults,aliases);
  const project=studioItems?(await import("../services/zeroCodeEngine.server")).studioMenu:null;
  const base=studioItems&&project?project(studioItems,native,false):native;
  const approved=menu(base);

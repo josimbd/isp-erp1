@@ -184,6 +184,7 @@ export const navGroups: { title: string; items: NavItem[] }[] = [
       {to:"/settings/list-layout/clients",label:"Client List Settings",catalogIndex:30},
       {to:"/settings/list-layout/billing",label:"Billing List Settings",catalogIndex:31},
       ...networkEngineSettings.map(link=>({...link,menuKey:link.key})),
+      {to:"/settings/optical-distribution",label:"Optical Distribution Settings",bn:"অপটিক্যাল ডিস্ট্রিবিউশন সেটিংস",menuKey:"settings.optical-distribution"},
       {to:"/settings/cache-server",label:"Cache Server Settings",bn:"ক্যাশ সার্ভার সেটিংস",menuKey:"settings.cache-server"},
       {to:"/settings/cache-licenses",label:"Cache Licenses",bn:"ক্যাশ লাইসেন্স",menuKey:"settings.cache-licenses"},
       {to:"/settings/cache-enrollment",label:"Cache Node Enrollment",bn:"ক্যাশ নোড এনরোলমেন্ট",menuKey:"settings.cache-enrollment"},

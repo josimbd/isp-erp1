@@ -45,7 +45,7 @@ export function moduleFor(href:string):Group {
   if(path==="/network/online-clients")return "clients"
   if(/^\/(?:customers?|clients?|branches|pop|customer-retention|configuration|modules\/(?:configuration|client-portal-manage|vas)|settings\/list-layout\/clients)(?:\/|$)/.test(path))return "clients"
   if(/^\/(?:billing|payments?|finance|inventory|modules\/(?:inventory|accounting|expense|income|daily-account|reports)|settings\/(?:automatic-activity|payments|invoice-brand|billing-grace|list-layout\/billing))(?:\/|$)/.test(path))return "billing"
-  if(/^\/(?:network|btrc|reports\/btrc[^/]*|storage-governance|backup-settings|modules\/(?:mikrotik|olts|switches|bandwidth-buy|bandwidth-sale)|settings\/(?:disaster-recovery|network-connectors|upstream-failover))(?:\/|$)/.test(path))return "network"
+  if(/^\/(?:network|btrc|reports\/btrc[^/]*|storage-governance|backup-settings|modules\/(?:mikrotik|olts|switches|bandwidth-buy|bandwidth-sale)|settings\/(?:disaster-recovery|network-connectors|upstream-failover|optical-distribution|cache-server|cache-licenses|cache-enrollment))(?:\/|$)/.test(path))return "network"
   if(/^\/(?:support|field|portal-notices|security-geofence|settings\/(?:attendance-shifts|sms-management)|modules\/(?:hr[^/]*|staff|leave|events|affiliation|tasks|sms|whatsapp))(?:\/|$)/.test(path))return "communication"
   return "system"
 }

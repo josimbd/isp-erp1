@@ -21,3 +21,37 @@ export function ownerSettingsLinks(items:UiNavItem[],defaults:UiNavItem[],owner:
  }
  return visit(items,true);
 }
+
+/** New release destinations only; a previously saved/removed route is not a new grant. */
+export const releaseModuleRoutes=new Set([
+ "network-optical-distribution","settings-optical-distribution",
+ "network-cache-server","settings-cache-server","settings-cache-licenses","settings-cache-enrollment",
+]);
+export function releaseModuleLinks(items:UiNavItem[],defaults:UiNavItem[],aliases:Record<string,string[]>={}):UiNavItem[]{
+ const result=structuredClone(items);
+ const known=flatten(result),seeds=flatten(defaults);
+ const missing=(route:string)=>{
+  const seed=seeds.find(n=>n.routeKey===route);
+  return seed&&!aliases[route]?.length&&!known.some(n=>n.routeKey===route||n.key===seed.key)?structuredClone(seed):undefined;
+ };
+ function visibleNode(nodes:UiNavItem[],test:(n:UiNavItem)=>boolean):UiNavItem|undefined{
+  for(const node of nodes){
+   if(!node.visible)continue;
+   if(test(node))return node;
+   const child=visibleNode(node.children,test);
+   if(child)return child;
+  }
+ }
+ const maps=visibleNode(result,n=>n.key==="nav0.4.maps");
+ const optical=missing("network-optical-distribution");
+ if(maps&&optical)maps.children.push(optical);
+ const settings=visibleNode(result,n=>n.routeKey==="modules-settings"||n.key==="nav0.11");
+ if(settings)for(const route of ["settings-optical-distribution","settings-cache-server","settings-cache-licenses","settings-cache-enrollment"]){
+  const entry=missing(route);if(entry)settings.children.push(entry);
+ }
+ // Cache is its own operational workspace, not another device-management tab.
+ const networkIndex=result.findIndex(n=>n.visible&&n.key==="nav0.4");
+ const cache=missing("network-cache-server");
+ if(networkIndex>=0&&cache)result.splice(networkIndex+1,0,cache);
+ return result;
+}

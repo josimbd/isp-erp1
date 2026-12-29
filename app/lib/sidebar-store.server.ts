@@ -2,6 +2,7 @@ import { installationTenant } from "./installation-identity.server";
 import type { PaymentPolicyEnv } from "./payment-tenant-policy.server";
 import type { UiNavigation } from "./ui-types";
 import { defaultMenu } from "./ui-catalog";
+import { releaseModuleLinks } from "./owner-settings-menu";
 import {
   billingSidebarMenu,
   canonicalRoute,
@@ -57,9 +58,10 @@ export function menuState(
   navigation: UiNavigation,
   aliases: MenuAliases = {},
 ): MenuState {
+  const defaults=defaultMenu(), knownAliases=menuAliases(navigation.items,aliases);
   return {
-    navigation: { ...navigation, items: billingSidebarMenu(networkMenu(navigation.items,defaultMenu())) },
-    aliases: menuAliases(navigation.items, aliases),
+    navigation: { ...navigation, items: releaseModuleLinks(billingSidebarMenu(networkMenu(navigation.items,defaults)),defaults,knownAliases) },
+    aliases: knownAliases,
   };
 }
 export async function readMenu(

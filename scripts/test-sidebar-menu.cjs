@@ -109,6 +109,18 @@ function unique(items) {
   assert.equal(nodes.length, new Set(nodes.map((n) => n.key)).size);
 }
 const defaults = defaultMenu();
+const {releaseModuleLinks,releaseModuleRoutes}=app("lib/owner-settings-menu.ts");
+function withoutReleaseLinks(nodes){
+ return nodes.filter(n=>!releaseModuleRoutes.has(n.routeKey)).map(n=>({...n,children:withoutReleaseLinks(n.children)}));
+}
+const legacyReleaseMenu=withoutReleaseLinks(defaults);
+const upgradedReleaseMenu=releaseModuleLinks(legacyReleaseMenu,defaults);
+for(const key of releaseModuleRoutes){
+ assert.ok(destinations[key],"Registered catalog destination: "+key);
+ assert.equal(menuNodes(upgradedReleaseMenu).filter(n=>n.routeKey===key).length,1,key);
+}
+assert.deepEqual(releaseModuleLinks(upgradedReleaseMenu,defaults),upgradedReleaseMenu);
+
 const sms=defaults.find(n=>n.routeKey==="modules-sms");
 assert.ok(sms,"SMS is a standalone root menu");
 assert.equal(menuNodes(defaults).filter(n=>n.routeKey==="modules-sms").length,1);
