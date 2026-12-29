@@ -13,7 +13,7 @@ const state={enabled:true,installations:[],plans:[],events:[]};let calls=0;
 const nativeFetch=window.fetch;
 window.fetch=async(url,init={})=>{
  if(String(url).includes("dedicated-fleet")){
-  calls++;if(init.method==="POST"){const data=JSON.parse(init.body);if(data.op==="register")state.installations=[{id:"fixture-id",company:data.company,domain:data.domain,accountId:data.accountId,zoneId:data.zoneId,consentRef:data.consentRef,expiresOn:data.expiresOn,moduleLimits:data.moduleLimits,autoUpdate:false,credential:"UNVERIFIED",license:"UNVERIFIED",version:null,state:"HOLD_NOT_PROVISIONED"}];}
+  calls++;if(init.method==="POST"){const data=JSON.parse(init.body);if(data.op==="register")state.installations=[{id:"fixture-id",company:data.company,domain:data.domain,accountId:data.accountId,zoneId:data.zoneId,consentRef:data.consentRef,expiresOn:data.expiresOn,moduleLimits:data.moduleLimits,autoUpdate:false,credential:"UNVERIFIED",license:"UNVERIFIED",version:null,state:"HOLD_NOT_PROVISIONED"}];if(data.op==="preview")state.plans=[{id:"fixture-plan",installId:data.installId,sourceSha:data.sourceSha,sourceTree:data.sourceTree,manifestSha256:data.manifestSha256,digest:"d".repeat(64),status:"PREVIEW_HOLD"}];if(data.op==="approve")state.plans[0].status="APPROVED_HOLD";}
   return new Response(JSON.stringify(state),{status:200,headers:{"Content-Type":"application/json"}});
  }
  if(String(url).includes("commercial-lifecycle"))return new Response(JSON.stringify({enabled:false,installed:false}),{status:200});
@@ -36,6 +36,15 @@ async function run(){
  form.dispatchEvent(new Event("submit",{bubbles:true,cancelable:true}));await wait(500);
  if(form.elements.namedItem("token").value||form.elements.namedItem("pin").value)throw Error("Credential retained in input");
  if(!document.querySelector(".fleet-cards")?.textContent.includes("HOLD_NOT_PROVISIONED")||document.body.textContent.includes("synthetic-only-not-a-real-key"))throw Error("Registration projection unsafe");
+ const preview=section.querySelector("input[name=sourceSha]").closest("form"), select=preview.querySelector("select");
+ select.value="fixture-id";select.dispatchEvent(new Event("change",{bubbles:true}));await wait(30);
+ for(const [name,value] of Object.entries({sourceSha:"a".repeat(40),sourceTree:"b".repeat(40),manifestSha256:"c".repeat(64),pin:"31415926"}))preview.elements.namedItem(name).value=value;
+ preview.dispatchEvent(new Event("submit",{bubbles:true,cancelable:true}));await wait(400);
+ const approve=Array.from(section.querySelectorAll("form")).find(f=>f.elements.namedItem("confirm"));
+ if(!approve||!section.textContent.includes("PREVIEW_HOLD")||!section.textContent.includes("Planned names only"))throw Error("Immutable plan preview missing");
+ approve.elements.namedItem("pin").value="31415926";approve.elements.namedItem("confirm").checked=true;
+ approve.dispatchEvent(new Event("submit",{bubbles:true,cancelable:true}));await wait(400);
+ if(!section.textContent.includes("APPROVED_HOLD"))throw Error("Approved HOLD missing");
  if(document.documentElement.scrollWidth>innerWidth+1)throw Error("Horizontal overflow");
 }
 run().then(()=>document.body.setAttribute("data-test","PASS")).catch(e=>document.body.setAttribute("data-test","FAIL:"+e.message));
