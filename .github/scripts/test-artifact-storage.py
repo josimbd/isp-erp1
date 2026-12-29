@@ -1,4 +1,8 @@
 import datetime as dt
+import hashlib
+import io
+import urllib.error
+import zipfile
 import importlib.util
 import os
 import pathlib
@@ -60,20 +64,85 @@ class StorageTest(unittest.TestCase):
                 folder.mkdir(parents=True)
                 (folder / "a.png").write_bytes(b"x" * 100)
                 (folder / "b.log").write_text("not needed")
-                pathlib.Path("artifacts/client-roster-sha256.txt").write_text("manifest")
+                manifest = pathlib.Path(storage.EVIDENCE_MANIFEST)
+                manifest.write_text("".join(f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.as_posix()}\n" for p in sorted(folder.iterdir())))
+                manifest_size = manifest.stat().st_size
                 path, size, full = storage.prepare_visual(True, False)
                 self.assertFalse(full)
-                self.assertEqual(size, 8)
+                self.assertEqual(size, manifest_size)
                 self.assertEqual(sorted(x.name for x in pathlib.Path(path).iterdir()), ["sha256.txt"])
                 path, size, full = storage.prepare_visual(True, True)
-                self.assertEqual(size, 108)
+                self.assertEqual(size, manifest_size + 100)
                 self.assertEqual(len(list(pathlib.Path(path).glob("*.png"))), 1)
                 path, size, full = storage.prepare_visual(False, True)
                 self.assertTrue(full)
-                self.assertIn("client-roster/", path)
-                self.assertGreater(size, 108)
+                self.assertEqual(path, storage.COMPLETE_ARCHIVE)
+                archive = pathlib.Path(path)
+                self.assertEqual(size, archive.stat().st_size)
+                with zipfile.ZipFile(archive) as z:
+                    self.assertEqual(set(z.namelist()), {storage.EVIDENCE_MANIFEST, str(folder / "a.png"), str(folder / "b.log")})
+                    self.assertEqual(z.read(str(folder / "a.png")), b"x" * 100)
+                    self.assertEqual(z.read(storage.EVIDENCE_MANIFEST), manifest.read_bytes())
+                original = archive.read_bytes()
+                storage.prepare_visual(False, False)
+                self.assertEqual(archive.read_bytes(), original)
+                run, attempt = 12, 3
+                name = f"client-roster-visual-review-{run}-{attempt}"
+                accepted = {"id": 7, "name": name, "size_in_bytes": size, "expired": False}
+                with patch.dict(os.environ, {"GITHUB_REPOSITORY": storage.TARGET, "GITHUB_RUN_ID": str(run), "GITHUB_RUN_ATTEMPT": str(attempt)}):
+                    with patch.object(storage, "api", return_value={"total_count": 1, "artifacts": [accepted]}), patch.object(storage, "download_verified") as readback:
+                        self.assertTrue(storage.reconcile_visual(name))
+                        readback.assert_called_once_with(7, archive)
+                    with patch.object(storage, "api", return_value={"total_count": 0, "artifacts": []}):
+                        self.assertFalse(storage.reconcile_visual(name))
+                    with patch.object(storage, "api", return_value={"total_count": 2, "artifacts": [accepted, accepted]}), self.assertRaises(ValueError):
+                        storage.reconcile_visual(name)
+                (folder / "a.png").write_bytes(b"tampered")
+                for cache in (True, False):
+                    with self.assertRaises(ValueError):
+                        storage.prepare_visual(cache, False)
+                (folder / "a.png").write_bytes(b"x" * 100)
+                manifest.write_text(manifest.read_text() + manifest.read_text())
+                with self.assertRaises(ValueError):
+                    storage.prepare_visual(False, False)
             finally:
                 os.chdir(old)
+
+    def test_bounded_transient_retry(self):
+        def error(status):
+            return urllib.error.HTTPError("https://example.invalid", status, "fixture", {}, None)
+        pauses = []
+        with patch.object(storage, "report"):
+            from unittest.mock import Mock
+            operation = Mock(side_effect=[error(503), error(429), "accepted"])
+            self.assertEqual(storage.retry_read(operation, "fixture", pauses.append), "accepted")
+            self.assertEqual(pauses, [1, 2])
+            operation = Mock(side_effect=error(403))
+            with self.assertRaises(urllib.error.HTTPError):
+                storage.retry_read(operation, "fixture", pauses.append)
+            self.assertEqual(operation.call_count, 1)
+            operation = Mock(side_effect=TimeoutError())
+            with self.assertRaises(TimeoutError):
+                storage.retry_read(operation, "fixture", lambda _: None)
+            self.assertEqual(operation.call_count, 3)
+
+    def test_readback_exact_hash(self):
+        with tempfile.TemporaryDirectory() as root:
+            archive = pathlib.Path(root) / "client-roster-complete.zip"
+            archive.write_bytes(b"complete")
+            def outer(data):
+                stream = io.BytesIO()
+                with zipfile.ZipFile(stream, "w") as z:
+                    z.writestr(archive.name, data)
+                stream.seek(0)
+                return stream
+            with patch.dict(os.environ, {"GH_TOKEN": "synthetic-token"}):
+                with patch.object(storage.urllib.request, "build_opener") as opener:
+                    opener.return_value.open.return_value = outer(b"complete")
+                    storage.download_verified(7, archive)
+                    opener.return_value.open.return_value = outer(b"tampered")
+                    with self.assertRaises(ValueError):
+                        storage.download_verified(7, archive)
 
     def test_real_cleanup_rechecks_and_preserves_protected(self):
         rows = [artifact(1, 100, 31), artifact(2, 200, 2),

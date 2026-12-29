@@ -1,5 +1,8 @@
 import datetime as dt
 import importlib.util
+import io
+import os
+import urllib.error
 import json
 import pathlib
 import unittest
@@ -57,6 +60,19 @@ def fixture():
 class CIOptimization(unittest.TestCase):
     def check(self, get):
         return qa.verify(get, MAIN, TREE, [BASE, HEAD], NOW)
+
+    def test_cache_inventory_diagnostics(self):
+        with patch.dict(os.environ, {"GITHUB_REPOSITORY": cache.TARGET, "GH_TOKEN": "synthetic-token"}):
+            error = urllib.error.HTTPError("https://example.invalid", 403, "fixture", {}, None)
+            with patch.object(cache.urllib.request, "urlopen", side_effect=error):
+                with self.assertRaises(cache.CacheInventoryError) as caught:
+                    cache.usage()
+                self.assertEqual((caught.exception.endpoint, caught.exception.status), ("storage-limit", "HTTP 403"))
+            with patch.object(cache.urllib.request, "urlopen", side_effect=[io.BytesIO(b'{"max_cache_size_gb": 10}'), io.BytesIO(b'{"active_caches_size_in_bytes": 123}')]):
+                self.assertEqual(cache.usage(), 123)
+            with patch.object(cache.urllib.request, "urlopen", return_value=io.BytesIO(b'{"max_cache_size_gb": 11}')):
+                with self.assertRaises(cache.CacheInventoryError):
+                    cache.usage()
 
     def test_exact_verified_proof(self):
         self.assertEqual(self.check(fixture()[0]), 77)
