@@ -151,6 +151,7 @@ export async function action({context,params,request}:ActionFunctionArgs){
     // Never accept a browser-supplied tenant_id or database identifier as authority.
     const actor=await getStaffSession(context.cloudflare.env as AuthEnv,request,false,{throwOnError:true});
     if(!actor)return Response.json({error:"Your staff session has expired. Sign in again before saving."},{status:401});
+    if(form.get("quick_setup")==="1"&&(intent!=="create"||!await import("../lib/quick-setup.server").then(m=>m.quickSetupAccess(context.cloudflare.env as AuthEnv,actor)).catch(()=>null)))return Response.json({error:"Setup unavailable"},{status:404});
     if(!["create","update","delete"].includes(intent))return Response.json({error:"Invalid package operation."},{status:400});
     if(intent!=="create"&&(!Number.isSafeInteger(id)||id<1))return Response.json({error:"Invalid package."},{status:400});
     const head=await headquarters(db,actor);

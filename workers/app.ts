@@ -1477,6 +1477,12 @@ async function handleMikrotikRouters(request:Request,env:Env,session:StaffSessio
   return Response.json({success:true,message:restore?"Router activated. Saved collection settings resume.":"Router inactive. ERP polling and auto-sync pause; credentials, profiles and history remain intact.",router_id:id,is_active:restore?1:0},{headers:{"Cache-Control":"no-store"}});
  }
  if(op!=="save-test")return Response.json({success:false,error:"Unsupported operation."},{status:400});
+ const quickSetup=form.get("quick_setup")==="1";
+ if(quickSetup){
+  const allowed=await import("../app/lib/quick-setup.server").then(m=>m.quickSetupAccess(env as AuthEnv,session)).catch(()=>null);
+  if(!allowed)return Response.json({success:false,error:"Setup unavailable"},{status:404});
+  if(!String(form.get("port")||"").trim())return Response.json({success:false,error:"Enter the configured router API port."},{status:400});
+ }
  const name=String(form.get("name")||"").trim().slice(0,80),rawHost=String(form.get("host")||""),username=String(form.get("username")||"").trim().slice(0,128),password=String(form.get("password")||""),port=Number(form.get("port")||8729),timeout=Math.max(5,Math.min(30,Number(form.get("timeoutSeconds")||10))),branchId=Number(form.get("branch_id")||0)||null,popId=Number(form.get("pop_id")||0)||null;
  if(!name||!username||!password||password.length>256||!Number.isInteger(port)||port<1||port>65535||!Number.isInteger(timeout))return Response.json({success:false,error:"Router name, address, username, password, valid port and timeout are required."},{status:400});
  if(branchId&&!await db.prepare("SELECT id FROM branches WHERE id=? AND status='active'").bind(branchId).first())return Response.json({success:false,error:"Select an active branch."},{status:400});
@@ -1484,6 +1490,7 @@ async function handleMikrotikRouters(request:Request,env:Env,session:StaffSessio
  if(!await networkBranchPopAllowed(db,session,branchId,popId))return Response.json({success:false,error:"Selected Branch/POP is outside your assigned scope."},{status:403});
  let host:string;try{host=validateRouterHost(rawHost);}catch(error){return Response.json({success:false,error:error instanceof Error?error.message:"Invalid router address."},{status:400});}
  const existingRouter=await db.prepare("SELECT id,host,port,username,password_ciphertext,branch_id,pop_id FROM erp_mikrotik_routers WHERE host=? AND port=?").bind(host,port).first<any>();if(existingRouter&&!await networkBranchPopAllowed(db,session,existingRouter.branch_id==null?null:Number(existingRouter.branch_id),existingRouter.pop_id==null?null:Number(existingRouter.pop_id)))return Response.json({success:false,error:"An existing router with this endpoint is outside your assigned Branch/POP scope."},{status:403});
+ if(quickSetup&&existingRouter)return Response.json({success:false,error:"Router already registered. Use Router Manager."},{status:409});
  const right=existingRouter?"mikrotik.edit":"mikrotik.add";
  if(!hardwareAllowed(access,right,branchId,popId)||(existingRouter&&!hardwareAllowed(access,right,existingRouter.branch_id,existingRouter.pop_id)))return Response.json({error:"Router outside granted hardware actions"},{status:403});
  let tenant:string,savedEndpoint:Awaited<ReturnType<typeof legacyApiSslSnapshot>>|null;
