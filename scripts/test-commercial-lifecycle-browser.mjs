@@ -14,11 +14,13 @@ const bundle=await build({stdin:{contents:`
  import React from "react";import {createRoot} from "react-dom/client";
  import {createMemoryRouter,RouterProvider,Outlet,useLoaderData} from "react-router";
  import {SystemHubWorkspace} from "./app/components/SystemHubWorkspace.tsx";
- const params=new URLSearchParams(location.search),locked=params.get("locked")==="1",theme=params.get("theme")??"light";
- localStorage.setItem("jupiter-ui-language","en");
- const root=()=>React.createElement("div",{className:"j-shell appearance-shell", "data-jupiter-brand":"true","data-theme":theme,"data-workspace-surface":"default",style:{minHeight:"100vh"}},React.createElement(Outlet));
+ import {appearanceTokens,DEFAULT_APPEARANCE_CONFIG} from "./app/lib/erp-appearance";
+ const params=new URLSearchParams(location.search),locked=params.get("locked")==="1",theme=params.get("theme")??"light",backup=params.get("backup")==="1",held=params.get("held")==="1",owner=params.get("tenant")!=="1";
+ localStorage.setItem("jupiter-ui-language",backup&&params.get("lang")==="bn"?"bn":"en");
+ const mockBackup={section:"backup",metrics:[{label:"Existing backup run records",value:1}],safetyBackup:{status:held?"HOLD":"review_ready",reason:held?"stale_or_incomplete":"ready",retentionDays:30,watermarkPercent:85,capacityBytes:10737418240,usedBytes:9663676416,afterBytes:7516192768,observedAt:"2026-12-29T12:00:00Z",timeTravelDays:7,timeTravelCheckedAt:"2026-12-29T12:00:00Z",verifiedArchives:3,fifo:[{id:"synthetic-old",bytes:2147483648,createdAt:"2026-11-01T00:00:00Z",verifiedAt:"2026-11-01T00:10:00Z"}],restores:[{id:"synthetic-good-archive",bytes:1073741824,createdAt:"2026-12-28T00:00:00Z",verifiedAt:"2026-12-28T00:10:00Z"}],destructiveAction:false}};
+ const root=()=>React.createElement("div",{className:"j-shell appearance-shell", "data-jupiter-brand":"true","data-theme":theme,"data-workspace-surface":"default",style:backup?{...appearanceTokens(DEFAULT_APPEARANCE_CONFIG,theme),minHeight:"100vh"}:{minHeight:"100vh"}},React.createElement(Outlet));
  const Page=()=>React.createElement(SystemHubWorkspace,{data:useLoaderData()});
- const router=createMemoryRouter([{id:"root",path:"/",loader:()=>({platformOwner:true,hiddenMenuPaths:[]}),Component:root,children:[{index:true,loader:()=>({status:{ready:true,pinConfigured:true,passkeyReady:true,unlocked:!(locked||window.__fixtureLocked===true),expiresAt:locked||window.__fixtureLocked===true?null:Date.now()+600000},section:"overview",projection:{section:"overview",metrics:[{label:"Owner-only session",value:"Verified"},{label:"Backup and storage",value:"Native modules"},{label:"Credential values",value:"Never shown"}]}}),Component:Page}]}]);
+ const router=createMemoryRouter([{id:"root",path:"/",loader:()=>({platformOwner:owner,hiddenMenuPaths:[]}),Component:root,children:[{index:true,loader:()=>({status:{ready:true,pinConfigured:true,passkeyReady:true,unlocked:!(locked||window.__fixtureLocked===true),expiresAt:locked||window.__fixtureLocked===true?null:Date.now()+600000},section:backup?"backup":"overview",projection:backup?mockBackup:{section:"overview",metrics:[{label:"Owner-only session",value:"Verified"},{label:"Backup and storage",value:"Native modules"},{label:"Credential values",value:"Never shown"}]}}),Component:Page}]}]);
  createRoot(document.getElementById("root")).render(React.createElement(RouterProvider,{router}));
 `,resolveDir:process.cwd(),sourcefile:"commercial-lifecycle-browser-fixture.tsx",loader:"tsx"},bundle:true,write:false,platform:"browser",format:"iife",jsx:"automatic"});
 const js=bundle.outputFiles[0].text;
@@ -48,6 +50,24 @@ let cases=0;
 try{
  for(const variant of [{name:"desktop-light",width:1440,height:1000,theme:"light"},{name:"desktop-dark",width:1440,height:1000,theme:"dark"},{name:"mobile-light",width:390,height:844,theme:"light"},{name:"mobile-dark",width:390,height:844,theme:"dark"}]){
   const page=await browser.newPage({viewport:{width:variant.width,height:variant.height},deviceScaleFactor:1});
+  let backupRequests=0;
+  const countBackup=request=>{if(new URL(request.url()).pathname.startsWith("/api/"))backupRequests++;};
+  page.on("request",countBackup);
+  const local=origin+"/?backup=1&theme="+variant.theme,language=variant.name.includes("mobile")?"bn":"en",backupUrl=local+"&lang="+language;
+  const area=page.getByRole("region",{name:language==="bn"?"বাধ্যতামূলক একই অ্যাকাউন্টের D1 নিরাপত্তা ব্যাকআপ":"Mandatory same-account D1 safety backup"});
+  const preview=area.getByRole("button",{name:language==="bn"?/আইসোলেটেড রিস্টোরের পূর্বরূপ/:/Preview isolated restore/});
+  await page.goto(backupUrl+"&locked=1");await page.locator(".hub-lock").waitFor();assert.equal(await area.count(),0);
+  await page.goto(backupUrl+"&tenant=1");await page.locator(".hub-layout").waitFor();assert.equal(await area.count(),0);
+  await page.goto(backupUrl+"&held=1");await area.waitFor();assert.equal(await preview.count(),0);
+  await page.goto(backupUrl);await area.waitFor();await preview.waitFor();await preview.click();
+  await area.getByText(/synthetic-good-archive/).waitFor();assert.match(await area.innerText(),/28-12-2026/);
+  assert.equal(await area.locator("form").count(),0);
+  assert.equal(backupRequests,0,"backup previews must make no API calls or queue restore");
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true,variant.name+" backup review overflow");
+  await page.screenshot({path:join(dir,"backup-review-"+variant.name+".png"),fullPage:true});
+  page.off("request",countBackup);
+  console.log("PASS "+variant.name+" owner-only signed backup preview, HOLD, no API or restore/delete action");
+  if(process.env.BACKUP_REVIEW_ONLY==="1"){await page.close();cases++;continue;}
   let data=fixture(false),calls=0,mutations=[];
   await page.route("**/api/system-hub/commercial-lifecycle*",async route=>{
    calls++;if(route.request().method()==="POST"){const b=route.request().postDataJSON();mutations.push(b);if(b.op==="settings"){data=fixture(b.enabled,data.settings.revision+1);}else if(b.op==="evidence"){const row=data.tenants.find(x=>x.domain===b.domain),st=row?.steps.find(x=>x.key===b.step);if(st){Object.assign(st,{status:b.status,reference:b.reference,observedAt:b.observedAt,revision:st.revision+1});}}}
