@@ -1,0 +1,4 @@
+# Build-generated, content-fingerprinted Vite/React Router assets only.
+/assets/*
+  ! Cache-Control
+  Cache-Control: public, max-age=31536000, immutable
