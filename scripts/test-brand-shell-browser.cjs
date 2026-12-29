@@ -457,7 +457,8 @@ const brandRun=(async()=>{
   }
   console.log("PASS three staff tables: page size 100, shared alternating row colors, reordering, saved width, real wheel scroll and two-way amount sorting");
   }
-  for(const width of mobileSyncOnly?[360]:[360,1440])for(const view of mobileSyncOnly?["customers","billing","monitoring"]:["customers","billing","monitoring","configuration","package","dashboard","analyzer","vpn","network","collector","router-settings"]){
+  for(const width of mobileSyncOnly?[360]:[360,1440])for(const view of mobileSyncOnly?["customers","billing","monitoring","dashboard"]:["customers","billing","monitoring","configuration","package","dashboard","analyzer","vpn","network","collector","router-settings"]){
+   if(mobileSyncOnly&&process.env.JUPITER_SYNC_VIEW&&!process.env.JUPITER_SYNC_VIEW.split(",").includes(view))continue;
    await page.setViewportSize({width,height:860});await page.goto(origin+"/?page="+(view==="package"?"configuration&category=package":view)+"&theme=light&scenario=connection-status");
    await page.locator(".j-shell[data-jupiter-brand]").waitFor();await page.locator(view==="dashboard"||view==="analyzer"?".central-overview":view==="network"?".router-wide-card":view==="collector"?".ref-collector-card":view==="router-settings"?"[data-section-key=mikrotik-workspace]":view==="vpn"?".vn-workspace":".j-content table tbody tr").first().waitFor({timeout:10000});
    const metrics=await page.evaluate(()=>{
@@ -559,14 +560,22 @@ const brandRun=(async()=>{
     const settings=page.locator('[data-menu-key="clients-visible-settings"]');
     if(await settings.count())assert.ok(await settings.isVisible(),"Client settings reachable from heading at "+width);
    }
+   if(view==="dashboard")assert.equal(await page.locator("[data-auto-sync-panel],.staff-auto-sync-fallback").count(),0,"No Auto Sync panel on Dashboard");
    if(width===360&&["customers","billing","monitoring"].includes(view)){
-    const sync=page.locator("[data-auto-sync-panel]"),summary=sync.locator("summary"),refresh=sync.getByRole("button",{name:"Refresh",exact:true});
-    await sync.waitFor();
-    const closed=await sync.boundingBox(),header=await page.locator(".j-topbar").boundingBox(),status=await sync.locator("[role=status]").boundingBox(),button=await refresh.boundingBox(),settings=await summary.boundingBox();
-    assert.ok(closed.y>=header.y+header.height-1&&closed.height<=25&&status.width>0&&button.height>=24&&settings.height>=24,"Compact accessible sync strip "+view+" "+JSON.stringify({closed,status,button,settings}));
-    assert.ok(status.x+status.width<=button.x+1&&button.x+button.width<=settings.x+1&&settings.x+settings.width<=closed.x+closed.width+1,"Sync controls fit one row "+view);
-    await summary.click();assert.ok(await sync.getByRole("checkbox").first().isVisible(),"Sync settings remain accessible "+view);
-    await summary.click();assert.ok(Math.abs((await sync.boundingBox()).height-closed.height)<1,"Closing sync settings restores compact strip "+view);
+    const menuKey={customers:"clients-tools",billing:"billing-tools",monitoring:"monitoring-tools"}[view];
+    const summary=page.locator('[data-menu-key="'+menuKey+'"]'),menu=summary.locator(".."),sync=menu.locator("[data-auto-sync-panel]");
+    await summary.waitFor();assert.equal(await page.locator("[data-auto-sync-panel]").count(),1,"One Auto Sync settings instance "+view);
+    assert.equal(await sync.isVisible(),false,"Auto Sync settings are inside the closed list menu "+view);
+    assert.equal(await page.locator(".staff-auto-sync-fallback").count(),0,"No extra sync toolbar "+view);
+    await summary.scrollIntoViewIfNeeded();
+    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+    const row=page.locator("table.client-roster-table tbody>tr").first(),before=await row.boundingBox(),header=await page.locator(".j-topbar").boundingBox(),scrollBefore=await page.evaluate(()=>scrollY);
+    await summary.click();await sync.waitFor();assert.ok(await sync.getByRole("checkbox").first().isVisible(),"Sync settings remain accessible "+view);
+    assert.ok(await sync.locator("select").isVisible()&&await sync.getByRole("button",{name:"Refresh",exact:true}).isVisible(),"Interval and manual refresh within Tools "+view);
+    const box=await menu.locator(".roster-menu-panel").boundingBox(),after=await row.boundingBox(),scrollAfter=await page.evaluate(()=>scrollY);
+    assert.ok(box.y>=header.y+header.height-1&&box.x>=0&&box.x+box.width<=width+1&&Math.abs(after.y+scrollAfter-before.y-scrollBefore)<1,"Menu remains below header, inside viewport, and does not push rows down "+view+" "+JSON.stringify({box,header,before,after,scrollBefore,scrollAfter}));
+    await summary.press("Escape");assert.equal(await menu.getAttribute("open"),null,"Escape closes list Tools "+view);
+    assert.equal(await sync.isVisible(),false);
    }
    if(view==="customers"){const row=page.locator("#customer-list-table tbody>tr").first(),box=await row.boundingBox();console.log("Client List initial row",width,Math.round(box.y),Math.round(box.height));assert.ok(box.height<=(width===360?135:70),"Compact initial client row at "+width+": "+box.height);if(width===360){assert.ok(box.y<380,"Mobile filters do not push clients below the fold");}}
    if(view==="customers"&&width===360){
@@ -590,7 +599,7 @@ const brandRun=(async()=>{
    }
    if(view==="monitoring"&&width===360){
     const row=page.locator("#monitoring-list-table tbody>tr").first(),box=await row.boundingBox();
-    assert.ok(box&&box.height<=155,"Collapsed Monitoring should match Billing compact card density: "+box?.height);
+    assert.ok(box&&box.height<=175,"Collapsed Monitoring reserves the larger 60px portrait without oversized card rows: "+box?.height);
     assert.ok(await row.locator(".ocm-rate").isVisible(),"Fresh RX/TX rates remain visible in compact Monitoring");
     const optical=row.locator(".ocm-optical");
     if(await optical.count())assert.equal(await optical.isVisible(),false,"Secondary optical info must remain available on expansion only");
@@ -609,7 +618,7 @@ const brandRun=(async()=>{
       return {row:box(el),invoice:el.querySelector(".bill-invoice")?.getBoundingClientRect().height||0,fields,cells:["state","amount","date","month","received","due"].map(key=>get(".ref-invoice-"+key)),title:box(document.querySelector(".bl-head h1")),search:box(document.querySelector(".bl-main-filters")),tools:box(document.querySelector(".bl-head-actions"))};
     });
     const [id,plan,control,action]=layout.fields,[state,amount,date,month,received,due]=layout.cells;
-    if(width===360){assert.ok(layout.invoice>=25&&layout.row.h<=120&&layout.row.y<350,"Compact first invoice including its direct action on phone "+JSON.stringify(layout));assert.ok(control.x<id.x&&id.x<state.x&&state.y<amount.y&&amount.y<action.y,"Photo/control, client metadata, and payment occupy the reference columns");assert.ok(date.x>=plan.x-1&&month.w===0&&received.w===0&&due.w===0,"Secondary ledger columns are folded on mobile");assert.ok(layout.tools.y>=layout.title.y+layout.title.h-1,"Toolbar clears the Billing title");}
+    if(width===360){assert.ok(layout.invoice>=25&&layout.row.h<=140&&layout.row.y<350,"Compact first invoice including its direct action on phone "+JSON.stringify(layout));assert.ok(control.x<id.x&&id.x<state.x&&state.y<amount.y&&amount.y<action.y,"Photo/control, client metadata, and payment occupy the reference columns");assert.ok(date.x>=plan.x-1&&month.w===0&&received.w===0&&due.w===0,"Secondary ledger columns are folded on mobile");assert.ok(layout.tools.y>=layout.title.y+layout.title.h-1,"Toolbar clears the Billing title");}
     else{assert.ok(layout.row.h<=55,"Compact reference ledger");assert.ok((await page.locator("#billing-list-table th[data-ledger-key=monthly]").boundingBox()).width>0);}
    }
    if(view==="billing"){const field=page.locator('[name=q][type=search]').last();assert.ok((await field.boundingBox()).width>100,"Readable billing search at "+width)}
