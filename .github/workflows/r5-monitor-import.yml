@@ -14,25 +14,42 @@ jobs:
     # Keep the existing internal-PR execution boundary.
     if: github.repository == 'josimbd/isp-erp1' && github.event.repository.private == false && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
+    # Keep the standard hosted x64 VM while using the Ubuntu 24.04 userspace
+    # and QEMU 8.2 package family for this isolated native fixture only.
+    container:
+      image: ubuntu:24.04@sha256:2cdbdced2e493da98397988c0b9d4da21e8d4e4294a9bda51ee17d2df95e246a
+      options: --security-opt=no-new-privileges
     timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
     steps:
+      - name: Provision isolated Noble RouterOS test prerequisites
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$RUNNER_OS" = Linux
+          test "$RUNNER_ARCH" = X64
+          . /etc/os-release
+          test "$ID" = ubuntu && test "$VERSION_ID" = 24.04
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates curl git qemu-system-x86 netcat-openbsd python3-pexpect unzip openssl
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Provision isolated RouterOS test prerequisites on hosted VM
-        run: |
-          test "$RUNNER_ENVIRONMENT" = github-hosted
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends qemu-system-x86 netcat-openbsd python3-pexpect unzip openssl
       - name: Verify preinstalled isolated RouterOS test prerequisites
         run: |
           for tool in qemu-system-x86_64 nc curl unzip openssl sha256sum; do
             command -v "$tool" >/dev/null || { echo "::error::Required runner tool is missing: $tool"; exit 1; }
           done
           /usr/bin/python3 -c 'import pexpect'
+          qemu-system-x86_64 --version
+          qemu-system-x86_64 --version | grep -E '^QEMU emulator version 8[.]2[.]'
+          dpkg-query -W qemu-system-x86 python3-pexpect netcat-openbsd
       - name: Prepare RouterOS 7.24.5 and fixture
         run: |
           mkdir -p "$RUNNER_TEMP/r5-chr"
