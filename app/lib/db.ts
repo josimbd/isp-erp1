@@ -49,6 +49,7 @@ export type CustomerDirectoryFilters = {
   box?: string; packageId?: string; clientType?: string; connectionType?: string;
   billingStatus?: string; connectionStatus?: string; internetState?: string; paymentStatus?: string; assignedTo?: string;
   expireFrom?: string; expireTo?: string; routerId?: string; branchId?: string; popId?: string;
+  registered?: string; popLinked?: string; expiring?: string;
   attention?: "expired_due" | "disabled" | "";
   /** Server-resolved verified session matches; never accepted directly from a URL. */
   verifiedSessionIds?: number[];
@@ -146,6 +147,16 @@ export async function getCustomersPaginated(
     if (/^[1-9]\d*$/.test(value) && Number.isSafeInteger(Number(value))) {
       networkConditions.push(`${column}=?`); searchParams.push(Number(value));
     }
+  }
+  if (filters.popLinked==="1") {
+    networkConditions.push("EXISTS (SELECT 1 FROM pops pop WHERE pop.id=directory_router.pop_id AND pop.branch_id IS directory_router.branch_id)");
+  }
+  if (filters.registered) {
+    conditions.push("strftime('%Y-%m',c.created_at,'+6 hours')=?");
+    searchParams.push(filters.registered);
+  }
+  if (filters.expiring==="1") {
+    conditions.push("lower(trim(coalesce(c.status,'')))='active' AND lower(trim(coalesce(c.protocol_type,'')))='pppoe' AND coalesce(c.is_vip,0)=0");
   }
   if (networkConditions.length) conditions.push(`EXISTS(SELECT 1 FROM erp_mikrotik_routers directory_router
     WHERE ${CUSTOMER_DIRECTORY_ROUTER_MATCH_SQL} AND ${networkConditions.join(" AND ")})`);

@@ -561,12 +561,14 @@ const dashboardPreview={hardwareSummary:{view:{olt:true,switch:true,optical:true
 if(page==="dashboard"&&search.get("header_shortcuts")==="fresh"){
  Object.assign(dashboardPreview,{
    sharedLayout:{order:[],extras:[],revision:""},canReadFinance:true,canReadProblems:true,canReadTasks:true,
-   summary:{counts:{pending:2,processing:1},clients:{total:5,enabled:3,disabled:2}},popCount:{total:1},
+    canOpenClients:true,canOpenReceipts:true,canOpenPopControls:true,canOpenJournal:true,canOpenPurchases:true,
+   summary:{directory:{total:6,active:5,inactive:1,registered:2},counts:{pending:2,processing:1},clients:{total:5,enabled:3,disabled:2}},popCount:{total:1},
    monthlySales:{products:30000,services:18000},topUnpaidAccess:{read:true,view:false,receive:false}
  });
  Object.assign(rootData,{canManageSms:true,smsModuleEnabled:true});
 }
 if(page==="dashboard"&&search.get("color_preview")==="1"){
+ dashboardPreview.canReadProblems=true;dashboardPreview.canOpenClients=true;
  dashboardPreview.readPopExpenses=true;dashboardPreview.popExpenses={total:0};
  rootData.canManageSms=true;rootData.smsModuleEnabled=true;
 }

@@ -29,7 +29,37 @@ visit(routeAst, node => {
 });
 const cardTargets = new Set();
 const links = [];
+const declarations=new Map();
+visit(dashboardAst,node=>{if(ts.isVariableDeclaration(node)&&ts.isIdentifier(node.name)&&node.initializer)declarations.set(node.name.text,node.initializer);});
 const addTarget = value => { if (value.startsWith("/") && !value.startsWith("//")) cardTargets.add(new URL(value, "https://erp.example.invalid").pathname); };
+function anchoredTarget(node,seen=new Set()){
+ if(!node)return null;
+ if(ts.isStringLiteral(node)||ts.isNoSubstitutionTemplateLiteral(node))return node.text;
+ if(ts.isTemplateExpression(node)&&node.head.text.startsWith("/"))return node.head.text;
+ if(ts.isBinaryExpression(node)&&node.operatorToken.kind===ts.SyntaxKind.PlusToken){
+   const left=anchoredTarget(node.left,seen);return left?.startsWith("/")?left+(anchoredTarget(node.right,seen)??""):null;
+ }
+ if(ts.isIdentifier(node)&&!seen.has(node.text)){
+   seen.add(node.text);return anchoredTarget(declarations.get(node.text),seen);
+ }
+ return null;
+}
+function arrayValue(node){
+ if(ts.isArrayLiteralExpression(node))return node;
+ if(ts.isAsExpression(node))return arrayValue(node.expression);
+ return null;
+}
+const definedCards=[];
+for(const [name,index] of [["cards",5],["financeCards",3]]){
+ const array=arrayValue(declarations.get(name));
+ assert.ok(array,name+" must retain the real rendered card definitions");
+ for(const row of array.elements){
+   assert.ok(ts.isArrayLiteralExpression(row)&&ts.isStringLiteral(row.elements[0]),"Expected labelled card tuple");
+   const target=anchoredTarget(row.elements[index]);
+   assert.ok(target?.startsWith("/")&&!target.startsWith("//"),row.elements[0].text+" must retain a statically identifiable internal route");
+   addTarget(target);definedCards.push({label:row.elements[0].text,target});
+ }
+}
 visit(dashboardAst, node => {
   if (ts.isJsxAttribute(node) && ["to", "href"].includes(node.name.getText(dashboardAst)) && node.initializer)
     visit(node.initializer, child => { if (ts.isStringLiteral(child)) addTarget(child.text); });
@@ -45,10 +75,14 @@ const matchesRegisteredRoute = target => registeredPaths.some(pattern => {
   return expected.length === actual.length && expected.every((segment, i) => segment.startsWith(":") || segment === actual[i]);
 });
 const missingTargets = [...cardTargets].filter(target => !matchesRegisteredRoute(target));
-assert.ok(cardTargets.size > 30, "Inspect literal actions and legacy card-array destinations");
+assert.equal(definedCards.length,43,"Inspect every current primary/finance card destination, including computed month/filter links");
+assert.equal(new Set(definedCards.map(c=>c.label)).size,43,"Each card has a unique label and verified target");
+assert.ok(definedCards.some(c=>c.label==="Left Clients"&&c.target==="/customers/left?scope=current"));
+assert.ok(definedCards.some(c=>c.label==="Collected Bill"&&c.target.startsWith("/billing/collections?")));
+assert.ok(definedCards.some(c=>c.label==="Online Clients"&&c.target==="/customers?connection_status=online"));
 assert.deepEqual(missingTargets, [], "Dashboard destinations must exist in app/routes.ts, not fall through to404");
 for (const [label, target] of [
-  ["Open Tickets", "/support"], ["OLTs online / total", "/network/olt-dashboard"],
+  ["Open Tickets", "/support?queue=active"], ["OLTs online / total", "/network/olt-dashboard"],
   ["Weak ONU report →", "/network/olt-snmp-monitoring?filter=weak"], ["SMS Balance", "/modules/sms"],
   ["Pending Approvals", "/payments/approvals"], ["Unmatched Payments", "/billing/payment-matching"],
   ["New Connection Requests", "/customers/requests"], ["Package / Profile Changes", "/customers/change-requests"],
@@ -194,10 +228,13 @@ try {
     {month:"2026-12",total:2}
   ],"New-client totals must match the same Dhaka month displayed in V3");
 } finally { customerDb.close(); }
-assert.ok(dashboard.includes('String(m.month)===dhakaCalendarDate(new Date()).slice(0,7)'),
-  "Legacy New Client KPI must not use a UTC month");
-assert.ok(dashboard.includes('String(m.month)===dhakaMonth'),
-  "Monthly client summary must use the shared Dhaka month key");
+const directorySource=readFileSync("app/lib/db.ts","utf8");
+assert.match(dashboard,/const thisMonth=dhakaCalendarDate\(new Date\(\)\).slice\(0,7\);/);
+assert.match(dashboard,/COUNT\(CASE WHEN strftime\('%Y-%m',c.created_at,'\+6 hours'\)=\? THEN 1 END\) AS registered[\s\S]*?\.bind\(thisMonth,\.\.\.scopeArgs\)/);
+assert.match(dashboard,/const dhakaMonth=dhakaCalendarDate\(new Date\(\)\).slice\(0,7\);/);
+assert.ok(dashboard.includes('["New Client",countLabel(directory?.registered)')&&dashboard.includes('"/customers?registered="+dhakaMonth'));
+assert.ok(directorySource.includes("strftime('%Y-%m',c.created_at,'+6 hours')=?"),"Registration link and query must share the Dhaka month");
+assert.ok(dashboard.includes('registrationMonths.map(month=>')&&dashboard.includes('monthly.find((m:any)=>m.month===month)'),"Monthly history uses the same Dhaka month sequence");
 
 // Run the invoice balances used by both the chart and zone ranking. A later receipt
 // or discount applies only to its own invoice, even if it was paid in another month.
@@ -230,26 +267,27 @@ try {
 // Legacy expired-customer KPI must use the same Dhaka day as its linked
 // customers-list filter. Archived clients are not active subscribers.
 // Exercise the exact production SQL with an isolated, in-memory SQLite clock.
-assert.ok(dashboard.includes("const dashboardExpiredThrough=addUtcCalendarDays(dhakaCalendarDate(new Date()),-1);"),
+assert.ok(dashboard.includes("const dashboardExpiredThrough=addUtcCalendarDays(today,-1);"),
   "Legacy expired-client link must use yesterday in Asia/Dhaka, not UTC yesterday");
-const expirySqlMatch = dashboard.match(/db\.prepare\(`(SELECT COUNT\(\*\) AS total FROM customers c WHERE c\.status='active' AND c\.expire_date IS NOT NULL AND c\.archived_at IS NULL AND date\(c\.expire_date\)<date\('now','\+6 hours'\) AND \$\{billingScope\})`\)/);
+const expirySqlMatch = dashboard.match(/db\.prepare\(`(SELECT COUNT\(\*\) AS total FROM customers c WHERE lower\(trim\(coalesce\(c\.billing_status,''\)\)\)='active' AND \$\{directoryRows\} AND c\.expire_date IS NOT NULL AND c\.archived_at IS NULL AND date\(c\.expire_date\)<date\('now','\+6 hours'\) AND \$\{billingScope\})`\)/);
 assert.ok(expirySqlMatch, "Expired KPI must use a Dhaka calendar-day cutoff and exclude archived customers");
 const expiredDb = new DatabaseSync(":memory:");
 try {
   expiredDb.exec(`
-    CREATE TABLE customers(id INTEGER PRIMARY KEY, status TEXT, expire_date TEXT, archived_at TEXT);
+    CREATE TABLE customers(id INTEGER PRIMARY KEY, status TEXT, billing_status TEXT, expire_date TEXT, archived_at TEXT);
     INSERT INTO customers VALUES
-      (1,'active','2026-11-20',NULL),
-      (2,'active','2026-11-21',NULL),
-      (3,'active','2026-11-22',NULL),
-      (4,'active','2026-11-18','2026-11-19'),
-      (5,'inactive','2026-11-18',NULL);
+      (1,'active','active','2026-11-20',NULL),
+      (2,'active','active','2026-11-21',NULL),
+      (3,'active','active','2026-11-22',NULL),
+      (4,'active','active','2026-11-18','2026-11-19'),
+      (5,'inactive','inactive','2026-11-18',NULL),
+      (6,'left','active','2026-11-18',NULL);
   `);
   for (const [now,expected] of [
     ["2026-11-21 17:59:59",1], // Dhaka November 21
     ["2026-11-21 18:00:00",2]  // Dhaka November 22
   ]) {
-    const fixed=expirySqlMatch[1].replace("${billingScope}","1=1").replace("date('now','+6 hours')","date('"+now+"','+6 hours')");
+    const fixed=expirySqlMatch[1].replace("${billingScope}","1=1").replace("${directoryRows}",dashboard.match(/const directoryRows="([^"]+)"/)[1]).replace("date('now','+6 hours')","date('"+now+"','+6 hours')");
     assert.equal(expiredDb.prepare(fixed).get().total,expected,
       "Expired KPI must follow Asia/Dhaka midnight and exclude archived/inactive records");
   }
@@ -289,13 +327,15 @@ assert.ok(dashboard.includes("readCustomers?db.prepare(`SELECT strftime('%Y-%m',
 assert.ok(dashboard.includes("monthly:readCustomers?(monthly??[]):[],") &&
   dashboard.includes("monthlyAvailable:readCustomers&&monthly!==null,"),
   "Keep a safe UI array, and never mark unauthorized or failed reads as verified");
-assert.ok(dashboard.includes('["New Client",monthlyAvailable?Number(monthly.find') &&
-  dashboard.includes('<b>{monthlyAvailable ? countLabel(monthly.find'),
-  "Both KPI cards must show Unavailable rather than fabricated zero");
+assert.ok(dashboard.includes('["New Client",countLabel(directory?.registered)') &&
+  dashboard.includes('const countLabel=(v:unknown)=>v==null?translateText("Unavailable",lang)') &&
+  dashboard.includes('rows={monthlyAvailable?registrationMonths.map')&&dashboard.includes('empty={tr("Unavailable")}'),
+  "Failed registration and history reads remain unavailable rather than fabricated zero");
+assert.ok(dashboard.includes('["Running Clients",countLabel(directory?.active)')&&dashboard.includes('["Inactive Clients",countLabel(directory?.inactive)')&&
+  dashboard.includes('["Left Clients",statusesAvailable?customerStatusCount("left"):"—"'),"Current lifecycle status cards preserve unavailable reads");
+
 assert.ok(!dashboard.includes('aria-label={tr("Monthly client summary")}'), "Omit the duplicate monthly client report");
-assert.equal(Number([].find(x=>x.month==="2026-11")?.total||0),0,
-  "A successful empty month remains a verified zero");
-assert.ok(dashboard.includes('(["active","inactive","left"] as const).map(status=>') && dashboard.includes('statusesAvailable ? countLabel(customerStatusCount(status)) : "—"'), "Group the three current client statuses with the monthly registration count");
+assert.equal(Number([].find(x=>x.month==="2026-11")?.total||0),0,"A successful empty month remains a verified zero");
 
 console.log("PASS: Command Center actions use registered, permission-gated routes and preserve dashboard cards");
 
