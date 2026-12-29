@@ -199,9 +199,10 @@ async function checkSavedSwitch(browser,origin){
           const row=el.closest('tr'),portrait=row.querySelector('.roster-avatar'),status=row.querySelector('.connection-status-line'),select=row.querySelector('.roster-select input');
           const box=node=>node?.getBoundingClientRect(),center=r=>(r.left+r.right)/2;
           const a=box(portrait),b=box(el),c=box(status),d=box(select);
-          return {portrait:[a.width,a.height],switchOffset:Math.abs(center(a)-center(b)),statusOffset:c?.width?Math.abs(center(a)-center(c)):0,checkboxClear:!d?.width||d.left>=a.right-1};
+          return {portrait:[a.width,a.height],portraitAboveTrack:a.bottom<=b.top+1,switchOffset:Math.abs(center(a)-center(b)),statusOffset:c?.width?Math.abs(center(a)-center(c)):0,checkboxClear:!d?.width||d.left>=a.right-1};
         });
-        assert.deepEqual(alignment.portrait,name==='customers'?[60,60]:[46,40],label+' retains the existing portrait size');
+        assert.deepEqual(alignment.portrait,[60,60],label+' matches the Client List portrait');
+        assert.ok(alignment.portraitAboveTrack,label+' photo does not overlap the saved switch');
         assert.ok(alignment.switchOffset<=1&&alignment.statusOffset<=1&&alignment.checkboxClear,label+' portrait, saved switch and status alignment: '+JSON.stringify(alignment));
       }
     }
@@ -884,27 +885,29 @@ async function checkUpdateChannels(page,peer){
   assert.deepEqual(await updateCounts(page),local,'Duplicate and invalid events do not cause a same-tab revalidation loop');
   assert.deepEqual(await updateCounts(peer),remote,'The duplicate cross-tab delivery does not refresh again');
   await page.bringToFront();
-  const panel=page.locator('[data-auto-sync-panel]');
-  await panel.waitFor();
-  await panel.locator('summary').click();
+  const tools=page.locator('[data-menu-key="clients-tools"]'),panel=page.locator('[data-auto-sync-panel]');
+  await tools.waitFor();assert.equal(await panel.isVisible(),false,'Auto Sync controls are hidden until the list Tools menu opens');
+  await tools.click();await panel.waitFor();
   const global=panel.getByRole('checkbox').first(),module=panel.getByRole('checkbox').nth(1);
   await global.uncheck();
-  await panel.locator('summary').click();
+  await tools.click();
   const beforeOff=await updateCounts(page);
   await page.evaluate(()=>window.__fixtureCustomerUpdates.publishCustomerUpdate(1,'payment'));
   await settleUpdates(page);
   assert.equal((await updateCounts(page)).revalidations,beforeOff.revalidations,'Global OFF suppresses background event refresh');
+  await tools.click();
   await panel.getByRole('button',{name:'Refresh',exact:true}).click();
+  assert.equal(await panel.isVisible(),false,'Manual refresh closes the list Tools menu');
   await page.waitForFunction(n=>window.__revalidations>n,beforeOff.revalidations);
   assert.equal((await updateCounts(page)).revalidations,beforeOff.revalidations+1,'Manual read remains available with Global OFF');
-  await panel.locator('summary').click();
+  await tools.click();
   await global.check();await module.uncheck();
-  await panel.locator('summary').click();
+  await tools.click();
   const beforeModule=await updateCounts(page);
   await page.evaluate(()=>window.__fixtureCustomerUpdates.publishCustomerUpdate(1,'invoice'));
   await settleUpdates(page);
   assert.equal((await updateCounts(page)).revalidations,beforeModule.revalidations,'Module OFF suppresses event refresh');
-  await panel.locator('summary').click();await module.check();await panel.locator('summary').click();
+  await tools.click();await module.check();await tools.click();
 
 }
 
@@ -1742,7 +1745,7 @@ async function main() {
                 switchOffset:avatar?.width&&track?.width?Math.abs(center(avatar)-center(track)):0,statusOffset:avatar?.width&&status?.width?Math.abs(center(avatar)-center(status)):0,checkboxClear:!(avatar?.width&&select?.width)||select.left>=avatar.right-1};
             }));
             assert.ok(cards.length>0,'Phone uses one ordinary customer-card row per record');
-            for(const card of cards){assert.ok(card.height>=82&&card.height<=300,'Billing-reference mobile density: '+JSON.stringify(card));assert.equal(card.margin,'5px');if(card.avatar&&card.avatar.width>0){const [portraitWidth,portraitHeight]=name==='customers'&&width<=600?[60,60]:[46,40];assert.ok(Math.abs(card.avatar.width-portraitWidth)<=1&&Math.abs(card.avatar.height-portraitHeight)<=1,'Billing-reference portrait geometry: '+JSON.stringify(card.avatar));if(name==='customers'&&width<=600)assert.ok(card.switchOffset<=1&&card.statusOffset<=1&&card.checkboxClear,'Client portrait, switch, status and checkbox alignment: '+JSON.stringify(card));}}
+            for(const card of cards){assert.ok(card.height>=82&&card.height<=300,'Billing-reference mobile density: '+JSON.stringify(card));assert.equal(card.margin,'5px');if(card.avatar&&card.avatar.width>0){const [portraitWidth,portraitHeight]=width<=600?[60,60]:[46,40];assert.ok(Math.abs(card.avatar.width-portraitWidth)<=1&&Math.abs(card.avatar.height-portraitHeight)<=1,'Billing-reference portrait geometry: '+JSON.stringify(card.avatar));if(name==='customers'&&width<=600)assert.ok(card.switchOffset<=1&&card.statusOffset<=1&&card.checkboxClear,'Client portrait, switch, status and checkbox alignment: '+JSON.stringify(card));}}
           }
           if (name === 'billing' && width <= 400) {
             assert.ok(Math.max(...measured.rowHeights) <= 420,
@@ -2473,6 +2476,19 @@ async function run(){
           console.log('PASS '+label);
         }finally{await page.close();}
       }
+    }finally{await browser?.close();await new Promise(resolve=>server.close(resolve));}
+    return;
+  }
+  if(process.argv.includes('--sync-menu-only')){
+    await buildPreview(output);
+    const {server,origin}=await serve();
+    let browser;
+    try{
+      browser=await chromium.launch({headless:true,executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE||undefined,args:['--no-sandbox','--disable-dev-shm-usage']});
+      const context=await browser.newContext({viewport:{width:1440,height:960}}),page=await context.newPage(),peer=await context.newPage(),errors=[];
+      for(const tab of [page,peer]){tab.setDefaultTimeout(20_000);tab.on('pageerror',error=>errors.push(error.message));await tab.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());}
+      try{await Promise.all([page.goto(origin+'/?page=customers&theme=light'),peer.goto(origin+'/?page=billing&theme=light')]);await checkUpdateChannels(page,peer);assert.deepEqual(errors,[]);console.log('PASS list Tools sync and cross-tab refresh');}
+      finally{await context.close();}
     }finally{await browser?.close();await new Promise(resolve=>server.close(resolve));}
     return;
   }

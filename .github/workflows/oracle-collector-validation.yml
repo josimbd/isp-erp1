@@ -1,5 +1,5 @@
-# Cost control: owner-managed runners only; no hosted fallback (AI_RULES.md).
-# Read-only validation lane on the registered Oracle ARM64 runner.
+# Owner-approved public repository QA: standard ephemeral GitHub-hosted Ubuntu only.
+# Offline source and fixture validation; no Oracle service or device access.
 name: Oracle collector validation (manual)
 on:
   workflow_dispatch:
@@ -13,16 +13,19 @@ concurrency:
 
 jobs:
   oracle-collector-checks:
-    runs-on: [self-hosted, Linux, ARM64, oracle-dnsb-log]
+    if: github.repository == 'josimbd/isp-erp1' && github.event.repository.private == false
+    runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Confirm Oracle validation environment
+      - name: Confirm isolated synthetic validation environment
         shell: bash
         run: |
           set -euo pipefail

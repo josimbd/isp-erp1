@@ -23,5 +23,5 @@ assert.ok(workflow.includes("exit 1"), "Release verifier must fail closed on mis
 const triggerBlock = workflow.slice(workflow.indexOf("\non:\n"),workflow.indexOf("\npermissions:"));
 assert.match(triggerBlock,/\n  workflow_dispatch:/,"Emergency workflow must remain manually callable");
 assert.doesNotMatch(triggerBlock,/\n  (?:push|pull_request|schedule|workflow_run):/,"No automatic competing deploy trigger");
-assert.match(workflow,/  deploy:\s*\n    if: github\.event_name == 'workflow_dispatch' && github\.ref == 'refs\/heads\/main'/,"Deploy job must be explicitly dispatched on main");
+assert.match(workflow,/  deploy:\s*\n    if: github\.repository != 'josimbd\/isp-erp1' && \(github\.event_name == 'workflow_dispatch' && github\.ref == 'refs\/heads\/main'\)/,"Legacy deploy must remain held in the new QA repository and explicitly dispatched on main elsewhere");
 console.log("PASS: immutable Worker release header and manual-only emergency deployment policy");

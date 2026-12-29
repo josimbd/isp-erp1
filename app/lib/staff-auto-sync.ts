@@ -1,4 +1,4 @@
-import {createContext} from "react";
+import {createContext,type ReactNode} from "react";
 
 export const syncIntervals=[30,60,120,300] as const;
 export type SyncInterval=typeof syncIntervals[number];
@@ -51,5 +51,5 @@ export function appliesCustomerEvent(policy:SyncPolicy|null,id:number){
 }
 export type SyncPhase="inactive"|"ready"|"syncing"|"deferred"|"success"|"failed";
 export type SyncStatus={phase:SyncPhase;last:number|null;manual:boolean};
-export type SyncContext={key:string;policy:SyncPolicy|null;ready:boolean;enabled:boolean;interval:number;busy:boolean;manual:number;update:(key:string,status:SyncStatus)=>void};
+export type SyncContext={key:string;policy:SyncPolicy|null;ready:boolean;enabled:boolean;interval:number;busy:boolean;manual:number;update:(key:string,status:SyncStatus)=>void;menu?:ReactNode};
 export const AutoSyncContext=createContext<SyncContext|null>(null);

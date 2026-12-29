@@ -1,3 +1,4 @@
+# HOLD in the new hosted-QA repository: this legacy job needs separate owner-controlled qualification or publication.
 # Cost control: self-hosted execution only; see AI_RULES.md.
 name: Oracle BTRC receiver manual deployment
 
@@ -18,7 +19,7 @@ concurrency:
 
 jobs:
   deploy:
-    if: github.ref == 'refs/heads/main' && inputs.confirm == 'DEPLOY-ORACLE-RECEIVER'
+    if: github.repository != 'josimbd/isp-erp1' && (github.ref == 'refs/heads/main' && inputs.confirm == 'DEPLOY-ORACLE-RECEIVER')
     runs-on: [self-hosted, Linux, ARM64, oracle-dnsb-log]
     defaults:
       run:
