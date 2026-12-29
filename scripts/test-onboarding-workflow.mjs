@@ -338,3 +338,5 @@ const legacy=new DatabaseSync(":memory:");
 assert.equal(await firstServicePolicy({prepare(q){return {first:async()=>legacy.prepare(q).get()}}},true),undefined);
 legacy.close();
 console.log("PASS first-service estimate matches actual permanent SQL writer: activation calendar, fixed/client day, short/leap month, inclusive coverage, pending/free/future, historic and permission-protected no-duplicate state");
+
+await import("./test-client-code-lifecycle.mjs");
