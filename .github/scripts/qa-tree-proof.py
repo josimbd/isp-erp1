@@ -43,11 +43,17 @@ def revision():
 def app_only(base, head):
     paths = git("diff", "--name-only", "--no-renames", "-z", base, head, "--").split("\0")
     paths = [p for p in paths if p]
-    return bool(paths) and all(
+    eligible = bool(paths) and all(
         p.startswith(("app/", "workers/", "public/"))
-        and not re.search(r"(^|/)(migrations?|tests?|fixtures?|test[^/]*)/|\.(sql|jsonc?|ya?ml|toml|lock)$|(?:^|[./-])(?:test|spec)\.", p, re.I)
+        and not re.search(r"(^|/)(migrations?|tests?|fixtures?|test[^/]*|schema|schemas)/|\.(sql|jsonc?|ya?ml|toml|lock)$|(?:^|[./-])(?:test|spec|schema|migration)(?:[./-]|$)", p, re.I)
         for p in paths
     )
+    if not eligible:
+        return False
+    diff = git("diff", "--unified=3", "--no-renames", base, head, "--", "app/", "workers/")
+    sql_context = "\n".join(line[1:] for line in diff.splitlines() if line.startswith(("+", "-", " ")))
+    # Embedded D1 DDL is a schema change even when the file extension is TypeScript.
+    return not re.search(r"\b(?:CREATE|ALTER|DROP)\s+(?:VIRTUAL\s+|UNIQUE\s+|TEMP(?:ORARY)?\s+)?(?:TABLE|INDEX|TRIGGER|VIEW)\b|\bPRAGMA\s+|\b(?:migrate|migration|schema_version)\b", sql_context, re.I)
 
 
 class NoTokenRedirect(urllib.request.HTTPRedirectHandler):
@@ -123,6 +129,7 @@ def verify(get, main, tree, parents, now):
     prs = get(f"/commits/{main}/pulls?per_page=100")
     matches = [p for p in prs if p.get("merged_at") and p.get("merge_commit_sha") == main
                and p.get("base", {}).get("ref") == "main"
+               and p.get("base", {}).get("repo", {}).get("full_name") == REPO
                and p.get("head", {}).get("sha") == head
                and p.get("head", {}).get("repo", {}).get("full_name") == REPO]
     if len(matches) != 1:
@@ -208,6 +215,8 @@ def main():
                                   "tree": tree, "run": int(os.environ["GITHUB_RUN_ID"]),
                                   "attempt": int(os.environ["GITHUB_RUN_ATTEMPT"])}, sort_keys=True))
         return
+    if mode != "verify":
+        raise ValueError("Unknown proof operation")
     reuse = False
     try:
         if (os.environ["GITHUB_REPOSITORY"] == REPO and os.environ["GITHUB_EVENT_NAME"] == "push"
