@@ -418,6 +418,11 @@ async function main() {
   assert.deepEqual(prior,before,"Adoption must not mutate saved layout");
   for(const routeKey of addedMenuDestinations)assert.equal(menuNodes(restored).filter(n=>n.routeKey===routeKey).length,1,routeKey);
   assert.deepEqual(adoptMenuDestinations(restored,defaultMenu()),restored);
+  const {groupSidebar}=app("../src/config/sidebarMenuConfig.ts");
+  const grouped=groupSidebar(restored,[],destinations);
+  assert.ok(menuNodes(grouped.find(n=>n.id==="billing").items).some(n=>n.routeKey==="finance-controls"),"Finance controls belongs to Billing & Accounts");
+  assert.ok(menuNodes(grouped.find(n=>n.id==="network").items).some(n=>n.routeKey==="settings-cache-server"),"Cache setup belongs to Network settings");
+
   const deleted=adoptMenuDestinations(prior,defaultMenu(),{"settings-cache-server":["old-cache-settings"]});
   assert.ok(!menuNodes(deleted).some(n=>n.routeKey==="settings-cache-server"),"Previously removed link remains removed");
   const disabled=structuredClone(restored);
