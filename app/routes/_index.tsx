@@ -1046,7 +1046,10 @@ export default function DashboardPage() {
     const card=eligibleSummary.find(([name])=>name===label);return card?[card]:[];
   }):[];
   const bottomIds=new Set(bottomSummary.map(([label])=>label));
-  const fillers=defaultFinanceFirst?eligibleSummary.filter(([label,value])=>!bottomIds.has(label)&&value!=="Unavailable"&&value!=="—")
+  // Summary metrics already share the count formatter; use its unavailable
+  // sentinel instead of an English display label so language cannot reorder cards.
+  const unavailableCount=countLabel(null);
+  const fillers=defaultFinanceFirst?eligibleSummary.filter(([label,value])=>!bottomIds.has(label)&&value!==unavailableCount&&value!=="—")
     .sort((a,b)=>Number(b[0]==="Bill Date Expire")-Number(a[0]==="Bill Date Expire")).slice(0,Math.max(0,12-promotedFinance.length-bottomSummary.length)):[];
   const leadingIds=new Set([...fillers,...bottomSummary].map(([label])=>label));
   const orderedSummary=defaultFinanceFirst?[...fillers,...bottomSummary,...summaryCards.filter(([label])=>!leadingIds.has(label))]:summaryCards;

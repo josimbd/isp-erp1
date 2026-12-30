@@ -191,26 +191,63 @@ const brandRun=(async()=>{
    assert.equal(await pending.locator("b").innerText(),language==="bn"?"৪":"4");
    for(const width of [320,360,390,412,768,980,1101,1280,1440,1536]){
     await page.setViewportSize({width,height:860});
-    const dashboardRows=await page.locator(".jbd-summary-grid:not(.jbd-problem-grid)").evaluateAll(grids=>grids.map(grid=>{
-      const cards=Array.from(grid.children);
-      return [cards.length,new Set(cards.map(card=>card.getBoundingClientRect().top)).size];
+    // The approved default layout promotes finite finance metrics to the
+    // 12-card primary grid. This synthetic fresh fixture has exactly three:
+    // due, service and product sales. Preserve all 40 original identities,
+    // values and destinations across the three differently sized grids.
+    const expectedGroups=[
+      ["finance:Total Due","finance:Service Sales Invoice","finance:Product Sales Invoice",
+       "extra:Inactive Clients","extra:Deactivated Clients","extra:Left Clients","extra:Billing Clients","extra:Paid Clients",
+       "extra:Total Client","extra:Running Clients","extra:New Client","extra:Waiver Clients"],
+      ["extra:Renewed Clients","extra:Partially Paid","extra:Unpaid Clients","extra:Online Clients","extra:Blocked Clients",
+       "extra:Bill Date Expire","extra:Unpaid Extension","extra:Total POP","extra:Total POP Clients","extra:Enabled POP Clients","extra:Disabled POP Clients"],
+      ["finance:Monthly Bill","finance:Collected Bill","finance:Discount","finance:Income","finance:Expense","finance:Credited Amount",
+       "finance:POP Fund","finance:POP Bill","finance:Receivable Amount","finance:Bandwidth Provider Bill","finance:Bandwidth Provider Due",
+       "finance:Bandwidth POP Bill","finance:Paid Salary","finance:SMS Balance","finance:Purchase Payable Due","finance:Purchase Paid Amount","finance:Cash On Hand"]
+    ];
+    const expectedValues=[
+      ["৳1000","৳180","৳300","1","0","0","6","4","6","5","2","0"],
+      ["Unavailable","1","1","4","0","Unavailable","—","1","5","3","2"],
+      ["Unavailable","Unavailable","Unavailable",...Array(14).fill("—")]
+    ];
+    const groups=await page.locator(".jbd-summary-grid:not(.jbd-problem-grid)").evaluateAll(grids=>grids.map(grid=>{
+      const bounds=grid.getBoundingClientRect();
+      const cards=Array.from(grid.children).map(card=>{
+        const box=card.getBoundingClientRect();
+        return {id:card.dataset.dashCard,path:card.querySelector("svg path")?.getAttribute("d"),
+          href:card.getAttribute("href"),value:card.querySelector(".jbd-fin-value")?.textContent,
+          x:box.x,y:box.y,right:box.right,bottom:box.bottom,width:box.width,height:box.height,
+          visible:card.scrollWidth<=card.clientWidth+1,
+          hero:card.dataset.brandHero==="true",ink:getComputedStyle(card.querySelector(".jbd-fin-value")).color,
+          foreground:getComputedStyle(card).color};
+      });
+      return {cards,left:bounds.left,right:bounds.right,top:bounds.top,bottom:bounds.bottom,
+        primary:grid.classList.contains("jbd-client-primary"),secondary:grid.classList.contains("jbd-client-secondary"),
+        finance:grid.classList.contains("jbd-finance-grid")};
     }));
-    const rowCount=width<=900?10:5;
-    assert.deepEqual(dashboardRows,[[20,rowCount],[20,rowCount]],"Dashboard client and finance rows "+theme+" "+language+" "+width);
-    const primaryCards=page.locator(".jbd-summary-grid:not(.jbd-problem-grid)>a");
-    const audit=await primaryCards.evaluateAll(cards=>cards.map(card=>({
-      id:card.dataset.dashCard,path:card.querySelector("svg path")?.getAttribute("d"),
-      href:card.getAttribute("href"),width:card.getBoundingClientRect().width,
-      visible:card.scrollWidth<=card.clientWidth+1,
-      hero:card.dataset.brandHero==="true",ink:getComputedStyle(card.querySelector(".jbd-fin-value")).color,
-      foreground:getComputedStyle(card).color
-    })));
+    const context=theme+" "+language+" "+width;
+    assert.deepEqual(groups.map(g=>[g.primary,g.secondary,g.finance]),[[true,false,false],[false,true,false],[false,false,true]],"Approved grid placement "+context);
+    assert.deepEqual(groups.map(g=>g.cards.map(c=>c.id)),expectedGroups,"Every authorized metric remains in its exact approved group/order "+context);
+    const normalize=value=>String(value??"").replace(/[০-৯]/g,d=>String("০১২৩৪৫৬৭৮৯".indexOf(d))).replace(/পাওয়া যাচ্ছে না/g,"Unavailable").replace(/[\s,]/g,"");
+    assert.deepEqual(groups.map(g=>g.cards.map(c=>normalize(c.value))),expectedValues,"Recorded fixture values stay attached to their original metrics "+context);
+    const columns=width<=900?2:4;
+    for(const group of groups){
+      const {cards}=group,first=cards[0];
+      assert.equal(new Set(cards.map(card=>card.y)).size,Math.ceil(cards.length/columns),"Responsive row count "+context);
+      for(const [index,card] of cards.entries()){
+        assert.ok(card.width>0&&card.height>0&&Math.abs(card.width-first.width)<=1,card.id+" equal local grid width "+context);
+        assert.ok(card.x>=group.left-1&&card.right<=group.right+1&&card.y>=group.top-1&&card.bottom<=group.bottom+1,card.id+" contained in its grid "+context);
+        if(index%columns)assert.ok(card.x>=cards[index-1].right-1&&Math.abs(card.y-cards[index-1].y)<=1,card.id+" adjacent nonoverlapping column "+context);
+        else if(index)assert.ok(card.y>=cards[index-columns].bottom-1&&Math.abs(card.x-first.x)<=1,card.id+" next responsive row "+context);
+      }
+    }
+    const audit=groups.flatMap(g=>g.cards);
+    assert.equal(audit.length,40);
     assert.equal(new Set(audit.map(c=>c.id)).size,40);
     assert.equal(new Set(audit.map(c=>c.path)).size,40);
     for(const card of audit){
       assert.ok(card.path&&card.href?.startsWith("/"),card.id+" has a link and icon");
       assert.ok(card.visible,card.id+" fits at "+width+" "+language);
-      assert.ok(Math.abs(card.width-audit[0].width)<=1,card.id+" column width");
       if(card.hero){
         assert.equal(card.ink,card.foreground,card.id+" consistent text");
         const rgb=card.ink.match(/\d+/g).slice(0,3).map(Number);
@@ -219,10 +256,11 @@ const brandRun=(async()=>{
       }
     }
     for(const id of ["due","month","clients","sms"])assert.equal(await page.locator('[data-dash-card="'+id+'"]').count(),0,"Duplicate "+id);
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),"Dashboard has no horizontal overflow "+context);
     if(process.env.ERP_BROWSER_EVIDENCE_DIR&&language==="en"&&[390,1440].includes(width)){
-      for(const grid of ["jbd-client-summary","jbd-finance-grid"]){
-        await page.locator("."+grid+".jbd-summary-grid").screenshot({
-          path:path.join(process.env.ERP_BROWSER_EVIDENCE_DIR,grid+"-"+theme+"-"+width+".png"),animations:"disabled"
+      for(const [name,selector] of [["jbd-client-summary",".jbd-client-primary"],["jbd-client-secondary",".jbd-client-secondary"],["jbd-finance-grid",".jbd-finance-grid"]]){
+        await page.locator(selector+".jbd-summary-grid").screenshot({
+          path:path.join(process.env.ERP_BROWSER_EVIDENCE_DIR,name+"-"+theme+"-"+width+".png"),animations:"disabled"
         });
       }
       await page.evaluate(()=>window.scrollTo({top:0,behavior:"instant"}));
