@@ -592,6 +592,7 @@ if(page==="dashboard"&&search.get("header_shortcuts")==="fresh"){
 }
 if(page==="dashboard"&&search.get("color_preview")==="1"){
  dashboardPreview.canReadProblems=true;dashboardPreview.canOpenClients=true;
+ dashboardPreview.canOpenExpiryList=search.get("dashboard_scope")!=="scoped"&&search.get("dashboard_role")!=="billing";
  dashboardPreview.readPopExpenses=true;dashboardPreview.popExpenses={total:0};
  rootData.canManageSms=true;rootData.smsModuleEnabled=true;
 }

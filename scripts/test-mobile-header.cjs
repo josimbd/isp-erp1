@@ -217,9 +217,16 @@ async function run(){
         assert.ok(await history.evaluate((el)=>{
           const r=el.getBoundingClientRect(),button=el.closest(".jbd-compact-title").querySelector("[data-punch=check_in]").getBoundingClientRect(),label=el.querySelector(".jbd-attendance-history-label");
           const css=getComputedStyle(el);
-          return el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))&&r.height>=38&&
-            (innerWidth<=540?(r.width>=30&&getComputedStyle(label).display==="none"):
-             (r.width>=124&&Math.abs(r.height-button.height)<=2&&getComputedStyle(label).display==="grid"&&css.borderRadius==="8px"&&label.querySelector("strong").innerText.length>0&&label.querySelector("small").innerText.length>0));
+          const visibleLabel=getComputedStyle(label).display==="grid"&&label.querySelector("strong").innerText.length>0&&label.querySelector("small").innerText.length>0&&label.scrollWidth<=label.clientWidth+1;
+          // The approved compact dashboard keeps the My Attendance/My History
+          // label visible on phones, with the four punches wrapped underneath.
+          // A constrained toolbar wraps the punch group under the history
+          // link; a wide toolbar aligns their first row. Both keep the same
+          // touch minima and the native rounded theme surface.
+          const wrapped=button.top>=r.bottom-1&&Math.abs(button.left-r.left)<=2;
+          const inline=button.left>=r.right-1&&Math.abs(button.top-r.top)<=2&&Math.abs(r.height-button.height)<=2;
+          return el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))&&r.height>=38&&r.width>=44&&css.borderRadius==="7px"&&visibleLabel&&
+            (innerWidth<=540?wrapped:(r.width>=124&&(wrapped||inline)));
         }),"History tile is accessible and fits alongside punches");
 
         assert.deepEqual(await page.locator(punchSelector).evaluateAll(items=>items.map(el=>[el.dataset.punch,el.dataset.state])),[["check_in","done"],["check_out","ready"],["break_start","ready"],["break_end","locked"]]);
@@ -256,17 +263,33 @@ async function run(){
         await load(1440,"dashboard&theme="+theme+"&color_preview=1");
         const cards=page.locator(".jbd-dashboard [data-dash-card]");
         await cards.first().waitFor();
-        const expected={due:"#d08c1b",clients:"#25935a",weak:"",history:"",latency:"#0499d4",status:"#25935a",expiry:"#d08c1b",tickets:"#cd507a",expenses:"#8c258e",sms:"#138c91",zones:""};
+        const expected={due:"#d08c1b",clients:"#25935a",weak:theme==="dark"?"#cc9fcd":"#8c258e",history:"#8c258e",latency:"#0098d2",status:"#25935a",expiry:"#d08c1b",tickets:"#cd507a",expenses:"#8c258e",sms:"#138c91",zones:"#0098d2"};
         const colors=await cards.evaluateAll((items,expected)=>Object.fromEntries(items.filter(el=>Object.hasOwn(expected,el.dataset.dashCard)).map(el=>{
-          const s=getComputedStyle(el);return [el.dataset.dashCard,[s.getPropertyValue("--dash-card-accent").trim(),s.backgroundImage,s.borderTopColor]];
+          const s=getComputedStyle(el);
+          const probe=document.createElement("span");el.append(probe);
+          const resolveColor=token=>{probe.style.color=token;return getComputedStyle(probe).color};
+          const paper=resolveColor("var(--jos-paper)"),line=resolveColor("var(--jos-line)"),ink=resolveColor("var(--jos-ink)");
+          const actual={accent:s.getPropertyValue("--dash-card-accent").trim(),image:s.backgroundImage,border:s.borderTopColor,background:s.backgroundColor,color:s.color,paper,line,ink};
+          probe.remove();return [el.dataset.dashCard,actual];
         })),expected);
-        assert.equal(Object.keys(colors).length,Object.keys(expected).length);
+        assert.deepEqual(Object.keys(colors).sort(),Object.keys(expected).sort(),"All semantic card identities");
+        const calmPanels=new Set(["history","latency","zones"]);
         for(const [id,color] of Object.entries(expected)){
-          assert.ok(colors[id][1].startsWith("linear-gradient"),id+" gradient");
-          assert.ok(colors[id][0]&&colors[id][2]!=="rgba(0, 0, 0, 0)",id+" accent");
-          if(color)assert.equal(colors[id][0],color,id+" semantic accent");
+          const v=colors[id];
+          assert.equal(v.accent,color,id+" semantic accent");
+          assert.equal(v.color,v.ink,id+" theme-readable text");
+          if(calmPanels.has(id)){
+            // Owner-approved chart panels use a calm native paper surface,
+            // with the actual chart's cyan/plum semantic accent preserved.
+            assert.equal(v.image,"none",id+" calm chart surface");
+            assert.equal(v.background,v.paper,id+" own theme paper");
+            assert.equal(v.border,v.line,id+" own theme border");
+          }else{
+            assert.ok(v.image.startsWith("linear-gradient"),id+" gradient");
+            assert.ok(v.border!=="rgba(0, 0, 0, 0)",id+" accent");
+          }
         }
-        assert.ok(new Set(Object.values(colors).map(v=>v[2])).size>=5,"Distinct semantic accents");
+        assert.ok(new Set(Object.entries(colors).filter(([id])=>!calmPanels.has(id)).map(([,v])=>v.border)).size>=5,"Distinct semantic KPI accents");
         // Read the canonical vector, not a screenshot approximation or old preset.
         const logo=fs.readFileSync(path.join(__dirname,"../public/jupiter-logo.svg"),"utf8").toLowerCase();
         const anchors=await page.locator(".j-shell").evaluate(el=>{
@@ -287,6 +310,8 @@ async function run(){
         assert.equal(await due.evaluate(el=>getComputedStyle(el).getPropertyValue("--dash-card-accent").trim()),"");
         await page.evaluate(()=>localStorage.removeItem("jupiter-dashboard-layout:1"));
         await fits();
+        await load(1440,"dashboard&theme="+theme+"&color_preview=1&dashboard_scope=scoped");
+        assert.equal(await page.locator('[data-dash-card="expiry"]').count(),0,"Scoped staff cannot receive an unscoped expiry deep-link");
       });
     }
     for(const [width,theme,lang] of [[320,"light","en"],[360,"light","bn"],[390,"light","en"],[412,"dark","bn"],[430,"dark","en"],[768,"light","en"],[1440,"light","en"]]){

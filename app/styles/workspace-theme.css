@@ -1238,9 +1238,12 @@
  .j-shell[data-theme] .jbd-dashboard .jbd-reference-top .jbd-attendance-row {flex:1;min-width:0;margin:0!important}
  .j-shell[data-theme] .jbd-dashboard .jbd-reference-top .jbd-attendance-strip {display:flex!important;align-items:center!important;justify-content:flex-start;gap:5px!important;flex-wrap:wrap;padding:4px!important;margin:0!important;min-height:0!important}
  .j-shell[data-theme] .jbd-dashboard .jbd-reference-top .jbd-attendance-strip h2 {margin:0!important;flex:0 0 auto}
- .j-shell[data-theme] .jbd-dashboard .jbd-reference-top .jbd-attendance-history {padding:4px 6px!important;min-height:27px!important}
+ .j-shell[data-theme] .jbd-dashboard .jbd-reference-top .jbd-attendance-history {display:inline-flex!important;align-items:center;gap:5px!important;padding:4px 6px!important;min-width:44px;min-height:38px!important;border-radius:8px;box-sizing:border-box}
+ .j-shell[data-theme] .jbd-dashboard .jbd-reference-top .jbd-attendance-history-label {display:grid;gap:1px;line-height:1.15;min-width:0}
+ .j-shell[data-theme] .jbd-dashboard .jbd-reference-top .jbd-attendance-history-label strong {font-size:11px;font-weight:750;color:inherit}
+ .j-shell[data-theme] .jbd-dashboard .jbd-reference-top .jbd-attendance-history-label small {font-size:9px;font-weight:600;color:inherit}
  .j-shell[data-theme] .jbd-dashboard .jbd-reference-top .jbd-punch-controls {flex:1 1 auto;min-width:0}
- .j-shell[data-theme] .jbd-dashboard .jbd-reference-top .jbd-punch-controls button[data-punch] {min-width:0!important;min-height:30px!important;padding:4px 6px!important}
+ .j-shell[data-theme] .jbd-dashboard .jbd-reference-top .jbd-punch-controls button[data-punch] {min-width:0!important;min-height:38px!important;padding:4px 6px!important}
  .j-shell[data-theme] .jbd-dashboard .jbd-reference-top .jbd-punch-label {font-size:10px!important}
  .j-shell[data-theme] .jbd-dashboard .jbd-reference-top .jbd-punch-detail {font-size:9px!important}
  .j-shell[data-theme] .jbd-dashboard .jbd-reference-top .jbd-period-panel {padding:6px 8px!important;border-radius:9px}
@@ -1253,6 +1256,12 @@
  .j-shell[data-theme] .jbd-dashboard .jbd-snapshot-amount-list .jbd-billing-bars progress {display:block!important;grid-column:2/-1!important;width:100%!important;min-width:0!important;height:4px!important;margin:0!important}
  .j-shell[data-theme] .jbd-dashboard .jbd-reference-lower-grid .metric-collection {background:var(--jos-paper)!important;border:1px solid var(--jos-line)!important;color:var(--jos-ink)!important}
  .j-shell[data-theme] .jbd-dashboard .jbd-reference-lower-grid .metric-collection :is(.metric-label,strong,small,.metric-notes) {color:var(--jos-ink)!important}
+}
+@media screen and (min-width:541px) {
+ .j-shell[data-theme] .jbd-dashboard .jbd-reference-top .jbd-attendance-history {min-width:124px}
+}
+@media screen and (max-width:540px) {
+ .j-shell[data-theme] .jbd-dashboard .jbd-reference-top .jbd-punch-controls {flex:1 1 100%}
 }
 @media screen and (min-width:1640px) {
  .j-shell[data-theme] .jbd-dashboard .jbd-reference-top {grid-template-columns:minmax(440px,1fr) minmax(590px,1.2fr) auto;align-items:center}
