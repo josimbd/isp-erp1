@@ -1,7 +1,7 @@
 {
   "fixtures": [
     "test-preflight-contracts.mjs","test-onboarding-workflow.mjs","test-bill-receive-customizer.cjs", "test-billing-list-scope.mjs", "test-navigation-settlement-paging.mjs", "test-billing-pay-prefill.mjs",
-    "test-dashboard-scope.mjs", "test-network-inventory-ssr.cjs", "test-pay-linked-invoice-scope.mjs",
+    "test-dashboard-scope.mjs", "test-dashboard-reporting.mjs", "test-dashboard-history-filter.mjs", "test-dashboard-protocol-reporting.mjs", "test-dashboard-snapshots.mjs", "test-network-inventory-ssr.cjs", "test-pay-linked-invoice-scope.mjs",
     "test-route-error-boundary.cjs", "test-mobile-unified-login.py", "test-staff-api-scope.mjs","test-support-noc-scope.cjs", "test-sms-master-switch.mjs"
   ],
   "sms": ["test-sms-preview.mjs","test-sms-dispatch-policy.mjs","test-customer-onboarding-otp.mjs","test-field-dispatch.mjs","test-phase2-business.mjs","test-collector-schedule-hook.mjs"],

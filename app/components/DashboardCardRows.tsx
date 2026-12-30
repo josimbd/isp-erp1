@@ -13,7 +13,8 @@ export function CardRow({className,label,children,heading}:RowProps) {
 }
 
 // Keep matching neighbours in the same responsive grid, including after a move between sections.
-export function DashboardCardRows({children,order}:{children:ReactNode;order:string[]}) {
+type RowSplit = {at:number;firstClass:string;restClass:string;restLabel:string};
+export function DashboardCardRows({children,order,split}:{children:ReactNode;order:string[];split?:RowSplit}) {
   const shell=useRouteLoaderData("root") as {hiddenWidgets?:string[];ui?:StaffUi|null;studioCards?:Item[]}|undefined;
   const widgets=shell?.ui?.widgets.filter(w=>w.page==="dashboard"&&w.renderer!=="shortcut")||[];
   const hidden=new Set(widgets.filter(w=>!w.visible).map(w=>w.key));
@@ -33,8 +34,21 @@ export function DashboardCardRows({children,order}:{children:ReactNode;order:str
     if(last?.row===entry.row) last.cards.push(entry.card);
     else runs.push({row:entry.row,cards:[entry.card]});
   }
+  // Split only after the same RBAC/visibility and published ordering checks.
+  // Existing Studio wide/full cards retain their published geometry instead
+  // of being forced into the compact dashboard composition.
+  const displayRuns=split?runs.flatMap(run=>{
+    const hasWideCard=run.cards.some(card=>{
+      const width=configured.get(card.props["data-dash-card"])?.spec.width;
+      return width==="two"||width==="full";
+    });
+    if(hasWideCard)return [run];
+    const first={row:{...run.row,className:run.row.className+" "+split.firstClass},cards:run.cards.slice(0,split.at)};
+    const rest={row:{...run.row,className:run.row.className+" "+split.restClass,label:split.restLabel,heading:undefined},cards:run.cards.slice(split.at)};
+    return rest.cards.length?[first,rest]:[first];
+  }):runs;
   const headings=new Set<string>();
-  return <>{runs.map(({row,cards})=>{
+  return <>{displayRuns.map(({row,cards})=>{
     const heading=headings.has(row.className)?undefined:row.heading;
     headings.add(row.className);
     return <CardRow key={cards[0].props["data-dash-card"]} {...row} heading={heading}>

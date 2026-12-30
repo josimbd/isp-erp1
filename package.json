@@ -4,6 +4,10 @@
   "version": "1.0.0",
   "type": "module",
   "scripts": {
+    "test:dashboard-protocol-reporting": "node scripts/test-dashboard-protocol-reporting.mjs",
+    "test:dashboard-snapshots": "node scripts/test-dashboard-snapshots.mjs",
+    "test:dashboard-history-filter": "node scripts/test-dashboard-history-filter.mjs",
+    "test:dashboard-reporting": "node scripts/test-dashboard-reporting.mjs",
     "test:dashboard-cards": "node scripts/test-dashboard-card-targets.mjs",
     "dev": "vite dev",
     "generate:access": "node scripts/build-access-catalog.mjs",
