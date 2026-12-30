@@ -32,7 +32,7 @@ const routes:Record<string,RegExp>={
 const owners:Record<string,string>={
  customer:"clients",customers:"clients",client:"clients",invoice:"billing",invoices:"billing",payment:"payments",payment_gateway:"payments",
  branch:"branches",pop:"branches",sms:"notifications",attendance:"hrm",staff:"hrm",payroll:"hrm",leave:"hrm",
- ai:"ai_support",backup:"backup_restore",storage:"backup_restore",finance:"accounting",olt:"olt_onu",switch:"switch_monitoring",
+ cache:"mikrotik",ai:"ai_support",backup:"backup_restore",storage:"backup_restore",finance:"accounting",olt:"olt_onu",switch:"switch_monitoring",
  btrc:"btrc_logs",tickets:"support",pppoe:"pppoe_monitoring",resellers:"reseller"
 };
 function key(path:string){
@@ -78,6 +78,9 @@ export async function moduleAccess(env:AuthEnv){
   return level(resourceOf(path))>0&&(!provider||(has("payments")&&permitsGateway(policy,provider)))&&Object.entries(routes).every(([name,re])=>!re.test(route)||has(name));
  }
  function permissionAllowed(module:string,permission:string){
+  // Registry-backed staff/role assignment always supplies the module.
+  // The owner-only runtime action is evaluated with an empty module.
+  if(permission==="cache.server.license"&&(module!==""||managed))return false;
   if(!managed)return true;
   if(deniedActions.has(permission))return false;
   return [module,permission].every(value=>{

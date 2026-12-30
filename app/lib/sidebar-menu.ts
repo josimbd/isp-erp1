@@ -54,6 +54,46 @@ export function inventorySuiteMenu(items:UiNavItem[],defaults:UiNavItem[]):UiNav
  return canonicalMenu(source);
 }
 
+// Explicitly approved additions to older published menus. A historical alias
+// without a current node indicates an intentional removal, not a new feature.
+export const addedMenuDestinations = [
+  "network-optical-distribution", "network-cache-server", "settings-cache-server",
+  "settings-cache-licenses", "settings-cache-enrollment", "payments-transfers", "finance-controls",
+] as const;
+export function adoptMenuDestinations(items:UiNavItem[],defaults:UiNavItem[],aliases:MenuAliases={}):UiNavItem[]{
+  if(!items.length)return items;
+  const roots=canonicalMenu(items), seeds=menuNodes(defaults);
+  const existing=menuNodes(roots);
+  const effective=new Map<UiNavItem,boolean>();
+  function record(nodes:UiNavItem[],inherited=true){
+    for(const node of nodes){
+      const visible=inherited&&node.visible;
+      effective.set(node,visible);
+      record(node.children,visible);
+    }
+  }
+  record(roots);
+  const find=(key:string)=>existing.find(n=>n.key===key);
+  const network=find("nav0.4");
+  const targets:Record<typeof addedMenuDestinations[number],UiNavItem|undefined>={
+    "network-optical-distribution":find("nav0.4.maps")??network,
+    "network-cache-server":network,
+    "settings-cache-server":find("nav0.11"),
+    "settings-cache-licenses":find("nav0.11"),
+    "settings-cache-enrollment":find("nav0.11"),
+    "payments-transfers":find("nav0.2"),
+    "finance-controls":find("nav0.9"),
+  };
+  for(const route of addedMenuDestinations){
+    const seed=seeds.find(n=>n.routeKey===route),parent=targets[route];
+    if(!seed||!parent||aliases[route]?.length||existing.some(n=>n.routeKey===route||n.key===seed.key))continue;
+    const added={...seed,visible:effective.get(parent)===true&&seed.visible,children:[]};
+    if(route==="network-cache-server")roots.push(added);
+    else parent.children.push(added);
+  }
+  return canonicalMenu(roots);
+}
+
 // Rehome the existing network destinations without discarding saved labels, keys,
 // hidden ancestors or unrelated menus. New network entry points are additive.
 export function networkMenu(items:UiNavItem[],defaults:UiNavItem[]):UiNavItem[]{

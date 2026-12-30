@@ -105,6 +105,7 @@ export const navGroups: { title: string; items: NavItem[] }[] = [
       { to: "/billing/list", label: "Billing List" },
       { to: "/billing/collections", label: "Daily Bill Collection" },
       { to: "/billing/payment-settlements", label: "Payment Settlements" },
+      { to:"/payments/transfers",label:"Payment Account Transfers",bn:"পেমেন্ট অ্যাকাউন্ট ট্রান্সফার",menuKey:"billing.payment-transfers" },
     ] },
     { to: "/modules/hr-payroll", label: "HRM & Payroll", icon: "♧", children: [
       { to: "/modules/hrm-my-attendance", label: "My Mobile Attendance" },
@@ -149,7 +150,8 @@ export const navGroups: { title: string; items: NavItem[] }[] = [
       { to: "/modules/accounting", label: "Accounting Overview" },
       { to: "/modules/income", label: "Income" },
       { to: "/modules/expense", label: "Expense" },
-      { to: "/modules/daily-account", label: "Daily Account" }
+      { to: "/modules/daily-account", label: "Daily Account" },
+      { to:"/finance-controls",label:"Finance Ledger & Archive Controls",bn:"ফাইন্যান্স লেজার ও আর্কাইভ নিয়ন্ত্রণ",menuKey:"accounting.finance-controls" }
     ] },
     { to: "/modules/reports", label: "Report", icon: "▥" },
     { to: "/modules/settings", label: "Settings", icon: "âš™", children: [

@@ -97,7 +97,11 @@ for(const lang of ["en","bn"]){
  const hidden=structuredClone(initial)
  for(const key of ["modules-settings","modules-sms","dashboard","payments"])find(hidden,key).visible=false
  const restricted=render(hidden,lang,true)
- assert.doesNotMatch(restricted,/module-health|#license-manager|#overview-heading|href="\/modules\/sms|href="\/payments|settings\/customizer|staff-permissions/)
+ // Gateway menu visibility is distinct from the separately authorized Billing transfer page.
+ assert.doesNotMatch(restricted,/module-health|#license-manager|#overview-heading|href="\/modules\/sms|href="\/payments(?:["?#])|settings\/customizer|staff-permissions/)
+ assert.ok(restricted.includes('href="/payments/transfers"'))
+ find(hidden,"payments-transfers").visible=false
+ assert.doesNotMatch(render(hidden,lang,true),/href="\/payments\/transfers"/)
  assert.equal(render([],lang,true),"")
 }
 console.log("PASS six groups, BN/EN, "+inputKeys.length+" original key/route pairs (Payments/legacy accounting omitted only from staff display), contextual workspaces, ancestor OFF and restricted controls")
