@@ -164,7 +164,7 @@ console.log('PASS: mobile branding rejects scoped administrators');
 // Staff and customer entry points resolve the same tenant release as the Worker download.
 const {androidDownloadLink,serveAndroidDownload}=load('app/lib/android-download.server.ts',{
  './installation-identity.server':{installationTenant:async env=>env.PAYMENT_POLICY_TENANT_ID||'owner_standalone'},
- './expired-portal':{httpsUrl:load('app/lib/expired-portal.ts').httpsUrl}
+ './expired-portal':{httpsUrl:load('app/lib/expired-portal.ts',{'./expiry-design':load('app/lib/expiry-design.ts')}).httpsUrl}
 });
 const appRequest=new Request('https://example.test/mobile-app/android.apk');
 const apkState={DB:wrap(sqlite),PAYMENT_POLICY_MODE:'central_managed',PAYMENT_POLICY_TENANT_ID:'tenant-a'};
