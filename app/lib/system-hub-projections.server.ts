@@ -1,3 +1,4 @@
+import type {SafetyBackupReview,SafetyBackupEnv} from "./platform-backup-review.server";
 import type {HubContext} from "./system-hub-access.server";
 import {hasPermission} from "./auth.server";
 import {platformSettingsOwner} from "./master-settings-access.server";
@@ -8,7 +9,7 @@ export const hubSections=["overview","vault","sessions","audit","backup","storag
 export type HubSection=typeof hubSections[number];
 export const hubSection=(v:string|null):HubSection=>hubSections.includes(v as HubSection)?v as HubSection:"overview";
 type Metric={label:string;value:number|string|null};
-export type HubProjection={section:HubSection;metrics:Metric[];rows?:Record<string,string|number|null>[];links?:{to:string;label:string}[]};
+export type HubProjection={section:HubSection;metrics:Metric[];safetyBackup?:SafetyBackupReview;rows?:Record<string,string|number|null>[];links?:{to:string;label:string}[]};
 const numberOrNull=(v:unknown)=>typeof v==="number"&&Number.isSafeInteger(v)&&v>=0?v:null;
 const timestamp=(v:unknown)=>typeof v==="number"&&Number.isSafeInteger(v)&&v>0&&v<=8640000000000000?new Date(v).toISOString():typeof v==="string"&&/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z?$/.test(v)?v:null;
 const eventLabels=new Set(["login","login_success","login_failed","logout","login_attempt","session_revoked","session_expired","password_change","passkey_enrolled","login_denied","failed","success"]);
@@ -49,8 +50,11 @@ export async function hubProjection(c:HubContext,section:HubSection):Promise<Hub
  if(section==="audit")return {section,metrics:[]};
  if(section==="backup"){
   if(hasPermission(c.actor,"backup.view")){
+   const {readSafetyBackupReview}=await import("./platform-backup-review.server");
+   const safetyBackup=await readSafetyBackupReview(c.env as SafetyBackupEnv,c.tenant);
    metrics.push({label:"Existing backup run records",value:await count(c,"SELECT count(*) n FROM erp_backup_runs")},{label:"Recovery agent jobs",value:await count(c,"SELECT count(*) n FROM recovery_agent_jobs WHERE tenant_id=?",c.tenant)});
    links.push({to:"/backup-settings",label:"Open native Backup & Recovery"},{to:"/settings/disaster-recovery",label:"Open native Disaster Recovery"});
+   return {section,metrics,links,safetyBackup};
   }
   return {section,metrics,links};
  }

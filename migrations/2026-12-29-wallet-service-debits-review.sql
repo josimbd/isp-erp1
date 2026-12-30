@@ -4,7 +4,10 @@ CREATE TABLE IF NOT EXISTS wallet_service_debit_policy (
  tenant_id TEXT NOT NULL REFERENCES reseller_wallet_installation(tenant_id),
  enabled INTEGER NOT NULL DEFAULT 0 CHECK(enabled IN (0,1)),
  revision INTEGER NOT NULL DEFAULT 1 CHECK(revision>0),
- updated_by INTEGER NOT NULL REFERENCES staff(id)
+ updated_by INTEGER NOT NULL REFERENCES staff(id),
+ buy_mode TEXT NOT NULL DEFAULT 'package' CHECK(buy_mode IN ('package','fixed','percent')),
+ buy_value INTEGER NOT NULL DEFAULT 0 CHECK(typeof(buy_value)='integer' AND buy_value>=0 AND
+  ((buy_mode='package' AND buy_value=0) OR (buy_mode='fixed' AND buy_value<=10000000000) OR (buy_mode='percent' AND buy_value<=10000)))
 );
 CREATE TRIGGER IF NOT EXISTS wallet_service_debit_policy_insert
 BEFORE INSERT ON wallet_service_debit_policy
@@ -14,7 +17,8 @@ BEGIN
   THEN RAISE(ABORT,'wallet service policy unavailable') END;
  SELECT CASE WHEN NEW.enabled=1 AND NOT EXISTS(SELECT 1 FROM staff a WHERE a.id=NEW.updated_by AND a.is_active=1 AND a.role IN('admin','super_admin')
    AND NOT EXISTS(SELECT 1 FROM enterprise_staff_scopes sc WHERE sc.staff_id=a.id)
-   AND NOT EXISTS(SELECT 1 FROM staff_branch_scopes sc WHERE sc.staff_id=a.id))
+   AND NOT EXISTS(SELECT 1 FROM staff_branch_scopes sc WHERE sc.staff_id=a.id)
+   AND NOT EXISTS(SELECT 1 FROM staff_direct_pop_scopes sc WHERE sc.staff_id=a.id))
   THEN RAISE(ABORT,'head office wallet administrator required') END;
  SELECT CASE WHEN NEW.enabled=1 AND EXISTS(SELECT 1 FROM tariff_merchant_owners)
   THEN RAISE(ABORT,'wallet service and provider tariff modes need reconciliation') END;
@@ -27,7 +31,8 @@ BEGIN
   THEN RAISE(ABORT,'wallet service policy unavailable') END;
  SELECT CASE WHEN NEW.enabled=1 AND NOT EXISTS(SELECT 1 FROM staff a WHERE a.id=NEW.updated_by AND a.is_active=1 AND a.role IN('admin','super_admin')
    AND NOT EXISTS(SELECT 1 FROM enterprise_staff_scopes sc WHERE sc.staff_id=a.id)
-   AND NOT EXISTS(SELECT 1 FROM staff_branch_scopes sc WHERE sc.staff_id=a.id))
+   AND NOT EXISTS(SELECT 1 FROM staff_branch_scopes sc WHERE sc.staff_id=a.id)
+   AND NOT EXISTS(SELECT 1 FROM staff_direct_pop_scopes sc WHERE sc.staff_id=a.id))
   THEN RAISE(ABORT,'head office wallet administrator required') END;
  SELECT CASE WHEN NEW.enabled=1 AND EXISTS(SELECT 1 FROM tariff_merchant_owners)
   THEN RAISE(ABORT,'wallet service and provider tariff modes need reconciliation') END;
@@ -63,20 +68,40 @@ WITH mapped AS (
  LEFT JOIN expired_portal_reseller_customers a ON a.customer_id=m.customer_id AND a.tenant_id=m.tenant_id
  LEFT JOIN bw_resellers rs ON rs.id=a.reseller_id
 ), chosen AS (
- SELECT o.*,w.id wallet_id,w.scope,
+ SELECT o.*,w.id wallet_id,w.scope,dp.buy_mode,dp.buy_value,
   CASE WHEN COALESCE(pr.use_global,br.use_global,0)=1 THEN gr.buy_minor
-       ELSE COALESCE(pr.buy_minor,br.buy_minor,gr.buy_minor) END buy_minor
+       ELSE COALESCE(pr.buy_minor,br.buy_minor,gr.buy_minor) END package_buy_minor,
+  CASE WHEN COALESCE(pr.use_global,br.use_global,0)=1 THEN gr.sell_minor
+       ELSE COALESCE(pr.sell_minor,br.sell_minor,gr.sell_minor) END sell_minor
  FROM owned o JOIN reseller_wallets w ON w.tenant_id=o.tenant_id AND w.enabled=1 AND
   w.id=(SELECT x.id FROM reseller_wallets x JOIN wallet_service_debit_policy s ON s.wallet_id=x.id AND s.tenant_id=x.tenant_id AND s.enabled=1
     WHERE x.tenant_id=o.tenant_id AND x.enabled=1 AND x.scope IN ('reseller:'||o.reseller_id,'pop:'||o.pop_id)
     ORDER BY CASE WHEN x.scope='reseller:'||o.reseller_id THEN 0 ELSE 1 END LIMIT 1)
+ JOIN wallet_service_debit_policy dp ON dp.wallet_id=w.id AND dp.tenant_id=w.tenant_id AND dp.enabled=1
  LEFT JOIN package_tariff_rates pr ON pr.package_id=o.package_id AND pr.scope='pop:'||o.pop_id
  LEFT JOIN package_tariff_rates br ON br.package_id=o.package_id AND br.scope='branch:'||o.branch_id
  LEFT JOIN package_tariff_rates gr ON gr.package_id=o.package_id AND gr.scope='global'
-)
+), priced AS (SELECT *, CASE buy_mode
+ WHEN 'fixed' THEN buy_value WHEN 'percent' THEN CAST((sell_minor*buy_value+5000)/10000 AS INTEGER)
+ ELSE package_buy_minor END buy_minor FROM chosen)
 SELECT *, 'service-cycle:'||customer_id||':'||package_id||':'||expire_date ref
-FROM chosen WHERE lower(trim(status))='active' AND lower(trim(billing_status))='active'
+FROM priced WHERE lower(trim(status))='active' AND lower(trim(billing_status))='active'
  AND lower(trim(coalesce(client_type,''))) NOT IN ('free','personal') AND coalesce(is_vip,0)=0 AND coalesce(monthly_bill,0)>0;
+
+-- One service period belongs to one wallet even after a POP reassignment.
+CREATE UNIQUE INDEX IF NOT EXISTS wallet_service_cycle_once ON reseller_wallet_entries(ref) WHERE ref GLOB 'service-cycle:*';
+CREATE TABLE IF NOT EXISTS wallet_service_debit_evidence (
+ wallet_id INTEGER NOT NULL,ref TEXT NOT NULL,tenant_id TEXT NOT NULL REFERENCES reseller_wallet_installation(tenant_id),
+ customer_id INTEGER NOT NULL,package_id INTEGER NOT NULL,expires_on TEXT NOT NULL,
+ buy_mode TEXT NOT NULL CHECK(buy_mode IN ('package','fixed','percent')),buy_value INTEGER NOT NULL,
+ sell_minor INTEGER,charged_minor INTEGER NOT NULL CHECK(typeof(charged_minor)='integer' AND charged_minor>=0),
+ actor_id INTEGER REFERENCES staff(id),created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ PRIMARY KEY(wallet_id,ref),FOREIGN KEY(wallet_id,ref) REFERENCES reseller_wallet_entries(wallet_id,ref)
+);
+CREATE TRIGGER IF NOT EXISTS wallet_service_debit_evidence_no_update BEFORE UPDATE ON wallet_service_debit_evidence
+BEGIN SELECT RAISE(ABORT,'immutable service debit evidence'); END;
+CREATE TRIGGER IF NOT EXISTS wallet_service_debit_evidence_no_delete BEFORE DELETE ON wallet_service_debit_evidence
+BEGIN SELECT RAISE(ABORT,'immutable service debit evidence'); END;
 
 -- A single atomically checked writer for activation and explicit staff renewal.
 -- Existing credit-limit/expiry triggers remain the sole balance authority.
@@ -90,6 +115,8 @@ BEGIN
   OR (t.scope GLOB 'pop:*' AND (t.pop_status IS NOT 'active' OR t.pop_archived IS NOT NULL))
   OR (t.scope GLOB 'reseller:*' AND t.reseller_status IS NOT 'active')
   OR typeof(t.buy_minor)<>'integer' OR t.buy_minor<0
+  OR (t.buy_mode<>'package' AND (typeof(t.sell_minor)<>'integer' OR t.sell_minor<=0 OR t.buy_minor>t.sell_minor))
+  OR EXISTS(SELECT 1 FROM reseller_wallet_entries e WHERE e.ref=t.ref AND e.wallet_id<>t.wallet_id)
   OR typeof(t.duration_days)<>'integer' OR t.duration_days NOT BETWEEN 1 AND 3650
   OR t.expire_date IS NULL OR date(t.expire_date) IS NOT t.expire_date OR date(t.expire_date)<=date('now','+6 hours')
   OR EXISTS(SELECT 1 FROM invoice_tariff_settlements h JOIN invoices n ON n.id=h.invoice_id WHERE n.customer_id=t.customer_id)
@@ -105,6 +132,9 @@ BEGIN
  INSERT INTO reseller_wallet_entries(wallet_id,ref,kind,delta_minor,actor_id)
  SELECT t.wallet_id,t.ref,'charge',-t.buy_minor,NEW.actor_id FROM wallet_service_debit_targets t
  WHERE t.customer_id=NEW.customer_id AND NOT EXISTS(SELECT 1 FROM reseller_wallet_entries e WHERE e.wallet_id=t.wallet_id AND e.ref=t.ref);
+ INSERT INTO wallet_service_debit_evidence(wallet_id,ref,tenant_id,customer_id,package_id,expires_on,buy_mode,buy_value,sell_minor,charged_minor,actor_id)
+ SELECT t.wallet_id,t.ref,t.tenant_id,t.customer_id,t.package_id,t.expire_date,t.buy_mode,t.buy_value,t.sell_minor,t.buy_minor,NEW.actor_id
+ FROM wallet_service_debit_targets t WHERE t.customer_id=NEW.customer_id AND changes()=1;
 END;
 CREATE TRIGGER IF NOT EXISTS wallet_service_charge_on_customer_insert
 AFTER INSERT ON customers WHEN lower(trim(NEW.status))='active' AND lower(trim(NEW.billing_status))='active'
@@ -117,6 +147,6 @@ WHEN lower(trim(NEW.status))='active' AND lower(trim(NEW.billing_status))='activ
 BEGIN INSERT INTO wallet_service_debit_request(customer_id) VALUES(NEW.id); END;
 
 CREATE TRIGGER IF NOT EXISTS wallet_service_entries_immutable_update BEFORE UPDATE ON reseller_wallet_entries
-WHEN OLD.ref GLOB 'service-cycle:*' BEGIN SELECT RAISE(ABORT,'immutable service debit'); END;
+BEGIN SELECT RAISE(ABORT,'immutable wallet ledger'); END;
 CREATE TRIGGER IF NOT EXISTS wallet_service_entries_immutable_delete BEFORE DELETE ON reseller_wallet_entries
-WHEN OLD.ref GLOB 'service-cycle:*' BEGIN SELECT RAISE(ABORT,'immutable service debit'); END;
+BEGIN SELECT RAISE(ABORT,'immutable wallet ledger'); END;

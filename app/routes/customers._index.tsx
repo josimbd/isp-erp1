@@ -82,8 +82,8 @@ async function loadCustomerDirectory({ context, request }: LoaderFunctionArgs, i
 
   const search = (url.searchParams.get("q") || "").trim().slice(0,100);
   const uiTable=await tableSettings(db,"clients");
-  const limitParam = (url.searchParams.get("limit") || String(uiTable?.pageSize||100)).toLowerCase();
-  const pageSize = limitParam === "all" ? Number.MAX_SAFE_INTEGER : [10,25,50,100,250,500,1000].includes(Number(limitParam)) ? Number(limitParam) : 100;
+  const limitParam = (url.searchParams.get("limit") || String(uiTable?.pageSize||50)).toLowerCase();
+  const pageSize = limitParam === "all" ? Number.MAX_SAFE_INTEGER : [10,25,50,100,250,500,1000].includes(Number(limitParam)) ? Number(limitParam) : 50;
   const sortParam = url.searchParams.get("sort") || "default";
   const sort = ["code","username","zone","expire","due","name","package","amount","received","state","presence","server","monthly","phone","clientType","connectionType","speed","advance","paymentDate"].includes(sortParam) ? sortParam : "default";
   const direction = url.searchParams.get("dir") === "asc" ? "asc" : "desc";
@@ -112,6 +112,11 @@ async function loadCustomerDirectory({ context, request }: LoaderFunctionArgs, i
   if(allowedSort[sort]===false)throw new Response("Sort permission required",{status:403});
   const payment = clean("payment_status"), internet = clean("internet_state");
   if ((payment&&!filterPayments)||(internet&&!filterInternet)) throw new Response("Filter permission required",{status:403});
+  const registered=clean("registered"), popLinked=clean("pop_linked"), expiring=clean("expiring");
+  if ((registered&&!/^[1-9]\d{3}-(0[1-9]|1[0-2])$/.test(registered))||
+      (popLinked&&popLinked!=="1")||(expiring&&expiring!=="1")) throw new Response("Invalid dashboard filter",{status:400});
+  if ((popLinked&&!canFilterServer)||(expiring&&(!mayReadColumn("Expire Date")||!hasPermission(session,"billing.view"))))
+    throw new Response("Filter permission required",{status:403});
   const attention = clean("attention");
   if (attention && !["expired_due","disabled"].includes(attention)) throw new Response("Invalid client summary filter",{status:400});
   if (attention==="expired_due" && (!filterPayments||!mayReadColumn("Expire Date"))) throw new Response("Filter permission required",{status:403});
@@ -121,6 +126,7 @@ async function loadCustomerDirectory({ context, request }: LoaderFunctionArgs, i
     return value;
   };
   const filters = {
+    registered,popLinked,expiring,
     server: clean("server"), protocol: clean("protocol"), profile: clean("profile"),
     zone: cleanId("zone"), subZone: cleanId("sub_zone"), box: cleanId("box"), packageId: cleanId("package"),
     routerId:cleanId("router"),branchId:cleanId("branch"),popId:cleanId("pop"),attention:attention as "expired_due"|"disabled"|"",
@@ -178,7 +184,7 @@ async function loadCustomerDirectory({ context, request }: LoaderFunctionArgs, i
           WHERE py.invoice_id = i.id
             AND lower(py.payment_status) = 'completed'
         ), 0), 0) > 0 ${scopeSql}`).bind(...scopeArgs).first<any>(),
-    db.prepare("SELECT COUNT(*) AS n FROM customers c WHERE c.archived_at IS NULL AND date(c.created_at) >= date('now', 'start of month')" + scopeSql).bind(...scopeArgs).first<any>(),
+    db.prepare("SELECT COUNT(*) AS n FROM customers c WHERE c.archived_at IS NULL AND strftime('%Y-%m',c.created_at,'+6 hours')=strftime('%Y-%m','now','+6 hours')" + scopeSql).bind(...scopeArgs).first<any>(),
     getCustomerPresenceCounts(db, session, true, inactivePendingOnly),
     filterPayments&&mayReadColumn("Expire Date")?db.prepare(`SELECT COUNT(*) AS n FROM customers c WHERE c.archived_at IS NULL
       AND (date(c.expire_date)<date('now','+6 hours') OR EXISTS(SELECT 1 FROM invoices i
@@ -428,6 +434,7 @@ const { allowedSort, preferenceOwner, listView, data, search, status, inactivePe
     if (sort !== "default") params.set("sort", sort);
     if (sort !== "default") params.set("dir", direction);
     const entries: Array<[string,string]> = [
+      ["registered",filters.registered],["pop_linked",filters.popLinked],["expiring",filters.expiring],
       ["server",filters.server],["protocol",filters.protocol],["profile",filters.profile],
       ["zone",filters.zone],["sub_zone",filters.subZone],["box",filters.box],["package",filters.packageId],
       ["client_type",filters.clientType],["connection_type",filters.connectionType],["billing_status",filters.billingStatus],
@@ -447,6 +454,9 @@ const { allowedSort, preferenceOwner, listView, data, search, status, inactivePe
     return directoryPath+"?"+query.toString();
   }
   const activeFilters=[
+    {key:"registered",label:"Registration month",value:filters.registered},
+    {key:"pop_linked",label:"POP",value:filters.popLinked,name:t("Total POP Clients")},
+    {key:"expiring",label:"Expiry",value:filters.expiring,name:t("Expiring in 3 Days")},
     {key:"q",label:"Search",value:search},{key:"router",label:"Router",value:filters.routerId,name:filterOptions.routers?.find((row:any)=>String(row.id)===filters.routerId)?.name},
     {key:"branch",label:"Branch",value:filters.branchId,name:filterOptions.branches?.find((row:any)=>String(row.id)===filters.branchId)?.name},
     {key:"pop",label:"POP",value:filters.popId,name:filterOptions.pops?.find((row:any)=>String(row.id)===filters.popId)?.name},
@@ -541,7 +551,7 @@ const { allowedSort, preferenceOwner, listView, data, search, status, inactivePe
         {canFilterAttention&&<Link className="roster-kpi" data-menu-key="client-summary-attention" data-card-title={t("Expired / Due")} data-tone="amber" aria-current={filters.attention==="expired_due"?"page":undefined} to={directoryPath+"?attention=expired_due"} title={t("Expired service date or unpaid invoice balance")}><span className="roster-kpi-icon" aria-hidden="true"><ReferenceIcon name="clock"/></span><span><strong>{stats.expiredDue?.toLocaleString("en-BD")??"—"}</strong><small>{t("Expired / Due")}</small></span></Link>}
         <Link className="roster-kpi" data-menu-key="client-summary-disabled" data-card-title={t("Disabled")} data-tone="purple" aria-current={filters.attention==="disabled"?"page":undefined} to={directoryPath+"?attention=disabled"} title={t("Blocked or deactivated client accounts")}><span className="roster-kpi-icon" aria-hidden="true"><ReferenceIcon name="disabled"/></span><span><strong>{stats.disabled?.toLocaleString("en-BD")??"—"}</strong><small>{t("Disabled")}</small></span></Link>
       {stats.newThisMonth!=null&&<div className="roster-kpi" data-menu-key="client-summary-new-month" data-card-title={t("New this month")} data-optional-card><span className="roster-kpi-icon" aria-hidden="true">＋</span><span><strong>{Number(stats.newThisMonth).toLocaleString("en-BD")}</strong><small>{t("New this month")}</small></span></div>}</section></StaffSummaryCards>
-      <nav data-staff-filters className="roster-filterbar billing-reference-filters" data-filters-open={filterDrawer} aria-label={t("Client filters")} data-erp-style="item:client-filters"><BillingReferenceQuickFilters label={t("Client quick filters")} className="roster-tabs"><Link to={filterUrl({billing_status:"",status:"",connection_status:"",payment_status:"",internet_state:"",attention:""})} aria-current={!filters.billingStatus&&!status&&!filters.connectionStatus&&!filters.paymentStatus&&!filters.internetState&&!filters.attention?"page":undefined}>{t("All")}</Link>
+      <nav data-staff-filters className="roster-filterbar billing-reference-filters" data-filters-open={filterDrawer} aria-label={t("Client filters")} data-erp-style="item:client-filters"><BillingReferenceQuickFilters label={t("Client quick filters")} className="roster-tabs"><Link to={filterUrl({registered:"",pop_linked:"",expiring:"",expire_from:"",expire_to:"",billing_status:"",status:"",connection_status:"",payment_status:"",internet_state:"",attention:""})} aria-current={!filters.registered&&!filters.popLinked&&!filters.expiring&&!filters.billingStatus&&!status&&!filters.connectionStatus&&!filters.paymentStatus&&!filters.internetState&&!filters.attention?"page":undefined}>{t("All")}</Link>
           {canFilterConnection&&<Link to={filterUrl({connection_status:"online",payment_status:"",attention:""})} aria-current={filters.connectionStatus==="online"?"page":undefined}>{t("Online")}</Link>}
           {canFilterConnection&&<Link to={filterUrl({connection_status:"offline",payment_status:"",attention:""})} aria-current={filters.connectionStatus==="offline"?"page":undefined}>{t("Offline")}</Link>}
           {filterPayments&&<Link to={filterUrl({payment_status:"unpaid",connection_status:"",attention:""})} aria-current={filters.paymentStatus==="unpaid"?"page":undefined}>{t("Due")}</Link>}
@@ -616,6 +626,9 @@ const { allowedSort, preferenceOwner, listView, data, search, status, inactivePe
           </details>
           <input type="hidden" name="page" value="1"/>
           <input type="hidden" name="status" value={status}/>
+          {filters.registered&&<input type="hidden" name="registered" value={filters.registered}/>}
+          {filters.popLinked&&<input type="hidden" name="pop_linked" value={filters.popLinked}/>}
+          {filters.expiring&&<input type="hidden" name="expiring" value={filters.expiring}/>}
           {filters.attention&&<input type="hidden" name="attention" value={filters.attention}/>}
           {filters.paymentStatus&&<input type="hidden" name="payment_status" value={filters.paymentStatus}/>}
           {filters.internetState&&<input type="hidden" name="internet_state" value={filters.internetState}/>}

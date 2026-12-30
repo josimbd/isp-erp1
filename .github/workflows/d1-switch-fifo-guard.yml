@@ -1,3 +1,4 @@
+# HOLD in the new hosted-QA repository: this legacy job needs separate owner-controlled qualification or publication.
 # Cost control: owner-managed runners only; no hosted fallback (AI_RULES.md).
 name: D1 Switch CCTV FIFO storage guard
 
@@ -15,6 +16,7 @@ concurrency:
 
 jobs:
   guard:
+    if: github.repository != 'josimbd/isp-erp1'
     runs-on: [self-hosted, Linux, ARM64, oracle-dnsb-log]
     timeout-minutes: 10
     steps:

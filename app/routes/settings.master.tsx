@@ -77,6 +77,7 @@ export async function loader({context,request}:LoaderFunctionArgs) {
     canConfigureUpstream:["admin","super_admin"].includes(session.role)&&hasPermission(session,"network.nms.devices.manage")&&scope==="global",
     canConfigureConnectors:session.role==="admin"||session.role==="super_admin",
     sections:[
+      ...(env.PAYMENT_POLICY_MODE==="central_managed"&&await import("../lib/quick-setup.server").then(m=>m.quickSetupVisible(env,session))?[{title:"Quick Setup Wizard",description:"Complete your ISP setup in four guided steps.",to:"/settings/quick-setup",show:true}]:[]),
       {title:"General & Tenant Setup",description:"Core installation settings and ISP identity.",to:"/modules/settings",show:admin||hasPermission(session,"settings.manage")||hasPermission(session,"settings.view")},
       {title:"My ISP & Roles",description:"Staff, roles and granular module permissions.",to:"/staff-permissions",show:tabs.roles&&head},
       {title:"Appearance & Display",description:"Brand, navigation visibility, icons, dashboard cards and theme.",to:"/settings/customizer",show:studio&&hasPermission(session,"ui.customize")},

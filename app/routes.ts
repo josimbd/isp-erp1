@@ -3,6 +3,7 @@ import { index, layout, route, type RouteConfig } from "@react-router/dev/routes
 export default [
   index("routes/_index.tsx"),
   route("search", "routes/search.tsx"),
+  route("settings/quick-setup","routes/settings.quick-setup.tsx"),
   route("settings/network-connectors","routes/settings.network-connectors.tsx"),
   route("network/cache-server","routes/network.cache-management.tsx"),
   route("settings/cache-server","routes/settings.cache-server.tsx"),

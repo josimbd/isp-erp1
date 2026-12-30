@@ -1,4 +1,4 @@
-# Cost control: owner-managed runners only; no hosted fallback (AI_RULES.md).
+# Owner-approved public repository QA: standard ephemeral GitHub-hosted Ubuntu only.
 name: Validate JOS Inventory Read-only Migrations
 on:
   pull_request:
@@ -35,9 +35,9 @@ concurrency:
 
 jobs:
   sqlite-migration-check:
-    # Do not execute fork PR code on a persistent self-hosted machine.
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: [self-hosted, Linux, ARM64, oracle-dnsb-log]
+    # Keep the existing internal-PR execution boundary.
+    if: github.repository == 'josimbd/isp-erp1' && github.event.repository.private == false && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
     defaults:
       run:
         shell: bash
@@ -50,7 +50,7 @@ jobs:
           node-version: 22
       - name: Verify preinstalled Python 3
         run: |
-          command -v python3 >/dev/null || { echo "::error::Install Python 3 on the approved self-hosted runner before running this workflow"; exit 1; }
+          command -v python3 >/dev/null || { echo "::error::Install Python 3 on the approved isolated runner before running this workflow"; exit 1; }
           python3 --version
       - name: Validate additive inventory schema without production writes
         run: python3 scripts/test-jos-inventory-migrations.py

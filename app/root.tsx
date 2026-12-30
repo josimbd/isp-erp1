@@ -22,6 +22,7 @@ import type {UiNavItem} from "./lib/ui-types";
 import { isSmsModuleEnabled } from "./lib/sms";
 import {FeatureFlagProvider} from "./components/FeatureFlagProvider";
 import {GlobalLoadingProvider, GlobalRouteSkeleton} from "./components/GlobalLoadingProvider";
+import {NavigationIntentWarmup} from "./components/NavigationIntentWarmup";
 import {useUiLanguage} from "./lib/use-ui-language";
 import {requestLanguage} from "./lib/language-preference";
 import {published,sidebarPublication,staffProjection} from "./lib/ui-settings.server";
@@ -771,6 +772,7 @@ export default function App() {
       {sessionRole && sessionRole!=="admin" && sessionRole!=="super_admin" && <SessionLocationGuard />}
       {sessionRole && <StaffErpPageAudit />}
       {staffMark}
+      <NavigationIntentWarmup enabled={Boolean(sessionRole)&&!monitoring}/>
       <button type="button" aria-label={t("Close navigation menu")} className={"j-sidebar-backdrop" + (drawerLayout && drawerOpen ? " j-backdrop-open" : "")} onClick={() => {setDrawerOpen(false); sidebarTrigger.current?.focus();}} />
       <aside id="staff-sidebar" className={"j-sidebar" + (sidebarOpen ? " j-sidebar-open" : "")}>
         <SidebarSearch key={location.pathname+uiLanguage} bn={uiLanguage==="bn"}/>

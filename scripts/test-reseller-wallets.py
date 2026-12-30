@@ -95,6 +95,7 @@ def service_fixture(path):
     CREATE TABLE finance_accounts(id INTEGER PRIMARY KEY,account_name,branch_id,pop_id,status);
     CREATE TABLE finance_ledger_entries(id INTEGER PRIMARY KEY,account_id,direction,amount,currency,entry_type,reference_type,reference_id,description,created_by,created_at,branch_id,pop_id);
     CREATE TABLE enterprise_staff_scopes(staff_id INTEGER);
+    CREATE TABLE staff_direct_pop_scopes(staff_id INTEGER,pop_id INTEGER);
     CREATE TABLE customers(id INTEGER PRIMARY KEY,status,billing_status,client_type,monthly_bill,is_vip,expire_date,connection_date,package_id,mikrotik_router_id,archived_at);
     CREATE TABLE packages(id INTEGER PRIMARY KEY,duration_days,is_active,mikrotik_router_id);
     CREATE TABLE erp_mikrotik_routers(id INTEGER PRIMARY KEY,branch_id,pop_id,is_active);
@@ -106,13 +107,13 @@ def service_fixture(path):
     CREATE TABLE wallet_service_permissions(tenant_id,scope,minus_create,minus_renew);
     CREATE TABLE invoice_tariff_settlements(invoice_id);
     CREATE TABLE invoices(id PRIMARY KEY,customer_id);
-    CREATE TABLE package_tariff_rates(package_id,scope,buy_minor,use_global,PRIMARY KEY(package_id,scope));
+    CREATE TABLE package_tariff_rates(package_id,scope,buy_minor,sell_minor,use_global,PRIMARY KEY(package_id,scope));
     INSERT INTO staff VALUES(10,1,'admin');
     INSERT INTO packages VALUES(1,30,1,11),(2,30,1,22),(3,30,1,11);
     INSERT INTO pops VALUES(1,1,'active',NULL),(2,2,'active',NULL);
     INSERT INTO bw_resellers VALUES(5,'active');
     INSERT INTO erp_mikrotik_routers VALUES(11,1,1,1),(22,2,2,1);
-    INSERT INTO package_tariff_rates VALUES(1,'global',500,0),(1,'pop:1',300,0),(2,'global',600,0),(1,'branch:1',400,0);
+    INSERT INTO package_tariff_rates VALUES(1,'global',500,1000,0),(1,'pop:1',300,1001,0),(2,'global',600,1200,0),(1,'branch:1',400,1000,0);
     """)
     for file in ['2026-11-30-reseller-wallets.sql','2026-12-01-wallet-credit-returns.sql','2026-12-29-wallet-service-debits-review.sql']:
         connection.executescript(Path('migrations',file).read_text())
@@ -143,10 +144,10 @@ with TemporaryDirectory() as temp:
     svc=service_fixture(path)
     service_activate(svc,1)
     assert balance(svc)==1000, 'OFF must not post'
-    reject(svc,"INSERT INTO wallet_service_debit_policy VALUES(1,'wrong-tenant',1,1,10)")
+    reject(svc,"INSERT INTO wallet_service_debit_policy(wallet_id,tenant_id,enabled,revision,updated_by) VALUES(1,'wrong-tenant',1,1,10)")
     svc.execute("INSERT INTO staff VALUES(12,1,'staff')")
-    reject(svc,"INSERT INTO wallet_service_debit_policy VALUES(1,'tenant-a',1,1,12)")
-    svc.execute("INSERT INTO wallet_service_debit_policy VALUES(1,'tenant-a',1,1,10)")
+    reject(svc,"INSERT INTO wallet_service_debit_policy(wallet_id,tenant_id,enabled,revision,updated_by) VALUES(1,'tenant-a',1,1,12)")
+    svc.execute("INSERT INTO wallet_service_debit_policy(wallet_id,tenant_id,enabled,revision,updated_by) VALUES(1,'tenant-a',1,1,10)")
     service_activate(svc,2,state='active',billing='pending')
     assert balance(svc)==1000
     svc.execute("UPDATE customers SET billing_status='active' WHERE id=2")
@@ -199,7 +200,7 @@ with TemporaryDirectory() as temp:
     assert svc.execute("SELECT count(*) FROM customers WHERE id IN(4,5)").fetchone()==(1,)
     reject(svc,"UPDATE customers SET status='active',billing_status='active',is_vip=0 WHERE id=3")
     # Credit limit and expiry use the existing ledger triggers, not a second balance.
-    svc.execute("INSERT INTO wallet_service_debit_policy VALUES(2,'tenant-a',1,1,10)")
+    svc.execute("INSERT INTO wallet_service_debit_policy(wallet_id,tenant_id,enabled,revision,updated_by) VALUES(2,'tenant-a',1,1,10)")
     svc.execute("INSERT INTO wallet_service_permissions VALUES('tenant-a','pop:2',0,1)")
     try:service_activate(svc,6,2)
     except sqlite3.IntegrityError:pass
@@ -213,7 +214,7 @@ with TemporaryDirectory() as temp:
     except sqlite3.IntegrityError:pass
     else:raise AssertionError("expired credit bypass")
     # Explicit reseller identity takes priority rather than charging both owners.
-    svc.execute("INSERT INTO wallet_service_debit_policy VALUES(3,'tenant-a',1,1,10)")
+    svc.execute("INSERT INTO wallet_service_debit_policy(wallet_id,tenant_id,enabled,revision,updated_by) VALUES(3,'tenant-a',1,1,10)")
     service_activate(svc,8,state='active',billing='pending')
     svc.execute("INSERT INTO expired_portal_reseller_customers VALUES('tenant-a',8,5)")
     svc.execute("UPDATE customers SET billing_status='active' WHERE id=8")
@@ -235,3 +236,40 @@ with TemporaryDirectory() as temp:
     svc.close()
 
 print("PASS service debit OFF, pending/activation, tariff precedence, renewal replay/rollback, parallel credit race, ownership, credit expiry, immutable ledger and provider conflict")
+
+with TemporaryDirectory() as temp:
+    svc=service_fixture(Path(temp,'price.db'))
+    svc.execute("INSERT INTO staff VALUES(11,1,'admin')")
+    svc.execute("INSERT INTO staff_direct_pop_scopes VALUES(11,1)")
+    reject(svc,"INSERT INTO wallet_service_debit_policy(wallet_id,tenant_id,enabled,revision,updated_by) VALUES(1,'tenant-a',1,1,11)")
+    svc.execute("INSERT INTO wallet_service_debit_policy(wallet_id,tenant_id,enabled,updated_by,buy_mode,buy_value) VALUES(1,'tenant-a',1,10,'percent',5000)")
+    service_activate(svc,101)
+    assert balance(svc)==499, '50% of 1001 sell rounds 501 paisa'
+    row=svc.execute("SELECT buy_mode,buy_value,sell_minor,charged_minor FROM wallet_service_debit_evidence WHERE customer_id=101").fetchone()
+    assert row==('percent',5000,1001,501)
+    svc.execute("UPDATE wallet_service_debit_policy SET buy_mode='fixed',buy_value=250,revision=revision+1 WHERE wallet_id=1")
+    service_activate(svc,102)
+    assert balance(svc)==249
+    assert svc.execute("SELECT charged_minor FROM wallet_service_debit_evidence WHERE customer_id=101").fetchone()==(501,)
+    assert svc.execute("SELECT buy_mode,buy_value,sell_minor,charged_minor FROM wallet_service_debit_evidence WHERE customer_id=102").fetchone()==('fixed',250,1001,250)
+    reject(svc,"UPDATE wallet_service_debit_evidence SET charged_minor=1")
+    reject(svc,"DELETE FROM reseller_wallet_entries WHERE ref='operator:opening'")
+    # A transferred customer cannot charge another wallet for the same entitlement.
+    svc.execute("INSERT INTO wallet_service_debit_policy(wallet_id,tenant_id,enabled,updated_by) VALUES(3,'tenant-a',1,10)")
+    svc.execute("INSERT INTO expired_portal_reseller_customers VALUES('tenant-a',101,5)")
+    svc.execute("UPDATE customers SET status='inactive' WHERE id=101")
+    reject(svc,"UPDATE customers SET status='active' WHERE id=101")
+    assert balance(svc,3)==500
+    assert svc.execute("SELECT count(*) FROM wallet_service_debit_evidence WHERE customer_id=101").fetchone()==(1,)
+    # New fixed terms above the actual package sell rate abort, no debit/customer created.
+    svc.execute("UPDATE wallet_service_debit_policy SET buy_value=1100,revision=revision+1 WHERE wallet_id=1")
+    try: service_activate(svc,103)
+    except sqlite3.IntegrityError: pass
+    else: raise AssertionError('buy exceeds sell')
+    assert svc.execute("SELECT count(*) FROM customers WHERE id=103").fetchone()==(0,)
+    assert balance(svc)==249
+    svc.execute("UPDATE wallet_service_debit_policy SET enabled=0,revision=revision+1 WHERE wallet_id=1")
+    service_activate(svc,104)
+    assert balance(svc)==249
+    svc.close()
+print("PASS fixed/percent integer paisa rounding, price snapshots, immutable ledger, direct-scope denial, cross-wallet replay and OFF")

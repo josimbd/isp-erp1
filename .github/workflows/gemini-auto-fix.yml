@@ -1,3 +1,4 @@
+# HOLD in the new hosted-QA repository: this legacy job needs separate owner-controlled qualification or publication.
 name: Private Constitution Verification
 on:
   workflow_dispatch:
@@ -11,7 +12,7 @@ permissions:
   contents: read
 jobs:
   verify:
-    if: github.actor == github.repository_owner && github.ref == 'refs/heads/main'
+    if: github.repository != 'josimbd/isp-erp1' && (github.actor == github.repository_owner && github.ref == 'refs/heads/main')
     runs-on: [self-hosted, Linux, ARM64, oracle-dnsb-log]
     timeout-minutes: 10
     steps:

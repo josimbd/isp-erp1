@@ -608,6 +608,68 @@ def command(line, timeout=90):
     return result
 
 
+def overlap_run_count(command, agent_name, timeout):
+    state = command(f':put ("fixture-runs=" . [/system script get [find where name="{agent_name}"] run-count])', timeout=timeout)
+    counts = re.findall(r"(?m)^fixture-runs=(\d+)\s*$", state)
+    assert len(counts) == 1, "Missing or ambiguous evaluated native script run count"
+    return int(counts[0])
+
+
+def overlap_dispatch(command, agent_name, timeout):
+    state = command(f':put ("fixture-job=" . [:execute {{ /system script run {agent_name} }}])', timeout=timeout)
+    jobs = re.findall(r"(?m)^fixture-job=(\*[0-9A-Fa-f]+)\s*$", state)
+    assert len(jobs) == 1, "Missing or ambiguous evaluated native job identity"
+    return jobs[0]
+
+
+def overlap_job_active(command, job, timeout):
+    assert re.fullmatch(r"\*[0-9A-Fa-f]+", job), "Invalid native job identity"
+    # Use a read-only job-list query, independent of the script's display name.
+    state = command(f':put ("fixture-job-active=" . [:len [/system script job find where .id={job}]])', timeout=timeout)
+    matches = re.findall(r"(?m)^fixture-job-active=([01])\s*$", state)
+    assert len(matches) == 1, "Missing or ambiguous evaluated native job state"
+    return matches[0] == "1"
+
+
+def verify_overlap_competitor(command, fixture, agent_name, first_job, prior_polls,
+                              clock=time.monotonic, pause=time.sleep):
+    # The existing serial helper requires a unique evaluated nonce followed by
+    # its prompt. A RouterOS script :return may bypass a following caller
+    # statement, so dispatch the competitor in its own identified background job.
+    # Neither dispatch nor a bare prompt proves the competitor has executed.
+    deadline = clock() + 10
+
+    def remaining():
+        budget = deadline - clock()
+        assert budget > 0, "Competing native invocation exceeded its 10-second limit"
+        return budget
+
+    with fixture.lock:
+        assert fixture.poll_calls == prior_polls + 1, "First invocation must be the only held HTTP request"
+    assert overlap_job_active(command, first_job, remaining()), "Held native job identity must be observable"
+    before = overlap_run_count(command, agent_name, remaining())
+    job = overlap_dispatch(command, agent_name, remaining())
+    assert job != first_job, "Competing invocation must have a distinct native job identity"
+    while True:
+        active = overlap_job_active(command, job, remaining())
+        count = overlap_run_count(command, agent_name, remaining())
+        with fixture.lock:
+            assert fixture.poll_calls == prior_polls + 1, "Overlapping invocation must return without a second HTTP request"
+        assert count in (before, before + 1), "Overlapping invocation must increment the script run count exactly once"
+        if not active:
+            assert count == before + 1, "Competing script job vanished without an observed invocation"
+            assert overlap_job_active(command, first_job, remaining()), "First native job must remain held until the competitor completes"
+            remaining()
+            return job
+        pause(min(0.05, remaining()))
+
+
+def verify_overlap_protocol(fixture, prior_polls):
+    with fixture.lock:
+        assert not fixture.errors, fixture.errors
+        assert fixture.poll_calls == prior_polls + 1, "Overlapping invocation sent a second HTTP request after release"
+
+
 def require_output(line, expected, timeout=90):
     result = command(line, timeout=timeout)
     if expected not in result:
@@ -971,7 +1033,7 @@ try:
         canonical_fixture.hold_next_poll = True
     checkpoint("overlap-first-poll", "started")
     try:
-        command(f':execute {{ /system script run {agent_name} }}')
+        first_job = overlap_dispatch(command, agent_name, 90)
         # The enlarged native fixture now scans 5,001 real secrets before its
         # poll. Use the same 360-second budget as its bulk invocation above;
         # readiness does not extend the competing invocation's 10-second limit.
@@ -979,9 +1041,7 @@ try:
         # Track any competitor failure immediately, without audit I/O
         # consuming the fixture's unchanged 20-second held-request window.
         active_checkpoint = "overlap-competitor"
-        command(f"/system script run {agent_name}", timeout=10)
-        with canonical_fixture.lock:
-            assert canonical_fixture.poll_calls == prior_polls + 1, "Overlapping invocation must return without a second HTTP request"
+        competitor_job = verify_overlap_competitor(command, canonical_fixture, agent_name, first_job, prior_polls)
     finally:
         canonical_fixture.poll_release.set()
         if active_checkpoint == "overlap-competitor":
@@ -990,15 +1050,16 @@ try:
     checkpoint("overlap-job-cleanup", "started")
     for _ in range(40):
         state = command(f':put ("fixture-agent-jobs=" . [:len [/system script job find where script="{agent_name}"]])')
-        if "fixture-agent-jobs=0" in state:
+        first_active = overlap_job_active(command, first_job, 90)
+        competitor_active = overlap_job_active(command, competitor_job, 90)
+        if "fixture-agent-jobs=0" in state and not first_active and not competitor_active:
             break
         time.sleep(0.25)
     else:
         raise AssertionError("Owned canonical fixture job did not finish")
     checkpoint("overlap-job-cleanup", "passed")
     checkpoint("overlap-protocol-check", "started")
-    with canonical_fixture.lock:
-        assert not canonical_fixture.errors, canonical_fixture.errors
+    verify_overlap_protocol(canonical_fixture, prior_polls)
     checkpoint("overlap-protocol-check", "passed")
     checkpoint("canonical-overlap", "passed")
     checkpoint("canonical-monitor-graph", "started")

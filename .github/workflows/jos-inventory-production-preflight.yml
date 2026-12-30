@@ -1,3 +1,4 @@
+# HOLD in the new hosted-QA repository: this legacy job needs separate owner-controlled qualification or publication.
 # Cost control: owner-managed runners only; no hosted fallback (AI_RULES.md).
 name: JOS Inventory Production D1 Read-only Preflight
 on:
@@ -11,6 +12,7 @@ concurrency:
 
 jobs:
   preflight:
+    if: github.repository != 'josimbd/isp-erp1'
     runs-on: [self-hosted, Linux, ARM64, oracle-dnsb-log]
     defaults:
       run:

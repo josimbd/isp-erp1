@@ -181,6 +181,7 @@ await assert.rejects(call(),error=>error instanceof Response&&error.status===302
 principal=actor(100,'staff',[]);
 await assert.rejects(call(),error=>error instanceof Response&&error.status===403);
 assert.equal(queries.length,0,'Deny before any customer read');
+principal=actor(100);assert.equal((await call()).pageSize,50);assert.equal((await call("?limit=100")).pageSize,100);assert.equal((await call("?limit=invalid")).pageSize,50);
 sqlite.exec("UPDATE customers SET customer_photo_key='customers/fixture/test-private-key' WHERE id=1; UPDATE customers SET customer_photo_key='invalid-test-private-key' WHERE id=2");
 principal=actor(100,'staff',['customers.list']);const listOnlyPhoto=await call();assert.ok(listOnlyPhoto.clients.every(row=>!row.has_profile_photo));assert.ok(!JSON.stringify(listOnlyPhoto).includes('test-private-key'));
 for(const [staff,expected] of [[100,[3,1]],[101,[4,3,1]],[200,[2]],[900,[]]]){
@@ -618,8 +619,9 @@ clockOffset=0;
 
 // Full 100-row page plus authorized OLT mapping stays below D1 bind limits.
 for(let id=100;id<205;id++)customer(id);
-principal=actor(1,'admin',['*']);data=await call();assert.equal(data.clients.length,100);assert.equal(data.totalPages,2);
-assert.equal((await call('?page=2')).clients.length,data.stats.total-100);
+principal=actor(1,'admin',['*']);const defaultPage=await call();assert.equal(defaultPage.clients.length,50);assert.equal(defaultPage.pageSize,50);assert.equal(defaultPage.totalPages,Math.ceil(defaultPage.stats.total/50));
+data=await call("?limit=100");assert.equal(data.clients.length,100);assert.equal(data.totalPages,2);
+assert.equal((await call("?limit=100&page=2")).clients.length,data.stats.total-100);
 assert.ok(queries.every(query=>query.args.length<=100));
 // The click-open summary branch must deny before any broad NMS query and return
 // only the one customer's uniquely verified ONU plus same-session measurements.
@@ -677,7 +679,7 @@ queries=[];
 // The fixture above inserted 105 more scoped customers; the target ONU's
 // customer is no longer on page one. Exercise the full page separately,
 // then explicitly search the known fixture identity to verify its mapping.
-const fullCompact=await call('?view=network');
+const fullCompact=await call('?view=network&limit=100');
 assert.equal(fullCompact.clients.length,100);
 assert.equal(fullCompact.compactOpticalAvailable,true);
 assert.ok(queries.every(query=>query.args.length<=100));

@@ -1,3 +1,4 @@
+# HOLD in the new hosted-QA repository: this legacy job needs separate owner-controlled qualification or publication.
 # Cost control: owner-managed runners only; no hosted fallback (AI_RULES.md).
 # Safe production recheck after POP validation fixes; D1 migrations remain opt-in.
 name: Build and deploy ISP ERP
@@ -8,6 +9,10 @@ name: Build and deploy ISP ERP
 on:
   workflow_dispatch:
     inputs:
+      stable_checkpoint_tag:
+        description: Verified dated tag of the currently live source
+        type: string
+        required: true
       apply_db_migrations:
         description: 'Apply general D1 migrations (explicit approval required)'
         type: boolean
@@ -44,7 +49,7 @@ concurrency:
 jobs:
   deploy:
     # Do not execute fork PR code on a persistent self-hosted machine.
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    if: github.repository != 'josimbd/isp-erp1' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: [self-hosted, Linux, ARM64, oracle-dnsb-log]
     defaults:
       run:
@@ -52,6 +57,15 @@ jobs:
     steps:
       - name: Checkout source
         uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify prior live release checkpoint
+        env:
+          CHECKPOINT_TAG: ${{ inputs.stable_checkpoint_tag }}
+          ERP_RELEASE_HEALTH_URL: ${{ vars.ERP_RELEASE_HEALTH_URL }}
+        run: python3 .github/scripts/release-checkpoint.py verify --candidate "$GITHUB_SHA" --tag "$CHECKPOINT_TAG"
 
       - name: Set up Node.js
         uses: actions/setup-node@v4

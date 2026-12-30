@@ -22,8 +22,8 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
   const page = Math.max(1, Math.floor(Number(url.searchParams.get("page")) || 1));
   const limitRaw=url.searchParams.get("limit")||"";
   const showAll=limitRaw.toLowerCase()==="all";
-  const requestedLimit=Number(limitRaw)||100;
-  const selectedLimit=PAGE_SIZES.includes(requestedLimit)?requestedLimit:100;
+  const requestedLimit=Number(limitRaw)||50;
+  const selectedLimit=PAGE_SIZES.includes(requestedLimit)?requestedLimit:50;
   const status = ["unpaid","partial","paid","overdue","cancelled"].includes(url.searchParams.get("status") || "") ? url.searchParams.get("status")! : "";
   const q = (url.searchParams.get("q") || "").trim().slice(0,100);
   const customerId = Number(url.searchParams.get("customer") || url.searchParams.get("customer_id") || 0);

@@ -291,7 +291,7 @@
     "migrations/2026-12-28-commercial-lifecycle-review.sql": "d2e81591ad55cd7d0c5c752020e4907b5f3702f96ba057cf96503736c730e9ca",
     "migrations/2026-12-28-btrc-upstream-vat.sql": "b085a6e555f8a5104d461b9cbbdacc4f2c77a437db07ee5ed3a2e3f85cb6aa1f",
     "migrations/2026-12-29-vat-preset-review.sql": "ea07a4160b6d61bf2a7fbed93f054f5bbe11ba272cd427dcba30e39bc38e30d7",
-    "migrations/2026-12-29-wallet-service-debits-review.sql": "5d24082cfe6aedef9c2f901bd6fea10de49a44cc138040487e03e555b2b5e13b"
+    "migrations/2026-12-29-wallet-service-debits-review.sql": "75b1a24ae7e235ce445f8f722ec04fc1763047172fe7c1170deb62972a0c97be"
   },
   "edges": [
     "app/lib/auto-suspend.ts -> app/lib/sms.ts",
@@ -339,6 +339,7 @@
     "app/lib/payments-suite-proxy.server.ts -> app/lib/auth.server.ts",
     "app/lib/payments-suite-webhook.server.ts -> app/lib/auth.server.ts",
     "app/lib/pppoe-agent.server.ts -> app/lib/auth.server.ts",
+    "app/lib/quick-setup.server.ts -> app/lib/sms.ts",
     "app/lib/sms-vault.server.ts -> app/lib/payment-merchant-vault.server.ts",
     "app/lib/sms-vault.server.ts -> src/core/circuitBreaker.ts",
     "app/lib/support-delivery.server.ts -> app/lib/sms-vault.server.ts",
@@ -433,5 +434,5 @@
     "workers/app.ts runAutoSuspend 2",
     "workers/app.ts sendSms 5"
   ],
-  "tests": "f0ca18ba83486d865c8ca14d38fb65bf2b7354bccb08fc416739b90cd3b180c1"
+  "tests": "3c318b5d7ace02a38d18ff6ef3f380c41738e6c8f13c3d96f8ff5d47db94d2b9"
 }

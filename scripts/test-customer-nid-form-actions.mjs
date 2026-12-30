@@ -1232,6 +1232,7 @@ console.log('PASS combined VAT and lifecycle Add/Edit, first-invoice snapshots, 
     CREATE TABLE bw_resellers(id INTEGER PRIMARY KEY,status TEXT);
     CREATE TABLE mikrotik_managed_routers(router_id,tenant_id);
     CREATE TABLE wallet_service_permissions(tenant_id,scope,minus_create,minus_renew);
+    CREATE TABLE IF NOT EXISTS staff_direct_pop_scopes(staff_id INTEGER,pop_id INTEGER);
     CREATE TABLE finance_accounts(id INTEGER PRIMARY KEY,account_name TEXT,branch_id,pop_id,status);
     CREATE TABLE finance_ledger_entries(id INTEGER PRIMARY KEY,account_id,direction,amount,currency,entry_type,reference_type,reference_id,description,created_by,created_at,branch_id,pop_id);
     ALTER TABLE packages ADD COLUMN duration_days INTEGER DEFAULT 30;
@@ -1247,7 +1248,7 @@ console.log('PASS combined VAT and lifecycle Add/Edit, first-invoice snapshots, 
    INSERT INTO reseller_wallet_installation VALUES(1,'fixture');
    INSERT INTO reseller_wallets(id,tenant_id,scope,mode,rate_bps,credit_limit_minor,enabled) VALUES(1,'fixture','pop:100','prepaid',0,0,1);
    INSERT INTO staff(id,name,role,is_active) VALUES(300,'Wallet administrator','admin',1);
-   INSERT INTO wallet_service_debit_policy VALUES(1,'fixture',1,1,300);
+   INSERT INTO wallet_service_debit_policy(wallet_id,tenant_id,enabled,revision,updated_by) VALUES(1,'fixture',1,1,300);
   `);
   const original=row(state).expire_date;
   const next=sqlite.prepare("SELECT date(?,'+30 days') AS expire").get(original).expire;
@@ -1287,6 +1288,22 @@ console.log('PASS combined VAT and lifecycle Add/Edit, first-invoice snapshots, 
   const off=await walletRoute.loader(args(state,undefined,1,'GET'));
   assert.equal(off.autoDebitPolicies.length,0,'OFF policy is not projected to reseller staff');
   assert.equal(off.wallets.length,1,'Original wallet remains available');
+  principal=actor(300,['payments.settlement.settings'],'admin');
+  const price=(value)=>{const f=new FormData();for(const [k,v] of Object.entries({intent:'service-auto-debit',scope:'pop:100',enabled:'1',revision:'2',buy_mode:'percent',buy_value:value}))f.set(k,v);return f;};
+  assertFailure(await call(walletRoute.action,args(state,price('100.01'))),'Invalid percent is rejected');
+  assert.equal((await walletRoute.action(args(state,price('50')))).message,'Service debit setting saved');
+  principal=actor(100,['payments.branch_ledger.view']);
+  const priceView=await walletRoute.loader(args(state,undefined,1,'GET'));
+  assert.deepEqual({...priceView.autoDebitPolicies[0]},{wallet_id:1,enabled:1,revision:3,buy_mode:'percent',buy_value:5000});
+  assert.equal(priceView.entries.find(e=>e.ref.startsWith('service-cycle:')).price_charged,30000,'Historical debit remains immutable despite changed rate');
+  principal=actor(300,['payments.settlement.settings'],'admin');
+  state.env.PAYMENT_POLICY_MODE='central_managed';
+  const held=price('75');held.set('revision','3');
+  const deniedManaged=await walletRoute.action(args(state,held));
+  assert.match(deniedManaged.message,/central module grant synchronization/);
+  assert.equal(sqlite.prepare("SELECT buy_value FROM wallet_service_debit_policy WHERE wallet_id=1").get().buy_value,5000);
+
+
 
  }finally{sqlite.close();}
 }
