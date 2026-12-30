@@ -98,10 +98,10 @@ export async function staffGeoPolicyMode(env:AuthEnv,staffId:number):Promise<"di
  const policy=await retrySessionRead(()=>env.DB.prepare("SELECT mode FROM staff_geo_login_policies WHERE staff_id=?").bind(staffId).first<{mode:string}>());
  return policy?.mode==="block"?"block":policy?.mode==="disabled"?"disabled":"alert";
 }
-export async function createAdminSession(env:AuthEnv,staffId:number,rememberMe=false,geoEnforced=false,guard?:{passwordHash:string;passkeyRequired:boolean}):Promise<string>{
+export async function createAdminSession(env:AuthEnv,staffId:number,rememberMe=false,geoEnforced=false,guard?:{passwordHash:string;passkeyRequired:boolean},startedAt=Date.now()):Promise<string>{
  const token=bytesToHex(crypto.getRandomValues(new Uint8Array(32))),tenant=sessionStoreTenant(env);
  if(tenant!==null){
-  const now=Date.now(),digest=await digestHex(token),ttl=(rememberMe?REMEMBER_SESSION_TTL_SECONDS:SESSION_TTL_SECONDS)*1000;
+  const now=startedAt,digest=await digestHex(token),ttl=(rememberMe?REMEMBER_SESSION_TTL_SECONDS:SESSION_TTL_SECONDS)*1000;
   const args=[tenant,digest,staffId,now,now,now+ttl,geoEnforced?1:0,rememberMe?1:0];
   const statements=[guard?env.DB.prepare("INSERT INTO staff_auth_session_records(tenant_id,session_digest,staff_id,created_at_ms,last_activity_at_ms,expires_at_ms,geo_enforced,remember_me) SELECT ?,?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM staff s JOIN staff_auth a ON a.staff_id=s.id LEFT JOIN hrm_staff_account_controls c ON c.staff_id=s.id WHERE s.id=? AND s.is_active=1 AND COALESCE(c.login_enabled,1)=1 AND COALESCE(c.staff_passkey_required,0)=? AND a.password_hash=? AND COALESCE(c.revoked_after_ms,0)<?)").bind(...args,staffId,guard.passkeyRequired?1:0,guard.passwordHash,now):env.DB.prepare("INSERT INTO staff_auth_session_records(tenant_id,session_digest,staff_id,created_at_ms,last_activity_at_ms,expires_at_ms,geo_enforced,remember_me) VALUES(?,?,?,?,?,?,?,?)").bind(...args)];
   if(geoEnforced)statements.push(env.DB.prepare("INSERT INTO staff_geo_active_sessions(session_digest,staff_id,last_verified_ms) SELECT ?,?,? WHERE EXISTS(SELECT 1 FROM staff_auth_session_records WHERE tenant_id=? AND session_digest=?)").bind(digest,staffId,now,tenant,digest));
@@ -110,7 +110,7 @@ export async function createAdminSession(env:AuthEnv,staffId:number,rememberMe=f
   return token;
  }
  if(guard?.passkeyRequired)throw Error("Passkey session authority unavailable");
- await env.CACHE.put("auth:session:"+token,JSON.stringify({staffId,createdAt:Date.now(),geoEnforced,rememberMe}),{expirationTtl:rememberMe?REMEMBER_SESSION_TTL_SECONDS:SESSION_TTL_SECONDS});
+ await env.CACHE.put("auth:session:"+token,JSON.stringify({staffId,createdAt:startedAt,geoEnforced,rememberMe}),{expirationTtl:rememberMe?REMEMBER_SESSION_TTL_SECONDS:SESSION_TTL_SECONDS});
  if(geoEnforced){
   try{await env.DB.prepare("INSERT INTO staff_geo_active_sessions(session_digest,staff_id,last_verified_ms) VALUES(?,?,?)").bind(await digestHex(token),staffId,Date.now()).run();}
   catch(error){await env.CACHE.delete("auth:session:"+token);throw error;}
@@ -169,8 +169,22 @@ export async function currentStaffPermissions(db:D1Database,staffId:number,role:
  ]);
  const effective=new Set((assigned.results||[]).map(p=>p.permission_key));
  for(const rule of overrides.results||[]){if(Number(rule.allowed)===1)effective.add(rule.permission_key);else effective.delete(rule.permission_key);}
- return [...effective];
+ return [...effective].filter(key=>key.trim()!==""&&key!=="*");
 }
+type StaffIdentity={id:number;name:string;email:string;role:string};
+export async function interactiveStaff(env:AuthEnv,staff:StaffIdentity,scoped:boolean):Promise<StaffSession>{
+  const staffId=Number(staff.id);
+  // Scope takes precedence over legacy administrator wildcards. Recompute
+  // on session verification so moving a manager to a POP drops global rights.
+  const role=scoped?"scoped_admin":staff.role;
+  const current={staffId:Number(staff.id),name:staff.name,email:staff.email,role,permissions:await currentStaffPermissions(env.DB,staffId,role)};
+  if(env.PAYMENT_POLICY_MODE&&(env.PAYMENT_POLICY_MODE==="central_managed"||!current.permissions.includes("*"))){
+   const rights=await import("./cascade.server").then(m=>m.cascade(env,current));
+   current.permissions=await rights.interactivePermissions(current.permissions);
+  }
+  return current;
+}
+
 // Memoize only explicitly registered read-only requests, never cross-request
 // authorization. React Router receives a derived Request; the Worker binds
 // that request to the original scope before dispatch.
@@ -251,6 +265,13 @@ async function verifyStaffSession(env:AuthEnv,request:Request,touchActivity=fals
     return null;
    }
   }
+  stage="permissions";
+  const current=await interactiveStaff(env,staff,Boolean(scoped));
+  if(!current.permissions.length){
+   if(tenant!==null)await revokeD1StaffSession(env,tenant,token);
+   else await env.CACHE.delete(key);
+   return null;
+  }
   // Only the explicit activity heartbeat extends the idle TTL; background API traffic does not.
   stage="activity";
   if(touchActivity&&(!Number.isFinite(parsed.lastActivityAt)||Date.now()-Number(parsed.lastActivityAt)>=ACTIVITY_REFRESH_MS)){
@@ -263,15 +284,6 @@ async function verifyStaffSession(env:AuthEnv,request:Request,touchActivity=fals
      return current?.staffId===staffId?current:null;
     }
    }else await env.CACHE.put(key,JSON.stringify({...parsed,staffId,createdAt:parsed.createdAt||Date.now(),lastActivityAt:Date.now()}),{expirationTtl:parsed.rememberMe?REMEMBER_SESSION_TTL_SECONDS:SESSION_TTL_SECONDS});
-  }
-  stage="permissions";
-  // Scope takes precedence over legacy administrator wildcards. Recompute
-  // on session verification so moving a manager to a POP drops global rights.
-  const role=scoped?"scoped_admin":staff.role;
-  const current={staffId:Number(staff.id),name:staff.name,email:staff.email,role,permissions:await currentStaffPermissions(env.DB,staffId,role)};
-  if(env.PAYMENT_POLICY_MODE&&(env.PAYMENT_POLICY_MODE==="central_managed"||!current.permissions.includes("*"))){
-   const rights=await import("./cascade.server").then(m=>m.cascade(env,current));
-   current.permissions=await rights.interactivePermissions(current.permissions);
   }
   return current;
  }catch(error){console.error("staff_session_verify_failed",{stage,reason:sessionVerifyReason(error),ray:request.headers.get("CF-Ray")||undefined});if(options.throwOnError)throw error;return null;}

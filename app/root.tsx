@@ -237,6 +237,13 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
   for(const r of Object.values(resources)){
     if(r.path&&!rights.pathLevel(r.path))hiddenEnterpriseRoutes.add(r.path);
   }
+  // Apply the Worker policy to published links, dashboard actions and fallback menus.
+  for(const to of [...Object.values(destinations).map(d=>d.path),...Object.values(resources).map(r=>r.path)]){
+    if(!to)continue;
+    const permission=routePermission?.(to.split(/[?#]/)[0],"GET");
+    if(permission&&(!hasPermission(session,permission)||!rights.permission(permission)))hiddenEnterpriseRoutes.add(to);
+  }
+  if(!hasPermission(session,"customers.view")||!hasPermission(session,"customers.create"))hiddenEnterpriseRoutes.add("/customers/new");
   if(!isAdmin||!await tenantSettingsAdmin(env,session))hiddenEnterpriseRoutes.add("/staff-permissions");
   const centralMenu=await centralControls(env).catch(()=>null);
   const delegatedStudio=!platformOwner&&await settingsAreaAccess(env,session,"ui_studio",centralMenu);
@@ -566,13 +573,14 @@ export default function App() {
       item.id==="tickets"?showSupportShortcut:projected(item.to)&&(
       item.id==="routers"?granted("network.mikrotik.view"):
       item.id==="newClient"?granted("customers.create")&&granted("customers.view"):
-      item.id==="receive"&&granted("billing.view"))))
+      item.id==="receive"&&granted("billing.view")&&granted("payments.create")&&granted("payments.view"))))
       .map(item=>({id:item.id,to:item.to,label:item.id==="routers"?t("Router Online"):
         (item.id==="newClient"?"＋ ":"")+t(item.label)}));
   }else if(sessionRole&&dashboardHeaderReceipt&&dashboardHeaderReceipt.staffId===currentStaffId&&
       dashboardHeaderReceipt.permissions===JSON.stringify([...sessionPermissions].sort())){
     headerShortcuts=dashboardHeaderReceipt.pills.filter(item=>
       item.to!==clientMonitoringLink.to&&hardwareVisible(item.to)&&
+      (item.id!=="receive"||["billing.view","payments.create","payments.view"].every(p=>sessionPermissions.includes("*")||sessionPermissions.includes(p)))&&
       (item.id!=="tickets"||showSupportShortcut)&&
       (item.id!=="newClient"||sessionPermissions.some(p=>p==="*"||p==="customers.create")));
   }
@@ -616,6 +624,22 @@ export default function App() {
     document.addEventListener("keydown",escape);
     return () => { document.removeEventListener("pointerdown",dismiss); document.removeEventListener("keydown",escape); };
   },[preferencesOpen]);
+  useEffect(()=>{
+    if(!sessionRole)return;
+    const previous=window.fetch;
+    let active=true;
+    const checked:typeof window.fetch=async(input,init)=>{
+      const response=await previous.call(window,input,init);
+      if(active&&response.status===401&&response.headers.get("X-Jupiter-Staff-Session")==="expired"&&
+         response.url&&new URL(response.url).origin===window.location.origin){
+        active=false;
+        window.location.replace("/login?reason=expired");
+      }
+      return response;
+    };
+    window.fetch=checked;
+    return ()=>{active=false;if(window.fetch===checked)window.fetch=previous;};
+  },[sessionRole]);
   // No inactivity logout; server revocation and location verification remain enforced.
   useEffect(() => {
     const client=location.pathname==="/client"||["/client/usage","/client/jos-ai"].includes(location.pathname);

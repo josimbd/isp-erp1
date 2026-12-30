@@ -1,7 +1,7 @@
 import * as Location from 'expo-location';
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { AppState, Platform } from 'react-native';
-import { apiRequest, clearMobileSession, saveMobileSession, storedActorKind, type ActorKind, type MobileIdentity } from '@/lib/api';
+import { onStaffSessionExpired, apiRequest, clearMobileSession, saveMobileSession, storedActorKind, type ActorKind, type MobileIdentity } from '@/lib/api';
 
 type LoginInput = { identifier: string; password: string; recoveryCode?: string };
 type AuthValue = { identity: MobileIdentity | null; loading: boolean; error: string; login(input: LoginInput): Promise<void>; logout(): Promise<void> };
@@ -41,6 +41,9 @@ export function AuthProvider({ children }: React.PropsWithChildren) {
     }
     finally { setLoading(false); }
   }, []);
+  useEffect(()=>onStaffSessionExpired(()=>{
+    setIdentity(current=>current?.kind==='staff'?null:current);
+  }),[]);
   useEffect(() => { const timer=setTimeout(()=>void restore(),0); return ()=>clearTimeout(timer); }, [restore]);
   useEffect(() => {
     if (!identity) return;
@@ -55,6 +58,7 @@ export function AuthProvider({ children }: React.PropsWithChildren) {
       setIdentity(null);
     };
     const rejectExpiredSession = async (response: Response) => {
+      if(response.status===401&&response.headers.get('X-Jupiter-Staff-Session')==='expired')return true;
       if (response.status !== 401 && response.status !== 403) return false;
       const body = await asJson(response);
       if(body.should_logout!==true)return false;

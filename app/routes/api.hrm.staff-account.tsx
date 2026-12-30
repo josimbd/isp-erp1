@@ -53,7 +53,7 @@ export async function action({request,context}:ActionFunctionArgs){
   if(used)return reply({success:false,error:"Login ID is already taken"},409);
   try{
    await env.DB.batch([
-    env.DB.prepare("INSERT INTO hrm_staff_account_controls(staff_id,login_id,revoked_after_ms,changed_by) VALUES(?,?,?,?) ON CONFLICT(staff_id) DO UPDATE SET login_id=excluded.login_id,revoked_after_ms=excluded.revoked_after_ms,changed_by=excluded.changed_by,changed_at=datetime('now')").bind(id,loginId,now,s.staffId),
+    env.DB.prepare("INSERT INTO hrm_staff_account_controls(staff_id,login_id,revoked_after_ms,changed_by) VALUES(?,?,?,?) ON CONFLICT(staff_id) DO UPDATE SET login_id=excluded.login_id,revoked_after_ms=MAX(COALESCE(hrm_staff_account_controls.revoked_after_ms,0),excluded.revoked_after_ms),changed_by=excluded.changed_by,changed_at=datetime('now')").bind(id,loginId,now,s.staffId),
     env.DB.prepare("INSERT INTO erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,before_json,after_json) VALUES(?,'hrm.staff.login_id.change','security','staff',?,?,?)").bind(s.staffId,String(id),JSON.stringify({login_id:target.login_id}),JSON.stringify({login_id:loginId,existing_sessions_revoked:true}))
    ]);
    return reply({success:true,message:"Unique staff Login ID updated; prior sessions revoked. Existing email and internal Staff ID unchanged.",login_id:loginId});
@@ -61,7 +61,7 @@ export async function action({request,context}:ActionFunctionArgs){
  }
  if(op==="clear_login_id"){
   await env.DB.batch([
-   env.DB.prepare("INSERT INTO hrm_staff_account_controls(staff_id,login_id,revoked_after_ms,changed_by) VALUES(?,NULL,?,?) ON CONFLICT(staff_id) DO UPDATE SET login_id=NULL,revoked_after_ms=excluded.revoked_after_ms,changed_by=excluded.changed_by,changed_at=datetime('now')").bind(id,now,s.staffId),
+   env.DB.prepare("INSERT INTO hrm_staff_account_controls(staff_id,login_id,revoked_after_ms,changed_by) VALUES(?,NULL,?,?) ON CONFLICT(staff_id) DO UPDATE SET login_id=NULL,revoked_after_ms=MAX(COALESCE(hrm_staff_account_controls.revoked_after_ms,0),excluded.revoked_after_ms),changed_by=excluded.changed_by,changed_at=datetime('now')").bind(id,now,s.staffId),
    env.DB.prepare("INSERT INTO erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,before_json,after_json) VALUES(?,'hrm.staff.login_id.clear','security','staff',?,?,?)").bind(s.staffId,String(id),JSON.stringify({login_id:target.login_id}),JSON.stringify({login_id:null,existing_sessions_revoked:true}))
   ]);
   return reply({success:true,message:"Login alias cleared. Existing email remains the sign-in identifier."});
@@ -71,7 +71,7 @@ export async function action({request,context}:ActionFunctionArgs){
   try{
    await env.DB.batch([
     env.DB.prepare("INSERT INTO staff_auth(staff_id,password_hash,password_salt,iterations) VALUES(?,?,?,?) ON CONFLICT(staff_id) DO UPDATE SET password_hash=excluded.password_hash,password_salt=excluded.password_salt,iterations=excluded.iterations").bind(id,hashed.passwordHash,hashed.passwordSalt,hashed.iterations),
-    env.DB.prepare("INSERT INTO hrm_staff_account_controls(staff_id,revoked_after_ms,password_created_at,changed_by) VALUES(?, ?, datetime('now'), ?) ON CONFLICT(staff_id) DO UPDATE SET revoked_after_ms=excluded.revoked_after_ms,password_created_at=datetime('now'),changed_by=excluded.changed_by,changed_at=datetime('now')").bind(id,now,s.staffId),
+    env.DB.prepare("INSERT INTO hrm_staff_account_controls(staff_id,revoked_after_ms,password_created_at,changed_by) VALUES(?, ?, datetime('now'), ?) ON CONFLICT(staff_id) DO UPDATE SET revoked_after_ms=MAX(COALESCE(hrm_staff_account_controls.revoked_after_ms,0),excluded.revoked_after_ms),password_created_at=datetime('now'),changed_by=excluded.changed_by,changed_at=datetime('now')").bind(id,now,s.staffId),
     env.DB.prepare("INSERT INTO erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,after_json) VALUES(?,'hrm.staff.password.reset','security','staff',?,?)").bind(s.staffId,String(id),JSON.stringify({credential_rotated:true,existing_sessions_revoked:true}))
    ]);
    return reply({success:true,one_time_password:password,message:"A fresh strong password was issued. Copy and deliver securely now; it cannot be displayed again. All earlier sessions are revoked."});
@@ -82,13 +82,13 @@ export async function action({request,context}:ActionFunctionArgs){
   if(input.enabled&&target.is_active!==1)return reply({success:false,error:"Employee is not active. Restore approved employment first; login enable cannot override HR lifecycle."},409);
   if(input.enabled&&!target.has_password)return reply({success:false,error:"Generate a unique password before enabling login"},409);
   await env.DB.batch([
-   env.DB.prepare("INSERT INTO hrm_staff_account_controls(staff_id,login_enabled,revoked_after_ms,changed_by) VALUES(?,?,?,?) ON CONFLICT(staff_id) DO UPDATE SET login_enabled=excluded.login_enabled,revoked_after_ms=excluded.revoked_after_ms,changed_by=excluded.changed_by,changed_at=datetime('now')").bind(id,input.enabled?1:0,now,s.staffId),
+   env.DB.prepare("INSERT INTO hrm_staff_account_controls(staff_id,login_enabled,revoked_after_ms,changed_by) VALUES(?,?,?,?) ON CONFLICT(staff_id) DO UPDATE SET login_enabled=excluded.login_enabled,revoked_after_ms=MAX(COALESCE(hrm_staff_account_controls.revoked_after_ms,0),excluded.revoked_after_ms),changed_by=excluded.changed_by,changed_at=datetime('now')").bind(id,input.enabled?1:0,now,s.staffId),
    env.DB.prepare("INSERT INTO erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,before_json,after_json) VALUES(?,'hrm.staff.login.toggle','security','staff',?,?,?)").bind(s.staffId,String(id),JSON.stringify({login_enabled:target.login_enabled}),JSON.stringify({login_enabled:input.enabled,existing_sessions_revoked:true}))
   ]);
   return reply({success:true,message:input.enabled?"Login enabled. Staff may sign in if employment remains active.":"Login disabled; all existing sessions revoked."});
  }
  await env.DB.batch([
-  env.DB.prepare("INSERT INTO hrm_staff_account_controls(staff_id,revoked_after_ms,changed_by) VALUES(?,?,?) ON CONFLICT(staff_id) DO UPDATE SET revoked_after_ms=excluded.revoked_after_ms,changed_by=excluded.changed_by,changed_at=datetime('now')").bind(id,now,s.staffId),
+  env.DB.prepare("INSERT INTO hrm_staff_account_controls(staff_id,revoked_after_ms,changed_by) VALUES(?,?,?) ON CONFLICT(staff_id) DO UPDATE SET revoked_after_ms=MAX(COALESCE(hrm_staff_account_controls.revoked_after_ms,0),excluded.revoked_after_ms),changed_by=excluded.changed_by,changed_at=datetime('now')").bind(id,now,s.staffId),
   env.DB.prepare("INSERT INTO erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,after_json) VALUES(?,'hrm.staff.sessions.revoke','security','staff',?,?)").bind(s.staffId,String(id),JSON.stringify({existing_sessions_revoked:true}))
  ]);
  return reply({success:true,message:"All existing staff login sessions revoked; active account may sign in again."});

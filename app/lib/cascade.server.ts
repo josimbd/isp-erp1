@@ -1,3 +1,4 @@
+import {revokePolicyAccess} from "./staff-revocation.server";
 import {resources,allowedLevel,resourceOf,forbidden,actionLevel} from "./access-levels";
 import actions from "../config/access-actions.json";
 import catalog from "../config/access-capabilities.json";
@@ -189,7 +190,10 @@ export async function cascade(env:AuthEnv,actor:StaffSession){
     db.prepare(`INSERT INTO settings(key,value) SELECT ?,? WHERE (SELECT value FROM settings WHERE key=?) IS ?
        ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=datetime('now')`).bind(store,JSON.stringify(policy),store,raw),
     db.prepare("INSERT INTO erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,after_json) SELECT ?,'access.change','security','permission',?,? WHERE changes()=1")
-      .bind(me.id,id,JSON.stringify({tenant,tier,role:me.role,...details}))]);
+      .bind(me.id,id,JSON.stringify({tenant,tier,role:me.role,...details})),
+    ...(details.on===false||details.operation==="restore-access"||typeof details.level==="number"&&details.level<3
+      ?[revokePolicyAccess(db,me.id,id)]:[])
+   ]);
    if(write.meta.changes!==1)throw new Response("Permissions changed. Refresh.",{status:409});
  }
  async function auditAction(key:string,fileType?:string){
