@@ -573,16 +573,19 @@ export default function App() {
       item.id==="tickets"?showSupportShortcut:projected(item.to)&&(
       item.id==="routers"?granted("network.mikrotik.view"):
       item.id==="newClient"?granted("customers.create")&&granted("customers.view"):
-      item.id==="receive"&&granted("billing.view")&&granted("payments.create")&&granted("payments.view"))))
+      item.id==="receive"&&granted("billing.view"))))
       .map(item=>({id:item.id,to:item.to,label:item.id==="routers"?t("Router Online"):
         (item.id==="newClient"?"＋ ":"")+t(item.label)}));
   }else if(sessionRole&&dashboardHeaderReceipt&&dashboardHeaderReceipt.staffId===currentStaffId&&
       dashboardHeaderReceipt.permissions===JSON.stringify([...sessionPermissions].sort())){
     headerShortcuts=dashboardHeaderReceipt.pills.filter(item=>
       item.to!==clientMonitoringLink.to&&hardwareVisible(item.to)&&
-      (item.id!=="receive"||["billing.view","payments.create","payments.view"].every(p=>sessionPermissions.includes("*")||sessionPermissions.includes(p)))&&
       (item.id!=="tickets"||showSupportShortcut)&&
       (item.id!=="newClient"||sessionPermissions.some(p=>p==="*"||p==="customers.create")));
+  }
+  // Apply the same collection policy to dashboard receipts and other pages.
+  if(!["billing.view","payments.create","payments.view"].every(key=>sessionPermissions.includes("*")||sessionPermissions.includes(key))){
+    headerShortcuts=headerShortcuts.filter(item=>item.id!=="receive");
   }
   // Reuse scoped loader badges; no additional polling or notification payloads.
   const [tickerPaused,setTickerPaused]=useState(false);
