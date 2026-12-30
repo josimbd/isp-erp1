@@ -26,7 +26,7 @@ export async function action(args: ActionFunctionArgs) {
     return Response.json({kind:"staff",success:true},{headers:response.headers});
   }
   const [staff, client] = await Promise.all([
-    env.DB.prepare("SELECT s.id FROM staff s LEFT JOIN hrm_staff_account_controls c ON c.staff_id=s.id WHERE lower(COALESCE(c.login_id,s.email))=? AND s.is_active=1 AND COALESCE(c.login_enabled,1)=1 LIMIT 1").bind(identifier.toLowerCase()).first(),
+    env.DB.prepare("SELECT s.id FROM staff s LEFT JOIN hrm_staff_account_controls c ON c.staff_id=s.id WHERE lower(COALESCE(c.login_id,s.email))=? LIMIT 1").bind(identifier.toLowerCase()).first(),
     env.DB.prepare("SELECT c.id FROM customers c JOIN customer_portal_auth a ON a.customer_id=c.id WHERE upper(c.client_code)=upper(?) AND c.status='active' AND a.is_enabled=1 LIMIT 1").bind(identifier).first()
   ]);
   // Unknown or ambiguous identifiers use the existing staff failure policy.
@@ -41,7 +41,7 @@ export async function action(args: ActionFunctionArgs) {
     // Keep the unified endpoint neutral about which account type exists. Web
     // login handlers keep their existing responses, limits and audit behavior.
     // Preserve the canonical staff-factor error only after password verification.
-    // Unknown, ambiguous, disabled and invalid-password attempts stay neutral.
+    // Unknown, ambiguous and invalid-password attempts stay neutral.
     if (kind === "staff" && response.status === 401) {
       const failure = await response.clone().json().catch(() => null) as {code?: string} | null;
       if (failure?.code === "MFA_VERIFICATION_FAILED") return response;

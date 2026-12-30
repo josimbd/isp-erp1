@@ -1,3 +1,4 @@
+import {revokeAccess} from "../lib/staff-revocation.server";
 import {tenantSettingsAdmin} from "../lib/master-settings-access.server";
 import {moduleAccess} from "../lib/module-access.server";
 import type {LoaderFunctionArgs,ActionFunctionArgs} from "react-router";
@@ -39,6 +40,7 @@ export async function action({request,context}:ActionFunctionArgs){
  if(b?.operation==="clear_roles"){
   try{
    await env.DB.batch([
+    revokeAccess(env.DB,actor.staffId,"staff",staffId),
     env.DB.prepare("DELETE FROM staff_role_assignments WHERE staff_id=?").bind(staffId),
     env.DB.prepare("INSERT INTO erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,after_json) VALUES(?,'hrm.staff.roles.clear','security','staff',?,?)").bind(actor.staffId,String(staffId),JSON.stringify({role_assignments:0,permission_overrides_preserved:true}))
    ]);
@@ -60,6 +62,7 @@ export async function action({request,context}:ActionFunctionArgs){
    const batch=records.results.map(p=>level==="inherit"?
      env.DB.prepare("DELETE FROM hrm_staff_permission_overrides WHERE staff_id=? AND permission_id=?").bind(staffId,p.id):
      env.DB.prepare("INSERT INTO hrm_staff_permission_overrides(staff_id,permission_id,allowed,changed_by,changed_at) VALUES(?,?,?,?,datetime('now')) ON CONFLICT(staff_id,permission_id) DO UPDATE SET allowed=excluded.allowed,changed_by=excluded.changed_by,changed_at=excluded.changed_at").bind(staffId,p.id,setValue(p.action),actor.staffId));
+   if(level!=="full")batch.push(revokeAccess(env.DB,actor.staffId,"staff",staffId));
    batch.push(env.DB.prepare("INSERT INTO erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,after_json) VALUES(?,'hrm.staff.permissions.module_level','security','staff',?,?)").bind(actor.staffId,String(staffId),JSON.stringify({module,level,count:records.results.length})));
    await env.DB.batch(batch);
    return response({success:true,message:module+" permission level applied to this employee only",module,level,count:records.results.length});
@@ -74,6 +77,7 @@ export async function action({request,context}:ActionFunctionArgs){
  if(before===mode)return response({success:true,message:"Permission already set",permission_key:key,mode});
  try{
   await env.DB.batch([
+   ...(mode==="deny"||before==="allow"?[revokeAccess(env.DB,actor.staffId,"staff",staffId)]:[]),
    mode==="inherit"?env.DB.prepare("DELETE FROM hrm_staff_permission_overrides WHERE staff_id=? AND permission_id=?").bind(staffId,permission.id):
     env.DB.prepare("INSERT INTO hrm_staff_permission_overrides(staff_id,permission_id,allowed,changed_by,changed_at) VALUES(?,?,?,?,datetime('now')) ON CONFLICT(staff_id,permission_id) DO UPDATE SET allowed=excluded.allowed,changed_by=excluded.changed_by,changed_at=excluded.changed_at").bind(staffId,permission.id,mode==="allow"?1:0,actor.staffId),
    env.DB.prepare("INSERT INTO erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,before_json,after_json) VALUES(?,'hrm.staff.permission.override','security','staff',?,?,?)").bind(actor.staffId,String(staffId),JSON.stringify({permission_key:key,mode:before}),JSON.stringify({permission_key:key,mode}))

@@ -1,7 +1,7 @@
 import {loginFix,loginLocationRequired} from "./login-location.server";
 import {checkNetworkGuard} from "./staff-network-guard.server";
 import type { ActionFunctionArgs } from "react-router";
-import { createAdminSession,digestHex,isSameOrigin,sessionCookie,staffGeoPolicyMode,verifyPassword,reserveStaffLoginQuota,retrySessionRead,type AuthEnv } from "./auth.server";
+import { interactiveStaff,createAdminSession,digestHex,isSameOrigin,sessionCookie,staffGeoPolicyMode,verifyPassword,reserveStaffLoginQuota,retrySessionRead,type AuthEnv } from "./auth.server";
 import {assessLoginLocation,geoLoginDecision,type LoginSite} from "./hrm-login-geofence";
 import {configuredPasskeyScope,readPasskeyRequirement,loadStaffPasskey,issueNativeChallenge,consumeNativeAssertion,consumeNativeRecoveryCode} from "./staff-webauthn.server";
 const LOGIN_WINDOW_SECONDS=900,MAX_EMAIL_IP_ATTEMPTS=8,MAX_IP_ATTEMPTS=40;
@@ -40,15 +40,33 @@ async function staffLoginAttempt({request,context}:ActionFunctionArgs,denyAuthen
   await env.DB.prepare("INSERT INTO staff_login_activity(staff_id,event_type,ip_address,user_agent,latitude,longitude,location_accuracy,actor_type,actor_identifier) VALUES(NULL,'login_failed',?,?,?,?,?,'staff',?)").bind(ip,ua,lat,lon,accuracy,email).run();
   return Response.json({success:false,error:"Too many login attempts. Try again in 15 minutes."},{status:429,headers:{"Retry-After":String(LOGIN_WINDOW_SECONDS),"Cache-Control":"no-store"}});
  }
- const staff=denyAuthentication?null:await env.DB.prepare("SELECT s.id,s.name,s.email,s.role,a.password_hash,a.password_salt,a.iterations FROM staff s JOIN staff_auth a ON a.staff_id=s.id LEFT JOIN hrm_staff_account_controls c ON c.staff_id=s.id WHERE lower(COALESCE(c.login_id,s.email))=? AND s.is_active=1 AND COALESCE(c.login_enabled,1)=1 LIMIT 1").bind(email).first<any>();
+ // Bind the session to the start of the credential check so a concurrent
+ // revocation also invalidates an in-flight login.
+ const startedAt=Date.now();
+ const staff=denyAuthentication?null:await env.DB.prepare("SELECT s.id,s.name,s.email,s.role,s.is_active,COALESCE(c.login_enabled,1) AS login_enabled,COALESCE(c.revoked_after_ms,0) AS revoked_after_ms,a.password_hash,a.password_salt,a.iterations FROM staff s JOIN staff_auth a ON a.staff_id=s.id LEFT JOIN hrm_staff_account_controls c ON c.staff_id=s.id WHERE lower(COALESCE(c.login_id,s.email))=? LIMIT 1").bind(email).first<any>();
  const valid=!!staff&&await verifyPassword(password,staff.password_hash,staff.password_salt,staff.iterations);
  if(!valid||!staff){
   if(d1Quota===null)await Promise.all([env.CACHE.put(throttleKey,String(attempts+1),{expirationTtl:LOGIN_WINDOW_SECONDS}),env.CACHE.put(ipThrottleKey,String(ipAttempts+1),{expirationTtl:LOGIN_WINDOW_SECONDS})]);
   await env.DB.prepare("INSERT INTO staff_login_activity(staff_id,event_type,ip_address,user_agent,latitude,longitude,location_accuracy,actor_type,actor_identifier) VALUES(NULL,'login_failed',?,?,?,?,?,'staff',?)").bind(ip,ua,lat,lon,accuracy,email).run();
   return Response.json({success:false,error:"Login ID/email or password is incorrect"},{status:401,headers:{"Cache-Control":"no-store"}});
  }
+ const disabled=async()=>{
+  await env.DB.prepare("INSERT INTO staff_login_activity(staff_id,event_type,ip_address,user_agent,latitude,longitude,location_accuracy,actor_type,actor_identifier) VALUES(?,'login_failed',?,?,?,?,?,'staff',?)").bind(staff.id,ip,ua,lat,lon,accuracy,email).run();
+  return Response.json({success:false,code:"STAFF_ACCESS_DISABLED",error:"Your account or permissions are disabled. Please contact administrator."},{status:403,headers:{"Cache-Control":"no-store"}});
+ };
+ // Only a verified password may reveal the account state.
+ if(Number(staff.is_active)!==1||Number(staff.login_enabled)!==1||!(startedAt>Number(staff.revoked_after_ms)))return disabled();
+ const administrator=staff.role==="admin"||staff.role==="super_admin";
+ let identity;
+ try{
+  const scoped=administrator&&!!await env.DB.prepare("SELECT 1 FROM enterprise_staff_scopes WHERE staff_id=? LIMIT 1").bind(staff.id).first();
+  identity=await interactiveStaff(env,staff,scoped);
+ }catch{
+  return Response.json({success:false,error:"Access verification unavailable.",retryable:true},{status:503,headers:{"Cache-Control":"no-store"}});
+ }
+ if(!identity.permissions.length)return disabled();
  const mode=await staffGeoPolicyMode(env,Number(staff.id));
- const admin=staff.role==="admin"||staff.role==="super_admin";
+ const admin=identity.role==="admin"||identity.role==="super_admin";
  const enforced=mode==="block"&&!admin;
  const position=required||enforced?fix:null;
  // Challenge only after password verification, before a single-use factor
@@ -79,7 +97,7 @@ async function staffLoginAttempt({request,context}:ActionFunctionArgs,denyAuthen
  if(d1Quota===null)await env.CACHE.delete(throttleKey);
  // Approved attendance sites double as employee ERP login zones. Default is alert only;
  // blocking is per employee, explicitly enabled by an authorized administrator.
- const networkBlock=await checkNetworkGuard(env,request,Number(staff.id),staff.role,"login");
+ const networkBlock=await checkNetworkGuard(env,request,Number(staff.id),identity.role,"login");
  if(networkBlock)return networkBlock;
  if(position){
    const {lat,lon,accuracy}=position;
@@ -95,8 +113,13 @@ async function staffLoginAttempt({request,context}:ActionFunctionArgs,denyAuthen
    if(decision==="block")return Response.json({success:false,error:"Login restricted: your location is outside the approved duty area. Contact your administrator."},
     {status:403,headers:{"Cache-Control":"no-store"}});
  }
- const token=await createAdminSession(env,Number(staff.id),rememberMe,!!position&&mode!=="disabled"&&!admin,mfa.schemaReady?{passwordHash:staff.password_hash,passkeyRequired:mfa.required}:undefined);
+ let token:string;
+ try{token=await createAdminSession(env,Number(staff.id),rememberMe,!!position&&mode!=="disabled"&&!admin,mfa.schemaReady?{passwordHash:staff.password_hash,passkeyRequired:mfa.required}:undefined,startedAt);}
+ catch(error){
+  if(error instanceof Error&&error.message==="Account changed; sign in again")return disabled();
+  throw error;
+ }
  await env.DB.prepare("INSERT INTO staff_login_activity(staff_id,event_type,ip_address,user_agent,latitude,longitude,location_accuracy) VALUES(?,'login',?,?,?,?,?)").bind(Number(staff.id),ip,ua,position?.lat??null,position?.lon??null,position?.accuracy??null).run();
- return Response.json({success:true,user:{name:staff.name,email:staff.email,role:staff.role},...(request.headers.get("X-Jupiter-Mobile")==="1"?{mobileToken:token}:{})},{headers:{"Set-Cookie":sessionCookie(token,rememberMe),"Cache-Control":"no-store"}});
+ return Response.json({success:true,user:{name:staff.name,email:staff.email,role:identity.role},...(request.headers.get("X-Jupiter-Mobile")==="1"?{mobileToken:token}:{})},{headers:{"Set-Cookie":sessionCookie(token,rememberMe),"Cache-Control":"no-store"}});
 }
 

@@ -31,7 +31,7 @@ import { runCustomerSchedules } from "../app/lib/customer-scheduler.server";
 import { digestHex, getStaffSession, beginStaffVerification, shareStaffVerification, sessionVerifyReason, hasPermission, isSameOrigin, type AuthEnv, type StaffSession } from "../app/lib/auth.server";
 import { handleHrmDeviceIngest } from "../app/lib/hrm-device-ingest.server";
 import {getClientSession,readClientSessionToken} from "../app/lib/client-auth.server";
-import {SessionReadUnavailable,readSessionToken} from "../app/lib/auth.server";
+import {expiredSessionCookie,SessionReadUnavailable,readSessionToken} from "../app/lib/auth.server";
 import {clearContinuity,continuityNavigation,hasContinuity,issueContinuity} from "../app/lib/session-continuity.server";
 import { runScheduledMonthlyBilling } from "../app/lib/monthly-billing.server";
 import { readDailyBillingPreflight } from "../app/lib/daily-billing-preflight";
@@ -1648,6 +1648,7 @@ function requiredPermission(path: string, method: string): string | null {
   if(/^\/customers\/\d+\/billing-date\/settings$/.test(staffPage))return "customers.view";
   if(staffPage==="/customers/requests")return null; // The route enforces create, view and assignment independently.
   if (path === "/api/erp-appearance") return "settings.appearance.manage";
+  if (staffAdminRoutes.has(path)) return "roles.manage";
   if (path === "/staff-permissions") return "roles.manage";
   if (path === "/api/hrm/devices" || path === "/api/hrm/adapters") return method === "GET" || method === "HEAD" ? "hrm.devices.view" : "hrm.devices.manage";
   if (path === "/modules/hrm-attendance-devices") return "hrm.devices.view";
@@ -1664,7 +1665,7 @@ function requiredPermission(path: string, method: string): string | null {
   if (path === "/api/hrm/events" || path === "/modules/hrm-attendance-history" || /^\/api\/hrm\/selfie\/\d+$/.test(path)) return "hrm.view";
   if (path === "/api/hrm/staff" || path === "/modules/hrm-staff") return "hrm.view";
   if (path === "/api/hrm/legacy-employee-imports") return method === "GET" || method === "HEAD" ? "hrm.staff.import.view" : "hrm.staff.import.manage";
-  if (path === "/api/hrm/staff-onboarding" || path === "/api/hrm/staff-documents" || /^\/api\/hrm\/staff-documents?\/\d+$/.test(path) || path === "/api/hrm/staff-permissions" || path === "/api/hrm/staff-account" || path === "/api/hrm/staff-activity") return null; // Per-API RBAC and Branch/POP ownership enforced inside authenticated routes
+  if (path === "/api/hrm/staff-onboarding" || path === "/api/hrm/staff-documents" || /^\/api\/hrm\/staff-documents?\/\d+$/.test(path)) return null; // Per-API RBAC and Branch/POP ownership enforced inside authenticated routes
   if (path === "/api/hrm/staff-lifecycle") return method==="GET"||method==="HEAD" ? "hrm.staff.lifecycle.view" : "hrm.staff.lifecycle.manage"; // HRM API checks Branch/POP and salary permissions
   // Per-staff and Branch/POP controls are enforced inside HRM APIs.
   if (path === "/api/hrm/attendance-report" || path === "/api/hrm/employee-tracking" || path === "/modules/hrm-attendance-report") return "hrm.attendance.report";
@@ -1724,10 +1725,11 @@ function requiredPermission(path: string, method: string): string | null {
   if (path.startsWith("/api/customer-documents/")) return "customers.view";
   if (staffPage === "/customers/bulk-import" || staffPage === "/api/customers-bulk-preview") return "customers.create";
   if (path.startsWith("/customers") || path === "/api/customers") {
+    if (path === "/customers/new") return "customers.create";
+    if (/^\/customers\/\d+\/edit$/.test(path)) return "customers.update";
     if (method === "DELETE") return "customers.delete";
     if (method !== "GET" && method !== "HEAD") {
-      if (path === "/customers/new" || path === "/api/customers") return "customers.create";
-      if (/^\/customers\/\d+\/edit$/.test(path)) return "customers.update";
+      if (path === "/api/customers") return "customers.create";
       return null;
     }
     return "customers.view";
@@ -1748,6 +1750,8 @@ function requiredPermission(path: string, method: string): string | null {
   if (path.startsWith("/configuration")) return "roles.manage";
   return null;
 }
+
+const staffAdminRoutes=new Set(["/api/staff/roles","/api/roles/permissions","/api/hrm/staff-permissions","/api/hrm/staff-account","/api/hrm/staff-activity"]);
 
 type InvoiceNoticeRow = {
   id:number; invoice_id:number; channel:"sms"|"email"; attempts:number; status:string; updated_at:string;
@@ -2024,8 +2028,15 @@ export default {
         return securityHeaders(retry);
       }
       if (!session) {
-        if (path.startsWith("/api/")) return securityHeaders(Response.json({ success: false, error: "Authentication required", ...(sessionLocationRequest ? { should_logout: true } : {}) }, { status: 401 }));
-        return signInRedirect(request, "/login", page !== path);
+        const denied=path.startsWith("/api/")
+          ? securityHeaders(Response.json({success:false,error:"Authentication required",should_logout:true},{status:401}))
+          : signInRedirect(request,"/login",page!==path);
+        denied.headers.set("X-Jupiter-Staff-Session","expired");
+        if(!request.headers.has("Authorization")&&readSessionToken(request)){
+          denied.headers.append("Set-Cookie",expiredSessionCookie());
+          denied.headers.append("Set-Cookie",clearContinuity("staff"));
+        }
+        return denied;
       }
       if (!["GET", "HEAD"].includes(request.method) && !isSameOrigin(request)) {
         return securityHeaders(Response.json({ success: false, error: "Cross-origin request blocked" }, { status: 403 }));
@@ -2034,10 +2045,15 @@ export default {
       if (protectedPlatformRequest(page,request.method,url.searchParams) &&
         !await import("../app/lib/master-settings-access.server").then(m=>m.platformSettingsOwner(env as AuthEnv,session)))
         return securityHeaders(Response.json({error:"Platform settings access required"},{status:403,headers:{"Cache-Control":"private, no-store"}}));
+      if(staffAdminRoutes.has(page)&&
+         session.role!=="admin"&&session.role!=="super_admin")return securityHeaders(forbidden());
       const permission = requiredPermission(page, request.method);
       const rights=await import("../app/lib/cascade.server").then(m=>m.cascade(env as AuthEnv,session));
       const level=rights.pathLevel(page);
       const mutation=!["GET","HEAD"].includes(request.method);
+      if((page==="/customers/new"||/^\/customers\/\d+\/edit$/.test(page))&&
+         (!rights.permission("customers.view")||!hasPermission(session,"customers.view")))
+        return securityHeaders(forbidden(undefined,"customers.view"));
       if(!checkAction(level,request.method,permission))return securityHeaders(forbidden(denial[level],permission??undefined));
       if (permission && (!rights.permission(permission)||!hasPermission(session, permission))) {
         if(permission==="payments.create"||permission.includes("credit"))return securityHeaders(forbidden("Bill Receive / Credit Permission Required · বিল গ্রহণ বা ক্রেডিটের অনুমতি প্রয়োজন।",permission));
