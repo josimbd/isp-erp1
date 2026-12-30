@@ -1,3 +1,4 @@
+import {showJoslinkActivation} from "../lib/joslink-license-client";
 import {useUiLanguage} from "../lib/use-ui-language";
 import {useBeginUiAction} from "./GlobalLoadingProvider";
 import {LoadingSubmitButton} from "./LoadingSubmitButton";
@@ -40,6 +41,7 @@ const api="/api/mikrotik/workspace";
 async function fetchResult<T>(url:string,init?:RequestInit):Promise<T>{
   const res=await fetch(url,{credentials:"same-origin",cache:"no-store",...init});
   const data=await res.json().catch(()=>({})) as T & {error?:string};
+  showJoslinkActivation(res.status,data);
   if(!res.ok)throw Error(data.error||"Router workspace unavailable ("+res.status+").");
   return data;
 }

@@ -86,7 +86,13 @@ if(search.get('header_shortcuts')==='denied')rootData.stats.pendingShortcutAllow
 // than granting or exposing any unauthorized counts in the shell fixture.
 if(search.get('header_badges')==='unknown')Object.assign(rootData.stats,{openTickets:null,unpaidInvoices:null});
 if(search.get('header_badges')==='denied')Object.assign(rootData,{sessionRole:'staff',sessionPermissions:['customers.view'],hiddenMenuPaths:['/support','/billing/list'],stats:{openTickets:null,unpaidInvoices:null,pendingShortcutAllowed:true,pendingClientCount:4}});
-if(page==='dashboard'&&search.get('dashboard_role')==='billing')Object.assign(rootData,{sessionRole:'staff',sessionPermissions:['dashboard.view','billing.view'],assignedRoleNames:['Billing Staff'],hardware:[]});
+if(page==='dashboard'&&search.get('dashboard_role')==='billing'){
+ // This positive fixture is a billing collector, not a billing read-only
+ // viewer. Keep explicit per-action grants; never model it with a wildcard.
+ const grants=['dashboard.view','billing.view','payments.view','payments.create'];
+ const missing=search.get('collection_denied');
+ Object.assign(rootData,{sessionRole:'staff',sessionPermissions:grants.filter(key=>key!==missing),assignedRoleNames:['Billing Staff'],hardware:[]});
+}
 // Existing local-controls context is intentionally false outside a known
 // native tool when StudioWorkspace wraps the current route.
 if(page==='dashboard'&&search.get('toolbar_guard')==='off')rootData.studioTools=[{id:'billing-columns',href:'/billing/list',en:'Billing List',bn:'বিলিং তালিকা',groups:['/billing/list'],preview:true,permission:null}];

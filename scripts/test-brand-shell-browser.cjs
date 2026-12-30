@@ -227,6 +227,15 @@ const brandRun=(async()=>{
    assert.equal(await page.locator(".jbd-compact-title h1").innerText(),"Billing Dashboard");
    assert.deepEqual(await shortcutKeys(),["receive"],"Role-denied pills are absent");
    assert.equal(await pending.count(),0);
+   // Each collection permission is independently necessary. A viewer
+   // must not gain an actionable receipt just because the dashboard loads.
+   for(const denied of ["payments.create","payments.view","billing.view"]){
+    await page.goto(origin+"/?page=dashboard&theme=light&dashboard_role=billing&collection_denied="+encodeURIComponent(denied));
+    await page.locator(".jbd-compact-title h1").waitFor();
+    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
+    assert.equal(await topbar.locator('[data-header-shortcut="receive"]').count(),0,"No receive action without "+denied+" at "+width+"px");
+    assert.deepEqual(await shortcutKeys(),[],"No other staff action granted when "+denied+" is absent");
+   }
   }
   for(const [theme,language] of [["light","en"],["light","bn"],["dark","en"],["dark","bn"]]){
    await page.goto(origin+"/?page=dashboard&theme="+theme+"&language="+language+"&header_shortcuts=fresh");

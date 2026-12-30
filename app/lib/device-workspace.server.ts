@@ -123,7 +123,7 @@ export async function deviceInventory(env:Env,s:Scope,view?:InventoryView):Promi
 }
 export type DeviceInventoryFields={vendor:string;model:string;serial_number:string;management_host:string;management_port:number|null;pon_port_count:number;notes:string};
 export type DeviceInput={studio_fields?:Record<string,string>;id?:number;name:string;vendorKey:string;role:string;branch_id:number|null;pop_id:number|null;revision:number;direction:string;interval:number;retries:number;modes:Mode[];requestId:string;layout?:"common";collection?:CollectionPolicy;timeout?:number|null;inventory?:DeviceInventoryFields};
-export async function saveDevice(env:Env,s:Scope,v:DeviceInput){
+export async function saveDevice(env:Env,s:Scope,v:DeviceInput,request?:Request){
   const db=env.DB,catalog=await vendors(db,s.tenant),vendor=catalog.find(a=>a.key===v.vendorKey);
   if(!vendor||vendor.family==="mikrotik"||!s.grant(vendor.family,"view")||!allowed(s.disabled,v.id?"action.edit":"action.add"))return unavailable(403,"Device configuration unavailable.");
   if(v.id!==undefined&&(!Number.isSafeInteger(v.id)||v.id<1))return unavailable(400,"Invalid device ID.");
@@ -131,6 +131,7 @@ export async function saveDevice(env:Env,s:Scope,v:DeviceInput){
     !Number.isSafeInteger(v.interval)||v.interval<1||!Number.isSafeInteger(v.retries)||v.retries<0||!Number.isSafeInteger(v.revision)||v.revision<0||
     typeof v.requestId!=="string"||!/^[a-f0-9-]{36}$/i.test(v.requestId)||[v.branch_id,v.pop_id].some(n=>n!==null&&(!Number.isSafeInteger(n)||n<1)))return unavailable(400,"Invalid device settings.");
   await writeScope(env,s,vendor.family,v,!!v.id);
+  if(!v.id){const commercialBlock=(env as typeof env&{JOSLINK_COMMERCIAL_PROVISIONING?:string}).JOSLINK_COMMERCIAL_PROVISIONING==="true"?await import("./joslink-commercial-provisioning.server").then(m=>m.requireJoslinkProvisioning(env,request)):null;if(commercialBlock)throw commercialBlock;}
   if(v.branch_id!==null&&!await db.prepare("SELECT 1 FROM branches WHERE id=? AND status='active'").bind(v.branch_id).first()||
     v.pop_id!==null&&!await db.prepare("SELECT 1 FROM pops WHERE id=? AND branch_id IS ? AND status='active'").bind(v.pop_id,v.branch_id).first())return unavailable(400,"Invalid Branch / POP assignment.");
   const existing=v.id?await db.prepare(scopedInventory+" AND d.id=?").bind(s.tenant,v.id).first<InventoryRow>():null;

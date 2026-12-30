@@ -208,8 +208,17 @@ assert.equal(JSON.stringify(cacheWrites).includes(password), false, 'Passwords n
 reset(); cache.set(ipKey, '40'); response = await signIn('collision');
 assert.equal(response.status, 429); assert.equal(auditRows().length, 1); assert.equal(sessionKeys().length, 0);
 
-// Unknown, wrong, inactive and disabled accounts share a role-neutral failure.
-for (const [identifier, extra] of [['unknown', {}], ['employee', { password: 'wrong' }], ['C100', { password: 'wrong' }], ['locked', {}], ['inactive', {}], ['CLIENT-LOCKED', {}], ['CLIENT-INACTIVE', {}]]) {
+// Bad credentials remain neutral. Only a verified staff password discloses a disabled account.
+const disabledFailure={success:false,code:"STAFF_ACCESS_DISABLED",error:"Your account or permissions are disabled. Please contact administrator."};
+for(const identifier of ["locked","inactive"]){
+  reset();response=await signIn(identifier);
+  assert.equal(response.status,403,identifier);
+  assert.deepEqual(await response.json(),disabledFailure);
+  assert.equal(response.headers.get("Set-Cookie"),null);
+  assert.equal(sessionKeys().length,0);
+  assert.equal(auditRows().length,1);assert.equal(auditRows()[0].event_type,"login_failed");
+}
+for (const [identifier, extra] of [['unknown', {}], ['employee', { password: 'wrong' }], ['C100', { password: 'wrong' }], ['locked', { password:'wrong' }], ['inactive', { password:'wrong' }], ['CLIENT-LOCKED', {}], ['CLIENT-INACTIVE', {}]]) {
   reset(); response = await signIn(identifier, extra);
   assert.equal(response.status, 401, identifier); assert.deepEqual(await response.json(), genericFailure, identifier);
   assert.equal(response.headers.get('Set-Cookie'), null); assert.equal(sessionKeys().length, 0);
@@ -515,13 +524,14 @@ for(const [identifier,extra,expected] of [
   ["admin",{password:"wrong",mfa:invalidFactor,code:"MFA_VERIFICATION_FAILED"},genericFailure],
   ["unknown",{mfa:invalidFactor,code:"MFA_VERIFICATION_FAILED"},genericFailure],
   ["collision",{mfa:invalidFactor},genericFailure],
-  ["locked",{mfa:invalidFactor},genericFailure],
+  ["locked",{mfa:invalidFactor},disabledFailure],
+  ["locked",{password:"wrong",mfa:invalidFactor},genericFailure],
 ]){
   for(const endpoint of ["/api/mobile/unified-login","/api/portal/login"]){
     sqlite.exec("DELETE FROM staff_auth_login_limits");
     reset();
     const result=await invoke(makeRequest(input(identifier,extra),{},"https://erp.example.invalid"+endpoint));
-    assert.equal(result.status,401,identifier+" "+endpoint);
+    assert.equal(result.status,expected===disabledFailure?403:401,identifier+" "+endpoint);
     assert.deepEqual(await result.json(),expected);
     assert.equal(result.headers.get("Set-Cookie"),null);
     assert.equal(result.headers.get("Cache-Control"),"no-store");

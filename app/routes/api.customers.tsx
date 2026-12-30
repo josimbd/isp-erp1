@@ -132,6 +132,7 @@ export async function action({ context, request }: ActionFunctionArgs) {
     if(binding)Object.assign(input,binding);
     const invalid=await invalidConfiguration(env.DB,input);
     if(invalid)return Response.json({success:false,message:"Select an active configured option.",field:invalid},{status:400});
+    const commercialBlock=(env as typeof env&{JOSLINK_COMMERCIAL_PROVISIONING?:string}).JOSLINK_COMMERCIAL_PROVISIONING==="true"?await import("../lib/joslink-commercial-provisioning.server").then(m=>m.requireJoslinkProvisioning(env,request)):null;if(commercialBlock)return commercialBlock;
     let result;
     try{result=await createCustomer(env.DB,input,keys.PPPOE_ENCRYPTION_KEY,keys.NID_ENCRYPTION_KEY,undefined,undefined,undefined,[],binding,"",[],receipt?.stamp());}
     catch(error){const previous=await replay();if(previous)return previous;throw error;}

@@ -1,3 +1,5 @@
+import {JoslinkLicenseModal,JoslinkLicenseOverlay} from "./components/JoslinkLicenseModal";
+import {isJoslinkActivation} from "./lib/joslink-license-client";
 import {btrcReportItems} from "../src/config/sidebarMenuConfig";
 import {resources} from "./lib/access-levels";
 import {inventoryPanels,inventoryPanelHref} from "./lib/inventory-navigation";
@@ -237,6 +239,13 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
   for(const r of Object.values(resources)){
     if(r.path&&!rights.pathLevel(r.path))hiddenEnterpriseRoutes.add(r.path);
   }
+  // Apply the Worker policy to published links, dashboard actions and fallback menus.
+  for(const to of [...Object.values(destinations).map(d=>d.path),...Object.values(resources).map(r=>r.path)]){
+    if(!to)continue;
+    const permission=routePermission?.(to.split(/[?#]/)[0],"GET");
+    if(permission&&(!hasPermission(session,permission)||!rights.permission(permission)))hiddenEnterpriseRoutes.add(to);
+  }
+  if(!hasPermission(session,"customers.view")||!hasPermission(session,"customers.create"))hiddenEnterpriseRoutes.add("/customers/new");
   if(!isAdmin||!await tenantSettingsAdmin(env,session))hiddenEnterpriseRoutes.add("/staff-permissions");
   const centralMenu=await centralControls(env).catch(()=>null);
   const delegatedStudio=!platformOwner&&await settingsAreaAccess(env,session,"ui_studio",centralMenu);
@@ -576,6 +585,10 @@ export default function App() {
       (item.id!=="tickets"||showSupportShortcut)&&
       (item.id!=="newClient"||sessionPermissions.some(p=>p==="*"||p==="customers.create")));
   }
+  // Apply the same collection policy to dashboard receipts and other pages.
+  if(!["billing.view","payments.create","payments.view"].every(key=>sessionPermissions.includes("*")||sessionPermissions.includes(key))){
+    headerShortcuts=headerShortcuts.filter(item=>item.id!=="receive");
+  }
   // Reuse scoped loader badges; no additional polling or notification payloads.
   const [tickerPaused,setTickerPaused]=useState(false);
   const notificationItems:{id:string;to:string;label:string;count:number}[]=[];
@@ -616,6 +629,22 @@ export default function App() {
     document.addEventListener("keydown",escape);
     return () => { document.removeEventListener("pointerdown",dismiss); document.removeEventListener("keydown",escape); };
   },[preferencesOpen]);
+  useEffect(()=>{
+    if(!sessionRole)return;
+    const previous=window.fetch;
+    let active=true;
+    const checked:typeof window.fetch=async(input,init)=>{
+      const response=await previous.call(window,input,init);
+      if(active&&response.status===401&&response.headers.get("X-Jupiter-Staff-Session")==="expired"&&
+         response.url&&new URL(response.url).origin===window.location.origin){
+        active=false;
+        window.location.replace("/login?reason=expired");
+      }
+      return response;
+    };
+    window.fetch=checked;
+    return ()=>{active=false;if(window.fetch===checked)window.fetch=previous;};
+  },[sessionRole]);
   // No inactivity logout; server revocation and location verification remain enforced.
   useEffect(() => {
     const client=location.pathname==="/client"||["/client/usage","/client/jos-ai"].includes(location.pathname);
@@ -984,7 +1013,7 @@ export default function App() {
           {rootData&&"studioTools" in rootData&&rootData.studioTools?.length?<StudioWorkspace tools={rootData.studioTools||[]} canAppearance={canEditAppearance}>
             <Outlet context={{ stats, dashboardTitle, roleLabel, pendingStatus, setDashboardHeaderPills, showMenuManager:rootData.showMenuManager }}/>
           </StudioWorkspace>:<Outlet context={{ stats, dashboardTitle, roleLabel, pendingStatus, setDashboardHeaderPills, showMenuManager:rootData&&"showMenuManager" in rootData&&rootData.showMenuManager }}/>}{ui&&<PageWidgets ui={ui} path={location.pathname} lang={uiLanguage}/>}
-          </MasterSettingsWorkspace></GlobalAutoSync><GlobalRouteSkeleton/></UiLanguageContext.Provider></main>
+          </MasterSettingsWorkspace></GlobalAutoSync><GlobalRouteSkeleton/><JoslinkLicenseOverlay/></UiLanguageContext.Provider></main>
       </section>
       {sessionRole && <ErpAppearance saved={appearance||null} mode={erpTheme} path={location.pathname} canEdit={canEditAppearance} t={t} onAppliedChange={setAppliedAppearance}/>}
       {!centralized&&<AppearanceShortcut placement="pin_floating_drawer" label={appearanceLabel}/>}
@@ -1062,10 +1091,12 @@ export function ErrorBoundary() {
   const error = useRouteError();
   const status = isRouteErrorResponse(error) ? error.status : 500;
   const title = status === 401 ? "Sign in required"
+    : status === 402 ? "Commercial license activation required"
     : status === 403 ? "Access denied (403)"
     : status === 404 ? "Page not found (404)"
     : status === 503 ? "Service temporarily unavailable (503)" : "Unexpected server error";
   const message = status === 401 ? "Your session has expired or you are not signed in. Please sign in to continue."
+    : status === 402 ? "New provisioning was not started. Activate the commercial license or contact your ISP administrator."
     : status === 403 ? "Access to this page is restricted. Contact your administrator if you need access."
     : status === 404 ? "The requested page was not found."
     : status === 503 ? "The service could not verify this request right now. Retry this page; a temporary outage does not mean your session expired."
@@ -1073,10 +1104,12 @@ export function ErrorBoundary() {
   useEffect(() => {
     console.error("Route Error:", { status });
   }, [error, status]);
+  if(status===402&&isRouteErrorResponse(error)&&isJoslinkActivation(error.data))return <JoslinkLicenseModal/>;
   return (
     <main role="alert" style={{ maxWidth: 640, margin: "10vh auto", padding: 24, fontFamily: "sans-serif" }}>
       <h1>{t(title)}</h1>
       <p>{t(message)}</p>
+      {status === 402 && <p><a className="j-account-button" href="/joslink-license/activate">{t("Open activation")}</a></p>}
       {status === 401 && <p style={{textAlign:"right"}}><a className="j-account-button" href="/login">{t("Sign in")} →</a></p>}
       {status === 503 && <p><button type="button" onClick={() => window.location.reload()}>{t("Retry this page")}</button></p>}
       <a href="/">{t("Return to Dashboard")}</a>

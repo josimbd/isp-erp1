@@ -26,5 +26,10 @@ export async function action(args:ActionFunctionArgs){
  for(const [k,v] of Object.entries(values)){if(fields.has(k)){if(typeof v!=="string"||v.length>8192)return fail("Invalid profile field");form.set(k,v);}}
  if(["bkash","BKASH_TOKENIZED_CHECKOUT"].includes(String(form.get("provider"))))return fail("Use the dedicated bKash V2 profile");
  form.set("intent",op);form.set("branch_id","");
+ const env=args.context.cloudflare.env as import("../lib/joslink-commercial-provisioning.server").JoslinkEnv;
+ if(env.JOSLINK_COMMERCIAL_PROVISIONING==="true"&&name==="profile-save"&&!form.get("global_id")){
+  const blocked=await import("../lib/joslink-commercial-provisioning.server").then(m=>m.requireJoslinkNewGlobalMerchant(env,req,String(form.get("provider")||""),String(form.get("environment")||"")));if(blocked)return blocked;
+ }
+
  return paymentSettingsAction({...args,profileForm:form});
 }

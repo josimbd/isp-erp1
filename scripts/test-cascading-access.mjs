@@ -35,6 +35,7 @@ db.sql.exec(`CREATE TABLE tenant_installation_state(tenant_id); INSERT INTO tena
 CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT,updated_at TEXT);
 CREATE TABLE erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,after_json);
 CREATE TABLE staff(id INTEGER PRIMARY KEY,name,role,is_active);
+CREATE TABLE hrm_staff_account_controls(staff_id INTEGER PRIMARY KEY,revoked_after_ms INTEGER DEFAULT 0,changed_by INTEGER,changed_at TEXT);
 INSERT INTO staff VALUES(1,'Owner','super_admin',1),(2,'POP lead','manager',1),(3,'Collector','staff',1),(4,'Other POP','staff',1),(5,'Multiple POPs','staff',1);
 CREATE TABLE branches(id,name); INSERT INTO branches VALUES(10,'North');
 CREATE TABLE pops(id,name,branch_id,status); INSERT INTO pops VALUES(21,'First',10,'active'),(22,'Second',10,'active');

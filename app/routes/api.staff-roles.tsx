@@ -1,3 +1,4 @@
+import {revokeAccess} from "../lib/staff-revocation.server";
 import {tenantSettingsAdmin} from "../lib/master-settings-access.server";
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 import { getStaffSession, isSameOrigin, type AuthEnv } from "../lib/auth.server";
@@ -61,6 +62,7 @@ export async function action({context,request}:ActionFunctionArgs) {
     }
     if(typeof input.is_active!=="boolean")return Response.json({success:false,error:"Explicit role status required"},{status:400});
     await env.DB.batch([
+      ...(!input.is_active?[revokeAccess(env.DB,session.staffId,"role",id)]:[]),
       env.DB.prepare("UPDATE roles SET is_active=? WHERE id=? AND is_system=0").bind(input.is_active?1:0,id),
       env.DB.prepare("INSERT INTO erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,after_json) VALUES(?,'role.status.update','security','role',?,?)").bind(session.staffId,target.role_key,JSON.stringify({is_active:input.is_active}))
     ]);
@@ -76,6 +78,7 @@ export async function action({context,request}:ActionFunctionArgs) {
   if(!role) return Response.json({success:false,error:"Unknown role"},{status:404});
   try {
     await env.DB.batch([
+      revokeAccess(env.DB,session.staffId,"staff",staffId),
       env.DB.prepare("DELETE FROM staff_role_assignments WHERE staff_id=?").bind(staffId),
       env.DB.prepare("INSERT INTO staff_role_assignments(staff_id,role_id,assigned_by) VALUES(?,?,?)").bind(staffId,role.id,session.staffId),
       env.DB.prepare("INSERT INTO erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,after_json) VALUES(?,?,?,?,?,?)")

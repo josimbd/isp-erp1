@@ -1,3 +1,4 @@
+import {showJoslinkActivation} from "../lib/joslink-license-client";
 import {useUiLanguage} from "../lib/use-ui-language";
 import {MonitoringFields} from "./RouterCollectionSettings";
 import {CollectorPresetSelect} from "./CollectorPresetSelect";
@@ -12,6 +13,7 @@ type LoadedRouter = Omit<RouterDraft,"collection"|"collectionVersion"> & Partial
 export async function routerJson<T>(url:string,init?:RequestInit):Promise<T>{
  const res=await fetch(url,{credentials:"same-origin",cache:"no-store",...init});
  const body=await res.json().catch(()=>({})) as T & {error?:string};
+ showJoslinkActivation(res.status,body);
  if(!res.ok)throw Error(body.error||"Router request failed ("+res.status+").");
  return body;
 }

@@ -1,0 +1,27 @@
+{
+  // Review template ONLY. Not a release config. Never replace actual broker deployment settings.
+  "name": "joslink-license-local-review",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-12-30",
+  "account_id": "REPLACE_WITH_VERIFIED_SECONDARY_ACCOUNT",
+  "workers_dev": false,
+  "preview_urls": false,
+  "observability": { "enabled": true, "traces": { "enabled": true } },
+  "d1_databases": [{
+    "binding": "CONTROL_DB",
+    "database_name": "REPLACE_WITH_VERIFIED_ISOLATED_DB_NAME",
+    "database_id": "REPLACE_WITH_VERIFIED_ISOLATED_DB_ID",
+    "migrations_dir": "migrations/joslink-license",
+    "migrations_table": "joslink_license_migrations"
+  }],
+  // Namespace/limits must be allocated and approved independently; local quota is not global.
+  "ratelimits": [{ "name": "JOSLINK_LICENSE_RATE_LIMIT", "namespace_id": "REPLACE_WITH_UNIQUE_NAMESPACE", "simple": { "limit": 120, "period": 60 } }],
+  "vars": {
+    "JOSLINK_LICENSE_MODE": "off",
+    "JOSLINK_LICENSE_API_ORIGIN": "",
+    "JOSLINK_LICENSE_CORS_ORIGINS": "",
+    "MASTER_ORIGIN": "",
+    "MASTER_ACCESS_AUD": "",
+    "MASTER_EMAIL_ALLOWLIST": ""
+  }
+}

@@ -1157,6 +1157,20 @@
       "line": 552,
       "category": "short-literal-secret",
       "reason": "Synthetic SMS custom gateway fixture"
+    },
+    {
+      "fingerprint": "8fef97b3db3cfb07a4f8d0e1e7ea90dea14ae3939536a40e95ed3c205c3835a6",
+      "fileSha256": "91baded621ed3d5552d16a9d63816a0fd707c28746005e117f56d4c32aa8c7a0",
+      "line": 56,
+      "category": "email-shaped",
+      "reason": "Owner-requested public JOSLink business support contact seed only; not a customer identifier or credential"
+    },
+    {
+      "fingerprint": "e4ecca36cd6fea0e5036ada46769de56ad93355b7c28d947d10e4e216c1d159d",
+      "fileSha256": "91baded621ed3d5552d16a9d63816a0fd707c28746005e117f56d4c32aa8c7a0",
+      "line": 56,
+      "category": "email-shaped",
+      "reason": "Owner-requested public JOSLink business support contact seed only; not a customer identifier or credential"
     }
   ]
 }

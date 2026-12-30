@@ -1,3 +1,4 @@
+import {showJoslinkActivation} from "../lib/joslink-license-client";
 import {useEffect,useRef,useState} from "react";
 import {Link,useLoaderData,useLocation,type LoaderFunctionArgs} from "react-router";
 import {canOperateCollector} from "../lib/collector-profiles.server";
@@ -17,7 +18,7 @@ export async function loader({context,request}:LoaderFunctionArgs){const env=con
 const base="/api/olt-switches";
 async function api<T>(url:string,method="GET",body?:unknown,signal?:AbortSignal):Promise<T>{
  const res=await fetch(url,{method,credentials:"same-origin",cache:"no-store",signal,headers:body?{"Content-Type":"application/json"}:undefined,body:body?JSON.stringify(body):undefined});
- const value=await res.json().catch(()=>({}));if(!res.ok)throw Error((value as {error?:string}|null)?.error||"Device service unavailable.");return value as T;
+ const value=await res.json().catch(()=>({}));showJoslinkActivation(res.status,value);if(!res.ok)throw Error((value as {error?:string}|null)?.error||"Device service unavailable.");return value as T;
 }
 type Tab="ports"|"onus"|"uplinks";
 export default function OltSwitchPage(){

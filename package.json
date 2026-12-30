@@ -4,6 +4,9 @@
   "version": "1.0.0",
   "type": "module",
   "scripts": {
+    "test:joslink-commercial-provisioning": "node scripts/test-joslink-commercial-provisioning.mjs",
+    "test:joslink-license-contract": "node scripts/test-joslink-license-contract.mjs",
+    "test:staff-revocation": "node scripts/test-staff-revocation.mjs",
     "test:dashboard-protocol-reporting": "node scripts/test-dashboard-protocol-reporting.mjs",
     "test:dashboard-snapshots": "node scripts/test-dashboard-snapshots.mjs",
     "test:dashboard-history-filter": "node scripts/test-dashboard-history-filter.mjs",
@@ -33,7 +36,7 @@
     "test:operations-tasks": "cd tools/oracle-receiver && python3 -B -m unittest test_operations_tasks.py",
     "test:appearance": "node --experimental-vm-modules scripts/test-erp-appearance-studio.mjs",
     "test:client-bulk-import": "node scripts/test-client-bulk-import.mjs && node scripts/test-client-import-browser.mjs",
-    "test:hrm-weekly-off": "node scripts/test-hrm-weekly-off.mjs && python3 scripts/test-hrm-weekly-off-migration.py && node scripts/test-hrm-absence.mjs && npm run test:hrm-device-status && node scripts/test-hrm-punch-state.mjs && npm run test:hrm-private-staff && python3 scripts/test-hrm-staff-security-migrations.py",
+    "test:hrm-weekly-off": "npm run test:staff-revocation && node scripts/test-hrm-weekly-off.mjs && python3 scripts/test-hrm-weekly-off-migration.py && node scripts/test-hrm-absence.mjs && npm run test:hrm-device-status && node scripts/test-hrm-punch-state.mjs && npm run test:hrm-private-staff && python3 scripts/test-hrm-staff-security-migrations.py",
     "test:hrm-device-status": "node scripts/test-hrm-device-status.mjs && python3 scripts/test-hrm-device-migration.py",
     "test:hrm-private-staff": "node scripts/test-hrm-private-staff.mjs && python3 scripts/test-hrm-employee-migrations.py",
     "test:hrm-login-geofence": "node scripts/test-hrm-login-geofence.mjs && python3 scripts/test-hrm-login-geofence-migration.py",

@@ -89,6 +89,11 @@ function apiTarget(path: string): string {
   }
   return `${ERP_ORIGIN}${path}`;
 }
+const expiredListeners=new Set<()=>void>();
+export function onStaffSessionExpired(listener:()=>void){
+  expiredListeners.add(listener);
+  return ()=>{expiredListeners.delete(listener);};
+}
 export async function apiRequest(path: string, init: RequestInit = {}) {
   const target = apiTarget(path);
   const headers = new Headers(init.headers);
@@ -105,7 +110,20 @@ export async function apiRequest(path: string, init: RequestInit = {}) {
     if (session) headers.set('Authorization', `Bearer ${session.token}`);
   }
   // Require direct responses; actual native redirect handling also needs device QA.
-  return fetch(target, { ...init, headers, credentials: native ? 'omit' : 'include', redirect: 'error', cache: 'no-store' });
+  const response=await fetch(target, { ...init, headers, credentials: native ? 'omit' : 'include', redirect: 'error', cache: 'no-store' });
+  if(response.status===401&&response.headers.get('X-Jupiter-Staff-Session')==='expired'){
+    // A delayed error from a prior bearer must never erase a newer sign-in.
+    const expired=!native||await secureStoreOperation(async()=>{
+      const raw=await SecureStore.getItemAsync(SESSION_KEY);
+      if(!raw)return false;
+      const current=JSON.parse(raw) as StoredSession;
+      if(current.origin!==ERP_ORIGIN||current.kind!=='staff'||headers.get('Authorization')!=='Bearer '+current.token)return false;
+      try{await clearMfsEnrollment();}finally{await SecureStore.deleteItemAsync(SESSION_KEY);}
+      return true;
+    });
+    if(expired)for(const listener of expiredListeners)listener();
+  }
+  return response;
 }
 export async function saveMobileSession(kind: ActorKind, token: unknown) {
   if (Platform.OS === 'web') return;
