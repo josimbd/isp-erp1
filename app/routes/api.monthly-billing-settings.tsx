@@ -42,6 +42,7 @@ export async function action({ context, request }: ActionFunctionArgs) {
   try{before=await readBillingSchedule(env.DB);}catch{return Response.json({success:false,error:"Billing schedule settings are unavailable"},{status:503});}
   if(!before)return Response.json({success:false,error:"Billing schedule settings are unavailable"},{status:503});
   if(before.revision!==expected)return Response.json({success:false,error:"Billing settings changed in another window. Review and save again."},{status:409});
+  if(body.enabled===true&&!before.enabled){const commercialBlock=(env as typeof env&{JOSLINK_COMMERCIAL_PROVISIONING?:string}).JOSLINK_COMMERCIAL_PROVISIONING==="true"?await import("../lib/joslink-commercial-provisioning.server").then(m=>m.requireJoslinkProvisioning(env,request)):null;if(commercialBlock)return commercialBlock;}
   if(!body.enabled&&before.permanent)
     return Response.json({success:false,error:"Automatic billing stays enabled for this installation."},{status:409});
   const {revision:_,...previous}=before;

@@ -22,7 +22,7 @@ export async function deviceRows(env:AuthEnv,s:Scope,d:Device,tab:Tab,page:numbe
   }
   return [];
 }
-export async function deviceOperation(env:AuthEnv,s:Scope,body:{id:number;family:string;op:string;requestId?:string;subject?:number;username?:string}){
+export async function deviceOperation(env:AuthEnv,s:Scope,body:{id:number;family:string;op:string;requestId?:string;subject?:number;username?:string},request?:Request){
   const inventory=await deviceInventory(env,s);
   const d=inventory.devices.find(x=>x.family===body.family&&x.id===body.id);
   if(!d||d.family==="mikrotik"||!d.canEdit||!allowed(s.disabled,"action."+body.op))return unavailable(403,"Operation unavailable.");
@@ -44,6 +44,11 @@ export async function deviceOperation(env:AuthEnv,s:Scope,body:{id:number;family
   if(["probe","sync"].includes(body.op)&&!await db.prepare("SELECT 1 FROM network_devices WHERE id=? AND lower(trim(coalesce(status,''))) NOT IN ('archived','inactive','disabled','retired')").bind(d.id).first())return unavailable(409,"Device polling is inactive.");
   if(body.op==="sync"&&d.collection?.discovery===false)return unavailable(409,"Auto discovery is off for this device.");
   if(!["probe","sync"].includes(body.op)||!allowed(s.disabled,"tab.setup")||!["pull","both"].includes(d.direction)||!d.modes.some(m=>m.enabled)||!body.requestId||!/^[a-f0-9-]{36}$/i.test(body.requestId))return unavailable(400,"A configured read transport and request ID are required.");
+  if(body.op==="sync"&&(env as typeof env&{JOSLINK_COMMERCIAL_PROVISIONING?:string}).JOSLINK_COMMERCIAL_PROVISIONING==="true"){
+    const prior=await db.prepare("SELECT id,status,operation FROM network_workspace_jobs WHERE tenant_id=? AND device_id=? AND request_id=?").bind(s.tenant,d.id,body.requestId).first<{id:number;status:string;operation:string}>();
+    if(prior){if(prior.operation!==body.op)return unavailable(409,"Request ID already used.");return {message:"Task "+prior.id+" · "+prior.status};}
+    const blocked=await import("./joslink-commercial-provisioning.server").then(m=>m.requireJoslinkProvisioning(env,request));if(blocked)throw blocked;
+  }
   await db.prepare("INSERT INTO network_workspace_jobs(tenant_id,device_id,request_id,operation,staff_id) VALUES(?,?,?,?,?) ON CONFLICT(tenant_id,device_id,request_id) DO NOTHING").bind(s.tenant,d.id,body.requestId,body.op,s.actor.staffId).run();
   const task=await db.prepare("SELECT id,status,operation FROM network_workspace_jobs WHERE tenant_id=? AND device_id=? AND request_id=?").bind(s.tenant,d.id,body.requestId).first<{id:number;status:string;operation:string}>();
   if(!task||task.operation!==body.op)return unavailable(409,"Request ID already used.");

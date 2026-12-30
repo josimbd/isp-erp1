@@ -1,3 +1,5 @@
+import {JoslinkLicenseModal,JoslinkLicenseOverlay} from "./components/JoslinkLicenseModal";
+import {isJoslinkActivation} from "./lib/joslink-license-client";
 import {btrcReportItems} from "../src/config/sidebarMenuConfig";
 import {resources} from "./lib/access-levels";
 import {inventoryPanels,inventoryPanelHref} from "./lib/inventory-navigation";
@@ -984,7 +986,7 @@ export default function App() {
           {rootData&&"studioTools" in rootData&&rootData.studioTools?.length?<StudioWorkspace tools={rootData.studioTools||[]} canAppearance={canEditAppearance}>
             <Outlet context={{ stats, dashboardTitle, roleLabel, pendingStatus, setDashboardHeaderPills, showMenuManager:rootData.showMenuManager }}/>
           </StudioWorkspace>:<Outlet context={{ stats, dashboardTitle, roleLabel, pendingStatus, setDashboardHeaderPills, showMenuManager:rootData&&"showMenuManager" in rootData&&rootData.showMenuManager }}/>}{ui&&<PageWidgets ui={ui} path={location.pathname} lang={uiLanguage}/>}
-          </MasterSettingsWorkspace></GlobalAutoSync><GlobalRouteSkeleton/></UiLanguageContext.Provider></main>
+          </MasterSettingsWorkspace></GlobalAutoSync><GlobalRouteSkeleton/><JoslinkLicenseOverlay/></UiLanguageContext.Provider></main>
       </section>
       {sessionRole && <ErpAppearance saved={appearance||null} mode={erpTheme} path={location.pathname} canEdit={canEditAppearance} t={t} onAppliedChange={setAppliedAppearance}/>}
       {!centralized&&<AppearanceShortcut placement="pin_floating_drawer" label={appearanceLabel}/>}
@@ -1062,10 +1064,12 @@ export function ErrorBoundary() {
   const error = useRouteError();
   const status = isRouteErrorResponse(error) ? error.status : 500;
   const title = status === 401 ? "Sign in required"
+    : status === 402 ? "Commercial license activation required"
     : status === 403 ? "Access denied (403)"
     : status === 404 ? "Page not found (404)"
     : status === 503 ? "Service temporarily unavailable (503)" : "Unexpected server error";
   const message = status === 401 ? "Your session has expired or you are not signed in. Please sign in to continue."
+    : status === 402 ? "New provisioning was not started. Activate the commercial license or contact your ISP administrator."
     : status === 403 ? "Access to this page is restricted. Contact your administrator if you need access."
     : status === 404 ? "The requested page was not found."
     : status === 503 ? "The service could not verify this request right now. Retry this page; a temporary outage does not mean your session expired."
@@ -1073,10 +1077,12 @@ export function ErrorBoundary() {
   useEffect(() => {
     console.error("Route Error:", { status });
   }, [error, status]);
+  if(status===402&&isRouteErrorResponse(error)&&isJoslinkActivation(error.data))return <JoslinkLicenseModal/>;
   return (
     <main role="alert" style={{ maxWidth: 640, margin: "10vh auto", padding: 24, fontFamily: "sans-serif" }}>
       <h1>{t(title)}</h1>
       <p>{t(message)}</p>
+      {status === 402 && <p><a className="j-account-button" href="/joslink-license/activate">{t("Open activation")}</a></p>}
       {status === 401 && <p style={{textAlign:"right"}}><a className="j-account-button" href="/login">{t("Sign in")} →</a></p>}
       {status === 503 && <p><button type="button" onClick={() => window.location.reload()}>{t("Retry this page")}</button></p>}
       <a href="/">{t("Return to Dashboard")}</a>

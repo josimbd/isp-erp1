@@ -130,6 +130,7 @@ export async function routerRecord(request:Request,env:Env,staff:StaffSession,id
     if(route.enabled!==old||route.key!=="outbound_agent"&&input.endpoints?.[route.key])return unavailable(403,"Transport disabled.");
   }
   await location(env,staff,input,id!==null);
+  if(id===null){const commercialBlock=(env as typeof env&{JOSLINK_COMMERCIAL_PROVISIONING?:string}).JOSLINK_COMMERCIAL_PROVISIONING==="true"?await import("./joslink-commercial-provisioning.server").then(m=>m.requireJoslinkProvisioning(env,request)):null;if(commercialBlock)return commercialBlock;}
   const previous=prev?.router;
   if(previous&&(previous.branch_id!==input.branch_id||previous.pop_id!==input.pop_id)){
     if(!(await hardwareAccess(db,staff)).head)return unavailable(403,"Main ISP permission required to move a router.");

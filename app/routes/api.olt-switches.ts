@@ -98,6 +98,6 @@ export async function action({request,context}:ActionFunctionArgs){
      b.profile=row.profile;
    }
  }
- return reply(await mutate(env,s,parts[0],op,b as Record<string,unknown>),op==="snmp-write"||op==="test-snmp"?202:200);
+ return reply(await mutate(env,s,parts[0],op,b as Record<string,unknown>,request),op==="snmp-write"||op==="test-snmp"?202:200);
  }catch(e){return fault(e)}
 }

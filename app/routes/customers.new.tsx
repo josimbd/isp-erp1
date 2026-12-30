@@ -332,6 +332,7 @@ export async function action({ context, request }: ActionFunctionArgs) {
         return {error:"The customer was already created. Check Client List and follow-up documents or router status. Do not submit again."};
       }
     }
+    const commercialBlock=(env as typeof env&{JOSLINK_COMMERCIAL_PROVISIONING?:string}).JOSLINK_COMMERCIAL_PROVISIONING==="true"?await import("../lib/joslink-commercial-provisioning.server").then(m=>m.requireJoslinkProvisioning(env,request)):null;if(commercialBlock)throw commercialBlock;
     // The authenticated create permission and complete file selection were checked above.
     if (paperlessEkyc) {
       const secret = getCustomerOtpSecret(env);
@@ -447,6 +448,7 @@ export async function action({ context, request }: ActionFunctionArgs) {
     context.cloudflare.ctx?.waitUntil(import("../lib/onboarding-sync.server").then(({afterClientSave})=>afterClientSave(env,session,request,customerId)).catch(()=>{}));
     return redirect("/customers");
   } catch (error) {
+    if(error instanceof Response&&error.status===402&&error.headers.get("X-JOSLink-Activation")==="required")throw error;
     // A failed response can follow a committed customer insert. Only clean up
     // before an insert was attempted, so a saved front image is never deleted.
     const knownFieldFailure=error instanceof CustomerFieldError && !customerCreated;
