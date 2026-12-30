@@ -45,7 +45,7 @@ for(const [file,names] of [
   ['app/lib/sms.ts',['isSmsModuleEnabled']],
   ['app/lib/dashboard-layout.ts',['defaultDashboardLayout','readDashboardLayout','isDashboardLayout','layoutKey']],
   ['app/lib/software-subscription.ts',['readSoftwareSubscription','subscriptionKey','validSubscription']],
-  ['app/lib/db.ts',['getDashboardStats','getTickets']],
+  ['app/lib/db.ts',['getDashboardStats','getTickets','CUSTOMER_DIRECTORY_ROUTER_MATCH_SQL']],
   ['app/lib/hrm-staff-document-access.server.ts',['permittedStaffDocumentAction']],
   ['src/core/cacheLayer.ts',['dashboardCounters','unrestrictedDashboardScope']],
   ['app/lib/customer-presence-summary.ts',['getCustomerPresenceCounts']],
@@ -168,6 +168,8 @@ sqlite.exec(`
   CREATE TABLE network_olt_switches(tenant_id,id,name,device_category,branch_id,pop_id,last_sample,polling_interval_sec,oper_status,rx_warning_dbm,snmp_ro_enabled,archived_at);
   CREATE TABLE network_olt_onus(tenant_id,device_id,pon_key,onu_key,serial,mac_address,rx_power_dbm,tx_power_dbm,last_sample,oper_status);
   ALTER TABLE customers ADD COLUMN username TEXT;
+  ALTER TABLE customers ADD COLUMN billing_status TEXT DEFAULT 'active';
+  ALTER TABLE customers ADD COLUMN client_type TEXT;
   ALTER TABLE customers ADD COLUMN branch_id INTEGER;
   ALTER TABLE customers ADD COLUMN pop_id INTEGER;
   CREATE TABLE nms_onu_pppoe_mappings(onu_id,customer_id);
@@ -200,6 +202,8 @@ for(const [id,customers,total,cash,digital,other,devices,payroll] of [[100,[1,3]
   assert.equal(data.billingHistory.reduce((v,row)=>v+row.due,0),customers.length*1000-total,'Invoice balances exclude pending receipts');
   assert.equal(data.zoneSummary.reduce((v,row)=>v+row.collected,0),total,'Zone collection scope');
   assert.equal(data.stats.customers,customers.length,'Customer total scope');
+  assert.equal(data.summary.directory.total,customers.length,'Directory excludes other scopes and archived clients');
+  assert.equal(data.summary.directory.active,customers.length,'Use the billing lifecycle for active subscribers');
   assert.equal(data.stats.activeCustomers,customers.length,'Active total scope');
   assert.equal(data.stats.invoices,customers.length,'Invoice count scope');
   assert.equal(data.stats.openTickets,customers.length,'Ticket count scope');
@@ -218,7 +222,7 @@ for(const [id,customers,total,cash,digital,other,devices,payroll] of [[100,[1,3]
   assert.ok(data.recentCollections.every(p=>customers.some(id=>p.customer_name==='Client '+id)),'Recent collection leak');
   assert.equal(data.operations[3],null,'Unowned legacy inventory must be unavailable');
   const layout=await layoutCall();
-  assert.deepEqual(plain(layout.stats),{openTickets:customers.length,unpaidInvoices:customers.length,pendingShortcutAllowed:true,pendingClientCount:null},'Shared layout only exposes scoped authorized badge totals');
+  assert.deepEqual(plain(layout.stats),{openTickets:customers.length,unpaidInvoices:customers.length,pendingShortcutAllowed:true,pendingClientCount:0},'Shared layout only exposes scoped authorized badge totals');
   assert.equal(layout.subscription,null,'Customer invoices must not create a software subscription badge');
 }
 principal=actor(1,['*'],'admin');const admin=await call();
@@ -365,9 +369,9 @@ const missingUnpaid=await call();
 assert.equal(missingUnpaid.unpaidClientCount,null,'Failed debtor count must be unavailable, not zero');
 assert.equal(missingUnpaid.todayCollection.total,400,'Debtor count outage does not discard verified collection');
 assert.equal(missingUnpaid.dashboardRole,'manager','Optional D1 count outage preserves role');
-failedQuery='COUNT(DISTINCT i.customer_id) AS billingClients';
+failedQuery='WITH monthly_clients AS';
 const missingBilling=await call();
-assert.deepEqual(plain(missingBilling.billingCounts),{billingClients:null,paidClients:null,partialClients:null},
+assert.deepEqual(plain(missingBilling.billingCounts),{billingClients:null,paidClients:null,partialClients:null,unpaidClients:null},
   'Failed billing status counts must not fabricate zeros');
 assert.equal(missingBilling.stats.customers,2,'Independent scoped customer total remains verified');
 failedQuery='';
@@ -680,7 +684,7 @@ console.log("PASS real Dashboard receipts, discounts, advances, Sandbox-paid deb
 sqlite.exec("BEGIN");
 try{
   sqlite.exec(`ALTER TABLE customers ADD COLUMN mobile_number TEXT;
-    ALTER TABLE customers ADD COLUMN billing_status TEXT;
+    UPDATE customers SET billing_status=NULL;
     ALTER TABLE packages ADD COLUMN name TEXT;
     ALTER TABLE config_options ADD COLUMN code TEXT;
     ALTER TABLE config_options ADD COLUMN status TEXT;

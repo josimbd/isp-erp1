@@ -1,4 +1,4 @@
-# Cost control: owner-managed runners only; no hosted fallback (AI_RULES.md).
+# Owner-approved public repository QA: standard ephemeral GitHub-hosted Ubuntu only.
 name: POP scope regression
 on:
   pull_request:
@@ -8,15 +8,19 @@ on:
       - 'scripts/test-pop-insert-scope.py'
       - '.github/workflows/pop-scope-regression.yml'
   workflow_dispatch:
+permissions:
+  contents: read
 jobs:
   pop-scope-regression:
-    # Never execute fork PR code on a persistent owner-managed runner.
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: [self-hosted, Linux, ARM64, oracle-dnsb-log]
+    # Keep the existing internal-PR execution boundary.
+    if: github.repository == 'josimbd/isp-erp1' && github.event.repository.private == false && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'

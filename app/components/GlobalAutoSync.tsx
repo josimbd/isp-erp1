@@ -40,17 +40,18 @@ export function GlobalAutoSync({owner,allowed,revision,children}:{owner:string|n
  const busy=navigation.state!=="idle"||fetchers.some(f=>f.state!=="idle"),status=receipt?.key===key?receipt.value:null;
  const persist=(value:SyncPrefs)=>{if(!storageKey)return;setSaved({key:storageKey,value});try{localStorage.setItem(storageKey,JSON.stringify(value));}catch{}};
  const labels={inactive:tr("Unavailable","অনুপলব্ধ"),ready:tr("Ready","প্রস্তুত"),syncing:tr("Syncing…","সিঙ্ক হচ্ছে…"),deferred:tr("Waiting for your work","আপনার কাজ শেষ হওয়ার অপেক্ষায়"),success:tr("Up to date","হালনাগাদ"),failed:tr("Stale data · Refresh failed","পুরোনো তথ্য · রিফ্রেশ হয়নি")};
- return <AutoSyncContext.Provider value={{key,policy,ready,enabled,interval:seconds*1000,busy,manual:requested.key===key?requested.value:0,update}}>
-  {policy&&prefs&&status?.phase!=="inactive"&&(policy.module!=="sms"||status)&&<div className="staff-auto-sync" data-auto-sync-panel="">
+ const path=location.pathname.replace(/\/$/,"")||"/";
+ const nativeMenu=path==="/customers"||path==="/billing/list"||(path==="/network/online-clients"&&new URLSearchParams(location.search).get("view")!=="network");
+ const controls=policy&&prefs&&policy.module!=="dashboard"&&status?.phase!=="inactive"&&(policy.module!=="sms"||status)?<div className="staff-auto-sync-settings" data-auto-sync-panel="">
    <span role="status" data-sync-phase={status?.phase??"ready"}><strong>{tr("Auto Sync","অটো সিঙ্ক")}: {enabled?"ON":"OFF"}</strong> · {labels[status?.phase??"ready"]}{status?.last&&<> · {new Date(status.last).toLocaleTimeString(language==="bn"?"bn-BD":"en-BD",{timeZone:"Asia/Dhaka",hour:"2-digit",minute:"2-digit"})}</>}</span>
-   <button type="button" disabled={status?.phase==="syncing"||status?.phase==="deferred"} onClick={()=>setRequested(old=>({key,value:old.key===key?old.value+1:1}))}>{tr("Refresh","রিফ্রেশ")}</button>
-   <details><summary>{tr("Sync settings","সিঙ্ক সেটিংস")}</summary>
-    <label><input type="checkbox" checked={prefs.enabled} onChange={e=>persist({...prefs,enabled:e.target.checked})}/>{tr("Global Auto Sync","সব তালিকায় অটো সিঙ্ক")}</label>
-    <label><input type="checkbox" checked={prefs.modules[policy.module]?.enabled!==false} onChange={e=>persist({...prefs,modules:{...prefs.modules,[policy.module]:{enabled:e.target.checked,seconds}}})}/>{tr("Current module","বর্তমান মডিউল")}</label>
-    <label>{tr("Interval (seconds)","বিরতি (সেকেন্ড)")} <select value={seconds} onChange={e=>persist({...prefs,modules:{...prefs.modules,[policy.module]:{enabled:prefs.modules[policy.module]?.enabled!==false,seconds:Number(e.target.value) as SyncInterval}}})}>{syncIntervals.map(n=><option key={n} value={n}>{n}</option>)}</select></label>
-    <small>{tr("Settings apply to this staff browser. Existing server jobs are unchanged.","এই স্টাফের ব্রাউজারে সেটিংস প্রযোজ্য। সার্ভারের আগের কাজ অপরিবর্তিত।")}</small>
-   </details>
-  </div>}
+   <label><input type="checkbox" checked={prefs.enabled} onChange={e=>persist({...prefs,enabled:e.target.checked})}/>{tr("Global Auto Sync","সব তালিকায় অটো সিঙ্ক")}</label>
+   <label><input type="checkbox" checked={prefs.modules[policy.module]?.enabled!==false} onChange={e=>persist({...prefs,modules:{...prefs.modules,[policy.module]:{enabled:e.target.checked,seconds}}})}/>{tr("Current module","বর্তমান মডিউল")}</label>
+   <label>{tr("Interval (seconds)","বিরতি (সেকেন্ড)")} <select value={seconds} onChange={e=>persist({...prefs,modules:{...prefs.modules,[policy.module]:{enabled:prefs.modules[policy.module]?.enabled!==false,seconds:Number(e.target.value) as SyncInterval}}})}>{syncIntervals.map(n=><option key={n} value={n}>{n}</option>)}</select></label>
+   <button type="button" disabled={status?.phase==="syncing"||status?.phase==="deferred"} onClick={e=>{const menu=e.currentTarget.closest("details");if(menu){menu.open=false;menu.querySelector("summary")?.focus({preventScroll:true});}setRequested(old=>({key,value:old.key===key?old.value+1:1}));}}>{tr("Refresh","রিফ্রেশ")}</button>
+   <small>{tr("Settings apply to this staff browser. Existing server jobs are unchanged.","এই স্টাফের ব্রাউজারে সেটিংস প্রযোজ্য। সার্ভারের আগের কাজ অপরিবর্তিত।")}</small>
+ </div>:null;
+ return <AutoSyncContext.Provider value={{key,policy,ready,enabled,interval:seconds*1000,busy,manual:requested.key===key?requested.value:0,update,menu:nativeMenu?controls:null}}>
+  {!nativeMenu&&controls&&<div className="staff-auto-sync-fallback"><details key={key} className="roster-page-more staff-auto-sync-more" onKeyDown={e=>{if(e.key==="Escape"&&e.currentTarget.open){e.currentTarget.open=false;e.currentTarget.querySelector("summary")?.focus();e.stopPropagation();}}}><summary aria-label={tr("Sync settings","সিঙ্ক সেটিংস")} title={tr("Sync settings","সিঙ্ক সেটিংস")}>⋯</summary>{controls}</details></div>}
   {notice?.key===key&&<div className="connection-sync-toast" role={notice.failed?"alert":"status"}>{notice.failed?tr("Refresh failed. Try again.","রিফ্রেশ হয়নি। আবার চেষ্টা করুন।"):tr("List refreshed","তালিকা হালনাগাদ হয়েছে")} <button type="button" aria-label={tr("Close","বন্ধ করুন")} onClick={()=>setNotice(null)}>×</button></div>}
   <FallbackRefresh revision={revision}/>{children}
  </AutoSyncContext.Provider>;

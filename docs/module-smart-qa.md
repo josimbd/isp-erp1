@@ -1,22 +1,29 @@
-# Module-based smart QA (review)
+# Module-based developer QA feedback
 
-Only an internal PR targeting main with existing, clearly owned module files may use the selective plan. Git diff compares the full reviewed base with the exact checked-out merge revision. A second diff detects additions, removals, renames and mode changes. An incomplete base, failed diff/import graph, unknown path, shared file, auth/tenant/credential boundary, schema, workflow or dependency change runs the complete gate. Manual and merge queue events and code-bearing main pushes remain full release qualification; the existing exact full-PR tree proof must not be issued for selected QA.
+The ordered rollout requires full QA for every code-bearing PR. This review does **not** enable selective PR qualification. The full selected inventory, existing Build, TypeScript, authorization, schema, browser, security and publisher gates remain unchanged. The independently approved exact-full-PR tree proof is the only possible Main regression reuse path; this module feedback cannot create or replace it.
 
-The planner traces reverse imports through the existing TypeScript module graph. Shared consumers force full QA; known cross-module consumers pull in their applicable suites. The independent check lanes may run concurrently after canonical preflight, but the final required workflow waits for every selected result. Fork PRs cannot execute code on owner-managed runners. No production access, credentials, router or customer mutations, external SMS or payments are allowed.
+The existing planner continues to emit `heavy=true` for code-bearing PRs. An internal PR with exact current merge parents can additionally report the module and reviewed dependencies and prioritize those existing mandatory selected checks, without removing a single group or creating an extra browser job/artifact. Unknown ownership, a shared or security-sensitive change, new/deleted/renamed paths, changed file mode, schema/migration/DDL change, unresolved import graph, untrusted base or event identity all leave full QA and original ordering intact. Documentation-only paths continue under the existing documentation policy.
 
-For each PR, even an ordinary documentation-only PR, core safety remains blocking: source/privacy and module/preflight contracts, synthetic schema/migration and login/auth/tenant tests, exact TypeScript and build, built Worker login/navigation. Documentation-only PRs skip unrelated heavy integration tests; documentation-only main changes do not trigger a release build. All code-bearing main changes still require full QA unless a valid exact-full-PR proof under the existing approved reuse policy exists. A module-only PR does not qualify for that proof.
+For faster **local, non-release developer feedback**, commit the reviewed changes in an isolated development checkout, use locked dependencies and the repository's required Node 22 Linux environment, and provide an explicit ancestor commit SHA:
 
-| Module | Representative paths | Related fixture groups |
+```sh
+node scripts/smart-test.mjs --plan-module <full-base-sha>
+node scripts/smart-test.mjs --run-module <full-base-sha>
+```
+
+The first command reports related fixture names only. The second refuses unknown or non-module scope, runs actual fast preflight and unique related non-browser fixtures with a temporary home and a restricted non-secret environment, and refuses execution in GitHub Actions. Browser fixture suggestions use the established canonical browser evidence workflow separately; no new ad hoc browser lane or publication. Review-only unconnected fixture exceptions are not promoted just by being listed in a plan. Never use these commands as full release qualification, or against production data, devices, payments or messages.
+
+| Module | Representative owned paths | Related regression areas |
 | --- | --- | --- |
-| Billing | billing, invoice, payments, finance, ledger, payment providers | money, settlements, receipt/POP scopes, client activation, SMS/MikroTik and cross-list browser |
-| SMS | sms-management, api.sms-logs | consent, dispatch, receipt/events, logs, simulation and OTP |
-| MikroTik | api.mikrotik.workspace | PPPoE, router agent/frozen guards, transport, Client POP, OLT and browser |
-| OLT/SNMP | network-olt-dashboard | collectors, optics, switches, FIFO, MikroTik and browser |
-| Attendance/HRM | hrm-my-attendance | kiosk, salary, geofence, staffing, billing and browser |
-| Inventory/POS | inventory-pos | stock, SKU, transfer, tenant scope, financial links |
-| Bandwidth | bandwidth-buy | money, buy/sale, access and billing |
-| Client/POP | customers.new | client roster and scope, provisioning, billing, SMS and browser |
+| Billing | billing, invoices, payments, ledger | money, settlements, client lifecycle, monitoring, SMS, networking |
+| SMS | SMS management/logs | consent, simulation, dispatch, receipt, events, OTP |
+| MikroTik | router workspace | PPPoE, agent compatibility, client scopes, OLT, billing |
+| OLT/SNMP | OLT dashboard | collector, optics, switch, MikroTik, dependent customer lifecycle |
+| HRM/Attendance | my attendance | staff, kiosk, salary, geofence, billing |
+| Inventory/POS | inventory POS | stock, SKU, transfer, tenant and financial links |
+| Bandwidth | buy/sale | money, access, billing |
+| Client/POP | Add/Edit client | roster, provisioning, billing, SMS and network |
 
-Actual existing-path graph samples: SMS management and SMS log routes select 8 non-browser fixtures and no browser lane; OLT dashboard selects 41 non-browser and 5 browser fixtures; Inventory POS selects 43 non-browser and 4 browser fixtures; Billing and dependent client routes select 82 non-browser and 9 browser fixtures. The mandatory core gates are additional. Unrelated full browser/security/network/dashboard lanes are not scheduled for these selective PRs. Exact duration depends on runner availability and the applicable tests; no measured CI wall-clock improvement is claimed before an actual qualified run.
+The reverse-import graph follows shared consumers conservatively; cross-module dependencies close transitively. Example actual SMS management scope: 8 local non-browser fixtures, no browser fixture. Other modules can have substantially larger dependency sets; no measured CI time reduction is claimed since mandatory CI remains full. Prioritizing known affected fixtures can surface related failures before unrelated selected checks.
 
-The review contains no application or database changes. Enablement requires normal review, required branch checks, and owner approval. Revert this CI-only change to restore the original all-module PR route. No deployment or real data is part of the qualification.
+After the ordered rollout, selective PR QA would require a separate owner-approved review: prove dependency/mapping coverage and mandatory core+relevant test execution, fail closed on unknown/schema/shared changes, retain canonical evidence and explicitly forbid issuing a full-PR tree proof for partial QA. This branch contains no hidden toggle or automatic activation for that future policy.

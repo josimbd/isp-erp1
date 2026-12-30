@@ -24,7 +24,8 @@ const {SystemHubWorkspace}=load("app/components/SystemHubWorkspace.tsx",{
  react:React,"react/jsx-runtime":jsx,"react-router":{...router,useRevalidator:()=>({revalidate(){throw Error("No mutation in SSR")}}),useNavigation:()=>({state:"idle"}),useRouteLoaderData:()=>root},
  "../lib/use-ui-language":{useUiLanguage:()=>({language})},
  "../lib/passkey-browser":{authenticateBrowserPasskey:()=>{throw Error("No credential request during SSR")}},
- "./CommercialLifecycleWorkspace":{CommercialLifecycleWorkspace}
+ "./CommercialLifecycleWorkspace":{CommercialLifecycleWorkspace},
+ "../lib/display-format":displayFormat
 });
 const unlocked={ready:true,pinConfigured:true,unlocked:true,passkeyReady:true,expiresAt:Date.now()+600_000};
 const locked={...unlocked,unlocked:false,expiresAt:null};
@@ -46,6 +47,13 @@ const audit=render(unlocked,"audit",poison);
 assert.match(audit,/I confirm this read-only, redacted audit review/);
 assert.match(audit,/type="password"/);
 assert.doesNotMatch(audit,/SECRET_FIXTURE|DO_NOT_RENDER|FORBIDDEN_FIXTURE/);
+const safetyBackup={section:"backup",metrics:[],safetyBackup:{status:"review_ready",reason:"ready",retentionDays:30,watermarkPercent:85,capacityBytes:100000,usedBytes:90000,afterBytes:50000,observedAt:"2026-12-29",timeTravelDays:7,timeTravelCheckedAt:"2026-12-29",verifiedArchives:3,fifo:[{id:"synthetic-old",bytes:40000,createdAt:"2026-11-01",verifiedAt:"2026-11-01"}],restores:[{id:"synthetic-good",bytes:40000,createdAt:"2026-12-28",verifiedAt:"2026-12-28"}],destructiveAction:false}};
+const safetyHtml=render(unlocked,"backup",safetyBackup);assert.match(safetyHtml,/Mandatory same-account D1 safety backup/);assert.match(safetyHtml,/Preview isolated restore/);assert.match(safetyHtml,/no backup, deletion or restore is executed here/);
+assert.doesNotMatch(safetyHtml,/method="post"|name="archive"/);
+assert.doesNotMatch(render(locked,"backup",safetyBackup),/Mandatory same-account|Preview isolated restore/);
+root={...root,platformOwner:false};assert.doesNotMatch(render(unlocked,"backup",safetyBackup),/Mandatory same-account|Preview isolated restore/);root={...root,platformOwner:true};
+assert.doesNotMatch(render(unlocked,"backup",{...safetyBackup,safetyBackup:{...safetyBackup.safetyBackup,status:"HOLD",reason:"stale_or_incomplete"}}),/Preview isolated restore/);
+language="bn";assert.match(render(unlocked,"backup",safetyBackup),/বাধ্যতামূলক একই অ্যাকাউন্টের D1 নিরাপত্তা ব্যাকআপ/);language="en";
 const vaultProjection={section:"vault",metrics:[{label:"Encrypted payment profiles",value:2}],links:[{to:"/storage-governance",label:"Open native Storage Governance"},{to:"/settings/payments",label:"Open native Payment Gateways"}]};
 const vault=render(unlocked,"vault",vaultProjection);
 assert.match(vault,/Encrypted payment profiles/);

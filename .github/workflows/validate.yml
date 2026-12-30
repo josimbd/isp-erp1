@@ -1,8 +1,19 @@
-# Cost control: owner-managed runners only; no hosted fallback (AI_RULES.md).
+# Owner-approved public repository QA: standard ephemeral GitHub-hosted Ubuntu only.
 name: Validate ERP Build
 
 on:
   pull_request:
+    branches: [main]
+    paths:
+      - '**'
+      - '!README.md'
+      - '!README.*.md'
+      - '!CHANGELOG.md'
+      - '!docs/**/*.md'
+      - '!docs/**/*.rst'
+      - '!docs/**/*.txt'
+      - 'docs/**/AGENTS.md'
+      - 'docs/**/AI_RULES.md'
   workflow_dispatch:
 
 permissions:
@@ -15,27 +26,25 @@ concurrency:
 
 jobs:
   build:
-    # Do not execute fork PR code on a persistent self-hosted machine.
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ${{ fromJSON(vars.ERP_QA_POOL_ENABLED == 'true' && '["self-hosted","Linux","erp-qa","qa-heavy-slot"]' || '["self-hosted","Linux","ARM64","oracle-dnsb-log"]') }}
+    # Keep the existing internal-PR execution boundary.
+    if: github.repository == 'josimbd/isp-erp1' && github.event.repository.private == false && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
     defaults:
       run:
         shell: bash
     env:
       WRANGLER_SEND_METRICS: 'false'
     steps:
-      # Only the owner-enabled QA pool uses new runner-local scratch.
       - name: Verify QA runner boundary and isolate job scratch
-        if: vars.ERP_QA_POOL_ENABLED == 'true'
         shell: bash
         run: |
           set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$RUNNER_OS" = Linux
+          test "$RUNNER_ARCH" = X64
           test "$(id -u)" -ne 0
-          if id -Gn | tr ' ' '\n' | grep -Eq '^(sudo|wheel|docker|lxd|libvirt|disk|adm)$'; then
-            echo '::error::QA runner account has privileged group membership.'
-            exit 1
-          fi
-          test "${STATE_DIRECTORY:-}" != /var/lib/jupiter-oracle-qa
+          test -O "$RUNNER_TEMP" && test -w "$RUNNER_TEMP" && test ! -L "$RUNNER_TEMP"
+          umask 077
           qa_scratch="$(mktemp -d "$RUNNER_TEMP/erp-qa.XXXXXXXX")"
           mkdir -m 700 "$qa_scratch"/{tmp,cache,npm,playwright}
           printf 'TMPDIR=%s\nXDG_CACHE_HOME=%s\nnpm_config_cache=%s\nPLAYWRIGHT_BROWSERS_PATH=%s\n' \
@@ -45,14 +54,13 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-          fetch-depth: 0
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: 22
       - name: Verify preinstalled Python 3
         run: |
-          command -v python3 >/dev/null || { echo "::error::Install Python 3 on the approved self-hosted runner before running this workflow"; exit 1; }
+          command -v python3 >/dev/null || { echo "::error::Install Python 3 on the approved isolated runner before running this workflow"; exit 1; }
           python3 --version
       - name: Restore bounded npm content cache
         id: npm_cache
@@ -73,11 +81,7 @@ jobs:
         run: node scripts/preflight.js --bail
       - name: Fixture preflight
         run: npm run --silent qa:fixtures -- --ci-build --json
-      - name: Select exact changed paths for validation
-        id: paths
-        run: node scripts/smart-test.mjs --plan
       - name: Verify ERP overview, package scopes, public billing and shared kiosk
-        if: steps.paths.outputs.heavy == 'true'
         run: |
           node scripts/test-central-overview.cjs
           node scripts/test-expired-portal.cjs
@@ -85,78 +89,58 @@ jobs:
           node scripts/test-enterprise-contracts.mjs
           python3 scripts/test-package-tariff-flows.py
       - name: Verify HRM weekly-off calendar and isolated migration
-        if: steps.paths.outputs.heavy == 'true'
         run: npm run test:hrm-weekly-off
       - name: Verify customer offline queue migration and audit
-        if: steps.paths.outputs.heavy == 'true'
         run: python3 scripts/test-customer-connection-queue.py
       - name: Verify grouped client roster and Quick Collect approval behavior
-        if: steps.paths.outputs.heavy == 'true'
         run: node scripts/test-client-roster-ui.cjs && node scripts/test-billing-status-action.mjs
       - name: Verify PPPoE switch-to-router command sync and stale ACK protections
-        if: steps.paths.outputs.heavy == 'true'
         run: python3 scripts/test-pppoe-control-bridge.py
       - name: Verify JOS-R5 direct PPPoE mapping and legacy Agent 1.18 ACK
-        if: steps.paths.outputs.heavy == 'true'
         run: python3 scripts/test-jos-r5-pppoe-control.py
       - name: Verify additive PPPoE agent migration and data preservation
-        if: steps.paths.outputs.heavy == 'true'
         run: python3 scripts/test-mikrotik-pppoe-agent-migration.py
 
       - name: Verify inactive customer manual invoice protection and audit atomicity
-        if: steps.paths.outputs.heavy == 'true'
         run: python3 scripts/test-manual-invoice-inactive.py
 
       - name: Verify Router Agent poll compatibility with optional D1 migrations
-        if: steps.paths.outputs.heavy == 'true'
         run: node scripts/test-router-agent-schema-compat.mjs
 
       - name: Verify router-scoped OLT discovery and isolated D1 migration
-        if: steps.paths.outputs.heavy == 'true'
         run: python3 scripts/test-olt-router-discovery.py
 
       - name: Verify customer monitoring freshness and stale PPPoE history
-        if: steps.paths.outputs.heavy == 'true'
         run: node scripts/test-customer-monitoring-freshness.mjs
 
       - name: Verify traffic graph time gaps and offline history
-        if: steps.paths.outputs.heavy == 'true'
         run: node scripts/test-traffic-graph-gaps.cjs
 
       - name: Verify PPPoE online duration transitions and legacy schema
-        if: steps.paths.outputs.heavy == 'true'
         run: node scripts/test-pppoe-agent-online-duration.mjs
 
       - name: Verify PPPoE accounting router and customer isolation
-        if: steps.paths.outputs.heavy == 'true'
         run: node scripts/test-pppoe-accounting-customer-scope.mjs
 
       - name: Verify live client IP freshness and Branch POP isolation
-        if: steps.paths.outputs.heavy == 'true'
         run: node scripts/test-online-clients-monitoring.mjs
 
       - name: Verify safe Router Agent snapshot and Monitoring source diagnostics
-        if: steps.paths.outputs.heavy == 'true'
         run: node scripts/test-monitoring-source-diagnostics.mjs
 
       - name: Verify Client Online Offline and Unknown Stale cards
-        if: steps.paths.outputs.heavy == 'true'
         run: node scripts/test-client-presence-cards.mjs
 
       - name: Verify non-destructive daily billing preview and Cron preservation
-        if: steps.paths.outputs.heavy == 'true'
         run: node scripts/test-daily-billing-preflight.mjs
 
       - name: Verify isolated Local Oracle R2 BTRC log failover kit safety
-        if: steps.paths.outputs.heavy == 'true'
         run: node scripts/test-btrc-ha-kit.mjs
 
       - name: Verify BTRC accounting log source and stale-data diagnostics
-        if: steps.paths.outputs.heavy == 'true'
         run: node scripts/test-btrc-accounting-source-status.mjs
 
       - name: Verify built-in BN/EN and external translator guard
-        if: steps.paths.outputs.heavy == 'true'
         run: node scripts/test-built-in-language.cjs
       - name: Verify TypeScript as part of ERP Build
         run: npm run typecheck
@@ -166,6 +150,5 @@ jobs:
         run: node scripts/test-worker-navigation.mjs
 
       - name: Verify MikroTik failover and ONU mapping
-        if: steps.paths.outputs.heavy == 'true'
         run: node scripts/test-mikrotik-discovery-cascade.cjs
 

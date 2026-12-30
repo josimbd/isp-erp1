@@ -1,18 +1,62 @@
 import argparse
 import datetime as dt
+import hashlib
 import json
 import os
 import pathlib
 import re
-import shutil
+import subprocess
+import tempfile
+import time
+import socket
+import zipfile
 import sys
 import urllib.error
 import urllib.request
+import urllib.parse
 
 CAP = 400_000_000
-ADMISSION_CAP = 380_000_000
+ADMISSION_CAP = 395_000_000
 REPORT_CAP = 5_000_000
 TARGET = "josimbd/isp-erp1"
+EVIDENCE_DIR = "artifacts/client-roster"
+EVIDENCE_MANIFEST = "artifacts/client-roster-sha256.txt"
+COMPLETE_ARCHIVE = "artifacts/client-roster-complete.zip"
+COMPACT_ARCHIVE = "artifacts/client-roster-review.zip"
+REVIEW_META = "artifacts/client-roster-review.json"
+REVIEW_METRICS = "artifacts/client-roster/metrics.json"
+BACKUP_REVIEW_METRICS = f"{EVIDENCE_DIR}/backup-review-metrics.json"
+BACKUP_REVIEW_VARIANTS = {(name, width, theme, language) for name, width, theme, language in (
+    ("desktop-light", 1440, "light", "en"), ("desktop-dark", 1440, "dark", "en"),
+    ("mobile-light", 390, "light", "bn"), ("mobile-dark", 390, "dark", "bn"))}
+BACKUP_REVIEW_SHOTS = tuple(sorted(f"{EVIDENCE_DIR}/backup-review-{name}.png"
+                                   for name, _, _, _ in BACKUP_REVIEW_VARIANTS))
+REVIEW_SHOTS = tuple(f"{EVIDENCE_DIR}/{name}-{width}-{theme}.png" for name, width, theme in (
+    ("customers", 360, "light"), ("customers", 1440, "dark"),
+    ("billing", 360, "dark"), ("billing", 1440, "light"),
+    ("monitoring", 360, "light"), ("monitoring", 1440, "dark"))) + BACKUP_REVIEW_SHOTS
+REVIEW_STEPS = ("grouped", "roster", "brand", "master", "cross_list", "language", "calendar", "olt")
+TRANSIENT_HTTP = {429, 500, 502, 503, 504}
+
+
+def transient(error):
+    if isinstance(error, urllib.error.HTTPError):
+        return error.code in TRANSIENT_HTTP
+    if isinstance(error, urllib.error.URLError):
+        error = error.reason
+    return isinstance(error, (TimeoutError, socket.timeout, ConnectionResetError, ConnectionAbortedError))
+
+
+def retry_read(operation, label, pause=time.sleep):
+    for attempt in range(1, 4):
+        try:
+            return operation()
+        except OSError as error:
+            if attempt == 3 or not transient(error):
+                raise
+            status = error.code if isinstance(error, urllib.error.HTTPError) else type(error).__name__
+            report(f"{label}: transient {status}; retry {attempt + 1}/3")
+            pause(2 ** (attempt - 1))
 
 
 def api(method, path):
@@ -26,12 +70,15 @@ def api(method, path):
                  "Authorization": "Bearer " + os.environ["GH_TOKEN"],
                  "X-GitHub-Api-Version": "2022-11-28"},
     )
-    with urllib.request.urlopen(req, timeout=30) as response:
-        if method == "DELETE":
-            if response.status != 204:
-                raise RuntimeError("Unexpected deletion response")
-            return None
-        return json.load(response)
+    def request():
+        with urllib.request.urlopen(req, timeout=30) as response:
+            if method == "DELETE":
+                if response.status != 204:
+                    raise RuntimeError("Unexpected deletion response")
+                return None
+            return json.load(response)
+    # Never replay DELETE after an unknown outcome.
+    return retry_read(request, "Artifact inventory") if method == "GET" else request()
 
 
 def list_artifacts(request=api):
@@ -91,35 +138,279 @@ def output(key, value):
 
 
 def admitted(total, proposed):
-    # Reserve headroom for concurrent jobs and compression/metadata overhead.
+    # The primary visual producer is serialized across branches/runs; reserve
+    # 5 MB below the 400 MB ceiling plus 1 MB for metadata/packing overhead.
     return proposed >= 0 and total + proposed + 1_000_000 < ADMISSION_CAP
 
 
-def prepare_visual(cache_ok, failed):
-    source = pathlib.Path("artifacts/client-roster")
-    manifest = pathlib.Path("artifacts/client-roster-sha256.txt")
-    if not source.is_dir() or not manifest.is_file():
-        raise ValueError("Missing synthetic evidence")
-    if not cache_ok:
-        return ("artifacts/client-roster/\nartifacts/client-roster-sha256.txt",
-                sum(p.stat().st_size for p in source.rglob("*") if p.is_file()) + manifest.stat().st_size, True)
-    dest = pathlib.Path("artifacts/client-roster-report")
-    dest.mkdir(exist_ok=True)
-    shutil.copyfile(manifest, dest / "sha256.txt")
-    used = manifest.stat().st_size
-    if failed:
-        shots = sorted((p for p in source.rglob("*.png") if p.is_file()),
-                       key=lambda p: p.stat().st_mtime_ns, reverse=True)
-        count = 0
-        for p in shots:
-            n = p.stat().st_size
-            if count == 3:
-                break
-            if used + n <= REPORT_CAP:
-                shutil.copyfile(p, dest / f"failure-context-{count+1}.png")
-                used += n
-                count += 1
-    return str(dest) + "/", used, False
+def evidence_paths():
+    if os.environ.get("ERP_BROWSER_EVIDENCE_DIR", EVIDENCE_DIR) != EVIDENCE_DIR:
+        raise ValueError("Noncanonical evidence directory")
+    if os.environ.get("ERP_BROWSER_EVIDENCE_MANIFEST", EVIDENCE_MANIFEST) != EVIDENCE_MANIFEST:
+        raise ValueError("Noncanonical evidence manifest")
+    source = pathlib.Path(EVIDENCE_DIR)
+    manifest = pathlib.Path(EVIDENCE_MANIFEST)
+    if (source.parent.is_symlink() or source.is_symlink() or manifest.is_symlink()
+            or not source.is_dir() or not manifest.is_file()):
+        raise ValueError("Missing or unsafe synthetic evidence")
+    return source, manifest
+
+
+def hash_stream(stream):
+    digest = hashlib.sha256()
+    for part in iter(lambda: stream.read(1024 * 1024), b""):
+        digest.update(part)
+    return digest.hexdigest()
+
+
+def exact_manifest(source, manifest):
+    entries = {}
+    for line in manifest.read_text(encoding="utf-8").splitlines():
+        match = re.fullmatch(r"([a-f0-9]{64})  (artifacts/client-roster/.+)", line)
+        if not match:
+            raise ValueError("Invalid evidence manifest record")
+        digest, name = match.groups()
+        if (any(part in ("", ".", "..") for part in name.split("/"))
+                or any(c in name for c in ("\\", ":")) or any(ord(c) < 32 for c in name)
+                or name in entries):
+            raise ValueError("Unsafe or duplicate evidence manifest path")
+        entries[name] = digest
+    files = {}
+    for path in source.rglob("*"):
+        if path.is_symlink() or not (path.is_file() or path.is_dir()):
+            raise ValueError("Non-regular evidence entry")
+        if path.is_file():
+            files[path.as_posix()] = path
+    if not entries or set(files) != set(entries):
+        raise ValueError("Evidence manifest inventory mismatch")
+    return entries, files
+
+
+def verify_archive(archive, entries, manifest_bytes):
+    with zipfile.ZipFile(archive) as z:
+        names = z.namelist()
+        expected = set(entries) | {EVIDENCE_MANIFEST}
+        if len(names) != len(expected) or set(names) != expected:
+            raise ValueError("Archive inventory mismatch")
+        if z.read(EVIDENCE_MANIFEST) != manifest_bytes:
+            raise ValueError("Archive manifest mismatch")
+        for name, digest in entries.items():
+            with z.open(name) as member:
+                if hash_stream(member) != digest:
+                    raise ValueError("Archive evidence hash mismatch")
+
+
+def complete_archive(source, manifest):
+    entries, files = exact_manifest(source, manifest)
+    manifest_bytes = manifest.read_bytes()
+    dest = pathlib.Path(COMPLETE_ARCHIVE)
+    if dest.is_symlink():
+        raise ValueError("Unsafe evidence archive destination")
+    with tempfile.NamedTemporaryFile(dir=dest.parent, prefix="evidence-", suffix=".zip", delete=False) as temp:
+        tmp = pathlib.Path(temp.name)
+    try:
+        with zipfile.ZipFile(tmp, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as z:
+            for name in sorted(set(entries) | {EVIDENCE_MANIFEST}):
+                if name == EVIDENCE_MANIFEST:
+                    data = manifest_bytes
+                else:
+                    data = files[name].read_bytes()
+                    if hashlib.sha256(data).hexdigest() != entries[name]:
+                        raise ValueError("Evidence changed after manifest generation")
+                info = zipfile.ZipInfo(name, (1980, 1, 1, 0, 0, 0))
+                info.create_system = 3
+                info.external_attr = 0o100644 << 16
+                z.writestr(info, data, compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
+        verify_archive(tmp, entries, manifest_bytes)
+        tmp.replace(dest)
+        report(f"Complete evidence archive verified: {len(entries)} files; {dest.stat().st_size} bytes")
+        return str(dest), dest.stat().st_size, True
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def verify_source(entries, files):
+    for name, path in files.items():
+        with path.open("rb") as stream:
+            if hash_stream(stream) != entries[name]:
+                raise ValueError("Evidence changed after manifest generation")
+
+
+def success_report(source, manifest):
+    entries, files = exact_manifest(source, manifest)
+    verify_source(entries, files)
+    expected = {(name, width, theme) for name in ("customers", "billing", "monitoring")
+                for width in (1536, 1440, 390, 360) for theme in ("light", "dark")}
+    if not all(f"{EVIDENCE_DIR}/{name}-{width}-{theme}.png" in entries for name, width, theme in expected):
+        raise ValueError("Missing required viewport evidence")
+    metrics = json.loads(files[REVIEW_METRICS].read_text(encoding="utf-8"))
+    captures = {(row.get("name"), row.get("width"), row.get("theme")) for row in metrics["captures"]}
+    if metrics["failures"] != [] or not expected.issubset(captures):
+        raise ValueError("Incomplete or failed viewport outcome report")
+    if BACKUP_REVIEW_METRICS not in entries or not all(name in entries for name in BACKUP_REVIEW_SHOTS):
+        raise ValueError("Missing required backup preview evidence")
+    backup = json.loads(files[BACKUP_REVIEW_METRICS].read_text(encoding="utf-8"))
+    backup_captures = backup.get("captures", [])
+    observed = {(row.get("name"), row.get("width"), row.get("theme"), row.get("language"))
+                for row in backup_captures}
+    if (backup.get("failures") != [] or observed != BACKUP_REVIEW_VARIANTS
+            or len(backup_captures) != len(BACKUP_REVIEW_VARIANTS)
+            or any(row.get("status") != "pass" or row.get("ownerOnly") is not True
+                   or row.get("holdDenied") is not True or row.get("previewNoApi") is not True
+                   or row.get("screenshot") != f"backup-review-{row.get('name')}.png" for row in backup_captures)):
+        raise ValueError("Incomplete or failed backup preview outcome report")
+    outcomes = json.loads(os.environ["QA_STEP_OUTCOMES"])
+    if set(outcomes) != set(REVIEW_STEPS) or any(value != "success" for value in outcomes.values()):
+        raise ValueError("Not all required Browser steps passed")
+    def git(*args):
+        return subprocess.check_output(["git", *args], text=True).strip()
+    tested, tree = git("rev-parse", "HEAD"), git("rev-parse", "HEAD^{tree}")
+    if (os.environ["GITHUB_REPOSITORY"] != TARGET or tested != os.environ["GITHUB_SHA"]
+            or not all(re.fullmatch(r"[a-f0-9]{40}", v) for v in (tested, tree))):
+        raise ValueError("Review evidence checkout mismatch")
+    run, attempt = int(os.environ["GITHUB_RUN_ID"]), int(os.environ["GITHUB_RUN_ATTEMPT"])
+    if run <= 0 or attempt <= 0:
+        raise ValueError("Invalid review evidence run identity")
+    manifest_bytes = manifest.read_bytes()
+    selected = (REVIEW_METRICS, BACKUP_REVIEW_METRICS, *REVIEW_SHOTS)
+    metadata = {"kind": "compact_success_report_not_full_archive", "repository": TARGET,
+                "tested_commit": tested, "tree": tree, "run_id": run, "attempt": attempt,
+                "step_outcomes": outcomes, "source_files_verified": len(entries),
+                "full_inventory_sha256": hashlib.sha256(manifest_bytes).hexdigest(),
+                "retained_source_files": list(selected)}
+    report_bytes = (json.dumps(metadata, sort_keys=True, indent=2) + "\n").encode()
+    return entries, files, manifest_bytes, selected, report_bytes
+
+
+def verify_compact(archive, source, manifest):
+    entries, _, manifest_bytes, selected, report_bytes = success_report(source, manifest)
+    with zipfile.ZipFile(archive) as z:
+        names = z.namelist()
+        expected = set(selected) | {EVIDENCE_MANIFEST, REVIEW_META}
+        if len(names) != len(expected) or set(names) != expected:
+            raise ValueError("Compact report inventory mismatch")
+        if z.read(EVIDENCE_MANIFEST) != manifest_bytes or z.read(REVIEW_META) != report_bytes:
+            raise ValueError("Compact report identity or full inventory changed")
+        for name in selected:
+            with z.open(name) as member:
+                if hash_stream(member) != entries[name]:
+                    raise ValueError("Compact source evidence hash mismatch")
+
+
+def compact_archive(source, manifest):
+    entries, files, manifest_bytes, selected, report_bytes = success_report(source, manifest)
+    dest = pathlib.Path(COMPACT_ARCHIVE)
+    if dest.is_symlink():
+        raise ValueError("Unsafe compact evidence archive destination")
+    with tempfile.NamedTemporaryFile(dir=dest.parent, prefix="review-", suffix=".zip", delete=False) as temp:
+        tmp = pathlib.Path(temp.name)
+    try:
+        with zipfile.ZipFile(tmp, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as z:
+            for name in sorted(set(selected) | {EVIDENCE_MANIFEST, REVIEW_META}):
+                if name == EVIDENCE_MANIFEST:
+                    data = manifest_bytes
+                elif name == REVIEW_META:
+                    data = report_bytes
+                else:
+                    data = files[name].read_bytes()
+                    if hashlib.sha256(data).hexdigest() != entries[name]:
+                        raise ValueError("Evidence changed after verification")
+                info = zipfile.ZipInfo(name, (1980, 1, 1, 0, 0, 0))
+                info.create_system = 3
+                info.external_attr = 0o100644 << 16
+                z.writestr(info, data, compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
+        verify_compact(tmp, source, manifest)
+        if tmp.stat().st_size > REPORT_CAP:
+            raise ValueError("Necessary compact review exceeds report budget")
+        tmp.replace(dest)
+        report(f"Compact success report verified: all {len(entries)} source hashes, {len(selected)} retained files; {dest.stat().st_size} bytes (not full archive)")
+        return str(dest), dest.stat().st_size, False
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def prepare_visual(failed):
+    source, manifest = evidence_paths()
+    return complete_archive(source, manifest) if failed else compact_archive(source, manifest)
+
+
+class NoTokenRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, url):
+        parsed = urllib.parse.urlsplit(url)
+        if parsed.scheme != "https" or parsed.username or parsed.password:
+            raise ValueError("Unsafe artifact download redirect")
+        redirected = super().redirect_request(req, fp, code, msg, headers, url)
+        if redirected and parsed.hostname != "api.github.com":
+            redirected.remove_header("Authorization")
+        return redirected
+
+
+def download_verified(artifact_id, archive):
+    maximum = archive.stat().st_size + 1_000_000
+    req = urllib.request.Request(
+        f"https://api.github.com/repos/{TARGET}/actions/artifacts/{artifact_id}/zip",
+        headers={"Accept": "application/vnd.github+json",
+                 "Authorization": "Bearer " + os.environ["GH_TOKEN"],
+                 "X-GitHub-Api-Version": "2022-11-28"})
+    with tempfile.TemporaryDirectory() as folder:
+        path = pathlib.Path(folder) / "readback.zip"
+        def read():
+            with urllib.request.build_opener(NoTokenRedirect).open(req, timeout=30) as response, path.open("wb") as dest:
+                total = 0
+                for part in iter(lambda: response.read(1024 * 1024), b""):
+                    total += len(part)
+                    if total > maximum:
+                        raise ValueError("Artifact readback exceeds measured archive reserve")
+                    dest.write(part)
+        retry_read(read, "Artifact readback")
+        with zipfile.ZipFile(path) as outer, archive.open("rb") as original:
+            if outer.namelist() != [archive.name]:
+                raise ValueError("Accepted artifact archive inventory mismatch")
+            if outer.getinfo(archive.name).file_size != archive.stat().st_size:
+                raise ValueError("Accepted artifact archive size mismatch")
+            with outer.open(archive.name) as member:
+                if hash_stream(member) != hash_stream(original):
+                    raise ValueError("Accepted artifact archive digest mismatch")
+
+
+def reconcile_visual(name, full=True):
+    if os.environ["GITHUB_REPOSITORY"] != TARGET:
+        raise ValueError("Wrong artifact repository")
+    run = int(os.environ["GITHUB_RUN_ID"])
+    attempt = int(os.environ["GITHUB_RUN_ATTEMPT"])
+    expected = f"client-roster-visual-review-{run}-{attempt}"
+    if run <= 0 or attempt <= 0 or name != expected:
+        raise ValueError("Unexpected run/attempt evidence artifact")
+    source, manifest = evidence_paths()
+    archive = pathlib.Path(COMPLETE_ARCHIVE if full else COMPACT_ARCHIVE)
+    if not archive.is_file() or archive.is_symlink():
+        raise ValueError("Missing or unsafe verified evidence archive")
+    if full:
+        entries, files = exact_manifest(source, manifest)
+        verify_source(entries, files)
+        verify_archive(archive, entries, manifest.read_bytes())
+    else:
+        verify_compact(archive, source, manifest)
+    data = api("GET", f"/actions/runs/{run}/artifacts?per_page=100")
+    artifacts = data["artifacts"]
+    if len(artifacts) != data["total_count"]:
+        raise ValueError("Incomplete run artifact inventory")
+    matches = [a for a in artifacts if a["name"] == name]
+    if not matches:
+        # Upload action failure has no trustworthy structured failure category.
+        # Absence alone is not evidence of a transient failure or a safe retry.
+        report("No accepted exact artifact found; unknown upload outcome remains failed")
+        return False
+    if len(matches) != 1:
+        raise ValueError("Ambiguous accepted artifact identity")
+    artifact = matches[0]
+    if (artifact["expired"] or type(artifact["id"]) is not int or artifact["id"] <= 0
+            or type(artifact["size_in_bytes"]) is not int
+            or not 0 < artifact["size_in_bytes"] <= archive.stat().st_size + 1_000_000):
+        raise ValueError("Invalid accepted artifact")
+    download_verified(artifact["id"], archive)
+    report("Ambiguous upload reconciled: exact accepted artifact and verified ZIP digest")
+    return True
 
 
 def main(argv=None):
@@ -130,9 +421,19 @@ def main(argv=None):
     g = sub.add_parser("guard")
     g.add_argument("--reserve", type=int, required=True)
     v = sub.add_parser("visual")
-    v.add_argument("--cache-ok", choices=("true", "false"), required=True)
     v.add_argument("--failed", choices=("true", "false"), required=True)
+    r = sub.add_parser("reconcile")
+    r.add_argument("--name", required=True)
+    r.add_argument("--full", choices=("true", "false"), required=True)
     args = p.parse_args(argv)
+    if args.mode == "reconcile":
+        try:
+            accepted = reconcile_visual(args.name, args.full == "true")
+        except (OSError, ValueError, KeyError, zipfile.BadZipFile) as error:
+            report(f"Accepted artifact could not be verified ({type(error).__name__})")
+            accepted = False
+        output("accepted", str(accepted).lower())
+        return 0 if accepted else 1
     if args.mode == "cleanup":
         if os.environ["GITHUB_REPOSITORY"] != TARGET or os.environ.get("GITHUB_REF") != "refs/heads/main":
             raise RuntimeError("Cleanup is restricted to the approved target default branch")
@@ -150,7 +451,7 @@ def main(argv=None):
         return 0
     full = False
     if args.mode == "visual":
-        path, proposed, full = prepare_visual(args.cache_ok == "true", args.failed == "true")
+        path, proposed, full = prepare_visual(args.failed == "true")
         output("path", path)
         output("full", str(full).lower())
     else:

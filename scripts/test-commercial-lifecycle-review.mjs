@@ -7,8 +7,11 @@ const auth=load("app/lib/auth.server.ts"),passkey=load("app/lib/staff-webauthn.s
 const groups=load("app/lib/master-settings-groups.ts"),policy=load("app/lib/payment-tenant-policy.server.ts");
 const owner=load("app/lib/master-settings-access.server.ts",{"./payment-tenant-policy.server":policy,"./enterprise-controls.server":{centralControls:async()=>null},"./master-settings-groups":groups});
 const access=load("app/lib/system-hub-access.server.ts",{"./auth.server":auth,"./master-settings-access.server":owner,"./payment-tenant-policy.server":policy,"./staff-webauthn.server":passkey});
-let projectionReads=0,auditReads=0;
-const projection={hubProjection:async()=>{projectionReads++;return {source:"synthetic-safe"};},hubSection:()=> "overview",hubAuditReview:async()=>{auditReads++;return [{source:"synthetic-safe"}];}};
+let projectionReads=0,auditReads=0,backupReads=0;
+const primitives=load("workers/lib/backup-crypto.ts");
+const safety=load("app/lib/platform-backup-review.server.ts",{"../../workers/lib/backup-crypto":primitives});
+const realProjection=load("app/lib/system-hub-projections.server.ts",{"./auth.server":auth,"./master-settings-access.server":owner,"./storage-governance.server":{},"./storage-routing-draft.server":{},"./platform-backup-review.server":safety});
+const projection={hubProjection:async(c,section)=>{projectionReads++;return section==="backup"?realProjection.hubProjection(c,section):{source:"synthetic-safe"};},hubSection:realProjection.hubSection,hubAuditReview:async()=>{auditReads++;return [{source:"synthetic-safe"}];}};
 const api=load("app/routes/api.system-hub.ts",{"../lib/system-hub-access.server":access,"../lib/system-hub-projections.server":projection});
 const db=new DatabaseSync(":memory:");
 db.exec("PRAGMA foreign_keys=ON; CREATE TABLE staff(id INTEGER PRIMARY KEY,name TEXT,email TEXT,role TEXT,is_active INTEGER);CREATE TABLE staff_auth(staff_id INTEGER PRIMARY KEY,password_hash TEXT,password_salt TEXT,iterations INTEGER);CREATE TABLE hrm_staff_account_controls(staff_id INTEGER PRIMARY KEY,login_enabled INTEGER DEFAULT 1,revoked_after_ms INTEGER DEFAULT 0);CREATE TABLE staff_geo_active_sessions(session_digest TEXT PRIMARY KEY,staff_id INTEGER,last_verified_ms INTEGER);CREATE TABLE enterprise_staff_scopes(staff_id INTEGER);CREATE TABLE staff_branch_scopes(staff_id INTEGER);CREATE TABLE staff_direct_pop_scopes(staff_id INTEGER);CREATE TABLE erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id);INSERT INTO staff VALUES(1,'Synthetic Owner','fixture@example.invalid','super_admin',1),(2,'Synthetic Admin','fixture2@example.invalid','admin',1),(3,'Synthetic Scoped','fixture3@example.invalid','super_admin',1);INSERT INTO staff_branch_scopes VALUES(3);");
@@ -59,6 +62,18 @@ const header=unlock.headers.get("set-cookie");assert.match(header,/HttpOnly/);as
 const grant=header.split(";")[0];
 assert.equal((await read(token,grant)).status,200);assert.equal(projectionReads,1);
 assert.equal((await read(token2,grant)).status,403);assert.equal(projectionReads,1);
+const backupEnv={...env,D1_SAFETY_BACKUP_MODE:"review-v1",D1_SAFETY_TENANT_ID:"owner_standalone",D1_SAFETY_ACCOUNT_ID:"a".repeat(32),D1_SAFETY_DATABASE_ID:crypto.randomUUID(),
+ D1_SAFETY_BUCKET:"synthetic-private-backups",D1_SAFETY_INSTALLATION_REVISION:"b".repeat(64),D1_SAFETY_PUBLIC_KEY:"c".repeat(43),D1_SAFETY_CAPACITY_BYTES:"10000",
+ D1_SAFETY_BACKUPS:{get:async key=>{backupReads++;assert.equal(key,"backups/tenant-owner_standalone/review-v1.json");return null;}}};
+const readBackup=(who,entry,e=backupEnv)=>api.loader({context:{cloudflare:{env:e}},request:new Request(scope.origin+"/api/system-hub?section=backup",{headers:{Cookie:"jupiter_session="+who+(entry?"; "+entry:"")}})});
+for(const [who,entry] of [[token,""],[token2,grant],[admin,grant],[scoped,grant]])assert.equal((await readBackup(who,entry)).status,403);
+assert.equal(backupReads,0);
+const backupReply=await readBackup(token,grant);
+assert.equal(backupReply.status,200);assert.match(backupReply.headers.get("Cache-Control"),/no-store/);
+const backupData=(await backupReply.json()).projection.safetyBackup;
+assert.equal(backupData.status,"HOLD");assert.equal(backupData.reason,"evidence_unavailable");assert.equal(backupData.destructiveAction,false);
+assert.equal(backupReads,1);assert.equal((await readBackup(token,grant,env)).status,200);assert.equal(backupReads,1);
+console.log("PASS actual System Hub backup API: PIN/session/owner/scope fence before any signed metadata read; missing provider evidence HOLD");
 // Continue using the real existing System Hub PIN + signed WebAuthn session
 // fixture; only the domain authority origin is synthetic. No remote calls.
 Object.assign(env,{MASTER_INSTALLATION:"true",ERP_INSTALL_ORIGIN:scope.origin});
