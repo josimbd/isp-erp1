@@ -26,6 +26,10 @@ COMPACT_ARCHIVE = "artifacts/client-roster-review.zip"
 REVIEW_META = "artifacts/client-roster-review.json"
 REVIEW_METRICS = "artifacts/client-roster/metrics.json"
 BACKUP_REVIEW_METRICS = f"{EVIDENCE_DIR}/backup-review-metrics.json"
+NAV_REVIEW_METRICS = f"{EVIDENCE_DIR}/navigation-review-metrics.json"
+NAV_REVIEW_VARIANTS = {("desktop-light", 1440, "light"), ("mobile-dark", 360, "dark")}
+NAV_REVIEW_SHOTS = tuple(sorted(f"{EVIDENCE_DIR}/navigation-review-{name}.png"
+                               for name, _, _ in NAV_REVIEW_VARIANTS))
 BACKUP_REVIEW_VARIANTS = {(name, width, theme, language) for name, width, theme, language in (
     ("desktop-light", 1440, "light", "en"), ("desktop-dark", 1440, "dark", "en"),
     ("mobile-light", 390, "light", "bn"), ("mobile-dark", 390, "dark", "bn"))}
@@ -34,7 +38,7 @@ BACKUP_REVIEW_SHOTS = tuple(sorted(f"{EVIDENCE_DIR}/backup-review-{name}.png"
 REVIEW_SHOTS = tuple(f"{EVIDENCE_DIR}/{name}-{width}-{theme}.png" for name, width, theme in (
     ("customers", 360, "light"), ("customers", 1440, "dark"),
     ("billing", 360, "dark"), ("billing", 1440, "light"),
-    ("monitoring", 360, "light"), ("monitoring", 1440, "dark"))) + BACKUP_REVIEW_SHOTS
+    ("monitoring", 360, "light"), ("monitoring", 1440, "dark"))) + BACKUP_REVIEW_SHOTS + NAV_REVIEW_SHOTS
 REVIEW_STEPS = ("grouped", "roster", "brand", "master", "cross_list", "language", "calendar", "olt")
 TRANSIENT_HTTP = {429, 500, 502, 503, 504}
 
@@ -259,6 +263,18 @@ def success_report(source, manifest):
                    or row.get("holdDenied") is not True or row.get("previewNoApi") is not True
                    or row.get("screenshot") != f"backup-review-{row.get('name')}.png" for row in backup_captures)):
         raise ValueError("Incomplete or failed backup preview outcome report")
+    if NAV_REVIEW_METRICS not in entries or not all(name in entries for name in NAV_REVIEW_SHOTS):
+        raise ValueError("Missing required navigation evidence")
+    nav = json.loads(files[NAV_REVIEW_METRICS].read_text(encoding="utf-8"))
+    nav_captures = nav.get("captures", [])
+    if (nav.get("failures") != [] or nav.get("saveDataDenied") is not True
+            or {(row.get("name"),row.get("width"),row.get("theme")) for row in nav_captures} != NAV_REVIEW_VARIANTS
+            or len(nav_captures) != len(NAV_REVIEW_VARIANTS)
+            or any(row.get("status") != "pass" or row.get("codeOnly") is not True
+                   or row.get("freshClick") is not True or row.get("deduplicated") is not True
+                   or row.get("hiddenDenied") is not True
+                   or row.get("screenshot") != f"navigation-review-{row.get('name')}.png" for row in nav_captures)):
+        raise ValueError("Incomplete or failed navigation outcome report")
     outcomes = json.loads(os.environ["QA_STEP_OUTCOMES"])
     if set(outcomes) != set(REVIEW_STEPS) or any(value != "success" for value in outcomes.values()):
         raise ValueError("Not all required Browser steps passed")
@@ -272,7 +288,7 @@ def success_report(source, manifest):
     if run <= 0 or attempt <= 0:
         raise ValueError("Invalid review evidence run identity")
     manifest_bytes = manifest.read_bytes()
-    selected = (REVIEW_METRICS, BACKUP_REVIEW_METRICS, *REVIEW_SHOTS)
+    selected = (REVIEW_METRICS, BACKUP_REVIEW_METRICS, NAV_REVIEW_METRICS, *REVIEW_SHOTS)
     metadata = {"kind": "compact_success_report_not_full_archive", "repository": TARGET,
                 "tested_commit": tested, "tree": tree, "run_id": run, "attempt": attempt,
                 "step_outcomes": outcomes, "source_files_verified": len(entries),

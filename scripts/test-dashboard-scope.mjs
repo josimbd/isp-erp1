@@ -7,6 +7,7 @@ import vm from 'node:vm';
 import {canAccessPopSection} from '../app/lib/pop-authorization.server.mjs';
 import { createRequire, stripTypeScriptTypes } from 'node:module';
 import { DatabaseSync } from 'node:sqlite';
+import {navigationIntentPath,preloadModulePath} from '../app/lib/navigation-warmup.ts';
 import { buildSync } from 'esbuild';
 
 let principal=null;
@@ -188,14 +189,50 @@ sqlite.exec(`CREATE TABLE IF NOT EXISTS staff_direct_pop_scopes(id INTEGER PRIMA
 CREATE TABLE IF NOT EXISTS scope_hardware_permissions(scope TEXT PRIMARY KEY,grants_json TEXT);
 CREATE VIEW IF NOT EXISTS enterprise_staff_scopes AS SELECT rowid AS id,staff_id,branch_id,pop_id FROM staff_branch_scopes UNION ALL SELECT -id,staff_id,NULL,pop_id FROM staff_direct_pop_scopes;`);
 let failedQuery='';let queries=0;
+let beforeRead=null;
 const executedSql=[];
-function statement(sql,args=[]){return{bind(...values){return statement(sql,values);},async run(){const r=sqlite.prepare(sql).run(...args);return {meta:{changes:r.changes}};},async first(){queries++;executedSql.push(sql);if(failedQuery&&sql.includes(failedQuery))throw Error('Fixture D1 read failure');return sqlite.prepare(sql).get(...args)??null;},async all(){queries++;executedSql.push(sql);if(failedQuery&&sql.includes(failedQuery))throw Error('Fixture D1 read failure');return{results:sqlite.prepare(sql).all(...args)};}};}
+function statement(sql,args=[]){return{bind(...values){return statement(sql,values);},async run(){const r=sqlite.prepare(sql).run(...args);return {meta:{changes:r.changes}};},async first(){queries++;executedSql.push(sql);if(beforeRead)await beforeRead(sql);if(failedQuery&&sql.includes(failedQuery))throw Error('Fixture D1 read failure');return sqlite.prepare(sql).get(...args)??null;},async all(){queries++;executedSql.push(sql);if(beforeRead)await beforeRead(sql);if(failedQuery&&sql.includes(failedQuery))throw Error('Fixture D1 read failure');return{results:sqlite.prepare(sql).all(...args)};}};}
 const env={DB:{prepare:statement},PAYMENT_POLICY_MODE:'owner_standalone'};
-const call=()=>context.loader({context:{cloudflare:{env}},request:new Request('https://erp.example.invalid/')});
+const call=(query='')=>context.loader({context:{cloudflare:{env}},request:new Request('https://erp.example.invalid/'+query)});
 const layoutCall=()=>context.layoutLoader({context:{cloudflare:{env}},request:new Request('https://erp.example.invalid/portal')});
 const apiCall=()=>context.apiLoader({context:{cloudflare:{env}},request:new Request('https://erp.example.invalid/api/dashboard')});
 const actor=(id,permissions=['dashboard.view','customers.view','billing.view','support.view','network.view','pop.view','inventory.view','hrm.view'],role='manager')=>({staffId:id,name:'Fixture',email:'fixture@example.invalid',permissions,role});
 const plain=value=>JSON.parse(JSON.stringify(value));
+// A slow independent receipt read must start alongside chart and other cards.
+principal=actor(100);
+let release,collectionStarted,chartStarted;
+const gate=new Promise(resolve=>{release=resolve;});
+const collection=new Promise(resolve=>{collectionStarted=resolve;});
+const chart=new Promise(resolve=>{chartStarted=resolve;});
+beforeRead=async sql=>{
+  if(sql.includes("AS cash")){collectionStarted();await gate;}
+  if(sql.includes("SELECT month, SUM(amount) AS billed"))chartStarted();
+};
+const parallelLoad=call();
+let deadline;
+try {
+  await Promise.race([Promise.all([collection,chart]),new Promise((_,reject)=>{deadline=setTimeout(()=>reject(Error('Independent dashboard reads did not overlap')),1000);})]);
+} finally {clearTimeout(deadline);release();beforeRead=null;}
+assert.ok((await parallelLoad).todayCollection);
+// A slow optional overview must not delay the main authorized dashboard payload.
+principal=actor(1,["*"],"admin");
+const oldOverview=context.readCentralOverview;let finishOverview,overviewStarted;
+const overviewGate=new Promise(resolve=>{finishOverview=resolve;});
+context.readCentralOverview=()=>{overviewStarted=true;return overviewGate;};
+let overviewDeadline;
+try{const main=await Promise.race([call(),new Promise((_,reject)=>{overviewDeadline=setTimeout(()=>reject(Error("Optional overview blocked dashboard")),1000);})]);
+ assert.equal(overviewStarted,true);assert.ok(main.todayCollection);assert.equal(typeof main.centralOverview?.then,"function");
+ finishOverview({asOf:1});assert.equal((await main.centralOverview).asOf,1);
+}finally{clearTimeout(overviewDeadline);finishOverview(null);context.readCentralOverview=oldOverview;}
+principal=actor(100,["*"],"admin");assert.equal((await call()).expiringClients,2,"A scoped admin must not inherit the whole-ISP expiry count");
+principal=actor(1,["*"],"admin");assert.equal((await call()).expiringClients,6,"An unscoped admin retains authorized whole-ISP expiry count");
+const origin='https://erp.example.invalid';
+assert.equal(preloadModulePath('/assets/customers._index-a1b2c3d4.js',origin),origin+'/assets/customers._index-a1b2c3d4.js');
+for(const url of ['/api/customers','/customers.data','/assets/unhashed.js','https://other.example/assets/customer-a1b2c3d4.js','/assets/page-a1b2c3d4.js?secret=1','/assets/page-a1b2c3d4.css'])assert.equal(preloadModulePath(url,origin),null);
+assert.equal(navigationIntentPath('/billing/list?payment_status=due',origin,'/'),'/billing/list');
+for(const url of ['/','/api/customers','/assets/page-a1b2c3d4.js','/customers.data','https://other.example/billing/list'])assert.equal(navigationIntentPath(url,origin,'/'),null);
+console.log('PASS parallel scoped dashboard reads and code-only navigation URL safety');
+
 for(const [id,customers,total,cash,digital,other,devices,payroll] of [[100,[1,3],400,100,300,0,1,1000],[101,[1,3,4],800,100,300,400,2,1000],[200,[2],200,0,200,0,1,2000],[900,[],0,0,0,0,0,0]]){
   principal=actor(id);const data=await call();
   assert.equal(data.billingHistory.reduce((v,row)=>v+row.collected,0),total,'Invoice collections must respect assigned branches');
@@ -417,7 +454,7 @@ const noSession=await context.getDashboardStats(env.DB,null);
 assert.equal(noSession.customers,0);assert.equal(noSession.devices,0);assert.equal(noSession.staff,0);
 // Dhaka midnight: verify the actual production collection SQL with mixed case,
 // whitespace, unknown methods, pending records and an adjacent-day boundary.
-const dailySql=source.match(/const todayCollection=readBilling\?await db\.prepare\(`([\s\S]*?)`\)/)[1].replace('${billingScope}',context.STAFF_CUSTOMER_SCOPE_SQL).replace('${realReceipt}','NOT '+context.sandboxPaymentSql('p'));
+const dailySql=source.match(/const collectionJob=readBilling\?db\.prepare\(`([\s\S]*?)`\)/)[1].replace('${billingScope}',context.STAFF_CUSTOMER_SCOPE_SQL).replace('${realReceipt}','NOT '+context.sandboxPaymentSql('p'));
 sqlite.exec("UPDATE payments SET payment_date='2026-11-21 17:59:59'; UPDATE payments SET payment_date='2026-11-21 18:00:00',payment_method=' CaSh ' WHERE id=1; UPDATE payments SET payment_date='2026-11-21 18:00:00',payment_method='BANK_TRANSFER' WHERE id=3");
 assert.deepEqual({...sqlite.prepare(dailySql).get('2026-11-22',100)},{total:400,cash:100,digital:300,other:0},'Dhaka midnight follows recorded timestamps');
 // The dashboard embeds the same self-attendance component as HRM.
@@ -700,6 +737,10 @@ try{
   assert.deepEqual(plain(await context.readPendingClientCount(env.DB,principal)),{allowed:true,count:3});
   assert.equal(pending.topUnpaidAccess.read,true,"Authorized master sees existing debt summary");
   assert.equal(pending.topUnpaidAccess.receive,true,"Authorized master retains existing receive action");
+  const secondPage=await call("?outstanding_page=2");
+  assert.equal(secondPage.outstandingPage,2,"The dashboard retains the selected outstanding page");
+  assert.deepEqual(plain(secondPage.unpaid),[],"The bounded fixture has no second outstanding page");
+  assert.ok(executedSql.some(sql=>sql.includes("ORDER BY due DESC,id LIMIT 20 OFFSET ?")),"Stable bounded outstanding pagination is preserved");
   assert.deepEqual(Array.from(pending.pendingClients,row=>row.id).sort((a,b)=>a-b),[1,2,3],"Verified pending rows exclude inactive, Left and archived");
   assert.equal(pending.pendingClients.find(row=>row.id===1).mobile,"01700000001");
   assert.equal(pending.pendingClients.find(row=>row.id===3).package_name,"Fixture Package");
@@ -719,7 +760,9 @@ try{
 
   principal=actor(1,['dashboard.view','customers.view'],'admin');
   assert.equal((await call()).pendingClientAccess.approve,false,"View-only actor cannot see approval control");
+  const debtStart=executedSql.length;
   assert.equal((await call()).topUnpaidAccess.read,false,"Customer view alone does not grant debt summary");
+  assert.ok(!executedSql.slice(debtStart).some(sql=>sql.includes("WITH outstanding AS")),"Dependent debt query cannot run without its read grant");
   assert.equal((await call()).topUnpaidAccess.receive,false,"No payment permission means no Receive action");
   principal=actor(100,['dashboard.view','customers.view'],'manager');
   assert.deepEqual(plain(await context.readPendingClientCount(env.DB,principal)),{allowed:true,count:2},"Header count follows non-master Branch/POP permission");

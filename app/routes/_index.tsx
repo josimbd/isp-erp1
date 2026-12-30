@@ -19,8 +19,8 @@ import { DashboardLayoutEditor } from "../components/DashboardLayoutEditor";
 import {dashboardRoleTitle,clientLifecycleLinks,type DashboardHeaderReceipt} from "../lib/ui-navigation";
 import { defaultDashboardLayout, defaultTopMenu, topMenuItems, type TopMenuId, readDashboardLayout } from "../lib/dashboard-layout";
 import { CardChoices, useDashboardCardPreferences } from "../components/DashboardCardPreferences";
-import { Link, useLoaderData, useOutletContext, useNavigation, useRevalidator } from "react-router";
-import { useEffect, useState } from "react";
+import { Await, Link, useLoaderData, useOutletContext, useNavigation, useRevalidator } from "react-router";
+import { Suspense, useEffect, useState } from "react";
 import { translateText } from "../locales";
 import type { LoaderFunctionArgs } from "react-router";
 import { getStaffSession, hasPermission, type AuthEnv } from "../lib/auth.server";
@@ -127,27 +127,27 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
   // Top Unpaid reuses the exact real-receipt-adjusted dashboard debtor list.
   // Verify the underlying customer and Billing row/column grants separately
   // before displaying it; no second debt formula or new payment route.
-  const topUnpaidAccess=hasPermission(session,"customers.view")&&hasPermission(session,"billing.view")?await Promise.all([
+  const topUnpaidAccessJob=hasPermission(session,"customers.view")&&hasPermission(session,"billing.view")?Promise.all([
     readListLayout(db,"billing"),tableSettings(db,"billing")
   ]).then(([layout,table])=>mergeTable(db,"billing",layout,table)).then(layout=>{
     const allowed=(id:string)=>layout.items.some(item=>item.id===id&&item.enabled)&&listActionGranted(session,layout,id);
     const read=["c2","c3","c11","c14"].every(allowed);
     return {read,view:read&&allowed("profile"),receive:read&&allowed("receive")&&hasPermission(session,"payments.create")};
-  }).catch(()=>({read:false,view:false,receive:false})):{read:false,view:false,receive:false};
+  }).catch(()=>({read:false,view:false,receive:false})):Promise.resolve({read:false,view:false,receive:false});
   // Optional dashboard reads may be unavailable on a partially upgraded D1 schema.
   // Keep the authenticated page usable without inventing financial/customer zeros.
   const requestedPage=Number(new URL(request.url).searchParams.get("outstanding_page"));
   const outstandingPage=Number.isSafeInteger(requestedPage)&&requestedPage>0&&requestedPage<=1000000?requestedPage:1;
-  const [stats, tickets, unpaid, unpaidClientCount, monthly, finance, billingCounts, statuses, network, operations, presence] = await Promise.all([
+  const coreCards = Promise.all([
     getDashboardStats(db,scopedSession,{customers:readCustomers,invoices:readBilling,payments:readBilling,support:readSupport,network:readNetwork,staff:readPayroll}).catch(() => null),
     readSupport?getTickets(db,scopedSession).catch(() => []):Promise.resolve([]),
-    readBilling&&readCustomers&&widget("top-unpaid-clients")&&topUnpaidAccess.read?db.prepare(`WITH outstanding AS (
+    topUnpaidAccessJob.then(access=>readBilling&&readCustomers&&widget("top-unpaid-clients")&&access.read?db.prepare(`WITH outstanding AS (
       SELECT c.id,c.name,c.phone,i.amount,${reportingDue} AS due
       FROM invoices i JOIN customers c ON c.id=i.customer_id
       WHERE i.status IN ('paid','unpaid','partial','overdue') AND i.archived_at IS NULL AND c.archived_at IS NULL
       AND ${billingScope}
       ) SELECT id,name,phone,COALESCE(SUM(amount),0) AS bill,COALESCE(SUM(due),0) AS due FROM outstanding
-      WHERE due>0 GROUP BY id,name,phone ORDER BY due DESC,id LIMIT 20 OFFSET ?`).bind(...billingScopeArgs,(outstandingPage-1)*20).all().then(r=>r.results).catch(()=>null):Promise.resolve([]),
+      WHERE due>0 GROUP BY id,name,phone ORDER BY due DESC,id LIMIT 20 OFFSET ?`).bind(...billingScopeArgs,(outstandingPage-1)*20).all().then(r=>r.results).catch(()=>null):[]),
     readBilling?db.prepare(`SELECT COUNT(DISTINCT i.customer_id) AS total FROM invoices i JOIN customers c ON c.id=i.customer_id WHERE i.status IN ('paid','unpaid','partial','overdue') AND i.archived_at IS NULL AND c.archived_at IS NULL AND (${reportingDue})>0 AND ${billingScope}`).bind(...billingScopeArgs).first().then(r=>r==null?null:Number(r.total??0)).catch(()=>null):Promise.resolve(0),
     readCustomers?db.prepare(`SELECT strftime('%Y-%m',created_at,'+6 hours') AS month,COUNT(*) AS total
       FROM customers c WHERE c.archived_at IS NULL AND ${customerScope} AND strftime('%Y-%m',created_at,'+6 hours') >= strftime('%Y-%m','now','+6 hours','start of month','-11 months')
@@ -217,29 +217,6 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
     ]),
     readCustomers?aggregate("presence",()=>getCustomerPresenceCounts(db,scopedSession,true)).catch(() => ({total:0,online:0,offline:0,unknown:0,available:false})):Promise.resolve({total:0,online:0,offline:0,unknown:0,available:false})
   ]);
-  // Scope the serialized loader payload by the staff member's read permissions.
-  // A hidden card must never be the only protection for sensitive dashboard data.
-  // Enumerate every returned field. Spreading all stats would serialize
-  // hidden billing, support or staff totals for a dashboard-only user.
-  const scopedStats={
-    customers:readCustomers?stats?.customers??null:0,
-    activeCustomers:readCustomers?stats?.activeCustomers??null:0,
-    invoices:readBilling?stats?.invoices??null:0,
-    unpaidInvoices:readBilling?stats?.unpaidInvoices??null:0,
-    payments:readBilling?stats?.payments??null:0,
-    openTickets:readSupport?stats?.openTickets??null:0,
-    devices:readNetwork?stats?.devices??null:0,
-    onlineDevices:readNetwork?stats?.onlineDevices??null:0,
-    staff:readPayroll?stats?.staff??null:0
-  };
-  const scopedOperations=operations.map((value:any,index:number)=>{
-    if([0,1,2].includes(index))return readPop?value:{total:0};
-    if(index===3)return readInventory?value:{total:0};
-    if(index===4)return readPayroll?value:{total:0};
-    if([5,6,7,8,9].includes(index))return readBilling?value:{total:0};
-    if([10,11,12,13].includes(index))return readSupport?value:[];
-    return value;
-  });
   // Read-only executive chart data. Queries fail closed on older D1 schemas.
   // Keep collection and invoice months aligned with the Asia/Dhaka billing calendar.
   // Group receipts with their own invoice, so a late or partial payment changes
@@ -264,9 +241,9 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
     SELECT 1 FROM enterprise_staff_scopes sc WHERE sc.staff_id=? AND sc.branch_id IS p.branch_id
     AND (sc.pop_id IS NULL OR sc.pop_id=p.id))`;
   // Financial balances are authoritative live D1 reads; keep generation/KV caching for network aggregates only.
-  const hardware=readNetwork?await readHardwareHealth(env,session,key=>hasPermission(session,key)).catch(()=>null):null;
-  const hardwareSummary=hardware?{view:hardware.view,olt:healthCounts(hardware.devices,"olt"),switch:healthCounts(hardware.devices,"switch")}:null;
-  const [billingHistory, zoneSummary, optical, popExpenses, recentCollections] = await Promise.all([
+  const hardwareJob=readNetwork?readHardwareHealth(env,session,key=>hasPermission(session,key)).catch(()=>null):Promise.resolve(null);
+  const hardwareSummaryJob=hardwareJob.then(hardware=>hardware?{view:hardware.view,olt:healthCounts(hardware.devices,"olt"),switch:healthCounts(hardware.devices,"switch")}:null);
+  const detailCards = Promise.all([
     readBilling ? db.prepare(`${invoiceBalances}
       SELECT month, SUM(amount) AS billed, SUM(collected) AS collected, SUM(due) AS due
       FROM balances GROUP BY month ORDER BY month`).bind(...billingScopeArgs)
@@ -281,7 +258,7 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
       GROUP BY z.id,z.name HAVING SUM(i.amount)>0
       ORDER BY SUM(i.collected)*1.0/SUM(i.amount) DESC, name LIMIT 5`).bind(...billingScopeArgs)
       .all<ZoneCollection>().then((r:{results:ZoneCollection[]})=>r.results).catch(()=>null) : null,
-    hardware?readWeakOptics(env,hardware).then(v=>v?{sampled:v.sampled,weak:v.weak,configured:v.configured}:null).catch(()=>null):null,
+    hardwareJob.then(hardware=>hardware?readWeakOptics(env,hardware).then(v=>v?{sampled:v.sampled,weak:v.weak,configured:v.configured}:null).catch(()=>null):null),
     readPopExpenses ? db.prepare(`SELECT COALESCE(SUM(f.amount),0) AS total
       FROM pop_funding f JOIN pops p ON p.id=f.pop_id
       WHERE f.entry_type='expense' AND substr(f.entry_date,1,7)=strftime('%Y-%m','now','+6 hours')
@@ -309,7 +286,7 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
   // Only an authenticated admin/super-admin may use the previous global count.
   const expiryAdmin=scopeAdmin;
   const expiryScope=expiryAdmin?"":" AND "+STAFF_CUSTOMER_SCOPE_SQL;
-  const expiryResult=readExpiry?await db.prepare(`
+  const expiryJob=readExpiry?db.prepare(`
     SELECT COUNT(*) AS total FROM customers c
     WHERE c.archived_at IS NULL
       AND lower(trim(coalesce(c.status,'')))='active'
@@ -320,10 +297,9 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
   `).bind(todayDhaka,lastDay,...(expiryAdmin?[]:[session?.staffId??0])).first<{total:number}>().catch(()=>null):null;
   // Preserve the difference between a verified zero and missing/inaccessible expiry data.
   // A failed/unsupported read must never appear as zero expiring clients.
-  const expiringClients=readExpiry?(expiryResult===null?null:Number(expiryResult.total??0)):null;
   // Only completed recorded payments count as collections. Unrecognized methods
   // stay in Other; they must never be silently presented as digital receipts.
-  const todayCollection=readBilling?await db.prepare(`SELECT
+  const collectionJob=readBilling?db.prepare(`SELECT
     COALESCE(SUM(p.amount+COALESCE(p.advance_amount,0)),0) AS total,
     COALESCE(SUM(CASE WHEN lower(trim(coalesce(p.payment_method,'')))='cash' THEN p.amount+COALESCE(p.advance_amount,0) ELSE 0 END),0) AS cash,
     COALESCE(SUM(CASE WHEN lower(trim(coalesce(p.payment_method,''))) IN ('bank','bank_transfer','bkash','nagad','rocket','sslcommerz','manual_send_money') THEN p.amount+COALESCE(p.advance_amount,0) ELSE 0 END),0) AS digital,
@@ -331,18 +307,49 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
     FROM payments p LEFT JOIN customers c ON c.id=p.customer_id
     WHERE lower(p.payment_status)='completed' AND ${realReceipt} AND date(p.payment_date,'+6 hours')=? AND ${billingScope}
   `).bind(todayDhaka,...billingScopeArgs).first<{total:number;cash:number;digital:number;other:number}>().catch(()=>null):null;
-  const pendingCard=widget("pending-clients")&&readCustomers?await readPendingClientCard(db,session):{rows:[],access:{read:false,approve:false,view:false}};
-  const pendingClients=pendingCard.rows,pendingClientAccess=pendingCard.access;
+  const pendingJob=widget("pending-clients")&&readCustomers?readPendingClientCard(db,session).catch(()=>({rows:null,access:{read:false,approve:false,view:false}})):{rows:[],access:{read:false,approve:false,view:false}};
   const productCard=rights.cards("card.product_sales_invoice"),serviceCard=rights.cards("card.service_sales_invoice");
-  const salesAccess=readInventory&&readBilling&&canRead("sales")&&(productCard||serviceCard)&&
+  const salesAccessJob=readInventory&&readBilling&&canRead("sales")&&(productCard||serviceCard)&&
     (isAdmin||hasPermission(session,"dashboard.finance.view"))&&rights.permission("dashboard.finance.view")
-    ?await saleScope(env as AuthEnv,session,{profile:false,rights}).catch(()=>null):null;
-  const monthlySales=salesAccess?await currentSales(db,salesAccess,todayDhaka.slice(0,7),productCard,serviceCard).catch(()=>null):null;
+    ?saleScope(env as AuthEnv,session,{profile:false,rights}).catch(()=>null):Promise.resolve(null);
+  const salesJob=salesAccessJob.then(salesAccess=>salesAccess?currentSales(db,salesAccess,todayDhaka.slice(0,7),productCard,serviceCard).catch(()=>null):null);
   const canPunchAttendance=scopeAdmin || hasPermission(session,"hrm.attendance.self");
+  const overviewJob=scopeAdmin&&widget("central-overview")?hardwareSummaryJob.then(hardwareSummary=>readCentralOverview(env,session,hardwareSummary?.view.olt?hardwareSummary.olt:null).catch(()=>null)):null;
+  const layoutJob=(canPunchAttendance || scopeAdmin || readCustomers || readBilling || readNetwork || readSupport || readPopExpenses || readPayroll || readInventory || canRead("settings")) ? readDashboardLayout(db).catch(()=>null) : defaultDashboardLayout;
+  const popCountJob=canReadPop&&metric("total_pop")?db.prepare(`SELECT COUNT(*) AS total FROM pops p WHERE ${popScope}`)
+      .bind(...scopeArgs).first<{total:number}>().catch(()=>null):null;
+  const [[stats,tickets,unpaid,unpaidClientCount,monthly,finance,billingCounts,statuses,network,operations,presence],
+    [billingHistory,zoneSummary,optical,popExpenses,recentCollections],topUnpaidAccess,hardwareSummary,expiryResult,todayCollection,pendingCard,monthlySales,sharedLayout,summary,popCount]
+    = await Promise.all([coreCards,detailCards,topUnpaidAccessJob,hardwareSummaryJob,expiryJob,collectionJob,pendingJob,salesJob,layoutJob,summaryReads,popCountJob]);
+  const expiringClients=readExpiry?(expiryResult===null?null:Number(expiryResult.total??0)):null;
+  const pendingClients=pendingCard.rows,pendingClientAccess=pendingCard.access;
+  // Scope the serialized loader payload by the staff member's read permissions.
+  // A hidden card must never be the only protection for sensitive dashboard data.
+  // Enumerate every returned field. Spreading all stats would serialize
+  // hidden billing, support or staff totals for a dashboard-only user.
+  const scopedStats={
+    customers:readCustomers?stats?.customers??null:0,
+    activeCustomers:readCustomers?stats?.activeCustomers??null:0,
+    invoices:readBilling?stats?.invoices??null:0,
+    unpaidInvoices:readBilling?stats?.unpaidInvoices??null:0,
+    payments:readBilling?stats?.payments??null:0,
+    openTickets:readSupport?stats?.openTickets??null:0,
+    devices:readNetwork?stats?.devices??null:0,
+    onlineDevices:readNetwork?stats?.onlineDevices??null:0,
+    staff:readPayroll?stats?.staff??null:0
+  };
+  const scopedOperations=operations.map((value:any,index:number)=>{
+    if([0,1,2].includes(index))return readPop?value:{total:0};
+    if(index===3)return readInventory?value:{total:0};
+    if(index===4)return readPayroll?value:{total:0};
+    if([5,6,7,8,9].includes(index))return readBilling?value:{total:0};
+    if([10,11,12,13].includes(index))return readSupport?value:[];
+    return value;
+  });
   return {
     monthlySales,hardwareSummary,
     hiddenResources:Object.keys(resources).filter(k=>!rights.cards(k)),
-    centralOverview:scopeAdmin&&widget("central-overview")?await readCentralOverview(env,session,hardwareSummary?.view.olt?hardwareSummary.olt:null).catch(()=>null):null,
+    centralOverview:overviewJob,
     expiringClients:widget("expiry")?expiringClients:[],
     todayCollection:widget("today")?todayCollection:null,
     optical:widget("weak")?optical:null, popExpenses:widget("expenses")?popExpenses:null, readPopExpenses,
@@ -356,10 +363,9 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
     canOpenPopControls:canCountControls&&hasPermission(session,"customers.update")&&hasPermission(session,"network.mikrotik.manage"),
     canOpenJournal:scopeAdmin&&rights.pathLevel("/finance/journal")>0&&hasPermission(session,"finance.journal.manage"),
     canOpenPurchases:rights.pathLevel("/inventory/pos")>0&&hasPermission(session,"inventory.pos.manage"),
-    canReadFinance,canReadProblems,summary:await summaryReads,
+    canReadFinance,canReadProblems,summary,
     canReadTasks:canReadProblems&&rights.pathLevel("/modules/tasks")>0&&(isAdmin||canRead("tasks")),
-    popCount:canReadPop&&metric("total_pop")?await db.prepare(`SELECT COUNT(*) AS total FROM pops p WHERE ${popScope}`)
-      .bind(...scopeArgs).first<{total:number}>().catch(()=>null):null,
+    popCount,
     stats:scopedStats,
     tickets:readSupport&&widget("support")?tickets:[],
     unpaid:widget("top-unpaid-clients")&&topUnpaidAccess.read?unpaid:[],
@@ -374,7 +380,7 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
     presence:readCustomers?presence:{total:0,online:0,offline:0,unknown:0,available:false},
     network:(readNetwork?{...(network||{}),olts:hardwareSummary?.view.olt?hardwareSummary.olt.total:null,onlineOlts:hardwareSummary?.view.olt?hardwareSummary.olt.online:null,offlineOlts:hardwareSummary?.view.olt?hardwareSummary.olt.offline:null,switches:hardwareSummary?.view.switch?hardwareSummary.switch.total:null,onlineSwitches:hardwareSummary?.view.switch?hardwareSummary.switch.online:null,offlineSwitches:hardwareSummary?.view.switch?hardwareSummary.switch.offline:null}:{}) as Record<string,number|null>,
     operations:scopedOperations,
-    sharedLayout:(canPunchAttendance || scopeAdmin || readCustomers || readBilling || readNetwork || readSupport || readPopExpenses || readPayroll || readInventory || canRead("settings")) ? await readDashboardLayout(db).catch(()=>null) : defaultDashboardLayout,
+    sharedLayout,
     staffId:session.staffId,
     staffDisplayName:session.name,
     cardPermissions:permissions,
@@ -1534,7 +1540,7 @@ export default function DashboardPage() {
       </article>)}
     </CardRow>
     </DashboardCardRows>
-    {dashboardData.centralOverview && <CentralOverview key={dashboardData.staffId} initial={dashboardData.centralOverview} bn={lang==="bn"} presence={showCustomers?presence:undefined} traffic={showNetwork?trafficSamples:undefined} billed={showBilling?(billingHistory==null?null:Number(billingHistory.find((row:BillingMonth)=>row.month===dhakaCalendarDate(new Date()).slice(0,7))?.billed??0)):undefined}/>}
+    {dashboardData.centralOverview && <Suspense fallback={null}><Await resolve={dashboardData.centralOverview} errorElement={null}>{overview=>overview?<CentralOverview key={dashboardData.staffId} initial={overview} bn={lang==="bn"} presence={showCustomers?presence:undefined} traffic={showNetwork?trafficSamples:undefined} billed={showBilling?(billingHistory==null?null:Number(billingHistory.find((row:BillingMonth)=>row.month===dhakaCalendarDate(new Date()).slice(0,7))?.billed??0)):undefined}/>:null}</Await></Suspense>}
     {configuring&&<div id="dashboard-card-settings" className="jbd-card-settings" popover="auto" role="dialog" aria-label="Dashboard card settings">
       <div className="jbd-panel-head"><h2>{tr("Dashboard settings")}</h2><button type="button" popoverTarget="dashboard-card-settings" popoverTargetAction="hide" aria-label="Close dashboard card settings">×</button></div>
     <CardChoices cards={[...dashboardChoices,...extraChoices]} layout={cardLayout} tr={tr} tab={settingsTab} onTab={setSettingsTab} canSetOrder={canSetOrder}/>

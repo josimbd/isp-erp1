@@ -157,6 +157,7 @@ jobs:
           node scripts/test-billing-status-action.mjs
           node scripts/test-erp-display-copy.cjs
           node scripts/test-commercial-lifecycle-browser.mjs
+          node scripts/test-navigation-speed-browser.cjs
           node scripts/test-btrc-vat-browser.cjs
           node scripts/test-roster-photo-browser.cjs
           node scripts/test-client-import-review-browser.cjs
@@ -255,7 +256,7 @@ jobs:
             echo "Complete visual failure evidence preserved as necessary artifact." >> "$GITHUB_STEP_SUMMARY"
             echo "Extract client-roster-complete.zip and verify artifacts/client-roster-sha256.txt with sha256sum -c from the extraction root." >> "$GITHUB_STEP_SUMMARY"
           elif [ "${{ steps.visual_budget.outputs.full }}" = "false" ]; then
-            echo "30-day compact success report: exact tested tree, all source hashes, metrics and six retained original screenshots (not a full screenshot archive)." >> "$GITHUB_STEP_SUMMARY"
+            echo "30-day compact success report: exact tested tree, all source hashes, metrics and required original screenshots (not a full screenshot archive)." >> "$GITHUB_STEP_SUMMARY"
           else
             echo "Invalid evidence preservation mode: fail closed." >&2
             exit 1

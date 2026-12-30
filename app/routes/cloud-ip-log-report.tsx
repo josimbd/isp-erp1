@@ -10,9 +10,11 @@ export async function loader(args:LoaderFunctionArgs){
   const ctx=await logContext(args);
   const canExport=ctx.canExport&&(await cascade(ctx.env,ctx.session)).allowed.has("btrc_logs.export");
   try {
-    const routers=await readLogRouters(ctx);
-    const records=ctx.filters.start?await readLogRows(ctx,PAGE_SIZE+1,(ctx.filters.page-1)*PAGE_SIZE):[];
-    const history=canExport?await readLogExportHistory(ctx).then(rows=>({rows,unavailable:false})).catch(()=>({rows:[],unavailable:true})):{rows:[],unavailable:false};
+    const [routers,records,history]=await Promise.all([
+      readLogRouters(ctx),
+      ctx.filters.start?readLogRows(ctx,PAGE_SIZE+1,(ctx.filters.page-1)*PAGE_SIZE):[],
+      canExport?readLogExportHistory(ctx).then(rows=>({rows,unavailable:false})).catch(()=>({rows:[],unavailable:true})):{rows:[],unavailable:false},
+    ]);
     return {filters:ctx.filters,routers,rows:records.slice(0,PAGE_SIZE),hasNext:records.length>PAGE_SIZE,canExport,history};
   }catch{throw new Response("Log source temporarily unavailable",{status:503,headers:noStore});}
 }

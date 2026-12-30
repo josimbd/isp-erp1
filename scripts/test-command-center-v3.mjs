@@ -188,7 +188,7 @@ assert.ok(dashboard.includes('["Expiring Clients", expiringClients===null?"Unava
   "Legacy KPI card must identify unavailable expiry data");
 assert.ok(dashboard.includes('<strong>{expiringClients===null?"Unavailable":expiringClients}</strong>'),
   "V3 quick card must identify unavailable expiry data");
-assert.ok(dashboard.includes("const expiryResult=readExpiry?await db.prepare("),
+assert.ok(dashboard.includes("const expiryJob=readExpiry?db.prepare("),
   "Expiry read must remain permission gated and read only");
 assert.equal(Number(({total:0}).total??0),0,"Successful zero count remains zero");
 assert.equal(null===null?"Unavailable":Number(null),"Unavailable","Unavailable count is never fabricated as zero");

@@ -20,7 +20,11 @@ export async function loader({context,request}:LoaderFunctionArgs){
  const env=context.cloudflare.env as AuthEnv,session=await getStaffSession(env,request);
  if(!session)return send({success:false,error:"Staff authentication required"},401);
  if(!hasPermission(session,"payments.settlement.view"))return send({success:false,error:"Settlement viewing permission required"},403);
- const raw=new URL(request.url).searchParams.get("tab");
+ const params=new URL(request.url).searchParams;
+ const raw=params.get("tab");
+ const requested=Number(params.get("page")||1);
+ const page=Number.isSafeInteger(requested)&&requested>0?Math.min(requested,100000):1;
+ const pageSize=50;
  const tab:Tab=tabs.includes(raw as Tab)?raw as Tab:"pending";
  const filter=tab==="pending"?"p.payment_status='pending' AND (s.status IS NULL OR s.status='pending')":
   tab==="auto"?"s.status='auto_settled'":"(s.status='rejected' OR (s.id IS NULL AND p.payment_status='rejected'))";
@@ -39,9 +43,9 @@ export async function loader({context,request}:LoaderFunctionArgs){
   "WHERE "+filter+" AND lower(p.payment_method) IN ('bkash','nagad','rocket','sslcommerz','manual_send_money','cash') "+
   "AND "+PAYMENT_REVIEW_SCOPE_SQL+" AND ("+PAYMENT_GLOBAL_REVIEW_SQL+
   " OR (r.id IS NOT NULL AND (s.branch_id IS NULL OR s.branch_id IS r.branch_id) AND (s.pop_id IS NULL OR s.pop_id IS r.pop_id))) "+
-  "ORDER BY p.created_at DESC,p.id DESC LIMIT 200";
- const rows=await env.DB.prepare(sql).bind(["admin","super_admin"].includes(session.role)?1:0,...paymentReviewScopeArgs(session),session.staffId,session.role).all<SettlementRow>();
- return send({success:true,tab,rows:rows.results||[],showPaymentGateways:canViewPaymentSettings(session),canSettle:hasPermission(session,"billing.collect")&&hasPermission(session,"payment.approve_settlement"),
+  "ORDER BY p.created_at DESC,p.id DESC LIMIT ? OFFSET ?";
+ const rows=await env.DB.prepare(sql).bind(["admin","super_admin"].includes(session.role)?1:0,...paymentReviewScopeArgs(session),session.staffId,session.role,pageSize+1,(page-1)*pageSize).all<SettlementRow>();
+ return send({success:true,tab,page,hasNext:page<100000&&(rows.results||[]).length>pageSize,rows:(rows.results||[]).slice(0,pageSize),showPaymentGateways:canViewPaymentSettings(session),canSettle:hasPermission(session,"billing.collect")&&hasPermission(session,"payment.approve_settlement"),
   note:"Payments/invoices remain the source of truth. No PPPoE enable command is issued without verified billing-origin suspension and a safe Router Agent sync."});
 }
 export async function action({context,request}:ActionFunctionArgs){
@@ -70,7 +74,7 @@ export async function action({context,request}:ActionFunctionArgs){
 const cell:React.CSSProperties={textAlign:"left",padding:"10px 12px",borderBottom:"1px solid #e2e8f0",fontSize:12};
 export default function PaymentSettlements(){
   const { t } = useUiLanguage();
- const data=useLoaderData<typeof loader>() as {success:boolean;error?:string;tab:Tab;rows:SettlementRow[];showPaymentGateways:boolean;canSettle:boolean;note:string};
+ const data=useLoaderData<typeof loader>() as {success:boolean;error?:string;tab:Tab;page:number;hasNext:boolean;rows:SettlementRow[];showPaymentGateways:boolean;canSettle:boolean;note:string};
  const action=useActionData<typeof action>() as {success?:boolean;error?:string;message?:string}|undefined;
  if(!data.success)return <p role="alert">{data.error}</p>;
  const tabsUi:{key:Tab;label:string}[]=[
@@ -93,7 +97,7 @@ export default function PaymentSettlements(){
   {action?.message&&<p role="status" style={{color:"#166534"}}>{action.message}</p>}
   {action?.error&&<p role="alert" style={{color:"#b42318"}}>{action.error}</p>}
   <section style={{background:"#fff",border:"1px solid #dce5ef",borderRadius:12,padding:12}}>
-   <p style={{color:"#64748b",fontSize:12,margin:0}}>{data.rows.length} records (up to 200). Branch/POP access is checked again on each approval.</p>
+   <p style={{color:"#64748b",fontSize:12,margin:0}}>{data.rows.length} {t("records")} · {t("Page")} {data.page}. {t("Branch/POP access is checked again on each approval.")}</p>
    <div style={{overflowX:"auto",marginTop:10}}>
     <table style={{width:"100%",minWidth:950,borderCollapse:"collapse"}}>
      <thead><tr style={{background:"#e9f1f7"}}>{["Customer","Branch / POP","Gateway","Amount","Sender Number","TrxID","Invoice","Status","Actions"].map(h=><th key={h} style={cell}>{h}</th>)}</tr></thead>
@@ -123,6 +127,10 @@ export default function PaymentSettlements(){
      </tbody>
     </table>
    </div>
+   <nav aria-label={t("Payment settlement pages")} style={{display:"flex",gap:12,marginTop:12}}>
+    {data.page>1&&<Link to={"/billing/payment-settlements?tab="+data.tab+"&page="+(data.page-1)}>{t("Previous")}</Link>}
+    {data.hasNext&&<Link to={"/billing/payment-settlements?tab="+data.tab+"&page="+(data.page+1)}>{t("Next")}</Link>}
+   </nav>
   </section>
   <p style={{fontSize:12,color:"#9a3412",marginTop:12}}>Important: “Approve &amp; Enable User” settles the invoice and ledger only. The PPPoE ON command is NOT issued automatically, because an OFF state may be a manual security or service restriction. Use the existing authorized Client ON/OFF control after verifying billing-related suspension. Unverified gateway claims are never auto-approved.</p>
  </main>;

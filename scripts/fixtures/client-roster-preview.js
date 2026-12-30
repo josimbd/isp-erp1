@@ -383,6 +383,10 @@ const revalidate=()=>{
 window.__fixtureRefresh=revalidate;
 const useFixtureRevalidator=()=>{const snapshot=React.useSyncExternalStore(React.useCallback(listener=>{revalidationListeners.add(listener);return()=>revalidationListeners.delete(listener)},[]),()=>revalidationSnapshot,()=>revalidationSnapshot);return React.useMemo(()=>({...snapshot,revalidate}),[snapshot]);};
 const Router={
+ // This local presentation fixture has no real route manifest or async loader.
+ UNSAFE_DataRouterContext:React.createContext(null),UNSAFE_FrameworkContext:React.createContext(null),
+ matchRoutes:()=>{throw Error('Unexpected manifest lookup in presentation fixture')},
+ Await:({resolve,children})=>{if(resolve?.then)throw Error('Unexpected async data in presentation fixture');return typeof children==='function'?children(resolve):children},
  Link:link,NavLink:navLink,Form:({children,navigate,reloadDocument,...props})=>React.createElement('form',{...props,onSubmit:event=>{
   event.preventDefault();
   if(page==='daily'&&search.has('collection-staff')&&props.method==='get'){
