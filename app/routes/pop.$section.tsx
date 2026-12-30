@@ -1,6 +1,7 @@
 import {useLocalSettingsControls} from "../components/StudioWorkspace";
 import { StudioTable } from "../components/StudioTable";
 import {PackageAdministration} from "../components/PackageAdministration";
+import {customerPackages} from "../lib/customer-onboarding-options.server";
 import {packageAdministration,savePackageAdministration} from "../lib/package-tariff.server";
 import {useState} from "react";
 import {popModes,readPopMode,type PopMode} from "../lib/pop-mode";
@@ -46,9 +47,36 @@ export async function loader({context,params,request}:LoaderFunctionArgs){
  if(!sections[section]) throw new Response("Not found",{status:404});
  const actor=await requirePopFinance(context.cloudflare.env as AuthEnv,request,section);
  const db=(context.cloudflare.env as Env).DB;
+ // Branch Package is its own read-only catalog, not the Client Package Manager.
+ // For a scoped operator reuse the canonical customer-package availability
+ // rather than revealing the whole installation's catalog or guessing a POP.
+ if(section==="package"){
+   const scope=await db.prepare(`SELECT
+     EXISTS(SELECT 1 FROM enterprise_staff_scopes WHERE staff_id=?) AS assigned,
+     EXISTS(SELECT 1 FROM staff_branch_scopes WHERE staff_id=?) AS legacy,
+     EXISTS(SELECT 1 FROM staff_direct_pop_scopes WHERE staff_id=?) AS direct`).bind(actor.staffId,actor.staffId,actor.staffId).first<{assigned:number;legacy:number;direct:number}>();
+   if(!scope)throw new Response("Branch package scope unavailable",{status:503});
+   const headOffice=["admin","super_admin"].includes(actor.role)&&!scope.assigned&&!scope.legacy&&!scope.direct;
+   const fields="id,name,speed_mbps,price,duration_days,is_active";
+   let packages:any[]=[];
+   if(headOffice){
+     packages=(await db.prepare(`SELECT ${fields} FROM packages
+       WHERE NOT EXISTS(SELECT 1 FROM enterprise_staff_scopes WHERE staff_id=?)
+         AND NOT EXISTS(SELECT 1 FROM staff_branch_scopes WHERE staff_id=?)
+         AND NOT EXISTS(SELECT 1 FROM staff_direct_pop_scopes WHERE staff_id=?) ORDER BY name`).bind(actor.staffId,actor.staffId,actor.staffId).all()).results;
+   }else if(scope.assigned){
+     const available=await customerPackages(db,actor);
+     const ids=[...new Set(available.results.map(row=>row.id).filter(id=>Number.isSafeInteger(id)&&id>0))];
+     for(let start=0;start<ids.length;start+=50){
+       const part=ids.slice(start,start+50);
+       packages.push(...(await db.prepare(`SELECT ${fields} FROM packages WHERE is_active=1 AND id IN (${part.map(()=>"?").join(",")}) ORDER BY name`).bind(...part).all()).results);
+     }
+     packages.sort((a,b)=>String(a.name).localeCompare(String(b.name)));
+   }
+   return {tariffs:null,plans:[],extensionSections:[],section,meta:sections[section],pops:[],packages,zones:[],subzones:[],boxes:[],rows:[]};
+ }
  const legacy=new URL(request.url).searchParams.get("view")==="register";
  if(!legacy){
-  if(section==="package"&&["admin","super_admin"].includes(actor.role))throw Response.redirect(new URL("/configuration/package",request.url),302);
   if(section==="add"||section==="list")throw Response.redirect(new URL(section==="add"?"/branches?tab=pops&create=pop":"/branches?tab=pops",request.url),302);
   if(section==="funding"&&(["admin","super_admin"].includes(actor.role)||actor.permissions.includes("payments.branch_ledger.view")))throw Response.redirect(new URL("/finance/reseller-wallets",request.url),302);
   if(section==="tariff-config"){
@@ -76,7 +104,7 @@ export async function loader({context,params,request}:LoaderFunctionArgs){
  };
  const [pops,packages,zones,subzones,boxes]=await Promise.all([
   read("SELECT p.*,z.name AS zone_name,sz.name AS sub_zone_name,b.name AS box_name FROM pops p LEFT JOIN config_options z ON z.id=p.zone_id LEFT JOIN config_options sz ON sz.id=p.sub_zone_id LEFT JOIN config_options b ON b.id=p.box_id ORDER BY p.name"),
-  section==="package"?db.prepare("SELECT id,name,speed_mbps,price,duration_days,is_active FROM packages ORDER BY name").all():Promise.resolve({results:[]}),
+  Promise.resolve({results:[]}),
   db.prepare("SELECT id,name FROM config_options WHERE category='zone' AND status='active' ORDER BY name").all(),
   db.prepare("SELECT id,name,parent_id FROM config_options WHERE category='sub-zone' AND status='active' ORDER BY name").all(),
   db.prepare("SELECT id,name,parent_id FROM config_options WHERE category='box' AND status='active' ORDER BY name").all()
@@ -209,8 +237,8 @@ function PopRegister({data}:{data:Extract<Awaited<ReturnType<typeof loader>>,{ta
  const {extensionSections,section,meta,pops,packages,zones,subzones,boxes,rows}=data;
  const fields=(labels:string[])=>labels.map(x=><label key={x} style={{display:"grid",gap:5,fontSize:12,color:"#475569",textTransform:"capitalize"}}>{x.replaceAll("_"," ")}<input name={x} style={input}/></label>);
  return <div style={{maxWidth:1200}}>
- <div style={{marginBottom:18}}><div style={{fontSize:12,color:"#718096"}}>JupiterBD ERP / POP</div><h1 style={{fontSize:25,margin:"7px 0"}}>{meta.title}</h1><p style={{color:"#64748b"}}>{meta.description}</p></div>
- <nav style={{display:"flex",gap:7,flexWrap:"wrap",marginBottom:18}}>{Object.entries(sections).filter(([key])=>configuring||key!=="tariff-config").map(([key,v])=><Link key={key} to={"/pop/"+key} style={{padding:"8px 11px",borderRadius:8,background:section===key?"#941b81":"#e8eef8",color:section===key?"white":"#334155",fontSize:12,fontWeight:700}}>{v.title}</Link>)}</nav>
+ <div style={{marginBottom:18}}><div style={{fontSize:12,color:"#718096"}}>JupiterBD ERP / POP</div><h1 style={{fontSize:25,margin:"7px 0"}}>{t(meta.title)}</h1><p style={{color:"#64748b"}}>{t(meta.description)}</p></div>
+ <nav style={{display:"flex",gap:7,flexWrap:"wrap",marginBottom:18}}>{Object.entries(sections).filter(([key])=>configuring||key!=="tariff-config").map(([key,v])=><Link key={key} to={"/pop/"+key} style={{padding:"8px 11px",borderRadius:8,background:section===key?"#941b81":"#e8eef8",color:section===key?"white":"#334155",fontSize:12,fontWeight:700}}>{t(v.title)}</Link>)}</nav>
  <section style={{background:"#fff",border:"1px solid #e2e8f0",borderRadius:12,padding:18,marginBottom:18}}>
  {section==="add"&&<Form method="post" style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(180px,1fr))",gap:10}}>{fields(["pop_code","name","address","contact_person","phone"])}<label>{t("POP mode")}<select name="pop_mode" style={input}>{Object.entries(popModes).map(([key,label])=><option key={key} value={key}>{t(label)}</option>)}</select></label><label style={{display:"grid",gap:5}}>{t("Zone")}<select name="zone_id" style={input}><option value="">{t("Select Zone")}</option>{zones.map((z:any)=><option value={z.id} key={z.id}>{z.name}</option>)}</select></label><label style={{display:"grid",gap:5}}>{t("Sub Zone")}<select name="sub_zone_id" style={input}><option value="">{t("Select Sub Zone")}</option>{subzones.map((z:any)=><option value={z.id} key={z.id}>{z.name}</option>)}</select></label><label style={{display:"grid",gap:5}}>{t("Box")}<select name="box_id" style={input}><option value="">{t("Select Box")}</option>{boxes.map((z:any)=><option value={z.id} key={z.id}>{z.name}</option>)}</select></label><label style={{display:"grid",gap:5}}>{t("Status")}<select name="status" style={input}><option>active</option><option>inactive</option><option>maintenance</option></select></label><label style={{display:"grid",gap:5}}>{t("Notes")}<input name="notes" style={input}/></label><button style={btn}>{t("Save POP")}</button></Form>}
  {section==="tariff-config"&&<><Form method="post" style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(180px,1fr))",gap:10}}><PopSelect pops={pops} t={t}/>{fields(["name","monthly_charge","effective_from","effective_to","notes"])}<label>{t("Status")}<select name="status" style={input}><option>active</option><option>inactive</option></select></label><button style={btn}>{t("Add Tariff")}</button></Form><div style={{marginTop:18}}><Table headers={["POP","Tariff","Monthly charge","From","To","Status","Notes"]} rows={rows.map((r:any)=>({id:r.id,POP:r.pop_name,Tariff:r.name,Charge:"৳"+r.monthly_charge,From:r.effective_from,To:r.effective_to,Status:r.status,Notes:r.notes}))} t={t}/></div></>}

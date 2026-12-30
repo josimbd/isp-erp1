@@ -106,6 +106,7 @@ const settingsDependencies=buildSync({
     export {inactivePendingClientsLink} from './app/lib/ui-navigation';
     export {initialItems} from './app/lib/list-layout';
     export {readHardwareHealth,readWeakOptics,healthCounts} from './app/lib/olt-network-health.server';
+    export {studioNavigationIntent,studioNavigationKey} from './app/components/StudioWorkspace';
   `},
   bundle:true,platform:'node',format:'cjs',write:false,
 }).outputFiles[0].text;
@@ -113,7 +114,10 @@ const settingsModule={exports:{}};
 new Function('module','exports','require',settingsDependencies)(settingsModule,settingsModule.exports,createRequire(import.meta.url));
 Object.assign(context,settingsModule.exports);
 const layoutLoader=rootSource.slice(rootSource.indexOf('const publicShellPath ='),rootSource.indexOf('\nexport function Layout'));
-vm.runInContext(stripTypeScriptTypes(layoutLoader,{mode:'strip'}).replace('export async function loader','async function layoutLoader')+'\nglobalThis.layoutLoader=layoutLoader;',context,{
+vm.runInContext(stripTypeScriptTypes(layoutLoader,{mode:'strip'})
+  .replace('export const shouldRevalidate','const shouldRevalidate')
+  .replace('export async function loader','async function layoutLoader')
+  +'\nglobalThis.layoutLoader=layoutLoader;globalThis.shouldRevalidate=shouldRevalidate;',context,{
   async importModuleDynamically(specifier){
     const stubs=specifier==="./lib/cascade.server"?{cascade:context.cascade}:specifier==="./lib/enterprise-controls.server"?{featureEnabled:async()=>false}:
       specifier==="./lib/collector-profiles.server"?{canManageCollector:async()=>false,canOperateCollector:async()=>false}:null;
@@ -122,6 +126,21 @@ vm.runInContext(stripTypeScriptTypes(layoutLoader,{mode:'strip'}).replace('expor
     await mod.link(()=>{});await mod.evaluate();return mod;
   }
 });
+// Exercise the actual exported root revalidation rule, not a fixture copy.
+// Native sibling routes may reuse presentation data; explicit editor entry,
+// exit and tool changes require a fresh authorized location-specific payload.
+const revalidate=(current,next,defaultShouldRevalidate=false)=>context.shouldRevalidate({
+  currentUrl:new URL(current,'https://erp.example.invalid'),
+  nextUrl:new URL(next,'https://erp.example.invalid'),defaultShouldRevalidate
+});
+assert.equal(revalidate('/customers','/billing/list'),false);
+assert.equal(revalidate('/customers','/billing/list',true),true);
+assert.equal(revalidate('/customers','/settings/nocode-studio'),true);
+assert.equal(revalidate('/settings/nocode-studio','/customers'),true);
+assert.equal(revalidate('/customers','/billing/list?surface=%2Fbilling%2Flist&studio=configure'),true);
+assert.equal(revalidate('/billing/list?surface=%2Fbilling%2Flist&studio=configure','/customers'),true);
+assert.equal(revalidate('/settings/master','/configuration/package?workspace=master'),true);
+assert.equal(revalidate('/payments','/payments/transfers?surface=ignored'),false);
 const apiSource=fs.readFileSync('app/routes/api.dashboard.tsx','utf8');
 vm.runInContext(stripTypeScriptTypes(apiSource.slice(apiSource.indexOf('const privateHeaders')),{mode:'strip'}).replace('export async function loader','async function apiLoader')+'\nglobalThis.apiLoader=apiLoader;',context);
 

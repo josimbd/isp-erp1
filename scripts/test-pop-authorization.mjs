@@ -258,3 +258,78 @@ async function exerciseEdit(db){
  assert.deepEqual(state(),beforeFailure);
  console.log("PASS: identical save advances revision and audit failure rolls back the edit");
 }
+
+// Native Branch Package route regression: it must not redirect administrators
+// to Client Package Manager, and scoped actors use the existing package policy.
+{
+ const {build}=await import("esbuild"),{createRequire}=await import("node:module");
+ const {default:React}=await import("react"),{renderToStaticMarkup}=await import("react-dom/server");
+ const {createMemoryRouter,RouterProvider}=await import("react-router"),h=React.createElement;
+ const output=(await build({stdin:{resolveDir:process.cwd(),contents:`
+   export {default as BranchPackagePage,loader,action} from "./app/routes/pop.$section";
+   export {defaultMenu,destinations} from "./app/lib/ui-catalog";
+   export {UiLanguageContext} from "./app/lib/ui-language-context";
+ `},bundle:true,write:false,platform:"node",format:"cjs",jsx:"automatic",loader:{".css":"empty"},external:["react","react/*","react-router"],
+ plugins:[{name:"local-branch-package-auth",setup(build){
+   build.onResolve({filter:/(?:auth|package-tariff|ui-fields)\.server$/},args=>({path:args.path.split("/").pop(),namespace:"isolated-server"}));
+   build.onLoad({filter:/.*/,namespace:"isolated-server"},args=>({contents:args.path==="auth.server"?
+     'export const getStaffSession=async env=>env.actor;export const isSameOrigin=()=>true;export const hasPermission=(actor,p)=>actor.permissions.includes("*")||actor.permissions.includes(p);':
+     args.path==="package-tariff.server"?'export const packageAdministration=()=>{throw Error("Unrelated tariff call")};export const savePackageAdministration=packageAdministration;':
+     'export const captureFields=()=>{throw Error("Unrelated form call")};export const fieldInput=captureFields;export const fieldWrites=captureFields;export const formSections=captureFields;'}));
+ }}]})).outputFiles[0].text;
+ const module={exports:{}};new Function("module","exports","require",output)(module,module.exports,createRequire(import.meta.url));
+ const {BranchPackagePage,loader,action,defaultMenu,destinations,UiLanguageContext}=module.exports;
+ const flatten=items=>items.flatMap(n=>[n,...flatten(n.children)]);
+ const paths=flatten(defaultMenu()).map(n=>destinations[n.routeKey]?.path);
+ assert.equal(paths.filter(x=>x==="/pop/package").length,1);
+ assert.equal(paths.filter(x=>x==="/configuration/package").length,1);
+ assert.equal(paths.filter(x=>x==="/pop/tariff-config").length,1);
+ const sql=new DatabaseSync(":memory:");
+ sql.exec(`
+ CREATE TABLE packages(id INTEGER PRIMARY KEY,name,speed_mbps,price,duration_days,is_active,mikrotik_router_id,client_form_mode,network_protocol,pppoe_server,ip_pool,mikrotik_profile_name);
+ CREATE TABLE erp_mikrotik_routers(id,name,is_active,branch_id,pop_id);
+ CREATE TABLE pops(id,branch_id,pop_mode);
+ CREATE TABLE package_tariff_rates(package_id,scope,use_global,sell_minor,monthly_minor);
+ CREATE TABLE staff_branch_scopes(staff_id,branch_id,pop_id);
+ CREATE TABLE staff_direct_pop_scopes(staff_id,pop_id);
+ CREATE VIEW enterprise_staff_scopes AS SELECT staff_id,branch_id,pop_id FROM staff_branch_scopes UNION ALL SELECT staff_id,NULL,pop_id FROM staff_direct_pop_scopes;
+ INSERT INTO erp_mikrotik_routers VALUES(11,'North router',1,10,1),(22,'South router',1,20,2),(33,'Direct POP router',1,NULL,3),(44,'Inactive router',0,10,1);
+ INSERT INTO pops VALUES(1,10,'own'),(2,20,'own'),(3,NULL,'own');
+ INSERT INTO packages(id,name,speed_mbps,price,duration_days,is_active,mikrotik_router_id) VALUES
+  (1,'North plan',20,500,30,1,11),(2,'South plan',50,800,30,1,22),(3,'Direct POP plan',10,250,30,1,33),
+  (4,'Inactive plan',10,300,30,0,11),(5,'Unmapped plan',30,600,30,1,NULL),(6,'Stale router plan',40,650,30,1,44);
+ INSERT INTO staff_branch_scopes VALUES(2,10,1),(4,10,1);
+ INSERT INTO staff_direct_pop_scopes VALUES(3,3);
+ `);
+ const DB={prepare(query){let args=[];const stmt=sql.prepare(query);return{bind(...values){args=values;return this},first:()=>stmt.get(...args)??null,all:()=>({results:stmt.all(...args)})}}};
+ const admin={staffId:1,role:"super_admin",permissions:["*"]},staff={staffId:2,role:"staff",permissions:["branches.manage"]};
+ const direct={...staff,staffId:3},scopedAdmin={...admin,staffId:4},unassigned={...staff,staffId:5};
+ const call=(actor,suffix="")=>loader({context:{cloudflare:{env:{DB,actor}}},params:{section:"package"},request:new Request("https://fixture.invalid/pop/package"+suffix)});
+ try{
+   const hq=await call(admin);
+   assert.equal(hq.section,"package");assert.equal(hq.meta.title,"Branch Package");
+   assert.deepEqual(hq.packages.map(x=>x.id).sort(),[1,2,3,4,5,6]);
+   assert.equal(hq.packages.find(x=>x.id===1).price,500);
+   assert.deepEqual((await call(admin,"?view=register")).packages,hq.packages);
+   assert.deepEqual((await call(staff)).packages.map(x=>x.id),[1]);
+   assert.deepEqual((await call(scopedAdmin)).packages.map(x=>x.id),[1]);
+   assert.deepEqual((await call(direct)).packages.map(x=>x.id),[3]);
+   assert.deepEqual((await call(unassigned)).packages,[]);
+   await assert.rejects(()=>call(null),e=>e.status===403);
+   await assert.rejects(()=>call({...staff,permissions:[]}),e=>e.status===403);
+   for(const lang of ["en","bn"]){
+     const router=createMemoryRouter([{id:"branch",path:"/pop/package",element:h(UiLanguageContext.Provider,{value:lang},h(BranchPackagePage))}],{initialEntries:["/pop/package"],hydrationData:{loaderData:{branch:hq}}});
+     try{const html=renderToStaticMarkup(h(RouterProvider,{router}));
+       assert.match(html,lang==="en"?/<h1[^>]*>Branch Package<\/h1>/:/<h1[^>]*>শাখা প্যাকেজ<\/h1>/);
+       assert.match(html,/North plan/);
+       assert.doesNotMatch(html,/Add Package|Client network settings &amp; package tariffs|Package Manager/);
+     }finally{router.dispose()}
+   }
+   // A malformed/missing authoritative scope cannot make a scoped administrator global.
+   sql.exec("DROP VIEW enterprise_staff_scopes;CREATE VIEW enterprise_staff_scopes AS SELECT staff_id,branch_id,pop_id FROM staff_branch_scopes WHERE 0");
+   assert.deepEqual((await call(scopedAdmin)).packages,[]);
+   sql.exec("DROP VIEW enterprise_staff_scopes");
+   await assert.rejects(()=>call(scopedAdmin),/no such table/);
+   console.log("PASS native Branch Package independent route, owner/manager/direct POP scope, active catalog, missing scope deny and bilingual read-only view.");
+ }finally{sql.close()}
+}

@@ -96,6 +96,8 @@ if(page==='dashboard'&&search.get('dashboard_role')==='billing'){
 // Existing local-controls context is intentionally false outside a known
 // native tool when StudioWorkspace wraps the current route.
 if(page==='dashboard'&&search.get('toolbar_guard')==='off')rootData.studioTools=[{id:'billing-columns',href:'/billing/list',en:'Billing List',bn:'বিলিং তালিকা',groups:['/billing/list'],preview:true,permission:null}];
+if(page==='dashboard'&&search.get('studio_available')==='1')Object.assign(rootData,{studioAvailable:true,studioTools:[]});
+
 
 if(operationalColumns)rootData.studioTools=[{id:'billing-columns',href:'/billing/list',en:'Billing List',bn:'বিলিং তালিকা',groups:['/billing/list'],preview:true,permission:null}];
 if(operationalColumns&&search.get('permissions')==='billing-only')Object.assign(rootData,{sessionRole:'staff',sessionPermissions:['billing.view'],assignedRoleNames:['Staff']});
@@ -664,6 +666,12 @@ if(page==='dashboard'&&search.get('snapshot')==='incomplete')dashboardPreview.bi
 if(page==='dashboard'&&search.get('snapshot')==='mismatch')dashboardPreview.billingCounts={billingClients:6,paidClients:4,partialClients:2,unpaidClients:1};
 if(page==='dashboard'&&search.get('snapshot')==='zero')dashboardPreview.billingCounts={billingClients:0,paidClients:0,partialClients:0,unpaidClients:0};
 if(page==='dashboard'&&search.get('dashboard_role')==='billing')Object.assign(dashboardPreview,{dashboardRole:'staff',hardwareSummary:{view:{olt:false,switch:false,optical:false}},cardPermissions:rootData.sessionPermissions,centralOverview:null});
+// Denied dashboard loader projection is synthetic here: actual loader rejects
+// a missing dashboard.view grant before rendering; verify UI also fails closed.
+if(page==='dashboard'&&search.get('dashboard_preferences')==='denied'){
+ Object.assign(rootData,{sessionRole:'staff',sessionPermissions:['billing.view']});
+ Object.assign(dashboardPreview,{dashboardRole:'staff',cardPermissions:rootData.sessionPermissions,centralOverview:null});
+}
 const leftRows=[
  {history_id:8101,customer_id:911,client_code:'LEFT-HISTORY-911',username:'left-history',name:'Former Client History',phone:'01700000911',zone_name:'Sadhona',sub_zone_name:'South',box_name:'Box-04',connection_type:'PPPoE',client_type:'Regular',protocol_type:'pppoe',package_name:'20 Mbps',speed_mbps:20,monthly_bill:700,balance:150,server_name:'JOS-R5',billing_status:'Inactive',customer_status:'left',left_at:'2026-11-09T10:00:00Z',recovery_status:'nonrecovered',assigned_name:'Fixture Staff',recovered_by_name:null},
  {history_id:null,customer_id:912,client_code:'LEFT-BILLING-912',username:'left-billing',name:'Former Billing Classified',phone:'01700000912',zone_name:'Sadhona',sub_zone_name:'South',box_name:'Box-04',connection_type:'PPPoE',client_type:'VIP',protocol_type:'pppoe',package_name:'30 Mbps',speed_mbps:30,monthly_bill:900,balance:0,server_name:'JOS-R5',billing_status:'Left',customer_status:'active',left_at:null,recovery_status:null,assigned_name:null,recovered_by_name:null},

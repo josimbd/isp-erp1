@@ -114,6 +114,71 @@ async function checkPackageWorkspace(browser) {
   }finally{fs.rmSync(dir,{recursive:true,force:true});}
 }
 
+async function checkStudioOrdinaryPages(browser) {
+  const bundle=buildSync({stdin:{resolveDir:process.cwd(),loader:"tsx",contents:`
+    import React from "react";
+    import {createRoot} from "react-dom/client";
+    import {createMemoryRouter,RouterProvider,Outlet,useLocation} from "react-router";
+    import {StudioWorkspace,useLocalSettingsControls} from "./app/components/StudioWorkspace";
+    import {StudioShell} from "./app/components/StudioShell";
+    import {UiLanguageContext} from "./app/lib/ui-language-context";
+    const search=new URLSearchParams(location.search),role=search.get("role")||"owner",language=search.get("language")||"en";
+    const paths=["/configuration/package","/configuration/zone","/configuration/box","/customers","/billing/list","/network/devices","/modules/mikrotik"];
+    const data={platformOwner:role==="owner",delegatedStudio:false,sessionRole:role==="owner"?"super_admin":role==="tenant"?"admin":"staff",
+      sessionPermissions:role==="owner"?["*"]:role==="tenant"?["roles.manage","settings.appearance.manage"]:["customers.view","billing.view","network.view"],
+      studioPages:role==="owner"?Array.from({length:120},(_,i)=>({id:"/fixture-catalog/"+i,en:"Fixture route "+i,bn:"পরীক্ষা পাতা "+i})):[],
+      studioTools:paths.map((href,i)=>({id:"tool-"+i,href,en:"Native tool "+i,bn:"স্থানীয় টুল "+i,groups:[href],preview:!href.startsWith("/configuration/"),permission:null}))};
+    const labels={"/configuration/package":"Package Manager","/configuration/zone":"Zone","/configuration/box":"Box","/customers":"Client List","/billing/list":"Billing List","/network/devices":"Network Devices","/modules/mikrotik":"MikroTik"};
+    function NativePage(){const {pathname}=useLocation(),configured=useLocalSettingsControls();return <article data-test-native-page={pathname} data-configuring={String(configured)}><h1>{labels[pathname]}</h1><p>Existing native data and controls</p><table><thead><tr><th>Code</th><th>Name</th></tr></thead><tbody><tr><td>1</td><td>Fixture record</td></tr></tbody></table><input aria-label="Unsaved form" defaultValue="Keep native value"/></article>}
+    function ExplicitStudio(){return data.platformOwner?<StudioShell active="field"><section data-explicit-studio><h2>Inspector tools</h2><select aria-label="Select a page"><option value="/customers">Clients</option><option value="/billing/list">Billing</option></select></section></StudioShell>:<p role="alert" data-studio-denied>Not authorized</p>}
+    const router=createMemoryRouter([{id:"root",path:"/",loader:()=>data,element:<UiLanguageContext.Provider value={language}><StudioWorkspace tools={data.studioTools} canAppearance={role!=="staff"}><Outlet/></StudioWorkspace></UiLanguageContext.Provider>,children:[{path:"settings/nocode-studio",element:<ExplicitStudio/>},{path:"*",element:<NativePage/>}]}],{initialEntries:[search.get("path")||"/configuration/package"]});
+    createRoot(document.getElementById("app")).render(<RouterProvider router={router}/>);
+  `},bundle:true,write:false,platform:"browser",jsx:"automatic",loader:{".css":"empty"},define:{"process.env.NODE_ENV":'"production"'}}).outputFiles[0].text;
+  const css=fs.readFileSync("app/styles/studio-shell.css","utf8");
+  const oldHeaderCSS=".studio-native-nav{display:flex;flex-wrap:wrap;align-items:center;gap:.75rem;padding:.75rem;margin-block-end:.75rem;border:1px solid #ccd5dc;border-radius:12px}.studio-native-nav nav{display:flex;flex-wrap:wrap;gap:.65rem}.studio-native-nav label,.studio-native-nav select{min-width:0;max-width:100%}.studio-native-nav label{display:grid;gap:.25rem}";
+  const routes=["/configuration/package","/configuration/zone","/configuration/box","/customers","/billing/list","/network/devices","/modules/mikrotik"];
+  for(const [role,width,language,theme] of [["owner",1440,"en","light"],["owner",360,"bn","dark"],["tenant",1440,"bn","dark"],["staff",360,"en","light"]]){
+    const page=await browser.newPage({viewport:{width,height:850}}),errors=[];
+    page.on("pageerror",e=>errors.push(e.message));
+    await page.route("**/*",r=>new URL(r.request().url()).hostname==="studio.fixture"?r.fulfill({contentType:"text/html",body:'<!doctype html><meta name="viewport" content="width=device-width"><div id="app"></div>'}):r.abort());
+    const go=async target=>{
+      await page.goto("https://studio.fixture/?"+new URLSearchParams({path:target,role,language}));
+      await page.addStyleTag({content:css+oldHeaderCSS+"body{font:16px Arial,sans-serif;margin:16px;background:"+(theme==="dark"?"#172235;color:#f2f5f8":"#f3f6fb;color:#172235")+";--bg-surface:white;--surface-border:#ccd5dc;--color-text-main:#172235;--radius-card:12px}table{border-collapse:collapse}td,th{border:1px solid #ccd5dc;padding:9px}article{padding:16px;border:1px solid #ccd5dc;border-radius:12px}"});
+      await page.addScriptTag({content:bundle});
+    };
+    for(const target of routes){
+      if(role==="staff"&&target.startsWith("/configuration/"))continue;
+      await go(target);
+      const native=page.locator("[data-test-native-page]");
+      await native.waitFor();
+      if(role==="owner"&&target==="/configuration/package"&&process.env.JUPITER_STUDIO_PREVIEW_DIR)
+        await page.screenshot({path:require("node:path").join(process.env.JUPITER_STUDIO_PREVIEW_DIR,"studio-package-"+width+".png")});
+      assert.equal(await native.getAttribute("data-test-native-page"),target);
+      assert.equal(await native.getAttribute("data-configuring"),"false");
+      assert.equal(await native.getByLabel("Unsaved form").inputValue(),"Keep native value");
+      assert.equal(await page.locator('.studio-native-nav,[data-erp-style="studio-page-settings"],[data-studio-workspace="native"]').count(),0,role+" "+target+" native Studio chrome");
+      assert.equal(await page.locator('option[value^="/fixture-catalog/"]').count(),0,role+" "+target+" route catalog leakage");
+      assert.equal(await page.locator('a[href^="/settings/nocode-studio?tab=inspect&surface="]').count(),0);
+    }
+    if(role==="owner"){
+      await go("/billing/list?studio=configure&surface=%2Fbilling%2Flist");
+      await page.locator("[data-test-native-page]").waitFor();
+      assert.equal(await page.locator("[data-configuring]").getAttribute("data-configuring"),"true","Native explicit configuration workflow remains available");
+      assert.equal(await page.locator(".studio-native-nav").count(),0);
+      await go("/settings/nocode-studio");
+      await page.locator("[data-explicit-studio]").waitFor();
+      assert.equal(await page.locator(".studio-shell").count(),1);
+      assert.equal(await page.getByLabel("Select a page").count(),1);
+    }else{
+      await go("/settings/nocode-studio");
+      await page.locator("[data-studio-denied]").waitFor();
+      assert.equal(await page.locator(".studio-shell,select").count(),0);
+    }
+    assert.deepEqual(errors,[]);await page.close();
+  }
+  console.log("PASS real StudioWorkspace owner/tenant/staff path routing, native controls, EN/BN desktop/mobile without global Studio bar or route catalog; explicit Studio retained.");
+}
+
 (async()=>{
  const js=(await build({stdin:{resolveDir:process.cwd(),loader:"tsx",contents:`
   import {createRoot} from "react-dom/client";
@@ -150,6 +215,8 @@ async function checkPackageWorkspace(browser) {
  html,button,input{font-family:FixtureLatin,FixtureBangla,sans-serif;line-height:1.4}`;
  const browser=await chromium.launch({executablePath:process.env.CHROMIUM_BINARY||undefined,headless:true,args:["--no-sandbox","--disable-dev-shm-usage"]});
  try{
+  await checkStudioOrdinaryPages(browser);
+  if(process.argv.includes("--studio-navigation-only"))return;
   await checkSettingsRail(browser);
   await checkPackageWorkspace(browser);
   for(const [role,width,language] of [["tenant-off",390,"bn"],["tenant",390,"bn"],["owner",1440,"en"]]){

@@ -1,11 +1,5 @@
 import { createContext, useContext, type ReactNode } from "react";
-import {
-  Link,
-  useLocation,
-  useNavigate,
-  useRouteLoaderData,
-} from "react-router";
-import { useUiLanguage } from "../lib/use-ui-language";
+import { useLocation } from "react-router";
 import type { UiLabel } from "../lib/ui-types";
 
 export type NativeTool = UiLabel & {
@@ -27,110 +21,47 @@ export function nativeToolLink(tool: NativeTool, page: string) {
   if (tool.preview) query.set("studio", "configure");
   return tool.href + "?" + query;
 }
+// Root data for the editor is location-sensitive. Native navigation without an
+// explicit editor intent must never load an inspector catalog.
+export function studioNavigationIntent(path: string, search: string) {
+  const normalized = path.replace(/\/$/, "") || "/";
+  const params = new URLSearchParams(search);
+  if (normalized === "/settings/nocode-studio") return "studio";
+  if (normalized === "/payments" || normalized.startsWith("/payments/") ||
+      normalized === "/billing/payment-settlements") return null;
+  if (normalized === "/settings/master" || params.get("workspace") === "master")
+    return "master";
+  if (params.has("surface")) return "preview";
+  return null;
+}
+export function studioNavigationKey(path: string, search: string) {
+  const intent = studioNavigationIntent(path, search);
+  return intent ? JSON.stringify([intent, path, search]) : "";
+}
 export function StudioWorkspace({
   tools,
-  canAppearance,
   children,
 }: {
   tools: NativeTool[];
   canAppearance: boolean;
   children: ReactNode;
 }) {
-  const navigate = useNavigate();
-  const shell = useRouteLoaderData("root") as
-    | {
-        studioPages?: ({ id: string } & UiLabel)[];
-        sessionRole?: string;
-        sessionPermissions?: string[];
-      }
-    | undefined;
-  const globalEditor =
-    ["admin", "super_admin"].includes(shell?.sessionRole ?? "") &&
-    ["ui.customize", "ui.publish"].every(
-      (k) =>
-        shell?.sessionPermissions?.includes("*") ||
-        shell?.sessionPermissions?.includes(k),
-    );
   const { pathname, search } = useLocation(),
     params = new URLSearchParams(search);
-  const { t, language } = useUiLanguage();
-  const studio = pathname === "/settings/nocode-studio";
-  const tool = tools.find(
+  const intent = studioNavigationIntent(pathname, search);
+  const studio = intent === "studio";
+  const tool = intent && tools.find(
     (row) =>
       row.href === pathname &&
       (!row.preview || params.get("studio") === "configure"),
   );
-  const native =
-    !studio &&
-    (Boolean(tool) ||
-      pathname === "/settings" ||
-      pathname.startsWith("/settings/") ||
-      pathname.startsWith("/configuration/"));
-  const requested = params.get("surface");
-  const source =
-    requested?.startsWith("/") && !requested.startsWith("//")
-      ? requested
-      : pathname;
-  const panel = (
-    <>
-      {native && (
-        <header
-          className="studio-native-nav"
-          data-erp-style="studio-page-settings"
-        >
-          <Link to={studioLink(source)}>{t("studio.inspect.return")}</Link>
-          {globalEditor && (
-            <nav>
-              {["menu", "card", "field", "theme", "text"]
-                .filter((k) => k !== "theme" || canAppearance)
-                .map((k) => (
-                  <Link key={k} to={"/settings/nocode-studio?tab=" + k}>
-                    {t("studio." + k)}
-                  </Link>
-                ))}
-            </nav>
-          )}
-          {!!shell?.studioPages?.length && (
-            <label>
-              {t("studio.inspect.page")}
-              <select
-                value={source}
-                onChange={(e) => navigate(studioLink(e.target.value))}
-              >
-                {!shell.studioPages.some((p) => p.id === source) && (
-                  <option value={source}>{source}</option>
-                )}
-                {shell.studioPages.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p[language]} · {p.id}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
-          {tool && <strong>{tool[language]}</strong>}
-          {canAppearance && (
-            <button
-              type="button"
-              onClick={() =>
-                window.dispatchEvent(new Event("erp-open-appearance-studio"))
-              }
-            >
-              {t("studio.inspect.appearance")}
-            </button>
-          )}
-        </header>
-      )}
-      {children}
-    </>
-  );
+  const native = Boolean(tool);
+  // The explicit Studio route supplies its own inspector, tabs and catalog.
+  // Native pages keep only their existing local-control context; never inject
+  // editor navigation into operational content or duplicate the Studio shell.
   return (
     <StudioControlsContext.Provider value={studio || native}>
-      {native ? (
-        <section data-studio-workspace="native">{panel}</section>
-      ) : (
-        panel
-      )}
+      {children}
     </StudioControlsContext.Provider>
   );
 }
