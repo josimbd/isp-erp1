@@ -137,7 +137,56 @@ async function checkLedgerSources(page,table,start,expected,view){
  await summary.click();await columns.getByRole("button",{name:"Reset",exact:true}).click();await summary.click();
 }
 
+// The compact Dashboard can put Client status above the viewport midpoint.
+// Centering an already-visible target can leave scrollY===0. Exercise a real
+// positive scroll instead, keeping that same client-status link below the fixed
+// header, and prove the actual hit targets plus a safe GET navigation.
+async function checkDashboardStickyHeader(page,origin){
+ const topbar=page.locator(".j-main>.j-topbar");
+ const pending=page.locator('.jbd-client-status[data-dash-card="status"] a[data-status="pending"]');
+ const expected={routers:"/modules/mikrotik",newClient:"/customers/new",receive:"/billing/collections",support:"/support"};
+ for(const width of [320,360,390,412])for(const theme of ["light","dark"])for(const language of ["en","bn"]){
+  const label=[width,theme,language].join(" ");
+  await page.setViewportSize({width,height:860});
+  await page.goto(origin+"/?page=dashboard&theme="+theme+"&language="+language);
+  await topbar.locator('[data-header-shortcut="routers"]').waitFor();
+  await pending.waitFor();
+  assert.equal(await page.locator('.j-staff-dock a[href="/network/online-clients"]').count(),1,"Monitoring remains available from mobile navigation "+label);
+  if(width===360&&theme==="light"&&language==="en"){
+   // Preserve the original both-drawer dismissal check before scroll.
+   for(const trigger of [topbar.locator(".j-menu-toggle"),page.locator(".j-staff-dock button")]){
+    await trigger.click();await page.locator(".j-sidebar.j-sidebar-open").waitFor();
+    await page.keyboard.press("Escape");
+    await page.locator(".j-sidebar.j-sidebar-open").waitFor({state:"detached"});
+   }
+  }
+  const geometry=await pending.evaluate(link=>{
+   const bar=document.querySelector(".j-main>.j-topbar");
+   const target=link.getBoundingClientRect(),header=bar.getBoundingClientRect();
+   window.scrollTo({top:Math.max(1,scrollY+target.top-header.bottom-16),behavior:"instant"});
+   const r=link.getBoundingClientRect(),b=bar.getBoundingClientRect();
+   const actions=[...bar.querySelectorAll("[data-header-shortcut]")].map(a=>{
+    const box=a.getBoundingClientRect(),hit=document.elementFromPoint(box.left+box.width/2,box.top+box.height/2);
+    return {id:a.dataset.headerShortcut,href:a.getAttribute("href"),hit:a.contains(hit),inside:box.left>=b.left-1&&box.right<=b.right+1&&box.top>=b.top-1&&box.bottom<=b.bottom+1};
+   });
+   return {scrollY,headerTop:b.top,headerHeight:b.height,targetTop:r.top,targetBottom:r.bottom,viewport:innerHeight,actions};
+  });
+  assert.ok(geometry.scrollY>0&&Math.abs(geometry.headerTop)<1&&geometry.headerHeight===46&&
+   geometry.targetTop>=geometry.headerHeight&&geometry.targetBottom<=geometry.viewport&&geometry.actions.length===4&&
+   geometry.actions.every(a=>a.hit&&a.inside&&expected[a.id]===a.href),
+   "Phone header actions remain tappable when scrolled to Client status "+label+" "+JSON.stringify(geometry));
+  assert.deepEqual(Object.fromEntries(geometry.actions.map(a=>[a.id,a.href])),expected,"All four authorized header destinations "+label);
+  // Only a safe read-only fixture route. Click is a real browser hit test; no
+  // actual bill collection, hardware mutation, or external service request.
+  await Promise.all([page.waitForURL(url=>url.pathname==="/support"),topbar.locator('[data-header-shortcut="support"]').click()]);
+  assert.equal(new URL(page.url()).origin,origin);
+  console.log("PASS native sticky header "+label+" scrollY="+geometry.scrollY+" targetTop="+geometry.targetTop+" four hits, Support GET navigation");
+ }
+ console.log("PASS all 16 mobile sticky header cases (320/360/390/412 EN/BN light/dark)");
+}
+
 const mobileSyncOnly=process.argv.includes("--mobile-sync-strip-only");
+const stickyHeaderOnly=process.argv.includes("--sticky-header-only");
 const brandRun=(async()=>{
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),"jupiter-brand-"));
  const server=http.createServer((req,res)=>{const file=new URL(req.url,"http://fixture.invalid").pathname==="/app.js"?"app.js":"index.html";res.setHeader("content-type",file==="app.js"?"application/javascript":"text/html");res.end(fs.readFileSync(path.join(dir,file)))});
@@ -147,6 +196,7 @@ const brandRun=(async()=>{
   const origin="http://127.0.0.1:"+server.address().port;
   browser=await chromium.launch({headless:true,executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH||process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE||process.env.BROWSER_BIN||undefined,args:["--no-sandbox","--disable-dev-shm-usage"]});
   const page=await browser.newPage();page.on("pageerror",err=>console.error("Preview error",page.url(),err.message));await page.route("**/*",req=>new URL(req.request().url()).origin===origin?req.continue():req.abort());
+  if(stickyHeaderOnly){await checkDashboardStickyHeader(page,origin);return;}
   if(!mobileSyncOnly){
   const topbar=page.locator(".j-main>.j-topbar");
   const shortcuts=topbar.locator(".j-header-shortcuts a");
@@ -177,6 +227,15 @@ const brandRun=(async()=>{
    assert.equal(await page.locator(".jbd-compact-title h1").innerText(),"Billing Dashboard");
    assert.deepEqual(await shortcutKeys(),["receive"],"Role-denied pills are absent");
    assert.equal(await pending.count(),0);
+   // Each collection permission is independently necessary. A viewer
+   // must not gain an actionable receipt just because the dashboard loads.
+   for(const denied of ["payments.create","payments.view","billing.view"]){
+    await page.goto(origin+"/?page=dashboard&theme=light&dashboard_role=billing&collection_denied="+encodeURIComponent(denied));
+    await page.locator(".jbd-compact-title h1").waitFor();
+    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
+    assert.equal(await topbar.locator('[data-header-shortcut="receive"]').count(),0,"No receive action without "+denied+" at "+width+"px");
+    assert.deepEqual(await shortcutKeys(),[],"No other staff action granted when "+denied+" is absent");
+   }
   }
   for(const [theme,language] of [["light","en"],["light","bn"],["dark","en"],["dark","bn"]]){
    await page.goto(origin+"/?page=dashboard&theme="+theme+"&language="+language+"&header_shortcuts=fresh");
@@ -191,26 +250,63 @@ const brandRun=(async()=>{
    assert.equal(await pending.locator("b").innerText(),language==="bn"?"৪":"4");
    for(const width of [320,360,390,412,768,980,1101,1280,1440,1536]){
     await page.setViewportSize({width,height:860});
-    const dashboardRows=await page.locator(".jbd-summary-grid:not(.jbd-problem-grid)").evaluateAll(grids=>grids.map(grid=>{
-      const cards=Array.from(grid.children);
-      return [cards.length,new Set(cards.map(card=>card.getBoundingClientRect().top)).size];
+    // The approved default layout promotes finite finance metrics to the
+    // 12-card primary grid. This synthetic fresh fixture has exactly three:
+    // due, service and product sales. Preserve all 40 original identities,
+    // values and destinations across the three differently sized grids.
+    const expectedGroups=[
+      ["finance:Total Due","finance:Service Sales Invoice","finance:Product Sales Invoice",
+       "extra:Inactive Clients","extra:Deactivated Clients","extra:Left Clients","extra:Billing Clients","extra:Paid Clients",
+       "extra:Total Client","extra:Running Clients","extra:New Client","extra:Waiver Clients"],
+      ["extra:Renewed Clients","extra:Partially Paid","extra:Unpaid Clients","extra:Online Clients","extra:Blocked Clients",
+       "extra:Bill Date Expire","extra:Unpaid Extension","extra:Total POP","extra:Total POP Clients","extra:Enabled POP Clients","extra:Disabled POP Clients"],
+      ["finance:Monthly Bill","finance:Collected Bill","finance:Discount","finance:Income","finance:Expense","finance:Credited Amount",
+       "finance:POP Fund","finance:POP Bill","finance:Receivable Amount","finance:Bandwidth Provider Bill","finance:Bandwidth Provider Due",
+       "finance:Bandwidth POP Bill","finance:Paid Salary","finance:SMS Balance","finance:Purchase Payable Due","finance:Purchase Paid Amount","finance:Cash On Hand"]
+    ];
+    const expectedValues=[
+      ["৳1000","৳180","৳300","1","0","0","6","4","6","5","2","0"],
+      ["Unavailable","1","1","4","0","Unavailable","—","1","5","3","2"],
+      ["Unavailable","Unavailable","Unavailable",...Array(14).fill("—")]
+    ];
+    const groups=await page.locator(".jbd-summary-grid:not(.jbd-problem-grid)").evaluateAll(grids=>grids.map(grid=>{
+      const bounds=grid.getBoundingClientRect();
+      const cards=Array.from(grid.children).map(card=>{
+        const box=card.getBoundingClientRect();
+        return {id:card.dataset.dashCard,path:card.querySelector("svg path")?.getAttribute("d"),
+          href:card.getAttribute("href"),value:card.querySelector(".jbd-fin-value")?.textContent,
+          x:box.x,y:box.y,right:box.right,bottom:box.bottom,width:box.width,height:box.height,
+          visible:card.scrollWidth<=card.clientWidth+1,
+          hero:card.dataset.brandHero==="true",ink:getComputedStyle(card.querySelector(".jbd-fin-value")).color,
+          foreground:getComputedStyle(card).color};
+      });
+      return {cards,left:bounds.left,right:bounds.right,top:bounds.top,bottom:bounds.bottom,
+        primary:grid.classList.contains("jbd-client-primary"),secondary:grid.classList.contains("jbd-client-secondary"),
+        finance:grid.classList.contains("jbd-finance-grid")};
     }));
-    const rowCount=width<=900?10:5;
-    assert.deepEqual(dashboardRows,[[20,rowCount],[20,rowCount]],"Dashboard client and finance rows "+theme+" "+language+" "+width);
-    const primaryCards=page.locator(".jbd-summary-grid:not(.jbd-problem-grid)>a");
-    const audit=await primaryCards.evaluateAll(cards=>cards.map(card=>({
-      id:card.dataset.dashCard,path:card.querySelector("svg path")?.getAttribute("d"),
-      href:card.getAttribute("href"),width:card.getBoundingClientRect().width,
-      visible:card.scrollWidth<=card.clientWidth+1,
-      hero:card.dataset.brandHero==="true",ink:getComputedStyle(card.querySelector(".jbd-fin-value")).color,
-      foreground:getComputedStyle(card).color
-    })));
+    const context=theme+" "+language+" "+width;
+    assert.deepEqual(groups.map(g=>[g.primary,g.secondary,g.finance]),[[true,false,false],[false,true,false],[false,false,true]],"Approved grid placement "+context);
+    assert.deepEqual(groups.map(g=>g.cards.map(c=>c.id)),expectedGroups,"Every authorized metric remains in its exact approved group/order "+context);
+    const normalize=value=>String(value??"").replace(/[০-৯]/g,d=>String("০১২৩৪৫৬৭৮৯".indexOf(d))).replace(/পাওয়া যাচ্ছে না/g,"Unavailable").replace(/[\s,]/g,"");
+    assert.deepEqual(groups.map(g=>g.cards.map(c=>normalize(c.value))),expectedValues,"Recorded fixture values stay attached to their original metrics "+context);
+    const columns=width<=900?2:4;
+    for(const group of groups){
+      const {cards}=group,first=cards[0];
+      assert.equal(new Set(cards.map(card=>card.y)).size,Math.ceil(cards.length/columns),"Responsive row count "+context);
+      for(const [index,card] of cards.entries()){
+        assert.ok(card.width>0&&card.height>0&&Math.abs(card.width-first.width)<=1,card.id+" equal local grid width "+context);
+        assert.ok(card.x>=group.left-1&&card.right<=group.right+1&&card.y>=group.top-1&&card.bottom<=group.bottom+1,card.id+" contained in its grid "+context);
+        if(index%columns)assert.ok(card.x>=cards[index-1].right-1&&Math.abs(card.y-cards[index-1].y)<=1,card.id+" adjacent nonoverlapping column "+context);
+        else if(index)assert.ok(card.y>=cards[index-columns].bottom-1&&Math.abs(card.x-first.x)<=1,card.id+" next responsive row "+context);
+      }
+    }
+    const audit=groups.flatMap(g=>g.cards);
+    assert.equal(audit.length,40);
     assert.equal(new Set(audit.map(c=>c.id)).size,40);
     assert.equal(new Set(audit.map(c=>c.path)).size,40);
     for(const card of audit){
       assert.ok(card.path&&card.href?.startsWith("/"),card.id+" has a link and icon");
       assert.ok(card.visible,card.id+" fits at "+width+" "+language);
-      assert.ok(Math.abs(card.width-audit[0].width)<=1,card.id+" column width");
       if(card.hero){
         assert.equal(card.ink,card.foreground,card.id+" consistent text");
         const rgb=card.ink.match(/\d+/g).slice(0,3).map(Number);
@@ -219,10 +315,11 @@ const brandRun=(async()=>{
       }
     }
     for(const id of ["due","month","clients","sms"])assert.equal(await page.locator('[data-dash-card="'+id+'"]').count(),0,"Duplicate "+id);
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),"Dashboard has no horizontal overflow "+context);
     if(process.env.ERP_BROWSER_EVIDENCE_DIR&&language==="en"&&[390,1440].includes(width)){
-      for(const grid of ["jbd-client-summary","jbd-finance-grid"]){
-        await page.locator("."+grid+".jbd-summary-grid").screenshot({
-          path:path.join(process.env.ERP_BROWSER_EVIDENCE_DIR,grid+"-"+theme+"-"+width+".png"),animations:"disabled"
+      for(const [name,selector] of [["jbd-client-summary",".jbd-client-primary"],["jbd-client-secondary",".jbd-client-secondary"],["jbd-finance-grid",".jbd-finance-grid"]]){
+        await page.locator(selector+".jbd-summary-grid").screenshot({
+          path:path.join(process.env.ERP_BROWSER_EVIDENCE_DIR,name+"-"+theme+"-"+width+".png"),animations:"disabled"
         });
       }
       await page.evaluate(()=>window.scrollTo({top:0,behavior:"instant"}));
@@ -267,24 +364,8 @@ const brandRun=(async()=>{
     }
    }
   }
+  await checkDashboardStickyHeader(page,origin);
   await page.setViewportSize({width:360,height:860});
-  await page.goto(origin+"/?page=dashboard&theme=light");
-  await topbar.locator('[data-header-shortcut="routers"]').waitFor();
-  assert.equal(await page.locator('.j-staff-dock a[href="/network/online-clients"]').count(),1,"Monitoring remains available from mobile navigation");
-  for(const trigger of [topbar.locator(".j-menu-toggle"),page.locator(".j-staff-dock button")]){
-   await trigger.click();
-   await page.locator(".j-sidebar.j-sidebar-open").waitFor();
-   await page.keyboard.press("Escape");
-   await page.locator(".j-sidebar.j-sidebar-open").waitFor({state:"detached"});
-  }
-  await pending.evaluate(link=>link.scrollIntoView({block:"center",behavior:"instant"}));
-  assert.ok(await topbar.evaluate(bar=>{
-   const actions=bar.querySelectorAll("[data-header-shortcut]");
-   return scrollY>0&&Math.abs(bar.getBoundingClientRect().top)<1&&actions.length===4&&[...actions].every(a=>{
-    const box=a.getBoundingClientRect();
-    return a.contains(document.elementFromPoint(box.left+box.width/2,box.top+box.height/2));
-   });
-  }),"Phone header actions remain tappable when scrolled to Client status");
   await page.goto(origin+"/?page=dashboard&theme=light&published=custom");
   await shortcuts.first().waitFor();
   const customInk=await topbar.evaluate(bar=>{
@@ -764,4 +845,4 @@ const brandRun=(async()=>{
   console.log("PASS actual staff shell on Clients, Billing, Billing Status, Edit Package, Analyzer, VPN, Network, MikroTik and Collectors at 360 and 1440 px, navigation, gradient, tenant color tokens and page width.");
  }finally{await browser?.close();if(server.listening)await new Promise(ok=>server.close(ok));fs.rmSync(dir,{recursive:true,force:true})}
 })();
-(mobileSyncOnly?brandRun:brandRun.then(()=>require("./test-mobile-header.cjs")())).catch(e=>{console.error(e);process.exitCode=1});
+((mobileSyncOnly||stickyHeaderOnly)?brandRun:brandRun.then(()=>require("./test-mobile-header.cjs")())).catch(e=>{console.error(e);process.exitCode=1});
