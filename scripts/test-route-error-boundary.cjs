@@ -68,6 +68,24 @@ const transpileFixture = file => ts.transpileModule(fs.readFileSync(file,'utf8')
 }).outputText;
 // Use the genuine static icon paths for the new sidebar component, while
 // retaining strict dependency and API-call guards in all three root contexts.
+// Render the genuine license component and activation discriminator in every
+// root fixture. The closed overlay has no server markup, and any accidental
+// request during SSR must still fail the existing no-network guard.
+const licenseClient={};
+vm.runInNewContext(transpileFixture('app/lib/joslink-license-client.ts'),{exports:licenseClient});
+const licenseModal={};
+vm.runInNewContext(transpileFixture('app/components/JoslinkLicenseModal.tsx'),{
+  exports:licenseModal,fetch:unexpected,
+  require(name){
+    if(name==='react'||name==='react/jsx-runtime')return require(name);
+    if(name==='react-router')return {useFetchers:()=>[]};
+    if(name==='../lib/joslink-license-client')return licenseClient;
+    if(name==='../lib/use-ui-language')return {useUiLanguage:()=>({language:routeLanguage})};
+    throw Error('Unexpected license modal dependency: '+name);
+  },
+});
+studioImports['./components/JoslinkLicenseModal']=licenseModal;
+studioImports['./lib/joslink-license-client']=licenseClient;
 const referenceDesign = {};
 vm.runInNewContext(transpileFixture('app/components/ReferenceDesign.tsx'), {
   exports:referenceDesign,
@@ -183,6 +201,7 @@ const secret = 'private_database_table_or_internal_trace';
 const responseError = status => ({ status, statusText: secret, internal: false, data: secret });
 for (const [error, title, detail, signIn] of [
   [responseError(401), 'Sign in required', 'Please sign in to continue.', true],
+  [responseError(402), 'Commercial license activation required', 'New provisioning was not started.', false],
   [responseError(403), 'Access denied (403)', 'Contact your administrator if you need access.', false],
   [responseError(404), 'Page not found (404)', 'The requested page was not found.', false],
   [responseError(503), 'Service temporarily unavailable (503)', 'temporary outage does not mean your session expired', false],
@@ -200,8 +219,19 @@ for (const [error, title, detail, signIn] of [
   assert.equal(html.includes('Retry this page</button>'), error.status === 503,
     'Only a retryable 503 offers manual recovery; no implicit sign out or reload');
   assert.ok(!html.includes(secret), 'Internal error/status text must not appear in the page');
+  assert.doesNotMatch(html,/<dialog\b/,'An ordinary error, including unrelated 402, must not render the activation modal');
   assert.equal(apiCalls, 0);
 }
+// A recognized server 402 marker renders the real activation modal while
+// leaving untrusted details and unauthorised payment inputs out of SSR.
+routeError={...responseError(402),data:{activation_path:'/joslink-license/activate',internal:secret}};
+const activation=renderToStaticMarkup(React.createElement(exported.ErrorBoundary));
+assert.match(activation,/<dialog\b[^>]*open/);
+assert.match(activation,/JOSLink license activation/);
+assert.match(activation,/Activation access requires an authorized ISP administrator/);
+assert.doesNotMatch(activation,/name="license_key"|Payment proof|Transaction ID|href="\/login"/);
+assert.ok(!activation.includes(secret));
+assert.equal(apiCalls,0);
 routeLanguage='bn';routeError=responseError(403);
 const bnError=renderToStaticMarkup(React.createElement(exported.ErrorBoundary));
 assert.match(bnError,/প্রবেশের অনুমতি নেই/);assert.ok(!bnError.includes(secret));assert.equal(apiCalls,0);routeLanguage='en';
@@ -333,6 +363,7 @@ for(const [role,permissions] of [['admin',[],true],['super_admin',[],true],['sta
     assert.doesNotMatch(html,/data-page-help|data-help-location|href="\/modules\/tutorials"/);
     assert.ok(html.includes(renderToStaticMarkup(localSearch)),'The page-owned local search stays intact');
     assert.doesNotMatch(html,/page-global-launch|page-global-dialog/);
+    assert.doesNotMatch(html,/id="joslink-title"/,'Closed license overlay must not interrupt ordinary staff/public navigation');
   }
 }
 shellPath='/billing/list';
