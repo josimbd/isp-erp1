@@ -105,7 +105,7 @@ vm.runInNewContext(ts.transpileModule(read("app/components/PublishedUi.tsx"), {
     if (name === "react-router") return {};
     if (name === "./ReferenceDesign") return loadThemeFixture("app/components/ReferenceDesign.tsx", {react:require("react"),"react/jsx-runtime":require("react/jsx-runtime")});
     if (name === "./InventoryMenuIcon") return {}; // PublishedRules does not render menu icons.
-    if (name === "./ModuleHealth") return loadThemeFixture("app/components/ModuleHealth.tsx", {react:require("react"),"react/jsx-runtime":require("react/jsx-runtime")});
+    if (name === "../lib/master-settings-groups") return loadThemeFixture("app/lib/master-settings-groups.ts");
     if (name === "../../src/config/sidebarMenuConfig") return loadThemeFixture("src/config/sidebarMenuConfig.ts", {"../../app/lib/sidebar-menu":sidebar});
     if (name === "../lib/sidebar-menu") return sidebar;
     if (name === "../lib/ui-navigation") return require("../app/lib/ui-navigation.ts");

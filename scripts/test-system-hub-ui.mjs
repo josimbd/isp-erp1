@@ -20,11 +20,13 @@ function load(path,deps){
 let language="en",root={platformOwner:true,hiddenMenuPaths:["/storage-governance"]};
 const displayFormat=load("app/lib/display-format.ts",{});
 const {CommercialLifecycleWorkspace}=load("app/components/CommercialLifecycleWorkspace.tsx",{react:React,"react/jsx-runtime":jsx,"react-router":router,"../lib/display-format":displayFormat});
+const healthModule=load("app/components/ModuleHealth.tsx",{react:React,"react/jsx-runtime":jsx});
 const {SystemHubWorkspace}=load("app/components/SystemHubWorkspace.tsx",{
  react:React,"react/jsx-runtime":jsx,"react-router":{...router,useRevalidator:()=>({revalidate(){throw Error("No mutation in SSR")}}),useNavigation:()=>({state:"idle"}),useRouteLoaderData:()=>root},
  "../lib/use-ui-language":{useUiLanguage:()=>({language})},
  "../lib/passkey-browser":{authenticateBrowserPasskey:()=>{throw Error("No credential request during SSR")}},
  "./CommercialLifecycleWorkspace":{CommercialLifecycleWorkspace},
+ "./ModuleHealth":healthModule,
  "../lib/display-format":displayFormat
 });
 const unlocked={ready:true,pinConfigured:true,unlocked:true,passkeyReady:true,expiresAt:Date.now()+600_000};
@@ -36,6 +38,16 @@ assert.match(lockHTML,/Unlock required/);
 assert.match(lockHTML,/type="password"/);
 assert.doesNotMatch(lockHTML,/SECRET_FIXTURE|DO_NOT_RENDER|FORBIDDEN_FIXTURE|FORBIDDEN_LINK|hub-rail|Commercial lifecycle review/);
 assert.match(render(unlocked,"overview",{section:"overview",metrics:[]}),/Commercial lifecycle review/);
+const overview={section:"overview",metrics:[]};
+for(const [platformOwner,sessionPermissions,hasHealth] of [[true,["*"],true],[true,["roles.manage"],true],[true,[],false],[false,["*"],false]]){
+ root={platformOwner,sessionPermissions,hiddenMenuPaths:[]};
+ assert.equal(render(unlocked,"overview",overview).includes("data-hub-module-health"),hasHealth);
+ assert.doesNotMatch(render(locked,"overview",overview),/data-hub-module-health|1-Click System Health/);
+ assert.doesNotMatch(render(unlocked,"vault",{section:"vault",metrics:[]}),/data-hub-module-health|1-Click System Health/);
+}
+for(const bn of [false,true])assert.match(renderToStaticMarkup(React.createElement(healthModule.ModuleHealth,{bn})),bn?/সিস্টেমের অবস্থা দেখুন/:/1-Click System Health/);
+root={platformOwner:true,hiddenMenuPaths:["/storage-governance"]};
+console.log("PASS owner-only PIN-unlocked Hub health scope: roles.manage, wildcard, buyer/denied, locked and non-overview denial; idle Health SSR performs no request.");
 const setup=render({...locked,pinConfigured:false});
 assert.match(setup,/Set PIN with passkey/);
 assert.match(setup,/Current ERP password/);
