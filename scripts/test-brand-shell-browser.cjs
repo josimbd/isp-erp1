@@ -173,6 +173,10 @@ const brandRun=(async()=>{
     if(scenario==="saved")assert.deepEqual(await shortcutKeys(),["support","receive"],"Keep saved order and exclude monitoring");
    }
    await page.goto(origin+"/?page=dashboard&theme=light&dashboard_role=billing");
+   await page.locator(".jbd-compact-title h1").waitFor();
+   assert.equal(await page.locator(".jbd-compact-title h1").innerText(),"Billing Dashboard");
+   assert.deepEqual(await shortcutKeys(),[],"Billing view alone must not expose Quick Receive");
+   await page.goto(origin+"/?page=dashboard&theme=light&dashboard_role=billing&collection=on");
    await topbar.locator('[data-header-shortcut="receive"]').waitFor();
    assert.equal(await page.locator(".jbd-compact-title h1").innerText(),"Billing Dashboard");
    assert.deepEqual(await shortcutKeys(),["receive"],"Role-denied pills are absent");
