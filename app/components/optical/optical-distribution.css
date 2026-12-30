@@ -50,6 +50,6 @@
 .j-shell[data-theme="dark"]:is([data-workspace-surface="default"],:not([data-customized]):not([data-jupiter-brand="tenant"]):not([data-workspace-surface="custom"])) .optical-settings-workspace .settings-workspace-tabs [aria-current="page"]{
   color:var(--jos-chrome-accent,var(--jos-brand-plum-light));border-bottom-color:currentColor
 }
-.j-shell:is([data-workspace-surface="default"],:not([data-customized]):not([data-jupiter-brand="tenant"]):not([data-workspace-surface="custom"])) .master-workspace-menu a[href="/settings/optical-distribution"][aria-current="page"]{
+.j-shell:is([data-workspace-surface="default"],:not([data-customized]):not([data-jupiter-brand="tenant"]):not([data-workspace-surface="custom"])) .master-workspace-menu a:is([href="/settings/optical-distribution"],[href^="/settings/optical-distribution?"])[aria-current="page"]{
   background:var(--jos-chrome-selected,linear-gradient(105deg,var(--jos-plum),var(--jos-brand-action)));color:var(--jos-chrome-selected-text,var(--erp-headerText,var(--erp-buttonText,var(--jos-action-text))));border-color:transparent
 }

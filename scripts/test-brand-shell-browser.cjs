@@ -302,7 +302,7 @@ const brandRun=(async()=>{
    const masterUrl=origin+"/?page=master&menu=published&theme="+mode+"&language="+language;
    await page.goto(masterUrl+"&master-access=platform-owner");
    const directory=page.locator("#master-settings-menu");
-   await directory.locator('a[href="/settings/nocode-studio"]').waitFor();
+   await directory.locator('a[href="/settings/nocode-studio?workspace=master"]').waitFor();
    assert.equal(await page.locator('.j-sidebar a[href="/settings/master"]').count(),1);
    assert.equal(await page.locator('.j-sidebar a[href="/settings/payments"]').count(),0);
    // The grouped sidebar offers the authorized gateway route under Billing settings.
@@ -317,10 +317,10 @@ const brandRun=(async()=>{
    assert.ok(fits,"Master directory fits the staff viewport at "+width);
    if(process.env.JUPITER_MASTER_PREVIEW_DIR)await page.screenshot({path:path.join(process.env.JUPITER_MASTER_PREVIEW_DIR,"master-settings-"+width+".png")});
    // Search a tenant-visible billing setting by its localized name.
-   const invoiceBrand=directory.locator('a[href="/settings/invoice-brand"]');
+   const invoiceBrand=directory.locator('a[href="/settings/invoice-brand?workspace=master"]');
    await invoiceBrand.waitFor();
    const searchbox=directory.getByRole("searchbox");
-   const grace=directory.locator('a[href="/settings/billing-grace"]');
+   const grace=directory.locator('a[href="/settings/billing-grace?workspace=master"]');
    const graceLabel=await grace.evaluate(a=>Array.from(a.childNodes).filter(node=>node.nodeType===Node.TEXT_NODE).map(node=>node.textContent).join("").trim());
    assert.ok(graceLabel);
    await searchbox.evaluate((input,value)=>{
@@ -333,25 +333,25 @@ const brandRun=(async()=>{
    // Keep the same tenant-local Super Admin role and wildcard permissions:
    // neither is a substitute for verified platform ownership.
    await page.goto(masterUrl+"&master-access=tenant-admin");
-   await directory.locator('a[href="/settings/billing-grace"]').waitFor();
+   await directory.locator('a[href="/settings/billing-grace?workspace=master"]').waitFor();
    await checkPayments();
-   await directory.locator('a[href="/settings/nocode-studio?tab=theme"]').waitFor();
-   await directory.locator('a[href="/settings/nocode-studio?tab=text"]').waitFor();
-   assert.equal(await directory.locator('a[href="/settings/nocode-studio"],a[href="/settings/nocode-studio?tab=menu"],a[href="/settings/software-subscription"]').count(),0);
+   await directory.locator('a[href="/settings/nocode-studio?tab=theme&workspace=master"]').waitFor();
+   await directory.locator('a[href="/settings/nocode-studio?tab=text&workspace=master"]').waitFor();
+   assert.equal(await directory.locator('a[href="/settings/nocode-studio?workspace=master"],a[href="/settings/nocode-studio?tab=menu&workspace=master"],a[href="/settings/software-subscription?workspace=master"]').count(),0);
    await page.goto(masterUrl+"&master-access=tenant-admin&gateways=denied");
-   await directory.locator('a[href="/settings/billing-grace"]').waitFor();
+   await directory.locator('a[href="/settings/billing-grace?workspace=master"]').waitFor();
    await checkPayments(false);
   }
   console.log("PASS Master Settings Brand Shell: verified platform owner sees No-Code Studio, tenant Super Admin sees only scoped Theme and UI dictionary.");
   await page.goto(origin+"/?page=configuration&category=package&menu=published");
-  const packagePanel=page.locator('[data-master-section="/configuration/package"]');
+  const packagePanel=page.locator('[data-erp-style="item:configuration-package"]');
   await packagePanel.locator("table tbody tr").first().waitFor();
   const sidebarToggle=page.locator('.j-topbar .j-menu-toggle[aria-controls="staff-sidebar"]');
   if(await sidebarToggle.isVisible() && await sidebarToggle.getAttribute("aria-expanded")==="false")await sidebarToggle.click();
-  const selectedMaster=page.locator('.j-sidebar a[aria-current="page"][href="/settings/master"]');
-  await selectedMaster.scrollIntoViewIfNeeded();
-  assert.ok(await selectedMaster.isVisible());
-  await page.locator('.master-workspace-home[href="/settings/master"]').waitFor();
+  const selectedPackage=page.locator('.j-sidebar a[aria-current="page"][href="/configuration/package"]');
+  await selectedPackage.scrollIntoViewIfNeeded();
+  assert.ok(await selectedPackage.isVisible());
+  assert.equal(await page.locator('[data-master-settings-workspace],.package-admin').count(),0);
   if(process.env.JUPITER_MASTER_PREVIEW_DIR)await page.screenshot({path:path.join(process.env.JUPITER_MASTER_PREVIEW_DIR,"master-settings-package-1440.png")});
   await page.route("**/api/customer-documents/*/photo",route=>route.request().url().endsWith("/2/photo")?route.fulfill({status:404,body:""}):route.fulfill({contentType:"image/svg+xml",body:'<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><circle cx="12" cy="12" r="12" fill="#247"/></svg>'}));
   await page.setViewportSize({width:1600,height:760});

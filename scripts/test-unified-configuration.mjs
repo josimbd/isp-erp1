@@ -103,3 +103,35 @@ await assert.rejects(()=>save(a,"6","included",preset.stored),e=>e.status===403)
 await assert.rejects(()=>vat.readVatPreset({...a.env,tenant:"beta"}),e=>e.status===403);
 console.log("PASS VAT tenant preset, existing configured rate, stale CAS, authorized audit, scoped staff and wrong-tenant denial.");
 a.cx.close();b.cx.close();console.log("PASS configuration CRUD, in-use guard, bilingual details, two tenant databases, inactive choices, migration replay and package metadata.");
+
+// Native package list and explicit settings use the same protected loader.
+// The list must not query merchant/tariff administration or widen scoped inventory.
+let administrationReads=0,inventoryReads=0,administrationSaves=0;
+const policy={mode:"selectable",protocols:["pppoe"],fields:[]};
+const listRoute=compile("app/routes/configuration.$type.tsx",{
+ "../lib/auth.server":{getStaffSession:async e=>e.actor,hasPermission:(actor,key)=>actor.permissions.includes(key),isSameOrigin:r=>r.headers.get("Origin")===new URL(r.url).origin},
+ "../lib/installation-identity.server":{installationTenant:async()=>{}},
+ "../lib/billing-discount":{vatSchemaReady:async()=>false},
+ "../lib/package-schema.server":{ensurePackageSchema:async()=>{}},
+ "../lib/configuration-options":{choicesSql:"SELECT fixture_choices",configuredProtocols:(p)=>p},
+ "../lib/package-network.server":{headquarters:async(_db,actor)=>actor.role==="admin",networkPolicy:async()=>policy,networkInventory:async()=>{inventoryReads++;return {packages:[{id:2}],routers:[],profiles:[]}}},
+ "../lib/package-tariff.server":{packageAdministration:async()=>{administrationReads++;return {policy,tariffsReady:true,rates:[],branches:[],pops:[],merchants:[]}},savePackageAdministration:async(_db,actor)=>{if(actor.role!=="admin")throw new Response("forbidden",{status:403});administrationSaves++}},
+ "../lib/ui-fields.server":{formSections:async()=>[]}
+});
+const loadEnv={actor:{role:"admin",permissions:["roles.manage"]},DB:{prepare(sql){return {all:async()=>({results:sql.includes("SELECT p.id AS operational_id")?[{operational_id:1},{operational_id:2}]:[]})}}}};
+const loadView=(query="",env=loadEnv)=>listRoute.loader({context:{cloudflare:{env}},params:{type:"package"},request:new Request("https://fixture.invalid/configuration/package"+query)});
+let view=await loadView();
+assert.equal(view.administration,null);assert.equal(view.canManageAdministration,true);assert.equal(view.items.length,2);assert.equal(administrationReads,0);assert.equal(inventoryReads,0);
+view=await loadView("?view=administration&workspace=master");assert.equal(view.administrationView,true);assert.ok(view.administration);assert.equal(administrationReads,1);
+const scoped={...loadEnv,actor:{role:"staff",permissions:["roles.manage"]}};
+view=await loadView("",scoped);assert.equal(view.administration,null);assert.equal(view.canManageAdministration,false);assert.deepEqual(view.items.map(x=>x.operational_id),[2]);assert.equal(inventoryReads,1);
+await assert.rejects(()=>loadView("?view=administration&workspace=master",scoped),e=>e.status===403);assert.equal(administrationReads,1);
+await assert.rejects(()=>loadView("",{...loadEnv,actor:null}),e=>e.status===401);
+async function saveSetting(env,query,origin="https://fixture.invalid"){
+ const payload=new FormData();payload.set("intent","network-policy");
+ return listRoute.action({context:{cloudflare:{env}},params:{type:"package"},request:new Request("https://fixture.invalid/configuration/package"+query,{method:"POST",headers:{Origin:origin},body:payload})});
+}
+let redirect=await saveSetting(loadEnv,"?view=administration&workspace=master");assert.equal(redirect.status,303);assert.equal(new URL(redirect.headers.get("location")).search,"?view=administration&workspace=master");assert.equal(administrationSaves,1);
+await assert.rejects(()=>saveSetting(scoped,"?view=administration&workspace=master"),e=>e.status===403);
+await assert.rejects(()=>saveSetting(loadEnv,"?view=administration","https://foreign.invalid"),e=>e.status===403);assert.equal(administrationSaves,1);
+console.log("PASS native package list excludes tariff/merchant metadata, authorized explicit administration preserves context, and scoped/direct/foreign-origin requests fail closed.");

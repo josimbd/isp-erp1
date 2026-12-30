@@ -10,20 +10,22 @@ export function useMasterDirectory() {
 export function settingsPath(to: string) {
   return to.split(/[?#]/, 1)[0].replace(/\/$/, "") || "/";
 }
-export function nativeSettingsPath(path: string) {
-  return path === "/settings" || path.startsWith("/settings/") || path.startsWith("/configuration/");
+function standalonePayment(path: string) {
+  return path==="/payments"||path.startsWith("/payments/")||path==="/billing/payment-settlements";
 }
-
-// Master also offers some operational tools. A bookmark from here restores
-// the workspace, while the normal operational menu continues to open its own page.
+export function masterWorkspaceHref(to: string) {
+  const path=settingsPath(to);
+  if(path==="/settings/master"||standalonePayment(path))return to;
+  const [target,hash]=to.split("#",2);
+  const [pathname,query]=target.split("?",2);
+  const params=new URLSearchParams(query);
+  params.set("workspace","master");
+  return pathname+"?"+params.toString()+(hash?"#"+hash:"");
+}
+// The Master directory can link to native tools without changing their normal sidebar entry.
 export function MasterPanelLink({to, ...props}: Omit<LinkProps, "to"> & {to: string}) {
-  const directory = useMasterDirectory();
-  const path = settingsPath(to);
-  if (directory && !directory.has(path) && !nativeSettingsPath(path) && path!=="/payments"&&!path.startsWith("/payments/")&&path!=="/billing/payment-settlements") {
-    const [target, hash] = to.split("#", 2);
-    to = target + (target.includes("?") ? "&" : "?") + "workspace=master" + (hash ? "#" + hash : "");
-  }
-  return <Link {...props} to={to}/>;
+  const directory=useMasterDirectory();
+  return <Link {...props} to={directory?masterWorkspaceHref(to):to}/>;
 }
 
 export type SettingsTabVisibility = { payments?: boolean; mfs?: boolean; roles?: boolean; settlements?: boolean };
