@@ -27,6 +27,10 @@ export const platformSettingsRoutes:Readonly<Record<string,PlatformSettingsArea>
  "/settings/customizer":"ui_studio",
  "/settings/nocode-studio":"ui_studio",
 };
+// These native routes retain their own authorization, but their shortcuts are
+// presented only after opening the platform owner's System Hub.
+const hubOnlyPaths=new Set(["/system-hub","/settings/ai-constitution","/settings/security-audit-monitor","/storage-governance","/settings/disaster-recovery","/network/collector/ubuntu","/settings/cache-licenses","/settings/cache-enrollment"]);
+export function isPlatformHubOnlyPath(path:string){return hubOnlyPaths.has(path.split(/[?#]/,1)[0].replace(/\/$/,""));}
 export function settingsAreaForPath(pathname:string):PlatformSettingsArea|undefined{
  let path=pathname;
  try{path=decodeURIComponent(path);}catch{return;}
@@ -34,12 +38,12 @@ export function settingsAreaForPath(pathname:string):PlatformSettingsArea|undefi
  return platformSettingsRoutes[path];
 }
 export const masterGroupTargets:Readonly<Record<MasterGroupId,readonly string[]>>={
- company:["/settings","/modules/settings","/settings/software-subscription","/settings/software-subscription#license-manager","/portal-notices","/modules/vas"],
+ company:["/settings","/modules/settings","/settings/software-subscription","/portal-notices","/modules/vas"],
  billing:["/settings/payments","/settings/payments/bkash-paybill-v14","/settings/payments#nagad","/settings/payments?tab=mfs","/billing/payment-settlements","/settings/invoice-brand","/settings/billing-grace","/settings/automatic-activity","/finance/reseller-wallets","/finance/journal"],
  server:["/settings/cache-server","/settings/cache-licenses","/settings/cache-enrollment","/settings/network-connectors","/network/collector/ubuntu","/storage-governance","/backup-settings","/settings/disaster-recovery"],
  network:["/settings/optical-distribution","/settings/upstream-failover","/network/collector","/configuration/zone","/configuration/sub-zone","/configuration/box","/configuration/district","/configuration/upazila","/configuration/package","/configuration/protocol-type","/configuration/connection-type","/configuration/client-type","/configuration/billing-status","/network/ip-management"],
- notifications:["/settings/list-layout/clients","/settings/list-layout/billing","/settings/master#report-export-controls"],
- staff:["/settings/ai-command-center","/staff-permissions","/settings/attendance-shifts","/security-geofence","/settings/master#login-location","/security-activity","/field/tasks","/settings/customizer?tab=menu","/settings/nocode-studio?tab=menu","/settings/nocode-studio?tab=card","/settings/nocode-studio?tab=inspect","/settings/nocode-studio?tab=field","/modules/settings#appearance-display","/settings/nocode-studio?tab=theme","/settings/nocode-studio?tab=text","/settings/nocode-studio","/settings/ai-constitution","/settings/security-audit-monitor"],
+ notifications:["/settings/list-layout/clients","/settings/list-layout/billing","/settings#report-export-controls"],
+ staff:["/settings/ai-command-center","/staff-permissions","/settings/attendance-shifts","/security-geofence","/settings#login-location","/security-activity","/field/tasks","/settings/customizer?tab=menu","/settings/nocode-studio?tab=menu","/settings/nocode-studio?tab=card","/settings/nocode-studio?tab=inspect","/settings/nocode-studio?tab=field","/modules/settings#appearance-display","/settings/nocode-studio?tab=theme","/settings/nocode-studio?tab=text","/settings/nocode-studio","/settings/ai-constitution","/settings/security-audit-monitor"],
 };
 export function groupMasterRows<T extends {href:string}>(rows:readonly T[]){
  const byHref=new Map<string,T>();

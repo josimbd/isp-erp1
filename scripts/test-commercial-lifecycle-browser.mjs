@@ -55,7 +55,7 @@ const fixture=(enabled,revision=0)=>{
  reminderDrafts:[{daysBeforeExpiry:7,status:"DRAFT_NOT_SENT",textEn:"Review renewal for fixture-isp.example.test.",textBn:"নবায়ন যাচাই করুন।"}],centralLicenseTerms:"https://central.example.test/saas/license-terms?tenant_id=fixture",networkHealth:null,storageHealth:null};
  return {ok:true,installed:true,enabled,settings:{enabled:enabled?1:0,revision,expiringWithinDays:7},summary:enabled?{registered:2,active:1,expiring:1,expired:1,suspended:0,networkHealth:null,storageHealth:null}:null,
  tenants:enabled?[row,{...row,domain:"other-isp.example.test",customerName:"Synthetic ISP B",expiryDate:"2026-12-20",accessStatus:"EXPIRED",setupUrl:"https://other-isp.example.test",plan:null,renewalEvidence:null,reminderDrafts:[],centralLicenseTerms:null}]:[],
- events:enabled?[{eventType:"PREFERENCES_REVIEW",domain:row.domain,step:null,createdAt:"2026-12-27T20:00:00Z",revision:1}]:[],next:null,links:{nativeLicenseManager:"/settings/software-subscription#license-manager",centralCatalog:"https://central.example.test/saas"}};
+ events:enabled?[{eventType:"PREFERENCES_REVIEW",domain:row.domain,step:null,createdAt:"2026-12-27T20:00:00Z",revision:1}]:[],next:null,links:{nativeLicenseManager:"/system-hub?section=overview#license-manager",centralCatalog:"https://central.example.test/saas"}};
 };
 let cases=0;const backupCaptures=[];let browserFailed=false;
 try{

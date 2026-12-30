@@ -185,6 +185,32 @@ async function checkDashboardStickyHeader(page,origin){
  console.log("PASS all 16 mobile sticky header cases (320/360/390/412 EN/BN light/dark)");
 }
 
+async function checkDashboardNoFullAutoSync(browser,origin){
+ const page=await browser.newPage({viewport:{width:390,height:860}});
+ try{
+  await page.route("**/*",r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());
+  await page.clock.install();
+  await page.goto(origin+"/?page=dashboard&theme=light&language=en&header_shortcuts=fresh");
+  await page.locator(".jbd-dashboard").waitFor();
+  const count=()=>page.evaluate(()=>window.__revalidations);
+  const telemetry=()=>page.evaluate(()=>window.__fixtureRequests.filter(r=>r.method==="GET"&&new URL(r.url,location.origin).pathname==="/api/network-ingest/status").length);
+  await page.clock.runFor(100);
+  const initial=await count(),initialTelemetry=await telemetry();
+  assert.equal(initial,0);
+  assert.equal(await page.locator("[data-auto-sync-panel],.staff-auto-sync-fallback").count(),0);
+  await page.evaluate(()=>window.__fixtureCustomerUpdates.publishCustomerUpdate(1,"payment"));
+  await page.clock.runFor(100);
+  await page.clock.fastForward(61_000);
+  await page.clock.runFor(100);
+  assert.equal(await count(),initial,"Neither customer invalidation nor 60s timer fully revalidates Dashboard");
+  assert.ok(await telemetry()>initialTelemetry,"Narrow read-only telemetry stays active");
+  const refresh=page.getByRole("button",{name:"Refresh Live",exact:true});
+  await refresh.click();await page.clock.runFor(100);
+  assert.equal(await count(),initial+1,"Intentional manual Refresh Live still revalidates exactly once");
+  console.log("PASS Dashboard 61s + customer event: 0 full revalidations; narrow telemetry and 1 manual refresh");
+ }finally{await page.close();}
+}
+const dashboardNoFullSyncOnly=process.argv.includes("--dashboard-no-full-sync-only");
 const mobileSyncOnly=process.argv.includes("--mobile-sync-strip-only");
 const stickyHeaderOnly=process.argv.includes("--sticky-header-only");
 const editorGearOnly=process.argv.includes("--dashboard-editor-gear-only");
@@ -198,6 +224,8 @@ const brandRun=(async()=>{
   browser=await chromium.launch({headless:true,executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH||process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE||process.env.BROWSER_BIN||undefined,args:["--no-sandbox","--disable-dev-shm-usage"]});
   const page=await browser.newPage();page.on("pageerror",err=>console.error("Preview error",page.url(),err.message));await page.route("**/*",req=>new URL(req.request().url()).origin===origin?req.continue():req.abort());
   if(stickyHeaderOnly){await checkDashboardStickyHeader(page,origin);return;}
+  if(dashboardNoFullSyncOnly){await checkDashboardNoFullAutoSync(browser,origin);return;}
+  if(!mobileSyncOnly&&!editorGearOnly)await checkDashboardNoFullAutoSync(browser,origin);
   // Gear remains a personal authorized preference control even when the
   // ordinary Dashboard receives no Studio editor catalog from its root.
   if(!mobileSyncOnly){
@@ -870,4 +898,4 @@ const brandRun=(async()=>{
   console.log("PASS actual staff shell on Clients, Billing, Billing Status, Edit Package, Analyzer, VPN, Network, MikroTik and Collectors at 360 and 1440 px, navigation, gradient, tenant color tokens and page width.");
  }finally{await browser?.close();if(server.listening)await new Promise(ok=>server.close(ok));fs.rmSync(dir,{recursive:true,force:true})}
 })();
-((mobileSyncOnly||stickyHeaderOnly||editorGearOnly)?brandRun:brandRun.then(()=>require("./test-mobile-header.cjs")())).catch(e=>{console.error(e);process.exitCode=1});
+((mobileSyncOnly||stickyHeaderOnly||editorGearOnly||dashboardNoFullSyncOnly)?brandRun:brandRun.then(()=>require("./test-mobile-header.cjs")())).catch(e=>{console.error(e);process.exitCode=1});

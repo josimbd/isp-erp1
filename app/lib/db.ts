@@ -389,7 +389,7 @@ export async function createCustomer(db: D1Database, input: Record<string, unkno
 
 // Optional read flags only suppress queries; they never widen the existing
 // authenticated Branch/POP scope. Omitted flags retain trusted legacy behavior.
-export type DashboardReadOptions = Partial<Record<"customers" | "invoices" | "payments" | "support" | "network" | "staff", boolean>>;
+export type DashboardReadOptions = Partial<Record<"customers" | "invoices" | "invoiceTotals" | "payments" | "support" | "network" | "staff", boolean>>;
 export async function getDashboardStats(db: D1Database, session?: StaffSession | null, read: DashboardReadOptions = {}) {
   const scope = customerReadScope(session);
   const unrestricted = scope.args.length === 0;
@@ -417,7 +417,7 @@ export async function getDashboardStats(db: D1Database, session?: StaffSession |
   ] = await Promise.all([
     read.customers!==false?count("customers c", `WHERE c.archived_at IS NULL AND ${scope.sql}`, scope.args):Promise.resolve(0),
     read.customers!==false?count("customers c", `WHERE c.archived_at IS NULL AND c.status = 'active' AND ${scope.sql}`, scope.args):Promise.resolve(0),
-    read.invoices!==false?count("invoices i LEFT JOIN customers c ON c.id=i.customer_id", `WHERE i.archived_at IS NULL AND ${scope.sql}`, scope.args):Promise.resolve(0),
+    read.invoices!==false&&read.invoiceTotals!==false?count("invoices i LEFT JOIN customers c ON c.id=i.customer_id", `WHERE i.archived_at IS NULL AND ${scope.sql}`, scope.args):Promise.resolve(0),
     read.invoices!==false?count("invoices i LEFT JOIN customers c ON c.id=i.customer_id", `WHERE i.archived_at IS NULL AND i.status = 'unpaid' AND ${scope.sql}`, scope.args):Promise.resolve(0),
     read.payments!==false?count("payments p LEFT JOIN customers c ON c.id=p.customer_id", `WHERE ${scope.sql}`, scope.args):Promise.resolve(0),
     read.support!==false?count("tickets t LEFT JOIN customers c ON c.id=t.customer_id", `WHERE t.status IN ('open', 'in_progress', 'pending') AND ${scope.sql}`, scope.args):Promise.resolve(0),

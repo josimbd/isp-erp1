@@ -6,7 +6,7 @@ export const sidebarMenuConfig = [
   {id:"billing",en:"Billing & Accounts",bn:"বিল ও হিসাব",settings:{en:"Billing & Payment Settings",bn:"বিল ও পেমেন্ট সেটিংস"}},
   {id:"network",en:"Network & NOC",bn:"নেটওয়ার্ক ও এনওসি",settings:{en:"Network & Router Settings",bn:"নেটওয়ার্ক ও রাউটার সেটিংস"}},
   {id:"communication",en:"Communication & HR",bn:"যোগাযোগ ও মানবসম্পদ",settings:{en:"SMS, WhatsApp & HR Settings",bn:"এসএমএস, হোয়াটসঅ্যাপ ও মানবসম্পদ সেটিংস"}},
-  {id:"system",en:"System & Master Control",bn:"সিস্টেম ও মাস্টার নিয়ন্ত্রণ"},
+  {id:"system",en:"System & ISP Settings",bn:"সিস্টেম ও আইএসপি সেটিংস"},
 ] as const
 
 

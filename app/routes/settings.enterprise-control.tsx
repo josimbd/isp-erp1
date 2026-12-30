@@ -53,7 +53,7 @@ const names={list:"Master lists",vendor:"Vendors",category:"Categories",warranty
 export default function EnterpriseControl(){
  const {canManageInventory,setup,catalog,listTypes,branding,industryAssigned}=useLoaderData<typeof loader>(),result=useActionData<typeof action>(),{language}=useUiLanguage();
  return <main className="support-workspace" data-section-key="enterprise-control">{canManageInventory&&<Link to={inventoryPanelHref("settings")}>Inventory Settings</Link>}
-   <Link to="/settings/master">Master Settings</Link><h1>Enterprise Control &amp; Setup</h1>
+   <Link to="/settings">ISP Settings</Link><h1>Enterprise Control &amp; Setup</h1>
    {result?.saved&&<p role="status">Changes saved.</p>}{result?.error&&<p role="alert">{result.error}</p>}
    <SetupForm key={setup?.revision??0} setup={setup}/>
    {industryAssigned&&<Link to="/inventory/industry" data-menu-key="inventory-industry">{language==="bn"?"শিল্পভিত্তিক ক্যাটালগ":"Industry catalog"}</Link>}

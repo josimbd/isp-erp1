@@ -45,7 +45,7 @@ export default function OpticalSettingsPage(){
  const {settings,ready,requestId}=useLoaderData<typeof loader>(),{language}=useUiLanguage(),bn=language==="bn";
  return <main className="master-settings optical-settings-workspace">
   <header className="optical-settings-heading">
-   <div><p>{bn?"মাস্টার সেটিংস / নেটওয়ার্ক ও এলাকা":"Master Settings / Network & Area Configuration"}</p><h1>{bn?"অপটিক্যাল ডিস্ট্রিবিউশন সেটিংস":"Optical Distribution Settings"}</h1><p>{bn?"মডিউল নিয়ন্ত্রণ, ডিভাইস শনাক্তকরণ ও ফাইবার ডিস্ট্রিবিউশন।":"Manage module visibility, device discovery and fiber distribution."}</p></div>
+   <div><p>{bn?"সেটিংস / নেটওয়ার্ক ও এলাকা":"Settings / Network & Area Configuration"}</p><h1>{bn?"অপটিক্যাল ডিস্ট্রিবিউশন সেটিংস":"Optical Distribution Settings"}</h1><p>{bn?"মডিউল নিয়ন্ত্রণ, ডিভাইস শনাক্তকরণ ও ফাইবার ডিস্ট্রিবিউশন।":"Manage module visibility, device discovery and fiber distribution."}</p></div>
    <span className="optical-settings-state" data-enabled={ready&&!!settings.enabled?"yes":"no"}>{ready&&settings.enabled?"ON":"OFF"}</span>
   </header>
   <nav className="settings-workspace-tabs" aria-label={bn?"সেটিংস বিভাগ":"Settings sections"}>

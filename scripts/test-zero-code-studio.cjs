@@ -119,6 +119,21 @@ async function run() {
     assert.equal(presentation.appearanceRevision,allState.appearanceRevision);
     assert.deepEqual(engine.dictionary(presentation.items),engine.dictionary(allState.items));
     assert.deepEqual(engine.studioMenu(presentation.items,tree),engine.studioMenu(allState.items,tree));
+    const appearance=require("../app/lib/erp-appearance.ts");
+    const palette={...appearance.emptyAppearance,revision:"fixture-presentation",studio:{...appearance.DEFAULT_APPEARANCE_CONFIG,primary:"#004466",accent:"#883388"}};
+    await db.prepare("INSERT INTO settings(key,value) VALUES(?,?)").bind(appearance.appearanceKey,JSON.stringify(palette)).run();
+    const batchSizes=[];
+    const measured={...a,db:{prepare:q=>db.prepare(q),batch:rows=>{batchSizes.push(rows.length);return db.batch(rows)}}};
+    const standard=await engine.studioState(measured,true,"presentation");
+    const reused=await engine.studioState(measured,true,"presentation",palette);
+    assert.deepEqual(batchSizes,[3,2],"One redundant appearance statement removed");
+    assert.deepEqual(reused,standard,"Exact validated request-local appearance preserves theme and revision");
+    const full=await engine.studioState(measured,true,"all",null);
+    assert.equal(batchSizes.at(-1),3,"Explicit full Studio always reads authoritative current setting");
+    assert.equal(full.appearanceRevision,palette.revision);
+    await db.prepare("DELETE FROM settings WHERE key=?").bind(appearance.appearanceKey).run();
+    console.log("PASS Studio presentation snapshot: 3→2 D1 statements, same theme/revision, full editor reads current state");
+
     let view = await engine.readFields(a, "customer");
     const field = view.fields[0].id,
       owner = { sql: "SELECT ?", args: [11] };

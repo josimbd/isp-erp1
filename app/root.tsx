@@ -9,7 +9,7 @@ import {MasterSettingsWorkspace,isMasterSettingsLocation} from "./components/Mas
 import {settingsPath} from "./components/SettingsWorkspaceNav";
 import {masterSettingsNavigation} from "./lib/master-settings-menu";
 import {platformSettingsOwner,settingsAreaAccess,tenantSettingsAdmin} from "./lib/master-settings-access.server";
-import {isMobileSettingsLink,platformSettingsRoutes} from "./lib/master-settings-groups";
+import {isMobileSettingsLink,isPlatformHubOnlyPath,platformSettingsRoutes} from "./lib/master-settings-groups";
 import {settingsTabAccess} from "./lib/payment-settings-access.server";
 import {readPaymentPolicy,permitsGateway} from "./lib/payment-tenant-policy.server";
 import {canManageFeatures} from "./lib/enterprise-controls.server";
@@ -79,19 +79,23 @@ export const meta: MetaFunction = () => [
 ];
 
 import {isInventoryVerifyPath} from "./lib/inventory-public-path";
+const dashboardRootPath = (path:string) => path === "/" || path === "/_root.data";
 const publicShellPath = (path: string) => ["/login", "/forgot-password", "/internet-expired", "/pay/expired", "/billing/lookup", "/install"].includes(path) || path === "/client" || path.startsWith("/client/") || (path.replace(/\.data$/, "").startsWith("/verify/") || path.replace(/\.data$/, "").startsWith("/inventory/verify/"));
 
 // React Router can reuse parent loaders on sibling navigation. Never reuse a
 // previous editor's location-specific tool payload on an ordinary page (or
 // leave a newly opened explicit editor without its permitted tool registry).
+// Entering Dashboard also needs its fresh scoped pending badge; leaving it
+// for an ordinary sibling does not force another shell read.
 export const shouldRevalidate: ShouldRevalidateFunction = ({ currentUrl, nextUrl, defaultShouldRevalidate }) =>
+  (dashboardRootPath(nextUrl.pathname)&&!dashboardRootPath(currentUrl.pathname)) ||
   studioNavigationKey(currentUrl.pathname,currentUrl.search) !==
   studioNavigationKey(nextUrl.pathname,nextUrl.search) || defaultShouldRevalidate;
 
 export async function loader({ context, request }: LoaderFunctionArgs) {
   const readAppearance = (db: D1Database) => db.prepare("SELECT value FROM settings WHERE key=?").bind(appearanceKey).first<{value:string}>().then(row => {
     if (!row) return null;
-    try { const value: unknown = JSON.parse(row.value); return validAppearance(value) ? hydrateConnectionAppearance(value) : null; } catch { return null; }
+    try { const value: unknown = JSON.parse(row.value); return validAppearance(value) ? {canonical:value,hydrated:hydrateConnectionAppearance(value)} : null; } catch { return null; }
   }).catch(() => null);
   const language=requestLanguage(request.headers.get("Cookie"));
   const requestUrl = new URL(request.url);
@@ -119,7 +123,7 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
   }
   const brand=uiSnapshot&&!['/internet-expired','/pay/expired','/billing/lookup'].includes(pathname)?{...uiSnapshot.config.branding,address:"",helpline:"",publicTheme:uiSnapshot.config.theme}:null;
   if (publicShellPath(pathname) || pathname === "/api/login" || pathname === "/api/bootstrap-admin") {
-    const studio = publicShellPath(pathname) ? (await readAppearance(runtime.DB))?.studio : null;
+    const studio = publicShellPath(pathname) ? (await readAppearance(runtime.DB))?.hydrated.studio : null;
     // Public presentation shares only design tokens, never staff preferences or navigation grants.
     const portalStudio = studio ? {...studio, button_placements_json: DEFAULT_APPEARANCE_CONFIG.button_placements_json} : null;
     return { watchLicense,language,ui:null,brand,portalStudio,appearance:null as Appearance|null, stats: null, subscription: null, sessionRole: null, assignedRoleNames:[] as string[], staffPhotoId:null, staffName:"", staffEmail:"", sessionPermissions: [] as string[] };
@@ -141,16 +145,19 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
       AND NOT EXISTS (SELECT 1 FROM staff_direct_pop_scopes p WHERE p.staff_id=s.id)
     )`).bind(session.staffId).first().catch(()=>null));
   if((runtime as {ISP_PRODUCT_MODE?:string}).ISP_PRODUCT_MODE==="monitoring")return {
-    watchLicense,monitoring:true,captureExempt,staffId:session.staffId,language,ui:null,brand,portalStudio:null,appearance:await readAppearance(env.DB),stats:null,subscription:null,
+    watchLicense,monitoring:true,captureExempt,staffId:session.staffId,language,ui:null,brand,portalStudio:null,appearance:(await readAppearance(env.DB))?.hydrated??null,stats:null,subscription:null,
     sessionRole:session.role,assignedRoleNames:[] as string[],staffPhotoId:null,staffName:session.name,staffEmail:session.email,sessionPermissions:session.permissions
   };
   const isAdmin=session.role==="admin"||session.role==="super_admin";
   const readBilling=isAdmin||hasPermission(session,"billing.view")||hasPermission(session,"payments.view");
   const readSupport=isAdmin||hasPermission(session,"support.view")||hasPermission(session,"tickets.view");
 
+  // Request-local, authenticated scope result; never shared across staff or requests.
+  let installationAdminJob:Promise<boolean>|undefined;
+  const installationAdmin=()=>installationAdminJob??=tenantSettingsAdmin(env,session);
   const canViewSubscription = platformOwner && (hasPermission(session, "settings.subscription.view") || hasPermission(session, "settings.subscription.manage"));
-  const [stats, subscription, photo, assignedRoles,appearance] = await Promise.all([
-    readBilling||readSupport?getDashboardStats(env.DB,session,{customers:false,invoices:readBilling,payments:false,support:readSupport,network:false,staff:false}).catch(() => null):Promise.resolve(null),
+  const [stats, subscription, photo, assignedRoles,appearanceSnapshot] = await Promise.all([
+    readBilling||readSupport?getDashboardStats(env.DB,session,{customers:false,invoices:readBilling,invoiceTotals:false,payments:false,support:readSupport,network:false,staff:false}).catch(() => null):Promise.resolve(null),
     canViewSubscription ? readSoftwareSubscription(env.DB).catch(() => null) : Promise.resolve(null),
     permittedStaffDocumentAction(session,session.staffId,"view")
       ? env.DB.prepare("SELECT id FROM hrm_staff_documents WHERE staff_id=? AND document_type='photo' AND content_type IN ('image/jpeg','image/png','image/webp') ORDER BY created_at DESC,id DESC LIMIT 1")
@@ -164,19 +171,19 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
       : Promise.resolve([]),
     readAppearance(env.DB)
   ]);
+  const appearance=appearanceSnapshot?.hydrated??null;
   // The shared layout renders two badges, not a complete business dashboard.
   // Serialize only their authorized scoped values, including on public routes.
-  let showNocDesk=false;
-  if(isAdmin||session.role==="technician"||hasPermission(session,"tickets.manage")){
-    showNocDesk=await import("./lib/support-assistant.server").then(async support=>{
+  const [showNocDesk,devicesVisible,enterpriseFlags]=await Promise.all([
+    (isAdmin||session.role==="technician"||hasPermission(session,"tickets.manage"))?import("./lib/support-assistant.server").then(async support=>{
       const config=await support.assistantConfig(env.DB,await support.supportTenant(env));
       return !!(config.portal_enabled||config.app_enabled);
-    }).catch(()=>false);
-  }
-  const devicesVisible=await import("./lib/device-workspace.server").then(m=>m.deviceWorkspaceVisible(env,session)).catch(()=>false);
-  const mikrotikVisible=await import("./lib/enterprise-controls.server").then(m=>m.featureEnabled(env,"mikrotik_workspace"));
-  const hardware=await import("./lib/hardware-permissions.server").then(m=>m.hardwareAccess(env.DB,session)).then(a=>(Object.keys(hardwareRights) as HardwareRight[]).filter(r=>(mikrotikVisible||!r.startsWith("mikrotik."))&&hardwareAllowed(a,r))).catch(()=>[] as HardwareRight[]);
-  const enterpriseFlags=await import("./lib/enterprise-controls.server").then(m=>m.enterpriseFeatures(env)).catch(()=>[]);
+    }).catch(()=>false):false,
+    import("./lib/device-workspace.server").then(m=>m.deviceWorkspaceVisible(env,session)).catch(()=>false),
+    import("./lib/enterprise-controls.server").then(m=>m.enterpriseFeatures(env)).catch(()=>[])
+  ]);
+  const mikrotikVisible=enterpriseFlags.some(f=>f.id==="mikrotik_workspace"&&f.enabled);
+  const hardwareJob=import("./lib/hardware-permissions.server").then(m=>m.hardwareAccess(env.DB,session)).then(a=>(Object.keys(hardwareRights) as HardwareRight[]).filter(r=>(mikrotikVisible||!r.startsWith("mikrotik."))&&hardwareAllowed(a,r))).catch(()=>[] as HardwareRight[]);
   const enterpriseRoutes=[
     ...(enterpriseFlags.some(f=>f.id==="night_boost"&&f.enabled)&&["customers.view","customers.update","network.mikrotik.manage"].every(p=>hasPermission(session,p))?["/customers/turbo-boost"]:[]),
     ...(enterpriseFlags.some(f=>f.id==="churn_optical"&&f.enabled)&&hasPermission(session,"customers.retention.manage")?["/customer-retention"]:[])
@@ -184,25 +191,29 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
   const hiddenEnterpriseRoutes=new Set(["/customers/turbo-boost","/customer-retention"].filter(p=>!enterpriseRoutes.includes(p)));
   if(!showNocDesk) hiddenEnterpriseRoutes.add("/support/noc");
   // New cache module is hidden on missing schema, scope, entitlement or OFF.
-  const cacheVisibility=await import("./lib/cache-server/identity.server").then(async m=>{
+  const cacheVisibilityJob=import("./lib/cache-server/identity.server").then(async m=>{
     const allowed=async(mode:"read"|"manage"|"license")=>{if(!hasPermission(session,"cache.server."+(mode==="read"?"view":mode)))return false;try{await m.cacheScope(env,request,mode);return true;}catch{return false;}};
     const [read,manage,license]=await Promise.all([allowed("read"),allowed("manage"),allowed("license")]);
     return {read,manage,license};
   }).catch(()=>({read:false,manage:false,license:false}));
+  const [hardware,cacheVisibility]=await Promise.all([hardwareJob,cacheVisibilityJob]);
   if(!cacheVisibility.read)hiddenEnterpriseRoutes.add("/network/cache-server");
   if(!cacheVisibility.manage)hiddenEnterpriseRoutes.add("/settings/cache-server");
   if(!cacheVisibility.license){hiddenEnterpriseRoutes.add("/settings/cache-licenses");hiddenEnterpriseRoutes.add("/settings/cache-enrollment");}
-  const aiCommandVisible=hasPermission(session,"ai.command.view")&&await import("./lib/ai-command/identity.server").then(async m=>{
-    try{await m.aiCommandScope(env,request,"read");return true;}catch{}
-    try{await m.aiCommandScope(env,request,"configure");return true;}catch{return false;}
-  }).catch(()=>false);
+  const [aiCommandVisible,opticalVisible,opticalSettingsAvailable]=await Promise.all([
+    hasPermission(session,"ai.command.view")&&import("./lib/ai-command/identity.server").then(async m=>{
+      try{await m.aiCommandScope(env,request,"read");return true;}catch{}
+      try{await m.aiCommandScope(env,request,"configure");return true;}catch{return false;}
+    }).catch(()=>false),
+    import("./lib/optical/optical-identity.server").then(m=>m.opticalMenuVisible(env,session)).catch(()=>false),
+    // Configuration remains reachable for authorized administrators while the optical module is OFF.
+    isAdmin&&hasPermission(session,"network.nms.view")&&hasPermission(session,"network.nms.topology.manage")&&import("./lib/optical/optical-identity.server").then(m=>m.opticalScopeForActor(env,session,"configure")).then(()=>true).catch(()=>false)
+  ]);
   if(!aiCommandVisible)hiddenEnterpriseRoutes.add("/settings/ai-command-center");
-  if(!await import("./lib/optical/optical-identity.server").then(m=>m.opticalMenuVisible(env,session)).catch(()=>false))hiddenEnterpriseRoutes.add("/network/optical-distribution");
-  // Configuration remains reachable for authorized administrators while the optical module is OFF.
-  const opticalSettingsAvailable=isAdmin&&hasPermission(session,"network.nms.view")&&hasPermission(session,"network.nms.topology.manage")&&await import("./lib/optical/optical-identity.server").then(m=>m.opticalScopeForActor(env,session,"configure")).then(()=>true).catch(()=>false);
+  if(!opticalVisible)hiddenEnterpriseRoutes.add("/network/optical-distribution");
   if(!opticalSettingsAvailable)hiddenEnterpriseRoutes.add("/settings/optical-distribution");
   if(!isAdmin) hiddenEnterpriseRoutes.add("/settings/master");
-  const suiteStatus=isAdmin?await tenantSettingsAdmin(env,session).then(async allowed=>{
+  const suiteStatus=isAdmin?await installationAdmin().then(async allowed=>{
     if(!allowed)return {setup:false,crm:false,vendors:false};
     const setup=await import("./lib/enterprise-inventory.server").then(async m=>{
       const tenant=await m.inventorySetupAccess(env);
@@ -221,7 +232,7 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
       return {tenant,flags:await m.readInventoryWorkspaceFlags(env.DB,tenant)};
     }).catch(()=>null):null;
   const inventoryFlags=inventory?.flags;
-  const settingsAllowed=isAdmin&&hasPermission(session,"inventory.manage")&&await tenantSettingsAdmin(env,session).catch(()=>false);
+  const settingsAllowed=isAdmin&&hasPermission(session,"inventory.manage")&&await installationAdmin().catch(()=>false);
   const catalogAvailable=!!inventory&&!!inventoryFlags?.inventory&&!!inventoryFlags.industryCatalog&&isAdmin&&
     await import("./lib/inventory-industry.server").then(m=>m.hasIndustryAssignment(env as AuthEnv,inventory.tenant,session)).catch(()=>false);
   for(const panel of inventoryPanels){
@@ -238,8 +249,11 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
   if(!canWholeBtrc){hiddenEnterpriseRoutes.add("/reports/btrc-dis");hiddenEnterpriseRoutes.add("/reports/btrc-upstream");}
   const routePermission=(context as {routePermission?:(p:string,m:string)=>string|null}).routePermission;
   const menuSource=uiSnapshot||(snapshot?.revision===0?snapshot:null);
-  const access=await moduleAccess(env);
-  const rights=await import("./lib/cascade.server").then(m=>m.cascade(env,session));
+  const [access,rights,centralMenu]=await Promise.all([
+    moduleAccess(env),
+    import("./lib/cascade.server").then(m=>m.cascade(env,session)),
+    centralControls(env).catch(()=>null)
+  ]);
   if(!rights.allowed.has("clients.import"))hiddenEnterpriseRoutes.add("/customers/bulk-import");
   for(const to of [...Object.values(destinations).map(d=>d.path),"/payments","/settings/payments","/settings/payments/bkash-v2","/settings/payments/bkash-paybill-v14","/backup-settings","/storage-governance","/settings/attendance-shifts","/modules/sms","/branches","/finance/journal","/finance/reseller-wallets","/field/tasks","/settings/enterprise-control"]){
     if(!access.pathAllowed(to)||!rights.pathLevel(to))hiddenEnterpriseRoutes.add(to);
@@ -254,8 +268,7 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
     if(permission&&(!hasPermission(session,permission)||!rights.permission(permission)))hiddenEnterpriseRoutes.add(to);
   }
   if(!hasPermission(session,"customers.view")||!hasPermission(session,"customers.create"))hiddenEnterpriseRoutes.add("/customers/new");
-  if(!isAdmin||!await tenantSettingsAdmin(env,session))hiddenEnterpriseRoutes.add("/staff-permissions");
-  const centralMenu=await centralControls(env).catch(()=>null);
+  if(!isAdmin||!await installationAdmin())hiddenEnterpriseRoutes.add("/staff-permissions");
   const delegatedStudio=!platformOwner&&await settingsAreaAccess(env,session,"ui_studio",centralMenu);
   const [paymentTabs,paymentPolicy,masterInlineControls,licenseManager]=await Promise.all([
     settingsTabAccess(env,session).catch(()=>({payments:false,mfs:false,roles:false,settlements:false})),
@@ -270,11 +283,13 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
   for(const to of restrictedPaths)if(to!==studioPath)hiddenEnterpriseRoutes.add(to);
   for(const {path:to} of Object.values(destinations))if(isMobileSettingsLink(to))hiddenEnterpriseRoutes.add(to);
   const studioStore=await hasStudioTables(env.DB)?await openStudio(env):null;
-  const studio=studioStore?await studioState(studioStore,true,"presentation"):null;
-  const grid=studioStore?await pageGrid(studioStore,pathname.replace(/\/$/,"")||"/"):null;
+  const [studio,grid]=studioStore?await Promise.all([
+    studioState(studioStore,true,"presentation",appearanceSnapshot?.canonical??null),
+    pageGrid(studioStore,pathname.replace(/\/$/,"")||"/")
+  ]):[null,null];
   const rawProjection=menuSource&&centralMenu?await staffProjection(env.DB,session,menuSource,routePermission,centralMenu,hiddenEnterpriseRoutes,studio?.items.filter(i=>i.kind==="menu"),platformOwner).catch(()=>null):null;
   const tenantStudioTools=!!rawProjection&&menuNodes(rawProjection.navigation.items).some(node=>destinations[node.routeKey||""]?.path===studioPath)&&
-    hasPermission(session,"ui.customize")&&hasPermission(session,"ui.publish")&&await tenantSettingsAdmin(env,session);
+    hasPermission(session,"ui.customize")&&hasPermission(session,"ui.publish")&&await installationAdmin();
   const stripPlatformStudio=(items:UiNavItem[]):UiNavItem[]=>items.flatMap(item=>{
     if(destinations[item.routeKey||""]?.path===studioPath)return [];
     return [{...item,children:stripPlatformStudio(item.children)}];
@@ -298,14 +313,14 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
     item.routeKey && !visibleKeys.has(canonicalRoute(item.routeKey)) && destinations[item.routeKey]
       ? [destinations[item.routeKey].path] : []))] : [];
   const smsModuleEnabled = access.has("notifications") && await isSmsModuleEnabled(env.DB);
-  const canManageSms = access.has("notifications") && isAdmin && hasPermission(session, "roles.manage") && await tenantSettingsAdmin(env,session);
+  const canManageSms = access.has("notifications") && isAdmin && hasPermission(session, "roles.manage") && await installationAdmin();
   if ((!canManageSms || !smsModuleEnabled) && !hiddenMenuPaths.includes("/modules/sms")) hiddenMenuPaths.push("/modules/sms");
   for(const to of hiddenEnterpriseRoutes)if(!hiddenMenuPaths.includes(to))hiddenMenuPaths.push(to);
   // Badge reads share the actual pending scope and projected menu visibility.
-  const pendingBadge = hasPermission(session,"customers.view") && !hiddenMenuPaths.includes(inactivePendingClientsLink.to)
+  const pendingBadge = dashboardRootPath(pathname) && hasPermission(session,"customers.view") && !hiddenMenuPaths.includes(inactivePendingClientsLink.to)
     ? await readPendingClientCount(env.DB,session).catch(()=>null) : null;
   const collectorManager = platformOwner && await import("./lib/collector-profiles.server").then(m=>m.canManageCollector(env as AuthEnv,session));
-  const vendorMib=platformOwner||(isAdmin&&await tenantSettingsAdmin(env,session)&&await import("./lib/collector-profiles.server").then(async m=>await m.canSelectPreset(env,session,"OLT")||await m.canSelectPreset(env,session,"SWITCH")).catch(()=>false));
+  const vendorMib=platformOwner||(isAdmin&&await installationAdmin()&&await import("./lib/collector-profiles.server").then(async m=>await m.canSelectPreset(env,session,"OLT")||await m.canSelectPreset(env,session,"SWITCH")).catch(()=>false));
   const collectorOperator = platformOwner && await import("./lib/collector-profiles.server").then(m=>m.canOperateCollector(env as AuthEnv,session));
   const editorIntent=studioNavigationIntent(pathname,requestUrl.search);
   const masterEditor=editorIntent==="master"&&isAdmin&&Boolean(rights.pathLevel("/settings/master"))&&!hiddenMenuPaths.includes("/settings/master");
@@ -437,6 +452,7 @@ export default function App() {
     const path=item.routeKey&&destinations[item.routeKey]?.path;
     // Reserved owner-only fixed System Hub is rendered once at the bottom, never from a custom menu.
     if(path===systemHubLink.to)return [];
+    if(path&&isPlatformHubOnlyPath(path))return [];
     if(path&&(!menuVisible(path)||(!smsEnabled&&path==="/modules/sms")))return [];
     const children=visibleMenu(item.children);
     const routeKey=path&&!hardwareVisible(path)?null:item.routeKey;
@@ -742,7 +758,7 @@ export default function App() {
   const legacyPaths = new Set<string>(legacySettingsGroup ? [legacySettingsGroup.to] : []);
   function includeLegacy(children: NavItem[]) {
     for (const child of children) {
-      if (!hardwareVisible(child.to) || (child.to === "/modules/sms" && !smsEnabled)) continue;
+      if (isPlatformHubOnlyPath(child.to) || !hardwareVisible(child.to) || (child.to === "/modules/sms" && !smsEnabled)) continue;
       const permission = child.to.startsWith("/settings/list-layout/") ? "settings.list_layout.manage"
         : ({"/settings/customizer":"ui.customize","/settings/invoice-brand":"settings.invoice_brand.manage",
             "/settings/billing-grace":"settings.billing_grace.manage"} as Record<string,string>)[child.to];
@@ -762,14 +778,15 @@ export default function App() {
       return allowed || children.length ? [{...item,routeKey:allowed ? item.routeKey : null,children}] : [];
     });
   }
+  const masterLocation = isMasterSettingsLocation(settingsPath(location.pathname), location.search,
+    undefined, rootData && "studioTools" in rootData ? rootData.studioTools : undefined);
   const workspace = masterSettingsNavigation(publishedMenu ?? (legacySettingsGroup ? legacyMenu(defaultMenu()) : []));
   const showBackup = Boolean(rootData && "showBackupShortcut" in rootData && rootData.showBackupShortcut &&
     menuVisible("/backup-settings") && (canUseMaster || sessionPermissions.includes("backup.view")));
   const masterSections = showBackup && workspace.master && !menuNodes(workspace.sections).some(n => n.routeKey === "backup-settings")
     ? [...workspace.sections, {key:"backup-settings",routeKey:"backup-settings",icon:"settings",label:label("Backup & Recovery"),visible:true,children:[]}]
     : workspace.sections;
-  const masterActive = Boolean(workspace.master && isMasterSettingsLocation(settingsPath(location.pathname), location.search,
-    undefined, rootData && "studioTools" in rootData ? rootData.studioTools : undefined));
+  const masterActive = Boolean(workspace.master && masterLocation);
   const studioTheme=rootData&&"studioTheme" in rootData?rootData.studioTheme:undefined;
   const s=studioTheme?.spec;
   const radius=s?.radius==="sharp"?"0":s?.radius==="pill"?"999px":"0.75rem";
@@ -834,7 +851,7 @@ export default function App() {
             activeRouteKey={masterActive?"settings-master":["/payments/bkash-v2","/payments/bkash-paybill-v14"].includes(location.pathname.replace(/\/$/,""))?"payments":undefined}/>:navGroups.map((group) => (
             <section className="j-nav-group" key={group.title}>
               <div className="j-nav-label">{t(group.title)}</div>
-              {group.items.filter(item=>(item.to==="/network"||hardwareVisible(item.to)||(item.to==="/support"&&showNocLink))&&(item.to!=="/modules/sms"||smsEnabled)&&(!["/settings/payments","/payments"].includes(item.to)||sessionPermissions.includes("*")||(sessionPermissions.includes("payment.view")&&(sessionPermissions.includes("payments.settlement.view")||sessionPermissions.includes("payments.settlement.settings"))))).filter(item=>item.label!=="HR & Payroll"
+              {group.items.filter(item=>!isPlatformHubOnlyPath(item.to)).filter(item=>(item.to==="/network"||hardwareVisible(item.to)||(item.to==="/support"&&showNocLink))&&(item.to!=="/modules/sms"||smsEnabled)&&(!["/settings/payments","/payments"].includes(item.to)||sessionPermissions.includes("*")||(sessionPermissions.includes("payment.view")&&(sessionPermissions.includes("payments.settlement.view")||sessionPermissions.includes("payments.settlement.settings"))))).filter(item=>item.label!=="HR & Payroll"
                       ||sessionRole==="admin"||sessionRole==="super_admin"
                       ||sessionPermissions.includes("hrm.view")
                       ||sessionPermissions.includes("hrm.attendance.self")).map((item) => item.to === "/modules/settings" && workspace.master
@@ -878,7 +895,7 @@ export default function App() {
                       {menuVisible("/customers/left")&&<NavLink to="/customers/left" end>{t("Left Client")}</NavLink>}
                     </>}
                     {item.children.filter(child=>{
-                      if(!menuVisible(child.to))return false;
+                      if(isPlatformHubOnlyPath(child.to)||!menuVisible(child.to))return false;
                       if(item.label==="Clients"&&["/customers/requests","/customers/new","/customers",inactivePendingClientsLink.to,clientMonitoringLink.to,"/customers/left"].includes(child.to))return false;
                       if(item.to==="/support"&&(!menuVisible(item.to)||!menuVisible(child.to)))return false;
                       if(child.to==="/modules/sms"&&!smsEnabled)return false;
@@ -914,7 +931,7 @@ export default function App() {
                     }).map((child) => child.children ? (
                     <details key={child.label} className="j-nav-parent" open={location.pathname===child.to || child.children.some(nested=>location.pathname===nested.to) || location.pathname.startsWith("/configuration/")}>
                       <summary data-menu-key={child.to}>{t(child.label)}<span style={{marginLeft:"auto"}}>⌄</span></summary>
-                      <div className="j-subnav">{child.children.map((nested) => <NavLink key={nested.to} to={nested.to}>{t(nested.label)}</NavLink>)}</div>
+                      <div className="j-subnav">{child.children.filter(nested=>!isPlatformHubOnlyPath(nested.to)).map((nested) => <NavLink key={nested.to} to={nested.to}>{t(nested.label)}</NavLink>)}</div>
                     </details>
                   ) : <NavLink key={child.label} to={child.to} end={child.end||child.to==="/settings"||child.to==="/network"||(child.to==="/customers"&&(location.pathname===inactivePendingClientsLink.to||/^\/customers\/left(?:\/|$)/.test(location.pathname)))}>{uiLanguage==="bn"&&child.bn?child.bn:t(child.label)}</NavLink>)}
                     {item.to==="/support" && showNocLink &&

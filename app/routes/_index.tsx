@@ -5,7 +5,6 @@ import {DashboardReceiptPeriod} from "../components/DashboardReceiptPeriod";
 import {readDashboardReceiptPeriod,type DashboardReceiptPeriod as ReceiptPeriodData} from "../lib/dashboard-history-filter.server";
 import {readDashboardReporting,type DashboardReporting,type ReceiptBreakdown,type PackageBreakdown} from "../lib/dashboard-reporting.server";
 import {DashboardMetricIcon} from "../components/DashboardMetricIcon";
-import {useStaffListRefresh} from "../components/use-staff-list-refresh";
 import {currentSales,saleScope} from "../lib/pos-sales.server";
 import {cascade} from "../lib/cascade.server";
 import {resources} from "../lib/access-levels";
@@ -951,7 +950,6 @@ export default function DashboardPage() {
     !studioCards.some(card=>card.id===id&&(!card.enabled||card.archived)));
   const pendingCardVisible=pendingVisible&&masterDashboard&&dashboardData.pendingClientAccess?.read===true;
   const revalidator=useRevalidator(),navigation=useNavigation();
-  useStaffListRefresh({revalidator,navigation,root:".j-content",revision:dashboardData,defaultInterval:60_000});
 
   const dashboardChoices = [
     {id:"attendance",label:"Attendance",allowed:canPunchAttendance},

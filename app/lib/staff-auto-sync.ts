@@ -10,7 +10,6 @@ const paths:Record<string,SyncPolicy>=Object.create(null);
 function add(module:SyncModule,seconds:SyncInterval,dedicated:boolean,...list:string[]){
  for(const path of list)paths[path]={module,seconds,dedicated};
 }
-add("dashboard",60,true,"/");
 add("clients",30,true,"/customers","/customers/inactive-pending");
 add("clients",120,false,"/customers/left");
 add("requests",120,false,"/customers/requests");
@@ -47,7 +46,7 @@ export function normalizeSyncPrefs(raw:unknown):SyncPrefs{
 export function appliesCustomerEvent(policy:SyncPolicy|null,id:number){
  if(!policy)return false;
  if(policy.module==="profile")return policy.customerId===id;
- return ["dashboard","clients","requests","monitoring","billing","collection","settlements","branches","accounting","btrc"].includes(policy.module);
+ return ["clients","requests","monitoring","billing","collection","settlements","branches","accounting","btrc"].includes(policy.module);
 }
 export type SyncPhase="inactive"|"ready"|"syncing"|"deferred"|"success"|"failed";
 export type SyncStatus={phase:SyncPhase;last:number|null;manual:boolean};

@@ -1,5 +1,5 @@
 // Synthetic identities and license records. Real routes, sidebar and manager component.
-const fs=require("node:fs"),assert=require("node:assert/strict"),{build}=require("esbuild"),{chromium}=require("playwright");
+const fs=require("node:fs"),assert=require("node:assert/strict"),{build}=require("esbuild"),{chromium}=require(process.env.PLAYWRIGHT_MODULE||"playwright");
 
 const fixture=`
 import {createRoot} from "react-dom/client";
@@ -10,7 +10,11 @@ import {masterSettingsNavigation} from "./app/lib/master-settings-menu";
 import {MasterSettingsWorkspace} from "./app/components/MasterSettingsWorkspace";
 import {PublishedMenu} from "./app/components/PublishedUi";
 import Settings from "./app/routes/settings.master";
+import StaffPermissions from "./app/routes/staff-permissions";
 import Subscription,{loader} from "./app/routes/settings-software-subscription";
+import {SystemHubWorkspace} from "./app/components/SystemHubWorkspace";
+import {useLoaderData} from "react-router";
+function Hub(){return <SystemHubWorkspace data={useLoaderData()}/>;}
 const initial=defaultMenu();
 const old=structuredClone(initial);
 const folder=old.find(n=>n.routeKey==="modules-settings");
@@ -21,9 +25,14 @@ const page=()=>({loginLocationRequired:true,sections:[{title:"General setup",des
 const router=createBrowserRouter([{id:"root",loader:()=>({licenseManager:window.fixture.owner&&window.fixture.role==="super_admin",platformOwner:window.fixture.owner&&window.fixture.role==="super_admin"}),HydrateFallback:()=>null,Component:()=><div className="j-shell" data-theme={window.fixture.mode}><nav className="j-nav"><PublishedMenu items={workspace.sidebar} lang={window.fixture.lang}/></nav><main className="j-content"><MasterSettingsWorkspace menu={workspace.sections} enabled={!!workspace.master}><Outlet/></MasterSettingsWorkspace></main></div>,children:[
  {path:"/settings",Component:Settings,loader:page},
  {path:"/settings/master",Component:Settings,loader:page},
- {path:"/settings/software-subscription",Component:Subscription,loader:({request})=>loader({request,context:{cloudflare:{env:{DB:{prepare:()=>({bind:()=>({first:async()=>null})})}}}}})}
+ {path:"/staff-permissions",Component:StaffPermissions,loader:()=>({roles:[],staff:[],permissions:[],branches:true,canOnboard:true,canPortal:true})},
+ {path:"/settings/software-subscription",Component:Subscription,loader:({request})=>loader({request,context:{cloudflare:{env:{DB:{prepare:()=>({bind:()=>({first:async()=>null})})}}}}})},
+ {path:"/system-hub",Component:Hub,loader:()=>({status:{ready:true,pinConfigured:true,unlocked:window.fixture.unlocked===true,passkeyReady:true,expiresAt:Date.now()+600000},section:"overview",projection:{section:"overview",metrics:[]}})}
 ]}]);
-window.openSubscriptionBookmark=()=>router.navigate("/settings/software-subscription");
+window.openSubscriptionBookmark=(hash="")=>router.navigate("/settings/software-subscription"+hash);
+window.openHub=()=>router.navigate("/system-hub?section=overview");
+window.openStaff=()=>router.navigate("/staff-permissions?workspace=master");
+window.verifyFixturePin=()=>{window.fixture.unlocked=true;router.revalidate()};
 createRoot(document.getElementById("app")).render(<RouterProvider router={router}/>);
 `;
 
@@ -37,7 +46,7 @@ async function run(){
        canManageLicenses:async()=>window.fixture.owner,supportConsentAvailable:async()=>false};
     `}));
   }}]})).outputFiles[0].text;
- const css=["theme-tokens","jupiter-brand","settings-workspace","master-settings-workspace","unified-search"].map(x=>fs.readFileSync("app/styles/"+x+".css","utf8")).join("\n");
+ const css=["theme-tokens","jupiter-brand","settings-workspace","master-settings-workspace","unified-search","system-hub"].filter(x=>fs.existsSync("app/styles/"+x+".css")).map(x=>fs.readFileSync("app/styles/"+x+".css","utf8")).join("\n");
  const browser=await chromium.launch({executablePath:process.env.BROWSER_BIN||process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH||undefined,headless:true});
  try{
   for(const [width,lang,mode,owner,role] of [[360,"bn","dark",true,"super_admin"],[1440,"en","light",true,"super_admin"],[390,"en","dark",true,"admin"],[412,"bn","light",false,"super_admin"]]){
@@ -50,6 +59,7 @@ async function run(){
    await p.route("**/*",async route=>{
     const request=route.request(),url=new URL(request.url());
     if(url.origin!=="https://fixture.invalid")return route.abort();
+    if(url.pathname==="/api/system-hub/commercial-lifecycle")return route.fulfill({json:{ok:true,installed:false,enabled:false,settings:{enabled:0,revision:0,expiringWithinDays:null},summary:null,tenants:[],events:[],next:null,links:{nativeLicenseManager:"/system-hub?section=overview#license-manager",centralCatalog:null}}});
     if(url.pathname==="/api/license/manage"){
       if(request.method()==="GET"){
         loads++;
@@ -70,33 +80,34 @@ async function run(){
     await p.addScriptTag({content:bundle});
     const master=p.locator('.j-nav a[href="/settings/master"]');
     await p.locator("#login-location").waitFor();
-    assert.equal(new URL(p.url()).pathname,"/settings/master");
+    assert.equal(new URL(p.url()).pathname,"/settings");
     assert.equal(await master.count(),1);
-    assert.ok((await master.textContent()).includes(bn?"মাস্টার সেটিংস":"Master Settings"));
+    assert.ok((await master.textContent()).includes(bn?"আইএসপি সেটিংস":"ISP Settings"));
     assert.equal(await p.locator('.j-nav a[href="/settings"]').count(),0);
-    const directory=p.locator("#master-settings-menu");
     const panel=p.locator("[data-master-settings-workspace]");
-    await directory.locator('a[href="/settings?workspace=master"]').click();
-    await p.locator("#login-location").waitFor({state:"detached"});
-    await panel.locator('[data-master-section="/settings"]').waitFor();
-    await panel.locator('.master-workspace-home').click();
-    await p.locator("#login-location").waitFor();
-    const licenseLink=panel.locator('a[href$="#license-manager"]');
-    assert.equal(await licenseLink.count(),allowed?1:0);
-    if(allowed) {
-      assert.equal(await directory.locator('a[href="/settings/software-subscription?workspace=master"]').count(),1);
-      await licenseLink.click();
-    }
-    else {
-      // A non-owner cannot see the platform directory shortcut. Exercise the subscription
-      // route independently with the existing explicit subscription grant.
-      assert.equal(await directory.locator('a[href="/settings/software-subscription?workspace=master"]').count(),0);
-      await p.evaluate(()=>window.openSubscriptionBookmark());
-    }
+    assert.equal(await p.locator(".settings-workspace-tabs").count(),0);
+    assert.equal(await panel.locator('a[href$="#license-manager"]').count(),0);
+    await p.evaluate(()=>window.openStaff());
+    await p.locator('button[aria-pressed]').first().waitFor();
+    assert.equal(await panel.count(),0);
+    assert.equal(await p.locator(".settings-workspace-tabs").count(),0);
+    assert.equal(await p.locator('nav[aria-label]').filter({has:p.locator("button[aria-pressed]")}).count(),1,"App Users retains its own management sections");
+    assert.ok(await p.locator('button[aria-pressed]').count()>=3);
+
+    await p.evaluate(()=>window.openSubscriptionBookmark());
     await p.locator(".subscription-settings").waitFor();
-    if(!allowed)assert.equal(await panel.count(),0,"Direct tenant bookmark remains standalone");
-    assert.equal(await p.locator("#license-manager").count(),allowed?1:0);
-    if(!allowed){assert.equal(loads,0);assert.deepEqual(errors,[]);continue;}
+    assert.equal(await panel.count(),0,"Subscription is always a standalone native route");
+    assert.equal(await p.locator("#license-manager").count(),0);
+    assert.equal(loads,0);
+    await p.evaluate(()=>window.openSubscriptionBookmark("#license-manager"));
+    if(!allowed){assert.equal(await p.locator("#license-manager").count(),0);assert.equal(loads,0);assert.deepEqual(errors,[]);continue;}
+    await p.locator(".hub-lock").waitFor();
+    assert.equal(new URL(p.url()).pathname,"/system-hub");
+    assert.equal(await p.locator("#license-manager").count(),0,"PIN-locked owner cannot load license UI");
+    assert.equal(loads,0,"PIN-locked owner cannot request license records");
+    // Fixture status models the genuine server-returned PIN unlock. Existing
+    // backend system-hub tests verify actual PIN/session access independently.
+    await p.evaluate(()=>window.verifyFixturePin());
     const dialog=p.locator("#license-manager dialog[open]");
     const manager=p.locator("#license-manager");
     await manager.locator("#license-lock-policy").waitFor();

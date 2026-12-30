@@ -13,9 +13,12 @@ export function settingsPath(to: string) {
 function standalonePayment(path: string) {
   return path==="/payments"||path.startsWith("/payments/")||path==="/billing/payment-settlements";
 }
+export function standaloneIspSettings(path: string) {
+  return ["/settings","/staff-permissions","/settings/software-subscription"].includes(path);
+}
 export function masterWorkspaceHref(to: string) {
   const path=settingsPath(to);
-  if(path==="/settings/master"||standalonePayment(path))return to;
+  if(path==="/settings/master"||standalonePayment(path)||standaloneIspSettings(path))return to;
   const [target,hash]=to.split("#",2);
   const [pathname,query]=target.split("?",2);
   const params=new URLSearchParams(query);
@@ -66,7 +69,7 @@ export function SettingsWorkspaceNav({ visible, paymentView = false }: { visible
   const rolesLabel = useIspRolesLabel();
   const menu = useSettingsMenu();
   const shown = tabs.filter(tab => visible[tab.key] && menu.visible(tab.to));
-  if (!shown.length) return null;
+  if (!standalonePayment(settingsPath(pathname)) || !shown.length) return null;
   return <nav aria-label="Settings sections" className="settings-workspace-tabs">
     {shown.map(tab => {
       const destination = paymentView && tab.key === "roles" ? "/payments?tab=permissions" : tab.to;

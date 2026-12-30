@@ -435,7 +435,7 @@ console.log('PASS actual shell palette selection: published default receives V4 
 // navigation into an Unexpected Server Error. Staff authorization is still
 // checked independently; no production DB, KV, or external network is used.
 void (async () => {
-  let fault = 'publication', ownerFixture=false, studioInstalled=false, catalogReads=0, gridReads=0, studioReads=0;
+  let fault = 'publication', ownerFixture=false, studioInstalled=false, catalogReads=0, gridReads=0, studioReads=0, featureReads=0, adminReads=0;
   const staff = { staffId: 9, name: 'Scoped staff fixture', email: 'staff@example.invalid', role: 'staff', permissions: [] };
   const fixtureUi = { revision: 4, config: {
     branding: { companyName: 'Fixture', tagline: { en: 'Fixture', bn: 'Fixture' } },
@@ -458,7 +458,7 @@ void (async () => {
     require(name) {
       if(name==="./services/zeroCodeEngine.server")return {
         openStudio:async()=>({fixture:true}),
-        studioState:async(_store,includeArchived,view)=>{assert.equal(includeArchived,true);assert.equal(view,"presentation");studioReads++;return {items:[{kind:"theme",id:"fixture-theme",spec:{primary:"#0088cc"}},{kind:"card",id:"fixture-card"},{kind:"text",id:"fixture-word"}]}},
+        studioState:async(_store,includeArchived,view,appearance)=>{assert.equal(includeArchived,true);assert.equal(view,"presentation");assert.equal(appearance,null,"Reuse the actual validated request appearance state");studioReads++;return {items:[{kind:"theme",id:"fixture-theme",spec:{primary:"#0088cc"}},{kind:"card",id:"fixture-card"},{kind:"text",id:"fixture-word"}]}},
         pageGrid:async(_store,page)=>{gridReads++;return {page,columns:["fixture-column"],hidden:[]}},
         dictionary:()=>({"fixture-word":"Fixture dictionary"}),
         nativeTools:async(_db,href)=>{catalogReads++;assert.ok(href===undefined||href==="/billing/list");return [{id:"fixture-billing",href:"/billing/list",preview:true,permission:null}]}
@@ -524,8 +524,8 @@ void (async () => {
       ].includes(name)) return {};
       if (name === './lib/db') return { getDashboardStats: async()=>null };
       if (name === './lib/pending-clients.server') return {readPendingClientCount:unexpected};
-      if (name === './lib/enterprise-controls.server') return {centralControls:async()=>({}),featureEnabled:async()=>false,canManageFeatures:async()=>false};
-      if (name === './lib/master-settings-access.server') return {platformSettingsOwner:async()=>ownerFixture,settingsAreaAccess:async()=>false,tenantSettingsAdmin:async()=>false};
+      if (name === './lib/enterprise-controls.server') return {centralControls:async()=>({}),featureEnabled:async()=>false,enterpriseFeatures:async()=>{featureReads++;return []},canManageFeatures:async()=>false};
+      if (name === './lib/master-settings-access.server') return {platformSettingsOwner:async()=>ownerFixture,settingsAreaAccess:async()=>false,tenantSettingsAdmin:async()=>{adminReads++;return false}};
       if (name === './lib/payment-settings-access.server') return {settingsTabAccess:async()=>({payments:false,mfs:false,roles:false,settlements:false})};
       if (name === './lib/payment-tenant-policy.server') return {readPaymentPolicy:async()=>new Set(),permitsGateway:()=>false};
       if (name === './lib/commercial-license-registry.server') return {canManageLicenses:async()=>false};
@@ -617,12 +617,14 @@ void (async () => {
   }
   assert.equal(catalogReads,0); assert.equal(gridReads,10); assert.equal(studioReads,10);
   ownerFixture=true;
+  const ownerFeaturesBefore=featureReads,ownerAdminBefore=adminReads;
   for(const path of ["/configuration/package","/customers","/billing/list","/network/devices","/settings/nocode-studio"]){
     const result=await load(path);
     assert.equal(result.platformOwner,true);assert.equal(result.sessionRole,"super_admin");
     assert.equal(result.studioTools.length,0,path);
   }
   assert.equal(catalogReads,0,"Owner ordinary/explicit Studio root does not duplicate editor catalog");
+  assert.equal(featureReads-ownerFeaturesBefore,5,"One direct feature read per owner request");assert.equal(adminReads-ownerAdminBefore,5,"One request-local admin scope read each");
   const ownerPreview=await load("/billing/list?studio=configure&surface=%2Fbilling%2Flist");
   assert.equal(catalogReads,1);assert.equal(ownerPreview.studioTools.length,1);
   assert.equal(ownerPreview.studioTools[0].href,"/billing/list");

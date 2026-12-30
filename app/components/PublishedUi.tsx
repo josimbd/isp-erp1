@@ -1,9 +1,9 @@
 import {referencePaths} from "./ReferenceDesign";
 import {InventoryMenuIcon} from "./InventoryMenuIcon";
 import {bandwidthSidebarMenus,groupSidebar,sidebarMenuConfig} from "../../src/config/sidebarMenuConfig";
-import {ModuleHealth} from "./ModuleHealth";
 import {Link,NavLink, useLocation} from "react-router";
 import {canonicalRoute,isRetiredSidebarRoute} from "../lib/sidebar-menu";
+import {isPlatformHubOnlyPath} from "../lib/master-settings-groups";
 import {destinations,iconText,label,routeKey,type StaffUi} from "../lib/ui-catalog";
 import type {UiNavItem,UiPaint,UiTheme} from "../lib/ui-types";
 import {clientMonitoringLink,inactivePendingClientsLink,clientLifecycleLinks,clientLifecycleStatus,networkSections} from "../lib/ui-navigation";
@@ -62,10 +62,10 @@ export function PublishedMenu({items,lang,activeRouteKey,directory}:{items:UiNav
    return node.routeKey===current || node.children.some(containsCurrent);
  }
  function render(n:UiNavItem,sub=false):React.ReactElement[] {
- if(!n.visible)return [];
+ if(!n.visible||n.routeKey&&isPlatformHubOnlyPath(destinations[n.routeKey]?.path??""))return [];
  if(networkSections.some(section=>section.key===n.key)){
    const first=(nodes:UiNavItem[]):UiNavItem|undefined=>{
-     for(const child of nodes){if(!child.visible)continue;if(child.routeKey&&!isRetiredSidebarRoute(child.routeKey)&&destinations[child.routeKey])return child;const nested=first(child.children);if(nested)return nested;}
+     for(const child of nodes){if(!child.visible)continue;if(child.routeKey&&!isRetiredSidebarRoute(child.routeKey)&&destinations[child.routeKey]&&!isPlatformHubOnlyPath(destinations[child.routeKey].path))return child;const nested=first(child.children);if(nested)return nested;}
    };
    const entry=first(n.children),href=entry?.routeKey&&destinations[entry.routeKey]?.path;
    if(!href)return [];
@@ -164,9 +164,6 @@ export function PublishedMenu({items,lang,activeRouteKey,directory}:{items:UiNav
      {system?<details className="j-nav-parent" open={group.items.some(containsCurrent)}>
        <summary data-menu-key="section.system.settings"><span className="j-nav-icon" data-icon="settings"><MenuGlyph icon="settings"/></span><span className="j-nav-name">{bn?"সেটিংস":"Settings"}</span></summary>
        <div className="j-subnav">{links}
-     {group.id==="system"&&directory.licenses&&includes(group.items,"settings-software-subscription")&&
-       <Link to="/settings/software-subscription#license-manager">{bn?"লাইসেন্স ও মেয়াদ":"License & Expiry Manager"}</Link>}
-     {group.id==="system"&&directory.health&&includes(group.items,"settings-master")&&<ModuleHealth bn={bn}/>}
      {group.id==="system"&&directory.analyzer&&includes(visible,"dashboard")&&
        <Link to="/#overview-heading">{bn?"ড্যাশবোর্ডের সারাংশ":"Dashboard overview"}</Link>}
        </div>
@@ -176,8 +173,8 @@ export function PublishedMenu({items,lang,activeRouteKey,directory}:{items:UiNav
 }
 export function PageWidgets({ui,path,lang}:{ui:StaffUi;path:string;lang:Lang}){
  const page=routeKey(path);
- return <div className="ui-page-widgets">{ui.widgets.filter(w=>w.visible&&w.renderer==="shortcut"&&w.page===page&&w.sourceKey&&destinations[w.sourceKey]).map(w=><NavLink data-ui-icon={w.style.iconPosition} key={w.key} to={destinations[w.sourceKey!].path} style={{...paintStyle(w.style),"--mob":w.columns.mobile,"--tab":w.columns.tablet,"--desk":w.columns.desktop} as React.CSSProperties}>
- <span aria-hidden="true">{iconText[w.icon]||"↗"}</span><strong>{w.label[lang]||w.label.en}</strong></NavLink>)}{ui.actions.filter(a=>a.visible&&a.page===page).map(a=><NavLink key={a.key} data-erp-style={a.key} className="ui-action-link" to={destinations[a.commandKey].path}>{a.label[lang]}</NavLink>)}</div>;
+ return <div className="ui-page-widgets">{ui.widgets.filter(w=>w.visible&&w.renderer==="shortcut"&&w.page===page&&w.sourceKey&&destinations[w.sourceKey]&&!isPlatformHubOnlyPath(destinations[w.sourceKey].path)).map(w=><NavLink data-ui-icon={w.style.iconPosition} key={w.key} to={destinations[w.sourceKey!].path} style={{...paintStyle(w.style),"--mob":w.columns.mobile,"--tab":w.columns.tablet,"--desk":w.columns.desktop} as React.CSSProperties}>
+ <span aria-hidden="true">{iconText[w.icon]||"↗"}</span><strong>{w.label[lang]||w.label.en}</strong></NavLink>)}{ui.actions.filter(a=>a.visible&&a.page===page&&!isPlatformHubOnlyPath(destinations[a.commandKey]?.path??"")).map(a=><NavLink key={a.key} data-erp-style={a.key} className="ui-action-link" to={destinations[a.commandKey].path}>{a.label[lang]}</NavLink>)}</div>;
 }
 export function PublishedRules({ui,path}:{ui:StaffUi;path:string}){
  const esc=(s:string)=>s.replace(/[^a-zA-Z0-9-]/g,c=>"\\"+c.codePointAt(0)!.toString(16)+" ");

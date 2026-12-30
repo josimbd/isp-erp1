@@ -5,7 +5,6 @@ import {platformSettingsOwner,settingsAreaAccess,tenantSettingsAdmin} from "../l
 import {settingsTabAccess} from "../lib/payment-settings-access.server";
 import {invoiceBrandPermission} from "../lib/invoice-presentation";
 import {exportPolicy,setExportPolicy} from "../lib/export-guard.server";
-import {canManageLicenses} from "../lib/commercial-license-registry.server";
 import {loginLocationRequired,saveLoginLocation} from "../lib/login-location.server";
 import {enterpriseFeatures,featureEnabled,canManageFeatures,saveFeature} from "../lib/enterprise-controls.server";
 import {inventorySetupAccess,readInventorySetup} from "../lib/enterprise-inventory.server";
@@ -16,9 +15,10 @@ import { useEffect, useState } from "react";
 import { UnifiedSearchBar } from "../components/UnifiedSearchBar";
 import { getStaffSession, hasPermission, type AuthEnv } from "../lib/auth.server";
 import type { LoaderFunctionArgs } from "react-router";
-import { useLoaderData, useLocation, useNavigate, useNavigation } from "react-router";
+import { useLoaderData, useLocation, useNavigation } from "react-router";
 import { LoadingSubmitButton, useSubmissionGuard } from "../components/LoadingSubmitButton";
 import { matchesSubmission } from "../lib/ui-loading";
+import {isPlatformHubOnlyPath} from "../lib/master-settings-groups";
 import { MasterPanelLink as Link, settingsPath, useMasterDirectory, useSettingsMenu, useIspRolesLabel } from "../components/SettingsWorkspaceNav";
 
 export async function action({context,request}:ActionFunctionArgs){
@@ -58,14 +58,12 @@ export async function loader({context,request}:LoaderFunctionArgs) {
       throw new Response("Settings temporarily unavailable",{status:503,headers:{"Retry-After":"10"}});
     });
   const head=scope==="global" && await tenantSettingsAdmin(env,session) && await canManageFeatures(context.cloudflare.env,session);
-  const showLicenses=head && session.role==="super_admin" && await canManageLicenses(env,request,session).catch(()=>false);
   const showInventorySetup=access.has("inventory")&&head&&await tenantSettingsAdmin(env,session)&&await inventorySetupAccess(env)
     .then(tenant=>readInventorySetup(env.DB,tenant)).then(setup=>setup!==undefined).catch(()=>false);
   const [exportSettings,locationRequired]=head?await Promise.all([exportPolicy(env),loginLocationRequired(env)]):[null,null];
   const exportAlerts=exportSettings?.tenant?(await (context.cloudflare.env as AuthEnv).DB.prepare("SELECT actor_staff_id,created_at FROM erp_audit_logs WHERE action='export.owner_alert' AND entity_id=? ORDER BY id DESC LIMIT 10").bind(exportSettings.tenant).all<{actor_staff_id:number;created_at:string}>()).results:[];
-  const securityAlerts=platform?(await env.DB.prepare("SELECT count(*) n FROM platform_security_audit WHERE tenant_id=? AND enabled=1 AND last_alert_ms>0").bind("owner_standalone").first<{n:number}>().catch(()=>null))?.n??0:0;
   return {
-    vatPreset:access.has("billing")?await vatSettings(env,session):null,securityAlerts,canManageLicenses:showLicenses,showInventorySetup,loginLocationRequired:locationRequired,exportSettings,exportAlerts,canManageLists:hasPermission(session,"settings.list_layout.manage"),
+    vatPreset:access.has("billing")?await vatSettings(env,session):null,showInventorySetup,loginLocationRequired:locationRequired,exportSettings,exportAlerts,canManageLists:hasPermission(session,"settings.list_layout.manage"),
     enterprise:head?(await enterpriseFeatures(context.cloudflare.env)).filter(f=>!f.locked&&(platform||f.enabled)):[],
     canUseTurbo:["customers.view","customers.update","network.mikrotik.manage"].every(p=>hasPermission(session,p))&&await featureEnabled(context.cloudflare.env,"night_boost"),
     canUseRetention:hasPermission(session,"customers.retention.manage")&&await featureEnabled(context.cloudflare.env,"churn_optical"),
@@ -135,15 +133,11 @@ export default function MasterSettings(){
   const data=useLoaderData<typeof loader>();
   const rolesLabel = useIspRolesLabel();
   const {t,language} = useUiLanguage(),bn=language==="bn";
-  const {pathname,hash}=useLocation(),navigate=useNavigate();
+  const {pathname}=useLocation();
   const navigation=useNavigation(),guardSubmit=useSubmissionGuard();
   const exportPending=matchesSubmission(navigation,pathname,["intent","export-policy"]);
   const enterprisePending=(feature:string)=>matchesSubmission(navigation,pathname,["feature",feature]);
   const master=pathname.replace(/\/$/,"")==="/settings/master";
-  useEffect(()=>{
-    // Keep previously shared bookmarks on the same login setting after the split.
-    if(!master&&hash==="#login-location")void navigate("/settings/master#login-location",{replace:true});
-  },[master,hash,navigate]);
   const [query,setQuery] = useState("");
   const {visible:menuVisible,token,smsHref} = useSettingsMenu();
   const directory=useMasterDirectory();
@@ -152,20 +146,14 @@ export default function MasterSettings(){
   const needle = query.trim().toLocaleLowerCase();
   const rows = [...data.sections];
 
-  const sections = rows.filter(section => section.show && !["/modules/sms","/settings/sms-management"].includes(section.to.split(/[?#]/,1)[0]) && showShortcut(section.to)).map(section => {
+  const sections = rows.filter(section => section.show && !isPlatformHubOnlyPath(section.to) && !["/modules/sms","/settings/sms-management"].includes(section.to.split(/[?#]/,1)[0]) && showShortcut(section.to)).map(section => {
     const saved = token(section.to);
     const title = section.to === "/settings/payments" && saved ? saved[language] : t(section.title);
     return {...section,name:section.to === "/staff-permissions" ? rolesLabel : title,aliases:[saved?.en,saved?.bn]};
   }).filter(section => index || [section.name,section.title,section.to,section.description,...section.aliases].some(text => text?.toLocaleLowerCase().includes(needle)));
   return <section className="master-settings">
-    {!index&&<header><h1>{master?(token("/settings/master")?.[language]??(bn?"মাস্টার সেটিংস":"Master Settings")):(token("/settings")?.[language]??t("General Settings"))}</h1></header>}
-    {!index&&(!directory||data.canManageLicenses&&menuVisible("/settings/software-subscription"))&&<nav className="settings-workspace-tabs" aria-label={t("Settings")}>
-      {!directory&&menuVisible("/settings")&&<Link to="/settings" aria-current={!master?"page":undefined}>{t("General Settings")}</Link>}
-      {!directory&&typeof data.loginLocationRequired==="boolean"&&menuVisible("/settings/master")&&<Link to="/settings/master" aria-current={master?"page":undefined}>{bn?"মাস্টার সেটিংস":"Master Settings"}</Link>}
-      {data.canManageLicenses&&menuVisible("/settings/software-subscription")&&<Link to="/settings/software-subscription#license-manager">{bn?"লাইসেন্স ম্যানেজার":"License Manager"}</Link>}
-    </nav>}
-    {master&&<div className="master-settings-controls">
-    {data.securityAlerts>0&&menuVisible("/settings/security-audit-monitor")&&<p role="alert"><Link to="/settings/security-audit-monitor">{bn?"প্ল্যাটফর্ম নিরাপত্তা সতর্কতা":"Platform security alerts"} ({data.securityAlerts})</Link></p>}
+    {!index&&<header><h1>{master?(bn?"আইএসপি সেটিংস":"ISP Settings"):(token("/settings")?.[language]??t("General Settings"))}</h1></header>}
+    {<div className="master-settings-controls">
     {data.showInventorySetup&&<Link to="/settings/enterprise-control" className="master-settings-card" data-menu-key="enterprise-control">{t("Enterprise Control & Setup")}</Link>}
     {typeof data.loginLocationRequired==="boolean"&&<LoginLocationSetting required={data.loginLocationRequired}/>}
     {data.vatPreset&&<VatPresetSetting key={data.vatPreset.stored??""} setting={data.vatPreset}/>}

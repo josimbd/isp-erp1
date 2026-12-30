@@ -2,7 +2,6 @@ import {useEffect, useRef, useState, type FormEvent} from "react";
 import {Link} from "react-router";
 import {useUiLanguage} from "../lib/use-ui-language";
 import {UnifiedSearchBar} from "./UnifiedSearchBar";
-import {useSettingsMenu} from "./SettingsWorkspaceNav";
 
 import type {LicenseSummary as License} from "../lib/commercial-license-registry.server";
 
@@ -16,7 +15,6 @@ const todayInDhaka=()=>new Intl.DateTimeFormat("sv-SE",{timeZone:"Asia/Dhaka"}).
 // query strings, the license list or persistent browser storage.
 export function LicenseManager(){
   const {language,t}=useUiLanguage(),bn=language==="bn";
-  const menu=useSettingsMenu();
   const [licenses,setLicenses]=useState<License[]>([]);
   const [query,setQuery]=useState("");
   const [reload,setReload]=useState(0);
@@ -129,8 +127,7 @@ export function LicenseManager(){
 
   return <section className="license-manager" id="license-manager" aria-labelledby="license-title">
     <nav aria-label={t("Settings")}>
-      {menu.visible("/settings/master")&&<><Link to="/settings/master">{bn?"মাস্টার সেটিংস":"Master Settings"}</Link><span aria-hidden="true"> / </span></>}
-      {t("Software Subscription")}
+      <Link to="/system-hub?section=overview">{bn?"সিস্টেম হাব":"System Hub"}</Link><span aria-hidden="true"> / </span>{heading}
     </nav>
     <header>
       <h1 id="license-title">{heading}</h1>

@@ -1,9 +1,8 @@
-import { useState } from "react";
-import {LicenseManager} from "../components/LicenseManager";
+import { useEffect,useState } from "react";
 import {canManageLicenses} from "../lib/commercial-license-registry.server";
 import {SupportConsentPanel} from "../components/SupportConsentPanel";
 import {supportConsentAvailable,type SupportConsentEnv} from "../lib/tenant-support-consent.server";
-import { Form, useActionData, useLoaderData, useNavigation, type LoaderFunctionArgs, type ActionFunctionArgs } from "react-router";
+import { Form, useActionData, useLoaderData, useNavigation, useLocation, useNavigate, type LoaderFunctionArgs, type ActionFunctionArgs } from "react-router";
 import { getStaffSession, hasPermission, isSameOrigin, type AuthEnv } from "../lib/auth.server";
 import { readSoftwareSubscription, subscriptionKey, validSubscription } from "../lib/software-subscription";
 import { useUiLanguage } from "../lib/use-ui-language";
@@ -49,10 +48,11 @@ export default function SoftwareSubscriptionSettings() {
   const navigation = useNavigation();
   const [enabled, setEnabled] = useState(settings?.enabled??false);
   const { t } = useUiLanguage();
-  return <main className={licenses?"license-workspace":undefined}>
-    {licenses&&<LicenseManager/>}
+  const location=useLocation(),navigate=useNavigate();
+  useEffect(()=>{if(licenses&&location.hash==="#license-manager")void navigate("/system-hub?section=overview#license-manager",{replace:true});},[licenses,location.hash,navigate]);
+  return <main>
     {settings&&<section className="subscription-settings">
-    {licenses?<h2>{t("Software Subscription")}</h2>:<h1>{t("Software Subscription")}</h1>}
+    <h1>{t("Software Subscription")}</h1>
     <p>{t("Open the provider’s CRM to sign in and view your software invoices, balance and account details.")}</p>
     <Form method="post">
       <label className="subscription-switch"><input type="checkbox" name="enabled" checked={enabled} onChange={e => setEnabled(e.target.checked)} />{t("Show monthly software subscription in the header")}</label>

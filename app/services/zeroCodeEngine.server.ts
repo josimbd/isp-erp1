@@ -6,6 +6,7 @@ import {
   emptyAppearance,
   storeConnectionAppearance,
   hydrateConnectionAppearance,
+  type Appearance,
 } from "../lib/erp-appearance";
 import { defaultMenu, destinations } from "../lib/ui-catalog";
 import { networkMenu, menuNodes } from "../lib/sidebar-menu";
@@ -139,7 +140,9 @@ export async function studioState(
   { db, tenant }: Store,
   includeArchived = false,
   view: "all" | "presentation" = "all",
+  knownAppearance?: Appearance | null,
 ) {
+  const readAppearance = view !== "presentation" || knownAppearance === undefined;
   const [r, items, appearance] = await db.batch([
     db
       .prepare("SELECT revision FROM studio_tenant WHERE tenant_id=?")
@@ -152,11 +155,11 @@ export async function studioState(
           " ORDER BY kind,scope,sort_order,id",
       )
       .bind(tenant),
-    db.prepare("SELECT value FROM settings WHERE key=?").bind(appearanceKey),
+    ...(readAppearance ? [db.prepare("SELECT value FROM settings WHERE key=?").bind(appearanceKey)] : []),
   ]);
   const rows = (items.results as Row[]).map(decode),
-    entry = appearance.results[0] as { value: string } | undefined;
-  const canonical = entry ? JSON.parse(entry.value) : null;
+    entry = appearance?.results[0] as { value: string } | undefined;
+  const canonical = readAppearance ? (entry ? JSON.parse(entry.value) : null) : knownAppearance;
   const theme = rows.find((i) => i.kind === "theme");
   if (theme && canonical && validAppearance(canonical) && canonical.studio) {
     theme.spec = {
