@@ -586,7 +586,7 @@ async function run(){
     });
     for(const variant of ["zero","unknown","view","count","hidden","disabled","billing"]){
       await check("scope "+variant,async()=>{
-        await load(390,"dashboard&theme=light&"+(variant==="billing"?"dashboard_role=billing":"pending_case="+variant));
+        await load(390,"dashboard&theme=light&"+(variant==="billing"?"dashboard_role=billing&collection=on":"pending_case="+variant));
         if(variant==="count"){
           await card.waitFor();
           assert.equal(await bar.count(),0);
