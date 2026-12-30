@@ -76,7 +76,10 @@ WITH mapped AS (
  FROM owned o JOIN reseller_wallets w ON w.tenant_id=o.tenant_id AND w.enabled=1 AND
   w.id=(SELECT x.id FROM reseller_wallets x JOIN wallet_service_debit_policy s ON s.wallet_id=x.id AND s.tenant_id=x.tenant_id AND s.enabled=1
     WHERE x.tenant_id=o.tenant_id AND x.enabled=1 AND x.scope IN ('reseller:'||o.reseller_id,'pop:'||o.pop_id)
-    ORDER BY CASE WHEN x.scope='reseller:'||o.reseller_id THEN 0 ELSE 1 END LIMIT 1)
+    -- WHERE already restricts the candidates to the exact owner and POP.
+    -- Sort by the local scope only: older SQLite cannot resolve correlated
+    -- outer aliases inside this ORDER BY.
+    ORDER BY CASE WHEN x.scope GLOB 'reseller:*' THEN 0 ELSE 1 END LIMIT 1)
  JOIN wallet_service_debit_policy dp ON dp.wallet_id=w.id AND dp.tenant_id=w.tenant_id AND dp.enabled=1
  LEFT JOIN package_tariff_rates pr ON pr.package_id=o.package_id AND pr.scope='pop:'||o.pop_id
  LEFT JOIN package_tariff_rates br ON br.package_id=o.package_id AND br.scope='branch:'||o.branch_id
@@ -101,6 +104,11 @@ CREATE TABLE IF NOT EXISTS wallet_service_debit_evidence (
 CREATE TRIGGER IF NOT EXISTS wallet_service_debit_evidence_no_update BEFORE UPDATE ON wallet_service_debit_evidence
 BEGIN SELECT RAISE(ABORT,'immutable service debit evidence'); END;
 CREATE TRIGGER IF NOT EXISTS wallet_service_debit_evidence_no_delete BEFORE DELETE ON wallet_service_debit_evidence
+BEGIN SELECT RAISE(ABORT,'immutable service debit evidence'); END;
+-- A same-key REPLACE can bypass DELETE triggers when recursive triggers are OFF.
+CREATE TRIGGER IF NOT EXISTS wallet_service_debit_evidence_no_replace BEFORE INSERT ON wallet_service_debit_evidence
+WHEN EXISTS(SELECT 1 FROM wallet_service_debit_evidence e WHERE e.rowid=NEW.rowid)
+ OR EXISTS(SELECT 1 FROM wallet_service_debit_evidence e WHERE e.wallet_id=NEW.wallet_id AND e.ref=NEW.ref)
 BEGIN SELECT RAISE(ABORT,'immutable service debit evidence'); END;
 
 -- A single atomically checked writer for activation and explicit staff renewal.
@@ -146,7 +154,15 @@ WHEN lower(trim(NEW.status))='active' AND lower(trim(NEW.billing_status))='activ
  OR coalesce(OLD.monthly_bill,0)<=0 OR lower(trim(coalesce(OLD.client_type,''))) IN ('free','personal') OR coalesce(OLD.is_vip,0)<>0)
 BEGIN INSERT INTO wallet_service_debit_request(customer_id) VALUES(NEW.id); END;
 
+-- Protect only the new service-cycle namespace, without changing legacy ledger
+-- operations while the feature is OFF. The native writer handles retry before INSERT.
 CREATE TRIGGER IF NOT EXISTS wallet_service_entries_immutable_update BEFORE UPDATE ON reseller_wallet_entries
-BEGIN SELECT RAISE(ABORT,'immutable wallet ledger'); END;
+WHEN OLD.ref GLOB 'service-cycle:*' OR NEW.ref GLOB 'service-cycle:*'
+BEGIN SELECT RAISE(ABORT,'immutable service debit'); END;
 CREATE TRIGGER IF NOT EXISTS wallet_service_entries_immutable_delete BEFORE DELETE ON reseller_wallet_entries
-BEGIN SELECT RAISE(ABORT,'immutable wallet ledger'); END;
+WHEN OLD.ref GLOB 'service-cycle:*'
+BEGIN SELECT RAISE(ABORT,'immutable service debit'); END;
+CREATE TRIGGER IF NOT EXISTS wallet_service_entries_no_replace BEFORE INSERT ON reseller_wallet_entries
+WHEN EXISTS(SELECT 1 FROM reseller_wallet_entries e WHERE e.id=NEW.id AND e.ref GLOB 'service-cycle:*')
+ OR (NEW.ref GLOB 'service-cycle:*' AND EXISTS(SELECT 1 FROM reseller_wallet_entries e WHERE e.ref=NEW.ref AND e.ref GLOB 'service-cycle:*'))
+BEGIN SELECT RAISE(ABORT,'immutable service debit'); END;

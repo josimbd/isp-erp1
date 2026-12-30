@@ -115,7 +115,7 @@ def service_fixture(path):
     INSERT INTO erp_mikrotik_routers VALUES(11,1,1,1),(22,2,2,1);
     INSERT INTO package_tariff_rates VALUES(1,'global',500,1000,0),(1,'pop:1',300,1001,0),(2,'global',600,1200,0),(1,'branch:1',400,1000,0);
     """)
-    for file in ['2026-11-30-reseller-wallets.sql','2026-12-01-wallet-credit-returns.sql','2026-12-29-wallet-service-debits-review.sql']:
+    for file in ['2026-11-30-reseller-wallets.sql','2026-12-01-wallet-credit-returns.sql','2026-12-03-clawback-reversals.sql','2026-12-03-wallet-unused-returns.sql','2026-12-29-wallet-service-debits-review.sql']:
         connection.executescript(Path('migrations',file).read_text())
     connection.executescript("""
     INSERT INTO reseller_wallet_installation VALUES(1,'tenant-a');
@@ -144,6 +144,30 @@ with TemporaryDirectory() as temp:
     svc=service_fixture(path)
     service_activate(svc,1)
     assert balance(svc)==1000, 'OFF must not post'
+    # OFF does not expand the existing ledger mutation semantics. Synthetic
+    # throwaway ordinary rows only; never a production data-cleanup operation.
+    svc.execute("SAVEPOINT legacy_compatibility")
+    svc.execute("UPDATE reseller_wallets SET rate_bps=1000 WHERE id=1")
+    svc.execute("INSERT INTO payment_settlements VALUES(77,1,1,'auto_settled','auto','today','verified','fixture-77','BDT',10.00)")
+    svc.execute("INSERT OR IGNORE INTO payment_settlements VALUES(77,1,1,'auto_settled','auto','today','verified','fixture-77','BDT',10.00)")
+    assert svc.execute("SELECT delta_minor,tenant_minor FROM reseller_wallet_entries WHERE ref='settlement:77'").fetchall()==[(100,900)]
+    svc.execute("INSERT INTO reseller_wallet_entries(wallet_id,ref,kind,delta_minor) VALUES(1,'operator:compat','funding',7)")
+    svc.execute("INSERT OR IGNORE INTO reseller_wallet_entries(wallet_id,ref,kind,delta_minor) VALUES(1,'operator:compat','funding',99)")
+    assert svc.execute("SELECT delta_minor FROM reseller_wallet_entries WHERE ref='operator:compat'").fetchone()==(7,)
+    svc.execute("UPDATE reseller_wallet_entries SET delta_minor=8 WHERE ref='operator:compat'")
+    reject(svc,"UPDATE reseller_wallet_entries SET ref='service-cycle:99:1:2099-01-01' WHERE ref='operator:compat'")
+    svc.execute("INSERT OR REPLACE INTO reseller_wallet_entries(wallet_id,ref,kind,delta_minor) VALUES(1,'operator:compat','funding',9)")
+    assert svc.execute("SELECT delta_minor FROM reseller_wallet_entries WHERE ref='operator:compat'").fetchone()==(9,)
+    svc.execute("DELETE FROM reseller_wallet_entries WHERE ref='operator:compat'")
+    assert svc.execute("SELECT count(*) FROM reseller_wallet_entries WHERE ref='operator:compat'").fetchone()==(0,)
+    for protected in ('clawback:fixture','clawback-reversal:fixture','unused-return:fixture'):
+        svc.execute("INSERT INTO reseller_wallet_entries(wallet_id,ref,kind,delta_minor) VALUES(1,?,'funding',1)",(protected,))
+        reject(svc,"UPDATE reseller_wallet_entries SET delta_minor=2 WHERE ref=?",(protected,))
+        reject(svc,"DELETE FROM reseller_wallet_entries WHERE ref=?",(protected,))
+    svc.execute("ROLLBACK TO legacy_compatibility")
+    svc.execute("RELEASE legacy_compatibility")
+    assert balance(svc)==1000
+
     reject(svc,"INSERT INTO wallet_service_debit_policy(wallet_id,tenant_id,enabled,revision,updated_by) VALUES(1,'wrong-tenant',1,1,10)")
     svc.execute("INSERT INTO staff VALUES(12,1,'staff')")
     reject(svc,"INSERT INTO wallet_service_debit_policy(wallet_id,tenant_id,enabled,revision,updated_by) VALUES(1,'tenant-a',1,1,12)")
@@ -253,7 +277,40 @@ with TemporaryDirectory() as temp:
     assert svc.execute("SELECT charged_minor FROM wallet_service_debit_evidence WHERE customer_id=101").fetchone()==(501,)
     assert svc.execute("SELECT buy_mode,buy_value,sell_minor,charged_minor FROM wallet_service_debit_evidence WHERE customer_id=102").fetchone()==('fixed',250,1001,250)
     reject(svc,"UPDATE wallet_service_debit_evidence SET charged_minor=1")
-    reject(svc,"DELETE FROM reseller_wallet_entries WHERE ref='operator:opening'")
+    reject(svc,"DELETE FROM wallet_service_debit_evidence WHERE customer_id=101")
+    # SQLite's REPLACE may skip DELETE triggers when recursive triggers are OFF.
+    # Test both modes, same key, explicit ID/rowid collision and second wallet.
+    entry=svc.execute("SELECT e.id,e.wallet_id,e.ref FROM reseller_wallet_entries e JOIN wallet_service_debit_evidence v ON v.wallet_id=e.wallet_id AND v.ref=e.ref WHERE v.customer_id=101").fetchone()
+    original_entries=svc.execute("SELECT * FROM reseller_wallet_entries ORDER BY id").fetchall()
+    original_evidence=svc.execute("SELECT rowid,* FROM wallet_service_debit_evidence ORDER BY rowid").fetchall()
+    def immutable_reject(sql,values=()):
+        try: svc.execute(sql,values)
+        except sqlite3.IntegrityError as error:
+            assert 'immutable service debit' in str(error),str(error)
+        else: raise AssertionError(sql)
+
+    for recursive in (0,1):
+        svc.execute(f"PRAGMA recursive_triggers={recursive}")
+        assert svc.execute("PRAGMA recursive_triggers").fetchone()==(recursive,)
+        immutable_reject("INSERT OR REPLACE INTO reseller_wallet_entries(wallet_id,ref,kind,delta_minor) VALUES(?,?,'charge',-1)",entry[1:])
+        immutable_reject("INSERT OR REPLACE INTO reseller_wallet_entries(id,wallet_id,ref,kind,delta_minor) VALUES(?,?,'operator:collision','funding',1)",entry[:2])
+        immutable_reject("INSERT OR REPLACE INTO reseller_wallet_entries(wallet_id,ref,kind,delta_minor) VALUES(3,?,'charge',-1)",(entry[2],))
+        immutable_reject("INSERT OR REPLACE INTO wallet_service_debit_evidence(wallet_id,ref,tenant_id,customer_id,package_id,expires_on,buy_mode,buy_value,sell_minor,charged_minor) SELECT wallet_id,ref,tenant_id,customer_id,package_id,expires_on,buy_mode,buy_value,sell_minor,1 FROM wallet_service_debit_evidence WHERE customer_id=101")
+        # A fresh composite key with a valid parent isolates rowid-only REPLACE.
+        svc.execute("SAVEPOINT evidence_rowid_collision")
+        svc.execute("INSERT INTO reseller_wallet_entries(wallet_id,ref,kind,delta_minor) VALUES(1,'service-cycle:999:1:2099-01-01','charge',-1)")
+        immutable_reject("INSERT OR REPLACE INTO wallet_service_debit_evidence(rowid,wallet_id,ref,tenant_id,customer_id,package_id,expires_on,buy_mode,buy_value,sell_minor,charged_minor) SELECT rowid,1,'service-cycle:999:1:2099-01-01',tenant_id,999,1,'2099-01-01','fixed',1,200,1 FROM wallet_service_debit_evidence WHERE customer_id=101")
+        svc.execute("ROLLBACK TO evidence_rowid_collision")
+        svc.execute("RELEASE evidence_rowid_collision")
+        assert svc.execute("SELECT * FROM reseller_wallet_entries ORDER BY id").fetchall()==original_entries
+        assert svc.execute("SELECT rowid,* FROM wallet_service_debit_evidence ORDER BY rowid").fetchall()==original_evidence
+    # Native repeated entitlement uses its NOT EXISTS fence, rather than a
+    # conflicting direct insert; legacy INSERT OR IGNORE retry above remains valid.
+    svc.execute("UPDATE customers SET status='inactive' WHERE id=101")
+    svc.execute("UPDATE customers SET status='active' WHERE id=101")
+    assert svc.execute("SELECT * FROM reseller_wallet_entries ORDER BY id").fetchall()==original_entries
+    assert svc.execute("SELECT rowid,* FROM wallet_service_debit_evidence ORDER BY rowid").fetchall()==original_evidence
+
     # A transferred customer cannot charge another wallet for the same entitlement.
     svc.execute("INSERT INTO wallet_service_debit_policy(wallet_id,tenant_id,enabled,updated_by) VALUES(3,'tenant-a',1,10)")
     svc.execute("INSERT INTO expired_portal_reseller_customers VALUES('tenant-a',101,5)")
@@ -272,4 +329,36 @@ with TemporaryDirectory() as temp:
     service_activate(svc,104)
     assert balance(svc)==249
     svc.close()
-print("PASS fixed/percent integer paisa rounding, price snapshots, immutable ledger, direct-scope denial, cross-wallet replay and OFF")
+print("PASS fixed/percent integer paisa rounding, price snapshots, scoped service-cycle/evidence immutability including REPLACE (both trigger modes), legacy retry/mutation compatibility, direct-scope denial, cross-wallet replay and OFF")
+
+# Exact-owner precedence and fallback must work on Python 3.13 / SQLite 3.46
+# as well as newer SQLite. A decoy reseller and unrelated POP cannot win.
+with TemporaryDirectory() as temp:
+    svc=service_fixture(Path(temp,'scope-precedence.db'))
+    svc.execute("INSERT INTO bw_resellers VALUES(6,'active')")
+    svc.execute("INSERT INTO reseller_wallets(id,tenant_id,scope,mode,rate_bps,credit_limit_minor,enabled) VALUES(4,'tenant-a','reseller:6','prepaid',0,0,1)")
+    svc.execute("INSERT INTO reseller_wallet_entries(wallet_id,ref,kind,delta_minor) VALUES(4,'operator:opening','funding',1000)")
+    for wallet in (1,3,4):
+        svc.execute("INSERT INTO wallet_service_debit_policy(wallet_id,tenant_id,enabled,updated_by) VALUES(?,'tenant-a',1,10)",(wallet,))
+    def activate_reseller(customer):
+        service_activate(svc,customer,state='active',billing='pending')
+        svc.execute("INSERT INTO expired_portal_reseller_customers VALUES('tenant-a',?,5)",(customer,))
+        svc.execute("UPDATE customers SET billing_status='active' WHERE id=?",(customer,))
+    def chosen(customer):
+        return svc.execute("SELECT wallet_id,sell_minor,charged_minor FROM wallet_service_debit_evidence WHERE customer_id=?",(customer,)).fetchall()
+    activate_reseller(201)
+    assert chosen(201)==[(3,1001,300)]
+    assert [balance(svc,i) for i in (1,2,3,4)]==[1000,100,200,1000]
+    svc.execute("UPDATE wallet_service_debit_policy SET enabled=0,revision=revision+1 WHERE wallet_id=3")
+    activate_reseller(202)
+    assert chosen(202)==[(1,1001,300)]
+    svc.execute("UPDATE wallet_service_debit_policy SET enabled=1,revision=revision+1 WHERE wallet_id=3")
+    svc.execute("UPDATE reseller_wallets SET enabled=0 WHERE id=3")
+    activate_reseller(203)
+    assert chosen(203)==[(1,1001,300)]
+    svc.execute("UPDATE wallet_service_debit_policy SET enabled=0,revision=revision+1 WHERE wallet_id=1")
+    activate_reseller(204)
+    assert chosen(204)==[]
+    assert [balance(svc,i) for i in (1,2,3,4)]==[400,100,200,1000]
+    svc.close()
+print("PASS exact reseller precedence, disabled policy/wallet POP fallback, unrelated reseller/POP exclusion, OFF and tariff identity on SQLite",sqlite3.sqlite_version)
