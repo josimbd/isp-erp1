@@ -1,0 +1,37 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "stage-jupiterbd-pr30-review",
+  "main": "./preview-entry.ts",
+  "compatibility_date": "2026-10-23",
+  "compatibility_flags": [
+    "nodejs_compat"
+  ],
+  "workers_dev": false,
+  "preview_urls": false,
+  "observability": {
+    "enabled": false
+  },
+  "upload_source_maps": false,
+  "assets": {
+    "directory": "../build/client"
+  },
+  "vars": {
+    "PREVIEW_ORIGIN": "https://stage-jupiterbd-pr30-review.josimbd.workers.dev",
+    "PREVIEW_ACCESS_ISSUER": "https://jupiterbd.cloudflareaccess.com",
+    "PREVIEW_ACCESS_AUDIENCE": "",
+    "PREVIEW_OWNER_EMAIL": "",
+    "PREVIEW_SOURCE_COMMIT": "9e1680d19b8703652a287a4e91b45f8ca82938a3",
+    "PREVIEW_SOURCE_TREE": "0cc0ac392ffbdf23ab5d82aaaeeaa767d3e9eb43",
+    "ERP_INSTALL_ORIGIN": "https://stage-jupiterbd-pr30-review.josimbd.workers.dev",
+    "STAFF_WEBAUTHN_ORIGIN": "https://stage-jupiterbd-pr30-review.josimbd.workers.dev",
+    "STAFF_SESSION_D1_MODE": "authoritative",
+    "PAYMENT_POLICY_MODE": "owner_standalone"
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "stage-jupiterbd-isp-a-db",
+      "database_id": "46e82ca2-1691-435d-97a2-2fd1e1f2c022"
+    }
+  ]
+}
