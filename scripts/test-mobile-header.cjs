@@ -79,8 +79,8 @@ async function run(){
     const origin="http://127.0.0.1:"+server.address().port;
     const launch=()=>chromium.launch({headless:true,executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH||process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE||process.env.BROWSER_BIN||undefined});
     const errors=[];
-    async function createPage(activeBrowser=browser){
-      const target=await activeBrowser.newPage({isMobile:true,hasTouch:true,deviceScaleFactor:2,serviceWorkers:"block"});
+    async function createPage(activeBrowser=browser,mobile=true){
+      const target=await activeBrowser.newPage({isMobile:mobile,hasTouch:mobile,deviceScaleFactor:mobile?2:1,serviceWorkers:"block"});
       target.on("pageerror",err=>errors.push(err.message));
       target.setDefaultTimeout(5000);
       await target.route("**/*",route=>{
@@ -100,6 +100,49 @@ async function run(){
       await target.locator(".j-shell[data-jupiter-brand]").waitFor({timeout:20000});
       await target.waitForFunction(async()=>{await document.fonts.ready;return document.fonts.status==="loaded";},null,{timeout:20000});
       assert.equal(await target.locator('[data-header-shortcut="pending"],[data-header-shortcut="monitoring"],.j-header-shortcuts a[href^="/network/online-clients"]').count(),0);
+    }
+    await check("staff full screen control, theme and role scope",async()=>{
+      const isolated=await launch();
+      try{
+        for(const [width,theme,lang,mobile,denied] of [[1440,"light","en",false,false],[1440,"dark","bn",false,true],[390,"light","bn",true,false],[390,"dark","en",true,true]]){
+          const target=await createPage(isolated,mobile);
+          try{
+            await load(width,"customers&theme="+theme+"&language="+lang+(denied?"&header_badges=denied":""),target);
+            const bar=target.locator(".j-topbar"),account=bar.locator(".j-account-menu");
+            const label=lang==="bn"?"পূর্ণ স্ক্রিন":"Full screen";
+            const exit=lang==="bn"?"পূর্ণ স্ক্রিন থেকে বের হন":"Exit full screen";
+            assert.equal(await target.evaluate(()=>document.fullscreenEnabled),true);
+            await account.locator("summary").waitFor();
+            if(mobile)await account.locator("summary").click();
+            const button=bar.getByRole("button",{name:label,exact:true});
+            await button.waitFor();
+            assert.equal(await button.count(),1);
+            assert.equal(await button.getAttribute("aria-pressed"),"false");
+            assert.equal(await button.evaluate(el=>!!el.closest(".j-account-dropdown")),mobile);
+            assert.ok(await bar.evaluate(el=>el.scrollWidth<=el.clientWidth+1),"Header overflow");
+            if(denied)assert.equal(await bar.locator('a[href="/support"],a[href="/billing/list?payment_status=due"],a[href="/team-access"]').count(),0);
+            await button.click();
+            await target.waitForFunction(()=>document.fullscreenElement===document.documentElement);
+            const exitButton=bar.getByRole("button",{name:exit,exact:true});
+            if(mobile&&!await exitButton.isVisible())await account.locator("summary").click();
+            await exitButton.waitFor();
+            assert.equal(await exitButton.getAttribute("aria-pressed"),"true");
+            await exitButton.click();
+            await target.waitForFunction(()=>!document.fullscreenElement);
+            console.log("Full screen actual API",width,theme,lang,denied?"scoped staff":"admin");
+          }finally{await target.close();}
+        }
+        const unsupported=await createPage(isolated,false);
+        try{
+          await unsupported.addInitScript(()=>Object.defineProperty(document,"fullscreenEnabled",{value:false}));
+          await load(1440,"customers&theme=light",unsupported);
+          await unsupported.locator(".j-account-menu summary").click();
+          assert.equal(await unsupported.locator("[data-menu-key=header-fullscreen]").count(),0);
+        }finally{await unsupported.close();}
+      }finally{await isolated.close();}
+    });
+    if(process.argv.includes("--fullscreen-only")){
+      assert.deepEqual(errors,[]);assert.deepEqual(failures,[]);return;
     }
     // The Bengali badge regression repeatedly timed out late in the shared browser.
     // Give each repeatable fixture state its own page, before the long-lived suite.
