@@ -1,3 +1,4 @@
+import {ModuleErrorBoundary} from "../components/ModuleErrorBoundary";
 import {DashboardMetricIcon} from "../components/DashboardMetricIcon";
 import {useStaffListRefresh} from "../components/use-staff-list-refresh";
 import {currentSales,saleScope} from "../lib/pos-sales.server";
@@ -65,7 +66,7 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
   // Apply authenticated Branch/POP scope before grouping, ordering or limiting.
   // A card's visibility is separate from authorization to its underlying rows.
   const scopeAdmin=await unrestrictedDashboardScope(db,session);
-  const aggregate=await dashboardCounters(env,scopeAdmin,session);
+  const aggregate=await dashboardCounters(env,scopeAdmin,session,context.cloudflare.ctx);
   // Legacy aggregate helpers treat the role as unrestricted; preserve the actor's scope in all shared dashboard reads.
   const scopedSession=scopeAdmin?session:{...session,role:"scoped"};
   const scopeArgs=scopeAdmin?[]:[session.staffId];
@@ -1305,7 +1306,7 @@ export default function DashboardPage() {
         <CardRow className="jbd-attendance-row">
           {canPunchAttendance && <section className="jbd-attendance-strip" aria-labelledby="dashboard-attendance-heading" {...cardLayout.cardProps("attendance")}>
             <h2 id="dashboard-attendance-heading" data-position={sharedLayout.attendanceTitlePosition ?? "left"}><Link to="/modules/hrm-my-attendance" className="jbd-attendance-history" data-erp-style="attendance-history" aria-label={cardTitles.get("attendance")??tr("Attendance / My History")}><DashboardIcon name="approval"/><span className="jbd-attendance-history-label"><strong>{cardTitles.get("attendance")??tr("My Attendance")}</strong>{!cardTitles.get("attendance")&&<small>{tr("My History")}</small>}</span></Link></h2>
-            <StaffAttendancePunch compact/>
+            <ModuleErrorBoundary key={dashboardData.staffId} module="ATTENDANCE" bn={bn}><StaffAttendancePunch compact/></ModuleErrorBoundary>
           </section>}
         </CardRow>
       </DashboardCardRows>
@@ -1438,12 +1439,12 @@ export default function DashboardPage() {
       {showBilling&&available("/billing/list")&&<section className="jbd-panel insight-panel" {...cardLayout.cardProps("history")}>
         <h2>{cardTitles.get("history")??(bn?"মাসিক আদায় ও বকেয়া":"Monthly Collection vs Due")}</h2>
         {billingHistory===null?<p role="status">{tr("Billing history unavailable")}</p>:
-          <CollectionsChart months={chartMonths} peak={chartPeak} bn={bn} tr={tr} money={money} short={shortTaka}/>}
+          <ModuleErrorBoundary key={dashboardData.staffId} module="BILLING" bn={bn}><CollectionsChart months={chartMonths} peak={chartPeak} bn={bn} tr={tr} money={money} short={shortTaka}/></ModuleErrorBoundary>}
         {available("/billing/collections")&&<Link className="insight-link" to="/billing/collections">{tr("View details")} →</Link>}
       </section>}
       {showNetwork&&(showOlt||menuAccess.routers&&available("/modules/mikrotik")||available("/network/packet-loss"))&&<section className="jbd-panel insight-panel" {...cardLayout.cardProps("latency")}>
         <h2>{cardTitles.get("latency")??(showOlt&&menuAccess.routers&&available("/modules/mikrotik")?(bn?"লাইভ রাউটার ও OLT টেলিমেট্রি":"Live Router & OLT Telemetry"):tr("Network latency"))}</h2>
-        {devices.length?<DeviceTable rows={devices} bn={bn}/>:<p role="status">{bn?"ডিভাইসের তথ্য পাওয়া যায়নি":"No device readings available"}</p>}
+        {devices.length?<ModuleErrorBoundary key={dashboardData.staffId} module="MIKROTIK_API" bn={bn}><DeviceTable rows={devices} bn={bn}/></ModuleErrorBoundary>:<p role="status">{bn?"ডিভাইসের তথ্য পাওয়া যায়নি":"No device readings available"}</p>}
         {available("/network/packet-loss")&&<details className="metric-latency"><summary>{tr("Network latency")}</summary>
         {latestPings.map(({key,label,sample}) => <div className="jbd-latency-row" key={key}><span>{label}</span><i aria-hidden="true" className="jbd-latency-rule"/>
           <strong>{sample && telemetryIsAvailable && !pingIsStale(sample) && sample.latency_ms!=null && Number(sample.packet_loss)<100 ? pingLatencyLabel(sample.latency_ms) : "—"}</strong></div>)}
@@ -1541,7 +1542,7 @@ export default function DashboardPage() {
       </article>)}
     </CardRow>
     </DashboardCardRows>
-    {dashboardData.centralOverview && <Suspense fallback={null}><Await resolve={dashboardData.centralOverview} errorElement={null}>{overview=>overview?<CentralOverview key={dashboardData.staffId} initial={overview} bn={lang==="bn"} presence={showCustomers?presence:undefined} traffic={showNetwork?trafficSamples:undefined} billed={showBilling?(billingHistory==null?null:Number(billingHistory.find((row:BillingMonth)=>row.month===dhakaCalendarDate(new Date()).slice(0,7))?.billed??0)):undefined}/>:null}</Await></Suspense>}
+    {dashboardData.centralOverview && <ModuleErrorBoundary key={dashboardData.staffId} module="UI_PORTAL" bn={bn}><Suspense fallback={null}><Await resolve={dashboardData.centralOverview} errorElement={null}>{overview=>overview?<CentralOverview key={dashboardData.staffId} initial={overview} bn={lang==="bn"} presence={showCustomers?presence:undefined} traffic={showNetwork?trafficSamples:undefined} billed={showBilling?(billingHistory==null?null:Number(billingHistory.find((row:BillingMonth)=>row.month===dhakaCalendarDate(new Date()).slice(0,7))?.billed??0)):undefined}/>:null}</Await></Suspense></ModuleErrorBoundary>}
     {configuring&&<div id="dashboard-card-settings" className="jbd-card-settings" popover="auto" role="dialog" aria-label="Dashboard card settings">
       <div className="jbd-panel-head"><h2>{tr("Dashboard settings")}</h2><button type="button" popoverTarget="dashboard-card-settings" popoverTargetAction="hide" aria-label="Close dashboard card settings">×</button></div>
     <CardChoices cards={[...dashboardChoices,...extraChoices]} layout={cardLayout} tr={tr} tab={settingsTab} onTab={setSettingsTab} canSetOrder={canSetOrder}/>

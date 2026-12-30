@@ -63,8 +63,13 @@ export async function guardedPoll<T>(db:D1Database,tenant:string,id:number,
   try{
     const {signal}=controller
     parent?.throwIfAborted()
-    result=await Promise.race([read(signal),new Promise<never>((_,reject)=>
-      signal.addEventListener("abort",()=>reject(Error("Device poll timed out")),{once:true}))])
+    // Subscribe before calling the adapter: a synchronous cancellation must not
+    // be lost between starting a transport and installing its deadline.
+    const deadline=new Promise<never>((_,reject)=>{
+      signal.addEventListener("abort",()=>reject(Error("Device poll timed out")),{once:true})
+    })
+    const work=Promise.resolve().then(()=>{signal.throwIfAborted();return read(signal)})
+    result=await Promise.race([deadline,work])
   }catch(error){
     if(!preview&&!parent?.aborted)await recordPoll(db,tenant,"router",id,false,lease)
     throw error
