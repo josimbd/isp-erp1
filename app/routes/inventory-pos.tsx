@@ -200,6 +200,12 @@ export async function action({request,context}:ActionFunctionArgs){
  const gifts=f.getAll("crm_gift").map(Number),policies=f.getAll("crm_warranty").map(String);
  if((gifts.length||policies.some(Boolean))&&!customerId||gifts.some(index=>!Number.isInteger(index)||index<0||index>=lines.length||lines[index].price!==0)||policies.length&&policies.length!==lines.length||policies.some(id=>id&&!/^[a-f0-9-]{36}$/.test(id)))throw new Response("Gift lines require a selected customer and zero price. Review warranty selections.",{status:400});
  const digest=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(JSON.stringify([branch,kind,name,actor.staffId,cart,...(cash?["cash",cash]:[]),...(customerId?[customerId,gifts,policies,paid]:[]),...(vendor?[vendor.id]:[]),...(subscriber?["isp-subscriber",subscriber.id]:[])])))),b=>b.toString(16).padStart(2,"0")).join("");
+ if(kind==="sale"&&(env as typeof env&{JOSLINK_COMMERCIAL_PROVISIONING?:string}).JOSLINK_COMMERCIAL_PROVISIONING==="true"){
+  const previous=await env.DB.prepare("SELECT id,digest FROM inventory_pos_documents WHERE tenant_id=? AND ref=? AND branch_id=? AND actor_id=?").bind(tenant,ref,branch,actor.staffId).first<{id:number;digest:string}>();
+  if(previous?.digest===digest)return redirect("/inventory/pos?invoice="+previous.id);
+  if(previous)return data({error:"Invoice reference already used."},{status:409});
+  const blocked=await import("../lib/joslink-commercial-provisioning.server").then(m=>m.requireJoslinkProvisioning(env,request));if(blocked)throw blocked;
+ }
  const header=env.DB.prepare("INSERT INTO inventory_pos_documents(tenant_id,branch_id,ref,kind,counterparty,actor_id,digest) VALUES(?,?,?,?,?,?,?)").bind(tenant,branch,ref,kind,name,actor.staffId,digest);
  const entries=lines.map((l,i)=>env.DB.prepare("INSERT INTO inventory_pos_lines(document_id,line_no,item_id,item_name,serial,mac,quantity_milli,unit_price_minor,line_minor) VALUES((SELECT id FROM inventory_pos_documents WHERE tenant_id=? AND ref=?),?,?,(SELECT name FROM inventory_items WHERE id=?),?,?,?,?,?)").bind(tenant,ref,i+1,l.item,l.item,l.serial,l.mac,l.qty,l.price,l.total));
  const saleEntries=track?[

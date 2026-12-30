@@ -1,0 +1,115 @@
+import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
+import {DatabaseSync} from "node:sqlite";
+import ts from "typescript";
+import React from "react";
+import jsxRuntime from "react/jsx-runtime";
+import {renderToStaticMarkup} from "react-dom/server";
+const load=(file,imports={})=>{const mod={exports:{}};new Function("exports","module","require",ts.transpileModule(readFileSync(file,"utf8"),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX}}).outputText)(mod.exports,mod,name=>{if(!Object.hasOwn(imports,name))throw Error("Unexpected import "+name);return imports[name]});return mod.exports;};
+const auth=load("app/lib/auth.server.ts"),policy=load("app/lib/payment-tenant-policy.server.ts");
+const license=load("app/lib/commercial-license-config.server.ts",{"../config/license-authority.json":{default:{authority:"https://erp.owner.invalid",website:"https://owner.invalid"}}});
+const identity=load("app/lib/installation-identity.server.ts",{"./payment-tenant-policy.server":policy});
+const master=load("app/lib/master-settings-access.server.ts",{"./payment-tenant-policy.server":policy,"./enterprise-controls.server":{centralControls:async()=>null},"./master-settings-groups":load("app/lib/master-settings-groups.ts")});
+const vault=load("app/lib/payment-merchant-vault.server.ts");
+let merchantSession=null;
+const merchantAuth={...auth,getStaffSession:async()=>merchantSession};
+const paymentScope=load("app/lib/payment-settings-access.server.ts",{"./auth.server":merchantAuth,"./payment-tenant-policy.server":policy});
+const bridge=load("app/lib/joslink-commercial-provisioning.server.ts",{"./auth.server":merchantAuth,"./commercial-license-config.server":license,"./installation-identity.server":identity,"./master-settings-access.server":master,"./payment-merchant-vault.server":vault,"./payment-settings-access.server":paymentScope,"./payment-tenant-policy.server":policy});
+const db=new DatabaseSync(":memory:");
+db.exec("CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT,updated_at TEXT);CREATE TABLE tenant_installation_state(tenant_id TEXT);INSERT INTO tenant_installation_state VALUES('tenant-fixture');CREATE TABLE enterprise_staff_scopes(staff_id INTEGER);CREATE TABLE staff_branch_scopes(staff_id INTEGER);CREATE TABLE staff_direct_pop_scopes(staff_id INTEGER);");
+const D1={prepare(sql,args=[]){return {bind(...v){return D1.prepare(sql,v)},async first(){return db.prepare(sql).get(...args)??null},async all(){return {results:db.prepare(sql).all(...args)}},async run(){return {meta:{changes:Number(db.prepare(sql).run(...args).changes)}}}}}};
+const key=Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64url"),rotated=Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64url");
+const env={DB:D1,CACHE:{},PAYMENT_POLICY_MODE:"central_managed",PAYMENT_POLICY_TENANT_ID:"tenant-fixture",PAYMENT_POLICY_DB:{},JOSLINK_COMMERCIAL_PROVISIONING:"true",ERP_INSTALL_ORIGIN:"https://buyer.invalid",JOSLINK_INSTALLATION_ID:"installation-fixture",JOSLINK_API_ORIGIN:"https://license.fixture.invalid",LICENSE_SERVER_URL:"https://license.fixture.invalid",LICENSE_KEY:key,JOSLINK_LICENSE_STORAGE_KEY:Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("hex")};
+const actor={role:"admin",staffId:1,email:"staff@example.invalid",name:"Fixture",permissions:[]};
+const nonAdmin={...actor,role:"manager"};
+const req=(body,origin=env.ERP_INSTALL_ORIGIN)=>new Request(origin+"/api/joslink-license",{method:body?"POST":"GET",headers:body?{"Content-Type":"application/json",Origin:origin}:{},...(body?{body:JSON.stringify(body)}:{})});
+let mode="active",calls=[],nonces=new Set;
+const opaque=Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64url");
+const p={bkash_number:"",nagad_number:"",gateway_url:"https://payment.example.invalid/",hello_email:"hello@example.invalid",support_email:"support@example.invalid",support_phone:""};
+const realFetch=globalThis.fetch;
+globalThis.fetch=async(url,init)=>{
+ calls.push({url,body:JSON.parse(init.body)});const b=calls.at(-1).body;
+ assert.match(url,/^https:\/\/license\.fixture\.invalid\/api\/v1\/(verify|submit-payment)$/);
+ assert.equal(init.redirect,"error");assert.equal(init.credentials,"omit");assert.equal(b.domain_or_ip,"buyer.invalid");assert.equal(b.installation_id,"installation-fixture");assert.equal(b.tenant_id,"tenant-fixture");
+ if(url.endsWith("/submit-payment")){
+  assert.equal(b.submission_token,opaque);assert.equal(b.method,"gateway");assert.equal(b.contact,"fixture@example.invalid");assert.equal(b.trx_id,"FIXTURE-RECEIPT");
+  return Response.json({status:"pending",request_id:"synthetic-receipt"},{status:201});
+ }
+ assert.ok(Math.abs(Date.now()-b.issued_at)<30000);assert.equal(Buffer.from(b.nonce,"base64url").length,32);assert.ok(!nonces.has(b.nonce));nonces.add(b.nonce);
+ const scope={domain_or_ip:b.domain_or_ip,installation_id:b.installation_id,tenant_id:mode==="tenant-mismatch"?"another":b.tenant_id,nonce:mode==="nonce-mismatch"?"different":b.nonce};
+ if(mode==="network")throw Error("synthetic unavailable");
+ if(mode==="unknown")return Response.json({active:false},{status:403});
+ if(mode==="pending")return Response.json({...scope,active:false,payment:p,submission_token:opaque},{status:402});
+ return Response.json({...scope,active:true,expires_at:mode==="expired"?Date.now()-1:mode==="overlong"?Date.now()+90000000:mode==="long"?b.issued_at+86400000:Date.now()+60000,license_expires_at:Date.now()+86400000,token:opaque});
+};
+try{
+ assert.equal(await bridge.requireJoslinkProvisioning({...env,JOSLINK_COMMERCIAL_PROVISIONING:undefined},req(null)),null);
+ assert.equal(calls.length,0);
+ for(const hostname of ["owner.invalid","erp.owner.invalid","commercial.invalid","isp.commercial.invalid"]){
+  const firstParty={...env,JOSLINK_FIRST_PARTY_INSTALLATION:"true",JOSLINK_FIRST_PARTY_DOMAINS:"owner.invalid,commercial.invalid",ERP_INSTALL_ORIGIN:"https://"+hostname};
+  assert.equal(await bridge.requireJoslinkProvisioning(firstParty,req(null,firstParty.ERP_INSTALL_ORIGIN)),null);
+  assert.equal((await bridge.joslinkLicenseAction(firstParty,req(null,firstParty.ERP_INSTALL_ORIGIN),actor)).status,404);
+ }
+ const spoof={...env,JOSLINK_FIRST_PARTY_INSTALLATION:"true",JOSLINK_FIRST_PARTY_DOMAINS:"owner.invalid,commercial.invalid",ERP_INSTALL_ORIGIN:"https://evilowner.invalid"};
+ assert.equal((await bridge.requireJoslinkProvisioning(spoof,req(null,spoof.ERP_INSTALL_ORIGIN))).status,503);
+ assert.equal((await bridge.requireJoslinkProvisioning(env,req(null,"https://erp.owner.invalid"))).status,503);
+ assert.equal(calls.length,0);
+ assert.equal(await bridge.requireJoslinkProvisioning(env,req(null)),null);
+ for(const problem of ["expired","overlong","tenant-mismatch","nonce-mismatch","network"]){mode=problem;assert.equal((await bridge.requireJoslinkProvisioning(env,req(null))).status,503);}
+ mode="long";assert.equal(await bridge.requireJoslinkProvisioning(env,req(null)),null);
+ mode="unknown";assert.equal((await bridge.requireJoslinkProvisioning(env,req(null))).status,402);
+ mode="pending";const before=calls.length;
+ assert.equal((await bridge.joslinkLicenseAction(env,req(null),nonAdmin)).status,404);
+ db.prepare("INSERT INTO staff_branch_scopes VALUES(?)").run(actor.staffId);
+ assert.equal((await bridge.joslinkLicenseAction(env,req(null),actor)).status,404);db.exec("DELETE FROM staff_branch_scopes");
+ assert.equal(calls.length,before);
+ let session=actor;
+ const resource=load("app/routes/api.joslink-license.ts",{"../lib/auth.server":{...auth,getStaffSession:async()=>session},"../lib/joslink-commercial-provisioning.server":bridge});
+ const callRoute=(request)=>resource[request.method==="GET"?"loader":"action"]({context:{cloudflare:{env}},request});
+ session=null;assert.equal((await callRoute(req(null))).status,401);session=nonAdmin;assert.equal((await callRoute(req(null))).status,404);session=actor;
+ const resourceStatus=await callRoute(req(null));assert.equal(resourceStatus.status,200);assert.equal((await resourceStatus.json()).payment.gateway_url,p.gateway_url);
+ const status=await bridge.joslinkLicenseAction(env,req(null),actor),statusText=await status.text();
+ assert.equal(JSON.parse(statusText).payment.gateway_url,p.gateway_url);assert.ok(!statusText.includes(opaque)&&!statusText.includes(key));
+ const activated=await bridge.joslinkLicenseAction(env,req({operation:"activate",license_key:key}),actor);
+ assert.equal((await activated.json()).active,false);
+ const saved=db.prepare("SELECT value FROM settings").get().value;assert.ok(!saved.includes(key));
+ const receipt=await bridge.joslinkLicenseAction(env,req({operation:"submit",method:"gateway",trx_id:"fixture-receipt",contact:"fixture@example.invalid"}),actor);
+ assert.deepEqual(await receipt.json(),{ok:true,status:"pending"});
+ assert.equal((await bridge.requireJoslinkProvisioning(env,req(null))).status,402);
+ mode="active";const changed=await bridge.joslinkLicenseAction(env,req({operation:"activate",license_key:rotated}),actor);assert.equal((await changed.json()).active,true);
+ assert.equal(await bridge.requireJoslinkProvisioning(env,req(null)),null);
+ assert.equal(calls.at(-1).body.license_key,rotated);
+ assert.ok(!db.prepare("SELECT value FROM settings").get().value.includes(rotated));
+ assert.equal((await bridge.joslinkLicenseAction(env,req({operation:"submit",method:"gateway",trx_id:"fixture-receipt",contact:"fixture@example.invalid"}),actor)).status,409);
+ const csrf=new Request(env.ERP_INSTALL_ORIGIN+"/api/joslink-license",{method:"POST",headers:{"Content-Type":"application/json",Origin:"https://evil.invalid"},body:JSON.stringify({operation:"activate",license_key:key})});
+ assert.equal((await bridge.joslinkLicenseAction(env,csrf,actor)).status,403);
+ // Actual explicit manual OLT sync entrypoint, with a synthetic authorized inventory fixture.
+ db.exec("CREATE TABLE network_devices(id INTEGER PRIMARY KEY,status TEXT);INSERT INTO network_devices VALUES(1,'active');CREATE TABLE network_workspace_jobs(id INTEGER PRIMARY KEY,tenant_id TEXT,device_id INTEGER,request_id TEXT,operation TEXT,staff_id INTEGER,status TEXT DEFAULT 'pending',UNIQUE(tenant_id,device_id,request_id));");
+ const mk=load("app/lib/mikrotik-workspace.ts"),vpn=load("app/lib/vpn-node-controls.ts");
+ const defs=load("app/lib/device-workspace.ts",{"./mikrotik-workspace":mk,"./vpn-node-controls":vpn});
+ const jobs=load("app/lib/device-workspace-jobs.server.ts",{"./auth.server":auth,"./device-workspace.server":{deviceInventory:async()=>({devices:[{id:1,family:"olt",canEdit:true,direction:"pull",modes:[{enabled:true}],collection:{discovery:true}}]})},"./device-workspace":defs,"./mikrotik-workspace.server":{unavailable:(status,message)=>{throw new Response(message,{status})}},"./joslink-commercial-provisioning.server":bridge});
+ const actorScope={actor,tenant:"tenant-fixture",access:{head:true},disabled:[]},requestId=crypto.randomUUID(),sync={id:1,family:"olt",op:"sync",requestId};
+ mode="pending";await assert.rejects(jobs.deviceOperation(env,actorScope,sync,req({operation:"sync"})),e=>e.status===402);assert.equal(db.prepare("SELECT count(*) n FROM network_workspace_jobs").get().n,0);
+ mode="active";assert.match((await jobs.deviceOperation(env,actorScope,sync,req({operation:"sync"}))).message,/Task 1/);
+ mode="pending";const callsBeforeReplay=calls.length;assert.match((await jobs.deviceOperation(env,actorScope,sync,req({operation:"sync"}))).message,/Task 1/);assert.equal(calls.length,callsBeforeReplay);
+ await assert.rejects(jobs.deviceOperation(env,actorScope,{...sync,requestId:crypto.randomUUID()},req({operation:"sync"})),e=>e.status===402);assert.equal(db.prepare("SELECT count(*) n FROM network_workspace_jobs").get().n,1);
+ // Actual nonfrozen payment profile route, delegate stays a no-side-effect fixture.
+ let merchantDelegates=0;
+ const vendorRoute=load("app/routes/api.payments.provider-profile.ts",{"../lib/nagad-sandbox.server":{},"./settings-payments":{action:async()=>{merchantDelegates++;return Response.json({ok:true})}},"../lib/auth.server":auth,"../lib/joslink-commercial-provisioning.server":bridge});
+ const merchantEnv={...env,PAYMENT_POLICY_DB:{prepare(){return {bind(){return this},async all(){return {results:[{grant_key:"gateway.sslcommerz"},{grant_key:"feature.configure_credentials"}]}}}}}};
+ const merchant=(global_id="")=>vendorRoute.action({request:new Request(env.ERP_INSTALL_ORIGIN+"/api/payments/provider-profile/profile-save",{method:"POST",headers:{"Content-Type":"application/json",Origin:env.ERP_INSTALL_ORIGIN},body:JSON.stringify({provider:"sslcommerz",environment:"sandbox",global_id})}),context:{cloudflare:{env:merchantEnv}},params:{op:"profile-save"}});
+ merchantSession=null;assert.equal((await merchant()).status,401);merchantSession={...actor,role:"super_admin",permissions:["*"]};
+ mode="pending";assert.equal((await merchant()).status,402);assert.equal(merchantDelegates,0);
+ const merchantCalls=calls.length;assert.equal((await merchant("existing-fixture")).status,200);assert.equal(calls.length,merchantCalls);
+ mode="active";assert.equal((await merchant()).status,200);assert.equal(merchantDelegates,2);
+ const client=load("app/lib/joslink-license-client.ts");
+ assert.equal(client.isJoslinkActivation({activation_path:"/joslink-license/activate"}),true);assert.equal(client.isJoslinkActivation({activation_path:"https://other.invalid"}),false);
+ const modal=load("app/components/JoslinkLicenseModal.tsx",{"react":React,"react/jsx-runtime":jsxRuntime,"react-router":{useFetchers:()=>[]},"../lib/use-ui-language":{useUiLanguage:()=>({language:"en"})},"../lib/joslink-license-client":client});
+ const html=renderToStaticMarkup(React.createElement(modal.JoslinkLicenseModal,{initial:{ok:true,active:false,payment:p}}));
+ assert.match(html,/Payment proof/);assert.match(html,/payment.example.invalid/);assert.ok(!html.includes(opaque)&&!html.includes(key));
+ const hidden=renderToStaticMarkup(React.createElement(modal.JoslinkLicenseModal,{initial:{ok:false}}));assert.doesNotMatch(hidden,/Transaction ID|License key/);
+ console.log("PASS actual API resource auth + manual OLT sync gate and replay + SSR dynamic activation modal, hidden for unauthorized");
+ db.exec("UPDATE tenant_installation_state SET tenant_id='other'");
+ assert.equal((await bridge.requireJoslinkProvisioning(env,req(null))).status,503);
+ console.log("PASS OFF and exact canonical first-party apex/subdomain, spoof/mismatch denial, scoped direct HTTPS verification with fresh nonce, expiry/outage, admin/branch scope, encrypted activation, pending-only receipt, no buyer HMAC secret or network.");
+}finally{globalThis.fetch=realFetch;db.close();}

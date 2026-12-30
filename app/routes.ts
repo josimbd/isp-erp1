@@ -64,6 +64,8 @@ export default [
   route("settings", "routes/settings.master.tsx"),
   route("system-hub", "routes/system-hub.tsx"),
   route("api/system-hub", "routes/api.system-hub.ts"),
+  route("api/joslink-license","routes/api.joslink-license.ts"),
+  route("joslink-license/activate","routes/joslink-license-activate.tsx"),
   route("api/system-hub/commercial-lifecycle", "routes/api.system-hub.commercial-lifecycle.ts"),
   route("settings/security-audit-monitor", "routes/settings.security-audit-monitor.tsx"),
   route("api/security-audit-monitor", "routes/api.security-audit-monitor.ts"),

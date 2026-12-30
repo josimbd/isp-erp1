@@ -38,6 +38,7 @@ function harness(kind,initialProps,handler,{clipboard=async()=>{},formData=FormD
   if(id.endsWith("/GlobalLoadingProvider"))return {useBeginUiAction:()=>()=>()=>{}};
   if(id==="react-router")return {Link:child("Link")};
   if(id==="./ReferenceDesign")return {MetricTile:child("MetricTile"),ReferenceIcon:child("ReferenceIcon")};
+  if(id==="../lib/joslink-license-client")return require(path.join(root,"app/lib/joslink-license-client.ts"));
   if(id==="../lib/use-ui-language")return {useUiLanguage:()=>({t:value=>value})};
   if(id==="../lib/mikrotik-tunnel")return require(path.join(root,"app/lib/mikrotik-tunnel.ts"));
   if(id==="../lib/mikrotik-workspace")return policyModule;if(id==="../lib/mikrotik-ip-binding")return bindingModule;

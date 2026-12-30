@@ -1,3 +1,4 @@
+import {joslinkLicenseAPI,joslinkLicenseAdmin} from "./joslink-license-control.mjs";
 import {enterpriseMatrix} from "./enterprise-matrix.mjs";
 import {ispLicensing} from "./isp-licenses.mjs";
 import {cacheLicensing} from "./cache-licenses.mjs";
@@ -462,6 +463,7 @@ import {industryPresets} from './industry-presets.mjs';
 
 export default {
  async fetch(request,env,ctx){
+  const licenseAPI=await joslinkLicenseAPI(request,env);if(licenseAPI)return licenseAPI;
    const origin=controlOrigin(env.MASTER_ORIGIN),clientOrigin=controlOrigin(env.SAAS_CLIENT_ORIGIN),configuredDemo=controlOrigin(env.SAAS_DEMO_ORIGIN);
    const demoOrigin=configuredDemo&&configuredDemo!==origin&&configuredDemo!==clientOrigin?configuredDemo:null;
    if(demoOrigin&&new URL(request.url).origin===demoOrigin)return publicDemo(request,env,reply);
@@ -473,6 +475,7 @@ export default {
   const db=env.CONTROL_DB;
   if(!db||typeof db.prepare!=="function")return reply("Registry unavailable",503);
   const url=new URL(request.url);
+  const licenseAdmin=await joslinkLicenseAdmin(request,env,actor,origin);if(licenseAdmin)return licenseAdmin;
    if(url.pathname==="/tenants/demo-links"){
     try{return await manageDemoLinks(request,env,actor,origin,demoOrigin,reply,readBoundedForm)}catch{return reply("Demo settings unavailable or changed",409)}
    }
@@ -495,7 +498,7 @@ export default {
   if(request.method==="GET"&&(url.pathname==="/"||url.pathname==="/api/tenants")){
    const after=url.searchParams.get("after")||"";
    if(url.searchParams.getAll("after").length>1||(after&&!SLUG.test(after)))return reply("Invalid page cursor",400);
-   try{const result=await listTenants(db,after);if(url.pathname==="/api/tenants")return json(result);let cacheLicenseReady=false;try{cacheLicenseReady=!!await db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='saas_cache_licenses'").first()}catch{}return reply(page(result,!!env.SAAS_LICENSE_ED25519_PKCS8,cacheLicenseReady),200,{"Content-Type":"text/html; charset=utf-8"})}catch{return reply("Registry unavailable",503)}
+   try{const result=await listTenants(db,after);if(url.pathname==="/api/tenants")return json(result);let cacheLicenseReady=false;try{cacheLicenseReady=!!await db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='saas_cache_licenses'").first()}catch{}return reply(page(result,!!env.SAAS_LICENSE_ED25519_PKCS8,cacheLicenseReady).replace("</header>",env.JOSLINK_LICENSE_MODE==="isolated-license-v1"?' · <a href="/saas/joslink-license-payment">JOSLink license &amp; payments</a></header>':"</header>"),200,{"Content-Type":"text/html; charset=utf-8"})}catch{return reply("Registry unavailable",503)}
   }
   if(url.pathname==="/tenants"&&request.method==="POST"){
    if(request.headers.get("Origin")!==origin)return reply("Forbidden",403);

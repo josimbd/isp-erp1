@@ -22,7 +22,7 @@ function vaultValue(version:string,raw:unknown){
  !["SHA","SHA-256","SHA-512","MD5"].includes(String(v.authProtocol))||!["AES","AES-256","DES"].includes(String(v.privProtocol)))return fail("Enter valid SNMPv3 authPriv credentials.");
  return {user:v.user,auth:v.auth,priv:v.priv,authProtocol:v.authProtocol,privProtocol:v.privProtocol};
 }
-export async function mutate(env:OltEnv,s:Scope,id:string|undefined,op:string,b:Json){
+export async function mutate(env:OltEnv,s:Scope,id:string|undefined,op:string,b:Json,licenseRequest?:Request){
  // Permanent network policy: SNMP must never issue device write commands.
  if(op==="snmp-write")return unavailable(403,"SNMP is read-only.");
  const db=env.DB;
@@ -40,6 +40,7 @@ export async function mutate(env:OltEnv,s:Scope,id:string|undefined,op:string,b:
  const branch=nullable(b.branch_id,1,Number.MAX_SAFE_INTEGER,true),pop=nullable(b.pop_id,1,Number.MAX_SAFE_INTEGER,true);
  if(inherited&&(branch!==inherited.branch_id||pop!==inherited.pop_id||cat!==inherited.device_category))return fail("Location and category follow the inventory record.");
  if(!await writable(db,s,cat,old||inherited?"edit":"add",branch,pop))return unavailable(403,"Location access denied.");
+ if(!old&&!inherited){const commercialBlock=(env as typeof env&{JOSLINK_COMMERCIAL_PROVISIONING?:string}).JOSLINK_COMMERCIAL_PROVISIONING==="true"?await import("./joslink-commercial-provisioning.server").then(m=>m.requireJoslinkProvisioning(env,licenseRequest)):null;if(commercialBlock)throw commercialBlock;}
  if(branch&&!await db.prepare("SELECT 1 FROM branches b JOIN reseller_wallet_installation i ON i.singleton=1 AND i.tenant_id=? WHERE b.id=? AND b.status='active'").bind(s.tenant,branch).first()||
  pop&&!await db.prepare("SELECT 1 FROM pops p JOIN reseller_wallet_installation i ON i.singleton=1 AND i.tenant_id=? WHERE p.id=? AND p.branch_id IS ? AND p.status='active'").bind(s.tenant,pop,branch).first())return fail("Choose an active Branch/POP.");
  if(await db.prepare("SELECT 1 FROM erp_mikrotik_routers r JOIN reseller_wallet_installation i ON i.singleton=1 AND i.tenant_id=? WHERE lower(r.host)=? OR lower(r.name)=lower(?)").bind(s.tenant,host,name).first())return unavailable(409,"This router is managed in MikroTik Servers.");
