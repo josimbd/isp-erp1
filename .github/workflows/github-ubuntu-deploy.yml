@@ -1,9 +1,15 @@
+# HOLD in the new hosted-QA repository: this legacy job needs separate owner-controlled qualification or publication.
 # Cost control: owner-managed runners only; no hosted fallback (AI_RULES.md).
 name: Manual Emergency Backup Release (self-hosted Ubuntu)
 
 on:
   workflow_dispatch:
     inputs:
+      stable_checkpoint_tag:
+        description: Required for deploy or any schema apply; prior verified live tag
+        type: string
+        default: ''
+        required: false
       release_schema:
         description: 'Check or apply the selected additive ERP schema release'
         required: false
@@ -17,18 +23,25 @@ permissions:
 
 concurrency:
   # Serialize manual production deploys; do not cancel in-progress deploys.
-  group: isp-erp-github-ubuntu-fallback
+  group: isp-erp-production
   cancel-in-progress: false
 
 jobs:
   release-schema:
-    if: github.event_name == 'workflow_dispatch' && inputs.release_schema != 'none' && inputs.release_schema != '' && ((!endsWith(inputs.release_schema, '-mikrotik') && !endsWith(inputs.release_schema, '-ipam') && !endsWith(inputs.release_schema, '-scheduler')) || github.ref == 'refs/heads/main')
+    if: github.repository != 'josimbd/isp-erp1' && (github.event_name == 'workflow_dispatch' && inputs.release_schema != 'none' && inputs.release_schema != '' && ((!endsWith(inputs.release_schema, '-mikrotik') && !endsWith(inputs.release_schema, '-ipam') && !endsWith(inputs.release_schema, '-scheduler')) || github.ref == 'refs/heads/main'))
     runs-on: [self-hosted, Linux, ARM64, oracle-dnsb-log]
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 0
+      - name: Verify prior live release checkpoint
+        if: startsWith(inputs.release_schema, 'apply')
+        env:
+          CHECKPOINT_TAG: ${{ inputs.stable_checkpoint_tag }}
+          ERP_RELEASE_HEALTH_URL: ${{ vars.ERP_RELEASE_HEALTH_URL }}
+        run: python3 .github/scripts/release-checkpoint.py verify --candidate "$GITHUB_SHA" --tag "$CHECKPOINT_TAG"
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -40,7 +53,7 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
   test-oracle:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && (inputs.release_schema == 'none' || inputs.release_schema == '')
+    if: github.repository != 'josimbd/isp-erp1' && (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && (inputs.release_schema == 'none' || inputs.release_schema == ''))
 
     # Run compatibility checks on the approved isolated Ubuntu runner.
     runs-on: [self-hosted, Linux, ARM64, oracle-dnsb-log]
@@ -75,12 +88,20 @@ jobs:
           python3 scripts/test-payment-settlement.py
 
   deploy:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    if: github.repository != 'josimbd/isp-erp1' && (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
     needs: test-oracle
     runs-on: [self-hosted, Linux, ARM64, oracle-dnsb-log]
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Verify prior live release checkpoint
+        env:
+          CHECKPOINT_TAG: ${{ inputs.stable_checkpoint_tag }}
+          ERP_RELEASE_HEALTH_URL: ${{ vars.ERP_RELEASE_HEALTH_URL }}
+        run: python3 .github/scripts/release-checkpoint.py verify --candidate "$GITHUB_SHA" --tag "$CHECKPOINT_TAG"
       - uses: actions/setup-node@v4
         with:
           node-version: '22'

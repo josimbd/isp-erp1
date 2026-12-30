@@ -49,7 +49,7 @@ completion claim: provider approval and router reachability remain external.
 
 ## Qualification
 
-Run the synthetic review tests:
+Run the synthetic review tests using `npm run test:quick-setup`. The local backend test is also registered in canonical auth QA; the browser test is registered in the hosted Browser job separately, without rerunning the backend there:
 - `node scripts/test-quick-setup.mjs` — real local SQLite policy fixtures, native
   adapter mocks, route loaders/actions, default OFF, central lock, tenant scope,
   direct requests, CSRF, stale revision, prerequisites and audit.
@@ -57,7 +57,9 @@ Run the synthetic review tests:
   intercepted synthetic API; 360/1280 layouts, Light/Dark and Bangla/English,
   blank router endpoint fields, password clearing, saved router protection,
   package creation and optional skip. If required, set PLAYWRIGHT_MODULE and
-  BROWSER_BIN to local browser dependencies.
+  BROWSER_BIN to local browser dependencies. All four required viewport originals
+  and their outcome metrics use the existing `artifacts/client-roster` directory
+  and are retained by the existing compact 30-day evidence gate.
 - Existing first-installation and frozen MikroTik boundary suites.
 
 This is intentionally a separate draft PR. Full canonical CI and a real approved

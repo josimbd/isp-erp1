@@ -1479,7 +1479,7 @@ async function handleMikrotikRouters(request:Request,env:Env,session:StaffSessio
  if(op!=="save-test")return Response.json({success:false,error:"Unsupported operation."},{status:400});
  const quickSetup=form.get("quick_setup")==="1";
  if(quickSetup){
-  const allowed=await import("../app/lib/quick-setup.server").then(m=>m.quickSetupAccess(env as AuthEnv,session)).catch(()=>null);
+  const allowed=await import("../app/lib/quick-setup.server").then(m=>m.quickSetupOperation(env as AuthEnv,session,"router")).catch(()=>null);
   if(!allowed)return Response.json({success:false,error:"Setup unavailable"},{status:404});
   if(!String(form.get("port")||"").trim())return Response.json({success:false,error:"Enter the configured router API port."},{status:400});
  }

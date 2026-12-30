@@ -35,7 +35,7 @@ export async function action(args:ActionFunctionArgs){
   if(!snapshot.brandAllowed||!snapshot.brand)throw reject("Branding permission required",403);
   if(String(snapshot.brand.revision)!==form.get("revision"))throw reject("Branding changed. Reload and try again.",409);
   const latest=await published(env.DB,undefined,access.tenant);
-  if(latest.revision!==snapshot.brand.revision||!latest.revision)throw reject("Branding revision unavailable. Reload and try again.",409);
+  if(latest.revision!==snapshot.brand.revision)throw reject("Branding revision unavailable. Reload and try again.",409);
   const branding={...latest.config.branding,companyName:clean(form.get("companyName"),150),helpline:clean(form.get("helpline"),45),address:clean(form.get("address"),500)};
   const file=form.get("logo");
   const config={...latest.config,branding};
@@ -51,7 +51,7 @@ export async function action(args:ActionFunctionArgs){
   // never replace navigation, other fields, theme or another staff draft.
   const headers=new Headers(request.headers);
   headers.set("content-type","application/json");headers.delete("content-length");
-  const update=new Request(request.url,{method:"POST",headers,body:JSON.stringify({op:"publish",base:latest.revision,version:0,requestId:crypto.randomUUID(),config})});
+  const update=new Request(request.url,{method:"POST",headers,body:JSON.stringify({op:"publish",base:latest.revision||null,version:0,requestId:crypto.randomUUID(),config})});
   await persist(env,update);
   return redirect(quickSetupPath+"?step=2",303);
  }

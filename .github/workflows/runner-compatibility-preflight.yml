@@ -1,56 +1,31 @@
-# Cost control: owner-managed runners only; no hosted fallback (AI_RULES.md).
 name: Runner compatibility preflight
-
 on:
   workflow_dispatch:
-    inputs:
-      runner:
-        description: 'Validate the approved Oracle ARM64 runner (legacy choices retained; no deploy)'
-        required: true
-        type: choice
-        default: self-hosted-ubuntu
-        options:
-          - self-hosted-ubuntu
-          - oracle-arm64
-
 permissions:
   contents: read
-
 concurrency:
-  group: runner-preflight-${{ github.ref }}-${{ inputs.runner }}
+  group: runner-preflight-${{ github.ref }}
   cancel-in-progress: true
-
 jobs:
-  choose-runner:
-    runs-on: [self-hosted, Linux, ARM64, oracle-dnsb-log]
-    outputs:
-      labels: ${{ steps.pick.outputs.labels }}
-    steps:
-      - id: pick
-        shell: bash
-        env:
-          RUNNER_CHOICE: ${{ inputs.runner }}
-        run: |
-          case "$RUNNER_CHOICE" in
-            # Both legacy input values target the same approved owner-managed runner.
-            self-hosted-ubuntu|oracle-arm64) echo 'labels=["self-hosted","Linux","ARM64","oracle-dnsb-log"]' >> "$GITHUB_OUTPUT" ;;
-            *) exit 1 ;;
-          esac
-
   preflight:
-    needs: choose-runner
-    runs-on: ${{ fromJSON(needs.choose-runner.outputs.labels) }}
+    if: github.repository == 'josimbd/isp-erp1' && github.event.repository.private == false
+    runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Verify Node and npm
+      - name: Verify hosted x64 runner and runtimes
         run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$RUNNER_ARCH" = X64
+          test "$RUNNER_OS" = Linux
           node --version
           npm --version
-      - name: Install dependencies
-        run: npm install --include=optional
+      - name: Install locked dependencies
+        run: npm ci --include=dev --include=optional --no-audit --no-fund
       - name: Build ERP without production deployment or D1 writes
         run: npm run build

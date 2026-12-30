@@ -91,11 +91,9 @@
   "tests/mikrotik-v6-aggregate-guard.test.ts",
   "tests/mikrotik-v7-telemetry-regression.test.ts",
   "workers/bkash-v2-test001-stage.ts",
-  "workers/lib/backup-d1-encrypted-pages.ts",
   "workers/lib/backup-d1-schema.ts",
   "workers/lib/backup-documents-export.ts",
   "workers/lib/backup-large-documents.ts",
-  "workers/lib/backup-manifest.ts",
   "workers/lib/backup-restore-isolated.ts",
   "workers/lib/backup-schedule.ts"
 ]

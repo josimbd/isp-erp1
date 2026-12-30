@@ -52,7 +52,17 @@ export async function loader({request,context}:LoaderFunctionArgs, requestedKind
  const initialClient=preset&&kind==="sale"&&/^[1-9]\d*$/.test(preset)&&Number.isSafeInteger(Number(preset))
    ?(await posSubscribers(env,actor,{id:Number(preset)}))[0]:null;
  if(preset!==null&&!initialClient)throw inventoryUnavailable();
- const docs=(await env.DB.prepare("SELECT id,kind,ref,counterparty,issued_at,branch_id FROM inventory_pos_documents WHERE tenant_id=? AND branch_id IN (SELECT value FROM json_each(?)) AND (? IS NULL OR kind=?) ORDER BY id DESC LIMIT 50").bind(tenant,ids,kind,kind).all<Document>()).results;
+ const sales=params.get("sales"), saleMonth=params.get("month");
+ const purchases=params.get("documents")==="purchase";
+ if(sales&&(!ready||purchases||!["product","service"].includes(sales)||
+    !saleMonth||!/^\d{4}-(0[1-9]|1[0-2])$/.test(saleMonth))) throw inventoryUnavailable();
+ const docKind=kind??(purchases?"purchase":sales?"sale":null);
+ const linesTable=sales==="service"?"pos_service_lines":"inventory_pos_lines";
+ const salesFilter=sales?` AND strftime('%Y-%m',d.issued_at,'+6 hours')=?
+   AND EXISTS (SELECT 1 FROM ${linesTable} l WHERE l.document_id=d.id)`:"";
+ const docs=(await env.DB.prepare(`SELECT id,kind,ref,counterparty,issued_at,branch_id FROM inventory_pos_documents d
+   WHERE tenant_id=? AND branch_id IN (SELECT value FROM json_each(?)) AND (? IS NULL OR kind=?) ${salesFilter}
+   ORDER BY id DESC LIMIT 50`).bind(tenant,ids,docKind,docKind,...(sales?[saleMonth]:[])).all<Document>()).results;
  const doc=Number(new URL(request.url).searchParams.get("invoice"));
  const selected=doc?await env.DB.prepare("SELECT id,kind,ref,counterparty,issued_at,branch_id FROM inventory_pos_documents WHERE tenant_id=? AND id=? AND branch_id IN (SELECT value FROM json_each(?)) AND (? IS NULL OR kind=?)").bind(tenant,doc,ids,kind,kind).first<Document>():null;
  if(doc&&!selected)throw new Response("Invoice unavailable",{status:404});
@@ -87,7 +97,7 @@ export async function loader({request,context}:LoaderFunctionArgs, requestedKind
   const paid=receipts?receipts.reduce((sum,row)=>sum+row.amount,0):selected?.kind==="sale"&&crm
     ?await env.DB.prepare("SELECT paid_minor FROM inv_customer_sales WHERE tenant_id=? AND document_id=?").bind(tenant,selected.id).first<number>("paid_minor")
     :null;
-  return {initialClient,linkedClient,ready,canCollect,receipts,saleOnly:params.get("new")==="sale",docs,selected,lines,branches,recordBranches,items,visualItems,businessName,publicLink,crm,branding,warranties,paid,subscriberLookup:hasPermission(actor,"customers.view"),workspacePolicy:{flags:settings.flags,rules:settings.rules,categories:settings.categories},submitRef:crypto.randomUUID()};
+  return {sales,saleMonth,purchases,initialClient,linkedClient,ready,canCollect,receipts,saleOnly:params.get("new")==="sale",docs,selected,lines,branches,recordBranches,items,visualItems,businessName,publicLink,crm,branding,warranties,paid,subscriberLookup:hasPermission(actor,"customers.view"),workspacePolicy:{flags:settings.flags,rules:settings.rules,categories:settings.categories},submitRef:crypto.randomUUID()};
 }
 function fixed(input:unknown,places:number){
  const raw=String(input??"");if(!new RegExp("^\\d{1,9}(?:\\.\\d{1,"+places+"})?$").test(raw))throw new Response("Invalid quantity or price",{status:400});
@@ -333,5 +343,5 @@ export function InventoryPosView({d,result,mode,workspace,vendors,workspacePolic
    </Form>
    {d.publicLink.active&&result&&"verificationPath" in result&&result.verificationDocument===d.selected.id&&result.verificationPath&&<p><a href={result.verificationPath} rel="noreferrer">Open verification page</a></p>}
  </section>}
- <section><h2>{mode==="purchase"?"Recent Purchase Documents":mode==="sale"?"Recent Sales Documents":"Recent documents"}</h2>{!d.docs.some(v=>!mode||v.kind===mode)&&<p>No documents recorded in your authorized branches.</p>}{d.docs.filter(v=>!mode||v.kind===mode).map(v=><p key={v.id}><Link to={(workspace?workspace+"&invoice=":"?invoice=")+v.id}>#{v.id} · {v.counterparty} · {v.kind} · {v.issued_at}</Link></p>)}</section></Root>
+ <section id="documents"><h2>{d.sales?(d.sales==="service"?"Service Sales Invoice":"Product Sales Invoice")+" · "+d.saleMonth:mode==="purchase"||d.purchases?"Recent Purchase Documents":mode==="sale"?"Recent Sales Documents":"Recent documents"}</h2>{!d.docs.some(v=>!mode||v.kind===mode)&&<p>No documents recorded in your authorized branches.</p>}{d.docs.filter(v=>!mode||v.kind===mode).map(v=><p key={v.id}><Link to={(workspace?workspace+"&invoice=":"?invoice=")+v.id}>#{v.id} · {v.counterparty} · {v.kind} · {v.issued_at}</Link></p>)}</section></Root>
 }

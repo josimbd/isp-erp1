@@ -216,6 +216,10 @@ try{
  for(const dir of ["asc","desc"]){const q="?q=Fixture%20Grid%20Sort&sort=monthly&dir="+dir+"&limit=10&page=";const a=await call(q+"1"),b=await call(q+"2");assert.equal(a.total,values.length);assert.deepEqual([...a.rows,...b.rows].map(c=>c.monthly_bill),[...values].sort((x,y)=>dir==="asc"?x-y:y-x),"Numeric monthly bill order spans pages, with repeated values");}
 }finally{sqlite.exec("ROLLBACK TO ledger_sort_sample; RELEASE ledger_sort_sample")}
 const periodView=await call();
+assert.equal(periodView.limit,50,"Unconfigured Billing defaults to 50 server-paginated records");
+context.tableSettings=async()=>({pageSize:100});
+assert.equal((await call()).limit,100,"Preserve published page-size preference");
+context.tableSettings=async()=>null;
 for(const [sort,field] of [["monthly","monthly_bill"],["amount","period_amount"],["received","period_received"],["due","period_due"]]){
  for(const dir of ["asc","desc"]){
   const ranked=await call("?sort="+sort+"&dir="+dir+"&limit=10");

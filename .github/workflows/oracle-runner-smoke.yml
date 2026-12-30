@@ -1,3 +1,4 @@
+# HOLD in the new hosted-QA repository: this legacy job needs separate owner-controlled qualification or publication.
 # Cost control: owner-managed runners only; no hosted fallback (AI_RULES.md).
 name: Oracle runner read-only smoke check
 
@@ -9,6 +10,7 @@ permissions:
 
 jobs:
   smoke:
+    if: github.repository != 'josimbd/isp-erp1'
     runs-on: [self-hosted, Linux, ARM64, oracle-dnsb-log]
     timeout-minutes: 3
     steps:

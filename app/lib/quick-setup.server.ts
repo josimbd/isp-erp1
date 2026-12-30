@@ -29,6 +29,13 @@ export async function quickSetupAccess(env:AuthEnv,actor:StaffSession){
  if(rights.pathLevel("/settings")<3||!hasPermission(actor,"roles.manage")||!rights.permission("roles.manage"))return null;
  return {tenant,rights};
 }
+export async function quickSetupOperation(env:AuthEnv,actor:StaffSession,operation:"router"|"package"){
+ const access=await quickSetupAccess(env,actor);
+ if(!access)return false;
+ const {rights}=access;
+ if(operation==="router")return rights.pathLevel("/modules/mikrotik")>=3&&hasPermission(actor,"network.mikrotik.view")&&rights.permission("network.mikrotik.view")&&hasPermission(actor,"network.mikrotik.manage")&&rights.permission("network.mikrotik.manage")&&await featureEnabled(env,"mikrotik_workspace");
+ return rights.pathLevel("/configuration/package")>=3;
+}
 export async function quickSetupVisible(env:AuthEnv,actor:StaffSession){
  return !!await quickSetupAccess(env,actor).catch(()=>null);
 }

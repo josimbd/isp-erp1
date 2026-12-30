@@ -1,7 +1,7 @@
 /** Actual SystemHubWorkspace/CommercialLifecycleWorkspace rendered against
  * synthetic same-origin fixture data. No remote ERP, payment or message I/O. */
 import assert from "node:assert/strict";
-import {readFileSync,mkdirSync,mkdtempSync} from "node:fs";
+import {readFileSync,mkdirSync,mkdtempSync,realpathSync,lstatSync,writeFileSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {createRequire} from "node:module";
 import {createServer} from "node:http";
@@ -9,16 +9,29 @@ import {resolve,join} from "node:path";
 import {pathToFileURL} from "node:url";
 import {build} from "esbuild";
 const playwright=process.env.PLAYWRIGHT_MODULE_PATH?await import(pathToFileURL(process.env.PLAYWRIGHT_MODULE_PATH).href):createRequire(import.meta.url)("playwright");
-const dir=process.env.COMMERCIAL_LIFECYCLE_EVIDENCE_DIR?resolve(process.env.COMMERCIAL_LIFECYCLE_EVIDENCE_DIR):mkdtempSync(join(tmpdir(),"commercial-lifecycle-"));mkdirSync(dir,{recursive:true});
+const canonical=process.env.ERP_BROWSER_EVIDENCE_DIR;
+const override=process.env.COMMERCIAL_LIFECYCLE_EVIDENCE_DIR;
+if(canonical){
+ assert.equal(canonical,"artifacts/client-roster");
+ assert.equal(process.env.ERP_BROWSER_EVIDENCE_MANIFEST,"artifacts/client-roster-sha256.txt");
+ assert.equal(lstatSync("artifacts").isSymbolicLink(),false);
+ assert.equal(lstatSync(canonical).isSymbolicLink(),false);
+ assert.equal(realpathSync(canonical),join(realpathSync(process.cwd()),canonical));
+ if(override)assert.equal(resolve(override),resolve(canonical),"Independent browser evidence directory is not allowed");
+}
+const dir=canonical?resolve(canonical):override?resolve(override):mkdtempSync(join(tmpdir(),"commercial-lifecycle-"));
+if(!canonical)mkdirSync(dir,{recursive:true});
 const bundle=await build({stdin:{contents:`
  import React from "react";import {createRoot} from "react-dom/client";
  import {createMemoryRouter,RouterProvider,Outlet,useLoaderData} from "react-router";
  import {SystemHubWorkspace} from "./app/components/SystemHubWorkspace.tsx";
- const params=new URLSearchParams(location.search),locked=params.get("locked")==="1",theme=params.get("theme")??"light";
- localStorage.setItem("jupiter-ui-language","en");
- const root=()=>React.createElement("div",{className:"j-shell appearance-shell", "data-jupiter-brand":"true","data-theme":theme,"data-workspace-surface":"default",style:{minHeight:"100vh"}},React.createElement(Outlet));
+ import {appearanceTokens,DEFAULT_APPEARANCE_CONFIG} from "./app/lib/erp-appearance";
+ const params=new URLSearchParams(location.search),locked=params.get("locked")==="1",theme=params.get("theme")??"light",backup=params.get("backup")==="1",held=params.get("held")==="1",owner=params.get("tenant")!=="1";
+ localStorage.setItem("jupiter-ui-language",backup&&params.get("lang")==="bn"?"bn":"en");
+ const mockBackup={section:"backup",metrics:[{label:"Existing backup run records",value:1}],safetyBackup:{status:held?"HOLD":"review_ready",reason:held?"stale_or_incomplete":"ready",retentionDays:30,watermarkPercent:85,capacityBytes:10737418240,usedBytes:9663676416,afterBytes:7516192768,observedAt:"2026-12-29T12:00:00Z",timeTravelDays:7,timeTravelCheckedAt:"2026-12-29T12:00:00Z",verifiedArchives:3,fifo:[{id:"synthetic-old",bytes:2147483648,createdAt:"2026-11-01T00:00:00Z",verifiedAt:"2026-11-01T00:10:00Z"}],restores:[{id:"synthetic-good-archive",bytes:1073741824,createdAt:"2026-12-28T00:00:00Z",verifiedAt:"2026-12-28T00:10:00Z"}],destructiveAction:false}};
+ const root=()=>React.createElement("div",{className:"j-shell appearance-shell", "data-jupiter-brand":"true","data-theme":theme,"data-workspace-surface":"default",style:backup?{...appearanceTokens(DEFAULT_APPEARANCE_CONFIG,theme),minHeight:"100vh"}:{minHeight:"100vh"}},React.createElement(Outlet));
  const Page=()=>React.createElement(SystemHubWorkspace,{data:useLoaderData()});
- const router=createMemoryRouter([{id:"root",path:"/",loader:()=>({platformOwner:true,hiddenMenuPaths:[]}),Component:root,children:[{index:true,loader:()=>({status:{ready:true,pinConfigured:true,passkeyReady:true,unlocked:!(locked||window.__fixtureLocked===true),expiresAt:locked||window.__fixtureLocked===true?null:Date.now()+600000},section:"overview",projection:{section:"overview",metrics:[{label:"Owner-only session",value:"Verified"},{label:"Backup and storage",value:"Native modules"},{label:"Credential values",value:"Never shown"}]}}),Component:Page}]}]);
+ const router=createMemoryRouter([{id:"root",path:"/",loader:()=>({platformOwner:owner,hiddenMenuPaths:[]}),Component:root,children:[{index:true,loader:()=>({status:{ready:true,pinConfigured:true,passkeyReady:true,unlocked:!(locked||window.__fixtureLocked===true),expiresAt:locked||window.__fixtureLocked===true?null:Date.now()+600000},section:backup?"backup":"overview",projection:backup?mockBackup:{section:"overview",metrics:[{label:"Owner-only session",value:"Verified"},{label:"Backup and storage",value:"Native modules"},{label:"Credential values",value:"Never shown"}]}}),Component:Page}]}]);
  createRoot(document.getElementById("root")).render(React.createElement(RouterProvider,{router}));
 `,resolveDir:process.cwd(),sourcefile:"commercial-lifecycle-browser-fixture.tsx",loader:"tsx"},bundle:true,write:false,platform:"browser",format:"iife",jsx:"automatic"});
 const js=bundle.outputFiles[0].text;
@@ -44,10 +57,30 @@ const fixture=(enabled,revision=0)=>{
  tenants:enabled?[row,{...row,domain:"other-isp.example.test",customerName:"Synthetic ISP B",expiryDate:"2026-12-20",accessStatus:"EXPIRED",setupUrl:"https://other-isp.example.test",plan:null,renewalEvidence:null,reminderDrafts:[],centralLicenseTerms:null}]:[],
  events:enabled?[{eventType:"PREFERENCES_REVIEW",domain:row.domain,step:null,createdAt:"2026-12-27T20:00:00Z",revision:1}]:[],next:null,links:{nativeLicenseManager:"/settings/software-subscription#license-manager",centralCatalog:"https://central.example.test/saas"}};
 };
-let cases=0;
+let cases=0;const backupCaptures=[];let browserFailed=false;
 try{
  for(const variant of [{name:"desktop-light",width:1440,height:1000,theme:"light"},{name:"desktop-dark",width:1440,height:1000,theme:"dark"},{name:"mobile-light",width:390,height:844,theme:"light"},{name:"mobile-dark",width:390,height:844,theme:"dark"}]){
   const page=await browser.newPage({viewport:{width:variant.width,height:variant.height},deviceScaleFactor:1});
+  let backupRequests=0;
+  const countBackup=request=>{if(new URL(request.url()).pathname.startsWith("/api/"))backupRequests++;};
+  page.on("request",countBackup);
+  const local=origin+"/?backup=1&theme="+variant.theme,language=variant.name.includes("mobile")?"bn":"en",backupUrl=local+"&lang="+language;
+  const area=page.getByRole("region",{name:language==="bn"?"বাধ্যতামূলক একই অ্যাকাউন্টের D1 নিরাপত্তা ব্যাকআপ":"Mandatory same-account D1 safety backup"});
+  const preview=area.getByRole("button",{name:language==="bn"?/আইসোলেটেড রিস্টোরের পূর্বরূপ/:/Preview isolated restore/});
+  await page.goto(backupUrl+"&locked=1");await page.locator(".hub-lock").waitFor();assert.equal(await area.count(),0);
+  await page.goto(backupUrl+"&tenant=1");await page.locator(".hub-layout").waitFor();assert.equal(await area.count(),0);
+  await page.goto(backupUrl+"&held=1");await area.waitFor();assert.equal(await preview.count(),0);
+  await page.goto(backupUrl);await area.waitFor();await preview.waitFor();await preview.click();
+  await area.getByText(/synthetic-good-archive/).waitFor();assert.match(await area.innerText(),/28-12-2026/);
+  assert.equal(await area.locator("form").count(),0);
+  assert.equal(backupRequests,0,"backup previews must make no API calls or queue restore");
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true,variant.name+" backup review overflow");
+  const screenshot="backup-review-"+variant.name+".png";
+  await page.screenshot({path:join(dir,screenshot),fullPage:true});
+  backupCaptures.push({name:variant.name,width:variant.width,theme:variant.theme,language,screenshot,status:"pass",ownerOnly:true,holdDenied:true,previewNoApi:true});
+  page.off("request",countBackup);
+  console.log("PASS "+variant.name+" owner-only signed backup preview, HOLD, no API or restore/delete action");
+  if(process.env.BACKUP_REVIEW_ONLY==="1"){await page.close();cases++;continue;}
   let data=fixture(false),calls=0,mutations=[];
   await page.route("**/api/system-hub/commercial-lifecycle*",async route=>{
    calls++;if(route.request().method()==="POST"){const b=route.request().postDataJSON();mutations.push(b);if(b.op==="settings"){data=fixture(b.enabled,data.settings.revision+1);}else if(b.op==="evidence"){const row=data.tenants.find(x=>x.domain===b.domain),st=row?.steps.find(x=>x.key===b.step);if(st){Object.assign(st,{status:b.status,reference:b.reference,observedAt:b.observedAt,revision:st.revision+1});}}}
@@ -77,4 +110,8 @@ try{
   await page.close();cases++;console.log("PASS "+variant.name+" PIN visibility, OFF/ON, review labels, geometry and lock");
  }
  console.log(cases+"/4 actual rendered synthetic browser variants PASS; screenshots in "+dir);
-}finally{await browser.close();await new Promise(r=>server.close(r));}
+}catch(error){browserFailed=true;throw error;}
+finally{
+ writeFileSync(join(dir,"backup-review-metrics.json"),JSON.stringify({captures:backupCaptures,failures:browserFailed?["browser review failed"]:[]},null,2)+"\n");
+ await browser.close();await new Promise(r=>server.close(r));
+}

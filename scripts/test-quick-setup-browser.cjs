@@ -1,6 +1,14 @@
 const assert=require("node:assert/strict");
 const fs=require("node:fs");
 const path=require("node:path");
+const evidence="artifacts/client-roster",manifestPath="artifacts/client-roster-sha256.txt";
+assert.equal(process.env.ERP_BROWSER_EVIDENCE_DIR||evidence,evidence);
+assert.equal(process.env.ERP_BROWSER_EVIDENCE_MANIFEST||manifestPath,manifestPath);
+if(process.env.SCREENSHOT_DIR)assert.equal(path.resolve(process.env.SCREENSHOT_DIR),path.resolve(evidence));
+fs.mkdirSync(evidence,{recursive:true});
+assert.ok(!fs.lstatSync("artifacts").isSymbolicLink()&&!fs.lstatSync(evidence).isSymbolicLink());
+assert.equal(fs.realpathSync(evidence),path.join(fs.realpathSync("."),evidence));
+const metrics={captures:[],failures:[]};
 const {buildSync}=require("esbuild");
 const {chromium}=require(process.env.PLAYWRIGHT_MODULE||"playwright");
 const bundle=buildSync({stdin:{resolveDir:process.cwd(),loader:"tsx",contents:`
@@ -22,6 +30,8 @@ const bundle=buildSync({stdin:{resolveDir:process.cwd(),loader:"tsx",contents:`
  try{
   for(const theme of ["light","dark"])for(const width of [360,1280]){
    const dark=theme==="dark",page=await browser.newPage({viewport:{width,height:900}}),errors=[];
+   const screenshot=`quick-setup-${width}-${theme}.png`,language=dark?"bn":"en";
+   try{
    page.on("pageerror",err=>errors.push(err.message));
    let routerRequests=0;
    await page.route("**/*",async route=>{
@@ -46,7 +56,7 @@ const bundle=buildSync({stdin:{resolveDir:process.cwd(),loader:"tsx",contents:`
    await fits();
    assert.equal(await page.locator('input[name="companyName"]').inputValue(),"Fixture ISP");
    assert.equal(await page.locator('input[name="logo"]').count(),1);
-   if(process.env.SCREENSHOT_DIR)await page.screenshot({path:path.join(process.env.SCREENSHOT_DIR,`quick-setup-${width}-${theme}.png`),fullPage:true});
+   await page.screenshot({path:path.join(evidence,screenshot),fullPage:true});
    await stage(2);
    for(const f of ["host","port","password"])assert.equal(await page.locator(`input[name="${f}"]`).inputValue(),"");
    for(const [k,v] of Object.entries({name:"Fixture",host:"router.fixture.invalid",port:"12345",username:"fixture",password:crypto.randomUUID(),timeoutSeconds:"9"}))
@@ -66,8 +76,11 @@ const bundle=buildSync({stdin:{resolveDir:process.cwd(),loader:"tsx",contents:`
    await page.locator('button[value="skip-integrations"]').click();
    await page.getByText("Dashboard fixture").waitFor();
    assert.equal(await page.evaluate(()=>window.lastWizardIntent),"skip-integrations");
-   assert.deepEqual(errors,[]);await page.close();
+   assert.deepEqual(errors,[]);
+   metrics.captures.push({width,theme,language,screenshot,status:"pass",routerProtected:true,packageCreated:true,optionalSkipped:true});
+   }catch(error){metrics.failures.push({width,theme,message:String(error.message).slice(0,200)});await page.screenshot({path:path.join(evidence,`quick-setup-${width}-${theme}-failed.png`)}).catch(()=>{});throw error;}
+   finally{await page.close();}
   }
   console.log("PASS Chromium quick setup: 360/1280 light/dark, blank endpoint inputs, native mock API path, password cleared, existing router and disabled links hidden, package and skip steps");
- }finally{await browser.close();}
+ }finally{await browser.close();fs.writeFileSync(path.join(evidence,"quick-setup-metrics.json"),JSON.stringify(metrics,null,2)+"\n");}
 })().catch(e=>{console.error(e);process.exitCode=1;});

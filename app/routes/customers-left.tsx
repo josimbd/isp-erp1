@@ -1,3 +1,4 @@
+import {unrestrictedDashboardScope} from "../../src/core/cacheLayer";
 import {displayBdt} from "../lib/display-format";
 import {STAFF_CUSTOMER_SCOPE_SQL} from "../lib/customer-branch-scope.server";
 import {installationTenant} from "../lib/installation-identity.server";
@@ -15,13 +16,14 @@ import { getStaffSession, hasPermission, isSameOrigin, type AuthEnv } from "../l
 
 const PAGE_SIZES=[10,25,50,100,250,500,1000] as const;
 const DEFAULT_PAGE_SIZE=100;
-type FilterState={billing:string;q:string;zone:string;connection:string;clientType:string;packageId:string;protocol:string;from:string;to:string;assigned:string;recovery:string;recoveredBy:string};
+type FilterState={scope:string;billing:string;q:string;zone:string;connection:string;clientType:string;packageId:string;protocol:string;from:string;to:string;assigned:string;recovery:string;recoveredBy:string};
 function safeDate(value:string){return /^\d{4}-\d{2}-\d{2}$/.test(value)?value:"";}
 export const headers=()=>({"Cache-Control":"private, no-store"});
 function csvCell(value:unknown){const text=String(safeLeftExportCell(value));return '"'+text.replaceAll('"','""')+'"';}
 function queryFor(f:FilterState){
  const conditions=["c.archived_at IS NULL"];
  const params:(string|number)[]=[];
+ if(f.scope==="current")conditions.push("(lower(trim(coalesce(c.status,''))) = 'left' OR lower(trim(coalesce(c.billing_status,''))) = 'left')");
  if(f.q){conditions.push("(c.name LIKE ? OR c.phone LIKE ? OR c.client_code LIKE ? OR c.username LIKE ?)");const term=`%${f.q}%`;params.push(term,term,term,term);}
  if(f.zone){conditions.push("z.id=?");params.push(Number(f.zone));}
  if(f.billing){conditions.push("lower(c.billing_status)=lower(?)");params.push(f.billing);}
@@ -36,7 +38,7 @@ function queryFor(f:FilterState){
  if(f.recoveredBy){conditions.push("h.recovered_by_staff_id=?");params.push(Number(f.recoveredBy));}
  return {where:"WHERE "+conditions.join(" AND "),params};
 }
-function filtersFrom(url:URL):FilterState{return {billing:(url.searchParams.get("billing_status")||"").slice(0,30),q:(url.searchParams.get("q")||"").trim().slice(0,100),zone:(url.searchParams.get("zone")||"").slice(0,12),connection:(url.searchParams.get("connection")||"").slice(0,60),clientType:(url.searchParams.get("client_type")||"").slice(0,60),packageId:(url.searchParams.get("package")||"").slice(0,12),protocol:(url.searchParams.get("protocol")||"").slice(0,40),from:safeDate(url.searchParams.get("from")||""),to:safeDate(url.searchParams.get("to")||""),assigned:(url.searchParams.get("assigned")||"").slice(0,12),recovery:["recovered","nonrecovered"].includes(url.searchParams.get("recovery")||"")?url.searchParams.get("recovery")||"":"",recoveredBy:(url.searchParams.get("recovered_by")||"").slice(0,12)};}
+function filtersFrom(url:URL):FilterState{return {scope:url.searchParams.get("scope")==="current"?"current":"",billing:(url.searchParams.get("billing_status")||"").slice(0,30),q:(url.searchParams.get("q")||"").trim().slice(0,100),zone:(url.searchParams.get("zone")||"").slice(0,12),connection:(url.searchParams.get("connection")||"").slice(0,60),clientType:(url.searchParams.get("client_type")||"").slice(0,60),packageId:(url.searchParams.get("package")||"").slice(0,12),protocol:(url.searchParams.get("protocol")||"").slice(0,40),from:safeDate(url.searchParams.get("from")||""),to:safeDate(url.searchParams.get("to")||""),assigned:(url.searchParams.get("assigned")||"").slice(0,12),recovery:["recovered","nonrecovered"].includes(url.searchParams.get("recovery")||"")?url.searchParams.get("recovery")||"":"",recoveredBy:(url.searchParams.get("recovered_by")||"").slice(0,12)};}
 
 export async function loader({context,request}:LoaderFunctionArgs){
  const env=context.cloudflare.env as AuthEnv;
@@ -49,11 +51,11 @@ export async function loader({context,request}:LoaderFunctionArgs){
  const page=Math.max(1,Math.floor(Number(url.searchParams.get("page"))||1));
  const requestedPageSize=Number(url.searchParams.get("limit")||DEFAULT_PAGE_SIZE);
  const pageSize=PAGE_SIZES.some(size=>size===requestedPageSize)?requestedPageSize:DEFAULT_PAGE_SIZE;
- const tenant=await installationTenant(env),isHead=await leftGlobalAccess(db,session);
+ const tenant=await installationTenant(env),isHead=filters.scope==="current"?await unrestrictedDashboardScope(db,session):await leftGlobalAccess(db,session);
  if(!isHead)params.push(session.staffId);
  const accessWhere=where+(isHead?"":" AND "+STAFF_CUSTOMER_SCOPE_SQL);
  // A billing classification can be listed without inventing a disconnection or recovery event.
- const base=`FROM customers c LEFT JOIN customer_left_history h ON h.customer_id=c.id LEFT JOIN packages p ON p.id=c.package_id LEFT JOIN config_options b ON b.id=c.box_id AND b.category='box' LEFT JOIN config_options sz ON sz.id=b.parent_id AND sz.category='sub-zone' LEFT JOIN config_options z ON z.id=sz.parent_id AND z.category='zone' LEFT JOIN customer_left_workflow_events assignment ON assignment.id=(SELECT e.id FROM customer_left_workflow_events e WHERE e.tenant_id=? AND e.history_id=h.id AND e.intent='assign' ORDER BY e.id DESC LIMIT 1) LEFT JOIN staff assigned ON assigned.id=h.assigned_staff_id LEFT JOIN staff recovered ON recovered.id=h.recovered_by_staff_id ${accessWhere} AND (h.id IS NOT NULL OR (lower(trim(COALESCE(c.status,'')))='left' OR lower(trim(COALESCE(c.billing_status,'')))='left'))`;
+ const base=`FROM customers c LEFT JOIN customer_left_history h ON h.customer_id=c.id ${filters.scope==="current"?"AND h.id=(SELECT MAX(latest.id) FROM customer_left_history latest WHERE latest.customer_id=c.id)":""} LEFT JOIN packages p ON p.id=c.package_id LEFT JOIN config_options b ON b.id=c.box_id AND b.category='box' LEFT JOIN config_options sz ON sz.id=b.parent_id AND sz.category='sub-zone' LEFT JOIN config_options z ON z.id=sz.parent_id AND z.category='zone' LEFT JOIN customer_left_workflow_events assignment ON assignment.id=(SELECT e.id FROM customer_left_workflow_events e WHERE e.tenant_id=? AND e.history_id=h.id AND e.intent='assign' ORDER BY e.id DESC LIMIT 1) LEFT JOIN staff assigned ON assigned.id=h.assigned_staff_id LEFT JOIN staff recovered ON recovered.id=h.recovered_by_staff_id ${accessWhere} AND (h.id IS NOT NULL OR (lower(trim(COALESCE(c.status,'')))='left' OR lower(trim(COALESCE(c.billing_status,'')))='left'))`;
  const select=`SELECT h.id AS history_id,c.id AS customer_id,h.left_at,h.recovery_status,h.recovered_at,h.assigned_staff_id,h.recovered_by_staff_id,COALESCE(assignment.staff_names,assigned.name) AS assigned_name,assignment.department AS assigned_department,recovered.name AS recovered_by_name,CASE WHEN h.recovery_status='recovered' AND c.status='left' AND NOT EXISTS(SELECT 1 FROM customer_left_history newer WHERE newer.customer_id=c.id AND (newer.id>h.id OR newer.recovery_status='nonrecovered')) THEN 1 ELSE 0 END AS can_restore_status,c.client_code,c.username,c.name,c.phone,c.address,c.connection_type,c.client_type,c.protocol_type,c.server_name,(SELECT o.name FROM config_options o WHERE o.category='billing-status' AND o.status='active' AND lower(coalesce(nullif(o.code,''),o.name))=lower(c.billing_status) LIMIT 1) AS billing_status,c.monthly_bill,c.balance,c.status AS customer_status,p.name AS package_name,p.speed_mbps,b.name AS box_name,sz.name AS sub_zone_name,z.name AS zone_name ${base}`;
  if(exportCsv||exportExcel){
   const fingerprint=await authorizeExport(env,session,"left_clients");
@@ -112,7 +114,7 @@ export default function CustomersLeftPage(){
  const assignable=d.staff.filter(x=>x.can_assign===1);
  const departments=[...new Set(assignable.map(x=>x.department).filter(Boolean))].sort();
  const field:React.CSSProperties={padding:"8px 9px",border:"1px solid #cbd5e1",borderRadius:7,minWidth:0,width:"100%",background:"#fff"};
- const buildUrl=(extra:Record<string,string>)=>{const p=new URLSearchParams();for(const [k,v] of Object.entries({q:d.filters.q,limit:String(d.pageSize),billing_status:d.filters.billing,zone:d.filters.zone,connection:d.filters.connection,client_type:d.filters.clientType,package:d.filters.packageId,protocol:d.filters.protocol,from:d.filters.from,to:d.filters.to,assigned:d.filters.assigned,recovery:d.filters.recovery,recovered_by:d.filters.recoveredBy,...extra}))if(v)p.set(k,v);return "/customers/left?"+p.toString();};
+ const buildUrl=(extra:Record<string,string>)=>{const p=new URLSearchParams();for(const [k,v] of Object.entries({scope:d.filters.scope,q:d.filters.q,limit:String(d.pageSize),billing_status:d.filters.billing,zone:d.filters.zone,connection:d.filters.connection,client_type:d.filters.clientType,package:d.filters.packageId,protocol:d.filters.protocol,from:d.filters.from,to:d.filters.to,assigned:d.filters.assigned,recovery:d.filters.recovery,recovered_by:d.filters.recoveredBy,...extra}))if(v)p.set(k,v);return "/customers/left?"+p.toString();};
  const csvUrl=buildUrl({format:"csv"});
  const exportExcel=()=>{const token=crypto.randomUUID();setExportToken(token);setExporting(true);setExportError("");void excelFetcher.load(buildUrl({format:"xlsx-data",export_token:token}));};
  useEffect(()=>{const data=excelFetcher.data;if(!exportToken||excelFetcher.state!=="idle"||data?.requestToken!==exportToken||completedExport.current===exportToken)return;
@@ -125,9 +127,11 @@ export default function CustomersLeftPage(){
  return <main data-billing-reference-list="left" {...billingReferenceWorkspaceAttrs("left")} className="left-clients" style={{maxWidth:1300,margin:"0 auto",color:"var(--jos-ink,#1E293B)"}}>
   <style>{`@media print{.left-no-print{display:none!important}.left-clients{max-width:none!important}.left-clients table{min-width:0!important;font-size:9px!important}.left-clients th,.left-clients td{padding:4px!important}}`}</style>
   <header data-left-list-header style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:10,flexWrap:"wrap",marginBottom:14}}><div><div style={{fontSize:11,color:"#718096"}}>{t("JupiterBD ERP / Clients")}</div><h1 style={{fontSize:21,margin:"4px 0"}}>{t("Left Clients")}</h1><p style={{fontSize:12,color:"#64748b",margin:0}}>{d.total.toLocaleString("en-BD")} {t("records · recovery history is retained")}</p></div><BillingReferenceActions className="left-no-print"><BillingReferenceAddClient allowed={d.canCreateClient} label={t("Add Client")}/>{d.canManage&&<a href="#left-assign-form" className="left-assign-jump">{t("Assign To Employee")}</a>}{d.canExport&&<><a href={csvUrl} style={actionButton}>CSV</a><button type="button" style={actionButton} disabled={exporting} onClick={exportExcel}>{exporting?tr("Exporting…","রপ্তানি হচ্ছে…"):"Excel (.xlsx)"}</button></>}<button type="button" onClick={()=>window.print()} style={actionButton}>{t("PDF / Print")}</button></BillingReferenceActions></header>
+  {d.filters.scope==="current"&&<p role="status">{tr("Current left clients","বর্তমানে ছেড়ে যাওয়া গ্রাহক")} · <Link to="/customers/left">{tr("View all history","সব ইতিহাস দেখুন")}</Link></p>}
   {exportError&&<div role="alert">{exportError}</div>}
   {actionData?.error&&<div role="alert" style={{padding:9,background:"#fff1f0",color:"#a33b35",borderRadius:7,marginBottom:10}}>{actionData.error}</div>}
   <section data-left-list-filters className="left-no-print billing-reference-left-filters" style={card}><BillingReferenceQuickFilters label={t("Left client quick filters")} className="left-reference-pills"><Link to={buildUrl({recovery:""})} aria-current={!d.filters.recovery?"page":undefined}>{t("All")}</Link><Link to={buildUrl({recovery:"nonrecovered"})} aria-current={d.filters.recovery==="nonrecovered"?"page":undefined}>{t("Not Recovered")}</Link><Link to={buildUrl({recovery:"recovered"})} aria-current={d.filters.recovery==="recovered"?"page":undefined}>{t("Recovered")}</Link></BillingReferenceQuickFilters><BillingReferenceFilterControls className="left-reference-filterbar"><Form method="get" style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(150px,1fr))",gap:8,alignItems:"end"}}>
+   {d.filters.scope==="current"&&<input type="hidden" name="scope" value="current"/>}
    <label style={label}>{t("Search")}<UnifiedSearchBar name="q" defaultValue={d.filters.q} placeholder={t("Name, phone, code or PPPoE")} /></label>
    <label style={label}>{t("Zone")}<select name="zone" defaultValue={d.filters.zone} style={field}><option value="">{t("All zones")}</option>{d.zones.map((x:any)=><option key={x.id} value={x.id}>{x.name}</option>)}</select></label>
    <label style={label}>{t("Billing Status")}<select name="billing_status" defaultValue={d.filters.billing} style={field}><option value="">{t("All")}</option>{d.billings.map((x:any)=><option key={x.value} value={x.value}>{x.label}</option>)}</select></label>
@@ -150,7 +154,7 @@ export default function CustomersLeftPage(){
        </select> {t("entries")}
      </label>
      <Form method="get" action="/customers/left" className="left-table-search" role="search" aria-label={t("Search left clients")}>
-       {Object.entries({limit:String(d.pageSize),billing_status:d.filters.billing,zone:d.filters.zone,connection:d.filters.connection,client_type:d.filters.clientType,package:d.filters.packageId,protocol:d.filters.protocol,from:d.filters.from,to:d.filters.to,assigned:d.filters.assigned,recovery:d.filters.recovery,recovered_by:d.filters.recoveredBy}).filter(([,value])=>Boolean(value)).map(([key,value])=><input type="hidden" name={key} value={value} key={key}/>)}
+       {Object.entries({scope:d.filters.scope,limit:String(d.pageSize),billing_status:d.filters.billing,zone:d.filters.zone,connection:d.filters.connection,client_type:d.filters.clientType,package:d.filters.packageId,protocol:d.filters.protocol,from:d.filters.from,to:d.filters.to,assigned:d.filters.assigned,recovery:d.filters.recovery,recovered_by:d.filters.recoveredBy}).filter(([,value])=>Boolean(value)).map(([key,value])=><input type="hidden" name={key} value={value} key={key}/>)}
        <UnifiedSearchBar name="q" key={d.filters.q} defaultValue={d.filters.q} placeholder={t("Search code, PPPoE, name or mobile")} maxLength={100}/>
      </Form>
    </div>

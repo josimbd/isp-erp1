@@ -1,0 +1,23 @@
+name: Bounded npm cache save
+description: Save npm content only if the repository has free cache capacity.
+inputs:
+  path:
+    description: Isolated npm content cache path
+    required: true
+  key:
+    description: Lockfile and architecture cache key
+    required: true
+runs:
+  using: composite
+  steps:
+    - id: policy
+      shell: bash
+      env:
+        CACHE_PATH: ${{ inputs.path }}
+      run: python3 .github/scripts/npm-cache-budget.py save
+    - if: steps.policy.outputs.allow == 'true'
+      continue-on-error: true
+      uses: actions/cache/save@v4
+      with:
+        path: ${{ inputs.path }}
+        key: ${{ inputs.key }}
