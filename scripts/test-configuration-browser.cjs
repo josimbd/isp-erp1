@@ -6,7 +6,7 @@ const {build}=require("esbuild");
  import Page from "./app/routes/configuration.$type";
  const type=location.pathname.slice(1),title=type.split("-").map(x=>x[0].toUpperCase()+x.slice(1)).join(" ");
  const items=Array.from({length:14},(_,i)=>({id:i+1,operational_id:i+1,name:"Fixture "+(i+1),description:"Details "+i,status:"active",code:"code-"+i,zone_id:1,parent_id:1,zone_name:"Zone",parent_name:"Sub",price:25,speed_mbps:10,vas_services:[],display_on_profile:1}));
- const router=createMemoryRouter([{path:"/",Component:Page,loader:()=>({type,category:{title},items,parents:[{id:1,name:"Sub",zone_id:1,zone_name:"Zone"}],routers:[],profiles:[],clientTypes:[],vasServices:[],administration:null,packagePolicy:null,extensionSections:[],extensionValues:{}}),action:async({request})=>{window.saved=Object.fromEntries(await request.formData());return {ok:true,message:"Saved"};}}]);
+ const router=createMemoryRouter([{path:"/",Component:Page,loader:()=>({type,category:{title},items,parents:[{id:1,name:"Sub",zone_id:1,zone_name:"Zone"}],routers:[],profiles:[],clientTypes:[],vasServices:[],administration:null,packagePolicy:null,extensionSections:[],extensionValues:{}}),action:async({request})=>{window.saved=Object.fromEntries(await request.formData());return {ok:true,message:"Saved"};}}],{initialEntries:["/"+location.search]});
  createRoot(document.querySelector("#app")).render(<RouterProvider router={router}/>);`;
  const output=await build({stdin:{contents:entry,resolveDir:process.cwd(),loader:"tsx"},write:false,bundle:true,platform:"browser",jsx:"automatic",define:{"process.env.NODE_ENV":'"production"'},plugins:[{name:"client-route",setup(b){
   b.onLoad({filter:/configuration\.\$type\.tsx$/},a=>{let src=fs.readFileSync(a.path,"utf8");const start=src.indexOf("function packageSaveFailure"),end=src.indexOf("type BoxItem=");assert.ok(start>0&&end>start);return {contents:src.slice(0,start)+src.slice(end),loader:"tsx",resolveDir:path.dirname(a.path)}});
@@ -27,6 +27,14 @@ const {build}=require("esbuild");
    else{await dialog.getByRole("button",{name:"Close",exact:true}).first().click();}
    let prompt="";page.once("dialog",async d=>{prompt=d.message();await d.dismiss()});await page.locator("tbody tr").first().getByRole("button",{name:/Delete/}).click();assert.equal(prompt,"Do you really want to delete?");
    if(type==="protocol-type"||type==="connection-type"){page.once("dialog",async d=>{prompt=d.message();await d.dismiss()});await page.getByRole("button",{name:"Deactivate"}).first().click();assert.equal(prompt,"Change status?")}
+  }
+  for(const type of ["zone","sub-zone","box"]){
+   await page.goto(origin+"/"+type+"?action=add");
+   const dialog=page.getByRole("dialog");
+   await dialog.waitFor();
+   assert.equal(await page.evaluate(()=>window.saved),undefined);
+   await dialog.getByRole("button",{name:"Close",exact:true}).first().click();
+   await dialog.waitFor({state:"hidden"});
   }
   assert.deepEqual(errors,[]);console.log("PASS ten configuration tables, page size, edit dialogs, delete/toggle confirmation, package metadata and successful auto-close.");
  }finally{await browser?.close();await new Promise(ok=>server.close(ok))}

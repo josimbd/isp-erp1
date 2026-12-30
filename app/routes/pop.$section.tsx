@@ -27,14 +27,14 @@ import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 import { Form, Link, useActionData, useLoaderData } from "react-router";
 
 const sections:Record<string,{title:string;description:string}> = {
- package:{title:"Branch Package",description:"View the ISP service packages available for POP operations."},
- "tariff-config":{title:"Branch Tariff Config",description:"Configure POP-specific recurring charges and effective dates."},
- add:{title:"Add Branch",description:"Register a Point of Presence and its location hierarchy."},
- list:{title:"Branch List",description:"Manage POP locations and operational status."},
- funding:{title:"Branch Funding",description:"Record POP funding and expenses. Entries are an operational register, not bank transactions."},
+ package:{title:"POP Package",description:"View the ISP service packages available for POP operations."},
+ "tariff-config":{title:"POP Tariff Config",description:"Configure POP-specific recurring charges and effective dates."},
+ add:{title:"Add POP",description:"Register a Point of Presence and its location hierarchy."},
+ list:{title:"POP List",description:"Manage POP locations and operational status."},
+ funding:{title:"POP Funding",description:"Record POP funding and expenses. Entries are an operational register, not bank transactions."},
  payments:{title:"Client PGW Payments",description:"Record and verify gateway payment references; this does not initiate or confirm a gateway charge."},
  settlement:{title:"PGW Transaction Settlement",description:"Record gateway settlement statements and reconciliation status."},
- notice:{title:"Branch Notice",description:"Prepare and publish notices for a selected POP."},
+ notice:{title:"POP Notice",description:"Prepare and publish notices for a selected POP."},
 };
 const input:React.CSSProperties={padding:10,border:"1px solid #cbd5e1",borderRadius:8,minWidth:0,width:"100%"};
 const btn:React.CSSProperties={padding:"10px 15px",border:0,borderRadius:8,background:"#941b81",color:"#fff",fontWeight:700,cursor:"pointer"};

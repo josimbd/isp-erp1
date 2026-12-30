@@ -15,7 +15,7 @@ import {getStaffSession,isSameOrigin,type AuthEnv} from "../lib/auth.server";
 import {captureFields,existingValues,fieldInput as readFieldInput,fieldWrites,formSections} from "../lib/ui-fields.server";
 import { useUiLanguage } from "../lib/use-ui-language";
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
-import { Form, useActionData, useFetcher, useLoaderData } from "react-router";
+import { Form, useActionData, useFetcher, useLoaderData, useLocation } from "react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 const categories: Record<string,{title:string;description:string}> = {
@@ -348,6 +348,11 @@ function BoxConfiguration({items,parents}:{items:BoxItem[];parents:BoxParent[]})
  const pageCount=Math.max(1,Math.ceil(filtered.length/pageSize));
  const visible=filtered.slice((page-1)*pageSize,page*pageSize);
  function openAdd(){setEditing(null);setZoneId("");setSubZoneId("");setFormKey((n)=>n+1);setModalOpen(true);}
+ const location=useLocation();
+ useEffect(()=>{
+   if(new URLSearchParams(location.search).get("action")==="add")openAdd();
+   else setModalOpen(false);
+ },[location.key]);
  function openEdit(item:BoxItem){setEditing(item);setZoneId(String(item.zone_id));setSubZoneId(String(item.parent_id));setFormKey((n)=>n+1);setModalOpen(true);}
  return <div data-erp-style="item:configuration-box" style={{maxWidth:1100,fontSize:13}}>
   <div style={{marginBottom:14,display:"flex",alignItems:"flex-end",justifyContent:"space-between",gap:12,flexWrap:"wrap"}}>
@@ -448,6 +453,10 @@ function ConfigurationOptions({type,items,parents}:{type:string;items:any[];pare
  const {t}=useUiLanguage(),title=t(categories[type].title);
  const f=useFetcher<{ok?:boolean;error?:string}>();
  const [editing,setEditing]=useState<any|null>(null);
+ const location=useLocation();
+ useEffect(()=>{
+   if(type==="zone"||type==="sub-zone")setEditing(new URLSearchParams(location.search).get("action")==="add"?{}:null);
+ },[type,location.key]);
  const submitted=useRef(false);
  useEffect(()=>{if(submitted.current&&f.state==="idle"){submitted.current=false;if(f.data?.ok)setEditing(null);}},[f.state,f.data]);
  const p=useConfigPage(items,x=>[x.name,x.code,x.description,x.parent_name].join(" "));

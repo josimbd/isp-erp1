@@ -44,18 +44,38 @@ const glyphs:Record<string,string>={
  chart:referencePaths.revenue,money:referencePaths.invoice,network:referencePaths.network,
  support:"M4 16H2v-5a10 10 0 0 1 20 0v5h-4v-6h4M2 10h4v6H4m16 0q0 5-8 5",
  settings:"M4 6h5m4 0h7M4 12h10m4 0h2M4 18h3m4 0h9M9 4h4v4H9zM14 10h4v4h-4zM7 16h4v4H7z",
+ pop:"M12 21s7-7 7-12a7 7 0 1 0-14 0c0 5 7 12 7 12ZM9 9a3 3 0 1 0 6 0 3 3 0 1 0-6 0",
+ router:"M3 13h18v7H3zM6 13V5m12 8V5M6 16h1m3 0h1m5 0h2",
+ fiber:"M9 3h6v5H9zM3 16h6v5H3zm12 0h6v5h-6zM12 8v4m-6 4v-4h12v4",
+ services:"M3 7l9-4 9 4-9 4zM3 7v10l9 4 9-4V7M12 11v10M8 5l9 4",
  menu:referencePaths.stack,link:referencePaths.activity
 };
 function MenuGlyph({icon}:{icon:string}){
  return <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round">
    <path d={glyphs[icon]||referencePaths.stack}/></svg>;
 }
-type StaffDirectory={sections:UiNavItem[];analyzer:boolean;health:boolean;licenses:boolean;payments:boolean};
+type Shortcut={en:string;bn:string;query?:[string,string]};
+const shortcuts:Record<string,Shortcut[]>={
+ "/configuration/zone":[{en:"Areas (Zone)",bn:"এলাকা (জোন)"},{en:"Add Area",bn:"এলাকা যোগ",query:["action","add"]}],
+ "/configuration/sub-zone":[{en:"Zones (Sub Zone)",bn:"জোন (সাব জোন)"},{en:"Add Zone",bn:"জোন যোগ",query:["action","add"]}],
+ "/configuration/box":[{en:"Client Boxes",bn:"ক্লায়েন্ট বক্স"},{en:"Add Box",bn:"বক্স যোগ",query:["action","add"]}],
+ "/network/optical-distribution":[
+   {en:"Fiber & Splitters",bn:"ফাইবার ও স্প্লিটার"},
+   {en:"ONU Pool & Binding",bn:"ওএনইউ পুল ও সংযোগ",query:["tab","pool"]},
+   {en:"TJ Boxes",bn:"টিজে বক্স",query:["tab","boxes"]},
+   {en:"Switch Uplinks",bn:"সুইচ আপলিংক",query:["tab","uplinks"]},
+   {en:"Loss Profiles",bn:"লস প্রোফাইল",query:["tab","profiles"]}
+ ]
+};
+type StaffDirectory={brand?:boolean;sections:UiNavItem[];analyzer:boolean;health:boolean;licenses:boolean;payments:boolean};
 export function PublishedMenu({items,lang,activeRouteKey,directory}:{items:UiNavItem[];lang:Lang;activeRouteKey?:string;directory?:StaffDirectory}){
  const location=useLocation();
  const fragment=routeKey(location.pathname+location.hash);
  const panel=inventoryPanels.find(item=>item.id===inventoryPanelAtLocation(location.pathname,location.search));
- const current=activeRouteKey??(panel?inventoryPanelPolicyKey(panel.policyPath):canonicalRoute(destinations[fragment]?fragment:routeKey(location.pathname.replace(/\/$/,"")||"/")));
+ const direct=routeKey(location.pathname);
+ const directShortcut=shortcuts[location.pathname]||["settings-customizer","settings-billing-grace","settings-expired-access"].includes(direct);
+ const useDirect=directory&&activeRouteKey==="settings-master"&&directShortcut&&includes(directory.sections,direct);
+ const current=useDirect?direct:activeRouteKey??(panel?inventoryPanelPolicyKey(panel.policyPath):canonicalRoute(destinations[fragment]?fragment:routeKey(location.pathname.replace(/\/$/,"")||"/")));
  function containsCurrent(node:UiNavItem):boolean {
    if(!node.visible)return false;
    if(node.routeKey==="modules-mikrotik"&&["modules-mikrotik-telemetry-setup","modules-mikrotik-telemetry-live"].includes(current))return true;
@@ -112,7 +132,21 @@ export function PublishedMenu({items,lang,activeRouteKey,directory}:{items:UiNav
  const inventory=inventoryPanels.find(panel=>panel.policyPath===path);
  const route=inventory?inventoryPanelHref(inventory.id):path==="/settings/customizer"?path+"?tab=menu":path;
  const name=n.label[lang]||n.label.en;
- const active=n.routeKey===current;
+ const params=new URLSearchParams(location.search);
+ const studioTab=directory?.brand&&path==="/settings/customizer"?params.get("tab"):null;
+ const active=n.routeKey===current&&studioTab!=="brand"&&studioTab!=="contact";
+ if(directory&&path&&!children.length){
+   const links=shortcuts[path];
+   if(links){
+     const selected=links.find(row=>row.query&&params.get(row.query[0])===row.query[1])??links[0];
+     return links.map(row=>{
+       const on=active&&selected===row;
+       const href=row.query?path+"?"+row.query.join("="):path;
+       return <Link key={n.key+href} data-menu-key={n.key} to={href} className={on?"active":undefined}
+         aria-current={on?"page":undefined}>{lang==="bn"?row.bn:row.en}</Link>;
+     });
+   }
+ }
  const linkProps={className:active?"active":undefined,"aria-current":active?"page" as const:undefined};
  const inventoryRoot=!n.routeKey&&n.children.some(child=>child.key==="inventory.stock-serials"||child.routeKey==="modules-inventory");
  const text=sub?name:<><span className="j-nav-icon" data-icon={n.icon} aria-hidden="true">{inventory||inventoryRoot?<InventoryMenuIcon panel={inventory?.id??"root"}/>:<MenuGlyph icon={n.icon}/>}</span><span className="j-nav-name" title={name}>{name}</span></>;
@@ -149,8 +183,22 @@ export function PublishedMenu({items,lang,activeRouteKey,directory}:{items:UiNav
      return false;
    })
  }));
+ // Keep one copy of the projected billing and expiry entries in Settings.
+ const priority=new Map<string,UiNavItem>();
+ function prioritize(nodes:UiNavItem[]):UiNavItem[]{
+   return nodes.flatMap(n=>{
+     if(!n.children.length&&(n.routeKey==="settings-billing-grace"||n.routeKey==="settings-expired-access")){
+       priority.set(n.routeKey,n);
+       return [];
+     }
+     const children=prioritize(n.children);
+     return n.routeKey||children.length||n.key==="section.billing.settings"&&directory?.payments?[{...n,children}]:[];
+   });
+ }
+ const rest=prioritize([...settings,...(sections.find(group=>group.id==="system")?.items||[])]);
+ const quick=["settings-billing-grace","settings-expired-access"].flatMap(key=>priority.get(key)??[]);
  const systemSection=sidebarMenuConfig.find(group=>group.id==="system")!;
- groups.push({...systemSection,items:[...settings,...(sections.find(group=>group.id==="system")?.items||[])]});
+ groups.push({...systemSection,items:[...quick,...rest]});
  function includes(nodes:UiNavItem[],key:string):boolean{
    return nodes.some(n=>n.visible&&(n.routeKey===key||includes(n.children,key)));
  }
@@ -163,7 +211,14 @@ export function PublishedMenu({items,lang,activeRouteKey,directory}:{items:UiNav
      <div className="j-nav-label">{group[lang]}</div>
      {system?<details className="j-nav-parent" open={group.items.some(containsCurrent)}>
        <summary data-menu-key="section.system.settings"><span className="j-nav-icon" data-icon="settings"><MenuGlyph icon="settings"/></span><span className="j-nav-name">{bn?"সেটিংস":"Settings"}</span></summary>
-       <div className="j-subnav">{links}
+       <div className="j-subnav">
+       {directory.brand&&includes(group.items,"settings-customizer")&&(["brand","contact"] as const).map(tab=>{
+         const active=current==="settings-customizer"&&new URLSearchParams(location.search).get("tab")===tab;
+         return <Link key={tab} to={"/settings/customizer?tab="+tab} aria-current={active?"page":undefined} className={active?"active":undefined}>
+           {tab==="brand"?(bn?"প্রতিষ্ঠানের পরিচিতি":"Company Identity"):(bn?"যোগাযোগের তথ্য":"Contact Information")}
+         </Link>;
+       })}
+       {links}
      {group.id==="system"&&directory.licenses&&includes(group.items,"settings-software-subscription")&&
        <Link to="/settings/software-subscription#license-manager">{bn?"লাইসেন্স ও মেয়াদ":"License & Expiry Manager"}</Link>}
      {group.id==="system"&&directory.health&&includes(group.items,"settings-master")&&<ModuleHealth bn={bn}/>}

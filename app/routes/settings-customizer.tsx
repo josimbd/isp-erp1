@@ -20,7 +20,7 @@ import {useUiLanguage} from "../lib/use-ui-language";
 import {downloadSettings,readSettings} from "../lib/ui-files.client";
 import {RolesPanel} from "../components/UiRoles";
 import type {UiConfig} from "../lib/ui-types";
-const initialTabFor=(tab:string|null)=>tab==="menu"?2:tab==="login"?8:tab==="bill-receive"?9:tab==="localization"?10:0;
+const initialTabFor=(tab:string|null)=>tab==="menu"?2:tab==="login"?8:tab==="bill-receive"?9:tab==="localization"?10:tab==="contact"?11:0;
 export async function loader({request,context}:LoaderFunctionArgs){
  const env=context.cloudflare.env as UiEnv,actor=await requireUi(env,request,"ui.customize");
  const canLocalize=["admin","super_admin"].includes(actor.role)&&hasPermission(actor,"ui.publish");
@@ -59,7 +59,8 @@ export async function action({request,context}:ActionFunctionArgs){
 const modules=[
  ["Brand identity","ব্র্যান্ড পরিচিতি",["branding"]],["Dashboard cards","ড্যাশবোর্ড কার্ড",["widgets"]],["Navigation","মেনু ও নেভিগেশন",["navigation","actions"]],
  ["Theme & typography","থিম ও ফন্ট",["theme","appearanceOverrides"]],["Roles & access","রোল ও অনুমতি",[]],["Forms & tables","ফর্ম ও তালিকা",["forms","tables"]],
- ["Invoices & receipts","ইনভয়েস ও রসিদ",["documents"]],["Backup & history","ব্যাকআপ ও ইতিহাস",[]],["Login page","লগইন পেজ",["branding"]],["Bill Receive","বিল গ্রহণ",[]],["Localization profile","লোকালাইজেশন প্রোফাইল",[]]
+ ["Invoices & receipts","ইনভয়েস ও রসিদ",["documents"]],["Backup & history","ব্যাকআপ ও ইতিহাস",[]],["Login page","লগইন পেজ",["branding"]],["Bill Receive","বিল গ্রহণ",[]],["Localization profile","লোকালাইজেশন প্রোফাইল",[]],
+ ["Contact information","যোগাযোগের তথ্য",[]],
 ] as const;
 export default function Customizer(){
  const data=useLoaderData<typeof loader>();
@@ -196,6 +197,12 @@ function PlatformCustomizer({data}:{data:Extract<Awaited<ReturnType<typeof loade
    <UiEditor section="branding" config={config} bn={bn} canUpload={can("ui.brand.assets")} onChange={changed}/>
   </details>
  </>}
+ {tab===11&&<div className="studio-grid">
+   <label>{l("Helpline","হেল্পলাইন")}<input type="tel" maxLength={45} value={config.branding.helpline}
+     onChange={e=>changed({...config,branding:{...config.branding,helpline:e.target.value}})}/></label>
+   <label>{l("Office address","অফিসের ঠিকানা")}<textarea maxLength={500} rows={3} value={config.branding.address}
+     onChange={e=>changed({...config,branding:{...config.branding,address:e.target.value}})}/></label>
+ </div>}
  {tab===8&&<LoginDesignPreview branding={config.branding} theme={config.theme} bn={bn} night={night}/>}
  {tab!==0&&<>{modules[tab][2].map(section=><UiEditor key={section} section={section} loginPage={tab===8} config={config} bn={bn} canUpload={can("ui.brand.assets")} onChange={changed}/>)}</>}
  {can("ui.publish")&&can("ui.reset")&&[0,1,2,3,9].includes(tab)&&
@@ -210,7 +217,7 @@ function PlatformCustomizer({data}:{data:Extract<Awaited<ReturnType<typeof loade
  {can("ui.settings.import")&&can("ui.publish")&&<label className="uc-field">{l("Import settings","সেটিংস আমদানি")}<input type="file" accept=".json,.xlsx" onChange={async e=>{const f=e.target.files?.[0];if(!f)return;try{const next=await readSettings(f);if(window.confirm(l("Publish imported settings?","আমদানি করা সেটিংস প্রকাশ করবেন?")))await save("import",next);}catch(err){setMessage(String(err));}}}/></label>}
  <Link to="/backup-settings">{l("Database backups","ডেটাবেস ব্যাকআপ")}</Link></div><h3>{l("Publication history","প্রকাশের ইতিহাস")}</h3>{data.history.map(h=><div className="uc-log" key={h.id}><b>#{h.id} · {h.operation}</b><span>{h.name} · {h.created_at} UTC</span>{can("ui.publish")&&<button disabled={busy} onClick={()=>window.confirm(l("Restore this revision?","এই সংস্করণ ফিরিয়ে আনবেন?"))&&save("restore",config,h.id)}>{l("Restore","ফিরিয়ে আনুন")}</button>}</div>)}
  </>}
- {tab!==0&&![4,7,10].includes(tab)&&<details className="studio-group" open={tab===9}>
+ {tab!==0&&![4,7,10,11].includes(tab)&&<details className="studio-group" open={tab===9}>
   <summary>{l("Preview","প্রিভিউ")}</summary>
   <button onClick={()=>setNight(!night)}>{night?l("Dark","গাঢ়"):l("Light","হালকা")}</button>{preview}
  </details>}

@@ -1,7 +1,7 @@
 import type { LoaderFunctionArgs } from "react-router";
 import { opticalScope,type OpticalEnv } from "../lib/optical/optical-identity.server";
 import {useCallback,useEffect,useState,type FormEvent} from "react";
-import {Link} from "react-router";
+import {Link,useSearchParams} from "react-router";
 import {useUiLanguage} from "../lib/use-ui-language";
 import {SmartFieldGuide,OpticalFieldHint} from "../components/optical/SmartFieldGuide";
 import "../components/optical/optical-distribution.css";
@@ -30,7 +30,15 @@ export async function loader({context,request}:LoaderFunctionArgs){await optical
 export default function NetworkOpticalDistribution(){
  const {t,language}=useUiLanguage();
  const [tree,setTree]=useState<Tree|null>(null),[loading,setLoading]=useState(true),[error,setError]=useState(""),[success,setSuccess]=useState(""),[busy,setBusy]=useState(false);
- const [tab,setTab]=useState<ActiveTab>("tree"),[portId,setPortId]=useState<string|null>(null),[search,setSearch]=useState("");
+ const [params,setParams]=useSearchParams();
+ const requested=params.get("tab");
+ const tab:ActiveTab=requested==="pool"||requested==="boxes"||requested==="uplinks"||requested==="profiles"?requested:"tree";
+ function setTab(next:ActiveTab){
+   const search=new URLSearchParams(params);
+   if(next==="tree")search.delete("tab");else search.set("tab",next);
+   setParams(search,{preventScrollReset:true});
+ }
+ const [portId,setPortId]=useState<string|null>(null),[search,setSearch]=useState("");
  const [photo, setPhoto]=useState<File|null>(null);
  const [photoRef,setPhotoRef]=useState<string|null>(null);
  const [coordinates,setCoordinates]=useState<{latitude:string;longitude:string;accuracy?:string}>({latitude:"",longitude:""}),[boxEdit,setBoxEdit]=useState<Box|null>(null);

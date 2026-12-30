@@ -4,7 +4,7 @@ export const sidebarMenuConfig = [
   {id:"overview",en:"Overview",bn:"সারসংক্ষেপ"},
   {id:"clients",en:"Client & POP",bn:"গ্রাহক ও পপ",settings:{en:"Client & POP Settings",bn:"গ্রাহক ও পপ সেটিংস"}},
   {id:"billing",en:"Billing & Accounts",bn:"বিল ও হিসাব",settings:{en:"Billing & Payment Settings",bn:"বিল ও পেমেন্ট সেটিংস"}},
-  {id:"network",en:"Network & NOC",bn:"নেটওয়ার্ক ও এনওসি",settings:{en:"Network & Router Settings",bn:"নেটওয়ার্ক ও রাউটার সেটিংস"}},
+  {id:"network",en:"Network & Fiber",bn:"নেটওয়ার্ক ও ফাইবার",settings:{en:"Network & Router Settings",bn:"নেটওয়ার্ক ও রাউটার সেটিংস"}},
   {id:"communication",en:"Communication & HR",bn:"যোগাযোগ ও মানবসম্পদ",settings:{en:"SMS, WhatsApp & HR Settings",bn:"এসএমএস, হোয়াটসঅ্যাপ ও মানবসম্পদ সেটিংস"}},
   {id:"system",en:"System & Master Control",bn:"সিস্টেম ও মাস্টার নিয়ন্ত্রণ"},
 ] as const
@@ -118,23 +118,57 @@ export function groupSidebar(items:UiNavItem[], sections:UiNavItem[], destinatio
     key:"presentation.btrc-report",routeKey:null,label:{en:"BTRC Reports",bn:"বিটিআরসি রিপোর্ট"},
     icon:"chart",visible:true,children:btrcChildren
   })
-  const clientsBucket=buckets.get("clients")!
-  function findClient(nodes:UiNavItem[]):UiNavItem|undefined {
-    for(const n of nodes){if(link(n)==="/customers")return n;const nested=findClient(n.children);if(nested)return nested}
-  }
-  const clients=findClient(clientsBucket.items)
-  if(clients&&!clients.children.some(n=>link(n)==="/configuration/package")){
-    let packageManager:UiNavItem|undefined
-    function take(nodes:UiNavItem[]):UiNavItem[]{
-      return nodes.flatMap(n=>{
-        if(link(n)==="/configuration/package"&&n.children.length===0){packageManager=n;return []}
-        const children=take(n.children)
-        return n.routeKey||children.length?[{...n,children}]:[]
+  // Move only projected leaves. An absent route or disabled ancestor cannot
+  // be restored by a presentation folder or a shortcut.
+  function take(nodes:UiNavItem[],paths:string[]){
+    const found=new Map<string,UiNavItem>()
+    function walk(list:UiNavItem[]):UiNavItem[]{
+      return list.flatMap(node=>{
+        const href=link(node)
+        if(href&&paths.includes(href)&&!node.children.length){
+          found.set(href,node)
+          return []
+        }
+        const children=walk(node.children)
+        return href||children.length?[{...node,children}]:[]
       })
     }
-    clientsBucket.settings=take(clientsBucket.settings)
-    if(packageManager)clients.children.push({...packageManager,label:{en:"Package Manager",bn:"প্যাকেজ ম্যানেজার"}})
+    const rest=walk(nodes)
+    return {rest,children:paths.flatMap(path=>found.get(path)??[])}
   }
+  function folder(key:string,en:string,bn:string,icon:string,children:UiNavItem[]):UiNavItem[]{
+    return children.length?[{key:"presentation."+key,label:{en,bn},icon,children,visible:true,routeKey:null}]:[]
+  }
+  const clients=buckets.get("clients")!,network=buckets.get("network")!
+  const services=take(clients.settings,["/configuration/zone","/configuration/sub-zone","/configuration/box","/configuration/package"])
+  clients.settings=services.rest
+  const popNames:Record<string,[string,string,string]>={
+    "/pop/package":["Branch Package","POP Packages","পপ প্যাকেজ"],
+    "/pop/funding":["Branch Funding","POP Funding","পপ ফান্ডিং"],
+    "/pop/notice":["Branch Notice","POP Notice","পপ নোটিশ"]
+  }
+  clients.items=clients.items.flatMap(node=>{
+    if(link(node)!=="/branches")return [node]
+    const children=node.children.filter(n=>!link(n)?.startsWith("/pop/"))
+    const pops=node.children.filter(n=>link(n)?.startsWith("/pop/")).map(n=>{
+      const names=popNames[link(n)!]
+      return names&&n.label.en===names[0]?{...n,label:{en:names[1],bn:names[2]}}:n
+    })
+    const label=node.label.en==="Branch & POPs"?{en:"Branches",bn:"শাখা"}:node.label
+    return [{...node,label,children},...folder("pop","POP","পপ","pop",pops)]
+  })
+  const routers=take(network.items,["/modules/mikrotik","/network/router-topology","/network/traffic-analytics"])
+  const optical=take(routers.rest,["/modules/olts","/network/nms","/network/olt-snmp-monitoring","/network/olt-switch",
+    "/network/olt-router-discovery","/network/optical-distribution","/network"])
+  const devices=take(optical.rest,["/modules/switches","/network/vpn-nodes"])
+  network.items=[
+    ...folder("services","Services & Packages","সেবা ও প্যাকেজ","services",services.children),
+    ...devices.rest.filter(n=>link(n)==="/modules/bandwidth-buy"||n.key==="presentation.btrc-report"),
+    ...folder("mikrotik","MikroTik","মিক্রোটিক","router",routers.children),
+    ...folder("olt","OLT & ONU","ওএলটি ও ওএনইউ","fiber",optical.children),
+    ...devices.rest.filter(n=>link(n)!=="/modules/bandwidth-buy"&&n.key!=="presentation.btrc-report"),
+    ...devices.children
+  ]
   return sidebarMenuConfig.flatMap(group=>{
     const {items,settings}=buckets.get(group.id)!
     if("settings" in group && (settings.length||group.id==="billing"&&hasPayments))items.push({key:"section."+group.id+".settings",

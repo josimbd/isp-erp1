@@ -783,6 +783,7 @@ export default function App() {
           {publishedMenu?<PublishedMenu items={workspace.sidebar} lang={uiLanguage}
             directory={{
               sections:masterSections,
+              brand:Boolean(rootData&&"showMenuManager" in rootData&&rootData.showMenuManager),
               analyzer:canUseMaster,
               health:Boolean(rootData&&"platformOwner" in rootData&&rootData.platformOwner&&(sessionPermissions.includes("*")||sessionPermissions.includes("roles.manage"))),
               licenses:Boolean(rootData&&"licenseManager" in rootData&&rootData.licenseManager),

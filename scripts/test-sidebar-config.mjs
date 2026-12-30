@@ -18,7 +18,7 @@ const {defaultMenu,masterSettingsNavigation,PublishedMenu,destinations,sidebarMe
 const initial=defaultMenu(),snapshot=JSON.stringify(initial)
 const workspace=masterSettingsNavigation(initial)
 const groups=groupSidebar(workspace.sidebar,workspace.sections,destinations)
-assert.deepEqual(groups.map(g=>g.en),["Overview","Client & POP","Billing & Accounts","Network & NOC","Communication & HR","System & Master Control"])
+assert.deepEqual(groups.map(g=>g.en),["Overview","Client & POP","Billing & Accounts","Network & Fiber","Communication & HR","System & Master Control"])
 function keys(nodes){return nodes.flatMap(n=>!n.visible?[]:[...(n.routeKey?[n.key+"="+n.routeKey]:[]),...keys(n.children)])}
 const inputKeys=keys([...workspace.sidebar,...workspace.sections]).sort()
 assert.deepEqual(keys(groups.flatMap(g=>g.items)).sort(),inputKeys.filter(k=>!k.endsWith("=payments")&&!k.endsWith("=network-accounting")))
@@ -32,7 +32,7 @@ for(const [route,section] of [["dashboard","overview"],["branches","clients"],["
  assert.ok(find(groups.find(g=>g.id===section).items,route),route)
 function render(items,lang,grant,current="/billing/list"){
  const {sidebar,sections}=masterSettingsNavigation(items)
- const directory={sections,analyzer:grant,health:grant,licenses:grant,payments:grant}
+ const directory={sections,brand:grant,analyzer:grant,health:grant,licenses:grant,payments:grant}
  return renderToStaticMarkup(React.createElement(MemoryRouter,{initialEntries:[current]},
    React.createElement(PublishedMenu,{items:sidebar,lang,directory})))
 }
@@ -43,6 +43,19 @@ for(const lang of ["en","bn"]){
    if(group.settings)assert.ok(html.includes(group.settings[lang].replaceAll("&","&amp;")),group.id+" settings")
  }
  const hrefs=[...html.matchAll(/href="([^"]+)"/g)].map(m=>m[1])
+ for(const href of ["/branches","/pop/list","/modules/mikrotik","/network/router-topology","/network/traffic-analytics",
+   "/modules/olts","/network/olt-switch","/network/nms","/network/optical-distribution?tab=pool",
+   "/network/optical-distribution?tab=boxes","/configuration/zone?action=add","/configuration/sub-zone?action=add",
+   "/configuration/box?action=add","/settings/customizer?tab=brand","/settings/customizer?tab=contact"]){
+   assert.ok(hrefs.includes(href),href)
+   const active=render(initial,lang,true,href).match(/<a[^>]*aria-current="page"[^>]*>/g)??[]
+   assert.equal(active.length,1,href)
+   assert.ok(active[0].includes('href="'+href+'"'),href)
+ }
+ assert.doesNotMatch(render(initial,lang,false),/tab=(?:contact|brand)/)
+ const limited=structuredClone(initial)
+ for(const key of ["branches","modules-mikrotik","configuration-zone","network-optical-distribution"])find(limited,key).visible=false
+ assert.doesNotMatch(render(limited,lang,true),/href="\/(?:branches|pop\/|modules\/mikrotik|configuration\/zone|network\/optical-distribution)/)
  const btrc=["/reports/btrc-dis","/reports/btrc-upstream","/reports/btrc-client-detail","/reports/btrc-traffic-graph","/reports/btrc-ip-log","/btrc/settings"]
  assert.deepEqual(hrefs.filter(h=>btrc.includes(h)),btrc,lang)
  assert.equal(hrefs.includes("/network/accounting"),false,"legacy accounting link remains inside IP Log, not duplicate menu")
