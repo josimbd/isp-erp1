@@ -290,7 +290,8 @@
     "migrations/2026-12-24-ai-constitution.sql": "d3efcf86908210d88f9d284c951506ee1e8e3672a6bba7453369910f2510135c",
     "migrations/2026-12-28-commercial-lifecycle-review.sql": "d2e81591ad55cd7d0c5c752020e4907b5f3702f96ba057cf96503736c730e9ca",
     "migrations/2026-12-28-btrc-upstream-vat.sql": "b085a6e555f8a5104d461b9cbbdacc4f2c77a437db07ee5ed3a2e3f85cb6aa1f",
-    "migrations/2026-12-29-vat-preset-review.sql": "ea07a4160b6d61bf2a7fbed93f054f5bbe11ba272cd427dcba30e39bc38e30d7"
+    "migrations/2026-12-29-vat-preset-review.sql": "ea07a4160b6d61bf2a7fbed93f054f5bbe11ba272cd427dcba30e39bc38e30d7",
+    "migrations/2026-12-30-cache-permission-registry.sql": "6bfc8371162d7f246d50b22e046538d3ab25d8f62f446bb0e39f88fdeced7a0c"
   },
   "edges": [
     "app/lib/auto-suspend.ts -> app/lib/sms.ts",
