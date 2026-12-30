@@ -43,8 +43,13 @@ export async function action({context,request}:ActionFunctionArgs) {
   const values=changes.map(({permission_key,allowed})=>({permission_key,allowed}));
   if(values.some(p=>!ids.has(p.permission_key)))return Response.json({success:false,error:"Permission unavailable"},{status:404});
   try{
+    const statements:D1PreparedStatement[]=[];
+    for(let i=0;i<values.length;i+=16){
+      const chunk=values.slice(i,i+16);
+      statements.push(env.DB.prepare("INSERT INTO role_permissions(role_id,permission_id,allowed) VALUES "+chunk.map(()=>"(?,?,?)").join(",")+" ON CONFLICT(role_id,permission_id) DO UPDATE SET allowed=excluded.allowed").bind(...chunk.flatMap(p=>[role.id,ids.get(p.permission_key)!,p.allowed?1:0])));
+    }
     await env.DB.batch([
-      ...values.map(p=>env.DB.prepare("INSERT INTO role_permissions(role_id,permission_id,allowed) VALUES(?,?,?) ON CONFLICT(role_id,permission_id) DO UPDATE SET allowed=excluded.allowed").bind(role.id,ids.get(p.permission_key),p.allowed?1:0)),
+      ...statements,
       env.DB.prepare("INSERT INTO erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,after_json) VALUES(?,?,?,?,?,?)").bind(session.staffId,"role.permission.update","security","role",roleKey,JSON.stringify(values))
     ]);
     return Response.json({success:true,message:"Role permission updated"});
