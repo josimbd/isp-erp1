@@ -83,16 +83,16 @@ assert.match(home,/class="master-workspace-panel settings-rail-panel"/);
 assert.match(home, /আর্থিক বিভাগ/);
 // Standalone suites must carry the original published labels, outside Master.
 assert.doesNotMatch(home,/আদায় নিয়ন্ত্রণ|href="\/(?:settings\/)?payments/);
-assert.match(home, /href="\/settings\/customizer\?tab=menu"/);
-assert.match(home, /href="\/backup-settings"/);
+assert.match(home, /href="\/settings\/customizer\?tab=menu&amp;workspace=master"/);
+assert.match(home, /href="\/backup-settings\?workspace=master"/);
 assert.doesNotMatch(home, /hidden-child|বন্ধ অপশন|Hidden child/);
 assert.match(home, /<article data-native-page="true">/);
 assert.match(home, /href="\/field\/tasks\?view=mine&amp;workspace=master#today"/);
 
 for (const url of [
-  "/settings/payments?tab=mfs",
-  "/configuration/package",
-  "/backup-settings",
+  "/settings/payments?tab=mfs&workspace=master",
+  "/configuration/package?workspace=master",
+  "/backup-settings?workspace=master",
   "/field/tasks?view=mine&workspace=master#today",
   "/customers?surface=%2Fcustomers&studio=configure",
 ]) {
@@ -106,7 +106,7 @@ for (const url of [
   assert.match(section, /href="\/settings\/master"/, url);
   assert.match(section, /data-native-page="true"/, url);
 }
-for (const html of [page("/field/tasks"), page("/customers?surface=%2Fcustomers"),
+for (const html of [page("/configuration/package"),page("/configuration/zone"),page("/settings/customizer?tab=menu"),page("/backup-settings"),page("/staff-permissions"),page("/field/tasks"), page("/customers?surface=%2Fcustomers"),
   page("/settings/payments?workspace=master", { enabled: false })]) {
   assert.doesNotMatch(html, /data-master-settings-workspace/);
   assert.match(html, /href="\/field\/tasks\?view=mine#today"/);
@@ -166,8 +166,8 @@ assert.match(standalone({...owner,studioTools:undefined}),providers);
 const grouped=page("/settings/master",{shell:{...owner,groupedSidebar:true}});
 assert.doesNotMatch(grouped,/href="\/(?:backup-settings|payments|modules\/sms)/);
 assert.match(grouped,/settings\/customizer\?tab=menu/);
-const networkSettings=page("/backup-settings",{shell:{...owner,groupedSidebar:true}});
-const backupRailLink=networkSettings.match(/<a[^>]*href="\/backup-settings"[^>]*>/)?.[0];
+const networkSettings=page("/backup-settings?workspace=master",{shell:{...owner,groupedSidebar:true}});
+const backupRailLink=networkSettings.match(/<a[^>]*href="\/backup-settings\?workspace=master"[^>]*>/)?.[0];
 assert.ok(backupRailLink,"Authorized backup rail link");
 assert.match(backupRailLink,/aria-current="page"/);
 assert.doesNotMatch(networkSettings,/href="\/settings\/customizer|href="\/payments|href="\/modules\/sms/);

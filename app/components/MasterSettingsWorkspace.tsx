@@ -6,16 +6,16 @@ import { destinations, label } from "../lib/ui-catalog";
 import type { UiNavItem } from "../lib/ui-types";
 import { useUiLanguage } from "../lib/use-ui-language";
 import type { NativeTool } from "./StudioWorkspace";
-import { MasterDirectoryContext, nativeSettingsPath, settingsPath, useSettingsMenu } from "./SettingsWorkspaceNav";
+import { MasterDirectoryContext, masterWorkspaceHref, settingsPath, useSettingsMenu } from "./SettingsWorkspaceNav";
 import { UnifiedSearchBar } from "./UnifiedSearchBar";
 import "../styles/master-settings-workspace.css";
 
 const masterGroupNumber=(id:string)=>masterGroups.findIndex(group=>group.id===id)+1;
 const home = "/settings/master";
-export function isMasterSettingsLocation(path: string, search: string, directory: ReadonlySet<string>, tools?: NativeTool[]) {
+export function isMasterSettingsLocation(path: string, search: string, _directory: ReadonlySet<string>, tools?: NativeTool[]) {
   if(path==="/payments"||path.startsWith("/payments/")||path==="/billing/payment-settlements")return false;
   const params = new URLSearchParams(search);
-  return nativeSettingsPath(path) || directory.has(path) || params.get("workspace") === "master" ||
+  return path === home || params.get("workspace") === "master" ||
     (params.has("surface") && !!tools?.some(tool => tool.href === path &&
       (!tool.preview || params.get("studio") === "configure")));
 }
@@ -114,7 +114,7 @@ export function MasterSettingsWorkspace({ menu, enabled, children }: {
   const expanded = disclosure?.at === location.key ? disclosure.open : atHome;
   const needle = query.trim().toLocaleLowerCase();
   // Keep native URLs and access checks. Under grouped navigation show only settings
-  // belonging to the active module, including on direct bookmarks.
+  // belonging to the active module, when the Master directory is explicitly opened.
   const localRows = shell?.groupedSidebar ? rows.filter(r=>moduleFor(r.href)===moduleFor(path)) : rows;
   const availableGroups = groupMasterRows(localRows);
   const groups = availableGroups.map(group=>({...group,rows:group.rows.filter(({item,parents,aliases})=>
@@ -147,7 +147,7 @@ export function MasterSettingsWorkspace({ menu, enabled, children }: {
           <h2 id={"master-group-"+group.id}>{masterGroupNumber(group.id)}. {group[language]}</h2>
           <ul className="master-workspace-menu">
           {group.rows.map(({item, href, parents}) => <li key={item.key}>
-            <Link data-menu-key={item.key} to={href === "/modules/sms" ? settings.smsHref : href} aria-current={settingsPath(href)===path&&(!/[?#]/.test(href)||href===location.pathname+location.search+location.hash)?"page":undefined}
+            <Link data-menu-key={item.key} to={masterWorkspaceHref(href === "/modules/sms" ? settings.smsHref : href)} aria-current={settingsPath(href)===path&&(!/[?#]/.test(href)||masterWorkspaceHref(href)===location.pathname+location.search+location.hash)?"page":undefined}
               onClick={() => setOpen(false)}>
               {parents&&!parents.split(" / ").some(x=>x==="Configuration"||x==="কনফিগারেশন")&&<small>{parents}</small>}{item.label[language] || item.label.en}
             </Link>

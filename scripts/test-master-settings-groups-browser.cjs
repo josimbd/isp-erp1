@@ -20,7 +20,7 @@ async function checkSettingsRail(browser) {
     ];
     const shell={platformOwner:true,groupedSidebar:true};
     function Panel(){return <article data-test-native-panel>{useLocation().pathname}</article>}
-    const router=createMemoryRouter([{id:"root",path:"/",loader:()=>shell,element:<UiLanguageContext.Provider value="en"><MasterSettingsWorkspace menu={menu} enabled><Outlet/></MasterSettingsWorkspace></UiLanguageContext.Provider>,children:[{path:"*",element:<Panel/>}]}],{initialEntries:["/configuration/package"]});
+    const router=createMemoryRouter([{id:"root",path:"/",loader:()=>shell,element:<UiLanguageContext.Provider value="en"><MasterSettingsWorkspace menu={menu} enabled><Outlet/></MasterSettingsWorkspace></UiLanguageContext.Provider>,children:[{path:"*",element:<Panel/>}]}],{initialEntries:["/configuration/package?workspace=master"]});
     createRoot(document.getElementById("app")).render(<RouterProvider router={router}/>);
   `},bundle:true,write:false,platform:"browser",jsx:"automatic",loader:{".css":"empty"},define:{"process.env.NODE_ENV":'"production"'}}).outputFiles[0].text;
   const css=["theme-tokens","settings-workspace","master-settings-workspace","unified-search"].map(name=>fs.readFileSync("app/styles/"+name+".css","utf8")).join("\n");
@@ -32,8 +32,8 @@ async function checkSettingsRail(browser) {
     const panel=page.locator('[data-test-native-panel]'),rail=page.locator("#master-settings-menu"),toggle=page.locator(".settings-rail-toggle");
     await panel.waitFor();
     assert.equal(await panel.textContent(),"/configuration/package");
-    assert.equal(await rail.locator('a[href="/configuration/box"],a[href="/settings/customizer?tab=menu"]').count(),0);
-    assert.equal(await rail.locator('a[href="/configuration/package"]').getAttribute("aria-current"),"page");
+    assert.equal(await rail.locator('a[href="/configuration/box?workspace=master"],a[href="/settings/customizer?tab=menu&workspace=master"]').count(),0);
+    assert.equal(await rail.locator('a[href="/configuration/package?workspace=master"]').getAttribute("aria-current"),"page");
     if(width>=1101){
       assert.equal(await rail.isVisible(),true);assert.equal(await toggle.isVisible(),false);
       const geometry=await rail.evaluate(el=>{const a=el.getBoundingClientRect(),b=el.parentElement.querySelector(".settings-rail-panel").getBoundingClientRect();return [getComputedStyle(el).position,a.right,b.left]});
@@ -42,18 +42,76 @@ async function checkSettingsRail(browser) {
       assert.equal(await rail.isVisible(),false);assert.equal(await toggle.isVisible(),true);
       await toggle.click();await rail.waitFor({state:"visible"});
       assert.equal(await toggle.getAttribute("aria-expanded"),"true");
-      await rail.locator('a[href="/configuration/package"]').focus();await page.keyboard.press("Escape");
+      await rail.locator('a[href="/configuration/package?workspace=master"]').focus();await page.keyboard.press("Escape");
       await rail.waitFor({state:"hidden"});assert.equal(await toggle.evaluate(el=>el===document.activeElement),true);
       await toggle.click();
     }
-    await rail.locator('a[href="/configuration/zone"]').click();
+    await rail.locator('a[href="/configuration/zone?workspace=master"]').click();
     await page.waitForFunction(()=>document.querySelector("[data-test-native-panel]")?.textContent==="/configuration/zone");
-    assert.equal(await rail.locator('a[href="/configuration/zone"]').getAttribute("aria-current"),"page");
+    assert.equal(await rail.locator('a[href="/configuration/zone?workspace=master"]').getAttribute("aria-current"),"page");
     assert.equal(await rail.isVisible(),width>=1101);
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),"No horizontal overflow");
     await page.close();
   }
   console.log("PASS native settings rail desktop/mobile, themes, module isolation, active route, collapse and keyboard focus");
+}
+
+
+async function checkPackageWorkspace(browser) {
+  const os=require("node:os"),path=require("node:path"),{buildPreview}=require("./client-roster-preview.cjs");
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),"package-workspace-"));
+  try {
+    await buildPreview(dir,{brandPages:true});
+    const base="https://package.fixture/?page=configuration&category=package&menu=published&package-fixture=admin";
+    for(const [width,theme] of [[1440,"light"],[390,"dark"]]){
+      const page=await browser.newPage({viewport:{width,height:850}});
+      const errors=[];page.on("pageerror",e=>errors.push(e.message));
+      await page.route("**/*",r=>{
+        const url=new URL(r.request().url());
+        if(url.hostname!=="package.fixture")return r.abort();
+        if(url.pathname==="/app.js")return r.fulfill({contentType:"text/javascript",body:fs.readFileSync(path.join(dir,"app.js"))});
+        if(url.pathname==="/")return r.fulfill({contentType:"text/html",body:fs.readFileSync(path.join(dir,"index.html"))});
+        return r.abort();
+      });
+      await page.goto(base+"&theme="+theme);
+      const panel=page.locator('[data-erp-style="item:configuration-package"]');
+      await panel.locator("table tbody tr").first().waitFor();
+      assert.equal(await page.locator('[data-master-settings-workspace],.package-admin').count(),0);
+      assert.equal(await panel.locator("tbody tr").count(),10);
+      assert.equal(await page.locator('.j-sidebar a[href="/configuration/package"][aria-current="page"]').count(),1,"Standalone Package Manager remains its own selected sidebar route");
+      if(process.env.JUPITER_MASTER_PREVIEW_DIR)await page.screenshot({path:path.join(process.env.JUPITER_MASTER_PREVIEW_DIR,"package-standalone-"+width+".png")});
+      const settings=panel.getByRole("link",{name:"Client network settings & package tariffs"});
+      assert.equal(await settings.getAttribute("href"),"/configuration/package?view=administration");
+      await panel.getByLabel("Rows per page").selectOption("25");
+      assert.equal(await panel.locator("tbody tr").count(),25);
+      const box=panel.getByRole("searchbox");await box.fill("Fixture package 44");
+      await panel.locator(".erp-search-button").click();
+      assert.equal(await panel.locator("tbody tr").count(),1);
+      assert.match(await panel.locator("tbody tr").innerText(),/Fixture package 44/);
+      await panel.getByRole("button",{name:"Add Package"}).click();
+      await panel.getByRole("dialog",{name:"Add Package"}).waitFor();
+      await panel.getByRole("dialog",{name:"Add Package"}).getByRole("button",{name:"Close"}).click();
+      assert.equal(await panel.getByRole("dialog").count(),0);
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),"Package table must scroll internally");
+      await panel.getByRole("button",{name:"Edit",exact:true}).click();
+      await panel.getByRole("dialog",{name:"Edit Package: Fixture package 44"}).waitFor();
+      await panel.getByRole("dialog").getByRole("button",{name:"Close",exact:true}).click();
+      assert.equal(await panel.getByRole("dialog").count(),0);
+      await page.goto(base+"&theme="+theme+"&view=administration&workspace=master");
+      await panel.locator(".package-admin").waitFor();
+      assert.equal(await panel.getByRole("button",{name:"Save network policy"}).count(),1);
+      assert.equal(await panel.getByRole("button",{name:"Save merchant flow"}).count(),1);
+      assert.equal(await panel.getByRole("button",{name:"Add Package"}).count(),0);
+      assert.equal(await panel.getByRole("link",{name:"Back to packages"}).getAttribute("href"),"/configuration/package?workspace=master");
+      await page.goto(base.replace("package-fixture=admin","package-fixture=scoped")+"&theme="+theme);
+      await panel.locator("table tbody tr").first().waitFor();
+      assert.equal(await panel.getByRole("link",{name:"Client network settings & package tariffs"}).count(),0);
+      assert.equal(await page.locator('[data-master-settings-workspace],.package-admin').count(),0);
+      assert.deepEqual(errors,[]);
+      await page.close();
+    }
+    console.log("PASS real Package Manager shell desktop/mobile, standalone list search/pagination and add modal; authorized network/tariff/merchant settings remain separately reachable; scoped staff no settings link.");
+  }finally{fs.rmSync(dir,{recursive:true,force:true});}
 }
 
 (async()=>{
@@ -93,6 +151,7 @@ async function checkSettingsRail(browser) {
  const browser=await chromium.launch({executablePath:process.env.CHROMIUM_BINARY||undefined,headless:true,args:["--no-sandbox","--disable-dev-shm-usage"]});
  try{
   await checkSettingsRail(browser);
+  await checkPackageWorkspace(browser);
   for(const [role,width,language] of [["tenant-off",390,"bn"],["tenant",390,"bn"],["owner",1440,"en"]]){
    const page=await browser.newPage({viewport:{width,height:800}});
    page.setDefaultTimeout(5000);
@@ -107,8 +166,8 @@ async function checkSettingsRail(browser) {
    await page.evaluate(()=>document.fonts.ready);
    assert.equal(await headings.count(),6);
    assert.deepEqual((await headings.allTextContents()).map(s=>s.slice(0,2)),["1.","2.","3.","4.","5.","6."]);
-   assert.equal(await page.locator('a[href="/settings/software-subscription"]').count(),role==="owner"?1:0);
-   assert.equal(await page.locator('a[href="/settings/mobile-presentation"],a[href="/modules/sms"]').count(),0);
+   assert.equal(await page.locator('a[href="/settings/software-subscription?workspace=master"]').count(),role==="owner"?1:0);
+   assert.equal(await page.locator('a[href="/settings/mobile-presentation?workspace=master"],a[href="/modules/sms?workspace=master"]').count(),0);
    assert.equal(await page.locator('#master-settings-menu a[href^="/settings/payments"], #master-settings-menu a[href^="/payments"]').count(),0);
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
    if(role!=="tenant-off"){
