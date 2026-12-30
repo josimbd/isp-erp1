@@ -344,7 +344,7 @@ test('real Worker keeps protected API and menu navigation on retryable session-s
  const expired=await fixture();try{
   const api=await expired.workerCall({path:'/api/unknown-admin-route',credential:'b'.repeat(64)});
   assert.equal(api.status,401,'Missing/revoked sessions still return actual 401');
-  assert.equal(api.body.should_logout,undefined);
+  assert.equal(api.body.should_logout,true,'All protected staff APIs signal a confirmed invalid session');
   const protectedPage=await worker.fetch(new Request(origin+'/staff-permissions',{headers:{Authorization:'Bearer '+'b'.repeat(64)}}),expired.env,{waitUntil(){}});
   assert.equal(protectedPage.status,302,'Invalid sessions must still redirect protected pages');
   assert.match(protectedPage.headers.get('Location')||'',/\/login$/);

@@ -29,7 +29,7 @@ for (const name of ["2026-12-02-direct-pop-scopes.sql", "2026-12-02-hardware-per
 let workspaceEnabled=true;
 const env = {
   PAYMENT_POLICY_MODE:'owner_standalone', MASTER_INSTALLATION:'true', STAFF_WEBAUTHN_ORIGIN:origin,
-  CACHE: { get: async key => key === "auth:session:" + token ? JSON.stringify({staffId:1,createdAt:Date.now()}) : null },
+  CACHE: { delete:async key=>assert.equal(key,"auth:session:"+token),get: async key => key === "auth:session:" + token ? JSON.stringify({staffId:1,createdAt:Date.now()}) : null },
   DB: { prepare(sql) {
     if (sql === "SELECT 1 AS ready FROM sqlite_master WHERE type='table' AND name=?" ||
         (/\bFROM enterprise_staff_scopes sc\s+LEFT JOIN scope_hardware_permissions p\b/i.test(sql)||
@@ -100,6 +100,12 @@ assert.equal(manifest.status,204);
 assert.equal(manifest.headers.get("X-Remix-Reload-Document"),"true");
 assert.equal((await request("/__manifest",{method:"POST"})).status,405);
 assert.equal((await request("/api/dashboard")).status,401);
+const deniedSession=await request("/api/dashboard",{headers:{Authorization:"Bearer "+token}});
+assert.equal(deniedSession.status,401);
+assert.equal(deniedSession.headers.get("X-Jupiter-Staff-Session"),"expired");
+assert.equal((await deniedSession.json()).should_logout,true);
+// Preserve a valid session for the independent per-route 403 assertions.
+grantedPermissions=["billing.view"];
 for (const [path,permission] of [["/_root.data","dashboard.view"],["/network/nms.data","network.nms.view"],["/customers.data","customers.view"]]) {
   const response=await request(path,{headers:{Authorization:"Bearer "+token}});
   assert.equal(response.status,403,path);
@@ -125,10 +131,20 @@ assert.equal(denied.status,403);
 assert.equal((await denied.json()).error,"Hardware permission denied");
 scopes.exec("INSERT INTO staff_direct_pop_scopes(staff_id,pop_id) VALUES(1,7)");
 assert.equal((await setupRequest()).status,200);
-grantedPermissions=[];
+grantedPermissions=["billing.view"];
 const revokedNetwork=await setupRequest();
 assert.equal(revokedNetwork.status,403,"Hardware grant cannot revive revoked ordinary permission");
 assert.equal((await revokedNetwork.json()).required_permission,"network.mikrotik.view");
+grantedPermissions=["customers.view"];
+for(const [path,method,permission] of [
+ ["/customers/new","GET","customers.create"],["/customers/9/edit.data","GET","customers.update"],
+ ["/api/payments","POST","payments.create"],["/api/customers","POST","customers.create"]
+]){
+ const response=await request(path,{method,headers:{Authorization:"Bearer "+token,Origin:origin}});
+ assert.equal(response.status,403,path);
+ assert.equal(response.headers.get("X-Jupiter-Staff-Session"),null);
+ assert.equal((await response.json()).required_permission,permission);
+}
 scopes.exec("DELETE FROM staff_branch_scopes; DELETE FROM staff_direct_pop_scopes");
 // Exercise the compiled routes: React Router wraps route exports with its own props.
 for(const [path,section] of [

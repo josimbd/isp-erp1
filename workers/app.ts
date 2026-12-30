@@ -1597,6 +1597,7 @@ function signInRedirect(request: Request, location: "/login" | "/client/login", 
   return securityHeaders(Response.redirect(new URL(location, request.url), 302));
 }
 
+const staffAdminRoutes=new Set(["/api/staff/roles","/api/roles/permissions","/api/hrm/staff-permissions","/api/hrm/staff-account","/api/hrm/staff-activity"]);
 function requiredPermission(path: string, method: string): string | null {
   const cachePath=path.replace(/\.data$/,"");
   const cacheRead=method==="GET"||method==="HEAD";
@@ -1648,7 +1649,7 @@ function requiredPermission(path: string, method: string): string | null {
   if(/^\/customers\/\d+\/billing-date\/settings$/.test(staffPage))return "customers.view";
   if(staffPage==="/customers/requests")return null; // The route enforces create, view and assignment independently.
   if (path === "/api/erp-appearance") return "settings.appearance.manage";
-  if (["/api/staff/roles","/api/roles/permissions","/api/hrm/staff-permissions","/api/hrm/staff-account","/api/hrm/staff-activity"].includes(path)) return "roles.manage";
+  if (staffAdminRoutes.has(path)) return "roles.manage";
   if (path === "/staff-permissions") return "roles.manage";
   if (path === "/api/hrm/devices" || path === "/api/hrm/adapters") return method === "GET" || method === "HEAD" ? "hrm.devices.view" : "hrm.devices.manage";
   if (path === "/modules/hrm-attendance-devices") return "hrm.devices.view";
@@ -2043,7 +2044,7 @@ export default {
       if (protectedPlatformRequest(page,request.method,url.searchParams) &&
         !await import("../app/lib/master-settings-access.server").then(m=>m.platformSettingsOwner(env as AuthEnv,session)))
         return securityHeaders(Response.json({error:"Platform settings access required"},{status:403,headers:{"Cache-Control":"private, no-store"}}));
-      if(["/api/staff/roles","/api/roles/permissions","/api/hrm/staff-permissions","/api/hrm/staff-account","/api/hrm/staff-activity"].includes(page)&&
+      if(staffAdminRoutes.has(page)&&
          session.role!=="admin"&&session.role!=="super_admin")return securityHeaders(forbidden());
       const permission = requiredPermission(page, request.method);
       const rights=await import("../app/lib/cascade.server").then(m=>m.cascade(env as AuthEnv,session));

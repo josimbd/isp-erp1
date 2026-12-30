@@ -60,8 +60,10 @@ for(const mode of ["authoritative","kv"]){
  CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT,updated_at TEXT);
  CREATE TABLE customers(id,client_code,status);
  CREATE TABLE customer_portal_auth(customer_id,is_enabled);
- CREATE TABLE roles(id PRIMARY KEY,role_key,is_active);
- INSERT INTO roles VALUES(1,'reader',1);
+ CREATE TABLE branches(id,name);
+ CREATE TABLE pops(id,name,branch_id,status);
+ CREATE TABLE roles(id PRIMARY KEY,role_key,is_active,role_name);
+ INSERT INTO roles VALUES(1,'reader',1,'Reader');
  CREATE TABLE staff_role_assignments(staff_id,role_id);
  INSERT INTO staff_role_assignments VALUES(2,1),(3,1);
  CREATE TABLE permissions(id PRIMARY KEY,module,permission_key,action);
