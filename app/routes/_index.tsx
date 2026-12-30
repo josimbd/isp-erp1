@@ -682,13 +682,20 @@ function DashboardBars({title,rows,empty,format}:{title:string;rows:DashboardBar
 
 export default function DashboardPage() {
   const {language:lang,word,t}=useUiLanguage();
-  const dashboardAccess=useRouteLoaderData("root") as {hiddenWidgets?:string[];studioCards?:Item[];canManageSms?:boolean;smsModuleEnabled?:boolean;hiddenMenuPaths?:string[];ui?:{widgets?:{page:string;renderer:string;key:string;visible:boolean}[]}}|undefined;
+  const dashboardAccess=useRouteLoaderData("root") as {studioAvailable?:boolean;hiddenWidgets?:string[];studioCards?:Item[];canManageSms?:boolean;smsModuleEnabled?:boolean;hiddenMenuPaths?:string[];ui?:{widgets?:{page:string;renderer:string;key:string;visible:boolean}[]}}|undefined;
   const showSms=dashboardAccess?.canManageSms===true&&dashboardAccess.smsModuleEnabled===true&&!dashboardAccess.hiddenMenuPaths?.includes("/modules/sms");
   const studioCards=dashboardAccess?.studioCards??[];
   const cardTitles=new Map(studioCards.filter(c=>c.revision||c.spec?.type!=="builtin").map(c=>[c.id,c[lang]]));
   const configuring=useLocalSettingsControls();
   const showAppearanceWidget = useAppearanceShortcutVisible("pin_dashboard_widget");
   const dashboardData = useLoaderData<typeof loader>();
+  // Personal Dashboard preferences do not require the Studio catalog. The
+  // existing authenticated dashboard.view grant is authoritative; keep the
+  // existing native/legacy configuration guard for non-Studio installations.
+  const personalDashboardPreferences=Number.isSafeInteger(dashboardData.staffId)&&dashboardData.staffId>0&&
+    (dashboardData.cardPermissions.includes("*")||dashboardData.cardPermissions.includes("dashboard.view"))&&
+    (configuring||dashboardAccess?.studioAvailable===true);
+
   const [liveTelemetry, setLiveTelemetry] = useState<any>(null);
   const [telemetryError, setTelemetryError] = useState("");
   useEffect(() => {
@@ -1549,9 +1556,9 @@ export default function DashboardPage() {
       @media(max-width:650px){.jbd-dashboard [data-studio-width]:not([data-studio-width="native"]){grid-column:1/-1!important}}`}</style>
     {dashboardData.receiptPeriod&&detailedReceiptPermitted&&widgetVisible("collections")&&available("/customers")&&available("/modules/mikrotik")&&
       <DashboardReceiptPeriod period={dashboardData.receiptPeriod} tr={tr} money={money} count={countLabel} busy={navigation.state!=="idle"||revalidator.state!=="idle"}/>}
-      {configuring&&<div className="jbd-reference-settings">
-        <AppearanceShortcut placement="pin_dashboard_top_bar" label={lang==="bn"?"চেহারা ও ডিসপ্লে":"Appearance & Display"}/>
-        <button type="button" className="jbd-settings-gear" onClick={()=>setSettingsTab("cards")} popoverTarget="dashboard-card-settings" aria-label={tr("Dashboard settings")} title={tr("Dashboard settings")}>⚙</button>
+      {(personalDashboardPreferences||configuring)&&<div className="jbd-reference-settings">
+        {configuring&&<AppearanceShortcut placement="pin_dashboard_top_bar" label={lang==="bn"?"চেহারা ও ডিসপ্লে":"Appearance & Display"}/>}
+        {personalDashboardPreferences&&<button type="button" className="jbd-settings-gear" onClick={()=>setSettingsTab("cards")} popoverTarget="dashboard-card-settings" aria-label={tr("Dashboard settings")} title={tr("Dashboard settings")}>⚙</button>}
       </div>}
     {(protocolMetricItems.length>0||showLiveSecrets||menuAccess.newClient&&available("/customers/new")||showTopUnpaidClients&&widgetVisible("top-unpaid-clients")||
       menuAccess.receive&&dashboardData.canOpenReceipts&&dashboardData.canOpenScopedCollectionLink&&available("/billing/collections"))&&
@@ -1790,7 +1797,7 @@ export default function DashboardPage() {
         {canViewModule("hrm","payroll")&&<article className="jbd-ops-panel" {...cardLayout.cardProps("hrm")}><div className="jbd-ops-heading"><span><DashboardIcon name="clients"/></span><strong>{(cardTitles.get("hrm")??tr("HRM & Today's Attendance"))}</strong></div><Link to="/modules/hrm-attendance-history" className="jbd-ops-item"><span>{tr("Staff Attendance")}</span><b>{tr("View report ↗")}</b></Link></article>}
         {canViewModule("inventory")&&<article className="jbd-ops-panel" {...cardLayout.cardProps("stock")}><div className="jbd-ops-heading"><span><DashboardIcon name="stock"/></span><strong>{(cardTitles.get("stock")??tr("Inventory & Hardware Stock"))}</strong></div><Link to="/modules/inventory" className="jbd-ops-item"><span>{tr("Low-stock items")}</span><b>{countLabel(operations[3]?.total)}</b></Link><small>{operations[3]===null?tr("Scoped stock summary unavailable"):tr("Verified stock alerts")}</small></article>}
         {(showSwitch||showOlt)&&<article className="jbd-ops-panel" {...cardLayout.cardProps("switches")}><div className="jbd-ops-heading"><span><DashboardIcon name="network"/></span><strong>{(cardTitles.get("switches")??tr("Network Switches & Packet Loss"))}</strong></div>{showSwitch&&<Link to="/network/olt-switch?category=SWITCH" className="jbd-ops-item"><span>{tr("Switches online / total")}</span><b>{countLabel(network.onlineSwitches)} / {countLabel(network.switches)}</b><small>{tr("Unknown / stale devices")} {countLabel((dashboardData.hardwareSummary?.switch?.unknown??0)+(dashboardData.hardwareSummary?.switch?.stale??0)-(dashboardData.hardwareSummary?.switch?.inactive??0))}</small></Link>}{showOlt&&<Link to="/network/olt-dashboard" className="jbd-ops-item"><span>{tr("OLTs online / total")}</span><b>{countLabel(network.onlineOlts)} / {countLabel(network.olts)}</b><small>{tr("Unknown / stale devices")} {countLabel((dashboardData.hardwareSummary?.olt?.unknown??0)+(dashboardData.hardwareSummary?.olt?.stale??0)-(dashboardData.hardwareSummary?.olt?.inactive??0))}</small></Link>}</article>}
-        {(isSuperUser||canViewModule("settings"))&&<article className="jbd-ops-panel" {...cardLayout.cardProps("modules")}><div className="jbd-ops-heading"><span><DashboardIcon name="modules"/></span><strong>{(cardTitles.get("modules")??tr("Additional Dashboard Modules"))}</strong></div><div className="jbd-ops-item"><span>{tr("Role-based Cards")}</span><b>{tr("Enabled")}</b></div><div className="jbd-ops-item"><span>{tr("Permission Scoping")}</span><b>{tr("Active")}</b></div>{configuring&&<button className="jbd-manage-cards" type="button" popoverTarget="dashboard-card-settings">{tr("Manage Cards →")}</button>}</article>}
+        {(isSuperUser||canViewModule("settings"))&&<article className="jbd-ops-panel" {...cardLayout.cardProps("modules")}><div className="jbd-ops-heading"><span><DashboardIcon name="modules"/></span><strong>{(cardTitles.get("modules")??tr("Additional Dashboard Modules"))}</strong></div><div className="jbd-ops-item"><span>{tr("Role-based Cards")}</span><b>{tr("Enabled")}</b></div><div className="jbd-ops-item"><span>{tr("Permission Scoping")}</span><b>{tr("Active")}</b></div>{personalDashboardPreferences&&<button className="jbd-manage-cards" type="button" popoverTarget="dashboard-card-settings">{tr("Manage Cards →")}</button>}</article>}
     </CardRow>
     <CardRow className="jbd-reference-tables">
       {showBilling&&<section className="jbd-panel" {...cardLayout.cardProps("collections")}><div className="jbd-panel-head"><h2><i className="jbd-section-icon"><DashboardIcon name="coins"/></i>{(cardTitles.get("collections")??tr("Recent Bill Collections"))}</h2><Link className="jbd-pill" to={monthlyCollections}>{tr("View All →")}</Link></div>{recentCollections===null?<div className="jbd-empty" role="status">{tr("Recent bill collections unavailable; values are not verified.")}</div>:recentCollections.length?<div className="jbd-reference-table-scroll"><table className="jbd-table" aria-label="Five most recent verified bill collections with payment method and collector when recorded"><thead><tr><th scope="col">{tr("Customer")}</th><th scope="col">{tr("Method")}</th><th scope="col">{tr("Collected by")}</th><th scope="col">{tr("Amount")}</th><th scope="col">{tr("Date")}</th></tr></thead><tbody>{recentCollections.map((p:any,i:number)=><tr key={p.id||i}><td data-caption={tr("Customer")}>{String(p.customer_name||"—")}</td><td data-caption={tr("Method")}><span className="jbd-record-tag" data-method={String(p.payment_method||"").toLowerCase()}>{String(p.payment_method||"—")}</span></td><td data-caption={tr("Collected by")}>{String(p.collector_name||"—")}</td><td data-caption={tr("Amount")} className="jbd-receipt-amount">{money(p.amount)}</td><td data-caption={tr("Date")}>{String(p.payment_date||"—").slice(0,16)}</td></tr>)}</tbody></table></div>:<div className="jbd-empty">{tr("No completed collection records found.")}</div>}</section>}
@@ -1804,7 +1811,7 @@ export default function DashboardPage() {
     </CardRow>
     </DashboardCardRows>
     {dashboardData.centralOverview && <Suspense fallback={null}><Await resolve={dashboardData.centralOverview} errorElement={null}>{overview=>overview?<CentralOverview key={dashboardData.staffId} initial={overview} bn={lang==="bn"} presence={showCustomers?presence:undefined} traffic={showNetwork?trafficSamples:undefined} billed={showBilling?(billingHistory==null?null:Number(billingHistory.find((row:BillingMonth)=>row.month===dhakaCalendarDate(new Date()).slice(0,7))?.billed??0)):undefined}/>:null}</Await></Suspense>}
-    {configuring&&<div id="dashboard-card-settings" className="jbd-card-settings" popover="auto" role="dialog" aria-label="Dashboard card settings">
+    {personalDashboardPreferences&&<div id="dashboard-card-settings" className="jbd-card-settings" popover="auto" role="dialog" aria-label="Dashboard card settings">
       <div className="jbd-panel-head"><h2>{tr("Dashboard settings")}</h2><button type="button" popoverTarget="dashboard-card-settings" popoverTargetAction="hide" aria-label="Close dashboard card settings">×</button></div>
     <CardChoices cards={[...dashboardChoices,...extraChoices]} layout={cardLayout} tr={tr} tab={settingsTab} onTab={setSettingsTab} canSetOrder={canSetOrder}/>
     {settingsTab==="menu" && shell?.showMenuManager && <Link to="/settings/customizer?tab=menu">{lang==="bn"?"সাইডবার মেনু ম্যানেজার":"Sidebar Menu Manager"}</Link>}

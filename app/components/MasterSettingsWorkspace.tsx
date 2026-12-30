@@ -12,7 +12,7 @@ import "../styles/master-settings-workspace.css";
 
 const masterGroupNumber=(id:string)=>masterGroups.findIndex(group=>group.id===id)+1;
 const home = "/settings/master";
-export function isMasterSettingsLocation(path: string, search: string, _directory: ReadonlySet<string>, tools?: NativeTool[]) {
+export function isMasterSettingsLocation(path: string, search: string, _directory: ReadonlySet<string> | undefined, tools?: NativeTool[]) {
   if(path==="/payments"||path.startsWith("/payments/")||path==="/billing/payment-settlements")return false;
   const params = new URLSearchParams(search);
   return path === home || params.get("workspace") === "master" ||
@@ -63,9 +63,8 @@ export function MasterSettingsWorkspace({ menu, enabled, children }: {
   const [disclosure, setDisclosure] = useState<{at: string; open: boolean} | null>(null);
   const [query, setQuery] = useState("");
   const toggle = useRef<HTMLButtonElement>(null);
-  if (!enabled) return <>{children}</>;
-
   const path = settingsPath(location.pathname);
+  if (!enabled || !isMasterSettingsLocation(path, location.search, undefined, shell?.studioTools)) return <>{children}</>;
   const rows = directorySections(menu, language).filter(row => {
     const area=settingsAreaForPath(settingsPath(row.href));
     const target=settingsPath(row.href);
@@ -105,9 +104,6 @@ export function MasterSettingsWorkspace({ menu, enabled, children }: {
     scopedStudio(studioPath+"?tab=text","UI dictionary",true);
   }
   const directory = new Set(rows.map(row => settingsPath(row.href)));
-  if (!isMasterSettingsLocation(path, location.search, directory, shell?.studioTools)) {
-    return <>{children}</>;
-  }
 
   const homeTitle = settings.token(home)?.[language] || (language === "bn" ? "মাস্টার সেটিংস" : t("Master Settings"));
   const atHome = path === home;

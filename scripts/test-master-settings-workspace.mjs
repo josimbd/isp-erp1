@@ -2,12 +2,14 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { createMemoryRouter, Outlet, RouterProvider } from "react-router";
+import { createMemoryRouter, Outlet, RouterProvider, useLocation } from "react-router";
 import { buildSync } from "esbuild";
 
 const { outputFiles } = buildSync({
   stdin: {
     contents: `export { MasterSettingsWorkspace } from "./app/components/MasterSettingsWorkspace";
+      export { StudioWorkspace,useLocalSettingsControls,studioLink,nativeToolLink } from "./app/components/StudioWorkspace";
+      export { StudioShell } from "./app/components/StudioShell";
       export { PublishedMenu } from "./app/components/PublishedUi";
       export { defaultMenu } from "./app/lib/ui-catalog";
       export { paymentsSuiteMenu, smsSuiteMenu } from "./app/lib/sidebar-menu";
@@ -27,7 +29,7 @@ const { outputFiles } = buildSync({
 const compiled = { exports: {} };
 new Function("module", "exports", "require", outputFiles[0].text)(compiled, compiled.exports, createRequire(import.meta.url));
 const { MasterSettingsWorkspace, MasterPanelLink, GeneralSettings, UiLanguageContext,
-  PublishedMenu, defaultMenu, paymentsSuiteMenu, smsSuiteMenu } = compiled.exports;
+  PublishedMenu, defaultMenu, paymentsSuiteMenu, smsSuiteMenu, StudioWorkspace, useLocalSettingsControls, StudioShell, studioLink, nativeToolLink } = compiled.exports;
 const h = React.createElement;
 
 function node(key, routeKey, en, bn, children = [], visible = true) {
@@ -184,3 +186,37 @@ assert.match(tenantHome,/settings\/nocode-studio\?tab=text/);
 assert.match(tenantHome,/settings\/nocode-studio\?tab=theme/);
 assert.doesNotMatch(tenantHome,/settings\/nocode-studio\?tab=(?:inspect|menu|card|field)/);
 console.log("PASS tenant wildcard cannot see platform menu; PayBill retains its native route and scoped Theme/Dictionary stay in Master.");
+
+// The root wraps native pages whenever a permitted tool exists. Exercise the
+// real wrapper with populated owner catalog as well as tenant/staff grants.
+const nativePaths=["/configuration/package","/configuration/zone","/configuration/box","/customers","/billing/list","/network/devices","/modules/mikrotik","/settings","/settings/master"];
+function nativeChild(){const configured=useLocalSettingsControls(),{pathname}=useLocation();return h("article",{"data-native-path":pathname,"data-configuring":String(configured)},h("input",{defaultValue:"unsaved fixture value"}));}
+function studioFrame(path,role,language){
+ const shell={platformOwner:role==="owner",delegatedStudio:false,sessionRole:role==="owner"?"super_admin":role==="tenant"?"admin":"staff",
+  sessionPermissions:role==="owner"?["*"]:role==="tenant"?["roles.manage","settings.appearance.manage"]:["customers.view","billing.view","network.view"],
+  studioPages:role==="owner"?Array.from({length:120},(_,i)=>({id:"/fixture-catalog/"+i,en:"Fixture route "+i,bn:"পরীক্ষা পাতা "+i})):[],
+  studioTools:nativePaths.map((href,i)=>({id:"native-"+i,href,en:"Native tool",bn:"স্থানীয় টুল",preview:!href.startsWith("/configuration/")&&!href.startsWith("/settings"),groups:[href],permission:null}))};
+ const router=createMemoryRouter([{id:"root",path:"/",element:h(UiLanguageContext.Provider,{value:language},
+   h(StudioWorkspace,{tools:shell.studioTools,canAppearance:role!=="staff"},h(Outlet))),
+   children:[{path:"settings/nocode-studio",element:role==="owner"?h(StudioShell,{active:"field"},h("section",{"data-explicit-studio":true},h("select",{"aria-label":"Select a page"},h("option",{value:"/customers"},"Clients")))):h("p",{"data-studio-denied":true},"Not authorized")},
+    {path:"*",element:h(nativeChild)}]}],{initialEntries:[path],hydrationData:{loaderData:{root:shell}}});
+ try{return renderToStaticMarkup(h(RouterProvider,{router}))}finally{router.dispose()}
+}
+for(const role of ["owner","tenant","staff"])for(const lang of ["en","bn"]){
+ for(const path of nativePaths){
+  if(role==="staff"&&(path.startsWith("/configuration")||path.startsWith("/settings")))continue;
+  const html=studioFrame(path,role,lang);
+  assert.match(html,/data-native-path=/);
+  assert.match(html,/value="unsaved fixture value"/);
+  assert.match(html,new RegExp('data-configuring="'+String(path==="/settings/master")+'"'));
+  assert.doesNotMatch(html,/studio-native-nav|data-studio-workspace|studio-page-settings|fixture-catalog|href="\/settings\/nocode-studio\?tab=inspect&amp;surface=/,role+" "+lang+" "+path);
+ }
+ const native=studioFrame("/billing/list?studio=configure&surface=%2Fbilling%2Flist",role,lang);
+ assert.match(native,/data-configuring="true"/);assert.doesNotMatch(native,/studio-native-nav|fixture-catalog/);
+ const explicit=studioFrame("/settings/nocode-studio",role,lang);
+ if(role==="owner"){assert.match(explicit,/studio-shell/);assert.match(explicit,/data-explicit-studio/);assert.match(explicit,/aria-label="Select a page"/);}
+ else {assert.match(explicit,/data-studio-denied/);assert.doesNotMatch(explicit,/studio-shell|<select/);}
+}
+assert.equal(studioLink("/billing/list"),"/settings/nocode-studio?tab=inspect&surface=%2Fbilling%2Flist");
+assert.equal(nativeToolLink({href:"/billing/list",preview:true},"/billing/list"),"/billing/list?surface=%2Fbilling%2Flist&studio=configure");
+console.log("PASS real StudioWorkspace native route DOM/controls, owner catalog suppressed, explicit Studio/booking links kept, tenant/staff projection.");

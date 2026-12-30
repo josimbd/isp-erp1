@@ -112,6 +112,13 @@ async function run() {
       order: "3",
       required: "on",
     });
+    const allState=await engine.studioState(a,true), presentation=await engine.studioState(a,true,"presentation");
+    assert.ok(allState.items.some(i=>i.kind==="field"&&i.en==="Road"));
+    assert.deepEqual(presentation.items,allState.items.filter(i=>i.kind!=="field"));
+    assert.equal(presentation.revision,allState.revision);
+    assert.equal(presentation.appearanceRevision,allState.appearanceRevision);
+    assert.deepEqual(engine.dictionary(presentation.items),engine.dictionary(allState.items));
+    assert.deepEqual(engine.studioMenu(presentation.items,tree),engine.studioMenu(allState.items,tree));
     let view = await engine.readFields(a, "customer");
     const field = view.fields[0].id,
       owner = { sql: "SELECT ?", args: [11] };
@@ -235,6 +242,14 @@ async function run() {
     for (let j = 0; j < 2; j++)
       for (let i = 0; i < inspectorStatements.length; i += 10)
         await db.batch(inspectorStatements.slice(i, i + 10));
+    const allTools=await engine.nativeTools(db), pageTools=await engine.nativeTools(db,"/billing/list");
+    assert.ok(pageTools.length>0);
+    assert.deepEqual(pageTools,allTools.filter(tool=>tool.href==="/billing/list"));
+    assert.deepEqual(await engine.nativeTools(db,"/not-a-known-tool"),[]);
+    const inspectorPageRows=(await db.prepare("SELECT id,en,bn FROM studio_default WHERE kind='inspector_page' ORDER BY en,id").all()).results;
+    const oldRootBytes=Buffer.byteLength(JSON.stringify({studioPages:inspectorPageRows,studioTools:allTools}));
+    const newRootBytes=Buffer.byteLength(JSON.stringify({studioAvailable:true,studioTools:[]}));
+    console.log("PASS actual isolated D1 presentation/custom field separation; "+allState.items.length+"→"+presentation.items.length+" rows, editor catalog payload "+oldRootBytes+"→"+newRootBytes+" bytes (fixture; not live latency), "+inspectorPageRows.length+" pages / "+allTools.length+" tools.");
     const inspected = await engine.inspectorPage(a, "/billing");
     assert.equal(inspected.config.entity, "billing");
     assert.ok(

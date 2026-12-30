@@ -187,6 +187,7 @@ async function checkDashboardStickyHeader(page,origin){
 
 const mobileSyncOnly=process.argv.includes("--mobile-sync-strip-only");
 const stickyHeaderOnly=process.argv.includes("--sticky-header-only");
+const editorGearOnly=process.argv.includes("--dashboard-editor-gear-only");
 const brandRun=(async()=>{
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),"jupiter-brand-"));
  const server=http.createServer((req,res)=>{const file=new URL(req.url,"http://fixture.invalid").pathname==="/app.js"?"app.js":"index.html";res.setHeader("content-type",file==="app.js"?"application/javascript":"text/html");res.end(fs.readFileSync(path.join(dir,file)))});
@@ -197,6 +198,30 @@ const brandRun=(async()=>{
   browser=await chromium.launch({headless:true,executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH||process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE||process.env.BROWSER_BIN||undefined,args:["--no-sandbox","--disable-dev-shm-usage"]});
   const page=await browser.newPage();page.on("pageerror",err=>console.error("Preview error",page.url(),err.message));await page.route("**/*",req=>new URL(req.request().url()).origin===origin?req.continue():req.abort());
   if(stickyHeaderOnly){await checkDashboardStickyHeader(page,origin);return;}
+  // Gear remains a personal authorized preference control even when the
+  // ordinary Dashboard receives no Studio editor catalog from its root.
+  if(!mobileSyncOnly){
+    for(const [width,theme] of [[360,"dark"],[1440,"light"]]){
+      await page.setViewportSize({width,height:900});
+      for(const [query,allowed,staff] of [["studio_available=1",true,false],["studio_available=1&dashboard_role=billing",true,true],["studio_available=1&dashboard_preferences=denied",false,true],["toolbar_guard=off",false,false]]){
+        await page.goto(origin+"/?page=dashboard&theme="+theme+"&"+query);
+        await page.locator(".jbd-dashboard").waitFor();
+        const gear=page.locator(".jbd-settings-gear");
+        assert.equal(await gear.count(),allowed?1:0,query+" gear authorization");
+        assert.equal(await page.locator(".studio-native-nav,[data-studio-workspace='native']").count(),0);
+        if(allowed){
+          await gear.scrollIntoViewIfNeeded();await gear.click();
+          const dialog=page.locator("#dashboard-card-settings");
+          assert.equal(await dialog.evaluate(node=>node.matches(":popover-open")),true);
+          assert.equal(await dialog.getByRole("button",{name:"Dashboard cards",exact:true}).count(),1);
+          if(staff)assert.equal(await dialog.getByRole("button",{name:/Top menu|Team layout/}).count(),0);
+          await dialog.getByRole("button",{name:"Close dashboard card settings",exact:true}).click();
+        }else assert.equal(await page.locator("#dashboard-card-settings").count(),0);
+      }
+    }
+    console.log("PASS installed Studio zero-catalog Dashboard keeps authorized personal gear; scoped role and denied/legacy guard verified 360/1440.");
+  }
+  if(editorGearOnly)return;
   if(!mobileSyncOnly){
   const topbar=page.locator(".j-main>.j-topbar");
   const shortcuts=topbar.locator(".j-header-shortcuts a");
@@ -845,4 +870,4 @@ const brandRun=(async()=>{
   console.log("PASS actual staff shell on Clients, Billing, Billing Status, Edit Package, Analyzer, VPN, Network, MikroTik and Collectors at 360 and 1440 px, navigation, gradient, tenant color tokens and page width.");
  }finally{await browser?.close();if(server.listening)await new Promise(ok=>server.close(ok));fs.rmSync(dir,{recursive:true,force:true})}
 })();
-((mobileSyncOnly||stickyHeaderOnly)?brandRun:brandRun.then(()=>require("./test-mobile-header.cjs")())).catch(e=>{console.error(e);process.exitCode=1});
+((mobileSyncOnly||stickyHeaderOnly||editorGearOnly)?brandRun:brandRun.then(()=>require("./test-mobile-header.cjs")())).catch(e=>{console.error(e);process.exitCode=1});
