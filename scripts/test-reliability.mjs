@@ -37,7 +37,7 @@ function setup(t){
   }}
   const rows=new Map()
   const env={DB:db,PAYMENT_POLICY_MODE:tenant,CACHE:{
-    get:async k=>rows.get(k),put:async(k,v,opts)=>{assert.equal(opts.expirationTtl,60);rows.set(k,JSON.parse(v))}
+    get:async k=>rows.get(k),put:async(k,v,opts)=>{assert.ok([60,120].includes(opts.expirationTtl));rows.set(k,JSON.parse(v))}
   }}
   return {db,sql,env,rows}
 }
@@ -62,6 +62,15 @@ test("three consecutive router failures, isolation, 60s, one half-open probe and
   await core.recordPoll(db,tenant,"router",8,true,probes.find(r=>r.status==="fulfilled").value)
   assert.equal((await core.openCircuits(db,tenant)).length,0)
   await assert.rejects(core.guardedPoll(db,tenant,9,()=>new Promise(()=>{}),undefined,false,5),/timed out/)
+})
+test("synchronous parent cancellation cannot strand a router poll or count as a failure",async t=>{
+  const {db,sql}=setup(t)
+  const parent=new AbortController()
+  await assert.rejects(core.guardedPoll(db,tenant,19,()=>{
+    parent.abort();return new Promise(()=>{})
+  },parent.signal,false,10),/timed out/)
+  assert.equal(sql.prepare("SELECT COUNT(*) n FROM erp_reliability_state WHERE event_key='19'").get().n,0)
+  await assert.rejects(core.guardedPoll(db,tenant,19,()=>{throw Error("should not be called")},parent.signal),/abort/i)
 })
 test("payment receipt and write commit once under race, replay signature and rollback",async t=>{
   const {db,sql,env}=setup(t)
@@ -119,6 +128,31 @@ test("cache only approved aggregates, enforce 45s TTL, fresh tenant generation a
   assert.equal(await core.unrestrictedDashboardScope(db,actor),false)
   assert.equal((await read()).active,20)
   assert.equal(rows.size,2)
+})
+test("metadata SWR is nonblocking, generation-fenced and never serves stale presence",async t=>{
+  const {env,db,rows}=setup(t),actor={staffId:1,role:"admin"}
+  const tasks=[];const background={waitUntil:p=>tasks.push(p)}
+  const reader=()=>core.dashboardCounters(env,true,actor,background)
+  let resolveRefresh
+  const read=await reader()
+  assert.deepEqual(await read("packageMetadata",async()=>({total:7,active:5})),{total:7,active:5})
+  await Promise.all(tasks.splice(0))
+  const oldKey=[...rows.keys()][0]
+  rows.get(oldKey).stored-=46_000
+  assert.deepEqual(await (await reader())("packageMetadata",()=>new Promise(r=>{resolveRefresh=r})),{total:7,active:5})
+  assert.equal(tasks.length,1)
+  await core.invalidateSummary(db,tenant)
+  assert.deepEqual(await (await reader())("packageMetadata",async()=>({total:8,active:6})),{total:8,active:6})
+  resolveRefresh({total:99,active:99});await Promise.all(tasks.splice(0))
+  assert.deepEqual(await (await reader())("packageMetadata",async()=>{throw Error("fresh generation expected")}),{total:8,active:6})
+  const presence={total:3,online:1,offline:1,unknown:1,available:true}
+  await (await reader())("presence",async()=>presence);await Promise.all(tasks.splice(0))
+  for(const [key,entry] of rows)if(key.endsWith(":presence"))entry.stored-=46_000
+  assert.equal((await (await reader())("presence",async()=>({...presence,online:2,unknown:0}))).online,2)
+  await Promise.all(tasks.splice(0))
+  db.prepare("INSERT INTO staff_direct_pop_scopes VALUES(1)").run()
+  assert.deepEqual(await (await reader())("packageMetadata",async()=>({total:1,active:1})),{total:1,active:1})
+  assert.equal(tasks.length,0)
 })
 function seed(db){
   return db.batch([db.prepare("INSERT INTO erp_reliability_state(tenant_id,kind,event_key,revision) VALUES('a','summary','test','1')"),

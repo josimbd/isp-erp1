@@ -50,6 +50,15 @@ test("subscriber isolation, once-only registration, unsubscribe and tenant guard
   assert.equal(new Date(issues[0].timestamp).toISOString(),issues[0].timestamp)
   assert.ok(!JSON.stringify(issues).includes("sensitive"))
 })
+test("slow subscriber cannot delay the start of independent payment consumers",async()=>{
+  const bus=createEventBus("alpha",()=>{}),seen=[]
+  let release
+  bus.on("BILLING_PAYMENT_SUCCESS","MIKROTIK_API",()=>new Promise(resolve=>{release=resolve}))
+  bus.on("BILLING_PAYMENT_SUCCESS","SMS_SWITCH",()=>{seen.push("sms")})
+  const dispatched=bus.publish("alpha","BILLING_PAYMENT_SUCCESS",{paymentId:5,customerId:6,invoiceId:7})
+  assert.deepEqual(seen,["sms"])
+  release();assert.ok((await dispatched).every(result=>result.ok))
+})
 test("RX, TX, ONU state, traffic and ping are local to the authorized view",async()=>{
   const a=liveState(), b=liveState()
   const samples=[{rx_power_dbm:-21,tx_power_dbm:2,status:"online"}]

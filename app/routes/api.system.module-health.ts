@@ -19,7 +19,7 @@ export async function loader({context, request}: LoaderFunctionArgs) {
     if (!hasPermission(actor, "roles.manage") || !await platformSettingsOwner(env, actor))
       return send({success:false}, 403)
     const tenant = await installationTenant(env)
-    const aggregate=await dashboardCounters(env,true,actor)
+    const aggregate=await dashboardCounters(env,true,actor,context.cloudflare.ctx)
     const [modules,circuits,failed_jobs,packages,settings,menu]=await Promise.all([
       readHealth(env,tenant),openCircuits(env.DB,tenant).catch(()=>null),listJobs(env.DB,tenant).catch(()=>null),
       aggregate("packageMetadata",()=>env.DB.prepare("SELECT COUNT(*) AS total,COALESCE(SUM(is_active=1),0) AS active FROM packages").first()).catch(()=>null),

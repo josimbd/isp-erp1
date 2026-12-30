@@ -12,6 +12,8 @@ const fields = {
   menuMetadata:["publishedRevision"],
 }
 type Name = keyof typeof fields
+const metadataNames = new Set<Name>(["packageMetadata","settingsMetadata","menuMetadata"])
+type Background = Pick<ExecutionContext,"waitUntil">
 // No generic request cache. Reject IDs, strings, arbitrary metadata, partial
 // or unavailable results on both sides of the KV boundary.
 export function countersOnly(name:Name,value:unknown){
@@ -58,7 +60,7 @@ export async function unrestrictedDashboardScope(db:D1Database,actor:{staffId:nu
     .bind(actor.staffId,actor.staffId,actor.staffId).first()}catch{return false}
 }
 
-export async function dashboardCounters(env:PaymentPolicyEnv & {CACHE?:KVNamespace},unrestricted:boolean,actor?:{staffId:number;role:string}){
+export async function dashboardCounters(env:PaymentPolicyEnv & {CACHE?:KVNamespace},unrestricted:boolean,actor?:{staffId:number;role:string},background?:Background){
   const live=<T>(_name:Name,query:()=>Promise<T>)=>query()
   // Branch/POP assignments may change between requests. Never share a cache
   // entry with scoped staff. The loader enforces each read permission first.
@@ -76,15 +78,29 @@ export async function dashboardCounters(env:PaymentPolicyEnv & {CACHE?:KVNamespa
   return async function read<T>(name:Name,query:()=>Promise<T>):Promise<T>{
     const key=prefix+name
     const now=Date.now()
+    const swr=!!background&&metadataNames.has(name)
+    const fill=async(value:T)=>{
+      if(countersOnly(name,value))try{
+        await kv.put(key,JSON.stringify({stored:now,value}),{expirationTtl:swr?120:60})
+      }catch{/* A failed cache fill does not affect the authoritative result. */}
+    }
     try{
       const entry=await kv.get<{stored:number,value:T}>(key,"json")
-      if(entry&&Number.isSafeInteger(entry.stored)&&now>=entry.stored&&now-entry.stored<45_000
-          &&countersOnly(name,entry.value))return entry.value
+      if(entry&&Number.isSafeInteger(entry.stored)&&now>=entry.stored&&countersOnly(name,entry.value)){
+        const age=now-entry.stored
+        if(age<45_000)return entry.value
+        // Only non-sensitive metadata counts can be stale; authorization and
+        // the strong D1 generation above are checked on every request.
+        if(swr&&age<120_000){
+          background!.waitUntil(Promise.resolve().then(query).then(fill).catch(()=>{}))
+          return entry.value
+        }
+      }
     }catch{/* KV outages always go to the live aggregate. */}
     const value=await query()
-    if(countersOnly(name,value))try{
-      await kv.put(key,JSON.stringify({stored:now,value}),{expirationTtl:60})
-    }catch{/* A failed cache fill does not affect the authoritative result. */}
+    if(background){
+      try{background.waitUntil(fill(value))}catch{/* cache is optional */}
+    }else await fill(value)
     return value
   }
 }

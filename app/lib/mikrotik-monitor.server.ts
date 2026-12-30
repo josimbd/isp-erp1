@@ -45,13 +45,14 @@ export function readSnmpMetrics(text:string,identity:string){
   if(!matched)throw Error("Configured SNMP sysName was not observed.");
   return {identity,uptime,version};
 }
-async function snmpMeasurement(env:CascadeEnv,tenant:string,id:number,timeout:number):Promise<Measurement>{
+async function snmpMeasurement(env:CascadeEnv,tenant:string,id:number,timeout:number,parent?:AbortSignal):Promise<Measurement>{
   const row=await env.DB.prepare("SELECT endpoint,target,port,module,auth,identity,token_ciphertext FROM mikrotik_snmp_profiles WHERE tenant_id=? AND router_id=?").bind(tenant,id).first<SnmpProfile&{token_ciphertext:string}>();
   if(!row)throw Error("SNMP exporter is not configured.");
   const url=new URL(row.endpoint);
   url.searchParams.set("target",row.target+":"+row.port);url.searchParams.set("module",row.module);url.searchParams.set("auth",row.auth);
   const token=await decryptRouterPassword(row.token_ciphertext,env.NID_ENCRYPTION_KEY);
-  const res=await fetch(url,{method:"GET",redirect:"error",signal:AbortSignal.timeout(timeout*1000),headers:{Authorization:"Bearer "+token,Accept:"text/plain"}});
+  const deadline=AbortSignal.timeout(timeout*1000);
+  const res=await fetch(url,{method:"GET",redirect:"error",signal:parent?AbortSignal.any([parent,deadline]):deadline,headers:{Authorization:"Bearer "+token,Accept:"text/plain"}});
   if(!res.ok||!res.body)throw Error("Exporter did not return SNMP measurements.");
   const reader=res.body.getReader(),decoder=new TextDecoder();let bytes=0,body="";
   try{for(;;){const {value,done}=await reader.read();if(done)break;bytes+=value.length;if(bytes>1048576){await reader.cancel();throw Error("Use a smaller SNMP monitoring module.")}body+=decoder.decode(value,{stream:true})}}
@@ -59,14 +60,15 @@ async function snmpMeasurement(env:CascadeEnv,tenant:string,id:number,timeout:nu
   return {mode:"snmp",...readSnmpMetrics(body+decoder.decode(),row.identity),checkedAt:now()};
 }
 const number=(v:unknown)=>v!==null&&v!==""&&Number.isFinite(Number(v))&&Number(v)>=0?Number(v):undefined;
-export async function monitorPath(env:CascadeEnv,tenant:string,id:number,policy:SyncPolicy,key:Transport):Promise<Measurement>{
+export async function monitorPath(env:CascadeEnv,tenant:string,id:number,policy:SyncPolicy,key:Transport,signal?:AbortSignal):Promise<Measurement>{
+  signal?.throwIfAborted();
   const startedAt=now();
   await routerTransportTenant(env,id,tenant);
   if(!policy.routes.some(m=>m.enabled&&m.key===key))throw Error("Mode disabled.");
   if(key==="snmp"){
     const timeout=await env.DB.prepare("SELECT timeout_seconds FROM erp_mikrotik_routers WHERE id=? AND is_active=1").bind(id).first<number>("timeout_seconds");
     if(!timeout||timeout<1||timeout>300)throw Error("Set a router timeout first.");
-    return {...await snmpMeasurement(env,tenant,id,timeout),startedAt};
+    return {...await snmpMeasurement(env,tenant,id,timeout,signal),startedAt};
   }
   const router=await routerFor(env.DB,id,tenant);if(!router)throw Error("Router unavailable.");
   if(key==="outbound_agent"){
@@ -79,10 +81,10 @@ export async function monitorPath(env:CascadeEnv,tenant:string,id:number,policy:
     if(typeof resource?.version!=="string"||typeof name!=="string")throw Error("Router identity and version were not confirmed.");
     return {mode:key,identity:name,version:resource.version,uptime:resource.uptime,cpu:number(resource["cpu-load"]),free:number(resource["free-memory"]),total:number(resource["total-memory"]),checkedAt:now(),startedAt};
   };
-  if(key==="api"||key==="api_ssl"||key==="cf_direct")return withNativeApi(env,id,get,{mode:key,tenantId:tenant,verifyIdentity:true});
+  if(key==="api"||key==="api_ssl"||key==="cf_direct")return withNativeApi(env,id,get,{mode:key,tenantId:tenant,verifyIdentity:true,signal});
   const mode=(await modesFor(env.DB,id,tenant)).find(m=>m.enabled&&m.mode_key===key);
   if(!mode)throw Error("Endpoint not configured.");
-  return withRest(env,router,mode,get,tenant,{verifyIdentity:true});
+  return withRest(env,router,mode,get,tenant,{verifyIdentity:true,signal});
 }
 export async function monitorInPriorityOrder(env:CascadeEnv,tenant:string,id:number,policy:SyncPolicy){
   try{await routerTransportTenant(env,id,tenant)}catch{return null}
@@ -92,7 +94,7 @@ export async function monitorInPriorityOrder(env:CascadeEnv,tenant:string,id:num
     signal.throwIfAborted();
     const startedAt=now();
     let observation:Measurement;
-    try{observation=await monitorPath(env,tenant,id,policy,key)}catch{
+    try{observation=await monitorPath(env,tenant,id,policy,key,signal)}catch{
       signal.throwIfAborted();
       if(key!=="outbound_agent"&&key!=="snmp"){
         // Invalidate this path only. Keep trying the remaining enabled paths.
@@ -116,5 +118,5 @@ export async function monitorInPriorityOrder(env:CascadeEnv,tenant:string,id:num
     return observation;
   }
   return null;
-  });
+  },undefined,false,5_000);
 }
