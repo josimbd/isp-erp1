@@ -1,3 +1,4 @@
+import {revokeRemovedScope} from "../lib/staff-revocation.server";
 import {hardwareRights} from "../lib/hardware-permissions";
 import {CUSTOMER_DIRECTORY_ROUTER_MATCH_SQL} from "../lib/db";
 import { BranchWorkspace } from "../components/BranchWorkspace";
@@ -203,7 +204,7 @@ export async function action({context,request}:ActionFunctionArgs){
    const id=n("scope_id");if(!id)return Response.json({error:"Invalid scope."},{status:400});
    const scope=await env.DB.prepare("SELECT staff_id,branch_id,pop_id FROM enterprise_staff_scopes WHERE id=?").bind(id).first<any>();
    if(!scope)return Response.json({error:"Scope not found."},{status:404});
-   await env.DB.batch([env.DB.prepare(id<0?"DELETE FROM staff_direct_pop_scopes WHERE id=?":"DELETE FROM staff_branch_scopes WHERE id=?").bind(Math.abs(id)),audit("staff.branch.scope.remove","staff_scope",String(id),scope)]);
+   await env.DB.batch([revokeRemovedScope(env.DB,actor.staffId,id),env.DB.prepare(id<0?"DELETE FROM staff_direct_pop_scopes WHERE id=?":"DELETE FROM staff_branch_scopes WHERE id=?").bind(Math.abs(id)),audit("staff.branch.scope.remove","staff_scope",String(id),scope)]);
   }else return Response.json({error:"Unknown action."},{status:400});
   return Response.redirect(new URL("/branches",request.url),303);
  }catch(e){if(e instanceof Response)return Response.json({error:await e.text()},{status:e.status});return Response.json({error:"Could not save. Check unique codes, assigned POP ownership and database migration status."},{status:409});}

@@ -1,4 +1,4 @@
-import {revokeUiAccess} from "../lib/staff-revocation.server";
+import {revokeUiAccess,revokeRemovedUiGrants} from "../lib/staff-revocation.server";
 import type {ActionFunctionArgs,LoaderFunctionArgs} from "react-router";
 import {sidebarPublication,requireUi,type UiEnv} from "../lib/ui-settings.server";
 import {menuNodes,type MenuAliases} from "../lib/sidebar-menu";
@@ -42,7 +42,7 @@ export async function action({context,request}:ActionFunctionArgs){
  if(b.op!=="restrict"&&b.op!=="release"||!resources(snapshot.config).some(r=>r.kind===b.kind&&r.key===b.key))return new Response("Unknown published resource",{status:400});
  const verb=b.kind==="document"?"print":"view",id=capability(b.kind,b.key,verb),byId="(SELECT id FROM permissions WHERE permission_key=?)";
  const statements:D1PreparedStatement[]=[];
- if(b.op==="release")statements.push(db.prepare("DELETE FROM erp_ui_capabilities WHERE permission_id="+byId).bind(id),db.prepare("DELETE FROM role_permissions WHERE permission_id="+byId).bind(id));
+ if(b.op==="release")statements.push(revokeRemovedUiGrants(db,actor.staffId,[id]),db.prepare("DELETE FROM erp_ui_capabilities WHERE permission_id="+byId).bind(id),db.prepare("DELETE FROM role_permissions WHERE permission_id="+byId).bind(id));
  else{
  const known=(await db.prepare("SELECT role_key FROM roles WHERE role_key NOT IN ('admin','super_admin')").all<{role_key:string}>()).results.map(r=>r.role_key);
  if(!Array.isArray(b.roles)||b.roles.some(r=>!known.includes(r)))return new Response("Invalid role selection",{status:400});
@@ -54,7 +54,7 @@ export async function action({context,request}:ActionFunctionArgs){
    const retired=(menuPolicyKeys(snapshot.config,snapshot.aliases).get(b.key)||[]).filter(k=>k!==b.key).map(k=>capability("menu",k));
    if(retired.length){
      const ids="SELECT id FROM permissions WHERE permission_key IN (SELECT value FROM json_each(?))";
-     statements.push(db.prepare("DELETE FROM erp_ui_capabilities WHERE permission_id IN ("+ids+")").bind(JSON.stringify(retired)),
+     statements.push(revokeRemovedUiGrants(db,actor.staffId,retired),db.prepare("DELETE FROM erp_ui_capabilities WHERE permission_id IN ("+ids+")").bind(JSON.stringify(retired)),
        db.prepare("DELETE FROM role_permissions WHERE permission_id IN ("+ids+")").bind(JSON.stringify(retired)));
    }
  }

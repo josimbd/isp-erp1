@@ -35,3 +35,19 @@ export function revokeUiAccess(db:D1Database,actor:number,key:string,retained:st
      OR EXISTS(SELECT 1 FROM role_permissions rp JOIN permissions p ON p.id=rp.permission_id
        WHERE rp.role_id=r.id AND rp.allowed=1 AND p.permission_key=?))`,actor,[JSON.stringify(retained),key,key]);
 }
+
+
+// Removing a published grant must not revoke unrelated roles when that grant
+// never existed. Use the same batch, before removing the actual grant rows.
+export function revokeRemovedUiGrants(db:D1Database,actor:number,keys:string[]){
+ return cutoff(db, `SELECT a.staff_id FROM staff_role_assignments a
+   JOIN roles r ON r.id=a.role_id JOIN role_permissions rp ON rp.role_id=r.id
+   JOIN permissions p ON p.id=rp.permission_id WHERE r.is_active=1 AND rp.allowed=1
+   AND p.permission_key IN (SELECT value FROM json_each(?))`,actor,[JSON.stringify(keys)]);
+}
+
+// The projection includes both branch and direct POP assignments and their
+// signed scope IDs. Read the affected staff from that projection in the batch.
+export function revokeRemovedScope(db:D1Database,actor:number,scopeId:number){
+ return cutoff(db,"SELECT staff_id FROM enterprise_staff_scopes WHERE id=?",actor,[scopeId]);
+}

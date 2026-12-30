@@ -5,7 +5,7 @@ import ts from "typescript";
 
 function load(file,imports={}){
  const source=readFileSync(file,"utf8");
- const js=ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,esModuleInterop:true,module:ts.ModuleKind.CommonJS}}).outputText;
+ const js=ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,esModuleInterop:true,jsx:ts.JsxEmit.ReactJSX,module:ts.ModuleKind.CommonJS}}).outputText;
  const mod={exports:{}};
  new Function("module","exports","require",js)(mod,mod.exports,name=>{
   if(!Object.hasOwn(imports,name))throw Error("Unexpected dependency "+name);
@@ -42,6 +42,28 @@ const imports={"../lib/auth.server":auth,"../lib/staff-revocation.server":cut,
 const controls=load("app/routes/api.hrm.staff-account.tsx",imports);
 const overrides=load("app/routes/api.hrm.staff-permissions.tsx",imports);
 const roles=load("app/routes/api.role-permissions.tsx",imports);
+// The real route handlers run with synthetic published configuration. The UI
+// boundary calls the real session and permission functions; no bypass identity.
+const config={navigation:{items:[{key:"current",routeKey:"example",label:{en:"Example"},children:[]}]},documents:[],widgets:[],actions:[],tables:[]};
+const uiRoles=load("app/routes/api.ui-roles.ts",{
+ "../lib/staff-revocation.server":cut,
+ "../lib/ui-settings.server":{
+  sidebarPublication:async()=>({config,aliases:{example:["retired"]}}),
+  requireUi:async(env,request,permission)=>{
+   const staff=await auth.getStaffSession(env,request,false,{throwOnError:true});
+   if(!staff||!auth.hasPermission(staff,permission)||!auth.isSameOrigin(request))throw new Response("Denied",{status:403});
+   return staff;
+  }
+ },
+ "../lib/sidebar-menu":{menuNodes:items=>items},
+ "../lib/ui-catalog":{capability:(kind,key,verb="view")=>"ui.resource."+kind+"."+key+"."+verb,defaultMenu:()=>[],defaultMenuAliases:{}}
+});
+const branchRoute=load("app/routes/branches.tsx",{
+ "../lib/staff-revocation.server":cut,"../lib/auth.server":auth,
+ "../lib/hardware-permissions":{hardwareRights:{}},
+ "../lib/db":{},"../components/BranchWorkspace":{},"../lib/pop-mode":{},
+ "react-router":{},"react/jsx-runtime":{}
+});
 const password=crypto.randomUUID();
 const {passwordHash,passwordSalt,iterations}=await auth.hashPassword(password);
 const origin="https://qa.example.invalid";
@@ -55,19 +77,22 @@ for(const mode of ["authoritative","kv"]){
  CREATE TABLE staff_login_activity(staff_id,event_type,ip_address,user_agent,latitude,longitude,location_accuracy,actor_type,actor_identifier);
  CREATE TABLE staff_geo_active_sessions(session_digest,staff_id,last_verified_ms);
  CREATE TABLE staff_geo_login_policies(staff_id,mode);
- CREATE TABLE enterprise_staff_scopes(staff_id,branch_id,pop_id);
+ CREATE TABLE staff_branch_scopes(id INTEGER PRIMARY KEY,staff_id,branch_id,pop_id,assigned_by,UNIQUE(staff_id,branch_id,pop_id));
+ CREATE TABLE staff_direct_pop_scopes(id INTEGER PRIMARY KEY,staff_id,pop_id,assigned_by,UNIQUE(staff_id,pop_id));
+ CREATE VIEW enterprise_staff_scopes AS SELECT id,staff_id,branch_id,pop_id FROM staff_branch_scopes UNION ALL SELECT -id,staff_id,NULL,pop_id FROM staff_direct_pop_scopes;
  CREATE TABLE erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,before_json,after_json);
  CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT,updated_at TEXT);
  CREATE TABLE customers(id,client_code,status);
  CREATE TABLE customer_portal_auth(customer_id,is_enabled);
- CREATE TABLE branches(id,name);
+ CREATE TABLE branches(id,name,status);
  CREATE TABLE pops(id,name,branch_id,status);
  CREATE TABLE roles(id PRIMARY KEY,role_key,is_active,role_name);
  INSERT INTO roles VALUES(1,'reader',1,'Reader');
  CREATE TABLE staff_role_assignments(staff_id,role_id);
  INSERT INTO staff_role_assignments VALUES(2,1),(3,1);
- CREATE TABLE permissions(id PRIMARY KEY,module,permission_key,action);
- INSERT INTO permissions VALUES(1,'customers','customers.view','view'),(2,'customers','customers.update','update');
+ CREATE TABLE permissions(id INTEGER PRIMARY KEY,module,permission_key UNIQUE,action,description);
+ INSERT INTO permissions(id,module,permission_key,action) VALUES(1,'customers','customers.view','view'),(2,'customers','customers.update','update');
+ CREATE TABLE erp_ui_capabilities(resource_kind,resource_key,verb,permission_id UNIQUE);
  CREATE TABLE role_permissions(role_id,permission_id,allowed,PRIMARY KEY(role_id,permission_id));
  INSERT INTO role_permissions VALUES(1,1,1),(1,2,1);
  CREATE TABLE hrm_staff_permission_overrides(staff_id,permission_id,allowed,changed_by,changed_at,PRIMARY KEY(staff_id,permission_id));
@@ -129,13 +154,48 @@ for(const mode of ["authoritative","kv"]){
  db.exec("UPDATE roles SET is_active=1; UPDATE staff SET is_active=0 WHERE id=2");
  await blocked(false);
  db.exec("UPDATE staff SET is_active=1 WHERE id=2");
+ // Only staff 2 has the UI-specific grant. Peer and administrator must remain
+ // valid while the staff 2 browser and bearer tokens cannot regain validity.
+ db.exec(`INSERT INTO roles VALUES(2,'ui-reader',1,'UI reader');
+ INSERT INTO staff_role_assignments VALUES(2,2);
+ INSERT INTO permissions(id,module,permission_key,action) VALUES(10,'ui_resources','ui.resource.menu.current.view','view'),(11,'ui_resources','ui.resource.menu.retired.view','view');
+ INSERT INTO erp_ui_capabilities VALUES('menu','current','view',10),('menu','retired','view',11);
+ INSERT INTO role_permissions VALUES(2,10,1),(2,11,1)`);
+ const issue=async id=>{await new Promise(r=>setTimeout(r,5));return auth.createAdminSession(env,id);};
+ const uiWeb=await issue(2),uiMobile=await issue(2),unrelated=await issue(3);
+ assert.ok(await verify(uiWeb));assert.ok(await verify(uiMobile,true));
+ const previousCutoff=db.prepare("SELECT revoked_after_ms FROM hrm_staff_account_controls WHERE staff_id=2").get().revoked_after_ms;
+ assert.equal((await post(uiRoles,{op:"release",kind:"menu",key:"current",roles:[]})).status,200);
+ assert.ok(db.prepare("SELECT revoked_after_ms FROM hrm_staff_account_controls WHERE staff_id=2").get().revoked_after_ms>previousCutoff);
+ assert.ok(await verify(unrelated));
+ // Regrant before the token is checked; a cutoff, not merely current grants,
+ // must prohibit both old token types.
+ assert.equal((await post(uiRoles,{op:"restrict",kind:"menu",key:"current",roles:["ui-reader","reader"]})).status,200);
+ assert.equal(await verify(uiWeb),null);assert.equal(await verify(uiMobile,true),null);
+ assert.ok(await verify(unrelated));
+ // An independent retired alias grant is removed by organizer restriction.
+ db.exec("INSERT INTO erp_ui_capabilities VALUES('menu','retired','view',11);INSERT INTO role_permissions VALUES(2,11,1)");
+ const alias=await issue(2);
+ assert.equal((await post(uiRoles,{op:"restrict",kind:"menu",key:"current",roles:["ui-reader","reader"]})).status,200);
+ assert.equal(await verify(alias),null);assert.ok(await verify(unrelated));
+ // Branch and direct POP scope removals use the actual authenticated action
+ // and signed IDs; regrant before verification cannot restore old sessions.
+ db.exec("INSERT INTO branches VALUES(5,'Branch','active');INSERT INTO pops VALUES(6,'POP',NULL,'active');INSERT INTO staff_branch_scopes VALUES(8,2,5,NULL,1);INSERT INTO staff_direct_pop_scopes VALUES(9,2,6,1)");
+ const branchPost=async fields=>branchRoute.action({context,request:new Request(origin+"/branches",{method:"POST",headers:{Origin:origin,Cookie:"jupiter_session="+admin},body:new URLSearchParams(fields)})});
+ for(const [scopeId,regrant] of [[8,{staff_id:"2",branch_id:"5"}],[-9,{staff_id:"2",pop_id:"6"}]]){
+  const old=await issue(2);assert.ok(await verify(old));
+  assert.equal((await branchPost({intent:"scope-remove",scope_id:String(scopeId)})).status,303);
+  assert.equal((await branchPost({intent:"staff-scope",...regrant})).status,303);
+  assert.equal(await verify(old),null);assert.ok(await verify(unrelated));
+ }
+ db.exec("DELETE FROM staff_branch_scopes;DELETE FROM staff_direct_pop_scopes;DELETE FROM staff_role_assignments WHERE role_id=2;DELETE FROM role_permissions WHERE permission_id IN (10,11);DELETE FROM erp_ui_capabilities;DELETE FROM permissions WHERE id IN (10,11)");
  const beforePolicy=await auth.createAdminSession(env,2);
  const rights=await cascade.cascade(env,await verify(admin));
  await rights.save("staff:2","action.customers.view",false,0);
  assert.equal(await verify(beforePolicy),null);
  assert.deepEqual((await auth.interactiveStaff(env,{id:2,role:"staff"},false)).permissions,[]);
  assert.ok(await verify(admin));
- db.exec("INSERT INTO permissions VALUES(3,'legacy','*','all');INSERT INTO role_permissions VALUES(1,3,1);INSERT INTO hrm_staff_permission_overrides(staff_id,permission_id,allowed) VALUES(3,2,0)");
+ db.exec("INSERT INTO permissions(id,module,permission_key,action) VALUES(3,'legacy','*','all');INSERT INTO role_permissions VALUES(1,3,1);INSERT INTO hrm_staff_permission_overrides(staff_id,permission_id,allowed) VALUES(3,2,0)");
  assert.deepEqual(await auth.currentStaffPermissions(DB,3,"staff"),["customers.view"]);
  db.exec("INSERT INTO hrm_staff_permission_overrides(staff_id,permission_id,allowed) VALUES(3,1,0)");
  assert.deepEqual(await auth.currentStaffPermissions(DB,3,"staff"),[]);
