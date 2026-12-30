@@ -780,9 +780,9 @@
     "parent": ""
   },
   "page.settings-expired-access": {
-    "label": "settings/expired access",
+    "label": "Expiry Portal",
     "path": "/settings/expired-access",
-    "parent": ""
+    "parent": "page.modules-settings"
   },
   "page.internet-expired": {
     "label": "internet expired",

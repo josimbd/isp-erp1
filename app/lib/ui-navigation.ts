@@ -161,6 +161,7 @@ export const navGroups: { title: string; items: NavItem[] }[] = [
       {to:"/settings/customizer",catalogIndex:1,label:"Menu Organizer"},
       {to:"/settings/invoice-brand",catalogIndex:2,label:"Invoice settings"},
       {to:"/settings/billing-grace",catalogIndex:3,label:"Billing & Client Form Presets",bn:"বিলিং ও ক্লায়েন্ট প্রিসেট"},
+      {to:"/settings/expired-access",menuKey:"settings.expiry-portal",label:"Expiry Portal",bn:"এক্সপায়ারি পোর্টাল"},
       {to:"/settings/software-subscription",catalogIndex:4,label:"Software Subscription"},
       {to:"/settings/automatic-activity",catalogIndex:6,label:"Automatic Activity"},
       {to:"/modules/configuration",catalogIndex:7,label:"Configuration",children:[

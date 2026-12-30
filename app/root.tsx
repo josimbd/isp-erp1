@@ -236,7 +236,10 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
   for(const r of Object.values(resources)){
     if(r.path&&!rights.pathLevel(r.path))hiddenEnterpriseRoutes.add(r.path);
   }
-  if(!isAdmin||!await tenantSettingsAdmin(env,session))hiddenEnterpriseRoutes.add("/staff-permissions");
+  const installationAdmin=isAdmin&&await tenantSettingsAdmin(env,session);
+  if(!installationAdmin)hiddenEnterpriseRoutes.add("/staff-permissions");
+  if(!installationAdmin||!hasPermission(session,"payments.settlement.settings")||
+    (session.role!=="super_admin"&&!hasPermission(session,"payment.configure")))hiddenEnterpriseRoutes.add("/settings/expired-access");
   const centralMenu=await centralControls(env).catch(()=>null);
   const delegatedStudio=!platformOwner&&await settingsAreaAccess(env,session,"ui_studio",centralMenu);
   const [paymentTabs,paymentPolicy,masterInlineControls,licenseManager]=await Promise.all([
