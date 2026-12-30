@@ -7,7 +7,7 @@ import {permitsGateway,readPaymentPolicy} from "./payment-tenant-policy.server";
 // installation's registry on each request. Multiple matching owners intersect.
 const routes:Record<string,RegExp>={
  dashboard:/^(?:$|dashboard(?:-|$))/,
- clients:/^(?:customers?|customer-retention|website-connection|map-customers|change-package|orders|package-history|zones)(?:[-/]|$)/,
+ clients:/^(?:customers?|customer-retention|website-connection|map-customers)(?:[-/]|$)/,
  billing:/^(?:billing|monthly-billing|cron\/daily-billing|invoices?|settings\/(?:invoice-brand|billing-grace)|customers\/[^/]+\/billing-date)(?:[-/]|$)/,
  payments:/^(?:(?:settings\/|billing\/|client\/|webhooks\/)?(?:pay|payments?|bkash|nagad|upay|unmatched-payments|merchant-payment|mfs|proxy-installer))(?:[-/]|$)/,
  mikrotik:/^(?:network$|(?:integrations\/|network\/|modules\/)?mikrotik|modules\/network|network\/(?:router-topology|olt-router-discovery|cache-server))(?:[-/]|$)/,

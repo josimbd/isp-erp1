@@ -1,8 +1,4 @@
 [
-  "app/lib/cleanup.ts",
-  "app/lib/page-help.ts",
-  "app/routes/api.hrm.staff-document.$documentId.tsx",
-  "app/routes/api.sms-send.ts",
   "apps/mobile/app.config.js",
   "apps/mobile/eslint.config.js",
   "apps/mobile/public/sw.js",
