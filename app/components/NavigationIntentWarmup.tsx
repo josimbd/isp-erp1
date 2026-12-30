@@ -21,24 +21,26 @@ export function NavigationIntentWarmup({enabled}:{enabled:boolean}){
       if(!link||link===target||link.target&&link.target!=="_self"||link.hasAttribute("download"))return;
       cancel();target=link;
       scheduled=window.setTimeout(()=>{
-        if(document.hidden||!link.isConnected||!link.getClientRects().length||link.closest("[hidden],[inert]"))return;
+        if(document.hidden||!link.isConnected||!link.getClientRects().length||link.closest("[hidden],[inert],[aria-hidden=true]")||getComputedStyle(link).visibility!=="visible")return;
+        const box=link.getBoundingClientRect();
+        if(box.right<=0||box.bottom<=0||box.left>=window.innerWidth||box.top>=window.innerHeight)return;
         const path=navigationIntentPath(link.href,location.origin,location.pathname);
         if(!path)return;
         const matches=matchRoutes(router.routes,path,router.basename);
         if(!matches)return;
-        let added=0;
+        let added=0, total=document.querySelectorAll("link[data-erp-intent-warmup]").length;
         for(const match of matches){
           const route=manifest.routes[match.route.id];
           if(!route)continue;
           for(const asset of [route.module,...(route.imports??[])]){
             const href=preloadModulePath(asset,location.origin);
-            if(!href||warmed.has(href)||warmed.size>=96||added>=16)continue;
+            if(!href||warmed.has(href)||warmed.size>=96||total>=96||added>=16)continue;
             warmed.add(href);
             if(Array.from(document.querySelectorAll<HTMLLinkElement>('link[rel="modulepreload"]')).some(existing=>existing.href===href))continue;
             const el=document.createElement("link");
-            el.rel="modulepreload";el.href=href;el.crossOrigin="anonymous";
+            el.rel="modulepreload";el.href=href;el.crossOrigin="anonymous";el.dataset.erpIntentWarmup="";
             if(manifest.sri&&typeof manifest.sri==="object"&&manifest.sri[asset])el.integrity=manifest.sri[asset];
-            document.head.appendChild(el);added++;
+            document.head.appendChild(el);added++;total++;
           }
         }
       },100);

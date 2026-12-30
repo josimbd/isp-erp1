@@ -550,7 +550,8 @@ async function checkRestoredClientColumns(browser,origin){
         return {height:rect(row).height,tracks:css.gridTemplateRows,gap:css.rowGap,padding:css.padding,portrait:portrait?rect(portrait):null,control:control?rect(control):null,cells:[...row.querySelectorAll(":scope>td[data-roster-group]")].map(e=>({group:e.dataset.rosterGroup,...rect(e),padding:getComputedStyle(e).padding})).filter(e=>e.width>0&&e.height>0)};
        });
        console.log("Monitoring 360 compact geometry "+theme+" "+JSON.stringify(geometry));
-       assert.ok(geometry.height<=155,"Collapsed Monitoring should match Billing compact card density at "+theme+": "+JSON.stringify(geometry));
+       assert.ok(geometry.portrait?.width===60&&geometry.portrait?.height===60,"Monitoring portrait must match Client List at "+theme+": "+JSON.stringify(geometry));
+       assert.ok(geometry.height<=175,"Collapsed Monitoring must reserve the larger portrait without oversized card rows at "+theme+": "+JSON.stringify(geometry));
        if(geometry.portrait?.height&&geometry.control?.height)assert.ok(geometry.portrait.bottom<=geometry.control.y+1,"Portrait and preserved connection control must not overlap "+theme+" "+JSON.stringify(geometry));
       }
       completed++;

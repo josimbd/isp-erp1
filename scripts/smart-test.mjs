@@ -1,8 +1,10 @@
 import {execFileSync} from "node:child_process"
-import {readFileSync,appendFileSync} from "node:fs"
+import {readFileSync,appendFileSync,mkdtempSync,rmSync} from "node:fs"
+import {tmpdir} from "node:os"
+import {join} from "node:path"
 import {pathToFileURL} from "node:url"
 import assert from "node:assert/strict"
-import {domain} from "./module-boundaries.mjs"
+import {domain,imports} from "./module-boundaries.mjs"
 
 export const suites={
   ui:["test-system-hub-ui.mjs","test-sidebar-menu.cjs","test-master-settings-isolation.mjs","test-master-settings-workspace.mjs","test-sidebar-config.mjs"],
@@ -16,6 +18,120 @@ export const suites={
   Bandwidth:["test-bandwidth-money.mjs","test-bandwidth-buy.mjs","test-bandwidth-sale.mjs","test-bandwidth-access.mjs","test-oracle-release-migrations.py","test-oracle-auto-deploy.py"],
   shared:["test-qa-fixture-preflight.mjs","test-module-events.mjs","test-smart-test.mjs","test-preflight-contracts.mjs","test-preflight-policy.mjs","test-reliability.mjs","test-cache-server-backend.cjs","test-cache-client-bypass.cjs","test-cache-router-script.mjs","test-cache-router-preview.cjs","test-cache-agent-packages.mjs","test-cache-central-license.mjs","test-cache-enrollment.cjs","test-cache-tunnel-plan.mjs","test-cache-engine-plan.mjs","test-cache-provision-packages.mjs","test-cache-central-trial.mjs","test-cache-storage-selection.cjs","test-ai-command-schema.py","test-ai-command-local.mjs","test-ai-command-providers.cjs","test-ai-command-policy.mjs","test-ai-command-storage.mjs"],
 }
+const moduleTests={
+  Billing:["test-billing-list-scope.mjs","test-billing-pay-prefill.mjs","test-bill-advance.mjs","test-bill-receive-customizer.cjs","test-bill-receive-invoice-print.mjs","test-client-billing-date-modes.py","test-customer-billing-settings.mjs","test-customer-due-kpi.py","test-customer-scheduler.mjs","test-invoice-editor.mjs","test-manual-invoice-inactive.py","test-daily-billing-preflight.mjs","test-month-end-inactivity.mjs","test-payment-logo-security.mjs","test-approved-payment-receipt.mjs","test-pay-linked-invoice-scope.mjs","test-daily-collection-branch-scope.py","test-accounting-journal.py","test-accounting-corrections.mjs","test-reseller-wallets.py","test-pop-financial-scope.py","test-bkash-v2-live-uat.mjs","test-bkash-v2-live-bridge.mjs","test-bkash-v2-credential-save-reveal.mjs","test-package-tariff-flows.py"],
+  Client_POP:["test-client-bulk-import.mjs","test-client-registration.mjs","test-client-presence-cards.mjs","test-customer-connection-queue.py","test-customer-connection-polling.mjs","test-customer-monitoring-freshness.mjs","test-customer-nid-documents.mjs","test-customer-nid-form-actions.mjs","test-customer-audit-legacy.mjs","test-new-client-reference-fields.mjs","test-kyc-document-detection.mjs","test-pop-security.py","test-pop-insert-scope.py","test-pop-status-scope.py"],
+  MikroTik_API:["test-jos-r5-pppoe-control.py","test-mikrotik-pppoe-agent-migration.py","test-mikrotik-service-state-schema.py","test-router-agent-schema-compat.mjs","test-pppoe-agent-online-duration.mjs","test-pppoe-accounting-customer-scope.mjs","test-mikrotik-discovery-cascade.cjs","test-mikrotik-api-observations.cjs","test-mikrotik-tunnel.cjs","test-mikrotik-pppoe-freeze.mjs","test-mikrotik-frozen-v7.mjs","test-mikrotik-frozen-ingest.mjs","test-phase1-api-baseline.mjs","test-router-agent-upgrade.mjs","test-online-clients-monitoring.mjs","test-customer-monitoring-freshness.mjs","test-monitoring-source-diagnostics.mjs","test-package-network-options.mjs","test-traffic-graph-gaps.cjs","test-ipam-router-map.cjs","test-oracle-mikrotik-api-config.py"],
+  OLT_SNMP:["test-olt-switch-management.cjs","test-olt-switch-collector.py","test-network-discovery-switch-fifo.py","test-network-inventory-ssr.cjs","test-nms-runtime-schema.py","test-nms-onu-pppoe-mapping.py","test-nms-ingest-body.mjs","test-olt-four-vendor-profiles.py","test-fiber-gis.mjs","test-network-location.cjs"],
+  SMS_Gateway:["test-customer-onboarding-otp.mjs","test-field-dispatch.mjs","test-phase2-business.mjs","test-collector-schedule-hook.mjs"],
+  Attendance:["test-hrm-weekly-off.mjs","test-hrm-login-geofence.mjs","test-hrm-private-staff.mjs","test-hrm-absence.mjs","test-hrm-erp-route-audit.mjs","test-hrm-device-status.mjs","test-hrm-device-migration.py","test-hrm-employee-migrations.py","test-hrm-login-geofence-migration.py","test-hrm-security-archive-migration.py","test-hrm-staff-security-migrations.py","test-hrm-weekly-off-migration.py","test-staff-list-layout.mjs","test-field-dispatch.mjs"],
+  Inventory:["test-inventory-workspace.mjs","test-inventory-manual-product.mjs","test-inventory-sku-allocation.mjs","test-inventory-transit.mjs","test-inventory-vendor-finance.mjs","test-inventory-pos.py","test-jos-inventory-migrations.py"],
+  Bandwidth:["test-bandwidth-money.mjs","test-bandwidth-buy.mjs","test-bandwidth-sale.mjs","test-bandwidth-access.mjs"],
+}
+const browserTests={
+  Billing:["test-billing-reference-cross-list-browser.cjs","test-first-service-preview-browser.cjs","test-btrc-vat-browser.cjs"],
+  Client_POP:["test-client-roster-browser.cjs","test-client-import-review-browser.cjs","test-roster-photo-browser.cjs"],
+  MikroTik_API:["test-router-live-preview-browser.cjs","test-mikrotik-tunnel-browser.cjs"],
+  OLT_SNMP:["test-olt-switch-browser.cjs","test-optical-distribution-browser.cjs","test-optical-settings-browser.cjs"],
+  Attendance:["test-hrm-checkout-summary-browser.cjs","test-hrm-salary-advances-browser.cjs"],
+}
+const ownerRules=[
+  ["Billing",/^(?:billing|bill-receive|invoices?|payments?|finance|accounting|ledger|bkash|nagad|paybill)(?:[._-]|$)/i],
+  ["SMS_Gateway",/^(?:sms|whatsapp)(?:[._-]|$)/i],
+  ["MikroTik_API",/^(?:mikrotik|pppoe|routeros|router|simple-queue)(?:[._-]|$)/i],
+  ["OLT_SNMP",/^(?:(?:network[-.])?(?:olt|onu|snmp|switch|optical-distribution)|optical|fiber-gis)(?:[._-]|$)/i],
+  ["Attendance",/^(?:hrm|attendance|kiosk)(?:[._-]|$)/i],
+  ["Inventory",/^(?:inventory|jos-inventory)(?:[._-]|$)/i],
+  ["Bandwidth",/^bandwidth(?:[._-]|$)/i],
+  ["Client_POP",/^(?:customers?|clients?|pop|branch|reseller|request-intake|left-client)(?:[._-]|$)/i],
+]
+const dependencies={Billing:["Client_POP","MikroTik_API","SMS_Gateway"],Client_POP:["Billing","MikroTik_API","SMS_Gateway"],MikroTik_API:["Client_POP","OLT_SNMP"],OLT_SNMP:["MikroTik_API"],Inventory:["Billing"],Attendance:["Billing"],SMS_Gateway:[],Bandwidth:["Billing"]}
+const fullFeedback=reason=>({scope:"full",reason,groups:Object.keys(suites),tests:[],browser:[]})
+
+export function moduleOwner(file){
+  if(!/^(?:app\/(?:routes|lib)\/[^/]+|src\/modules\/[^/]+\/[^/]+)\.[cm]?[tj]sx?$/.test(file))return null
+  if(/(?:auth|login|session|security|permission|scope|schema|middleware|shared|common|core|settings|policy|tenant|credentials|vault|cache|migration|\.d\.ts)/i.test(file))return null
+  const explicit=file.match(/^src\/modules\/([^/]+)\//)?.[1]
+  if(explicit)return Object.hasOwn(moduleTests,explicit)?explicit:null
+  const name=file.split("/").at(-1).replace(/^api\./,"")
+  return ownerRules.find(([,re])=>re.test(name))?.[0]??null
+}
+
+export function moduleFeedback(paths,graph){
+  if(!paths.length)return fullFeedback("empty-diff")
+  if(docsOnly(paths))return {scope:"docs",reason:"documentation-only",groups:[],tests:[],browser:[]}
+  if(!graph||!(graph.links instanceof Map)||!Array.isArray(graph.syntax)||graph.syntax.length)return fullFeedback("unverified-import-graph")
+  const pending=paths.filter(p=>!docsOnly([p])),seen=new Set(),groups=new Set()
+  while(pending.length){
+    const file=pending.pop()
+    if(seen.has(file))continue
+    seen.add(file)
+    const group=moduleOwner(file)
+    if(!group||!graph.links.has(file))return fullFeedback("shared-or-unmapped-path")
+    groups.add(group)
+    for(const [consumer,refs] of graph.links){
+      if(!(refs instanceof Set))return fullFeedback("unverified-import-graph")
+      if(refs.has(file))pending.push(consumer)
+    }
+  }
+  const selected=new Set(groups),queue=[...groups]
+  while(queue.length){
+    for(const dep of dependencies[queue.pop()]??[])if(!selected.has(dep)){selected.add(dep);queue.push(dep)}
+  }
+  const related=[...selected].sort()
+  return {scope:"module",reason:"reviewed-leaf-and-dependencies",groups:related,
+    tests:[...new Set(related.flatMap(g=>[...(suites[g]??[]),...moduleTests[g]]))],
+    browser:[...new Set(related.flatMap(g=>browserTests[g]??[]))]}
+}
+
+export function feedbackPlan(base,git,graph=imports){
+  if(!/^[a-f0-9]{40}$/.test(base??"")||/^0{40}$/.test(base))return fullFeedback("unverified-base")
+  try{
+    git("merge-base","--is-ancestor",base,"HEAD")
+    const paths=git("diff","--name-only","--no-renames","-z",base,"HEAD","--").split("\0").filter(Boolean)
+    if(docsOnly(paths))return {scope:"docs",reason:"documentation-only",groups:[],tests:[],browser:[]}
+    if(!paths.length||paths.some(p=>!docsOnly([p])&&!moduleOwner(p)))return fullFeedback("shared-or-unmapped-path")
+    const raw=git("diff","--raw","--no-renames","-z",base,"HEAD","--").split("\0")
+    if(raw.pop()!==""||raw.length%2!==0||raw.length/2!==paths.length)return fullFeedback("unverified-change-status")
+    const seen=new Set()
+    for(let i=0;i<raw.length;i+=2){
+      const path=raw[i+1]
+      if(!paths.includes(path)||seen.has(path))return fullFeedback("unverified-change-status")
+      seen.add(path)
+      if(!docsOnly([path])&&!/^:100644 100644 [a-f0-9]+ [a-f0-9]+ M$/.test(raw[i]))return fullFeedback("non-leaf-change")
+    }
+    const diff=git("diff","--unified=3","--no-renames",base,"HEAD","--","app/","workers/","src/")
+    const context=diff.split("\n").filter(line=>/^[+ -]/.test(line)).map(line=>line.slice(1)).join("\n")
+    if(/\b(?:CREATE|ALTER|DROP)\s+(?:VIRTUAL\s+|UNIQUE\s+|TEMP(?:ORARY)?\s+)?(?:TABLE|INDEX|TRIGGER|VIEW)\b|\bPRAGMA\s+|\b(?:migrate|migration|schema_version)\b/i.test(context))return fullFeedback("schema-change")
+    return moduleFeedback(paths,graph())
+  }catch{return fullFeedback("diff-or-graph-unavailable")}
+}
+
+export function runModule(feedback,execute=execFileSync){
+  assert.equal(process.env.GITHUB_ACTIONS==="true",false,"Developer module checks are not a CI or release gate")
+  assert.equal(feedback.scope,"module","No verified module scope. Run canonical full QA instead.")
+  assert.ok(feedback.tests.length,"No registered module fixture")
+  const home=mkdtempSync(join(tmpdir(),"erp-module-feedback-"))
+  const env={PATH:process.env.PATH,HOME:home,CI:"true",LANG:"C.UTF-8",TZ:"UTC",WRANGLER_SEND_METRICS:"false",PYTHONDONTWRITEBYTECODE:"1"}
+  try{
+    execute(process.execPath,["scripts/preflight.js","--bail"],{stdio:"inherit",env,timeout:600000})
+    for(const test of new Set(feedback.tests)){
+      assert.match(test,/^test-[a-z0-9-]+\.(?:mjs|cjs|py)$/)
+      assert.ok(!Object.values(browserTests).flat().includes(test),"Browser QA uses the existing canonical evidence workflow")
+      console.log("DEVELOPER CHECK",test)
+      const py=test.endsWith(".py")
+      execute(py?"python3":process.execPath,[...(py?["-I","-B"]:["--experimental-vm-modules","--experimental-strip-types"]),"scripts/"+test],{stdio:"inherit",env,timeout:900000})
+    }
+  }finally{rmSync(home,{recursive:true,force:true})}
+}
+
+export function prioritizeFull(groups,feedback){
+  // Prioritize existing selected fixtures, but never drop mandatory groups or full QA.
+  if(feedback.scope!=="module")return groups
+  const related=new Set(feedback.groups)
+  return [...groups.filter(g=>related.has(g)),...groups.filter(g=>!related.has(g))]
+}
+
 export function select(paths,main=false){
   const groups=new Set()
   let heavy=main
@@ -47,12 +163,12 @@ export function plan(event,name,ref,git){
   if(name==="push"&&ref==="refs/heads/main"&&!/^[a-f0-9]{40}$/.test(event.before??""))return select([],true)
   const base=name==="pull_request"?event.pull_request?.base?.sha:
     name==="merge_group"?event.merge_group?.base_sha:event.before
-  // A first branch push has no before SHA. Use its common ancestor, never HEAD^.
-  const start=/^0{40}$/.test(base??"")||name==="workflow_dispatch"?
-    git("merge-base","HEAD","origin/main").trim():base
-  assert.match(start??"",/^[a-f0-9]{40}$/,"Missing trusted base")
-  const files=git("diff","--name-only","--no-renames","-z",start,"HEAD","--").split("\0").filter(Boolean)
-  return docsOnly(files)?{heavy:false,groups:[]}:select(files,true)
+  if(!/^[a-f0-9]{40}$/.test(base??"")||/^0{40}$/.test(base))return select([],true)
+  try{
+    git("merge-base","--is-ancestor",base,"HEAD")
+    const files=git("diff","--name-only","--no-renames","-z",base,"HEAD","--").split("\0").filter(Boolean)
+    return docsOnly(files)?{heavy:false,groups:[]}:select(files,true)
+  }catch{return select([],true)}
 }
 export function run(groups) {
   assert.ok(Array.isArray(groups)&&groups.every(s=>Object.hasOwn(suites,s)),"Invalid suite")
@@ -72,10 +188,27 @@ export function run(groups) {
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
   if(process.argv[2]==="--plan"){
     const e=process.env
-    const value=plan(JSON.parse(readFileSync(e.GITHUB_EVENT_PATH,"utf8")),e.GITHUB_EVENT_NAME,e.GITHUB_REF,
-      (...args)=>execFileSync("git",args,{encoding:"utf8",maxBuffer:32*1024*1024}))
+    const event=JSON.parse(readFileSync(e.GITHUB_EVENT_PATH,"utf8"))
+    const git=(...args)=>execFileSync("git",args,{encoding:"utf8",maxBuffer:32*1024*1024})
+    const value=plan(event,e.GITHUB_EVENT_NAME,e.GITHUB_REF,git)
+    const pr=event.pull_request
+    if(value.heavy&&e.GITHUB_EVENT_NAME==="pull_request"&&pr?.base?.ref==="main"&&pr.head?.repo?.full_name==="josimbd/isp-erp1"){
+      let feedback=fullFeedback("unverified-merge-identity")
+      try{
+        const parents=git("show","-s","--format=%P","HEAD").trim().split(/\s+/)
+        if(parents.length===2&&parents[0]===pr.base.sha&&parents[1]===pr.head.sha)feedback=feedbackPlan(pr.base.sha,git)
+      }catch{/* A missing local identity leaves full QA and original ordering unchanged. */}
+      value.groups=prioritizeFull(value.groups,feedback)
+      console.log("Module feedback only; mandatory QA unchanged:",JSON.stringify(feedback))
+    }
     console.log(value)
     appendFileSync(e.GITHUB_OUTPUT,"heavy="+value.heavy+"\ngroups="+JSON.stringify(value.groups)+"\n")
+  }else if(process.argv[2]==="--plan-module"){
+    const git=(...args)=>execFileSync("git",args,{encoding:"utf8",maxBuffer:32*1024*1024})
+    console.log(JSON.stringify({qualification:"DEVELOPER_FEEDBACK_ONLY",...feedbackPlan(process.argv[3],git)},null,2))
+  }else if(process.argv[2]==="--run-module"){
+    const git=(...args)=>execFileSync("git",args,{encoding:"utf8",maxBuffer:32*1024*1024})
+    runModule(feedbackPlan(process.argv[3],git))
   }else if(process.argv[2]==="--run")run(JSON.parse(process.env.TEST_GROUPS))
-  else throw Error("Expected --plan or --run")
+  else throw Error("Expected --plan, --plan-module <base SHA>, --run-module <base SHA> or --run")
 }

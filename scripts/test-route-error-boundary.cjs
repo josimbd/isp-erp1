@@ -121,7 +121,7 @@ vm.runInNewContext(transpileFixture('app/components/use-staff-list-refresh.ts'),
 });
 const autoSyncShell = {};
 vm.runInNewContext(transpileFixture('app/components/GlobalAutoSync.tsx'), {
-  exports: autoSyncShell, console,
+  exports: autoSyncShell, console, URLSearchParams,
   require(name) {
     if(name==='react'||name==='react/jsx-runtime')return require(name);
     if(name==='react-router')return {
@@ -156,6 +156,7 @@ vm.runInNewContext(output, {
     if (['./lib/enterprise-controls.server','./lib/language-preference','./lib/use-ui-language','./lib/ui-settings.server','./lib/ui-contract','./lib/ui-catalog','./lib/sidebar-menu','./components/PublishedUi','./lib/ui-navigation','./components/ErpAppearance','./lib/erp-appearance','./components/StaffAccountMenu','./components/PageHelp','./components/SupportLauncher','./components/CustomerSearch','./components/SidebarSearch','./components/NetworkManagementNav','./lib/hrm-staff-document-access.server','./lib/software-subscription'].includes(specifier)) return new Proxy({}, {get:()=>unexpected});
     if (specifier === './components/FeatureFlagProvider') return featureProvider;
     if (specifier === './components/ThemeAppearanceProvider') return appearanceShell;
+    if (specifier === './components/NavigationIntentWarmup') return { NavigationIntentWarmup: unexpected };
     if (specifier === './lib/db') return { getDashboardStats: unexpected };
     if (specifier === './lib/pending-clients.server') return {readPendingClientCount:unexpected};
     if (specifier === './lib/customer-updates') return customerUpdates;
@@ -285,6 +286,7 @@ const shellNavigation={...navigation,navGroups:[]};
 vm.runInNewContext(output, {exports:shell,console,URL,Date,Response,Request,fetch:unexpected,
   require(name) {
     if(name==='./components/SidebarSearch')return {SidebarSearch:()=>null};
+    if(name==='./components/NavigationIntentWarmup')return {NavigationIntentWarmup:()=>null};
     if(name==='./lib/dashboard-layout')return require('../app/lib/dashboard-layout.ts');
     if(name==='../src/config/sidebarMenuConfig')return {btrcReportItems:[]};
     if(name==='./lib/hardware-permissions')return require('../app/lib/hardware-permissions.ts');
@@ -466,6 +468,7 @@ void (async () => {
       if (name === './lib/customer-updates') return customerUpdates;
       if (name === './components/FeatureFlagProvider') return featureProvider;
       if (name === './components/ThemeAppearanceProvider') return appearanceShell;
+      if (name === './components/NavigationIntentWarmup') return {NavigationIntentWarmup:unexpected};
       if (name === './lib/erp-appearance') return { appearanceKey: 'erp.appearance', validAppearance: () => false };
       if (name.endsWith('.css')) return {};
       if ([

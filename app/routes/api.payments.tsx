@@ -7,7 +7,7 @@ import { getStaffSession, hasPermission, isSameOrigin, type AuthEnv } from "../l
 import { STAFF_CUSTOMER_SCOPE_SQL } from "../lib/customer-branch-scope.server";
 import { paymentStaffDirectorySql, PAYMENT_STAFF_SCOPE_SQL } from "../lib/payment-staff.server";
 
-const PAGE_SIZE = 50;
+const PAGE_SIZE = 25;
 const METHODS = new Set(["cash", "bank", "bank_transfer", "bkash", "nagad", "rocket", "sslcommerz", "manual_send_money", "other"]);
 
 export async function loader({ context, request }: LoaderFunctionArgs) {

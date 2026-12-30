@@ -3,6 +3,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { runInNewContext } from "node:vm";
 import { loadConfigFromFile, transformWithEsbuild } from "vite";
+import { verifyStaticCache } from "./static-cache-policy.mjs";
 
 const prod = (await loadConfigFromFile({ command: "build", mode: "production" })).config;
 const dev = (await loadConfigFromFile({ command: "serve", mode: "development" })).config;
@@ -48,4 +49,6 @@ for (const path of outputs) {
 const worker = JSON.parse(readFileSync("build/server/wrangler.json", "utf8"));
 assert.notEqual(worker.upload_source_maps, true);
 assert.equal(worker.no_bundle, true);
+const cached = verifyStaticCache("public", "build/client");
+console.log(`PASS immutable static cache policy: ${cached} fingerprinted assets; rule confined to the static asset namespace`);
 console.log(`PASS production output: ${outputs.length} files, minification, source maps, selective logging, error/warn and argument effects preserved`);

@@ -46,9 +46,11 @@ export async function loader({context,request}:LoaderFunctionArgs){
   const page=Math.max(1,Number.parseInt(url.searchParams.get("page")||"1",10)||1);
   const limitRaw=url.searchParams.get("limit")||"";
   const showAll=limitRaw.toLowerCase()==="all";
-  const requestedLimit=Number(limitRaw)||50;
-  const selectedLimit=PAGE_SIZES.includes(requestedLimit)?requestedLimit:50;
+  const requestedLimit=Number(limitRaw)||25;
+  const selectedLimit=PAGE_SIZES.includes(requestedLimit)?requestedLimit:25;
  const todayDhaka=new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Dhaka"}).format(new Date());
+ const discounted=url.searchParams.get("discounted")==="1";
+ const dashboardCalendar=url.searchParams.get("calendar")==="dhaka";
  const periodRaw=url.searchParams.get("period");
  const period=["daily","monthly","yearly","custom"].includes(periodRaw||"")?(periodRaw||""):(url.searchParams.has("from")||url.searchParams.has("to")?"custom":"daily");
  const periodValue=(url.searchParams.get("period_value")||(!periodRaw?todayDhaka:"")).slice(0,10);
@@ -90,13 +92,16 @@ export async function loader({context,request}:LoaderFunctionArgs){
  const invoiceFilter=(filterCustomerId?" AND i.customer_id=?":"")+(month?" AND COALESCE(i.billing_period,substr(i.issue_date,1,7))=?":"");
  const invoiceArgs=[...(filterCustomerId?[Number(filterCustomerId)]:[]),...(month?[month]:[])];
  const where:string[]=[]; const args:(string|number)[]=[];
+ if(discounted)where.push("coalesce(p.discount_amount,0)>0");
+ if(dashboardCalendar)where.push(`NOT ${sandboxPaymentSql("p")}`);
+ const receiptDate=dashboardCalendar?"date(p.payment_date,'+6 hours')":"date(p.payment_date)";
  if(paymentId){where.push("p.id=?");args.push(Number(paymentId));}
  if(invoiceFilter){
    where.push("p.customer_id=c.id AND i.customer_id=p.customer_id AND c.archived_at IS NULL AND i.archived_at IS NULL AND (i.status IN ('paid','partial','unpaid','overdue') OR (i.status='cancelled' AND lower(p.payment_status)='reversed'))"+invoiceFilter);
    args.push(...invoiceArgs);
  }
- if(from && /^\d{4}-\d{2}-\d{2}$/.test(from)){where.push("date(p.payment_date)>=date(?)");args.push(from);}
- if(to && /^\d{4}-\d{2}-\d{2}$/.test(to)){where.push("date(p.payment_date)<=date(?)");args.push(to);}
+ if(from && /^\d{4}-\d{2}-\d{2}$/.test(from)){where.push(receiptDate+">=date(?)");args.push(from);}
+ if(to && /^\d{4}-\d{2}-\d{2}$/.test(to)){where.push(receiptDate+"<=date(?)");args.push(to);}
  if(method==="bank_all")where.push("lower(p.payment_method) IN ('bank','bank_transfer')");
  else if(METHODS.includes(method)){where.push("lower(p.payment_method)=?");args.push(method);}
  if(["completed","pending","failed","refunded","rejected","reversed"].includes(status)){where.push("lower(p.payment_status)=?");args.push(status);}
@@ -180,7 +185,7 @@ export async function loader({context,request}:LoaderFunctionArgs){
    if(url.searchParams.get("provider_export")==="csv")return new Response(providerHistoryCsv(provider.rows),{headers:{
      "Content-Type":"text/csv; charset=utf-8","Content-Disposition":"attachment; filename=jupiterbd-provider-collection.csv","Cache-Control":"private, no-store"
    }});
-   return {exportAllowed,printAllowed,collectionTab,provider,providerCanPrint,canReviewUnmatched,canTransferWebhook:!!webhookTenant,canAssignUnmatched:canReviewUnmatched&&hasPermission(session,"payments.unmatched.assign"),
+   return {discounted,dashboardCalendar,exportAllowed,printAllowed,collectionTab,provider,providerCanPrint,canReviewUnmatched,canTransferWebhook:!!webhookTenant,canAssignUnmatched:canReviewUnmatched&&hasPermission(session,"payments.unmatched.assign"),
      filterCustomerId,month,paymentId,staff,staffId:session.staffId,payments:[],summary:null,due:null,
      from,to,period,periodValue,status,method,source,receivedBy,approvedBy,entryBy,username,q,zone,total:provider.total,page:provider.page,pages:provider.pages,limit:provider.limit};
  }
@@ -249,7 +254,7 @@ export async function loader({context,request}:LoaderFunctionArgs){
    return [...result.entries()].map(([value,total])=>({[key]:value,...total})).sort((a,b)=>b.received-a.received);
  };
  const methodTotals=grouped("method","method_received"),sourceTotals=grouped("payment_source","received");
-  return {exportAllowed,printAllowed,collectionTab,canViewSandbox:adminScope&&hasPermission(session,"payment.configure")&&hasPermission(session,"payments.settlement.settings"),filterCustomerId,month,paymentId,canSelfApprove:canApprove&&adminScope,payments:payments.map(({referenced_months_json,...p}:any)=>({...p,customer_phone:rights.allowed.has("clients.phone")?p.customer_phone:null,referenced_months:readReferencedMonths(referenced_months_json)})),referencedMonthsAvailable,invoices,staff,zones,summary,methodTotals,sourceTotals,due,total,page:current,pages,limit,showAll,from,to,period,periodValue,method,source,status,receivedBy,approvedBy,entryBy,username,q,zone,canApprove,canCreate,canAssignReceiver,canBackdate,canDiscount,canEditRemarks,entryByName:session.name,staffId:session.staffId,initialCustomer};
+  return {discounted,dashboardCalendar,exportAllowed,printAllowed,collectionTab,canViewSandbox:adminScope&&hasPermission(session,"payment.configure")&&hasPermission(session,"payments.settlement.settings"),filterCustomerId,month,paymentId,canSelfApprove:canApprove&&adminScope,payments:payments.map(({referenced_months_json,...p}:any)=>({...p,customer_phone:rights.allowed.has("clients.phone")?p.customer_phone:null,referenced_months:readReferencedMonths(referenced_months_json)})),referencedMonthsAvailable,invoices,staff,zones,summary,methodTotals,sourceTotals,due,total,page:current,pages,limit,showAll,from,to,period,periodValue,method,source,status,receivedBy,approvedBy,entryBy,username,q,zone,canApprove,canCreate,canAssignReceiver,canBackdate,canDiscount,canEditRemarks,entryByName:session.name,staffId:session.staffId,initialCustomer};
 }
 const SOURCE_LABELS:Record<string,string>={
  bkash_pgw:"bKash PGW (Popup)",nagad_pgw:"Nagad PGW (Checkout)",bkash_paybill:"bKash PayBill",nagad_paybill:"Nagad PayBill",merchant_webhook:"Merchant Webhook (Direct Payment)",cash_manual:"Cash / Manual",sandbox:"Sandbox Test",unknown:"Not recorded"
@@ -356,7 +361,8 @@ function CollectionView({data}:{data:any}){
    if(pending){totals.pending+=Number(p.amount||0);totals.pendingDiscount+=Number(p.discount_amount||0);}
    return totals;
  },{monthlyBill:0,received:0,discount:0,pending:0,pendingDiscount:0});
- const exactFilters=<>{data.filterCustomerId&&<input type="hidden" name="filter_customer_id" value={data.filterCustomerId}/>}
+ const exactFilters=<>{data.discounted&&<input type="hidden" name="discounted" value="1"/>}
+   {data.dashboardCalendar&&<input type="hidden" name="calendar" value="dhaka"/>}{data.filterCustomerId&&<input type="hidden" name="filter_customer_id" value={data.filterCustomerId}/>}
    {data.month&&<input type="hidden" name="month" value={data.month}/>}
    {data.paymentId&&<input type="hidden" name="payment_id" value={data.paymentId}/>}</>;
  const pendingHref=(p:any)=>"/billing/collections?period=custom&status=pending&filter_customer_id="+Number(p.customer_id)
@@ -555,10 +561,11 @@ function CollectionView({data}:{data:any}){
  useEffect(()=>{if(!customerModal)return;const term=customerQuery.trim();if(term.length<2){setCustomerResults([]);setCustomerLoading(false);return;}const controller=new AbortController();setCustomerLoading(true);const timer=setTimeout(async()=>{try{const response=await fetch("/api/payments?view=collection-customers&q="+encodeURIComponent(term),{credentials:"same-origin",cache:"no-store",signal:controller.signal});const json=await response.json() as {success?:boolean;data?:any[]};if(!controller.signal.aborted)setCustomerResults(response.ok&&json.success?json.data||[]:[]);}catch(e){if(!(e instanceof DOMException&&e.name==="AbortError"))setCustomerResults([]);}finally{if(!controller.signal.aborted)setCustomerLoading(false);}},160);return()=>{clearTimeout(timer);controller.abort();};},[customerModal,customerQuery]);
 
  const updatePayment=async(paymentId:number,values:Record<string,unknown>)=>{const response=await fetch("/api/payments",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({intent:"update",payment_id:paymentId,...values})});const result=await response.json() as {success?:boolean;message?:string;error?:string};setBulkNotice(result.message||result.error||"Update complete");if(response.ok&&result.success)revalidator.revalidate();};
- const pageUrl=(p:number)=>{const params=new URLSearchParams(appliedStaffPairs);params.set("page",String(p));params.set("limit",data.showAll?"all":String(data.limit));if(data.initialCustomer?.id)params.set("customer_id",String(data.initialCustomer.id));for(const [k,v] of [["payment_id",data.paymentId],["filter_customer_id",data.filterCustomerId],["month",data.month],["from",data.from],["to",data.to],["period",data.period],["period_value",data.periodValue],["method",data.method],["source",data.source],["status",data.status],["username",data.username],["q",data.q],["zone",data.zone]])if(v)params.set(k,v);return "/billing/collections?"+params.toString();};
+ const pageUrl=(p:number)=>{const params=new URLSearchParams(appliedStaffPairs);if(data.discounted)params.set("discounted","1");if(data.dashboardCalendar)params.set("calendar","dhaka");params.set("page",String(p));params.set("limit",data.showAll?"all":String(data.limit));if(data.initialCustomer?.id)params.set("customer_id",String(data.initialCustomer.id));for(const [k,v] of [["payment_id",data.paymentId],["filter_customer_id",data.filterCustomerId],["month",data.month],["from",data.from],["to",data.to],["period",data.period],["period_value",data.periodValue],["method",data.method],["source",data.source],["status",data.status],["username",data.username],["q",data.q],["zone",data.zone]])if(v)params.set(k,v);return "/billing/collections?"+params.toString();};
   const pageItems=(()=>{if(data.pages<=7)return Array.from({length:data.pages},(_,i)=>i+1);const items=[1];const start=Math.max(2,data.page-1);const end=Math.min(data.pages-1,data.page+1);if(start>2)items.push(0);for(let page=start;page<=end;page++)items.push(page);if(end<data.pages-1)items.push(0);items.push(data.pages);return items;})();
  const exportCsv=()=>{const rows=[["Date","Customer Code","PPPoE Username","Customer Name","Mobile","Remarks","Monthly Bill","Received","Discount","Balance Due","Payment Method","Payment Source / Channel","Created By","Received By","Reviewed By","Status","Invoice Month","Transaction ID","Reference","Reversed receipt","Reversed discount"],...data.payments.map((p:any)=>[p.payment_date,p.client_code,p.username,p.customer_name,p.customer_phone,p.notes,p.monthly_bill,p.payment_status==="reversed"?0:p.amount,p.payment_status==="reversed"?0:p.discount_amount,p.balance_due,p.payment_method,sourceLabel(p.payment_source),p.entry_by_name,p.received_by_name,p.approved_by_name,p.payment_status,p.billing_period,p.transaction_id,p.reference,p.payment_status==="reversed"?p.amount:"",p.payment_status==="reversed"?p.discount_amount:""])];const csv="\uFEFF"+rows.map((row:any[])=>row.map(csvCell).join(",")).join("\r\n");const url=URL.createObjectURL(new Blob([csv],{type:"text/csv;charset=utf-8;"}));const a=document.createElement("a");a.href=url;a.download="jupiterbd-daily-bill-collection.csv";a.click();URL.revokeObjectURL(url);};
- const collectionFilters=(<Form method="get" action="/billing/collections" className="filters" key={providerHref()}>{exactFilters}<input type="hidden" name="tab" value={collectionTab}/>
+ const collectionFilters=(<Form method="get" action="/billing/collections" className="filters" key={providerHref()}>{exactFilters}
+    {data.discounted&&<span>{t("Discount")} · {t("This month")}</span>}<input type="hidden" name="tab" value={collectionTab}/>
     {collectionTab==="collected"&&<input type="hidden" name="limit" value={data.showAll?"all":data.limit}/>}{data.initialCustomer?.id&&<input type="hidden" name="customer_id" value={data.initialCustomer.id}/>}<input type="hidden" name="period" value="custom"/><input type="hidden" name="period_value" value={data.periodValue}/><input type="hidden" name="zone" value={data.zone}/>{collectionTab==="collected"?<input type="hidden" name="q" value={data.q}/>:<label className="filter-field"><span>{t("Search")}</span><input type="search" name="q" defaultValue={data.q} placeholder={t("Client code or transaction ID")}/></label>}
     {collectionTab==="collected"?<label className="filter-field"><span>{t("USERNAME")}</span><input name="username" defaultValue={data.username} placeholder={t("All User / Customer Code / PPPoE")}/></label>:<input type="hidden" name="username" value={data.username}/>}
     <label className="filter-field"><span>{t("FROM DATE")}</span><input type="date" name="from" defaultValue={data.from}/></label>

@@ -18,7 +18,7 @@ import {billingChoicesSql} from "../lib/configuration-options";
 import { UnifiedSearchBar } from "../components/UnifiedSearchBar";
 import { CustomerBillingSettings } from "../components/CustomerBillingSettings";
 import { bulkActions, columnNames } from "../lib/list-layout";
-import { ListColumns, ListActions, SelectedSync, ListActionDisclosure, GroupedListCells } from "../components/ListColumns";
+import { ListColumns, ListActions, SelectedSync, ListActionDisclosure, ListPageDisclosure, GroupedListCells } from "../components/ListColumns";
 import {mergeTable,tableSettings} from "../lib/ui-table.server";
 import { listForStaff,readListLayout } from "../lib/list-layout.server";
 // BEGIN owner-freeze: billing-list-control-import
@@ -460,11 +460,11 @@ export default function BillingListPage(){
         {d.canSell&&<Link className="bl-btn bl-blue" data-menu-key="billing-new-sale" to="/inventory/pos?new=sale">＋ {t("New Sale")}</Link>}
         {referenceInvoice&&d.listView.items.some(i=>i.id==="refresh"&&["menu","toolbar"].includes(i.place))&&<div className="ref-bill-refresh"><ListActions list="billing" mode="page" view={{...d.listView,canManage:false,items:d.listView.items.filter(i=>i.id==="refresh").map(i=>({...i,place:"toolbar" as const}))}} commands={pageCommands}/></div>}
           {exportItems.length>0&&<ListActionDisclosure className="list-menu roster-page-export" summary={t("Export")} summaryProps={{"data-menu-key":"billing-export"} as ComponentPropsWithoutRef<"summary">}><ListActions list="billing" mode="page" view={exportView} commands={pageCommands}/></ListActionDisclosure>}
-          {(d.canGenerate||moreView.items.some(item=>item.place==="toolbar")||d.listView.canManage||selected.length>0)&&<ListActionDisclosure className="list-menu roster-page-more" summary="⋯" summaryProps={{"data-menu-key":"billing-tools","aria-label":t("Tools"),title:t("Tools")} as ComponentPropsWithoutRef<"summary">}>
+          <ListPageDisclosure available={d.canGenerate||moreView.items.some(item=>item.place==="toolbar")||d.listView.canManage||selected.length>0} className="list-menu roster-page-more" summary="⋯" summaryProps={{"data-menu-key":"billing-tools","aria-label":t("Tools"),title:t("Tools")} as ComponentPropsWithoutRef<"summary">}>
             {d.canGenerate&&<Link data-menu-key="billing-generate-bill" to={"/billing/run?period="+d.billingPeriod}>{t("Monthly billing schedule")}</Link>}
             <ListActions list="billing" mode="page" view={moreView} selected={selected.length} commands={pageCommands}/>
             {configuring&&d.listView.canManage&&<><Link data-menu-key="billing-settings" to="/settings/list-layout/billing">{t("Customize list")}</Link><Link data-menu-key="billing-action-settings" to="/settings/list-layout/billing?tab=row-actions">{t("Customize actions")}</Link></>}
-          </ListActionDisclosure>}
+          </ListPageDisclosure>
       </BillingReferenceActions>
     </div>
   </header>

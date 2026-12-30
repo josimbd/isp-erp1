@@ -17,8 +17,8 @@ concurrency:
   cancel-in-progress: false
 jobs:
   cleanup:
-    if: github.repository == 'josimbd/isp-erp1' && github.ref == 'refs/heads/main'
-    runs-on: [self-hosted, Linux, ARM64, oracle-dnsb-log]
+    if: github.repository == 'josimbd/isp-erp1' && github.event.repository.private == false && (github.repository == 'josimbd/isp-erp1' && github.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
