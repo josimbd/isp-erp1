@@ -1,3 +1,4 @@
+import {revokeAccess} from "../lib/staff-revocation.server";
 import {tenantSettingsAdmin} from "../lib/master-settings-access.server";
 import {moduleAccess} from "../lib/module-access.server";
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
@@ -49,6 +50,7 @@ export async function action({context,request}:ActionFunctionArgs) {
       statements.push(env.DB.prepare("INSERT INTO role_permissions(role_id,permission_id,allowed) VALUES "+chunk.map(()=>"(?,?,?)").join(",")+" ON CONFLICT(role_id,permission_id) DO UPDATE SET allowed=excluded.allowed").bind(...chunk.flatMap(p=>[role.id,ids.get(p.permission_key)!,p.allowed?1:0])));
     }
     await env.DB.batch([
+      ...(values.some(p=>!p.allowed)?[revokeAccess(env.DB,session.staffId,"role",role.id)]:[]),
       ...statements,
       env.DB.prepare("INSERT INTO erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,after_json) VALUES(?,?,?,?,?,?)").bind(session.staffId,"role.permission.update","security","role",roleKey,JSON.stringify(values))
     ]);

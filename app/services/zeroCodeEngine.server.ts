@@ -138,6 +138,7 @@ export async function openStudio(env: PaymentPolicyEnv): Promise<Store> {
 export async function studioState(
   { db, tenant }: Store,
   includeArchived = false,
+  view: "all" | "presentation" = "all",
 ) {
   const [r, items, appearance] = await db.batch([
     db
@@ -146,6 +147,7 @@ export async function studioState(
     db
       .prepare(
         selectItems +
+          (view === "presentation" ? " AND kind IN ('menu','card','theme','text')" : "") +
           (includeArchived ? "" : " AND archived=0") +
           " ORDER BY kind,scope,sort_order,id",
       )
@@ -864,11 +866,13 @@ async function setPageColumn(
 
 // Only local, registered destinations can host native configuration. The target
 // route still runs its original Worker middleware, loader and mutation guards.
-export async function nativeTools(db: D1Database) {
-  const rows = await db
-    .prepare(
-      "SELECT id,en,bn,spec FROM studio_default WHERE kind='inspector_tool' ORDER BY en,id",
-    )
+export async function nativeTools(db: D1Database, href?: string) {
+  const query = db.prepare(
+    "SELECT id,en,bn,spec FROM studio_default WHERE kind='inspector_tool'"+
+      (href === undefined ? "" : " AND json_extract(spec,'$.href')=?")+
+      " ORDER BY en,id",
+  );
+  const rows = await (href === undefined ? query : query.bind(href))
     .all<{ id: string; en: string; bn: string; spec: string }>();
   return rows.results
     .map(({ spec, ...row }) => ({ ...row, ...JSON.parse(spec) }))

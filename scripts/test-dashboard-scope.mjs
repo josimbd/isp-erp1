@@ -55,6 +55,29 @@ for(const [file,names] of [
   ['app/lib/provider-payment-history.server.ts',['sandboxPaymentSql','invoiceReportingDueSql']]
 ]){const module=await load(file);if(module.status!=='evaluated')await module.evaluate();for(const name of names)context[name]=module.namespace[name];}
 context.readCentralOverview=async()=>null; // Covered separately with two installation identities.
+// The complete real reporting SQL and permission/installation fences are
+// exercised in test-dashboard-reporting.mjs. This test executes the sliced
+// native loader, and checks the integration uses its authenticated actor.
+const reportingActors=[];
+context.readDashboardReporting=async(_env,actor,now)=>{
+  assert.equal(actor,principal,"Reporting receives the existing authenticated loader actor");
+  assert.ok(Number.isFinite(now.getTime()));
+  reportingActors.push(actor.staffId);
+  return {receipts:null,packages:null};
+};
+
+context.readDashboardReceiptPeriod=async(_env,actor,params,now)=>{
+  assert.equal(actor,principal);
+  assert.equal(typeof params.get,"function"); assert.ok(Number.isFinite(now.getTime()));
+  return null;
+};
+context.requireBtrcTenant=async()=>"synthetic-tenant";
+context.readDashboardProtocolReporting=async(_env,actor,now,includeExactInventory)=>{
+ assert.equal(actor,principal);assert.equal(includeExactInventory,false);assert.ok(Number.isFinite(now.getTime()));
+ return {configured:null,pppoeMatch:null,allProtocolMatch:null};
+};
+context.readCustomerStatusSnapshot=async(_db,actor,now)=>{assert.equal(actor,principal);assert.ok(Number.isFinite(now.getTime()));return {available:false,reason:"scope_or_schema_unavailable"};};
+context.readBillingPeriodSnapshot=async(_db,actor,month,now)=>{assert.equal(actor,principal);assert.match(month,/^\d{4}-\d{2}$/);assert.ok(Number.isFinite(now.getTime()));return {available:false,reason:"scope_or_schema_unavailable"};};
 context.getStaffSession=async()=>principal;
 context.saleScope=async()=>null;
 context.hasPermission=(actor,key)=>actor?.permissions.some(p=>p==='*'||p===key);
@@ -83,6 +106,7 @@ const settingsDependencies=buildSync({
     export {inactivePendingClientsLink} from './app/lib/ui-navigation';
     export {initialItems} from './app/lib/list-layout';
     export {readHardwareHealth,readWeakOptics,healthCounts} from './app/lib/olt-network-health.server';
+    export {studioNavigationIntent,studioNavigationKey} from './app/components/StudioWorkspace';
   `},
   bundle:true,platform:'node',format:'cjs',write:false,
 }).outputFiles[0].text;
@@ -90,7 +114,10 @@ const settingsModule={exports:{}};
 new Function('module','exports','require',settingsDependencies)(settingsModule,settingsModule.exports,createRequire(import.meta.url));
 Object.assign(context,settingsModule.exports);
 const layoutLoader=rootSource.slice(rootSource.indexOf('const publicShellPath ='),rootSource.indexOf('\nexport function Layout'));
-vm.runInContext(stripTypeScriptTypes(layoutLoader,{mode:'strip'}).replace('export async function loader','async function layoutLoader')+'\nglobalThis.layoutLoader=layoutLoader;',context,{
+vm.runInContext(stripTypeScriptTypes(layoutLoader,{mode:'strip'})
+  .replace('export const shouldRevalidate','const shouldRevalidate')
+  .replace('export async function loader','async function layoutLoader')
+  +'\nglobalThis.layoutLoader=layoutLoader;globalThis.shouldRevalidate=shouldRevalidate;',context,{
   async importModuleDynamically(specifier){
     const stubs=specifier==="./lib/cascade.server"?{cascade:context.cascade}:specifier==="./lib/enterprise-controls.server"?{featureEnabled:async()=>false}:
       specifier==="./lib/collector-profiles.server"?{canManageCollector:async()=>false,canOperateCollector:async()=>false}:null;
@@ -99,6 +126,21 @@ vm.runInContext(stripTypeScriptTypes(layoutLoader,{mode:'strip'}).replace('expor
     await mod.link(()=>{});await mod.evaluate();return mod;
   }
 });
+// Exercise the actual exported root revalidation rule, not a fixture copy.
+// Native sibling routes may reuse presentation data; explicit editor entry,
+// exit and tool changes require a fresh authorized location-specific payload.
+const revalidate=(current,next,defaultShouldRevalidate=false)=>context.shouldRevalidate({
+  currentUrl:new URL(current,'https://erp.example.invalid'),
+  nextUrl:new URL(next,'https://erp.example.invalid'),defaultShouldRevalidate
+});
+assert.equal(revalidate('/customers','/billing/list'),false);
+assert.equal(revalidate('/customers','/billing/list',true),true);
+assert.equal(revalidate('/customers','/settings/nocode-studio'),true);
+assert.equal(revalidate('/settings/nocode-studio','/customers'),true);
+assert.equal(revalidate('/customers','/billing/list?surface=%2Fbilling%2Flist&studio=configure'),true);
+assert.equal(revalidate('/billing/list?surface=%2Fbilling%2Flist&studio=configure','/customers'),true);
+assert.equal(revalidate('/settings/master','/configuration/package?workspace=master'),true);
+assert.equal(revalidate('/payments','/payments/transfers?surface=ignored'),false);
 const apiSource=fs.readFileSync('app/routes/api.dashboard.tsx','utf8');
 vm.runInContext(stripTypeScriptTypes(apiSource.slice(apiSource.indexOf('const privateHeaders')),{mode:'strip'}).replace('export async function loader','async function apiLoader')+'\nglobalThis.apiLoader=apiLoader;',context);
 
@@ -732,6 +774,7 @@ try{
     UPDATE customers SET mobile_number='01700000001' WHERE id=1;
     INSERT INTO config_options(id,name,category,code,status) VALUES(9999,'Active','billing-status','active','active');`);
   principal=actor(1,['*'],'admin');const pending=await call();
+  assert.equal(pending.canOpenExpiryList,true,'Unrestricted admin can open scoped native expiry filter');
   assert.equal(pending.pendingClientAccess.read,true);
   assert.equal(pending.pendingClientAccess.approve,true);
   assert.deepEqual(plain(await context.readPendingClientCount(env.DB,principal)),{allowed:true,count:3});
@@ -746,6 +789,7 @@ try{
   assert.equal(pending.pendingClients.find(row=>row.id===3).package_name,"Fixture Package");
   assert.equal(pending.pendingClients.find(row=>row.id===1).request_date,timestamp);
   principal=actor(3,['*'],'super_admin');const scoped=await call();
+  assert.equal(scoped.canOpenExpiryList,false,'Scoped admin must not deep-link to legacy unrestricted destination');
   assert.deepEqual(Array.from(scoped.pendingClients,row=>row.id).sort((a,b)=>a-b),[1,3],"Scoped administrator is not a head-office reader");
   assert.deepEqual(plain(await context.readPendingClientCount(env.DB,principal)),{allowed:true,count:2});
   const rootBadge=await layoutCall();
@@ -762,6 +806,7 @@ try{
   assert.equal((await call()).pendingClientAccess.approve,false,"View-only actor cannot see approval control");
   const debtStart=executedSql.length;
   assert.equal((await call()).topUnpaidAccess.read,false,"Customer view alone does not grant debt summary");
+  assert.equal((await call()).canOpenExpiryList,false,"Expiry filter requires billing view");
   assert.ok(!executedSql.slice(debtStart).some(sql=>sql.includes("WITH outstanding AS")),"Dependent debt query cannot run without its read grant");
   assert.equal((await call()).topUnpaidAccess.receive,false,"No payment permission means no Receive action");
   principal=actor(100,['dashboard.view','customers.view'],'manager');
@@ -789,3 +834,6 @@ console.log("PASS real pending client read: normalized status, no Left/archived/
 
 sqlite.close();
 console.log('PASS dashboard loader: Branch/POP/customer/network/staff isolation, Cash/Digital/Other, Dhaka boundary, null/error and negative RBAC');
+
+assert.ok(reportingActors.length>0,"Authorized native Dashboard launches the reviewed reporting projection");
+console.log("PASS native Dashboard reporting helper authenticated integration");

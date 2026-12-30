@@ -200,6 +200,7 @@ export async function action({request,context}:ActionFunctionArgs){
   }
   if(mode==="discover"){
     if(!profiles)return unavailable(403,"Profile access required.");
+    if((env as typeof env&{JOSLINK_COMMERCIAL_PROVISIONING?:string}).JOSLINK_COMMERCIAL_PROVISIONING==="true"){const blocked=await import("../lib/joslink-commercial-provisioning.server").then(m=>m.requireJoslinkProvisioning(env,request));if(blocked)return blocked;}
     const out=await discoverRouter(env,tenant,id,policy);
     return response({...out,message:out.count+" inventory records refreshed via "+out.transport+"."});
   }
@@ -309,6 +310,7 @@ export async function action({request,context}:ActionFunctionArgs){
     const preview=await processChunk(a,requestData,service);
     if(mode==="import-preview")return response({outcome:preview,review_id:reviewId,message:preview.ready+" eligible, "+preview.review+" for review. No clients created."});
     if(data.review_id!==reviewId||preview.ready!==found.length||preview.review!==0)return unavailable(409,"Preview changed or some accounts need a package mapping. Review again.");
+    const commercialBlock=(env as typeof env&{JOSLINK_COMMERCIAL_PROVISIONING?:string}).JOSLINK_COMMERCIAL_PROVISIONING==="true"?await import("../lib/joslink-commercial-provisioning.server").then(m=>m.requireJoslinkProvisioning(env,request)):null;if(commercialBlock)return commercialBlock;
     await db.prepare("INSERT OR IGNORE INTO mikrotik_sync_imports(tenant_id,job_id,router_id,staff_id,kind) VALUES(?,?,?,?,?)").bind(tenant,data.job_id,id,staff.staffId,data.kind).run();
     const owner=await db.prepare("SELECT 1 FROM mikrotik_sync_imports WHERE tenant_id=? AND job_id=? AND router_id=? AND staff_id=? AND kind=?").bind(tenant,data.job_id,id,staff.staffId,data.kind).first();
     if(!owner)return unavailable(409,"Import identifier already used.");

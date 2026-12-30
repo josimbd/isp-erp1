@@ -1,0 +1,19 @@
+{
+  // REVIEW ONLY: exact migration target in the isolated SECONDARY account.
+  // Deliberately no main entrypoint: never upload/deploy a Worker with this file.
+  // This config is not permission to run a remote operation.
+  "name": "joslink-license-migration-review",
+  "compatibility_date": "2026-12-30",
+  "account_id": "7564efd340db04b8e054b011ea793d9c",
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [],
+  "d1_databases": [{
+    "binding": "CONTROL_DB",
+    "database_name": "joslink-commercial-db",
+    "database_id": "0e9e5cb0-2866-475b-b33c-8650f55ba8e3",
+    "migrations_dir": "migrations/joslink-license",
+    "migrations_table": "joslink_license_migrations"
+  }],
+  "vars": { "JOSLINK_LICENSE_MODE": "off" }
+}

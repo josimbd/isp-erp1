@@ -76,7 +76,7 @@ async function run(){
     assert.equal(await p.locator('.j-nav a[href="/settings"]').count(),0);
     const directory=p.locator("#master-settings-menu");
     const panel=p.locator("[data-master-settings-workspace]");
-    await directory.locator('a[href="/settings"]').click();
+    await directory.locator('a[href="/settings?workspace=master"]').click();
     await p.locator("#login-location").waitFor({state:"detached"});
     await panel.locator('[data-master-section="/settings"]').waitFor();
     await panel.locator('.master-workspace-home').click();
@@ -84,16 +84,17 @@ async function run(){
     const licenseLink=panel.locator('a[href$="#license-manager"]');
     assert.equal(await licenseLink.count(),allowed?1:0);
     if(allowed) {
-      assert.equal(await directory.locator('a[href="/settings/software-subscription"]').count(),1);
+      assert.equal(await directory.locator('a[href="/settings/software-subscription?workspace=master"]').count(),1);
       await licenseLink.click();
     }
     else {
       // A non-owner cannot see the platform directory shortcut. Exercise the subscription
       // route independently with the existing explicit subscription grant.
-      assert.equal(await directory.locator('a[href="/settings/software-subscription"]').count(),0);
+      assert.equal(await directory.locator('a[href="/settings/software-subscription?workspace=master"]').count(),0);
       await p.evaluate(()=>window.openSubscriptionBookmark());
     }
-    await panel.locator('[data-master-section="/settings/software-subscription"] .subscription-settings').waitFor();
+    await p.locator(".subscription-settings").waitFor();
+    if(!allowed)assert.equal(await panel.count(),0,"Direct tenant bookmark remains standalone");
     assert.equal(await p.locator("#license-manager").count(),allowed?1:0);
     if(!allowed){assert.equal(loads,0);assert.deepEqual(errors,[]);continue;}
     const dialog=p.locator("#license-manager dialog[open]");

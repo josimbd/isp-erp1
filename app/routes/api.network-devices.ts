@@ -51,6 +51,6 @@ export async function action(args:ActionFunctionArgs){
     return json(await addVendorProfile(env.DB,s,data));
   }
   if(data.op==="visibility"){await saveVisibility(env.DB,s,data.disabled);return json({message:"Visibility saved."})}
-  if(data.op==="save")return json(await saveDevice(env,s,data));return json(await deviceOperation(env,s,data));
+  if(data.op==="save")return json(await saveDevice(env,s,data,args.request));return json(await deviceOperation(env,s,data,args.request));
  }catch(err){return fault(err)}
 }

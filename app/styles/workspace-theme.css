@@ -769,3 +769,566 @@
  .j-shell .j-topbar:has(>.erp-theme-tools)>.j-top-actions {order:5!important;margin-inline-start:0!important}
 }
 }
+
+/* Dashboard KPI palette follows the logo-derived Appearance tokens (custom
+   published colors remain authoritative). Explicit per-card color wins. */
+@layer workspace {
+@media screen {
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-summary-grid>.jbd-finance:not([data-card-color]) {
+   --dash-card-accent:var(--jos-plum);
+   --metric-surface:var(--jos-paper);
+   --metric-ink:color-mix(in srgb,var(--dash-card-accent) 76%,black);
+   --metric-tint:18%;
+   background:linear-gradient(145deg,color-mix(in srgb,var(--dash-card-accent) var(--metric-tint),var(--metric-surface)),var(--metric-surface) 92%)!important;
+   border-color:color-mix(in srgb,var(--dash-card-accent) 36%,var(--jos-line))!important;
+   border-top:3px solid var(--dash-card-accent)!important;
+   color:var(--jos-ink)!important;
+ }
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-summary-grid>.jbd-finance:not([data-card-color]):is([data-metric-tone=positive],[data-metric-tone=neutral]) {
+   --dash-card-accent:var(--jos-cyan);
+ }
+ .j-shell[data-theme=dark] .jbd-dashboard.jbd-overview .jbd-summary-grid>.jbd-finance:not([data-card-color]) {
+   --metric-ink:color-mix(in srgb,var(--dash-card-accent) 55%,white);
+   --metric-tint:25%;
+ }
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-summary-grid>.jbd-finance[data-brand-hero=true]:not([data-card-color]) {
+   background:linear-gradient(115deg,color-mix(in srgb,var(--jos-plum) 25%,var(--metric-surface)),color-mix(in srgb,var(--jos-cyan) 20%,var(--metric-surface)))!important;
+ }
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-summary-grid>.jbd-finance:not([data-card-color]) .jbd-fin-icon {
+   background:color-mix(in srgb,var(--dash-card-accent) 17%,var(--metric-surface))!important;
+   color:var(--metric-ink)!important;
+ }
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-summary-grid>.jbd-finance:not([data-card-color]) :is(.jbd-fin-label,.jbd-fin-value) {
+   color:var(--jos-ink)!important;
+ }
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-summary-grid>.jbd-finance:not([data-card-color]) .jbd-fin-note {
+   color:var(--jos-muted)!important;
+ }
+ /* First 12 visible summary cards comprise the first three logical
+    desktop rows; the next eight are upright. Respect filtered/ordered
+    cards rather than reserving slots for inaccessible metrics. */
+ .j-shell .jbd-dashboard.jbd-overview .jbd-client-summary>.jbd-finance:nth-child(-n+12) {
+   display:flex;flex-direction:row!important;align-items:center!important;justify-content:flex-start!important;
+   gap:10px;min-height:94px;padding:12px;
+ }
+ .j-shell .jbd-dashboard.jbd-overview .jbd-client-summary>.jbd-finance:nth-child(n+13) {
+   display:flex;flex-direction:column!important;align-items:flex-start!important;justify-content:flex-start!important;
+   gap:7px;min-height:118px;padding:12px;
+ }
+ .j-shell .jbd-dashboard.jbd-overview .jbd-client-summary>.jbd-finance .jbd-fin-icon {width:34px;height:34px;flex:0 0 34px;border-radius:9px}
+}
+@media screen and (max-width:560px) {
+ .j-shell .jbd-dashboard.jbd-overview .jbd-client-summary>.jbd-finance:nth-child(-n+12) {padding:9px;gap:6px;min-height:102px;align-items:flex-start!important}
+ .j-shell .jbd-dashboard.jbd-overview .jbd-client-summary>.jbd-finance:nth-child(-n+12) .jbd-fin-icon {width:25px!important;height:25px!important;flex:0 0 25px!important}
+ .j-shell .jbd-dashboard.jbd-overview .jbd-client-summary>.jbd-finance:nth-child(-n+12) .jbd-fin-icon svg {width:19px;height:19px}
+ .j-shell[data-staff-typography=default] .jbd-dashboard.jbd-overview .jbd-client-summary>.jbd-finance:nth-child(-n+12) .jbd-fin-value {font-size:clamp(18px,5vw,21px)!important;line-height:1.15}
+ .j-shell .jbd-dashboard.jbd-overview .jbd-client-summary>.jbd-finance:nth-child(n+13) {padding:10px;min-height:115px}
+}
+}
+
+/* Native overview visual treatment. No new data, filters or navigation.
+   Each panel uses the existing Appearance tokens, not fixed external colors. */
+@layer workspace {
+@media screen {
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-summary-grid>.jbd-finance:not([data-card-color]) {
+   border-inline-start:4px solid var(--dash-card-accent)!important;
+   border-top-width:1px!important;
+ }
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-summary-grid>.jbd-finance {
+   position:relative;
+   padding-inline-end:23px;
+ }
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-summary-grid>a.jbd-finance::after {
+   content:"↗";position:absolute;inset-block-end:8px;inset-inline-end:9px;
+   color:var(--metric-ink,var(--jos-action));font-weight:700;font-size:13px;
+ }
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-snapshot-grid .jbd-snapshot-panel {
+   --dash-card-accent:var(--jos-plum);
+   background:linear-gradient(140deg,color-mix(in srgb,var(--dash-card-accent) 9%,var(--jos-paper)),var(--jos-paper) 80%)!important;
+   border:1px solid color-mix(in srgb,var(--dash-card-accent) 24%,var(--jos-line))!important;
+   border-inline-start:4px solid var(--dash-card-accent)!important;
+   border-radius:14px;color:var(--jos-ink)!important;
+   min-height:190px;
+ }
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-snapshot-grid .jbd-snapshot-panel[data-dash-card=billing-snapshot] {--dash-card-accent:var(--jos-cyan)}
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-snapshot-panel .jbd-panel-head {align-items:center;justify-content:space-between;gap:8px}
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-snapshot-panel .jbd-panel-head h2 {border:0;padding:0;margin:0;display:flex;align-items:center;gap:6px}
+ .j-shell[data-theme] .jbd-dashboard .jbd-snapshot-body {
+   --snapshot-1:var(--jos-cyan);--snapshot-2:var(--jos-plum);
+   --snapshot-3:color-mix(in srgb,var(--jos-plum) 55%,var(--jos-muted));
+   display:grid;grid-template-columns:minmax(88px,116px) minmax(0,1fr);gap:12px;align-items:center;min-width:0;
+ }
+ .j-shell[data-theme] .jbd-dashboard .jbd-snapshot-ring {
+   aspect-ratio:1;width:100%;border-radius:50%;display:grid;place-items:center;
+   background:var(--jos-line);color:var(--jos-ink);min-width:0;
+ }
+ .j-shell[data-theme] .jbd-dashboard .jbd-snapshot-ring>span {
+   width:68%;height:68%;background:var(--jos-paper);border-radius:50%;display:grid;place-items:center;
+   text-align:center;padding:4px;color:var(--jos-ink);overflow-wrap:anywhere;
+ }
+ .j-shell[data-theme] .jbd-dashboard .jbd-snapshot-ring strong {font-size:clamp(12px,1.7vw,20px);line-height:1.15;color:var(--jos-ink)!important;max-width:100%}
+ .j-shell[data-theme] .jbd-dashboard .jbd-snapshot-legend {display:grid;gap:5px;list-style:none;padding:0;margin:0;min-width:0}
+ .j-shell[data-theme] .jbd-dashboard .jbd-snapshot-legend li {display:grid;grid-template-columns:9px minmax(0,1fr) auto;align-items:center;gap:6px;padding:6px;border-radius:7px;background:color-mix(in srgb,var(--jos-cyan) 5%,var(--jos-paper));font-size:12px;min-width:0;color:var(--jos-ink)}
+ .j-shell[data-theme] .jbd-dashboard .jbd-snapshot-legend i {width:8px;height:8px;border-radius:50%}
+ .j-shell[data-theme] .jbd-dashboard .jbd-snapshot-legend b {font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+ .j-shell[data-theme] .jbd-dashboard .jbd-snapshot-footer {display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:8px;padding-top:7px;border-top:1px solid var(--jos-line)}
+ .j-shell[data-theme] .jbd-dashboard .jbd-snapshot-footer small {color:var(--jos-muted)}
+ .j-shell[data-theme] .jbd-dashboard .jbd-snapshot-unavailable {color:var(--jos-muted);padding:10px 0;margin:0}
+ .j-shell[data-theme] .jbd-dashboard .jbd-growth-panel {grid-template-columns:minmax(0,1fr)}
+ .j-shell[data-theme] .jbd-dashboard .jbd-growth-panel .jbd-summary-bars {grid-template-columns:repeat(2,minmax(0,1fr));column-gap:24px}
+ .j-shell[data-theme] .jbd-dashboard .jbd-growth-panel .jbd-summary-bars i {background:linear-gradient(90deg,var(--jos-plum),var(--jos-cyan))}
+ .j-shell[data-theme] .jbd-dashboard .jbd-command-mini>a.jbd-mini-card {display:grid!important;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:7px;text-align:start}
+ .j-shell[data-theme] .jbd-dashboard .jbd-command-mini>a.jbd-mini-card>span {justify-content:flex-start;align-items:center;min-width:0;text-align:start}
+ .j-shell[data-theme] .jbd-dashboard .jbd-command-mini>a.jbd-mini-card>strong {justify-self:end;text-align:end}
+ .j-shell[data-theme] .jbd-dashboard .jbd-command-mini>a.jbd-mini-card small {grid-column:1/-1}
+ .j-shell[data-theme] .jbd-dashboard :is(.jbd-reference-row,.jbd-reference-tables,.jbd-operations-panels) :is([data-dash-card=history],[data-dash-card=collections],[data-dash-card=requests],[data-dash-card=modules]):not([data-card-color]) {--dash-card-accent:var(--jos-plum)}
+ .j-shell[data-theme] .jbd-dashboard :is(.jbd-reference-row,.jbd-reference-tables,.jbd-operations-panels) :is([data-dash-card=latency],[data-dash-card=zones],[data-dash-card=approval],[data-dash-card=hrm],[data-dash-card=switches]):not([data-card-color]) {--dash-card-accent:var(--jos-cyan)}
+ .j-shell[data-theme] .jbd-dashboard .metric-collection .jbd-snapshot-body {grid-template-columns:minmax(60px,82px) minmax(0,1fr);gap:7px}
+ .j-shell[data-theme] .jbd-dashboard .metric-collection .jbd-snapshot-ring strong {font-size:12px}
+}
+@media screen and (max-width:560px) {
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-summary-grid>.jbd-finance {padding-inline-end:15px}
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-summary-grid>a.jbd-finance::after {font-size:11px;inset-inline-end:5px}
+ .j-shell[data-theme] .jbd-dashboard .jbd-growth-panel .jbd-summary-bars {grid-template-columns:minmax(0,1fr)}
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-snapshot-grid {grid-template-columns:minmax(0,1fr)}
+ .j-shell[data-theme] .jbd-dashboard .jbd-snapshot-body {grid-template-columns:96px minmax(0,1fr)}
+ .j-shell[data-theme] .jbd-dashboard .metric-collection .jbd-snapshot-body {grid-template-columns:minmax(0,1fr)}
+ .j-shell[data-theme] .jbd-dashboard .metric-collection .jbd-snapshot-ring {width:72px;margin-inline:auto}
+}
+}
+
+/* Calm Dashboard sections: preserve all native data, links, card ordering,
+   per-card Appearance overrides and the existing permission boundaries. */
+@layer workspace {
+@media screen {
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview :is(.jbd-client-summary,.jbd-finance-grid) {
+   background:var(--jos-paper);border:1px solid var(--jos-line);border-radius:16px;padding:12px;gap:10px;margin-block-end:12px;
+ }
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview :is(.jbd-client-summary,.jbd-finance-grid)[aria-label]::before {
+   content:attr(aria-label);grid-column:1/-1;font-size:var(--erp-body-size,14px);
+   color:var(--jos-ink);font-weight:700;line-height:1.35;padding:1px 2px 3px;
+ }
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-summary-grid>.jbd-finance:not([data-card-color]) {
+   --metric-tint:10%;
+   background:linear-gradient(140deg,color-mix(in srgb,var(--dash-card-accent) var(--metric-tint),var(--metric-surface)),var(--metric-surface) 92%)!important;
+   border:1px solid color-mix(in srgb,var(--dash-card-accent) 15%,var(--jos-line))!important;
+   border-inline-start:4px solid var(--dash-card-accent)!important;border-radius:14px!important;
+   box-shadow:0 2px 8px color-mix(in srgb,var(--jos-ink) 6%,transparent)!important;
+ }
+ .j-shell[data-theme=dark] .jbd-dashboard.jbd-overview .jbd-summary-grid>.jbd-finance:not([data-card-color]) {--metric-tint:16%}
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-summary-grid>.jbd-finance[data-brand-hero=true]:not([data-card-color]) {
+   background:linear-gradient(115deg,color-mix(in srgb,var(--jos-plum) 12%,var(--metric-surface)),color-mix(in srgb,var(--jos-cyan) 9%,var(--metric-surface)))!important;
+ }
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-summary-grid>.jbd-finance {
+   padding-inline-end:12px;padding-block-end:25px!important;min-width:0;
+ }
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-summary-grid>a.jbd-finance::after {
+   content:"View →";inset-inline-end:10px;inset-block-end:6px;font-size:11px;line-height:1.3;font-weight:650;
+   border-radius:6px;padding:2px 5px;background:color-mix(in srgb,var(--jos-cyan) 8%,var(--jos-paper));
+   color:var(--jos-action)!important;
+ }
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview:lang(bn) .jbd-summary-grid>a.jbd-finance::after {content:"দেখুন →"}
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-summary-grid>.jbd-finance .jbd-fin-label {font-weight:650!important}
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-summary-grid>.jbd-finance:not([data-card-color]) .jbd-fin-icon {
+   background:color-mix(in srgb,var(--dash-card-accent) 12%,var(--metric-surface))!important;
+ }
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-summary-grid>a.jbd-finance:hover,
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-summary-grid>a.jbd-finance:focus-visible {
+   outline:2px solid var(--jos-cyan);outline-offset:2px;
+ }
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview :is(.jbd-panel,.jbd-ops-panel,.jbd-executive-card,.jbd-reference-chart,.central-overview):not([data-card-color]) {
+   background:var(--jos-paper)!important;border:1px solid var(--jos-line)!important;
+   border-radius:14px!important;box-shadow:0 2px 9px color-mix(in srgb,var(--jos-ink) 5%,transparent)!important;
+   color:var(--jos-ink)!important;
+ }
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-snapshot-grid .jbd-snapshot-panel:not([data-card-color]) {
+   border-inline-start:4px solid var(--dash-card-accent)!important;min-height:0!important;
+ }
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-panel.insight-panel {padding:12px!important;gap:8px!important;min-height:0!important}
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview :is(.jbd-panel-head,.jbd-snapshot-footer) {margin-bottom:6px}
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview :is(.jbd-panel,.jbd-reference-tables .jbd-panel,.jbd-reference-chart):has(>.jbd-empty) {
+   min-height:0!important;height:auto!important;padding-block:10px!important;
+ }
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-empty {
+   text-align:start;min-height:0!important;padding:9px 10px!important;margin:0;
+   border-radius:8px;background:color-mix(in srgb,var(--jos-cyan) 4%,var(--jos-paper));color:var(--jos-muted)!important;
+ }
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview :is(.jbd-summary-pair,.jbd-reference-row,.jbd-reference-tables) {align-items:start;gap:10px;margin-block-end:10px}
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-command-mini {gap:8px;margin-block-end:10px}
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-command-mini>a.jbd-mini-card {border-radius:12px;min-height:52px}
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .central-overview[aria-label]::before {
+   content:attr(aria-label);display:block;font-size:var(--erp-heading-size,22px);font-weight:700;color:var(--jos-ink);padding:4px 4px 8px;
+ }
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .central-overview :is(.ref-bills,.ref-chart,.ref-revenue,.overview-groups>div,.overview-business) {
+   background:var(--jos-paper)!important;border:1px solid var(--jos-line)!important;color:var(--jos-ink)!important;
+ }
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .central-overview .ref-revenue :is(h3,strong) {color:var(--jos-ink)!important}
+}
+@media screen and (min-width:901px) {
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-executive-grid:has(>:nth-child(2):last-child) {grid-template-columns:repeat(2,minmax(0,1fr))!important}
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-executive-grid:has(>:nth-child(3):last-child) {grid-template-columns:repeat(3,minmax(0,1fr))!important}
+}
+@media screen and (max-width:560px) {
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview :is(.jbd-client-summary,.jbd-finance-grid) {padding:5px;gap:7px;border-radius:12px}
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-summary-grid>.jbd-finance {padding-inline-end:8px;padding-block-end:24px!important;border-radius:11px!important}
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-summary-grid>a.jbd-finance::after {inset-inline-end:6px;font-size:10px}
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-panel.insight-panel {padding:10px!important}
+}
+}
+
+/* Owner-confirmed desktop composition: left live/status snapshot panels,
+   right first 12 already-authorized KPI cards, remainder below. No fixed
+   empty slots, no bypass of Studio wide cards or existing card ordering. */
+@layer workspace {
+@media screen {
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-top-composition {min-width:0}
+ .j-shell[data-theme] .jbd-dashboard .jbd-snapshot-breakdown .jbd-snapshot-legend li::after {
+   content:"";grid-column:2/-1;height:5px;border-radius:5px;
+   background:linear-gradient(90deg,var(--snapshot-channel) var(--snapshot-share),var(--jos-line) var(--snapshot-share));
+ }
+ .j-shell[data-theme] .jbd-dashboard .jbd-snapshot-breakdown .jbd-snapshot-legend li {gap:4px 6px}
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-client-secondary>.jbd-finance {
+   display:flex;flex-direction:column!important;align-items:flex-start!important;justify-content:flex-start!important;
+   gap:7px;min-height:118px;
+ }
+}
+@media screen and (min-width:1280px) {
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-top-composition:has(>.jbd-snapshot-grid):has(>.jbd-client-primary) {
+   display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:10px;align-items:stretch;margin-block-end:10px;
+ }
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-top-composition:has(>.jbd-snapshot-grid):has(>.jbd-client-primary)>.jbd-snapshot-grid {
+   grid-column:1;grid-row:1;display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr))!important;
+   gap:8px;margin:0;align-items:stretch;min-width:0;
+ }
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-top-composition:has(>.jbd-snapshot-grid):has(>.jbd-client-primary)>.jbd-client-primary {
+   grid-column:2;grid-row:1;grid-template-columns:repeat(3,minmax(0,1fr))!important;
+   gap:9px;margin:0;padding:10px;min-width:0;
+ }
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-top-composition:has(>.jbd-snapshot-grid):has(>.jbd-client-primary)>.jbd-client-secondary {
+   grid-column:1/-1;grid-template-columns:repeat(4,minmax(0,1fr))!important;margin:0;
+ }
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-top-composition:has(>.jbd-snapshot-grid):has(>.jbd-client-primary)>.jbd-client-secondary>.jbd-finance {
+   flex-direction:row-reverse!important;align-items:flex-start!important;justify-content:space-between!important;
+   gap:8px;min-height:94px;padding:10px 10px 23px!important;
+ }
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-top-composition:has(>.jbd-snapshot-grid):has(>.jbd-client-primary)>.jbd-client-primary>.jbd-finance {
+   flex-direction:row-reverse!important;align-items:flex-start!important;justify-content:space-between!important;
+   gap:6px;min-height:94px;padding:9px 9px 23px!important;
+ }
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-top-composition:has(>.jbd-snapshot-grid):has(>.jbd-client-primary)>.jbd-client-primary>.jbd-finance .jbd-fin-icon {
+   width:28px!important;height:28px!important;flex:0 0 28px!important;border-radius:8px;
+ }
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-top-composition:has(>.jbd-snapshot-grid):has(>.jbd-client-primary)>.jbd-client-primary>.jbd-finance .jbd-fin-icon svg {
+   width:19px;height:19px;
+ }
+ .j-shell[data-staff-typography=default][data-theme] .jbd-dashboard.jbd-overview .jbd-top-composition:has(>.jbd-snapshot-grid):has(>.jbd-client-primary)>.jbd-client-primary>.jbd-finance .jbd-fin-note {
+   font-size:12px!important;line-height:1.25!important;
+ }
+ .j-shell[data-staff-typography=default][data-theme] .jbd-dashboard.jbd-overview .jbd-top-composition:has(>.jbd-snapshot-grid):has(>.jbd-client-primary)>.jbd-client-primary>.jbd-finance .jbd-fin-value {
+   font-size:clamp(18px,1.65vw,26px)!important;line-height:1.1;
+ }
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-top-composition:has(>.jbd-snapshot-grid):has(>.jbd-client-primary) .jbd-snapshot-panel {
+   justify-content:space-between;min-width:0;padding:12px!important;
+ }
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-top-composition:has(>.jbd-snapshot-grid):has(>.jbd-client-primary) .jbd-snapshot-panel .jbd-panel-head {
+   flex-direction:column;align-items:flex-start;gap:4px;
+ }
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-top-composition:has(>.jbd-snapshot-grid):has(>.jbd-client-primary) .jbd-snapshot-panel .jbd-snapshot-body {
+   grid-template-columns:minmax(0,1fr);gap:15px;justify-items:center;width:100%;
+ }
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-top-composition:has(>.jbd-snapshot-grid):has(>.jbd-client-primary) .jbd-snapshot-panel .jbd-snapshot-ring {
+   width:min(100%,clamp(132px,10vw,186px));
+ }
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-top-composition:has(>.jbd-snapshot-grid):has(>.jbd-client-primary) .jbd-snapshot-panel .jbd-snapshot-legend {width:100%}
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-top-composition:has(>.jbd-snapshot-grid):has(>.jbd-client-primary) .jbd-snapshot-panel .jbd-snapshot-footer {
+   flex-wrap:wrap;align-items:flex-start;
+ }
+}
+@media screen and (min-width:901px) {
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-command-mini {grid-template-columns:repeat(3,minmax(0,1fr))!important}
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-command-mini:has(>:nth-child(2):last-child) {grid-template-columns:repeat(2,minmax(0,1fr))!important}
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-command-mini>:only-child {grid-column:1/-1}
+ .j-shell[data-theme] .jbd-dashboard .metric-collection .jbd-snapshot-breakdown {grid-template-columns:minmax(90px,116px) minmax(0,1fr)}
+}
+@media screen and (max-width:1279px) {
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-top-composition>.jbd-client-primary,
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-top-composition>.jbd-client-secondary {margin-block-end:10px}
+}
+@media screen and (max-width:900px) {
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-command-mini {grid-template-columns:repeat(2,minmax(0,1fr))!important}
+}
+@media screen and (max-width:400px) {
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-command-mini {grid-template-columns:minmax(0,1fr)!important}
+}
+}
+
+/* Compact live status row: only authorized verified observations, independent
+   from billing lifecycle, and honest unavailable secret inventory counts. */
+@layer workspace {
+@media screen {
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-live-status-strip {
+   display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:0 0 10px;min-width:0;
+ }
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-live-status-card {
+   --live-hue:var(--jos-cyan);--live-ink:color-mix(in srgb,var(--live-hue) 76%,black);
+   position:relative;display:grid;grid-template-columns:28px minmax(0,1fr) auto;gap:3px 7px;align-items:center;
+   padding:8px 9px;min-width:0;background:color-mix(in srgb,var(--live-hue) 7%,var(--jos-paper));
+   border:1px solid color-mix(in srgb,var(--live-hue) 22%,var(--jos-line));border-inline-start:3px solid var(--live-hue);
+   border-radius:11px;color:var(--jos-ink);
+ }
+ .j-shell[data-theme=dark] .jbd-dashboard.jbd-overview .jbd-live-status-card {--live-ink:color-mix(in srgb,var(--live-hue) 55%,white)}
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-live-status-card[data-live-status=offline] {--live-hue:var(--jos-plum)}
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-live-status-card[data-live-status=disabled] {--live-hue:var(--jos-plum)}
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-live-status-card[data-live-status=missing] {--live-hue:var(--jos-muted)}
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-live-status-icon {
+   display:grid;place-items:center;width:28px;height:28px;flex:none;border-radius:7px;
+   background:color-mix(in srgb,var(--live-hue) 14%,var(--jos-paper));color:var(--live-ink);
+ }
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-live-status-icon svg {width:19px;height:19px}
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-live-status-label {font-size:13px;font-weight:650;line-height:1.25;overflow-wrap:anywhere}
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-live-status-value {
+   font-size:clamp(15px,1.1vw,20px);font-weight:750;line-height:1.2;color:var(--live-ink);text-align:end;overflow-wrap:anywhere;
+ }
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-live-status-note {grid-column:2/-1;font-size:10px;line-height:1.3;color:var(--jos-muted);overflow-wrap:anywhere}
+}
+@media screen and (max-width:900px) {
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-live-status-strip {grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media screen and (max-width:560px) {
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-live-status-card {grid-template-columns:23px minmax(0,1fr);gap:3px 6px;padding:7px}
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-live-status-icon {width:23px;height:23px}
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-live-status-icon svg {width:17px;height:17px}
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-live-status-value {grid-column:2;text-align:start;font-size:16px}
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-live-status-note {grid-column:1/-1}
+}
+}
+
+/* Reporting projections: distinct recorded methods, no extra receipt total,
+   and truthful active/free package share with a separate unverified count. */
+@layer workspace {
+@media screen {
+ .j-shell[data-theme] .jbd-dashboard .jbd-snapshot-body {
+   --snapshot-4:color-mix(in srgb,var(--jos-cyan) 72%,var(--jos-ink));
+   --snapshot-5:color-mix(in srgb,var(--jos-plum) 56%,var(--jos-paper));
+   --snapshot-6:color-mix(in srgb,var(--jos-cyan) 50%,var(--jos-muted));
+   --snapshot-7:var(--jos-muted);
+   --snapshot-8:color-mix(in srgb,var(--jos-plum) 72%,var(--jos-ink));
+   --snapshot-9:color-mix(in srgb,var(--jos-cyan) 52%,var(--jos-paper));
+   --snapshot-10:color-mix(in srgb,var(--jos-plum) 40%,var(--jos-cyan));
+   --snapshot-11:color-mix(in srgb,var(--jos-muted) 50%,var(--jos-plum));
+ }
+ .j-shell[data-theme] .jbd-dashboard .jbd-recorded-receipts {display:grid;gap:8px;min-width:0}
+ .j-shell[data-theme] .jbd-dashboard .jbd-recorded-receipts>small {font-size:12px}
+ .j-shell[data-theme] .jbd-dashboard .jbd-verified-subset {display:grid;gap:3px;border-radius:8px;padding:8px;background:var(--jos-paper);color:var(--jos-ink);font-size:11px}
+ .j-shell[data-theme] .jbd-dashboard .jbd-verified-subset small {color:var(--jos-muted)!important;font-size:10px;font-weight:600}
+ .j-shell[data-theme] .jbd-dashboard .jbd-package-distribution {margin-block-end:12px}
+ .j-shell[data-theme] .jbd-dashboard .jbd-package-distribution .jbd-snapshot-body {grid-template-columns:minmax(95px,160px) minmax(0,1fr);gap:18px;align-items:center}
+ .j-shell[data-theme] .jbd-dashboard .jbd-package-table-scroll {min-width:0;max-width:100%;overflow:auto}
+ .j-shell[data-theme] .jbd-dashboard .jbd-package-table-scroll th,.j-shell[data-theme] .jbd-dashboard .jbd-package-table-scroll td {padding:7px;overflow-wrap:anywhere}
+ .j-shell[data-theme] .jbd-dashboard .jbd-package-table-scroll :is(th,td):not(:first-child) {text-align:end;font-variant-numeric:tabular-nums}
+ .j-shell[data-theme] .jbd-dashboard .jbd-package-table-scroll td i {display:inline-block;width:9px;height:9px;border-radius:50%}
+ .j-shell[data-theme] .jbd-dashboard .jbd-package-unverified {margin:5px 0 0;font-size:12px;color:var(--jos-muted)}
+}
+@media screen and (max-width:560px) {
+ .j-shell[data-theme] .jbd-dashboard .jbd-package-distribution .jbd-snapshot-body {grid-template-columns:minmax(0,1fr);gap:10px;justify-items:center}
+ .j-shell[data-theme] .jbd-dashboard .jbd-package-distribution .jbd-snapshot-ring {width:108px}
+ .j-shell[data-theme] .jbd-dashboard .jbd-package-table-scroll {width:100%}
+}
+}
+
+/* Final reference: compact action/filter strip, two chart summary, 4x3 KPI,
+   and four existing report panels. Native theme tokens and permissions retained. */
+@layer workspace {
+@media screen {
+ .j-shell[data-theme] .jbd-dashboard .jbd-reference-top {display:grid;gap:5px;margin:0 0 6px;align-items:center;min-width:0}
+ .jbd-reference-top>.jbd-compact-title {margin:0!important;padding:0!important;min-height:0!important;min-width:0}
+ .j-shell[data-theme] .jbd-dashboard .jbd-period-panel {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:4px 8px;padding:6px 8px;margin:0;min-width:0}
+ .jbd-period-identity {display:flex;align-items:center;gap:5px;flex:none}
+ .jbd-period-identity svg {width:19px;height:19px;color:var(--jos-cyan)}
+ .jbd-period-identity>span {display:grid;gap:2px}
+ .jbd-period-identity strong {font-size:12px;font-weight:700;line-height:1.15}
+ .jbd-period-identity small,.jbd-period-meta small,.jbd-live-band-note,.jbd-live-refresh-note {font-size:11px;line-height:1.3;color:var(--jos-muted)}
+ .jbd-period-presets,.jbd-live-action-buttons {display:flex;flex-wrap:wrap;align-items:center;gap:4px}
+ .jbd-period-presets .jbd-pill,.jbd-live-action-buttons .jbd-pill {min-height:28px;padding:4px 8px;font-size:11px;line-height:1.2}
+ .jbd-period-presets [aria-pressed=true] {background:var(--jos-cyan);color:var(--jos-paper);font-weight:700}
+ .jbd-period-custom {position:relative}
+ .jbd-period-custom summary {display:flex;align-items:center;cursor:pointer;list-style:none;white-space:nowrap}
+ .jbd-period-custom summary::-webkit-details-marker {display:none}
+ .jbd-period-custom summary::after {content:"▾";margin-inline-start:5px}
+ .jbd-period-custom[open] summary::after {content:"▴"}
+ .jbd-period-inputs {position:absolute;z-index:30;right:0;top:calc(100% + 6px);width:min(450px,calc(100vw - 36px));display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;align-items:end;background:var(--jos-paper);color:var(--jos-ink);border:1px solid var(--jos-line);border-radius:10px;padding:12px;box-shadow:0 6px 24px color-mix(in srgb,var(--jos-ink) 16%,transparent)}
+ .jbd-period-inputs label {display:grid;gap:4px;font-size:12px;font-weight:600;min-width:0}
+ .jbd-period-inputs input,.jbd-period-inputs select {width:100%;min-width:0;max-width:100%;background:var(--jos-paper);color:var(--jos-ink);border:1px solid var(--jos-line);padding:6px;border-radius:6px;font:inherit}
+ .jbd-period-inputs>small {grid-column:1/-1;font-size:11px;line-height:1.3}
+ .jbd-period-meta {display:flex;align-items:center;justify-content:space-between;gap:4px 8px;flex:1 1 100%;border-top:1px solid var(--jos-line);padding-top:3px}
+ .jbd-period-result {display:flex;align-items:center;flex-wrap:wrap;gap:5px;font-size:11px}
+ .jbd-period-result strong {color:var(--jos-cyan);font-size:12px}
+ .j-shell[data-theme] .jbd-dashboard .jbd-live-actions {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:3px 8px;margin:0;padding:6px 8px;min-width:0}
+ .jbd-live-band-left {display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px;flex:1;min-width:0}
+ .jbd-live-band-title {font-size:12px;line-height:1.2;white-space:nowrap}
+ .jbd-live-action-metrics {display:flex;align-items:center;flex-wrap:wrap;gap:4px}
+ .jbd-live-action-metrics span {display:flex;align-items:center;gap:5px;border:1px solid var(--jos-line);border-radius:999px;padding:3px 7px;background:color-mix(in srgb,var(--jos-cyan) 5%,var(--jos-paper));font-size:11px;white-space:nowrap}
+ .jbd-live-action-metrics span small {font-size:10px;color:var(--jos-muted)}
+ .jbd-live-band-note {flex-basis:100%}
+ .jbd-live-refresh-note {flex-basis:100%;text-align:end}
+ .jbd-status-overlays {display:grid!important;gap:3px;justify-items:start}
+ .jbd-snapshot-amount-list {display:grid;gap:4px;width:100%}
+ .j-shell[data-theme] .jbd-dashboard .jbd-snapshot-ring>span {display:flex;flex-direction:column;justify-content:center;align-items:center;gap:2px}
+ .jbd-snapshot-ring>span small {font-size:11px;color:var(--jos-muted);line-height:1.2}
+ .jbd-billing-bars progress {grid-column:2/-1;width:100%;height:4px;border-radius:999px}
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-top-composition .jbd-snapshot-panel {justify-content:flex-start;align-content:start;gap:8px}
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-top-composition .jbd-snapshot-panel .jbd-panel-head {flex-direction:row;align-items:center;justify-content:space-between;gap:5px}
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-top-composition .jbd-snapshot-panel .jbd-snapshot-body {gap:7px;align-content:start}
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-top-composition .jbd-snapshot-panel .jbd-snapshot-legend {gap:3px}
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-top-composition .jbd-snapshot-panel .jbd-snapshot-legend>li {padding:4px 5px}
+ .j-shell[data-theme] .jbd-dashboard .jbd-reference-lower-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;align-items:stretch;min-width:0}
+ .jbd-reference-lower-grid:empty {display:none!important}
+ .jbd-reference-lower-grid>* {min-width:0;margin:0!important}
+ .jbd-reference-lower-grid .jbd-growth-panel {display:block!important}
+ .jbd-reference-lower-grid .jbd-reference-payment-row {display:grid;grid-template-columns:minmax(0,1fr)}
+ .jbd-reference-lower-grid .jbd-reference-payment-row>.metric-collection {height:auto;min-width:0}
+ .jbd-reference-lower-grid .jbd-reference-attention-items {display:grid;gap:5px;grid-template-columns:minmax(0,1fr)!important}
+ .jbd-reference-lower-grid .jbd-reference-attention-items .jbd-mini-card {margin:0;padding:6px 8px!important;min-height:0;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:4px}
+ .jbd-reference-lower-grid .jbd-reference-attention-items .jbd-mini-card strong {font-size:16px}
+ .jbd-reference-lower-grid .jbd-reference-attention-items .jbd-client-status {display:block}
+ .jbd-reference-lower-grid .jbd-package-distribution .jbd-snapshot-body {grid-template-columns:1fr!important;gap:6px}
+ .jbd-reference-lower-grid .jbd-package-distribution .jbd-snapshot-ring {width:84px;margin:auto}
+ .jbd-reference-lower-grid .jbd-growth-panel .jbd-panel {margin:0;height:100%}
+}
+@media screen and (min-width:1640px) {
+ .j-shell[data-theme] .jbd-dashboard .jbd-reference-top {grid-template-columns:minmax(410px,1.05fr) minmax(390px,1fr) auto}
+ .jbd-reference-top>.jbd-period-panel {grid-column:2;grid-row:1}
+ .jbd-reference-top>.jbd-compact-title {grid-column:1;grid-row:1}
+ .j-shell[data-theme] .jbd-dashboard .jbd-reference-top>.jbd-live-actions {display:contents}
+ .jbd-reference-top .jbd-live-action-buttons {grid-column:3;grid-row:1;justify-content:flex-end}
+ .jbd-reference-top .jbd-live-band-left {grid-column:1/3;grid-row:2;flex-wrap:wrap}
+ .jbd-reference-top .jbd-live-band-note {flex-basis:auto}
+ .jbd-reference-top .jbd-live-refresh-note {grid-column:3;grid-row:2}
+}
+@media screen and (min-width:1280px) {
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-top-composition:has(>.jbd-snapshot-grid):has(>.jbd-client-primary)>.jbd-client-primary {grid-template-columns:repeat(4,minmax(0,1fr))!important;grid-template-rows:auto repeat(3,minmax(84px,1fr));align-content:start;gap:6px;padding:8px}
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-top-composition:has(>.jbd-snapshot-grid):has(>.jbd-client-primary)>.jbd-client-primary>.jbd-finance {min-height:82px;padding:7px 9px 21px!important;gap:5px}
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-top-composition:has(>.jbd-snapshot-grid):has(>.jbd-client-primary)>.jbd-snapshot-grid {padding:7px;background:var(--jos-paper);border:1px solid var(--jos-line);border-radius:12px}
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-top-composition:has(>.jbd-snapshot-grid):has(>.jbd-client-primary) .jbd-snapshot-panel {padding:8px!important;justify-content:flex-start;border:0!important;background:var(--jos-paper)!important}
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-top-composition:has(>.jbd-snapshot-grid):has(>.jbd-client-primary) .jbd-snapshot-panel .jbd-snapshot-ring {width:min(100%,clamp(105px,7.5vw,142px))}
+ .j-shell[data-theme] .jbd-dashboard .jbd-reference-lower-grid {grid-column:1/-1;grid-row:2;grid-template-columns:repeat(4,minmax(0,1fr))}
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-top-composition>.jbd-client-secondary {grid-row:3}
+}
+@media screen and (max-width:650px) {
+ .j-shell[data-theme] .jbd-dashboard .jbd-period-panel,.j-shell[data-theme] .jbd-dashboard .jbd-live-actions {padding:7px;gap:5px}
+ .jbd-period-meta {display:grid;gap:3px}
+ .jbd-period-custom {position:static}
+ .jbd-period-panel {position:relative}
+ .jbd-period-inputs {right:0;top:auto;left:0;width:100%;margin-top:5px}
+ .jbd-live-band-left {flex-basis:100%}
+ .jbd-live-action-buttons {width:100%}
+ .jbd-live-refresh-note {text-align:start}
+ .j-shell[data-theme] .jbd-dashboard .jbd-reference-lower-grid {grid-template-columns:1fr}
+}
+}
+@layer workspace {
+ .jbd-period-branch {min-width:0;max-width:148px;min-height:28px;border:1px solid var(--jos-line);border-radius:8px;background:var(--jos-paper);color:var(--jos-ink);padding:3px 6px;font:500 11px inherit}
+}
+@layer workspace {
+@media screen {
+ /* Nested compact header keeps the existing sr-only dashboard title and
+    attendance controls in the same top row; dashboard settings remain visible. */
+ .j-shell[data-theme] .jbd-dashboard .jbd-reference-top .jbd-dashboard-heading-sr {position:absolute!important;width:1px!important;height:1px!important;overflow:hidden!important;clip-path:inset(50%);margin:-1px!important;padding:0!important}
+ .j-shell[data-theme] .jbd-dashboard .jbd-reference-top>.jbd-compact-title {display:flex;align-items:center;gap:5px}
+ .j-shell[data-theme] .jbd-dashboard .jbd-reference-top .jbd-attendance-row {flex:1;min-width:0;margin:0!important}
+ .j-shell[data-theme] .jbd-dashboard .jbd-reference-top .jbd-attendance-strip {display:flex!important;align-items:center!important;justify-content:flex-start;gap:5px!important;flex-wrap:wrap;padding:4px!important;margin:0!important;min-height:0!important}
+ .j-shell[data-theme] .jbd-dashboard .jbd-reference-top .jbd-attendance-strip h2 {margin:0!important;flex:0 0 auto}
+ .j-shell[data-theme] .jbd-dashboard .jbd-reference-top .jbd-attendance-history {display:inline-flex!important;align-items:center;gap:5px!important;padding:4px 6px!important;min-width:44px;min-height:38px!important;border-radius:8px;box-sizing:border-box}
+ .j-shell[data-theme] .jbd-dashboard .jbd-reference-top .jbd-attendance-history-label {display:grid;gap:1px;line-height:1.15;min-width:0}
+ .j-shell[data-theme] .jbd-dashboard .jbd-reference-top .jbd-attendance-history-label strong {font-size:11px;font-weight:750;color:inherit}
+ .j-shell[data-theme] .jbd-dashboard .jbd-reference-top .jbd-attendance-history-label small {font-size:9px;font-weight:600;color:inherit}
+ .j-shell[data-theme] .jbd-dashboard .jbd-reference-top .jbd-punch-controls {flex:1 1 auto;min-width:0}
+ .j-shell[data-theme] .jbd-dashboard .jbd-reference-top .jbd-punch-controls button[data-punch] {min-width:0!important;min-height:38px!important;padding:4px 6px!important}
+ .j-shell[data-theme] .jbd-dashboard .jbd-reference-top .jbd-punch-label {font-size:10px!important}
+ .j-shell[data-theme] .jbd-dashboard .jbd-reference-top .jbd-punch-detail {font-size:9px!important}
+ .j-shell[data-theme] .jbd-dashboard .jbd-reference-top .jbd-period-panel {padding:6px 8px!important;border-radius:9px}
+ .jbd-period-branch {font-family:inherit;font-weight:500;font-size:11px;max-width:112px}
+ .j-shell[data-theme] .jbd-dashboard .jbd-reference-top .jbd-period-presets .jbd-pill {padding:3px 6px!important;min-height:25px!important;font-size:11px!important}
+ .j-shell[data-theme] .jbd-dashboard .jbd-snapshot-amount-list {display:block!important;width:100%!important;min-width:0}
+ .j-shell[data-theme] .jbd-dashboard .jbd-snapshot-amount-list .jbd-billing-bars {display:grid!important;grid-template-columns:minmax(0,1fr)!important;gap:3px!important;min-width:0;width:100%!important;margin-top:5px}
+ .j-shell[data-theme] .jbd-dashboard .jbd-snapshot-amount-list .jbd-billing-bars>li {display:grid!important;grid-template-columns:8px minmax(0,1fr) auto!important;gap:3px 5px!important;min-width:0;width:100%;align-items:center}
+ .j-shell[data-theme] .jbd-dashboard .jbd-snapshot-amount-list .jbd-billing-bars>li>span {white-space:normal;word-break:normal;overflow-wrap:normal}
+ .j-shell[data-theme] .jbd-dashboard .jbd-snapshot-amount-list .jbd-billing-bars progress {display:block!important;grid-column:2/-1!important;width:100%!important;min-width:0!important;height:4px!important;margin:0!important}
+ .j-shell[data-theme] .jbd-dashboard .jbd-reference-lower-grid .metric-collection {background:var(--jos-paper)!important;border:1px solid var(--jos-line)!important;color:var(--jos-ink)!important}
+ .j-shell[data-theme] .jbd-dashboard .jbd-reference-lower-grid .metric-collection :is(.metric-label,strong,small,.metric-notes) {color:var(--jos-ink)!important}
+}
+@media screen and (min-width:541px) {
+ .j-shell[data-theme] .jbd-dashboard .jbd-reference-top .jbd-attendance-history {min-width:124px}
+}
+@media screen and (max-width:540px) {
+ .j-shell[data-theme] .jbd-dashboard .jbd-reference-top .jbd-punch-controls {flex:1 1 100%}
+}
+@media screen and (min-width:1640px) {
+ .j-shell[data-theme] .jbd-dashboard .jbd-reference-top {grid-template-columns:minmax(440px,1fr) minmax(590px,1.2fr) auto;align-items:center}
+ .j-shell[data-theme] .jbd-dashboard .jbd-reference-top .jbd-period-panel {display:grid!important;grid-template-columns:minmax(0,1fr) auto!important;gap:4px}
+ .jbd-reference-top .jbd-period-presets {grid-column:1/-1;grid-row:1;justify-content:flex-start}
+ .jbd-reference-top .jbd-period-identity {grid-column:1;grid-row:2}
+ .jbd-reference-top .jbd-period-meta {grid-column:2;grid-row:2;border:0;padding:0;display:grid;justify-items:end}
+ .jbd-reference-top .jbd-period-identity>span {display:flex;align-items:center;gap:4px}
+ .jbd-reference-top .jbd-period-identity svg {width:15px;height:15px}
+ .j-shell[data-theme] .jbd-dashboard .jbd-reference-top .jbd-attendance-strip {flex-wrap:nowrap}
+}
+}
+@layer workspace {
+@media screen and (min-width:1280px) {
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-top-composition .jbd-snapshot-panel .jbd-panel-head {display:flex!important;flex-direction:row!important;align-items:center!important;justify-content:space-between!important;min-height:0!important;gap:4px!important;padding:0!important;margin:0!important}
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-top-composition .jbd-snapshot-panel .jbd-panel-head h2 {font-size:13px!important;white-space:normal;gap:4px!important}
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-top-composition .jbd-snapshot-panel .jbd-panel-head small {font-size:10px!important;line-height:1.2}
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-top-composition .jbd-snapshot-panel .jbd-snapshot-body {gap:5px!important;align-content:start!important}
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-top-composition:has(>.jbd-snapshot-grid):has(>.jbd-client-primary) .jbd-snapshot-panel .jbd-snapshot-ring {width:min(100%,116px)!important}
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-top-composition .jbd-snapshot-panel .jbd-snapshot-legend>li {min-height:0!important;font-size:11px!important;line-height:1.2!important;padding:3px 4px!important;gap:3px 5px!important}
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-top-composition .jbd-snapshot-panel .jbd-snapshot-footer {display:grid!important;align-content:start!important;justify-content:start!important;gap:3px!important;margin:0!important;padding:5px 0 0!important;min-height:0!important}
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-top-composition .jbd-snapshot-panel .jbd-snapshot-footer small {font-size:11px!important;line-height:1.25!important;margin:0!important}
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-top-composition .jbd-snapshot-panel .jbd-snapshot-amount-list {font-size:12px!important}
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-top-composition .jbd-client-primary>.jbd-finance {min-height:82px!important}
+}
+}
+@layer workspace {
+@media screen and (min-width:1280px) {
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-reference-lower-grid .jbd-package-distribution .jbd-snapshot-ring {width:min(100%,112px)!important;max-width:112px;justify-self:center;margin:0 auto!important}
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-reference-lower-grid .jbd-package-distribution .jbd-snapshot-body {grid-template-columns:minmax(0,1fr)!important;gap:6px!important;align-content:start;justify-items:stretch}
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-reference-lower-grid .jbd-ops-row .jbd-panel-head h2 {font-size:15px!important;line-height:1.25}
+}
+}
+@layer workspace {
+ .j-shell[data-theme] .jbd-dashboard .jbd-reference-attention-items>.jbd-mini-card:not(.jbd-client-status) {display:flex!important;align-items:center!important;justify-content:space-between!important;flex-direction:row!important;min-height:36px!important;padding:7px 9px!important;gap:6px!important}
+ .j-shell[data-theme] .jbd-dashboard .jbd-reference-attention-items>.jbd-mini-card:not(.jbd-client-status)>span {display:flex!important;align-items:center!important;justify-content:flex-start!important;gap:6px;font-size:12px!important;text-align:start!important}
+ .j-shell[data-theme] .jbd-dashboard .jbd-reference-attention-items>.jbd-mini-card:not(.jbd-client-status)>strong {margin:0!important;font-size:18px!important;line-height:1.15}
+}
+
+/* Owner-approved toolbar refinements only: settings at the far right and
+   existing quick actions on the next row, retaining native permission gates. */
+@layer workspace {
+@media screen {
+ .j-shell[data-theme] .jbd-dashboard .jbd-reference-top {grid-template-columns:minmax(0,1fr) auto}
+ .jbd-reference-top>.jbd-compact-title {grid-column:1;grid-row:1}
+ .jbd-reference-top>.jbd-reference-settings {grid-column:2;grid-row:1;display:flex;align-items:center;justify-content:flex-end;gap:5px;min-width:0;justify-self:end}
+ .jbd-reference-top>.jbd-period-panel,.jbd-reference-top>.jbd-live-actions {grid-column:1/-1}
+ .jbd-reference-top>.jbd-period-panel {grid-row:2}
+ .jbd-reference-top>.jbd-live-actions {grid-row:3}
+ .jbd-reference-top .jbd-live-action-buttons {justify-content:flex-end;margin-inline-start:auto}
+}
+@media screen and (min-width:1280px) {
+ .j-shell[data-theme] .jbd-dashboard .jbd-reference-top {grid-template-columns:minmax(0,1fr) minmax(0,1.2fr) auto;gap:5px 8px}
+ .jbd-reference-top>.jbd-compact-title {grid-column:1;grid-row:1}
+ .jbd-reference-top>.jbd-period-panel {grid-column:2;grid-row:1}
+ .jbd-reference-top>.jbd-reference-settings {grid-column:3;grid-row:1}
+ .j-shell[data-theme] .jbd-dashboard .jbd-reference-top>.jbd-live-actions {grid-column:1/-1;grid-row:2;display:flex;gap:3px 10px}
+ .jbd-reference-top .jbd-live-action-buttons {flex:0 0 auto;flex-wrap:nowrap;justify-content:flex-end;margin-inline-start:auto;width:auto}
+ .jbd-reference-top .jbd-live-refresh-note {flex:1 1 100%;text-align:end}
+}
+@media screen and (max-width:650px) {
+ .jbd-reference-top .jbd-live-action-buttons {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));width:100%;gap:5px}
+ .jbd-reference-top .jbd-live-action-buttons>.jbd-pill {justify-content:center;text-align:center;min-width:0}
+}
+}
+@layer workspace {
+@media screen and (max-width:850px) {
+ .j-shell .jbd-dashboard .jbd-reference-settings .jbd-settings-gear {position:static!important;inset:auto!important;flex:0 0 40px!important;width:40px!important;height:40px!important}
+}
+}

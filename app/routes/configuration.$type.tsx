@@ -15,7 +15,7 @@ import {getStaffSession,isSameOrigin,type AuthEnv} from "../lib/auth.server";
 import {captureFields,existingValues,fieldInput as readFieldInput,fieldWrites,formSections} from "../lib/ui-fields.server";
 import { useUiLanguage } from "../lib/use-ui-language";
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
-import { Form, useActionData, useFetcher, useLoaderData } from "react-router";
+import { Form, Link, useActionData, useFetcher, useLoaderData, useLocation } from "react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 const categories: Record<string,{title:string;description:string}> = {
@@ -71,7 +71,10 @@ export async function loader({context,params,request}:LoaderFunctionArgs){
  const canManageVat=!vatPolicy||hasPermission(actor,billingVatPermission);
  const vatPreset=staff&&vatPolicy&&canManageVat?(await readVatPreset(context.cloudflare.env as AuthEnv)).preset:null;
  if(type==="package"&&!staff)throw new Response("Staff authentication required",{status:401});
- const administration=staff?await packageAdministration(db,staff):null;
+ const administrationView=type==="package"&&new URL(request.url).searchParams.get("view")==="administration";
+ const canManageAdministration=staff?await headquarters(db,staff):false;
+ if(administrationView&&!canManageAdministration)throw new Response("Head-office administrator required",{status:403});
+ const administration=staff&&administrationView?await packageAdministration(db,staff):null;
  const protocolRows=staff?(await db.prepare(choicesSql).all<{category:string;name:string;code:string;status:string}>()).results:[];
  const packagePolicy=configuredProtocols(administration?administration.policy:staff?await networkPolicy(db):null,protocolRows);
  let items:any[]=[];
@@ -109,10 +112,10 @@ export async function loader({context,params,request}:LoaderFunctionArgs){
  }
  const routers=type==="package"?(await db.prepare("SELECT id,name FROM erp_mikrotik_routers WHERE is_active=1 ORDER BY name").all()).results||[]:[];
  const profiles=type==="package"?(await db.prepare("SELECT router_id,profile_name,rate_limit FROM mikrotik_ppp_profiles ORDER BY profile_name").all()).results||[]:[];
- const permitted=staff&&!administration?await networkInventory(db,staff):null;
+ const permitted=staff&&!canManageAdministration?await networkInventory(db,staff):null;
  if(permitted){const ids=new Set(permitted.packages.map(p=>p.id));items=items.filter(p=>ids.has(p.operational_id));}
  const extensionSections=type==="package"?await formSections(db,"package"):[];
- return {administration,packagePolicy,canManageVat,vatPolicy,vatPreset,extensionSections,extensionValues:extensionSections.length?await existingValues(db,"package"):{},type,category,items,parents,routers:permitted?.routers??routers,profiles:permitted?.profiles??profiles,clientTypes,vasServices};
+ return {administration,administrationView,canManageAdministration,packagePolicy,canManageVat,vatPolicy,vatPreset,extensionSections,extensionValues:extensionSections.length?await existingValues(db,"package"):{},type,category,items,parents,routers:permitted?.routers??routers,profiles:permitted?.profiles??profiles,clientTypes,vasServices};
 }
 
 export async function action({context,params,request}:ActionFunctionArgs){
@@ -144,7 +147,9 @@ export async function action({context,params,request}:ActionFunctionArgs){
     const actor=await getStaffSession(context.cloudflare.env as AuthEnv,request);
     if(!actor)throw new Response("Staff authentication required",{status:401});
     try{await savePackageAdministration(db,actor,form);}catch(e){if(e instanceof Response)throw e;return Response.json({error:(e as Error).message},{status:400});}
-    return Response.redirect(new URL("/configuration/package",request.url),303);
+    const current=new URL(request.url),destination=new URL("/configuration/package?view=administration",request.url);
+    if(current.searchParams.get("workspace")==="master")destination.searchParams.set("workspace","master");
+    return Response.redirect(destination,303);
    }
    try{
     // Staff identity and the business D1 binding are resolved by the server.
@@ -162,7 +167,9 @@ export async function action({context,params,request}:ActionFunctionArgs){
      if(used)return Response.json({error:"Cannot delete: this package is used by customers or invoices. Set it inactive instead."},{status:409});
      await db.batch([db.prepare("DELETE FROM package_vas_services WHERE package_id=?").bind(id),db.prepare("DELETE FROM packages WHERE id=?").bind(id)]);
      await committedSummaryChange(context.cloudflare.env as AuthEnv,"PACKAGE_UPDATED");
-     return Response.redirect(new URL("/configuration/package",request.url).toString(),303);
+     const destination=new URL("/configuration/package",request.url);
+     if(new URL(request.url).searchParams.get("workspace")==="master")destination.searchParams.set("workspace","master");
+     return Response.redirect(destination,303);
     }
     await ensurePackageSchema(db);
     const [schema,policy]=await Promise.all([db.prepare("PRAGMA table_info(packages)").all<{name:string}>(),networkPolicy(db)]);
@@ -406,24 +413,35 @@ function BoxConfiguration({items,parents}:{items:BoxItem[];parents:BoxParent[]})
 function PackageConfiguration({items,routers,profiles,clientTypes,vasServices}:{items:PackageRecord[];routers:any[];profiles:any[];clientTypes:ConfigChoice[];vasServices:VasChoice[]}){
  const {t}=useUiLanguage();
  const actionData=useActionData<typeof action>() as {error?:string}|undefined;
- const {administration,packagePolicy,vatPolicy,canManageVat,vatPreset,extensionSections,extensionValues}=useLoaderData<typeof loader>();
+ const {administration,administrationView,canManageAdministration,packagePolicy,vatPolicy,canManageVat,vatPreset,extensionSections,extensionValues}=useLoaderData<typeof loader>();
+ const location=useLocation();
+ const master=new URLSearchParams(location.search).get("workspace")==="master";
+ const settingsHref="/configuration/package?view=administration"+(master?"&workspace=master":"");
+ const listHref="/configuration/package"+(master?"?workspace=master":"");
  const [adding,setAdding]=useState(false);
  const p=useConfigPage(items,x=>[x.name,x.client_type_name,x.description,x.mikrotik_profile_name].join(" "));
  const [editing,setEditing]=useState<PackageRecord|null>(null);
  const [toast,setToast]=useState<string|null>(null);
  useEffect(()=>{if(!toast)return;const timer=setTimeout(()=>setToast(null),6000);return()=>clearTimeout(timer);},[toast]);
+ if(administrationView&&administration)return <main data-erp-style="item:configuration-package" style={{maxWidth:1100,display:"grid",gap:14}}>
+  <header><h1>{t("Client network settings & package tariffs")}</h1><Link to={listHref}>{t("Back to packages")}</Link></header>
+  {actionData?.error&&<p role="alert">{actionData.error}</p>}
+  <PackageAdministration data={administration} packages={items}/>
+ </main>;
  return <main data-erp-style="item:configuration-package" style={{maxWidth:1100,display:"grid",gap:14}}>
   {toast&&<div role="status" data-package-saved style={{position:"fixed",top:72,right:18,zIndex:1100,maxWidth:"calc(100vw - 36px)",display:"flex",alignItems:"center",gap:10,background:"#ecfdf5",color:"#166534",border:"1px solid #86efac",padding:12,borderRadius:9,boxShadow:"0 4px 16px #0002"}}>{t(toast)}<button type="button" onClick={()=>setToast(null)} aria-label={t("Dismiss")} style={modalClose}>×</button></div>}
-  {administration&&<PackageAdministration data={administration} packages={items}/>}
   <header><div style={{fontSize:11,color:"#718096"}}>{t("JupiterBD ERP / Settings / Configuration")}</div><h1 style={{fontSize:20,margin:"5px 0"}}>{t("Package")}</h1><p style={{fontSize:12,color:"#64748b",margin:0}}>{t("Packages connect client type, speed, BTRC bandwidth, MikroTik profile and optional services.")}</p></header>
   {actionData?.error&&<div role="alert" style={{padding:10,borderRadius:8,background:"#fff1f0",color:"#a33b35",fontSize:12}}>{actionData.error}</div>}
-  <button type="button" style={{...button,justifySelf:"end"}} onClick={()=>setAdding(true)}>+ {t("Add Package")}</button>
-  {adding&&<div style={modalBackdrop}><section role="dialog" aria-modal="true" aria-label={t("Add Package")} style={modalPanel}><header style={modalHeader}><h2>{t("Add Package")}</h2><button aria-label={t("Close")} onClick={()=>setAdding(false)} style={modalClose}>×</button></header><div style={{padding:14}}><PackageForm canManageVat={canManageVat} vatPolicy={vatPolicy} vatPreset={vatPreset} packagePolicy={packagePolicy} extensionSections={extensionSections} extensionValues={extensionValues} routers={routers} profiles={profiles} clientTypes={clientTypes} vasServices={vasServices} onSaved={m=>{setAdding(false);setToast(m)}}/></div></section></div>}
+  <div style={{display:"flex",justifyContent:"flex-end",gap:10,alignItems:"center",flexWrap:"wrap"}}>
+   {canManageAdministration&&<Link to={settingsHref}>{t("Client network settings & package tariffs")}</Link>}
+   <button type="button" style={button} onClick={()=>setAdding(true)}>+ {t("Add Package")}</button>
+  </div>
+  {adding&&<div style={{...modalBackdrop,zIndex:1100}}><section role="dialog" aria-modal="true" aria-label={t("Add Package")} style={modalPanel}><header style={modalHeader}><h2>{t("Add Package")}</h2><button aria-label={t("Close")} onClick={()=>setAdding(false)} style={modalClose}>×</button></header><div style={{padding:14}}><PackageForm canManageVat={canManageVat} vatPolicy={vatPolicy} vatPreset={vatPreset} packagePolicy={packagePolicy} extensionSections={extensionSections} extensionValues={extensionValues} routers={routers} profiles={profiles} clientTypes={clientTypes} vasServices={vasServices} onSaved={m=>{setAdding(false);setToast(m)}}/></div></section></div>}
   <section style={compactCard}><h2 style={{fontSize:14,margin:"0 0 10px"}}>{t("Packages")} ({items.length})</h2><ConfigControls p={p}/><div style={{overflowX:"auto"}}><table style={{width:"100%",borderCollapse:"collapse",minWidth:940}}><thead><tr>{["Serial","Name","Details","Client Type","Speed","BTRC MB","Price","Duration","VAS","Profile","Status","Action"].map(x=><th key={x} style={th}>{t(x)}</th>)}</tr></thead><tbody>
    {p.rows.map((item,i)=><tr key={item.operational_id}><td style={td}>{p.offset+i+1}</td><td style={td}><strong>{item.name}</strong></td><td style={td}>{item.description||"—"}</td><td style={td}>{item.client_type_name||"All"}</td><td style={td}>{item.speed_mbps} Mbps</td><td style={td}>{item.bandwidth_allocation_mb??"—"}</td><td style={td}>৳{Number(item.price).toFixed(2)}</td><td style={td}>{item.duration_days||30} days</td><td style={td}><div>{item.vas_services.length?item.vas_services.map((x:any)=>x.vas_service_name||"VAS").join(", "):"—"}</div>{item.vas_services.length>0&&<small style={{color:"#64748b"}}>{item.vas_services[0].assignment_mode==="automatic"?t("Automatic"):t("Manual")}</small>}</td><td style={td}>{item.mikrotik_profile_name||"—"}{item.display_on_profile===0&&<small style={{display:"block",color:"#64748b"}}>{t("Hidden from client profile")}</small>}</td><td style={td}>{item.status}</td><td style={td}><div style={{display:"flex",gap:6,flexWrap:"wrap"}}><button type="button" onClick={()=>setEditing(item)} style={button}>{t("Edit")}</button><Form method="post" onSubmit={event=>{if(!window.confirm("Do you really want to delete?"))event.preventDefault();}}><input type="hidden" name="intent" value="delete"/><input type="hidden" name="id" value={item.operational_id}/><input type="hidden" name="name" value={item.name}/><input type="hidden" name="speed_mbps" value={item.speed_mbps}/><input type="hidden" name="price" value={item.price}/><input type="hidden" name="duration_days" value={item.duration_days||30}/><input type="hidden" name="status" value={item.status}/><button style={danger}>{t("Delete")}</button></Form></div></td></tr>)}
    {!p.rows.length&&<tr><td colSpan={12} style={{...td,textAlign:"center",padding:24,color:"#64748b"}}>{t("No packages yet.")}</td></tr>}
   </tbody></table></div><ConfigPages p={p}/></section>
-  {editing&&<div role="presentation" onMouseDown={event=>{if(event.target===event.currentTarget)setEditing(null)}} style={modalBackdrop}><section role="dialog" aria-modal="true" aria-labelledby="edit-package-title" style={{...modalPanel,width:"min(960px,100%)"}}><header style={modalHeader}><h2 id="edit-package-title" style={{margin:0,fontSize:15}}>{t("Edit Package")}: {editing.name}</h2><button type="button" onClick={()=>setEditing(null)} style={modalClose}>×</button></header><div style={{padding:14}}><PackageForm canManageVat={canManageVat} vatPolicy={vatPolicy} vatPreset={vatPreset} packagePolicy={packagePolicy} extensionSections={extensionSections} extensionValues={extensionValues} key={editing.operational_id} item={editing} routers={routers} profiles={profiles} clientTypes={clientTypes} vasServices={vasServices} onSaved={message=>{setEditing(null);setToast(message);}}/></div></section></div>}
+  {editing&&<div role="presentation" onMouseDown={event=>{if(event.target===event.currentTarget)setEditing(null)}} style={{...modalBackdrop,zIndex:1100}}><section role="dialog" aria-modal="true" aria-labelledby="edit-package-title" style={{...modalPanel,width:"min(960px,100%)"}}><header style={modalHeader}><h2 id="edit-package-title" style={{margin:0,fontSize:15}}>{t("Edit Package")}: {editing.name}</h2><button type="button" aria-label={t("Close")} onClick={()=>setEditing(null)} style={modalClose}>×</button></header><div style={{padding:14}}><PackageForm canManageVat={canManageVat} vatPolicy={vatPolicy} vatPreset={vatPreset} packagePolicy={packagePolicy} extensionSections={extensionSections} extensionValues={extensionValues} key={editing.operational_id} item={editing} routers={routers} profiles={profiles} clientTypes={clientTypes} vasServices={vasServices} onSaved={message=>{setEditing(null);setToast(message);}}/></div></section></div>}
  </main>;
 }
 

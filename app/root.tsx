@@ -1,8 +1,10 @@
+import {JoslinkLicenseModal,JoslinkLicenseOverlay} from "./components/JoslinkLicenseModal";
+import {isJoslinkActivation} from "./lib/joslink-license-client";
 import {btrcReportItems} from "../src/config/sidebarMenuConfig";
 import {resources} from "./lib/access-levels";
 import {inventoryPanels,inventoryPanelHref} from "./lib/inventory-navigation";
 import {hasStudioTables} from "./lib/ui-fields.server";
-import {StudioWorkspace} from "./components/StudioWorkspace";
+import {StudioWorkspace,studioNavigationIntent,studioNavigationKey} from "./components/StudioWorkspace";
 import {MasterSettingsWorkspace,isMasterSettingsLocation} from "./components/MasterSettingsWorkspace";
 import {settingsPath} from "./components/SettingsWorkspaceNav";
 import {masterSettingsNavigation} from "./lib/master-settings-menu";
@@ -41,7 +43,7 @@ import {validAppearance, appearanceKey, DEFAULT_APPEARANCE_CONFIG, hydrateConnec
 import { StaffAccountMenu } from "./components/StaffAccountMenu";
 import { CustomerSearch } from "./components/CustomerSearch";
 import { Links, Meta, Outlet, Scripts, ScrollRestoration, NavLink, useLoaderData, useRouteLoaderData, useLocation, useRouteError, isRouteErrorResponse } from "react-router";
-import type { LoaderFunctionArgs, MetaFunction } from "react-router";
+import type { LoaderFunctionArgs, MetaFunction, ShouldRevalidateFunction } from "react-router";
 import { getDashboardStats } from "./lib/db";
 import { readPendingClientCount } from "./lib/pending-clients.server";
 import { getStaffSession, sessionVerifyReason, hasPermission, type AuthEnv } from "./lib/auth.server";
@@ -79,13 +81,21 @@ export const meta: MetaFunction = () => [
 import {isInventoryVerifyPath} from "./lib/inventory-public-path";
 const publicShellPath = (path: string) => ["/login", "/forgot-password", "/internet-expired", "/pay/expired", "/billing/lookup", "/install"].includes(path) || path === "/client" || path.startsWith("/client/") || (path.replace(/\.data$/, "").startsWith("/verify/") || path.replace(/\.data$/, "").startsWith("/inventory/verify/"));
 
+// React Router can reuse parent loaders on sibling navigation. Never reuse a
+// previous editor's location-specific tool payload on an ordinary page (or
+// leave a newly opened explicit editor without its permitted tool registry).
+export const shouldRevalidate: ShouldRevalidateFunction = ({ currentUrl, nextUrl, defaultShouldRevalidate }) =>
+  studioNavigationKey(currentUrl.pathname,currentUrl.search) !==
+  studioNavigationKey(nextUrl.pathname,nextUrl.search) || defaultShouldRevalidate;
+
 export async function loader({ context, request }: LoaderFunctionArgs) {
   const readAppearance = (db: D1Database) => db.prepare("SELECT value FROM settings WHERE key=?").bind(appearanceKey).first<{value:string}>().then(row => {
     if (!row) return null;
     try { const value: unknown = JSON.parse(row.value); return validAppearance(value) ? hydrateConnectionAppearance(value) : null; } catch { return null; }
   }).catch(() => null);
   const language=requestLanguage(request.headers.get("Cookie"));
-  const pathname = new URL(request.url).pathname;
+  const requestUrl = new URL(request.url);
+  const pathname = requestUrl.pathname;
   const runtime = context.cloudflare.env as Env;
   const watchLicense=(runtime as {MASTER_INSTALLATION?:string}).MASTER_INSTALLATION!=="true"||
     !await import("./lib/commercial-license-config.server").then(m=>m.isLicenseAuthority(runtime as AuthEnv,request));
@@ -237,6 +247,13 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
   for(const r of Object.values(resources)){
     if(r.path&&!rights.pathLevel(r.path))hiddenEnterpriseRoutes.add(r.path);
   }
+  // Apply the Worker policy to published links, dashboard actions and fallback menus.
+  for(const to of [...Object.values(destinations).map(d=>d.path),...Object.values(resources).map(r=>r.path)]){
+    if(!to)continue;
+    const permission=routePermission?.(to.split(/[?#]/)[0],"GET");
+    if(permission&&(!hasPermission(session,permission)||!rights.permission(permission)))hiddenEnterpriseRoutes.add(to);
+  }
+  if(!hasPermission(session,"customers.view")||!hasPermission(session,"customers.create"))hiddenEnterpriseRoutes.add("/customers/new");
   if(!isAdmin||!await tenantSettingsAdmin(env,session))hiddenEnterpriseRoutes.add("/staff-permissions");
   const centralMenu=await centralControls(env).catch(()=>null);
   const delegatedStudio=!platformOwner&&await settingsAreaAccess(env,session,"ui_studio",centralMenu);
@@ -253,7 +270,7 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
   for(const to of restrictedPaths)if(to!==studioPath)hiddenEnterpriseRoutes.add(to);
   for(const {path:to} of Object.values(destinations))if(isMobileSettingsLink(to))hiddenEnterpriseRoutes.add(to);
   const studioStore=await hasStudioTables(env.DB)?await openStudio(env):null;
-  const studio=studioStore?await studioState(studioStore,true):null;
+  const studio=studioStore?await studioState(studioStore,true,"presentation"):null;
   const grid=studioStore?await pageGrid(studioStore,pathname.replace(/\/$/,"")||"/"):null;
   const rawProjection=menuSource&&centralMenu?await staffProjection(env.DB,session,menuSource,routePermission,centralMenu,hiddenEnterpriseRoutes,studio?.items.filter(i=>i.kind==="menu"),platformOwner).catch(()=>null):null;
   const tenantStudioTools=!!rawProjection&&menuNodes(rawProjection.navigation.items).some(node=>destinations[node.routeKey||""]?.path===studioPath)&&
@@ -290,11 +307,19 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
   const collectorManager = platformOwner && await import("./lib/collector-profiles.server").then(m=>m.canManageCollector(env as AuthEnv,session));
   const vendorMib=platformOwner||(isAdmin&&await tenantSettingsAdmin(env,session)&&await import("./lib/collector-profiles.server").then(async m=>await m.canSelectPreset(env,session,"OLT")||await m.canSelectPreset(env,session,"SWITCH")).catch(()=>false));
   const collectorOperator = platformOwner && await import("./lib/collector-profiles.server").then(m=>m.canOperateCollector(env as AuthEnv,session));
-  const approvedPages=new Set(projectedNodes.flatMap(item=>item.routeKey&&destinations[item.routeKey]?[destinations[item.routeKey].path]:[]));
-  const studioPages=studio?(await env.DB.prepare("SELECT id,en,bn FROM studio_default WHERE kind='inspector_page' ORDER BY en,id").all<{id:string;en:string;bn:string}>()).results
-    .filter(page=>isAdmin||approvedPages.has(page.id)):[];
+  const editorIntent=studioNavigationIntent(pathname,requestUrl.search);
+  const masterEditor=editorIntent==="master"&&isAdmin&&Boolean(rights.pathLevel("/settings/master"))&&!hiddenMenuPaths.includes("/settings/master");
+  const previewEditor=editorIntent==="preview"&&(platformOwner||delegatedStudio)&&hasPermission(session,"ui.customize")&&hasPermission(session,"ui.publish");
+  // The explicit Studio route already reads its own inspector catalog in its
+  // authorized loader. Only the legacy Master directory and matching native
+  // preview need its separate tool registry here; never load it on normal pages.
+  const studioTools=studio ? ((masterEditor||previewEditor)
+    ? (await nativeTools(env.DB,previewEditor?pathname:undefined)).filter(tool=>!hiddenMenuPaths.includes(tool.href)&&!isMobileSettingsLink(tool.href)&&
+        (!tool.permission||hasPermission(session,tool.permission))&&
+        (editorIntent!=="preview"||tool.href===pathname))
+    : []) : undefined;
   const syncOwner=await import("./lib/installation-identity.server").then(({installationTenant})=>installationTenant(env as AuthEnv)).then(tenant=>JSON.stringify([tenant,session.staffId])).catch(()=>null);
-  return { syncOwner,grid,hiddenWidgets:Object.keys(resources).filter(k=>k.startsWith("widget.")&&!rights.cards(k)).map(k=>k.slice(7)),canManageTeam:rights.canManage,capabilities:[...rights.allowed],groupedSidebar:!!projectedItems,showSmsVisibilityControl:canManageSms&&visibleKeys.has("modules-sms")&&!hiddenEnterpriseRoutes.has("/modules/sms"),studioPages:platformOwner||delegatedStudio?studioPages:[],studioTools:studio?(await nativeTools(env.DB)).filter(tool=>!hiddenMenuPaths.includes(tool.href)&&!isMobileSettingsLink(tool.href)&&(!tool.permission||hasPermission(session,tool.permission))):undefined,studioWords:studio?dictionary(studio.items):undefined,studioTheme:studio?.items.find(i=>i.kind==="theme"),studioCards:studio?.items.filter(i=>i.kind==="card"),watchLicense,collectorManager,collectorOperator,captureExempt,platformOwner,delegatedStudio,tenantStudioTools,vendorMib,paymentTabs,canSeeNagad,masterInlineControls,cacheVisibility,aiCommandVisible,opticalSettingsAvailable,licenseManager,enterpriseRoutes,contextualMenu,hiddenMenuPaths,menuTokens,devicesVisible,showBackupShortcut:access.has("backup_restore")&&!!projection&&!menuNodes(menuSource?.config.navigation.items??[]).some(n=>n.routeKey===routeKey("/backup-settings")),
+  return { syncOwner,grid,hiddenWidgets:Object.keys(resources).filter(k=>k.startsWith("widget.")&&!rights.cards(k)).map(k=>k.slice(7)),canManageTeam:rights.canManage,capabilities:[...rights.allowed],groupedSidebar:!!projectedItems,showSmsVisibilityControl:canManageSms&&visibleKeys.has("modules-sms")&&!hiddenEnterpriseRoutes.has("/modules/sms"),studioAvailable:!!studio,studioTools,studioWords:studio?dictionary(studio.items):undefined,studioTheme:studio?.items.find(i=>i.kind==="theme"),studioCards:studio?.items.filter(i=>i.kind==="card"),watchLicense,collectorManager,collectorOperator,captureExempt,platformOwner,delegatedStudio,tenantStudioTools,vendorMib,paymentTabs,canSeeNagad,masterInlineControls,cacheVisibility,aiCommandVisible,opticalSettingsAvailable,licenseManager,enterpriseRoutes,contextualMenu,hiddenMenuPaths,menuTokens,devicesVisible,showBackupShortcut:access.has("backup_restore")&&!!projection&&!menuNodes(menuSource?.config.navigation.items??[]).some(n=>n.routeKey===routeKey("/backup-settings")),
     showMenuManager:(platformOwner||delegatedStudio)&&!!projection&&hasPermission(session,"ui.customize")&&menuNodes(projection.navigation.items).some(n=>n.routeKey===routeKey("/settings/customizer")),hardware,showNocDesk,smsModuleEnabled,canManageSms,language,ui:uiSnapshot?projection:null,brand,portalStudio:null,appearance, stats:{openTickets:readSupport?stats?.openTickets??null:null,
     unpaidInvoices:readBilling?stats?.unpaidInvoices??null:null,
     pendingShortcutAllowed:pendingBadge?.allowed===true,pendingClientCount:pendingBadge?.allowed?pendingBadge.count:null},
@@ -555,7 +580,7 @@ export default function App() {
   },[ui?.theme.mode,brand?.publicTheme.mode]);
 
   const {language:uiLanguage,t,select:setUiLanguage}=useUiLanguage();
-  const centralized=Boolean(rootData&&"studioTools" in rootData&&rootData.studioTools?.length);
+  const centralized=Boolean(rootData&&(("studioAvailable" in rootData&&rootData.studioAvailable)||("studioTools" in rootData&&rootData.studioTools?.length)));
   // Dashboard actions come from the saved, permission-filtered dashboard menu.
   // Off the dashboard, only use projected destinations. No extra telemetry requests.
   let headerShortcuts:DashboardHeaderReceipt["pills"]=[];
@@ -575,6 +600,10 @@ export default function App() {
       item.to!==clientMonitoringLink.to&&hardwareVisible(item.to)&&
       (item.id!=="tickets"||showSupportShortcut)&&
       (item.id!=="newClient"||sessionPermissions.some(p=>p==="*"||p==="customers.create")));
+  }
+  // Apply the same collection policy to dashboard receipts and other pages.
+  if(!["billing.view","payments.create","payments.view"].every(key=>sessionPermissions.includes("*")||sessionPermissions.includes(key))){
+    headerShortcuts=headerShortcuts.filter(item=>item.id!=="receive");
   }
   // Reuse scoped loader badges; no additional polling or notification payloads.
   const [tickerPaused,setTickerPaused]=useState(false);
@@ -616,6 +645,22 @@ export default function App() {
     document.addEventListener("keydown",escape);
     return () => { document.removeEventListener("pointerdown",dismiss); document.removeEventListener("keydown",escape); };
   },[preferencesOpen]);
+  useEffect(()=>{
+    if(!sessionRole)return;
+    const previous=window.fetch;
+    let active=true;
+    const checked:typeof window.fetch=async(input,init)=>{
+      const response=await previous.call(window,input,init);
+      if(active&&response.status===401&&response.headers.get("X-Jupiter-Staff-Session")==="expired"&&
+         response.url&&new URL(response.url).origin===window.location.origin){
+        active=false;
+        window.location.replace("/login?reason=expired");
+      }
+      return response;
+    };
+    window.fetch=checked;
+    return ()=>{active=false;if(window.fetch===checked)window.fetch=previous;};
+  },[sessionRole]);
   // No inactivity logout; server revocation and location verification remain enforced.
   useEffect(() => {
     const client=location.pathname==="/client"||["/client/usage","/client/jos-ai"].includes(location.pathname);
@@ -723,12 +768,8 @@ export default function App() {
   const masterSections = showBackup && workspace.master && !menuNodes(workspace.sections).some(n => n.routeKey === "backup-settings")
     ? [...workspace.sections, {key:"backup-settings",routeKey:"backup-settings",icon:"settings",label:label("Backup & Recovery"),visible:true,children:[]}]
     : workspace.sections;
-  const directoryPaths = new Set(menuNodes(masterSections).flatMap(item => {
-    const path = item.routeKey && destinations[item.routeKey]?.path;
-    return path ? [settingsPath(path)] : [];
-  }));
   const masterActive = Boolean(workspace.master && isMasterSettingsLocation(settingsPath(location.pathname), location.search,
-    directoryPaths, rootData && "studioTools" in rootData ? rootData.studioTools : undefined));
+    undefined, rootData && "studioTools" in rootData ? rootData.studioTools : undefined));
   const studioTheme=rootData&&"studioTheme" in rootData?rootData.studioTheme:undefined;
   const s=studioTheme?.spec;
   const radius=s?.radius==="sharp"?"0":s?.radius==="pill"?"999px":"0.75rem";
@@ -978,13 +1019,13 @@ export default function App() {
           <GlobalAutoSync owner={rootData&&"syncOwner" in rootData?rootData.syncOwner??null:null} allowed={Boolean(sessionRole)&&!monitoring&&menuVisible(location.pathname)} revision={rootData}><MasterSettingsWorkspace menu={masterSections} enabled={masterActive}>
           {networkWorkspaceActive&&sessionRole&&<NetworkWorkspaceNav allowed={hardwareVisible} role={sessionRole} permissions={sessionPermissions} lang={uiLanguage}
             items={publishedMenu}/>}
-          {location.pathname === "/modules/settings" && canEditAppearance && <section id="appearance-display" className="appearance-settings-entry">
+          {location.pathname === "/modules/settings" && canEditAppearance && !centralized && <section id="appearance-display" className="appearance-settings-entry">
             {!centralized&&<AppearanceShortcut label={appearanceLabel} description={appearanceHint}/>}
           </section>}
-          {rootData&&"studioTools" in rootData&&rootData.studioTools?.length?<StudioWorkspace tools={rootData.studioTools||[]} canAppearance={canEditAppearance}>
-            <Outlet context={{ stats, dashboardTitle, roleLabel, pendingStatus, setDashboardHeaderPills, showMenuManager:rootData.showMenuManager }}/>
+          {centralized?<StudioWorkspace tools={rootData&&"studioTools" in rootData?rootData.studioTools||[]:[]} canAppearance={canEditAppearance}>
+            <Outlet context={{ stats, dashboardTitle, roleLabel, pendingStatus, setDashboardHeaderPills, showMenuManager:rootData&&"showMenuManager" in rootData&&rootData.showMenuManager }}/>
           </StudioWorkspace>:<Outlet context={{ stats, dashboardTitle, roleLabel, pendingStatus, setDashboardHeaderPills, showMenuManager:rootData&&"showMenuManager" in rootData&&rootData.showMenuManager }}/>}{ui&&<PageWidgets ui={ui} path={location.pathname} lang={uiLanguage}/>}
-          </MasterSettingsWorkspace></GlobalAutoSync><GlobalRouteSkeleton/></UiLanguageContext.Provider></main>
+          </MasterSettingsWorkspace></GlobalAutoSync><GlobalRouteSkeleton/><JoslinkLicenseOverlay/></UiLanguageContext.Provider></main>
       </section>
       {sessionRole && <ErpAppearance saved={appearance||null} mode={erpTheme} path={location.pathname} canEdit={canEditAppearance} t={t} onAppliedChange={setAppliedAppearance}/>}
       {!centralized&&<AppearanceShortcut placement="pin_floating_drawer" label={appearanceLabel}/>}
@@ -1062,10 +1103,12 @@ export function ErrorBoundary() {
   const error = useRouteError();
   const status = isRouteErrorResponse(error) ? error.status : 500;
   const title = status === 401 ? "Sign in required"
+    : status === 402 ? "Commercial license activation required"
     : status === 403 ? "Access denied (403)"
     : status === 404 ? "Page not found (404)"
     : status === 503 ? "Service temporarily unavailable (503)" : "Unexpected server error";
   const message = status === 401 ? "Your session has expired or you are not signed in. Please sign in to continue."
+    : status === 402 ? "New provisioning was not started. Activate the commercial license or contact your ISP administrator."
     : status === 403 ? "Access to this page is restricted. Contact your administrator if you need access."
     : status === 404 ? "The requested page was not found."
     : status === 503 ? "The service could not verify this request right now. Retry this page; a temporary outage does not mean your session expired."
@@ -1073,10 +1116,12 @@ export function ErrorBoundary() {
   useEffect(() => {
     console.error("Route Error:", { status });
   }, [error, status]);
+  if(status===402&&isRouteErrorResponse(error)&&isJoslinkActivation(error.data))return <JoslinkLicenseModal/>;
   return (
     <main role="alert" style={{ maxWidth: 640, margin: "10vh auto", padding: 24, fontFamily: "sans-serif" }}>
       <h1>{t(title)}</h1>
       <p>{t(message)}</p>
+      {status === 402 && <p><a className="j-account-button" href="/joslink-license/activate">{t("Open activation")}</a></p>}
       {status === 401 && <p style={{textAlign:"right"}}><a className="j-account-button" href="/login">{t("Sign in")} →</a></p>}
       {status === 503 && <p><button type="button" onClick={() => window.location.reload()}>{t("Retry this page")}</button></p>}
       <a href="/">{t("Return to Dashboard")}</a>

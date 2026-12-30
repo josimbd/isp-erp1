@@ -66,8 +66,32 @@ const appearanceLibrary = {}, appearanceShell = {};
 const transpileFixture = file => ts.transpileModule(fs.readFileSync(file,'utf8'), {
   compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX},
 }).outputText;
+const studioNavigation={};
+vm.runInNewContext(transpileFixture("app/components/StudioWorkspace.tsx"), {
+  exports:studioNavigation, URLSearchParams,
+  require(name){if(name==="react"||name==="react/jsx-runtime")return require(name);if(name==="react-router")return {useLocation:unexpected};throw Error("Unexpected Studio navigation dependency "+name);}
+});
+studioImports["./components/StudioWorkspace"]={...studioNavigation,StudioWorkspace:unexpected};
 // Use the genuine static icon paths for the new sidebar component, while
 // retaining strict dependency and API-call guards in all three root contexts.
+// Render the genuine license component and activation discriminator in every
+// root fixture. The closed overlay has no server markup, and any accidental
+// request during SSR must still fail the existing no-network guard.
+const licenseClient={};
+vm.runInNewContext(transpileFixture('app/lib/joslink-license-client.ts'),{exports:licenseClient});
+const licenseModal={};
+vm.runInNewContext(transpileFixture('app/components/JoslinkLicenseModal.tsx'),{
+  exports:licenseModal,fetch:unexpected,
+  require(name){
+    if(name==='react'||name==='react/jsx-runtime')return require(name);
+    if(name==='react-router')return {useFetchers:()=>[]};
+    if(name==='../lib/joslink-license-client')return licenseClient;
+    if(name==='../lib/use-ui-language')return {useUiLanguage:()=>({language:routeLanguage})};
+    throw Error('Unexpected license modal dependency: '+name);
+  },
+});
+studioImports['./components/JoslinkLicenseModal']=licenseModal;
+studioImports['./lib/joslink-license-client']=licenseClient;
 const referenceDesign = {};
 vm.runInNewContext(transpileFixture('app/components/ReferenceDesign.tsx'), {
   exports:referenceDesign,
@@ -183,6 +207,7 @@ const secret = 'private_database_table_or_internal_trace';
 const responseError = status => ({ status, statusText: secret, internal: false, data: secret });
 for (const [error, title, detail, signIn] of [
   [responseError(401), 'Sign in required', 'Please sign in to continue.', true],
+  [responseError(402), 'Commercial license activation required', 'New provisioning was not started.', false],
   [responseError(403), 'Access denied (403)', 'Contact your administrator if you need access.', false],
   [responseError(404), 'Page not found (404)', 'The requested page was not found.', false],
   [responseError(503), 'Service temporarily unavailable (503)', 'temporary outage does not mean your session expired', false],
@@ -200,8 +225,19 @@ for (const [error, title, detail, signIn] of [
   assert.equal(html.includes('Retry this page</button>'), error.status === 503,
     'Only a retryable 503 offers manual recovery; no implicit sign out or reload');
   assert.ok(!html.includes(secret), 'Internal error/status text must not appear in the page');
+  assert.doesNotMatch(html,/<dialog\b/,'An ordinary error, including unrelated 402, must not render the activation modal');
   assert.equal(apiCalls, 0);
 }
+// A recognized server 402 marker renders the real activation modal while
+// leaving untrusted details and unauthorised payment inputs out of SSR.
+routeError={...responseError(402),data:{activation_path:'/joslink-license/activate',internal:secret}};
+const activation=renderToStaticMarkup(React.createElement(exported.ErrorBoundary));
+assert.match(activation,/<dialog\b[^>]*open/);
+assert.match(activation,/JOSLink license activation/);
+assert.match(activation,/Activation access requires an authorized ISP administrator/);
+assert.doesNotMatch(activation,/name="license_key"|Payment proof|Transaction ID|href="\/login"/);
+assert.ok(!activation.includes(secret));
+assert.equal(apiCalls,0);
 routeLanguage='bn';routeError=responseError(403);
 const bnError=renderToStaticMarkup(React.createElement(exported.ErrorBoundary));
 assert.match(bnError,/প্রবেশের অনুমতি নেই/);assert.ok(!bnError.includes(secret));assert.equal(apiCalls,0);routeLanguage='en';
@@ -333,6 +369,7 @@ for(const [role,permissions] of [['admin',[],true],['super_admin',[],true],['sta
     assert.doesNotMatch(html,/data-page-help|data-help-location|href="\/modules\/tutorials"/);
     assert.ok(html.includes(renderToStaticMarkup(localSearch)),'The page-owned local search stays intact');
     assert.doesNotMatch(html,/page-global-launch|page-global-dialog/);
+    assert.doesNotMatch(html,/id="joslink-title"/,'Closed license overlay must not interrupt ordinary staff/public navigation');
   }
 }
 shellPath='/billing/list';
@@ -398,7 +435,7 @@ console.log('PASS actual shell palette selection: published default receives V4 
 // navigation into an Unexpected Server Error. Staff authorization is still
 // checked independently; no production DB, KV, or external network is used.
 void (async () => {
-  let fault = 'publication';
+  let fault = 'publication', ownerFixture=false, studioInstalled=false, catalogReads=0, gridReads=0, studioReads=0;
   const staff = { staffId: 9, name: 'Scoped staff fixture', email: 'staff@example.invalid', role: 'staff', permissions: [] };
   const fixtureUi = { revision: 4, config: {
     branding: { companyName: 'Fixture', tagline: { en: 'Fixture', bn: 'Fixture' } },
@@ -419,6 +456,13 @@ void (async () => {
   vm.runInNewContext(output, {
     exports: rootExports,
     require(name) {
+      if(name==="./services/zeroCodeEngine.server")return {
+        openStudio:async()=>({fixture:true}),
+        studioState:async(_store,includeArchived,view)=>{assert.equal(includeArchived,true);assert.equal(view,"presentation");studioReads++;return {items:[{kind:"theme",id:"fixture-theme",spec:{primary:"#0088cc"}},{kind:"card",id:"fixture-card"},{kind:"text",id:"fixture-word"}]}},
+        pageGrid:async(_store,page)=>{gridReads++;return {page,columns:["fixture-column"],hidden:[]}},
+        dictionary:()=>({"fixture-word":"Fixture dictionary"}),
+        nativeTools:async(_db,href)=>{catalogReads++;assert.ok(href===undefined||href==="/billing/list");return [{id:"fixture-billing",href:"/billing/list",preview:true,permission:null}]}
+      };
       if (Object.hasOwn(studioImports,name)) return studioImports[name];
       if (isSmsFixtureImport(name)) return smsFixture;
       if (name === 'react' || name === 'react/jsx-runtime') return require(name);
@@ -456,9 +500,9 @@ void (async () => {
           sessionChecks++;
           assert.equal(options?.throwOnError, true, 'Auth lookup must distinguish store failure from missing session');
           if (authFault === 'store') throw new Error('Transient staff session store outage');
-          return authFault === 'expired' ? null : staff;
+          return authFault === 'expired' ? null : ownerFixture ? {...staff,role:'super_admin',permissions:['*']} : staff;
         },
-        hasPermission: () => false,
+        hasPermission: (_actor,key) => ownerFixture&&['ui.customize','ui.publish'].includes(key),
       };
       if(name==='./components/SidebarSearch')return {SidebarSearch:()=>null};
     if(name==='./lib/dashboard-layout')return require('../app/lib/dashboard-layout.ts');
@@ -478,13 +522,14 @@ void (async () => {
         './lib/software-subscription', './locales', './lib/ui-language-context',
         './components/SessionLocationGuard', './components/StaffErpPageAudit',
       ].includes(name)) return {};
-      if (name === './lib/db') return { getDashboardStats: unexpected };
+      if (name === './lib/db') return { getDashboardStats: async()=>null };
       if (name === './lib/pending-clients.server') return {readPendingClientCount:unexpected};
       if (name === './lib/enterprise-controls.server') return {centralControls:async()=>({}),featureEnabled:async()=>false,canManageFeatures:async()=>false};
-      if (name === './lib/master-settings-access.server') return {platformSettingsOwner:async()=>false,settingsAreaAccess:async()=>false,tenantSettingsAdmin:async()=>false};
+      if (name === './lib/master-settings-access.server') return {platformSettingsOwner:async()=>ownerFixture,settingsAreaAccess:async()=>false,tenantSettingsAdmin:async()=>false};
       if (name === './lib/payment-settings-access.server') return {settingsTabAccess:async()=>({payments:false,mfs:false,roles:false,settlements:false})};
       if (name === './lib/payment-tenant-policy.server') return {readPaymentPolicy:async()=>new Set(),permitsGateway:()=>false};
-      if (name === './lib/commercial-license-registry.server') return {canManageLicenses:unexpected};
+      if (name === './lib/commercial-license-registry.server') return {canManageLicenses:async()=>false};
+      if (name === './lib/collector-profiles.server') return {canManageCollector:async()=>true,canOperateCollector:async()=>true};
       throw new Error('Unexpected root loader import: ' + name);
     },
     console, URL, Date, Response, Request, Error, fetch: unexpected,
@@ -495,9 +540,10 @@ void (async () => {
       if (sql === "SELECT 1 AS ready FROM sqlite_master WHERE type='table' AND name=?") {
         return { bind(name) {
           assert.equal(name, 'studio_tenant');
-          return { first: async () => null };
+          return { first: async () => studioInstalled ? {ready:1} : null };
         } };
       }
+      if(ownerFixture&&(/SELECT 1 WHERE NOT EXISTS/.test(sql)||sql.includes("FROM enterprise_staff_scopes")))return {bind:()=>({first:async()=>null})};
       assert.ok(sql.includes('FROM settings'), 'Only the optional appearance read is needed for the scoped fixture');
       return { bind: () => ({ first: async () => null }) };
     } },
@@ -558,6 +604,42 @@ void (async () => {
   assert.equal(revoked.sessionRole, null, 'Actual absent/revoked session remains anonymous');
   assert.deepEqual(Array.from(revoked.sessionPermissions), [], 'A missing session never grants permissions');
   assert.equal(sessionChecks, 9);
+  authFault="none"; studioInstalled=true;
+  for(const path of ["/configuration/package","/configuration/zone","/customers","/billing/list","/network/devices","/modules/mikrotik","/settings/master","/billing/list?workspace=master","/billing/list?surface=%2Fbilling%2Flist&studio=configure","/settings/nocode-studio"]){
+    const result=await load(path);
+    assert.equal(result.studioAvailable,true);
+    assert.equal(result.studioTools.length,0,path+" must not disclose unauthorized tooling");
+    assert.equal("studioPages" in result,false);
+    assert.equal(result.studioTheme.id,"fixture-theme");
+    assert.equal(result.studioWords["fixture-word"],"Fixture dictionary");
+    assert.equal(result.studioCards[0].id,"fixture-card");
+    assert.equal(result.grid.page,new URL("https://fixture.invalid"+path).pathname);
+  }
+  assert.equal(catalogReads,0); assert.equal(gridReads,10); assert.equal(studioReads,10);
+  ownerFixture=true;
+  for(const path of ["/configuration/package","/customers","/billing/list","/network/devices","/settings/nocode-studio"]){
+    const result=await load(path);
+    assert.equal(result.platformOwner,true);assert.equal(result.sessionRole,"super_admin");
+    assert.equal(result.studioTools.length,0,path);
+  }
+  assert.equal(catalogReads,0,"Owner ordinary/explicit Studio root does not duplicate editor catalog");
+  const ownerPreview=await load("/billing/list?studio=configure&surface=%2Fbilling%2Flist");
+  assert.equal(catalogReads,1);assert.equal(ownerPreview.studioTools.length,1);
+  assert.equal(ownerPreview.studioTools[0].href,"/billing/list");
+  const ownerMaster=await load("/settings/master");
+  assert.equal(catalogReads,2);assert.equal(ownerMaster.studioTools.length,1);
+  const normalAfter=await load("/configuration/package");
+  assert.equal(catalogReads,2);assert.equal(normalAfter.studioTools.length,0);
+  console.log("PASS actual root loader synthetic authenticated owner: five normal/Studio-root routes zero catalog reads, explicit native preview and Master one each, exit zero additional.");
+  ownerFixture=false;
+
+  const normal=new URL("https://fixture.invalid/customers"),master=new URL("https://fixture.invalid/settings/master"),studio=new URL("https://fixture.invalid/settings/nocode-studio"),billing=new URL("https://fixture.invalid/billing/list"),preview=new URL("https://fixture.invalid/billing/list?surface=%2Fbilling%2Flist&studio=configure");
+  for(const [currentUrl,nextUrl] of [[normal,master],[master,billing],[billing,studio],[studio,preview],[preview,billing]])
+    assert.equal(rootExports.shouldRevalidate({currentUrl,nextUrl,defaultShouldRevalidate:false}),true);
+  assert.equal(rootExports.shouldRevalidate({currentUrl:normal,nextUrl:billing,defaultShouldRevalidate:false}),false);
+  assert.equal(rootExports.shouldRevalidate({currentUrl:normal,nextUrl:billing,defaultShouldRevalidate:true}),true);
+  console.log("PASS actual root loader scoped staff fixture: 10 routes, zero editor catalog queries; preserved theme, grid, cards, dictionary; explicit soft-entry and exit revalidation.");
+
   assert.equal(apiCalls, 0, 'Optional UI tests must never access a real service');
   console.log('PASS actual root loader: public/staff navigation survives optional publication or scoped UI projection failures without broadening permissions.');
 })().catch(error => { console.error(error); process.exitCode = 1; });

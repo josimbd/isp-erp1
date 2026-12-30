@@ -1,3 +1,4 @@
+import {revokeAccess} from "../lib/staff-revocation.server";
 import type {ActionFunctionArgs,LoaderFunctionArgs} from "react-router";
 import {getStaffSession,hasPermission,isSameOrigin,type AuthEnv,type StaffSession} from "../lib/auth.server";
 
@@ -69,6 +70,7 @@ export async function action({request,context}:ActionFunctionArgs){
  }
  const initialDate=validDate(staff.hire_date)&&staff.hire_date<=day?staff.hire_date:day;
  const clauses=[env.DB.prepare("UPDATE staff SET is_active=?,salary=? WHERE id=? AND is_active=?").bind(newActive,salaryAfter,staffId,Number(staff.is_active))];
+ if(!newActive)clauses.push(revokeAccess(env.DB,actor.staffId,"staff",staffId));
  // If an existing active employment episode has not been recorded yet, archive the original hire period first.
  if(oldStatus==="active"||oldStatus==="suspended")clauses.push(
   env.DB.prepare("INSERT INTO hrm_employment_periods(staff_id,start_date,start_salary,started_by) SELECT ?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM hrm_employment_periods WHERE staff_id=? AND end_date IS NULL)")
