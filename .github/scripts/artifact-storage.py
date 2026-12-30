@@ -30,6 +30,11 @@ NAV_REVIEW_METRICS = f"{EVIDENCE_DIR}/navigation-review-metrics.json"
 NAV_REVIEW_VARIANTS = {("desktop-light", 1440, "light"), ("mobile-dark", 360, "dark")}
 NAV_REVIEW_SHOTS = tuple(sorted(f"{EVIDENCE_DIR}/navigation-review-{name}.png"
                                for name, _, _ in NAV_REVIEW_VARIANTS))
+QUICK_SETUP_METRICS = f"{EVIDENCE_DIR}/quick-setup-metrics.json"
+QUICK_SETUP_VARIANTS = {(width, theme, "bn" if theme == "dark" else "en")
+                        for width in (360, 1280) for theme in ("light", "dark")}
+QUICK_SETUP_SHOTS = tuple(sorted(f"{EVIDENCE_DIR}/quick-setup-{width}-{theme}.png"
+                                for width, theme, _ in QUICK_SETUP_VARIANTS))
 BACKUP_REVIEW_VARIANTS = {(name, width, theme, language) for name, width, theme, language in (
     ("desktop-light", 1440, "light", "en"), ("desktop-dark", 1440, "dark", "en"),
     ("mobile-light", 390, "light", "bn"), ("mobile-dark", 390, "dark", "bn"))}
@@ -38,7 +43,7 @@ BACKUP_REVIEW_SHOTS = tuple(sorted(f"{EVIDENCE_DIR}/backup-review-{name}.png"
 REVIEW_SHOTS = tuple(f"{EVIDENCE_DIR}/{name}-{width}-{theme}.png" for name, width, theme in (
     ("customers", 360, "light"), ("customers", 1440, "dark"),
     ("billing", 360, "dark"), ("billing", 1440, "light"),
-    ("monitoring", 360, "light"), ("monitoring", 1440, "dark"))) + BACKUP_REVIEW_SHOTS + NAV_REVIEW_SHOTS
+    ("monitoring", 360, "light"), ("monitoring", 1440, "dark"))) + BACKUP_REVIEW_SHOTS + NAV_REVIEW_SHOTS + QUICK_SETUP_SHOTS
 REVIEW_STEPS = ("grouped", "roster", "brand", "master", "cross_list", "language", "calendar", "olt")
 TRANSIENT_HTTP = {429, 500, 502, 503, 504}
 
@@ -275,6 +280,17 @@ def success_report(source, manifest):
                    or row.get("hiddenDenied") is not True
                    or row.get("screenshot") != f"navigation-review-{row.get('name')}.png" for row in nav_captures)):
         raise ValueError("Incomplete or failed navigation outcome report")
+    if QUICK_SETUP_METRICS not in entries or not all(name in entries for name in QUICK_SETUP_SHOTS):
+        raise ValueError("Missing required Quick Setup evidence")
+    wizard = json.loads(files[QUICK_SETUP_METRICS].read_text(encoding="utf-8"))
+    wizard_captures = wizard.get("captures", [])
+    if (wizard.get("failures") != []
+            or {(row.get("width"),row.get("theme"),row.get("language")) for row in wizard_captures} != QUICK_SETUP_VARIANTS
+            or len(wizard_captures) != len(QUICK_SETUP_VARIANTS)
+            or any(row.get("status") != "pass" or row.get("routerProtected") is not True
+                   or row.get("packageCreated") is not True or row.get("optionalSkipped") is not True
+                   or row.get("screenshot") != f"quick-setup-{row.get('width')}-{row.get('theme')}.png" for row in wizard_captures)):
+        raise ValueError("Incomplete or failed Quick Setup outcome report")
     outcomes = json.loads(os.environ["QA_STEP_OUTCOMES"])
     if set(outcomes) != set(REVIEW_STEPS) or any(value != "success" for value in outcomes.values()):
         raise ValueError("Not all required Browser steps passed")
@@ -288,7 +304,7 @@ def success_report(source, manifest):
     if run <= 0 or attempt <= 0:
         raise ValueError("Invalid review evidence run identity")
     manifest_bytes = manifest.read_bytes()
-    selected = (REVIEW_METRICS, BACKUP_REVIEW_METRICS, NAV_REVIEW_METRICS, *REVIEW_SHOTS)
+    selected = (REVIEW_METRICS, BACKUP_REVIEW_METRICS, NAV_REVIEW_METRICS, QUICK_SETUP_METRICS, *REVIEW_SHOTS)
     metadata = {"kind": "compact_success_report_not_full_archive", "repository": TARGET,
                 "tested_commit": tested, "tree": tree, "run_id": run, "attempt": attempt,
                 "step_outcomes": outcomes, "source_files_verified": len(entries),

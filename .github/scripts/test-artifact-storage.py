@@ -148,6 +148,14 @@ class StorageTest(unittest.TestCase):
                                          "codeOnly":True,"freshClick":True,"deduplicated":True,"hiddenDenied":True})
                 nav_metrics=pathlib.Path(storage.NAV_REVIEW_METRICS)
                 nav_metrics.write_text(json.dumps({"captures":nav_captures,"failures":[],"saveDataDenied":True}))
+                wizard_captures = []
+                for width,theme,language in sorted(storage.QUICK_SETUP_VARIANTS):
+                    shot=f"quick-setup-{width}-{theme}.png"
+                    (source / shot).write_bytes((str(width)+theme).encode()*100)
+                    wizard_captures.append({"width":width,"theme":theme,"language":language,"screenshot":shot,"status":"pass",
+                                            "routerProtected":True,"packageCreated":True,"optionalSkipped":True})
+                wizard_metrics=pathlib.Path(storage.QUICK_SETUP_METRICS)
+                wizard_metrics.write_text(json.dumps({"captures":wizard_captures,"failures":[]}))
                 (source / "other.bin").write_bytes(b"synthetic" * 30000)
                 manifest = pathlib.Path(storage.EVIDENCE_MANIFEST)
                 def update_manifest():
@@ -161,11 +169,11 @@ class StorageTest(unittest.TestCase):
                     self.assertEqual(path, storage.COMPACT_ARCHIVE)
                     self.assertEqual(size,pathlib.Path(path).stat().st_size)
                     with zipfile.ZipFile(path) as z:
-                        self.assertEqual(set(z.namelist()), set(storage.REVIEW_SHOTS)|{storage.REVIEW_META,storage.REVIEW_METRICS,storage.BACKUP_REVIEW_METRICS,storage.NAV_REVIEW_METRICS,storage.EVIDENCE_MANIFEST})
+                        self.assertEqual(set(z.namelist()), set(storage.REVIEW_SHOTS)|{storage.REVIEW_META,storage.REVIEW_METRICS,storage.BACKUP_REVIEW_METRICS,storage.NAV_REVIEW_METRICS,storage.QUICK_SETUP_METRICS,storage.EVIDENCE_MANIFEST})
                         self.assertEqual(z.read(storage.EVIDENCE_MANIFEST),manifest.read_bytes())
                         meta = json.loads(z.read(storage.REVIEW_META))
                         self.assertEqual(meta["kind"],"compact_success_report_not_full_archive")
-                        self.assertEqual(meta["source_files_verified"],34)
+                        self.assertEqual(meta["source_files_verified"],39)
                         self.assertEqual(meta["tree"],"b"*40)
                         for shot in storage.REVIEW_SHOTS:
                             self.assertEqual(z.read(shot),pathlib.Path(shot).read_bytes())
@@ -188,6 +196,18 @@ class StorageTest(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         storage.prepare_visual(False)
                     nav_metrics.write_text(json.dumps({"captures":nav_captures,"failures":[],"saveDataDenied":True}))
+                    wizard_metrics.write_text(json.dumps({"captures":wizard_captures[:-1],"failures":[]}))
+                    update_manifest()
+                    with self.assertRaises(ValueError):
+                        storage.prepare_visual(False)
+                    wizard_metrics.write_text(json.dumps({"captures":wizard_captures,"failures":[]}))
+                    wizard_shot=pathlib.Path(storage.QUICK_SETUP_SHOTS[0])
+                    wizard_bytes=wizard_shot.read_bytes()
+                    wizard_shot.unlink()
+                    update_manifest()
+                    with self.assertRaises(ValueError):
+                        storage.prepare_visual(False)
+                    wizard_shot.write_bytes(wizard_bytes)
                     nav_shot=pathlib.Path(storage.NAV_REVIEW_SHOTS[0])
                     nav_bytes=nav_shot.read_bytes()
                     nav_shot.unlink()

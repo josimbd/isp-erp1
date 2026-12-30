@@ -12,6 +12,7 @@
     "postbuild": "node scripts/check-production-output.mjs",
     "audit:built-bundles": "node scripts/audit-built-bundles.mjs",
     "audit:local-query-plans": "python3 -B scripts/audit-local-query-plans.py",
+    "test:quick-setup": "node scripts/test-quick-setup.mjs && node scripts/test-quick-setup-browser.cjs",
     "test:static-cache-policy": "node scripts/test-static-cache-policy.mjs",
     "preview": "npm run build && vite preview",
     "deploy": "npm run build && wrangler deploy",

@@ -19,7 +19,7 @@ import { DashboardLayoutEditor } from "../components/DashboardLayoutEditor";
 import {dashboardRoleTitle,clientLifecycleLinks,type DashboardHeaderReceipt} from "../lib/ui-navigation";
 import { defaultDashboardLayout, defaultTopMenu, topMenuItems, type TopMenuId, readDashboardLayout } from "../lib/dashboard-layout";
 import { CardChoices, useDashboardCardPreferences } from "../components/DashboardCardPreferences";
-import { Await, Link, useLoaderData, useOutletContext, useNavigation, useRevalidator } from "react-router";
+import { Await, Link, redirect, useLoaderData, useOutletContext, useNavigation, useRevalidator } from "react-router";
 import { Suspense, useEffect, useState } from "react";
 import { translateText } from "../locales";
 import type { LoaderFunctionArgs } from "react-router";
@@ -48,6 +48,7 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
     .catch(() => { throw new Response("Session verification temporarily unavailable", {status:503}); });
   if (!session) throw new Response("Authentication required", {status:401});
   if (!hasPermission(session,"dashboard.view")) throw new Response("Dashboard view permission required", {status:403});
+  if((env as AuthEnv).PAYMENT_POLICY_MODE==="central_managed"&&await import("../lib/quick-setup.server").then(m=>m.quickSetupPrompt(env as AuthEnv,session)))throw redirect("/settings/quick-setup");
   const rights=await cascade(env as AuthEnv,session);
   const widget=(id:string)=>rights.cards("widget."+id);
   const permissions=session.permissions;
