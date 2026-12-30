@@ -168,7 +168,15 @@ export async function currentStaffPermissions(db:D1Database,staffId:number,role:
   retrySessionRead(()=>db.prepare("SELECT p.permission_key,o.allowed FROM hrm_staff_permission_overrides o JOIN permissions p ON p.id=o.permission_id WHERE o.staff_id=?").bind(staffId).all<{permission_key:string;allowed:number}>())
  ]);
  const effective=new Set((assigned.results||[]).map(p=>p.permission_key));
- for(const rule of overrides.results||[]){if(Number(rule.allowed)===1)effective.add(rule.permission_key);else effective.delete(rule.permission_key);}
+ // Resolve legacy wildcard roles into concrete grants before applying denials.
+ // Only the built-in unscoped administrators above retain a raw wildcard.
+ const rules=overrides.results||[];
+ const wildcard=rules.find(rule=>rule.permission_key==="*");
+ if(role!=="scoped_admin"&&(wildcard?Number(wildcard.allowed)===1:effective.has("*"))){
+  const catalog=await retrySessionRead(()=>db.prepare("SELECT permission_key FROM permissions").all<{permission_key:string}>());
+  for(const row of catalog.results)effective.add(row.permission_key);
+ }
+ for(const rule of rules){if(Number(rule.allowed)===1)effective.add(rule.permission_key);else effective.delete(rule.permission_key);}
  return [...effective].filter(key=>key.trim()!==""&&key!=="*");
 }
 type StaffIdentity={id:number;name:string;email:string;role:string};

@@ -1597,7 +1597,6 @@ function signInRedirect(request: Request, location: "/login" | "/client/login", 
   return securityHeaders(Response.redirect(new URL(location, request.url), 302));
 }
 
-const staffAdminRoutes=new Set(["/api/staff/roles","/api/roles/permissions","/api/hrm/staff-permissions","/api/hrm/staff-account","/api/hrm/staff-activity"]);
 function requiredPermission(path: string, method: string): string | null {
   const cachePath=path.replace(/\.data$/,"");
   const cacheRead=method==="GET"||method==="HEAD";
@@ -1751,6 +1750,8 @@ function requiredPermission(path: string, method: string): string | null {
   if (path.startsWith("/configuration")) return "roles.manage";
   return null;
 }
+
+const staffAdminRoutes=new Set(["/api/staff/roles","/api/roles/permissions","/api/hrm/staff-permissions","/api/hrm/staff-account","/api/hrm/staff-activity"]);
 
 type InvoiceNoticeRow = {
   id:number; invoice_id:number; channel:"sms"|"email"; attempts:number; status:string; updated_at:string;

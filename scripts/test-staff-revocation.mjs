@@ -135,6 +135,10 @@ for(const mode of ["authoritative","kv"]){
  assert.equal(await verify(beforePolicy),null);
  assert.deepEqual((await auth.interactiveStaff(env,{id:2,role:"staff"},false)).permissions,[]);
  assert.ok(await verify(admin));
+ db.exec("INSERT INTO permissions VALUES(3,'legacy','*','all');INSERT INTO role_permissions VALUES(1,3,1);INSERT INTO hrm_staff_permission_overrides(staff_id,permission_id,allowed) VALUES(3,2,0)");
+ assert.deepEqual(await auth.currentStaffPermissions(DB,3,"staff"),["customers.view"]);
+ db.exec("INSERT INTO hrm_staff_permission_overrides(staff_id,permission_id,allowed) VALUES(3,1,0)");
+ assert.deepEqual(await auth.currentStaffPermissions(DB,3,"staff"),[]);
  db.close();
  console.log("PASS staff access, web/mobile login, account, role, per-action and policy revocation:",mode);
 }
