@@ -193,7 +193,7 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
   ];
   const hiddenEnterpriseRoutes=new Set(["/customers/turbo-boost","/customer-retention"].filter(p=>!enterpriseRoutes.includes(p)));
   if(!showNocDesk) hiddenEnterpriseRoutes.add("/support/noc");
-  if(!enterpriseFlags.some(f=>f.id==="field_mobile_tickets"&&f.enabled)||!await import("./lib/field-tickets.server").then(m=>m.fieldTicketMenuVisible(env,session)).catch(()=>false))hiddenEnterpriseRoutes.add("/field/tasks?view=tickets");
+  if(!enterpriseFlags.some(f=>f.id==="field_mobile_support"&&f.enabled)||!await import("./lib/field-tickets.server").then(m=>m.fieldTicketMenuVisible(env,session)).catch(()=>false))hiddenEnterpriseRoutes.add("/field/tasks?view=tickets");
   // New cache module is hidden on missing schema, scope, entitlement or OFF.
   const cacheVisibilityJob=import("./lib/cache-server/identity.server").then(async m=>{
     const allowed=async(mode:"read"|"manage"|"license")=>{if(!hasPermission(session,"cache.server."+(mode==="read"?"view":mode)))return false;try{await m.cacheScope(env,request,mode);return true;}catch{return false;}};

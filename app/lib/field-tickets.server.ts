@@ -16,7 +16,7 @@ const active="t.status IN ('open','pending','in_progress')";
 const notPendingVisit="NOT EXISTS(SELECT 1 FROM field_dispatch_tasks f WHERE f.ticket_id=t.id AND (f.tenant_id<>? OR f.completed_at IS NULL))";
 const can=(actor:StaffSession,permission:string)=>hasPermission(actor,permission);
 async function ticketScope(env:FieldTicketEnv,actor:StaffSession){
- if(!await featureEnabled(env,"field_mobile_tickets"))fail("Field tickets are unavailable",404);
+ if(!await featureEnabled(env,"field_mobile_support"))fail("Field tickets are unavailable",404);
  const tenant=await installationTenant(env);
  const [modules,rights]=await Promise.all([moduleAccess(env),cascade(env,actor)]);
  const base=modules.has("support")&&modules.pathAllowed("/field/tasks")&&rights.pathLevel("/field/tasks")>0&&can(actor,"customers.view")&&rights.permission("customers.view");

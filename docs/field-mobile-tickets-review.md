@@ -1,4 +1,4 @@
-# Mobile field tickets (review only)
+# Mobile field support (review only)
 
 The existing Support queue and `tickets.assigned_to` are the source of truth. Existing Field Dispatch continues to require its customer confirmation code (OTP) and verified ONU workflow; an unfinished linked visit blocks resolution in this extension, including if a visit appeared after the page was loaded. The feature uses the existing enterprise feature controller and defaults off in ordinary installations. An authorized installation administrator may enable Mobile field tickets in the existing Enterprise Features settings; central policy remains authoritative. The additive migration must be reviewed/applied by the normal release process before activation, never by the page.
 
