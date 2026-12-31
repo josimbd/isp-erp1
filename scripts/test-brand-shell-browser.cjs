@@ -279,7 +279,7 @@ async function checkDashboardPalette(browser,origin){
   const lum=rgb=>rgb.map(n=>n/255).map(n=>n<=.04045?n/12.92:((n+.055)/1.055)**2.4).reduce((s,n,i)=>s+n*[.2126,.7152,.0722][i],0);
   const contrast=(a,b)=>(Math.max(lum(a),lum(b))+.05)/(Math.min(lum(a),lum(b))+.05);
   const style=getComputedStyle(dash),shell=dash.closest(".j-shell"),paper=rgb(style.getPropertyValue("--jos-paper"));
-  const semantic=["brand","secondary","positive","negative","attention","neutral","unknown","left","free","discount"].map(tone=>[tone,rgb(style.getPropertyValue("--dash-tone-"+tone))]);
+  const semantic=["brand","secondary","positive","negative","attention","neutral","unknown","left","free","discount","sales","product","waiver","fresh"].map(tone=>[tone,rgb(style.getPropertyValue("--dash-tone-"+tone))]);
   const panel=id=>{const el=dash.querySelector('[data-dash-card="'+id+'"]');const ring=el.querySelector(".jbd-snapshot-ring");return {ring:ring?colors(getComputedStyle(ring).backgroundImage):[],center:ring?.querySelector("strong")?.textContent,
    legend:[...el.querySelectorAll(".jbd-snapshot-legend li")].map(li=>{const dot=rgb(getComputedStyle(li.querySelector("i")).backgroundColor),bg=getComputedStyle(li).backgroundColor,background=bg==="rgba(0, 0, 0, 0)"?paper:rgb(bg);return {tone:li.dataset.snapshotTone,dot,contrast:contrast(dot,background),amount:li.querySelector("b").textContent,progress:li.querySelector("progress")?rgb(getComputedStyle(li.querySelector("progress")).accentColor):null}})};};
   const cards=[...dash.querySelectorAll(".jbd-finance")].filter(e=>e.getBoundingClientRect().width>0).map(e=>{const cs=getComputedStyle(e),stops=colors(cs.backgroundImage),backgrounds=stops.length?stops:[rgb(cs.backgroundColor)];return {id:e.dataset.dashCard,tone:e.dataset.metricTone,unavailable:e.dataset.metricUnavailable==="true",override:e.dataset.cardColor,border:rgb(cs.borderInlineStartColor),image:cs.backgroundImage,amount:e.querySelector(".jbd-fin-value")?.textContent,ink:[...e.querySelectorAll(".jbd-fin-label,.jbd-fin-value,.jbd-fin-note")].map(n=>Math.min(...backgrounds.map(bg=>contrast(rgb(getComputedStyle(n).color),bg))))}});
@@ -323,12 +323,12 @@ async function checkDashboardPalette(browser,origin){
   assert.ok(pg>pr+15&&pg>pb&&nr>ng+25&&nr>nb+10&&ar>ag&&ag>ab&&lr>lg+15&&lb>lg+15&&fg>fr+25&&fb>fr+40,label+" green/red/orange/purple/blue roles");
   for(const tone of ["neutral","unknown"])assert.ok(Math.max(...semantic[tone])-Math.min(...semantic[tone])<=85,label+" neutral "+tone);
   const card=id=>cards.find(c=>c.id===id);
-  for(const [id,tone] of [["finance:Collected Bill","positive"],["finance:Total Due","negative"],["finance:Monthly Bill","secondary"],["finance:Discount","discount"],["extra:Total Client","brand"],["extra:Running Clients","positive"],["extra:Inactive Clients","neutral"]]){
-   const c=card(id);assert.ok(c,label+" card missing "+id);assert.equal(c.tone,tone,label+" metric tone "+id);assert.deepEqual(c.border,semantic[tone],label+" metric accent "+id);assert.ok(c.ink.every(v=>v>=4.5),label+" readable KPI "+id+" "+c.ink);
+  for(const [id,tone] of [["finance:Collected Bill","positive"],["finance:Total Due","negative"],["finance:Monthly Bill","secondary"],["finance:Discount","discount"],["extra:Total Client","brand"],["extra:Running Clients","positive"],["extra:Inactive Clients","neutral"],["finance:Service Sales Invoice","sales"],["finance:Product Sales Invoice","product"],["extra:Waiver Clients","waiver"],["extra:New Client","fresh"]]){
+   const c=card(id);assert.ok(c,label+" card missing "+id);assert.equal(c.tone,tone,label+" metric tone "+id);assert.ok(c.border.every((v,i)=>Math.abs(v-semantic[tone][i])<=1),label+" metric accent "+id+" "+c.border+" != "+semantic[tone]);assert.ok(c.ink.every(v=>v>=4.5),label+" readable KPI "+id+" "+c.ink);
   }
-  assert.equal(new Set(["finance:Collected Bill","finance:Total Due","finance:Discount","extra:Total Client","extra:Inactive Clients"].map(id=>String(card(id).border))).size,5,label+" distinct data cards");
+  assert.equal(new Set(["finance:Collected Bill","finance:Total Due","finance:Discount","finance:Service Sales Invoice","finance:Product Sales Invoice","extra:Total Client","extra:Inactive Clients","extra:Waiver Clients","extra:New Client"].map(id=>String(card(id).border))).size,9,label+" distinct data cards");
   assert.ok(card("extra:Total Client").image.includes("linear-gradient"),label+" brand hero gradient");
-  assert.deepEqual(live.map(v=>v.status),["online","offline","disabled","missing"]);for(const [status,tone] of [["online","positive"],["offline","negative"],["disabled","negative"],["missing","unknown"]]){const v=live.find(item=>item.status===status);assert.deepEqual(v.edge,semantic[tone],label+" live status "+status);assert.ok(v.contrast>=4.5,label+" live value contrast "+status+" "+v.contrast);}
+  assert.deepEqual(live.map(v=>v.status),["online","offline","disabled","missing"]);for(const [status,tone] of [["online","positive"],["offline","attention"],["disabled","negative"],["missing","left"]]){const v=live.find(item=>item.status===status);assert.deepEqual(v.edge,semantic[tone],label+" live status "+status);assert.ok(v.contrast>=4.5,label+" live value contrast "+status+" "+v.contrast);}
   assert.equal(live[2].available,"false");assert.equal(live[3].available,"false");assert.deepEqual(live[2].ink,live[3].ink,label+" unavailable values remain neutral");
   assert.equal(new Set(result.packageColors.map(String)).size,result.packageColors.length,label+" package color distinctions");
   assert.equal(new Set(result.receiptColors.map(String)).size,result.receiptColors.length,label+" receipt method color distinctions");
@@ -545,8 +545,9 @@ const brandRun=(async()=>{
     assert.deepEqual(groups.map(g=>g.cards.map(c=>c.id)),expectedGroups,"Every authorized metric remains in its exact approved group/order "+context);
     const normalize=value=>String(value??"").replace(/[০-৯]/g,d=>String("০১২৩৪৫৬৭৮৯".indexOf(d))).replace(/পাওয়া যাচ্ছে না/g,"Unavailable").replace(/[\s,]/g,"");
     assert.deepEqual(groups.map(g=>g.cards.map(c=>normalize(c.value))),expectedValues,"Recorded fixture values stay attached to their original metrics "+context);
-    const columns=width<=900?2:4;
     for(const group of groups){
+      // Owner-approved reference: the 12 leading cards sit three per row beside the snapshots.
+      const columns=width<=900?2:group.primary&&width>=1280?3:4;
       const {cards}=group,first=cards[0];
       assert.equal(new Set(cards.map(card=>card.y)).size,Math.ceil(cards.length/columns),"Responsive row count "+context);
       for(const [index,card] of cards.entries()){

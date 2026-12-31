@@ -1364,3 +1364,74 @@
  .j-shell .jbd-dashboard .jbd-reference-settings .jbd-settings-gear {position:static!important;inset:auto!important;flex:0 0 40px!important;width:40px!important;height:40px!important}
 }
 }
+
+/* Dashboard reference, phase 1: compact tinted KPI cards, a distinct hue per
+   live status and one full-width period row. Every hue derives from the logo
+   and status tokens, so tenant palettes and saved card colors still apply. */
+@layer workspace {
+@media screen {
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview {
+   --dash-tone-sales:color-mix(in srgb,var(--dash-tone-positive) 50%,var(--dash-tone-free));
+   --dash-tone-product:color-mix(in srgb,var(--dash-tone-attention) 55%,var(--dash-tone-negative));
+   --dash-tone-waiver:color-mix(in srgb,var(--dash-tone-left) 50%,var(--dash-tone-negative));
+   --dash-tone-fresh:color-mix(in srgb,var(--dash-tone-left) 50%,var(--dash-tone-free));
+   --dash-brand-fill:linear-gradient(110deg,var(--jos-brand-action),var(--jos-plum));
+ }
+ .j-shell[data-theme=dark] .jbd-dashboard.jbd-overview {
+   --dash-tone-brand:var(--jos-brand-blue-light);--dash-tone-secondary:var(--jos-brand-plum-light);
+ }
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-summary-grid>.jbd-finance:not([data-card-color])[data-metric-tone=sales] {--dash-card-accent:var(--dash-tone-sales)}
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-summary-grid>.jbd-finance:not([data-card-color])[data-metric-tone=product] {--dash-card-accent:var(--dash-tone-product)}
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-summary-grid>.jbd-finance:not([data-card-color])[data-metric-tone=waiver] {--dash-card-accent:var(--dash-tone-waiver)}
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-summary-grid>.jbd-finance:not([data-card-color])[data-metric-tone=fresh] {--dash-card-accent:var(--dash-tone-fresh)}
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-summary-grid>.jbd-finance:not([data-card-color])[data-metric-unavailable] {--dash-card-accent:var(--dash-tone-unknown)}
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-summary-grid>.jbd-finance:not([data-card-color]) {
+   --metric-tint:30%;
+   background:linear-gradient(125deg,color-mix(in srgb,var(--dash-card-accent) var(--metric-tint),var(--metric-surface)),color-mix(in srgb,var(--dash-card-accent) 12%,var(--metric-surface)))!important;
+   border-color:color-mix(in srgb,var(--dash-card-accent) 32%,var(--jos-line))!important;
+   border-inline-start-color:var(--dash-card-accent)!important;
+ }
+ .j-shell[data-theme=dark] .jbd-dashboard.jbd-overview .jbd-summary-grid>.jbd-finance:not([data-card-color]) {--metric-tint:28%}
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-summary-grid>.jbd-finance:not([data-card-color]) .jbd-fin-icon {
+   background:var(--dash-card-accent)!important;color:var(--jos-paper)!important;border-radius:9px!important;
+ }
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-summary-grid>.jbd-finance:not([data-card-color]) .jbd-fin-note {color:color-mix(in srgb,var(--jos-muted) 40%,var(--jos-ink))!important}
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-summary-grid>a.jbd-finance:not([data-card-color])::after {
+   color:var(--metric-ink)!important;background:color-mix(in srgb,var(--jos-paper) 72%,transparent);
+ }
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-summary-grid>.jbd-finance>span:last-child {flex:1 1 auto;min-width:0}
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-live-status-card {
+   background:color-mix(in srgb,var(--live-hue) 20%,var(--jos-paper))!important;
+   border-color:color-mix(in srgb,var(--live-hue) 36%,var(--jos-line));
+ }
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-live-status-card[data-live-status=offline]:not([data-live-available=false]) {--live-hue:var(--dash-tone-attention)}
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-live-status-card[data-live-status=missing] {--live-hue:var(--dash-tone-left)}
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-live-status-icon {background:var(--live-hue);color:var(--jos-paper)}
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-live-status-card .jbd-live-status-note {color:color-mix(in srgb,var(--jos-muted) 40%,var(--jos-ink))}
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-live-status-card[data-live-available=false] .jbd-live-status-value {color:color-mix(in srgb,var(--jos-muted) 40%,var(--jos-ink))}
+ .j-shell[data-theme] .jbd-dashboard .jbd-reference-top .jbd-period-presets [aria-pressed=true],
+ .j-shell[data-theme] .jbd-dashboard .jbd-reference-top .jbd-live-action-buttons>a[href="/billing/collections"] {
+   background:var(--dash-brand-fill)!important;color:white!important;border-color:transparent!important;font-weight:700;
+ }
+}
+@media screen and (min-width:1280px) {
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-top-composition:has(>.jbd-snapshot-grid):has(>.jbd-client-primary)>.jbd-client-primary {grid-template-columns:repeat(3,minmax(0,1fr))!important;grid-template-rows:auto repeat(4,minmax(80px,1fr));gap:8px}
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-top-composition:has(>.jbd-snapshot-grid):has(>.jbd-client-primary)>.jbd-client-primary>.jbd-finance {min-height:80px!important;padding:8px 10px 8px!important}
+ .j-shell[data-staff-typography=default][data-theme] .jbd-dashboard.jbd-overview .jbd-top-composition:has(>.jbd-snapshot-grid):has(>.jbd-client-primary)>.jbd-client-primary>.jbd-finance .jbd-fin-value {
+   font-size:clamp(17px,1.4vw,22px)!important;white-space:nowrap;
+ }
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-top-composition:has(>.jbd-snapshot-grid):has(>.jbd-client-primary)>.jbd-client-primary>.jbd-finance .jbd-fin-note {display:block;padding-inline-end:44px}
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-top-composition:has(>.jbd-snapshot-grid):has(>.jbd-client-primary)>.jbd-client-primary>.jbd-finance progress {width:calc(100% - 58px)}
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-top-composition:has(>.jbd-snapshot-grid):has(>.jbd-client-primary) .jbd-snapshot-panel .jbd-snapshot-ring {width:min(100%,148px)!important}
+ .j-shell[data-theme] .jbd-dashboard .jbd-reference-top>.jbd-period-panel {grid-column:1/-1;grid-row:2}
+ .j-shell[data-theme] .jbd-dashboard .jbd-reference-top>.jbd-compact-title {grid-column:1/3;grid-row:1}
+ .j-shell[data-theme] .jbd-dashboard .jbd-reference-top>.jbd-reference-settings {grid-column:3;grid-row:1}
+ .j-shell[data-theme] .jbd-dashboard .jbd-reference-top>.jbd-live-actions {grid-column:1/-1;grid-row:3;padding:8px 12px!important;border-radius:14px}
+ .j-shell[data-theme] .jbd-dashboard .jbd-reference-top .jbd-period-panel {display:flex!important;flex-wrap:wrap;align-items:center;gap:6px 12px;padding:8px 12px!important;border-radius:14px}
+ .j-shell[data-theme] .jbd-dashboard .jbd-reference-top .jbd-period-identity svg {box-sizing:border-box;width:34px;height:34px;padding:7px;border-radius:9px;background:var(--dash-brand-fill);color:white}
+ .j-shell[data-theme] .jbd-dashboard .jbd-reference-top .jbd-period-identity>span {display:grid;gap:2px}
+ .j-shell[data-theme] .jbd-dashboard .jbd-reference-top .jbd-period-meta {flex:1 1 0;min-width:230px;border:0;padding:0;display:grid;justify-content:end;justify-items:end;text-align:end;gap:2px}
+ .j-shell[data-theme] .jbd-dashboard .jbd-reference-top .jbd-period-presets .jbd-pill {min-height:30px!important;padding:5px 11px!important;font-size:12px!important}
+ .j-shell[data-theme] .jbd-dashboard .jbd-reference-top .jbd-period-branch {min-height:30px;max-width:150px;font-size:12px}
+}
+}

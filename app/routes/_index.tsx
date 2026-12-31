@@ -586,7 +586,7 @@ const dashboardBn: Record<string,string> = {
 };
 // Render only a verified, exhaustive projection. Unavailable data never appears
 // as a fabricated zero or a complete doughnut. Labels remain accessible without color.
-type DashboardTone="brand"|"secondary"|"positive"|"negative"|"attention"|"neutral"|"unknown"|"left"|"free"|"discount";
+type DashboardTone="brand"|"secondary"|"positive"|"negative"|"attention"|"neutral"|"unknown"|"left"|"free"|"discount"|"sales"|"product"|"waiver"|"fresh";
 const snapshotColor=(part:{tone?:DashboardTone},index:number)=>part.tone?`var(--dash-tone-${part.tone})`:`var(--snapshot-${index+1})`;
 function DashboardSnapshot({parts,total,format,unavailable,empty,showTotal=true,renderLegend,center}:{parts:readonly {key?:string;label:string;value:number|null|undefined;tone?:DashboardTone}[];total:number|null|undefined;format:(n:number)=>string;unavailable:string;empty:string;showTotal?:boolean;renderLegend?:React.ReactNode;center?:React.ReactNode}) {
   const valid=typeof total==="number"&&Number.isFinite(total)&&total>=0&&parts.every(p=>typeof p.value==="number"&&Number.isFinite(p.value)&&p.value>=0)&&
@@ -1072,12 +1072,13 @@ export default function DashboardPage() {
     (showTopUnpaidClients&&widgetVisible("top-unpaid-clients")?"/?outstanding_page=1#outstanding":""):
     label==="Expiring Clients"?(dashboardData.canOpenExpiryList&&!dashboardAccess?.hiddenMenuPaths?.includes("/customers")?expiryUrl:""):to;
   const metricTone=(label:string):DashboardTone=>(
-    ["Running Clients","Online Clients","Online Devices","New Client","Renewed Clients","Paid Clients","Enabled POP Clients","Collected Bill","Income","Credited Amount","Cash On Hand","Paid Salary","Purchase Paid Amount"].includes(label)?"positive":
+    ["Running Clients","Online Clients","Online Devices","Renewed Clients","Paid Clients","Enabled POP Clients","Collected Bill","Income","Credited Amount","Cash On Hand","Paid Salary","Purchase Paid Amount"].includes(label)?"positive":
     ["Blocked Clients","Deactivated Clients","Disabled POP Clients","Offline Clients","Overdue Clients","Unpaid Clients","Total Due","Purchase Payable Due","Bandwidth Provider Due","Expense"].includes(label)?"negative":
     ["Pending Clients","Expiring Clients","Partially Paid","Bill Date Expire","Unpaid Extension"].includes(label)?"attention":
     label==="Left Clients"?"left":label==="Free Clients"?"free":label==="Discount"?"discount":
     label==="Inactive Clients"?"neutral":label==="Unknown / Stale Clients"?"unknown":
-    ["Monthly Bill","Waiver Clients","Product Sales Invoice","POP Bill","Bandwidth Provider Bill"].includes(label)?"secondary":"brand");
+    label==="Service Sales Invoice"?"sales":label==="Product Sales Invoice"?"product":label==="Waiver Clients"?"waiver":label==="New Client"?"fresh":
+    ["Monthly Bill","POP Bill","Bandwidth Provider Bill"].includes(label)?"secondary":"brand");
   // Default reference order only. Existing published team/Studio/UI order
   // remains authoritative; local visibility and each existing route gate still
   // use the exact original card IDs. Do not promote unavailable finance values.
