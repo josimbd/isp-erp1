@@ -91,7 +91,7 @@ export async function staffProjection(db:D1Database,staff:StaffSession,{revision
  const oldSections:Record<string,string>={
   "network-collector":"network","network-collector-ubuntu":"network","network-vpn-nodes":"network",
   "modules-olts":"fiber","modules-switches":"fiber","modules-sms":"sms","settings-billing-grace":"clients",
-  "settings-payments":"billing","settings-invoice-brand":"billing","security-geofence":"hr","finance-reseller-wallets":"branch",
+  "settings-expired-access":"billing","settings-payments":"billing","settings-invoice-brand":"billing","security-geofence":"hr","finance-reseller-wallets":"branch",
   "customers-turbo-boost":"clients","customer-retention":"clients","finance-journal":"billing","field-tasks":"support","inventory-pos":"inventory","inventory-vendors":"inventory","settings-upstream-failover":"network","settings-attendance-shifts":"hr"
  };
  type MenuIdentity=Pick<UiNavItem,"key"|"routeKey">;
@@ -143,7 +143,13 @@ export async function staffProjection(db:D1Database,staff:StaffSession,{revision
  }
  const configuredMenu=config.navigation.items.length?(groupedNetwork?config.navigation.items:legacyRouterMenu(config.navigation.items)):defaultMenu();
  const defaults=defaultMenu();
- const native=ownerSettingsLinks(smsSuiteMenu(paymentsSuiteMenu(inventorySuiteMenu(networkMenu(branchSuiteMenu(configuredMenu,defaults),defaults),defaults),defaults),defaults),defaults,platformOwner);
+ // Adopt the new destination in older Settings folders before applying role and Studio visibility.
+ const existing=menuNodes(configuredMenu);
+ const expiry=menuNodes(defaults).find(n=>n.routeKey==="settings-expired-access");
+ const withExpiry=expiry&&!existing.some(n=>n.routeKey===expiry.routeKey||n.key===expiry.key)
+   ?configuredMenu.map(n=>n.routeKey==="modules-settings"?{...n,children:[...n.children,expiry]}:n)
+   :configuredMenu;
+ const native=ownerSettingsLinks(smsSuiteMenu(paymentsSuiteMenu(inventorySuiteMenu(networkMenu(branchSuiteMenu(withExpiry,defaults),defaults),defaults),defaults),defaults),defaults,platformOwner);
  const project=studioItems?(await import("../services/zeroCodeEngine.server")).studioMenu:null;
  const base=studioItems&&project?project(studioItems,native,false):native;
  const approved=menu(base);

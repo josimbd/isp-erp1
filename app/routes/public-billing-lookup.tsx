@@ -1,7 +1,7 @@
-import {Form,Link,useActionData,useLoaderData} from "react-router";
+import {Link,useActionData,useLoaderData} from "react-router";
 import type {ActionFunctionArgs,LoaderFunctionArgs} from "react-router";
 import {billPreferences,billingHeaders,publicBillLookup} from "../lib/billing-portal.server";
-import {UnifiedSearchBar,SearchButton} from "../components/UnifiedSearchBar";
+import {ExpiryLookupForm} from "../components/ExpiryLookupForm";
 import {projectPortal,type PortalView} from "../lib/expired-portal-view.server";
 import {ExpiredPortal} from "../components/ExpiredPortal";
 import "../components/expired-portal.css";
@@ -14,8 +14,6 @@ export async function action({context,request}:ActionFunctionArgs){return public
 export function headers(){return billingHeaders}
 export default function PublicBillLookup(){
   const result=useActionData() as {error?:string;portal?:PortalView}|undefined,base=useLoaderData<typeof loader>();
-  return <main className="expired-page"><ExpiredPortal portal={result?.portal??base.portal}/><h1>বিল অনুসন্ধান · Billing lookup</h1><Form method="post" autoComplete="off" reloadDocument>
-    <label>Client code<UnifiedSearchBar name="code" required separateButton maxLength={80}/></label><label>Registered mobile<input type="password" inputMode="tel" autoComplete="off" name="mobile" required maxLength={25}/></label><SearchButton/>
-  </Form>{result?.error?<p role="alert">{result.error}</p>:null}
+  return <main className="expired-page"><ExpiredPortal portal={result?.portal??base.portal}/><h1>বিল অনুসন্ধান · Billing lookup</h1><ExpiryLookupForm/>{result?.error?<p role="alert">{result.error}</p>:null}
   <Link to="/login">Customer sign-in</Link></main>;
 }
