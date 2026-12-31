@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 
 type CardPreference = { visible?: boolean; color?: string };
 type CardPreferences = Record<string, CardPreference>;
-export type DashboardCardChoice = { id:string; label:string; extra?:boolean };
+export type DashboardCardChoice = { id:string; label:string; extra?:boolean; quiet?:boolean };
 
 const colors = [
   ["", "Default"], ["blue", "Blue"], ["green", "Green"], ["purple", "Purple"],
@@ -41,9 +41,11 @@ export function useDashboardCardPreferences(staffId:number | string, sharedExtra
     setPrefs({});
     try { localStorage.removeItem(storageKey); } catch {}
   }
-  function cardProps(id:string, extra=false) {
+  // A quiet card has no recorded data, or repeats another card. It stays off
+  // until this staff member turns it on in Manage Cards.
+  function cardProps(id:string, extra=false, quiet=false) {
     return {"data-dash-card":id,"data-card-color":prefs[id]?.color || undefined,
-      hidden:!(prefs[id]?.visible ?? (!extra || sharedExtras.includes(id)))};
+      hidden:!(prefs[id]?.visible ?? (!quiet && (!extra || sharedExtras.includes(id))))};
   }
   return {prefs,update,reset,cardProps};
 }
@@ -63,8 +65,8 @@ export function CardChoices({cards,layout,tr,tab,onTab,canSetOrder}:ChoiceProps)
       {canSetOrder && <button type="button" aria-pressed={tab==="team"} onClick={()=>onTab("team")}>{tr("Team layout")}</button>}
     </div>
     {(tab==="cards" || showExtras) && <><fieldset aria-label={tr(showExtras?"Add cards":"Dashboard cards")}>
-        {group.map(({id,label})=><div className="jbd-card-choice" key={id}>
-          <label><input type="checkbox" checked={!layout.cardProps(id,showExtras).hidden} onChange={e=>layout.update(id,{visible:e.currentTarget.checked})}/>{tr(label)}</label>
+        {group.map(({id,label,quiet})=><div className="jbd-card-choice" key={id}>
+          <label><input type="checkbox" checked={!layout.cardProps(id,showExtras,quiet).hidden} onChange={e=>layout.update(id,{visible:e.currentTarget.checked})}/>{tr(label)}</label>
           <select aria-label={tr("Card color")+" · "+tr(label)} value={layout.prefs[id]?.color || ""} onChange={e=>layout.update(id,{color:e.currentTarget.value})}>
             {colors.map(([value,name])=><option key={value} value={value}>{tr(name)}</option>)}
           </select>

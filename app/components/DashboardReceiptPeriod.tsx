@@ -3,7 +3,7 @@ import {useSearchParams} from "react-router";
 import {addUtcCalendarDays} from "../lib/daily-billing-preflight";
 import type {DashboardReceiptPeriod as Period} from "../lib/dashboard-history-filter.server";
 
-export function DashboardReceiptPeriod({period,tr,money,count,busy}:{period:NonNullable<Period>;tr:(s:string)=>string;money:(n:number)=>string;count:(n:number)=>string;busy:boolean}){
+export function DashboardReceiptPeriod({period,tr,money,count,busy,repeatsToday}:{period:NonNullable<Period>;tr:(s:string)=>string;money:(n:number)=>string;count:(n:number)=>string;busy:boolean;repeatsToday:boolean}){
  const [params,setParams]=useSearchParams();
  const today=period.today,ready=period.status==="ready"?period:null;
  const [from,setFrom]=useState(ready?.from??today),[to,setTo]=useState(ready?.to??today),[branch,setBranch]=useState(ready?.branchId?.toString()??"");
@@ -34,7 +34,7 @@ export function DashboardReceiptPeriod({period,tr,money,count,busy}:{period:NonN
    <button className="jbd-pill" type="submit" disabled={busy}>{tr("Apply dates")}</button>
    <small>{tr("All includes current verified assignments only (up to 31 days). Not historical branch attribution; other dashboard cards are unchanged.")}</small>
   </form></details></div>
-  <div className="jbd-period-meta">{ready?<div className="jbd-period-result"><span>{ready.branchId===null?tr("All mapped branches"):ready.branches.find(b=>b.id===ready.branchId)?.name??tr("Branch")}</span><strong>{money(ready.total)}</strong><span>{count(ready.transactions)} {tr("Completed receipts")}</span></div>:<small role="status">{tr(period.status==="invalid"?"Invalid dates or branch scope. Choose valid filters.":"Selected receipt data unavailable")}</small>}
+  <div className="jbd-period-meta">{ready?!repeatsToday&&<div className="jbd-period-result"><span>{ready.branchId===null?tr("All mapped branches"):ready.branches.find(b=>b.id===ready.branchId)?.name??tr("Branch")}</span><strong>{money(ready.total)}</strong><span>{count(ready.transactions)} {tr("Completed receipts")}</span></div>:<small role="status">{tr(period.status==="invalid"?"Invalid dates or branch scope. Choose valid filters.":"Selected receipt data unavailable")}</small>}
   <small>{tr("Dhaka calendar · current mapped clients only")} · {tr("Receipt filter only")}</small></div>
  </section>;
 }
