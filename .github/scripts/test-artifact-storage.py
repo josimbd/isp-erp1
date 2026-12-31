@@ -7,6 +7,7 @@ import zipfile
 import importlib.util
 import os
 import pathlib
+import re
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -26,10 +27,10 @@ def artifact(i, mb, age, name="client-roster-visual-review"):
 class StorageTest(unittest.TestCase):
     def test_expiry_and_oldest_pressure(self):
         rows = [artifact(1, 120, 31), artifact(2, 100, 10),
-                artifact(3, 150, 9), artifact(4, 200, 1)]
+                artifact(3, 150, 9), artifact(4, 300, 1)]
         candidates, remaining = storage.cleanup_plan(rows, NOW)
         self.assertEqual([x["id"] for x in candidates], [1, 2])
-        self.assertEqual(remaining, 350_000_000)
+        self.assertEqual(remaining, 450_000_000)
 
     def test_protected_never_deleted_even_over_cap(self):
         rows = [artifact(1, 500, 90, "signed-APK"), artifact(2, 1, 90),
@@ -40,14 +41,28 @@ class StorageTest(unittest.TestCase):
 
     def test_boundary_and_empty(self):
         self.assertEqual(storage.cleanup_plan([], NOW), ([], 0))
-        rows = [artifact(1, 200, 2, "client-roster-visual-review-123-1"), artifact(2, 200, 1)]
+        rows = [artifact(1, 250, 2, "client-roster-visual-review-123-1"), artifact(2, 250, 1)]
         self.assertEqual([x["id"] for x in storage.cleanup_plan(rows, NOW)[0]], [1])
-        self.assertTrue(storage.admitted(378_360_164, 5_000_000))
-        self.assertFalse(storage.admitted(394_000_000, 0))
-        self.assertTrue(storage.admitted(370_000_000, 5_000_000))
-        self.assertTrue(storage.admitted(390_000_000, 1))
-        self.assertFalse(storage.admitted(389_000_000, 5_000_000))
+        self.assertTrue(storage.admitted(478_360_164, 5_000_000))
+        self.assertFalse(storage.admitted(494_000_000, 0))
+        self.assertTrue(storage.admitted(470_000_000, 5_000_000))
+        self.assertTrue(storage.admitted(490_000_000, 1))
+        self.assertFalse(storage.admitted(489_000_000, 5_000_000))
         self.assertFalse(storage.admitted(0, -1))
+
+    def test_cleanup_frees_room_whenever_an_upload_would_be_refused(self):
+        # Pressure near the new admission limit must leave room for evidence.
+        rows = [artifact(1, 126, 2), artifact(2, 114, 1), artifact(3, 252, 0)]
+        self.assertFalse(storage.admitted(storage.size(rows), storage.REPORT_CAP))
+        candidates, remaining = storage.cleanup_plan(rows, NOW)
+        self.assertEqual([x["id"] for x in candidates], [1])
+        self.assertTrue(storage.admitted(remaining, storage.REPORT_CAP))
+        self.assertTrue(storage.admitted(storage.CLEANUP_TARGET, storage.REPORT_CAP))
+
+    def test_visual_evidence_is_kept_for_one_day(self):
+        workflows = pathlib.Path(__file__).resolve().parent.parent / "workflows"
+        fast = (workflows / "fast-erp-checks.yml").read_text(encoding="utf-8")
+        self.assertEqual(re.findall(r"retention-days: (\d+)", fast), ["1"])
 
     def test_active_primary_visual_artifact_admission_serialized(self):
         workflows = pathlib.Path(__file__).resolve().parent.parent / "workflows"
@@ -60,7 +75,9 @@ class StorageTest(unittest.TestCase):
         self.assertEqual(browser.count("actions/upload-artifact@"),1)
         apk = (workflows / "build-mobile-apk.yml").read_text(encoding="utf-8")
         self.assertIn("if: github.repository != 'josimbd/isp-erp1'", apk)
-        self.assertEqual(storage.CAP,400_000_000)
+        self.assertEqual(storage.CAP,500_000_000)
+        self.assertEqual(storage.ADMISSION_CAP,495_000_000)
+        self.assertEqual(storage.CLEANUP_TARGET,450_000_000)
         self.assertEqual(storage.REPORT_CAP,5_000_000)
 
     def test_paginated_and_inconsistent_inventories(self):
@@ -298,7 +315,7 @@ class StorageTest(unittest.TestCase):
 
     def test_real_cleanup_rechecks_and_preserves_protected(self):
         rows = [artifact(1, 100, 31), artifact(2, 200, 2),
-                artifact(3, 250, 1, "jupiterbd-android-release-sha")]
+                artifact(3, 350, 1, "jupiterbd-android-release-sha")]
         with patch.dict(os.environ, {"GITHUB_REPOSITORY": storage.TARGET,
                                      "GITHUB_REF": "refs/heads/main"}):
             with patch.object(storage.dt, "datetime", wraps=dt.datetime) as clock:

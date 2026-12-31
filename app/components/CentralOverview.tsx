@@ -3,7 +3,7 @@ import {useEffect,useState} from "react";
 import {Link} from "react-router";
 import type {Counts,readCentralOverview} from "../lib/central-overview.server";
 type Overview=NonNullable<Awaited<ReturnType<typeof readCentralOverview>>>;
-export function CentralOverview({initial,bn,presence,coveredPresence,traffic,billed}:{initial:Overview;bn:boolean;presence?:{available:boolean;online:number;offline:number};coveredPresence?:{online:boolean;offline:boolean};traffic?:Parameters<typeof TrafficArea>[0]["samples"];billed?:number|null}){
+export function CentralOverview({initial,bn,presence,covered,coveredPresence,traffic,billed}:{covered?:{customers:boolean;collected:boolean;due:boolean;today:boolean};initial:Overview;bn:boolean;presence?:{available:boolean;online:number;offline:number};coveredPresence?:{online:boolean;offline:boolean};traffic?:Parameters<typeof TrafficArea>[0]["samples"];billed?:number|null}){
  const [data,setData]=useState<Overview|null>(initial);
  useEffect(()=>{
   setData(initial);
@@ -30,7 +30,7 @@ export function CentralOverview({initial,bn,presence,coveredPresence,traffic,bil
  const clock=(x:number)=>new Intl.DateTimeFormat(bn?"bn-BD":"en-BD",{timeZone:"Asia/Dhaka",day:"numeric",month:"short",hour:"numeric",minute:"2-digit"}).format(x);
  const business=[
  ...(data.customers===undefined?[]:[[t("Total customers","মোট গ্রাহক"),n(data.customers?.total)],[t("Active accounts","সক্রিয় অ্যাকাউন্ট"),n(data.customers?.active)],[t("Expired accounts","মেয়াদোত্তীর্ণ অ্যাকাউন্ট"),n(data.customers?.expired)]]),
- ...(data.cash===undefined?[]:[[t("Collected today","আজকের কালেকশন"),money(data.cash?.today)],[t("Collected this month","চলতি মাসের কালেকশন"),money(data.cash?.month)]]),
+ ...(data.cash===undefined||covered?.today?[]:[[t("Collected today","আজকের কালেকশন"),money(data.cash?.today)],[t("Collected this month","চলতি মাসের কালেকশন"),money(data.cash?.month)]]),
  ...(data.debt===undefined?[]:[[t("Outstanding invoices","বকেয়া বিল"),money(data.debt?.amount)]])
  ];
  const health:([string,Counts|null|undefined])[]=[["MikroTik",data.routers],["OLT",data.olt],[t("VPN / Tunnel REST","VPN / টানেল REST"),data.tunnels],[t("Enrolled collectors","নিবন্ধিত কালেক্টর"),data.collector]];
@@ -46,13 +46,13 @@ export function CentralOverview({initial,bn,presence,coveredPresence,traffic,bil
  return <section id="overview-heading" className="jbd-panel central-overview" data-erp-style="dashboard-central-overview" aria-label={t("Dashboard overview","ড্যাশবোর্ডের সারাংশ")}>
   <style>{`.central-overview .ref-client-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,145px),1fr))}.central-overview .overview-groups{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,225px),1fr));gap:1rem}.central-overview dl{margin:0}.central-overview dl div{padding:.35rem 0;border-bottom:1px solid color-mix(in srgb,currentColor 18%,transparent)}.central-overview .overview-business dl div{display:flex;align-items:baseline;justify-content:space-between;gap:.5rem}.central-overview dd{margin:0;font-weight:600}.central-overview a{text-decoration:underline;color:inherit}.central-overview small{display:block}`}</style>
   <small>{t("Updated","সর্বশেষ হালনাগাদ")} {clock(data.asOf)} · {t("Dhaka time","ঢাকা সময়")}</small>
-  {data.customers!==undefined&&<div className="ref-client-grid"><MetricTile icon="clients" tone="primary" label={t("Total Clients","মোট গ্রাহক")} value={n(data.customers?.total)}/><MetricTile icon="online" tone="accent" label={t("Active accounts","সক্রিয় অ্যাকাউন্ট")} value={n(data.customers?.active)}/>{presence&&<>{!coveredPresence?.online&&<MetricTile icon="online" tone="green" label={t("Online","অনলাইন")} value={presence.available?n(presence.online):"—"}/>}{!coveredPresence?.offline&&<MetricTile icon="offline" tone="red" label={t("Offline","অফলাইন")} value={presence.available?n(presence.offline):"—"}/>}</>}</div>}
+  {data.customers!==undefined&&(!covered?.customers||presence&&(!coveredPresence?.online||!coveredPresence?.offline))&&<div className="ref-client-grid">{!covered?.customers&&<><MetricTile icon="clients" tone="primary" label={t("Total Clients","মোট গ্রাহক")} value={n(data.customers?.total)}/><MetricTile icon="online" tone="accent" label={t("Active accounts","সক্রিয় অ্যাকাউন্ট")} value={n(data.customers?.active)}/></>}{presence&&<>{!coveredPresence?.online&&<MetricTile icon="online" tone="green" label={t("Online","অনলাইন")} value={presence.available?n(presence.online):"—"}/>}{!coveredPresence?.offline&&<MetricTile icon="offline" tone="red" label={t("Offline","অফলাইন")} value={presence.available?n(presence.offline):"—"}/>}</>}</div>}
   {(data.cash!==undefined||data.debt!==undefined||billed!==undefined)&&<section className="ref-bills">
    <h3><ReferenceIcon name="stack"/>{t("Billing Summary","বিলিং সারাংশ")}</h3>
    <dl>{([
     ["billed",t("Billed","বিল"),billed],
-    ["collected",t("Collected","আদায়"),data.cash===undefined?undefined:data.cash?.month??null],
-    ["due",t("Due","বকেয়া"),data.debt===undefined?undefined:data.debt?.amount??null],
+    ["collected",t("Collected","আদায়"),data.cash===undefined||covered?.collected?undefined:data.cash?.month??null],
+    ["due",t("Due","বকেয়া"),data.debt===undefined||covered?.due?undefined:data.debt?.amount??null],
     ["advance",t("Advance","অগ্রিম"),data.cash===undefined?undefined:data.cash?.advance??null]
    ] as const).filter(([, ,value])=>value!==undefined).map(([key,label,value])=>
      <div key={key} data-erp-style={"dashboard."+key}
