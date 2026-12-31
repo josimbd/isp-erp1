@@ -35,7 +35,7 @@ export default function Signup(){
   const render=()=>{const api=(window as {turnstile?:Turnstile}).turnstile;if(api&&box.current&&widget.current===undefined)widget.current=api.render(box.current,{sitekey:page.siteKey});};
   const script=document.createElement("script");
   script.src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";script.async=true;script.onload=render;
-  document.head.append(script);
+  document.head.appendChild(script);
   return()=>{script.remove();widget.current=undefined;};
  },[page.siteKey]);
  // A token works once, so every answered attempt needs a new one.
