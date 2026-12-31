@@ -193,7 +193,7 @@ async function checkDashboardNoFullAutoSync(browser,origin){
   await page.goto(origin+"/?page=dashboard&theme=light&language=en&header_shortcuts=fresh");
   await page.locator(".jbd-dashboard").waitFor();
   const count=()=>page.evaluate(()=>window.__revalidations);
-  const telemetry=()=>page.evaluate(()=>window.__fixtureRequests.filter(r=>r.method==="GET"&&new URL(r.url,location.origin).pathname==="/api/network-ingest/status").length);
+  const telemetry=()=>page.evaluate(()=>window.__fixtureRequests.filter(r=>r.method==="GET"&&new URL(r.url,location.origin).pathname==="/api/network-ingest/status"&&new URL(r.url,location.origin).searchParams.get("view")==="dashboard").length);
   await page.clock.runFor(100);
   const initial=await count(),initialTelemetry=await telemetry();
   assert.equal(initial,0);
@@ -223,7 +223,7 @@ async function checkDashboardTelemetryLifecycle(browser,origin){
    window.__fixtureVisible=value=>{visible=value;document.dispatchEvent(new Event("visibilitychange"));};
   });
   const go=async(query="")=>{await page.goto(origin+"/?page=dashboard&theme=light&language=en&header_shortcuts=fresh"+query);await page.locator(".jbd-dashboard").waitFor();await page.clock.runFor(100);};
-  const reads=()=>page.evaluate(()=>window.__fixtureRequests.filter(r=>r.method==="GET"&&new URL(r.url,location.origin).pathname==="/api/network-ingest/status").length);
+  const reads=()=>page.evaluate(()=>window.__fixtureRequests.filter(r=>r.method==="GET"&&new URL(r.url,location.origin).pathname==="/api/network-ingest/status"&&new URL(r.url,location.origin).searchParams.get("view")==="dashboard").length);
   const aborts=()=>page.evaluate(()=>window.__fixtureTelemetryAborts||0);
   const visibility=async(value)=>{await page.evaluate(value=>window.__fixtureVisible(value),value);await page.clock.runFor(100);};
   const mode=async(value)=>page.evaluate(value=>window.__fixtureTelemetryMode=value,value);

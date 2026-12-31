@@ -319,25 +319,30 @@ async function handleNetworkIngestRouters(request:Request,env:Env,session:StaffS
 
 }
 
-async function handleNetworkIngestStatus(request:Request,env:Env,session:StaffSession):Promise<Response>{
+async function handleNetworkIngestStatus(request:Request,env:Env,session:StaffSession,dashboardRights?:import("../app/lib/dashboard-network-telemetry.server").DashboardNetworkRights):Promise<Response>{
   if(request.method!=="GET")return Response.json({success:false,error:"Method not allowed."},{status:405});
   const url=new URL(request.url),pingOnly=url.searchParams.get("view")==="ping",selected=url.searchParams.get("router_id");
   if(selected!==null&&!/^[1-9][0-9]*$/.test(selected))return Response.json({success:false,error:"Invalid router selection."},{status:400});
   const selectedId=selected===null?null:Number(selected);
   if(selectedId!==null&&!Number.isSafeInteger(selectedId))return Response.json({success:false,error:"Invalid router selection."},{status:400});
-  const tenant=await tenantForWorkspace(env);
+  const dashboardOnly=url.searchParams.get("view")==="dashboard";
+  if(dashboardOnly&&!dashboardRights)return forbidden();
+  const summary=dashboardOnly?await import("../app/lib/dashboard-network-telemetry.server"):null;
+  const tenant=summary?await summary.dashboardTenant(env):await tenantForWorkspace(env);
+  const categories=summary&&dashboardRights?await summary.dashboardCategories(env,session,tenant,dashboardRights):null;
+  if(summary&&!categories)return forbidden();
   const access=await hardwareAccess(env.DB,session),admin=access.head;
-  const canMikrotik=admin||hasPermission(session,"network.mikrotik.view");
-  const canOlt=admin||hasPermission(session,"network.olt.view");
-  const canSwitch=admin||hasPermission(session,"network.switch.view");
-  const erpRows=canMikrotik?await env.DB.prepare("SELECT id,name,host,port,routeros_version,board_name,last_test_status,branch_id,pop_id FROM erp_mikrotik_routers r WHERE is_active=1 AND NOT EXISTS(SELECT 1 FROM mikrotik_managed_routers m WHERE m.router_id=r.id AND m.tenant_id<>?) ORDER BY name").bind(tenant).all<any>():{results:[] as any[]};
+  const canMikrotik=(admin||hasPermission(session,"network.mikrotik.view"))&&(!summary||categories?.mikrotik);
+  const canOlt=(admin||hasPermission(session,"network.olt.view"))&&(!summary||categories?.olt);
+  const canSwitch=(admin||hasPermission(session,"network.switch.view"))&&(!summary||categories?.switchView);
+  const erpRows=canMikrotik?await env.DB.prepare("SELECT "+(summary?"id,branch_id,pop_id":"id,name,host,port,routeros_version,board_name,last_test_status,branch_id,pop_id")+" FROM erp_mikrotik_routers r WHERE is_active=1 AND NOT EXISTS(SELECT 1 FROM mikrotik_managed_routers m WHERE m.router_id=r.id AND m.tenant_id<>?) ORDER BY name").bind(tenant).all<any>():{results:[] as any[]};
   const visibleErp:any[]=[];
   for(const row of erpRows.results||[]){
     if(hardwareAllowed(access,"mikrotik.view",row.branch_id,row.pop_id))visibleErp.push(row);
   }
   const visibleErpIds=new Set(visibleErp.map(r=>Number(r.id)));
   if(selectedId!==null&&!visibleErpIds.has(selectedId))return Response.json({success:false,error:"Router outside your permissions."},{status:403});
-  const ingestRows=canMikrotik?await env.DB.prepare("SELECT r.id,r.name,r.is_active,r.mikrotik_router_id,COALESCE(c.last_seen_at,r.last_seen_at) AS last_seen_at, COALESCE((SELECT value FROM settings WHERE key='network.mikrotik.collection.inventory.'||r.mikrotik_router_id),(SELECT value FROM settings WHERE key='network.mikrotik.collection.telemetry.'||r.id)) AS collection_settings FROM network_ingest_routers r LEFT JOIN network_ingest_credentials c ON c.router_id=r.id ORDER BY r.name").all<any>():{results:[] as any[]};
+  const ingestRows=canMikrotik?await env.DB.prepare("SELECT r.id,r.name,r.is_active,r.mikrotik_router_id,COALESCE(c.last_seen_at,r.last_seen_at) AS last_seen_at, " +(summary?summary.dashboardCollectionSql:"COALESCE((SELECT value FROM settings WHERE key='network.mikrotik.collection.inventory.'||r.mikrotik_router_id),(SELECT value FROM settings WHERE key='network.mikrotik.collection.telemetry.'||r.id))")+" AS collection_settings FROM network_ingest_routers r LEFT JOIN network_ingest_credentials c ON c.router_id=r.id ORDER BY r.name").all<any>():{results:[] as any[]};
   const visibleRouters=(ingestRows.results||[]).filter((r:any)=>(r.mikrotik_router_id==null?admin:visibleErpIds.has(Number(r.mikrotik_router_id)))&&(selectedId===null||Number(r.mikrotik_router_id)===selectedId));
   const visibleRouterIds=visibleRouters.map((r:any)=>Number(r.id));
   const policies=new Map<number, ReturnType<typeof parseCollection>>(visibleRouters.filter(r=>r.is_active===1&&(r.mikrotik_router_id==null||visibleErpIds.has(Number(r.mikrotik_router_id)))).map(r=>[Number(r.id),parseCollection(r.collection_settings)]));
@@ -369,6 +374,11 @@ async function handleNetworkIngestStatus(request:Request,env:Env,session:StaffSe
     ) SELECT p.*,r.name AS router_name,r.mikrotik_router_id FROM source p JOIN network_ingest_routers r ON r.id=p.router_id
       ORDER BY r.name,p.target_key LIMIT 500`).bind(...enabled,...enabled).all<any>():{results:[]};
     return Response.json({success:true,routers:visibleRouters.map(({collection_settings,...router})=>router),erpRouters:visibleErp.map(({id,name})=>({id,name})),pingSamples:pingRows.results||[],selectedRouterId:selectedId},{headers:{"Cache-Control":"no-store"}});
+  }
+  if(summary){
+    const rows=canOlt?await env.DB.prepare("SELECT d.id,d.name,d.type,d.device_type,d.status,d.branch_id,d.pop_id FROM network_devices d LEFT JOIN network_workspace_devices w ON w.device_id=d.id WHERE (w.tenant_id IS NULL OR w.tenant_id=?) AND lower(coalesce(nullif(d.device_type,''),d.type))='olt' ORDER BY d.type,d.name").bind(tenant).all<any>():{results:[]};
+    const devices=rows.results.filter(d=>hardwareAllowed(access,"olt.view",d.branch_id,d.pop_id));
+    return Response.json(await summary.readDashboardNetworkProjection(env,visibleRouters,devices,policies),{headers:{"Cache-Control":"private, no-store"}});
   }
   const deviceRows=await env.DB.prepare("SELECT id,name,type,device_type,ip_address,status,branch_id,pop_id FROM network_devices ORDER BY type,name").all<any>();
   const visibleDevices:any[]=[];
@@ -2100,6 +2110,7 @@ export default {
         const access=await hardwareAccess(env.DB,session);
         if(!hardwareRights.some(right=>hardwareAllowed(access,right)))return securityHeaders(Response.json({error:"Hardware permission denied"},{status:403}));
       }
+      if(path==="/api/network-ingest/status"&&url.searchParams.get("view")==="dashboard")return securityHeaders(await handleNetworkIngestStatus(request,env,session,rights));
     }
 
     if (path === "/api/network-ingest/routers") { const staffSession=await getStaffSession(env as AuthEnv,request); if(!staffSession)return securityHeaders(Response.json({success:false,error:"Authentication required."},{status:401})); if(!hasPermission(staffSession,"network.mikrotik.manage"))return securityHeaders(Response.json({success:false,error:"MikroTik management permission required."},{status:403})); return securityHeaders(await handleNetworkIngestRouters(request,env,staffSession)); }

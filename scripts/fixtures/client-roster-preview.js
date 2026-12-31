@@ -293,6 +293,7 @@ window.fetch=async(url,options={})=>{
   return Response.json({success:false},{status:409});
  }
  if(page==="dashboard"&&method==="GET"&&u.pathname==="/api/network-ingest/status"){
+  if(u.searchParams.get("view")!=="dashboard")throw Error("Dashboard must request the bounded network projection");
   // Synthetic fault/slow transport only; never reaches the network.
   if(window.__fixtureTelemetryMode==="slow"){
    await new Promise((resolve,reject)=>{
