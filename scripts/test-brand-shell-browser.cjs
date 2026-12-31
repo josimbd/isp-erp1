@@ -713,8 +713,9 @@ const brandRun=(async()=>{
    }
    if(["customers","billing","monitoring"].includes(view)){
     const headerActions=page.locator(".billing-reference-actions").first();
-    const quick=page.locator(".billing-reference-quickbar").first();
-    const pills=quick.locator(".billing-reference-pills>a");
+    const quickSelector=view==="monitoring"?"[data-staff-kpis].ocm-stats.billing-reference-kpis":".billing-reference-quickbar";
+    const quick=page.locator(quickSelector).first();
+    const pills=quick.locator(view==="monitoring"?"a.ocm-stat[data-status]":".billing-reference-pills>a");
     const search=page.locator("[data-staff-filters] :is(.erp-search-bar,.ocm-search-field)").first();
     assert.equal(await headerActions.isVisible(),true,view+" uses canonical Billing header actions at "+width);
     const compactBilling=view==="billing"&&width===360;
@@ -730,9 +731,14 @@ const brandRun=(async()=>{
      assert.equal(await mobileFilter.getAttribute("aria-expanded"),"true","Billing mobile filters open");
     }
     assert.equal(await quick.isVisible(),true,view+" uses canonical Billing quick bar at "+width);
-    assert.ok(await pills.count()>=3,view+" has its authorized quick-filter choices");
+    if(view==="monitoring"){
+     assert.equal(await page.locator(".billing-reference-quickbar,.ocm-tabs").count(),0,"Monitoring removes duplicate status navigation");
+     const statusLinks=await pills.evaluateAll(nodes=>nodes.map(a=>({status:a.dataset.status,query:new URL(a.href).searchParams.get("status")||"all",active:a.getAttribute("aria-current")})));
+     assert.deepEqual(statusLinks.map(x=>[x.status,x.query]),[["all","all"],["online","online"],["offline","offline"],["unknown","unknown"]]);
+     assert.equal(statusLinks.filter(x=>x.active==="page").length,1,"Monitoring retains the current selection");
+    }else assert.ok(await pills.count()>=3,view+" has its authorized quick-filter choices");
     assert.equal(await search.isVisible(),true,view+" retains searchable filters");
-    const placement=await page.evaluate(()=>{const q=document.querySelector(".billing-reference-quickbar"),s=document.querySelector("[data-staff-filters] :is(.erp-search-bar,.ocm-search-field)");if(!q||!s)return null;const a=q.getBoundingClientRect(),b=s.getBoundingClientRect();return {quickTop:a.top,searchTop:b.top,quickWidth:a.width,searchWidth:b.width,overflow:document.documentElement.scrollWidth-innerWidth}});
+    const placement=await page.evaluate(quickSelector=>{const q=document.querySelector(quickSelector),s=document.querySelector("[data-staff-filters] :is(.erp-search-bar,.ocm-search-field)");if(!q||!s)return null;const a=q.getBoundingClientRect(),b=s.getBoundingClientRect();return {quickTop:a.top,searchTop:b.top,quickWidth:a.width,searchWidth:b.width,overflow:document.documentElement.scrollWidth-innerWidth}},quickSelector);
     assert.ok(placement&&placement.quickTop<placement.searchTop+1&&placement.quickWidth>60&&placement.searchWidth>60&&placement.overflow<=1,"Billing filter order and geometry "+view+" "+width+" "+JSON.stringify(placement));
     if(compactBilling){
      assert.equal(await page.locator(".bl-filter-tools .list-columns>summary").isVisible(),true,"Opened Billing filters expose column settings");

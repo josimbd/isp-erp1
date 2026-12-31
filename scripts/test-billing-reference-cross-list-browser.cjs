@@ -314,7 +314,8 @@ async function checkRestoredClientColumns(browser,origin){
       // The accepted Billing phone view collapses status pills by default.
       // Exercise the REAL Filter control; never force hidden CSS visible or
       // treat the presence of a hidden nav as a passing interaction.
-      const quick=page.locator(root+" .billing-reference-quickbar").first();
+      const quickSelector=view==="monitoring"?"[data-staff-kpis].ocm-stats.billing-reference-kpis":".billing-reference-quickbar";
+      const quick=page.locator(root+" "+quickSelector).first();
       await quick.waitFor({state:"attached"});
       if(!(await quick.isVisible())){
        const toggle=page.locator(root+" .ref-mobile-filter, "+root+" .ref-client-filter").first();
@@ -324,26 +325,42 @@ async function checkRestoredClientColumns(browser,origin){
        assert.equal(await toggle.getAttribute("aria-expanded"),"true",view+" clicking Filter expands the real panel");
       }
       await quick.waitFor({state:"visible",timeout:5000});
+      if(view==="monitoring"){
+       assert.equal(await page.locator(root+" .billing-reference-quickbar, "+root+" .ocm-tabs").count(),0,"Monitoring removes duplicate quick navigation");
+       const statusLinks=await quick.locator("a.ocm-stat[data-status]").evaluateAll(nodes=>nodes.map(a=>({status:a.dataset.status,query:new URL(a.href).searchParams.get("status")||"all",active:a.getAttribute("aria-current")})));
+       assert.deepEqual(statusLinks.map(x=>[x.status,x.query]),[["all","all"],["online","online"],["offline","offline"],["unknown","unknown"]]);
+       assert.equal(statusLinks.filter(x=>x.active==="page").length,1,"Monitoring retains current status selection");
+      }
       // Prove a single canonical design token reaches the actual four routes.
       // Preserve the accepted layout: restore the test value before geometry QA.
       const workspaceKey=view==="customers"?"clients":view;
       const sharedRoot=page.locator('[data-billing-reference-workspace="'+workspaceKey+'"][data-billing-reference-master="billing"]');
       assert.equal(await sharedRoot.count(),1,view+" must use the shared Billing-reference workspace root");
       assert.equal(await sharedRoot.getAttribute("data-billing-reference-status"),view==="left"?"left":"all",view+" base view stays in the same design contract");
-      const tokenProof=await sharedRoot.evaluate(el=>{
-       const pill=el.querySelector(".billing-reference-pills>a");
-       if(!pill)throw Error("Missing actual canonical quick-filter control");
-       const token="--billing-reference-pill-radius";
-       const before=getComputedStyle(pill).borderTopLeftRadius,previous=el.style.getPropertyValue(token),priority=el.style.getPropertyPriority(token);
+      const tokenProof=await sharedRoot.evaluate((el,view)=>{
+       // Monitoring now uses accessible KPI status anchors rather than duplicate pills.
+       // Its real default filter panel uses the shared branded workspace surface
+       // (13px radius overrides older Billing-reference panel radius tokens).
+       const pill=el.querySelector(view==="monitoring"?"[data-staff-filters]":".billing-reference-pills>a");
+       if(!pill)throw Error("Missing actual canonical quick-filter control or panel");
+       const token=view==="monitoring"?"--ws-card":"--billing-reference-pill-radius";
+       const read=()=>view==="monitoring"?getComputedStyle(pill).backgroundColor:getComputedStyle(pill).borderTopLeftRadius;
+       const before=read(),radius=getComputedStyle(pill).borderTopLeftRadius,previous=el.style.getPropertyValue(token),priority=el.style.getPropertyPriority(token);
        try{
-        el.style.setProperty(token,"23px");
-        return {before,after:getComputedStyle(pill).borderTopLeftRadius};
+        el.style.setProperty(token,view==="monitoring"?"rgb(23, 45, 67)":"23px");
+        return {before,radius,after:read()};
        }finally{
         if(previous)el.style.setProperty(token,previous,priority);else el.style.removeProperty(token);
        }
-      });
-      assert.equal(tokenProof.before,width<=800?"8px":"20px",view+" preserves Billing's canonical responsive quick-pill radius at "+width+" "+theme);
-      assert.equal(tokenProof.after,"23px",view+" must automatically inherit a shared Billing-reference design token change");
+      },view);
+      if(view==="monitoring"){
+       assert.equal(tokenProof.before,theme==="dark"?"rgb(21, 28, 53)":"rgb(255, 255, 255)","Monitoring retains the actual shared theme surface");
+       assert.equal(tokenProof.radius,"13px","Monitoring default shared filter panel radius");
+       assert.equal(tokenProof.after,"rgb(23, 45, 67)","Monitoring must automatically inherit the shared workspace surface token");
+      }else{
+       assert.equal(tokenProof.before,width<=800?"8px":"20px",view+" preserves Billing's canonical responsive quick-pill radius at "+width+" "+theme);
+       assert.equal(tokenProof.after,"23px",view+" must automatically inherit a shared Billing-reference design token change");
+      }
       // This is a real desktop-grid bootstrap check, not a source-only
       // selector check. The legacy tablet CSS hid Monitoring's header
       // before its width-based personalization could initialize at 1024px.
@@ -381,7 +398,7 @@ async function checkRestoredClientColumns(browser,origin){
       }
       const result=await page.evaluate(view=>{
        const root=view==="left"?document.querySelector("[data-billing-reference-list=left]"):document.querySelector("[data-staff-list-root]");
-       const quick=root.querySelector(".billing-reference-quickbar");
+       const quick=root.querySelector(view==="monitoring"?"[data-staff-kpis].ocm-stats.billing-reference-kpis":".billing-reference-quickbar");
        const actions=root.querySelector(".billing-reference-actions");
        const filter=root.querySelector(".billing-reference-filterbar");
        const result=root.querySelector(view==="left"?"[data-left-list-results]":"[data-staff-results]");

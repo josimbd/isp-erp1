@@ -84,5 +84,31 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||"playwright"),{buildPrev
     console.log("PASS native monitoring + independent navigation/disclosure",width,theme,language,readOnly?"read-only":"authorized");
    }finally{await page.close();}
   }
+  const offPage=await browser.newPage({viewport:{width:390,height:900}});
+  try{
+   const errors=[],external=[];offPage.on('pageerror',e=>errors.push(e.message));
+   await offPage.route('**/*',route=>{const url=new URL(route.request().url());if(url.origin===origin)return route.continue();if(url.hostname==='fonts.googleapis.com'&&route.request().resourceType()==='stylesheet')return route.fulfill({contentType:'text/css',body:''});external.push(url.origin);return route.abort();});
+   const fixture=origin+'/?page=monitoring&menu=published&scenario=connection-status&monitoring-navigation=1&theme=dark&language=en&permissions=read-only';
+   await offPage.goto(fixture);
+   await offPage.locator('nav[data-staff-kpis] a.ocm-stat').first().waitFor();
+   await offPage.evaluate(()=>{
+    const key=Array.from({length:localStorage.length},(_,i)=>localStorage.key(i)).find(k=>k?.startsWith('jupiter.staff-cards.v1.')&&k.endsWith('.monitoring'));
+    const ids=['all','online','offline','unknown'].map(s=>'client-monitoring-status-'+s);
+    // Fixture owner is supplied by the native route data; save through the actual persisted key.
+    const owner='fixture:admin';
+    localStorage.setItem(key||'jupiter.staff-cards.v1.'+location.host+'.'+encodeURIComponent(owner)+'.monitoring',JSON.stringify(Object.fromEntries(ids.map(id=>[id,{off:true}]))));
+   });
+   await offPage.reload();
+   const main=offPage.locator('.ocm-page'),form=main.locator('.ocm-filter-form');
+   await main.locator('#monitoring-list-table').waitFor();
+   assert.equal(await main.locator('nav[data-staff-kpis] a.ocm-stat').count(),0,'All four personalized OFF cards are absent from DOM');
+   assert.equal(await main.locator('.ocm-tabs, .billing-reference-quickbar').count(),0);
+   await form.locator('.ocm-advanced>summary').click();
+   const select=form.locator('select[name="status"]');await select.waitFor();
+   for(const status of ['', 'online','offline','unknown']){await select.selectOption(status);assert.equal(await form.evaluate(el=>new FormData(el).get('status')),status);}
+   assert.equal(await main.locator('[role="switch"]').count(),0);
+   assert.deepEqual(errors,[]);assert.deepEqual(external,[]);
+   console.log('PASS native saved OFF cards + advanced filter fallback / read-only');
+  }finally{await offPage.close();}
  }finally{if(browser)await browser.close();if(server)await new Promise(resolve=>server.close(resolve));fs.rmSync(dir,{recursive:true,force:true});}
 })().catch(error=>{console.error(error);process.exitCode=1;});

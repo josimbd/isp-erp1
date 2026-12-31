@@ -202,6 +202,14 @@ for(const [staff,expected] of [[100,[3,1]],[101,[4,3,1]],[200,[2]],[900,[]]]){
     assert.ok(!JSON.stringify(data).includes('Foreign'),'No foreign filter metadata');
   }
 }
+principal=actor(100);
+const scopedBase=await call();
+for(const status of ['online','offline','unknown']){
+ const filtered=await call('?status='+status);
+ assert.equal(filtered.stats.total,scopedBase.stats.total);
+ assert.equal(filtered.matching,scopedBase.stats[status]);
+ assert.ok(filtered.clients.every(row=>[1,3].includes(row.id)&&row.live_status===status),'Actual scoped status filtering cannot expose foreign clients');
+}
 // Ordinary Monitoring must exclude both lifecycle and billing Left records,
 // including a still-live session, without altering historical accounting.
 const beforeLeftInvoices=plain(sqlite.prepare('SELECT * FROM invoices ORDER BY id').all());
@@ -536,7 +544,28 @@ assert.match(pageHtml,/@media\(max-width:600px\)[\s\S]*?\.ocm-stats\{grid-templa
 assert.match(pageHtml,/<details class="ocm-advanced">/,'Advanced filters initially collapsed');
 assert.match(pageHtml,/<details class="ocm-source"[^>]*><summary>/,'Technical data notes initially collapsed');
 assert.ok(pageHtml.indexOf('name="q"')<pageHtml.indexOf('class="ocm-advanced"'),'Search comes before advanced filters');
-assert.ok(pageHtml.indexOf('name="status"')<pageHtml.indexOf('class="ocm-advanced"'),'Status stays in the primary filter row');
+function assertStatusControls(html,data,compact=false){
+ const cards=Array.from(html.matchAll(/<a\b[^>]*class="ocm-stat roster-kpi"[^>]*>[\s\S]*?<\/a>/g),match=>match[0]);
+ assert.equal(cards.length,4,'Exactly four primary status links');
+ const choices=[['all','',data.stats.total],['online','online',data.stats.online],['offline','offline',data.stats.offline],['unknown','unknown',data.stats.unknown]];
+ for(let i=0;i<choices.length;i++){
+  const [name,status,count]=choices[i],card=cards[i];
+  assert.ok(card.includes('data-status="'+name+'"')&&card.includes('<strong>'+Number(count).toLocaleString('en-BD')+'</strong>'));
+  const href=new URL(card.match(/href="([^"]+)"/)[1].replaceAll('&amp;','&'),'https://fixture.invalid');
+  assert.equal(href.pathname,'/network/online-clients');assert.equal(href.searchParams.get('status')||'',status);
+  assert.equal(href.searchParams.get('page'),'1');
+  for(const [key,value] of Object.entries(data.f))if(key!=='status'&&value)assert.equal(href.searchParams.get(key),String(value));
+  assert.equal(card.includes('aria-current="page"'),data.f.status===status);
+ }
+ assert.doesNotMatch(html,/<nav[^>]*class="[^"]*ocm-tabs/,'No duplicate quick status navigation');
+ const statusSelects=Array.from(html.matchAll(/<select\b[^>]*name="status"[^>]*>[\s\S]*?<\/select>/g),m=>m[0]);
+ assert.equal(statusSelects.length,1,'One native status selection fallback');
+ for(const [,value] of choices)assert.ok(statusSelects[0].includes('value="'+value+'"'));
+ assert.ok(new RegExp('<option[^>]*value="'+data.f.status+'"[^>]*selected=""').test(statusSelects[0]),'Selected status retained');
+ const statusPosition=html.indexOf('name="status"'),advanced=html.indexOf('class="ocm-advanced"');
+ assert.equal(statusPosition<advanced,compact,'Network compact retains primary control; standard view has advanced fallback');
+}
+assertStatusControls(pageHtml,previewData);
 assert.ok(!pageHtml.includes('min-width:1450px'),'Old oversized roster table removed');
 assert.ok(!pageHtml.includes('portal.jupiterbd.net'),'No unrelated implementation details in the workflow');
 
@@ -544,6 +573,7 @@ assert.ok(!pageHtml.includes('portal.jupiterbd.net'),'No unrelated implementatio
 // when selecting a status tile or moving to another results page.
 routeData={...previewData,f:{...previewData.f,q:'shared',server:'North server',zone:'1',status:'online'}};
 const filtered=renderPage();
+assertStatusControls(filtered,routeData);
 assert.ok(filtered.includes('<details class="ocm-advanced">'),'Applied filters remain compact until the user opens their settings');
 assert.ok(filtered.indexOf('name="server"')<filtered.indexOf('class="ocm-advanced"')&&filtered.indexOf('name="zone"')<filtered.indexOf('class="ocm-advanced"'),'Server and zone move to the primary toolbar');
 assert.ok(filtered.includes('class="ocm-active-filters"'));
@@ -556,6 +586,7 @@ for(const key of ['q','status','server','zone','protocol','sub_zone','box','conn
 // permission is absent, including data passed by a stale browser loader cache.
 routeData={...previewData,canViewAllocatedIp:false,canOlt:false,canAccounting:false,canInternet:false,canNetworkDetails:false,canViewBillingStatus:false,canPay:false,canViewPayments:false,canEditPayment:false};
 const restricted=renderPage();
+assertStatusControls(restricted,routeData);
 assert.ok(!restricted.includes('192.0.2.99'));
 assert.ok(!restricted.includes('data-erp-style="item:client-saved-ip"'));
 assert.ok(!restricted.includes('North OLT')&&!restricted.includes('name="olt"'));
@@ -696,6 +727,7 @@ assert.ok(!compact.clients.some(c=>c.id===2),'Compact page cannot add an out-of-
 assert.equal(queries.filter(q=>q.sql.includes('SELECT m.customer_id,d.name AS olt_name')).length,1,'One bounded optical read per page batch');
 routeData=compact;
 const compactHtml=renderPage();
+assertStatusControls(compactHtml,compact,true);
 assert.match(compactHtml,/data-erp-style="item:client-monitoring-summary"/,"Compact view retains scoped monitoring totals");
 assert.match(compactHtml,/Client, Port &amp; ONU Control Panel/);
 assert.match(compactHtml,/-18\.4 dBm/);
