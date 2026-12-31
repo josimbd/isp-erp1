@@ -10,7 +10,7 @@ import type {SafetyBackupReview} from "../lib/platform-backup-review.server";
 import type {TrackerSetting} from "../lib/system-hub-tracker.server";
 import type {HubProjection,HubSection} from "../lib/system-hub-projections.server";
 type Status={ready:boolean;pinConfigured:boolean;unlocked:boolean;passkeyReady:boolean;expiresAt?:number|null};
-type HubData={status:Status;section:HubSection;projection:HubProjection|null;moduleHealthAvailable?:boolean;releaseTracker?:TrackerSetting|Pick<TrackerSetting,"enabled">|null};
+type HubData={status:Status;section:HubSection;projection:HubProjection|null;moduleHealthAvailable?:boolean;releaseTracker?:(Partial<TrackerSetting>&{enabled:boolean})|null};
 type AuditRow=Record<string,string|number|null>;
 type Answer={ok?:boolean;challenge?:string;rpId?:string;credentialId?:string;audit?:AuditRow[];status?:Status};
 const sections:readonly HubSection[]=["overview","vault","sessions","audit","backup","storage","collector","constitution","security-monitor","module-health"];
@@ -154,7 +154,7 @@ export function SystemHubWorkspace({data}:{data:HubData}){
  const tracker=root?.platformOwner===true&&unlocked?data.releaseTracker:null;
  async function saveTracker(event:FormEvent<HTMLFormElement>){
   event.preventDefault();
-  if(!tracker||!("revision" in tracker)||!beginBusy())return;
+  if(!tracker||tracker.revision===undefined||!beginBusy())return;
   const form=event.currentTarget,values=new FormData(form),current=generation.current;
   try{
    const response=await post({op:"release-tracker",url:String(values.get("url")??"").trim(),enabled:values.has("enabled"),revision:tracker.revision,pin:values.get("pin")});
@@ -214,7 +214,7 @@ export function SystemHubWorkspace({data}:{data:HubData}){
       {!!data.projection.links?.length&&<div className="hub-native"><p>{t("Native modules use their own access controls.")}</p>{data.projection.links.filter(link=>root?.platformOwner===true&&!root.hiddenMenuPaths?.includes(link.to)).map(link=><Link key={link.to} to={link.to}>{t(link.label)}</Link>)}</div>}
       {data.section==="module-health"&&root?.platformOwner===true&&data.moduleHealthAvailable===true&&data.projection.moduleHealth&&<ModuleHealth data={data.projection.moduleHealth} bn={language==="bn"} busy={revalidator.state!=="idle"} onRefresh={()=>void revalidator.revalidate()}/>}
       {data.section==="backup"&&root?.platformOwner===true&&data.projection.safetyBackup&&<SafetyBackupPanel data={data.projection.safetyBackup} t={t}/>}
-      {data.section==="overview"&&tracker&&"revision" in tracker&&<details className="hub-metric" data-menu-key="system-hub.release-tracker.settings">
+      {data.section==="overview"&&tracker&&tracker.revision!==undefined&&typeof tracker.url==="string"&&<details className="hub-metric" data-menu-key="system-hub.release-tracker.settings">
        <summary>{t("Release Tracker settings")}</summary>
        <form className="hub-form" onSubmit={saveTracker} key={tracker.revision??"new"}>
         <label>{t("Tracker URL (HTTPS)")}<input type="url" name="url" autoComplete="off" maxLength={2048} required defaultValue={tracker.url}/></label>
