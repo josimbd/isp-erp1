@@ -12,13 +12,19 @@ export function useCopy(){
   when:(utc:string)=>new Date(utc.replace(" ","T")+"Z").toLocaleString("sv-SE",{timeZone:"Asia/Dhaka"}).slice(0,16),
   money:(minor:number)=>(minor<0?"−":"")+"৳"+(Math.abs(minor)/100).toLocaleString(locale,{minimumFractionDigits:2,maximumFractionDigits:2})};
 }
-const answersBn:Record<string,string>={
+export const answersBn:Record<string,string>={
  "The wallet balance and credit limit do not cover this amount.":"ওয়ালেটের ব্যালেন্স ও ক্রেডিট লিমিটে এই টাকা কুলায় না।",
+ "The amount is below the minimum recharge of this POP.":"টাকার পরিমাণ এই POP-এর সর্বনিম্ন রিচার্জের চেয়ে কম।",
  "This POP wallet is off.":"এই POP-এর ওয়ালেট বন্ধ আছে।",
  "The client changed. Reload and try again.":"গ্রাহকের তথ্য বদলেছে। পেজ রিলোড করে আবার চেষ্টা করুন।",
  "The SMS balance is too low.":"SMS ব্যালেন্স কম।",
  "This reference is already used.":"এই রেফারেন্স আগে ব্যবহার হয়েছে।",
  "Setup is pending. Apply the Branch & POPs database update first.":"সেটআপ বাকি আছে। আগে Branch & POPs ডাটাবেস আপডেট প্রয়োগ করুন।",
+ "Enter a valid email address.":"সঠিক ইমেইল দিন।","Enter an email address for the login.":"লগইনের জন্য ইমেইল দিন।",
+ "The username must start with a letter and have 4 to 32 letters, numbers, dots, dashes or underscores.":"ইউজারনেম ইংরেজি অক্ষর দিয়ে শুরু হবে এবং ৪ থেকে ৩২ অক্ষর, সংখ্যা, ডট, ড্যাশ বা আন্ডারস্কোরে হবে।",
+ "The password must have at least 10 characters.":"পাসওয়ার্ড কমপক্ষে ১০ অক্ষরের হতে হবে।","The two passwords do not match.":"দুটি পাসওয়ার্ড মেলেনি।",
+ "Select a role for the login.":"লগইনের জন্য রোল বাছাই করুন।","This email or username is already used.":"এই ইমেইল বা ইউজারনেম আগে ব্যবহার হয়েছে।",
+ "Only the ISP Super Admin can set a credit limit.":"শুধু ISP Super Admin ক্রেডিট লিমিট দিতে পারবেন।","Select plan rates that are saved.":"সেভ করা প্ল্যানের রেট বাছাই করুন।",
  "Permission required":"অনুমতি নেই","Enter a valid amount.":"সঠিক টাকার পরিমাণ দিন।","Enter a valid number.":"সঠিক সংখ্যা দিন।",
  "Enter a reason.":"কারণ লিখুন।","Select a POP.":"একটি POP বাছাই করুন।","Saved.":"সেভ হয়েছে।",
  "Client not found.":"গ্রাহক পাওয়া যায়নি।","Client transferred.":"গ্রাহক স্থানান্তর হয়েছে।",

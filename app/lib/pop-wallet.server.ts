@@ -1,5 +1,6 @@
 import {installationTenant} from "./installation-identity.server";
 import {audit,defaultWallet,inScope,minor,optional,PAGE_SIZE,reference,suitePops,type SuiteActor} from "./branch-suite.server";
+import {minimumRecharge} from "./pop-setup.server";
 import type {AuthEnv} from "./auth.server";
 
 export type WalletRow={id:number;scope:string;enabled:number;mode:string;rate_bps:number;credit_limit_minor:number;credit_expires_ms:number|null;revision:number;balance:number};
@@ -32,6 +33,7 @@ export async function recharge(env:AuthEnv,s:SuiteActor,f:FormData){
  manager(s);
  const pop=await activePop(s,f.get("pop_id")),amount=minor(f.get("amount")),ref="operator:"+reference(f.get("reference"));
  if(!amount)throw new Response("Enter a valid amount.",{status:400});
+ if(amount<await minimumRecharge(s.db,pop.id))throw new Response("The amount is below the minimum recharge of this POP.",{status:400});
  if(pop.status!=="active")throw new Response("This POP is suspended. Activate it before a recharge.",{status:409});
  await s.db.batch(await defaultWallet(env,"pop:"+pop.id));
  const wallet=await popWallet(env,pop.id);

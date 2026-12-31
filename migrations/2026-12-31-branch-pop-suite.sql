@@ -112,3 +112,12 @@ BEGIN
 END;
 CREATE TRIGGER IF NOT EXISTS pop_sms_entries_no_update BEFORE UPDATE ON pop_sms_entries BEGIN SELECT RAISE(ABORT,'SMS ledger is fixed'); END;
 CREATE TRIGGER IF NOT EXISTS pop_sms_entries_no_delete BEFORE DELETE ON pop_sms_entries BEGIN SELECT RAISE(ABORT,'SMS ledger is fixed'); END;
+
+-- Extra details from the Add POP form. The POP itself stays in pops.
+CREATE TABLE IF NOT EXISTS pop_profiles (
+ pop_id INTEGER PRIMARY KEY REFERENCES pops(id),
+ email TEXT, other_phone TEXT, district TEXT, upazila TEXT,
+ minimum_recharge_minor INTEGER NOT NULL DEFAULT 0 CHECK(typeof(minimum_recharge_minor)='integer' AND minimum_recharge_minor BETWEEN 0 AND 99999999999),
+ updated_by INTEGER REFERENCES staff(id),
+ updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);

@@ -3,6 +3,7 @@ import {hardwareRights} from "../lib/hardware-permissions";
 import {CUSTOMER_DIRECTORY_ROUTER_MATCH_SQL} from "../lib/db";
 import { BranchWorkspace } from "../components/BranchWorkspace";
 import {readPopMode} from "../lib/pop-mode";
+import {newPopWrites,popListDetails,popProfiles,popSetupChoices,profileWrites} from "../lib/pop-setup.server";
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 import { useLoaderData } from "react-router";
 import { getStaffSession, hasPermission, isSameOrigin, type AuthEnv } from "../lib/auth.server";
@@ -49,7 +50,7 @@ export async function loader({context,request}:LoaderFunctionArgs){
  ]);
  const policies=headOffice?(await db.prepare("SELECT scope,grants_json FROM scope_hardware_permissions ORDER BY scope").all<{scope:string;grants_json:string}>()).results:[];
 
- const locations=!headOffice&&!writableBranches.length?[]:(await db.prepare("SELECT id,name,category,parent_id,status FROM config_options WHERE category IN ('zone','sub-zone','box') ORDER BY name").all<{id:number;name:string;category:string;parent_id:number|null;status:string}>()).results;
+ const locations=!headOffice&&!writableBranches.length?[]:(await db.prepare("SELECT id,name,category,parent_id,status FROM config_options WHERE category IN ('zone','sub-zone','box','district','upazila') ORDER BY name").all<{id:number;name:string;category:string;parent_id:number|null;status:string}>()).results;
  const canSeePopClients=headOffice||hasPermission(actor,"customers.view");
  const canSeeNetwork=headOffice||(canSeePopClients&&hasPermission(actor,"network.nms.view"));
  const canSeeFunding=(headOffice&&hasPermission(actor,"payments.settlement.settings"))||(!headOffice&&hasPermission(actor,"payments.branch_ledger.view"));
@@ -76,12 +77,14 @@ export async function loader({context,request}:LoaderFunctionArgs){
    popCounts=stats.results as PopCounts[];
   }catch{ /* optional aggregate unavailable; do not substitute zero */ }
  }
- const links=await parentLinks(db),above=new Map(links?.map(link=>[link.pop_id,link.parent_pop_id])),names=new Map(pops.results.map(row=>[row.id,row.name]));
+ const [links,profiles,setup,list]=await Promise.all([parentLinks(db),popProfiles(db),headOffice&&manages?popSetupChoices(db,actor):null,
+  popListDetails(db,actor,{headOffice,clients:canSeePopClients,network:canSeeNetwork})]);
+ const details=new Map(profiles?.map(({pop_id,...profile})=>[pop_id,profile])),above=new Map(links?.map(link=>[link.pop_id,link.parent_pop_id])),names=new Map(pops.results.map(row=>[row.id,row.name]));
  const popRows=await Promise.all(pops.results.map(async row=>({
-  ...row,parent_pop_id:above.get(Number(row.id))??null,parent_name:names.get(above.get(Number(row.id)))??null,
+  ...row,...details.get(Number(row.id)),parent_pop_id:above.get(Number(row.id))??null,parent_name:names.get(above.get(Number(row.id)))??null,
   ...(headOffice?{edit_revision:await popEditRevision(row)}:{})
  })));
- return {policies,branches:branches.results,pops:popRows,staff:staff.results,scopes:scopes.results,headOffice,writableBranches,locations,popCounts,canSeePopClients,canSeeNetwork,canSeeFunding,parentsReady:links!==null};
+ return {policies,branches:branches.results,pops:popRows,staff:staff.results,scopes:scopes.results,headOffice,writableBranches,locations,popCounts,canSeePopClients,canSeeNetwork,canSeeFunding,parentsReady:links!==null,profilesReady:profiles!==null,setup,list};
 
 }
 // Every new POP starts prepaid with no credit. Billing-only installations have no wallet tables.
@@ -155,6 +158,8 @@ export async function action({context,request}:ActionFunctionArgs){
     env.DB.prepare("INSERT INTO pops(pop_code,name,address,status,branch_id,pop_mode,contact_person,phone,zone_id,sub_zone_id,box_id) VALUES(?,?,?,?,?,?,?,?,?,?,?)").bind(code,name,address||null,status,branch,mode,contact||null,phone||null,zone,sub,box),
     env.DB.prepare("INSERT INTO erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,after_json) VALUES(?,'pop.create','branches','pop',CAST(last_insert_rowid() AS TEXT),?)").bind(actor.staffId,JSON.stringify({pop_code:code,name,status,branch_id:branch,pop_mode:mode,parent_pop_id:parentPop?.id??null,rights})),...matrix("pop",code,true),
     ...(parentPop?[env.DB.prepare("INSERT INTO pop_parents(pop_id,parent_pop_id,assigned_by) SELECT id,?,? FROM pops WHERE pop_code=?").bind(parentPop.id,actor.staffId,code)]:[]),
+    ...await profileWrites(env.DB,actor,f,code,headOffice),
+    ...await newPopWrites(env,actor,f,{code,name,branch},headOffice),
     ...await newPopWallet(env,code)
    ]);
    return Response.redirect(new URL("/branches?tab=pops",request.url),303);
@@ -190,7 +195,7 @@ export async function action({context,request}:ActionFunctionArgs){
       previous.name,previous.address,previous.contact_person,previous.phone,
       previous.pop_code,previous.branch_id,previous.pop_mode,previous.status,previous.updated_at),
     env.DB.prepare("INSERT INTO erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,after_json) SELECT ?,'pop.details.update','branches','pop',?,? WHERE changes()=1").bind(actor.staffId,String(id),JSON.stringify({name,zone_id:zone,sub_zone_id:sub,box_id:box,rights:f.has("hardware_matrix")?rights:undefined})),
-    ...matrix("pop",id,false)
+    ...matrix("pop",id,false),...await profileWrites(env.DB,actor,f,previous.pop_code,headOffice)
    ]);
    if(outcome[0]?.meta?.changes!==1)return conflict();
    return Response.redirect(new URL("/branches?tab=pops",request.url),303);

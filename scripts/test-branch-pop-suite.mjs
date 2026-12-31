@@ -21,7 +21,7 @@ const bundle=(await build({stdin:{resolveDir:process.cwd(),contents:`
 plugins:[{name:"synthetic-session",setup(b){
  b.onResolve({filter:/\/(auth|installation-identity)\.server$/},a=>({path:a.path.split("/").pop(),namespace:"synthetic"}));
  b.onLoad({filter:/.*/,namespace:"synthetic"},a=>({contents:a.path==="auth.server"?
-  `export const getStaffSession=async env=>env.actor;export const isSameOrigin=request=>request.headers.get("origin")===new URL(request.url).origin;
+  `export const getStaffSession=async env=>env.actor;export const hashPassword=async()=>({passwordHash:"hash",passwordSalt:"salt",iterations:1});export const isSameOrigin=request=>request.headers.get("origin")===new URL(request.url).origin;
    export const hasPermission=(actor,p)=>!!actor&&(actor.permissions.includes("*")||actor.permissions.includes(p));`:
   `export const installationTenant=async()=>"synthetic";`}));
 }}]})).outputFiles[0].text;
@@ -95,6 +95,40 @@ const refused=async(call,pattern)=>assert.match((await call).error,pattern);
  assert.deepEqual((await load("branches",nobody)).pops,[]);
 }
 const sub=sql.prepare("SELECT id FROM pops WHERE pop_code='SUBA'").get().id;
+
+// 1b. Contact details, credit, plan rates and login are saved with the POP.
+{
+ const base={intent:"pop-create",name:"Full POP",pop_mode:"mac_reseller",status:"active",parent:"",profile:"1",email:"Full@example.invalid",other_phone:"0199",district:"Dhaka",upazila:"Test",minimum_recharge:"50"};
+ const phrase=crypto.randomUUID(),tooShort=phrase.slice(0,5),login=value=>({password:value,confirm_password:value});
+ const signIn={create_login:"on",username:"fullpop",role_key:"viewer",...login(phrase)};
+ sql.exec("INSERT INTO package_tariff_rates(package_id,scope,buy_minor,sell_minor,monthly_minor) VALUES(1,'pop:2',31000,52000,52000)");
+ const staffBefore=count("staff"),popsBefore=count("pops");
+ for(const [fields,code] of [[login(tooShort),400],[{confirm_password:tooShort+phrase},400],[{role_key:"super_admin"},400],[{role_key:"admin"},400],[{email:""},400],[{username:"admin"},400],[{email:"north@example.invalid"},409]])
+  assert.equal((await post("branches",owner,{...base,...signIn,pop_code:"FULL",...fields})).status,code,JSON.stringify(fields));
+ assert.equal((await post("branches",admin,{...base,pop_code:"FULL",credit_limit:"500"})).status,403,"Only the Super Admin gives credit");
+ assert.equal((await post("branches",owner,{...base,pop_code:"FULL",tariff_from:"pop:999"})).status,400);
+ const manager={...north,permissions:[...all,"branches.manage"]};
+ for(const extra of [signIn,{credit_limit:"5"},{tariff_from:"pop:2"},{minimum_recharge:"5"}])assert.equal((await post("branches",manager,{...base,minimum_recharge:"",parent:"branch:10",pop_code:"FULL",...extra})).status,403,JSON.stringify(extra));
+ assert.deepEqual([count("staff"),count("pops")],[staffBefore,popsBefore],"A refused form saves nothing");
+ assert.equal((await post("branches",owner,{...base,...signIn,pop_code:"FULL",credit_limit:"500",tariff_from:"pop:2"})).status,303);
+ const id=sql.prepare("SELECT id FROM pops WHERE pop_code='FULL'").get().id,made=sql.prepare("SELECT s.id,s.role,c.login_id FROM staff s JOIN staff_auth a ON a.staff_id=s.id JOIN hrm_staff_account_controls c ON c.staff_id=s.id WHERE s.email='full@example.invalid'").get();
+ assert.equal(made.role,"staff");assert.equal(made.login_id,"fullpop");
+ assert.deepEqual(sql.prepare("SELECT branch_id,pop_id FROM enterprise_staff_scopes WHERE staff_id=?").all(made.id).map(x=>({...x})),[{branch_id:null,pop_id:id}],"The login sees only its POP");
+ assert.equal(sql.prepare("SELECT r.role_key FROM staff_role_assignments a JOIN roles r ON r.id=a.role_id WHERE a.staff_id=?").get(made.id).role_key,"viewer");
+ assert.deepEqual({...sql.prepare("SELECT mode,credit_limit_minor FROM reseller_wallets WHERE scope=?").get("pop:"+id)},{mode:"postpaid",credit_limit_minor:50000});
+ assert.equal(sql.prepare("SELECT buy_minor FROM package_tariff_rates WHERE scope=?").get("pop:"+id).buy_minor,31000);
+ assert.ok(!JSON.stringify(sql.prepare("SELECT after_json FROM erp_audit_logs").all()).includes(phrase),"No password in the audit log");
+ const seen=(await load("branches",owner)).pops.find(p=>p.id===id);
+ assert.deepEqual([seen.email,seen.district,seen.minimum_recharge_minor],["full@example.invalid","Dhaka",5000]);
+ assert.equal((await load("branches",north)).setup,null,"Setup choices stay with Head Office");
+ const edit={intent:"pop-update-details",pop_id:id,name:"Full POP",profile:"1",email:"new@example.invalid",minimum_recharge:"60",original_revision:seen.edit_revision};
+ assert.equal((await post("branches",owner,edit)).status,303);assert.equal((await post("branches",owner,{...edit,email:"stale@example.invalid"})).status,409);
+ assert.equal(sql.prepare("SELECT email FROM pop_profiles WHERE pop_id=?").get(id).email,"new@example.invalid","A stale edit changes nothing");
+ await refused(post("wallets",owner,{intent:"recharge",pop_id:id,amount:"59.99",reference:"MIN1"}),/minimum recharge/);
+ await ok(post("wallets",owner,{intent:"recharge",pop_id:id,amount:"60",reference:"MIN2"}),"Recharge saved.");
+ assert.equal((await post("branches",owner,{...base,...signIn,username:"branchpop",email:"branchpop@example.invalid",parent:"branch:20",pop_code:"FULLB"})).status,303);
+ assert.equal(sql.prepare("SELECT x.branch_id FROM enterprise_staff_scopes x JOIN staff s ON s.id=x.staff_id WHERE s.email='branchpop@example.invalid'").get().branch_id,20);
+}
 
 // 2. Wallets: prepaid by default, credit only from the Super Admin.
 await ok(post("wallets",owner,{intent:"recharge",pop_id:1,amount:"100",reference:"R1"}),"Recharge saved.");

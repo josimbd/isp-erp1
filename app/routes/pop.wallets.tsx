@@ -12,7 +12,7 @@ export async function loader({context,request}:LoaderFunctionArgs){
  const env=context.cloudflare.env as AuthEnv,s=await suiteActor(env,request,permission),{url,page,pop}=suiteFilter(request);
  const tab=tabs.find(x=>x===url.searchParams.get("tab"))??"pops";
  const [pops,wallets,history,cash]=await Promise.all([suitePops(s),walletRows(env,s),tab==="history"?rechargeRows(env,s,page,pop):[],tab==="cash"?branchCash(s):null]);
- return {tab,page,pops,wallets,history:history.slice(0,PAGE_SIZE),more:history.length>PAGE_SIZE,cash,staffId:s.actor.staffId,
+ return {tab,page,recharge:Number(url.searchParams.get("recharge"))||0,pops,wallets,history:history.slice(0,PAGE_SIZE),more:history.length>PAGE_SIZE,cash,staffId:s.actor.staffId,
   canManage:s.headOffice&&s.can("payments.settlement.settings"),superAdmin:s.superAdmin,canHandover:s.can("payments.transfer.request"),
   canReceive:s.headOffice&&s.can("payments.transfer.approve"),canRegister:s.headOffice&&s.can("branches.manage"),canCreateCash:s.headOffice&&s.can("payments.accounts.manage"),
   nextRef:crypto.randomUUID().slice(0,8).toUpperCase()};
@@ -32,7 +32,7 @@ export async function action({context,request}:ActionFunctionArgs){
 }
 type Data=Awaited<ReturnType<typeof loader>>;
 function Wallets({d,sub}:{d:Data;sub:boolean}){
- const {copy,money,number}=useCopy(),[open,setOpen]=useState<{pop:number;form:"recharge"|"terms"}|null>(null);
+ const {copy,money,number}=useCopy(),[open,setOpen]=useState<{pop:number;form:"recharge"|"terms"}|null>(d.canManage&&d.recharge?{pop:d.recharge,form:"recharge"}:null);
  const byPop=new Map(d.wallets?.map(w=>[w.scope,w])),pops=d.pops.filter(p=>Boolean(p.parent_pop_id)===sub);
  const total=pops.reduce((n,p)=>n+(byPop.get("pop:"+p.id)?.balance??0),0),due=pops.reduce((n,p)=>n+Math.min(0,byPop.get("pop:"+p.id)?.balance??0),0);
  const picked=open&&pops.find(p=>p.id===open.pop),wallet=picked&&byPop.get("pop:"+picked.id),limit=wallet?.mode==="postpaid"?wallet.credit_limit_minor:0;
