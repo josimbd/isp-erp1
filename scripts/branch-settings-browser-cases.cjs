@@ -3,7 +3,7 @@
 const assert=require("node:assert/strict"),fs=require("node:fs"),path=require("node:path");
 const {buildSync}=require("esbuild");
 const {chromium}=require("playwright");
-const css=["theme-tokens","jupiter-reference-ui","reference-workspaces","jupiter-brand","erp-responsive","settings-workspace","global-layout-margins","unified-search","workspace-theme"]
+const css=["theme-tokens","jupiter-reference-ui","reference-workspaces","jupiter-brand","branch-suite","erp-responsive","settings-workspace","global-layout-margins","unified-search","workspace-theme"]
  .map(name=>fs.readFileSync("app/styles/"+name+".css","utf8")).join("\n");
 const js=buildSync({stdin:{resolveDir:process.cwd(),loader:"tsx",contents:`
  import React from "react";import {createRoot} from "react-dom/client";
@@ -76,14 +76,16 @@ async function run(browser){
     return {text:s.color,background:b.backgroundImage,parent:b.color,opacity:s.opacity,display:s.display,overflows:h.scrollWidth>h.clientWidth+1};});
    const rgb=value=>value.match(/\d+/g).slice(0,3).map(Number);
    const luminance=channels=>channels.map(x=>{const n=x/255;return n<=.04045?n/12.92:((n+.055)/1.055)**2.4;}).reduce((sum,c,i)=>sum+c*[.2126,.7152,.0722][i],0);
-   const ink=luminance(rgb(contrast.text)),stops=[...contrast.background.matchAll(/rgb\([^)]*\)/g)].map(m=>luminance(rgb(m[0])));
+   const ink=luminance(rgb(contrast.text)),stops=[...contrast.background.matchAll(/rgb\([^)]*\)|color\(srgb ([^)]*)\)/g)].map(m=>luminance(m[1]?m[1].split(" ").slice(0,3).map(x=>x*255):rgb(m[0])));
    assert.ok(stops.length===3&&stops.every(bg=>(Math.max(ink,bg)+.05)/(Math.min(ink,bg)+.05)>=4.5),label+" readable inverse masthead ink "+JSON.stringify(contrast));
    if(theme==="light")assert.equal(contrast.text,contrast.parent,"The light heading must inherit the inverse masthead instead of page ink");
    assert.ok(contrast.background.includes("linear-gradient")&&contrast.opacity==="1"&&!contrast.overflows);
-   assert.equal(await title.textContent(),bn?"মূল আইএসপি → শাখা → পপ":"Main ISP → Branch → POP");
+   assert.equal(await title.textContent(),bn?"সব শাখা ও POP":"All Branches & POPs");
    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),label+" responsive overview");
    if(screenshots)await page.screenshot({path:path.join(screenshots,"branch-overview-"+label+".png"),animations:"disabled"});
-   await open(page,'[data-erp-style="branch-add"]');assert.equal(await matrix(page).count(),1);assert.equal(await marker(page),1);assert.deepEqual(await checked(page),[]);
+   // One button adds either type; the dialog switches between them.
+   await open(page,'[data-erp-style="branch-pop-add"]');assert.equal(await page.locator('dialog[open] select[name=parent] option[value="pop:1"]').count(),0,"Sub-POP needs the database update");
+   await page.locator('dialog[open] .bs-tabs button').first().click();assert.equal(await page.locator('dialog[open] input[name=intent]').inputValue(),"branch");assert.equal(await matrix(page).count(),1);assert.equal(await marker(page),1);assert.deepEqual(await checked(page),[]);
    await close(page);
    await open(page,'.bp-directory tbody tr:first-child button.bp-icon-button');
    assert.deepEqual(await checked(page),["collector.edit","switch.view"]);assert.equal(await marker(page),0,"Unchanged edit does not rewrite grants");
@@ -94,7 +96,7 @@ async function run(browser){
    await open(page,'.bp-directory tbody tr:nth-child(2) button.bp-icon-button');
    assert.equal((await checked(page)).length,16,"Absent scoped policy retains existing unrestricted default");
    assert.equal(await marker(page),0);await close(page);
-   await open(page,'[data-erp-style="pop-add"]');assert.equal(await matrix(page).count(),1);assert.equal(await marker(page),1);assert.deepEqual(await checked(page),[]);await close(page);
+   await open(page,'[data-erp-style="branch-pop-add"]');assert.equal(await matrix(page).count(),1);assert.equal(await marker(page),1);assert.deepEqual(await checked(page),[]);await close(page);
    await page.locator(".bp-tabs button").nth(1).click();
    await open(page,'.bp-directory tbody tr:first-child .bp-icon-button');
    assert.deepEqual(await checked(page),["collector.view","olt.view"],"Do not read branch rights with same numeric ID");
@@ -131,9 +133,9 @@ async function run(browser){
  }
  const {page,finish}=await fixture(browser,390,"dark","bn","&scoped=1");
  try{
-  assert.equal(await page.locator(".hardware-matrix,[data-erp-style=branch-add]").count(),0);
+  assert.equal(await page.locator(".hardware-matrix").count(),0);
   await open(page,'.bp-directory tbody tr:first-child button.bp-icon-button');assert.equal(await matrix(page).count(),0);await close(page);
-  await open(page,'[data-erp-style="pop-add"]');assert.equal(await matrix(page).count(),0);await close(page);
+  await open(page,'[data-erp-style="branch-pop-add"]');assert.equal(await matrix(page).count(),0);await close(page);
   await page.locator(".bp-tabs button").nth(1).click();assert.equal(await page.locator(".bp-directory tbody .bp-icon-button").count(),0);
   assert.equal(await link(page,"/modules/settings").count(),0);assert.equal(await link(page,"/settings").count(),0);
   console.log("PASS custom/OFF settings and scoped staff have no hardware permissions UI");

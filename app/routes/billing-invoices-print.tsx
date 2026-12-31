@@ -5,6 +5,7 @@ import {getStaffSession,hasPermission,type AuthEnv} from "../lib/auth.server";
 import {STAFF_CUSTOMER_SCOPE_SQL} from "../lib/customer-branch-scope.server";
 import {invoiceBrandPermission,printableInvoiceQueryFor,printedBrand,type PrintedInvoice} from "../lib/invoice-presentation";
 import {defaultInvoicePaperMode,invoicePaperCss,isInvoicePaperMode,type InvoicePaperMode} from "../lib/invoice-paper";
+import {popBrands} from "../lib/pop-brand.server";
 import {InvoiceSheet} from "../components/InvoiceSheet";
 import {useUiLanguage} from "../lib/use-ui-language";
 import printStyle from "../styles/invoice-sheet.css?inline";
@@ -16,7 +17,10 @@ export async function loader({request,context}:LoaderFunctionArgs) {
   const params=new URL(request.url).searchParams;
   const invoiceRaw=params.get("invoice_id"),customerRaw=params.get("customer_id");
   const all=staff.role==="admin"||staff.role==="super_admin";
-  const brandResponse=async(invoices:PrintedInvoice[],exactInvoice=false)=>Response.json({invoices,...(exactInvoice?{exactInvoice}:{}),brand:await printedBrand(env.DB),canEdit:hasPermission(staff,invoiceBrandPermission)},{headers:{"Cache-Control":"private,no-store"}});
+  const brandResponse=async(invoices:PrintedInvoice[],exactInvoice=false)=>{
+    const brand=await printedBrand(env.DB);
+    return Response.json({invoices,...(exactInvoice?{exactInvoice}:{}),brand,popBrands:await popBrands(env.DB,brand,"invoice",invoices.map(i=>i.id)),canEdit:hasPermission(staff,invoiceBrandPermission)},{headers:{"Cache-Control":"private,no-store"}});
+  };
   if(invoiceRaw!==null||customerRaw!==null){
     const validId=(raw:string|null)=>raw!==null&&/^[1-9]\d*$/.test(raw)&&Number.isSafeInteger(Number(raw));
     if(!validId(invoiceRaw)||!validId(customerRaw))throw new Response("Select the exact invoice and customer.",{status:400});
@@ -39,8 +43,8 @@ export default function BillingInvoicePrintPage(){
   const location=useLocation();
   return <BillingInvoicePrintJob key={location.key+":"+data.brand.invoicePaperMode} data={data}/>;
 }
-type InvoicePrintData={invoices:PrintedInvoice[];exactInvoice?:boolean;brand:Awaited<ReturnType<typeof printedBrand>>;canEdit:boolean};
-function BillingInvoicePrintJob({data:{invoices,brand,canEdit,exactInvoice}}:{data:InvoicePrintData}){
+type InvoicePrintData={invoices:PrintedInvoice[];exactInvoice?:boolean;brand:Awaited<ReturnType<typeof printedBrand>>;popBrands?:Awaited<ReturnType<typeof popBrands>>;canEdit:boolean};
+function BillingInvoicePrintJob({data:{invoices,brand,popBrands:own={},canEdit,exactInvoice}}:{data:InvoicePrintData}){
   const [paper,setPaper]=useState<InvoicePaperMode>(brand.invoicePaperMode??defaultInvoicePaperMode);
   const {t,language}=useUiLanguage();
   const bn=language==="bn";
@@ -51,5 +55,5 @@ function BillingInvoicePrintJob({data:{invoices,brand,canEdit,exactInvoice}}:{da
   `}</style><header className="invoice-print-head"><h1>{t("Invoice")}</h1><nav>{canEdit&&<Link to="/settings/invoice-brand">{t("Invoice settings")}</Link>}<label>{bn?"কাগজের সাইজ":"Paper size"} <select value={paper} onChange={e=>{const value=e.currentTarget.value;if(isInvoicePaperMode(value))setPaper(value);}}>
         <option value="auto">{bn?"অটো":"Auto"}</option><option value="a4">A4</option>
       </select></label><button type="button" onClick={()=>window.print()}>{t("Print / Save PDF")}</button></nav></header>
-    {invoices.map(invoice=><InvoiceSheet key={invoice.id} invoice={invoice} brand={brand} language={language} usePersistedStatus={exactInvoice}/>)}{!invoices.length&&<p>{t("No invoice records found.")}</p>}</main>;
+    {invoices.map(invoice=><InvoiceSheet key={invoice.id} invoice={invoice} brand={own[invoice.id]??brand} language={language} usePersistedStatus={exactInvoice}/>)}{!invoices.length&&<p>{t("No invoice records found.")}</p>}</main>;
 }

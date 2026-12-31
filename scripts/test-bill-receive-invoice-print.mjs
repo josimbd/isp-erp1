@@ -34,7 +34,7 @@ let actor={role:"staff",staffId:8,billing:true,print:true};
 const loader=vm.runInNewContext(stripTypeScriptTypes(source)+"\nloader",{Request,URL,Response,
  printableInvoiceQueryFor,STAFF_CUSTOMER_SCOPE_SQL:scope,invoiceBrandPermission:"billing.brand",
  getStaffSession:()=>actor,hasPermission:(staff,permission)=>permission==="billing.view"&&staff.billing,
- requirePrint:(_db,staff)=>{if(!staff.print)throw new Response("Forbidden",{status:403});},printedBrand:()=>({})});
+ requirePrint:(_db,staff)=>{if(!staff.print)throw new Response("Forbidden",{status:403});},printedBrand:()=>({}),popBrands:async()=>({})});
 const read=search=>loader({request:new Request("https://fixture.invalid/billing/invoices/print?"+search),
  context:{cloudflare:{env:{DB:{prepare(sql){return {first:()=>db.prepare(sql).get(),bind(...args){return {first:()=>db.prepare(sql).get(...args),all:()=>({results:db.prepare(sql).all(...args)})};}};}}}}}});
 for(const [id,status] of [[11,"overdue"],[12,"paid"],[16,"partial"]]){

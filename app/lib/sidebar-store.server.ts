@@ -4,6 +4,7 @@ import type { UiNavigation } from "./ui-types";
 import { defaultMenu } from "./ui-catalog";
 import {
   billingSidebarMenu,
+  branchSuiteMenu,
   canonicalRoute,
   menuAliases,
   menuNodes,
@@ -58,7 +59,7 @@ export function menuState(
   aliases: MenuAliases = {},
 ): MenuState {
   return {
-    navigation: { ...navigation, items: billingSidebarMenu(networkMenu(navigation.items,defaultMenu())) },
+    navigation: { ...navigation, items: billingSidebarMenu(networkMenu(branchSuiteMenu(navigation.items,defaultMenu()),defaultMenu())) },
     aliases: menuAliases(navigation.items, aliases),
   };
 }

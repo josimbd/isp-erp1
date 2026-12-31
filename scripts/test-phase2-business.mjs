@@ -224,7 +224,7 @@ try {
  const paths=readFileSync("app/routes.ts","utf8");
  for(const path of ["settings/payments","payments","billing/payment-settlements"])assert.ok(paths.includes('route("'+path+'"'));
  assert.match(readFileSync("app/routes/settings-payments.tsx","utf8"),/activeTab==="mfs"&&data\.canManageMfs/);
- assert.equal(result.canConfigureWallets,false);
+ assert.equal(Object.hasOwn(result,"canConfigureWallets"),false,"POP wallets live in Branch & POPs, not Master Settings");
  assert.equal(result.vatPreset,null);
  assert.equal(result.canPostJournal,false);
  assert.equal(result.loginLocationRequired,null);assert.equal(Object.hasOwn(result,"canManageLicenses"),false,"Ordinary ISP Settings no longer carries a License Manager capability; retained only in authorized System Hub");

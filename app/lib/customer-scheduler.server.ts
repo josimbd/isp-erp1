@@ -1,3 +1,4 @@
+import {belowBuyRate,priceLockMessage} from "./price-lock.server";
 import { currentStaffPermissions, digestHex, hasPermission, type StaffSession } from "./auth.server";
 import { STAFF_CUSTOMER_SCOPE_SQL } from "./customer-branch-scope.server";
 import { requestConnection, type DesiredConnection } from "./customer-connection.server";
@@ -192,6 +193,8 @@ export async function createCustomerSchedule(db:D1Database,session:StaffSession,
  if(input.kind==="package"){
   target=(await schedulerPackages(db,Number(customer.router_id))).find(pkg=>pkg.id===input.targetPackageId)||null;
   if(!target||!Number.isFinite(target.price)||target.id===customer.package_id)return {error:"Choose a different active package with a verified profile on this client's router.",status:400};
+  const floor=await belowBuyRate(db,{packageId:target.id,routerId:Number(customer.router_id),amount:target.price});
+  if(floor!==null)return {error:priceLockMessage(floor,false),status:409};
  }else if(!input.targetState||!["on","off"].includes(input.targetState))return {error:"Choose Internet ON or OFF.",status:400};
  else if(customer.control_username===String(customer.username).trim()&&customer.desired_state===input.targetState)
   return {error:"This Internet setting is already requested. Choose a change to schedule.",status:409};
@@ -285,6 +288,7 @@ export async function runCustomerSchedules(env:{DB:D1Database},when:Date):Promis
    if(row.action_kind==="package"){
     target=(await schedulerPackages(db,Number(customer.router_id))).find(pkg=>pkg.id===row.target_package_id)||null;
     if(!target||JSON.stringify(target)!==row.target_snapshot){await block("The target package or verified router profile changed. Review and reschedule.");continue;}
+    if(await belowBuyRate(db,{packageId:target.id,routerId:Number(customer.router_id),amount:target.price})!==null){await block("The package price is below the POP buy rate. Review and reschedule.");continue;}
    }else if(!row.target_connection_state||!["on","off"].includes(row.target_connection_state)){await block("Invalid scheduled Internet setting. Review and reschedule.");continue;}
    const expected=snapshot(customer),guard=customerGuard(expected,actor.staffId,row.authorized_at_ms,row.action_kind,target,access);
    const scheduleCondition="EXISTS(SELECT 1 FROM customer_schedules WHERE id=? AND version=? AND status='scheduled' AND result_state='scheduled')";

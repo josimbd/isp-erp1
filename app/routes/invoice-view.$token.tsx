@@ -1,5 +1,6 @@
 import type {LoaderFunctionArgs} from "react-router";
 import {renderToStaticMarkup} from "react-dom/server";
+import {popBrands} from "../lib/pop-brand.server";
 import {InvoiceSheet} from "../components/InvoiceSheet";
 import {printedBrand,printableInvoiceQueryFor,type PrintedInvoice} from "../lib/invoice-presentation";
 import {invoicePaperCss} from "../lib/invoice-paper";
@@ -13,7 +14,7 @@ export async function loader({context,params,request}:LoaderFunctionArgs){
   const db=(context.cloudflare.env as Env).DB;
   const invoice=await db.prepare((await printableInvoiceQueryFor(db))+" AND i.access_token_hash=? AND i.access_expires_at>datetime('now') LIMIT 1").bind(hash).first<PrintedInvoice>();
   if(!invoice)return missing();
-  const brand=await printedBrand(db),lang=new URL(request.url).searchParams.get("lang")==="en"?"en":"bn",bn=lang==="bn";
+  const company=await printedBrand(db),brand=(await popBrands(db,company,"invoice",[invoice.id]))[invoice.id]??company,lang=new URL(request.url).searchParams.get("lang")==="en"?"en":"bn",bn=lang==="bn";
   const html=renderToStaticMarkup(<html lang={lang}><head><meta charSet="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/>
     <title>{bn?"ইনভয়েস":"Invoice"} · {invoice.invoice_number}</title><style>{printStyle}</style><style>{invoicePaperCss("a4")}</style><style>{`
     body{margin:0;background:#eef4f7;padding:clamp(10px,3vw,32px);font:14px/1.5 Arial,sans-serif}nav,footer{max-width:810px;margin:10px auto}nav{display:flex;justify-content:flex-end;align-items:center;gap:14px}nav button{padding:8px 12px;background:#155778;color:white;border:0;border-radius:5px}footer{color:#425d71}@media print{body{padding:0;background:white}nav,footer{display:none}.jos-invoice{break-after:auto}}`}</style></head>

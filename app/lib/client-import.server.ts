@@ -1,3 +1,4 @@
+import {importBelowBuyRate,mayOverridePrice} from "./price-lock.server";
 import {
   getStaffSession,
   hasPermission,
@@ -417,6 +418,8 @@ export async function processChunk(a: Access, data: Record<string, unknown>, dis
       )
       .bind(tenant, job, ...insertPlan.args),
   );
+  if(await importBelowBuyRate(db,insertPlan,router)&&!await mayOverridePrice(db,staff))
+    deny(409,"A monthly bill in this file is below the POP buy rate. Only the ISP Super Admin can import it.");
   if(discoveryService){
     // A discovery review covers the entire selected set. Re-evaluate it in
     // the same transaction and roll back if any mapping or duplicate changed.

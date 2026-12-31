@@ -33,6 +33,8 @@ const license = moduleUnderTest("commercial-license-scope.server", {
 });
 const server = moduleUnderTest("client-import.server", {
   "./client-import": common,
+  // The price lock has its own checks in test-branch-pop-suite.mjs.
+  "./price-lock.server": {importBelowBuyRate: async () => false, mayOverridePrice: async () => false},
   "./auth.server": {
     hasPermission: (s, key) =>
       s.permissions.includes("*") || s.permissions.includes(key),
