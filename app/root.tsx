@@ -291,7 +291,7 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
     (async()=>{
       const studioStore=await hasStudioTables(env.DB)?await openStudio(env):null;
       const [studio,grids]=studioStore?await Promise.all([
-        appearanceJob.then(shell=>studioState(studioStore,true,"presentation",shell?.canonical??null)),
+        appearanceJob.then(shell=>studioState(studioStore,true,"presentation",shell?.canonical??null,requestUrl.origin)),
         pageGrids(studioStore)
       ]):[null,null];
       return {studio,grids};

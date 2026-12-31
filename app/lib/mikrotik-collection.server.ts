@@ -74,14 +74,18 @@ export async function readRouterLiveReadings(db:D1Database,id:number,policy:Coll
     WHERE r.id=? AND r.is_active=1 AND n.is_active=1
     AND NOT EXISTS(SELECT 1 FROM mikrotik_managed_routers m WHERE m.router_id=r.id AND m.tenant_id<>i.tenant_id)`;
   const fresh="julianday(source_timestamp) BETWEEN julianday('now','-3 minutes') AND julianday('now') AND julianday(received_at) BETWEEN julianday('now','-3 minutes') AND julianday('now')";
+  // Plain text bounds let SQLite seek its time indexes instead of reading all
+  // retained samples. They are one minute wider; the exact checks still decide.
+  const receivedBound="received_at>=datetime('now','-4 minutes')";
+  const sourceBound=(age:string)=>`source_timestamp>=strftime('%Y-%m-%dT%H:%M:%S','now','${age}')`;
   const [pings,traffic,history]=await Promise.all([
     policy.ping?db.prepare(`WITH owned AS (${sender}), samples AS (
       SELECT id,target_key,target_label,latency_ms,packet_loss,status,source_timestamp,received_at
-      FROM network_router_ping_samples WHERE router_id IN (SELECT id FROM owned) AND ${fresh}
+      FROM network_router_ping_samples WHERE router_id IN (SELECT id FROM owned) AND ${receivedBound} AND ${fresh}
       UNION ALL
       SELECT p.id,p.target_key,t.name,p.latency_ms,p.packet_loss,p.status,p.source_timestamp,p.received_at
-      FROM network_custom_ping_samples p JOIN network_ping_targets t ON t.target_key=p.target_key AND t.is_enabled=1
-      WHERE p.router_id IN (SELECT id FROM owned) AND ${fresh.split(/\b(source_timestamp|received_at)\b/).map((part,index)=>index%2?"p."+part:part).join("")}
+      FROM owned CROSS JOIN network_ping_targets t CROSS JOIN network_custom_ping_samples p
+      WHERE p.router_id=owned.id AND p.target_key=t.target_key AND t.is_enabled=1 AND p.${sourceBound("-4 minutes")} AND ${fresh.split(/\b(source_timestamp|received_at)\b/).map((part,index)=>index%2?"p."+part:part).join("")}
         AND p.target_address=t.address AND julianday(p.source_timestamp)>=julianday(t.updated_at)
     ), ranked AS (SELECT *,row_number() OVER(PARTITION BY target_key ORDER BY julianday(source_timestamp) DESC,id DESC) AS pos FROM samples),
     targets AS (
@@ -90,10 +94,10 @@ export async function readRouterLiveReadings(db:D1Database,id:number,policy:Coll
     )
     SELECT t.target_key,t.target_label,s.latency_ms,s.packet_loss,coalesce(s.status,'unknown') AS status,s.source_timestamp AS observed_at
     FROM targets t LEFT JOIN ranked s ON s.target_key=t.target_key AND s.pos=1 ORDER BY t.target_label LIMIT 100`).bind(tenant,id).all():null,
-    policy.graph?db.prepare(`SELECT rx_bps,tx_bps,source_timestamp AS observed_at FROM network_traffic_samples WHERE router_id IN (${sender}) AND interface_name='aggregate' AND ${fresh}
+    policy.graph?db.prepare(`SELECT rx_bps,tx_bps,source_timestamp AS observed_at FROM network_traffic_samples WHERE router_id IN (${sender}) AND interface_name='aggregate' AND ${sourceBound("-4 minutes")} AND ${fresh}
       ORDER BY julianday(source_timestamp) DESC,id DESC LIMIT 1`).bind(tenant,id).first():null,
     policy.graph?db.prepare(`SELECT rx_bps,tx_bps,source_timestamp AS observed_at FROM network_traffic_samples
-      WHERE router_id IN (${sender}) AND interface_name='aggregate'
+      WHERE router_id IN (${sender}) AND interface_name='aggregate' AND ${sourceBound("-61 minutes")}
       AND julianday(source_timestamp) BETWEEN julianday('now','-1 hour') AND julianday('now')
       AND rx_bps>=0 AND tx_bps>=0 ORDER BY source_timestamp DESC,id DESC LIMIT 60`).bind(tenant,id).all():null
   ]);

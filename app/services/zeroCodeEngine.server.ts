@@ -1,3 +1,4 @@
+import { readShellItems, writeShellItems } from "../lib/shell-item-cache.server";
 import {archiveGuard,assertEmpty,dependencies} from "../lib/studio-dependencies.server";
 import {
   appearanceKey,
@@ -141,12 +142,24 @@ export async function studioState(
   includeArchived = false,
   view: "all" | "presentation" = "all",
   knownAppearance?: Appearance | null,
+  cacheOrigin?: string,
 ) {
   const readAppearance = view !== "presentation" || knownAppearance === undefined;
+  const revisionRead = () => db
+    .prepare("SELECT revision FROM studio_tenant WHERE tenant_id=?")
+    .bind(tenant);
+  // Page loads only: the editor always reads the database.
+  const origin = view === "presentation" && includeArchived && !readAppearance ? cacheOrigin : undefined;
+  if (origin) {
+    const [stored, live] = await Promise.all([
+      readShellItems(origin, tenant),
+      revisionRead().first<{ revision: number }>(),
+    ]);
+    if (stored && live && stored.revision === Number(live.revision))
+      return presentState(stored.revision, stored.rows as Row[], knownAppearance);
+  }
   const [r, items, appearance] = await db.batch([
-    db
-      .prepare("SELECT revision FROM studio_tenant WHERE tenant_id=?")
-      .bind(tenant),
+    revisionRead(),
     db
       .prepare(
         selectItems +
@@ -157,9 +170,15 @@ export async function studioState(
       .bind(tenant),
     ...(readAppearance ? [db.prepare("SELECT value FROM settings WHERE key=?").bind(appearanceKey)] : []),
   ]);
-  const rows = (items.results as Row[]).map(decode),
-    entry = appearance?.results[0] as { value: string } | undefined;
+  const entry = appearance?.results[0] as { value: string } | undefined;
   const canonical = readAppearance ? (entry ? JSON.parse(entry.value) : null) : knownAppearance;
+  const revision = Number((r.results[0] as { revision: number }).revision);
+  // Both values come from one batch, so the rows belong to this revision.
+  if (origin) await writeShellItems(origin, tenant, { revision, rows: items.results });
+  return presentState(revision, items.results as Row[], canonical);
+}
+function presentState(revision: number, stored: Row[], canonical: any) {
+  const rows = stored.map(decode);
   const theme = rows.find((i) => i.kind === "theme");
   if (theme && canonical && validAppearance(canonical) && canonical.studio) {
     theme.spec = {
@@ -170,7 +189,7 @@ export async function studioState(
     };
   }
   return {
-    revision: Number((r.results[0] as { revision: number }).revision),
+    revision,
     items: rows,
     appearanceRevision: String(canonical?.revision ?? ""),
   };
