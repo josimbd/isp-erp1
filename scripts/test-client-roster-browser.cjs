@@ -2525,9 +2525,15 @@ async function run(){
     execFileSync(process.execPath,[path.join(repo,'scripts/test-hrm-salary-advances-browser.cjs')],{cwd:repo,stdio:'inherit',env:process.env});
     for(const script of ['test-cache-management-browser.cjs','test-cache-bypass-browser.cjs','test-cache-enrollment-browser.cjs'])execFileSync(process.execPath,[path.join(repo,'scripts',script)],{cwd:repo,stdio:'inherit',env:{...process.env,CHROMIUM_EXECUTABLE_PATH:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE||process.env.CHROMIUM_EXECUTABLE_PATH,CACHE_SCREENSHOT_DIR:path.join(output,'cache-management')}});
     execFileSync(process.execPath,[path.join(repo,'scripts/test-ai-command-browser.cjs')],{cwd:repo,stdio:'inherit',env:{...process.env,AI_SCREENSHOT_DIR:path.join(output,'ai-command')}});
+    execFileSync(process.execPath,[path.join(repo,'scripts/test-ai-storage-module-isolation.mjs')],{cwd:repo,stdio:'inherit'});
+    execFileSync(process.execPath,[path.join(repo,'scripts/test-btrc-traffic-module-isolation.mjs')],{cwd:repo,stdio:'inherit'});
+    execFileSync(process.execPath,[path.join(repo,'scripts/test-hrm-tracking-module-isolation.mjs')],{cwd:repo,stdio:'inherit'});
+    execFileSync(process.execPath,[path.join(repo,'scripts/test-olt-optical-module-isolation.mjs')],{cwd:repo,stdio:'inherit'});
+    execFileSync(process.execPath,[path.join(repo,'scripts/test-sms-report-module-isolation.mjs')],{cwd:repo,stdio:'inherit'});
     // New additive optical fixture coverage in the existing isolated browser lane.
     execFileSync(process.execPath,[path.join(repo,'scripts/test-optical-distribution-browser.cjs')],{cwd:repo,stdio:'inherit'});
     execFileSync(process.execPath,[path.join(repo,'scripts/test-optical-settings-browser.cjs')],{cwd:repo,stdio:'inherit'});
+    execFileSync(process.execPath,[path.join(repo,'scripts/test-inventory-module-isolation-browser.mjs')],{cwd:repo,stdio:'inherit'});
   }
 }
 run().catch(error => { reportBrowserCheck('failed','suite');console.error(error); process.exitCode = 1; });

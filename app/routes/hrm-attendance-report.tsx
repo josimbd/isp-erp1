@@ -4,7 +4,7 @@ import {MAX_MIXED_ATTENDANCE_SECONDS} from "../lib/hrm-mixed-attendance";
 import {useEffect,useRef,useState} from "react";
 import {useStaffListRefresh} from "../components/use-staff-list-refresh";
 import HrmAttendanceHistory from "./hrm-attendance-history";
-import EmployeeTracking from "../components/EmployeeTracking";
+import EmployeeTracking,{trackingUiAvailable} from "../components/EmployeeTracking";
 type ReportRow={staff_id:number;staff_name:string;staff_username:string;department:string;recorded_days:number;present_days:number;absent_days:number;late_days:number;work_hours:number;overtime_hours:number;weekly_off_days:number;weekly_off_worked:number;unconfigured_days:number;unverified_days:number;paid_leave_days:number;unpaid_leave_days:number;scheduled_workdays:number;lunch_minutes:number;lunch_days:number};
 type Summary={staff:number;present:number;absent:number;unconfigured:number;unverified:number;paidLeave:number;unpaidLeave:number;scheduledWorkdays:number;weeklyOff:number;late:number;hours:number;overtime:number;lunchMinutes:number;lunchDays:number};
 type Rule={id:number;rule_name:string;monthly_working_days:number;standard_work_hours:number;overtime_multiplier:number;absent_deduction_enabled:number;late_grace_minutes:number};
@@ -21,6 +21,9 @@ export default function HrmAttendanceReport(){
   const tab=new URLSearchParams(window.location.search).get("tab");
   return tab==="sources"?"sources":tab==="tracking"?"tracking":"summary";
  });
+ const [trackingDenied,setTrackingDenied]=useState(false);
+ const trackingVisible=canTrack&&trackingUiAvailable&&!trackingDenied;
+ const activeTab=reportTab==="tracking"&&!trackingVisible?"summary":reportTab;
  const [activeCard,setActiveCard]=useState<keyof Summary|null>(()=>{const metric=new URLSearchParams(typeof window==="undefined"?"":window.location.search).get("metric");return (["staff","present","absent","unconfigured","unverified","paidLeave","unpaidLeave","scheduledWorkdays","weeklyOff","late","hours","overtime","lunchMinutes","lunchDays"] as string[]).includes(metric||"")?metric as keyof Summary:null;});
  const [canManageMixedSource,setCanManageMixedSource]=useState(false),[tolerance,setTolerance]=useState("0");
  const [canManage,setCanManage]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(""),[message,setMessage]=useState("");
@@ -77,7 +80,7 @@ export default function HrmAttendanceReport(){
  }
  useEffect(()=>{setSelected(null);setDetails([]);void load();},[month]);
  useStaffListRefresh({revalidator:{state:"idle",revalidate:()=>load(true)},navigation:{state:"idle"},root:".j-content",revision:rows,
-  refreshKey:month,defaultInterval:120_000,active:reportTab==="summary",busy:!!(busy||selected||detailBusy||reviewBusy),guard:()=>!pendingReport.current});
+  refreshKey:month,defaultInterval:120_000,active:activeTab==="summary",busy:!!(busy||selected||detailBusy||reviewBusy),guard:()=>!pendingReport.current});
  async function saveRule(e:React.FormEvent<HTMLFormElement>){
   e.preventDefault();if(!rule)return;setBusy(true);setError("");setMessage("");
   try{const r=await fetch("/api/hrm/payroll-rules",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({...rule,absent_deduction_enabled:Boolean(Number(rule.absent_deduction_enabled))})});
@@ -113,13 +116,13 @@ export default function HrmAttendanceReport(){
    @media print { @page { size: A4 landscape; margin: 12mm; } body { background: white !important; } header, nav, aside, button, input, form, .attendance-card-details { display: none !important; } .attendance-summary-cards button { display: block !important; border: 1px solid #ddd !important; print-color-adjust: exact; -webkit-print-color-adjust: exact; } main { max-width: 100% !important; } section { break-inside: avoid; } table { min-width: 0 !important; font-size: 10px !important; } }`}</style>
   <header><div style={{fontSize:12,color:"#718096"}}>JupiterBD ERP / HR &amp; Payroll</div><h1 style={{fontSize:25,margin:"6px 0"}}>Attendance Reports &amp; Payroll Rules</h1><p style={{fontSize:13,margin:"8px 0"}}><a href="/modules/hrm-weekly-offs" style={{color:"#075985",fontWeight:700}}>Manage Weekly Off &amp; Comp Off →</a></p><p style={{fontSize:13,color:"#64748b"}}>{t("Real recorded staff attendance only. Scope is enforced by HR permissions and staff Branch/POP assignments.")}</p></header>
   <nav aria-label={t("Attendance report sections")} style={{display:"flex",flexWrap:"wrap",gap:8,margin:"0 0 2px"}}>
-   {([["summary","Attendance Report"],["sources","Source History · Selfie & GPS"],...(canTrack?[["tracking","Employee Tracking"]] as const:[])] as const).map(([key,title])=>
-    <button key={key} type="button" aria-current={reportTab===key?"page":undefined} onClick={()=>setReportTab(key)}
-     style={{...button,background:reportTab===key?"#12425f":"#eaf2f8",color:reportTab===key?"#fff":"#20516b",border:reportTab===key?"2px solid #12425f":"2px solid #d6e5f0",padding:"9px 12px",fontSize:13}}>
+   {([["summary","Attendance Report"],["sources","Source History · Selfie & GPS"],...(trackingVisible?[["tracking","Employee Tracking"]] as const:[])] as const).map(([key,title])=>
+    <button key={key} type="button" aria-current={activeTab===key?"page":undefined} onClick={()=>setReportTab(key)}
+     style={{...button,background:activeTab===key?"#12425f":"#eaf2f8",color:activeTab===key?"#fff":"#20516b",border:activeTab===key?"2px solid #12425f":"2px solid #d6e5f0",padding:"9px 12px",fontSize:13}}>
      {title}
     </button>)}
   </nav>
-  {reportTab==="sources"?<HrmAttendanceHistory embedded reportMonth={month}/>:reportTab==="tracking"&&canTrack?<EmployeeTracking/>:<>
+  {activeTab==="sources"?<HrmAttendanceHistory embedded reportMonth={month}/>:activeTab==="tracking"&&trackingVisible?<EmployeeTracking onUnavailable={()=>{setTrackingDenied(true);setReportTab("summary");}}/>:<>
   {message?<p role="status" style={{...panel,color:"#087443"}}>{message}</p>:null}
   {error?<p role="alert" style={{...panel,color:"#a33b35",borderColor:"#e5b5b5"}}>{error}</p>:null}
   <section style={{...panel,minWidth:0,boxSizing:"border-box"}}><div className="attendance-report-toolbar" style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:10,flexWrap:"wrap",minWidth:0}}><h2 style={{fontSize:17,margin:0}}>{t("Monthly Attendance")}</h2><div className="attendance-report-controls" style={{display:"flex",alignItems:"center",gap:8,flexWrap:"wrap",minWidth:0,maxWidth:"100%"}}><input aria-label={t("Attendance month")} type="month" style={{...input,width:155,minWidth:0,boxSizing:"border-box"}} value={month} onChange={e=>setMonth(e.target.value)}/>{canExport?<button type="button" aria-label={t("Export attendance report as PDF")} onClick={()=>window.print()} style={{...button,whiteSpace:"nowrap",flexShrink:0}}>{t("Export PDF")}</button>:null}</div></div>
@@ -170,3 +173,5 @@ export default function HrmAttendanceReport(){
   </>}
  </main>;
 }
+
+export { OptionalModuleBoundary as ErrorBoundary } from "../components/OptionalModuleBoundary";

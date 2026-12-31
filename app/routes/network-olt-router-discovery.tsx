@@ -5,7 +5,7 @@ import { UiText } from "../components/UiText";
 import { useUiLanguage } from "../lib/use-ui-language";
 import type { LoaderFunctionArgs } from "react-router";
 import { useState } from "react";
-import { Link, Navigate, redirect, useLoaderData, useLocation, useRevalidator } from "react-router";
+import { Link, Navigate, redirect, useRouteLoaderData, useLoaderData, useLocation, useRevalidator } from "react-router";
 import { getStaffSession, hasPermission, type AuthEnv } from "../lib/auth.server";
 
 type Olt={id:number;name:string;vendor:string|null;model:string|null;management_host:string|null;management_port:number|null;ip_address:string|null;branch_name:string|null;pop_name:string|null};
@@ -221,6 +221,7 @@ export default function OltRouterDiscovery(){
  return <DiscoveryInventory/>;
 }
 function DiscoveryInventory(){
+ const opticalMonitorVisible=!(useRouteLoaderData<{hiddenMenuPaths?:string[]}>("root")?.hiddenMenuPaths??["/network/olt-snmp-monitoring"]).includes("/network/olt-snmp-monitoring");
   const networkLabel = useNetworkLabel();
  const {olts,routers,routerMetadataUnavailable=[],observations,topologyObservations,assigned,candidates,inferred,newCandidates,registered,deviceLinks,canManageOlt,canManageSwitch,deviceInventoryUnavailable=false,candidateInventoryUnavailable=false}=useLoaderData<typeof loader>();
  const {language,t:ui}=useUiLanguage();
@@ -325,7 +326,7 @@ function DiscoveryInventory(){
      </div>)}{!deviceLinks.some(l=>l.device_id===d.id)&&"—"}</td>
      {hasColumn("location")&&<td style={{padding:10}}>{[d.branch_name,d.pop_name].filter(Boolean).join(" / ")||"—"}</td>}{hasColumn("status")&&<td><span className="ndm-recorded-status">{d.status?ui(d.status):tr("Unknown","অজানা")}</span><small>{tr("Not verified live","লাইভ যাচাই নয়")}</small></td>}
      <td className="ndm-actions" style={{padding:10}}>
-      {d.device_type==="olt"&&<Link to={"/network/olt-snmp-monitoring?q="+encodeURIComponent(d.name)}>{tr("Optical details","অপটিক্যাল তথ্য")}</Link>}{d.device_type==="switch"&&<Link to={"/network/switch/"+d.id} style={{display:"inline-block",marginRight:6}}><UiText value={"Port Matrix"} /></Link>}
+      {opticalMonitorVisible&&d.device_type==="olt"&&<Link to={"/network/olt-snmp-monitoring?q="+encodeURIComponent(d.name)}>{tr("Optical details","অপটিক্যাল তথ্য")}</Link>}{d.device_type==="switch"&&<Link to={"/network/switch/"+d.id} style={{display:"inline-block",marginRight:6}}><UiText value={"Port Matrix"} /></Link>}
       {managed(d.device_type)&&<><button type="button" onClick={()=>openEdit(d)} disabled={pending} style={{marginRight:6}}><UiText value={"Edit"} /></button>
       <button type="button" disabled={pending} onClick={()=>{if(window.confirm("Archive "+d.name+"? This hides the device but keeps its records and audit history."))void action("archive",{id:String(d.id)});}}><UiText value={"Delete (Archive)"} /></button></>}
      </td>
@@ -453,4 +454,3 @@ function DiscoveryInventory(){
   <p style={{...small,margin:0}}><UiText value={"Read-only discovery never changes router configuration or polls SNMP directly; manually approved inventory and router links are audited."} /></p>
  </main>;
 }
-

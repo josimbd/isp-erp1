@@ -27,7 +27,7 @@ const queries=[];const db={prepare(statement){queries.push(statement);const q=sq
 const actor={role:'staff',staffId:4,permissions:['network.olt.view','customers.view']};
 const health={view:{olt:true,optical:true},devices:[{id:'inventory:1',legacyId:1,kind:'olt',polling:true,optical:true},{id:'inventory:2',legacyId:2,kind:'olt',polling:true,optical:true}]};
 const React=require('react'),{renderToStaticMarkup}=require('react-dom/server');
-let renderedData;
+let renderedData,hiddenMenuPaths=[];
 const language={useUiLanguage:()=>({t:text=>text})};
 function compile(path,dependencies){
  const m={exports:{}};
@@ -40,7 +40,7 @@ const m=compile('app/routes/network-olt-dashboard.tsx',{
  '../lib/olt-network-health.server':{readHardwareHealth:async()=>health},
  '../lib/use-ui-language':language,'../components/UnifiedSearchBar':search.exports,
  '../components/UiText':{UiText:({value})=>value},
- 'react-router':{useLoaderData:()=>renderedData,useRevalidator:()=>({state:'idle'}),Form:({children,...props})=>React.createElement('form',props,children),Link:({children,to,...props})=>React.createElement('a',{...props,href:to},children)}
+ 'react-router':{useLoaderData:()=>renderedData,useRouteLoaderData:()=>({hiddenMenuPaths}),useRevalidator:()=>({state:'idle'}),Form:({children,...props})=>React.createElement('form',props,children),Link:({children,to,...props})=>React.createElement('a',{...props,href:to},children)}
 });
 const load=(query='')=>m.exports.loader({request:new Request('https://erp.example.invalid/network/olt-dashboard'+query),context:{cloudflare:{env:{DB:db}}}});
 (async()=>{
@@ -59,6 +59,19 @@ const load=(query='')=>m.exports.loader({request:new Request('https://erp.exampl
  assert.equal((markup.match(/type="submit"/g)||[]).length,1,'Existing unified Search is the only submit button');
  assert.ok(markup.includes('?filter=down&amp;pon_id=12'));
  assert.ok(!markup.includes('Foreign PON'));
+ assert.ok(markup.includes('/network/olt-snmp-monitoring'));
+ hiddenMenuPaths=['/network/olt-snmp-monitoring'];
+ assert.ok(!renderToStaticMarkup(React.createElement(m.exports.default)).includes('/network/olt-snmp-monitoring'),'Unavailable optical leaf link hidden in actual sibling Dashboard');
+ const discoveryData={olts:[],routers:[],observations:[],topologyObservations:[],assigned:[],candidates:[],inferred:[],newCandidates:[],deviceLinks:[],canManageOlt:false,canManageSwitch:false,registered:[{id:1,name:'Scoped OLT',device_type:'olt',status:'active',branch_name:'North',pop_name:'North POP'},{id:2,name:'Scoped switch',device_type:'switch',status:'active'}]};
+ const discovery=compile('app/routes/network-olt-router-discovery.tsx',{
+  '../lib/use-network-label':{useNetworkLabel:()=>x=>x},'../lib/use-ui-language':language,'../components/UnifiedSearchBar':search.exports,'../components/UiText':{UiText:({value})=>value},
+  'react-router':{useLoaderData:()=>discoveryData,useRouteLoaderData:()=>({hiddenMenuPaths}),useLocation:()=>({hash:'',search:''}),useRevalidator:()=>({state:'idle'}),Link:({children,to,...props})=>React.createElement('a',{...props,href:to},children)}
+ });
+ const off=renderToStaticMarkup(React.createElement(discovery.exports.default));assert.ok(!off.includes('/network/olt-snmp-monitoring'));assert.ok(off.includes('Scoped OLT')&&off.includes('/network/switch/2'));
+ hiddenMenuPaths=[];
+ const on=renderToStaticMarkup(React.createElement(discovery.exports.default));assert.ok(on.includes('/network/olt-snmp-monitoring?q=Scoped%20OLT'));assert.ok(on.includes('/network/switch/2'));
+ console.log('PASS actual Dashboard/discovery sibling native shortcut visibility OFF/ON and unaffected switch link');
+
 
  const down=await load('?filter=down&pon_id=11');assert.deepEqual(down.customers,[]);
  for(const id of ['31','999','x','1.2','-1'])await assert.rejects(load('?filter=all&pon_id='+id),e=>e instanceof Response&&e.status===404);

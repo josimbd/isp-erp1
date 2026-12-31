@@ -13,7 +13,7 @@ const require=createRequire(import.meta.url);
 fs.symlinkSync(path.resolve("node_modules"),path.join(directory,"node_modules"),"dir");
 const actor={staffId:7,role:"admin",permissions:["btrc.upstream.manage","btrc.upstream.view","btrc.upstream.export","btrc.dis.view","btrc.dis.export","btrc.accounting.manage"]};
 globalThis.btrcReportFixture={actor,tenant:"fixture-tenant"};
-const built=await build({entryPoints:["app/routes/btrc-traffic-graph.tsx","app/routes/btrc-upstream-report.tsx","app/routes/btrc-dis-report.tsx","app/lib/btrc-client-detail-csv.server.ts","app/lib/btrc-reporting.server.ts","workers/lib/btrc-dis-monthly.ts","app/routes/btrc-settings.tsx","src/config/sidebarMenuConfig.ts"],outdir:directory,outbase:".",bundle:true,write:true,platform:"node",format:"cjs",packages:"external",plugins:[{name:"synthetic-auth-only",setup(b){
+const built=await build({entryPoints:["src/modules/btrc-traffic/traffic-format.ts","app/routes/btrc-upstream-report.tsx","app/routes/btrc-dis-report.tsx","app/lib/btrc-client-detail-csv.server.ts","app/lib/btrc-reporting.server.ts","workers/lib/btrc-dis-monthly.ts","app/routes/btrc-settings.tsx","src/config/sidebarMenuConfig.ts"],outdir:directory,outbase:".",bundle:true,write:true,platform:"node",format:"cjs",packages:"external",plugins:[{name:"synthetic-auth-only",setup(b){
  b.onResolve({filter:/auth\.server$/},()=>({path:"auth",namespace:"fixture"}));
  b.onResolve({filter:/installation-identity\.server$/},()=>({path:"identity",namespace:"fixture"}));
  b.onResolve({filter:/use-ui-language$/},()=>({path:"language",namespace:"fixture"}));
@@ -21,7 +21,7 @@ const built=await build({entryPoints:["app/routes/btrc-traffic-graph.tsx","app/r
 }}]});
 const load=rel=>require(path.join(directory,rel));
 const upstream=load("app/routes/btrc-upstream-report.js"),dis=load("app/routes/btrc-dis-report.js"),down=load("app/lib/btrc-client-detail-csv.server.js"),reporting=load("app/lib/btrc-reporting.server.js"),monthly=load("workers/lib/btrc-dis-monthly.js"),settings=load("app/routes/btrc-settings.js"),menu=load("src/config/sidebarMenuConfig.js");
-const traffic=load("app/routes/btrc-traffic-graph.js");
+const traffic=load("src/modules/btrc-traffic/traffic-format.js");
 const chart=traffic.trafficPdfChart([{period:"2026-10-01",average_rx_bps:20000000,average_tx_bps:10000000},{period:"2026-10-03",average_rx_bps:0,average_tx_bps:NaN}]);
 assert.ok(chart.some(line=>line.includes("#".repeat(40)+"  20.00 Mbps")));
 assert.ok(chart.some(line=>line.includes("#".repeat(20))&&line.endsWith("10.00 Mbps")));

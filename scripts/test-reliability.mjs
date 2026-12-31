@@ -265,7 +265,7 @@ const directReadDefs=[
   {
     "path": "app/routes/module-placeholder.tsx",
     "start": " const loadLogs=async(filtered=false,quiet=false)=>{",
-    "end": " useEffect(()=>{void loadLogs();},[]);",
+    "end": " useEffect(()=>{if(reportAvailable&&masterEnabled)",
     "name": "loadLogs"
   }
 ];
@@ -321,12 +321,15 @@ test("attendance summary refresh never reloads payroll rule or tolerance draft",
 });
 test("SMS log refresh uses applied GET filters, never refreshes provider or balance draft",async()=>{
  const {state,scope}=scopeFor(["setLogs","setKpi","setBalances","setLogCoverage","setNotice"]),m=mock(),appliedLogFilters=ref(""),pendingLogs=ref(null);
- const load=compileDirectRead(3,{...scope,pendingLogs,appliedLogFilters,logQuery:"gateway",logStatus:"delivered",logSource:"",from:"2026-12-01",to:"2026-12-29",fetch:m.fetch});
+ const reportAllowed=ref(true);let reportFailed=false;const load=compileDirectRead(3,{...scope,reportAllowed,setReportFailed:v=>{reportFailed=v},pendingLogs,appliedLogFilters,logQuery:"gateway",logStatus:"delivered",logSource:"",from:"2026-12-01",to:"2026-12-29",fetch:m.fetch});
  m.responses.push(ok({data:[{id:1}],kpi:{sent:1},balances:{existing:9},coverage:{complete:true}}));await load(true);
  const url=m.calls[0].url;assert.match(url,/^\/api\/sms-logs\?q=gateway&status=delivered/);assert.equal(state.setBalances.existing,9);
  m.responses.push(ok({data:[{id:2}],kpi:{sent:2},balances:{existing:99},coverage:{complete:true}}));await load(false,true);
  assert.equal(m.calls[1].url,url);assert.equal(state.setBalances.existing,9);assert.deepEqual(state.setLogs,[{id:2}]);
- m.responses.push(failed());await assert.rejects(load(false,true));assert.deepEqual(state.setLogs,[{id:2}]);
- m.responses.push(denied());await assert.rejects(load(false,true));assert.equal(state.setLogs,null);
+ m.responses.push(new Response("temporary",{status:500}));await assert.rejects(load(false,true));assert.deepEqual(state.setLogs,[{id:2}]);
+ m.responses.push(failed());await assert.rejects(load(false,true));assert.equal(state.setLogs,null);assert.equal(reportAllowed.current,false);assert.equal(reportFailed,true);
+ const count=m.calls.length;await load(false,true);assert.equal(m.calls.length,count,"Unavailable report never polls");
+ m.responses.push(ok({balances:{existing:10}}));await load();assert.match(m.calls.at(-1).url,/scope=balances/);assert.equal(state.setBalances.existing,10);
+ reportAllowed.current=true;m.responses.push(denied());await assert.rejects(load(false,true));assert.equal(state.setLogs,null);
  assert.ok(m.calls.every(c=>c.url.startsWith("/api/sms-logs?")));
 });

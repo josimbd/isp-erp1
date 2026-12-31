@@ -40,10 +40,17 @@ BACKUP_REVIEW_VARIANTS = {(name, width, theme, language) for name, width, theme,
     ("mobile-light", 390, "light", "bn"), ("mobile-dark", 390, "dark", "bn"))}
 BACKUP_REVIEW_SHOTS = tuple(sorted(f"{EVIDENCE_DIR}/backup-review-{name}.png"
                                    for name, _, _, _ in BACKUP_REVIEW_VARIANTS))
+MODULE_REVIEW_EVIDENCE = (
+    ("module-health-review", ("ownerOnly", "readOnly")),
+    ("module-overview-control", ("ownerOnly", "configOnly", "staleRejected")),
+)
+MODULE_REVIEW_METRICS = tuple(f"{EVIDENCE_DIR}/{prefix}-metrics.json" for prefix, _ in MODULE_REVIEW_EVIDENCE)
+MODULE_REVIEW_SHOTS = tuple(sorted(f"{EVIDENCE_DIR}/{prefix}-{name}.png"
+    for prefix, _ in MODULE_REVIEW_EVIDENCE for name, _, _, _ in BACKUP_REVIEW_VARIANTS))
 REVIEW_SHOTS = tuple(f"{EVIDENCE_DIR}/{name}-{width}-{theme}.png" for name, width, theme in (
     ("customers", 360, "light"), ("customers", 1440, "dark"),
     ("billing", 360, "dark"), ("billing", 1440, "light"),
-    ("monitoring", 360, "light"), ("monitoring", 1440, "dark"))) + BACKUP_REVIEW_SHOTS + NAV_REVIEW_SHOTS + QUICK_SETUP_SHOTS
+    ("monitoring", 360, "light"), ("monitoring", 1440, "dark"))) + BACKUP_REVIEW_SHOTS + NAV_REVIEW_SHOTS + QUICK_SETUP_SHOTS + MODULE_REVIEW_SHOTS
 REVIEW_STEPS = ("grouped", "roster", "brand", "master", "cross_list", "language", "calendar", "olt")
 TRANSIENT_HTTP = {429, 500, 502, 503, 504}
 
@@ -291,6 +298,21 @@ def success_report(source, manifest):
                    or row.get("packageCreated") is not True or row.get("optionalSkipped") is not True
                    or row.get("screenshot") != f"quick-setup-{row.get('width')}-{row.get('theme')}.png" for row in wizard_captures)):
         raise ValueError("Incomplete or failed Quick Setup outcome report")
+    for prefix, checks in MODULE_REVIEW_EVIDENCE:
+        metrics_path = f"{EVIDENCE_DIR}/{prefix}-metrics.json"
+        if metrics_path not in entries or not all(f"{EVIDENCE_DIR}/{prefix}-{name}.png" in entries
+                                                 for name, _, _, _ in BACKUP_REVIEW_VARIANTS):
+            raise ValueError("Missing required module review evidence")
+        review = json.loads(files[metrics_path].read_text(encoding="utf-8"))
+        rows = review.get("captures", [])
+        observed = {(row.get("name"), row.get("width"), row.get("theme"), row.get("language"))
+                    for row in rows}
+        if (review.get("failures") != [] or observed != BACKUP_REVIEW_VARIANTS
+                or len(rows) != len(BACKUP_REVIEW_VARIANTS)
+                or any(row.get("status") != "pass" or row.get("externalCalls") != 0
+                       or any(row.get(check) is not True for check in checks)
+                       or row.get("screenshot") != f"{prefix}-{row.get('name')}.png" for row in rows)):
+            raise ValueError("Incomplete or failed module review outcome report")
     outcomes = json.loads(os.environ["QA_STEP_OUTCOMES"])
     if set(outcomes) != set(REVIEW_STEPS) or any(value != "success" for value in outcomes.values()):
         raise ValueError("Not all required Browser steps passed")
@@ -304,7 +326,7 @@ def success_report(source, manifest):
     if run <= 0 or attempt <= 0:
         raise ValueError("Invalid review evidence run identity")
     manifest_bytes = manifest.read_bytes()
-    selected = (REVIEW_METRICS, BACKUP_REVIEW_METRICS, NAV_REVIEW_METRICS, QUICK_SETUP_METRICS, *REVIEW_SHOTS)
+    selected = (REVIEW_METRICS, BACKUP_REVIEW_METRICS, NAV_REVIEW_METRICS, QUICK_SETUP_METRICS, *MODULE_REVIEW_METRICS, *REVIEW_SHOTS)
     metadata = {"kind": "compact_success_report_not_full_archive", "repository": TARGET,
                 "tested_commit": tested, "tree": tree, "run_id": run, "attempt": attempt,
                 "step_outcomes": outcomes, "source_files_verified": len(entries),

@@ -39,7 +39,8 @@ import { NetworkManagementNav, NetworkWorkspaceNav, networkMenuForStaff, isNetwo
 import { AppearanceShortcut, UnifiedAppShell } from "./components/ThemeAppearanceProvider";
 import "./styles/theme-tokens.css";
 import {AppearanceModeToggle, ErpAppearance} from "./components/ErpAppearance";
-import {validAppearance, appearanceKey, DEFAULT_APPEARANCE_CONFIG, hydrateConnectionAppearance, type Appearance} from "./lib/erp-appearance";
+import {DEFAULT_APPEARANCE_CONFIG, type Appearance} from "./lib/erp-appearance";
+import {readShellAppearanceSnapshot} from "./lib/presentation-cache.server";
 import { StaffAccountMenu } from "./components/StaffAccountMenu";
 import { CustomerSearch } from "./components/CustomerSearch";
 import { Links, Meta, Outlet, Scripts, ScrollRestoration, NavLink, useLoaderData, useRouteLoaderData, useLocation, useRouteError, isRouteErrorResponse } from "react-router";
@@ -93,10 +94,6 @@ export const shouldRevalidate: ShouldRevalidateFunction = ({ currentUrl, nextUrl
   studioNavigationKey(nextUrl.pathname,nextUrl.search) || defaultShouldRevalidate;
 
 export async function loader({ context, request }: LoaderFunctionArgs) {
-  const readAppearance = (db: D1Database) => db.prepare("SELECT value FROM settings WHERE key=?").bind(appearanceKey).first<{value:string}>().then(row => {
-    if (!row) return null;
-    try { const value: unknown = JSON.parse(row.value); return validAppearance(value) ? {canonical:value,hydrated:hydrateConnectionAppearance(value)} : null; } catch { return null; }
-  }).catch(() => null);
   const language=requestLanguage(request.headers.get("Cookie"));
   const requestUrl = new URL(request.url);
   const pathname = requestUrl.pathname;
@@ -123,7 +120,7 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
   }
   const brand=uiSnapshot&&!['/internet-expired','/pay/expired','/billing/lookup'].includes(pathname)?{...uiSnapshot.config.branding,address:"",helpline:"",publicTheme:uiSnapshot.config.theme}:null;
   if (publicShellPath(pathname) || pathname === "/api/login" || pathname === "/api/bootstrap-admin") {
-    const studio = publicShellPath(pathname) ? (await readAppearance(runtime.DB))?.hydrated.studio : null;
+    const studio = publicShellPath(pathname) ? (await readShellAppearanceSnapshot(runtime))?.hydrated.studio : null;
     // Public presentation shares only design tokens, never staff preferences or navigation grants.
     const portalStudio = studio ? {...studio, button_placements_json: DEFAULT_APPEARANCE_CONFIG.button_placements_json} : null;
     return { watchLicense,language,ui:null,brand,portalStudio,appearance:null as Appearance|null, stats: null, subscription: null, sessionRole: null, assignedRoleNames:[] as string[], staffPhotoId:null, staffName:"", staffEmail:"", sessionPermissions: [] as string[] };
@@ -145,7 +142,7 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
       AND NOT EXISTS (SELECT 1 FROM staff_direct_pop_scopes p WHERE p.staff_id=s.id)
     )`).bind(session.staffId).first().catch(()=>null));
   if((runtime as {ISP_PRODUCT_MODE?:string}).ISP_PRODUCT_MODE==="monitoring")return {
-    watchLicense,monitoring:true,captureExempt,staffId:session.staffId,language,ui:null,brand,portalStudio:null,appearance:(await readAppearance(env.DB))?.hydrated??null,stats:null,subscription:null,
+    watchLicense,monitoring:true,captureExempt,staffId:session.staffId,language,ui:null,brand,portalStudio:null,appearance:(await readShellAppearanceSnapshot(env))?.hydrated??null,stats:null,subscription:null,
     sessionRole:session.role,assignedRoleNames:[] as string[],staffPhotoId:null,staffName:session.name,staffEmail:session.email,sessionPermissions:session.permissions
   };
   const isAdmin=session.role==="admin"||session.role==="super_admin";
@@ -169,7 +166,7 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
           ORDER BY name COLLATE NOCASE`).bind(session.staffId).all<{name:string}>()
         .then(rows=>rows.results.map(row=>row.name)).catch(()=>[])
       : Promise.resolve([]),
-    readAppearance(env.DB)
+    readShellAppearanceSnapshot(env)
   ]);
   const appearance=appearanceSnapshot?.hydrated??null;
   // The shared layout renders two badges, not a complete business dashboard.
@@ -210,6 +207,8 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
     isAdmin&&hasPermission(session,"network.nms.view")&&hasPermission(session,"network.nms.topology.manage")&&import("./lib/optical/optical-identity.server").then(m=>m.opticalScopeForActor(env,session,"configure")).then(()=>true).catch(()=>false)
   ]);
   if(!aiCommandVisible)hiddenEnterpriseRoutes.add("/settings/ai-command-center");
+  if(!await import("./lib/btrc-traffic-module.server").then(m=>m.btrcTrafficAvailable()).catch(()=>false))hiddenEnterpriseRoutes.add("/reports/btrc-traffic-graph");
+  if(!await import("./lib/olt-optical-monitor-module.server").then(m=>m.oltOpticalMonitorVisible(env,session,key=>hasPermission(session,key))).catch(()=>false))hiddenEnterpriseRoutes.add("/network/olt-snmp-monitoring");
   if(!opticalVisible)hiddenEnterpriseRoutes.add("/network/optical-distribution");
   if(!opticalSettingsAvailable)hiddenEnterpriseRoutes.add("/settings/optical-distribution");
   if(!isAdmin) hiddenEnterpriseRoutes.add("/settings/master");
@@ -254,6 +253,7 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
     import("./lib/cascade.server").then(m=>m.cascade(env,session)),
     centralControls(env).catch(()=>null)
   ]);
+  const centralOverviewVisible=access.has("dashboard")&&rights.pathLevel("/")>0&&rights.cards("widget.central-overview")&&hasPermission(session,"dashboard.view")&&enterpriseFlags.some(f=>f.id==="central_overview"&&f.enabled)&&await import("../src/core/cacheLayer").then(m=>m.unrestrictedDashboardScope(env.DB,session)).catch(()=>false);
   if(!rights.allowed.has("clients.import"))hiddenEnterpriseRoutes.add("/customers/bulk-import");
   for(const to of [...Object.values(destinations).map(d=>d.path),"/payments","/settings/payments","/settings/payments/bkash-v2","/settings/payments/bkash-paybill-v14","/backup-settings","/storage-governance","/settings/attendance-shifts","/modules/sms","/branches","/finance/journal","/finance/reseller-wallets","/field/tasks","/settings/enterprise-control"]){
     if(!access.pathAllowed(to)||!rights.pathLevel(to))hiddenEnterpriseRoutes.add(to);
@@ -282,12 +282,17 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
   const studioPath="/settings/nocode-studio";
   for(const to of restrictedPaths)if(to!==studioPath)hiddenEnterpriseRoutes.add(to);
   for(const {path:to} of Object.values(destinations))if(isMobileSettingsLink(to))hiddenEnterpriseRoutes.add(to);
-  const studioStore=await hasStudioTables(env.DB)?await openStudio(env):null;
-  const [studio,grid]=studioStore?await Promise.all([
-    studioState(studioStore,true,"presentation",appearanceSnapshot?.canonical??null),
-    pageGrid(studioStore,pathname.replace(/\/$/,"")||"/")
-  ]):[null,null];
-  const rawProjection=menuSource&&centralMenu?await staffProjection(env.DB,session,menuSource,routePermission,centralMenu,hiddenEnterpriseRoutes,studio?.items.filter(i=>i.kind==="menu"),platformOwner).catch(()=>null):null;
+  const studioRead=await (async()=>{
+    const studioStore=await hasStudioTables(env.DB)?await openStudio(env):null;
+    const [studio,grid]=studioStore?await Promise.all([
+      studioState(studioStore,true,"presentation",appearanceSnapshot?.canonical??null),
+      pageGrid(studioStore,pathname.replace(/\/$/,"")||"/")
+    ]):[null,null];
+    return {studio,grid};
+  })().catch(()=>null);
+  const studioUnavailable=studioRead===null;
+  const studio=studioRead?.studio??null,grid=studioRead?.grid??null;
+  const rawProjection=!studioUnavailable&&menuSource&&centralMenu?await staffProjection(env.DB,session,menuSource,routePermission,centralMenu,hiddenEnterpriseRoutes,studio?.items.filter(i=>i.kind==="menu"),platformOwner).catch(()=>null):null;
   const tenantStudioTools=!!rawProjection&&menuNodes(rawProjection.navigation.items).some(node=>destinations[node.routeKey||""]?.path===studioPath)&&
     hasPermission(session,"ui.customize")&&hasPermission(session,"ui.publish")&&await installationAdmin();
   const stripPlatformStudio=(items:UiNavItem[]):UiNavItem[]=>items.flatMap(item=>{
@@ -297,7 +302,7 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
   const projection=rawProjection&&restrictedPaths.includes(studioPath)
     ? {...rawProjection,navigation:{...rawProjection.navigation,items:stripPlatformStudio(rawProjection.navigation.items)}} : rawProjection;
   if(restrictedPaths.includes(studioPath))hiddenEnterpriseRoutes.add(studioPath);
-  const contextualMenu = centralMenu === null || (!projection && (menuSource || Object.keys(centralMenu).some(k => k.startsWith("menu."))))
+  const contextualMenu = studioUnavailable || centralMenu === null || (!projection && (menuSource || Object.keys(centralMenu).some(k => k.startsWith("menu."))))
     ? [] : studio ? projection?.navigation.items??[] : routePermission?projection?.navigation.items:null;
   // Contextual shortcuts share the same published visibility as the sidebar.
   const projectedItems = contextualMenu ?? projection?.navigation.items;
@@ -312,16 +317,16 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
   const hiddenMenuPaths = projectedItems ? [...new Set(menuNodes(configuredItems).flatMap(item =>
     item.routeKey && !visibleKeys.has(canonicalRoute(item.routeKey)) && destinations[item.routeKey]
       ? [destinations[item.routeKey].path] : []))] : [];
-  const smsModuleEnabled = access.has("notifications") && await isSmsModuleEnabled(env.DB);
+  const smsModuleEnabled = access.has("notifications") && await isSmsModuleEnabled(env.DB).catch(()=>false);
   const canManageSms = access.has("notifications") && isAdmin && hasPermission(session, "roles.manage") && await installationAdmin();
   if ((!canManageSms || !smsModuleEnabled) && !hiddenMenuPaths.includes("/modules/sms")) hiddenMenuPaths.push("/modules/sms");
   for(const to of hiddenEnterpriseRoutes)if(!hiddenMenuPaths.includes(to))hiddenMenuPaths.push(to);
   // Badge reads share the actual pending scope and projected menu visibility.
   const pendingBadge = dashboardRootPath(pathname) && hasPermission(session,"customers.view") && !hiddenMenuPaths.includes(inactivePendingClientsLink.to)
     ? await readPendingClientCount(env.DB,session).catch(()=>null) : null;
-  const collectorManager = platformOwner && await import("./lib/collector-profiles.server").then(m=>m.canManageCollector(env as AuthEnv,session));
+  const collectorManager = platformOwner && await import("./lib/collector-profiles.server").then(m=>m.canManageCollector(env as AuthEnv,session)).catch(()=>false);
   const vendorMib=platformOwner||(isAdmin&&await installationAdmin()&&await import("./lib/collector-profiles.server").then(async m=>await m.canSelectPreset(env,session,"OLT")||await m.canSelectPreset(env,session,"SWITCH")).catch(()=>false));
-  const collectorOperator = platformOwner && await import("./lib/collector-profiles.server").then(m=>m.canOperateCollector(env as AuthEnv,session));
+  const collectorOperator = platformOwner && await import("./lib/collector-profiles.server").then(m=>m.canOperateCollector(env as AuthEnv,session)).catch(()=>false);
   const editorIntent=studioNavigationIntent(pathname,requestUrl.search);
   const masterEditor=editorIntent==="master"&&isAdmin&&Boolean(rights.pathLevel("/settings/master"))&&!hiddenMenuPaths.includes("/settings/master");
   const previewEditor=editorIntent==="preview"&&(platformOwner||delegatedStudio)&&hasPermission(session,"ui.customize")&&hasPermission(session,"ui.publish");
@@ -329,12 +334,12 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
   // authorized loader. Only the legacy Master directory and matching native
   // preview need its separate tool registry here; never load it on normal pages.
   const studioTools=studio ? ((masterEditor||previewEditor)
-    ? (await nativeTools(env.DB,previewEditor?pathname:undefined)).filter(tool=>!hiddenMenuPaths.includes(tool.href)&&!isMobileSettingsLink(tool.href)&&
+    ? (await nativeTools(env.DB,previewEditor?pathname:undefined).catch(()=>[])).filter(tool=>!hiddenMenuPaths.includes(tool.href)&&!isMobileSettingsLink(tool.href)&&
         (!tool.permission||hasPermission(session,tool.permission))&&
         (editorIntent!=="preview"||tool.href===pathname))
     : []) : undefined;
   const syncOwner=await import("./lib/installation-identity.server").then(({installationTenant})=>installationTenant(env as AuthEnv)).then(tenant=>JSON.stringify([tenant,session.staffId])).catch(()=>null);
-  return { syncOwner,grid,hiddenWidgets:Object.keys(resources).filter(k=>k.startsWith("widget.")&&!rights.cards(k)).map(k=>k.slice(7)),canManageTeam:rights.canManage,capabilities:[...rights.allowed],groupedSidebar:!!projectedItems,showSmsVisibilityControl:canManageSms&&visibleKeys.has("modules-sms")&&!hiddenEnterpriseRoutes.has("/modules/sms"),studioAvailable:!!studio,studioTools,studioWords:studio?dictionary(studio.items):undefined,studioTheme:studio?.items.find(i=>i.kind==="theme"),studioCards:studio?.items.filter(i=>i.kind==="card"),watchLicense,collectorManager,collectorOperator,captureExempt,platformOwner,delegatedStudio,tenantStudioTools,vendorMib,paymentTabs,canSeeNagad,masterInlineControls,cacheVisibility,aiCommandVisible,opticalSettingsAvailable,licenseManager,enterpriseRoutes,contextualMenu,hiddenMenuPaths,menuTokens,devicesVisible,showBackupShortcut:access.has("backup_restore")&&!!projection&&!menuNodes(menuSource?.config.navigation.items??[]).some(n=>n.routeKey===routeKey("/backup-settings")),
+  return { syncOwner,grid,studioUnavailable,centralOverviewVisible,hiddenWidgets:Object.keys(resources).filter(k=>k.startsWith("widget.")&&!rights.cards(k)).map(k=>k.slice(7)),canManageTeam:rights.canManage,capabilities:[...rights.allowed],groupedSidebar:!!projectedItems,showSmsVisibilityControl:canManageSms&&visibleKeys.has("modules-sms")&&!hiddenEnterpriseRoutes.has("/modules/sms"),studioAvailable:!!studio,studioTools,studioWords:studio?dictionary(studio.items):undefined,studioTheme:studio?.items.find(i=>i.kind==="theme"),studioCards:studio?.items.filter(i=>i.kind==="card"),watchLicense,collectorManager,collectorOperator,captureExempt,platformOwner,delegatedStudio,tenantStudioTools,vendorMib,paymentTabs,canSeeNagad,masterInlineControls,cacheVisibility,aiCommandVisible,opticalSettingsAvailable,licenseManager,enterpriseRoutes,contextualMenu,hiddenMenuPaths,menuTokens,devicesVisible,showBackupShortcut:access.has("backup_restore")&&!!projection&&!menuNodes(menuSource?.config.navigation.items??[]).some(n=>n.routeKey===routeKey("/backup-settings")),
     showMenuManager:(platformOwner||delegatedStudio)&&!!projection&&hasPermission(session,"ui.customize")&&menuNodes(projection.navigation.items).some(n=>n.routeKey===routeKey("/settings/customizer")),hardware,showNocDesk,smsModuleEnabled,canManageSms,language,ui:uiSnapshot?projection:null,brand,portalStudio:null,appearance, stats:{openTickets:readSupport?stats?.openTickets??null:null,
     unpaidInvoices:readBilling?stats?.unpaidInvoices??null:null,
     pendingShortcutAllowed:pendingBadge?.allowed===true,pendingClientCount:pendingBadge?.allowed?pendingBadge.count:null},
@@ -843,7 +848,7 @@ export default function App() {
           {publishedMenu?<PublishedMenu items={workspace.sidebar} lang={uiLanguage}
             directory={{
               sections:masterSections,
-              analyzer:canUseMaster,
+              analyzer:canUseMaster&&Boolean(rootData&&"centralOverviewVisible" in rootData&&rootData.centralOverviewVisible),
               health:Boolean(rootData&&"platformOwner" in rootData&&rootData.platformOwner&&(sessionPermissions.includes("*")||sessionPermissions.includes("roles.manage"))),
               licenses:Boolean(rootData&&"licenseManager" in rootData&&rootData.licenseManager),
               payments:Boolean(rootData&&"paymentTabs" in rootData&&rootData.paymentTabs?.payments),
@@ -1033,15 +1038,15 @@ export default function App() {
           : <NavLink className="j-account-button" to="/login">{t("Sign in")} →</NavLink>}</div>
         </header>
         <main className="j-content" data-network-page={networkWorkspaceActive||undefined}><UiLanguageContext.Provider value={uiLanguage}>
-          <GlobalAutoSync owner={rootData&&"syncOwner" in rootData?rootData.syncOwner??null:null} allowed={Boolean(sessionRole)&&!monitoring&&menuVisible(location.pathname)} revision={rootData}><MasterSettingsWorkspace menu={masterSections} enabled={masterActive}>
+          <GlobalAutoSync owner={rootData&&"syncOwner" in rootData?rootData.syncOwner??null:null} allowed={Boolean(sessionRole)&&!monitoring&&!(rootData&&"studioUnavailable" in rootData&&rootData.studioUnavailable)&&menuVisible(location.pathname)} revision={rootData}><MasterSettingsWorkspace menu={masterSections} enabled={masterActive}>
           {networkWorkspaceActive&&sessionRole&&<NetworkWorkspaceNav allowed={hardwareVisible} role={sessionRole} permissions={sessionPermissions} lang={uiLanguage}
             items={publishedMenu}/>}
           {location.pathname === "/modules/settings" && canEditAppearance && !centralized && <section id="appearance-display" className="appearance-settings-entry">
             {!centralized&&<AppearanceShortcut label={appearanceLabel} description={appearanceHint}/>}
           </section>}
-          {centralized?<StudioWorkspace tools={rootData&&"studioTools" in rootData?rootData.studioTools||[]:[]} canAppearance={canEditAppearance}>
+          {rootData&&"studioUnavailable" in rootData&&rootData.studioUnavailable?<section role="alert" style={{padding:20,border:"1px solid var(--jos-line)",borderRadius:14,background:"var(--jos-paper)",color:"var(--jos-ink)"}}><h2>{t("Service temporarily unavailable (503)")}</h2><p>{uiLanguage==="bn"?"এই পৃষ্ঠার সেটিংস যাচাই করা যায়নি। আপনার সেশন চালু আছে। কিছুক্ষণ পরে আবার চেষ্টা করুন।":"Page settings could not be verified. Your session is still signed in. Please try again shortly."}</p><NavLink className="j-account-button" to={location.pathname+location.search} replace>{t("Retry this page")}</NavLink></section>:centralized?<StudioWorkspace tools={rootData&&"studioTools" in rootData?rootData.studioTools||[]:[]} canAppearance={canEditAppearance}>
             <Outlet context={{ stats, dashboardTitle, roleLabel, pendingStatus, setDashboardHeaderPills, showMenuManager:rootData&&"showMenuManager" in rootData&&rootData.showMenuManager }}/>
-          </StudioWorkspace>:<Outlet context={{ stats, dashboardTitle, roleLabel, pendingStatus, setDashboardHeaderPills, showMenuManager:rootData&&"showMenuManager" in rootData&&rootData.showMenuManager }}/>}{ui&&<PageWidgets ui={ui} path={location.pathname} lang={uiLanguage}/>}
+          </StudioWorkspace>:<Outlet context={{ stats, dashboardTitle, roleLabel, pendingStatus, setDashboardHeaderPills, showMenuManager:rootData&&"showMenuManager" in rootData&&rootData.showMenuManager }}/>}{ui&&!(rootData&&"studioUnavailable" in rootData&&rootData.studioUnavailable)&&<PageWidgets ui={ui} path={location.pathname} lang={uiLanguage}/>}
           </MasterSettingsWorkspace></GlobalAutoSync><GlobalRouteSkeleton/><JoslinkLicenseOverlay/></UiLanguageContext.Provider></main>
       </section>
       {sessionRole && <ErpAppearance saved={appearance||null} mode={erpTheme} path={location.pathname} canEdit={canEditAppearance} t={t} onAppliedChange={setAppliedAppearance}/>}

@@ -7,19 +7,21 @@ export function CentralOverview({initial,bn,presence,traffic,billed}:{initial:Ov
  const [data,setData]=useState<Overview|null>(initial);
  useEffect(()=>{
   setData(initial);
-  let active=true,pending=false;
+  let active=true,pending=false,timer:number|undefined;
   const controller=new AbortController();
   async function refresh(){
    if(pending||document.hidden)return;pending=true;
    try{
     const r=await fetch("/api/dashboard?view=central-overview",{credentials:"same-origin",cache:"no-store",signal:controller.signal,headers:{Accept:"application/json"}});
+    if([401,403,404].includes(r.status)){if(active)setData(null);stop();return;}
     const next:Overview|null=r.ok?await r.json():null;
     if(active)setData(next?.asOf?next:null);
    }catch{if(active)setData(null);}finally{pending=false;}
   }
-  const timer=window.setInterval(refresh,60000);
+  function stop(){if(timer!==undefined)window.clearInterval(timer);document.removeEventListener("visibilitychange",refresh);}
+  timer=window.setInterval(refresh,60000);
   document.addEventListener("visibilitychange",refresh);
-  return ()=>{active=false;controller.abort();window.clearInterval(timer);document.removeEventListener("visibilitychange",refresh);};
+  return ()=>{active=false;controller.abort();stop();};
  },[initial]);
  if(!data)return null;
  const t=(en:string,bengali:string)=>bn?bengali:en;

@@ -109,6 +109,7 @@ const settingsDependencies=buildSync({
     export {initialItems} from './app/lib/list-layout';
     export {readHardwareHealth,readWeakOptics,healthCounts} from './app/lib/olt-network-health.server';
     export {studioNavigationIntent,studioNavigationKey} from './app/components/StudioWorkspace';
+    export {readShellAppearanceSnapshot} from './app/lib/presentation-cache.server';
   `},
   bundle:true,platform:'node',format:'cjs',write:false,
 }).outputFiles[0].text;

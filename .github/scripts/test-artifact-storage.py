@@ -156,6 +156,15 @@ class StorageTest(unittest.TestCase):
                                             "routerProtected":True,"packageCreated":True,"optionalSkipped":True})
                 wizard_metrics=pathlib.Path(storage.QUICK_SETUP_METRICS)
                 wizard_metrics.write_text(json.dumps({"captures":wizard_captures,"failures":[]}))
+                for prefix, checks in storage.MODULE_REVIEW_EVIDENCE:
+                    captures = []
+                    for name, width, theme, language in sorted(storage.BACKUP_REVIEW_VARIANTS):
+                        shot = f"{prefix}-{name}.png"
+                        (source / shot).write_bytes((prefix+name+str(width)+theme).encode()*1000)
+                        captures.append({"name":name, "width":width, "theme":theme, "language":language,
+                                         "screenshot":shot, "status":"pass", "externalCalls":0,
+                                         **dict.fromkeys(checks, True)})
+                    (source / f"{prefix}-metrics.json").write_text(json.dumps({"captures":captures, "failures":[]}))
                 (source / "other.bin").write_bytes(b"synthetic" * 30000)
                 manifest = pathlib.Path(storage.EVIDENCE_MANIFEST)
                 def update_manifest():
@@ -169,11 +178,11 @@ class StorageTest(unittest.TestCase):
                     self.assertEqual(path, storage.COMPACT_ARCHIVE)
                     self.assertEqual(size,pathlib.Path(path).stat().st_size)
                     with zipfile.ZipFile(path) as z:
-                        self.assertEqual(set(z.namelist()), set(storage.REVIEW_SHOTS)|{storage.REVIEW_META,storage.REVIEW_METRICS,storage.BACKUP_REVIEW_METRICS,storage.NAV_REVIEW_METRICS,storage.QUICK_SETUP_METRICS,storage.EVIDENCE_MANIFEST})
+                        self.assertEqual(set(z.namelist()), set(storage.REVIEW_SHOTS)|{storage.REVIEW_META,storage.REVIEW_METRICS,storage.BACKUP_REVIEW_METRICS,storage.NAV_REVIEW_METRICS,storage.QUICK_SETUP_METRICS,storage.EVIDENCE_MANIFEST,*storage.MODULE_REVIEW_METRICS})
                         self.assertEqual(z.read(storage.EVIDENCE_MANIFEST),manifest.read_bytes())
                         meta = json.loads(z.read(storage.REVIEW_META))
                         self.assertEqual(meta["kind"],"compact_success_report_not_full_archive")
-                        self.assertEqual(meta["source_files_verified"],39)
+                        self.assertEqual(meta["source_files_verified"],49)
                         self.assertEqual(meta["tree"],"b"*40)
                         for shot in storage.REVIEW_SHOTS:
                             self.assertEqual(z.read(shot),pathlib.Path(shot).read_bytes())
@@ -201,6 +210,23 @@ class StorageTest(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         storage.prepare_visual(False)
                     wizard_metrics.write_text(json.dumps({"captures":wizard_captures,"failures":[]}))
+                    for metrics_path in storage.MODULE_REVIEW_METRICS:
+                        module_metrics = pathlib.Path(metrics_path)
+                        original_metrics = module_metrics.read_bytes()
+                        invalid = json.loads(original_metrics)
+                        invalid["captures"][0]["externalCalls"] = 1
+                        module_metrics.write_text(json.dumps(invalid))
+                        update_manifest()
+                        with self.assertRaises(ValueError):
+                            storage.prepare_visual(False)
+                        module_metrics.write_bytes(original_metrics)
+                    missing_module = pathlib.Path(storage.MODULE_REVIEW_SHOTS[0])
+                    original_module = missing_module.read_bytes()
+                    missing_module.unlink()
+                    update_manifest()
+                    with self.assertRaises(ValueError):
+                        storage.prepare_visual(False)
+                    missing_module.write_bytes(original_module)
                     wizard_shot=pathlib.Path(storage.QUICK_SETUP_SHOTS[0])
                     wizard_bytes=wizard_shot.read_bytes()
                     wizard_shot.unlink()

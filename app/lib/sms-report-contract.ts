@@ -1,0 +1,6 @@
+import type {smsProjectionTable} from "./sms-log.server";
+import type {readSmsReportBalances} from "./sms-report-balance.server";
+export type SmsReportDependencies={smsProjectionTable:typeof smsProjectionTable;readBalances:typeof readSmsReportBalances};
+export type SmsReportReader=(env:{DB:D1Database},actor:{staffId:number},request:Request)=>Promise<Response>;
+export type SmsLogRow={source:string;id:number;status:string;created_at:string;provider?:string;recipient?:string;delivery_status?:string;can_refresh?:number;provider_http_status?:number;response_shape?:string;request_preview?:unknown;response_preview?:unknown;failure_reason?:string;payment_id?:number;can_retry?:boolean|number};
+export type SmsReportProps={t:(key:string)=>string;labels:Record<string,string>;logs:SmsLogRow[]|null;logQuery:string;setLogQuery:(v:string)=>void;logStatus:string;setLogStatus:(v:string)=>void;logSource:string;setLogSource:(v:string)=>void;from:string;setFrom:(v:string)=>void;to:string;setTo:(v:string)=>void;loadLogs:(filtered?:boolean,quiet?:boolean)=>Promise<void>;busy:boolean;canRefresh:(row:SmsLogRow)=>boolean;readyForRetry:(key?:string)=>boolean;retryRejected:(row:SmsLogRow)=>Promise<void>;refreshDelivery:(id:number)=>Promise<void>};

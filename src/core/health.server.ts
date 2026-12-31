@@ -10,22 +10,30 @@ export function recorder(env: AuthEnv, tenant: string) {
       .catch(() => report(failure(entry.module)))
   }
 }
-const probes: Record<ModuleName, string> = {
-  AUTH: "SELECT id FROM staff LIMIT 1",
-  CLIENT_POP: "SELECT id,pop_id FROM customers LIMIT 1",
-  BILLING: "SELECT payment_id,status FROM payment_settlements LIMIT 1",
-  MIKROTIK_API: "SELECT router_id,status FROM mikrotik_agent_commands LIMIT 1",
-  OLT_SNMP: "SELECT device_id,status,rx_power_dbm,tx_power_dbm FROM olt_connector_samples LIMIT 1",
-  SMS_SWITCH: "SELECT 1 FROM settings WHERE key='sms_module_enabled' LIMIT 1",
-  ATTENDANCE: "SELECT 1 FROM hrm_attendance_events LIMIT 1",
-  UI_PORTAL: "SELECT id,status FROM invoices LIMIT 1",
+const smsSetting="sms_module_enabled";
+export async function readSmsHealthSwitch(env:AuthEnv):Promise<"active"|"disabled"|"unknown"> {
+  try {
+    const row=await env.DB.prepare("SELECT value FROM settings WHERE key=?").bind(smsSetting).first<{value:string|null}>();
+    return !row||row.value==="0"?"disabled":row.value==="1"?"active":"unknown";
+  }catch{return "unknown";}
 }
-export function readHealth(env: AuthEnv, tenant: string) {
-  return Promise.all(modules.map(async module => {
+const probes: Record<ModuleName, string> = {
+  AUTH: "SELECT 1 FROM staff LIMIT 1",
+  CLIENT_POP: "SELECT 1 FROM customers LIMIT 1",
+  BILLING: "SELECT 1 FROM payment_settlements LIMIT 1",
+  MIKROTIK_API: "SELECT 1 FROM mikrotik_agent_commands LIMIT 1",
+  OLT_SNMP: "SELECT 1 FROM olt_connector_samples LIMIT 1",
+  SMS_SWITCH: "SELECT 1 FROM settings WHERE key=? LIMIT 1",
+  ATTENDANCE: "SELECT 1 FROM hrm_attendance_events LIMIT 1",
+  UI_PORTAL: "SELECT 1 FROM invoices LIMIT 1",
+}
+export function readHealth(env: AuthEnv, tenant: string, selected:readonly ModuleName[]=modules) {
+  return Promise.all(selected.map(async module => {
     const tag = "[" + module + "]"
     try {
+      const statement=env.DB.prepare(probes[module]);
       const [, last] = await Promise.all([
-        env.DB.prepare(probes[module]).first(),
+        (module==="SMS_SWITCH"?statement.bind(smsSetting):statement).first(),
         env.CACHE.get(key(tenant, module)),
       ])
       if (last && new Date(last).toISOString() !== last) throw Error()

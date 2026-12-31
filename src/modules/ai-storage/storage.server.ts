@@ -1,8 +1,6 @@
-import {digestHex} from "../auth.server";
-import {encryptMerchant} from "../payment-merchant-vault.server";
-import {canWriteD1Telemetry} from "../storage-governance.server";
-import {aiCommandFail,ensureAiSettings,type AiCommandScope} from "./identity.server";
+import type {AiStorageDependencies,AiCommandScope} from "../../../app/lib/ai-storage-contract";
 
+export function createAiStorageModule({digestHex,encryptMerchant,canWriteD1Telemetry,aiCommandFail,ensureAiSettings}:AiStorageDependencies){
 const KINDS=["D1_COMPACT","R2_NATIVE","S3_COMPATIBLE","CUSTOM_HTTPS","ORACLE_COLLECTOR"] as const;
 type Adapter=(typeof KINDS)[number];
 type Setting={enabled:number;retention_days:number|null;max_summary_rows:number|null;max_summary_mb:number|null;archive_profile_id:string|null;revision:number};
@@ -44,7 +42,7 @@ async function schema(scope:AiCommandScope) {
 }
 async function getSettings(scope:AiCommandScope){return {...defaults,...await scope.db.prepare("SELECT enabled,retention_days,max_summary_rows,max_summary_mb,archive_profile_id,revision FROM ai_storage_settings WHERE tenant_id=?").bind(scope.tenant).first<Setting>()};}
 type CacheRow={request_id:string;event_no:number;created_at:string;byte_count:number};
-export function eligibleFifo<T extends CacheRow>(rows:readonly T[],settings:Setting,now=Date.now()):T[] {
+function eligibleFifo<T extends CacheRow>(rows:readonly T[],settings:Setting,now=Date.now()):T[] {
  if(!settings.enabled)return [];
  const sorted=[...rows].sort((a,b)=>a.created_at.localeCompare(b.created_at)||a.request_id.localeCompare(b.request_id)||a.event_no-b.event_no);
  let remaining=sorted.length,bytes=sorted.reduce((n,r)=>n+r.byte_count,0);
@@ -64,7 +62,7 @@ async function profile(scope:AiCommandScope,input:Record<string,unknown>) {
  if(!p)return fail(409,"Storage profile changed; reload"); return p;
 }
 const emptyRetention={summary_rows:0,canonical_events:0,summary_bytes:0,eligible_rows:0,verified_archives:0,prune_supported:false};
-export async function aiStorageState(scope:AiCommandScope) {
+async function aiStorageState(scope:AiCommandScope) {
  if(!await schema(scope))return {success:true,supported:false,settings:defaults,profiles:[],retention:emptyRetention};
  const [settings,profiles,counts,archives,canonical]=await Promise.all([
   getSettings(scope),
@@ -80,7 +78,7 @@ export async function aiStorageState(scope:AiCommandScope) {
 }
 // Materialized copy is deliberately minimal: only whitelisted event metadata
 // and measured cost. No prompt, answer, root cause, device or credential data.
-export async function refreshCompactPreview(scope:AiCommandScope) {
+async function refreshCompactPreview(scope:AiCommandScope) {
  const policy=await getSettings(scope);
  if(scope.settings.enabled!==1||policy.enabled!==1)fail(403,"AI and compact storage policies must both be enabled.");
  if(!await canWriteD1Telemetry(scope.db))fail(503,"Compact storage writes held by D1 capacity guard.");
@@ -103,7 +101,7 @@ export async function refreshCompactPreview(scope:AiCommandScope) {
 }
 async function initialize(scope:AiCommandScope){if(!await schema(scope))fail(503,"AI storage migration is not installed");await ensureAiSettings(scope);await scope.db.prepare("INSERT INTO ai_storage_settings(tenant_id) VALUES(?) ON CONFLICT(tenant_id) DO NOTHING").bind(scope.tenant).run();}
 function changed(r:D1Result){if(r.meta.changes!==1)fail(409,"Storage settings changed; reload");}
-export async function aiStorageWrite(scope:AiCommandScope,input:Record<string,unknown>) {
+async function aiStorageWrite(scope:AiCommandScope,input:Record<string,unknown>) {
  if(!scope.canConfigure)fail(403,"Storage owner permission required");
  const op=input.operation,tenant=scope.tenant,db=scope.db;
  if(!["save_settings","create_profile","update_profile","store_credentials","retire_profile","refresh_preview"].includes(String(op)))fail(400,"Unsupported storage operation");
@@ -154,11 +152,11 @@ export async function aiStorageWrite(scope:AiCommandScope,input:Record<string,un
 // prepared encrypted envelope must persist in its outbox before dispatch, so
 // a retry uses identical bytes. No HTTP handler invokes this boundary.
 type PreparedCompactArchive={tenant:string;request_id:string;event_no:number;profile_id:string;profile_revision:number;object_ref:string;content_digest:string;wire_digest:string;wire:string};
-export type TrustedImmutableArchiveAdapter={
+type TrustedImmutableArchiveAdapter={
  putIfAbsent(objectRef:string,wire:string):Promise<"CREATED"|"EXISTS">;
  read(objectRef:string):Promise<{wire:string;immutable:boolean}|null>;
 };
-export async function prepareCompactArchive(tenant:string,profile:Pick<Profile,"profile_id"|"revision">,row:{request_id:string;event_no:number;summary_json:string;content_digest:string},key:string):Promise<PreparedCompactArchive>{
+async function prepareCompactArchive(tenant:string,profile:Pick<Profile,"profile_id"|"revision">,row:{request_id:string;event_no:number;summary_json:string;content_digest:string},key:string):Promise<PreparedCompactArchive>{
  if(!/^[a-f0-9]{64}$/i.test(key)||await digestHex(row.summary_json)!==row.content_digest)throw Error("Archive source digest mismatch");
  const aad=["ai-storage-archive-v1",tenant,profile.profile_id,profile.revision,row.request_id,row.event_no,row.content_digest];
  const envelope=await encryptMerchant({summary:row.summary_json},key,aad);
@@ -166,7 +164,7 @@ export async function prepareCompactArchive(tenant:string,profile:Pick<Profile,"
  const object_ref="ai-archive/"+await digestHex(JSON.stringify(aad))+".json";
  return {tenant,request_id:row.request_id,event_no:row.event_no,profile_id:profile.profile_id,profile_revision:profile.revision,object_ref,content_digest:row.content_digest,wire_digest,wire};
 }
-export async function verifyCompactArchiveReadback(item:PreparedCompactArchive,adapter:TrustedImmutableArchiveAdapter){
+async function verifyCompactArchiveReadback(item:PreparedCompactArchive,adapter:TrustedImmutableArchiveAdapter){
  if(await digestHex(item.wire)!==item.wire_digest)throw Error("Archive envelope changed");
  const status=await adapter.putIfAbsent(item.object_ref,item.wire);
  if(status!=="CREATED"&&status!=="EXISTS")throw Error("Archive write not verified");
@@ -175,4 +173,7 @@ export async function verifyCompactArchiveReadback(item:PreparedCompactArchive,a
  // Exact readback is only a fixture-tested protocol; actual adapter must
  // independently prove immutability. Never accept these fields from a client.
  return {tenant_id:item.tenant,request_id:item.request_id,event_no:item.event_no,profile_id:item.profile_id,profile_revision:item.profile_revision,immutable_object_ref:item.object_ref,content_digest:item.content_digest,wire_digest:item.wire_digest};
+}
+
+return {aiStorageState,aiStorageWrite,eligibleFifo,prepareCompactArchive,verifyCompactArchiveReadback};
 }

@@ -44,6 +44,7 @@ const studioImports = {
   './components/GlobalLoadingProvider': { GlobalLoadingProvider: ({children})=>children, GlobalRouteSkeleton: ()=>null },
   './components/GlobalDatePicker': { GlobalDatePicker: () => null }, // Closed picker has no server markup.
   './lib/ui-fields.server': require('../app/lib/ui-fields.server.ts'),
+  './lib/presentation-cache.server':{readShellAppearanceSnapshot:unexpected},
   './services/zeroCodeEngine.server': new Proxy({}, { get: () => unexpected }),
   './components/StudioTable': { StudioGridContext: React.createContext(null) },
   './components/StudioWorkspace': { StudioWorkspace: unexpected },
@@ -463,6 +464,7 @@ void (async () => {
         dictionary:()=>({"fixture-word":"Fixture dictionary"}),
         nativeTools:async(_db,href)=>{catalogReads++;assert.ok(href===undefined||href==="/billing/list");return [{id:"fixture-billing",href:"/billing/list",preview:true,permission:null}]}
       };
+      if(name==='./lib/presentation-cache.server')return {readShellAppearanceSnapshot:async()=>null};
       if (Object.hasOwn(studioImports,name)) return studioImports[name];
       if (isSmsFixtureImport(name)) return smsFixture;
       if (name === 'react' || name === 'react/jsx-runtime') return require(name);
@@ -542,6 +544,7 @@ void (async () => {
     CACHE: {},
     DB: { prepare(sql) {
       if (sql === "SELECT 1 AS ready FROM sqlite_master WHERE type='table' AND name=?") {
+        if(fault==='studio')throw Error("Synthetic Studio unavailable");
         return { bind(name) {
           assert.equal(name, 'studio_tenant');
           return { first: async () => studioInstalled ? {ready:1} : null };
@@ -591,7 +594,15 @@ void (async () => {
   assert.deepEqual(JSON.parse(JSON.stringify(healthy.ui)), scopedUi, 'Healthy scoped customization must retain its projected contents');
   assert.equal(healthy.sessionRole, 'staff');
   assert.equal(projectionChecks, 2);
-  assert.equal(sessionChecks, 7);
+  fault='studio';
+  const studioFallback=await load('/dashboard');
+  assert.equal(studioFallback.sessionRole,'staff');
+  assert.equal(studioFallback.studioUnavailable,true);
+  assert.deepEqual(Array.from(studioFallback.contextualMenu),[]);
+  assert.equal(studioFallback.ui,null);
+  assert.equal(projectionChecks,2,'Failed Studio cannot revive old menu flags');
+  fault='none';
+  assert.equal(sessionChecks, 8);
   // A staff D1/KV outage must not silently downgrade an authenticated ERP
   // navigation to anonymous or a 401 sign-in message. Invalid sessions remain
   // anonymous, and public login never depends on the staff session store.
@@ -607,7 +618,7 @@ void (async () => {
   const revoked = await load('/dashboard');
   assert.equal(revoked.sessionRole, null, 'Actual absent/revoked session remains anonymous');
   assert.deepEqual(Array.from(revoked.sessionPermissions), [], 'A missing session never grants permissions');
-  assert.equal(sessionChecks, 9);
+  assert.equal(sessionChecks, 10);
   authFault="none"; studioInstalled=true;
   for(const path of ["/configuration/package","/configuration/zone","/customers","/billing/list","/network/devices","/modules/mikrotik","/settings/master","/billing/list?workspace=master","/billing/list?surface=%2Fbilling%2Flist&studio=configure","/settings/nocode-studio"]){
     const result=await load(path);
@@ -656,6 +667,7 @@ void (async () => {
   assert.equal(rootExports.shouldRevalidate({currentUrl:normal,nextUrl:billing,defaultShouldRevalidate:false}),false);
   assert.equal(rootExports.shouldRevalidate({currentUrl:normal,nextUrl:billing,defaultShouldRevalidate:true}),true);
   console.log("PASS actual root loader scoped staff fixture: 10 routes, zero editor catalog queries; preserved theme, grid, cards, dictionary; explicit soft-entry and exit revalidation.");
+
 
   assert.equal(apiCalls, 0, 'Optional UI tests must never access a real service');
   console.log('PASS actual root loader: public/staff navigation survives optional publication or scoped UI projection failures without broadening permissions.');
@@ -1226,6 +1238,7 @@ void (async () => {
   vm.runInNewContext(js,{
     exports:route,Response,URL,
     require(name){
+      if(name==='../components/OptionalModuleBoundary')return {OptionalModuleBoundary:unexpected};
       if(name==='./network-olt-switch.css')return {};
       if(name==='../lib/olt-network-health.server')return scopedOltFixture(session);
       if(name==='react/jsx-runtime')return require(name);
@@ -1343,12 +1356,21 @@ void (async () => {
     const route={};
     const js=ts.transpileModule(fs.readFileSync('app/routes/'+path+'.tsx','utf8'),{
       compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX},
-    }).outputText;
+    }).outputText.replace(/import\.meta\.glob\([^)]*\)/g,'({})');
     vm.runInNewContext(js,{
       exports:route,Response,URL,
       require(name){
+        if(name==='../components/OptionalModuleBoundary')return {OptionalModuleBoundary:unexpected};
         if(name==='./network-olt-switch.css'&&path==='network-olt-snmp-monitoring')return {};
         if(name==='../components/use-staff-list-refresh'&&path==='network-olt-snmp-monitoring')return autoSyncHook;
+        if(name==='../lib/module-access.server'&&path==='network-olt-snmp-monitoring')return {moduleGate:async()=>null};
+        if(name==='../lib/olt-optical-monitor-module.server'&&path==='network-olt-snmp-monitoring'){
+          const api={},fresh={};
+          const read=file=>ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
+          vm.runInNewContext(read('src/modules/olt-optical-monitor/freshness.ts'),{exports:fresh});
+          vm.runInNewContext(read('src/modules/olt-optical-monitor/reader.server.ts'),{exports:api,Response,URL,require:n=>{assert.equal(n,'./freshness');return fresh;}});
+          return {oltOpticalMonitorReader:async allow=>api.createOpticalMonitorReader({...scopedOltFixture(session,allowOptical),allow})};
+        }
         if(name==='../lib/olt-network-health.server'&&path==='network-olt-snmp-monitoring')return {
           readHardwareHealth:(...args)=>scopedOltFixture(session,allowOptical).readHardwareHealth(...args),
           readWeakOptics:()=>{throw Error('Unexpected weak optics read')}

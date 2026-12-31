@@ -12,9 +12,9 @@ import {PublishedMenu} from "./app/components/PublishedUi";
 import Settings from "./app/routes/settings.master";
 import StaffPermissions from "./app/routes/staff-permissions";
 import Subscription,{loader} from "./app/routes/settings-software-subscription";
-import {SystemHubWorkspace} from "./app/components/SystemHubWorkspace";
-import {useLoaderData} from "react-router";
-function Hub(){return <SystemHubWorkspace data={useLoaderData()}/>;}
+import Hub,{loader as loadHub} from "./app/routes/system-hub";
+import {useRouteError,isRouteErrorResponse} from "react-router";
+function HubError(){const error=useRouteError();return <p role="alert" data-hub-error={isRouteErrorResponse(error)?error.status:500}>Hub access unavailable</p>;}
 const initial=defaultMenu();
 const old=structuredClone(initial);
 const folder=old.find(n=>n.routeKey==="modules-settings");
@@ -27,10 +27,11 @@ const router=createBrowserRouter([{id:"root",loader:()=>({licenseManager:window.
  {path:"/settings/master",Component:Settings,loader:page},
  {path:"/staff-permissions",Component:StaffPermissions,loader:()=>({roles:[],staff:[],permissions:[],branches:true,canOnboard:true,canPortal:true})},
  {path:"/settings/software-subscription",Component:Subscription,loader:({request})=>loader({request,context:{cloudflare:{env:{DB:{prepare:()=>({bind:()=>({first:async()=>null})})}}}}})},
- {path:"/system-hub",Component:Hub,loader:()=>({status:{ready:true,pinConfigured:true,unlocked:window.fixture.unlocked===true,passkeyReady:true,expiresAt:Date.now()+600000},section:"overview",projection:{section:"overview",metrics:[]}})}
+ {path:"/system-hub",Component:Hub,ErrorBoundary:HubError,loader:({request})=>loadHub({request,context:{cloudflare:{env:{}}}})}
 ]}]);
 window.openSubscriptionBookmark=(hash="")=>router.navigate("/settings/software-subscription"+hash);
-window.openHub=()=>router.navigate("/system-hub?section=overview");
+window.openHub=(section="overview")=>router.navigate("/system-hub?section="+section);
+window.fixtureHealthReads=0;
 window.openStaff=()=>router.navigate("/staff-permissions?workspace=master");
 window.verifyFixturePin=()=>{window.fixture.unlocked=true;router.revalidate()};
 window.lockFixturePin=()=>{window.fixture.unlocked=false;router.revalidate()};
@@ -42,10 +43,29 @@ async function run(){
   jsx:"automatic",platform:"browser",loader:{".css":"empty"},define:{"process.env.NODE_ENV":'"production"'},
   plugins:[{name:"local-fixtures",setup(b){
     b.onResolve({filter:/\.server$/},args=>({path:args.path,namespace:"stub",sideEffects:false}));
-    b.onLoad({filter:/.*/,namespace:"stub"},()=>({contents:`
+    b.onLoad({filter:/.*/,namespace:"stub"},args=>{
+      if(args.path.endsWith("system-hub-access.server"))return {contents:`
+        exports.hubHeaders={ "Cache-Control":"no-store" };
+        exports.hubStatus=async()=>({
+          c:{actor:{staffId:1},tenant:"owner_standalone"},
+          status:{ready:true,pinConfigured:true,unlocked:window.fixture.unlocked===true,passkeyReady:true,expiresAt:Date.now()+600000}
+        });`};
+      if(args.path.endsWith("module-health-review.server"))return {contents:`
+        exports.moduleHealthAllowed=()=>window.fixture.owner&&window.fixture.role==="super_admin"&&window.fixture.healthPermission===true;
+      `};
+      if(args.path.endsWith("system-hub-projections.server"))return {contents:`
+        exports.hubSection=value=>value==="module-health"?"module-health":"overview";
+        exports.hubProjection=async(c,section)=>{
+          if(section!=="module-health")return {section,metrics:[]};
+          if(!window.fixture.unlocked||!window.fixture.owner||window.fixture.role!=="super_admin"||!window.fixture.healthPermission)throw new Error("Unauthorized fixture health read");
+          window.fixtureHealthReads++;
+          return {section,metrics:[],moduleHealth:{releaseSha:null,checkedAt:new Date().toISOString(),modules:[{id:"billing",configuration:"core",health:"readable",probe:"BILLING",lastErrorAt:null,recentErrorMinimum:null}],features:[],rollback:"HOLD",mutations:false,overviewControl:null}};
+        };
+      `};
+      return {contents:`
      module.exports={getStaffSession:async()=>({role:window.fixture.role}),hasPermission:()=>true,
        canManageLicenses:async()=>window.fixture.owner,supportConsentAvailable:async()=>false};
-    `}));
+    `};});
   }}]})).outputFiles[0].text;
  const css=["theme-tokens","jupiter-brand","settings-workspace","master-settings-workspace","unified-search","system-hub"].filter(x=>fs.existsSync("app/styles/"+x+".css")).map(x=>fs.readFileSync("app/styles/"+x+".css","utf8")).join("\n");
  const browser=await chromium.launch({executablePath:process.env.BROWSER_BIN||process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH||undefined,headless:true});
@@ -54,7 +74,11 @@ async function run(){
    const p=await browser.newPage({viewport:{width,height:820}});
    const errors=[],posts=[],bn=lang==="bn",allowed=owner&&role==="super_admin";
    const row={domain:"demo.example.test",customerName:"Demo",expiryDate:"2099-12-31",status:"active",revision:"x1"};
-   let loads=0,healthReads=0,stale=false;
+   let loads=0,legacyHealthReads=0,stale=false;
+   const healthReads=()=>p.evaluate(()=>window.fixtureHealthReads);
+   const healthLink=p.locator('.hub-rail a[href="/system-hub?section=module-health"]');
+   const health=p.locator(".module-health-review");
+   const noHealth=async(message)=>{assert.equal(await healthLink.count(),0,message);assert.equal(await health.count(),0,message);assert.equal(await healthReads(),0,message);assert.equal(legacyHealthReads,0,message);};
    p.on("pageerror",e=>errors.push(e.message));
    p.setDefaultTimeout(7000);
    await p.route("**/*",async route=>{
@@ -62,9 +86,8 @@ async function run(){
     if(url.origin!=="https://fixture.invalid")return route.abort();
     if(url.pathname==="/api/system-hub/commercial-lifecycle")return route.fulfill({json:{ok:true,installed:false,enabled:false,settings:{enabled:0,revision:0,expiringWithinDays:null},summary:null,tenants:[],events:[],next:null,links:{nativeLicenseManager:"/system-hub?section=overview#license-manager",centralCatalog:null}}});
     if(url.pathname==="/api/system/module-health"){
-      assert.equal(request.method(),"GET","Only requested read-only health in this browser QA");healthReads++;
-      assert.ok(allowed&&healthPermission,"A denied fixture never invokes the health endpoint");
-      return route.fulfill({json:{modules:[{module:"billing",tag:"Fixture Billing",status:"readable",timestamp:null}],circuits:[],failed_jobs:[]}});
+      legacyHealthReads++;
+      return route.fulfill({status:403,json:{error:"Unexpected legacy health endpoint"}});
     }
     if(url.pathname==="/api/license/manage"){
       if(request.method()==="GET"){
@@ -93,7 +116,7 @@ async function run(){
     const panel=p.locator("[data-master-settings-workspace]");
     assert.equal(await p.locator(".settings-workspace-tabs").count(),0);
     assert.equal(await panel.locator('a[href$="#license-manager"]').count(),0);
-    assert.equal(await p.locator("[data-hub-module-health],.module-health").count(),0);assert.equal(healthReads,0);
+    await noHealth("Ordinary settings never load owner Health");
     await p.evaluate(()=>window.openStaff());
     await p.locator('button[aria-pressed]').first().waitFor();
     assert.equal(await panel.count(),0);
@@ -107,26 +130,54 @@ async function run(){
     assert.equal(await p.locator("#license-manager").count(),0);
     assert.equal(loads,0);
     await p.evaluate(()=>window.openSubscriptionBookmark("#license-manager"));
-    if(!allowed){assert.equal(await p.locator("#license-manager").count(),0);assert.equal(loads,0);await p.evaluate(()=>window.openHub());await p.locator(".hub-lock").waitFor();await p.evaluate(()=>window.verifyFixturePin());await p.locator(".hub-layout").waitFor();assert.equal(await p.locator("[data-hub-module-health],.module-health").count(),0,"Even synthetic unlocked status cannot grant Health to a buyer or ordinary admin");assert.equal(healthReads,0);assert.deepEqual(errors,[]);continue;}
+    if(!allowed){
+      assert.equal(await p.locator("#license-manager").count(),0);assert.equal(loads,0);
+      await p.evaluate(()=>window.openHub());await p.locator(".hub-lock").waitFor();
+      await p.evaluate(()=>window.verifyFixturePin());await p.locator(".hub-layout").waitFor();
+      await noHealth("Even synthetic unlocked status cannot grant Health to a buyer or ordinary admin");
+      await p.evaluate(()=>window.openHub("module-health"));await p.locator('[data-hub-error="403"]').waitFor();
+      await noHealth("Direct unauthorized section is denied by native loader");
+      assert.deepEqual(errors,[]);continue;
+    }
     await p.locator(".hub-lock").waitFor();
     assert.equal(new URL(p.url()).pathname,"/system-hub");
     assert.equal(await p.locator("#license-manager").count(),0,"PIN-locked owner cannot load license UI");
     assert.equal(loads,0,"PIN-locked owner cannot request license records");
-    assert.equal(await p.locator("[data-hub-module-health],.module-health").count(),0);assert.equal(healthReads,0,"PIN-locked owner cannot request Health");
+    await noHealth("PIN-locked owner cannot request Health");
+    await p.evaluate(()=>window.openHub("module-health"));await p.locator(".hub-lock").waitFor();await noHealth("Direct locked section cannot request Health");
+    await p.evaluate(()=>window.openHub());await p.locator(".hub-lock").waitFor();
     // Fixture status models the genuine server-returned PIN unlock. Existing
     // backend system-hub tests verify actual PIN/session access independently.
     await p.evaluate(()=>window.verifyFixturePin());
     const dialog=p.locator("#license-manager dialog[open]");
     const manager=p.locator("#license-manager");
     await manager.locator("#license-lock-policy").waitFor();
-    const health=p.locator("[data-hub-module-health]");
     if(healthPermission){
-      await health.getByRole("button",{name:bn?"সিস্টেমের অবস্থা দেখুন":"1-Click System Health"}).waitFor();
-      assert.equal(healthReads,0,"Lazy-mounted unlocked Health does not auto-fetch");
-      await health.getByRole("button",{name:bn?"সিস্টেমের অবস্থা দেখুন":"1-Click System Health"}).click();
-      await health.getByText("Fixture Billing").waitFor();assert.equal(healthReads,1);
-      assert.equal(await p.locator(".j-nav .module-health").count(),0);
-    }else{assert.equal(await health.count(),0,"Owner without roles.manage cannot see Health");assert.equal(healthReads,0);}
+      await healthLink.waitFor();
+      assert.equal(await health.count(),0);
+      assert.equal(await healthReads(),0,"Unlocking Overview does not load health metadata");
+      await healthLink.click();
+      await health.locator('[data-module-health="billing"]').waitFor();
+      assert.equal(await healthReads(),1,"Explicit native section performs one read");
+      assert.equal(await health.locator('[data-module-health="billing"] [data-state="readable"]').count(),1);
+      await health.getByRole("button",{name:bn?"অবস্থা দেখুন":"Refresh health",exact:true}).click();
+      await p.waitForFunction(()=>window.fixtureHealthReads===2);
+      await health.getByRole("button",{name:bn?"অবস্থা দেখুন":"Refresh health",exact:true}).waitFor();
+      assert.equal(legacyHealthReads,0,"Native section revalidates loader, not old endpoint");
+      assert.equal(await p.locator(".j-nav .module-health-review").count(),0);
+      await p.evaluate(()=>window.openHub());
+      await manager.locator("#license-lock-policy").waitFor();
+      assert.equal(await health.count(),0,"Leaving section unmounts Health");
+      assert.equal(await healthReads(),2,"Leaving section does not read Health");
+    }else{
+      await noHealth("Owner without roles.manage cannot see Health");
+      await p.evaluate(()=>window.openHub("module-health"));await p.locator('[data-hub-error="403"]').waitFor();
+      await noHealth("Direct denied owner section cannot fetch Health");
+      await p.evaluate(()=>window.openHub());await manager.locator("#license-lock-policy").waitFor();
+    }
+    // Returning from the health section remounts the manager; original license
+    // create/edit/rotate and stale-response checks still run on its native UI.
+    const keyLoads=loads;
 
     const fits=async()=>assert.equal(await manager.evaluate(el=>el.scrollWidth<=el.clientWidth+1&&[...el.querySelectorAll('dialog[open]')].every(d=>d.scrollWidth<=d.clientWidth+1&&d.getBoundingClientRect().right<=innerWidth)),true);
     await manager.locator(".license-list li").waitFor();await fits();
@@ -160,13 +211,13 @@ async function run(){
     await manager.locator("li button").first().click();
     const refreshed=p.waitForResponse(res=>res.request().method()==="GET"&&res.url().endsWith("/api/license/manage"));
     await dialog.locator('button[type="submit"]').click();
-    await Promise.all([dialog.getByRole("alert").waitFor(),refreshed]);assert.ok(loads>=2);
+    await Promise.all([dialog.getByRole("alert").waitFor(),refreshed]);assert.ok(loads>keyLoads);
     await p.evaluate(()=>window.lockFixturePin());await p.locator(".hub-lock").waitFor();
-    assert.equal(await p.locator("[data-hub-module-health],.module-health").count(),0);assert.equal(healthReads,healthPermission?1:0);
+    assert.equal(await healthLink.count(),0);assert.equal(await health.count(),0);assert.equal(await healthReads(),healthPermission?2:0);assert.equal(legacyHealthReads,0);
     assert.deepEqual(errors,[]);
    } finally {await p.close();}
   }
-  console.log("PASS master and general navigation, old bookmarks, subscription access, owner-only license UI, create/edit/rotate and stale conflict across mobile/desktop and Bangla/English; lazy manual PIN-unlocked owner Health, roles.manage denial, buyer/admin denial, no automatic requests.");
+  console.log("PASS master and general navigation, old bookmarks, subscription access, owner-only license UI, create/edit/rotate and stale conflict across mobile/desktop and Bangla/English; explicit PIN-unlocked owner Health section, one manual refresh, roles.manage/direct URL denial, buyer/admin denial, no overview requests.");
  }finally{await browser.close();}
 }
 run().catch(error=>{console.error(error);process.exitCode=1;});

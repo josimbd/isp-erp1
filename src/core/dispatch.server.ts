@@ -8,16 +8,18 @@ import {createEventBus, failure, report} from "./eventBus"
 import {recorder} from "./health.server"
 
 type Context = AuthEnv & Parameters<typeof confirmPayment>[0]
-type Entry = {id:number, paymentId:number, customerId:number, invoiceId:number}
+type Entry = {id:number, paymentId:number, customerId:number, invoiceId:number, invoiceStatus:string}
 type Enqueue = (db:D1Database,router:number,customer:number)=>Promise<void>
 
 // Called exclusively after runScheduledAutoOff has committed the guarded OFF request.
 export async function restrictExpired(env:Context, enqueue:Enqueue, routerId:number, customerId:number) {
   const tenant=await installationTenant(env)
   const bus=createEventBus(tenant,recorder(env,tenant))
-  bus.on("CLIENT_EXPIRED","UI_PORTAL",()=>invalidateSummary(env.DB,tenant))
+  bus.on("PPPOE_EXPIRED","UI_PORTAL",()=>invalidateSummary(env.DB,tenant))
   bus.on("CLIENT_EXPIRED","MIKROTIK_API",({customerId})=>enqueue(env.DB,routerId,customerId))
+  const observation=bus.publish(tenant,"PPPOE_EXPIRED",{phase:"off_requested"})
   const results=await bus.publish(tenant,"CLIENT_EXPIRED",{customerId,routerId})
+  await observation
   if (!results.find(r=>r.module==="MIKROTIK_API")?.ok) throw Error("PPPoE enqueue failed")
 }
 
@@ -47,7 +49,7 @@ export async function dispatchReceipts(env:Context) {
   const cursor=await checkpoint(category)
   const expansionCursor=await checkpoint(expansion)
   const events=await db.prepare(`
-    SELECT a.id,p.id AS paymentId,p.customer_id AS customerId,p.invoice_id AS invoiceId
+    SELECT a.id,p.id AS paymentId,p.customer_id AS customerId,p.invoice_id AS invoiceId,i.status AS invoiceStatus
     FROM erp_audit_logs a JOIN payments p ON a.entity_id=CAST(p.id AS TEXT)
     JOIN invoices i ON i.id=p.invoice_id AND i.customer_id=p.customer_id
     WHERE a.id>? AND a.module='payments' AND a.entity_type='payment'
@@ -102,6 +104,8 @@ export async function dispatchReceipts(env:Context) {
     ORDER BY a.id LIMIT 25`).bind(cursor,expansionCursor,expansionCursor).all<Entry>()
   const bus=createEventBus(tenant,observe)
   bus.on("BILLING_PAYMENT_SUCCESS","UI_PORTAL",()=>invalidateSummary(db,tenant))
+  bus.on("BILL_PAID","UI_PORTAL",()=>invalidateSummary(db,tenant))
+  const observations:Promise<unknown>[]=[]
   for (const row of events.results) {
     const claim=db.prepare(`INSERT INTO system_logs(level,category,message,entity_type,entity_id)
       SELECT 'info',?,'Payment event claimed',?,? WHERE NOT EXISTS
@@ -115,7 +119,8 @@ export async function dispatchReceipts(env:Context) {
     const [result]=await db.batch([claim,receiptJobs(db,tenant,row),receipt])
     if (result.meta.changes===1) {
       const {paymentId,customerId,invoiceId}=row
-      await bus.publish(tenant,"BILLING_PAYMENT_SUCCESS",{paymentId,customerId,invoiceId})
+      if(row.invoiceStatus==="paid")observations.push(bus.publish(tenant,"BILL_PAID",{phase:"invoice_paid"}))
+      else await bus.publish(tenant,"BILLING_PAYMENT_SUCCESS",{paymentId,customerId,invoiceId})
     }
   }
   const delivery=createEventBus(tenant,observe)
@@ -124,6 +129,7 @@ export async function dispatchReceipts(env:Context) {
   delivery.on("BILLING_PAYMENT_SUCCESS","SMS_SWITCH",p=>
     runJob(db,tenant,"receipt_sms",p,()=>confirmPayment(env,tenant,p)))
   for(const p of await dueReceipts(db,tenant))await delivery.publish(tenant,"BILLING_PAYMENT_SUCCESS",p)
+  await Promise.all(observations)
 }
 
 export async function pollPayments(env:Context) {

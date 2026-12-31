@@ -87,11 +87,14 @@ assert.equal((await webhook.merchantWebhook(env,tokenClaim("revoked"))).status,4
 assert.equal(queue,null);
 assert.equal((await webhook.merchantWebhook(env,tokenClaim("valid-token"))).status,202);
 assert.equal(queue.status,"pending");assert.equal(settlements,2);
-let captured=null;
-const route=compile("app/routes/api.payments.provider-profile.ts",{"../lib/nagad-sandbox.server":{nagadSandboxAction:()=>assert.fail("Profile requests must stay out of the sandbox checkout")},"./settings-payments":{action:async a=>{captured=a.profileForm;return Response.json({success:true});}},"../lib/auth.server":{isSameOrigin:r=>r.headers.get("Origin")===new URL(r.url).origin}});
-const request=(origin,op,values)=>route.action({request:new Request("https://test.invalid/api/payments/provider-profile/"+op,{method:"POST",headers:{"content-type":"application/json",Origin:origin},body:JSON.stringify(values)}),params:{op}});
+let captured=null,commercialChecks=0;
+const route=compile("app/routes/api.payments.provider-profile.ts",{"../lib/nagad-sandbox.server":{nagadSandboxAction:()=>assert.fail("Profile requests must stay out of the sandbox checkout")},"./settings-payments":{action:async a=>{captured=a.profileForm;return Response.json({success:true});}},"../lib/auth.server":{isSameOrigin:r=>r.headers.get("Origin")===new URL(r.url).origin},"../lib/joslink-commercial-provisioning.server":{requireJoslinkNewGlobalMerchant:async(e,r,provider,environment)=>{commercialChecks++;assert.equal(e.JOSLINK_COMMERCIAL_PROVISIONING,"true");assert.equal(provider,"nagad");assert.equal(environment,"sandbox");return new Response(null,{status:403});}}});
+const request=(origin,op,values,runtime=env)=>route.action({context:{cloudflare:{env:runtime}},request:new Request("https://test.invalid/api/payments/provider-profile/"+op,{method:"POST",headers:{"content-type":"application/json",Origin:origin},body:JSON.stringify(values)}),params:{op}});
 assert.equal((await request("https://other.invalid","profile-save",{provider:"nagad"})).status,403);
 assert.equal((await request("https://test.invalid","profile-save",{provider:"bkash"})).status,400);
 assert.equal((await request("https://test.invalid","profile-save",{provider:"nagad",environment:"sandbox",branch_id:"99",intent:"scope",api_password:"a\nb"})).status,200);
+assert.equal(commercialChecks,0);const prior=captured;
+assert.equal((await request("https://test.invalid","profile-save",{provider:"nagad",environment:"sandbox"},{...env,JOSLINK_COMMERCIAL_PROVISIONING:"true"})).status,403);
+assert.equal(commercialChecks,1);assert.equal(captured,prior,"Denied commercial entitlement never reaches existing payment writer");
 assert.equal(captured.get("intent"),"merchant");assert.equal(captured.get("branch_id"),"");assert.equal(captured.get("api_password"),"a\nb");
 console.log("PASS signed webhook review, deduplication, fail-closed auto settlement, scoped JSON profile save and CSRF; no external provider or billing writes");

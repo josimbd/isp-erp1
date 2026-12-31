@@ -11,6 +11,17 @@ export function report(entry: Failure) {
   console.error(entry.tag, entry.timestamp)
 }
 
+// These observation-only events carry no customer, POP, invoice or provider
+// identifiers. No financial or device action may subscribe to this lane.
+const committedPhases = {
+  BILL_PAID: "invoice_paid",
+  CLIENT_CREATED: "record_committed",
+  PPPOE_EXPIRED: "off_requested",
+} as const
+type CommittedEvents = { [K in keyof typeof committedPhases]: {phase: typeof committedPhases[K]} }
+export type CommittedEvent = keyof CommittedEvents
+const observerDeadlineMs = 3000
+
 export type Events<Optics = unknown, Metrics = unknown> = {
   // Browser-only lifecycle events: the UI uses its own Symbol-scoped bus.
   // Never publish form data, identities, URLs or provider responses here.
@@ -31,15 +42,16 @@ export type Events<Optics = unknown, Metrics = unknown> = {
   OLT_TELEMETRY_UPDATED: {samples: Optics}
   ROUTER_LIVE_METRICS: {routerId: number, readings: Metrics}
 }
-type Handler<P> = (value: Readonly<P>) => void | Promise<void>
+type Handler<P> = (value: Readonly<P>, signal?: AbortSignal) => void | Promise<void>
 export function createEventBus<Optics = unknown, Metrics = unknown>(
   scope: string | symbol,
   observe: Handler<Failure> = report,
 ) {
   if (!scope || (typeof scope === "string" && !scope.trim())) throw Error("Missing event scope")
-  type E = Events<Optics, Metrics>
+  type E = Events<Optics, Metrics> & CommittedEvents
   const subscriptions = new Map<keyof E, Map<ModuleName, Handler<never>>>()
   function on<K extends keyof E>(event: K, module: ModuleName, listener: Handler<E[K]>) {
+    if (Object.hasOwn(committedPhases,event)&&module!=="UI_PORTAL") throw Error("Observation is restricted to summary projections")
     const group = subscriptions.get(event) ?? new Map<ModuleName, Handler<never>>()
     if (group.has(module)) throw Error("Duplicate event subscriber " + module)
     group.set(module, listener)
@@ -49,6 +61,26 @@ export function createEventBus<Optics = unknown, Metrics = unknown>(
   async function publish<K extends keyof E>(source: string | symbol, event: K, value: E[K]) {
     if (scope !== source) throw Error("Invalid event scope")
     const handlers = Array.from(subscriptions.get(event) ?? [])
+    if (Object.hasOwn(committedPhases,event)) {
+      const phase=committedPhases[event as CommittedEvent]
+      if (!value || Object.keys(value).length!==1 || !("phase" in value) || value.phase!==phase) throw Error("Invalid observation")
+      const safe=Object.freeze({phase}) as Readonly<E[K]>
+      return Promise.all(handlers.map(async ([module, handler]) => {
+        const controller=new AbortController()
+        let timer:ReturnType<typeof setTimeout>|undefined
+        const task=Promise.resolve().then(()=>(handler as Handler<E[K]>)(safe,controller.signal)).then(()=>true,()=>false)
+        const deadline=new Promise<boolean>(resolve=>{timer=setTimeout(()=>{controller.abort();resolve(false)},observerDeadlineMs)})
+        const ok=await Promise.race([task,deadline])
+        clearTimeout(timer)
+        if(!ok){
+          const entry=failure(module)
+          // Diagnostics never extend the observation deadline. An uncooperative
+          // listener may finish later; this lane is not a delivery receipt.
+          void Promise.resolve().then(()=>observe(entry)).catch(()=>report(entry))
+        }
+        return {module,ok}
+      }))
+    }
     return Promise.all(handlers.map(async ([module, handler]) => {
       try {
         await (handler as Handler<E[K]>)(Object.freeze({...value}))
