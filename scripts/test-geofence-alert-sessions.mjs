@@ -39,6 +39,7 @@ workerImports['../app/lib/commercial-license.server']={commercialGate:async()=>n
 workerImports['../app/lib/installation-guard.server']={installationGate:async()=>null};
 workerImports['../app/lib/auth.server']=auth;
 workerImports['../app/lib/module-access.server']=access.moduleAccess;
+workerImports['../app/lib/pop-view.server']={popView:async()=>null};
 workerImports['../app/lib/access-levels']=access.accessLevels;
 workerImports['../app/lib/cascade.server']={cascade:access.cascade};
 workerImports['../app/lib/transfer-access.server']=access.transferAccess;

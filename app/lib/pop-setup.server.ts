@@ -1,21 +1,28 @@
+import type {PopFiles} from "./pop-identity.server";
 import {hashPassword,hasPermission,type AuthEnv,type StaffSession} from "./auth.server";
 import {CUSTOMER_DIRECTORY_ROUTER_MATCH_SQL} from "./db";
 import {defaultWallet,minor,optional} from "./branch-suite.server";
 import {canAccessPopSection} from "./pop-authorization.server.mjs";
 
-export type PopProfile={pop_id:number;email:string|null;other_phone:string|null;district:string|null;upazila:string|null;minimum_recharge_minor:number};
+export type PopProfile={pop_id:number;email:string|null;other_phone:string|null;district:string|null;upazila:string|null;minimum_recharge_minor:number;username_prefix:string|null;logo_asset:string|null;has_nid_number:number;has_nid_front:number;has_nid_back:number};
 const text=(f:FormData,key:string,max:number)=>String(f.get(key)??"").trim().slice(0,max);
 const refuse=(message:string,status=400)=>new Response(message,{status});
 const validEmail=(value:string)=>/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
 
 /** Null means the database update is not applied yet. */
 export async function popProfiles(db:D1Database){
- return (await optional(db.prepare("SELECT pop_id,email,other_phone,district,upazila,minimum_recharge_minor FROM pop_profiles").all<PopProfile>()))?.results??null;
+ return (await optional(db.prepare(`SELECT pop_id,email,other_phone,district,upazila,minimum_recharge_minor,username_prefix,logo_asset,
+  nid_number_ciphertext IS NOT NULL AS has_nid_number,nid_front_key IS NOT NULL AS has_nid_front,nid_back_key IS NOT NULL AS has_nid_back FROM pop_profiles`).all<PopProfile>()))?.results??null;
 }
 export async function minimumRecharge(db:D1Database,popId:number){
  return (await optional(db.prepare("SELECT minimum_recharge_minor FROM pop_profiles WHERE pop_id=?").bind(popId).first<{minimum_recharge_minor:number}>()))?.minimum_recharge_minor??0;
 }
 type PopLogin={pop_id:number;staff_id:number;login_id:string;login_enabled:number};
+// Only a login that belongs to one POP and nothing else is managed from the POP list.
+const popLoginSql=`SELECT scope.pop_id,s.id AS staff_id,COALESCE(c.login_id,s.email) AS login_id,COALESCE(c.login_enabled,1) AS login_enabled
+ FROM enterprise_staff_scopes scope JOIN staff s ON s.id=scope.staff_id JOIN staff_auth a ON a.staff_id=s.id LEFT JOIN hrm_staff_account_controls c ON c.staff_id=s.id
+ WHERE scope.pop_id IS NOT NULL AND s.is_active=1 AND s.role NOT IN ('admin','super_admin') AND (SELECT COUNT(*) FROM enterprise_staff_scopes other WHERE other.staff_id=s.id)=1`;
+export const popLogin=(db:D1Database,popId:number)=>db.prepare(popLoginSql+" AND scope.pop_id=? ORDER BY login_enabled DESC,s.id LIMIT 1").bind(popId).first<PopLogin>();
 /** Extra columns of the POP list. Every part follows the permission its own page needs. */
 export async function popListDetails(db:D1Database,actor:StaffSession,can:{headOffice:boolean;clients:boolean;network:boolean}){
  const allowed=can.headOffice?"1":"EXISTS(SELECT 1 FROM enterprise_staff_scopes mine WHERE mine.staff_id=? AND mine.branch_id IS pop.branch_id AND (mine.pop_id IS NULL OR mine.pop_id=pop.id))";
@@ -27,10 +34,7 @@ export async function popListDetails(db:D1Database,actor:StaffSession,can:{headO
    WHERE c.archived_at IS NULL AND (lower(trim(COALESCE(c.status,'')))='left' OR lower(trim(COALESCE(c.billing_status,'')))='left') AND ${allowed} GROUP BY pop.id`):[],
   can.network?read<{id:number;names:string}>(`SELECT pop.id,group_concat(r.name,', ') AS names FROM erp_mikrotik_routers r JOIN pops pop ON pop.id=r.pop_id WHERE r.is_active=1 AND ${allowed} GROUP BY pop.id`):[],
   can.headOffice?read<{id:number;n:number}>("SELECT CAST(substr(scope,5) AS INTEGER) AS id,COUNT(*) AS n FROM package_tariff_rates WHERE scope LIKE 'pop:%' AND use_global=0 GROUP BY scope"):[],
-  // Only a login that belongs to one POP and nothing else is managed from the POP list.
-  can.headOffice?read<PopLogin>(`SELECT scope.pop_id,s.id AS staff_id,COALESCE(c.login_id,s.email) AS login_id,COALESCE(c.login_enabled,1) AS login_enabled
-   FROM enterprise_staff_scopes scope JOIN staff s ON s.id=scope.staff_id JOIN staff_auth a ON a.staff_id=s.id LEFT JOIN hrm_staff_account_controls c ON c.staff_id=s.id
-   WHERE scope.pop_id IS NOT NULL AND s.is_active=1 AND s.role NOT IN ('admin','super_admin') AND (SELECT COUNT(*) FROM enterprise_staff_scopes other WHERE other.staff_id=s.id)=1 ORDER BY s.id`):[],
+  can.headOffice?read<PopLogin>(popLoginSql+" ORDER BY login_enabled,s.id"):[],
   can.headOffice&&hasPermission(actor,"audit.view")?read<{entity_id:string;action:string;created_at:string;actor:string|null}>(`SELECT a.entity_id,a.action,a.created_at,s.name AS actor FROM erp_audit_logs a LEFT JOIN staff s ON s.id=a.actor_staff_id
    WHERE a.module='branches' AND a.entity_type='pop' ORDER BY a.created_at DESC,a.id DESC LIMIT 200`):[]
  ]);
@@ -49,18 +53,24 @@ export async function popSetupChoices(db:D1Database,actor:StaffSession){
 const canSetCredit=(actor:StaffSession)=>actor.role==="super_admin"&&hasPermission(actor,"payments.settlement.settings");
 
 /** Extra Add/Edit POP fields. Forms without them keep working and change nothing here. */
-export async function profileWrites(db:D1Database,actor:StaffSession,f:FormData,popCode:string,headOffice:boolean){
+export async function profileWrites(db:D1Database,actor:StaffSession,f:FormData,popCode:string,headOffice:boolean,files:PopFiles){
  if(!f.has("profile"))return [];
  if(!await popProfiles(db))throw refuse("Setup is pending. Apply the Branch & POPs database update first.",503);
  const email=text(f,"email",254).toLowerCase(),minimum=f.get("minimum_recharge")?minor(f.get("minimum_recharge")):0;
  if(email&&!validEmail(email))throw refuse("Enter a valid email address.");
  if(minimum&&!headOffice)throw refuse("Only Head Office can set the minimum recharge.",403);
+ const prefix=text(f,"username_prefix",16);
+ if(prefix&&!headOffice)throw refuse("Only Head Office can set the MikroTik username prefix.",403);
+ if(prefix&&!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(prefix))throw refuse("The prefix can have letters, numbers, dots, dashes and underscores, such as jtr_.");
+ if(prefix&&await db.prepare("SELECT 1 FROM pop_profiles f JOIN pops p ON p.id=f.pop_id WHERE lower(f.username_prefix)=lower(?) AND p.pop_code<>?").bind(prefix,popCode).first())throw refuse("Another POP already uses this prefix.",409);
  // The previous statement must have saved. A stale edit then writes nothing here either.
- return [db.prepare(`INSERT INTO pop_profiles(pop_id,email,other_phone,district,upazila,minimum_recharge_minor,updated_by)
-  SELECT id,?,?,?,?,?,? FROM pops WHERE pop_code=? AND changes()=1
+ return [db.prepare(`INSERT INTO pop_profiles(pop_id,email,other_phone,district,upazila,minimum_recharge_minor,username_prefix,logo_asset,nid_number_ciphertext,nid_front_key,nid_back_key,updated_by)
+  SELECT id,?,?,?,?,?,?,?,?,?,?,? FROM pops WHERE pop_code=? AND changes()=1
   ON CONFLICT(pop_id) DO UPDATE SET email=excluded.email,other_phone=excluded.other_phone,district=excluded.district,upazila=excluded.upazila,
-   minimum_recharge_minor=excluded.minimum_recharge_minor,updated_by=excluded.updated_by,updated_at=CURRENT_TIMESTAMP`)
-  .bind(email||null,text(f,"other_phone",30)||null,text(f,"district",100)||null,text(f,"upazila",100)||null,minimum,actor.staffId,popCode)];
+   minimum_recharge_minor=excluded.minimum_recharge_minor,username_prefix=excluded.username_prefix,
+   logo_asset=CASE WHEN ?=1 THEN NULL ELSE COALESCE(excluded.logo_asset,logo_asset) END,nid_number_ciphertext=COALESCE(excluded.nid_number_ciphertext,nid_number_ciphertext),
+   nid_front_key=COALESCE(excluded.nid_front_key,nid_front_key),nid_back_key=COALESCE(excluded.nid_back_key,nid_back_key),updated_by=excluded.updated_by,updated_at=CURRENT_TIMESTAMP`)
+  .bind(email||null,text(f,"other_phone",30)||null,text(f,"district",100)||null,text(f,"upazila",100)||null,minimum,prefix||null,files.logo,files.nidNumber,files.front,files.back,actor.staffId,popCode,f.get("remove_logo")==="on"&&!files.logo?1:0)];
 }
 
 /** Credit, plan rates and the first login. Everything is saved with the POP, or nothing is. */
@@ -81,7 +91,7 @@ export async function newPopWrites(env:AuthEnv,actor:StaffSession,f:FormData,pop
  if(login)writes.push(...await loginWrites(db,actor,f,pop));
  return writes;
 }
-async function loginWrites(db:D1Database,actor:StaffSession,f:FormData,pop:{code:string;name:string;branch:number|null}){
+export async function loginWrites(db:D1Database,actor:StaffSession,f:FormData,pop:{code:string;name:string;branch:number|null}){
  const email=text(f,"email",254).toLowerCase(),username=text(f,"username",32).toLowerCase(),password=String(f.get("password")??""),role=text(f,"role_key",80);
  if(!validEmail(email))throw refuse("Enter an email address for the login.");
  if(!/^[a-z][a-z0-9._-]{3,31}$/.test(username)||["admin","root","system","support","superadmin"].includes(username))throw refuse("The username must start with a letter and have 4 to 32 letters, numbers, dots, dashes or underscores.");

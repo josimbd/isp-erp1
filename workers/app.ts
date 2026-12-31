@@ -30,8 +30,9 @@ import { reconcileTurboBoosts } from "../app/lib/turbo-boost.server";
 import { runCustomerSchedules } from "../app/lib/customer-scheduler.server";
 import { digestHex, getStaffSession, beginStaffVerification, shareStaffVerification, sessionVerifyReason, hasPermission, isSameOrigin, type AuthEnv, type StaffSession } from "../app/lib/auth.server";
 import { handleHrmDeviceIngest } from "../app/lib/hrm-device-ingest.server";
+import {popView,popViewWrite,type PopView} from "../app/lib/pop-view.server";
 import {getClientSession,readClientSessionToken} from "../app/lib/client-auth.server";
-import {expiredSessionCookie,SessionReadUnavailable,readSessionToken} from "../app/lib/auth.server";
+import {destroyAdminSession,expiredSessionCookie,SessionReadUnavailable,readSessionToken} from "../app/lib/auth.server";
 import {clearContinuity,continuityNavigation,hasContinuity,issueContinuity} from "../app/lib/session-continuity.server";
 import { runScheduledMonthlyBilling } from "../app/lib/monthly-billing.server";
 import { readDailyBillingPreflight } from "../app/lib/daily-billing-preflight";
@@ -1925,6 +1926,7 @@ export default {
     // Both heartbeat actions authenticate and renew only the caller’s own session.
     // Only the exact POST evidence resource route has independent device authentication.
     const publicPaths = new Set([...(path==="/api/ai-constitution"&&request.method==="GET"?[path]:[]),...(path==="/api/recovery-agent"&&request.method==="POST"?[path]:[]),...(path==="/api/upstream-agent"&&["GET","POST"].includes(request.method)?[path]:[]),...(path==="/api/mobile/presentation"&&request.method==="GET"?[path]:[]),...(page==="/billing/lookup"&&["GET","HEAD","POST"].includes(request.method)?[page]:[]),...(path==="/api/support/consent-diagnostics"&&request.method==="GET"&&(env as Env & {ERP_SUPPORT_MODE?:string}).ERP_SUPPORT_MODE==="consent-diagnostics-v1"?[path]:[]),...(page==="/install"&&["GET","HEAD"].includes(request.method)&&(env as Env & {ERP_INSTALL_MODE?:string}).ERP_INSTALL_MODE==="isolated-d1-v1"?["/install"]:[]),...(page==="/internet-expired"&&["GET","HEAD"].includes(request.method)?["/internet-expired"]:[]),"/api/session-heartbeat","/api/client/session-heartbeat","/api/portal/login","/login", "/api/login", "/api/mobile/unified-login", "/api/bootstrap-admin", "/client/login", "/client/register", "/forgot-password", "/api/client/login", "/api/password-reset/request", "/api/password-reset/complete", "/api/nms/ingest", "/api/nms/agent-config",...(path==="/api/mfs-personal-webhook"&&request.method==="POST"?["/api/mfs-personal-webhook"]:[])]);
+    if(path==="/api/pop-view"&&request.method==="POST") publicPaths.add(path); // Checks the Super Admin, or the open POP view, and the origin itself.
     if(page==="/cache"&&["GET","HEAD"].includes(request.method)) publicPaths.add(page); // Informational standalone page only, no anonymous credentials or payments.
     if(page==="/pay/expired"&&["GET","HEAD"].includes(request.method)) publicPaths.add(page);
     if((path==="/api/cache/enroll"||path==="/api/cache/auto-register") && request.method==="POST") publicPaths.add(path); // Independently authenticates short-lived one-time grant.
@@ -2023,13 +2025,18 @@ export default {
       }
     } else if (!commercialPaybillOnly && !publicPaths.has(page) && !isPublicInvoice && !inventoryVerification && !(request.method==="GET" && /^\/ui-assets\/a[a-f0-9-]{36}$/.test(path))) {
       const sessionLocationRequest = path === "/api/session-location";
-      let session: StaffSession | null;
+      let session: StaffSession | null, viewing: PopView | null = null;
       try {
         // All protected navigation must distinguish a transient DB/KV outage
         // from a missing/revoked session. Otherwise a menu/card click can
         // silently convert a valid login into a redirect to /login.
         beginStaffVerification(env as AuthEnv,request);
         session = await getStaffSession(env as AuthEnv, request, false, { throwOnError: true });
+        // A Super Admin may be looking as this POP. The view ends by itself when it is no longer valid.
+        if(session&&!["admin","super_admin"].includes(session.role)){
+          viewing=await popView(env as AuthEnv,request);
+          if(viewing&&!viewing.valid){await destroyAdminSession(env as AuthEnv,request);session=null;}
+        }
       } catch (error) {
         if((env as AuthEnv).SESSION_GRACE_HMAC_KEY&&error instanceof SessionReadUnavailable&&await hasContinuity(env,request,"staff",readSessionToken(request))){
           const response=continuityNavigation(request,page);
@@ -2058,6 +2065,8 @@ export default {
       if (!["GET", "HEAD"].includes(request.method) && !isSameOrigin(request)) {
         return securityHeaders(Response.json({ success: false, error: "Cross-origin request blocked" }, { status: 403 }));
       }
+      if (viewing && !["GET", "HEAD"].includes(request.method) && !await popViewWrite(env as AuthEnv,viewing,request.method,path))
+        return securityHeaders(forbidden("Exit POP View first · আগে POP View থেকে বের হোন।"));
       // Protect platform documents and admin APIs without intercepting machine callbacks.
       if (protectedPlatformRequest(page,request.method,url.searchParams) &&
         !await import("../app/lib/master-settings-access.server").then(m=>m.platformSettingsOwner(env as AuthEnv,session)))

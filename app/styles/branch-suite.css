@@ -65,7 +65,8 @@
 .bs-switch::after{content:"";position:absolute;top:3px;left:3px;width:18px;height:18px;border-radius:50%;background:#fff}
 .bs-switch[aria-checked=true]{background:var(--bs-good)}.bs-switch[aria-checked=true]::after{left:21px}.bs-switch:disabled{opacity:.35;cursor:not-allowed}
 .bs-3d[data-tone=bad]{background:linear-gradient(#cf3a2e,#a01c12);box-shadow:inset 0 1px #ffffff59,0 4px 0 #6f120b}
-.bs-login-panel progress{width:100%;accent-color:var(--bs-cyan)}.bs-failed{margin:0;padding-left:18px;max-height:200px;overflow:auto;font-size:.82rem}
+.bs-login-panel progress{width:100%;accent-color:var(--bs-cyan)}.bs-confirm{margin:0;padding:10px 12px;border:1px solid #c62828;border-left-width:5px;border-radius:9px}.bs-failed{margin:0;padding-left:18px;max-height:200px;overflow:auto;font-size:.82rem}
+.bp-workspace:not([data-directory=pops]) .bs-cell{display:none}
 @media(min-width:1000px){.bp-workspace[data-directory=pops] .bp-directory .bs-cell{display:none}.bp-workspace[data-directory=pops] .bp-directory :is(th,td){padding-inline:9px}}
 @media(max-width:999px){.bp-workspace[data-directory=pops] tfoot{display:none}.bp-workspace .bp-row-actions:has(.bs-icon){flex-wrap:wrap}}
 .branch-suite .package-admin{display:grid;gap:14px}

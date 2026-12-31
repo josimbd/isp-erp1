@@ -3,8 +3,9 @@ import {hardwareRights} from "../lib/hardware-permissions";
 import {CUSTOMER_DIRECTORY_ROUTER_MATCH_SQL} from "../lib/db";
 import { BranchWorkspace } from "../components/BranchWorkspace";
 import {readPopMode} from "../lib/pop-mode";
-import {newPopWrites,popListDetails,popProfiles,popSetupChoices,profileWrites} from "../lib/pop-setup.server";
-import {popClientSwitches,startPopSwitch} from "../lib/pop-client-switch.server";
+import {newPopWrites,popListDetails,popProfiles,popSetupChoices,profileWrites,loginWrites,popLogin} from "../lib/pop-setup.server";
+import {savePopFiles,type IdentityEnv} from "../lib/pop-identity.server";
+import {clientSwitches,startClientSwitch} from "../lib/pop-client-switch.server";
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 import { useLoaderData } from "react-router";
 import { getStaffSession, hasPermission, isSameOrigin, type AuthEnv } from "../lib/auth.server";
@@ -81,13 +82,13 @@ export async function loader({context,request}:LoaderFunctionArgs){
   }catch{ /* optional aggregate unavailable; do not substitute zero */ }
  }
  const [links,profiles,setup,list,switches]=await Promise.all([parentLinks(db),popProfiles(db),headOffice&&manages?popSetupChoices(db,actor):null,
-  popListDetails(db,actor,{headOffice,clients:canSeePopClients,network:canSeeNetwork}),headOffice&&manages&&maySwitchClients(actor)?popClientSwitches(db):null]);
- const details=new Map(profiles?.map(({pop_id,...profile})=>[pop_id,profile])),above=new Map(links?.map(link=>[link.pop_id,link.parent_pop_id])),names=new Map(pops.results.map(row=>[row.id,row.name]));
+  popListDetails(db,actor,{headOffice,clients:canSeePopClients,network:canSeeNetwork}),headOffice&&manages&&maySwitchClients(actor)?clientSwitches(db):null]);
+ const details=new Map(profiles?.map(({pop_id,has_nid_number,has_nid_front,has_nid_back,...profile})=>[pop_id,headOffice&&manages?{...profile,has_nid_number,has_nid_front,has_nid_back}:profile])),above=new Map(links?.map(link=>[link.pop_id,link.parent_pop_id])),names=new Map(pops.results.map(row=>[row.id,row.name]));
  const popRows=await Promise.all(pops.results.map(async row=>({
   ...row,...details.get(Number(row.id)),parent_pop_id:above.get(Number(row.id))??null,parent_name:names.get(above.get(Number(row.id)))??null,
   ...(headOffice?{edit_revision:await popEditRevision(row)}:{})
  })));
- return {policies,branches:branches.results,pops:popRows,staff:staff.results,scopes:scopes.results,headOffice,writableBranches,locations,popCounts,canSeePopClients,canSeeNetwork,canSeeFunding,parentsReady:links!==null,profilesReady:profiles!==null,setup,list,switches};
+ return {policies,branches:branches.results,pops:popRows,staff:staff.results,scopes:scopes.results,headOffice,writableBranches,locations,popCounts,canSeePopClients,canSeeNetwork,canSeeFunding,parentsReady:links!==null,profilesReady:profiles!==null,setup,list,switches,canView:headOffice&&manages&&actor.role==="super_admin"&&profiles!==null};
 
 }
 // Every new POP starts prepaid with no credit. Billing-only installations have no wallet tables.
@@ -134,6 +135,7 @@ export async function action({context,request}:ActionFunctionArgs){
   if(!valid)throw new Response("Selected POP location hierarchy is not valid",{status:400});
   return [zone,sub,box] as const;
  };
+ let files:Awaited<ReturnType<typeof savePopFiles>>|undefined;
  try{
   if(intent==="hardware-permissions"){
    const scope=String(f.get("scope")),match=/^(branch|pop):([1-9]\d*)$/.exec(scope),rights=[...new Set(f.getAll("rights").map(String))];
@@ -155,15 +157,15 @@ export async function action({context,request}:ActionFunctionArgs){
    const [zone,sub,box]=await locationIds();
    const contact=s("contact_person",120),phone=s("phone",30);
    if(parentPop&&!await parentLinks(env.DB))return Response.json({error:"Setup is pending. Apply the Branch & POPs database update first."},{status:503});
+   const writes=await newPopWrites(env,actor,f,{code,name,branch},headOffice),wallet=await newPopWallet(env,code);
+   if(f.has("profile"))files=await savePopFiles(env as IdentityEnv,actor,f,headOffice);
    // Both statements run in one D1 transaction; the audit resolves the inserted ID
    // from the same SQLite connection using last_insert_rowid().
    await env.DB.batch([
     env.DB.prepare("INSERT INTO pops(pop_code,name,address,status,branch_id,pop_mode,contact_person,phone,zone_id,sub_zone_id,box_id) VALUES(?,?,?,?,?,?,?,?,?,?,?)").bind(code,name,address||null,status,branch,mode,contact||null,phone||null,zone,sub,box),
     env.DB.prepare("INSERT INTO erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,after_json) VALUES(?,'pop.create','branches','pop',CAST(last_insert_rowid() AS TEXT),?)").bind(actor.staffId,JSON.stringify({pop_code:code,name,status,branch_id:branch,pop_mode:mode,parent_pop_id:parentPop?.id??null,rights})),...matrix("pop",code,true),
     ...(parentPop?[env.DB.prepare("INSERT INTO pop_parents(pop_id,parent_pop_id,assigned_by) SELECT id,?,? FROM pops WHERE pop_code=?").bind(parentPop.id,actor.staffId,code)]:[]),
-    ...await profileWrites(env.DB,actor,f,code,headOffice),
-    ...await newPopWrites(env,actor,f,{code,name,branch},headOffice),
-    ...await newPopWallet(env,code)
+    ...files?await profileWrites(env.DB,actor,f,code,headOffice,files.saved):[],...writes,...wallet
    ]);
    return Response.redirect(new URL("/branches?tab=pops",request.url),303);
   }else if(intent==="pop-update-details"){
@@ -183,6 +185,10 @@ export async function action({context,request}:ActionFunctionArgs){
    if(!previous)return Response.json({error:"POP not found."},{status:404});
    if(revisions[0]!==await popEditRevision(previous))return conflict();
    const [zone,sub,box]=await locationIds(previous);
+   const login=f.get("create_login")==="on";
+   if(login&&await popLogin(env.DB,id))return Response.json({error:"This POP already has a login."},{status:409});
+   const loginRows=login?await loginWrites(env.DB,actor,f,{code:previous.pop_code,name,branch:previous.branch_id}):[];
+   if(f.has("profile"))files=await savePopFiles(env as IdentityEnv,actor,f,headOffice);
    // The row may change during validation. Compare every revision field in the
    // UPDATE itself. Advance the timestamp even on two identical saves in one tick.
    const outcome=await env.DB.batch([
@@ -198,9 +204,11 @@ export async function action({context,request}:ActionFunctionArgs){
       previous.name,previous.address,previous.contact_person,previous.phone,
       previous.pop_code,previous.branch_id,previous.pop_mode,previous.status,previous.updated_at),
     env.DB.prepare("INSERT INTO erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,after_json) SELECT ?,'pop.details.update','branches','pop',?,? WHERE changes()=1").bind(actor.staffId,String(id),JSON.stringify({name,zone_id:zone,sub_zone_id:sub,box_id:box,rights:f.has("hardware_matrix")?rights:undefined})),
-    ...matrix("pop",id,false),...await profileWrites(env.DB,actor,f,previous.pop_code,headOffice)
+    ...matrix("pop",id,false),...files?await profileWrites(env.DB,actor,f,previous.pop_code,headOffice,files.saved):[]
    ]);
-   if(outcome[0]?.meta?.changes!==1)return conflict();
+   if(outcome[0]?.meta?.changes!==1){await files?.discard();return conflict();}
+   files=undefined;
+   if(loginRows.length)await env.DB.batch(loginRows);
    return Response.redirect(new URL("/branches?tab=pops",request.url),303);
   }else if(intent==="pop-status"){
    const id=n("pop_id"),status=s("status",20);
@@ -210,11 +218,12 @@ export async function action({context,request}:ActionFunctionArgs){
    if(!changed.meta.changes)return Response.json({error:"POP not found."},{status:404});
    return Response.redirect(new URL("/branches?tab=pops",request.url),303);
   }else if(intent==="pop-clients"){
-   const id=n("pop_id"),state=s("state",3);
+   // An own branch covers only clients directly under it. Every POP has its own switch.
+   const kind=f.has("branch_id")?"branch":"pop",id=n(kind+"_id"),state=s("state",3);
    if(!headOffice||!maySwitchClients(actor))return Response.json({error:"Permission required"},{status:403});
-   if(!["on","off"].includes(state)||!await env.DB.prepare("SELECT 1 FROM pops WHERE id=?").bind(id).first())return Response.json({error:"Select a POP."},{status:400});
-   if(!await popClientSwitches(env.DB))return Response.json({error:"Setup is pending. Apply the Branch & POPs database update first."},{status:503});
-   return Response.json({turnOn:state==="on",clients:await startPopSwitch(env.DB,actor.staffId,id,state==="on")});
+   if(!["on","off"].includes(state)||!await env.DB.prepare(kind==="branch"?"SELECT 1 FROM branches WHERE id=?":"SELECT 1 FROM pops WHERE id=?").bind(id).first())return Response.json({error:kind==="branch"?"Select a branch.":"Select a POP."},{status:400});
+   if(!await clientSwitches(env.DB))return Response.json({error:"Setup is pending. Apply the Branch & POPs database update first."},{status:503});
+   return Response.json({turnOn:state==="on",clients:await startClientSwitch(env.DB,actor.staffId,kind+":"+id,state==="on")});
   }else if(intent==="pop-parent"){
    const id=n("pop_id");
    if(!headOffice||!id||!f.has("parent")||(parentText&&!parentPop))return Response.json({error:"Select a valid parent POP."},{status:400});
@@ -262,6 +271,7 @@ export async function action({context,request}:ActionFunctionArgs){
   }else return Response.json({error:"Unknown action."},{status:400});
   return Response.redirect(new URL("/branches",request.url),303);
  }catch(e){
+  await files?.discard();
   if(/parent POP must be active|POP parent loop|clear the POP parent link/.test(String(e)))return Response.json({error:/loop/.test(String(e))?"This would make a loop. Choose another parent POP.":/clear/.test(String(e))?"This POP is linked to a parent or Sub-POP. Set its parent to Head Office first.":"The parent POP must be active and in the same branch."},{status:409});
   if(e instanceof Response)return Response.json({error:await e.text()},{status:e.status});return Response.json({error:"Could not save. Check unique codes, assigned POP ownership and database migration status."},{status:409});}
 }

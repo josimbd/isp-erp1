@@ -190,6 +190,8 @@ export default [
   route("pop/sms", "routes/pop.sms.tsx"),
   route("pop/:section", "routes/pop.$section.tsx"),
   route("branches", "routes/branches.tsx"),
+  route("api/pop-view", "routes/api.pop-view.ts"),
+  route("api/pop-identity/:popId/:part", "routes/api.pop-identity.$popId.$part.ts"),
   route("invoice/view/:token", "routes/invoice-view.$token.tsx"),
   route("configuration/:type", "routes/configuration.$type.tsx"),
   route("modules/vas", "routes/vas.tsx"),

@@ -154,6 +154,7 @@ async function call(kind,params="",actor=staff,environment=env,grants=rights){
   "../app/lib/installation-guard.server":{installationGate:async()=>null},
   "../app/lib/module-access.server":require("../app/lib/module-access.server.ts"),
   "../app/lib/transfer-access.server":{transferRequest:async()=>null},
+  "../app/lib/pop-view.server":{popView:async()=>null},
   "../app/lib/access-levels":accessLevels,
   "../app/lib/cascade.server":realCascade,
   "../app/lib/auth.server":{...require("../app/lib/auth.server.ts"),getStaffSession:async()=>actor,beginStaffVerification(){}},

@@ -6,6 +6,15 @@ import {configCheck} from "./preflight-contracts.mjs";
 const cfg=ts.parseConfigFileTextToJson("wrangler.jsonc",fs.readFileSync("wrangler.jsonc","utf8")).config;
 const expected=JSON.parse(fs.readFileSync("scripts/preflight-reviewed.json")).vars;
 configCheck(cfg,expected);
+// One repository serves two Cloudflare accounts. They share code and binding names, never data.
+const commercial=ts.parseConfigFileTextToJson("wrangler.joslink.jsonc",fs.readFileSync("wrangler.joslink.jsonc","utf8")).config;
+const stores=c=>[...c.d1_databases.map(x=>x.database_id),...c.kv_namespaces.map(x=>x.id),...c.r2_buckets.map(x=>x.bucket_name)];
+const bindings=c=>[...c.d1_databases,...c.kv_namespaces,...c.r2_buckets].map(x=>x.binding);
+assert.notEqual(commercial.name,cfg.name);assert.deepEqual(bindings(commercial),bindings(cfg));
+assert.deepEqual(stores(commercial).filter(x=>[...stores(cfg),...stores(cfg.previews)].includes(x)),[]);
+assert.ok(!JSON.stringify(commercial).includes("jupiterbd"));
+for(const key of ["main","assets","triggers","compatibility_date","compatibility_flags"])assert.deepEqual(commercial[key],cfg[key],key);
+for(const c of [cfg,commercial])assert.equal(c.account_id,undefined,"Each account deploys with its own token");
 for(const mutate of [
  c=>{delete c.vars.PAYMENT_POLICY_MODE},
  c=>{c.kv_namespaces=[]},

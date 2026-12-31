@@ -272,6 +272,8 @@ async function checkDashboardPalette(browser,origin){
  const captures=[];
  const readPalette=()=>page.locator(".jbd-dashboard").evaluate(async dash=>{
   await document.fonts.ready;
+  // Theme colors change with a transition. Read them after it ends.
+  await Promise.all(dash.getAnimations({subtree:true}).filter(a=>Number.isFinite(a.effect?.getComputedTiming().endTime)).map(a=>a.finished.catch(()=>{})));
   const canvas=document.createElement("canvas");canvas.width=canvas.height=1;
   const ctx=canvas.getContext("2d",{willReadFrequently:true});
   const rgb=value=>{ctx.clearRect(0,0,1,1);ctx.fillStyle="#000";ctx.fillStyle=value;ctx.fillRect(0,0,1,1);return Array.from(ctx.getImageData(0,0,1,1).data).slice(0,3);};

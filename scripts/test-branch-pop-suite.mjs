@@ -16,6 +16,10 @@ const bundle=(await build({stdin:{resolveDir:process.cwd(),contents:`
  export * as sms from "./app/routes/pop.sms";
  export * as lock from "./app/lib/price-lock.server";
  export {requestConnection} from "./app/lib/customer-connection.server";
+ export {runScheduledAutoOff} from "./app/lib/scheduled-auto-off.server";
+ export {withPopPrefix} from "./app/lib/pop-username.server";
+ export {popBrands,isPopLogo} from "./app/lib/pop-brand.server";
+ export * as identity from "./app/routes/api.pop-identity.$popId.$part";
  export * as menu from "./app/lib/sidebar-menu";
  export {defaultMenu} from "./app/lib/ui-catalog";
 `},bundle:true,write:false,platform:"node",format:"cjs",jsx:"automatic",loader:{".css":"empty"},external:["react","react/*","react-router"],
@@ -185,11 +189,13 @@ assert.deepEqual((await load("sms",north)).entries.map(e=>e.pop_name),["Alpha"])
   INSERT INTO erp_mikrotik_routers(id,name,host,username,password_ciphertext,is_active,branch_id,pop_id) VALUES(80,'R80','h80','u','x',1,10,80);`);
  for(const [id,state,billing] of [[801,"active","active"],[802,"active","active"],[803,"active","active"],[804,"left","left"],[805,"active","active"]])
   sql.prepare("INSERT INTO customers(id,name,phone,package_id,status,billing_status,monthly_bill,client_code,mikrotik_router_id,username,protocol_type) VALUES(?,?,?,1,?,?,500,?,80,?,'pppoe')").run(id,"Line "+id,"0"+id,state,billing,"C"+id,"line"+id);
+ // Requests are marked by the database, so billing still reads them correctly.
+ const marks=id=>sql.prepare("SELECT desired_state||':'||COALESCE(detail,'by hand') AS x FROM customer_connection_control_audit WHERE customer_id=? AND action='requested' ORDER BY version").all(id).map(r=>r.x);
  const change=(id,to,version,actor=1)=>app.requestConnection(DB,id,to,actor,version);
  const flip=async(actor,state)=>{const answer=await post("branches",actor,{intent:"pop-clients",pop_id:pop,state});return {status:answer.status,...await answer.json()};};
- const ids=answer=>answer.clients.map(c=>c.id),counts=async()=>(await load("branches",owner)).switches.find(x=>x.id===pop);
+ const ids=answer=>answer.clients.map(c=>c.id),counts=async()=>(await load("branches",owner)).switches.find(x=>x.scope==="pop:"+pop);
  assert.equal((await change(803,"off",0,null)).status,200,"Billing had already turned this client off");
- assert.deepEqual({...await counts()},{id:pop,running:3,stopped:0});
+ assert.deepEqual({...await counts()},{scope:"pop:"+pop,running:3,stopped:0});
  for(const actor of [north,alpha,{...north,permissions:["*"]},{...admin,permissions:["branches.manage","customers.update"]}])assert.equal((await flip(actor,"off")).status,403);
  assert.equal((await load("branches",north)).switches,null,"Only Head Office sees the switch");
  assert.equal((await flip(owner,"maybe")).status,400);
@@ -197,7 +203,7 @@ assert.deepEqual((await load("sms",north)).entries.map(e=>e.pop_name),["Alpha"])
  assert.deepEqual(ids(off),[801,802,805],"Left and already stopped clients are not touched");
  assert.equal(count("customer_connection_control"),1,"The action itself changes no line");
  for(const c of off.clients)assert.equal((await change(c.id,"off",c.version)).status,200);
- assert.deepEqual({...await counts()},{id:pop,running:0,stopped:3});
+ assert.deepEqual({...await counts()},{scope:"pop:"+pop,running:0,stopped:3});
  // Staff turned one client on and off again by hand, so the switch leaves that client off.
  await change(802,"on",1);await change(802,"off",2);
  // The router refused one request. It can be tried again and is still restored.
@@ -206,9 +212,109 @@ assert.deepEqual((await load("sms",north)).entries.map(e=>e.pop_name),["Alpha"])
  assert.equal((await change(805,"off",again.clients[0].version)).status,200);
  const on=await flip(owner,"on");assert.deepEqual(ids(on),[801,805]);
  for(const c of on.clients)assert.equal((await change(c.id,"on",c.version)).status,200);
- assert.deepEqual({...await counts()},{id:pop,running:2,stopped:0});
+ assert.deepEqual({...await counts()},{scope:"pop:"+pop,running:2,stopped:0});
+ assert.deepEqual(marks(801),["off:branch switch by staff 1","on:branch switch by staff 1"]);
+ assert.deepEqual(marks(802),["off:branch switch by staff 1","on:by hand","off:by hand"]);
  assert.deepEqual(sql.prepare("SELECT action FROM erp_audit_logs WHERE action LIKE 'pop.clients.%' ORDER BY id").all().map(x=>x.action),["pop.clients.off","pop.clients.off","pop.clients.on"]);
- sql.exec("UPDATE customers SET archived_at='2026-01-01' WHERE id BETWEEN 801 AND 805");
+ // Automatic OFF for unpaid clients keeps working after the switch. A client staff set ON by hand is still skipped.
+ for(const id of [810,811,812])sql.prepare("INSERT INTO customers(id,name,phone,package_id,status,billing_status,monthly_bill,client_code,mikrotik_router_id,username,protocol_type,expire_date) VALUES(?,?,?,1,'active','active',500,?,80,?,'pppoe','2026-01-05')").run(id,"Due "+id,"0"+id,"C"+id,"due"+id);
+ for(const id of [810,811,812])sql.prepare("INSERT INTO invoices(id,customer_id,invoice_number,amount,status,billing_period,issue_date,due_date) VALUES(?,?,?,500,'unpaid','2026-01','2026-01-01','2026-01-05')").run(id,id,"INV-"+id);
+ for(const column of ["erp_mikrotik_routers ADD COLUMN connection_mode TEXT","customers ADD COLUMN is_vip INTEGER DEFAULT 0"])try{sql.exec("ALTER TABLE "+column);}catch{/* already there */}
+ sql.exec("UPDATE erp_mikrotik_routers SET connection_mode='router_agent' WHERE id=80");
+ sql.exec("CREATE TABLE IF NOT EXISTS mikrotik_router_agent_tokens(router_id INTEGER PRIMARY KEY,token_hash TEXT,is_active INTEGER)");
+ sql.exec("INSERT INTO mikrotik_router_agent_tokens(router_id,token_hash,is_active) VALUES(80,'"+"a".repeat(64)+"',1)");
+ sql.exec("INSERT INTO settings(key,value) VALUES('auto_off_enabled','true'),('auto_off_time_dhaka','00:05'),('auto_off_grace_days','0') ON CONFLICT(key) DO UPDATE SET value=excluded.value");
+ await change(811,"on",0,2); // set ON by hand before the switch
+ const down=await flip(owner,"off");for(const c of down.clients)await change(c.id,"off",c.version);
+ const autoOff=async()=>{const queued=[];await app.runScheduledAutoOff(DB,new Date("2026-02-01T18:05:00Z"),async(_db,_router,id)=>{queued.push(id);});return queued.sort();};
+ sql.exec("UPDATE customers SET archived_at='2026-01-01' WHERE id IN (801,805)");
+ assert.deepEqual(await autoOff(),[],"Clients the switch turned off are left to the switch");
+ const up=await flip(owner,"on");for(const c of up.clients)await change(c.id,"on",c.version);
+ assert.deepEqual(marks(811),["on:by hand","off:branch switch by staff 1","on:by hand"]);
+ assert.deepEqual(await autoOff(),[810,812],"Unpaid clients go off again after the switch restored them");
+ assert.deepEqual({...sql.prepare("SELECT desired_state,requested_by_staff_id FROM customer_connection_control WHERE customer_id=810").get()},{desired_state:"off",requested_by_staff_id:null});
+ assert.deepEqual(await autoOff(),[],"Once only");
+ // Paid: billing turns the line on. Next month's due still turns it off.
+ assert.equal((await change(810,"on",3,null)).status,200);assert.deepEqual(await autoOff(),[810]);
+ assert.equal((await flip(owner,"on")).clients.length,0,"The switch never brings back a client that billing turned off");
+ // Automatic ON after a payment is refused for a client with a manual OFF. A switch OFF does not count as one.
+ const manualOff=/NOT EXISTS\((SELECT 1 FROM customer_connection_control_audit a\s+WHERE a\.customer_id=)customer_connection_control\.customer_id( AND a\.action='requested'\s+AND a\.actor_staff_id IS NOT NULL AND a\.desired_state='off')\)/.exec(fs.readFileSync("app/lib/payment-settlement.server.ts","utf8"));
+ const refusesPayment=id=>!!sql.prepare(manualOff[1]+"?"+manualOff[2]).get(id);
+ assert.deepEqual([refusesPayment(810),refusesPayment(802)],[false,true]);
+ sql.exec("UPDATE customers SET archived_at='2026-01-01' WHERE id BETWEEN 801 AND 812");
+ // Own branch: only clients directly under it. Its POPs have their own switch.
+ sql.exec(`INSERT INTO branches(id,branch_code,name,status) VALUES(30,'OWN','Own branch','active');
+  INSERT INTO pops(id,branch_id,pop_code,name,pop_mode,status) VALUES(81,30,'OB','Branch POP','own','active');
+  INSERT INTO erp_mikrotik_routers(id,name,host,username,password_ciphertext,is_active,branch_id,pop_id) VALUES(81,'R81','h81','u','x',1,30,NULL),(82,'R82','h82','u','x',1,30,81);`);
+ for(const [id,router] of [[821,81],[822,82]])sql.prepare("INSERT INTO customers(id,name,phone,package_id,status,billing_status,monthly_bill,client_code,mikrotik_router_id,username,protocol_type) VALUES(?,?,?,1,'active','active',500,?,?,?,'pppoe')").run(id,"Own "+id,"0"+id,"C"+id,router,"own"+id);
+ const branch=async(actor,state)=>{const answer=await post("branches",actor,{intent:"pop-clients",branch_id:30,state});return {status:answer.status,...await answer.json()};};
+ assert.equal((await branch(north,"off")).status,403);
+ const branchOff=await branch(owner,"off");assert.deepEqual(ids(branchOff),[821]);
+ await change(821,"off",0);assert.deepEqual(ids(await branch(owner,"on")),[821]);
+ sql.exec("UPDATE customers SET archived_at='2026-01-01' WHERE id IN (821,822)");
+}
+
+// 4c. Billing mode for a POP and an own branch. Only the Super Admin chooses it.
+{
+ const mode=(actor,fields)=>post("wallets",actor,{intent:"terms",commission:"0",enabled:"on",...fields});
+ const saved=scope=>({...sql.prepare("SELECT mode,credit_limit_minor FROM reseller_wallets WHERE scope=?").get(scope)});
+ assert.ok(!(await load("wallets",owner)).wallets.some(w=>w.scope==="branch:20"),"A branch has no wallet until a mode is chosen");
+ await refused(post("wallets",owner,{intent:"recharge",branch_id:20,amount:"5",reference:"B0"}),/Prepaid or Postpaid/);
+ for(const actor of [admin,north])await refused(mode(actor,{branch_id:20,mode:"prepaid"}),/Super Admin|Permission/);
+ await refused(mode(owner,{branch_id:20,mode:"postpaid",limit:"0"}),/credit limit/);
+ await refused(mode(owner,{branch_id:20,mode:"other"}),/Prepaid or Postpaid/);
+ await ok(mode(owner,{branch_id:20,mode:"postpaid",limit:"1000"}),"Saved.");assert.deepEqual(saved("branch:20"),{mode:"postpaid",credit_limit_minor:100000});
+ await ok(post("wallets",owner,{intent:"recharge",branch_id:20,amount:"5",reference:"B1"}),"Recharge saved.");
+ const south={staffId:600,role:"staff",permissions:all};
+ sql.exec("INSERT INTO staff(id,name,email,role) VALUES(600,'South','south@example.invalid','staff');INSERT INTO staff_branch_scopes(staff_id,branch_id,assigned_by) VALUES(600,20,1)");
+ assert.ok((await load("wallets",south)).wallets.some(w=>w.scope==="branch:20"));
+ for(const actor of [north,alpha])assert.ok(!(await load("wallets",actor)).wallets.some(w=>w.scope==="branch:20"),"Another branch stays hidden");
+ // The monthly bill comes from the same ledger.
+ const wallet=sql.prepare("SELECT id FROM reseller_wallets WHERE scope='branch:20'").get().id;
+ sql.prepare("INSERT INTO reseller_wallet_entries(wallet_id,ref,kind,delta_minor,noted_at) VALUES(?,'x1','charge',-20000,'2025-03-31 17:59:00'),(?,'x2','charge',-30000,'2025-03-31 18:00:00'),(?,'x3','funding',10000,'2025-04-10 00:00:00')").run(wallet,wallet,wallet);
+ assert.deepEqual({...(await load("wallets",south,"?tab=bills&month=2025-04")).bills[0]},{scope:"branch:20",name:"South",code:"SOUTH",opening:-20000,charged:30000,paid:10000});
+ await ok(mode(owner,{branch_id:20,mode:"prepaid"}),"Saved.");assert.deepEqual(saved("branch:20"),{mode:"prepaid",credit_limit_minor:0});
+ await ok(mode(owner,{pop_id:sub,mode:"postpaid",limit:"20"}),"Saved.");await ok(mode(owner,{pop_id:sub,mode:"prepaid"}),"Saved.");
+ assert.deepEqual(saved("pop:"+sub),{mode:"prepaid",credit_limit_minor:0});
+}
+
+// 4d. Prefix, logo, National ID and a later login.
+{
+ const files=new Map(),bucket={put:async(k,v)=>{files.set(k,v);},delete:async k=>{files.delete(k);},get:async k=>files.has(k)?{body:files.get(k),httpMetadata:{contentType:"image/png"}}:null};
+ const extra={CUSTOMER_DOCUMENTS:bucket,BRAND_ASSETS:bucket,NID_ENCRYPTION_KEY:"ab".repeat(32)};
+ const png=new Blob([new Uint8Array([0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a,...Array(20).fill(0)])],{type:"image/png"});
+ const save=async(actor,fields)=>{const body=new FormData(),row=(await load("branches",owner)).pops.find(p=>p.id===2);
+  for(const [k,v] of Object.entries({intent:"pop-update-details",pop_id:2,name:"Beta",address:"Beta road",phone:"0177",profile:"1",original_revision:row.edit_revision,...fields}))v instanceof Blob?body.set(k,v,"x.png"):body.set(k,String(v));
+  return app.branches.action({context:{cloudflare:{env:{DB,actor,...extra}}},params:{},request:new Request(origin+"/branches",{method:"POST",headers:{origin},body})});};
+ const number="1".repeat(10);
+ for(const [fields,code] of [[{username_prefix:"_x"},400],[{username_prefix:"a b"},400],[{nid_number:"123"},400],[{nid_front:new Blob(["not an image at all"])},415]])assert.equal((await save(owner,fields)).status,code,JSON.stringify(fields));
+ assert.equal(files.size,0);
+ assert.equal((await save(owner,{username_prefix:"bt_",logo:png,nid_number:number,nid_front:png,original_revision:"0".repeat(64)})).status,409);assert.equal(files.size,0,"A refused edit keeps no file");
+ assert.equal((await save(owner,{username_prefix:"bt_",logo:png,nid_number:number,nid_front:png})).status,303);
+ const stored=sql.prepare("SELECT * FROM pop_profiles WHERE pop_id=2").get();
+ assert.ok(stored.logo_asset&&stored.nid_front_key.startsWith("pop-private/")&&!stored.nid_number_ciphertext.includes(number));
+ const seen=(await load("branches",owner)).pops.find(p=>p.id===2);
+ assert.deepEqual([seen.username_prefix,seen.has_nid_number,seen.has_nid_front,seen.has_nid_back],["bt_",1,1,0]);assert.ok(!JSON.stringify(seen).includes("pop-private"));
+ const southSees=(await load("branches",{staffId:600,role:"staff",permissions:all})).pops.find(p=>p.id===2);assert.equal(southSees.has_nid_number,undefined);
+ const view=(actor,part)=>app.identity.loader({context:{cloudflare:{env:{DB,actor,...extra}}},params:{popId:"2",part},request:new Request(origin)});
+ assert.equal((await (await view(owner,"number")).json()).number,number);assert.equal((await view(owner,"front")).status,200);
+ await assert.rejects(view(owner,"back"),status(404));for(const actor of [north,{...north,permissions:["*"]}])await assert.rejects(view(actor,"number"),status(403));
+ assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM erp_audit_logs WHERE action='pop.identity.view'").get().n,2);
+ // Saving again without files keeps them. The logo can be removed.
+ assert.equal((await save(owner,{username_prefix:"bt_"})).status,303);assert.equal(sql.prepare("SELECT logo_asset FROM pop_profiles WHERE pop_id=2").get().logo_asset,stored.logo_asset);
+ const brand={showLogo:false,logo:"/company.svg",companyName:"Company",address:"HQ",document:{kind:"receipt"}},own=await app.popBrands(DB,brand,"customer",[101,102]);
+ assert.deepEqual(own,{102:{showLogo:true,logo:"/ui-assets/"+stored.logo_asset,companyName:"Beta",address:"Beta road\n0177",document:null}},"Only that POP's clients get its heading");
+ assert.equal(await app.isPopLogo(DB,stored.logo_asset),true);assert.equal(await app.isPopLogo(DB,"a"+crypto.randomUUID()),false);
+ assert.equal((await save(owner,{username_prefix:"bt_",remove_logo:"on"})).status,303);assert.equal(await app.isPopLogo(DB,stored.logo_asset),false);
+ // The prefix is added once, by the client's own router or by the package.
+ assert.equal(await app.withPopPrefix(DB,"karim",1,12),"bt_karim");assert.equal(await app.withPopPrefix(DB,"BT_karim",1,12),"BT_karim");
+ assert.equal(await app.withPopPrefix(DB,"karim",1,11),"karim");assert.equal(await app.withPopPrefix(DB,"karim",1,null),"karim");
+ sql.exec("UPDATE packages SET mikrotik_router_id=12 WHERE id=1");assert.equal(await app.withPopPrefix(DB,"karim",1,null),"bt_karim");sql.exec("UPDATE packages SET mikrotik_router_id=NULL WHERE id=1");
+ const taken=await post("branches",owner,{intent:"pop-create",name:"T",pop_code:"TAKEN",pop_mode:"mac_reseller",status:"active",parent:"",profile:"1",username_prefix:"BT_"});assert.equal(taken.status,409);
+ const phrase=crypto.randomUUID(),login={create_login:"on",username:"betapop",email:"betapop@example.invalid",role_key:"viewer",password:phrase,confirm_password:phrase};
+ assert.equal((await save(owner,{username_prefix:"bt_",...login})).status,303);
+ assert.equal(sql.prepare("SELECT x.pop_id FROM enterprise_staff_scopes x JOIN staff s ON s.id=x.staff_id WHERE s.email='betapop@example.invalid'").get().pop_id,2);
+ assert.equal((await save(owner,{username_prefix:"bt_",...login,username:"betapop2",email:"b2@example.invalid"})).status,409,"One login per POP");
 }
 
 // 5. Customers stay inside each staff member's Branch/POP.
@@ -281,5 +387,40 @@ assert.equal((await load("wallets",nobody,"?tab=cash")).cash.accounts.length,0);
   ["/pop/transfers","GET","customers.view"],["/pop/transfers","POST","customers.update"],["/pop/wallets","GET","payments.branch_ledger.view"],["/pop/sms","POST","payments.branch_ledger.view"],
   ["/pop/renewals","GET","customers.expiry.extend"],["/pop/tariff-config","GET","branches.manage"],["/pop/notice","GET","branches.manage"]])assert.equal(permission(path,method),wanted,method+" "+path);
 }
+// 10. Login As POP, with the real session service.
+{
+ const code=(await build({stdin:{resolveDir:process.cwd(),contents:`export * from "./app/lib/pop-view.server";export {action} from "./app/routes/api.pop-view";export {action as logout} from "./app/routes/api.logout";export {createAdminSession,getStaffSession} from "./app/lib/auth.server";`},
+  bundle:true,write:false,platform:"node",format:"cjs",external:["react","react/*","react-router"]})).outputFiles[0].text;
+ const box={exports:{}};new Function("module","exports","require",code)(box,box.exports,createRequire(import.meta.url));const pop=box.exports;
+ const env={DB,CACHE:{get:async()=>null,put:async()=>{},delete:async()=>{}},STAFF_SESSION_D1_MODE:"authoritative",PAYMENT_POLICY_MODE:"owner_standalone"};
+ const cookie=(...parts)=>parts.join("; "),session=token=>"jupiter_session="+token;
+ const call=(action,cookies,fields={},from=origin)=>{const body=new FormData();for(const [k,v] of Object.entries(fields))body.set(k,String(v));
+  return pop[action]({context:{cloudflare:{env}},params:{},request:new Request(origin+(action==="logout"?"/api/logout":"/api/pop-view"),{method:"POST",headers:{origin:from,Cookie:cookies},body})});};
+ const set=(response,name)=>response.headers.getSetCookie().map(x=>new RegExp("^"+name+"=([^;]*)").exec(x)?.[1]).find(x=>x!==undefined);
+ const who=async token=>(await pop.getStaffSession(env,new Request(origin,{headers:{Cookie:session(token)}})))?.staffId;
+ const notice=response=>new URL(response.headers.get("location")).searchParams.get("notice");
+ const login=sql.prepare("SELECT id FROM staff WHERE email='betapop@example.invalid'").get().id;
+ const boss=await pop.createAdminSession(env,1);assert.equal(await who(boss),1);
+ for(const id of [2,login]){const token=await pop.createAdminSession(env,id);const answer=await call("action",session(token),{pop_id:2});assert.equal(set(answer,"jupiter_session"),undefined,"Only the Super Admin");assert.match(notice(answer),/Super Admin|Permission/);}
+ assert.equal((await call("action",session(boss),{pop_id:2},"https://other.invalid")).status,403);
+ assert.match(notice(await call("action",session(boss),{pop_id:80})),/no login/);
+ const open=await call("action",session(boss),{pop_id:2}),view=set(open,"jupiter_session"),back=set(open,"jupiter_pop_return");
+ assert.equal(await who(view),login);assert.equal(back,boss);assert.ok(open.headers.getSetCookie().every(x=>/HttpOnly; Secure; SameSite=Strict/.test(x)));
+ const seen=token=>pop.popView(env,new Request(origin,{headers:{Cookie:session(token)}}));
+ assert.deepEqual(await seen(view),{popId:2,name:"Beta",adminId:1,valid:true});assert.equal(await seen(boss),null);
+ assert.equal(await pop.popViewWrite(env,await seen(view),"POST","/api/my-profile"),false);assert.equal(await pop.popViewWrite(env,await seen(view),"POST","/customers/new"),true);
+ assert.equal(sql.prepare("SELECT actor_staff_id FROM erp_audit_logs WHERE action='pop.view.write'").get().actor_staff_id,1,"The real person is recorded");
+ sql.exec("UPDATE staff SET is_active=0 WHERE id=1");assert.equal((await seen(view)).valid,false);sql.exec("UPDATE staff SET is_active=1 WHERE id=1");
+ const started=sql.prepare("SELECT started_at_ms AS n FROM pop_view_sessions").get().n;
+ sql.prepare("UPDATE pop_view_sessions SET started_at_ms=?").run(started-9*3600_000);assert.equal((await seen(view)).valid,false,"A view ends after 8 hours");sql.prepare("UPDATE pop_view_sessions SET started_at_ms=?").run(started);
+ const exit=await call("action",cookie(session(view),"jupiter_pop_return="+back),{intent:"exit"});
+ assert.equal(set(exit,"jupiter_session"),boss);assert.equal(set(exit,"jupiter_pop_return"),"");assert.equal(await who(view),undefined);assert.equal(await who(boss),1);
+ assert.match(notice(await call("action",session(boss),{intent:"exit"})),/No POP view/);
+ // Another staff member's session never comes back through Exit, and Sign out ends both.
+ const second=await call("action",session(boss),{pop_id:2}),other=await pop.createAdminSession(env,2);
+ const wrong=await call("action",cookie(session(set(second,"jupiter_session")),"jupiter_pop_return="+other),{intent:"exit"});assert.equal(new URL(wrong.headers.get("location")).pathname,"/login");assert.equal(set(wrong,"jupiter_session"),"");
+ const third=await call("action",session(boss),{pop_id:2}),last=set(third,"jupiter_session");
+ await call("logout",cookie(session(last),"jupiter_pop_return="+boss));assert.equal(await who(last),undefined);assert.equal(await who(boss),undefined);
+}
 sql.close();
-console.log("PASS: Branch & POPs hierarchy, prepaid wallet and credit, day renew and commission, SMS, transfers, price lock, branch cash handover, staff scope and menu");
+console.log("PASS: Branch & POPs hierarchy, prepaid wallet and credit, day renew and commission, SMS, transfers, price lock, branch cash handover, staff scope, menu, billing mode, automatic OFF after the switch, prefix, logo, National ID and POP view");

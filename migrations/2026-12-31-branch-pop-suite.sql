@@ -118,16 +118,41 @@ CREATE TABLE IF NOT EXISTS pop_profiles (
  pop_id INTEGER PRIMARY KEY REFERENCES pops(id),
  email TEXT, other_phone TEXT, district TEXT, upazila TEXT,
  minimum_recharge_minor INTEGER NOT NULL DEFAULT 0 CHECK(typeof(minimum_recharge_minor)='integer' AND minimum_recharge_minor BETWEEN 0 AND 99999999999),
+ username_prefix TEXT, logo_asset TEXT,
+ nid_number_ciphertext TEXT, nid_front_key TEXT, nid_back_key TEXT,
  updated_by INTEGER REFERENCES staff(id),
  updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
--- Clients that the POP client switch turned off. "On" restores only these.
+CREATE UNIQUE INDEX IF NOT EXISTS pop_profiles_prefix ON pop_profiles(lower(username_prefix)) WHERE username_prefix IS NOT NULL;
+-- Clients that a Branch / POP switch turned off. "On" restores only these.
 -- version is the ON/OFF request that turned the client off; a newer request replaces it.
+-- manual=1 means staff had already set this client by hand, so automatic OFF skipped it before too.
 CREATE TABLE IF NOT EXISTS pop_client_switches (
- customer_id INTEGER PRIMARY KEY REFERENCES customers(id),
- pop_id INTEGER NOT NULL REFERENCES pops(id),
+ customer_id INTEGER NOT NULL REFERENCES customers(id),
  version INTEGER NOT NULL CHECK(version>0),
+ scope TEXT NOT NULL CHECK(scope GLOB 'pop:[1-9]*' OR scope GLOB 'branch:[1-9]*'),
+ manual INTEGER NOT NULL DEFAULT 0 CHECK(manual IN (0,1)),
  actor_id INTEGER NOT NULL REFERENCES staff(id),
- created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+ restored_by INTEGER REFERENCES staff(id),
+ created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ PRIMARY KEY(customer_id,version)
 );
-CREATE INDEX IF NOT EXISTS pop_client_switches_pop ON pop_client_switches(pop_id);
+CREATE INDEX IF NOT EXISTS pop_client_switches_scope ON pop_client_switches(scope);
+-- Marks requests made by the switch, so billing does not read them as a manual decision about one client.
+-- Automatic ON after a payment is refused for a client with a staff OFF, so that OFF keeps its staff member in detail.
+CREATE TRIGGER IF NOT EXISTS pop_client_switches_mark AFTER INSERT ON customer_connection_control_audit
+WHEN NEW.action='requested' AND NEW.actor_staff_id IS NOT NULL AND EXISTS(SELECT 1 FROM pop_client_switches s WHERE s.customer_id=NEW.customer_id
+ AND ((NEW.desired_state='off' AND s.version=NEW.version AND s.actor_id=NEW.actor_staff_id)
+  OR (NEW.desired_state='on' AND s.version=NEW.version-1 AND s.restored_by=NEW.actor_staff_id AND s.manual=0)))
+BEGIN UPDATE customer_connection_control_audit SET detail='branch switch by staff '||NEW.actor_staff_id,
+ actor_staff_id=CASE NEW.desired_state WHEN 'off' THEN NULL ELSE NEW.actor_staff_id END WHERE id=NEW.id; END;
+
+-- A Super Admin looking at the ERP as one POP. The session uses the POP's own login and limits.
+CREATE TABLE IF NOT EXISTS pop_view_sessions (
+ session_digest TEXT PRIMARY KEY CHECK(length(session_digest)=64),
+ pop_id INTEGER NOT NULL REFERENCES pops(id),
+ staff_id INTEGER NOT NULL REFERENCES staff(id),
+ admin_id INTEGER NOT NULL REFERENCES staff(id),
+ started_at_ms INTEGER NOT NULL,
+ ended_at_ms INTEGER
+);
