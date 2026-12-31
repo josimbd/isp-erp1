@@ -134,7 +134,7 @@ export async function action({context,request}:ActionFunctionArgs){
    ]);
    return Response.redirect(new URL("/branches?tab=pops",request.url),303);
   }else if(intent==="pop-update-details"){
-   // Preserve owner, immutable code, wallet, permissions, and router configuration.
+   // Preserve owner, immutable code, wallet and router configuration. Only explicit matrix changes update permissions.
    if(!headOffice)return Response.json({error:"Head-office administrator required."},{status:403});
    const raw=String(f.get("pop_id")??""),id=Number(raw),name=s("name",120);
    if(!/^[1-9]\d*$/.test(raw)||!Number.isSafeInteger(id)||!name)return Response.json({error:"Select a valid POP and name."},{status:400});
@@ -164,7 +164,8 @@ export async function action({context,request}:ActionFunctionArgs){
       id,previous.zone_id,previous.sub_zone_id,previous.box_id,
       previous.name,previous.address,previous.contact_person,previous.phone,
       previous.pop_code,previous.branch_id,previous.pop_mode,previous.status,previous.updated_at),
-    env.DB.prepare("INSERT INTO erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,after_json) SELECT ?,'pop.details.update','branches','pop',?,? WHERE changes()=1").bind(actor.staffId,String(id),JSON.stringify({name,zone_id:zone,sub_zone_id:sub,box_id:box}))
+    env.DB.prepare("INSERT INTO erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,after_json) SELECT ?,'pop.details.update','branches','pop',?,? WHERE changes()=1").bind(actor.staffId,String(id),JSON.stringify({name,zone_id:zone,sub_zone_id:sub,box_id:box,rights:f.has("hardware_matrix")?rights:undefined})),
+    ...matrix("pop",id,false)
    ]);
    if(outcome[0]?.meta?.changes!==1)return conflict();
    return Response.redirect(new URL("/branches?tab=pops",request.url),303);

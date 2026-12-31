@@ -105,6 +105,11 @@
   letter-spacing: -0.035em;
   line-height: 1.2;
 }
+/* The masthead is an inverse surface, including when global appearance
+   applies the normal page ink to headings. Keep its inherited contrast. */
+.j-shell .j-content .bp-workspace .bp-mast h1 {
+  color: inherit;
+}
 .bp-actions,
 .bp-filter,
 .bp-tabs {

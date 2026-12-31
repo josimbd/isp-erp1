@@ -823,8 +823,18 @@ export default function App() {
     (!studio || (studio.primary.toUpperCase()===DEFAULT_APPEARANCE_CONFIG.primary &&
       studio.accent.toUpperCase()===DEFAULT_APPEARANCE_CONFIG.accent));
   const referenceChrome=defaultSurfaces&&erpTheme==="light";
+  // The dashboard reads these colors only when a color itself was edited.
+  // A saved background, typography, menu or Studio radius must not replace
+  // the logo palette with the unrelated global ERP primary/accent aliases.
+  const changedColor=(color:unknown,defaultColor?:string)=>typeof color==="string"&&/^#[0-9a-f]{6}$/i.test(color)&&
+    color.toLowerCase()!==defaultColor?.toLowerCase()?color:undefined;
+  const dashboardPrimary=changedColor(studio?.primary??(studioStyle?s?.primary:undefined),DEFAULT_APPEARANCE_CONFIG.primary)??
+    changedColor(selectedPreset?.[erpTheme].accent,shippedPreset?.[erpTheme].accent)??
+    changedColor(selectedPreset?.[erpTheme].primary,shippedPreset?.[erpTheme].primary);
+  const dashboardSecondary=changedColor(studio?.accent??(studioStyle?s?.secondary:undefined),DEFAULT_APPEARANCE_CONFIG.accent)??
+    changedColor(selectedPreset?.[erpTheme].secondary,shippedPreset?.[erpTheme].secondary);
   return (
-    <UnifiedAppShell data-workspace-surface={defaultSurfaces?"default":"custom"} data-staff-typography={usesDefaultType?"default":undefined} data-reference-chrome={referenceChrome||undefined} data-studio-theme={studioStyle?"active":undefined} data-studio-compact={s?.compact||undefined} studioStyle={studioStyle} data-jupiter-brand={usesDefaultPalette?"default":"tenant"} className="j-shell" appearance={(appliedAppearance ?? appearance)?.studio} mode={erpTheme} canEdit={canEditAppearance} data-list-page={hasDirectorySearch?"true":undefined} data-list-reference={hasReferencePalette?"true":undefined} data-theme={erpTheme} data-customized={ui?"yes":undefined} data-nav-placement={ui?.navigation.placement} data-nav-mode={ui?.navigation.behavior} data-nav-color={ui?.navigation.appearance} style={ui?themeVariables(ui.theme,erpTheme):undefined} data-accent={erpAccent}>
+    <UnifiedAppShell data-workspace-surface={defaultSurfaces?"default":"custom"} data-staff-typography={usesDefaultType?"default":undefined} data-reference-chrome={referenceChrome||undefined} data-studio-theme={studioStyle?"active":undefined} data-studio-compact={s?.compact||undefined} studioStyle={studioStyle} data-jupiter-brand={usesDefaultPalette?"default":"tenant"} className="j-shell" appearance={(appliedAppearance ?? appearance)?.studio} mode={erpTheme} canEdit={canEditAppearance} data-list-page={hasDirectorySearch?"true":undefined} data-list-reference={hasReferencePalette?"true":undefined} data-theme={erpTheme} data-customized={ui?"yes":undefined} data-nav-placement={ui?.navigation.placement} data-nav-mode={ui?.navigation.behavior} data-nav-color={ui?.navigation.appearance} style={{...(ui?themeVariables(ui.theme,erpTheme):undefined),"--dashboard-custom-cyan":dashboardPrimary,"--dashboard-custom-plum":dashboardSecondary} as React.CSSProperties} data-accent={erpAccent}>
       <style>{`.studio-native-nav{display:flex;flex-wrap:wrap;align-items:center;gap:.75rem;padding:.75rem;margin-block-end:.75rem;border:1px solid var(--surface-border);border-radius:var(--radius-card);background:var(--bg-surface);color:var(--color-text-main)}
       .studio-native-nav nav{display:flex;flex-wrap:wrap;gap:.65rem}.studio-native-nav label,.studio-native-nav select{min-width:0;max-width:100%}
       .studio-native-nav label{display:grid;gap:.25rem}.studio-native-nav a{color:inherit}

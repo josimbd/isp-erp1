@@ -12,6 +12,8 @@ Use the shared Appearance Studio tokens and staff shell for staff pages. The def
 
 Follow the permanent JupiterBD brand and layout rule in AI_RULES.md on every UI change without a reminder. Match the approved Dashboard, Sidebar and menus using shared components and theme tokens. Preserve tenant overrides and verify desktop and mobile in both themes. Include visual regression evidence in the PR.
 
+- Preserve the logo-derived Cyan–Plum gradient and palette from the existing central brand tokens (`--jos-logo-cyan`, `--jos-logo-plum`, `--jos-connector`). Do not hardcode a replacement palette or flatten semantically distinct chart, KPI or status categories to one color. A published layout, background, font or unrelated revision does not itself select new brand colors. Honor deliberately saved tenant and per-card color overrides without changing the meaning of status/chart legends. Keep Pending orange, Active/Online/Paid green, Blocked/Offline/Unpaid red, Inactive grey, Left purple, Free blue, and unknown/unavailable neutral; separate Discount and Due by meaning. Verify distinct computed colors, readable text/marker contrast, matching chart legends, unchanged authorized data and responsive Light/Dark layouts on desktop and mobile in EN/BN with the canonical Brand regression; do not create duplicate CI.
+
 ## Human-style code quality and maintainability
 
 - Write clean, modular, production-grade code that fits the existing architecture. Avoid over-engineering, unnecessary abstractions and repetitive boilerplate. Verify the build and affected behavior without breaking working features or unexpectedly altering database schemas.
