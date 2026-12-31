@@ -81,7 +81,6 @@ export function MasterSettingsWorkspace({ menu, enabled, children }: {
   add("/settings/optical-distribution","Optical Distribution Settings",shell?.opticalSettingsAvailable,undefined,undefined,"অপটিক্যাল ডিস্ট্রিবিউশন সেটিংস");
   add("/network/collector","Vendor MIB",shell?.vendorMib);
   add("/settings/cache-server","Cache Server Settings",shell?.cacheVisibility?.manage);
-  add("/finance/reseller-wallets","POP & reseller wallets",has("payments.settlement.settings")||has("payments.branch_ledger.view"));
   add("/finance/journal","Accounting & VAT journal",has("finance.journal.manage"));
   add("/field/tasks","Field dispatch",has("field.dispatch.manage")||has("field.dispatch.work"));
   add("/settings#report-export-controls","Report export controls",shell?.masterInlineControls);

@@ -70,8 +70,6 @@ export async function loader({context,request}:LoaderFunctionArgs) {
     canPostJournal:access.has("accounting")&&(hasPermission(session,"finance.journal.manage")&&scope==="global"),
     canSetShifts:access.has("hrm")&&(["admin","super_admin"].includes(session.role)&&hasPermission(session,"hrm.devices.manage")&&scope==="global"),
     canUseField:access.has("support")&&(hasPermission(session,"field.dispatch.manage")||hasPermission(session,"field.dispatch.work")),
-    canConfigureWallets:access.pathAllowed("/finance/reseller-wallets")&&((["admin","super_admin"].includes(session.role)&&hasPermission(session,"payments.settlement.settings"))||
-      (hasPermission(session,"payments.branch_ledger.view")&&scope==="scoped")),
     canConfigureUpstream:["admin","super_admin"].includes(session.role)&&hasPermission(session,"network.nms.devices.manage")&&scope==="global",
     canConfigureConnectors:session.role==="admin"||session.role==="super_admin",
     sections:[
@@ -173,7 +171,6 @@ export default function MasterSettings(){
     {data.canUseField&&showShortcut("/field/tasks")&&<Link to="/field/tasks">Field dispatch</Link>}
     {data.canUseTurbo&&showShortcut("/customers/turbo-boost")&&<Link to="/customers/turbo-boost" data-menu-key="customers-turbo-boost">Turbo Boost</Link>}
     {data.canUseRetention&&showShortcut("/customer-retention")&&<Link to="/customer-retention" data-menu-key="customer-retention">Customer Retention &amp; Win-Back</Link>}
-    {data.canConfigureWallets&&showShortcut("/finance/reseller-wallets")&&<Link to="/finance/reseller-wallets">POP &amp; reseller wallets</Link>}
     {data.canConfigureUpstream&&showShortcut("/settings/upstream-failover")&&<Link to="/settings/upstream-failover">Upstream traffic &amp; failover</Link>}
     </div>}
     {!index&&data.canConfigureConnectors&&showShortcut("/settings/network-connectors")&&<nav className="settings-workspace-tabs"><Link to="/settings/network-connectors">Network &amp; Connectors</Link></nav>}

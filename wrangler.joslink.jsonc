@@ -1,0 +1,34 @@
+{
+  // Commercial SaaS (joslinkbd.com). Same code as wrangler.jsonc, with its own database, storage and secrets.
+  // Build:  ERP_WRANGLER_CONFIG=wrangler.joslink.jsonc npm run build
+  // Deploy: npx wrangler deploy --config build/server/wrangler.json --keep-vars
+  // Each Cloudflare account builds this repository with its own token, so no account id is written here.
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "joslink-commercial-erp",
+  "main": "./workers/app.ts",
+  "compatibility_date": "2026-10-23",
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": { "enabled": true },
+  "upload_source_maps": false,
+  // Open only through its own domain. Without this line a deploy also publishes a workers.dev address.
+  "workers_dev": false,
+  "preview_urls": false,
+  "vars": {
+    "PAYMENT_POLICY_MODE": "owner_standalone",
+    "STAFF_SESSION_D1_MODE": "authoritative"
+  },
+  "assets": { "directory": "./build/client" },
+  "triggers": { "crons": ["0 2 * * *", "*/5 * * * *", "5 18 * * *", "* * * * *"] },
+  "d1_databases": [
+    { "binding": "DB", "database_name": "joslink-commercial-db", "database_id": "0e9e5cb0-2866-475b-b33c-8650f55ba8e3" }
+  ],
+  "r2_buckets": [
+    { "binding": "CUSTOMER_DOCUMENTS", "bucket_name": "joslink-commercial-documents" },
+    { "binding": "BRAND_ASSETS", "bucket_name": "joslink-commercial-branding" },
+    { "binding": "BACKUPS", "bucket_name": "joslink-commercial-backups" },
+    { "binding": "MOBILE_APP_DOWNLOADS", "bucket_name": "joslink-commercial-mobile" }
+  ],
+  "kv_namespaces": [
+    { "binding": "CACHE", "id": "0c66a60f89894d00bf6f3e2641f203bb" }
+  ]
+}

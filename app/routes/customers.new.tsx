@@ -1,3 +1,4 @@
+import {packagePrefixes} from "../lib/pop-username.server";
 import {clientVatContext,hasVatRate} from "../lib/billing-vat.server";
 import {discountInput,discountRates} from "../lib/permanent-discount.server";
 import {PermanentDiscountFields} from "../components/PermanentDiscountFields";
@@ -29,6 +30,8 @@ import {staffPickerOptions,resolveStaffAssignment,staffAssignmentFields,type Sta
 import { CustomerFieldError } from "../lib/customer-field-error";
 import { CustomerFieldIssues, CustomerFieldMessage } from "../components/CustomerFieldIssues";
 import { useUiLanguage } from "../lib/use-ui-language";
+import {netMonthlyBill,priceLockError} from "../lib/price-lock.server";
+import {PriceLockOverride} from "../components/PriceLockOverride";
 import { Form, Link, redirect, useLoaderData, useActionData, useFetcher, useNavigation, useLocation } from "react-router";
 import { LoadingSubmitButton, useSubmissionGuard } from "../components/LoadingSubmitButton";
 import { matchesSubmission } from "../lib/ui-loading";
@@ -66,7 +69,7 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
   const used=canManageFields ? (await env.DB.prepare("SELECT DISTINCT v.key FROM "+await entryValueTable(env.DB)+" c,json_each(c.custom_form_data) v WHERE c.custom_form_data <> '{}'").all<{key:string}>()).results.map(r=>r.key) : [];
   const policy=configuredProtocols(await networkPolicy(env.DB),configRows.results);
   const discountVatRates=await discountRates(env as AuthEnv,session,pkg.results.map(p=>Number(p.id)));
-  return { discountVatRates,vatControls:discountVatRates!==null?await clientVatContext(env as AuthEnv,session,pkg.results.map(p=>Number(p.id))):undefined,tools:await entryTools(env,session,layout),presets:await entryPresets(env),requestId:crypto.randomUUID(),studio:await studioFieldsFor(env,"customer"),policy,inventory:policy?await networkInventory(env.DB,session):null,publishedSections:await formSections(env.DB,"customer"),layout,used,canManageFields,billingMonth,joiningDate,suggestedCode,suggestedUsername,canEditMonthlyBill:hasPermission(session,"customers.update"),staff:staffPicker.names,staffIdentities:staffPicker.identities, packages:pkg.results, zones:zoneRows.results, subZones:subZoneRows.results, boxes:boxRows.results, configOptions:configRows.results, canManageLocations, canQuickConfigure:canManageLocations&&hasPermission(session,"roles.manage") };
+  return { discountVatRates,vatControls:discountVatRates!==null?await clientVatContext(env as AuthEnv,session,pkg.results.map(p=>Number(p.id))):undefined,tools:await entryTools(env,session,layout),presets:await entryPresets(env),requestId:crypto.randomUUID(),popPrefixes:await packagePrefixes(env.DB) as Record<string,string>,studio:await studioFieldsFor(env,"customer"),policy,inventory:policy?await networkInventory(env.DB,session):null,publishedSections:await formSections(env.DB,"customer"),layout,used,canManageFields,billingMonth,joiningDate,suggestedCode,suggestedUsername,canEditMonthlyBill:hasPermission(session,"customers.update"),staff:staffPicker.names,staffIdentities:staffPicker.identities, packages:pkg.results, zones:zoneRows.results, subZones:subZoneRows.results, boxes:boxRows.results, configOptions:configRows.results, canManageLocations, canQuickConfigure:canManageLocations&&hasPermission(session,"roles.manage") };
 }
 
 export async function action({ context, request }: ActionFunctionArgs) {
@@ -226,6 +229,7 @@ export async function action({ context, request }: ActionFunctionArgs) {
     }
   }
   let monthlyBillOverride:number|undefined;
+  let priceOverride:number|null=null;
   let packageListPrice:number|undefined;
   {
     const packages=await customerPackages(env.DB,session);
@@ -241,6 +245,10 @@ export async function action({ context, request }: ActionFunctionArgs) {
       monthlyBillOverride=Number(raw);
       packageListPrice=selectedPackage.price;
     }
+    const sellPrice=netMonthlyBill(monthlyBillOverride??Number(selectedPackage.price||0),permanent?.rule);
+    const locked=await priceLockError(env.DB,session,{packageId:selectedPackage.id,routerId:binding?.mikrotik_router_id,amount:sellPrice},form.get("price_override")==="1");
+    if(locked)return {error:locked,priceLock:session.role==="super_admin"};
+    if(form.get("price_override")==="1")priceOverride=sellPrice;
     if(!binding)input.server_name=selectedPackage.server_name || "";
     if(!binding)input.mikrotik_profile=selectedPackage.profile_name || input.mikrotik_profile;
     if(needed("package_server") && !input.server_name) return {field:"package_id",error:"Choose a package linked to a server for PPPoE."};
@@ -420,7 +428,7 @@ export async function action({ context, request }: ActionFunctionArgs) {
     }
     if (customerId > 0) {
       await env.DB.prepare("INSERT INTO customer_audit_logs (customer_id,action,changes_json) VALUES (?, 'customer_created', ?)")
-        .bind(customerId, JSON.stringify({ created_by_staff_id: session.staffId, created_by_role: session.role, ...(permanent?{permanent_discount:{type:permanent.rule.discount_type,value:permanent.rule.discount_value,vat_enabled:permanent.rule.vat_enabled},...(permanent.vat?{vat_policy:permanent.vat}:{})}:{}), ...(monthlyBillOverride!==undefined?{package_price:packageListPrice,monthly_bill:monthlyBillOverride}:{}), zone_id: zone?.id??null, sub_zone_id: Number(input.sub_zone)||null, nid_front_uploaded: Boolean(input.nid_photo_key), nid_back_uploaded: Boolean(nidBackObjectKey) })).run();
+        .bind(customerId, JSON.stringify({ created_by_staff_id: session.staffId, created_by_role: session.role, ...(priceOverride===null?{}:{price_lock_override:priceOverride}), ...(permanent?{permanent_discount:{type:permanent.rule.discount_type,value:permanent.rule.discount_value,vat_enabled:permanent.rule.vat_enabled},...(permanent.vat?{vat_policy:permanent.vat}:{})}:{}), ...(monthlyBillOverride!==undefined?{package_price:packageListPrice,monthly_bill:monthlyBillOverride}:{}), zone_id: zone?.id??null, sub_zone_id: Number(input.sub_zone)||null, nid_front_uploaded: Boolean(input.nid_photo_key), nid_back_uploaded: Boolean(nidBackObjectKey) })).run();
     }
     // Newly created PPPoE customers need a RouterOS provisioning command.
     // Use the saved API/REST/Agent order and preserve existing Agent delivery.
@@ -640,10 +648,10 @@ function CustomerMapPicker({label}:{label:string}) {
 }
 
 export default function NewCustomerPage() {
-  const { t } = useUiLanguage();
+  const { t, language:uiLanguage } = useUiLanguage();
   const navigation=useNavigation(), location=useLocation(), guardSubmit=useSubmissionGuard();
   const submitting=matchesSubmission(navigation,location.pathname);
-  const { discountVatRates,vatControls,tools,presets,requestId,studio,policy,inventory,publishedSections,layout,used,canManageFields,billingMonth,joiningDate,suggestedCode,suggestedUsername,canEditMonthlyBill,staff,staffIdentities,packages,zones,subZones,boxes,configOptions,canManageLocations,canQuickConfigure } = useLoaderData<typeof loader>();
+  const { discountVatRates,vatControls,tools,presets,requestId,popPrefixes,studio,policy,inventory,publishedSections,layout,used,canManageFields,billingMonth,joiningDate,suggestedCode,suggestedUsername,canEditMonthlyBill,staff,staffIdentities,packages,zones,subZones,boxes,configOptions,canManageLocations,canQuickConfigure } = useLoaderData<typeof loader>();
   const auto=useEntryDefaults(presets,suggestedCode,suggestedUsername);
   const createRequestId=useRef(requestId);
   const choices=(category:string)=>configurationChoices(configOptions||[],category);
@@ -768,7 +776,7 @@ export default function NewCustomerPage() {
     mikrotik_profile:<Field required={required("mikrotik_profile")} label={fieldLabel("mikrotik_profile")} name="mikrotik_profile"><input required={required("mikrotik_profile")} key={selectedPackageId} name="mikrotik_profile" style={inputStyle} readOnly={!!selectedPackage?.profile_name} defaultValue={selectedPackage?.profile_name || ""} placeholder={t("Router profile name")}/></Field>,
     client_type:<div className="client-form-stack"><Field required={required("client_type")} label={fieldLabel("client_type")} name="client_type"><select value={extendedValues.client_type} onChange={e=>changeExtended("client_type",e.currentTarget.value)} required={required("client_type")} name="client_type"  style={inputStyle}><option value="">{t("Select Type")}</option>{choices("client-type").map(x=><option key={x.value} value={x.value}>{x.label}</option>)}</select></Field>{extendedHint("client_type")}</div>,
     billing_status:<ClientLifecycleStatus creating items={choices("billing-status")} initial={{status:"inactive",billing_status:"pending"}} required={required("billing_status")} invoice={tools?.invoice??null} onPick={pair=>setConditionValues(old=>({...old,...pair}))}/>,
-    username:<div><Field name="username" label={fieldLabel("username")} required={required("username")}><input type="text" {...auto.login} required={required("username")} style={inputStyle}/></Field>{auto.userHint}</div>,
+    username:<div><Field name="username" label={fieldLabel("username")} required={required("username")}><input type="text" {...auto.login} required={required("username")} style={inputStyle}/></Field>{(popPrefixes as Record<string,string>|undefined)?.[selectedPackageId]&&<small className="client-pop-prefix">{uiLanguage==="bn"?"এই POP-এর প্রিফিক্স "+popPrefixes[selectedPackageId]+" সেভ করার সময় শুরুতে যোগ হবে।":"The POP prefix "+popPrefixes[selectedPackageId]+" is added to the start when you save."}</small>}{auto.userHint}</div>,
     pppoe_secret:<div className="client-form-field"><label className="jos-field-caption" htmlFor="new-client-password"><ClientFieldIcon field="pppoe_secret"/>{fieldLabel("pppoe_secret")}{required("pppoe_secret") && <em className="client-required" aria-hidden="true"> *</em>}</label>
           <div className="client-password"><input id="new-client-password" {...auto.password} name="pppoe_secret" required={required("pppoe_secret")&&!auto.fixed} type={showPppoeSecret?"text":"password"} autoComplete="new-password" maxLength={256} placeholder={auto.fixed?"Default ••••••":t("Enter PPPoE password")} style={inputStyle}/>
           {auto.fixed&&<><input type="hidden" name="use_fixed" value="yes"/><input type="hidden" name="preset_revision" value={presets?.revision}/></>}
@@ -811,7 +819,7 @@ export default function NewCustomerPage() {
       if(el instanceof HTMLSelectElement && conditionSources.includes(el.name)) setConditionValues(values=>({...values,[el.name]:el.value}));
     }} onSubmit={e=>{if(kycBusy)e.preventDefault();else guardSubmit(e,submitting);}} style={{background:"transparent",borderRadius:10,padding:0}}>
 
-      {result?.error && !("field" in result)&&<div role="alert" style={{background:"#fee2e2",color:"#991b1b",padding:12,borderRadius:9,marginBottom:12,fontSize:13}}>{result.error}</div>}
+      {result?.error && !("field" in result)&&<div role="alert" style={{background:"#fee2e2",color:"#991b1b",padding:12,borderRadius:9,marginBottom:12,fontSize:13}}>{result.error}{"priceLock" in result&&result.priceLock&&<PriceLockOverride/>}</div>}
       {!layout.sections.some(part=>part.id==="service")&&policy&&inventory&&<ClientNetworkFields key={selectedPackageId} policy={policy} inventory={inventory} packageId={selectedPackageId} onProtocol={setProtocol}/>}
       <input type="hidden" name="request_id" value={createRequestId.current}/>
       <input type="hidden" name="entry_revision" value={layout.revision}/>

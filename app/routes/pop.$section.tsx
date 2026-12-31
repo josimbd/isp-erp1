@@ -29,7 +29,7 @@ import { Form, Link, useActionData, useLoaderData } from "react-router";
 
 const sections:Record<string,{title:string;description:string}> = {
  package:{title:"Branch Package",description:"View the ISP service packages available for POP operations."},
- "tariff-config":{title:"Branch Tariff Config",description:"Configure POP-specific recurring charges and effective dates."},
+ "tariff-config":{title:"Commission & Tariff Plans",description:"Configure POP-specific recurring charges and effective dates."},
  add:{title:"Add Branch",description:"Register a Point of Presence and its location hierarchy."},
  list:{title:"Branch List",description:"Manage POP locations and operational status."},
  funding:{title:"Branch Funding",description:"Record POP funding and expenses. Entries are an operational register, not bank transactions."},
@@ -78,7 +78,7 @@ export async function loader({context,params,request}:LoaderFunctionArgs){
  const legacy=new URL(request.url).searchParams.get("view")==="register";
  if(!legacy){
   if(section==="add"||section==="list")throw Response.redirect(new URL(section==="add"?"/branches?tab=pops&create=pop":"/branches?tab=pops",request.url),302);
-  if(section==="funding"&&(["admin","super_admin"].includes(actor.role)||actor.permissions.includes("payments.branch_ledger.view")))throw Response.redirect(new URL("/finance/reseller-wallets",request.url),302);
+  if(section==="funding"&&(["admin","super_admin"].includes(actor.role)||actor.permissions.includes("payments.branch_ledger.view")))throw Response.redirect(new URL("/pop/wallets",request.url),302);
   if(section==="tariff-config"){
    const tariffs=await packageAdministration(db,actor);
    if(tariffs){
@@ -227,7 +227,7 @@ function Table({headers,rows,t}:{headers:string[];rows:any[];t?:(value:string)=>
 export default function PopPage(){
  const data=useLoaderData<typeof loader>();
  const result=useActionData() as {error?:string;message?:string}|undefined;
- if(data.tariffs)return <main className="support-workspace"><PackageAdministration data={data.tariffs} packages={data.plans} tariffOnly/>{result&&<p role={result.error?"alert":"status"}>{result.error??result.message}</p>}<Link to="?view=register">Previous tariff register</Link></main>;
+ if(data.tariffs)return <PackageAdministration data={data.tariffs} packages={data.plans} result={result} tariffOnly/>;
  return <PopRegister data={data}/>;
 }
 function PopRegister({data}:{data:Extract<Awaited<ReturnType<typeof loader>>,{tariffs:null}>}){

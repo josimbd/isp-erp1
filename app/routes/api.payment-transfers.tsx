@@ -1,3 +1,4 @@
+import {transferScope} from "../lib/payment-transfer.server";
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 import { getStaffSession, hasPermission, type AuthEnv } from "../lib/auth.server";
 
@@ -7,8 +8,8 @@ export async function loader({context,request}:LoaderFunctionArgs) {
   if(!session || !hasPermission(session,"payments.view")) return Response.json({success:false,error:"Payment view permission required"},{status:403});
   const {results}=await env.DB.prepare(
     "SELECT id,request_number,from_account,to_account,amount,currency,reference,reason,status,requested_by,approved_by,approved_at,created_at "+
-    "FROM payment_transfer_requests ORDER BY created_at DESC LIMIT 100"
-  ).all();
+    "FROM payment_transfer_requests WHERE "+transferScope+" ORDER BY created_at DESC LIMIT 100"
+  ).bind(session.staffId,session.staffId).all();;
   return Response.json({success:true,data:results},{headers:{"Cache-Control":"no-store"}});
 }
 export async function action({context,request}:ActionFunctionArgs) {

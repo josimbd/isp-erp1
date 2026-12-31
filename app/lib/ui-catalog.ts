@@ -1,7 +1,7 @@
-import {billingSidebarMenu,canonicalMenu,menuAliases} from "./sidebar-menu";
+import {billingSidebarMenu,menuAliases} from "./sidebar-menu";
 import defaults from "../../docs/white-label/jupiter-defaults.json";
 import type { UiConfig,UiNavItem,UiLabel,UiBrand } from "./ui-types";
-import {navGroups,mikrotikDestinations,networkSections,networkContextualLinks,systemHubLink,type NavItem} from "./ui-navigation";
+import {navGroups,branchContextualLinks,mikrotikDestinations,networkSections,networkContextualLinks,systemHubLink,type NavItem} from "./ui-navigation";
 import {translateText} from "../locales";
 
 export const defaultLoginDesign=defaults.branding.loginDesign;
@@ -12,6 +12,7 @@ const allRoutes=new Map<string,{path:string;name:string}>();
 function catalog(items:NavItem[]){for(const item of items){allRoutes.set(routeKey(item.to),{path:item.to,name:item.label});if(item.children)catalog(item.children);}}
 navGroups.forEach(group=>catalog(group.items));
 catalog(networkContextualLinks);
+catalog(branchContextualLinks);
 allRoutes.set(routeKey(systemHubLink.to),{path:systemHubLink.to,name:systemHubLink.label});
 allRoutes.set(routeKey("/settings/payments"),{path:"/settings/payments",name:"Payment Gateways"});
 // Keep the existing direct destinations for bookmarks, widgets and permissions.
@@ -41,7 +42,6 @@ const contextualLinks = [
   ["/customers/bulk-import", "Bulk import and migration", "clients"],
   ["/customers/turbo-boost", "Turbo Boost", "clients"],
   ["/customer-retention", "Customer Retention & Win-Back", "clients"],
-  ["/finance/reseller-wallets", "Wallet Clawback & Refund", "branch"],
   ["/finance/journal", "Accounting journal", "accounting"],
   ["/field/tasks", "Field dispatch", "support"],
   ["/support/noc", "Smart NOC & Live Chat", "support"],
@@ -90,6 +90,8 @@ function seedMenu(){
     const key=routeKey(path);
     parent?.children.push({key:"link."+key,label:label(name),icon:"link",routeKey:key,visible:true,children:[]});
   }
+  const branch=roots.find(item=>item.routeKey==="branches");
+  branch?.children.push(...visit(branchContextualLinks,branch.key));
   // These nodes are visibility/capability metadata for Collector context links.
   // PublishedMenu deliberately omits their routes from the sidebar.
   const settings=roots.find(item=>item.routeKey==="modules-settings");
