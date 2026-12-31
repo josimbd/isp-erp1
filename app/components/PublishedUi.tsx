@@ -116,7 +116,7 @@ export function PublishedMenu({items,lang,activeRouteKey,directory}:{items:UiNav
  const linkProps={className:active?"active":undefined,"aria-current":active?"page" as const:undefined};
  const inventoryRoot=!n.routeKey&&n.children.some(child=>child.key==="inventory.stock-serials"||child.routeKey==="modules-inventory");
  const text=sub?name:<><span className="j-nav-icon" data-icon={n.icon} aria-hidden="true">{inventory||inventoryRoot?<InventoryMenuIcon panel={inventory?.id??"root"}/>:<MenuGlyph icon={n.icon}/>}</span><span className="j-nav-name" title={name}>{name}</span></>;
- if(!children.length&&!clientChildren?.size)return route?[<Link key={n.key} {...linkProps} data-menu-key={n.key} to={route}>{text}</Link>]:[];
+ if(!children.length&&!clientChildren?.size)return route?[<Link key={n.key} {...linkProps} data-menu-key={n.key} to={route} title={sub?name:undefined}>{text}</Link>]:[];
  const overview=path==="/branches"?label("All Branches & POPs","সব শাখা ও POP")[lang]
    :path==="/customers"?label("Client List")[lang]
    :path==="/billing/list"?label("Billing List")[lang]
