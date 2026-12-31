@@ -75,8 +75,17 @@ test("mobile header regression is executed in both canonical browser entrypoints
   assert.match(worker,/^  node scripts\/test-brand-shell-browser\.cjs$/m)
   assert.match(brand,/\.then\(\(\)=>require\("\.\/test-mobile-header\.cjs"\)\(\)\)/)
   assert.doesNotMatch(worker,/^  node scripts\/test-mobile-header\.cjs$/m)
-  assert.match(qa,/^        run: node scripts\/test-brand-shell-browser\.cjs\r?$/m)
-  assert.doesNotMatch(qa,/^        run: node scripts\/test-mobile-header\.cjs\r?$/m)
+  const brandStep=qa.replaceAll("\r","").split("      - name: Verify canonical Brand Shell and mobile header regression\n")
+  assert.equal(brandStep.length,2,"Exactly one canonical Brand regression step")
+  assert.equal(brandStep[1].split("\n      - name:")[0].trimEnd(),[
+    "        id: qa_brand",
+    "        run: |",
+    "          node scripts/test-brand-shell-browser.cjs",
+    "          node scripts/test-monitoring-navigation-browser.cjs",
+  ].join("\n"))
+  assert.equal((qa.match(/^[ \t]*(?:run:[ \t]*)?node scripts\/test-brand-shell-browser\.cjs\r?$/gm)||[]).length,1)
+  assert.equal((qa.match(/^[ \t]*(?:run:[ \t]*)?node scripts\/test-monitoring-navigation-browser\.cjs\r?$/gm)||[]).length,1)
+  assert.doesNotMatch(qa,/^[ \t]*(?:run:[ \t]*)?node scripts\/test-mobile-header\.cjs\r?$/m)
   assert.ok(qa.indexOf("playwright\" install --with-deps chromium")>=0)
   assert.ok(qa.indexOf("playwright\" install --with-deps chromium")<qa.indexOf("node scripts/test-brand-shell-browser.cjs"))
 })
