@@ -336,12 +336,12 @@ type ObserveDueSessions=(env:AuthEnv & CascadeEnv,tenant:string,id:number,lease:
 export async function runDueDiscovery(env:AuthEnv & CascadeEnv,observeSessions:ObserveDueSessions,onlyRouter:number|null=null) {
   if(!await import("./enterprise-controls.server").then(m=>m.featureEnabled(env,"mikrotik_workspace")))return;
   const tenant=await tenantForWorkspace(env);
-  const due=await env.DB.prepare(`SELECT p.router_id,p.config_json,r.branch_id,r.pop_id FROM mikrotik_sync_policy p
+  const due=await env.DB.prepare(`SELECT p.router_id,p.config_json,p.revision,r.branch_id,r.pop_id FROM mikrotik_sync_policy p
     JOIN erp_mikrotik_routers r ON r.id=p.router_id AND r.is_active=1
     LEFT JOIN mikrotik_sync_schedule d ON d.tenant_id=p.tenant_id AND d.router_id=p.router_id
     WHERE p.tenant_id=? AND (? IS NULL OR p.router_id=?) AND json_extract(p.config_json,'$.pull')=1
     AND json_extract(p.config_json,'$.interval')>0 AND coalesce(d.next_due,0)<=unixepoch()
-    ORDER BY coalesce(d.next_due,0),p.router_id LIMIT 5`).bind(tenant,onlyRouter,onlyRouter).all<{router_id:number;config_json:string;branch_id:number|null;pop_id:number|null}>();
+    ORDER BY coalesce(d.next_due,0),p.router_id LIMIT 5`).bind(tenant,onlyRouter,onlyRouter).all<{router_id:number;config_json:string;revision:number;branch_id:number|null;pop_id:number|null}>();
   for(const row of due.results){
     const policy:unknown=JSON.parse(row.config_json);if(!validPolicy(policy)||!policy.interval)continue;
     const lease=crypto.randomUUID(),id=row.router_id;
@@ -357,7 +357,7 @@ export async function runDueDiscovery(env:AuthEnv & CascadeEnv,observeSessions:O
       const collection=await routerCollection(env.DB,"inventory",id);
       if((await routerMaintenance(env.DB,id)).paused)continue;
       if(collection.monitoring){
-        try{await import("./mikrotik-monitor.server").then(m=>m.monitorInPriorityOrder(env,tenant,id,policy));}
+        try{await import("./mikrotik-monitor.server").then(m=>m.monitorInPriorityOrder(env,tenant,id,policy,{lease,revision:row.revision,configJson:row.config_json}));}
         catch{console.warn("Scheduled router monitoring unavailable",{router:id});}
         if(direct){
           try{await observeSessions(env,tenant,id,lease);}

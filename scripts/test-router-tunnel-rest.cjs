@@ -127,6 +127,19 @@ function database(){
     profile.state='connected';save();before=calls;
     await assert.rejects(withRest(env,router,mode,call=>call('/system/script?.proplist=source'),tenant),/Unsupported router fields/);assert.equal(calls,before,'Existing resource allowlist still rejects scripts');
     await assert.rejects(withRest(env,router,mode,()=>null,'foreign'),/tenant mismatch/);
+    // Actual monitoring -> REST adapter -> private relay fetch cancellation.
+    const {monitorPath}=require('../app/lib/mikrotik-monitor.server.ts'),previousFetch=global.fetch;
+    try{
+      for(const privatePath of [true,false]){
+        if(!privatePath)sql.prepare("UPDATE mikrotik_router_connection_modes SET endpoint_url=? WHERE router_id=7").run('https://fixture.invalid/rest');
+        const controller=new AbortController();let called=0,signalSeen;
+        global.fetch=async(url,opts)=>{called++;assert.ok(String(url).startsWith(privatePath?connection.endpoint:'https://fixture.invalid/rest/'));signalSeen=opts.signal;
+          return new Promise((_,reject)=>{opts.signal.addEventListener('abort',()=>reject(Error('fixture HTTP aborted')),{once:true});controller.abort();});};
+        await assert.rejects(monitorPath(env,tenant,7,policy,'direct_rest',controller.signal));
+        assert.equal(called,1);assert.equal(signalSeen.aborted,true);
+      }
+    }finally{global.fetch=previousFetch;}
+    console.log('PASS real monitorPath -> direct REST / private relay: single authenticated fetch signal aborted, no retry');
     console.log('PASS private REST: signed response/body/status/identity binding, bounded bodies, TLS diagnostics, exact saved credentials, native allowlists and identity, sanitized MikroTik errors, no replay and retirement-before-write.');
   }finally{global.fetch=originalFetch;sql?.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});
