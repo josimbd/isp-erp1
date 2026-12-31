@@ -98,12 +98,16 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
   const requestUrl = new URL(request.url);
   const pathname = requestUrl.pathname;
   const runtime = context.cloudflare.env as Env;
-  const watchLicense=(runtime as {MASTER_INSTALLATION?:string}).MASTER_INSTALLATION!=="true"||
-    !await import("./lib/commercial-license-config.server").then(m=>m.isLicenseAuthority(runtime as AuthEnv,request));
   // Published UI customization is presentation-only; its unavailable revision or
   // D1 read failure must not crash every ERP route or change staff authentication.
   const publicShell=publicShellPath(pathname) || pathname === "/api/login" || pathname === "/api/bootstrap-admin";
-  const snapshot=await (publicShell?published(runtime.DB):sidebarPublication(runtime)).catch(() => null);
+  const [licenseAuthority,snapshot]=await Promise.all([
+    (runtime as {MASTER_INSTALLATION?:string}).MASTER_INSTALLATION==="true"
+      ? import("./lib/commercial-license-config.server").then(m=>m.isLicenseAuthority(runtime as AuthEnv,request))
+      : false,
+    (publicShell?published(runtime.DB):sidebarPublication(runtime)).catch(() => null)
+  ]);
+  const watchLicense=!licenseAuthority;
   // Published revisions and KV JSON can be stale or malformed despite a
   // successful read. The shared menu/theme renderers dereference deeply nested
   // values (preset palettes, typography, navigation children, widget styles).
@@ -155,7 +159,7 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
   let installationAdminJob:Promise<boolean>|undefined;
   const installationAdmin=()=>installationAdminJob??=tenantSettingsAdmin(env,session);
   const canViewSubscription = platformOwner && (hasPermission(session, "settings.subscription.view") || hasPermission(session, "settings.subscription.manage"));
-  const [stats, subscription, photo, assignedRoles,appearanceSnapshot] = await Promise.all([
+  const [[stats, subscription, photo, assignedRoles,appearanceSnapshot],[showNocDesk,devicesVisible,enterpriseFlags]] = await Promise.all([Promise.all([
     readBilling||readSupport?getDashboardStats(env.DB,session,{customers:false,invoices:readBilling,invoiceTotals:false,payments:false,support:readSupport,network:false,staff:false}).catch(() => null):Promise.resolve(null),
     canViewSubscription ? readSoftwareSubscription(env.DB).catch(() => null) : Promise.resolve(null),
     permittedStaffDocumentAction(session,session.staffId,"view")
@@ -169,18 +173,18 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
         .then(rows=>rows.results.map(row=>row.name)).catch(()=>[])
       : Promise.resolve([]),
     readShellAppearanceSnapshot(env)
-  ]);
-  const appearance=appearanceSnapshot?.hydrated??null;
-  // The shared layout renders two badges, not a complete business dashboard.
-  // Serialize only their authorized scoped values, including on public routes.
-  const [showNocDesk,devicesVisible,enterpriseFlags]=await Promise.all([
+  ]),
+  Promise.all([
     (isAdmin||session.role==="technician"||hasPermission(session,"tickets.manage"))?import("./lib/support-assistant.server").then(async support=>{
       const config=await support.assistantConfig(env.DB,await support.supportTenant(env));
       return !!(config.portal_enabled||config.app_enabled);
     }).catch(()=>false):false,
     import("./lib/device-workspace.server").then(m=>m.deviceWorkspaceVisible(env,session)).catch(()=>false),
     import("./lib/enterprise-controls.server").then(m=>m.enterpriseFeatures(env)).catch(()=>[])
-  ]);
+  ])]);
+  const appearance=appearanceSnapshot?.hydrated??null;
+  // The shared layout renders two badges, not a complete business dashboard.
+  // Serialize only their authorized scoped values, including on public routes.
   const mikrotikVisible=enterpriseFlags.some(f=>f.id==="mikrotik_workspace"&&f.enabled);
   const hardwareJob=import("./lib/hardware-permissions.server").then(m=>m.hardwareAccess(env.DB,session)).then(a=>(Object.keys(hardwareRights) as HardwareRight[]).filter(r=>(mikrotikVisible||!r.startsWith("mikrotik."))&&hardwareAllowed(a,r))).catch(()=>[] as HardwareRight[]);
   const enterpriseRoutes=[
@@ -199,18 +203,20 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
   if(!cacheVisibility.read)hiddenEnterpriseRoutes.add("/network/cache-server");
   if(!cacheVisibility.manage)hiddenEnterpriseRoutes.add("/settings/cache-server");
   if(!cacheVisibility.license){hiddenEnterpriseRoutes.add("/settings/cache-licenses");hiddenEnterpriseRoutes.add("/settings/cache-enrollment");}
-  const [aiCommandVisible,opticalVisible,opticalSettingsAvailable]=await Promise.all([
+  const [aiCommandVisible,opticalVisible,opticalSettingsAvailable,btrcTrafficVisible,oltMonitorVisible]=await Promise.all([
     hasPermission(session,"ai.command.view")&&import("./lib/ai-command/identity.server").then(async m=>{
       try{await m.aiCommandScope(env,request,"read");return true;}catch{}
       try{await m.aiCommandScope(env,request,"configure");return true;}catch{return false;}
     }).catch(()=>false),
     import("./lib/optical/optical-identity.server").then(m=>m.opticalMenuVisible(env,session)).catch(()=>false),
     // Configuration remains reachable for authorized administrators while the optical module is OFF.
-    isAdmin&&hasPermission(session,"network.nms.view")&&hasPermission(session,"network.nms.topology.manage")&&import("./lib/optical/optical-identity.server").then(m=>m.opticalScopeForActor(env,session,"configure")).then(()=>true).catch(()=>false)
+    isAdmin&&hasPermission(session,"network.nms.view")&&hasPermission(session,"network.nms.topology.manage")&&import("./lib/optical/optical-identity.server").then(m=>m.opticalScopeForActor(env,session,"configure")).then(()=>true).catch(()=>false),
+    import("./lib/btrc-traffic-module.server").then(m=>m.btrcTrafficAvailable()).catch(()=>false),
+    import("./lib/olt-optical-monitor-module.server").then(m=>m.oltOpticalMonitorVisible(env,session,key=>hasPermission(session,key))).catch(()=>false)
   ]);
   if(!aiCommandVisible)hiddenEnterpriseRoutes.add("/settings/ai-command-center");
-  if(!await import("./lib/btrc-traffic-module.server").then(m=>m.btrcTrafficAvailable()).catch(()=>false))hiddenEnterpriseRoutes.add("/reports/btrc-traffic-graph");
-  if(!await import("./lib/olt-optical-monitor-module.server").then(m=>m.oltOpticalMonitorVisible(env,session,key=>hasPermission(session,key))).catch(()=>false))hiddenEnterpriseRoutes.add("/network/olt-snmp-monitoring");
+  if(!btrcTrafficVisible)hiddenEnterpriseRoutes.add("/reports/btrc-traffic-graph");
+  if(!oltMonitorVisible)hiddenEnterpriseRoutes.add("/network/olt-snmp-monitoring");
   if(!opticalVisible)hiddenEnterpriseRoutes.add("/network/optical-distribution");
   if(!opticalSettingsAvailable)hiddenEnterpriseRoutes.add("/settings/optical-distribution");
   if(!isAdmin) hiddenEnterpriseRoutes.add("/settings/master");
@@ -326,9 +332,11 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
   // Badge reads share the actual pending scope and projected menu visibility.
   const pendingBadge = dashboardRootPath(pathname) && hasPermission(session,"customers.view") && !hiddenMenuPaths.includes(inactivePendingClientsLink.to)
     ? await readPendingClientCount(env.DB,session).catch(()=>null) : null;
-  const collectorManager = platformOwner && await import("./lib/collector-profiles.server").then(m=>m.canManageCollector(env as AuthEnv,session)).catch(()=>false);
-  const vendorMib=platformOwner||(isAdmin&&await installationAdmin()&&await import("./lib/collector-profiles.server").then(async m=>await m.canSelectPreset(env,session,"OLT")||await m.canSelectPreset(env,session,"SWITCH")).catch(()=>false));
-  const collectorOperator = platformOwner && await import("./lib/collector-profiles.server").then(m=>m.canOperateCollector(env as AuthEnv,session)).catch(()=>false);
+  const [collectorManager,vendorMib,collectorOperator]=await Promise.all([
+    platformOwner && import("./lib/collector-profiles.server").then(m=>m.canManageCollector(env as AuthEnv,session)).catch(()=>false),
+    platformOwner||(isAdmin&&installationAdmin().then(allowed=>allowed&&import("./lib/collector-profiles.server").then(async m=>await m.canSelectPreset(env,session,"OLT")||await m.canSelectPreset(env,session,"SWITCH")).catch(()=>false))),
+    platformOwner && import("./lib/collector-profiles.server").then(m=>m.canOperateCollector(env as AuthEnv,session)).catch(()=>false)
+  ]);
   const editorIntent=studioNavigationIntent(pathname,requestUrl.search);
   const masterEditor=editorIntent==="master"&&isAdmin&&Boolean(rights.pathLevel("/settings/master"))&&!hiddenMenuPaths.includes("/settings/master");
   const previewEditor=editorIntent==="preview"&&(platformOwner||delegatedStudio)&&hasPermission(session,"ui.customize")&&hasPermission(session,"ui.publish");
