@@ -64,6 +64,7 @@
   "app/lib/payments-suite-webhook.server.ts -> app/lib/auth.server.ts {digestHex,safeSecretEqual}",
   "app/lib/pop-authorization.server.d.mts -> app/lib/auth.server.ts type{StaffSession}",
   "app/lib/pop-renewal.server.ts -> app/lib/auth.server.ts type{AuthEnv}",
+  "app/lib/pop-setup.server.ts -> app/lib/auth.server.ts {hashPassword,hasPermission,typeAuthEnv,typeStaffSession}",
   "app/lib/pop-wallet.server.ts -> app/lib/auth.server.ts type{AuthEnv}",
   "app/lib/pppoe-agent.server.ts -> app/lib/auth.server.ts {hasPermission,isSameOrigin,typeStaffSession}",
   "app/lib/pppoe-agent.server.ts -> app/lib/customer-connection.server.ts {pullConnectionCommands,acknowledgeConnectionCommand}",
