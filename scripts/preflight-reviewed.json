@@ -292,7 +292,8 @@
     "migrations/2026-12-28-commercial-lifecycle-review.sql": "d2e81591ad55cd7d0c5c752020e4907b5f3702f96ba057cf96503736c730e9ca",
     "migrations/2026-12-28-btrc-upstream-vat.sql": "b085a6e555f8a5104d461b9cbbdacc4f2c77a437db07ee5ed3a2e3f85cb6aa1f",
     "migrations/2026-12-29-vat-preset-review.sql": "ea07a4160b6d61bf2a7fbed93f054f5bbe11ba272cd427dcba30e39bc38e30d7",
-    "migrations/2026-12-31-branch-pop-suite.sql": "0810158ce8969fe1f94a5b036838fc49c8bfb388c4a79cd2564ec447bcdb5a4d"
+    "migrations/2026-12-31-branch-pop-suite.sql": "0810158ce8969fe1f94a5b036838fc49c8bfb388c4a79cd2564ec447bcdb5a4d",
+    "migrations/2026-12-31-search-log-indexes.sql": "a3a4769e5f3b0f6af23d658ea58b0badb1ef2f364494af8e4858963a9fa4e6ab"
   },
   "edges": [
     "app/lib/auto-suspend.ts -> app/lib/sms.ts",
@@ -433,5 +434,5 @@
     "workers/app.ts runAutoSuspend 2",
     "workers/app.ts sendSms 5"
   ],
-  "tests": "e1c1643c32c46e81d422087521e243756ee0f1dbc9b3ff6ce99f26d94ab85f75"
+  "tests": "5c50c7c1fc4ee38afbc8eef62af597d501c2d912d16a3ea7b9489c6cd18d27b1"
 }
