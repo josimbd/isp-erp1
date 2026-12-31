@@ -27,7 +27,7 @@
   },
   "sql": {
     "apps/control-plane/migrations/joslink-license/0001_license_control.sql": "9eeb93940a47a7f8e4bc465d28124caa93ef8e279d40fa031ca501387108b120",
-    "schema.sql": "59ec597bcd0349a06c4a570f9c6d543b3e6a21887af1cc3da029201e622b512a",
+    "schema.sql": "62fd47d614f3e7b495f865b66d77b06335c7d7da184541395d8134fb68669ddd",
     "apps/control-plane/migrations/2026-12-27-ai-global-noc.sql": "02e56c014dad8decbae2fd581bc63659f0812c0c6eacb4d9e63926dec4a23193",
     "apps/control-plane/schema.sql": "72ad7e72b85a26740679f908d8258001cfd65860eac25eee25c60459d86ac8dd",
     "migrations/0001_staff_auth.sql": "c0d77dfb92d5bd564676c03795e981355f3ba32a6b1fe19fdeca561a956b89ee",
