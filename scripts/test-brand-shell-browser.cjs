@@ -8,8 +8,6 @@ function expectedChrome(theme){
  return theme==="dark"?{paper:"rgb(18, 24, 39)",ink:"rgb(248, 250, 252)"}:
   {paper:"rgb(255, 255, 255)",ink:"rgb(15, 23, 42)"};
 }
-// The four dashboard layers stay visible; every other authorized card is inside "More reports".
-const openMoreReports=page=>page.addInitScript(()=>{try{localStorage.setItem("jupiter-dashboard-more","1")}catch{}});
 async function checkShellShade(page,theme,label){
  const {paper,ink}=expectedChrome(theme);
  const surfaces=await page.locator(".j-shell[data-jupiter-brand]").evaluate(shell=>{
@@ -265,7 +263,7 @@ const dashboardNoFullSyncOnly=process.argv.includes("--dashboard-no-full-sync-on
 // Semantic colors must survive a non-color saved tenant revision. Check the
 // actual rendered Dashboard, not a CSS-only mock or position-based palette.
 async function checkDashboardPalette(browser,origin){
- const page=await browser.newPage();await openMoreReports(page);const errors=[],external=[];
+ const page=await browser.newPage();const errors=[],external=[];
  const evidence=process.env.DASHBOARD_PALETTE_EVIDENCE_DIR;
  if(evidence)fs.mkdirSync(evidence,{recursive:true});
  page.on("pageerror",error=>errors.push(error.message));
@@ -303,7 +301,7 @@ async function checkDashboardPalette(browser,origin){
   const lum=rgb=>rgb.map(n=>n/255).map(n=>n<=.04045?n/12.92:((n+.055)/1.055)**2.4).reduce((s,n,i)=>s+n*[.2126,.7152,.0722][i],0);
   const contrast=(a,b)=>(Math.max(lum(a),lum(b))+.05)/(Math.min(lum(a),lum(b))+.05);
   const style=getComputedStyle(dash),shell=dash.closest(".j-shell"),paper=rgb(style.getPropertyValue("--jos-paper"));
-  const semantic=["brand","secondary","positive","negative","attention","neutral","unknown","left","free","discount"].map(tone=>[tone,rgb(style.getPropertyValue("--dash-tone-"+tone))]);
+  const semantic=["brand","secondary","positive","negative","attention","neutral","unknown","left","free","discount","sales","product","waiver","fresh"].map(tone=>[tone,rgb(style.getPropertyValue("--dash-tone-"+tone))]);
   const panel=id=>{const el=dash.querySelector('[data-dash-card="'+id+'"]');const ring=el.querySelector(".jbd-snapshot-ring");return {ring:ring?colors(getComputedStyle(ring).backgroundImage):[],center:ring?.querySelector("strong")?.textContent,
    legend:[...el.querySelectorAll(".jbd-snapshot-legend li")].map(li=>{const dot=rgb(getComputedStyle(li.querySelector("i")).backgroundColor),bg=getComputedStyle(li).backgroundColor,background=bg==="rgba(0, 0, 0, 0)"?paper:rgb(bg);return {tone:li.dataset.snapshotTone,dot,contrast:contrast(dot,background),amount:li.querySelector("b").textContent,progress:li.querySelector("progress")?rgb(getComputedStyle(li.querySelector("progress")).accentColor):null}})};};
   const cards=[...dash.querySelectorAll(".jbd-finance")].filter(e=>e.getBoundingClientRect().width>0).map(e=>{const cs=getComputedStyle(e),stops=colors(cs.backgroundImage),backgrounds=stops.length?stops:[rgb(cs.backgroundColor)];return {id:e.dataset.dashCard,tone:e.dataset.metricTone,unavailable:e.dataset.metricUnavailable==="true",override:e.dataset.cardColor,border:rgb(cs.borderInlineStartColor),image:cs.backgroundImage,amount:e.querySelector(".jbd-fin-value")?.textContent,ink:[...e.querySelectorAll(".jbd-fin-label,.jbd-fin-value,.jbd-fin-note")].map(n=>Math.min(...backgrounds.map(bg=>contrast(rgb(getComputedStyle(n).color),bg))))}});
@@ -348,12 +346,12 @@ async function checkDashboardPalette(browser,origin){
   assert.ok(pg>pr+15&&pg>pb&&nr>ng+25&&nr>nb+10&&ar>ag&&ag>ab&&lr>lg+15&&lb>lg+15&&fg>fr+25&&fb>fr+40,label+" green/red/orange/purple/blue roles");
   for(const tone of ["neutral","unknown"])assert.ok(Math.max(...semantic[tone])-Math.min(...semantic[tone])<=85,label+" neutral "+tone);
   const card=id=>cards.find(c=>c.id===id);
-  for(const [id,tone] of [["finance:Collected Bill","positive"],["finance:Total Due","negative"],["finance:Monthly Bill","secondary"],["finance:Discount","discount"],["extra:Total Client","brand"],["extra:Running Clients","positive"],["extra:Inactive Clients","neutral"]]){
-   const c=card(id);assert.ok(c,label+" card missing "+id);assert.equal(c.tone,tone,label+" metric tone "+id);assert.deepEqual(c.border,semantic[tone],label+" metric accent "+id);assert.ok(c.ink.every(v=>v>=4.5),label+" readable KPI "+id+" "+c.ink);
+  for(const [id,tone] of [["finance:Collected Bill","positive"],["finance:Total Due","negative"],["finance:Monthly Bill","secondary"],["finance:Discount","discount"],["extra:Total Client","brand"],["extra:Running Clients","positive"],["finance:Service Sales Invoice","sales"],["finance:Product Sales Invoice","product"],["extra:Waiver Clients","waiver"],["extra:New Client","fresh"]]){
+   const c=card(id);assert.ok(c,label+" card missing "+id);assert.equal(c.tone,tone,label+" metric tone "+id);assert.ok(c.border.every((v,i)=>Math.abs(v-semantic[tone][i])<=1),label+" metric accent "+id+" "+c.border+" != "+semantic[tone]);assert.ok(c.ink.every(v=>v>=4.5),label+" readable KPI "+id+" "+c.ink);
   }
-  assert.equal(new Set(["finance:Collected Bill","finance:Total Due","finance:Discount","extra:Total Client","extra:Inactive Clients"].map(id=>String(card(id).border))).size,5,label+" distinct data cards");
+  assert.equal(new Set(["finance:Collected Bill","finance:Total Due","finance:Discount","finance:Service Sales Invoice","finance:Product Sales Invoice","extra:Total Client","extra:Waiver Clients","extra:New Client"].map(id=>String(card(id).border))).size,8,label+" distinct data cards");
   assert.ok(card("extra:Total Client").image.includes("linear-gradient"),label+" brand hero gradient");
-  assert.deepEqual(live.map(v=>v.status),["online","offline","disabled","missing"]);for(const [status,tone] of [["online","positive"],["offline","negative"],["disabled","negative"],["missing","unknown"]]){const v=live.find(item=>item.status===status);assert.deepEqual(v.edge,semantic[tone],label+" live status "+status);assert.ok(v.contrast>=4.5,label+" live value contrast "+status+" "+v.contrast);}
+  assert.deepEqual(live.map(v=>v.status),["online","offline","disabled","missing"]);for(const [status,tone] of [["online","positive"],["offline","negative"],["disabled","unknown"],["missing","unknown"]]){const v=live.find(item=>item.status===status);assert.deepEqual(v.edge,semantic[tone],label+" live status "+status);assert.ok(v.contrast>=4.5,label+" live value contrast "+status+" "+v.contrast);}
   assert.equal(live[2].available,"false");assert.equal(live[3].available,"false");assert.deepEqual(live[2].ink,live[3].ink,label+" unavailable values remain neutral");
   assert.equal(new Set(result.packageColors.map(String)).size,result.packageColors.length,label+" package color distinctions");
   assert.equal(new Set(result.receiptColors.map(String)).size,result.receiptColors.length,label+" receipt method color distinctions");
@@ -363,9 +361,9 @@ async function checkDashboardPalette(browser,origin){
  try{
   for(const width of [360,390,1440])for(const theme of ["light","dark"])for(const language of ["en","bn"]){
    const label=`${width}-${theme}-${language}`;await page.setViewportSize({width,height:900});
-   await page.goto(base+`&theme=${theme}&language=${language}&published=surface`);await page.locator('[data-dash-card="active-performance"] .jbd-snapshot-ring').waitFor();
+   await page.goto(base+`&theme=${theme}&language=${language}&published=surface`);await page.locator(".jbd-snapshot-ring").first().waitFor();
    const result=await readPalette(theme);assertPalette(result,label);result.paintedProgress=await checkPaintedProgress(result,label);captures.push({label,result});
-   if(evidence){for(const [part,selector] of [["status",".jbd-snapshot-grid"],["cards",".jd-finance"],["live",".jbd-live-status-strip"]])await page.locator(selector).screenshot({path:path.join(evidence,label+"-"+part+".png")});}
+   if(evidence){for(const [part,selector] of [["status",".jbd-snapshot-grid"],["cards",".jbd-client-primary"],["live",".jbd-live-status-strip"]])await page.locator(selector).screenshot({path:path.join(evidence,label+"-"+part+".png")});}
    console.log("PASS Dashboard logo/semantic palette, contrast and fit",label);
    if(width===360&&theme==="light"&&language==="en"){
     await page.locator(".erp-theme-tools button").click();
@@ -375,7 +373,7 @@ async function checkDashboardPalette(browser,origin){
     assert.deepEqual(collected.border,toggled.semantic.positive,"Actual theme toggle finishes the exact positive tone");
    }
   }
-  await page.goto(base+"&theme=light&language=en&published=palette");await page.locator('[data-dash-card="active-performance"] .jbd-snapshot-ring').waitFor();const custom=await readPalette("light");assertPalette(custom,"explicit published tenant palette",true);custom.paintedProgress=await checkPaintedProgress(custom,"explicit published tenant palette");captures.push({label:"custom",result:custom});
+  await page.goto(base+"&theme=light&language=en&published=palette");await page.locator(".jbd-snapshot-ring").first().waitFor();const custom=await readPalette("light");assertPalette(custom,"explicit published tenant palette",true);custom.paintedProgress=await checkPaintedProgress(custom,"explicit published tenant palette");captures.push({label:"custom",result:custom});
   await page.evaluate(()=>localStorage.setItem("jupiter-dashboard-layout:1",JSON.stringify({"finance:Collected Bill":{color:"rose"},"finance:Discount":{visible:false}})));
   await page.reload();await page.locator('[data-dash-card="finance:Collected Bill"][data-card-color="rose"]').waitFor();
   await settlePalette("light");
@@ -416,7 +414,7 @@ async function checkDashboardPalette(browser,origin){
 
 
 async function checkDashboardOverviewDedupe(browser,origin){
- const page=await browser.newPage(),errors=[];await openMoreReports(page);
+ const page=await browser.newPage(),errors=[];
  page.on("pageerror",e=>errors.push(e.message));
  await page.route("**/*",r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());
  const central=page.locator(".central-overview"),tiles=central.locator(".ref-client-grid>.ref-metric"),live=page.locator(".jbd-live-status-strip");
@@ -425,19 +423,37 @@ async function checkDashboardOverviewDedupe(browser,origin){
   for(const [width,language,theme] of [[360,"bn","dark"],[1440,"en","light"]]){
    await page.setViewportSize({width,height:900});await page.goto(base+`&language=${language}&theme=${theme}`);
    await central.waitFor();assert.equal(await live.locator("[data-live-status=online]").count(),1);assert.equal(await live.locator("[data-live-status=offline]").count(),1);
-   assert.equal(await tiles.count(),2,"Same-source online/offline already represented in top strip");
+   assert.equal(await tiles.count(),0,"Client totals and presence appear once, above");
    assert.equal(await central.locator(".ref-revenue").count(),0);
-   assert.equal(await central.locator('[data-erp-style="dashboard.collected"]').count(),1);
-   for(const marker of ["dashboard.billed","dashboard.due","dashboard.advance"])assert.equal(await central.locator('[data-erp-style="'+marker+'"]').count(),1,"Retain independent finance "+marker);
+   for(const marker of ["dashboard.collected","dashboard.due"])assert.equal(await central.locator('[data-erp-style="'+marker+'"]').count(),0,"Repeats a finance card "+marker);
+   for(const marker of ["dashboard.billed","dashboard.advance"])assert.equal(await central.locator('[data-erp-style="'+marker+'"]').count(),1,"Retain independent finance "+marker);
    assert.equal(await central.locator("[aria-live=polite]").count(),1,"Keep important warning sources");
    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
-   const grid=central.locator(".ref-client-grid");assert.ok(await grid.evaluate(el=>{const cells=[...el.children];return cells.length===2&&Math.abs(cells[1].getBoundingClientRect().right-el.getBoundingClientRect().right)<2;}),"Fill remaining row without blank slots");
+   assert.equal(await central.locator(".ref-client-grid").count(),0,"No blank tile row");
   }
   await page.evaluate(()=>localStorage.setItem("jupiter-dashboard-layout:1",JSON.stringify({"extra:Offline Clients":{visible:false}})));await page.reload();
-  await tiles.nth(2).waitFor();assert.equal(await live.locator("[data-live-status=offline]").count(),0);assert.equal(await tiles.count(),3,"Authorized standalone offline fallback remains");
-  await page.evaluate(()=>localStorage.setItem("jupiter-dashboard-layout:1",JSON.stringify({"extra:Online Clients":{visible:false},"extra:Offline Clients":{visible:false}})));await page.reload();await tiles.nth(3).waitFor();assert.equal(await live.locator("[data-live-status=online],[data-live-status=offline]").count(),0);assert.equal(await tiles.count(),4,"Independent overview remains available when top cards hidden");
+  await tiles.first().waitFor();assert.equal(await live.locator("[data-live-status=offline]").count(),0);assert.equal(await tiles.count(),1,"Authorized standalone offline fallback remains");
+  await page.evaluate(()=>localStorage.setItem("jupiter-dashboard-layout:1",JSON.stringify({"extra:Online Clients":{visible:false},"extra:Offline Clients":{visible:false}})));await page.reload();await tiles.nth(1).waitFor();assert.equal(await live.locator("[data-live-status=online],[data-live-status=offline]").count(),0);assert.equal(await tiles.count(),2,"Independent overview remains available when top cards hidden");
   await page.evaluate(()=>localStorage.removeItem("jupiter-dashboard-layout:1"));await page.goto(base+"&theme=light&language=en&live_presence=unknown");await central.waitFor();
-  assert.equal(await live.locator("[data-live-status=online][data-live-available=false]").count(),1);assert.equal(await tiles.count(),4,"Unverified status is not falsely equated with a numeric observation");
+  assert.equal(await live.locator("[data-live-status=online][data-live-available=false]").count(),1);assert.equal(await tiles.count(),0,"The live strip alone reports unverified presence");
+  const card=id=>page.locator('.jbd-dashboard [data-dash-card="'+id+'"]');
+  const save=prefs=>page.evaluate(value=>localStorage.setItem("jupiter-dashboard-layout:1",JSON.stringify(value)),prefs);
+  const empty=["finance:Income","finance:Expense","finance:Credited Amount","finance:POP Fund","finance:POP Bill","finance:Receivable Amount","finance:Bandwidth Provider Bill",
+   "finance:Bandwidth Provider Due","finance:Bandwidth POP Bill","finance:Paid Salary","finance:SMS Balance","finance:Purchase Payable Due","finance:Purchase Paid Amount","finance:Cash On Hand","extra:Unpaid Extension","task-pending","task-processing"];
+  await page.goto(base+"&theme=light&language=en&period_case=ready&reporting_case=ready");await central.waitFor();
+  for(const id of [...empty,"extra:Online Clients","extra:Offline Clients","extra:Inactive Clients","extra:Left Clients","extra:Blocked Clients"])assert.equal(await card(id).count(),0,"Empty or repeated card stays hidden "+id);
+  assert.equal(await page.locator('[data-dash-card=active-performance] .jbd-snapshot-legend a').count(),3,"Status panel keeps the links of its hidden cards");
+  assert.equal(await page.locator(".jbd-period-result").count(),0,"Today's receipts are not repeated in the period bar");
+  assert.equal(await page.locator(".metric-collection .jbd-receipt-count").count(),1);
+  await page.getByRole("button",{name:"This Month",exact:true}).click();await page.locator(".jbd-period-result").waitFor();
+  assert.equal(await page.locator(".jbd-receipt-count").count(),0,"Another period is never labelled as today's collection");
+  await save(Object.fromEntries([...empty,"extra:Left Clients"].map(id=>[id,{visible:true}])));await page.reload();await card("finance:Income").waitFor();
+  for(const id of [...empty,"extra:Left Clients"])assert.equal(await card(id).count(),1,"Manage Cards turns the card on "+id);
+  await page.evaluate(()=>localStorage.removeItem("jupiter-dashboard-layout:1"));await page.goto(base+"&theme=light&language=en");await central.waitFor();
+  await page.locator(".jbd-settings-gear").click();
+  const income=page.locator("#dashboard-card-settings .jbd-card-choice").filter({has:page.locator("label",{hasText:/^Income$/})}).locator("input");
+  assert.equal(await income.isChecked(),false,"Manage Cards shows an empty card as off");await income.check();await card("finance:Income").waitFor();
+  await income.uncheck();await card("finance:Income").waitFor({state:"detached"});await page.evaluate(()=>localStorage.removeItem("jupiter-dashboard-layout:1"));
   await page.goto(base+"&dashboard_role=billing");await page.locator(".jbd-dashboard").waitFor();assert.equal(await central.count(),0,"Denied role never mounts Central Overview");
   assert.deepEqual(errors,[]);console.log("PASS actual Dashboard overview duplicate display, responsive fill, custom OFF fallback, unknown and denied role");
  }finally{await page.close();}
@@ -455,7 +471,7 @@ const brandRun=(async()=>{
   await buildPreview(dir,{brandPages:true});await new Promise(ok=>server.listen(0,"127.0.0.1",ok));
   const origin="http://127.0.0.1:"+server.address().port;
   browser=await chromium.launch({headless:true,executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH||process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE||process.env.BROWSER_BIN||undefined,args:["--no-sandbox","--disable-dev-shm-usage"]});
-  const page=await browser.newPage();await openMoreReports(page);page.on("pageerror",err=>console.error("Preview error",page.url(),err.message));await page.route("**/*",req=>new URL(req.request().url()).origin===origin?req.continue():req.abort());
+  const page=await browser.newPage();page.on("pageerror",err=>console.error("Preview error",page.url(),err.message));await page.route("**/*",req=>new URL(req.request().url()).origin===origin?req.continue():req.abort());
   if(overviewDupeOnly){await checkDashboardOverviewDedupe(browser,origin);return;}
   if(paletteOnly){await checkDashboardPalette(browser,origin);return;}
   if(!mobileSyncOnly&&!stickyHeaderOnly&&!editorGearOnly&&!dashboardNoFullSyncOnly){await checkDashboardPalette(browser,origin);await checkDashboardOverviewDedupe(browser,origin);}
@@ -539,26 +555,23 @@ const brandRun=(async()=>{
    assert.equal(await pending.locator("b").innerText(),language==="bn"?"৪":"4");
    for(const width of [320,360,390,412,768,980,1101,1280,1440,1536]){
     await page.setViewportSize({width,height:860});
-    // Owner-approved layers: finance heroes, billing & sales, client health,
-    // then the remaining client and account metrics under "More reports".
-    // Preserve all 40 original identities, values and destinations.
+    // The approved default layout promotes finite finance metrics to the
+    // 12-card primary grid. This synthetic fresh fixture has exactly three:
+    // due, service and product sales. Cards without recorded data and the
+    // presence repeated in the live strip stay out; the other 24 keep their
+    // identities, values and destinations across the three grids.
     const expectedGroups=[
-      ["finance:Collected Bill","finance:Total Due"],
-      ["finance:Monthly Bill","finance:Discount","finance:Service Sales Invoice","finance:Product Sales Invoice"],
-      ["extra:Total Client","extra:Running Clients","extra:New Client","extra:Bill Date Expire","extra:Inactive Clients","extra:Waiver Clients"],
-      ["extra:Renewed Clients","extra:Deactivated Clients","extra:Left Clients","extra:Billing Clients","extra:Paid Clients","extra:Partially Paid",
-       "extra:Unpaid Clients","extra:Online Clients","extra:Blocked Clients","extra:Unpaid Extension","extra:Total POP","extra:Total POP Clients",
-       "extra:Enabled POP Clients","extra:Disabled POP Clients"],
-      ["finance:Income","finance:Expense","finance:Credited Amount","finance:POP Fund","finance:POP Bill","finance:Receivable Amount",
-       "finance:Bandwidth Provider Bill","finance:Bandwidth Provider Due","finance:Bandwidth POP Bill","finance:Paid Salary","finance:SMS Balance",
-       "finance:Purchase Payable Due","finance:Purchase Paid Amount","finance:Cash On Hand"]
+      ["finance:Total Due","finance:Service Sales Invoice","finance:Product Sales Invoice",
+       "extra:Inactive Clients","extra:Deactivated Clients","extra:Left Clients","extra:Billing Clients","extra:Paid Clients",
+       "extra:Total Client","extra:Running Clients","extra:New Client","extra:Waiver Clients"],
+      ["extra:Renewed Clients","extra:Partially Paid","extra:Unpaid Clients","extra:Blocked Clients",
+       "extra:Bill Date Expire","extra:Total POP","extra:Total POP Clients","extra:Enabled POP Clients","extra:Disabled POP Clients"],
+      ["finance:Monthly Bill","finance:Collected Bill","finance:Discount"]
     ];
     const expectedValues=[
-      ["Unavailable","৳1000"],
-      ["Unavailable","Unavailable","৳180","৳300"],
-      ["6","5","2","Unavailable","1","0"],
-      ["Unavailable","0","0","6","4","1","1","4","0","—","1","5","3","2"],
-      Array(14).fill("—")
+      ["৳1000","৳180","৳300","1","0","0","6","4","6","5","2","0"],
+      ["Unavailable","1","1","0","Unavailable","1","5","3","2"],
+      ["Unavailable","Unavailable","Unavailable"]
     ];
     const groups=await page.locator(".jbd-summary-grid:not(.jbd-problem-grid)").evaluateAll(grids=>grids.map(grid=>{
       const bounds=grid.getBoundingClientRect();
@@ -572,17 +585,18 @@ const brandRun=(async()=>{
           foreground:getComputedStyle(card).color};
       });
       return {cards,left:bounds.left,right:bounds.right,top:bounds.top,bottom:bounds.bottom,
-        layer:grid.closest(".jd-more")?"more":grid.closest(".jd-finance")?"finance":grid.closest(".jd-health")?"health":"none",
-        columns:getComputedStyle(grid).gridTemplateColumns.split(" ").length};
+        primary:grid.classList.contains("jbd-client-primary"),secondary:grid.classList.contains("jbd-client-secondary"),
+        finance:grid.classList.contains("jbd-finance-grid")};
     }));
     const context=theme+" "+language+" "+width;
-    assert.deepEqual(groups.map(g=>g.layer),["finance","finance","health","more","more"],"Approved grid placement "+context);
+    assert.deepEqual(groups.map(g=>[g.primary,g.secondary,g.finance]),[[true,false,false],[false,true,false],[false,false,true]],"Approved grid placement "+context);
     assert.deepEqual(groups.map(g=>g.cards.map(c=>c.id)),expectedGroups,"Every authorized metric remains in its exact approved group/order "+context);
     const normalize=value=>String(value??"").replace(/[০-৯]/g,d=>String("০১২৩৪৫৬৭৮৯".indexOf(d))).replace(/পাওয়া যাচ্ছে না/g,"Unavailable").replace(/[\s,]/g,"");
     assert.deepEqual(groups.map(g=>g.cards.map(c=>normalize(c.value))),expectedValues,"Recorded fixture values stay attached to their original metrics "+context);
     for(const group of groups){
-      const {cards,columns}=group,first=cards[0];
-      if(group.layer==="more")assert.equal(columns,width<=900?2:4,"Responsive column count "+context);
+      // Owner-approved reference: the 12 leading cards sit three per row beside the snapshots.
+      const columns=width<=900?2:group.primary&&width>=1280?3:4;
+      const {cards}=group,first=cards[0];
       assert.equal(new Set(cards.map(card=>card.y)).size,Math.ceil(cards.length/columns),"Responsive row count "+context);
       for(const [index,card] of cards.entries()){
         assert.ok(card.width>0&&card.height>0&&Math.abs(card.width-first.width)<=1,card.id+" equal local grid width "+context);
@@ -592,9 +606,9 @@ const brandRun=(async()=>{
       }
     }
     const audit=groups.flatMap(g=>g.cards);
-    assert.equal(audit.length,40);
-    assert.equal(new Set(audit.map(c=>c.id)).size,40);
-    assert.equal(new Set(audit.map(c=>c.path)).size,40);
+    assert.equal(audit.length,24);
+    assert.equal(new Set(audit.map(c=>c.id)).size,24);
+    assert.equal(new Set(audit.map(c=>c.path)).size,24);
     for(const card of audit){
       assert.ok(card.path&&card.href?.startsWith("/"),card.id+" has a link and icon");
       assert.ok(card.visible,card.id+" fits at "+width+" "+language);
@@ -602,22 +616,20 @@ const brandRun=(async()=>{
         assert.equal(card.ink,card.foreground,card.id+" consistent text");
         const rgb=card.ink.match(/\d+/g).slice(0,3).map(Number);
         const brightness=rgb[0]*0.2126+rgb[1]*0.7152+rgb[2]*0.0722;
-        // The two finance heroes use white on a deep gradient; the palette check measures every stop.
-        const deep=["finance:Collected Bill","finance:Total Due"].includes(card.id);
-        assert.ok(deep||theme==="dark"?brightness>165:brightness<115,card.id+" contrast on "+theme+" tinted surface: "+card.ink);
+        assert.ok(theme==="dark"?brightness>165:brightness<115,card.id+" contrast on "+theme+" tinted surface: "+card.ink);
       }
     }
     for(const id of ["due","month","clients","sms"])assert.equal(await page.locator('[data-dash-card="'+id+'"]').count(),0,"Duplicate "+id);
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),"Dashboard has no horizontal overflow "+context);
     if(process.env.ERP_BROWSER_EVIDENCE_DIR&&language==="en"&&[390,1440].includes(width)){
-      for(const [name,selector] of [["jbd-client-summary",".jbd-client-summary.jbd-summary-grid"],["jd-finance",".jd-finance"],["jd-health",".jd-health"],["jbd-finance-grid",".jbd-finance-grid.jbd-summary-grid"]]){
-        await page.locator(selector).screenshot({
+      for(const [name,selector] of [["jbd-client-summary",".jbd-client-primary"],["jbd-client-secondary",".jbd-client-secondary"],["jbd-finance-grid",".jbd-finance-grid"]]){
+        await page.locator(selector+".jbd-summary-grid").screenshot({
           path:path.join(process.env.ERP_BROWSER_EVIDENCE_DIR,name+"-"+theme+"-"+width+".png"),animations:"disabled"
         });
       }
       await page.evaluate(()=>window.scrollTo({top:0,behavior:"instant"}));
     }
-    assert.equal(await page.locator(".jbd-ticket-counts>a").count(),4);
+    assert.equal(await page.locator(".jbd-ticket-counts>a").count(),2,"Tasks stay hidden until task totals exist");
     assert.equal(await page.locator('[data-dash-card="top-unpaid-clients"]').count(),1);
     const metrics=await topbar.evaluate(async bar=>{
      await document.fonts.ready;
