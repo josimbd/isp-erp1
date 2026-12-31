@@ -211,7 +211,9 @@ const __savedRosterStates=${JSON.stringify(savedStates)};
 ${fixtureSource}
 const Root=__r(${JSON.stringify(rootId)});
 const Route=brandPagesFixture&&page==="master"?__r(brandPagesFixture.master).default:brandPagesFixture&&page==="dashboard"?__r(brandPagesFixture.dashboard).default:brandPagesFixture&&page==="network"?()=>React.createElement(__r(brandPagesFixture.network).DeviceWorkspace,{data:devicePreview}):brandPagesFixture&&page==="collector"?()=>React.createElement(__r(brandPagesFixture.collector).default,{setup:null,backups:null,endpoint:"/api/collector/hosts"}):brandPagesFixture&&page==="configuration"?__r(brandPagesFixture.config).default:brandPagesFixture&&page==="analyzer"?()=>React.createElement("main",{className:"jbd-dashboard"},React.createElement("style",null,brandPagesFixture.dashboardStyles),React.createElement(__r(brandPagesFixture.analyzer).CentralOverview,{initial:analyzerPreview,bn:false,presence:{available:true,online:4,offline:2},billed:3900,traffic:trafficPreview})):brandPagesFixture&&page==="vpn"?()=>React.createElement(__r(brandPagesFixture.vpn).VpnNodeWorkspace,{initial:brandPagesFixture.vpnData}):__r(page==='router-settings'?${JSON.stringify(routerSettingsId)}:page==='scheduler'?${JSON.stringify(schedulerId)}:page==='billing'?${JSON.stringify(billingId)}:page==='left'?${JSON.stringify(leftId)}:page==='monitoring'?${JSON.stringify(monitoringId)}:page==='daily'?${JSON.stringify(dailyId)}:page==='print'?${JSON.stringify(printId)}:${JSON.stringify(customerId)}).default;
-ReactDOMClient.createRoot(document).render(React.createElement(Root.Layout,null,React.createElement(DataContext.Provider,{value:rootData},React.createElement(Root.default))));
+const fixtureRoot=ReactDOMClient.createRoot(document);
+window.__fixtureUnmount=()=>fixtureRoot.unmount();
+fixtureRoot.render(React.createElement(Root.Layout,null,React.createElement(DataContext.Provider,{value:rootData},React.createElement(Root.default))));
 `;
   const entryPath = path.join(outputDirectory, 'entry.jsx');
   fs.writeFileSync(entryPath, entry);
