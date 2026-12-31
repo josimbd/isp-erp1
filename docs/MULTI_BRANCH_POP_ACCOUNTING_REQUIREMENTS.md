@@ -120,3 +120,14 @@ Provide daily cash closing, branch-to-POP reconciliation, SMS provider reconcili
 - Any demo data must be visibly prefixed DEMO and isolated from real accounts/reports.
 - Before migrations, provide a schema/data impact summary, backup plan, rollback strategy and explicit approval checkpoint.
 - Keep the existing Zone -> Sub Zone -> Box network geography separate from Branch -> POP accounting ownership.
+
+## Branch & POPs workspace
+
+- Every reseller is a POP / Reseller. All of its pages and settings stay in Branch & POPs.
+- A POP whose parent is another POP is a Sub-POP and stays in the parent's branch.
+- A POP wallet starts prepaid with no credit. Only the ISP Super Admin sets a credit limit.
+- A client price below the POP buy rate is refused. Only the ISP Super Admin can override it. An own POP is checked only when it has its own rate.
+- A day renew charges the POP wallet by days. The parent POP earns the difference between the two buy rates.
+- Own Branch cash moves to Head Office when Head Office receives the handover.
+- Staff see only the Branch/POP assigned to them. A parent POP's staff need the Sub-POP assigned too.
+- The new pages need `migrations/2026-12-31-branch-pop-suite.sql`. Until it is applied, they show that setup is pending.

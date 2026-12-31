@@ -98,6 +98,8 @@ async function updateWallet({context,request}:ActionFunctionArgs){
   const days=Number(f.get("expiry_days"));if(!Number.isSafeInteger(days)||days<1||days>36500)throw new Response("Invalid number of days",{status:400});
   expires=Date.now()+days*86400000;
  }
+ const creditChanged=limit!==(wallet?.mode==="postpaid"?wallet.credit_limit_minor:0)||(mode==="postpaid"&&(expires??null)!==(wallet?.credit_expires_ms??null));
+ if(creditChanged&&actor.role!=="super_admin")return {message:"Only the ISP Super Admin can set a credit limit."};
  const owners={branch:"branches",pop:"pops",reseller:"bw_resellers"} as const;
  const owner=await env.DB.prepare("SELECT id FROM "+owners[match[1] as keyof typeof owners]+" WHERE id=? AND status='active'").bind(Number(match[2])).first();
  if(!owner&&enabled)throw new Response("Inactive owner",{status:400});
@@ -160,7 +162,7 @@ export default function Wallets(){
  const data=useLoaderData<typeof loader>(),result=useActionData<typeof action>();
  if(!data.ready)return <main className="support-workspace"><h1>Branch, POP &amp; reseller wallets</h1><p role="status">Wallet setup is pending. Balances and transactions are unavailable until the wallet migrations are applied.</p></main>;
  const {wallets,entries,choices,accounts,manage,returns}=data;
- return <main className="support-workspace"><h1>Branch Funding &amp; Wallet</h1><a href="/pop/funding?view=register">Funding register / আগের তহবিলের হিসাব</a>{result&&<p role="status">{result.message}</p>}
+ return <main className="support-workspace"><p><a href="/pop/wallets">← Wallets &amp; Recharge / ওয়ালেট ও রিচার্জ</a></p><h1>Branch Funding &amp; Wallet</h1><a href="/pop/funding?view=register">Funding register / আগের তহবিলের হিসাব</a>{result&&<p role="status">{result.message}</p>}
  {manage&&<WalletClawbacks wallets={wallets} accounts={accounts} choices={choices}/>}
  {returns&&<WalletReturns data={returns} scopes={wallets.filter(w=>w.enabled&&/^(branch|pop):/.test(w.scope)).map(w=>w.scope)}/>}
  {manage&&<details open><summary>Add wallet · ওয়ালেট তৈরি</summary><Terms choices={choices.filter(c=>!wallets.some(w=>w.scope===c.scope))}/></details>}

@@ -225,7 +225,7 @@ let inReceiptScope=true, canPrintReceipt=true, capabilityReads=0;
 const receiptLoader=vm.runInNewContext(stripTypeScriptTypes(receiptSource)+"\nloader",{
  Request,Response,URL,readReferencedMonths,hasPermission:()=>true,getStaffSession:()=>({staffId:2,role:"admin"}),
  requirePrint:()=>{if(!canPrintReceipt)throw new Response("Denied",{status:403});},
- paymentReviewAllowed:(db,customerId,actor)=>inReceiptScope&&reviewScope.paymentReviewAllowed(db,customerId,actor),printedBrand:()=>({})
+ paymentReviewAllowed:(db,customerId,actor)=>inReceiptScope&&reviewScope.paymentReviewAllowed(db,customerId,actor),printedBrand:()=>({}),popBrands:async()=>({})
 });
 const receiptId=db.prepare("SELECT id FROM payments WHERE transaction_id=?").get(discountedTags.receipt_id).id;
 const loadReceipt=()=>receiptLoader({request:new Request("https://fixture.invalid/receipt?payment_id="+receiptId),

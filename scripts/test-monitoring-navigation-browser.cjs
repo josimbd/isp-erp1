@@ -60,7 +60,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||"playwright"),{buildPrev
     // Real native menu, separate sibling hit targets; route identity and
     // accessible disclosure stay independent on desktop and mobile.
     const toggle=page.locator('.j-topbar .j-menu-toggle[aria-controls="staff-sidebar"]');if(await toggle.isVisible()&&await toggle.getAttribute("aria-expanded")==="false")await toggle.click();
-    const landing=page.locator('.j-nav-parent-landing[href="/branches"]').first();
+    const landing=page.locator('.j-nav-parent-landing[href="/support"]').first();
     await landing.waitFor({state:"attached"});
     const ancestors=landing.locator("xpath=ancestor::details");
     for(let i=0;i<await ancestors.count();i++){const group=ancestors.nth(i);if(!await group.evaluate(e=>e.open))await group.locator(":scope>summary").click();}
@@ -75,11 +75,11 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||"playwright"),{buildPrev
     assert.equal(page.url(),fixture);
     await arrow.focus();await page.keyboard.press("Space");
     assert.equal(await disclosure.evaluate(e=>e.open),previous);
-    assert.equal(await landing.getAttribute("href"),"/branches");
+    assert.equal(await landing.getAttribute("href"),"/support");
     if(process.env.JUPITER_MONITORING_PREVIEW_DIR&&!readOnly)await page.screenshot({path:path.join(process.env.JUPITER_MONITORING_PREVIEW_DIR,"sidebar-"+width+"-"+theme+".png")});
     // Click the actual landing; local fixture server handles only synthetic URL.
-    await Promise.all([page.waitForURL(origin+"/branches"),landing.click()]);
-    assert.equal(new URL(page.url()).pathname,"/branches");
+    await Promise.all([page.waitForURL(origin+"/support"),landing.click()]);
+    assert.equal(new URL(page.url()).pathname,"/support");
     assert.deepEqual(errors,[]);assert.deepEqual(external,[]);
     console.log("PASS native monitoring + independent navigation/disclosure",width,theme,language,readOnly?"read-only":"authorized");
    }finally{await page.close();}

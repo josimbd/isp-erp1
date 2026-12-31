@@ -1,6 +1,6 @@
 // Regenerate when adding navigation routes or built-in dashboard renderers.
 import {readFileSync,writeFileSync} from "node:fs";
-import {navGroups,networkContextualLinks,networkEngineSettings,networkSections,mikrotikDestinations} from "../app/lib/ui-navigation.ts";
+import {navGroups,branchContextualLinks,networkContextualLinks,networkEngineSettings,networkSections,mikrotikDestinations} from "../app/lib/ui-navigation.ts";
 import {SALARY_ADVANCE_PERMISSIONS} from "../app/lib/hrm-salary-advance-permissions.ts";
 import {AI_COMMAND_PERMISSIONS} from "../app/lib/ai-command/permissions.ts";
 import {billingVatPermission} from "../app/lib/billing-discount.ts";
@@ -14,6 +14,7 @@ function add(items,parent=""){
  }
 }
 for(const group of navGroups)add(group.items);
+add(branchContextualLinks,"page.branches");
 for(const section of networkSections)add(section.items);
 add([...networkContextualLinks,...networkEngineSettings,...mikrotikDestinations]);
 const read=p=>readFileSync(new URL(p,import.meta.url),"utf8");
