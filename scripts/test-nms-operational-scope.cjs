@@ -2,8 +2,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const ts = require('typescript');
 const { DatabaseSync } = require('node:sqlite');
-let actor, collectorRows=[], collectorCalls=[];
-const auth={getStaffSession:async()=>actor, hasPermission:(s,p)=>s.permissions.includes(p)};
+let actor, collectorRows=[], collectorCalls=[], fiberOn=true;
+const auth={getStaffSession:async()=>actor, hasPermission:(s,p)=>s.permissions.includes(p), isSameOrigin:()=>true};
 const modules=new Map();
 function compile(path) {
  if(modules.has(path))return modules.get(path).exports;
@@ -11,6 +11,7 @@ function compile(path) {
  new Function('require','module','exports',ts.transpileModule(fs.readFileSync(path,'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText)(name=>{
   if(name.endsWith('/auth.server'))return auth;
   if(name.endsWith('/collector-profiles.server'))return {canManageCollector:()=>false};
+  if(name.endsWith('/module-access.server'))return {moduleAccess:async()=>({has:key=>key!=='fiber'||fiberOn})};
   if(name.endsWith('/hardware-permissions.server'))return compile('app/lib/hardware-permissions.server.ts');
   if(name.endsWith('/hardware-permissions'))return compile('app/lib/hardware-permissions.ts');
   if(name.endsWith('/collector-telemetry.server'))return {readNmsSampleAlerts:async(_env,devices,rules)=>{collectorCalls.push({devices,rules});return collectorRows},readCollectorOnuMatches:async()=>[]};
@@ -132,6 +133,17 @@ function role(staffId,role,permissions=['network.nms.view']){actor={staffId,role
  for(const bad of ['fixture-collector-key','fixture-collector-raw','fixture-collector-unknown','foreign-collector','fixture-unknown-raw','fixture-unknown-key','untrusted-kind-token'])assert.ok(!JSON.stringify(v).includes(bad),bad);
  role(2,'staff',['network.nms.view','network.nms.alerts.manage']);v=await get('',true);
  assert.equal(v.alerts[0].message,'fixture-collector-raw');assert.equal(v.alerts[0].delivery_status,'sent');assert.ok(!JSON.stringify(v).includes('fixture-collector-unknown'));
+ // The Fiber module is separate from monitoring: off removes splitters and cable routes, and their direct API calls.
+ role(1,'admin',['network.nms.view','network.nms.topology.manage']);v=await get();
+ assert.equal(v.permissions.fiber,true);assert.ok(v.splitters.length&&v.fiberRoutes.length);
+ fiberOn=false;v=await get();
+ assert.equal(v.permissions.fiber,false);assert.deepEqual([v.splitters,v.fiberRoutes],[[],[]]);assert.ok(v.devices.length&&v.onus.length);
+ assert.equal((await request('?view=fiber_gis')).status,403);
+ for(const operation of ['gis_save','create_splitter','delete_splitter','save_fiber_route','save_onu_path']){
+  const denied=await route.action({request:new Request('https://erp.example.invalid/api/nms',{method:'POST',body:JSON.stringify({operation})}),context:{cloudflare:{env:{DB:db}}}});
+  assert.equal(denied.status,403,operation);assert.match((await denied.json()).error,/Fiber management is off/);
+ }
+ fiberOn=true;
  console.log('PASS: actual NMS loader tenant D1 and current hardware scopes, operational/technical DTOs, deleted/global history, safe ONU snapshot and collector projection');
  sq.close();
 })().catch(e=>{console.error(e);process.exitCode=1});

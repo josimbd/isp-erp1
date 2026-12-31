@@ -33,7 +33,7 @@ INSERT OR IGNORE INTO saas_module_catalog(module_key) VALUES
  ('dashboard'),('clients'),('billing'),('payments'),('mikrotik'),('pppoe_monitoring'),
  ('olt_onu'),('switch_monitoring'),('btrc_logs'),('collector'),('hrm'),('accounting'),
  ('branches'),('customer_portal'),('mobile'),('notifications'),('ai_support'),
- ('backup_restore'),('branding'),('white_label_app'),('inventory'),('support'),('reseller');
+ ('backup_restore'),('branding'),('white_label_app'),('inventory'),('support'),('reseller'),('fiber'),('vas');
 CREATE TABLE IF NOT EXISTS saas_module_grants (
   tenant_id TEXT NOT NULL REFERENCES saas_tenants(tenant_id) ON DELETE RESTRICT,
   module_key TEXT NOT NULL REFERENCES saas_module_catalog(module_key) ON DELETE RESTRICT,

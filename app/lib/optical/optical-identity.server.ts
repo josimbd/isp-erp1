@@ -58,7 +58,7 @@ export async function opticalScope(env:OpticalEnv,req:Request,mode:"read"|"write
 }
 export async function opticalScopeForActor(env:OpticalEnv,actor:StaffSession,mode:"read"|"write"|"configure"="read"):Promise<OpticalScope>{
  const tenant=await installationTenant(env),[access,rights,modules,settings,admin]=await Promise.all([hardwareAccess(env.DB,actor),cascade(env,actor),moduleAccess(env),opticalSettings(env,tenant),tenantSettingsAdmin(env,actor)]);
- if(!modules.has("olt_onu")||!modules.pathAllowed("/network/ftth-gis")||!rights.pathLevel("/network/ftth-gis")||!rights.permission(view)||!hasPermission(actor,view))opticalFail("Optical module unavailable",404);
+ if(!modules.has("fiber")||!modules.pathAllowed("/network/ftth-gis")||!rights.pathLevel("/network/ftth-gis")||!rights.permission(view)||!hasPermission(actor,view))opticalFail("Optical module unavailable",404);
  const canWrite=rights.pathLevel("/network/ftth-gis")>=3&&rights.permission(manage)&&hasPermission(actor,manage);
  const canConfigure=canWrite&&admin&&access.head;
  const canCustomers=hasPermission(actor,"customers.view")&&rights.permission("customers.view")&&rights.pathLevel("/customers")>=1;
@@ -70,7 +70,7 @@ export async function opticalScopeForActor(env:OpticalEnv,actor:StaffSession,mod
 export async function opticalMenuVisible(env:AuthEnv,actor:StaffSession):Promise<boolean>{
  if(!hasPermission(actor,view))return false;
  const tenant=await installationTenant(env),[setting,access,rights,hw]=await Promise.all([opticalSettings(env,tenant),moduleAccess(env),cascade(env,actor),hardwareAccess(env.DB,actor)]);
- return !!setting.enabled&&access.has("olt_onu")&&access.pathAllowed("/network/ftth-gis")&&rights.pathLevel("/network/ftth-gis")>0&&rights.permission(view)&&hardwareAllowed(hw,"olt.view");
+ return !!setting.enabled&&access.has("fiber")&&access.pathAllowed("/network/ftth-gis")&&rights.pathLevel("/network/ftth-gis")>0&&rights.permission(view)&&hardwareAllowed(hw,"olt.view");
 }
 export async function requirePlace(s:OpticalScope,place:Place,write=false,kind:"olt"|"switch"="olt"){
  if(!hardwareAllowed(s.access,kind==="olt"?"olt.view":"switch.view",place.branch_id,place.pop_id))opticalFail("Device outside your assigned location",404);

@@ -165,7 +165,7 @@ for(const denied of [{...ownerCtx,tenant:"foreign"},{...ownerCtx,env:{...ownerCt
 assert.equal(healthQueries.length,0);assert.equal(cacheKeys.length,0);
 const result=await monitor.moduleHealthReview(ownerCtx);
 assert.equal(result.releaseSha,"a".repeat(40));assert.equal(result.rollback,"HOLD");assert.equal(result.mutations,false);assert.equal(result.overviewControl,null,"roles.manage without dashboard.view never exposes setting controls");
-assert.equal(result.modules.length,24);assert.equal(result.features.length,Object.keys(JSON.parse(readFileSync("app/config/enterprise-features.json","utf8"))).length+1);assert.ok(result.features.some(row=>row.id==="quick_setup_wizard"));
+assert.equal(result.modules.length,26);assert.equal(result.features.length,Object.keys(JSON.parse(readFileSync("app/config/enterprise-features.json","utf8"))).length+1);assert.ok(result.features.some(row=>row.id==="quick_setup_wizard"));
 const row=id=>result.modules.find(row=>row.id===id),flag=id=>result.features.find(row=>row.id===id);
 assert.equal(row("billing").health,"recent_error");assert.equal(row("billing").recentErrorMinimum,1);
 assert.equal(row("clients").health,"stale");assert.equal(row("clients").recentErrorMinimum,null);
