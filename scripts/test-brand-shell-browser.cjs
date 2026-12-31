@@ -347,7 +347,31 @@ async function checkDashboardPalette(browser,origin){
   await page.evaluate(()=>localStorage.setItem("jupiter-dashboard-layout:1",JSON.stringify({"finance:Collected Bill":{color:"rose"},"finance:Discount":{visible:false}})));
   await page.reload();await page.locator('[data-dash-card="finance:Collected Bill"][data-card-color="rose"]').waitFor();
   assert.equal(await page.locator('[data-dash-card="finance:Discount"]').count(),0,"Saved OFF metric omitted entirely");
-  assert.equal(await page.locator('[data-dash-card="finance:Collected Bill"]').evaluate(e=>getComputedStyle(e).borderInlineStartColor),"rgb(205, 80, 122)","Saved per-card color overrides default tone");
+  // Chromium may serialize the same opaque CSS color as rgb() or oklab().
+  // Verify its actual sRGB channels and the painted edge, not that spelling.
+  const savedCard=page.locator('[data-dash-card="finance:Collected Bill"]');
+  const savedColor=await savedCard.evaluate(e=>{
+   const style=getComputedStyle(e),serialized=style.borderInlineStartColor;
+   const context=document.createElement("canvas").getContext("2d",{willReadFrequently:true});
+   context.clearRect(0,0,1,1);context.fillStyle=serialized;context.fillRect(0,0,1,1);
+   return {serialized,rgba:Array.from(context.getImageData(0,0,1,1).data),edgeWidth:parseFloat(style.borderInlineStartWidth),direction:style.direction};
+  });
+  assert.deepEqual(savedColor.rgba,[205,80,122,255],"Saved per-card color overrides default tone "+savedColor.serialized);
+  assert.ok(savedColor.edgeWidth>=1,"Saved per-card edge must be visible");
+  assert.notDeepEqual(savedColor.rgba.slice(0,3),custom.semantic.positive,"Saved rose does not fall back to collection green");
+  const savedScreenshot=await savedCard.screenshot();
+  const paintedSaved=await page.evaluate(async({data,edgeWidth,direction})=>{
+   const img=new Image();img.src="data:image/png;base64,"+data;await img.decode();
+   const canvas=document.createElement("canvas");canvas.width=img.width;canvas.height=img.height;
+   const context=canvas.getContext("2d");context.drawImage(img,0,0);
+   // Element screenshots round fractional layout bounds to pixels; allow
+   // only the border width plus two pixels for that rounding at the edge.
+   const width=Math.ceil(edgeWidth)+2,x=direction==="rtl"?img.width-width:0;
+   const pixels=Array.from(context.getImageData(x,Math.floor(img.height/2),width,1).data);
+   return Array.from({length:width},(_,i)=>pixels.slice(i*4,i*4+4));
+  },{data:savedScreenshot.toString("base64"),edgeWidth:savedColor.edgeWidth,direction:savedColor.direction});
+  assert.ok(paintedSaved.some(pixel=>pixel.every((value,index)=>Math.abs(value-savedColor.rgba[index])<=3)),"Saved rose actually paints the card edge: "+paintedSaved);
+  console.log("PASS saved per-card rose computed and painted channels",savedColor.serialized,savedColor.rgba,paintedSaved);
   await page.evaluate(()=>localStorage.removeItem("jupiter-dashboard-layout:1"));
   await page.goto(base+"&theme=dark&language=bn&published=surface&live_presence=unknown");await page.locator(".jbd-live-status-strip").waitFor();
   const unknown=await readPalette();assert.deepEqual(unknown.live[0].edge,unknown.semantic.unknown);assert.deepEqual(unknown.live[1].edge,unknown.semantic.unknown);assert.equal(unknown.live[0].available,"false");
