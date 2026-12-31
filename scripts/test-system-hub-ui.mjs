@@ -21,7 +21,7 @@ function load(path,deps){
 let language="en",root={platformOwner:true,hiddenMenuPaths:["/storage-governance"]};
 const displayFormat=load("app/lib/display-format.ts",{});
 const {CommercialLifecycleWorkspace}=load("app/components/CommercialLifecycleWorkspace.tsx",{react:React,"react/jsx-runtime":jsx,"react-router":router,"../lib/display-format":displayFormat});
-const {ModuleHealth}=load("app/components/ModuleHealth.tsx",{react:React,"react/jsx-runtime":jsx,"../lib/display-format":displayFormat});
+const {ModuleHealth}=load("app/components/ModuleHealth.tsx",{react:React,"react/jsx-runtime":jsx,"../lib/display-format":displayFormat,"../config/module-names":load("app/config/module-names.ts")});
 const {SystemHubWorkspace}=load("app/components/SystemHubWorkspace.tsx",{
  react:React,"react/jsx-runtime":jsx,"react-router":{...router,useRevalidator:()=>({state:"idle",revalidate(){throw Error("No mutation in SSR")}}),useNavigation:()=>({state:"idle"}),useRouteLoaderData:()=>root},
  "../lib/use-ui-language":{useUiLanguage:()=>({language})},

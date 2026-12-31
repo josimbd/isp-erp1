@@ -1,10 +1,12 @@
 import {allowedLevel,resourceOf,forbidden} from "./access-levels";
 import type {AuthEnv} from "./auth.server";
+import {licensedModules} from "./commercial-license-scope.server";
 import {installationTenant} from "./installation-identity.server";
 import {permitsGateway,readPaymentPolicy} from "./payment-tenant-policy.server";
 
 // Route ownership is structural. Module and gateway choices come from the
 // installation's registry on each request. Multiple matching owners intersect.
+// A commercial licence can only narrow those choices, never add to them.
 const routes:Record<string,RegExp>={
  dashboard:/^(?:$|dashboard(?:-|$))/,
  clients:/^(?:customers?|customer-retention|website-connection|map-customers|change-package|orders|package-history|zones)(?:[-/]|$)/,
@@ -47,7 +49,7 @@ function gateway(path:string){
  return path.match(/(?:^|\/)(bkash|nagad|upay)(?:[-/]|$)/)?.[1];
 }
 export async function moduleAccess(env:AuthEnv){
- const managed=env.PAYMENT_POLICY_MODE==="central_managed";
+ const managed=env.PAYMENT_POLICY_MODE==="central_managed",licensed=licensedModules(env);
  const grants=new Set<string>();
  const levels=new Map<string,number>();
  const deniedActions=new Set<string>();
@@ -73,26 +75,27 @@ export async function moduleAccess(env:AuthEnv){
   policy=payments;
  }
  const level=(name:string)=>allowedLevel(k=>levels.get(k)??3,name);
- const has=(name:string)=>!managed||grants.has(name);
+ const has=(name:string)=>(!managed||grants.has(name))&&(!licensed||licensed.has(name));
+ const gatewayAllowed=(provider:string)=>!managed||permitsGateway(policy,provider);
  function pathAllowed(path:string){
-  if(!managed)return true;
+  if(!managed&&!licensed)return true;
   const route=key(path),provider=gateway(route);
-  return level(resourceOf(path))>0&&(!provider||(has("payments")&&permitsGateway(policy,provider)))&&Object.entries(routes).every(([name,re])=>!re.test(route)||has(name));
+  return level(resourceOf(path))>0&&(!provider||(has("payments")&&gatewayAllowed(provider)))&&Object.entries(routes).every(([name,re])=>!re.test(route)||has(name));
  }
  function permissionAllowed(module:string,permission:string){
-  if(!managed)return true;
+  if(!managed&&!licensed)return true;
   if(deniedActions.has(permission))return false;
   return [module,permission].every(value=>{
    const prefix=value.toLowerCase().replace(/^network\./,"").split(".")[0];
    const owner=Object.hasOwn(owners,prefix)?owners[prefix]:prefix;
-   return (!Object.hasOwn(routes,owner)||has(owner))&&(!["bkash","nagad","upay","bkash_paybill","nagad_paybill"].includes(prefix)||permitsGateway(policy,prefix));
+   return (!Object.hasOwn(routes,owner)||has(owner))&&(!["bkash","nagad","upay","bkash_paybill","nagad_paybill"].includes(prefix)||gatewayAllowed(prefix));
   });
  }
- const capabilityAllowed=(key:string)=>!managed||has(key.split(".")[0])&&capabilities.has(key);
+ const capabilityAllowed=(key:string)=>has(key.split(".")[0])&&(!managed||capabilities.has(key));
  return {has,pathAllowed,permissionAllowed,capabilityAllowed,level};
 }
 export async function moduleGate(env:AuthEnv,path:string){
- if(env.PAYMENT_POLICY_MODE!=="central_managed")return null;
+ if(env.PAYMENT_POLICY_MODE!=="central_managed"&&!licensedModules(env))return null;
  const deny=(status:number)=>new Response(null,{status,headers:{"Cache-Control":"private, no-store"}});
  try{
   const route=key(path);

@@ -74,7 +74,7 @@ async function run(){
    const p=await browser.newPage({viewport:{width,height:820}});
    const errors=[],posts=[],bn=lang==="bn",allowed=owner&&role==="super_admin";
    const row={domain:"demo.example.test",customerName:"Demo",expiryDate:"2099-12-31",status:"active",revision:"x1"};
-   let loads=0,legacyHealthReads=0,stale=false;
+   let loads=0,legacyHealthReads=0,stale=false,limitsReady=false;
    const healthReads=()=>p.evaluate(()=>window.fixtureHealthReads);
    const healthLink=p.locator('.hub-rail a[href="/system-hub?section=module-health"]');
    const health=p.locator(".module-health-review");
@@ -92,7 +92,7 @@ async function run(){
     if(url.pathname==="/api/license/manage"){
       if(request.method()==="GET"){
         loads++;
-        return route.fulfill({json:{success:true,licenses:[row]}});
+        return route.fulfill({json:{success:true,licenses:[row],...(limitsReady?{limitsReady}:{})}});
       }
       const data=request.postDataJSON();posts.push(data);
       if(stale)return route.fulfill({status:409,json:{success:false}});
@@ -177,11 +177,12 @@ async function run(){
     }
     // Returning from the health section remounts the manager; original license
     // create/edit/rotate and stale-response checks still run on its native UI.
-    const keyLoads=loads;
+    let keyLoads=loads;
 
     const fits=async()=>assert.equal(await manager.evaluate(el=>el.scrollWidth<=el.clientWidth+1&&[...el.querySelectorAll('dialog[open]')].every(d=>d.scrollWidth<=d.clientWidth+1&&d.getBoundingClientRect().right<=innerWidth)),true);
     await manager.locator(".license-list li").waitFor();await fits();
     await manager.locator("header button").click();await dialog.waitFor();await fits();
+    assert.equal(await dialog.locator('[name="tenantId"],[name="clientLimit"],fieldset').count(),0,"No limit fields before the database update");
     await dialog.locator('[name="domain"]').fill("NEW.EXAMPLE.TEST");
     await dialog.locator('[name="customerName"]').fill("নতুন ISP");
     await dialog.locator('[name="expiryDate"]').fill("2099-07-01");
@@ -207,7 +208,35 @@ async function run(){
     await dialog.locator('button[type="submit"]').click();await key.waitFor();
     assert.deepEqual(posts[2],{action:"rotate",domain:"new.example.test",revision:"rev2"});
     assert.equal(await key.inputValue(),"fixture-key-3");
-    await dialog.locator("button").last().click();stale=true;
+    await dialog.locator("button").last().click();
+    // After the database update the same form binds a tenant, modules and a client limit.
+    limitsReady=true;
+    const field=name=>dialog.locator(`[name="${name}"]`),limits=manager.locator(".license-limits");
+    await manager.locator(".license-tools > button").click();await limits.waitFor();
+    assert.match(await limits.innerText(),/^(No tenant ID set|Tenant ID .+)$/);
+    await manager.locator("header button").click();await dialog.waitFor();
+    await field("customerName").fill("Fiber Net");await field("domain").fill("Fiber.Example.Test");await field("expiryDate").fill("2099-07-01");
+    assert.equal(await field("tenantId").inputValue(),"fiber-example-test","suggests a tenant ID from the domain");
+    await field("clientLimit").fill("600");
+    assert.equal(await field("module").count(),0);
+    await field("moduleMode").last().check();await fits();
+    const all=await field("module").evaluateAll(list=>list.map(el=>el.value));
+    assert.ok(all.length>20&&all[0]==="dashboard");
+    assert.equal(await field("module").first().isDisabled(),true,"The dashboard cannot be switched off");
+    for(const off of ["vas","fiber"])await dialog.locator(`[name="module"][value="${off}"]`).uncheck();
+    await dialog.locator('button[type="submit"]').click();await key.waitFor();
+    const chosen=all.filter(name=>name!=="vas"&&name!=="fiber");
+    assert.deepEqual(posts[3],{action:"create",domain:"fiber.example.test",customerName:"Fiber Net",expiryDate:"2099-07-01",status:"active",tenantId:"fiber-example-test",modules:chosen,clientLimit:600});
+    await dialog.locator("button").last().click();
+    const text=await limits.first().innerText();
+    for(const part of ["fiber-example-test",String(chosen.length),"600"])assert.ok(text.includes(part),text);
+    await fits();await manager.locator("li button").first().click();
+    assert.equal(await field("tenantId").isEditable(),false,"A saved tenant is fixed");
+    assert.equal(await dialog.locator('[name="module"][value="vas"]').isChecked(),false);
+    await field("moduleMode").first().check();await field("clientLimit").fill("");
+    await dialog.locator('button[type="submit"]').click();await dialog.waitFor({state:"hidden"});
+    assert.deepEqual([posts[4].action,posts[4].tenantId,posts[4].modules,posts[4].clientLimit,posts[4].revision],["update","fiber-example-test",null,null,"rev4"]);
+    keyLoads=loads;stale=true;
     await manager.locator("li button").first().click();
     const refreshed=p.waitForResponse(res=>res.request().method()==="GET"&&res.url().endsWith("/api/license/manage"));
     await dialog.locator('button[type="submit"]').click();
@@ -220,4 +249,5 @@ async function run(){
   console.log("PASS master and general navigation, old bookmarks, subscription access, owner-only license UI, create/edit/rotate and stale conflict across mobile/desktop and Bangla/English; explicit PIN-unlocked owner Health section, one manual refresh, roles.manage/direct URL denial, buyer/admin denial, no overview requests.");
  }finally{await browser.close();}
 }
-run().catch(error=>{console.error(error);process.exitCode=1;});
+// The activation page is the other half of the licence UI and needs the same browser.
+run().then(()=>require("./test-license-activation.cjs"),error=>{console.error(error);process.exitCode=1;});

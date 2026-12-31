@@ -130,6 +130,25 @@ export async function checkLicense(worker) {
    assert.equal((await status()).status,403,"expired token during outage");
    customer.exec("UPDATE settings SET value='invalid'");
    assert.equal((await status()).status,403,"tampered storage");
+
+   // The signed token also carries the tenant, expiry, modules and client limit.
+   mode="normal";Date.now=()=>now+300000;customer.exec("DELETE FROM settings");
+   db.exec(readFileSync("migrations/2026-12-31-commercial-license-scopes.sql","utf8"));
+   db.prepare("INSERT INTO commercial_license_scopes(domain,tenant_id,modules_json,client_limit) VALUES(?,'customer-one',?,300)")
+     .run(domain,JSON.stringify(["dashboard","clients"]));
+   const bound=await (await verify({domain,licenseKey:key})).json();
+   assert.deepEqual(JSON.parse(Buffer.from(bound.token.split(".")[1],"base64url")).license,
+     {tenant_id:"customer-one",expiry_date:"2099-01-01",module_flags:["dashboard","clients"],client_limit:300});
+   client.PAYMENT_POLICY_TENANT_ID="customer-two";
+   assert.equal((await activate(key)).status,403,"a licence of another tenant");assert.equal(secretData(),undefined);
+   client.PAYMENT_POLICY_TENANT_ID="customer-one";
+   assert.equal((await activate(key)).status,200);
+   for(const path of ["/network/olt","/network/olt.data","/api/olt/list","/hrm","/api/hrm/attendance"]){
+     const res=await call(path);
+     assert.equal(res.status,403,path);assert.equal(res.headers.get("X-ERP-License"),null,path+" is refused by the module gate");
+   }
+   for(const path of ["/customers","/api/customers"])assert.notEqual((await call(path)).status,403,path);
    console.log("PASS compiled master HS256, signed proof verification, license activation, lock, expiry, suspension, shared APIs, bill generation/receipt, MikroTik and cron");
+   console.log("PASS compiled licence binding: tenant, expiry, allowed modules and client limit in the signed token");
  }finally{globalThis.fetch=realFetch;Date.now=clock;customer.close();db.close()}
 }

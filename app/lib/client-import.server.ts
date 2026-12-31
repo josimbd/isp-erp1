@@ -10,6 +10,7 @@ import {
   saveFeature,
 } from "./enterprise-controls.server";
 import { installationTenant } from "./installation-identity.server";
+import { clientLimit, clientLimitFailure } from "./commercial-license-scope.server";
 import { chunkSize, normalizeRow, type ImportRow } from "./client-import";
 
 const headers = { "Cache-Control": "private, no-store" };
@@ -84,7 +85,11 @@ export async function importAccess(env: AuthEnv, request: Request, readOnly=fals
     canManageFeatures(env, staff),
     featureEnabled(env, "migration_wizard"),
   ]);
-  return { db, tenant, staff, settings, head, wizard };
+  const limit = {
+    ...(await clientLimit(env)),
+    reason: (error: unknown) => clientLimitFailure(env, error),
+  };
+  return { db, tenant, staff, settings, head, wizard, limit };
 }
 export type Access = Awaited<ReturnType<typeof importAccess>>;
 export async function importRouters(a: Access) {
@@ -475,12 +480,15 @@ export async function processChunk(a: Access, data: Record<string, unknown>, dis
         "UPDATE client_import_jobs SET next_offset=? WHERE tenant_id=? AND job_id=? AND staff_id=?",
       )
       .bind(end, tenant, job, staff.staffId),
+    ...a.limit.guard,
   );
   try {
     await db.batch(statements);
   } catch (error) {
     const replay = await saved();
     if (replay) return replay;
+    const overLimit = a.limit.reason(error);
+    if (overLimit) deny(409, overLimit);
     if(discoveryService&&/client_import_state_changed/i.test(String(error)))deny(409,"Discovery changed. Review all selected accounts again.");
     throw error;
   }

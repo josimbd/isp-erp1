@@ -2,6 +2,7 @@ import { authority, isLicenseAuthority, normalizeLicenseDomain, readLicenseJSON,
 import { manageLicenses } from "./commercial-license-registry.server";
 import { checkProof, denial, issueLicense, keyFormat, limited, reply, vault, type SavedLicense } from "./commercial-license-token.server";
 import { lockedPage } from "./commercial-license-screen.server";
+import { rememberLicenseScope } from "./commercial-license-scope.server";
 
 // Boot with an empty trust set, even when a database snapshot contains an
 // unexpired license. The first request must reach the configured authority.
@@ -41,7 +42,10 @@ async function verifyRemote(env:LicenseEnv,url:URL,licenseKey:string,knownPin?:s
   // Optionally pre-pin out of band. Otherwise enroll the public key only over
   // the fixed HTTPS connection, and pin it for all subsequent renewals.
   const pin=env.LICENSE_VERIFY_PUBLIC_KEY ?? knownPin ?? proof.publicKey;
-  await checkProof(proof,url.origin,licenseKey,pin,nonce);
+  const {scope}=await checkProof(proof,url.origin,licenseKey,pin,nonce);
+  // A licence issued for one tenant never unlocks another tenant's data on the same domain.
+  if(scope.tenantId && env.PAYMENT_POLICY_TENANT_ID && scope.tenantId!==env.PAYMENT_POLICY_TENANT_ID) return null;
+  rememberLicenseScope(url.origin,scope);
   if (enrolled.size>=128) enrolled.delete(enrolled.keys().next().value!);
   enrolled.set(url.origin,pin);
   return {licenseKey,pin,proof,retryAt:0};
@@ -75,7 +79,9 @@ async function activate(env:LicenseEnv,request:Request,url:URL) {
 
 async function inspect(env:LicenseEnv,url:URL,saved:SavedLicense) {
   if (!saved.proof || enrolled.get(url.origin)!==saved.pin) return null;
-  return checkProof(saved.proof,url.origin,saved.licenseKey,env.LICENSE_VERIFY_PUBLIC_KEY??saved.pin).catch(()=>null);
+  const valid=await checkProof(saved.proof,url.origin,saved.licenseKey,env.LICENSE_VERIFY_PUBLIC_KEY??saved.pin).catch(()=>null);
+  if(valid) rememberLicenseScope(url.origin,valid.scope);
+  return valid;
 }
 async function licensed(env:LicenseEnv,url:URL,refresh:boolean,ctx?:ExecutionContext) {
   const before=await current(env);
@@ -131,7 +137,7 @@ function blocked(request?:Request) {
     "X-ERP-License":"locked","X-Remix-Redirect":"/license/activate","X-Remix-Status":"302",
     "X-Remix-Reload-Document":"true","Cache-Control":"no-store"
   }});
-  return lockedPage();
+  return lockedPage(request);
 }
 
 // Applies to every request, including React Router data, anonymous routes,
