@@ -25,6 +25,7 @@
     "test:dashboard-history-filter": "node scripts/test-dashboard-history-filter.mjs",
     "test:dashboard-reporting": "node scripts/test-dashboard-reporting.mjs",
     "test:dashboard-cards": "node scripts/test-dashboard-card-targets.mjs",
+    "test:accounting-entries": "node scripts/test-accounting-entries.mjs",
     "dev": "vite dev",
     "generate:access": "node scripts/build-access-catalog.mjs",
     "test:studio-access": "node scripts/test-cascading-access.mjs && node scripts/test-studio-shell.mjs && node scripts/test-studio-dependencies.mjs",
