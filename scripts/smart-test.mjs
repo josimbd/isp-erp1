@@ -1,5 +1,5 @@
 import {execFileSync} from "node:child_process"
-import {readFileSync,appendFileSync,mkdtempSync,rmSync} from "node:fs"
+import {readFileSync,appendFileSync,mkdtempSync,rmSync,existsSync} from "node:fs"
 import {tmpdir} from "node:os"
 import {join} from "node:path"
 import {pathToFileURL} from "node:url"
@@ -46,6 +46,46 @@ const ownerRules=[
   ["Client_POP",/^(?:customers?|clients?|pop|branch|reseller|request-intake|left-client)(?:[._-]|$)/i],
 ]
 const dependencies={Billing:["Client_POP","MikroTik_API","SMS_Gateway"],Client_POP:["Billing","MikroTik_API","SMS_Gateway"],MikroTik_API:["Client_POP","OLT_SNMP"],OLT_SNMP:["MikroTik_API"],Inventory:["Billing"],Attendance:["Billing"],SMS_Gateway:[],Bandwidth:["Billing"]}
+// The canonical hosted job is the retry/pre-push boundary. Read its existing
+// fixture inventory rather than maintaining a second chain.
+const hostedJobs=["security-and-billing","dashboard-and-billing-regressions","network-and-mobile","client-roster-browser"]
+const hostedByModule={
+  Billing:["dashboard-and-billing-regressions","client-roster-browser"],
+  Client_POP:["dashboard-and-billing-regressions","network-and-mobile","client-roster-browser"],
+  MikroTik_API:["network-and-mobile","dashboard-and-billing-regressions","client-roster-browser"],
+  OLT_SNMP:["network-and-mobile","dashboard-and-billing-regressions","client-roster-browser"],
+  SMS_Gateway:["dashboard-and-billing-regressions"],
+  Attendance:["dashboard-and-billing-regressions","client-roster-browser"],
+  Inventory:["dashboard-and-billing-regressions","client-roster-browser"],
+  Bandwidth:["dashboard-and-billing-regressions"],
+}
+export function canonicalGroupInventory(groups,source=readFileSync(".github/workflows/fast-erp-checks.yml","utf8")){
+  assert.ok(Array.isArray(groups)&&groups.every(g=>hostedJobs.includes(g)),"Unknown full QA group")
+  const lines=source.split(/\r?\n/),starts=new Map()
+  for(const [i,line] of lines.entries()){
+    const key=line.match(/^  ([a-z][a-z0-9-]*):\s*$/)?.[1]
+    if(key&&hostedJobs.includes(key)){
+      assert.ok(!starts.has(key),"Duplicate canonical QA job")
+      starts.set(key,i)
+    }
+  }
+  assert.equal(starts.size,hostedJobs.length,"Canonical QA job inventory drift")
+  return [...new Set(groups)].map(group=>{
+    const start=starts.get(group)
+    const relativeEnd=lines.slice(start+1).findIndex(line=>/^  [a-z][a-z0-9-]*:\s*$/.test(line))
+    const end=relativeEnd<0?lines.length:start+relativeEnd+1
+    const text=lines.slice(start,end).join("\n")
+    const tests=[...new Set([...text.matchAll(/(?:^|[\s"'])scripts\/(test-[a-z0-9-]+\.(?:cjs|mjs|py))(?=$|[\s"'])/gm)].map(m=>m[1]))]
+    assert.ok(tests.length&&tests.every(name=>existsSync("scripts/"+name)),"Missing canonical QA job fixture")
+    return {job:group,tests}
+  })
+}
+export function addHosted(feedback){
+  if(feedback.scope==="docs")return {...feedback,hosted:[]}
+  const groups=feedback.scope==="full"?hostedJobs:
+    ["security-and-billing",...feedback.groups.flatMap(g=>hostedByModule[g]??hostedJobs)]
+  return {...feedback,hosted:canonicalGroupInventory(groups)}
+}
 const fullFeedback=reason=>({scope:"full",reason,groups:Object.keys(suites),tests:[],browser:[]})
 
 export function moduleOwner(file){
@@ -53,6 +93,7 @@ export function moduleOwner(file){
   if(/(?:auth|login|session|security|permission|scope|schema|middleware|shared|common|core|settings|policy|tenant|credentials|vault|cache|migration|\.d\.ts)/i.test(file))return null
   const explicit=file.match(/^src\/modules\/([^/]+)\//)?.[1]
   if(explicit)return Object.hasOwn(moduleTests,explicit)?explicit:null
+  if(file==="app/routes/network-online-clients.tsx")return "MikroTik_API"
   const name=file.split("/").at(-1).replace(/^api\./,"")
   return ownerRules.find(([,re])=>re.test(name))?.[0]??null
 }
@@ -199,16 +240,18 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
         if(parents.length===2&&parents[0]===pr.base.sha&&parents[1]===pr.head.sha)feedback=feedbackPlan(pr.base.sha,git)
       }catch{/* A missing local identity leaves full QA and original ordering unchanged. */}
       value.groups=prioritizeFull(value.groups,feedback)
-      console.log("Module feedback only; mandatory QA unchanged:",JSON.stringify(feedback))
+      console.log("Module feedback only; mandatory QA unchanged:",JSON.stringify(addHosted(feedback)))
     }
     console.log(value)
     appendFileSync(e.GITHUB_OUTPUT,"heavy="+value.heavy+"\ngroups="+JSON.stringify(value.groups)+"\n")
   }else if(process.argv[2]==="--plan-module"){
     const git=(...args)=>execFileSync("git",args,{encoding:"utf8",maxBuffer:32*1024*1024})
-    console.log(JSON.stringify({qualification:"DEVELOPER_FEEDBACK_ONLY",...feedbackPlan(process.argv[3],git)},null,2))
+    console.log(JSON.stringify({qualification:"DEVELOPER_FEEDBACK_ONLY",...addHosted(feedbackPlan(process.argv[3],git))},null,2))
   }else if(process.argv[2]==="--run-module"){
     const git=(...args)=>execFileSync("git",args,{encoding:"utf8",maxBuffer:32*1024*1024})
-    runModule(feedbackPlan(process.argv[3],git))
+    const feedback=addHosted(feedbackPlan(process.argv[3],git))
+    console.log("Whole affected canonical QA groups (not certified by the local native feedback command):",JSON.stringify(feedback.hosted))
+    runModule(feedback)
   }else if(process.argv[2]==="--run")run(JSON.parse(process.env.TEST_GROUPS))
   else throw Error("Expected --plan, --plan-module <base SHA>, --run-module <base SHA> or --run")
 }

@@ -5,6 +5,9 @@ import os
 import urllib.error
 import json
 import pathlib
+import subprocess
+import tempfile
+import textwrap
 import unittest
 from unittest.mock import patch
 
@@ -28,27 +31,40 @@ def fixture():
           "base": {"ref": "main", "repo": {"full_name": qa.REPO}}, "head": {"sha": HEAD, "repo": {"full_name": qa.REPO}}}
     run = {"id": 77, "run_attempt": 2, "event": "pull_request", "status": "completed",
            "conclusion": "success", "head_sha": HEAD, "updated_at": NOW.isoformat(),
-           "repository": {"full_name": qa.REPO}, "head_repository": {"full_name": qa.REPO},
+           "repository": {"full_name": qa.REPO, "id": 42}, "head_repository": {"full_name": qa.REPO, "id": 42},
            "pull_requests": [{"number": 8}]}
     build = {**run, "id": 76}
-    full = [{"id": i, "name": n, "conclusion": "success", "status": "completed"}
+    full = [{"id": i, "name": n, "conclusion": "success", "status": "completed",
+             "run_id": 77, "run_attempt": 2, "head_sha": HEAD}
             for i, n in enumerate(sorted(qa.FULL_JOBS | {qa.PROOF_JOB, "smart / selected (all)"}), 100)]
+    preflight = next(j for j in full if j["name"] == "ERP preflight")
+    preflight["steps"] = [{"name": n, "status": "completed", "conclusion": "success"}
+                          for n in ("Fast preflight before path selection", "Select changed paths", "Run isolated checks")]
+    browser = next(j for j in full if j["name"] == qa.BROWSER_JOB)
+    browser["run_attempt"] = 1
+    browser["steps"] = [{"name": n, "status": "completed", "conclusion": "success"} for n in qa.BROWSER_STEPS]
+    artifact = {"id": 900, "name": "client-roster-visual-review-77-1", "size_in_bytes": 3_000_000,
+                "digest": "sha256:" + "a"*64, "expired": False, "expires_at": (NOW+dt.timedelta(days=30)).isoformat(),
+                "workflow_run": {"id": 77, "repository_id": 42, "head_repository_id": 42, "head_sha": HEAD}}
     proof_job = next(j for j in full if j["name"] == qa.PROOF_JOB)
     proof = {"repo": qa.REPO, "pr": 8, "head": HEAD, "base": BASE, "tree": TREE,
-             "run": 77, "attempt": 2, "tested": TESTED}
+             "run": 77, "attempt": 2, "tested": TESTED,
+             "artifact": {"id": 900, "attempt": 1, "digest": artifact["digest"], "size": artifact["size_in_bytes"]}}
     commit = {"sha": TESTED, "tree": {"sha": TREE}, "parents": [{"sha": BASE}, {"sha": HEAD}]}
-    build_jobs = [{"name": "build", "conclusion": "success", "status": "completed"}]
+    build_jobs = [{"id": 1, "run_id": 76, "run_attempt": 2, "head_sha": HEAD, "name": "build", "conclusion": "success", "status": "completed"}]
     def get(path, raw=False):
         if path == f"/commits/{MAIN}/pulls?per_page=100":
             return [pr]
         if path.startswith("/actions/workflows/validate.yml/runs?"):
-            return {"workflow_runs": [build]}
+            return {"workflow_runs": [build], "total_count": 1}
         if path.startswith("/actions/workflows/preflight-check.yml/runs?"):
-            return {"workflow_runs": [run]}
-        if path == "/actions/runs/76/attempts/2/jobs?per_page=100":
+            return {"workflow_runs": [run], "total_count": 1}
+        if path == "/actions/runs/76/jobs?filter=latest&per_page=100":
             return {"jobs": build_jobs, "total_count": len(build_jobs)}
-        if path == "/actions/runs/77/attempts/2/jobs?per_page=100":
+        if path == "/actions/runs/77/jobs?filter=latest&per_page=100":
             return {"jobs": full, "total_count": len(full)}
+        if path == "/actions/runs/77/artifacts?per_page=100":
+            return {"artifacts": [artifact], "total_count": 1}
         if path == f"/actions/jobs/{proof_job['id']}/logs":
             return "2026-12-29T00:00:00Z " + qa.MARKER + json.dumps(proof) + "\n"
         if path == f"/git/commits/{TESTED}":
@@ -103,6 +119,43 @@ class CIOptimization(unittest.TestCase):
     def test_exact_verified_proof(self):
         self.assertEqual(self.check(fixture()[0]), 77)
 
+    def test_retained_job_identity_and_proof_artifact(self):
+        for key, value in (("run_id", 999), ("head_sha", "f"*40), ("run_attempt", 3), ("id", 0)):
+            get, _, _, jobs, _, _, _ = fixture()
+            next(j for j in jobs if j["name"] == qa.BROWSER_JOB)[key] = value
+            with self.assertRaises(ValueError):
+                self.check(get)
+        for key, value in (("digest", "sha256:" + "b"*64), ("size_in_bytes", 0),
+                           ("expired", True), ("expires_at", NOW.isoformat()),
+                           ("name", "client-roster-visual-review-77-2"),
+                           ("workflow_run", {"id": 99, "head_sha": HEAD}),
+                           ("size_in_bytes", qa.REPORT_CAP+1_000_001)):
+            original = fixture()[0]
+            def get(path, raw=False):
+                data = original(path, raw=raw)
+                if path == "/actions/runs/77/artifacts?per_page=100":
+                    data["artifacts"][0][key] = value
+                return data
+            self.assertIsNone(self.check(get), key)
+        for mode in ("missing", "ambiguous", "incomplete"):
+            original = fixture()[0]
+            def get(path, raw=False):
+                data = original(path, raw=raw)
+                if path == "/actions/runs/77/artifacts?per_page=100":
+                    if mode == "missing":
+                        return {"artifacts": [], "total_count": 0}
+                    if mode == "ambiguous":
+                        return {"artifacts": data["artifacts"] * 2, "total_count": 2}
+                    return {**data, "total_count": 2}
+                return data
+            self.assertIsNone(self.check(get), mode)
+        get, _, _, jobs, _, _, _ = fixture()
+        next(j for j in jobs if j["name"] == qa.BROWSER_JOB)["steps"][-1]["conclusion"] = "skipped"
+        self.assertIsNone(self.check(get))
+        get, _, _, _, proof, _, _ = fixture()
+        del proof["artifact"]
+        self.assertIsNone(self.check(get))
+
     def test_wrong_tree_head_parent_attempt_and_pr(self):
         for key, value in [("tree", "f"*40), ("head", "f"*40), ("base", "f"*40), ("pr", 9), ("attempt", 1), ("run", 76)]:
             get, _, _, _, proof, _, _ = fixture()
@@ -131,6 +184,55 @@ class CIOptimization(unittest.TestCase):
         builds[0]["conclusion"] = "failure"
         self.assertIsNone(self.check(get))
 
+    def test_latest_attempt_and_full_inventory_required(self):
+        for workflow in ("validate.yml", "preflight-check.yml"):
+            for conclusion, status in (("failure", "completed"), ("cancelled", "completed"),
+                                       ("skipped", "completed"), (None, "in_progress")):
+                original = fixture()[0]
+                def get(path, raw=False):
+                    data = original(path, raw=raw)
+                    if path.startswith("/actions/workflows/" + workflow + "/runs?"):
+                        self.assertNotIn("status=success", path)
+                        old = data["workflow_runs"][0]
+                        return {"workflow_runs": [old, {**old, "id": old["id"] + 1,
+                                                        "conclusion": conclusion, "status": status}],
+                                "total_count": 2}
+                    return data
+                with self.subTest(workflow=workflow, conclusion=conclusion):
+                    self.assertIsNone(self.check(get))
+            original = fixture()[0]
+            def incomplete(path, raw=False):
+                data = original(path, raw=raw)
+                if path.startswith("/actions/workflows/" + workflow + "/runs?"):
+                    return {**data, "total_count": 2}
+                return data
+            self.assertIsNone(self.check(incomplete))
+        original = fixture()[0]
+        def ambiguous(path, raw=False):
+            data = original(path, raw=raw)
+            if path.startswith("/actions/workflows/preflight-check.yml/runs?"):
+                old = data["workflow_runs"][0]
+                later_id = {**old, "id": old["id"] + 1,
+                            "updated_at": (NOW-dt.timedelta(minutes=1)).isoformat()}
+                return {"workflow_runs": [old, later_id], "total_count": 2}
+            return data
+        self.assertIsNone(self.check(ambiguous))
+
+    def test_actual_pr_isolated_step_required(self):
+        for missing in ("Fast preflight before path selection", "Select changed paths", "Run isolated checks"):
+            for result in ("skipped", "failure", "missing"):
+                get, _, _, jobs, _, _, _ = fixture()
+                preflight = next(j for j in jobs if j["name"] == "ERP preflight")
+                if result == "missing":
+                    preflight["steps"] = [s for s in preflight["steps"] if s["name"] != missing]
+                else:
+                    next(s for s in preflight["steps"] if s["name"] == missing)["conclusion"] = result
+                self.assertIsNone(self.check(get))
+        get, _, _, jobs, _, _, _ = fixture()
+        preflight = next(j for j in jobs if j["name"] == "ERP preflight")
+        preflight["steps"].append(dict(preflight["steps"][-1]))
+        self.assertIsNone(self.check(get))
+
     def test_wrong_git_tree_and_parents(self):
         for key, value in [("tree", {"sha": "f"*40}), ("parents", [{"sha": HEAD}, {"sha": BASE}])]:
             get, _, _, _, _, commit, _ = fixture()
@@ -151,7 +253,10 @@ class CIOptimization(unittest.TestCase):
     def test_sensitive_path_requires_full_gate(self):
         for path in ["migrations/001.sql", "app/foo.sql", "scripts/test-foo.mjs",
                      ".github/workflows/qa.yml", "package-lock.json", "wrangler.jsonc",
-                     "app/routes/test/foo.ts", "app/foo.test.ts", "workers/schema.json", "workers/lib/schema.ts", "app/lib/migration.ts"]:
+                     "app/routes/test/foo.ts", "app/foo.test.ts", "workers/schema.json", "workers/lib/schema.ts", "app/lib/migration.ts",
+                     "workers/app.ts", "app/root.tsx", "app/routes.ts", "app/lib/auth.server.ts",
+                     "workers/lib/rbac.ts", "app/routes/security.tsx", "app/lib/tenant-policy.ts",
+                     "app/components/shared/Button.tsx", "app/lib/session.ts", "app/lib/permissions.ts"]:
             with patch.object(qa, "git", return_value=path + "\0"):
                 self.assertFalse(qa.app_only(BASE, MAIN), path)
         with patch.object(qa, "git", side_effect=["app/routes/clients.tsx\0workers/lib/client.ts\0", "-old\n+new"]):
@@ -163,6 +268,13 @@ class CIOptimization(unittest.TestCase):
                     "+PRAGMA table_info(a)", "+schema_version = 3"]:
             with patch.object(qa, "git", side_effect=["workers/lib/client.ts\0", ddl]):
                 self.assertFalse(qa.app_only(BASE, MAIN), ddl)
+
+    def test_embedded_security_change_requires_full_gate(self):
+        for change in ("+requirePermission(actor)", "+authorization = false", "-if (tenantId !== owner)",
+                       "+send(api_key)", "+password = ''", "+sessionToken = null", "+csrf = false",
+                       "-where pop_id = ?", "+decrypt(blob)", "-checkAccessToken()"):
+            with patch.object(qa, "git", side_effect=["app/routes/clients.tsx\0", change]):
+                self.assertFalse(qa.app_only(BASE, MAIN), change)
 
     def test_main_gate_and_failure_fallback(self):
         env = {"GITHUB_REPOSITORY": qa.REPO, "GITHUB_EVENT_NAME": "push", "GITHUB_REF": "refs/heads/main", "QA_REUSE_ENABLED": "true"}
@@ -235,6 +347,60 @@ class CIOptimization(unittest.TestCase):
         self.assertNotIn("schedule:", checkpoint)
         self.assertNotIn("wrangler deploy", checkpoint)
         self.assertNotIn("d1 migrations", checkpoint)
+
+    def test_actual_workflow_core_shell_isolated_and_failure_blocks(self):
+        preflight = pathlib.Path(".github/workflows/preflight-check.yml").read_text()
+        main_proof = preflight.index("name: Verify exact successful PR QA tree for Main reuse")
+        self.assertLess(preflight.index("name: Fast preflight before path selection"), main_proof)
+        self.assertLess(preflight.index("name: Select changed paths"), main_proof)
+        self.assertLess(main_proof, preflight.index("name: Run isolated checks"))
+        self.assertLess(main_proof, preflight.index("name: Provision isolated schema interpreter"))
+        full = preflight.split("name: Run isolated checks", 1)[1].split("name: Recheck exact Main core TypeScript", 1)[0]
+        self.assertIn("steps.qa_reuse.outputs.reuse != 'true'", full)
+        self.assertIn("node scripts/preflight.js", full)
+        core = preflight.split("name: Recheck exact Main core TypeScript after verified PR matrix", 1)[1].split("\n  smart:", 1)[0]
+        self.assertIn("github.event_name == 'push' && github.ref == 'refs/heads/main'", core)
+        self.assertIn("steps.qa_reuse.outputs.reuse == 'true'", core)
+        script = textwrap.dedent(core.split("run: |\n", 1)[1]).strip()
+        subprocess.run(["bash", "-n", "-c", script], check=True)
+        with tempfile.TemporaryDirectory() as work:
+            root = pathlib.Path(work).resolve()
+            checkout = root / "checkout"
+            checkout.mkdir()
+            scratch = root / "runner"
+            scratch.mkdir()
+            bin_dir = root / "bin"
+            bin_dir.mkdir()
+            env = {**os.environ, "PATH": str(bin_dir) + ":" + os.environ["PATH"]}
+            def git(*args):
+                return subprocess.check_output(["git", "-C", str(checkout), *args], env=env, text=True).strip()
+            git("init", "-q")
+            git("config", "user.email", "ci@example.invalid")
+            git("config", "user.name", "CI fixture")
+            (checkout / ".gitignore").write_text("node_modules/\n")
+            (checkout / "worker-configuration.d.ts").write_text("original\n")
+            (checkout / "node_modules").mkdir()
+            git("add", ".")
+            git("commit", "-qm", "fixture")
+            head = git("rev-parse", "HEAD")
+            env.update({"GITHUB_SHA": head, "GITHUB_WORKSPACE": str(checkout),
+                        "RUNNER_TEMP": str(scratch), "GH_TOKEN": "not-for-typecheck"})
+            npm = bin_dir / "npm"
+            npm.write_text('#!/bin/sh\nset -eu\n'
+                           'test "$*" = "run typecheck"\n'
+                           'test -L node_modules && test ! -d .git\n'
+                           'test -z "${GH_TOKEN:-}" && test "$CI" = true\n'
+                           f'test "$VITE_JUPITERBD_RELEASE_SHA" = "{head}"\n'
+                           'printf "regenerated\\n" > worker-configuration.d.ts\n')
+            npm.chmod(0o700)
+            success = subprocess.run(["bash", "-c", script], cwd=checkout, env=env, capture_output=True)
+            self.assertEqual(success.returncode, 0, success.stderr.decode())
+            self.assertEqual((checkout / "worker-configuration.d.ts").read_text(), "original\n")
+            self.assertFalse(list(scratch.iterdir()))
+            npm.write_text("#!/bin/sh\nexit 9\n")
+            fail = subprocess.run(["bash", "-c", script], cwd=checkout, env=env, capture_output=True)
+            self.assertEqual(fail.returncode, 9)
+            self.assertFalse(list(scratch.iterdir()))
 
     def test_checkpoint_stable_tag_validation(self):
         self.assertTrue(release.tag_pattern("stable-before-20261229T120000Z-aaaaaaaaaaaa-bbbbbbbbbbbb"))

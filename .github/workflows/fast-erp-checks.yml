@@ -169,7 +169,9 @@ jobs:
         run: node scripts/test-client-roster-browser.cjs
       - name: Verify canonical Brand Shell and mobile header regression
         id: qa_brand
-        run: node scripts/test-brand-shell-browser.cjs
+        run: |
+          node scripts/test-brand-shell-browser.cjs
+          node scripts/test-monitoring-navigation-browser.cjs
       - name: Verify role-scoped Master settings and tenant license controls
         id: qa_master
         run: |
