@@ -1365,8 +1365,8 @@
 }
 }
 
-/* Dashboard reference, phase 1: compact tinted KPI cards, a distinct hue per
-   live status and one full-width period row. Every hue derives from the logo
+/* Dashboard reference, phase 1: compact tinted KPI cards, stronger live
+   status surfaces and one full-width period row. Every hue derives from the logo
    and status tokens, so tenant palettes and saved card colors still apply. */
 @layer workspace {
 @media screen {
@@ -1404,6 +1404,7 @@
    background:color-mix(in srgb,var(--live-hue) 20%,var(--jos-paper))!important;
    border-color:color-mix(in srgb,var(--live-hue) 36%,var(--jos-line));
  }
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-live-status-card[data-live-available=false][data-live-status] {--live-hue:var(--dash-tone-unknown)}
  .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-live-status-icon {background:var(--live-hue);color:var(--jos-paper)}
  .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-live-status-card .jbd-live-status-note {color:color-mix(in srgb,var(--jos-muted) 40%,var(--jos-ink))}
  .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-live-status-card[data-live-available=false] .jbd-live-status-value {color:color-mix(in srgb,var(--jos-muted) 40%,var(--jos-ink))}
