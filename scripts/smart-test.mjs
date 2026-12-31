@@ -12,7 +12,7 @@ export const suites={
   MikroTik_API:["test-mikrotik-api-profiles.cjs","test-mikrotik-direct-operations.cjs","test-pppoe-control-bridge.py"],
   OLT_SNMP:["test-route-error-boundary.cjs","test-olt-collector-contract.py","test-olt-onu-distance.mjs","test-olt-router-discovery.py","test-optical-migration.py","test-optical-budget.mjs","test-optical-integration.cjs"],
   SMS_Gateway:["test-sms-preview.mjs","test-sms-master-switch.mjs","test-sms-dispatch-policy.mjs","test-sms-events.mjs"],
-  Auth:["test-security-audit-monitor.mjs","test-ai-constitution.mjs","test-source-privacy.mjs","test-system-hub.mjs","test-session-location-guard.mjs","test-native-staff-passkey.mjs"],
+  Auth:["test-security-audit-monitor.mjs","test-ai-constitution.mjs","test-source-privacy.mjs","test-system-hub.mjs","test-system-hub-command-center.mjs","test-session-location-guard.mjs","test-native-staff-passkey.mjs"],
   Client_POP:["test-pop-authorization.mjs","test-client-roster-ui.cjs","test-client-request-workflow.mjs","test-left-client-workflow.mjs"],
   Attendance:["test-hrm-punch-state.mjs","test-shared-browser-kiosk.mjs","test-hrm-finance-scope.mjs","test-hrm-cumulative-attendance.mjs","test-hrm-salary-advances.mjs"],
   Bandwidth:["test-bandwidth-money.mjs","test-bandwidth-buy.mjs","test-bandwidth-sale.mjs","test-bandwidth-access.mjs","test-oracle-release-migrations.py","test-oracle-auto-deploy.py"],

@@ -55,6 +55,7 @@
     "test:hrm-private-staff": "node scripts/test-hrm-private-staff.mjs && python3 scripts/test-hrm-employee-migrations.py",
     "test:hrm-login-geofence": "node scripts/test-hrm-login-geofence.mjs && python3 scripts/test-hrm-login-geofence-migration.py",
     "test:hrm-staff-audit": "node scripts/test-hrm-erp-route-audit.mjs && python3 scripts/test-hrm-security-archive-migration.py",
+    "test:system-hub-command-center": "node scripts/test-system-hub-command-center.mjs",
     "qa:fixtures": "node --experimental-vm-modules scripts/qa-fixture-preflight.mjs",
     "test:qa-fixtures": "node --experimental-vm-modules scripts/test-qa-fixture-preflight.mjs",
     "preflight": "node scripts/preflight.js",
