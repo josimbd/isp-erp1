@@ -328,7 +328,7 @@ async function checkDashboardPalette(browser,origin){
   }
   assert.equal(new Set(["finance:Collected Bill","finance:Total Due","finance:Discount","finance:Service Sales Invoice","finance:Product Sales Invoice","extra:Total Client","extra:Inactive Clients","extra:Waiver Clients","extra:New Client"].map(id=>String(card(id).border))).size,9,label+" distinct data cards");
   assert.ok(card("extra:Total Client").image.includes("linear-gradient"),label+" brand hero gradient");
-  assert.deepEqual(live.map(v=>v.status),["online","offline","disabled","missing"]);for(const [status,tone] of [["online","positive"],["offline","attention"],["disabled","negative"],["missing","left"]]){const v=live.find(item=>item.status===status);assert.deepEqual(v.edge,semantic[tone],label+" live status "+status);assert.ok(v.contrast>=4.5,label+" live value contrast "+status+" "+v.contrast);}
+  assert.deepEqual(live.map(v=>v.status),["online","offline","disabled","missing"]);for(const [status,tone] of [["online","positive"],["offline","negative"],["disabled","negative"],["missing","unknown"]]){const v=live.find(item=>item.status===status);assert.deepEqual(v.edge,semantic[tone],label+" live status "+status);assert.ok(v.contrast>=4.5,label+" live value contrast "+status+" "+v.contrast);}
   assert.equal(live[2].available,"false");assert.equal(live[3].available,"false");assert.deepEqual(live[2].ink,live[3].ink,label+" unavailable values remain neutral");
   assert.equal(new Set(result.packageColors.map(String)).size,result.packageColors.length,label+" package color distinctions");
   assert.equal(new Set(result.receiptColors.map(String)).size,result.receiptColors.length,label+" receipt method color distinctions");

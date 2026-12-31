@@ -1404,8 +1404,6 @@
    background:color-mix(in srgb,var(--live-hue) 20%,var(--jos-paper))!important;
    border-color:color-mix(in srgb,var(--live-hue) 36%,var(--jos-line));
  }
- .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-live-status-card[data-live-status=offline]:not([data-live-available=false]) {--live-hue:var(--dash-tone-attention)}
- .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-live-status-card[data-live-status=missing] {--live-hue:var(--dash-tone-left)}
  .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-live-status-icon {background:var(--live-hue);color:var(--jos-paper)}
  .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-live-status-card .jbd-live-status-note {color:color-mix(in srgb,var(--jos-muted) 40%,var(--jos-ink))}
  .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-live-status-card[data-live-available=false] .jbd-live-status-value {color:color-mix(in srgb,var(--jos-muted) 40%,var(--jos-ink))}
