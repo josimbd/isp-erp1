@@ -4,10 +4,10 @@ module.exports=async function(db,call,parsed){
  const assert=require("node:assert/strict"),{harness,nodes,deferred}=require("./fixtures/phase1-api-ui.cjs");
  const {blankEndpoint}=require("../app/lib/mikrotik-router-form.ts");
  class FixtureFormData extends FormData{constructor(form){super();for(const [key,value]of Object.entries(form?.fields??{}))this.set(key,value);}}
- const saved=deferred(),responses=[];
+ const saved=deferred(),responses=[],assertDefaultModes=routes=>assert.deepEqual(routes.map(({key,enabled})=>[key,enabled]).sort(([a],[b])=>a.localeCompare(b)),[["api",true],["api_ssl",true],["cf_direct",false],["direct_rest",true],["outbound_agent",true],["snmp",true],["tunnel_rest",true]],"Exactly six enabled legacy modes, with distinct CF Direct opt-in OFF");
  const ui=harness("router-form",{id:null,branches:[],pops:[],close(){},saved:(id,enrolled)=>saved.resolve({id,enrolled})},async({url,options})=>{
   assert.equal(url,"/api/mikrotik/routers");assert.equal(options.method,"POST");
-  const body=JSON.parse(options.body);assert(body.policy.routes.every(mode=>mode.enabled));
+  const body=JSON.parse(options.body);assertDefaultModes(body.policy.routes);
   const result=await call("POST",null,body);responses.push({status:result.status,body:await result.clone().json()});return result;
  },{formData:FixtureFormData});
  try{
@@ -23,7 +23,7 @@ module.exports=async function(db,call,parsed){
   const timeout=setTimeout(()=>saved.reject(Error("Actual all-open UI save did not complete: "+JSON.stringify(responses))),10000);
   let created;try{created=await saved.promise;}finally{clearTimeout(timeout);}
   await ui.settle();assert.equal(responses[0].status,201);assert.equal(created.enrolled,true);
-  const loaded=await parsed(call("GET",created.id),200);assert.equal(loaded.policy.routes.length,6);assert(loaded.policy.routes.every(mode=>mode.enabled));assert.deepEqual(loaded.endpoints,{});
+  const loaded=await parsed(call("GET",created.id),200);assertDefaultModes(loaded.policy.routes);assert.deepEqual(loaded.endpoints,{});
   const stored=async()=>db.prepare("SELECT endpoints_json,created_operation FROM mikrotik_managed_routers WHERE router_id=?").bind(created.id).first();
   assert.deepEqual(JSON.parse((await stored()).endpoints_json),{},"Open modes never persist blank credentials or pretend they are configured");
   const fresh=async()=>({...await parsed(call("GET",created.id),200),requestId:crypto.randomUUID()});
@@ -39,6 +39,6 @@ module.exports=async function(db,call,parsed){
   const reuse=await fresh();await parsed(call("PATCH",created.id,reuse),200);assert.equal(JSON.parse((await stored()).endpoints_json).api.cipher,cipher,"Unchanged configured form reuses the encrypted secret");
   const insecure=await fresh();insecure.endpoints.api_ssl={...blankEndpoint(),host:"fixture-router.invalid",port:"8729",username:"fixture",password:"fixture-tls-secret",tlsVerify:false};await parsed(call("PATCH",created.id,insecure),400);
   const wrongDestination=await fresh();wrongDestination.endpoints.api.host="different.fixture.invalid";await parsed(call("PATCH",created.id,wrongDestination),400);
-  console.log("PASS actual Router form + local D1: six enabled blank modes create successfully; touched/empty endpoints save, partial endpoint rejected, configured AES secret preserved, explicit OFF retained, TLS and credential destination guards enforced.");
+  console.log("PASS actual Router form + local D1: six enabled blank legacy modes and opt-in CF Direct OFF create successfully; touched/empty endpoints save, partial endpoint rejected, configured AES secret preserved, explicit OFF retained, TLS and credential destination guards enforced.");
  }finally{ui.unmount();}
 };

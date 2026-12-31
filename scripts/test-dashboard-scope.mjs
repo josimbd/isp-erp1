@@ -303,8 +303,13 @@ assert.equal(navigationIntentPath('/billing/list?payment_status=due',origin,'/')
 for(const url of ['/','/api/customers','/assets/page-a1b2c3d4.js','/customers.data','https://other.example/billing/list'])assert.equal(navigationIntentPath(url,origin,'/'),null);
 console.log('PASS parallel scoped dashboard reads and code-only navigation URL safety');
 
+const assertRetiredOperations=(data,readStart)=>{
+  assert.equal(data.operations.length,14,"Keep positional operation envelope");
+  for(const i of [0,1,2,5])assert.equal(data.operations[i],null,"Authorized obsolete slot "+i+" is not queried");
+  assert.ok(!executedSql.slice(readStart).some(q=>/FROM olt_pon_ports port JOIN network_devices d|FROM pon_port_customers link JOIN customers c|FROM splitters splitter JOIN olt_pon_ports port/.test(q)||q.includes("SUM(p.amount+COALESCE(p.advance_amount,0)),0) AS total FROM payments")&&!q.includes("strftime")&&!q.includes("date(p.payment_date")),"Four dead reads suppressed");
+};
 for(const [id,customers,total,cash,digital,other,devices,payroll] of [[100,[1,3],400,100,300,0,1,1000],[101,[1,3,4],800,100,300,400,2,1000],[200,[2],200,0,200,0,1,2000],[900,[],0,0,0,0,0,0]]){
-  principal=actor(id);const data=await call();
+  principal=actor(id);const start=executedSql.length,data=await call();assertRetiredOperations(data,start);
   assert.equal(data.billingHistory.reduce((v,row)=>v+row.collected,0),total,'Invoice collections must respect assigned branches');
   assert.equal(data.billingHistory.reduce((v,row)=>v+row.due,0),customers.length*1000-total,'Invoice balances exclude pending receipts');
   assert.equal(data.zoneSummary.reduce((v,row)=>v+row.collected,0),total,'Zone collection scope');
@@ -332,7 +337,7 @@ for(const [id,customers,total,cash,digital,other,devices,payroll] of [[100,[1,3]
   assert.deepEqual(plain(layout.stats),{openTickets:customers.length,unpaidInvoices:customers.length,pendingShortcutAllowed:true,pendingClientCount:0},'Shared layout only exposes scoped authorized badge totals');
   assert.equal(layout.subscription,null,'Customer invoices must not create a software subscription badge');
 }
-principal=actor(1,['*'],'admin');const admin=await call();
+principal=actor(1,['*'],'admin');const adminStart=executedSql.length,admin=await call();assertRetiredOperations(admin,adminStart);
 const softwarePlan={enabled:true,portalUrl:'https://provider.example/login',dueDate:'2026-12-14'};
 sqlite.prepare('INSERT INTO settings(key,value) VALUES(?,?)').run(context.subscriptionKey,JSON.stringify(softwarePlan));
 assert.equal((await layoutCall()).subscription,null,'A local admin cannot see the platform subscription');
@@ -381,6 +386,7 @@ assert.equal(admin.operations[3].total,1,'Admin retains existing inventory summa
 // Hiding their loader result is not sufficient authorization for these reads.
 principal=actor(100,['dashboard.view']);const scopedSqlStart=executedSql.length;const limited=await call();
 assert.equal(executedSql.length-scopedSqlStart,0, 'Dashboard-only sessions must not read any module data before hiding cards');
+assert.equal(limited.operations.length,14);for(const i of [0,1,2,5])assert.deepEqual(plain(limited.operations[i]),{total:0},'Preserve denied sentinel');
 const hiddenBillingReads=executedSql.slice(scopedSqlStart).filter(sql=>
   sql.includes('SELECT c.id,c.name,c.phone,COALESCE(SUM(i.amount),0) AS bill') ||
   sql.includes('SELECT COUNT(DISTINCT i.customer_id) AS total FROM invoices i JOIN customers c'));

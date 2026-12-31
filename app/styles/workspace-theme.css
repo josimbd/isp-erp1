@@ -770,12 +770,37 @@
 }
 }
 
-/* Dashboard KPI palette follows the logo-derived Appearance tokens (custom
-   published colors remain authoritative). Explicit per-card color wins. */
+/* Dashboard-only data palette. The global customized-workspace aliases can
+   both be blue; derive independent logo anchors unless colors themselves were
+   edited. Lifecycle/payment colors are semantic even inside a tenant theme. */
 @layer workspace {
 @media screen {
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview {
+   --jos-cyan:var(--dashboard-custom-cyan,var(--jos-logo-cyan));
+   --jos-plum:var(--dashboard-custom-plum,var(--jos-logo-plum));
+   --dash-tone-brand:var(--jos-cyan);--dash-tone-secondary:var(--jos-plum);
+   --dash-tone-positive:color-mix(in srgb,var(--brand-positive-ink) 86%,var(--brand-positive-bg));
+   --dash-tone-negative:color-mix(in srgb,var(--brand-negative-ink) 86%,var(--brand-negative-bg));
+   --dash-tone-attention:color-mix(in srgb,var(--brand-warning-ink) 82%,var(--brand-warning-bg));
+   --dash-tone-neutral:color-mix(in srgb,var(--jos-muted) 72%,var(--jos-ink));
+   --dash-tone-unknown:var(--jos-muted);
+   --dash-tone-left:var(--jos-logo-plum);--dash-tone-free:var(--jos-logo-cyan);--dash-tone-discount:var(--dash-tone-left);
+   /* Non-status distributions have distinct, stable series colors too. */
+   --snapshot-1:var(--dash-tone-free);--snapshot-2:var(--dash-tone-left);--snapshot-3:var(--dash-tone-positive);
+   --snapshot-4:var(--dash-tone-attention);--snapshot-5:var(--dash-tone-negative);--snapshot-6:var(--dash-tone-neutral);--snapshot-7:var(--dash-tone-unknown);
+   --snapshot-8:color-mix(in srgb,var(--dash-tone-left) 70%,var(--dash-tone-free));
+   --snapshot-9:color-mix(in srgb,var(--dash-tone-positive) 55%,var(--dash-tone-free));
+   --snapshot-10:color-mix(in srgb,var(--dash-tone-negative) 55%,var(--dash-tone-attention));
+   --snapshot-11:color-mix(in srgb,var(--dash-tone-neutral) 50%,var(--dash-tone-left));
+ }
+ .j-shell[data-theme=dark] .jbd-dashboard.jbd-overview {
+   --dash-tone-positive:color-mix(in srgb,var(--brand-positive-ink) 48%,var(--brand-positive-bg));
+   --dash-tone-negative:color-mix(in srgb,var(--brand-negative-ink) 48%,var(--brand-negative-bg));
+   --dash-tone-attention:color-mix(in srgb,var(--brand-warning-ink) 45%,var(--brand-warning-bg));
+   --dash-tone-left:var(--jos-brand-plum-light);--dash-tone-free:var(--jos-brand-blue-light);
+ }
  .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-summary-grid>.jbd-finance:not([data-card-color]) {
-   --dash-card-accent:var(--jos-plum);
+   --dash-card-accent:var(--dash-tone-brand);
    --metric-surface:var(--jos-paper);
    --metric-ink:color-mix(in srgb,var(--dash-card-accent) 76%,black);
    --metric-tint:18%;
@@ -784,14 +809,21 @@
    border-top:3px solid var(--dash-card-accent)!important;
    color:var(--jos-ink)!important;
  }
- .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-summary-grid>.jbd-finance:not([data-card-color]):is([data-metric-tone=positive],[data-metric-tone=neutral]) {
-   --dash-card-accent:var(--jos-cyan);
- }
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-summary-grid>.jbd-finance:not([data-card-color])[data-metric-tone=secondary] {--dash-card-accent:var(--dash-tone-secondary)}
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-summary-grid>.jbd-finance:not([data-card-color])[data-metric-tone=positive] {--dash-card-accent:var(--dash-tone-positive)}
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-summary-grid>.jbd-finance:not([data-card-color])[data-metric-tone=negative] {--dash-card-accent:var(--dash-tone-negative)}
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-summary-grid>.jbd-finance:not([data-card-color])[data-metric-tone=attention] {--dash-card-accent:var(--dash-tone-attention)}
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-summary-grid>.jbd-finance:not([data-card-color])[data-metric-tone=neutral] {--dash-card-accent:var(--dash-tone-neutral)}
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-summary-grid>.jbd-finance:not([data-card-color])[data-metric-tone=unknown] {--dash-card-accent:var(--dash-tone-unknown)}
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-summary-grid>.jbd-finance:not([data-card-color])[data-metric-tone=left] {--dash-card-accent:var(--dash-tone-left)}
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-summary-grid>.jbd-finance:not([data-card-color])[data-metric-tone=free] {--dash-card-accent:var(--dash-tone-free)}
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-summary-grid>.jbd-finance:not([data-card-color])[data-metric-tone=discount] {--dash-card-accent:var(--dash-tone-discount)}
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-summary-grid>.jbd-finance:not([data-card-color])[data-metric-unavailable] {--dash-card-accent:var(--dash-tone-unknown)}
  .j-shell[data-theme=dark] .jbd-dashboard.jbd-overview .jbd-summary-grid>.jbd-finance:not([data-card-color]) {
    --metric-ink:color-mix(in srgb,var(--dash-card-accent) 55%,white);
    --metric-tint:25%;
  }
- .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-summary-grid>.jbd-finance[data-brand-hero=true]:not([data-card-color]) {
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-summary-grid>.jbd-finance[data-brand-hero=true]:is([data-metric-tone=brand],[data-metric-tone=secondary]):not([data-card-color],[data-metric-unavailable]) {
    background:linear-gradient(115deg,color-mix(in srgb,var(--jos-plum) 25%,var(--metric-surface)),color-mix(in srgb,var(--jos-cyan) 20%,var(--metric-surface)))!important;
  }
  .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-summary-grid>.jbd-finance:not([data-card-color]) .jbd-fin-icon {
@@ -802,7 +834,7 @@
    color:var(--jos-ink)!important;
  }
  .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-summary-grid>.jbd-finance:not([data-card-color]) .jbd-fin-note {
-   color:var(--jos-muted)!important;
+   color:color-mix(in srgb,var(--jos-muted) 70%,var(--jos-ink))!important;
  }
  /* First 12 visible summary cards comprise the first three logical
     desktop rows; the next eight are upright. Respect filtered/ordered
@@ -854,8 +886,6 @@
  .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-snapshot-panel .jbd-panel-head {align-items:center;justify-content:space-between;gap:8px}
  .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-snapshot-panel .jbd-panel-head h2 {border:0;padding:0;margin:0;display:flex;align-items:center;gap:6px}
  .j-shell[data-theme] .jbd-dashboard .jbd-snapshot-body {
-   --snapshot-1:var(--jos-cyan);--snapshot-2:var(--jos-plum);
-   --snapshot-3:color-mix(in srgb,var(--jos-plum) 55%,var(--jos-muted));
    display:grid;grid-template-columns:minmax(88px,116px) minmax(0,1fr);gap:12px;align-items:center;min-width:0;
  }
  .j-shell[data-theme] .jbd-dashboard .jbd-snapshot-ring {
@@ -909,15 +939,15 @@
    color:var(--jos-ink);font-weight:700;line-height:1.35;padding:1px 2px 3px;
  }
  .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-summary-grid>.jbd-finance:not([data-card-color]) {
-   --metric-tint:10%;
+   --metric-tint:17%;
    background:linear-gradient(140deg,color-mix(in srgb,var(--dash-card-accent) var(--metric-tint),var(--metric-surface)),var(--metric-surface) 92%)!important;
    border:1px solid color-mix(in srgb,var(--dash-card-accent) 15%,var(--jos-line))!important;
    border-inline-start:4px solid var(--dash-card-accent)!important;border-radius:14px!important;
    box-shadow:0 2px 8px color-mix(in srgb,var(--jos-ink) 6%,transparent)!important;
  }
- .j-shell[data-theme=dark] .jbd-dashboard.jbd-overview .jbd-summary-grid>.jbd-finance:not([data-card-color]) {--metric-tint:16%}
- .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-summary-grid>.jbd-finance[data-brand-hero=true]:not([data-card-color]) {
-   background:linear-gradient(115deg,color-mix(in srgb,var(--jos-plum) 12%,var(--metric-surface)),color-mix(in srgb,var(--jos-cyan) 9%,var(--metric-surface)))!important;
+ .j-shell[data-theme=dark] .jbd-dashboard.jbd-overview .jbd-summary-grid>.jbd-finance:not([data-card-color]) {--metric-tint:22%}
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-summary-grid>.jbd-finance[data-brand-hero=true]:is([data-metric-tone=brand],[data-metric-tone=secondary]):not([data-card-color],[data-metric-unavailable]) {
+   background:linear-gradient(115deg,color-mix(in srgb,var(--jos-plum) 17%,var(--metric-surface)),color-mix(in srgb,var(--jos-cyan) 15%,var(--metric-surface)))!important;
  }
  .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-summary-grid>.jbd-finance {
    padding-inline-end:12px;padding-block-end:25px!important;min-width:0;
@@ -1070,16 +1100,18 @@
    display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:0 0 10px;min-width:0;
  }
  .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-live-status-card {
-   --live-hue:var(--jos-cyan);--live-ink:color-mix(in srgb,var(--live-hue) 76%,black);
+   --live-hue:var(--dash-tone-positive);--live-ink:color-mix(in srgb,var(--live-hue) 76%,black);
    position:relative;display:grid;grid-template-columns:28px minmax(0,1fr) auto;gap:3px 7px;align-items:center;
-   padding:8px 9px;min-width:0;background:color-mix(in srgb,var(--live-hue) 7%,var(--jos-paper));
-   border:1px solid color-mix(in srgb,var(--live-hue) 22%,var(--jos-line));border-inline-start:3px solid var(--live-hue);
+   padding:8px 9px;min-width:0;background:color-mix(in srgb,var(--live-hue) 7%,var(--jos-paper))!important;
+   border:1px solid color-mix(in srgb,var(--live-hue) 22%,var(--jos-line));border-inline-start:3px solid var(--live-hue)!important;
    border-radius:11px;color:var(--jos-ink);
  }
  .j-shell[data-theme=dark] .jbd-dashboard.jbd-overview .jbd-live-status-card {--live-ink:color-mix(in srgb,var(--live-hue) 55%,white)}
- .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-live-status-card[data-live-status=offline] {--live-hue:var(--jos-plum)}
- .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-live-status-card[data-live-status=disabled] {--live-hue:var(--jos-plum)}
- .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-live-status-card[data-live-status=missing] {--live-hue:var(--jos-muted)}
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-live-status-card[data-live-status=offline] {--live-hue:var(--dash-tone-negative)}
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-live-status-card[data-live-status=disabled] {--live-hue:var(--dash-tone-negative)}
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-live-status-card[data-live-status=missing] {--live-hue:var(--dash-tone-unknown)}
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-live-status-card[data-live-available=false]:is([data-live-status=online],[data-live-status=offline]) {--live-hue:var(--dash-tone-unknown)}
+ .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-live-status-card[data-live-available=false] .jbd-live-status-value {color:var(--jos-muted)}
  .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-live-status-icon {
    display:grid;place-items:center;width:28px;height:28px;flex:none;border-radius:7px;
    background:color-mix(in srgb,var(--live-hue) 14%,var(--jos-paper));color:var(--live-ink);
@@ -1107,16 +1139,6 @@
    and truthful active/free package share with a separate unverified count. */
 @layer workspace {
 @media screen {
- .j-shell[data-theme] .jbd-dashboard .jbd-snapshot-body {
-   --snapshot-4:color-mix(in srgb,var(--jos-cyan) 72%,var(--jos-ink));
-   --snapshot-5:color-mix(in srgb,var(--jos-plum) 56%,var(--jos-paper));
-   --snapshot-6:color-mix(in srgb,var(--jos-cyan) 50%,var(--jos-muted));
-   --snapshot-7:var(--jos-muted);
-   --snapshot-8:color-mix(in srgb,var(--jos-plum) 72%,var(--jos-ink));
-   --snapshot-9:color-mix(in srgb,var(--jos-cyan) 52%,var(--jos-paper));
-   --snapshot-10:color-mix(in srgb,var(--jos-plum) 40%,var(--jos-cyan));
-   --snapshot-11:color-mix(in srgb,var(--jos-muted) 50%,var(--jos-plum));
- }
  .j-shell[data-theme] .jbd-dashboard .jbd-recorded-receipts {display:grid;gap:8px;min-width:0}
  .j-shell[data-theme] .jbd-dashboard .jbd-recorded-receipts>small {font-size:12px}
  .j-shell[data-theme] .jbd-dashboard .jbd-verified-subset {display:grid;gap:3px;border-radius:8px;padding:8px;background:var(--jos-paper);color:var(--jos-ink);font-size:11px}
@@ -1176,6 +1198,16 @@
  .j-shell[data-theme] .jbd-dashboard .jbd-snapshot-ring>span {display:flex;flex-direction:column;justify-content:center;align-items:center;gap:2px}
  .jbd-snapshot-ring>span small {font-size:11px;color:var(--jos-muted);line-height:1.2}
  .jbd-billing-bars progress {grid-column:2/-1;width:100%;height:4px;border-radius:999px}
+ /* Native progress appearance is disabled by the reference UI. Paint the
+    actual engine-specific fill, not just the unused accent-color property. */
+ .jbd-billing-bars [data-snapshot-tone=positive] {--billing-snapshot-fill:var(--dash-tone-positive)}
+ .jbd-billing-bars [data-snapshot-tone=negative] {--billing-snapshot-fill:var(--dash-tone-negative)}
+ .jbd-billing-bars [data-snapshot-tone=discount] {--billing-snapshot-fill:var(--dash-tone-discount)}
+ .j-shell[data-theme] .jbd-dashboard .jbd-billing-bars progress::-webkit-progress-value {background:var(--billing-snapshot-fill)!important}
+ .j-shell[data-theme] .jbd-dashboard .jbd-billing-bars progress::-moz-progress-bar {background:var(--billing-snapshot-fill)!important}
+ .j-shell[data-theme] .jbd-dashboard .jbd-billing-bars progress::-webkit-progress-bar {background:var(--jos-line)!important}
+ .j-shell[data-theme] .jbd-dashboard .jbd-billing-bars progress {background:var(--jos-line)!important}
+
  .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-top-composition .jbd-snapshot-panel {justify-content:flex-start;align-content:start;gap:8px}
  .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-top-composition .jbd-snapshot-panel .jbd-panel-head {flex-direction:row;align-items:center;justify-content:space-between;gap:5px}
  .j-shell[data-theme] .jbd-dashboard.jbd-overview .jbd-top-composition .jbd-snapshot-panel .jbd-snapshot-body {gap:7px;align-content:start}

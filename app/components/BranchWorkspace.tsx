@@ -1,5 +1,5 @@
 import {hardwareRights} from "../lib/hardware-permissions";
-import {HardwareMatrix,HardwarePermissionForm} from "./HardwarePermissionForm";
+import {HardwareMatrix} from "./HardwarePermissionForm";
 import {popModes,type PopMode} from "../lib/pop-mode";
 import { UnifiedSearchBar } from "./UnifiedSearchBar";
 import { useEffect, useRef, useState, type ReactNode } from "react";
@@ -61,7 +61,7 @@ const titles: Record<Intent, string> = {
   branch: "Add branch",
   "pop-create": "Add POP",
   "pop-update-details": "Edit POP",
-  "branch-status": "Change branch status",
+  "branch-status": "Edit Branch",
   "pop-assign": "Assign POP",
   "staff-scope": "Assign staff access",
   "scope-remove": "Remove assignment",
@@ -336,7 +336,7 @@ function BranchEditor({
               </Field>
             )}
           </div>
-          {headOffice&&["branch","branch-status","pop-assign","pop-create"].includes(intent)&&<HardwareMatrix grants={grants}/>}
+          {headOffice&&["branch","branch-status","pop-update-details","pop-create"].includes(intent)&&<HardwareMatrix grants={grants} creating={intent==="branch"||intent==="pop-create"}/>}
         </fieldset>
         {submitted.current && data?.error && (
           <p role="alert">{t(data.error)}</p>
@@ -493,7 +493,6 @@ export function BranchWorkspace(data: WorkspaceData) {
   return (
     <main className="bp-workspace" data-directory={tab} data-erp-style="branch-workspace">
       <style>{workspaceStyles}</style>
-      {headOffice&&<HardwarePermissionForm policies={data.policies} scopes={[...data.branches.map(b=>({id:"branch:"+b.id,name:"Branch · "+b.name})),...data.pops.map(p=>({id:"pop:"+p.id,name:"POP · "+p.name}))]}/> }
       <header className="bp-mast" data-erp-style="branch-page-header">
         <div>
           <p>
@@ -790,8 +789,9 @@ export function BranchWorkspace(data: WorkspaceData) {
       </section>}
       {editor && (
         <BranchEditor
+          key={editor.intent+":"+(editor.record?.id??"new")}
           editor={editor}
-          grants={editor.record?JSON.parse(data.policies.find(p=>p.scope===(editor.intent==="pop-assign"?"pop:":"branch:")+editor.record?.id)?.grants_json??JSON.stringify(Object.keys(hardwareRights))):[]}
+          grants={editor.record?JSON.parse(data.policies.find(p=>p.scope===(editor.intent==="pop-update-details"?"pop:":"branch:")+editor.record?.id)?.grants_json??JSON.stringify(Object.keys(hardwareRights))):[]}
           branches={branches.filter(writable)}
           pops={pops}
           staff={staff}

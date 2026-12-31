@@ -240,14 +240,16 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
       COUNT(*) AS total
       FROM network_devices d WHERE ${networkScope}`).bind(...scopeArgs).first().catch(()=>null)):Promise.resolve(null),
     Promise.all([
-      readPop?db.prepare(`SELECT COUNT(*) AS total FROM olt_pon_ports port JOIN network_devices d ON d.id=port.device_id WHERE ${networkScope}`).bind(...scopeArgs).first().catch(()=>null):Promise.resolve(null),
-      readPop?db.prepare(`SELECT COUNT(*) AS total FROM pon_port_customers link JOIN customers c ON c.id=link.customer_id WHERE c.archived_at IS NULL AND ${customerScope}`).bind(...scopeArgs).first().catch(()=>null):Promise.resolve(null),
-      readPop?db.prepare(`SELECT COUNT(*) AS total FROM splitters splitter JOIN olt_pon_ports port ON port.id=splitter.pon_port_id JOIN network_devices d ON d.id=port.device_id WHERE ${networkScope}`).bind(...scopeArgs).first().catch(()=>null):Promise.resolve(null),
+      // Legacy operation slots stay positional; no current Dashboard renderer
+      // consumes PON/link/splitter totals or lifetime receipt sums.
+      Promise.resolve(null),
+      Promise.resolve(null),
+      Promise.resolve(null),
       // Legacy inventory_items has no verified Branch/POP owner. Do not expose
       // its company-wide quantity to scoped readers until ownership is available.
       readInventory&&scopeAdmin?db.prepare("SELECT COUNT(*) AS total FROM inventory_items WHERE quantity <= min_quantity").first().catch(()=>null):Promise.resolve(null),
       readPayroll?db.prepare(`SELECT COALESCE(SUM(pay.net_salary),0) AS total FROM payroll pay JOIN staff s ON s.id=pay.staff_id WHERE pay.status='pending' AND ${staffScope}`).bind(...scopeArgs).first().catch(()=>null):Promise.resolve(null),
-      readBilling?db.prepare(`SELECT COALESCE(SUM(p.amount+COALESCE(p.advance_amount,0)),0) AS total FROM payments p LEFT JOIN customers c ON c.id=p.customer_id WHERE lower(p.payment_status)='completed' AND ${realReceipt} AND ${billingScope}`).bind(...billingScopeArgs).first().catch(()=>null):Promise.resolve(null),
+      Promise.resolve(null),
       readBilling?db.prepare(`SELECT COUNT(DISTINCT p.customer_id) AS total FROM payments p LEFT JOIN customers c ON c.id=p.customer_id WHERE strftime('%Y-%m',p.payment_date,'+6 hours')=strftime('%Y-%m','now','+6 hours') AND lower(p.payment_status)='completed' AND ${realReceipt} AND ${billingScope}`).bind(...billingScopeArgs).first().catch(()=>null):Promise.resolve(null),
       readBilling?db.prepare(`SELECT COUNT(*) AS total FROM customers c WHERE lower(trim(coalesce(c.billing_status,'')))='active' AND ${directoryRows} AND c.expire_date IS NOT NULL AND c.archived_at IS NULL AND date(c.expire_date)<date('now','+6 hours') AND ${billingScope}`).bind(...billingScopeArgs).first().catch(()=>null):Promise.resolve(null),
       readBilling?db.prepare(`SELECT COALESCE(SUM(c.monthly_bill),0) AS total FROM customers c WHERE c.status='active' AND c.archived_at IS NULL AND ${billingScope}`).bind(...billingScopeArgs).first().catch(()=>null):Promise.resolve(null),
@@ -584,7 +586,9 @@ const dashboardBn: Record<string,string> = {
 };
 // Render only a verified, exhaustive projection. Unavailable data never appears
 // as a fabricated zero or a complete doughnut. Labels remain accessible without color.
-function DashboardSnapshot({parts,total,format,unavailable,empty,showTotal=true,renderLegend,center}:{parts:{key?:string;label:string;value:number|null|undefined}[];total:number|null|undefined;format:(n:number)=>string;unavailable:string;empty:string;showTotal?:boolean;renderLegend?:React.ReactNode;center?:React.ReactNode}) {
+type DashboardTone="brand"|"secondary"|"positive"|"negative"|"attention"|"neutral"|"unknown"|"left"|"free"|"discount";
+const snapshotColor=(part:{tone?:DashboardTone},index:number)=>part.tone?`var(--dash-tone-${part.tone})`:`var(--snapshot-${index+1})`;
+function DashboardSnapshot({parts,total,format,unavailable,empty,showTotal=true,renderLegend,center}:{parts:readonly {key?:string;label:string;value:number|null|undefined;tone?:DashboardTone}[];total:number|null|undefined;format:(n:number)=>string;unavailable:string;empty:string;showTotal?:boolean;renderLegend?:React.ReactNode;center?:React.ReactNode}) {
   const valid=typeof total==="number"&&Number.isFinite(total)&&total>=0&&parts.every(p=>typeof p.value==="number"&&Number.isFinite(p.value)&&p.value>=0)&&
     Math.abs(parts.reduce((sum,p)=>sum+Number(p.value),0)-total)<0.000001;
   if(!valid)return <p className="jbd-snapshot-unavailable" role="status">{unavailable}</p>;
@@ -592,32 +596,33 @@ function DashboardSnapshot({parts,total,format,unavailable,empty,showTotal=true,
   let start=0;
   const stops=parts.map((p,i)=>{
     const from=start;start+=amount>0?100*Number(p.value)/amount:0;
-    return `var(--snapshot-${i+1}) ${from}% ${Math.min(100,start)}%`;
+    return `${snapshotColor(p,i)} ${from}% ${Math.min(100,start)}%`;
   });
   return <div className={"jbd-snapshot-body"+(!showTotal?" jbd-snapshot-breakdown":"")}>
     <div className="jbd-snapshot-ring" style={{background:amount>0?`conic-gradient(${stops.join(",")})`:undefined}} aria-hidden="true"><span>{center??(showTotal&&<strong>{format(amount)}</strong>)}</span></div>
-    {renderLegend??<ul className="jbd-snapshot-legend">{parts.map((p,i)=><li key={p.key??p.label} style={!showTotal?{"--snapshot-share":(amount>0?100*Number(p.value)/amount:0)+"%","--snapshot-channel":`var(--snapshot-${i+1})`} as React.CSSProperties:undefined}><i style={{background:`var(--snapshot-${i+1})`}} aria-hidden="true"/><span>{p.label}</span><b>{format(Number(p.value))}</b></li>)}</ul>}
+    {renderLegend??<ul className="jbd-snapshot-legend">{parts.map((p,i)=><li key={p.key??p.label} data-snapshot-tone={p.tone} style={!showTotal?{"--snapshot-share":(amount>0?100*Number(p.value)/amount:0)+"%","--snapshot-channel":snapshotColor(p,i)} as React.CSSProperties:undefined}><i style={{background:snapshotColor(p,i)}} aria-hidden="true"/><span>{p.label}</span><b>{format(Number(p.value))}</b></li>)}</ul>}
     {amount===0&&<small role="status">{empty}</small>}
   </div>;
 }
 const lifecycleLabels={pending:"Pending",active:"Active",blocked:"Blocked",inactive:"Inactive",left:"Left",free:"Free",unknown:"Unknown"} as const;
+const lifecycleTones:Record<keyof typeof lifecycleLabels,DashboardTone>={pending:"attention",active:"positive",blocked:"negative",inactive:"neutral",left:"left",free:"free",unknown:"unknown"};
 function DetailedStatusSnapshot({data,tr,countLabel}:{data:import("../lib/dashboard-snapshots.server").CustomerStatusSnapshot;tr:(s:string)=>string;countLabel:(n:number)=>string}){
-  const parts=data.categories.map(row=>({key:row.key,label:tr(lifecycleLabels[row.key]),value:row.count}));
+  const parts=data.categories.map(row=>({key:row.key,label:tr(lifecycleLabels[row.key]),value:row.count,tone:lifecycleTones[row.key]}));
   return <>
     <DashboardSnapshot parts={parts} total={data.total} format={countLabel} unavailable={tr("Unavailable")} empty={tr("No data")} center={<><strong>{countLabel(data.total)}</strong><small>{tr("Customers")}</small></>}
-      renderLegend={<ul className="jbd-snapshot-legend">{data.categories.map((row,index)=><li key={row.key}><i aria-hidden="true" style={{background:`var(--snapshot-${index+1})`}}/><span>{tr(lifecycleLabels[row.key])}</span><b>{countLabel(row.count)} {row.percent===null?"":` · ${row.percent}%`}</b></li>)}</ul>}/>
+      renderLegend={<ul className="jbd-snapshot-legend">{data.categories.map((row,index)=><li key={row.key} data-snapshot-tone={lifecycleTones[row.key]}><i aria-hidden="true" style={{background:snapshotColor(parts[index],index)}}/><span>{tr(lifecycleLabels[row.key])}</span><b>{countLabel(row.count)} {row.percent===null?"":` · ${row.percent}%`}</b></li>)}</ul>}/>
     <div className="jbd-snapshot-footer jbd-status-overlays"><small>{tr("Expired eligible PPPoE clients")}: <b>{countLabel(data.expiry.expired)}</b> · {tr("Unknown expiry date or eligibility")}: {countLabel(data.expiry.unknownDate+data.expiry.unknownEligibility)}</small>
       <small>{tr("New this month")}: <b>{countLabel(data.newThisMonth.count)}</b> · {tr("Unknown creation date")}: {countLabel(data.newThisMonth.unknownDate)}</small>
       <small>{tr("Expiry and new-client counts overlap lifecycle categories")}</small></div>
   </>;
 }
 function MonetaryBillingSnapshot({data,tr,countLabel}:{data:import("../lib/dashboard-snapshots.server").BillingPeriodSnapshot;tr:(s:string)=>string;countLabel:(n:number)=>string}){
-  const parts=[{key:"collected",label:tr("Invoice-applied collected"),value:data.collectedMinor/100},{key:"due",label:tr("Due"),value:data.dueMinor/100},{key:"discount",label:tr("Discount"),value:data.discountMinor/100}];
+  const parts=[{key:"collected",label:tr("Invoice-applied collected"),value:data.collectedMinor/100,tone:"positive"},{key:"due",label:tr("Due"),value:data.dueMinor/100,tone:"negative"},{key:"discount",label:tr("Discount"),value:data.discountMinor/100,tone:"discount"}] as const;
   const matches=data.collectedPercent!==null&&data.collectedMinor+data.dueMinor+data.discountMinor===data.billedMinor;
   return <>
     {matches?<DashboardSnapshot parts={parts} total={data.billedMinor/100} format={money} unavailable={tr("Unavailable")} empty={tr("No data")} center={<><strong>{data.collectedPercent}%</strong><small>{tr("Collected")}</small></>}
-      renderLegend={<div className="jbd-snapshot-amount-list"><strong>{tr("Bill amount")} {money(data.billedMinor/100)}</strong><ul className="jbd-snapshot-legend jbd-billing-bars">{parts.map((part,i)=><li key={part.key}><i style={{background:`var(--snapshot-${i+1})`}} aria-hidden="true"/><span>{part.label}</span><b>{money(part.value)}</b><progress aria-label={part.label} value={part.value} max={data.billedMinor/100} style={{accentColor:`var(--snapshot-${i+1})`}}/></li>)}</ul></div>}/> :
-      <div className="jbd-snapshot-amount-list"><strong>{tr("Bill amount")} {money(data.billedMinor/100)}</strong><ul className="jbd-snapshot-legend">{parts.map((part,i)=><li key={part.key}><i style={{background:`var(--snapshot-${i+1})`}} aria-hidden="true"/><span>{part.label}</span><b>{money(part.value)}</b></li>)}</ul></div>}
+      renderLegend={<div className="jbd-snapshot-amount-list"><strong>{tr("Bill amount")} {money(data.billedMinor/100)}</strong><ul className="jbd-snapshot-legend jbd-billing-bars">{parts.map((part,i)=><li key={part.key} data-snapshot-tone={part.tone}><i style={{background:snapshotColor(part,i)}} aria-hidden="true"/><span>{part.label}</span><b>{money(part.value)}</b><progress aria-label={part.label} value={part.value} max={data.billedMinor/100} style={{accentColor:snapshotColor(part,i)}}/></li>)}</ul></div>}/> :
+      <div className="jbd-snapshot-amount-list"><strong>{tr("Bill amount")} {money(data.billedMinor/100)}</strong><ul className="jbd-snapshot-legend">{parts.map((part,i)=><li key={part.key} data-snapshot-tone={part.tone}><i style={{background:snapshotColor(part,i)}} aria-hidden="true"/><span>{part.label}</span><b>{money(part.value)}</b></li>)}</ul></div>}
     <div className="jbd-snapshot-footer jbd-status-overlays"><small>{tr("Invoices issued cohort")}: {countLabel(data.invoiceCount)} · {tr("Due clients in cohort")}: <b>{countLabel(data.dueClients)}</b></small><small>{tr("Collected percentage")}: <b>{matches?`${data.collectedPercent}%`:tr("Unavailable")}</b></small>
       {!matches&&<small role="status">{tr("Amounts do not form a verified nonzero reconciled total")}</small>}
       <small>{tr("Excludes advance and sandbox; discount separate. Current issued month, not selected receipt dates.")}</small>
@@ -1038,12 +1043,12 @@ export default function DashboardPage() {
   const presenceValue=(n:number)=>presenceObserved?countLabel(n):tr(presence.available?"Unknown":"Unavailable");
   const presenceNote=presenceObserved?tr("Verified PPPoE in last 5 minutes")+(presence.unknown>0?" · "+tr("Unknown / stale excluded")+" "+countLabel(presence.unknown):""):tr("No recent verified presence");
   const liveStatusCards=[
-    ...(showLiveOnline?[{label:"Online Now",icon:"Online Clients",tone:"online",value:presenceValue(presence.online),note:presenceNote}]:[]),
-    ...(showLiveOffline?[{label:"Offline Now",icon:"Offline Clients",tone:"offline",value:presenceValue(presence.offline),note:presenceNote}]:[]),
+    ...(showLiveOnline?[{label:"Online Now",icon:"Online Clients",tone:"online",value:presenceValue(presence.online),available:presenceObserved,note:presenceNote}]:[]),
+    ...(showLiveOffline?[{label:"Offline Now",icon:"Offline Clients",tone:"offline",value:presenceValue(presence.offline),available:presenceObserved,note:presenceNote}]:[]),
     // The dashboard currently has no verified exhaustive scoped router-secret
     // projection. Per-router samples and synced desired-state POP controls do
     // not prove these aggregate counts. Keep the cards truthful, with no poll.
-    ...(showLiveSecrets?[{label:"Secret Disabled",icon:"Secret Disabled",tone:"disabled",value:tr("Unavailable"),note:tr("Scoped secret inventory not verified")},{label:"Secret Missing",icon:"Secret Missing",tone:"missing",value:tr("Unavailable"),note:tr("Complete scoped secret match not verified")}]:[])
+    ...(showLiveSecrets?[{label:"Secret Disabled",icon:"Secret Disabled",tone:"disabled",value:tr("Unavailable"),available:false,note:tr("Scoped secret inventory not verified")},{label:"Secret Missing",icon:"Secret Missing",tone:"missing",value:tr("Unavailable"),available:false,note:tr("Complete scoped secret match not verified")}]:[])
   ];
   const configuredProtocols=dashboardData.canOpenClients&&widgetVisible("clients")&&(reportingPermissions.has("*")||reportingPermissions.has("customers.view"))?dashboardData.protocolReporting?.configured:null;
   const exactInventoryStatus=showLiveSecrets&&configuredProtocols&&(reportingPermissions.has("*")||reportingPermissions.has("network.mikrotik.view"))?dashboardData.protocolReporting?.allProtocolMatch:null;
@@ -1066,11 +1071,13 @@ export default function DashboardPage() {
   const metricDestination=(label:string,to:string)=>label==="Overdue Clients"?
     (showTopUnpaidClients&&widgetVisible("top-unpaid-clients")?"/?outstanding_page=1#outstanding":""):
     label==="Expiring Clients"?(dashboardData.canOpenExpiryList&&!dashboardAccess?.hiddenMenuPaths?.includes("/customers")?expiryUrl:""):to;
-  const metricTone=(label:string)=>(
-    ["Running Clients","Online Clients","Online Devices","New Client","Renewed Clients","Paid Clients","Enabled POP Clients","Collected Bill","Income","Credited Amount","Cash On Hand"].includes(label)?"positive":
-    ["Blocked Clients","Deactivated Clients","Disabled POP Clients","Offline Clients"].includes(label)?"negative":
-    ["Overdue Clients","Expiring Clients","Unpaid Clients","Partially Paid","Bill Date Expire","Unpaid Extension","Total Due","Purchase Payable Due","Bandwidth Provider Due"].includes(label)?"attention":
-    ["Inactive Clients","Left Clients","Unknown / Stale Clients"].includes(label)?"neutral":"brand");
+  const metricTone=(label:string):DashboardTone=>(
+    ["Running Clients","Online Clients","Online Devices","New Client","Renewed Clients","Paid Clients","Enabled POP Clients","Collected Bill","Income","Credited Amount","Cash On Hand","Paid Salary","Purchase Paid Amount"].includes(label)?"positive":
+    ["Blocked Clients","Deactivated Clients","Disabled POP Clients","Offline Clients","Overdue Clients","Unpaid Clients","Total Due","Purchase Payable Due","Bandwidth Provider Due","Expense"].includes(label)?"negative":
+    ["Pending Clients","Expiring Clients","Partially Paid","Bill Date Expire","Unpaid Extension"].includes(label)?"attention":
+    label==="Left Clients"?"left":label==="Free Clients"?"free":label==="Discount"?"discount":
+    label==="Inactive Clients"?"neutral":label==="Unknown / Stale Clients"?"unknown":
+    ["Monthly Bill","Waiver Clients","Product Sales Invoice","POP Bill","Bandwidth Provider Bill"].includes(label)?"secondary":"brand");
   // Default reference order only. Existing published team/Studio/UI order
   // remains authoritative; local visibility and each existing route gate still
   // use the exact original card IDs. Do not promote unavailable finance values.
@@ -1098,8 +1105,9 @@ export default function DashboardPage() {
     .sort((a,b)=>Number(b[0]==="Bill Date Expire")-Number(a[0]==="Bill Date Expire")).slice(0,Math.max(0,12-promotedFinance.length-bottomSummary.length)):[];
   const leadingIds=new Set([...fillers,...bottomSummary].map(([label])=>label));
   const orderedSummary=defaultFinanceFirst?[...fillers,...bottomSummary,...summaryCards.filter(([label])=>!leadingIds.has(label))]:summaryCards;
+  const metricUnavailable=(value:unknown)=>value===unavailableCount||value==="Unavailable"||value==="—";
   const renderClientMetric=([label,value,note,,,to]:typeof summaryCards[number])=>
-    <Link key={String(label)} {...cardLayout.cardProps("extra:"+label,true)} to={String(to)} className="jbd-finance" data-metric-tone={metricTone(String(label))} data-brand-hero={label==="Total Client"||label==="Running Clients"?"true":undefined}>
+    <Link key={String(label)} {...cardLayout.cardProps("extra:"+label,true)} to={String(to)} className="jbd-finance" data-metric-tone={metricTone(String(label))} data-metric-unavailable={metricUnavailable(value)||undefined} data-brand-hero={label==="Total Client"||label==="Running Clients"?"true":undefined}>
             <span className="jbd-fin-icon"><DashboardMetricIcon label={String(label)}/></span>
             <span><span className="jbd-fin-label">{cardTitles.get("extra:"+label)??tr(String(label))}</span>
               <span className="jbd-fin-value">{typeof value==="number"?countLabel(value):value}</span>
@@ -1108,7 +1116,7 @@ export default function DashboardPage() {
             </span>
           </Link>;
   const renderFinanceMetric=([label,value,note,to]:typeof visibleFinanceCards[number])=>
-    <Link key={label} {...cardLayout.cardProps("finance:"+label)} to={label==="Total Due"?outstandingHref:to} className="jbd-finance" data-metric-tone={metricTone(String(label))} data-brand-hero={label==="Monthly Bill"||label==="Collected Bill"?"true":undefined}>
+    <Link key={label} {...cardLayout.cardProps("finance:"+label)} to={label==="Total Due"?outstandingHref:to} className="jbd-finance" data-metric-tone={metricTone(String(label))} data-metric-unavailable={metricUnavailable(value)||undefined} data-brand-hero={label==="Monthly Bill"||label==="Collected Bill"?"true":undefined}>
             <span className="jbd-fin-icon"><DashboardMetricIcon label={label}/></span>
             <span><span className="jbd-fin-label">{cardTitles.get("finance:"+label)??tr(label)}</span>
               <span className="jbd-fin-value">{value==="Unavailable"?tr(value):value}</span>
@@ -1613,7 +1621,7 @@ export default function DashboardPage() {
       </section>}
     </div>
     {liveStatusCards.length>0&&<section className="jbd-live-status-strip" aria-label={tr("Live PPPoE status")}>
-      {liveStatusCards.map(item=><article key={item.label} className="jbd-live-status-card" data-live-status={item.tone}>
+      {liveStatusCards.map(item=><article key={item.label} className="jbd-live-status-card" data-live-status={item.tone} data-live-available={item.available}>
         <span className="jbd-live-status-icon"><DashboardMetricIcon label={item.icon}/></span>
         <span className="jbd-live-status-label">{tr(item.label)}</span>
         <strong className="jbd-live-status-value">{item.value}</strong>
@@ -1626,13 +1634,13 @@ export default function DashboardPage() {
         {showPerformance&&<section className="jbd-panel insight-panel jbd-snapshot-panel" data-dash-card="active-performance">
           <div className="jbd-panel-head"><h2><i className="jbd-section-icon"><DashboardIcon name="clients"/></i>{tr(detailedCustomerSnapshot?"Customer Status":"Company Performance (Active Client)")}</h2><small>{tr("Current client list")}</small></div>
           {detailedCustomerSnapshot?detailedCustomerSnapshot.available?<DetailedStatusSnapshot data={detailedCustomerSnapshot.data} tr={tr} countLabel={countLabel}/>:<p role="status">{tr("Unavailable")}</p>:
-          <><DashboardSnapshot total={directory?.total} parts={[{label:tr("Running Clients"),value:directory?.active},{label:tr("Other client states"),value:directory?.total!=null&&directory?.active!=null?directory.total-directory.active:null}]} format={n=>countLabel(n)} unavailable={tr("Unavailable")} empty={tr("No data")}/>
+          <><DashboardSnapshot total={directory?.total} parts={[{label:tr("Running Clients"),value:directory?.active,tone:"positive"},{label:tr("Other client states"),tone:"neutral",value:directory?.total!=null&&directory?.active!=null?directory.total-directory.active:null}]} format={n=>countLabel(n)} unavailable={tr("Unavailable")} empty={tr("No data")}/>
           <div className="jbd-snapshot-footer"><small>{bn?"সক্রিয় গ্রাহকের হার":"Active share of the client list"}</small><Link className="insight-link" to="/customers?billing_status=active">{activeRate===null?"—":activeRate+"%"} →</Link></div></>}
         </section>}
         {showBillingSnapshot&&<section className="jbd-panel insight-panel jbd-snapshot-panel" data-dash-card="billing-snapshot">
           <div className="jbd-panel-head"><h2><i className="jbd-section-icon"><DashboardIcon name="coins"/></i>{tr(detailedBillingSnapshot?"Billing Snapshot":"Billing Snapshot (Client Counts)")}</h2><small>{dhakaMonth}</small></div>
           {detailedBillingSnapshot?detailedBillingSnapshot.available?<MonetaryBillingSnapshot data={detailedBillingSnapshot.data} tr={tr} countLabel={countLabel}/>:<p role="status">{tr("Unavailable")}</p>:
-          <><DashboardSnapshot total={billingCounts.billingClients} parts={[{label:tr("Paid Clients"),value:billingCounts.paidClients},{label:tr("Partially Paid"),value:billingCounts.partialClients},{label:tr("Unpaid Clients"),value:billingCounts.unpaidClients}]} format={n=>countLabel(n)} unavailable={tr("Unavailable")} empty={tr("No data")}/>
+          <><DashboardSnapshot total={billingCounts.billingClients} parts={[{label:tr("Paid Clients"),value:billingCounts.paidClients,tone:"positive"},{label:tr("Partially Paid"),value:billingCounts.partialClients,tone:"attention"},{label:tr("Unpaid Clients"),value:billingCounts.unpaidClients,tone:"negative"}]} format={n=>countLabel(n)} unavailable={tr("Unavailable")} empty={tr("No data")}/>
           <div className="jbd-snapshot-footer"><small>{tr("Clients with invoices")} · {dhakaMonth}</small></div></>}
         </section>}
       </CardRow>
@@ -1848,7 +1856,7 @@ export default function DashboardPage() {
       </article>)}
     </CardRow>
     </DashboardCardRows>
-    {dashboardData.centralOverview && <Suspense fallback={null}><Await resolve={dashboardData.centralOverview} errorElement={null}>{overview=>overview?<CentralOverview key={dashboardData.staffId} initial={overview} bn={lang==="bn"} presence={showCustomers?presence:undefined} traffic={showNetwork?trafficSamples:undefined} billed={showBilling?(billingHistory==null?null:Number(billingHistory.find((row:BillingMonth)=>row.month===dhakaCalendarDate(new Date()).slice(0,7))?.billed??0)):undefined}/>:null}</Await></Suspense>}
+    {dashboardData.centralOverview && <Suspense fallback={null}><Await resolve={dashboardData.centralOverview} errorElement={null}>{overview=>overview?<CentralOverview key={dashboardData.staffId} initial={overview} bn={lang==="bn"} presence={showCustomers?presence:undefined} coveredPresence={{online:showLiveOnline&&presenceObserved,offline:showLiveOffline&&presenceObserved}} traffic={showNetwork?trafficSamples:undefined} billed={showBilling?(billingHistory==null?null:Number(billingHistory.find((row:BillingMonth)=>row.month===dhakaCalendarDate(new Date()).slice(0,7))?.billed??0)):undefined}/>:null}</Await></Suspense>}
     {personalDashboardPreferences&&<div id="dashboard-card-settings" className="jbd-card-settings" popover="auto" role="dialog" aria-label="Dashboard card settings">
       <div className="jbd-panel-head"><h2>{tr("Dashboard settings")}</h2><button type="button" popoverTarget="dashboard-card-settings" popoverTargetAction="hide" aria-label="Close dashboard card settings">×</button></div>
     <CardChoices cards={[...dashboardChoices,...extraChoices]} layout={cardLayout} tr={tr} tab={settingsTab} onTab={setSettingsTab} canSetOrder={canSetOrder}/>

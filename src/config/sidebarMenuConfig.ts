@@ -57,6 +57,10 @@ export function groupSidebar(items:UiNavItem[], sections:UiNavItem[], destinatio
   let hasPayments=false
   for(const {id} of sidebarMenuConfig)buckets.set(id,{items:[],settings:[]})
   const link=(n:UiNavItem)=>n.routeKey?destinations[n.routeKey]?.path:undefined
+  // General Settings already links to General & Tenant Setup. Suppress only
+  // the generic duplicate shortcut, not its route, policy or a custom label.
+  const hasGeneral=(nodes:UiNavItem[]):boolean=>nodes.some(n=>n.visible&&(link(n)==="/settings"||hasGeneral(n.children)))
+  const generalVisible=hasGeneral(items)||hasGeneral(sections)
   function identify(node:UiNavItem):Group|undefined {
     if(!node.visible)return
     const href=link(node)
@@ -74,6 +78,10 @@ export function groupSidebar(items:UiNavItem[], sections:UiNavItem[], destinatio
     // Payment Gateways settings link; suppress only its redundant staff menu.
     if(href==="/payments"){
       hasPayments=true
+      for(const child of node.children)place(child,section,parent)
+      return
+    }
+    if(href==="/modules/settings"&&generalVisible&&node.label.en==="Settings"&&node.label.bn==="সেটিংস"){
       for(const child of node.children)place(child,section,parent)
       return
     }

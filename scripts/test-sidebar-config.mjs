@@ -22,7 +22,7 @@ const groups=groupSidebar(workspace.sidebar,workspace.sections,destinations)
 assert.deepEqual(groups.map(g=>g.en),["Overview","Client & POP","Billing & Accounts","Network & NOC","Communication & HR","System & ISP Settings"])
 function keys(nodes){return nodes.flatMap(n=>!n.visible?[]:[...(n.routeKey?[n.key+"="+n.routeKey]:[]),...keys(n.children)])}
 const inputKeys=keys([...workspace.sidebar,...workspace.sections]).sort()
-assert.deepEqual(keys(groups.flatMap(g=>g.items)).sort(),inputKeys.filter(k=>!k.endsWith("=payments")&&!k.endsWith("=network-accounting")))
+assert.deepEqual(keys(groups.flatMap(g=>g.items)).sort(),inputKeys.filter(k=>!k.endsWith("=payments")&&!k.endsWith("=network-accounting")&&!k.endsWith("=modules-settings")))
 assert.equal(JSON.stringify(initial),snapshot)
  assert.ok(inputKeys.some(k=>k.endsWith("=payments")),"authorization catalog entry preserved")
 const find=(items,key)=>items.find(n=>n.routeKey===key)||items.flatMap(n=>n.children).length&&find(items.flatMap(n=>n.children),key)
@@ -88,6 +88,18 @@ for(const lang of ["en","bn"]){
  const pendingOffHtml=render(pendingOff,lang,true)
  assert.doesNotMatch(pendingOffHtml,/href="\/customers\/inactive-pending(?:\?[^"]*)?"/)
  assert.ok(pendingOffHtml.includes('href="/customers"'))
+ assert.ok(hrefs.includes("/settings"),"Authorized General Settings stays visible");
+ assert.ok(!hrefs.includes("/modules/settings"),"Generic duplicate Settings shortcut is omitted");
+ const generalOff=structuredClone(initial);find(generalOff,"settings").visible=false;
+ const fallback=render(generalOff,lang,true);
+ assert.ok(fallback.includes('href="/modules/settings"'),"Keep distinct native Settings when General is OFF");
+ assert.doesNotMatch(fallback,/href="\/settings"/);
+ const custom=structuredClone(initial);
+ find(custom,"modules-settings").label={en:"My Security Setup",bn:"আমার নিরাপত্তা সেটআপ"};
+ assert.ok(render(custom,lang,true).includes('href="/modules/settings"'),"Keep the published custom shortcut");
+ const noMaster=structuredClone(initial);find(noMaster,"settings-master").visible=false;
+ assert.ok(render(noMaster,lang,true).includes('href="/settings"'),"General route remains when ISP Settings is OFF");
+ assert.doesNotMatch(render(noMaster,lang,true),/href="\/modules\/settings"/,"No redundant shortcut in the non-Master grouped path");
  assert.ok(hrefs.includes("/payments?tab=gateways"))
  assert.ok(!hrefs.includes("/payments"),"redundant Payments link removed")
  assert.equal((html.match(/data-menu-key="section\.system\.settings"/g)||[]).length,1)
@@ -108,7 +120,7 @@ for(const lang of ["en","bn"]){
  assert.equal(render([],lang,true),"")
 }
 assert.match(readFileSync("app/root.tsx","utf8"),/btrcTrafficAvailable\(\)\).catch\(\(\)=>false\)\)hiddenEnterpriseRoutes.add\("\/reports\/btrc-traffic-graph"\)/)
-console.log("PASS six groups, BN/EN, "+inputKeys.length+" original key/route pairs (Payments/legacy accounting omitted only from staff display), contextual workspaces, ancestor OFF and restricted controls")
+console.log("PASS six groups, BN/EN, "+inputKeys.length+" original key/route pairs (Payments/legacy accounting and generic Settings omitted only from staff display), contextual workspaces, ancestor OFF and restricted controls")
 
 for(const [role,assigned,title] of [["super_admin",[],"Admin Dashboard"],["staff",["HR Manager"],"HRM Dashboard"],["technician",[],"Technician Dashboard"],["staff",["Billing Staff"],"Billing Dashboard"],["staff",["Support"],"Support Dashboard"],["manager",["POP Manager"],"POP Dashboard"],["staff",["Billing","Support"],"Staff Dashboard"]]){
  assert.equal(dashboardRoleTitle(role,assigned,"en"),title)

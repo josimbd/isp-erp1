@@ -76,6 +76,16 @@ function tenant(name){
  assert(limited.customers);assert.equal(limited.debt,undefined);assert.equal(limited.routers,undefined);assert.equal(limited.paybill,undefined);
  const html=renderToStaticMarkup(React.createElement(MemoryRouter,null,React.createElement(CentralOverview,{initial:limited,bn:true})));
  assert(html.includes("মোট গ্রাহক"));assert(!html.includes("VPN")&&!html.includes("কালেকশন")&&!html.includes("করণীয় সতর্কতা"));
+ // One cash-month value, distinct advance, debt, expiry and alerts retained.
+ const sample={...v,cash:{today:123,month:98765,advance:17},debt:{amount:21}};
+ const render=(coveredPresence,bn=false)=>renderToStaticMarkup(React.createElement(MemoryRouter,null,React.createElement(CentralOverview,{initial:sample,bn,presence:{available:true,online:42,offline:9},coveredPresence})));
+ const both=render({online:true,offline:true});assert.equal((both.match(/98,765/g)||[]).length,1);assert(!both.includes("Revenue this month"));assert(both.includes("Advance")&&both.includes("Actionable alerts")&&both.includes("Expired accounts")&&both.includes("Collected today"));
+ assert(!both.includes("<small>Online</small>")&&!both.includes("<small>Offline</small>"));
+ const half=render({online:true,offline:false});assert(!half.includes("<small>Online</small>")&&half.includes("<small>Offline</small>"));
+ const standalone=render(undefined);assert(standalone.includes("<small>Online</small>")&&standalone.includes("<small>Offline</small>"));
+ const bangla=render({online:true,offline:true},true);assert.equal((bangla.match(/৯৮,৭৬৫/g)||[]).length,1);assert(!bangla.includes("চলতি মাসের আয়"));assert(bangla.includes("করণীয় সতর্কতা"));
+ console.log("PASS Central Overview deduplication, independent finance cohorts, authorized fallback and warning SSR EN/BN");
+
  assert.equal(await read(a.env,{...admin,permissions:["dashboard.view"]}),null);
  assert.equal(await read(a.env,{...admin,role:"staff"}),null);a.s.exec("INSERT INTO enterprise_staff_scopes(staff_id) VALUES(7)");assert.equal(await read(a.env,admin),null);a.s.exec("DELETE FROM enterprise_staff_scopes");
  central.s.exec("INSERT INTO saas_enterprise_controls VALUES('alpha','feature.central_overview','locked')");assert.equal(await read(a.env,admin),null);central.s.exec("DELETE FROM saas_enterprise_controls");
