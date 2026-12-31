@@ -99,3 +99,5 @@ assert.throws(()=>sqlite.exec("DELETE FROM joslink_payment_settings WHERE settin
 assert.equal(sqlite.prepare("SELECT value FROM existing_broker_fixture").get().value,"unchanged");
 console.log("PASS exact worker entrypoint: isolated three-table migration/idempotency, existing broker preserved, Access owner/CSRF/OFF/origin, one-time credentials, scoped fresh nonce/replay/concurrency/rate, HMAC proof, dynamic settings, pending-only payment, manual approval/rotation/suspension, immutable audit");
 sqlite.close();
+
+await import("./test-isp-account-portal.mjs");
