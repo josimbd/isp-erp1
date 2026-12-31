@@ -260,6 +260,133 @@ async function checkDashboardTelemetryLifecycle(browser,origin){
  }finally{await page.close();}
 }
 const dashboardNoFullSyncOnly=process.argv.includes("--dashboard-no-full-sync-only");
+// Semantic colors must survive a non-color saved tenant revision. Check the
+// actual rendered Dashboard, not a CSS-only mock or position-based palette.
+async function checkDashboardPalette(browser,origin){
+ const page=await browser.newPage();const errors=[],external=[];
+ const evidence=process.env.DASHBOARD_PALETTE_EVIDENCE_DIR;
+ if(evidence)fs.mkdirSync(evidence,{recursive:true});
+ page.on("pageerror",error=>errors.push(error.message));
+ await page.route("**/*",route=>{if(new URL(route.request().url()).origin===origin)return route.continue();external.push(route.request().url());return route.abort();});
+ const base=origin+"/?page=dashboard&header_shortcuts=fresh&snapshot_case=ready&finance_primary=ready&reporting_case=ready";
+ const captures=[];
+ const readPalette=()=>page.locator(".jbd-dashboard").evaluate(async dash=>{
+  await document.fonts.ready;
+  const canvas=document.createElement("canvas");canvas.width=canvas.height=1;
+  const ctx=canvas.getContext("2d",{willReadFrequently:true});
+  const rgb=value=>{ctx.clearRect(0,0,1,1);ctx.fillStyle="#000";ctx.fillStyle=value;ctx.fillRect(0,0,1,1);return Array.from(ctx.getImageData(0,0,1,1).data).slice(0,3);};
+  const colors=value=>(value.match(/(?:rgba?|color)\([^)]*\)/g)||[]).map(rgb);
+  const lum=rgb=>rgb.map(n=>n/255).map(n=>n<=.04045?n/12.92:((n+.055)/1.055)**2.4).reduce((s,n,i)=>s+n*[.2126,.7152,.0722][i],0);
+  const contrast=(a,b)=>(Math.max(lum(a),lum(b))+.05)/(Math.min(lum(a),lum(b))+.05);
+  const style=getComputedStyle(dash),shell=dash.closest(".j-shell"),paper=rgb(style.getPropertyValue("--jos-paper"));
+  const semantic=["brand","secondary","positive","negative","attention","neutral","unknown","left","free","discount"].map(tone=>[tone,rgb(style.getPropertyValue("--dash-tone-"+tone))]);
+  const panel=id=>{const el=dash.querySelector('[data-dash-card="'+id+'"]');const ring=el.querySelector(".jbd-snapshot-ring");return {ring:ring?colors(getComputedStyle(ring).backgroundImage):[],center:ring?.querySelector("strong")?.textContent,
+   legend:[...el.querySelectorAll(".jbd-snapshot-legend li")].map(li=>{const dot=rgb(getComputedStyle(li.querySelector("i")).backgroundColor),bg=getComputedStyle(li).backgroundColor,background=bg==="rgba(0, 0, 0, 0)"?paper:rgb(bg);return {tone:li.dataset.snapshotTone,dot,contrast:contrast(dot,background),amount:li.querySelector("b").textContent,progress:li.querySelector("progress")?rgb(getComputedStyle(li.querySelector("progress")).accentColor):null}})};};
+  const cards=[...dash.querySelectorAll(".jbd-finance")].filter(e=>e.getBoundingClientRect().width>0).map(e=>{const cs=getComputedStyle(e),stops=colors(cs.backgroundImage),backgrounds=stops.length?stops:[rgb(cs.backgroundColor)];return {id:e.dataset.dashCard,tone:e.dataset.metricTone,unavailable:e.dataset.metricUnavailable==="true",override:e.dataset.cardColor,border:rgb(cs.borderInlineStartColor),image:cs.backgroundImage,amount:e.querySelector(".jbd-fin-value")?.textContent,ink:[...e.querySelectorAll(".jbd-fin-label,.jbd-fin-value,.jbd-fin-note")].map(n=>Math.min(...backgrounds.map(bg=>contrast(rgb(getComputedStyle(n).color),bg))))}});
+  const live=[...dash.querySelectorAll(".jbd-live-status-card")].map(e=>{const cs=getComputedStyle(e),v=e.querySelector(".jbd-live-status-value");return {status:e.dataset.liveStatus,available:e.dataset.liveAvailable,edge:rgb(cs.borderInlineStartColor),value:v.textContent,ink:rgb(getComputedStyle(v).color),contrast:contrast(rgb(getComputedStyle(v).color),rgb(cs.backgroundColor))}});
+  const columns=[...dash.querySelectorAll(".month-column>i")].slice(0,2).map(el=>getComputedStyle(el).backgroundImage);
+  return {cyan:rgb(style.getPropertyValue("--jos-cyan")),plum:rgb(style.getPropertyValue("--jos-plum")),shellPrimary:getComputedStyle(shell).getPropertyValue("--erp-primary").trim(),semantic:Object.fromEntries(semantic),customer:panel("active-performance"),billing:panel("billing-snapshot"),cards,live,columns,overflow:document.documentElement.scrollWidth-innerWidth,
+   packageColors:[...dash.querySelectorAll(".jbd-package-distribution .jbd-table i")].map(e=>rgb(getComputedStyle(e).backgroundColor)),receiptColors:[...dash.querySelectorAll(".jbd-recorded-receipts .jbd-snapshot-legend i")].map(e=>rgb(getComputedStyle(e).backgroundColor))};
+ });
+
+ // Native appearance:none makes CSS accentColor insufficient. Sample actual
+ // rasterized fill pixels, in the middle of each known synthetic amount.
+ const checkPaintedProgress=async(result,label)=>{
+  const bars=page.locator('.jbd-billing-bars progress');
+  const actual=[];
+  for(let i=0;i<3;i++){
+   const bar=bars.nth(i),ratio=await bar.evaluate(el=>el.value/el.max);
+   const screenshot=await bar.screenshot();
+   const pixel=await page.evaluate(async({data,ratio})=>{
+    const img=new Image();img.src='data:image/png;base64,'+data;await img.decode();
+    const canvas=document.createElement('canvas');canvas.width=img.width;canvas.height=img.height;
+    const context=canvas.getContext('2d');context.drawImage(img,0,0);
+    return Array.from(context.getImageData(Math.floor(img.width*ratio/2),Math.floor(img.height/2),1,1).data).slice(0,3);
+   },{data:screenshot.toString('base64'),ratio});
+   const expected=result.billing.legend[i].dot;
+   assert.ok(pixel.every((value,index)=>Math.abs(value-expected[index])<=3),label+' actual painted billing bar '+i+' '+pixel+' != '+expected);actual.push(pixel);
+  }
+  return actual;
+ };
+ const assertPalette=(result,label,custom=false)=>{
+  const {semantic,cards,live,customer,billing}=result;
+  assert.deepEqual(result.cyan,custom?[174,108,24]:[0,152,210],label+" selected primary/accent channel");
+  assert.deepEqual(result.plum,custom?[158,53,113]:[140,37,142],label+" selected secondary/plum channel");
+  if(custom)assert.equal(result.shellPrimary.toLowerCase(),"#276749","Other staff surfaces retain the actual published primary");
+  assert.deepEqual(customer.legend.map(v=>v.tone),["attention","positive","negative","neutral","left","free","unknown"],label+" lifecycle identities");
+  assert.deepEqual(billing.legend.map(v=>v.tone),["positive","negative","discount"],label+" receipt identities");
+  for(const snapshot of [customer,billing]){
+   assert.equal(new Set(snapshot.legend.map(v=>String(v.dot))).size,snapshot.legend.length,label+" non-monochrome series");
+   for(const series of snapshot.legend){assert.deepEqual(series.dot,semantic[series.tone],label+" semantic legend "+series.tone);assert.ok(snapshot.ring.some(color=>String(color)===String(series.dot)),label+" ring agrees with legend "+series.tone);assert.ok(series.contrast>=3,label+" marker contrast "+series.tone+" "+series.contrast);if(series.progress)assert.deepEqual(series.progress,series.dot,label+" bill progress color");}
+  }
+  const [pr,pg,pb]=semantic.positive,[nr,ng,nb]=semantic.negative,[ar,ag,ab]=semantic.attention,[lr,lg,lb]=semantic.left,[fr,fg,fb]=semantic.free;
+  assert.ok(pg>pr+15&&pg>pb&&nr>ng+25&&nr>nb+10&&ar>ag&&ag>ab&&lr>lg+15&&lb>lg+15&&fg>fr+25&&fb>fr+40,label+" green/red/orange/purple/blue roles");
+  for(const tone of ["neutral","unknown"])assert.ok(Math.max(...semantic[tone])-Math.min(...semantic[tone])<=85,label+" neutral "+tone);
+  const card=id=>cards.find(c=>c.id===id);
+  for(const [id,tone] of [["finance:Collected Bill","positive"],["finance:Total Due","negative"],["finance:Monthly Bill","secondary"],["finance:Discount","discount"],["extra:Total Client","brand"],["extra:Running Clients","positive"],["extra:Inactive Clients","neutral"]]){
+   const c=card(id);assert.ok(c,label+" card missing "+id);assert.equal(c.tone,tone,label+" metric tone "+id);assert.deepEqual(c.border,semantic[tone],label+" metric accent "+id);assert.ok(c.ink.every(v=>v>=4.5),label+" readable KPI "+id+" "+c.ink);
+  }
+  assert.equal(new Set(["finance:Collected Bill","finance:Total Due","finance:Discount","extra:Total Client","extra:Inactive Clients"].map(id=>String(card(id).border))).size,5,label+" distinct data cards");
+  assert.ok(card("extra:Total Client").image.includes("linear-gradient"),label+" brand hero gradient");
+  assert.deepEqual(live.map(v=>v.status),["online","offline","disabled","missing"]);for(const [status,tone] of [["online","positive"],["offline","negative"],["disabled","negative"],["missing","unknown"]]){const v=live.find(item=>item.status===status);assert.deepEqual(v.edge,semantic[tone],label+" live status "+status);assert.ok(v.contrast>=4.5,label+" live value contrast "+status+" "+v.contrast);}
+  assert.equal(live[2].available,"false");assert.equal(live[3].available,"false");assert.deepEqual(live[2].ink,live[3].ink,label+" unavailable values remain neutral");
+  assert.equal(new Set(result.packageColors.map(String)).size,result.packageColors.length,label+" package color distinctions");
+  assert.equal(new Set(result.receiptColors.map(String)).size,result.receiptColors.length,label+" receipt method color distinctions");
+  assert.ok(result.columns.length===2&&result.columns.every(v=>v.includes("linear-gradient"))&&result.columns[0]!==result.columns[1],label+" existing monthly two-series gradients");
+  assert.ok(result.overflow<=1,label+" Dashboard fits viewport");
+ };
+ try{
+  for(const width of [360,390,1440])for(const theme of ["light","dark"])for(const language of ["en","bn"]){
+   const label=`${width}-${theme}-${language}`;await page.setViewportSize({width,height:900});
+   await page.goto(base+`&theme=${theme}&language=${language}&published=surface`);await page.locator(".jbd-snapshot-ring").first().waitFor();
+   const result=await readPalette();assertPalette(result,label);result.paintedProgress=await checkPaintedProgress(result,label);captures.push({label,result});
+   if(evidence){for(const [part,selector] of [["status",".jbd-snapshot-grid"],["cards",".jbd-client-primary"],["live",".jbd-live-status-strip"]])await page.locator(selector).screenshot({path:path.join(evidence,label+"-"+part+".png")});}
+   console.log("PASS Dashboard logo/semantic palette, contrast and fit",label);
+  }
+  await page.goto(base+"&theme=light&language=en&published=palette");await page.locator(".jbd-snapshot-ring").first().waitFor();const custom=await readPalette();assertPalette(custom,"explicit published tenant palette",true);custom.paintedProgress=await checkPaintedProgress(custom,"explicit published tenant palette");captures.push({label:"custom",result:custom});
+  await page.evaluate(()=>localStorage.setItem("jupiter-dashboard-layout:1",JSON.stringify({"finance:Collected Bill":{color:"rose"},"finance:Discount":{visible:false}})));
+  await page.reload();await page.locator('[data-dash-card="finance:Collected Bill"][data-card-color="rose"]').waitFor();
+  assert.equal(await page.locator('[data-dash-card="finance:Discount"]').count(),0,"Saved OFF metric omitted entirely");
+  assert.equal(await page.locator('[data-dash-card="finance:Collected Bill"]').evaluate(e=>getComputedStyle(e).borderInlineStartColor),"rgb(205, 80, 122)","Saved per-card color overrides default tone");
+  await page.evaluate(()=>localStorage.removeItem("jupiter-dashboard-layout:1"));
+  await page.goto(base+"&theme=dark&language=bn&published=surface&live_presence=unknown");await page.locator(".jbd-live-status-strip").waitFor();
+  const unknown=await readPalette();assert.deepEqual(unknown.live[0].edge,unknown.semantic.unknown);assert.deepEqual(unknown.live[1].edge,unknown.semantic.unknown);assert.equal(unknown.live[0].available,"false");
+  await page.goto(base.replace("snapshot_case=ready","snapshot_case=unreconciled")+"&theme=light&language=en&published=surface");await page.locator('[data-dash-card="billing-snapshot"] .jbd-snapshot-legend').waitFor();const unreconciled=await readPalette();assert.equal(unreconciled.billing.ring.length,0);assert.deepEqual(unreconciled.billing.legend.map(v=>v.dot),[unreconciled.semantic.positive,unreconciled.semantic.negative,unreconciled.semantic.discount]);
+  assert.deepEqual(errors,[]);assert.ok(external.every(url=>new URL(url).origin==="https://fonts.googleapis.com"),"Only the pre-existing Google Fonts request was attempted; all external traffic aborted");if(evidence)fs.writeFileSync(path.join(evidence,"palette-metrics.json"),JSON.stringify({captures,external,errors},null,2));
+  console.log("PASS actual custom tenant and saved per-card color, OFF, unknown/unavailable and unreconciled chart semantics");
+ }finally{await page.close();}
+}
+
+
+async function checkDashboardOverviewDedupe(browser,origin){
+ const page=await browser.newPage(),errors=[];
+ page.on("pageerror",e=>errors.push(e.message));
+ await page.route("**/*",r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());
+ const central=page.locator(".central-overview"),tiles=central.locator(".ref-client-grid>.ref-metric"),live=page.locator(".jbd-live-status-strip");
+ const base=origin+"/?page=dashboard&header_shortcuts=fresh&snapshot_case=ready&finance_primary=ready";
+ try{
+  for(const [width,language,theme] of [[360,"bn","dark"],[1440,"en","light"]]){
+   await page.setViewportSize({width,height:900});await page.goto(base+`&language=${language}&theme=${theme}`);
+   await central.waitFor();assert.equal(await live.locator("[data-live-status=online]").count(),1);assert.equal(await live.locator("[data-live-status=offline]").count(),1);
+   assert.equal(await tiles.count(),2,"Same-source online/offline already represented in top strip");
+   assert.equal(await central.locator(".ref-revenue").count(),0);
+   assert.equal(await central.locator('[data-erp-style="dashboard.collected"]').count(),1);
+   for(const marker of ["dashboard.billed","dashboard.due","dashboard.advance"])assert.equal(await central.locator('[data-erp-style="'+marker+'"]').count(),1,"Retain independent finance "+marker);
+   assert.equal(await central.locator("[aria-live=polite]").count(),1,"Keep important warning sources");
+   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+   const grid=central.locator(".ref-client-grid");assert.ok(await grid.evaluate(el=>{const cells=[...el.children];return cells.length===2&&Math.abs(cells[1].getBoundingClientRect().right-el.getBoundingClientRect().right)<2;}),"Fill remaining row without blank slots");
+  }
+  await page.evaluate(()=>localStorage.setItem("jupiter-dashboard-layout:1",JSON.stringify({"extra:Offline Clients":{visible:false}})));await page.reload();
+  await tiles.nth(2).waitFor();assert.equal(await live.locator("[data-live-status=offline]").count(),0);assert.equal(await tiles.count(),3,"Authorized standalone offline fallback remains");
+  await page.evaluate(()=>localStorage.setItem("jupiter-dashboard-layout:1",JSON.stringify({"extra:Online Clients":{visible:false},"extra:Offline Clients":{visible:false}})));await page.reload();await tiles.nth(3).waitFor();assert.equal(await live.locator("[data-live-status=online],[data-live-status=offline]").count(),0);assert.equal(await tiles.count(),4,"Independent overview remains available when top cards hidden");
+  await page.evaluate(()=>localStorage.removeItem("jupiter-dashboard-layout:1"));await page.goto(base+"&theme=light&language=en&live_presence=unknown");await central.waitFor();
+  assert.equal(await live.locator("[data-live-status=online][data-live-available=false]").count(),1);assert.equal(await tiles.count(),4,"Unverified status is not falsely equated with a numeric observation");
+  await page.goto(base+"&dashboard_role=billing");await page.locator(".jbd-dashboard").waitFor();assert.equal(await central.count(),0,"Denied role never mounts Central Overview");
+  assert.deepEqual(errors,[]);console.log("PASS actual Dashboard overview duplicate display, responsive fill, custom OFF fallback, unknown and denied role");
+ }finally{await page.close();}
+}
+const overviewDupeOnly=process.argv.includes("--dashboard-overview-dupe-only");
+const paletteOnly=process.argv.includes("--dashboard-palette-only");
 const mobileSyncOnly=process.argv.includes("--mobile-sync-strip-only");
 const stickyHeaderOnly=process.argv.includes("--sticky-header-only");
 const editorGearOnly=process.argv.includes("--dashboard-editor-gear-only");
@@ -272,9 +399,12 @@ const brandRun=(async()=>{
   const origin="http://127.0.0.1:"+server.address().port;
   browser=await chromium.launch({headless:true,executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH||process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE||process.env.BROWSER_BIN||undefined,args:["--no-sandbox","--disable-dev-shm-usage"]});
   const page=await browser.newPage();page.on("pageerror",err=>console.error("Preview error",page.url(),err.message));await page.route("**/*",req=>new URL(req.request().url()).origin===origin?req.continue():req.abort());
+  if(overviewDupeOnly){await checkDashboardOverviewDedupe(browser,origin);return;}
+  if(paletteOnly){await checkDashboardPalette(browser,origin);return;}
+  if(!mobileSyncOnly&&!stickyHeaderOnly&&!editorGearOnly&&!dashboardNoFullSyncOnly){await checkDashboardPalette(browser,origin);await checkDashboardOverviewDedupe(browser,origin);}
   if(stickyHeaderOnly){await checkDashboardStickyHeader(page,origin);return;}
   if(dashboardNoFullSyncOnly){await checkDashboardNoFullAutoSync(browser,origin);await checkDashboardTelemetryLifecycle(browser,origin);return;}
-  if(!mobileSyncOnly&&!editorGearOnly){await checkDashboardNoFullAutoSync(browser,origin);await checkDashboardTelemetryLifecycle(browser,origin);}
+  if(!mobileSyncOnly&&!editorGearOnly){await checkDashboardNoFullAutoSync(browser,origin);await checkDashboardTelemetryLifecycle(browser,origin);await require("./branch-settings-browser-cases.cjs")(browser);}
   // Gear remains a personal authorized preference control even when the
   // ordinary Dashboard receives no Studio editor catalog from its root.
   if(!mobileSyncOnly){
@@ -953,4 +1083,4 @@ const brandRun=(async()=>{
   console.log("PASS actual staff shell on Clients, Billing, Billing Status, Edit Package, Analyzer, VPN, Network, MikroTik and Collectors at 360 and 1440 px, navigation, gradient, tenant color tokens and page width.");
  }finally{await browser?.close();if(server.listening)await new Promise(ok=>server.close(ok));fs.rmSync(dir,{recursive:true,force:true})}
 })();
-((mobileSyncOnly||stickyHeaderOnly||editorGearOnly||dashboardNoFullSyncOnly)?brandRun:brandRun.then(()=>require("./test-mobile-header.cjs")())).catch(e=>{console.error(e);process.exitCode=1});
+((overviewDupeOnly||paletteOnly||mobileSyncOnly||stickyHeaderOnly||editorGearOnly||dashboardNoFullSyncOnly)?brandRun:brandRun.then(()=>require("./test-mobile-header.cjs")())).catch(e=>{console.error(e);process.exitCode=1});

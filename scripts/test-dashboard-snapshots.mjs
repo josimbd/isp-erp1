@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import {createRequire} from "node:module";
 import {DatabaseSync} from "node:sqlite";
 import {readFileSync} from "node:fs";
-import {buildSync} from "esbuild";
+import {buildSync,transformSync} from "esbuild";
 const require=createRequire(import.meta.url);
 const {outputFiles}=buildSync({stdin:{contents:'export * from "./app/lib/dashboard-snapshots.server.ts";',resolveDir:process.cwd()},bundle:true,write:false,platform:"node",format:"cjs",packages:"external"});
 const mod={exports:{}};
@@ -107,5 +107,27 @@ sql.exec("DROP VIEW enterprise_staff_scopes; CREATE VIEW enterprise_staff_scopes
 assert.deepEqual(await status(db,actor(2,"admin"),now),{available:false,reason:"scope_or_schema_unavailable"});
 sql.exec("DELETE FROM reseller_wallet_installation");
 assert.deepEqual(await status(db,actor(1),now),{available:false,reason:"scope_or_schema_unavailable"});
+// Render the exact production chart components against the scoped D1 results.
+// Semantic colors are stable across localization; a missing reconciliation
+// renders an amount list with honest legend swatches, not a fabricated ring.
+const dashboardSource=readFileSync("app/routes/_index.tsx","utf8");
+const moneyStart=dashboardSource.indexOf("const money="),moneyEnd=dashboardSource.indexOf("\n",moneyStart);
+const viewStart=dashboardSource.indexOf("const dashboardBn:"),viewEnd=dashboardSource.indexOf("const receiptMethodLabels=");
+assert.ok(moneyStart>=0&&viewStart>=0&&viewEnd>viewStart);
+const viewCode=transformSync(dashboardSource.slice(moneyStart,moneyEnd)+"\n"+dashboardSource.slice(viewStart,viewEnd)+"\nmodule.exports={DetailedStatusSnapshot,MonetaryBillingSnapshot,dashboardBn};",{loader:"tsx",jsx:"automatic",format:"cjs",target:"node22"}).code;
+const view={exports:{}};new Function("module","exports","require",viewCode)(view,view.exports,require);
+const React=require("react"),{renderToStaticMarkup}=require("react-dom/server"),{DetailedStatusSnapshot,MonetaryBillingSnapshot,dashboardBn}=view.exports;
+for(const lang of ["en","bn"]){
+ const tr=label=>lang==="bn"?dashboardBn[label]??label:label,countLabel=n=>new Intl.NumberFormat(lang==="bn"?"bn-BD":"en-BD").format(n);
+ const html=renderToStaticMarkup(React.createElement(DetailedStatusSnapshot,{data:north,tr,countLabel}));
+ assert.match(html,/conic-gradient/);assert.ok(html.includes(countLabel(north.total)));
+ assert.deepEqual(Array.from(html.matchAll(/data-snapshot-tone="([^"]+)"/g),m=>m[1]),["attention","positive","negative","neutral","left","free","unknown"]);
+ for(const tone of ["attention","positive","negative","neutral","left","free","unknown"]){assert.ok(html.includes(`var(--dash-tone-${tone})`),lang+" chart/swatches "+tone);}
+ const summary=renderToStaticMarkup(React.createElement(MonetaryBillingSnapshot,{data:dec,tr,countLabel}));
+ assert.match(summary,/conic-gradient/);assert.match(summary,/42\.31%/);assert.deepEqual(Array.from(summary.matchAll(/data-snapshot-tone="([^"]+)"/g),m=>m[1]),["positive","negative","discount"]);
+ for(const tone of ["positive","negative","discount"])assert.ok(summary.includes(`accent-color:var(--dash-tone-${tone})`),lang+" progress "+tone);
+ const fallback=renderToStaticMarkup(React.createElement(MonetaryBillingSnapshot,{data:nov,tr,countLabel}));assert.doesNotMatch(fallback,/conic-gradient|<progress/);for(const tone of ["positive","negative","discount"])assert.ok(fallback.includes(`background:var(--dash-tone-${tone})`),lang+" fallback legend "+tone);
+}
+console.log("PASS actual Dashboard SSR status/billing semantic legends and progress, EN/BN scoped D1 amounts, unreconciled no ring");
 sql.close();
 console.log("PASS canonical six-status partition, overlap-safe expiry/new, Dhaka dates, scoped admin/direct POP, foreign/unknown, issued period paisa and sandbox/advance/discount/legacy paid, unreconciled percentage and due-client cohort");

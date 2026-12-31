@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { canAccessPopSection } from "../app/lib/pop-authorization.server.mjs";
+import {hardwareRights} from "../app/lib/hardware-permissions.ts";
+import {readPopMode} from "../app/lib/pop-mode.ts";
 
 const actor = (role, permissions) => ({ staffId: 1, role, permissions });
 
@@ -44,12 +46,12 @@ CREATE TABLE pops(id INTEGER PRIMARY KEY,branch_id INTEGER,pop_code TEXT UNIQUE,
  pop_mode TEXT DEFAULT 'own',status TEXT DEFAULT 'active',address TEXT,contact_person TEXT,
  phone TEXT,zone_id INTEGER,sub_zone_id INTEGER,box_id INTEGER,created_at TEXT,
  updated_at TEXT NOT NULL DEFAULT '2026-01-01 00:00:00');
-CREATE TABLE branches(id,name);
+CREATE TABLE branches(id INTEGER PRIMARY KEY,name TEXT,branch_code TEXT UNIQUE,address TEXT,contact_person TEXT,phone TEXT,status TEXT DEFAULT 'active',created_by INTEGER,updated_at TEXT);
 CREATE TABLE staff(id,name,email,role,is_active);
-CREATE TABLE scope_hardware_permissions(scope,grants_json);
+CREATE TABLE scope_hardware_permissions(scope TEXT PRIMARY KEY,grants_json TEXT NOT NULL CHECK(json_valid(grants_json) AND json_type(grants_json)='array'));
 CREATE TABLE pop_tariffs(pop_id,monthly_charge);
 CREATE TABLE erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,after_json);
-INSERT INTO branches VALUES(10,'North'),(20,'South');
+INSERT INTO branches(id,name,branch_code) VALUES(10,'North','NORTH'),(20,'South','SOUTH');
 INSERT INTO scope_hardware_permissions VALUES('pop:1','[]');
 INSERT INTO pop_tariffs VALUES(1,37);
 CREATE TABLE packages(id,mikrotik_router_id);
@@ -61,6 +63,7 @@ CREATE TABLE mikrotik_managed_routers(router_id,tenant_id);
 CREATE TABLE customer_connection_state(customer_id,connection_status,last_checked_at);
 CREATE TABLE customer_connection_control(customer_id,desired_state,sync_state);
 CREATE TABLE enterprise_staff_scopes(staff_id,branch_id,pop_id,id);
+CREATE TABLE staff_branch_scopes(staff_id,branch_id,pop_id);
 CREATE TABLE config_options(id,category,parent_id,status,name);
 INSERT INTO pops(id,branch_id,pop_code,name) VALUES(1,10,'AA','Alpha'),(2,20,'BB','Beta'),(3,NULL,'CC','Gamma'),(4,10,'DD','Delta');
 INSERT INTO reseller_wallet_installation VALUES(1,'synthetic');
@@ -108,7 +111,7 @@ async function exerciseEdit(db){
  const {loader,action}=runInNewContext(stripTypeScriptTypes(source)+"\n;({loader,action})",{
   Response,URL,TextEncoder,crypto,CUSTOMER_DIRECTORY_ROUTER_MATCH_SQL:routerMatch,
   getStaffSession:env=>env.session,hasPermission:(user,key)=>user.permissions.includes(key),
-  isSameOrigin:req=>req.headers.get("origin")===new URL(req.url).origin,hardwareRights:{}
+  isSameOrigin:req=>req.headers.get("origin")===new URL(req.url).origin,hardwareRights,readPopMode
  });
  let beforeBatch;
  const DB={
@@ -250,9 +253,52 @@ async function exerciseEdit(db){
  assert.equal((await save(same)).status,303);
  assert.notEqual((await open()).edit_revision,same.edit_revision);
  await reject(()=>save(same,{name:"stale after identical save"}));
+ // Use the actual shared matrix persistence for all authorized create/edit forms.
+ const post=async(fields,session=admin)=>{
+  const body=new FormData();
+  for(const [key,value] of Object.entries(fields))for(const entry of [].concat(value))body.append(key,String(entry));
+  return action({context:context(session),request:new Request(url,{method:"POST",headers:{origin:url.origin},body})});
+ };
+ const grants=scope=>JSON.parse(db.prepare("SELECT grants_json FROM scope_hardware_permissions WHERE scope=?").get(scope).grants_json);
+ assert.equal((await post({intent:"branch",branch_code:"NEWW",name:"New branch",status:"active",hardware_matrix:"1",rights:["collector.view","switch.view"]})).status,303);
+ const branchId=db.prepare("SELECT id FROM branches WHERE branch_code='NEWW'").get().id;
+ assert.deepEqual(grants("branch:"+branchId),["collector.view","switch.view"]);
+ assert.equal((await post({intent:"branch-status",branch_id:branchId,status:"inactive",rights:["switch.view"]})).status,303);
+ assert.deepEqual(grants("branch:"+branchId),["collector.view","switch.view"],"Unchanged form does not reset stored rights");
+ assert.equal((await post({intent:"branch-status",branch_id:branchId,status:"active",hardware_matrix:"1",rights:["collector.edit"]})).status,303);
+ assert.deepEqual(grants("branch:"+branchId),["collector.edit"]);
+ assert.equal((await post({intent:"pop-create",pop_code:"NEWW",name:"New POP",status:"active",pop_mode:"own",branch_id:branchId,hardware_matrix:"1",rights:["olt.view","collector.view"]})).status,303);
+ const popId=db.prepare("SELECT id FROM pops WHERE pop_code='NEWW'").get().id;
+ assert.deepEqual(grants("pop:"+popId),["olt.view","collector.view"]);
+ db.prepare("INSERT INTO scope_hardware_permissions VALUES(?,?)").run("branch:1",JSON.stringify(["switch.add"]));
+ db.prepare("UPDATE scope_hardware_permissions SET grants_json=? WHERE scope='pop:1'").run(JSON.stringify(["collector.view","mikrotik.view"]));
+ // An ordinary detail save, including checked FormData, cannot overwrite a
+ // concurrently changed permission policy when the user did not change it.
+ const scopeSnapshot=await open();
+ db.prepare("UPDATE scope_hardware_permissions SET grants_json=? WHERE scope='pop:1'").run(JSON.stringify(["collector.edit","olt.view"]));
+ assert.equal((await save(scopeSnapshot,{rights:["collector.view","mikrotik.view"]})).status,303);
+ assert.deepEqual(grants("pop:1"),["collector.edit","olt.view"]);
+ assert.equal((await saveAfterReload({hardware_matrix:"1",rights:["switch.edit","collector.view","collector.view"]})).status,303);
+ assert.deepEqual(grants("pop:1"),["switch.edit","collector.view"]);
+ assert.deepEqual(JSON.parse(rows("erp_audit_logs").at(-1).after_json).rights,["switch.edit","collector.view"]);
+ assert.deepEqual(grants("branch:1"),["switch.add"],"Same numeric branch scope is unchanged");
+ assert.deepEqual(grants("pop:"+popId),["olt.view","collector.view"],"Other POP is unchanged");
+ assert.equal((await post({intent:"pop-assign",pop_id:1,pop_mode:"own",branch_id:10})).status,303);
+ assert.deepEqual(grants("pop:1"),["switch.edit","collector.view"],"Assignment still preserves permissions");
+ await reject(()=>saveAfterReload({hardware_matrix:"1",rights:["invalid"]}),403);
+ await reject(async()=>save(await open(),{hardware_matrix:"1",rights:["switch.edit"]},scoped),403);
+ let raceWinner;
+ const race=await open();
+ beforeBatch=()=>{db.exec("UPDATE pops SET name='Race winner' WHERE id=1");raceWinner=state();};
+ assert.equal((await save(race,{hardware_matrix:"1",rights:["olt.add"]})).status,409);
+ assert.deepEqual(state(),raceWinner,"Losing POP CAS cannot mutate grant or audit");
+ assert.equal((await saveAfterReload({hardware_matrix:"1",rights:[]})).status,303);
+ assert.deepEqual(grants("pop:1"),[],"Explicit deny-all is preserved");
+ assert.deepEqual(grants("branch:1"),["switch.add"]);
+ console.log("PASS actual Branch/POP create and edit grants, unchanged/concurrent preservation, exact scope, deny-all and no permission overwrite on failed revision");
  db.exec("CREATE TRIGGER block_audit BEFORE INSERT ON erp_audit_logs BEGIN SELECT RAISE(ABORT,'synthetic audit failure'); END");
  const beforeFailure=state();
- const failed=await saveAfterReload({name:"must roll back"});
+ const failed=await saveAfterReload({name:"must roll back",hardware_matrix:"1",rights:["olt.edit"]});
  assert.equal(failed.status,409);
  assert.match((await failed.json()).error,/Could not save/);
  assert.deepEqual(state(),beforeFailure);

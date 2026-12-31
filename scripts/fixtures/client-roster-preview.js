@@ -122,6 +122,11 @@ if(search.has('published')||savedState||publishedMenuScenario){
  const catalog=__r('app/lib/ui-catalog.ts'),config=catalog.defaultUi();
  if(publishedMenuScenario)config.navigation.items=catalog.defaultMenu();
  if(search.get('published')==='type')Object.assign(config.theme.typography,{fontFamily:'serif',body:{size:15,weight:600}});
+ if(search.get('published')==='surface')config.theme.presets.find(preset=>preset.key===config.theme.activePreset)[mode].background=mode==='dark'?'#1a2335':'#edf5ef';
+ if(search.get('published')==='palette'){
+  const palette=config.theme.presets.find(preset=>preset.key===config.theme.activePreset)[mode];
+  Object.assign(palette,{primary:'#276749',secondary:'#9e3571',accent:'#ae6c18'});
+ }
  if(search.get('published')==='custom'){
   const palette=config.theme.presets.find(preset=>preset.key===config.theme.activePreset)[mode];
   Object.assign(palette,{primary:'#276749',header:'#284239',background:'#edf5ef',sidebar:'#e2eee5',sidebarText:'#163925'});
