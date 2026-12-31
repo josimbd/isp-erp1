@@ -5,6 +5,7 @@ import {hubProjection,hubSection} from "../lib/system-hub-projections.server";
 import {SystemHubWorkspace} from "../components/SystemHubWorkspace";
 import "../styles/system-hub.css";
 import "../styles/commercial-lifecycle.css";
+import "../styles/isp-packages.css";
 import {isLicenseAuthority,type LicenseEnv} from "../lib/commercial-license-config.server";
 export const headers=()=>hubHeaders;
 export async function loader({context,request}:LoaderFunctionArgs){

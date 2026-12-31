@@ -3,7 +3,6 @@ import {moduleNames} from "../config/module-names";
 import {displayCalendarDate} from "../lib/display-format";
 import {termTotal,type IspStatus} from "../lib/isp-packages/price";
 import type {Catalog,Isp} from "../lib/isp-packages/registry.server";
-import "../styles/isp-packages.css";
 
 type Audit={id:number;actor:string;tenantId:string;action:string;at:string;before:string|null;after:string|null};
 type Answer={ok?:boolean;connected?:boolean;publicKey?:string|null;error?:string;data?:unknown};
