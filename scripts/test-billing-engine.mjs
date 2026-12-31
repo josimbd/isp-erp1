@@ -30,11 +30,8 @@ sql.exec(`
 `);
 for(const file of ["2026-12-22-customer-staff-identity","2026-12-27-permanent-monthly-discount","2026-12-29-vat-preset-review","2027-01-01-billing-engine"])
  sql.exec(readFileSync("migrations/"+file+".sql","utf8"));
-// Replaying the default must never turn the option on.
-sql.exec("UPDATE settings SET value='1' WHERE key='billing.free_zero_invoice'");
-sql.exec(readFileSync("migrations/2027-01-01-billing-engine.sql","utf8").split("\n").filter(line=>line.startsWith("INSERT")).join("\n"));
-assert.equal(sql.prepare("SELECT value FROM settings WHERE key='billing.free_zero_invoice'").get().value,"1");
-sql.exec("UPDATE settings SET value='0' WHERE key='billing.free_zero_invoice'");
+// The option has no row until an administrator saves it; a missing row means off.
+assert.equal(sql.prepare("SELECT count(*) n FROM settings WHERE key='billing.free_zero_invoice'").get().n,0);
 
 // Packages: 1 = 5% excluded, 2 = 5% included, 3 = No VAT (exempt, 0%).
 sql.exec(`INSERT INTO package_configuration_details(package_id,vat_percent,assignment_mode,vat_mode,vat_exempt) VALUES
@@ -62,7 +59,7 @@ assert.deepEqual([invoice(3,"2027-01").amount,invoice(3,"2027-01").net_amount,in
 assert.deepEqual([invoice(4,"2027-01").amount,invoice(4,"2027-01").vat_amount],[1000,0]);
 
 // With the option on, Free clients get one paid ৳0 record per period that is not billed or announced.
-sql.exec("UPDATE settings SET value='1' WHERE key='billing.free_zero_invoice'");
+sql.exec("INSERT INTO settings(key,value) VALUES('billing.free_zero_invoice','1')");
 run=await billing.generateMonthlyInvoices(db,input("2027-02"));
 assert.equal(run.created,4);assert.equal(run.freeCreated,2);
 for(const id of [5,6]){
