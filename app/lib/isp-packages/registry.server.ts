@@ -6,10 +6,10 @@ import {addMonths,freeEnd,freeUnits,ispStatus,slabFor,type FreeUnit,type IspStat
 
 export type RegistryEnv={DB?:unknown;SAAS_COMMERCE_DB?:D1Database;SAAS_CATALOG_TENANT_ID?:string;JOSLINK_CONTROL_MODE?:string;JOSLINK_CONTROL_PUBLIC_KEY?:string};
 type Data=Record<string,unknown>;
-type Call={db:D1Database;issuer:string;actor:string;now:number};
+export type Call={db:D1Database;issuer:string;actor:string;now:number};
 const headers={"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff"};
 const reply=(body:unknown,status=200)=>Response.json(body,{status,headers});
-class Refused extends Error{constructor(readonly status:number,message:string){super(message);}}
+export class Refused extends Error{constructor(readonly status:number,message:string){super(message);}}
 const refuse=(status:number,message:string):never=>{throw new Refused(status,message);};
 
 const int=(v:unknown,min:number,max:number)=>typeof v==="number"&&Number.isSafeInteger(v)&&v>=min&&v<=max?v:refuse(400,"invalid_number");
@@ -42,7 +42,7 @@ const grants=(call:Call,id:string,done:string,where:string,modules:string,...arg
 type ServiceRow={service_id:string;name_en:string;name_bn:string;feature_keys_json:string;enabled:number;revision:number;branch_limit:number|null};
 type SlabRow={service_id:string;client_limit:number;price_minor:number};
 type FreeRow={free_count:number;free_unit:FreeUnit;revision:number};
-async function catalog(call:Call){
+export async function catalog(call:Call){
  const [services,slabs,discounts,free,modules]=await Promise.all([
   call.db.prepare("SELECT s.service_id,s.name_en,s.name_bn,s.feature_keys_json,s.enabled,s.revision,t.branch_limit FROM saas_services s JOIN saas_package_terms t ON t.tenant_id=s.tenant_id AND t.service_id=s.service_id WHERE s.tenant_id=? ORDER BY t.sort_order,s.service_id LIMIT 24").bind(call.issuer).all<ServiceRow>(),
   call.db.prepare("SELECT service_id,client_limit,price_minor FROM saas_service_plans WHERE tenant_id=? AND enabled=1 AND billing_cycle='monthly' AND plan_id LIKE 'slab-%' AND client_limit IS NOT NULL ORDER BY service_id,client_limit LIMIT 576").bind(call.issuer).all<SlabRow>(),
@@ -59,8 +59,8 @@ async function catalog(call:Call){
  };
 }
 
-type IspRow={tenant_id:string;display_name:string;state:string;hostname:string|null;term:string|null;expires_at_ms:number|null;service_id:string|null;custom_price_minor:number|null;active_clients:number|null;modules_json:string|null;revision:number|null};
-const ispSelect="SELECT t.tenant_id,t.display_name,t.state,(SELECT hostname FROM saas_domains d WHERE d.tenant_id=t.tenant_id ORDER BY hostname LIMIT 1) AS hostname,l.term,l.expires_at_ms,p.service_id,p.custom_price_minor,p.active_clients,p.modules_json,p.revision FROM saas_tenants t LEFT JOIN saas_licenses l ON l.tenant_id=t.tenant_id LEFT JOIN saas_isp_plans p ON p.tenant_id=t.tenant_id";
+type IspRow={owner_name?:string|null;mobile?:string|null;email?:string|null;tenant_id:string;display_name:string;state:string;hostname:string|null;term:string|null;expires_at_ms:number|null;service_id:string|null;custom_price_minor:number|null;active_clients:number|null;modules_json:string|null;revision:number|null};
+const ispSelect="SELECT t.tenant_id,t.display_name,t.state,(SELECT hostname FROM saas_domains d WHERE d.tenant_id=t.tenant_id ORDER BY hostname LIMIT 1) AS hostname,l.term,l.expires_at_ms,p.service_id,p.custom_price_minor,p.active_clients,p.modules_json,p.revision,k.owner_name,k.mobile,k.email FROM saas_tenants t LEFT JOIN saas_isp_contacts k ON k.tenant_id=t.tenant_id LEFT JOIN saas_licenses l ON l.tenant_id=t.tenant_id LEFT JOIN saas_isp_plans p ON p.tenant_id=t.tenant_id";
 const statusSql:Record<IspStatus,string>={
  pending:"t.state='pending'",suspended:"t.state='suspended'",
  expired:"t.state='active' AND COALESCE(l.term,'')<>'lifetime' AND COALESCE(l.expires_at_ms,0)<=?",
@@ -71,7 +71,7 @@ function ispView(row:IspRow,now:number,slabs:(id:string)=>{limit:number;priceMin
  const slab=row.service_id&&row.active_clients!==null?slabFor(slabs(row.service_id),row.active_clients):null;
  return {tenantId:row.tenant_id,name:row.display_name,domain:row.hostname,status:ispStatus(row.state,row.term,row.expires_at_ms,now),on:row.state==="active",
   term:row.term,expiresAt:row.expires_at_ms,serviceId:row.service_id,customPriceMinor:row.custom_price_minor,activeClients:row.active_clients,
-  monthlyMinor:row.custom_price_minor??slab?.priceMinor??null,modules:row.modules_json?JSON.parse(row.modules_json) as string[]:null,revision:row.revision??0};
+  monthlyMinor:row.custom_price_minor??slab?.priceMinor??null,contact:row.mobile?{name:row.owner_name!,mobile:row.mobile,email:row.email!}:null,modules:row.modules_json?JSON.parse(row.modules_json) as string[]:null,revision:row.revision??0};
 }
 export type Catalog=Awaited<ReturnType<typeof catalog>>;
 export type Isp=ReturnType<typeof ispView>;
@@ -153,7 +153,7 @@ async function saveTerms(call:Call,data:Data){
  ]);
 }
 
-async function createIsp(call:Call,data:Data){
+export async function createIsp(call:Call,data:Data,extra:(done:string,id:string)=>D1PreparedStatement[]=()=>[]){
  const id=slug(data.tenantId),name=text(data.name),pack=await service(call,slug(data.serviceId));
  const domain=data.domain?normalizeLicenseDomain(data.domain)??refuse(400,"invalid_domain"):null;
  if(id===call.issuer)return refuse(409,"id_taken");
@@ -167,7 +167,8 @@ async function createIsp(call:Call,data:Data){
    call.db.prepare("INSERT INTO saas_isp_plans(tenant_id,catalog_tenant_id,service_id,updated_by,updated_at_ms) SELECT ?,?,?,?,? WHERE "+done).bind(id,call.issuer,pack.service_id,call.actor,call.now,rid),
    // The price follows the client count; adding a client is never refused.
    call.db.prepare("INSERT OR IGNORE INTO saas_limits(tenant_id,resource_key,max_count) SELECT ?,'clients',NULL WHERE "+done).bind(id,rid),
-   grants(call,rid,done,"t.tenant_id=?",pack.feature_keys_json,id)
+   grants(call,rid,done,"t.tenant_id=?",pack.feature_keys_json,id),
+   ...extra(done,rid)
   ]);
 }
 async function isp(call:Call,data:Data){

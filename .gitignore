@@ -77,3 +77,4 @@ AI_RULES.md
 !/migrations/2026-12-31-commercial-license-scopes.sql
 # JOSLink central package tables and starting prices; reviewed source, not a data export.
 !/apps/control-plane/migrations/joslink-packages/0001_packages.sql
+!/apps/control-plane/migrations/joslink-packages/0002_signup.sql

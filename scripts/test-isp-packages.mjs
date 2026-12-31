@@ -19,7 +19,7 @@ assert.equal(price.termTotal(50000,12,1000),540000);
 
 // The central database: base schema, then the JOSLink file, both safe to repeat.
 const sqlite=new DatabaseSync(":memory:");sqlite.exec("PRAGMA foreign_keys=ON");
-for(const file of ["schema.sql","migrations/joslink-packages/0001_packages.sql","schema.sql","migrations/joslink-packages/0001_packages.sql"])sqlite.exec(readFileSync("apps/control-plane/"+file,"utf8"));
+for(const file of ["schema.sql","migrations/joslink-packages/0001_packages.sql","migrations/joslink-packages/0002_signup.sql","schema.sql","migrations/joslink-packages/0001_packages.sql","migrations/joslink-packages/0002_signup.sql"])sqlite.exec(readFileSync("apps/control-plane/"+file,"utf8"));
 const stmt=(sql,args=[])=>({bind:(...values)=>stmt(sql,values),async first(column){const row=sqlite.prepare(sql).get(...args)??null;return column?row?.[column]??null:row;},async all(){return {results:sqlite.prepare(sql).all(...args)};},async run(){return {meta:{changes:Number(sqlite.prepare(sql).run(...args).changes)}};}});
 const D1={prepare:stmt,async batch(list){sqlite.exec("BEGIN");try{const out=[];for(const s of list)out.push(await s.run());sqlite.exec("COMMIT");return out;}catch(e){sqlite.exec("ROLLBACK");throw e;}}};
 const one=(sql,...args)=>sqlite.prepare(sql).get(...args);
@@ -139,4 +139,33 @@ assert.equal(grant("alpha-net","dashboard"),1);assert.equal(one("SELECT state s 
 assert.equal(one("SELECT actor_subject a FROM saas_control_audit ORDER BY audit_id DESC").a,"staff:7");
 assert.deepEqual(hubLog,[[7,"system_hub.isp_packages.isp.license","isp.license"]]);
 assert.equal(await status(hub.ispPackagesRead(hubEnv,new Request(config.authority+"/x"),async()=>Response.json({ok:true,nonce:"other"}))),502,"an unrelated answer is refused");
+
+// Public registration: off by default; records a pending ISP and nothing more.
+const signup=load("app/lib/isp-packages/signup.server.ts",{"../auth.server":load("app/lib/auth.server.ts"),"../commercial-license-config.server":config,"./registry.server":registry});
+const open={DB:{},SAAS_COMMERCE_DB:D1,SAAS_CATALOG_TENANT_ID:"joslink",JOSLINK_SIGNUP_MODE:"open",JOSLINK_TURNSTILE_SITE_KEY:"synthetic-site",JOSLINK_TURNSTILE_SECRET:"synthetic-secret",JOSLINK_BASE_DOMAIN:"joslink.example.invalid"};
+for(const off of Object.keys(open).filter(k=>k!=="DB"))assert.throws(()=>signup.signupSettings({...open,[off]:undefined}),e=>e.status===404);
+assert.throws(()=>signup.signupSettings({...open,SAAS_COMMERCE_DB:open.DB}),e=>e.status===404);
+const shown=await signup.signupPage(open);
+assert.equal(shown.packages.length,3);assert.equal(shown.packages[0].fromMinor,50000);assert.ok(!JSON.stringify(shown).includes("synthetic-secret"));
+const good={company:"Gamma Net",owner:"Synthetic Owner",mobile:["0170","0000","002"].join(""),email:"gamma@example.invalid",subdomain:"gamma-net",serviceId:"basic","cf-turnstile-response":"token"};
+const robot=success=>async()=>Response.json({success,hostname:"erp.joslink.example.invalid"});
+let visitor=0;
+const register=async(over={},transport=robot(true),from="https://erp.joslink.example.invalid",ip="192.0.2."+(++visitor))=>signup.signupSubmit(open,new Request("https://erp.joslink.example.invalid/signup",{method:"POST",headers:{Origin:from,"CF-Connecting-IP":ip},body:new URLSearchParams({...good,...over})}),transport);
+assert.equal((await register({},robot(true),"https://other.invalid")).status,403);
+for(const [over,error] of [[{mobile:"12345"},"mobile"],[{email:"nope"},"email"],[{subdomain:"www"},"subdomain"],[{subdomain:"a"},"subdomain"],[{serviceId:"gold"},"package"],[{"cf-turnstile-response":""},"robot"]])
+ assert.equal((await register(over)).body.error,error);
+assert.equal((await register({},robot(false))).body.error,"robot");
+assert.equal((await register({},async()=>Response.json({success:true,hostname:"other.invalid"}))).body.error,"robot");
+assert.equal((await register({},async()=>{throw Error("offline");})).status,503);
+const made=await register();
+assert.deepEqual(made.body,{ok:true,domain:"gamma-net.joslink.example.invalid"});
+assert.equal(one("SELECT state s FROM saas_tenants WHERE tenant_id='gamma-net'").s,"pending");
+assert.equal(one("SELECT count(*) n FROM saas_licenses WHERE tenant_id='gamma-net'").n,0);
+assert.equal(one("SELECT actor_subject a FROM saas_control_audit ORDER BY audit_id DESC").a,"signup");
+assert.equal((await list({search:"gamma"}))[0].contact.email,"gamma@example.invalid");
+assert.equal((await register({subdomain:"delta-net"})).body.error,"registered");
+assert.equal((await register({mobile:["0170","0000","003"].join(""),email:"delta@example.invalid"})).body.error,"taken");
+for(let i=0;i<5;i++)await register({subdomain:"www"},robot(true),undefined,"198.51.100.9");
+for(let i=0;i<5;i++)await register({},robot(false),undefined,"198.51.100.7");
+assert.equal((await register({},robot(true),undefined,"198.51.100.7")).status,429);
 console.log("PASS ISP packages: prices, central tables, signed link, licences, modules, audit and Hub guards");

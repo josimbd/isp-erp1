@@ -251,6 +251,7 @@ export default [
   route("install", "routes/install.tsx"),
   route("forgot-password", "routes/forgot-password.tsx"),
   route("client/register", "routes/client-register.tsx"),
+  route("signup", "routes/signup.tsx"),
   route("client/login", "routes/client-login.tsx"),
   route("client", "routes/client-portal.tsx"),
   route("client/usage", "routes/client-usage-graph.tsx"),
