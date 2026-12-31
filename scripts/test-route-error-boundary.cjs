@@ -344,6 +344,8 @@ vm.runInNewContext(output, {exports:shell,console,URL,Date,Response,Request,fetc
     if(name==='./components/ErpAppearance')return {ErpAppearance:()=>null,AppearanceModeToggle:()=>null};
     if(name==='./components/FeatureFlagProvider')return featureProvider;
     if(name==='./components/ThemeAppearanceProvider')return appearanceShell;
+    // The staff App reads the actual imported default colors even when no Studio is installed.
+    if(name==='./lib/erp-appearance')return appearanceLibrary;
     if(name==='./components/SessionLocationGuard'||name==='./components/StaffErpPageAudit')return {default:()=>null};
     if(name.endsWith('.css')||name.startsWith('./lib/')||name==='./components/PublishedUi'||name==='./locales')return {};
     throw Error('Unexpected shell dependency: '+name);
@@ -355,6 +357,7 @@ for(const [role,permissions] of [['admin',[],true],['super_admin',[],true],['sta
   for(const pathname of ['/billing/list','/billing/collections','/customers','/customers/','/network/online-clients','/customers/42','/support','/','/login']) {
     shellPath=pathname;
     const html=renderShell();
+    assert.doesNotMatch(html,/--dashboard-custom-(?:cyan|plum):/, "Missing optional publication/appearance keeps the logo default for every staff and public route");
     if(role && pathname !== '/login') {
       const sidebar=html.match(/<nav class="j-nav"[^>]*>[\s\S]*?<\/nav>/)?.[0];
       assert.ok(sidebar,'Expected the staff sidebar on '+pathname);
@@ -420,12 +423,36 @@ const defaultConfig=JSON.parse(fs.readFileSync('docs/white-label/jupiter-default
 shellData={ui:{...defaultConfig,revision:1,customNav:false},brand:null,appearance:null,stats:null,subscription:null,sessionRole:'admin',sessionPermissions:['*'],assignedRoleNames:[],staffPhotoId:null,staffName:'Fixture'};
 shellPath='/customers';
 assert.match(renderShell(),/data-list-reference="true"/,'Publishing menu/layout settings must not restore the legacy palette');
+const noDashboardOverrides=html=>assert.doesNotMatch(html,/--dashboard-custom-(?:cyan|plum):/,'Unchanged brand channels inherit the real logo tokens');
+noDashboardOverrides(renderShell());
+const publishedLight=shellData.ui.theme.presets[0].light, originalBackground=publishedLight.background, originalAccent=publishedLight.accent, originalSecondary=publishedLight.secondary;
+publishedLight.background='#EDF5EF';
+noDashboardOverrides(renderShell());
+publishedLight.background=originalBackground;
 shellData.ui.theme.presets[0].light.primary='#9844CC';
 assert.doesNotMatch(renderShell(),/data-list-reference="true"/,'An explicit custom palette retains priority');
+assert.match(renderShell(),/--dashboard-custom-cyan:#9844CC(?:;|")/,'An explicitly edited primary is the fallback dashboard cyan channel');
+assert.doesNotMatch(renderShell(),/--dashboard-custom-plum:/,'Primary-only customization must not replace the logo plum');
 shellData.ui.theme.presets[0].light.primary='#195d7a';
 assert.match(renderShell(),/data-list-reference="true"/,'Colour case alone does not indicate customization');
+noDashboardOverrides(renderShell());
+publishedLight.accent='#AE6C18';
+publishedLight.secondary='#9E3571';
+const explicitPalette=renderShell();
+assert.match(explicitPalette,/--dashboard-custom-cyan:#AE6C18(?:;|")/);
+assert.match(explicitPalette,/--dashboard-custom-plum:#9E3571(?:;|")/);
+publishedLight.accent=originalAccent;publishedLight.secondary=originalSecondary;
+// Default Studio, including unrelated presentation edits, does not select different channels.
+shellData.appearance={studio:{...appearanceLibrary.DEFAULT_APPEARANCE_CONFIG,fontScale:110}};
+noDashboardOverrides(renderShell());
+shellData.appearance={studio:{...appearanceLibrary.DEFAULT_APPEARANCE_CONFIG,primary:'#276749',accent:'#9E3571'}};
+const explicitStudio=renderShell();
+assert.match(explicitStudio,/--dashboard-custom-cyan:#276749(?:;|")/);
+assert.match(explicitStudio,/--dashboard-custom-plum:#9E3571(?:;|")/);
+shellData.appearance=null;
 shellPath='/support';
 assert.doesNotMatch(renderShell(),/data-list-reference="true"/,'The list palette does not affect other pages');
+assert.equal(apiCalls,0,'Appearance SSR must not make any server or network call');
 console.log('PASS actual shell palette selection: published default receives V4 theme; custom palette and non-list pages remain unchanged.');
 
 
