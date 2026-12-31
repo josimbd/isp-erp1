@@ -53,7 +53,7 @@
 .bs-part{margin:8px 0 0;padding-bottom:5px;border-bottom:2px solid var(--bs-cyan);color:var(--bs-accent);font-size:.95rem}
 .bs-login{display:flex;gap:8px;align-items:center;font-size:.85rem}
 @media(min-width:760px){.bs-wide .bp-fields{grid-template-columns:repeat(3,minmax(0,1fr))}}
-.bp-row-actions{flex-wrap:nowrap}
+.bp-workspace .bp-row-actions:has(.bs-icon){flex-wrap:nowrap;gap:4px}
 .bs-icon{display:inline-grid;place-items:center;width:31px;height:31px;flex:none;border:1px solid var(--bs-line);border-bottom-width:2px;border-radius:8px;background:var(--bs-paper);color:var(--bs-accent);cursor:pointer}
 .bs-icon svg{width:15px;height:15px}.bs-icon[data-tone=good]{color:var(--bs-good)}.bs-icon[data-tone=bad]{color:var(--bs-bad)}
 .bp-directory tfoot :is(th,td){padding:10px 13px;border-top:2px solid var(--bs-cyan);font-weight:750;text-align:start}
@@ -61,8 +61,8 @@
 .bs-links{display:flex;flex-wrap:wrap;gap:8px;padding:0 14px 12px}
 .bs-login-panel{display:grid;gap:12px}.bs-login-panel p{margin:0}.bs-login-panel code{display:block;margin-top:6px;font-size:1rem;overflow-wrap:anywhere;user-select:all}
 .bs-changes{padding:0 16px 14px}.bs-changes ul{margin:6px 0 0;padding-inline-start:18px;font-size:.85rem}
-@media(min-width:1000px){.bp-workspace[data-directory=pops] .bp-directory td:not(:first-child)>small:first-child{display:none}.bp-workspace[data-directory=pops] .bp-directory :is(th,td){padding-inline:9px}}
-@media(max-width:999px){.bp-workspace[data-directory=pops] tfoot{display:none}.bp-row-actions{flex-wrap:wrap}}
+@media(min-width:1000px){.bp-workspace[data-directory=pops] .bp-directory .bs-cell{display:none}.bp-workspace[data-directory=pops] .bp-directory :is(th,td){padding-inline:9px}}
+@media(max-width:999px){.bp-workspace[data-directory=pops] tfoot{display:none}.bp-workspace .bp-row-actions:has(.bs-icon){flex-wrap:wrap}}
 .branch-suite .package-admin{display:grid;gap:14px}
 .branch-suite .package-admin button:not(.bs-3d){min-height:36px;padding:6px 12px;border:1px solid var(--bs-line);border-bottom-width:3px;border-radius:9px;background:var(--bs-paper);color:var(--bs-accent);font:inherit;font-weight:650;cursor:pointer}
 .branch-suite .package-admin button:disabled{opacity:.6;cursor:default}

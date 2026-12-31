@@ -784,17 +784,17 @@ export function BranchWorkspace(data: WorkspaceData) {
                         <td><span className="pop-type" data-mode={r.pop_mode}>{r.pop_mode==="mac_reseller"?"MAC":r.pop_mode==="bw_reseller"?t("Bandwidth"):t(popModes[r.pop_mode||"own"])}</span>
                           <small>{[walletFor(r.id)&&(walletFor(r.id)!.mode==="postpaid"?copy("Postpaid","পোস্টপেইড"):copy("Prepaid","প্রিপেইড")),copy("Level ","লেভেল ")+fmt(level(r))].filter(Boolean).join(" · ")}</small></td>
                         <td>{r.contact_person||"—"}<small>{r.phone}</small></td>
-                        {shows.server&&<td><small>{copy("Server","সার্ভার")}</small>{serverOf.get(r.id)??"—"}</td>}
-                        {headOffice&&<td><small>{copy("Plan rates","প্ল্যানের রেট")}</small><Link className="pop-client-link" to={"/pop/tariff-config?scope=pop:"+r.id}>{ratesOf.get(r.id)?copy("Own rates","নিজস্ব রেট")+" ("+fmt(ratesOf.get(r.id)!)+")":copy("Default","ডিফল্ট")}</Link></td>}
-                        {canOpenClients&&<td><small>{copy("Running","চলমান")}</small><Link className="pop-client-link" to={"/pop/customers?pop="+r.id}>{displayCount(countValue(r.id,"clients"))}</Link></td>}
-                        {shows.network&&(["enabled","disabled"] as const).map(key=><td key={key}><small>{key==="enabled"?t("Enabled"):t("Disabled")}</small>{displayCount(countValue(r.id,key))}</td>)}
-                        {canOpenClients&&<td><small>{copy("Left","চলে গেছে")}</small><Link className="pop-client-link" to={"/pop/customers?tab=left&pop="+r.id}>{fmt(leftOf.get(r.id)??0)}</Link></td>}
-                        {visibleWallets.length>0&&<td className="pop-wallet"><small>{copy("Available Balance","বর্তমান ব্যালেন্স")}</small>
+                        {shows.server&&<td><small className="bs-cell">{copy("Server","সার্ভার")}</small>{serverOf.get(r.id)??"—"}</td>}
+                        {headOffice&&<td><small className="bs-cell">{copy("Plan rates","প্ল্যানের রেট")}</small><Link className="pop-client-link" to={"/pop/tariff-config?scope=pop:"+r.id}>{ratesOf.get(r.id)?copy("Own rates","নিজস্ব রেট")+" ("+fmt(ratesOf.get(r.id)!)+")":copy("Default","ডিফল্ট")}</Link></td>}
+                        {canOpenClients&&<td><small className="bs-cell">{copy("Running","চলমান")}</small><Link className="pop-client-link" to={"/pop/customers?pop="+r.id}>{displayCount(countValue(r.id,"clients"))}</Link></td>}
+                        {shows.network&&(["enabled","disabled"] as const).map(key=><td key={key}><small className="bs-cell">{key==="enabled"?t("Enabled"):t("Disabled")}</small>{displayCount(countValue(r.id,key))}</td>)}
+                        {canOpenClients&&<td><small className="bs-cell">{copy("Left","চলে গেছে")}</small><Link className="pop-client-link" to={"/pop/customers?tab=left&pop="+r.id}>{fmt(leftOf.get(r.id)??0)}</Link></td>}
+                        {visibleWallets.length>0&&<td className="pop-wallet"><small className="bs-cell">{copy("Available Balance","বর্তমান ব্যালেন্স")}</small>
                           {walletFor(r.id)?balance(walletFor(r.id)!.balance):"—"}</td>}
                         <td><Status status={r.status}/>{loginOf.get(r.id)?.login_enabled===0&&<small>{copy("Login locked","লগইন লক")}</small>}</td>
                         <td><div className="bp-row-actions">
                           {headOffice&&iconButton("pop-update-details",r)}
-                          {act("eye",t("Details"),()=>setProfileId(r.id))}
+                          {act("eye",t("View"),()=>setProfileId(r.id))}
                           {headOffice&&r.status==="active"&&funding?.ready&&funding.manage&&walletFor(r.id)&&
                             <Link className="bs-icon pop-recharge" data-tone="good" title={copy("Give fund","ফান্ড দিন")} aria-label={copy("Give fund","ফান্ড দিন")+" · "+r.name} to={"/pop/wallets?recharge="+r.id+(r.parent_pop_id?"&tab=sub":"")}><Icon name="plus"/></Link>}
                           {loginOf.has(r.id)&&act("key",copy("Login: password and lock","লগইন: পাসওয়ার্ড ও লক"),()=>setLoginId(r.id))}
