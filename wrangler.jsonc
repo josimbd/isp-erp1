@@ -5,6 +5,7 @@
   "compatibility_date": "2026-10-23",
   "compatibility_flags": ["nodejs_compat"],
   "observability": { "enabled": true },
+  "placement": { "region": "aws:ap-southeast-1" },
   "upload_source_maps": false,
   "vars": {
     "PAYMENT_POLICY_MODE": "owner_standalone",
