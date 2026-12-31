@@ -71,3 +71,5 @@ AI_RULES.md
 .dev.vars
 *.pem
 !/migrations/2026-12-24-ai-constitution.sql
+# Additive Branch & POPs schema source; this exact path is not a data export.
+!/migrations/2026-12-31-branch-pop-suite.sql
