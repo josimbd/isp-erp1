@@ -17,6 +17,8 @@ import urllib.parse
 
 CAP = 400_000_000
 ADMISSION_CAP = 395_000_000
+# Below the admission limit, so cleanup always frees room before an upload is refused.
+CLEANUP_TARGET = 350_000_000
 REPORT_CAP = 5_000_000
 TARGET = "josimbd/isp-erp1"
 EVIDENCE_DIR = "artifacts/client-roster"
@@ -132,7 +134,7 @@ def cleanup_plan(items, now):
     remaining = size(items)
     planned = []
     for a in sorted(items, key=lambda x: (created(x), x["id"])):
-        if disposable(a) and (created(a) <= cutoff or remaining >= CAP):
+        if disposable(a) and (created(a) <= cutoff or remaining > CLEANUP_TARGET):
             planned.append(a)
             remaining -= a["size_in_bytes"]
     return planned, remaining

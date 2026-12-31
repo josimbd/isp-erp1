@@ -7,6 +7,7 @@ import zipfile
 import importlib.util
 import os
 import pathlib
+import re
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -48,6 +49,20 @@ class StorageTest(unittest.TestCase):
         self.assertTrue(storage.admitted(390_000_000, 1))
         self.assertFalse(storage.admitted(389_000_000, 5_000_000))
         self.assertFalse(storage.admitted(0, -1))
+
+    def test_cleanup_frees_room_whenever_an_upload_would_be_refused(self):
+        # 31 Dec 2026: 391.66 MB refused every report while cleanup found nothing to delete.
+        rows = [artifact(1, 126, 2), artifact(2, 114, 1), artifact(3, 152, 0)]
+        self.assertFalse(storage.admitted(storage.size(rows), storage.REPORT_CAP))
+        candidates, remaining = storage.cleanup_plan(rows, NOW)
+        self.assertEqual([x["id"] for x in candidates], [1])
+        self.assertTrue(storage.admitted(remaining, storage.REPORT_CAP))
+        self.assertTrue(storage.admitted(storage.CLEANUP_TARGET, storage.REPORT_CAP))
+
+    def test_visual_evidence_is_kept_for_one_day(self):
+        workflows = pathlib.Path(__file__).resolve().parent.parent / "workflows"
+        fast = (workflows / "fast-erp-checks.yml").read_text(encoding="utf-8")
+        self.assertEqual(re.findall(r"retention-days: (\d+)", fast), ["1"])
 
     def test_active_primary_visual_artifact_admission_serialized(self):
         workflows = pathlib.Path(__file__).resolve().parent.parent / "workflows"
