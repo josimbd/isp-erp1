@@ -669,7 +669,7 @@ if(page==='dashboard'&&search.has('snapshot_case')){
 }
 if(page==='dashboard'&&search.has('period_case')){
  const today=new Date(Date.now()+6*60*60*1000).toISOString().slice(0,10);
- dashboardPreview.receiptPeriod=search.get('period_case')==='denied'?null:search.get('period_case')==='unavailable'?{status:'unavailable',today,reason:'read'}:{status:'ready',today,from:today,to:today,days:1,branches:[{id:1,name:'Fixture North'},{id:2,name:'Fixture South'}],branchId:null,total:500,transactions:5};
+ dashboardPreview.receiptPeriod=search.get('period_case')==='denied'?null:search.get('period_case')==='unavailable'?{status:'unavailable',today,reason:'read'}:{status:'ready',today,from:/^\d{4}-\d{2}-\d{2}$/.test(search.get('from')||'')?search.get('from'):today,to:/^\d{4}-\d{2}-\d{2}$/.test(search.get('to')||'')?search.get('to'):today,days:1,branches:[{id:1,name:'Fixture North'},{id:2,name:'Fixture South'}],branchId:null,total:500,transactions:5};
  dashboardPreview.canOpenScopedCollectionLink=search.get('dashboard_scope')!=='scoped'&&search.get('dashboard_role')!=='billing';
 }
 if(page==='dashboard'&&search.has('reporting_case')){
