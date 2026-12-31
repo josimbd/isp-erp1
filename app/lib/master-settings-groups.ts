@@ -16,6 +16,7 @@ export function isMobileSettingsLink(to:string){
 export const platformSettingsRoutes:Readonly<Record<string,PlatformSettingsArea>>={
  "/system-hub":"system_hub",
  "/api/system-hub":"system_hub",
+ "/api/system-hub/isp-packages":"system_hub",
  "/api/system/module-health":"system_hub",
  "/api/system-hub/commercial-lifecycle":"system_hub",
  "/settings/security-audit-monitor":"security_audit",

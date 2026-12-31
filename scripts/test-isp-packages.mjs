@@ -1,0 +1,142 @@
+import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
+import {DatabaseSync} from "node:sqlite";
+import ts from "typescript";
+const load=(file,imports={})=>{const mod={exports:{}};new Function("exports","module","require",ts.transpileModule(readFileSync(file,"utf8"),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText)(mod.exports,mod,name=>{if(!Object.hasOwn(imports,name))throw Error("Unexpected import "+name);return imports[name]});return mod.exports;};
+const config=load("app/lib/commercial-license-config.server.ts",{"../config/license-authority.json":{__esModule:true,default:JSON.parse(readFileSync("app/config/license-authority.json","utf8"))}});
+const price=load("app/lib/isp-packages/price.ts"),link=load("app/lib/isp-packages/link.server.ts");
+const registry=load("app/lib/isp-packages/registry.server.ts",{"../commercial-license-config.server":config,"./link.server":link,"./price":price});
+
+// Prices and dates
+const at=v=>Date.parse(v+"T12:00:00+06:00");
+assert.equal(price.addMonths(at("2027-01-31"),1),at("2027-02-28"));
+assert.equal(price.addMonths(at("2028-02-29"),12),at("2029-02-28"));
+assert.equal(price.freeEnd(at("2027-01-01"),2,"week"),at("2027-01-15"));
+assert.equal(price.freeEnd(at("2027-01-01"),1,"year"),at("2028-01-01"));
+const slabs=[{limit:600,priceMinor:75000},{limit:300,priceMinor:50000}];
+assert.equal(price.slabFor(slabs,300).priceMinor,50000);assert.equal(price.slabFor(slabs,301).priceMinor,75000);assert.equal(price.slabFor(slabs,601),null);
+assert.equal(price.termTotal(50000,12,1000),540000);
+
+// The central database: base schema, then the JOSLink file, both safe to repeat.
+const sqlite=new DatabaseSync(":memory:");sqlite.exec("PRAGMA foreign_keys=ON");
+for(const file of ["schema.sql","migrations/joslink-packages/0001_packages.sql","schema.sql","migrations/joslink-packages/0001_packages.sql"])sqlite.exec(readFileSync("apps/control-plane/"+file,"utf8"));
+const stmt=(sql,args=[])=>({bind:(...values)=>stmt(sql,values),async first(column){const row=sqlite.prepare(sql).get(...args)??null;return column?row?.[column]??null:row;},async all(){return {results:sqlite.prepare(sql).all(...args)};},async run(){return {meta:{changes:Number(sqlite.prepare(sql).run(...args).changes)}};}});
+const D1={prepare:stmt,async batch(list){sqlite.exec("BEGIN");try{const out=[];for(const s of list)out.push(await s.run());sqlite.exec("COMMIT");return out;}catch(e){sqlite.exec("ROLLBACK");throw e;}}};
+const one=(sql,...args)=>sqlite.prepare(sql).get(...args);
+const grant=(id,key)=>one("SELECT enabled FROM saas_module_grants WHERE tenant_id=? AND module_key=?",id,key)?.enabled;
+assert.equal(one("SELECT count(*) n FROM saas_service_plans WHERE tenant_id='joslink'").n,24);
+assert.equal(one("SELECT price_minor p FROM saas_service_plans WHERE service_id='premium' AND plan_id='slab-8'").p,1000000);
+
+// The signed link
+const secret="synthetic-"+crypto.randomUUID()+crypto.randomUUID();
+const {publicKey}=await link.controlKey(secret);
+const origin="https://joslink.example.invalid";
+const env={DB:{},SAAS_COMMERCE_DB:D1,SAAS_CATALOG_TENANT_ID:"joslink",JOSLINK_CONTROL_MODE:"signed-v1",JOSLINK_CONTROL_PUBLIC_KEY:publicKey};
+const now=at("2027-03-10");
+async function raw(body,{signature,headers={},environment=env,time=now}={}){
+ return registry.handleControl(new Request(origin+link.controlPath,{method:"POST",headers:{"Content-Type":"application/json",[link.signatureHeader]:signature??await link.signControl(secret,body),...headers},body}),environment,time);
+}
+const message=(op,data={},over={})=>JSON.stringify({v:1,aud:origin,at:now,nonce:crypto.randomUUID(),actor:"staff:1",op,data,...over});
+const call=async(op,data,options={})=>{const response=await raw(message(op,data,options.over),options);return {status:response.status,...await response.json()};};
+for(const off of [{JOSLINK_CONTROL_MODE:undefined},{JOSLINK_CONTROL_PUBLIC_KEY:undefined},{SAAS_COMMERCE_DB:undefined},{SAAS_COMMERCE_DB:env.DB}])
+ assert.equal((await raw(message("state"),{environment:{...env,...off}})).status,404);
+const other=await link.signControl("another-"+secret,message("state"));
+assert.equal((await raw(message("state"),{signature:other})).status,403);
+const signed=message("state");
+assert.equal((await raw(signed.replace('"state"','"audit"'),{signature:await link.signControl(secret,signed)})).status,403,"changed body");
+assert.equal((await raw(signed,{headers:{Origin:origin}})).status,405,"no browser calls");
+assert.equal((await call("state",{}, {over:{aud:"https://other.invalid"}})).status,403);
+assert.equal((await call("state",{}, {over:{at:now-61000}})).status,403);
+assert.equal((await raw("x".repeat(20000))).status,403);
+assert.equal((await raw(signed)).status,200);assert.equal((await raw(signed)).status,409,"one use");
+
+let state=(await call("state")).data;
+assert.deepEqual(state.packages.map(p=>p.serviceId),["basic","standard","premium"]);
+assert.deepEqual(state.packages.map(p=>p.branchLimit),[1,3,null]);
+assert.deepEqual(state.free,{count:30,unit:"day",revision:1});assert.equal(state.packages[0].slabs.length,8);
+assert.deepEqual(state.discounts.map(d=>d.months),[1,3,6,12,24,36]);
+
+// Add an ISP: registered only, modules from the package, no client cap.
+assert.equal((await call("isp.create",{tenantId:"alpha-net",name:"Alpha Net",domain:"Alpha.example.invalid",serviceId:"basic"})).status,200);
+assert.equal((await call("isp.create",{tenantId:"alpha-net",name:"Again",serviceId:"basic"})).error,"id_taken");
+assert.equal((await call("isp.create",{tenantId:"beta-net",name:"Beta",domain:"alpha.example.invalid",serviceId:"basic"})).error,"domain_taken");
+assert.equal((await call("isp.create",{tenantId:"joslink",name:"Me",serviceId:"basic"})).error,"id_taken");
+assert.equal(one("SELECT count(*) n FROM saas_licenses").n,0);
+assert.equal(grant("alpha-net","dashboard"),1);assert.equal(grant("alpha-net","clients"),1);assert.equal(grant("alpha-net","olt_onu"),0);assert.equal(grant("alpha-net","ai_support"),0);
+assert.equal(one("SELECT max_count m FROM saas_limits WHERE tenant_id='alpha-net'").m,null);
+const list=async(data={})=>(await call("isps",data)).data.isps;
+let [alpha]=await list();
+assert.equal(alpha.status,"pending");assert.equal(alpha.domain,"alpha.example.invalid");assert.equal(alpha.monthlyMinor,null);
+assert.equal((await list({search:"example"})).length,1);assert.equal((await list({search:"%"})).length,0);assert.equal((await list({status:"active"})).length,0);
+const act=async(op,data={})=>{const [row]=await list();return call(op,{tenantId:row.tenantId,revision:row.revision,...data});};
+
+// Licence ON starts the free period once; OFF and ON keep the date.
+assert.equal((await act("isp.license",{on:true})).status,200);
+[alpha]=await list();assert.equal(alpha.status,"free");assert.equal(alpha.expiresAt,now+30*86400000);
+assert.equal((await list({status:"free"})).length,1);
+assert.equal((await act("isp.license",{on:false})).status,200);assert.equal((await list())[0].status,"suspended");
+assert.equal((await act("isp.license",{on:true})).status,200);assert.equal((await list())[0].expiresAt,now+30*86400000);
+assert.equal((await act("isp.free",{count:2,unit:"week",note:"trial help"})).status,200);assert.equal((await list())[0].expiresAt,now+44*86400000);
+assert.equal((await act("isp.renew",{months:1,note:"cash 1"})).status,200);
+[alpha]=await list();assert.equal(alpha.status,"active");assert.equal(alpha.term,"monthly");assert.equal(alpha.expiresAt,price.addMonths(now+44*86400000,1));
+assert.equal((await act("isp.free",{count:1,unit:"day",note:"x"})).error,"not_in_free_period");
+assert.equal((await act("isp.renew",{months:1})).status,400,"a note is required");
+assert.equal((await call("isp.license",{tenantId:"alpha-net",revision:1,on:false})).error,"changed_elsewhere");
+
+// Count and prices
+sqlite.exec("UPDATE saas_isp_plans SET active_clients=450 WHERE tenant_id='alpha-net'");
+assert.equal((await list())[0].monthlyMinor,75000);
+assert.equal((await act("isp.plan",{serviceId:"standard",customPriceMinor:66600})).status,200);
+assert.equal((await list())[0].monthlyMinor,66600);assert.equal(grant("alpha-net","olt_onu"),1);assert.equal(grant("alpha-net","hrm"),0);
+state=(await call("state")).data;
+const standard=state.packages[1];
+assert.equal((await call("prices.save",{serviceId:"standard",revision:standard.revision,slabs:[{limit:600,priceMinor:1},{limit:300,priceMinor:1}]})).error,"slab_order");
+assert.equal((await call("prices.save",{serviceId:"standard",revision:standard.revision,slabs:[{limit:500,priceMinor:90000},{limit:1000,priceMinor:120000}]})).status,200);
+assert.equal((await call("prices.save",{serviceId:"standard",revision:standard.revision,slabs:[{limit:500,priceMinor:1}]})).error,"changed_elsewhere");
+assert.equal((await call("state")).data.packages[1].slabs.length,2);
+assert.equal(one("SELECT count(*) n FROM saas_service_plans WHERE service_id='standard'").n,8,"old slabs are disabled, not deleted");
+
+// Package modules flow to ISPs that follow the package, not to overrides.
+const save=async modules=>{const pack=(await call("state")).data.packages[1];return call("package.save",{...pack,modules});};
+assert.equal((await save(["clients","hrm"])).status,200);
+assert.equal(grant("alpha-net","hrm"),1);assert.equal(grant("alpha-net","billing"),0);assert.equal(grant("alpha-net","dashboard"),1);
+assert.equal((await act("isp.modules",{modules:["billing"]})).status,200);
+assert.equal((await save(["clients","vas"])).status,200);
+assert.equal(grant("alpha-net","billing"),1);assert.equal(grant("alpha-net","vas"),0);
+assert.equal((await act("isp.modules",{modules:null})).status,200);assert.equal(grant("alpha-net","vas"),1);
+assert.equal((await act("isp.modules",{modules:["not_a_module"]})).status,400);
+
+assert.equal((await call("terms.save",{revision:1,freeCount:2,freeUnit:"month",discounts:[{months:12,discountBp:1500,enabled:true}]})).status,200);
+state=(await call("state")).data;
+assert.deepEqual(state.free,{count:2,unit:"month",revision:2});assert.deepEqual(state.discounts.filter(d=>d.enabled),[{months:12,discountBp:1500,enabled:true}]);
+
+const history=(await call("audit")).data.audit;
+assert.equal(history[0].action,"terms.save");assert.ok(history.some(row=>row.action==="isp.renew"&&row.after.includes("cash 1")));
+assert.equal(history.length,one("SELECT count(*) n FROM saas_control_audit").n);
+assert.throws(()=>sqlite.exec("UPDATE saas_control_audit_details SET after_json='{}'"));
+
+// Hub side: unlocked owner on the licence authority, PIN for every change.
+let unlocked=true,pins=[];
+const hubAccess={hubHeaders:{"Cache-Control":"private, no-store"},hubStatus:async()=>({c:{actor:{staffId:7}},status:{unlocked}}),
+ verifyHubActionPin:async(_c,_r,pin)=>{pins.push(pin);if(pin!=="31415926")throw new Response(null,{status:403});}};
+const hub=load("app/lib/isp-packages/hub.server.ts",{"../commercial-license-config.server":config,"../system-hub-access.server":hubAccess,"../auth.server":{isSameOrigin:r=>r.headers.get("Origin")===new URL(r.url).origin},"./link.server":link,"./registry.server":registry});
+const hubLog=[];
+const hubEnv={MASTER_INSTALLATION:"true",STAFF_WEBAUTHN_ORIGIN:config.authority,LICENSE_SIGNING_SECRET:secret,JOSLINK_CONTROL_ORIGIN:origin,DB:{prepare:sql=>({bind:(...args)=>({run:async()=>{hubLog.push(args);}})})}};
+const transport=(url,init)=>registry.handleControl(new Request(url,init),env);
+const get=(query,e=hubEnv)=>hub.ispPackagesRead(e,new Request(config.authority+"/api/system-hub/isp-packages"+query),transport);
+const post=(body,e=hubEnv,from=config.authority)=>hub.ispPackagesWrite(e,new Request(config.authority+"/api/system-hub/isp-packages",{method:"POST",headers:{"Content-Type":"application/json",Origin:from},body:JSON.stringify(body)}),transport);
+const status=promise=>promise.then(r=>r.status,e=>e.status);
+assert.deepEqual(await (await get("",{...hubEnv,JOSLINK_CONTROL_ORIGIN:undefined})).json(),{ok:true,connected:false,publicKey});
+assert.equal((await (await get("?view=isps&search=alpha")).json()).data.isps.length,1);
+unlocked=false;assert.equal(await status(get("")),403);unlocked=true;
+assert.equal(await status(get("",{...hubEnv,MASTER_INSTALLATION:undefined})),403);
+const off={op:"isp.license",data:{tenantId:"alpha-net",revision:(await list())[0].revision,on:false}};
+assert.equal(await status(post(off,hubEnv,"https://other.invalid")),403);
+assert.equal(await status(post({...off,pin:"00000000"})),403);assert.equal(hubLog.length,0);
+assert.equal(await status(post({...off,pin:"31415926"},{...hubEnv,JOSLINK_CONTROL_ORIGIN:"http://plain.invalid"})),409);
+assert.equal(await status(post({...off,pin:"31415926"})),200);
+assert.equal(grant("alpha-net","dashboard"),1);assert.equal(one("SELECT state s FROM saas_tenants WHERE tenant_id='alpha-net'").s,"suspended");
+assert.equal(one("SELECT actor_subject a FROM saas_control_audit ORDER BY audit_id DESC").a,"staff:7");
+assert.deepEqual(hubLog,[[7,"system_hub.isp_packages.isp.license","isp.license"]]);
+assert.equal(await status(hub.ispPackagesRead(hubEnv,new Request(config.authority+"/x"),async()=>Response.json({ok:true,nonce:"other"}))),502,"an unrelated answer is refused");
+console.log("PASS ISP packages: prices, central tables, signed link, licences, modules, audit and Hub guards");
