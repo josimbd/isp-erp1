@@ -30,19 +30,20 @@ type DirectCheck={status:"verified"|"failed";checkedAt:string;identity?:string|n
 // Test & Save resolves its router through the operation that won the credential
 // compare-and-swap. Other callers already know the router ID. In both cases
 // verify ownership in the write and keep the newest attempt (a failure wins a tie).
-export function directHealthStatement(db:D1Database,tenant:string,target:{routerId:number}|{operation:string},mode:string,check:DirectCheck){
+export function directHealthStatement(db:D1Database,tenant:string,target:{routerId:number}|{operation:string},mode:string,check:DirectCheck,guard?:{sql:string;args:(string|number|null)[]}){
  const saved="operation" in target;
  const id=saved?"(SELECT router_id FROM mikrotik_managed_routers WHERE tenant_id=i.tenant_id AND last_operation=?)":"?";
  return db.prepare(`INSERT INTO mikrotik_sync_health(tenant_id,router_id,mode,checked_at,status,identity,version,latency_ms,detail,public_ip,tunnel_ip)
    SELECT i.tenant_id,r.id,?,?,?,?,?,?,?,?,? FROM reseller_wallet_installation i JOIN erp_mikrotik_routers r
      ON r.id=${id} AND r.is_active=1 WHERE i.singleton=1 AND i.tenant_id=?
      AND NOT EXISTS(SELECT 1 FROM mikrotik_managed_routers m WHERE m.router_id=r.id AND m.tenant_id<>i.tenant_id)
+     ${guard?"AND ("+guard.sql+")":""}
    ON CONFLICT(tenant_id,router_id,mode) DO UPDATE SET checked_at=excluded.checked_at,status=excluded.status,
     identity=excluded.identity,version=excluded.version,latency_ms=excluded.latency_ms,detail=excluded.detail,public_ip=excluded.public_ip,tunnel_ip=excluded.tunnel_ip
    WHERE julianday(excluded.checked_at)>julianday(mikrotik_sync_health.checked_at)
      OR (julianday(excluded.checked_at)=julianday(mikrotik_sync_health.checked_at) AND excluded.status='failed')`)
    .bind(mode,check.checkedAt,check.status,check.identity??null,check.version??null,check.latency??null,check.detail??null,check.publicIp??null,check.tunnelIp??null,
-     saved?target.operation:target.routerId,tenant);
+     saved?target.operation:target.routerId,tenant,...(guard?.args??[]));
 }
 export function directConnectionState(key:string,notBefore:string|undefined,legacy:LegacyModeEvidence[],health:Check[],
   monitor:Reading|null,snapshot:Reading|null,sslTest:string|null){

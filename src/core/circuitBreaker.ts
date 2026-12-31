@@ -2,6 +2,7 @@ import {createEventBus,report,failure,type Events} from "./eventBus"
 export type Device = "router"|"olt"
 const coolDown = 60_000
 type Gate = {failures:number, expires_ms:number, revision:string}
+type PollFence = {sql:string;args:(string|number|null)[]}
 export class CircuitOpen extends Error {
   constructor() { super("[CIRCUIT_OPEN]") }
 }
@@ -25,27 +26,27 @@ export async function enterPoll(db:D1Database,tenant:string,kind:Device,id:strin
 // A response from a previous attempt cannot close a newer open circuit.
 // A collector ACK has already been checked against its own server-issued lease.
 export async function recordPoll(db:D1Database,tenant:string,kind:Device,id:string|number,
-    ok:boolean,lease:string|null=null,now=Date.now()) {
+    ok:boolean,lease:string|null=null,now=Date.now(),fence?:PollFence) {
   const keys=[tenant,kind,String(id)]
   if(ok){
     await db.prepare(`UPDATE erp_reliability_state SET failures=0,expires_ms=0,revision=?
       WHERE tenant_id=? AND kind=? AND event_key=? AND failures>0
-      AND (failures<3 OR ? IS NULL OR revision=?)`)
-      .bind(crypto.randomUUID(),...keys,lease,lease).run()
+      AND (failures<3 OR ? IS NULL OR revision=?) ${fence?"AND ("+fence.sql+")":""}`)
+      .bind(crypto.randomUUID(),...keys,lease,lease,...(fence?.args??[])).run()
     return
   }
   const previous=await db.prepare("SELECT failures FROM erp_reliability_state WHERE tenant_id=? AND kind=? AND event_key=?").bind(...keys).first<{failures:number}>()
   const recorded=await db.prepare(`INSERT INTO erp_reliability_state(tenant_id,kind,event_key,revision,failures)
-    VALUES(?,?,?,?,1) ON CONFLICT(tenant_id,kind,event_key) DO UPDATE SET
+    ${fence?"SELECT ?,?,?,?,1 WHERE ("+fence.sql+")":"VALUES(?,?,?,?,1)"} ON CONFLICT(tenant_id,kind,event_key) DO UPDATE SET
     failures=min(3,failures+1),revision=excluded.revision,
     expires_ms=CASE WHEN failures>=2 THEN ? ELSE 0 END
     WHERE failures<3 OR ? IS NULL OR revision=? RETURNING failures`)
-    .bind(...keys,crypto.randomUUID(),now+coolDown,lease,lease).first<{failures:number}>()
+    .bind(...keys,crypto.randomUUID(),...(fence?.args??[]),now+coolDown,lease,lease).first<{failures:number}>()
   if(recorded?.failures===3&&(previous?.failures??0)<3)await circuitAlert(db,tenant,kind==="router"?"MIKROTIK_API":"OLT_SNMP")
 }
 
 export async function guardedPoll<T>(db:D1Database,tenant:string,id:number,
-    read:(signal:AbortSignal)=>Promise<T>,parent?:AbortSignal,preview=false,timeout=12_000):Promise<T>{
+    read:(signal:AbortSignal)=>Promise<T>,parent?:AbortSignal,preview=false,timeout=12_000,fence?:PollFence & {isCurrent:()=>Promise<boolean>}):Promise<T>{
   parent?.throwIfAborted()
   // A manual live preview is read-only. It may consult the breaker but must
   // neither write a health observation nor acquire a collector lease.
@@ -59,20 +60,31 @@ export async function guardedPoll<T>(db:D1Database,tenant:string,id:number,
   const abort=()=>controller.abort()
   parent?.addEventListener("abort",abort,{once:true})
   const timer=setTimeout(abort,timeout)
+  const {signal}=controller
+  let rejectAbort:()=>void=()=>{}
   let result:T
   try{
-    const {signal}=controller
-    parent?.throwIfAborted()
-    result=await Promise.race([read(signal),new Promise<never>((_,reject)=>
-      signal.addEventListener("abort",()=>reject(Error("Device poll timed out")),{once:true}))])
+    // Subscribe before invoking an adapter: synchronous cancellation must not be lost.
+    const deadline=new Promise<never>((_,reject)=>{
+      rejectAbort=()=>reject(Error("Device poll timed out"))
+      signal.addEventListener("abort",rejectAbort,{once:true})
+      if(signal.aborted)rejectAbort()
+    })
+    if(parent?.aborted)abort()
+    const work=Promise.resolve().then(()=>{signal.throwIfAborted();return read(signal)})
+    result=await Promise.race([deadline,work])
+    signal.throwIfAborted()
   }catch(error){
-    if(!preview&&!parent?.aborted)await recordPoll(db,tenant,"router",id,false,lease)
+    if(!preview&&!parent?.aborted&&(!fence||await fence.isCurrent()))await recordPoll(db,tenant,"router",id,false,lease,undefined,fence)
     throw error
   }finally{
     clearTimeout(timer)
+    signal.removeEventListener("abort",rejectAbort)
     parent?.removeEventListener("abort",abort)
   }
-  if(!preview)await recordPoll(db,tenant,"router",id,result!=null,lease)
+  if(fence&&!await fence.isCurrent())throw Error("Device poll configuration changed")
+  parent?.throwIfAborted()
+  if(!preview)await recordPoll(db,tenant,"router",id,result!=null,lease,undefined,fence)
   return result
 }
 

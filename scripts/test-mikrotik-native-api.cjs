@@ -373,6 +373,14 @@ async function nativeTests(){
     await assert.rejects(withNativeApi(env,1,call=>call("/interface/monitor-traffic?interface=ether1&once=true"),{...options,signal:sampleAbort.signal}),/request cancelled/);
     assert.ok(fixture.state.closed);assert.equal(fixture.state.calls.filter(words=>words[0]==="/interface/monitor-traffic").length,1);
     beforeReply=undefined;
+    // Compose the actual monitoring entrypoint with the genuine native adapter.
+    sql.exec("ALTER TABLE erp_mikrotik_routers ADD COLUMN name TEXT; CREATE TABLE mikrotik_router_agent_tokens(router_id INTEGER,is_active INTEGER,last_seen_at TEXT)");
+    const {monitorPath}=require("../app/lib/mikrotik-monitor.server.ts"),monitorAbort=new AbortController();
+    const beforeMonitor=targetCalls;socketOptions={pendingOpen:true};onConnect=()=>queueMicrotask(()=>monitorAbort.abort());
+    await assert.rejects(monitorPath(env,tenant,1,policy,"api_ssl",monitorAbort.signal),/request cancelled/);
+    assert.equal(targetCalls,beforeMonitor+1);assert.ok(fixture.state.closed);assert.equal(fixture.state.calls.length,0);
+    onConnect=undefined;
+    console.log("PASS real monitorPath -> native socket: one pending open, cancellation closes before login, no retry");
     sql.exec("UPDATE erp_mikrotik_routers SET timeout_seconds=1 WHERE id=1");socketOptions={pendingOpen:true};
     await assert.rejects(withNativeApi(env,1,async()=>{},options),/API-SSL timed out/);
     assert.ok(fixture.state.closed);assert.equal(fixture.state.calls.length,0,"Timeout closes a pending TLS session before credentials are written");

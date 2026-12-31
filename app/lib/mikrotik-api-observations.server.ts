@@ -86,6 +86,17 @@ export type ScheduledFence={fingerprintSql:string;fingerprint:string;lease:strin
 
 type PrepareSessionWrite=(db:D1Database,tenant:string,routerId:number,rows:ObservationRow[],fence:ScheduledFence)=>D1PreparedStatement;
 
+// Shared non-secret configuration fingerprint for scheduled router reads.
+export function scheduledRouterFingerprintSql(configTime:string,effectiveInventoryCollectionSql:string){
+ return `json_array(r.branch_id,r.pop_id,${configTime},r.host,r.port,r.username,r.connection_mode,
+   (SELECT json_array(revision,config_json) FROM mikrotik_sync_policy WHERE tenant_id=i.tenant_id AND router_id=r.id),
+   (SELECT revision FROM mikrotik_managed_routers WHERE tenant_id=i.tenant_id AND router_id=r.id),
+   (SELECT json_array(revision,paused) FROM router_maintenance_policies WHERE tenant_id=i.tenant_id AND router_id=r.id),
+   (${effectiveInventoryCollectionSql}),
+   (SELECT json_group_array(json_array(mode_key,enabled,priority,endpoint_url,updated_at)) FROM
+     (SELECT mode_key,enabled,priority,endpoint_url,updated_at FROM mikrotik_router_connection_modes WHERE router_id=r.id ORDER BY mode_key)))`;
+}
+
 const scheduledClientLimit=2500;
 const scheduledBatchSize=100;
 export async function syncScheduledApiSessions(env:AuthEnv&CascadeEnv,tenant:string,id:number,lease:string,prepareWrite:PrepareSessionWrite){
@@ -96,16 +107,7 @@ export async function syncScheduledApiSessions(env:AuthEnv&CascadeEnv,tenant:str
  const {agentOnline,routerFor}=await import("./mikrotik-cascade.server");
  const {validPolicy}=await import("./mikrotik-workspace");
  const {configTime}=await routerEvidenceColumns(db);
- // Non-secret configuration fingerprint, computed by the same SQL at the
- // read and each guarded write. Include revisions and the effective pause
- // policy, not the volatile last-seen or health measurement.
- const fingerprintSql=`json_array(r.branch_id,r.pop_id,${configTime},r.host,r.port,r.username,r.connection_mode,
-   (SELECT json_array(revision,config_json) FROM mikrotik_sync_policy WHERE tenant_id=i.tenant_id AND router_id=r.id),
-   (SELECT revision FROM mikrotik_managed_routers WHERE tenant_id=i.tenant_id AND router_id=r.id),
-   (SELECT json_array(revision,paused) FROM router_maintenance_policies WHERE tenant_id=i.tenant_id AND router_id=r.id),
-   (${effectiveInventoryCollectionSql}),
-   (SELECT json_group_array(json_array(mode_key,enabled,priority,endpoint_url,updated_at)) FROM
-     (SELECT mode_key,enabled,priority,endpoint_url,updated_at FROM mikrotik_router_connection_modes WHERE router_id=r.id ORDER BY mode_key)))`;
+ const fingerprintSql=scheduledRouterFingerprintSql(configTime,effectiveInventoryCollectionSql);
  const snapshot=await db.prepare(`SELECT ${fingerprintSql} fingerprint,p.config_json policy,
    (${effectiveInventoryCollectionSql}) collection FROM erp_mikrotik_routers r
    JOIN reseller_wallet_installation i ON i.singleton=1 AND i.tenant_id=?

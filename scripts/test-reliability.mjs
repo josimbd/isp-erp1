@@ -63,6 +63,28 @@ test("three consecutive router failures, isolation, 60s, one half-open probe and
   assert.equal((await core.openCircuits(db,tenant)).length,0)
   await assert.rejects(core.guardedPoll(db,tenant,9,()=>new Promise(()=>{}),undefined,false,5),/timed out/)
 })
+test("router abort is observed before adapter work and never records a cancelled preview or stale configuration",async t=>{
+  const {db,sql}=setup(t)
+  const parent=new AbortController()
+  let listeners=0,calls=0
+  const add=parent.signal.addEventListener.bind(parent.signal),remove=parent.signal.removeEventListener.bind(parent.signal)
+  parent.signal.addEventListener=(...args)=>{listeners++;return add(...args)}
+  parent.signal.removeEventListener=(...args)=>{listeners--;return remove(...args)}
+  const task=core.guardedPoll(db,tenant,19,signal=>{calls++;parent.abort();assert.equal(signal.aborted,true);return Promise.resolve(1)},parent.signal)
+  await assert.rejects(task)
+  assert.equal(calls,1);assert.equal(listeners,0)
+  assert.equal(sql.prepare("SELECT count(*) n FROM erp_reliability_state WHERE event_key='19'").get().n,0)
+  await assert.rejects(core.guardedPoll(db,tenant,19,()=>assert.fail("Pre-cancelled adapter"),parent.signal))
+  let lateResolve
+  await assert.rejects(core.guardedPoll(db,tenant,20,()=>new Promise(resolve=>lateResolve=resolve),undefined,false,5),/timed out/)
+  lateResolve(1);await Promise.resolve()
+  assert.equal(sql.prepare("SELECT failures FROM erp_reliability_state WHERE event_key='20'").get().failures,1)
+  await assert.rejects(core.guardedPoll(db,tenant,21,async()=>1,undefined,false,12000,{sql:"0",args:[],isCurrent:async()=>false}),/configuration changed/)
+  assert.equal(sql.prepare("SELECT count(*) n FROM erp_reliability_state WHERE event_key='21'").get().n,0)
+  // A write-time fence also denies a config race after the pre-write read.
+  await core.recordPoll(db,tenant,"router",22,false,"",Date.now(),{sql:"0",args:[]})
+  assert.equal(sql.prepare("SELECT count(*) n FROM erp_reliability_state WHERE event_key='22'").get().n,0)
+})
 test("payment receipt and write commit once under race, replay signature and rollback",async t=>{
   const {db,sql,env}=setup(t)
   sql.exec("CREATE TABLE ledger(id INTEGER)")

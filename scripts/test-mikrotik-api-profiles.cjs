@@ -68,7 +68,7 @@ function fixture(order=['api','outbound_agent','api_ssl']){
    f.policy.interval=10;f.savePolicy();
    let reads=0,monitors=0,fail=false;
    features.featureEnabled=async()=>true;
-   monitor.monitorInPriorityOrder=async()=>{monitors++;return {mode:'api',checkedAt:new Date().toISOString()}};
+   monitor.monitorInPriorityOrder=async(_env,_tenant,_id,_policy,scope)=>{assert.equal(scope.revision,1);assert.equal(scope.configJson,JSON.stringify(f.policy));assert.ok(scope.lease);monitors++;return {mode:'api',checkedAt:new Date().toISOString()}};
    native.withNativeApi=async(env,id,work,options)=>{
     assert.equal(id,7);assert.equal(options.mode,'api');assert.equal(options.verifyIdentity,true);
     return work(async path=>{assert.match(path,/^\/ppp\/profile\?/);reads++;if(fail)throw Error('fixture offline');return [{name:'automatic-profile','rate-limit':'10M/10M'}];});
@@ -127,6 +127,77 @@ function fixture(order=['api','outbound_agent','api_ssl']){
    await run();assert.equal(health(),undefined);assert.deepEqual(measurement(),verified);
    f.sql.close();
   }
+  // Actual scheduled monitoring and existing D1 lease/revision conditions, with
+  // only device I/O synthetic. Controllable timer fires without waiting 12s.
+  {
+   const f=fixture(['api','api_ssl']),tenant='owner_standalone';
+   const monitor=require('../app/lib/mikrotik-monitor.server.ts'),cascade=require('../app/lib/mikrotik-cascade.server.ts');
+   const {encryptRouterPassword}=require('../app/lib/mikrotik-credentials.server.ts');
+   const {collectorControlKey,collectorControlDefaults}=require('../app/lib/collector-policy.server.ts');
+   const oldRest=cascade.withRest,oldFetch=global.fetch,oldTimer=global.setTimeout,oldClear=global.clearTimeout;
+   f.env.NID_ENCRYPTION_KEY='12'.repeat(32);
+   f.sql.exec(`ALTER TABLE erp_mikrotik_routers ADD COLUMN port INTEGER DEFAULT 8728;
+    ALTER TABLE erp_mikrotik_routers ADD COLUMN timeout_seconds INTEGER DEFAULT 30;
+    ALTER TABLE erp_mikrotik_routers ADD COLUMN updated_at TEXT DEFAULT '2026-01-01';
+    ALTER TABLE mikrotik_router_connection_modes ADD COLUMN endpoint_url TEXT;
+    ALTER TABLE mikrotik_router_connection_modes ADD COLUMN updated_at TEXT;
+    CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT);
+    CREATE TABLE network_ingest_routers(id INTEGER,mikrotik_router_id INTEGER,is_active INTEGER);
+    CREATE TABLE router_maintenance_policies(router_id INTEGER,tenant_id TEXT,paused INTEGER,revision INTEGER,outage_delay_minutes INTEGER);
+    CREATE TABLE mikrotik_sync_schedule(tenant_id TEXT,router_id INTEGER,next_due INTEGER,lease_token TEXT,PRIMARY KEY(tenant_id,router_id));
+    CREATE TABLE mikrotik_snmp_profiles(tenant_id TEXT,router_id INTEGER,endpoint TEXT,target TEXT,port INTEGER,module TEXT,auth TEXT,identity TEXT,token_ciphertext TEXT,revision INTEGER);
+    CREATE TABLE mikrotik_sync_monitor(tenant_id TEXT,router_id INTEGER,measurement TEXT,PRIMARY KEY(tenant_id,router_id));
+    CREATE TABLE mikrotik_sync_health(tenant_id TEXT,router_id INTEGER,mode TEXT,checked_at TEXT,status TEXT,
+      identity TEXT,version TEXT,latency_ms INTEGER,detail TEXT,public_ip TEXT,tunnel_ip TEXT,PRIMARY KEY(tenant_id,router_id,mode));
+    INSERT INTO mikrotik_sync_schedule VALUES('owner_standalone',7,unixepoch()+120,'fixture-lease');
+    INSERT INTO mikrotik_router_connection_modes VALUES(7,'direct_rest',1,1,'https://fixture.invalid/rest','2026-01-01'),(7,'tunnel_rest',1,2,'https://fixture.invalid/rest','2026-01-01');`);
+   const token=await encryptRouterPassword('synthetic-exporter-token',f.env.NID_ENCRYPTION_KEY);
+   f.sql.prepare('INSERT INTO mikrotik_snmp_profiles VALUES(?,?,?,?,?,?,?,?,?,1)').run(tenant,7,'https://fixture.invalid/snmp','fixture-router',161,'synthetic','read-only','Fixture',token);
+   f.policy.interval=30;
+   const save=(keys)=>{f.policy.routes.forEach(r=>r.enabled=keys.includes(r.key));f.policy.routes.sort((a,b)=>keys.indexOf(a.key)-keys.indexOf(b.key));f.savePolicy();};
+   const scope=()=>({lease:'fixture-lease',revision:f.sql.prepare('SELECT revision FROM mikrotik_sync_policy').get().revision,configJson:JSON.stringify(f.policy)});
+   const run=()=>monitor.monitorInPriorityOrder(f.env,tenant,7,f.policy,scope());
+   const rows=(table)=>f.sql.prepare('SELECT * FROM '+table).all();
+   const reset=()=>f.sql.exec('DELETE FROM mikrotik_sync_monitor; DELETE FROM mikrotik_sync_health; DELETE FROM erp_reliability_state');
+   const response=async q=>q.includes('resource')?[{version:'7.fixture'}]:[{name:'Fixture'}];
+   let calls=[],seenSignal,timer;
+   const adapter=(mode,work,options)=>{assert.equal(options.verifyIdentity,true);assert.ok(options.signal instanceof AbortSignal);seenSignal=options.signal;calls.push(mode);return work(response);};
+   native.withNativeApi=async(_e,_id,work,options)=>adapter(options.mode,work,options);
+   cascade.withRest=async(_e,_router,mode,work,_tenant,options)=>adapter(mode.mode_key,work,options);
+   global.fetch=async(_url,opts)=>{assert.ok(opts.signal instanceof AbortSignal);assert.equal(opts.method,'GET');calls.push('snmp');return new Response('sysName{sysName="Fixture"} 1\nsysUpTime 200');};
+   try{
+    for(const key of ['api','api_ssl','direct_rest','tunnel_rest','outbound_agent','snmp','cf_direct']){
+     reset();save([key]);calls=[];const sample=await run();assert.equal(sample.mode,key);assert.equal(rows('mikrotik_sync_monitor').length,1);assert.deepEqual(calls,key==='outbound_agent'?[]:[key]);
+    }
+    reset();save(['api','api_ssl']);calls=[];
+    // The old draft's blanket five-second deadline would remove this existing
+    // fallback budget. Assert the genuine production deadline, not a mock success.
+    global.setTimeout=(fn,ms,...args)=>{if(ms===12000){timer=fn;return 'monitor-test-timer';}return oldTimer(fn,ms,...args);};
+    global.clearTimeout=id=>{if(id==='monitor-test-timer'){timer=undefined;return;}return oldClear(id);};
+    native.withNativeApi=async(_e,_id,work,options)=>{calls.push(options.mode);assert.ok(timer,'existing 12s overall budget');if(options.mode==='api')throw Error('slow first path exhausted its configured attempt');return work(response);};
+    assert.equal((await run()).mode,'api_ssl');assert.deepEqual(calls,['api','api_ssl']);assert.equal(timer,undefined);
+    reset();calls=[];let entered,settled=0;
+    const started=new Promise(resolve=>entered=resolve);
+    native.withNativeApi=async(_e,_id,_work,opts)=>{calls.push(opts.mode);seenSignal=opts.signal;return new Promise((_,reject)=>{opts.signal.addEventListener('abort',()=>{settled++;reject(Error('transport closed'));},{once:true});entered();});};
+    const pending=run();await started;assert.ok(timer);timer();await assert.rejects(pending,/timed out/);assert.equal(seenSignal.aborted,true);assert.equal(settled,1);assert.deepEqual(calls,['api']);assert.equal(rows('mikrotik_sync_monitor').length,0);assert.equal(rows('mikrotik_sync_health').length,0);assert.equal(rows('erp_reliability_state')[0].failures,1);assert.equal(timer,undefined);
+    // A real streaming exporter read must cancel its body and not publish a late measurement.
+    reset();save(['snmp']);let streamEntered,streamClosed=0;
+    const streamStarted=new Promise(resolve=>streamEntered=resolve);
+    global.fetch=async(_url,opts)=>{seenSignal=opts.signal;return new Response(new ReadableStream({pull(){streamEntered();},cancel(){streamClosed++;}}));};
+    const streamPoll=run();await streamStarted;assert.ok(timer);timer();await assert.rejects(streamPoll,/timed out/);assert.equal(seenSignal.aborted,true);assert.equal(streamClosed,1);assert.equal(rows('mikrotik_sync_monitor').length,0);
+    reset();save(['api']);native.withNativeApi=async(_e,_id,work)=>{const result=await work(response);f.sql.exec('UPDATE mikrotik_sync_policy SET revision=revision+1');return result;};
+    await assert.rejects(run(),/configuration changed/);assert.equal(rows('mikrotik_sync_monitor').length,0);assert.equal(rows('mikrotik_sync_health').length,0);assert.equal(rows('erp_reliability_state').length,0);
+    native.withNativeApi=async()=>{f.sql.exec("UPDATE mikrotik_sync_schedule SET lease_token='replacement'");throw Error('old route failure');};
+    await assert.rejects(run(),/configuration changed/);assert.equal(rows('mikrotik_sync_health').length,0);assert.equal(rows('erp_reliability_state').length,0);
+    // A stale lease, OFF or changed tenant never reaches a transport.
+    native.withNativeApi=async()=>assert.fail('stale/off/foreign device must not be read');
+    assert.equal(await run(),null);f.sql.exec("UPDATE mikrotik_sync_schedule SET lease_token='fixture-lease'");
+    f.sql.prepare('INSERT INTO settings VALUES(?,?)').run(collectorControlKey,JSON.stringify({...collectorControlDefaults(),enabled:false}));assert.equal(await run(),null);
+    f.sql.exec("DELETE FROM settings; UPDATE mikrotik_managed_routers SET tenant_id='different'");assert.equal(await run(),null);
+    console.log('PASS scheduled monitor: six legacy and opt-in CF Direct, preserved 12s fallback, abort to transport and streaming SNMP cleanup, exact lease/revision/tenant/OFF fences and no stale writes.');
+   }finally{native.withNativeApi=original;cascade.withRest=oldRest;global.fetch=oldFetch;global.setTimeout=oldTimer;global.clearTimeout=oldClear;f.sql.close();}
+  }
+
  }finally{native.withNativeApi=original;}
  console.log('PASS actual profile API refresh: saved API/Agent priority, standby and stale fallback, read-only push-off operation, tenant/location/revision fences, invalid/empty response preservation, atomic rollback and allowed-mode intersection.');
 })().catch(error=>{console.error(error);process.exitCode=1});
