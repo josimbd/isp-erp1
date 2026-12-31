@@ -5,15 +5,16 @@ import {displayCalendarDate} from "../lib/display-format";
 import {authenticateBrowserPasskey} from "../lib/passkey-browser";
 import {ModuleHealth} from "./ModuleHealth";
 import {CommercialLifecycleWorkspace} from "./CommercialLifecycleWorkspace";
+const IspPackages=lazy(()=>import("./IspPackages").then(m=>({default:m.IspPackages})));
 const LicenseManager=lazy(()=>import("./LicenseManager").then(m=>({default:m.LicenseManager})));
 import type {SafetyBackupReview} from "../lib/platform-backup-review.server";
 import type {HubProjection,HubSection} from "../lib/system-hub-projections.server";
 type Status={ready:boolean;pinConfigured:boolean;unlocked:boolean;passkeyReady:boolean;expiresAt?:number|null};
-type HubData={status:Status;section:HubSection;projection:HubProjection|null;moduleHealthAvailable?:boolean};
+type HubData={status:Status;section:HubSection;projection:HubProjection|null;moduleHealthAvailable?:boolean;ispPackagesAvailable?:boolean};
 type AuditRow=Record<string,string|number|null>;
 type Answer={ok?:boolean;challenge?:string;rpId?:string;credentialId?:string;audit?:AuditRow[];status?:Status};
-const sections:readonly HubSection[]=["overview","vault","sessions","audit","backup","storage","collector","constitution","security-monitor","module-health"];
-const labels:Record<string,string>={overview:"Overview",vault:"Vault metadata",sessions:"Login & sessions",audit:"Operational audit",backup:"Backup & recovery",storage:"Storage governance",collector:"Collector & nodes",constitution:"AI & System Rules","security-monitor":"Platform Security Audit Monitor","module-health":"Module Health & Safe Update Monitor"};
+const sections:readonly HubSection[]=["overview","vault","sessions","audit","backup","storage","collector","constitution","security-monitor","module-health","isp-packages"];
+const labels:Record<string,string>={overview:"Overview",vault:"Vault metadata",sessions:"Login & sessions",audit:"Operational audit",backup:"Backup & recovery",storage:"Storage governance",collector:"Collector & nodes",constitution:"AI & System Rules","security-monitor":"Platform Security Audit Monitor","module-health":"Module Health & Safe Update Monitor","isp-packages":"ISPs & packages"};
 const bn:Record<string,string>={
  "Mandatory same-account D1 safety backup":"বাধ্যতামূলক একই অ্যাকাউন্টের D1 নিরাপত্তা ব্যাকআপ",
  "Review only — no backup, deletion or restore is executed here.":"শুধু যাচাই — এখান থেকে ব্যাকআপ, ডিলিট বা রিস্টোর চালানো হয় না।",
@@ -30,6 +31,7 @@ const bn:Record<string,string>={
 
  "Module Health & Safe Update Monitor":"মডিউল স্বাস্থ্য ও নিরাপদ আপডেট",
  "AI & System Rules":"এআই ও সিস্টেম নিয়ম","Platform Security Audit Monitor":"প্ল্যাটফর্ম নিরাপত্তা অডিট","Open native AI & System Rules":"বিদ্যমান এআই ও সিস্টেম নিয়ম খুলুন","Open native Platform Security Audit Monitor":"বিদ্যমান প্ল্যাটফর্ম নিরাপত্তা অডিট খুলুন",
+ "ISPs & packages":"ISP ও প্যাকেজ",
  "System Hub":"সিস্টেম হাব","Overview":"সংক্ষিপ্ত বিবরণ","Vault metadata":"ভল্টের তথ্য","Login & sessions":"লগইন ও সেশন","Operational audit":"অপারেশনাল অডিট",
  "Backup & recovery":"ব্যাকআপ ও পুনরুদ্ধার","Storage governance":"স্টোরেজ নিয়ন্ত্রণ","Collector & nodes":"কালেক্টর ও নোড",
  "Owner security workspace":"মালিকের নিরাপত্তা কর্মক্ষেত্র","Lock":"লক করুন","Unlock":"আনলক করুন","Security PIN":"সিকিউরিটি পিন","Current ERP password":"বর্তমান ইআরপি পাসওয়ার্ড",
@@ -179,7 +181,7 @@ export function SystemHubWorkspace({data}:{data:HubData}){
     {!data.status.pinConfigured||reset?<>{!data.status.pinConfigured&&<p>{t("PIN setup is required before opening System Hub.")}</p>}{setupForm}</>:<form className="hub-form" onSubmit={unlock}>{pinInput("pin","Security PIN")}<button type="submit" disabled={busy}>{t(busy?"Working…":"Unlock")}</button><button className="hub-secondary" type="button" disabled={busy} onClick={()=>setReset(true)}>{t("Reset PIN")}</button></form>}
    </section>:
    <div className="hub-layout">
-    <nav className="hub-rail" aria-label={t("System Hub")}>{sections.filter(section=>section!=="module-health"||(root?.platformOwner===true&&data.moduleHealthAvailable===true)).map(section=><Link key={section} to={"/system-hub?section="+section} aria-current={data.section===section?"page":undefined} className={data.section===section?"hub-current":""}>{t(labels[section])}</Link>)}</nav>
+    <nav className="hub-rail" aria-label={t("System Hub")}>{sections.filter(section=>section!=="isp-packages"||(root?.platformOwner===true&&data.ispPackagesAvailable===true)).filter(section=>section!=="module-health"||(root?.platformOwner===true&&data.moduleHealthAvailable===true)).map(section=><Link key={section} to={"/system-hub?section="+section} aria-current={data.section===section?"page":undefined} className={data.section===section?"hub-current":""}>{t(labels[section])}</Link>)}</nav>
     <section className="hub-panel"><h2>{t(data.section==="module-health"&&!(root?.platformOwner===true&&data.moduleHealthAvailable===true)?"No authorized information is available.":labels[data.section])}</h2>
      {data.section==="audit"?<><p>{t("Audit review requires a new one-use PIN confirmation.")}</p><form className="hub-form" onSubmit={review}>{pinInput("pin","Security PIN")}<label className="hub-check"><input name="confirm" type="checkbox" required/>{t("I confirm this read-only, redacted audit review.")}</label><button type="submit" disabled={busy}>{t(busy?"Working…":"Review audit")}</button></form>{auditRows!==null&&table(auditRows)}</>:
      data.projection?.section===data.section?<><div className="hub-metrics">{data.projection.metrics.map(metric=><div className="hub-metric" key={metric.label}><span>{t(metric.label)}</span><strong>{metric.value===null?"—":t(String(metric.value))}</strong></div>)}</div>
@@ -187,6 +189,7 @@ export function SystemHubWorkspace({data}:{data:HubData}){
       {!!data.projection.links?.length&&<div className="hub-native"><p>{t("Native modules use their own access controls.")}</p>{data.projection.links.filter(link=>root?.platformOwner===true&&!root.hiddenMenuPaths?.includes(link.to)).map(link=><Link key={link.to} to={link.to}>{t(link.label)}</Link>)}</div>}
       {data.section==="module-health"&&root?.platformOwner===true&&data.moduleHealthAvailable===true&&data.projection.moduleHealth&&<ModuleHealth data={data.projection.moduleHealth} bn={language==="bn"} busy={revalidator.state!=="idle"} onRefresh={()=>void revalidator.revalidate()}/>}
       {data.section==="backup"&&root?.platformOwner===true&&data.projection.safetyBackup&&<SafetyBackupPanel data={data.projection.safetyBackup} t={t}/>}
+      {data.section==="isp-packages"&&root?.platformOwner===true&&data.ispPackagesAvailable===true&&<Suspense fallback={<p role="status">{t("Working…")}</p>}><IspPackages bn={language==="bn"}/></Suspense>}
       {data.section==="overview"&&<>{root?.platformOwner===true&&<CommercialLifecycleWorkspace english={language!=="bn"} nativeLicenseVisible={root.licenseManager===true&&!root.hiddenMenuPaths?.includes("/settings/software-subscription")}/>}{root?.platformOwner===true&&root.licenseManager===true&&!root.hiddenMenuPaths?.includes("/settings/software-subscription")&&<div className="license-workspace"><Suspense fallback={<p role="status">{t("Working…")}</p>}><LicenseManager/></Suspense></div>}{root?.platformOwner===true&&root.cacheVisibility?.license===true&&<div className="hub-native">{!root.hiddenMenuPaths?.includes("/settings/cache-licenses")&&<Link to="/settings/cache-licenses">{t("Cache Licenses")}</Link>}{!root.hiddenMenuPaths?.includes("/settings/cache-enrollment")&&<Link to="/settings/cache-enrollment">{t("Cache Node Enrollment")}</Link>}</div>}<button className="hub-secondary" type="button" disabled={busy} onClick={()=>{setAuditRows(null);setReset(true);}}>{t("Reset PIN")}</button></>}</>:<p>{t("No authorized information is available.")}</p>}
     </section>
    </div>}

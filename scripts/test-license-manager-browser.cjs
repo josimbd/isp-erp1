@@ -64,7 +64,7 @@ async function run(){
       `};
       return {contents:`
      module.exports={getStaffSession:async()=>({role:window.fixture.role}),hasPermission:()=>true,
-       canManageLicenses:async()=>window.fixture.owner,supportConsentAvailable:async()=>false};
+       canManageLicenses:async()=>window.fixture.owner,supportConsentAvailable:async()=>false,isLicenseAuthority:()=>false};
     `};});
   }}]})).outputFiles[0].text;
  const css=["theme-tokens","jupiter-brand","settings-workspace","master-settings-workspace","unified-search","system-hub"].filter(x=>fs.existsSync("app/styles/"+x+".css")).map(x=>fs.readFileSync("app/styles/"+x+".css","utf8")).join("\n");

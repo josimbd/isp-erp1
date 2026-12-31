@@ -1881,6 +1881,11 @@ export default {
       const {integrationPing}=await import("../app/lib/payment-integration-keys.server");
       return securityHeaders(await integrationPing(env,request));
     }
+    // JOSLink only: signed instructions from the Master System Hub; 404 when unset.
+    if(path==="/api/joslink-control"){
+      const {handleControl}=await import("../app/lib/isp-packages/registry.server");
+      return securityHeaders(await handleControl(request,env as Env&import("../app/lib/isp-packages/registry.server").RegistryEnv));
+    }
     if(path==="/api/security-audit-monitor/github-webhook"){
       return securityHeaders(await import("../app/lib/security-audit-monitor.server").then(m=>m.securityAuditGithubWebhook(env,request)));
     }

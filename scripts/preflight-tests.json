@@ -15,6 +15,6 @@
   ],
   "billing": ["test-hrm-salary-advances.mjs","test-hrm-finance-scope.mjs","test-daily-billing-preflight.mjs","test-manual-invoice-inactive.py","test-permanent-monthly-discount.py","test-invoice-editor.mjs","test-billing-status-action.mjs","test-billing-proration.mjs","test-payment-settlement.py","test-approved-payment-receipt.mjs","test-payment-logo-security.mjs","test-bkash-v2-live-uat.mjs","test-bkash-v2-live-bridge.mjs","test-bkash-v2-credential-save-reveal.mjs"],
   "schema": ["test-reliability.mjs","test-d1-schema-compatibility.py","test-white-label-schema.py","test-oracle-release-migrations.py","test-payment-suite-migration.py","test-mikrotik-service-state-schema.py","test-nms-runtime-schema.py","test-enterprise-migrations.py","test-storage-outbox.mjs","test-oracle-auto-deploy.py","test-recovery-module-rehearsal.py","test-source-bundle-review.py"],
-  "licensing": ["test-commercial-registry.mjs","test-commercial-license-scope.mjs","test-license-workerd.cjs","test-private-repo-readiness.mjs"],
+  "licensing": ["test-commercial-registry.mjs","test-commercial-license-scope.mjs", "test-isp-packages.mjs","test-license-workerd.cjs","test-private-repo-readiness.mjs"],
   "bandwidth": ["test-bandwidth-money.mjs","test-bandwidth-buy.mjs","test-bandwidth-sale.mjs","test-bandwidth-access.mjs"]
 }
