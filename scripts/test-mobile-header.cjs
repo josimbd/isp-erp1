@@ -261,9 +261,12 @@ async function run(){
     for(const theme of ["light","dark"]){
       await check("Semantic dashboard colors and owner override "+theme,async()=>{
         await load(1440,"dashboard&theme="+theme+"&color_preview=1");
+        assert.equal(await page.locator('[data-dash-card="sms"],[data-dash-card="tickets"]').count(),0,"Empty SMS balance and the ticket count repeated from the header stay hidden");
+        await page.evaluate(()=>localStorage.setItem("jupiter-dashboard-layout:1",JSON.stringify({sms:{visible:true}})));
+        await page.reload();await page.locator('[data-dash-card="sms"]').waitFor();
         const cards=page.locator(".jbd-dashboard [data-dash-card]");
         await cards.first().waitFor();
-        const expected={due:"#d08c1b",clients:"#25935a",weak:theme==="dark"?"#cc9fcd":"#8c258e",history:"#8c258e",latency:"#0098d2",status:"#25935a",expiry:"#d08c1b",tickets:"#cd507a",expenses:"#8c258e",sms:"#138c91",zones:"#0098d2"};
+        const expected={due:"#d08c1b",clients:"#25935a",weak:theme==="dark"?"#cc9fcd":"#8c258e",history:"#8c258e",latency:"#0098d2",status:"#25935a",expiry:"#d08c1b",expenses:"#8c258e",sms:"#138c91",zones:"#0098d2"};
         const colors=await cards.evaluateAll((items,expected)=>Object.fromEntries(items.filter(el=>Object.hasOwn(expected,el.dataset.dashCard)).map(el=>{
           const s=getComputedStyle(el);
           const probe=document.createElement("span");el.append(probe);
@@ -289,7 +292,7 @@ async function run(){
             assert.ok(v.border!=="rgba(0, 0, 0, 0)",id+" accent");
           }
         }
-        assert.ok(new Set(Object.entries(colors).filter(([id])=>!calmPanels.has(id)).map(([,v])=>v.border)).size>=5,"Distinct semantic KPI accents");
+        assert.ok(new Set(Object.entries(colors).filter(([id])=>!calmPanels.has(id)).map(([,v])=>v.border)).size>=4,"Distinct semantic KPI accents");
         // Read the canonical vector, not a screenshot approximation or old preset.
         const logo=fs.readFileSync(path.join(__dirname,"../public/jupiter-logo.svg"),"utf8").toLowerCase();
         const anchors=await page.locator(".j-shell").evaluate(el=>{

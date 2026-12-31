@@ -119,7 +119,8 @@ for(const lang of ["en","bn"]){
  assert.doesNotMatch(restricted,/module-health|#license-manager|#overview-heading|href="\/modules\/sms|href="\/payments|settings\/customizer|staff-permissions/)
  assert.equal(render([],lang,true),"")
 }
-assert.match(readFileSync("app/root.tsx","utf8"),/btrcTrafficAvailable\(\)\).catch\(\(\)=>false\)\)hiddenEnterpriseRoutes.add\("\/reports\/btrc-traffic-graph"\)/)
+assert.match(readFileSync("app/root.tsx","utf8"),/btrcTrafficAvailable\(\)\)\.catch\(\(\)=>false\),/)
+assert.match(readFileSync("app/root.tsx","utf8"),/if\(!btrcTrafficVisible\)hiddenEnterpriseRoutes\.add\("\/reports\/btrc-traffic-graph"\)/)
 console.log("PASS six groups, BN/EN, "+inputKeys.length+" original key/route pairs (Payments/legacy accounting and generic Settings omitted only from staff display), contextual workspaces, ancestor OFF and restricted controls")
 
 for(const [role,assigned,title] of [["super_admin",[],"Admin Dashboard"],["staff",["HR Manager"],"HRM Dashboard"],["technician",[],"Technician Dashboard"],["staff",["Billing Staff"],"Billing Dashboard"],["staff",["Support"],"Support Dashboard"],["manager",["POP Manager"],"POP Dashboard"],["staff",["Billing","Support"],"Staff Dashboard"]]){
