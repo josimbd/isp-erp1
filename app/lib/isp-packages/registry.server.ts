@@ -71,7 +71,7 @@ function ispView(row:IspRow,now:number,slabs:(id:string)=>{limit:number;priceMin
  const slab=row.service_id&&row.active_clients!==null?slabFor(slabs(row.service_id),row.active_clients):null;
  return {tenantId:row.tenant_id,name:row.display_name,domain:row.hostname,status:ispStatus(row.state,row.term,row.expires_at_ms,now),on:row.state==="active",
   term:row.term,expiresAt:row.expires_at_ms,serviceId:row.service_id,customPriceMinor:row.custom_price_minor,activeClients:row.active_clients,
-  monthlyMinor:row.custom_price_minor??slab?.priceMinor??null,contact:row.mobile?{name:row.owner_name!,mobile:row.mobile,email:row.email!}:null,modules:row.modules_json?JSON.parse(row.modules_json) as string[]:null,revision:row.revision??0};
+  monthlyMinor:row.custom_price_minor??slab?.priceMinor??null,contact:row.mobile?{name:row.owner_name!,mobile:row.mobile,email:row.email??null}:null,modules:row.modules_json?JSON.parse(row.modules_json) as string[]:null,revision:row.revision??0};
 }
 export type Catalog=Awaited<ReturnType<typeof catalog>>;
 export type Isp=ReturnType<typeof ispView>;

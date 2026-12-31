@@ -13,16 +13,18 @@ export async function action({context,request}:ActionFunctionArgs){
  return reply(result.body,{status:result.status,headers:signupHeaders});
 }
 const errors:Record<string,[string,string]>={
- name:["Enter the company and owner names.","কোম্পানি ও মালিকের নাম দিন।"],
- mobile:["Enter an 11-digit mobile number.","১১ সংখ্যার মোবাইল নম্বর দিন।"],
- email:["Enter a valid email.","সঠিক ইমেইল দিন।"],
- subdomain:["Use 3–32 letters, numbers or hyphens, and another name if this one is reserved.","৩–৩২টি ইংরেজি অক্ষর, সংখ্যা বা হাইফেন দিন; সংরক্ষিত নাম চলবে না।"],
- taken:["This address is taken.","এই ঠিকানা আগে কেউ নিয়েছে।"],
- registered:["This mobile or email is already registered.","এই মোবাইল বা ইমেইলে আগেই রেজিস্ট্রেশন হয়েছে।"],
- package:["Choose a package.","একটি প্যাকেজ বাছুন।"],
- robot:["Complete the security check and try again.","নিরাপত্তা যাচাই শেষ করে আবার চেষ্টা করুন।"],
- too_many:["Too many tries. Try again in an hour.","অনেকবার চেষ্টা হয়েছে। এক ঘণ্টা পরে চেষ্টা করুন।"]
+ name:["Please tell us your ISP name and your name.","আপনার ISP-র নাম আর আপনার নামটা লিখুন।"],
+ mobile:["That mobile number does not look right. Write all 11 digits.","মোবাইল নম্বরটা ঠিক মনে হচ্ছে না। ১১টা সংখ্যা লিখুন।"],
+ email:["That email does not look right. You can also leave it empty.","ইমেইলটা ঠিক মনে হচ্ছে না। চাইলে খালিও রাখতে পারেন।"],
+ subdomain:["Try another address: 3 to 32 English letters or numbers.","অন্য একটা ঠিকানা দিন: ৩ থেকে ৩২টা ইংরেজি অক্ষর বা সংখ্যা।"],
+ taken:["Someone already has this address. Try another.","এই ঠিকানাটা আগেই কেউ নিয়েছেন। অন্যটা দিন।"],
+ registered:["You are already registered with this mobile or email. We will call you.","এই মোবাইল বা ইমেইলে আপনার রেজিস্ট্রেশন আগেই আছে। আমরা ফোন করব।"],
+ package:["Please choose a package.","একটা প্যাকেজ বেছে নিন।"],
+ robot:["Please finish the security check and press the button again.","নিরাপত্তা যাচাইটা শেষ করে আবার বোতাম চাপুন।"],
+ too_many:["Too many tries. Please try again in an hour.","অনেকবার চেষ্টা হয়েছে। এক ঘণ্টা পরে আবার চেষ্টা করুন।"]
 };
+const fieldFor:Record<string,string>={name:"company",mobile:"mobile",email:"email",subdomain:"subdomain",taken:"subdomain"};
+const address=(name:string)=>name.toLowerCase().replace(/[^a-z0-9]+/g,"-").slice(0,32).replace(/^-+|-+$/g,"");
 const units:Record<string,[string,string]>={day:["days","দিন"],week:["weeks","সপ্তাহ"],month:["months","মাস"],year:["years","বছর"]};
 type Turnstile={render:(el:HTMLElement,o:{sitekey:string})=>string;reset:(id?:string)=>void};
 
@@ -30,7 +32,8 @@ export default function Signup(){
  const page=useLoaderData<typeof loader>(),fetcher=useFetcher<SignupResult>(),{language,toggle}=useUiLanguage(),bn=language==="bn";
  const t=(en:string,value:string)=>bn?value:en;
  const box=useRef<HTMLDivElement>(null),widget=useRef<string|undefined>(undefined);
- const [chosen,setChosen]=useState(page.packages[0]?.serviceId??""),[subdomain,setSubdomain]=useState("");
+ const [chosen,setChosen]=useState(page.packages[0]?.serviceId??""),[company,setCompany]=useState(""),[typed,setTyped]=useState<string|null>(null),[owner,setOwner]=useState("");
+ const subdomain=typed??address(company),number=(value:number)=>value.toLocaleString(bn?"bn-BD":"en-US");
  useEffect(()=>{
   const render=()=>{const api=(window as {turnstile?:Turnstile}).turnstile;if(api&&box.current&&widget.current===undefined)widget.current=api.render(box.current,{sitekey:page.siteKey});};
   const script=document.createElement("script");
@@ -39,32 +42,35 @@ export default function Signup(){
   return()=>{script.remove();widget.current=undefined;};
  },[page.siteKey]);
  // A token works once, so every answered attempt needs a new one.
- useEffect(()=>{if(fetcher.data)(window as {turnstile?:Turnstile}).turnstile?.reset(widget.current);},[fetcher.data]);
+ useEffect(()=>{if(!fetcher.data||fetcher.data.ok)return;
+  (window as {turnstile?:Turnstile}).turnstile?.reset(widget.current);
+  document.querySelector<HTMLInputElement>(".signup-form input[name="+(fieldFor[fetcher.data.error]??"company")+"]")?.focus();
+ },[fetcher.data]);
  const done=fetcher.data?.ok?fetcher.data:null,error=fetcher.data&&!fetcher.data.ok?errors[fetcher.data.error]??["Registration is not available now.","এখন রেজিস্ট্রেশন করা যাচ্ছে না।"]:null;
  return <main className="signup">
-  <header><h1>{t("Start your ISP software","আপনার ISP সফটওয়্যার শুরু করুন")}</h1><button type="button" onClick={toggle}>{bn?"EN":"বাংলা"}</button></header>
-  {done?<section className="signup-card" role="status"><h2>{t("Registration received","রেজিস্ট্রেশন পাওয়া গেছে")}</h2>
-    <p>{t("Your address","আপনার ঠিকানা")}: <strong>{done.domain}</strong></p>
-    <p>{t("We will call you and switch your software on.","আমরা যোগাযোগ করে আপনার সফটওয়্যার চালু করে দেব।")}</p></section>:
+  <header><h1>{t("Run your ISP the easy way","আপনার ISP চালান সহজে")}</h1><button type="button" onClick={toggle}>{bn?"EN":"বাংলা"}</button></header>
+  {done?<section className="signup-card" role="status"><h2>{t("Thank you","ধন্যবাদ")}{owner&&", "+owner}!</h2>
+    <p>{t("We have your registration. Your software address will be","আপনার রেজিস্ট্রেশন পেয়ে গেছি। আপনার সফটওয়্যারের ঠিকানা হবে")} <strong>{done.domain}</strong></p>
+    <p>{t("We will call you on your mobile and switch it on. There is nothing else to do now.","আমরা আপনার মোবাইলে ফোন করে চালু করে দেব। আপনার এখন আর কিছু করতে হবে না।")}</p></section>:
   <fetcher.Form method="post" className="signup-form">
-   {page.free.count>0&&<p>{t("Free for the first","প্রথম")} {page.free.count} {t(...units[page.free.unit])}{t("."," ফ্রি।")}</p>}
-   <fieldset className="signup-packages"><legend>{t("Choose a package","প্যাকেজ বাছুন")}</legend>
+   <p className="signup-hello">{page.free.count>0?<>{t("Use it free for the first ","প্রথম ")}<strong>{number(page.free.count)} {t(...units[page.free.unit])}</strong>{t(". No money needed now."," ফ্রি চালিয়ে দেখুন। এখন কোনো টাকা লাগবে না।")}</>:t("Tell us a little about your ISP. It takes about a minute.","আপনার ISP সম্পর্কে একটু বলুন। এক মিনিটেই হয়ে যাবে।")}</p>
+   <label>{t("What is your ISP called?","আপনার ISP-র নাম কী?")}<input name="company" value={company} onChange={e=>setCompany(e.target.value)} maxLength={120} required autoComplete="organization"/></label>
+   <label>{t("Your name","আপনার নাম")}<input name="owner" value={owner} onChange={e=>setOwner(e.target.value)} maxLength={120} required autoComplete="name"/></label>
+   <label>{t("Your mobile number","আপনার মোবাইল নম্বর")}<input name="mobile" type="tel" inputMode="tel" placeholder="01XXXXXXXXX" maxLength={17} required autoComplete="tel"/></label>
+   <label>{t("Email (you can skip this)","ইমেইল (না দিলেও চলবে)")}<input name="email" type="email" maxLength={254} autoComplete="email"/></label>
+   <label>{t("Your software address (filled for you, change it if you like)","আপনার সফটওয়্যারের ঠিকানা (নাম থেকে নিজেই বসবে, চাইলে বদলান)")}<span className="signup-address"><input name="subdomain" value={subdomain} onChange={e=>setTyped(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g,""))} placeholder="myisp" minLength={3} maxLength={32} required autoCapitalize="none"/><span>.{page.base}</span></span></label>
+   <fieldset className="signup-packages"><legend>{t("Which package suits you?","কোন প্যাকেজটা আপনার জন্য?")}</legend>
     {page.packages.map(pack=><label key={pack.serviceId} data-chosen={chosen===pack.serviceId||undefined}>
      <input type="radio" name="serviceId" value={pack.serviceId} checked={chosen===pack.serviceId} onChange={()=>setChosen(pack.serviceId)}/>
      <strong>{bn?pack.nameBn:pack.nameEn}</strong>
-     {pack.fromMinor!==null&&<span>৳{(pack.fromMinor/100).toLocaleString("en-US")}{t(" / month from"," / মাস থেকে")}</span>}
-     <small>{t("Branches","ব্রাঞ্চ")}: {pack.branchLimit??t("unlimited","সীমাহীন")}</small>
-     <small>{pack.modules.filter(key=>key!=="dashboard").map(key=>moduleNames[key as keyof typeof moduleNames]?.[bn?1:0]??key).join(", ")}</small>
+     {pack.fromMinor!==null&&<span>৳{number(pack.fromMinor/100)}{t(" / month from"," / মাস থেকে")}</span>}
+     <small>{t("Branches","ব্রাঞ্চ")}: {pack.branchLimit===null?t("unlimited","যত খুশি"):number(pack.branchLimit)}</small>
+     <details><summary>{t("What is inside","কী কী পাবেন")}</summary><small>{pack.modules.filter(key=>key!=="dashboard").map(key=>moduleNames[key as keyof typeof moduleNames]?.[bn?1:0]??key).join(", ")}</small></details>
     </label>)}
    </fieldset>
-   <label>{t("ISP company name","ISP কোম্পানির নাম")}<input name="company" maxLength={120} required autoComplete="organization"/></label>
-   <label>{t("Owner name","মালিকের নাম")}<input name="owner" maxLength={120} required autoComplete="name"/></label>
-   <label>{t("Mobile number","মোবাইল নম্বর")}<input name="mobile" type="tel" maxLength={17} required autoComplete="tel"/></label>
-   <label>{t("Email","ইমেইল")}<input name="email" type="email" maxLength={254} required autoComplete="email"/></label>
-   <label>{t("Your software address","আপনার সফটওয়্যারের ঠিকানা")}<span className="signup-address"><input name="subdomain" value={subdomain} onChange={e=>setSubdomain(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g,""))} minLength={3} maxLength={32} required autoCapitalize="none"/><span>.{page.base}</span></span></label>
    <div ref={box} className="signup-check"/>
    {error&&<p className="signup-error" role="alert">{t(...error)}</p>}
-   <button type="submit" className="signup-submit" disabled={fetcher.state!=="idle"}>{t("Register free","ফ্রি রেজিস্ট্রেশন করুন")}</button>
+   <button type="submit" className="signup-submit" disabled={fetcher.state!=="idle"}>{fetcher.state!=="idle"?t("Sending…","পাঠানো হচ্ছে…"):t("Start now","শুরু করুন")}</button>
   </fetcher.Form>}
  </main>;
 }

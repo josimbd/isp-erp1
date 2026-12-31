@@ -114,7 +114,7 @@ function IspCard({isp,catalog,t,bn,busy,save}:{isp:Isp;catalog:Catalog;t:T;bn:bo
    <span>{pack?(bn?pack.nameBn:pack.nameEn):t("No package","প্যাকেজ নেই")}<small>{taka(isp.monthlyMinor)}{t(" / month"," / মাস")}</small></span>
    <span>{t("Clients","গ্রাহক")}: {isp.activeClients??"—"}<small>{t("Expires","মেয়াদ")}: {day(isp.expiresAt)}</small></span>
    <span className={"isp-badge is-"+isp.status}>{t(...statuses[isp.status])}</span></summary>
-  {isp.contact&&<p>{t("Registered by","রেজিস্ট্রেশন করেছেন")}: {isp.contact.name} · <a href={"tel:"+isp.contact.mobile}>{isp.contact.mobile}</a> · {isp.contact.email}</p>}
+  {isp.contact&&<p>{t("Registered by","রেজিস্ট্রেশন করেছেন")}: {isp.contact.name} · <a href={"tel:"+isp.contact.mobile}>{isp.contact.mobile}</a>{isp.contact.email&&" · "+isp.contact.email}</p>}
   <h4>{t("Package and price","প্যাকেজ ও দাম")}</h4>
   <SaveForm t={t} busy={busy} label={t("Save","সংরক্ষণ")} onSave={(v,pin)=>save("isp.plan",{...target,serviceId:v.get("serviceId"),customPriceMinor:minor(v.get("price"))},pin)}>
    <div className="isp-grid">

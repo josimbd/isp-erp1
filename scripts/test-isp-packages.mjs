@@ -164,6 +164,9 @@ assert.equal(one("SELECT count(*) n FROM saas_licenses WHERE tenant_id='gamma-ne
 assert.equal(one("SELECT actor_subject a FROM saas_control_audit ORDER BY audit_id DESC").a,"signup");
 assert.equal((await list({search:"gamma"}))[0].contact.email,"gamma@example.invalid");
 assert.equal((await register({subdomain:"delta-net"})).body.error,"registered");
+for(const [subdomain,number] of [["no-mail-one",["০১৭০","০০০০","০০৪"].join("")],["no-mail-two",["0170","0000","005"].join("")]])
+ assert.equal((await register({subdomain,mobile:number,email:""})).body.ok,true);
+assert.equal((await list({search:"no-mail-one"}))[0].contact.mobile,["0170","0000","004"].join(""));
 assert.equal((await register({mobile:["0170","0000","003"].join(""),email:"delta@example.invalid"})).body.error,"taken");
 for(let i=0;i<5;i++)await register({subdomain:"www"},robot(true),undefined,"198.51.100.9");
 for(let i=0;i<5;i++)await register({},robot(false),undefined,"198.51.100.7");

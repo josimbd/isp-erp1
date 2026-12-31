@@ -33,10 +33,10 @@ export async function signupSubmit(env:SignupEnv,request:Request,transport:typeo
  if(Number(request.headers.get("Content-Length")??0)>16_384)return no(413,"invalid");
  const form=await request.formData(),field=(name:string)=>String(form.get(name)??"").trim();
  const company=field("company"),owner=field("owner"),subdomain=field("subdomain").toLowerCase(),serviceId=field("serviceId");
- const mobile=field("mobile").replace(/[\s-]/g,"").replace(/^\+?88(?=01)/,""),email=field("email").toLowerCase();
+ const mobile=field("mobile").replace(/[০-৯]/g,digit=>String(digit.charCodeAt(0)-0x9e6)).replace(/[\s-]/g,"").replace(/^\+?88(?=01)/,""),email=field("email").toLowerCase()||null;
  if(!company||company.length>120||!owner||owner.length>120)return no(400,"name");
  if(!/^01[3-9]\d{8}$/.test(mobile))return no(400,"mobile");
- if(email.length>254||!/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/.test(email))return no(400,"email");
+ if(email!==null&&(email.length>254||!/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/.test(email)))return no(400,"email");
  if(!/^[a-z0-9](?:[a-z0-9-]{1,30}[a-z0-9])$/.test(subdomain)||reserved.has(subdomain))return no(400,"subdomain");
  const token=field("cf-turnstile-response"),ip=request.headers.get("CF-Connecting-IP")??"",now=Date.now();
  if(!token||token.length>2048)return no(400,"robot");

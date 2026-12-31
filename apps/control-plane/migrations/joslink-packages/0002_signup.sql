@@ -4,7 +4,7 @@ CREATE TABLE IF NOT EXISTS saas_isp_contacts (
  tenant_id TEXT PRIMARY KEY NOT NULL REFERENCES saas_tenants(tenant_id) ON DELETE RESTRICT,
  owner_name TEXT NOT NULL CHECK(length(trim(owner_name)) BETWEEN 1 AND 120),
  mobile TEXT NOT NULL UNIQUE CHECK(length(mobile)=11 AND mobile NOT GLOB '*[^0-9]*'),
- email TEXT NOT NULL UNIQUE CHECK(length(email) BETWEEN 6 AND 254 AND email=lower(email)),
+ email TEXT UNIQUE CHECK(length(email) BETWEEN 6 AND 254 AND email=lower(email)),
  created_at_ms INTEGER NOT NULL CHECK(typeof(created_at_ms)='integer')
 );
 CREATE TABLE IF NOT EXISTS saas_signup_attempts (

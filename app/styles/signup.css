@@ -12,7 +12,7 @@ body:has(.signup){background:#f4f7fb}
 .signup-packages legend{margin-bottom:8px;font-weight:600}
 .signup-packages label{align-content:start;padding:12px;border:2px solid #d5ddea;border-radius:14px;cursor:pointer;font-weight:400}
 .signup-packages label[data-chosen]{border-color:var(--jos-royal-plum,#5b1b6b);background:#faf5fb}
-.signup-packages input{justify-self:start;margin:0}.signup-packages strong{font-size:1.1rem}.signup-packages small{color:#52617b;line-height:1.5}
+.signup-packages input{justify-self:start;margin:0}.signup-packages summary{min-height:32px;display:flex;align-items:center;color:var(--jos-royal-plum,#5b1b6b);font-size:.85rem;font-weight:600;cursor:pointer}.signup-hello{font-size:1.05rem}.signup-packages strong{font-size:1.1rem}.signup-packages small{color:#52617b;line-height:1.5}
 .signup-address{display:flex;align-items:center;gap:6px;min-width:0}.signup-address input{flex:1}
 .signup-check{min-height:65px}.signup-error{color:#b42318;font-weight:600}
 .signup :is(button,input):focus-visible{outline:2px solid var(--jos-vibrant-cyan,#0088cc);outline-offset:2px}
