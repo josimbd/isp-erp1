@@ -61,7 +61,7 @@ const uiRoles=load("app/routes/api.ui-roles.ts",{
 const branchRoute=load("app/routes/branches.tsx",{
  "../lib/staff-revocation.server":cut,"../lib/auth.server":auth,
  "../lib/hardware-permissions":{hardwareRights:{}},
- "../lib/db":{},"../components/BranchWorkspace":{},"../lib/pop-mode":{},"../lib/pop-setup.server":{},"../lib/pop-client-switch.server":{},"../lib/pop-identity.server":{},
+ "../lib/db":{},"../components/BranchWorkspace":{},"../lib/pop-mode":{},"../lib/pop-setup.server":{},"../lib/pop-archive.server":{isArchivedPop:async()=>false},"../lib/pop-client-switch.server":{},"../lib/pop-identity.server":{},
  "react-router":{},"react/jsx-runtime":{}
 });
 const password=crypto.randomUUID();

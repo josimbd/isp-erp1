@@ -3,6 +3,7 @@ import {hardwareRights} from "../lib/hardware-permissions";
 import {CUSTOMER_DIRECTORY_ROUTER_MATCH_SQL} from "../lib/db";
 import { BranchWorkspace } from "../components/BranchWorkspace";
 import {readPopMode} from "../lib/pop-mode";
+import {archivePop,archivedPops,isArchivedPop} from "../lib/pop-archive.server";
 import {newPopWrites,popListDetails,popProfiles,popSetupChoices,profileWrites,loginWrites,popLogin} from "../lib/pop-setup.server";
 import {savePopFiles,type IdentityEnv} from "../lib/pop-identity.server";
 import {clientSwitches,startClientSwitch} from "../lib/pop-client-switch.server";
@@ -46,12 +47,15 @@ export async function loader({context,request}:LoaderFunctionArgs){
  const writableBranches=!manages?[]:granted.results.filter(scope=>scope.pop_id===null).map(scope=>scope.branch_id);
  const access=(column:string,pop:string|null)=>headOffice?"1":`EXISTS(SELECT 1 FROM enterprise_staff_scopes mine WHERE mine.staff_id=? AND mine.branch_id IS ${column}${pop?" AND (mine.pop_id IS NULL OR mine.pop_id="+pop+")":""})`;
  const read=(sql:string,uses=1)=>{const q=db.prepare(sql);return headOffice?q.all():q.bind(...Array(uses).fill(actor.staffId)).all();};
- const [branches,pops,staff,scopes]=await Promise.all([
+ const [branches,savedPops,staff,scopes,archived]=await Promise.all([
    read(`SELECT b.*,(SELECT COUNT(*) FROM pops p WHERE p.branch_id=b.id AND ${access("p.branch_id","p.id")}) AS pop_count FROM branches b WHERE ${access("b.id",null)} ORDER BY b.name`,2),
    read(`SELECT p.id,p.pop_code,p.name,p.pop_mode,p.status,p.branch_id,p.address,p.contact_person,p.phone,p.zone_id,p.sub_zone_id,p.box_id,p.created_at${headOffice?",p.updated_at":""},b.name AS branch_name FROM pops p LEFT JOIN branches b ON b.id=p.branch_id WHERE ${access("p.branch_id","p.id")} ORDER BY p.name`),
    headOffice?db.prepare("SELECT id,name,email,role,is_active FROM staff WHERE is_active=1 ORDER BY name").all():Promise.resolve({results:[]}),
-   read(`SELECT sbs.id,sbs.staff_id,s.name AS staff_name,sbs.branch_id,b.name AS branch_name,sbs.pop_id,p.name AS pop_name FROM enterprise_staff_scopes sbs JOIN staff s ON s.id=sbs.staff_id LEFT JOIN branches b ON b.id=sbs.branch_id LEFT JOIN pops p ON p.id=sbs.pop_id WHERE ${access("sbs.branch_id","sbs.pop_id")} ORDER BY s.name,b.name,p.name`)
+   read(`SELECT sbs.id,sbs.staff_id,s.name AS staff_name,sbs.branch_id,b.name AS branch_name,sbs.pop_id,p.name AS pop_name FROM enterprise_staff_scopes sbs JOIN staff s ON s.id=sbs.staff_id LEFT JOIN branches b ON b.id=sbs.branch_id LEFT JOIN pops p ON p.id=sbs.pop_id WHERE ${access("sbs.branch_id","sbs.pop_id")} ORDER BY s.name,b.name,p.name`),
+   archivedPops(db)
  ]);
+ const pops={results:savedPops.results.filter(p=>!archived.ids.has(Number(p.id)))};
+ const branchRows=branches.results.map(b=>({...b,pop_count:pops.results.filter(p=>p.branch_id===b.id).length}));
  const policies=headOffice?(await db.prepare("SELECT scope,grants_json FROM scope_hardware_permissions ORDER BY scope").all<{scope:string;grants_json:string}>()).results:[];
 
  const locations=!headOffice&&!writableBranches.length?[]:(await db.prepare("SELECT id,name,category,parent_id,status FROM config_options WHERE category IN ('zone','sub-zone','box','district','upazila') ORDER BY name").all<{id:number;name:string;category:string;parent_id:number|null;status:string}>()).results;
@@ -88,7 +92,7 @@ export async function loader({context,request}:LoaderFunctionArgs){
   ...row,...details.get(Number(row.id)),parent_pop_id:above.get(Number(row.id))??null,parent_name:names.get(above.get(Number(row.id)))??null,
   ...(headOffice?{edit_revision:await popEditRevision(row)}:{})
  })));
- return {policies,branches:branches.results,pops:popRows,staff:staff.results,scopes:scopes.results,headOffice,writableBranches,locations,popCounts,canSeePopClients,canSeeNetwork,canSeeFunding,parentsReady:links!==null,profilesReady:profiles!==null,setup,list,switches,canView:headOffice&&manages&&actor.role==="super_admin"&&profiles!==null};
+ return {policies,branches:branchRows,pops:popRows,staff:staff.results,scopes:scopes.results.filter(x=>!archived.ids.has(Number(x.pop_id))),usedCodes:headOffice?archived.codes:[],headOffice,writableBranches,locations,popCounts,canSeePopClients,canSeeNetwork,canSeeFunding,parentsReady:links!==null,profilesReady:profiles!==null,setup,list,switches,canView:headOffice&&manages&&actor.role==="super_admin"&&profiles!==null};
 
 }
 // Every new POP starts prepaid with no credit. Billing-only installations have no wallet tables.
@@ -113,6 +117,7 @@ export async function action({context,request}:ActionFunctionArgs){
  if(parentMatch?.[1]==="pop"&&parentPop?.status!=="active")return Response.json({error:"Select an active parent POP."},{status:400});
  const ownerBranch=f.has("parent")?(parentPop?parentPop.branch_id:parentMatch?Number(parentMatch[2]):null):n("branch_id")||null;
  if(!headOffice&&(!(intent==="pop-create"||intent==="branch-status")||!await canManageBranch(intent==="pop-create"?ownerBranch??0:n("branch_id"))))return Response.json({error:"Branch management outside your assignment"},{status:403});
+ if(n("pop_id")&&await isArchivedPop(env.DB,n("pop_id")))return Response.json({error:"POP not found."},{status:404});
  const rights=[...new Set(f.getAll("rights").map(String))];
  if(!rights.every(r=>Object.hasOwn(hardwareRights,r))||(!headOffice&&f.has("hardware_matrix")))return Response.json({error:"Invalid hardware permissions."},{status:403});
  const matrix=(scope:"pop"|"branch",key:string|number,create:boolean)=>{
@@ -216,6 +221,10 @@ export async function action({context,request}:ActionFunctionArgs){
    const [changed]=await env.DB.batch([env.DB.prepare("UPDATE pops SET status=?,updated_at=strftime('%Y-%m-%d %H:%M:%f','now') WHERE id=?").bind(status,id),
     env.DB.prepare("INSERT INTO erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,after_json) SELECT ?,'pop.status','branches','pop',?,? WHERE changes()=1").bind(actor.staffId,String(id),JSON.stringify({status}))]);
    if(!changed.meta.changes)return Response.json({error:"POP not found."},{status:404});
+   return Response.redirect(new URL("/branches?tab=pops",request.url),303);
+  }else if(intent==="pop-delete"){
+   if(!headOffice||!Number.isSafeInteger(n("pop_id"))||n("pop_id")<1)return Response.json({error:"Select a POP."},{status:400});
+   await archivePop(env.DB,actor.staffId,n("pop_id"));
    return Response.redirect(new URL("/branches?tab=pops",request.url),303);
   }else if(intent==="pop-clients"){
    // An own branch covers only clients directly under it. Every POP has its own switch.

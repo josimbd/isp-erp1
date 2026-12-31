@@ -23,6 +23,25 @@ const popLoginSql=`SELECT scope.pop_id,s.id AS staff_id,COALESCE(c.login_id,s.em
  FROM enterprise_staff_scopes scope JOIN staff s ON s.id=scope.staff_id JOIN staff_auth a ON a.staff_id=s.id LEFT JOIN hrm_staff_account_controls c ON c.staff_id=s.id
  WHERE scope.pop_id IS NOT NULL AND s.is_active=1 AND s.role NOT IN ('admin','super_admin') AND (SELECT COUNT(*) FROM enterprise_staff_scopes other WHERE other.staff_id=s.id)=1`;
 export const popLogin=(db:D1Database,popId:number)=>db.prepare(popLoginSql+" AND scope.pop_id=? ORDER BY login_enabled DESC,s.id LIMIT 1").bind(popId).first<PopLogin>();
+/** Gives a POP its own login the first time the Super Admin opens it. Nobody knows the password until it is reset. */
+export async function ensurePopLogin(db:D1Database,actor:StaffSession,popId:number){
+ const saved=await popLogin(db,popId);
+ if(saved)return saved;
+ const pop=await db.prepare("SELECT pop_code,name,branch_id FROM pops WHERE id=?").bind(popId).first<{pop_code:string;name:string;branch_id:number|null}>();
+ if(!pop)throw refuse("Select a POP.",404);
+ const secret=crypto.randomUUID()+crypto.randomUUID(),f=new FormData();
+ for(const [key,value] of Object.entries({email:`pop-${popId}@pop-login.invalid`,username:`pop-${popId}-login`,role_key:"pop_admin",password:secret,confirm_password:secret}))f.set(key,value);
+ try{await db.batch(await loginWrites(db,actor,f,{code:pop.pop_code,name:pop.name,branch:pop.branch_id}));}
+ catch(error){
+  // A second click may have created it already.
+  const other=await popLogin(db,popId);
+  if(other)return other;
+  if(error instanceof Response&&error.status===409)throw refuse("This POP's login is switched off or has other areas. Check it in Staff.",409);
+  if(error instanceof Response)throw refuse("Turn on the POP Admin role first, or create a login in Edit POP.",409);
+  throw error;
+ }
+ return popLogin(db,popId);
+}
 /** Extra columns of the POP list. Every part follows the permission its own page needs. */
 export async function popListDetails(db:D1Database,actor:StaffSession,can:{headOffice:boolean;clients:boolean;network:boolean}){
  const allowed=can.headOffice?"1":"EXISTS(SELECT 1 FROM enterprise_staff_scopes mine WHERE mine.staff_id=? AND mine.branch_id IS pop.branch_id AND (mine.pop_id IS NULL OR mine.pop_id=pop.id))";

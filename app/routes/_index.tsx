@@ -360,7 +360,7 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
   const canPunchAttendance=scopeAdmin || hasPermission(session,"hrm.attendance.self");
   const overviewJob=scopeAdmin&&widget("central-overview")?hardwareSummaryJob.then(hardwareSummary=>readCentralOverview(env,session,hardwareSummary?.view.olt?hardwareSummary.olt:null).catch(()=>null)):null;
   const layoutJob=(canPunchAttendance || scopeAdmin || readCustomers || readBilling || readNetwork || readSupport || readPopExpenses || readPayroll || readInventory || canRead("settings")) ? readDashboardLayout(db).catch(()=>null) : defaultDashboardLayout;
-  const popCountJob=canReadPop&&metric("total_pop")?db.prepare(`SELECT COUNT(*) AS total FROM pops p WHERE ${popScope}`)
+  const popCountJob=canReadPop&&metric("total_pop")?db.prepare(`SELECT COUNT(*) AS total FROM pops p WHERE (${popScope}) AND p.archived_at IS NULL`)
       .bind(...scopeArgs).first<{total:number}>().catch(()=>null):null;
   const [[stats,tickets,unpaid,unpaidClientCount,monthly,finance,billingCounts,statuses,network,operations,presence],
     [billingHistory,zoneSummary,optical,popExpenses,recentCollections],topUnpaidAccess,hardwareSummary,expiryResult,todayCollection,pendingCard,monthlySales,sharedLayout,summary,popCount,canOpenExpiryList,reporting,receiptPeriod,protocolReporting,customerSnapshot,billingSnapshot]
