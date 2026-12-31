@@ -205,5 +205,13 @@ assert.equal((await load("wallets",nobody,"?tab=cash")).cash.accounts.length,0);
  const keys=menuNodes(upgraded).map(n=>n.key);assert.equal(keys.length,new Set(keys).size);
  assert.deepEqual(branchSuiteMenu(upgraded,seed),upgraded,"Applying it again changes nothing");
 }
+// 9. The Worker asks for the same permission before a page or its data request opens.
+{
+ const worker=fs.readFileSync("workers/app.ts","utf8"),start=worker.indexOf("  // Each page also limits rows"),rules=worker.slice(start,worker.indexOf("\n",worker.indexOf('  if (staffPage.startsWith("/pop/"))',start)));
+ const permission=new Function("staffPage","method",rules+"\nreturn null;");
+ for(const [path,method,wanted] of [["/branches","GET","branches.view"],["/branches","POST","branches.manage"],["/pop/customers","GET","customers.view"],["/pop/bandwidth","GET","customers.view"],
+  ["/pop/transfers","GET","customers.view"],["/pop/transfers","POST","customers.update"],["/pop/wallets","GET","payments.branch_ledger.view"],["/pop/sms","POST","payments.branch_ledger.view"],
+  ["/pop/renewals","GET","customers.expiry.extend"],["/pop/tariff-config","GET","branches.manage"],["/pop/notice","GET","branches.manage"]])assert.equal(permission(path,method),wanted,method+" "+path);
+}
 sql.close();
 console.log("PASS: Branch & POPs hierarchy, prepaid wallet and credit, day renew and commission, SMS, transfers, price lock, branch cash handover, staff scope and menu");

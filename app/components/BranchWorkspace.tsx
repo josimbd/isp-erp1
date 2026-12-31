@@ -721,9 +721,9 @@ export function BranchWorkspace(data: WorkspaceData) {
                           {headOffice&&r.status==="active"&&funding?.ready&&funding.manage&&walletFor(r.id)&&
                             <Link className="bp-small pop-recharge" to="/pop/wallets">{copy("Recharge","রিচার্জ")}</Link>}
                           <button type="button" className="bp-small" onClick={()=>setProfileId(r.id)}>{t("Details")}</button>
-                          {headOffice&&iconButton("pop-update-details",r)}{headOffice&&iconButton("pop-assign",r)}
                           {headOffice&&data.parentsReady&&<button type="button" className="bp-small" onClick={()=>setEditor({intent:"pop-parent",record:r})}>{copy("Parent","প্যারেন্ট")}</button>}
                           {headOffice&&<button type="button" className="bp-small" onClick={()=>setEditor({intent:"pop-status",record:r})}>{r.status==="active"?copy("Suspend","স্থগিত"):copy("Activate","চালু")}</button>}
+                          {headOffice&&iconButton("pop-update-details",r)}{headOffice&&iconButton("pop-assign",r)}
                         </div></td>
                       </>
                     ) : (

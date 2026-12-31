@@ -227,7 +227,7 @@ function Table({headers,rows,t}:{headers:string[];rows:any[];t?:(value:string)=>
 export default function PopPage(){
  const data=useLoaderData<typeof loader>();
  const result=useActionData() as {error?:string;message?:string}|undefined;
- if(data.tariffs)return <><PackageAdministration data={data.tariffs} packages={data.plans} result={result} tariffOnly/><Link to="?view=register">Previous tariff register</Link></>;
+ if(data.tariffs)return <PackageAdministration data={data.tariffs} packages={data.plans} result={result} tariffOnly/>;
  return <PopRegister data={data}/>;
 }
 function PopRegister({data}:{data:Extract<Awaited<ReturnType<typeof loader>>,{tariffs:null}>}){

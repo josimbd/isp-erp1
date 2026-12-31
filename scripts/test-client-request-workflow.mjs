@@ -7,6 +7,9 @@ function compile(path,names,deps={}){
  const js=stripTypeScriptTypes(read(path),{mode:"strip"}).replace(/^import[^\n]*\n/gm,"").replace(/\bexport\s+(?=(?:async\s+)?(?:function|const|let|class)\b)/g,"");
  return new Function(...Object.keys(deps),js+"\nreturn {"+names.join(",")+"};")(...Object.values(deps));
 }
+// The real price lock runs; this fixture has no tariff tables, so no buy rate applies.
+const {retailPriceJoins}=compile("app/lib/customer-package-price.server.ts",["retailPriceJoins"]);
+const {belowBuyRate,priceLockMessage}=compile("app/lib/price-lock.server.ts",["belowBuyRate","priceLockMessage"],{retailPriceJoins});
 const {encryptNid,decryptNid}=compile("app/lib/nid-encryption.server.ts",["encryptNid","decryptNid"]);
 const {STAFF_CUSTOMER_SCOPE_SQL}=compile("app/lib/customer-branch-scope.server.ts",["STAFF_CUSTOMER_SCOPE_SQL"]);
 const {installationTenant}=compile("app/lib/installation-identity.server.ts",["installationTenant"],{paymentPortalTenant:e=>e.PAYMENT_POLICY_MODE==="owner_standalone"?"owner_standalone":e.PAYMENT_POLICY_MODE==="central_managed"?e.PAYMENT_POLICY_TENANT_ID:null});
@@ -31,7 +34,7 @@ const {requestList,saveRequest,csvCell,setupTransitionAllowed}=compile("app/lib/
  // all handler SQL, real migrations, D1 batch shape and identity cipher execute.
  getStaffSession:async()=>actor,hasPermission:(s,p)=>s.permissions.includes(p),isSameOrigin:r=>r.headers.get("origin")===new URL(r.url).origin,
  readWebsiteRequests:(_db,read)=>read(),validCalendarDate:s=>/^\d{4}-\d{2}-\d{2}$/.test(s)&&Number.isFinite(Date.parse(s)),
- customerPackages:async()=>DB.prepare("SELECT id,name,price FROM packages WHERE is_active=1").all(),encryptNid,normalizeBangladeshMobile:norm,STAFF_CUSTOMER_SCOPE_SQL,installationTenant,
+ customerPackages:async()=>DB.prepare("SELECT id,name,price FROM packages WHERE is_active=1").all(),encryptNid,normalizeBangladeshMobile:norm,STAFF_CUSTOMER_SCOPE_SQL,installationTenant,belowBuyRate,priceLockMessage,
  authorizeExport:async()=>{exportCalls++;return "";},markCsv:s=>s,data:(body,init)=>({data:body,status:init?.status??200,headers:init?.headers}),redirect:(where,init)=>new Response(null,{status:302,headers:{location:where,...init?.headers}})
 });
 const args=request=>({request,context:{cloudflare:{env}}});

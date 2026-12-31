@@ -187,6 +187,8 @@
   width:1.5px!important;height:auto!important;background:linear-gradient(var(--ws-sky),var(--ws-violet))!important}
 .j-shell .j-sidebar .j-nav .j-subnav :is(a,summary) {display:block!important;line-height:25px!important;height:25px!important;min-height:0!important;
   font-weight:500!important;font-size:11.5px!important;padding:0 4px!important}
+/* Long Branch & POPs names wrap so each sub-menu can be read in full. */
+.j-shell .j-sidebar .j-nav .j-subnav a[href^="/pop/"] {height:auto!important;white-space:normal!important;line-height:17px!important;padding-block:4px!important}
 .j-shell .j-sidebar .j-nav .j-subnav :is(a,summary)::before,.j-shell .j-sidebar .j-nav .j-subnav :is(a,summary)::after,
 .j-shell .j-sidebar .j-nav .j-subnav .j-nav-icon {content:none!important;display:none!important}
 .j-shell .j-sidebar .j-nav :is(a,summary):hover {color:var(--ws-sky)!important}

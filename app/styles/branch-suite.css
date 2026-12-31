@@ -1,8 +1,8 @@
 /* Branch & POPs workspace. The two brand anchors are set once here; an
    installation theme can replace them with --erp-branch-plum / --erp-branch-cyan. */
 .j-shell,.branch-suite{--bs-plum:var(--erp-branch-plum,#5b1b6b);--bs-cyan:var(--erp-branch-cyan,#0088cc);--bs-gradient:linear-gradient(115deg,var(--bs-plum),color-mix(in srgb,var(--bs-plum) 45%,var(--bs-cyan)) 60%,color-mix(in srgb,var(--bs-cyan) 82%,#000))}
-.branch-suite{--bs-ink:var(--erp-text,#1e2b45);--bs-muted:var(--erp-mutedText,#56657d);--bs-paper:var(--erp-card,#fff);--bs-soft:var(--erp-background,#f6f8fc);--bs-line:var(--erp-border,#d9e2ee);--bs-accent:var(--bs-plum);--bs-good:#137a45;--bs-bad:#b42318;color:var(--bs-ink);display:grid;gap:14px;width:100%;min-width:0}
-.j-shell[data-theme="dark"] .branch-suite{--bs-ink:var(--erp-text,#edf4ff);--bs-muted:var(--erp-mutedText,#b7cbe3);--bs-paper:var(--erp-card,#192941);--bs-soft:var(--erp-background,#101c30);--bs-line:var(--erp-border,#394c66);--bs-accent:#8fd2f5;--bs-good:#6fd6a0;--bs-bad:#ff9d94}
+.branch-suite,.bp-workspace{--bs-ink:var(--erp-text,#1e2b45);--bs-muted:var(--erp-mutedText,#56657d);--bs-paper:var(--erp-card,#fff);--bs-soft:var(--erp-background,#f6f8fc);--bs-line:var(--erp-border,#d9e2ee);--bs-accent:var(--bs-plum);--bs-good:#137a45;--bs-bad:#b42318;color:var(--bs-ink);display:grid;gap:14px;width:100%;min-width:0}
+.j-shell[data-theme="dark"] :is(.branch-suite,.bp-workspace){--bs-ink:var(--erp-text,#edf4ff);--bs-muted:var(--erp-mutedText,#b7cbe3);--bs-paper:var(--erp-card,#192941);--bs-soft:var(--erp-background,#101c30);--bs-line:var(--erp-border,#394c66);--bs-accent:#8fd2f5;--bs-good:#6fd6a0;--bs-bad:#ff9d94}
 .branch-suite *{box-sizing:border-box}
 .branch-suite :is(h1,h2,p,dl,dd){margin:0}
 .bs-mast{display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap;padding:clamp(16px,2.4vw,28px);border-radius:14px;background:var(--bs-gradient);color:#fff;box-shadow:0 10px 24px -14px var(--bs-plum)}
@@ -48,5 +48,11 @@
 /* The All Branches & POPs directory keeps its own layout and uses the same colours. */
 .j-shell .bp-workspace .bp-mast{background:var(--bs-gradient)}
 .bp-workspace .bp-types{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0}
-.bs-plan-form fieldset{display:grid;gap:12px;border:0;padding:0;margin:0}.bs-plan-form legend{margin-bottom:10px;font-weight:700}.bs-plan-form :is(label,div){display:grid;gap:8px}
+.branch-suite .package-admin{display:grid;gap:14px}
+.branch-suite .package-admin button:not(.bs-3d){min-height:36px;padding:6px 12px;border:1px solid var(--bs-line);border-bottom-width:3px;border-radius:9px;background:var(--bs-paper);color:var(--bs-accent);font:inherit;font-weight:650;cursor:pointer}
+.branch-suite .package-admin button:disabled{opacity:.6;cursor:default}
+.branch-suite .package-admin fieldset{border:1px solid var(--bs-line);border-radius:12px;padding:12px}
+.branch-suite .pop-tariff-directory{margin:0}
+.branch-suite .pop-tariff-table :is(th,td){border-bottom:1px solid var(--bs-line)}
+.branch-suite .bs-plan-form fieldset{display:grid;gap:12px;border:0;padding:0;margin:0}.bs-plan-form legend{margin-bottom:10px;font-weight:700}.bs-plan-form :is(label,div){display:grid;gap:8px}
 @media(max-width:560px){.bs-mast .bs-actions,.bs-mast .bs-3d{width:100%}.bs-panel{padding:12px}}

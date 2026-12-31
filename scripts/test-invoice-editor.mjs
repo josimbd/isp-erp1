@@ -17,6 +17,8 @@ let notifications=0;
 const context=vm.createContext({Response,Request,URL,Headers,FormData,crypto,TextEncoder,TextDecoder,Date,console,setTimeout,clearTimeout});
 const modules=new Map();
 const mocks={
+  // Only the Super Admin override of the price lock asks this; invoice edits never do.
+  'package-network.server.ts':{headquarters:async()=>{throw new Error('Unexpected Head Office lookup');}},
   'sms.ts':{sendSms:async()=>{notifications++;return {success:true};}},
   'email.ts':{sendInvoiceEmail:async()=>{notifications++;return {success:true};}},
 };
