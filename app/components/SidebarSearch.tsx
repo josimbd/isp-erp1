@@ -21,7 +21,7 @@ export function SidebarSearch({bn}:{bn:boolean}){
           before.set(item,item.open);
           show=filter(item,showAll||!!matches(item.querySelector(":scope>summary")));
           item.open=show;
-        }else if(item.matches("section,.j-subnav"))show=filter(item,showAll);
+        }else if(item.matches("section,.j-subnav,.j-nav-parent-with-landing"))show=filter(item,showAll||item.matches(".j-nav-parent-with-landing")&&!!matches(item.querySelector(":scope>.j-nav-parent-landing")));
         if(!show)item.setAttribute("data-menu-filtered","");
         found ||= show;
       }

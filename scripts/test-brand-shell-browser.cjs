@@ -210,6 +210,55 @@ async function checkDashboardNoFullAutoSync(browser,origin){
   console.log("PASS Dashboard 61s + customer event: 0 full revalidations; narrow telemetry and 1 manual refresh");
  }finally{await page.close();}
 }
+async function checkDashboardTelemetryLifecycle(browser,origin){
+ const page=await browser.newPage({viewport:{width:390,height:860}});
+ try{
+  const errors=[];page.on("pageerror",e=>errors.push(e.message));
+  await page.route("**/*",r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());
+  await page.clock.install();
+  await page.addInitScript(()=>{
+   let visible=false;
+   Object.defineProperty(document,"visibilityState",{configurable:true,get:()=>visible?"visible":"hidden"});
+   Object.defineProperty(document,"hidden",{configurable:true,get:()=>!visible});
+   window.__fixtureVisible=value=>{visible=value;document.dispatchEvent(new Event("visibilitychange"));};
+  });
+  const go=async(query="")=>{await page.goto(origin+"/?page=dashboard&theme=light&language=en&header_shortcuts=fresh"+query);await page.locator(".jbd-dashboard").waitFor();await page.clock.runFor(100);};
+  const reads=()=>page.evaluate(()=>window.__fixtureRequests.filter(r=>r.method==="GET"&&new URL(r.url,location.origin).pathname==="/api/network-ingest/status").length);
+  const aborts=()=>page.evaluate(()=>window.__fixtureTelemetryAborts||0);
+  const visibility=async(value)=>{await page.evaluate(value=>window.__fixtureVisible(value),value);await page.clock.runFor(100);};
+  const mode=async(value)=>page.evaluate(value=>window.__fixtureTelemetryMode=value,value);
+  const advance=async(ms)=>{await page.clock.fastForward(ms);await page.clock.runFor(100);};
+  const observed=page.locator('[data-header-shortcut="routers"][data-observed]');
+  await go();await advance(61_000);assert.equal(await reads(),0,"Hidden dashboard initial read suppressed");
+  await visibility(true);await observed.waitFor();assert.equal(await reads(),1);
+  await visibility(true);assert.equal(await reads(),1,"Repeated visible event does not duplicate");
+  await mode("slow");await advance(30_000);assert.equal(await reads(),2);
+  await visibility(false);assert.equal(await aborts(),1,"Hiding cancels in-flight request");assert.equal(await observed.count(),0);
+  await advance(61_000);assert.equal(await reads(),2,"Hidden timer does not read");
+  await mode("slow");await visibility(true);assert.equal(await reads(),3,"Resume immediately");
+  await advance(10_001);assert.equal(await aborts(),2,"Timeout cancels hung request");assert.equal(await observed.count(),0);
+  await mode("ok");await advance(30_000);await observed.waitFor();assert.equal(await reads(),4,"Visible polling recovers without overlap");
+  await mode("503");await advance(30_000);assert.equal(await observed.count(),0,"Transient failure clears observations");
+  await mode("ok");await advance(30_000);await observed.waitFor();
+  await mode("403");await advance(30_000);const denied=await reads();assert.equal(await observed.count(),0,"Permission denial clears observations");
+  await mode("ok");await advance(91_000);await visibility(false);await visibility(true);assert.equal(await reads(),denied,"Denied scope stays paused until new loader authorization");
+  await page.evaluate(()=>window.__fixtureSetTelemetryAllowed(false));await page.clock.runFor(100);await advance(61_000);assert.equal(await reads(),denied,"A revoked loader never polls");
+  await page.evaluate(()=>window.__fixtureSetTelemetryAllowed(true));await page.clock.runFor(100);await observed.waitFor();assert.equal(await reads(),denied+1,"New authorized loader starts fresh observation");
+  await page.evaluate(()=>window.__fixtureRootTelemetryPermission(["dashboard.view"]));await page.clock.runFor(100);
+  const rootDenied=await reads();assert.equal(await observed.count(),0,"Root authority mismatch clears stale dashboard observation");
+  await advance(61_000);assert.equal(await reads(),rootDenied,"Root and child scope must agree");
+  await page.evaluate(()=>window.__fixtureRootTelemetryPermission(["*"]));await page.clock.runFor(100);await observed.waitFor();
+  await mode("401");await advance(30_000);const unauth=await reads();assert.equal(await observed.count(),0);await advance(61_000);assert.equal(await reads(),unauth,"Authentication denial stops polling");
+  await mode("slow");await page.evaluate(()=>window.__fixtureSetTelemetryAllowed(true));await page.clock.runFor(100);
+  assert.equal(await reads(),unauth+1);
+  const aborted=await aborts();
+  await page.evaluate(()=>window.__fixtureUnmount());await page.clock.runFor(100);assert.equal(await aborts(),aborted+1,"Unmount cancels in-flight request");await advance(61_000);assert.equal(await reads(),unauth+1);
+  await go("&telemetry_denied=1");await visibility(true);await advance(61_000);assert.equal(await reads(),0,"Server-denied loader never polls even with wide UI role");
+  await go("&dashboard_role=billing");await visibility(true);await advance(61_000);assert.equal(await reads(),0,"Unrelated billing role never polls");
+  assert.deepEqual(errors,[]);
+  console.log("PASS Dashboard telemetry lifecycle: hidden/visible, dedupe, abort, timeout, error/revoke clearance, new scope, unmount and denied roles");
+ }finally{await page.close();}
+}
 const dashboardNoFullSyncOnly=process.argv.includes("--dashboard-no-full-sync-only");
 const mobileSyncOnly=process.argv.includes("--mobile-sync-strip-only");
 const stickyHeaderOnly=process.argv.includes("--sticky-header-only");
@@ -224,8 +273,8 @@ const brandRun=(async()=>{
   browser=await chromium.launch({headless:true,executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH||process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE||process.env.BROWSER_BIN||undefined,args:["--no-sandbox","--disable-dev-shm-usage"]});
   const page=await browser.newPage();page.on("pageerror",err=>console.error("Preview error",page.url(),err.message));await page.route("**/*",req=>new URL(req.request().url()).origin===origin?req.continue():req.abort());
   if(stickyHeaderOnly){await checkDashboardStickyHeader(page,origin);return;}
-  if(dashboardNoFullSyncOnly){await checkDashboardNoFullAutoSync(browser,origin);return;}
-  if(!mobileSyncOnly&&!editorGearOnly)await checkDashboardNoFullAutoSync(browser,origin);
+  if(dashboardNoFullSyncOnly){await checkDashboardNoFullAutoSync(browser,origin);await checkDashboardTelemetryLifecycle(browser,origin);return;}
+  if(!mobileSyncOnly&&!editorGearOnly){await checkDashboardNoFullAutoSync(browser,origin);await checkDashboardTelemetryLifecycle(browser,origin);}
   // Gear remains a personal authorized preference control even when the
   // ordinary Dashboard receives no Studio editor catalog from its root.
   if(!mobileSyncOnly){

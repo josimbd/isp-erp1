@@ -63,6 +63,10 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
   const readBilling=rights.pathLevel("/billing/list")>0&&canRead("billing","payments");
   const readExpiry=readBilling&&(isAdmin||hasPermission(session,"billing.view"));
   const readNetwork=rights.pathLevel("/network")>0&&canRead("network");
+  // The status endpoint separately authenticates and scopes every request.
+  // Do not schedule it for a dashboard with no permitted network category.
+  const canReadNetworkTelemetry=readNetwork&&["network.mikrotik.view","network.olt.view","network.switch.view"].some(key=>
+    rights.permission(key)&&(["admin","super_admin"].includes(session.role)||hasPermission(session,key)));
   const readSupport=rights.pathLevel("/support")>0&&canRead("support","tickets");
   const readPop=rights.pathLevel("/branches")>0&&canRead("pop");
   const readInventory=rights.pathLevel("/modules/inventory")>0&&canRead("inventory");
@@ -385,7 +389,7 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
     return value;
   });
   return {
-    monthlySales,hardwareSummary,
+    monthlySales,hardwareSummary,canReadNetworkTelemetry,
     hiddenResources:Object.keys(resources).filter(k=>!rights.cards(k)),
     centralOverview:overviewJob,
     expiringClients:widget("expiry")?expiringClients:[],
@@ -681,7 +685,7 @@ function DashboardBars({title,rows,empty,format}:{title:string;rows:DashboardBar
 
 export default function DashboardPage() {
   const {language:lang,word,t}=useUiLanguage();
-  const dashboardAccess=useRouteLoaderData("root") as {studioAvailable?:boolean;hiddenWidgets?:string[];studioCards?:Item[];canManageSms?:boolean;smsModuleEnabled?:boolean;hiddenMenuPaths?:string[];ui?:{widgets?:{page:string;renderer:string;key:string;visible:boolean}[]}}|undefined;
+  const dashboardAccess=useRouteLoaderData("root") as {staffId?:number;sessionRole?:string|null;sessionPermissions?:string[];studioAvailable?:boolean;hiddenWidgets?:string[];studioCards?:Item[];canManageSms?:boolean;smsModuleEnabled?:boolean;hiddenMenuPaths?:string[];ui?:{widgets?:{page:string;renderer:string;key:string;visible:boolean}[]}}|undefined;
   const showSms=dashboardAccess?.canManageSms===true&&dashboardAccess.smsModuleEnabled===true&&!dashboardAccess.hiddenMenuPaths?.includes("/modules/sms");
   const studioCards=dashboardAccess?.studioCards??[];
   const cardTitles=new Map(studioCards.filter(c=>c.revision||c.spec?.type!=="builtin").map(c=>[c.id,c[lang]]));
@@ -695,13 +699,49 @@ export default function DashboardPage() {
     (dashboardData.cardPermissions.includes("*")||dashboardData.cardPermissions.includes("dashboard.view"))&&
     (configuring||dashboardAccess?.studioAvailable===true);
 
-  const [liveTelemetry, setLiveTelemetry] = useState<any>(null);
-  const [telemetryError, setTelemetryError] = useState("");
+  // Revalidation replaces the authoritative loader scope. Never render an
+  // observation from an earlier scope, even before effect cleanup runs.
+  const [telemetry, setTelemetry] = useState<{scope:object;value:any}|null>(null);
+  const canReadTelemetry=dashboardData.canReadNetworkTelemetry===true&&dashboardAccess?.staffId===dashboardData.staffId&&
+    dashboardAccess.sessionRole===dashboardData.dashboardRole&&Array.isArray(dashboardAccess.sessionPermissions)&&
+    JSON.stringify([...dashboardAccess.sessionPermissions].sort())===JSON.stringify([...dashboardData.cardPermissions].sort());
+  const liveTelemetry=canReadTelemetry&&telemetry?.scope===dashboardData?telemetry.value:null;
   useEffect(() => {
-    let active=true;
-    const refresh=async()=>{try{const response=await fetch("/api/network-ingest/status",{headers:{Accept:"application/json"},cache:"no-store"});const payload=await response.json();if(!payload||typeof payload!=="object"||!("success" in payload)||!response.ok||!payload.success)throw new Error(payload && typeof payload==="object" && "error" in payload && typeof payload.error==="string"?payload.error:"Telemetry unavailable");if(active){setLiveTelemetry(payload);setTelemetryError("");}}catch(error){if(active)setTelemetryError(error instanceof Error?error.message:"Telemetry unavailable");}};
-    void refresh();const timer=window.setInterval(refresh,30000);return()=>{active=false;window.clearInterval(timer);};
-  }, []);
+    if(!canReadTelemetry){setTelemetry(null);return;}
+    let disposed=false,denied=false,resumePending=false,active:AbortController|undefined,timer:number|undefined,lastVisible:boolean|undefined;
+    const clear=()=>{if(!disposed)setTelemetry(null);};
+    const stopTimer=()=>{if(timer!==undefined)window.clearInterval(timer);timer=undefined;};
+    const refresh=async()=>{
+      if(disposed||denied||document.visibilityState!=="visible"||active)return;
+      const controller=new AbortController();active=controller;
+      const timeout=window.setTimeout(()=>{clear();controller.abort();},10_000);
+      try{
+        const response=await fetch("/api/network-ingest/status",{headers:{Accept:"application/json"},credentials:"same-origin",cache:"no-store",signal:controller.signal});
+        if(disposed||controller.signal.aborted||document.visibilityState!=="visible")return;
+        if(response.status===401||response.status===403){denied=true;stopTimer();clear();return;}
+        const payload=response.ok?await response.json():null;
+        if(disposed||controller.signal.aborted||document.visibilityState!=="visible")return;
+        if(payload&&typeof payload==="object"&&"success" in payload&&payload.success===true)setTelemetry({scope:dashboardData,value:payload});
+        else clear();
+      }catch{if(!controller.signal.aborted)clear();}
+      finally{
+        window.clearTimeout(timeout);active=undefined;
+        if(resumePending){resumePending=false;void refresh();}
+      }
+    };
+    const visibility=()=>{
+      const visible=document.visibilityState==="visible";
+      if(visible===lastVisible)return;
+      lastVisible=visible;stopTimer();
+      if(!visible){resumePending=false;active?.abort();clear();return;}
+      if(denied||disposed)return;
+      if(active)resumePending=true;else void refresh();
+      timer=window.setInterval(refresh,30_000);
+    };
+    clear();visibility();
+    document.addEventListener("visibilitychange",visibility);
+    return ()=>{disposed=true;stopTimer();document.removeEventListener("visibilitychange",visibility);active?.abort();};
+  },[canReadTelemetry,dashboardData]);
   const countLabel=(v:unknown)=>v==null?translateText("Unavailable",lang):Number(v).toLocaleString(lang==="bn"?"bn-BD":"en-BD");
   const tr=(value:string)=>word(value)??(lang==="bn"?dashboardBn[value]:undefined)??translateText(value,lang);
   const {stats,tickets,unpaidClientCount,monthly,finance,billingCounts,statuses,statusesAvailable,network,operations,optical,popExpenses,readPopExpenses,cardPermissions,canPunchAttendance,presence,expiringClients,billingHistory,zoneSummary,recentCollections,monthlyAvailable,todayCollection}=dashboardData ?? ({} as NonNullable<typeof dashboardData>);
@@ -886,7 +926,7 @@ export default function DashboardPage() {
     const received=Date.parse(/(?:Z|[+-][0-9]{2}:[0-9]{2})$/i.test(raw)?raw:raw+"Z");
     return !Number.isFinite(received)||received>Date.now()||Date.now()-received>180000;
   };
-  const telemetryIsAvailable=liveTelemetry!==null&&!telemetryError;
+  const telemetryIsAvailable=liveTelemetry!==null;
   const hasTelemetryRouters=telemetryRouters.length>0;
   const pingLatencyLabel=(value:any)=>value==null?"—":Number(value)===0?"<1 ms":Number(value)<1?Number(value).toFixed(2)+" ms":Number(value).toFixed(1)+" ms";
 

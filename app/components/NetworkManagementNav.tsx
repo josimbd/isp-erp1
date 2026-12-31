@@ -1,7 +1,7 @@
 import {Link,useLocation} from "react-router";
 import {defaultMenu,destinations,routeKey} from "../lib/ui-catalog";
 import {canonicalRoute,menuNodes} from "../lib/sidebar-menu";
-import {networkSections} from "../lib/ui-navigation";
+import {networkSections,clientMonitoringLink} from "../lib/ui-navigation";
 import type {UiNavItem} from "../lib/ui-types";
 import {PublishedMenu} from "./PublishedUi";
 import "./network-management-nav.css";
@@ -53,6 +53,9 @@ export function NetworkManagementNav(props:NavigationProps){
 // loader or transport is replaced when its navigation group changes.
 export function NetworkWorkspaceNav({items,...props}:NavigationProps&{items?:UiNavItem[]}){
   const location=useLocation();
+  // Monitoring owns its native list and controls; keep graph navigation in
+  // the actual Graphs workspace (sidebar routes are unchanged).
+  if(location.pathname.replace(/\/$/,"")===clientMonitoringLink.to)return null;
   const fragment=routeKey(location.pathname+location.hash);
   let current=canonicalRoute(destinations[fragment]?fragment:routeKey(location.pathname.replace(/\/$/,"")||"/"));
   if(["modules-mikrotik-telemetry-setup","modules-mikrotik-telemetry-live"].includes(current))current="modules-mikrotik";

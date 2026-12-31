@@ -124,18 +124,25 @@ export function PublishedMenu({items,lang,activeRouteKey,directory}:{items:UiNav
    :path==="/modules/olts"?label("OLT Settings & Devices")[lang]
    :path==="/modules/settings"?(lang==="bn"?"অ্যাডমিন ও নিরাপত্তা":"Admin & Security")
    :(lang==="bn"?"সারসংক্ষেপ":"Overview");
- return [<details key={n.key} className="j-nav-parent" open={containsCurrent(n)}>
-   <summary data-menu-key={n.key}>{text}</summary>
+ // A generic Overview is the same authorized landing as its parent.
+ // Keep the parent link and native disclosure independently focusable; named
+ // child destinations (Client List, Billing, Device Setup) retain their links.
+ const parentLanding=Boolean(route&&overview===(lang==="bn"?"সারসংক্ষেপ":"Overview"));
+ const disclosure=<details key={n.key} className="j-nav-parent" open={containsCurrent(n)} style={parentLanding?{gridColumn:"1 / -1",gridRow:1,minWidth:0}:undefined}>
+   {parentLanding?<summary aria-label={name+(lang==="bn"?" সাবমেনু":" submenu")}><span style={{position:"absolute",width:1,height:1,overflow:"hidden",clipPath:"inset(50%)",whiteSpace:"nowrap"}}>{name}</span></summary>:<summary data-menu-key={n.key}>{text}</summary>}
    <div className="j-subnav">
      {clientChildren&&(["/customers/requests","/customers/new"] as const).flatMap(path=>{const child=clientChildren.get(path);return child?render(child,true):[]})}
      {clientChildren?.has(inactivePendingClientsLink.to)&&renderLifecycle(clientChildren.get(inactivePendingClientsLink.to)!,"pending")}
-     {route && <Link {...linkProps} to={route}>{overview}</Link>}
+     {route && !parentLanding && <Link {...linkProps} to={route}>{overview}</Link>}
      {clientChildren?.has(clientMonitoringLink.to)&&render(clientChildren.get(clientMonitoringLink.to)!,true)}
      {clientChildren?.has(inactivePendingClientsLink.to)&&renderLifecycle(clientChildren.get(inactivePendingClientsLink.to)!,"inactive")}
      {clientChildren?.has("/customers/left")&&render(clientChildren.get("/customers/left")!)}
      {children}
    </div>
- </details>];
+ </details>;
+ // Keep the link outside <summary>: the two real browser controls have
+ // distinct navigation and disclosure hit targets, including keyboard access.
+ return parentLanding?[<div key={n.key} className="j-nav-parent-with-landing" style={{display:"grid",gridTemplateColumns:"minmax(0,1fr) 30px",alignItems:"start",minWidth:0}}><Link {...linkProps} style={{gridColumn:1,gridRow:1,zIndex:1,alignSelf:"start"}} className={["j-nav-parent-landing",linkProps.className].filter(Boolean).join(" ")} data-menu-key={n.key} to={route!}>{text}</Link>{disclosure}</div>]:[disclosure];
  }
  const visible=clientSidebar(items);
  if(!directory)return <>{visible.flatMap(node=>render(node))}</>;

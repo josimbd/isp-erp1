@@ -199,6 +199,14 @@ const html = renderToStaticMarkup(
 );
 const hrefs = Array.from(html.matchAll(/href="([^"]+)"/g), (m) => m[1]);
 assert.equal(hrefs.length, new Set(hrefs).size);
+// A generic Overview is represented by the same authorized parent landing.
+// Named native child destinations still render independently.
+assert.doesNotMatch(html,/>Overview<\/a>/);
+for(const path of ["/branches","/modules/hr-payroll","/support","/modules/accounting"]){
+  const parent=Array.from(html.matchAll(/<a[^>]*class="[^"]*j-nav-parent-landing[^"]*"[^>]*>/g),m=>m[0]);
+  assert.ok(parent.some(a=>a.includes('href="'+path+'"')),"Generic parent remains a real landing: "+path);
+}
+
 assert.match(html,/href="\/customers"[^>]*>Client List<\/a><a[^>]*href="\/network\/online-clients"[^>]*>Client Monitoring List<\/a>/);
 for(const path of ["/network/traffic-graphs","/network/packet-loss","/network/olt-dashboard","/network/ftth-gis","/network/devices","/support/noc","/network/collector"])
   assert.equal(hrefs.filter(h=>h===path).length,1,path);
@@ -238,7 +246,7 @@ const deviceTabs=["/network/devices","/modules/mikrotik","/modules/switches","/m
 const gisTabs=["/network/ftth-gis","/network/optical-distribution","/network","/network/router-topology"];
 for(const [bookmark,active,expected] of [
   ["/network/traffic-analytics","/network/traffic-analytics",3],
-  ["/network/online-clients?q=abc","/network/online-clients",3],
+  ["/network/online-clients?q=abc","/network/online-clients",0],
   ["/modules/network?router_id=7","/network/olt-router-discovery",deviceTabs],
   ["/network/olt-snmp-monitoring","/network/olt-snmp-monitoring",3],
   ["/network#olt-topology-details","/network/ftth-gis",gisTabs],
@@ -253,6 +261,7 @@ for(const [bookmark,active,expected] of [
     if(Array.isArray(expected))assert.deepEqual(paths,expected,bookmark);
     else assert.equal(paths.length,expected,bookmark);
     const selected=Array.from(tabs.matchAll(/<a\b[^>]*aria-current="page"[^>]*>/g),m=>m[0]);
+    if(expected===0){assert.equal(tabs,"",bookmark);continue;}
     assert.equal(selected.length,1,bookmark);
     assert.ok(selected[0].includes('href="'+active+'"'),bookmark);
     assert.match(tabs,/data-erp-style="network.workspace"/);
@@ -285,8 +294,13 @@ assert.match(settingsPage, /<a[^>]*aria-current="page"[^>]*href="\/payments"/);
 assert.doesNotMatch(settingsPage, /<summary[^>]*>(?:(?!<\/summary>)[\s\S])*?<a\b/);
 for (const [path,groupName] of [["/staff-permissions","Settings"],["/modules/reports","Report"]]) {
   const markup=renderToStaticMarkup(React.createElement(MemoryRouter,{initialEntries:[path]},React.createElement(PublishedMenu,{items:defaults,lang:"en"})));
-  assert.ok(markup.includes(groupName+"</span></summary>"));
-  assert.match(markup,new RegExp('<details[^>]* open=""[^>]*><summary[^>]*>(?:(?!</summary>)[\\s\\S])*?<span class="j-nav-name"[^>]*>'+groupName+'</span></summary>'));
+  if(groupName==="Report"){
+    const landing=Array.from(markup.matchAll(/<a[^>]*href="\/modules\/reports"[^>]*>/g),m=>m[0]);assert.equal(landing.length,1);assert.match(landing[0],/j-nav-parent-landing/);assert.match(landing[0],/aria-current="page"/);
+    assert.match(markup,/<details[^>]* open=""[^>]*><summary aria-label="Report submenu">/);
+  }else{
+    assert.ok(markup.includes(groupName+"</span></summary>"));
+    assert.match(markup,new RegExp('<details[^>]* open=""[^>]*><summary[^>]*>(?:(?!</summary>)[\\s\\S])*?<span class="j-nav-name"[^>]*>'+groupName+'</span></summary>'));
+  }
 }
 const settingsAtGeneral = renderToStaticMarkup(
   React.createElement(MemoryRouter, { initialEntries: ["/settings"] },

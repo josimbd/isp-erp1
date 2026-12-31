@@ -44,6 +44,7 @@
     "typegen": "node scripts/preflight-worker-types.mjs",
     "typecheck": "npm run typegen && react-router typegen && tsc --noEmit",
     "test:inventory-allocation": "node scripts/test-inventory-sku-allocation.mjs && node scripts/test-inventory-transit.mjs",
+    "test:monitoring-navigation": "node scripts/test-monitoring-navigation-browser.cjs",
     "test:ui-loading": "node scripts/test-ui-loading-state.mjs && node scripts/test-ui-loading-browser.cjs",
     "test:webhook-review": "node scripts/test-missing-client-webhook-review.mjs",
     "test:operations-tasks": "cd tools/oracle-receiver && python3 -B -m unittest test_operations_tasks.py",

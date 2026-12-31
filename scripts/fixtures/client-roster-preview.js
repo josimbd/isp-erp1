@@ -51,6 +51,7 @@ function fixtureRouteData(data,query){
   const rows=data.rows.filter(r=>(!recovery||(recovery==='recovered'?r.recovery_status==='recovered':r.recovery_status!=='recovered'))&&(!q||[r.name,r.phone,r.client_code,r.username].some(v=>String(v||'').toLowerCase().includes(q))));
   return {...data,rows,total:rows.length,pageTotals:fixtureLeftTotals(rows),filters:{...data.filters,recovery,q:p.get('q')||''}};
  }
+ if(page==='dashboard')return {...data};
  if(!['billing','monitoring','customers'].includes(page))return data;
  const ledgerNetwork=readOnlyMonitoring||search.get("ledger_denied")==="1"?[]:["remoteAddress","assignedIp","callerMac","olt","pon","opticalRx","opticalTx","downloadRate","uploadRate"];
  const params=new URLSearchParams(query),key=params.get('sort'),asc=params.get('dir')==='asc',size=params.get('limit'),rowsKey=page==='customers'?'data':page==='billing'?'rows':'clients';
@@ -292,6 +293,19 @@ window.fetch=async(url,options={})=>{
   return Response.json({success:false},{status:409});
  }
  if(page==="dashboard"&&method==="GET"&&u.pathname==="/api/network-ingest/status"){
+  // Synthetic fault/slow transport only; never reaches the network.
+  if(window.__fixtureTelemetryMode==="slow"){
+   await new Promise((resolve,reject)=>{
+    const signal=options.signal;
+    const finish=()=>{signal?.removeEventListener("abort",cancel);resolve();};
+    const cancel=()=>{window.__fixtureTelemetryAborts=(window.__fixtureTelemetryAborts||0)+1;reject(new DOMException("Fixture aborted","AbortError"));};
+    if(signal?.aborted){cancel();return;}
+    signal?.addEventListener("abort",cancel,{once:true});
+    window.__fixtureFinishTelemetry=finish;
+   });
+  }
+  const mode=window.__fixtureTelemetryMode;
+  if(mode==="401"||mode==="403"||mode==="503")return Response.json({success:false},{status:Number(mode)});
   const fresh=search.get("header_shortcuts")==="fresh",now=new Date().toISOString();
   const trafficSamples=[...trafficPreview].reverse();
   if(fresh)trafficSamples[0]={...trafficSamples[0],received_at:now};
@@ -401,6 +415,8 @@ const revalidate=()=>{
   revalidationSnapshot={state:'idle',revision:revalidationSnapshot.revision+1};window.__fixtureRevalidationState='idle';for(const listener of revalidationListeners)listener();resolve()};if(next)window.__finishObservation=finish;else setTimeout(finish,0)});
 };
 window.__fixtureRefresh=revalidate;
+window.__fixtureSetTelemetryAllowed=allowed=>{if(page!=="dashboard")throw Error("Dashboard fixture only");routeData.canReadNetworkTelemetry=allowed;return revalidate();};
+window.__fixtureRootTelemetryPermission=permissions=>{rootData.sessionPermissions=permissions;return revalidate();};
 const useFixtureRevalidator=()=>{const snapshot=React.useSyncExternalStore(React.useCallback(listener=>{revalidationListeners.add(listener);return()=>revalidationListeners.delete(listener)},[]),()=>revalidationSnapshot,()=>revalidationSnapshot);return React.useMemo(()=>({...snapshot,revalidate}),[snapshot]);};
 const Router={
  // This local presentation fixture has no real route manifest or async loader.
@@ -490,7 +506,7 @@ const monitoring={ledgerFields:{presence:!readOnlyMonitoring},clients:monitoring
  actionView:videoScenario?savedState.view:__savedRosterStates.monitoringActions[readOnlyMonitoring?'read-only':hiddenBillingMonitoring?'billing-hidden':'full'],
  options:{olts:readOnlyMonitoring?[]:[{id:1,name:'Fixture OLT'}],zones:[{id:1,name:'Sadhona'}],subZones:[{id:2,parent_id:1,name:'South'}],boxes:[{id:3,parent_id:2,name:'Box-04'}],servers:['JOS-R5'],protocols:['pppoe'],types:['PPPoE']},
  f:{q:'',server:'',protocol:'',status:'',zone:'',sub_zone:'',box:'',connection_type:'',olt:''},preferenceOwner,pageSize:previewPageSize,matching:5,currentPage:1,totalPages:1,
- canOlt:!readOnlyMonitoring,canAccounting:!readOnlyMonitoring,canInternet:!readOnlyMonitoring,canNetworkDetails:!readOnlyMonitoring,canViewAllocatedIp:!readOnlyMonitoring&&!hiddenBillingMonitoring,
+ ...(search.get("monitoring-navigation")==="1"?{canCreateClient:!readOnlyMonitoring}:{}),canOlt:!readOnlyMonitoring,canAccounting:!readOnlyMonitoring,canInternet:!readOnlyMonitoring,canNetworkDetails:!readOnlyMonitoring,canViewAllocatedIp:!readOnlyMonitoring&&!hiddenBillingMonitoring,
  canViewBillingStatus:canViewMonitoringBilling,canPay:!readOnlyMonitoring,canViewPayments:!readOnlyMonitoring,canEditPayment:!readOnlyMonitoring&&!hiddenBillingMonitoring,
  canViewExpiry:canViewMonitoringBilling,canViewPaymentMetadata:canViewMonitoringBilling,
  availability:{sessions:true,usage:true,allocations:true}};
@@ -587,7 +603,7 @@ if(page==='configuration'&&configType==='package'&&search.get('package-fixture')
 }
 const demoHealth={online:3,offline:1,stale:0,unknown:0};
 const analyzerPreview={asOf:Date.now(),customers:{total:6,active:5,expired:1},billingStatuses:demoLabels.map((label,i)=>({label,value:label.toLowerCase(),count:i===0?4:i===2?2:0})),cash:{today:500,month:2900,advance:250},debt:{amount:1000},routers:demoHealth,collector:demoHealth,tunnels:demoHealth,olt:demoHealth,spikes:{total:0},paybill:{stamp:null},monthly:{stamp:null},preflight:{stamp:null},canOpenCollector:true};
-const dashboardPreview={hardwareSummary:{view:{olt:true,switch:true,optical:true}},centralOverview:analyzerPreview,staffId:1,staffDisplayName:"Operator",dashboardRole:"super_admin",cardPermissions:["*"],canPunchAttendance:false,optical:{},popExpenses:[],readPopExpenses:false,recentCollections:[],expiringClients:1,sharedLayout:null,todayCollection:{total:500,cash:500,digital:0,other:0},billingHistory:[{month:new Date().toISOString().slice(0,7),billed:3900,collected:2900,due:1000}],zoneSummary:[],stats:{customers:6,activeCustomers:5},tickets:[],unpaid:[],unpaidClientCount:1,monthly:[],monthlyAvailable:true,finance:{collected:2900,due:1000,billed:3900},billingCounts:{billingClients:6,paidClients:4,partialClients:1,unpaidClients:1},statuses:[],statusesAvailable:true,presence:{total:6,available:true,online:4,offline:2,unknown:0},network:{onlineRouters:2},operations:[]};
+const dashboardPreview={canReadNetworkTelemetry:true,hardwareSummary:{view:{olt:true,switch:true,optical:true}},centralOverview:analyzerPreview,staffId:1,staffDisplayName:"Operator",dashboardRole:"super_admin",cardPermissions:["*"],canPunchAttendance:false,optical:{},popExpenses:[],readPopExpenses:false,recentCollections:[],expiringClients:1,sharedLayout:null,todayCollection:{total:500,cash:500,digital:0,other:0},billingHistory:[{month:new Date().toISOString().slice(0,7),billed:3900,collected:2900,due:1000}],zoneSummary:[],stats:{customers:6,activeCustomers:5},tickets:[],unpaid:[],unpaidClientCount:1,monthly:[],monthlyAvailable:true,finance:{collected:2900,due:1000,billed:3900},billingCounts:{billingClients:6,paidClients:4,partialClients:1,unpaidClients:1},statuses:[],statusesAvailable:true,presence:{total:6,available:true,online:4,offline:2,unknown:0},network:{onlineRouters:2},operations:[]};
 
 if(page==="dashboard"&&search.get("header_shortcuts")==="fresh"){
  Object.assign(dashboardPreview,{
@@ -671,6 +687,10 @@ if(page==='dashboard'&&search.get('dashboard_role')==='billing')Object.assign(da
 if(page==='dashboard'&&search.get('dashboard_preferences')==='denied'){
  Object.assign(rootData,{sessionRole:'staff',sessionPermissions:['billing.view']});
  Object.assign(dashboardPreview,{dashboardRole:'staff',cardPermissions:rootData.sessionPermissions,centralOverview:null});
+}
+if(page==='dashboard'){
+ dashboardPreview.canReadNetworkTelemetry=dashboardPreview.cardPermissions.includes("*")||dashboardPreview.cardPermissions.some(k=>["network.mikrotik.view","network.olt.view","network.switch.view"].includes(k));
+ if(search.get("telemetry_denied")==="1")dashboardPreview.canReadNetworkTelemetry=false;
 }
 const leftRows=[
  {history_id:8101,customer_id:911,client_code:'LEFT-HISTORY-911',username:'left-history',name:'Former Client History',phone:'01700000911',zone_name:'Sadhona',sub_zone_name:'South',box_name:'Box-04',connection_type:'PPPoE',client_type:'Regular',protocol_type:'pppoe',package_name:'20 Mbps',speed_mbps:20,monthly_bill:700,balance:150,server_name:'JOS-R5',billing_status:'Inactive',customer_status:'left',left_at:'2026-11-09T10:00:00Z',recovery_status:'nonrecovered',assigned_name:'Fixture Staff',recovered_by_name:null},

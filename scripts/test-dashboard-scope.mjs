@@ -385,6 +385,7 @@ const hiddenBillingReads=executedSql.slice(scopedSqlStart).filter(sql=>
   sql.includes('SELECT c.id,c.name,c.phone,COALESCE(SUM(i.amount),0) AS bill') ||
   sql.includes('SELECT COUNT(DISTINCT i.customer_id) AS total FROM invoices i JOIN customers c'));
 assert.deepEqual(hiddenBillingReads,[],'Dashboard-only sessions must not execute unpaid customer list/count reads');
+assert.equal(limited.canReadNetworkTelemetry,false,"Dashboard-only staff never schedule telemetry");
 assert.equal(limited.todayCollection,null);assert.equal(limited.billingHistory,null);assert.equal(limited.zoneSummary,null);
 assert.deepEqual(plain(limited.tickets),[]);assert.deepEqual(plain(limited.unpaid),[]);assert.equal(limited.stats.customers,0);
 const limitedLayout=await layoutCall();assert.deepEqual(plain(limitedLayout.stats),{openTickets:null,unpaidInvoices:null,pendingShortcutAllowed:false,pendingClientCount:null});assert.equal(limitedLayout.subscription,null);
@@ -451,7 +452,13 @@ for(const [permission,allowed] of [
     assert.ok(!statements.some(sql=>/SELECT\s+c\.id,c\.name,c\.phone/i.test(sql)),'Billing-only reader cannot query customer-level unpaid rows');
   }
   if(permission==='support.view')assert.equal(result.tickets.length,2,'Allowed support rows retain scope');
+  assert.equal(result.canReadNetworkTelemetry,false,permission+" alone does not grant status category access");
   if(permission.endsWith('.update'))assert.equal(statements.length,0,'Write-only permission does not grant read access');
+}
+for(const permission of ["network.mikrotik.view","network.olt.view","network.switch.view"]){
+ principal=actor(100,["dashboard.view",permission]);
+ assert.equal((await call()).canReadNetworkTelemetry,true,permission+" permits scoped telemetry");
+ try{cardLevels={["action."+permission]:0};assert.equal((await call()).canReadNetworkTelemetry,false,permission+" revoked in cascade");}finally{cardLevels={};}
 }
 for(const [permission,allowed] of [['support.view',['support']],['billing.view',['billing']]]){
   principal=actor(100,[permission]);const start=executedSql.length;await layoutCall();
