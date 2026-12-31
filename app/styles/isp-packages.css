@@ -12,6 +12,7 @@
 .isp-card>summary>:first-child{flex:1 1 180px}.isp-card small{display:block;font-weight:400;font-size:.8rem;opacity:.8}
 .isp-card[open]>summary{margin-bottom:10px;padding-bottom:10px;border-bottom:1px solid var(--surface-border)}
 .isp-card[open]>:not(summary){margin-bottom:10px}
+.isp-filter>button{justify-self:start;min-width:120px}
 .isp-off{justify-items:start}.isp code{display:block;margin-top:4px;font-size:.8rem;overflow-wrap:anywhere;white-space:pre-wrap}
 .isp-badge{padding:3px 10px;border-radius:999px;font-size:.8rem;font-weight:600;border:1px solid var(--surface-border)}
 .isp-badge.is-active{background:#067647;color:#fff}.isp-badge.is-free{background:#0088cc;color:#fff}.isp-badge.is-expired{background:#b42318;color:#fff}
