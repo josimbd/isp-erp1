@@ -748,6 +748,35 @@ export async function pageGrid(store: Store, page: string) {
     ? { columns, hidden: await pageColumns(store, page) }
     : null;
 }
+/** Every registered page grid, so the shell can switch pages without another read. */
+export async function pageGrids({ db, tenant }: Store) {
+  const [specs, columns] = await db.batch([
+    db.prepare(
+      "SELECT id,spec FROM studio_default WHERE kind='inspector_grid' ORDER BY id",
+    ),
+    db
+      .prepare(
+        "SELECT page_key,column_key FROM erp_page_table_columns WHERE tenant_id=? AND enabled=0",
+      )
+      .bind(tenant),
+  ]);
+  const hidden = columns.results as { page_key: string; column_key: string }[];
+  const grids: Record<
+    string,
+    import("../components/StudioTable").PageGrid
+  > = {};
+  for (const row of specs.results as { id: string; spec: string }[]) {
+    const registered: GridColumn[] = JSON.parse(row.spec).columns;
+    if (registered.length)
+      grids[row.id] = {
+        columns: registered,
+        hidden: hidden
+          .filter((entry) => entry.page_key === row.id)
+          .map((entry) => entry.column_key),
+      };
+  }
+  return grids;
+}
 type PageSpec = {
   entity: Entity | null;
   columns: PageColumn[];

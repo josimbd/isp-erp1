@@ -132,14 +132,31 @@ vm.runInContext(stripTypeScriptTypes(layoutLoader,{mode:'strip'})
 // Exercise the actual exported root revalidation rule, not a fixture copy.
 // Native sibling routes may reuse presentation data; explicit editor entry,
 // exit and tool changes require a fresh authorized location-specific payload.
-const revalidate=(current,next,defaultShouldRevalidate=false)=>context.shouldRevalidate({
+const revalidate=(current,next,defaultShouldRevalidate=false,extra={})=>context.shouldRevalidate({...extra,
   currentUrl:new URL(current,'https://erp.example.invalid'),
   nextUrl:new URL(next,'https://erp.example.invalid'),defaultShouldRevalidate
 });
 assert.equal(revalidate('/customers','/billing/list'),false);
 assert.equal(revalidate('/customers','/'),true,'Dashboard entry obtains fresh authorized pending badge');
 assert.equal(revalidate('/','/customers'),false,'Leaving Dashboard does not force an extra root read');
-assert.equal(revalidate('/customers','/billing/list',true),true);
+// React Router's single fetch passes defaultShouldRevalidate=true on every
+// ordinary navigation; that alone must not repeat the shell read.
+assert.equal(revalidate('/customers','/billing/list',true),false);
+assert.equal(revalidate('/customers?page=1','/customers?page=2',true),false,'Filters and paging reuse the shell');
+assert.equal(revalidate('/customers','/customers',true),true,'Explicit revalidate() after a settings change');
+assert.equal(revalidate('/customers/new','/customers',true,{formMethod:'POST'}),true,'Action redirect refreshes the shell');
+assert.equal(revalidate('/customers','/customers',false,{formMethod:'POST'}),false,'A rejected action keeps the router default');
+assert.equal(revalidate('/login','/customers',true),true,'Sign-in replaces the public shell');
+assert.equal(revalidate('/customers','/login',true),true,'Sign-out drops the staff shell');
+assert.equal(revalidate('/staff-permissions','/customers',true),true,'Leaving permissions refreshes menus');
+assert.equal(revalidate('/settings/customizer','/billing/list',true),true,'Leaving settings refreshes branding');
+assert.equal(revalidate('/settings-like','/billing/list',true),false);
+{
+  const RealDate=context.Date;
+  context.Date=class extends Date{static now(){return RealDate.now()+5*60_000+1000;}};
+  assert.equal(revalidate('/customers','/billing/list',true),true,'An old shell is read again on the next navigation');
+  context.Date=RealDate;
+}
 assert.equal(revalidate('/customers','/settings/nocode-studio'),true);
 assert.equal(revalidate('/settings/nocode-studio','/customers'),true);
 assert.equal(revalidate('/customers','/billing/list?surface=%2Fbilling%2Flist&studio=configure'),true);
@@ -343,6 +360,19 @@ sqlite.prepare('INSERT INTO settings(key,value) VALUES(?,?)').run(context.subscr
 assert.equal((await layoutCall()).subscription,null,'A local admin cannot see the platform subscription');
 principal=actor(2,['*'],'super_admin');
 const ownerLayout=await layoutCall();
+{
+  // Independent shell checks must overlap: count waves of simultaneous reads
+  // rather than time, so a return to one-by-one awaits fails deterministically.
+  let active=0,peak=0,waves=0,waiting=[];
+  beforeRead=()=>new Promise(done=>{
+    peak=Math.max(peak,++active);waiting.push(done);
+    if(waiting.length===1)setTimeout(()=>{waves++;const ready=waiting;waiting=[];active-=ready.length;for(const next of ready)next();},2);
+  });
+  const before=queries;await layoutCall('/customers');beforeRead=null;
+  const reads=queries-before;
+  assert.ok(reads>4&&peak>=4&&waves<=Math.ceil(reads*0.4),`Root loader reads must overlap: ${reads} reads, ${waves} waves, peak ${peak}`);
+  console.log(`PASS actual root loader overlap: ${reads} reads in ${waves} waves, peak ${peak}.`);
+}
 assert.equal(ownerLayout.platformOwner,true,'An active unscoped standalone owner is recognized by the real helper');
 assert.deepEqual(plain(ownerLayout.subscription),softwarePlan);
 principal=actor(3,['*'],'super_admin');
