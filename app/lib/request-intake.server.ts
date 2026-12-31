@@ -1,3 +1,4 @@
+import {belowBuyRate,priceLockMessage} from "./price-lock.server";
 import { getStaffSession, hasPermission, isSameOrigin, type AuthEnv, type StaffSession } from "./auth.server";
 import { readWebsiteRequests } from "./website-request-schema.server";
 import { validCalendarDate } from "./customer-grace";
@@ -207,6 +208,10 @@ export async function saveRequest({context,request}:ActionFunctionArgs){
  }
  for(const k of ["monthly_bill","connection_charge"])if(v(k)&&!(/^\d{1,8}(\.\d{1,2})?$/.test(v(k))))return fieldError(k,"Enter a valid amount.");
  if(v("monthly_bill")&&pkg&&Number(v("monthly_bill"))!==pkg.price&&!hasPermission(staff,"customers.update"))return fieldError("monthly_bill","Customer edit permission is required to change the package rate.");
+ if(v("monthly_bill")&&pkg){
+  const floor=await belowBuyRate(db,{packageId:pkg.id,amount:Number(v("monthly_bill"))});
+  if(floor!==null)return fieldError("monthly_bill",priceLockMessage(floor,false));
+ }
  if(v("billing_day")&&(!/^\d{1,2}$/.test(v("billing_day"))||Number(v("billing_day"))<1||Number(v("billing_day"))>31))return fieldError("billing_day","Choose a billing day from 1 to 31.");
  const extra:Record<string,Value>={};
  for(const [k,max] of Object.entries({gender:40,occupation:100,birth_date:10,father_name:150,mother_name:150,registration_number:100,alternate_phone:30,facebook:200,linkedin:200,district:100,upazila:100,road:150,house:100,permanent_address:500,reference_name:150,reference_phone:30})){

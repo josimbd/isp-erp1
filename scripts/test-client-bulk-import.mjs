@@ -30,6 +30,8 @@ function moduleUnderTest(name, dependencies = {}) {
 const common = moduleUnderTest("client-import");
 const server = moduleUnderTest("client-import.server", {
   "./client-import": common,
+  // The price lock has its own checks in test-branch-pop-suite.mjs.
+  "./price-lock.server": {importBelowBuyRate: async () => false, mayOverridePrice: async () => false},
   "./auth.server": {
     hasPermission: (s, key) =>
       s.permissions.includes("*") || s.permissions.includes(key),

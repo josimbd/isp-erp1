@@ -1,3 +1,4 @@
+import {withPopPrefix} from "./pop-username.server";
 import type {VatOverride} from "./billing-discount";
 import type {ClientAccountStatus} from "./client-lifecycle";
 import {releaseTenantSql} from "./customer-release-fields";
@@ -293,8 +294,9 @@ export async function createCustomer(db: D1Database, input: Record<string, unkno
   const isVip = input.is_vip === true || input.is_vip === "1" || input.is_vip === "on" ? 1 : 0;
   // Customer Code (legacy client_code) and PPPoE Username are separate identifiers.
   const clientCode = value("client_code", 60) || `JBD-${crypto.randomUUID().slice(0, 8).toUpperCase()}`;
-  const pppoeUsername = value("username", 100);
   const protocolType = (value("protocol_type", 40) || "").toLowerCase();
+  const pppoeUsername = protocolType === "pppoe" ? await withPopPrefix(db,value("username",100),packageId,binding?.mikrotik_router_id??null) : value("username",100);
+  if (pppoeUsername && pppoeUsername.length > 100) throw new CustomerFieldError("username","PPPoE Username is too long.");
   const pppoeSecret = value("pppoe_secret", 256);
   if (protocolType === "pppoe" && !pppoeUsername) throw new CustomerFieldError("username","PPPoE Username is required for PPPoE connections.");
   if (protocolType === "pppoe" && !pppoeSecret) throw new CustomerFieldError("pppoe_secret","PPPoE Secret is required for PPPoE connections.");

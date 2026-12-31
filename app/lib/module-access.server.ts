@@ -19,7 +19,7 @@ const routes:Record<string,RegExp>={
  hrm:/^(?:hrm|modules\/(?:hrm|hr-payroll|leave|events)|settings\/attendance-shifts)(?:[-/]|$)/,
  accounting:/^(?:finance|demo-finance)(?:[-/]|$)/,
  branches:/^(?:pop|branches)(?:[-/]|$)/,
- reseller:/^(?:reseller|finance\/reseller-wallets)(?:[-/]|$)/,
+ reseller:/^(?:reseller|finance\/reseller-wallets|pop\/(?:wallets|renewals|sms))(?:[-/]|$)/,
  customer_portal:/^(?:client|client-portal|portal|modules\/client-portal|internet-expired|pay\/expired)(?:[-/]|$)/,
  notifications:/^(?:(?:settings\/|modules\/)?sms|portal-notices|billing-notifications)(?:[-/]|$)/,
  mobile:/^(?:mobile|settings\/mobile-presentation)(?:[-/]|$)/,

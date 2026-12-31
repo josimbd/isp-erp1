@@ -332,7 +332,7 @@ assert.ok(dashboard.includes('["New Client",countLabel(directory?.registered)') 
   dashboard.includes('rows={monthlyAvailable?registrationMonths.map')&&dashboard.includes('empty={tr("Unavailable")}'),
   "Failed registration and history reads remain unavailable rather than fabricated zero");
 assert.ok(dashboard.includes('["Running Clients",countLabel(directory?.active)')&&dashboard.includes('["Inactive Clients",countLabel(directory?.inactive)')&&
-  dashboard.includes('["Left Clients",statusesAvailable?customerStatusCount("left"):"—"'),"Current lifecycle status cards preserve unavailable reads");
+  dashboard.includes('["Left Clients",countLabel(statusesAvailable?customerStatusCount("left"):null)'),"Current lifecycle status cards preserve unavailable reads");
 
 assert.ok(!dashboard.includes('aria-label={tr("Monthly client summary")}'), "Omit the duplicate monthly client report");
 assert.equal(Number([].find(x=>x.month==="2026-11")?.total||0),0,"A successful empty month remains a verified zero");

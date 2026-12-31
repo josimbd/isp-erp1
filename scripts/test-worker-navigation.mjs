@@ -48,7 +48,7 @@ const env = {
         if (sql.includes("FROM staff s LEFT JOIN hrm_staff_account_controls")) {
           return {id:1, role, name:"Test", email:"test@example.test", is_active:1, login_enabled:1, revoked_after_ms:0};
         }
-        if (sql.includes("erp_ui_publication") || sql.includes("FROM settings")) return null;
+        if (sql.includes("erp_ui_publication") || sql.includes("FROM settings") || sql.includes("FROM pop_view_sessions")) return null;
         throw Error("Unexpected query: " + sql);
       },
       async all() {
