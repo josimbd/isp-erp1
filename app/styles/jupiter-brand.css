@@ -27,17 +27,22 @@ dialog.page-help-dialog {padding:0; width:min(640px,calc(100% - 24px)); max-heig
 @media print{[data-page-help]{display:none!important}}
 :root {
   /* Verified SVG artwork: public/jupiter-logo.svg (lettering / wireless / connector).
-     Derived colors below use these exact sRGB anchors; the darker blue is a
-     72% mix with black for white-label text contrast, not a new brand hue. */
+     The logo and the Left/Free legend tones keep these exact sRGB anchors. */
   --jos-logo-plum: #8c258e;
   --jos-logo-cyan: #0098d2;
-  --jos-plum: var(--jos-logo-plum);
-  --jos-cyan: var(--jos-logo-cyan);
+  /* Owner-approved interface pair. White labels sit on the deeper cyan for AA contrast. */
+  --jos-royal-plum: #5b1b6b;
+  --jos-vibrant-cyan: #0088cc;
+  --jos-cyan-deep: #0074ae;
+  --jos-brand-gradient: linear-gradient(110deg,var(--jos-royal-plum),var(--jos-cyan-deep));
+  --jos-plum: var(--jos-royal-plum);
+  --jos-cyan: var(--jos-vibrant-cyan);
   --jos-connector: #0499d4;
   --jos-brand-action: #006d97;
   --jos-brand-blue-light: #66c1e4;
   --jos-brand-plum-light: #cc9fcd;
-  --jos-brand-chrome: #eff4fa;
+  --jos-brand-chrome: #fff;
+  --jos-brand-canvas: #f4f7fb;
   --jos-brand-chrome-dark: #121827;
   --jos-brand-stroke: #d9e3f1;
   --jos-brand-stroke-dark: #29364f;
@@ -82,7 +87,7 @@ dialog.page-help-dialog {padding:0; width:min(640px,calc(100% - 24px)); max-heig
 /* One logo palette for navigation, account controls and the staff profile.
    Published themes and saved per-item appearance rules keep their priority. */
 .j-shell[data-theme]:not([data-customized]) {
-  --jos-chrome-header: linear-gradient(110deg,#67256f,#114e72);
+  --jos-chrome-header: var(--jos-brand-gradient);
   --jos-chrome-header-text: #fff;
   --jos-chrome-surface: #fff;
   --jos-chrome-soft: #f2f6fc;
@@ -91,10 +96,10 @@ dialog.page-help-dialog {padding:0; width:min(640px,calc(100% - 24px)); max-heig
   --jos-chrome-line: #d7ddeb;
   --jos-chrome-hover: #e5f2fb;
   --jos-chrome-hover-text: #164566;
-  --jos-chrome-selected: linear-gradient(105deg,#8c258e,#006b96);
+  --jos-chrome-selected: var(--jos-brand-gradient);
   --jos-chrome-selected-text: #fff;
-  --jos-chrome-accent: #8c258e;
-  --jos-chrome-focus: #0098d2;
+  --jos-chrome-accent: var(--jos-royal-plum);
+  --jos-chrome-focus: var(--jos-vibrant-cyan);
 }
 .j-shell[data-theme="dark"]:not([data-customized]) {
   --jos-chrome-surface: #1a2233;
@@ -109,7 +114,7 @@ dialog.page-help-dialog {padding:0; width:min(640px,calc(100% - 24px)); max-heig
   --jos-chrome-focus: #67d9ff;
 }
 .j-shell[data-theme]:not([data-customized]) > .j-sidebar {
-  --jos-nav: linear-gradient(180deg,#f9f5fc,#eef8fd);
+  --jos-nav: #fff;
   --jos-nav-text: var(--jos-chrome-ink);
   --jos-muted: var(--jos-chrome-muted);
   --jos-line: var(--jos-chrome-line);
@@ -699,7 +704,7 @@ dialog.page-help-dialog {padding:0; width:min(640px,calc(100% - 24px)); max-heig
  .j-shell[data-jupiter-brand="default"][data-theme] :is(.j-content,.jbd-dashboard) {background-color:var(--bg-app)!important}
  /* Staff chrome shares the saved Appearance Studio primary, including a light sidebar preference. */
  .j-shell[data-jupiter-brand] {
-   --staff-rail-color:color-mix(in srgb,var(--color-primary) 5%,var(--bg-surface,#fff));
+   --staff-rail-color:var(--bg-surface,#fff);
    --staff-rail-ink:var(--color-text-main,#1e293b);
  }
  .j-shell[data-jupiter-brand="tenant"][data-customized="yes"] {

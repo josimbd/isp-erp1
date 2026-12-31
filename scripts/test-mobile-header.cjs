@@ -83,6 +83,8 @@ async function run(){
       const target=await activeBrowser.newPage({isMobile:mobile,hasTouch:mobile,deviceScaleFactor:mobile?2:1,serviceWorkers:"block"});
       target.on("pageerror",err=>errors.push(err.message));
       target.setDefaultTimeout(5000);
+      // Cards outside the four dashboard layers live under "More reports".
+      await target.addInitScript(()=>{try{localStorage.setItem("jupiter-dashboard-more","1")}catch{}});
       await target.route("**/*",route=>{
         const u=new URL(route.request().url());
         if(u.origin!==origin||!["/","/app.js"].includes(u.pathname))return route.abort();
@@ -217,16 +219,12 @@ async function run(){
         assert.ok(await history.evaluate((el)=>{
           const r=el.getBoundingClientRect(),button=el.closest(".jbd-compact-title").querySelector("[data-punch=check_in]").getBoundingClientRect(),label=el.querySelector(".jbd-attendance-history-label");
           const css=getComputedStyle(el);
-          const visibleLabel=getComputedStyle(label).display==="grid"&&label.querySelector("strong").innerText.length>0&&label.querySelector("small").innerText.length>0&&label.scrollWidth<=label.clientWidth+1;
-          // The approved compact dashboard keeps the My Attendance/My History
-          // label visible on phones, with the four punches wrapped underneath.
-          // A constrained toolbar wraps the punch group under the history
-          // link; a wide toolbar aligns their first row. Both keep the same
-          // touch minima and the native rounded theme surface.
-          const wrapped=button.top>=r.bottom-1&&Math.abs(button.left-r.left)<=2;
-          const inline=button.left>=r.right-1&&Math.abs(button.top-r.top)<=2&&Math.abs(r.height-button.height)<=2;
+          const visibleLabel=label.querySelector("strong").innerText.length>0&&label.scrollWidth<=label.clientWidth+1;
+          // Owner-approved attendance card: title and My Attendance link on the
+          // first row, all punches below it, with the same touch minimum.
+          const wrapped=button.top>=r.bottom-1;
           return el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))&&r.height>=38&&r.width>=44&&css.borderRadius==="7px"&&visibleLabel&&
-            (innerWidth<=540?wrapped:(r.width>=124&&(wrapped||inline)));
+            wrapped;
         }),"History tile is accessible and fits alongside punches");
 
         assert.deepEqual(await page.locator(punchSelector).evaluateAll(items=>items.map(el=>[el.dataset.punch,el.dataset.state])),[["check_in","done"],["check_out","ready"],["break_start","ready"],["break_end","locked"]]);
@@ -263,7 +261,7 @@ async function run(){
         await load(1440,"dashboard&theme="+theme+"&color_preview=1");
         const cards=page.locator(".jbd-dashboard [data-dash-card]");
         await cards.first().waitFor();
-        const expected={due:"#d08c1b",clients:"#25935a",weak:theme==="dark"?"#cc9fcd":"#8c258e",history:"#8c258e",latency:"#0098d2",status:"#25935a",expiry:"#d08c1b",tickets:"#cd507a",expenses:"#8c258e",sms:"#138c91",zones:"#0098d2"};
+        const expected={due:"#d08c1b",clients:"#25935a",weak:theme==="dark"?"#cc9fcd":"#5b1b6b",history:"#5b1b6b",latency:"#0088cc",status:"#25935a",expiry:"#d08c1b",tickets:"#cd507a",expenses:"#5b1b6b",sms:"#138c91",zones:"#0088cc"};
         const colors=await cards.evaluateAll((items,expected)=>Object.fromEntries(items.filter(el=>Object.hasOwn(expected,el.dataset.dashCard)).map(el=>{
           const s=getComputedStyle(el);
           const probe=document.createElement("span");el.append(probe);
@@ -274,6 +272,8 @@ async function run(){
         })),expected);
         assert.deepEqual(Object.keys(colors).sort(),Object.keys(expected).sort(),"All semantic card identities");
         const calmPanels=new Set(["history","latency","zones"]);
+        // The slim action bar shows its two counts without tinted tiles.
+        const slim=new Set(["status","expiry"]);
         for(const [id,color] of Object.entries(expected)){
           const v=colors[id];
           assert.equal(v.accent,color,id+" semantic accent");
@@ -284,16 +284,18 @@ async function run(){
             assert.equal(v.image,"none",id+" calm chart surface");
             assert.equal(v.background,v.paper,id+" own theme paper");
             assert.equal(v.border,v.line,id+" own theme border");
+          }else if(slim.has(id)){
+            assert.equal(v.image,"none",id+" slim action bar entry");
           }else{
             assert.ok(v.image.startsWith("linear-gradient"),id+" gradient");
             assert.ok(v.border!=="rgba(0, 0, 0, 0)",id+" accent");
           }
         }
-        assert.ok(new Set(Object.entries(colors).filter(([id])=>!calmPanels.has(id)).map(([,v])=>v.border)).size>=5,"Distinct semantic KPI accents");
+        assert.ok(new Set(Object.entries(colors).filter(([id])=>!calmPanels.has(id)&&!slim.has(id)).map(([,v])=>v.border)).size>=5,"Distinct semantic KPI accents");
         // Read the canonical vector, not a screenshot approximation or old preset.
         const logo=fs.readFileSync(path.join(__dirname,"../public/jupiter-logo.svg"),"utf8").toLowerCase();
         const anchors=await page.locator(".j-shell").evaluate(el=>{
-          const st=getComputedStyle(el);return ["--jos-cyan","--jos-plum","--jos-connector"].map(k=>st.getPropertyValue(k).trim().toLowerCase());
+          const st=getComputedStyle(el);return ["--jos-logo-cyan","--jos-logo-plum","--jos-connector"].map(k=>st.getPropertyValue(k).trim().toLowerCase());
         });
         assert.deepEqual(anchors,["#0098d2","#8c258e","#0499d4"]);
         for(const anchor of anchors)assert.ok(logo.includes(anchor),"Brand anchor originates in artwork: "+anchor);
@@ -367,7 +369,7 @@ async function run(){
           const css=getComputedStyle(el);
           return {color:css.backgroundColor,image:css.backgroundImage,side:getComputedStyle(document.querySelector("#staff-sidebar")).backgroundColor};
         });
-        assert.equal(surface.side,theme==="light"?"rgb(239, 244, 250)":"rgb(18, 24, 39)");
+        assert.equal(surface.side,theme==="light"?"rgb(255, 255, 255)":"rgb(18, 24, 39)");
         assert.equal(surface.image,"none");
         assert.equal(surface.color,surface.side);
         assert.equal(await page.locator('[data-dash-card="pending-clients"]').count(),1);

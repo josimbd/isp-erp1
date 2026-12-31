@@ -2,7 +2,7 @@
    retain their own styles; every field keeps the existing visibility contract. */
 .customer-workspace {
   --client-blue: var(--jos-action, #0088cc);
-  --client-purple: var(--erp-accent, var(--jos-accent, #7a2382));
+  --client-purple: var(--erp-accent, var(--jos-accent, #5b1b6b));
   --client-paper: var(--jos-paper, #fff);
   --client-ink: var(--jos-ink, #142440);
   --client-muted: var(--jos-muted, #68778e);
@@ -77,3 +77,18 @@
   .customer-workspace .client-workspace-context { font-size:10px; }
 }
 @media(prefers-reduced-motion:reduce) { .customer-workspace .client-secret-spinner { animation:none; } }
+
+/* Raised per-client shortcuts: icons beside the row menu, full buttons on phones. */
+.client-quick {display:flex;width:fit-content;margin-inline:auto;gap:5px}
+.client-quick:not(:empty) {margin-bottom:8px}
+.j-shell .j-content .client-quick .btn-3d {position:relative;width:26px;min-width:0;min-height:24px;padding:4px;border-radius:7px}
+.client-quick .btn-3d span {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+@media(max-width:767px){
+ @layer subscriber-lists {
+  .j-shell.appearance-shell[data-jupiter-brand] .j-content #customer-list-table.client-roster-table>tbody>tr[data-client-id][data-ref-expanded]:not(:has(>[data-roster-order=custom])):has(.client-quick:not(:empty)) {padding-bottom:48px!important}
+ }
+ .client-quick {position:absolute;inset:auto 8px 9px;width:auto;margin:0!important}
+ .j-shell .j-content .client-quick .btn-3d {flex:1 1 0;width:auto;min-height:30px;padding:5px 10px;font-size:12px}
+ .client-quick .btn-3d span {position:static;width:auto;height:auto;clip-path:none}
+}
+@media print {.client-quick {display:none}}

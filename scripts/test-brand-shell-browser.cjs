@@ -6,8 +6,10 @@ const fs=require("node:fs"),os=require("node:os"),path=require("node:path"),http
 // Expected colours are calculated from the approved base palette and weights, not read from the shell CSS.
 function expectedChrome(theme){
  return theme==="dark"?{paper:"rgb(18, 24, 39)",ink:"rgb(248, 250, 252)"}:
-  {paper:"rgb(239, 244, 250)",ink:"rgb(15, 23, 42)"};
+  {paper:"rgb(255, 255, 255)",ink:"rgb(15, 23, 42)"};
 }
+// The four dashboard layers stay visible; every other authorized card is inside "More reports".
+const openMoreReports=page=>page.addInitScript(()=>{try{localStorage.setItem("jupiter-dashboard-more","1")}catch{}});
 async function checkShellShade(page,theme,label){
  const {paper,ink}=expectedChrome(theme);
  const surfaces=await page.locator(".j-shell[data-jupiter-brand]").evaluate(shell=>{
@@ -263,7 +265,7 @@ const dashboardNoFullSyncOnly=process.argv.includes("--dashboard-no-full-sync-on
 // Semantic colors must survive a non-color saved tenant revision. Check the
 // actual rendered Dashboard, not a CSS-only mock or position-based palette.
 async function checkDashboardPalette(browser,origin){
- const page=await browser.newPage();const errors=[],external=[];
+ const page=await browser.newPage();await openMoreReports(page);const errors=[],external=[];
  const evidence=process.env.DASHBOARD_PALETTE_EVIDENCE_DIR;
  if(evidence)fs.mkdirSync(evidence,{recursive:true});
  page.on("pageerror",error=>errors.push(error.message));
@@ -310,8 +312,8 @@ async function checkDashboardPalette(browser,origin){
  };
  const assertPalette=(result,label,custom=false)=>{
   const {semantic,cards,live,customer,billing}=result;
-  assert.deepEqual(result.cyan,custom?[174,108,24]:[0,152,210],label+" selected primary/accent channel");
-  assert.deepEqual(result.plum,custom?[158,53,113]:[140,37,142],label+" selected secondary/plum channel");
+  assert.deepEqual(result.cyan,custom?[174,108,24]:[0,136,204],label+" selected primary/accent channel");
+  assert.deepEqual(result.plum,custom?[158,53,113]:[91,27,107],label+" selected secondary/plum channel");
   if(custom)assert.equal(result.shellPrimary.toLowerCase(),"#276749","Other staff surfaces retain the actual published primary");
   assert.deepEqual(customer.legend.map(v=>v.tone),["attention","positive","negative","neutral","left","free","unknown"],label+" lifecycle identities");
   assert.deepEqual(billing.legend.map(v=>v.tone),["positive","negative","discount"],label+" receipt identities");
@@ -338,12 +340,12 @@ async function checkDashboardPalette(browser,origin){
  try{
   for(const width of [360,390,1440])for(const theme of ["light","dark"])for(const language of ["en","bn"]){
    const label=`${width}-${theme}-${language}`;await page.setViewportSize({width,height:900});
-   await page.goto(base+`&theme=${theme}&language=${language}&published=surface`);await page.locator(".jbd-snapshot-ring").first().waitFor();
+   await page.goto(base+`&theme=${theme}&language=${language}&published=surface`);await page.locator('[data-dash-card="active-performance"] .jbd-snapshot-ring').waitFor();
    const result=await readPalette();assertPalette(result,label);result.paintedProgress=await checkPaintedProgress(result,label);captures.push({label,result});
-   if(evidence){for(const [part,selector] of [["status",".jbd-snapshot-grid"],["cards",".jbd-client-primary"],["live",".jbd-live-status-strip"]])await page.locator(selector).screenshot({path:path.join(evidence,label+"-"+part+".png")});}
+   if(evidence){for(const [part,selector] of [["status",".jbd-snapshot-grid"],["cards",".jd-finance"],["live",".jbd-live-status-strip"]])await page.locator(selector).screenshot({path:path.join(evidence,label+"-"+part+".png")});}
    console.log("PASS Dashboard logo/semantic palette, contrast and fit",label);
   }
-  await page.goto(base+"&theme=light&language=en&published=palette");await page.locator(".jbd-snapshot-ring").first().waitFor();const custom=await readPalette();assertPalette(custom,"explicit published tenant palette",true);custom.paintedProgress=await checkPaintedProgress(custom,"explicit published tenant palette");captures.push({label:"custom",result:custom});
+  await page.goto(base+"&theme=light&language=en&published=palette");await page.locator('[data-dash-card="active-performance"] .jbd-snapshot-ring').waitFor();const custom=await readPalette();assertPalette(custom,"explicit published tenant palette",true);custom.paintedProgress=await checkPaintedProgress(custom,"explicit published tenant palette");captures.push({label:"custom",result:custom});
   await page.evaluate(()=>localStorage.setItem("jupiter-dashboard-layout:1",JSON.stringify({"finance:Collected Bill":{color:"rose"},"finance:Discount":{visible:false}})));
   await page.reload();await page.locator('[data-dash-card="finance:Collected Bill"][data-card-color="rose"]').waitFor();
   assert.equal(await page.locator('[data-dash-card="finance:Discount"]').count(),0,"Saved OFF metric omitted entirely");
@@ -383,7 +385,7 @@ async function checkDashboardPalette(browser,origin){
 
 
 async function checkDashboardOverviewDedupe(browser,origin){
- const page=await browser.newPage(),errors=[];
+ const page=await browser.newPage(),errors=[];await openMoreReports(page);
  page.on("pageerror",e=>errors.push(e.message));
  await page.route("**/*",r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());
  const central=page.locator(".central-overview"),tiles=central.locator(".ref-client-grid>.ref-metric"),live=page.locator(".jbd-live-status-strip");
@@ -422,7 +424,7 @@ const brandRun=(async()=>{
   await buildPreview(dir,{brandPages:true});await new Promise(ok=>server.listen(0,"127.0.0.1",ok));
   const origin="http://127.0.0.1:"+server.address().port;
   browser=await chromium.launch({headless:true,executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH||process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE||process.env.BROWSER_BIN||undefined,args:["--no-sandbox","--disable-dev-shm-usage"]});
-  const page=await browser.newPage();page.on("pageerror",err=>console.error("Preview error",page.url(),err.message));await page.route("**/*",req=>new URL(req.request().url()).origin===origin?req.continue():req.abort());
+  const page=await browser.newPage();await openMoreReports(page);page.on("pageerror",err=>console.error("Preview error",page.url(),err.message));await page.route("**/*",req=>new URL(req.request().url()).origin===origin?req.continue():req.abort());
   if(overviewDupeOnly){await checkDashboardOverviewDedupe(browser,origin);return;}
   if(paletteOnly){await checkDashboardPalette(browser,origin);return;}
   if(!mobileSyncOnly&&!stickyHeaderOnly&&!editorGearOnly&&!dashboardNoFullSyncOnly){await checkDashboardPalette(browser,origin);await checkDashboardOverviewDedupe(browser,origin);}
@@ -506,24 +508,26 @@ const brandRun=(async()=>{
    assert.equal(await pending.locator("b").innerText(),language==="bn"?"৪":"4");
    for(const width of [320,360,390,412,768,980,1101,1280,1440,1536]){
     await page.setViewportSize({width,height:860});
-    // The approved default layout promotes finite finance metrics to the
-    // 12-card primary grid. This synthetic fresh fixture has exactly three:
-    // due, service and product sales. Preserve all 40 original identities,
-    // values and destinations across the three differently sized grids.
+    // Owner-approved layers: finance heroes, billing & sales, client health,
+    // then the remaining client and account metrics under "More reports".
+    // Preserve all 40 original identities, values and destinations.
     const expectedGroups=[
-      ["finance:Total Due","finance:Service Sales Invoice","finance:Product Sales Invoice",
-       "extra:Inactive Clients","extra:Deactivated Clients","extra:Left Clients","extra:Billing Clients","extra:Paid Clients",
-       "extra:Total Client","extra:Running Clients","extra:New Client","extra:Waiver Clients"],
-      ["extra:Renewed Clients","extra:Partially Paid","extra:Unpaid Clients","extra:Online Clients","extra:Blocked Clients",
-       "extra:Bill Date Expire","extra:Unpaid Extension","extra:Total POP","extra:Total POP Clients","extra:Enabled POP Clients","extra:Disabled POP Clients"],
-      ["finance:Monthly Bill","finance:Collected Bill","finance:Discount","finance:Income","finance:Expense","finance:Credited Amount",
-       "finance:POP Fund","finance:POP Bill","finance:Receivable Amount","finance:Bandwidth Provider Bill","finance:Bandwidth Provider Due",
-       "finance:Bandwidth POP Bill","finance:Paid Salary","finance:SMS Balance","finance:Purchase Payable Due","finance:Purchase Paid Amount","finance:Cash On Hand"]
+      ["finance:Collected Bill","finance:Total Due"],
+      ["finance:Monthly Bill","finance:Discount","finance:Service Sales Invoice","finance:Product Sales Invoice"],
+      ["extra:Total Client","extra:Running Clients","extra:New Client","extra:Bill Date Expire","extra:Inactive Clients","extra:Waiver Clients"],
+      ["extra:Renewed Clients","extra:Deactivated Clients","extra:Left Clients","extra:Billing Clients","extra:Paid Clients","extra:Partially Paid",
+       "extra:Unpaid Clients","extra:Online Clients","extra:Blocked Clients","extra:Unpaid Extension","extra:Total POP","extra:Total POP Clients",
+       "extra:Enabled POP Clients","extra:Disabled POP Clients"],
+      ["finance:Income","finance:Expense","finance:Credited Amount","finance:POP Fund","finance:POP Bill","finance:Receivable Amount",
+       "finance:Bandwidth Provider Bill","finance:Bandwidth Provider Due","finance:Bandwidth POP Bill","finance:Paid Salary","finance:SMS Balance",
+       "finance:Purchase Payable Due","finance:Purchase Paid Amount","finance:Cash On Hand"]
     ];
     const expectedValues=[
-      ["৳1000","৳180","৳300","1","0","0","6","4","6","5","2","0"],
-      ["Unavailable","1","1","4","0","Unavailable","—","1","5","3","2"],
-      ["Unavailable","Unavailable","Unavailable",...Array(14).fill("—")]
+      ["Unavailable","৳1000"],
+      ["Unavailable","Unavailable","৳180","৳300"],
+      ["6","5","2","Unavailable","1","0"],
+      ["Unavailable","0","0","6","4","1","1","4","0","—","1","5","3","2"],
+      Array(14).fill("—")
     ];
     const groups=await page.locator(".jbd-summary-grid:not(.jbd-problem-grid)").evaluateAll(grids=>grids.map(grid=>{
       const bounds=grid.getBoundingClientRect();
@@ -537,17 +541,17 @@ const brandRun=(async()=>{
           foreground:getComputedStyle(card).color};
       });
       return {cards,left:bounds.left,right:bounds.right,top:bounds.top,bottom:bounds.bottom,
-        primary:grid.classList.contains("jbd-client-primary"),secondary:grid.classList.contains("jbd-client-secondary"),
-        finance:grid.classList.contains("jbd-finance-grid")};
+        layer:grid.closest(".jd-more")?"more":grid.closest(".jd-finance")?"finance":grid.closest(".jd-health")?"health":"none",
+        columns:getComputedStyle(grid).gridTemplateColumns.split(" ").length};
     }));
     const context=theme+" "+language+" "+width;
-    assert.deepEqual(groups.map(g=>[g.primary,g.secondary,g.finance]),[[true,false,false],[false,true,false],[false,false,true]],"Approved grid placement "+context);
+    assert.deepEqual(groups.map(g=>g.layer),["finance","finance","health","more","more"],"Approved grid placement "+context);
     assert.deepEqual(groups.map(g=>g.cards.map(c=>c.id)),expectedGroups,"Every authorized metric remains in its exact approved group/order "+context);
     const normalize=value=>String(value??"").replace(/[০-৯]/g,d=>String("০১২৩৪৫৬৭৮৯".indexOf(d))).replace(/পাওয়া যাচ্ছে না/g,"Unavailable").replace(/[\s,]/g,"");
     assert.deepEqual(groups.map(g=>g.cards.map(c=>normalize(c.value))),expectedValues,"Recorded fixture values stay attached to their original metrics "+context);
-    const columns=width<=900?2:4;
     for(const group of groups){
-      const {cards}=group,first=cards[0];
+      const {cards,columns}=group,first=cards[0];
+      if(group.layer==="more")assert.equal(columns,width<=900?2:4,"Responsive column count "+context);
       assert.equal(new Set(cards.map(card=>card.y)).size,Math.ceil(cards.length/columns),"Responsive row count "+context);
       for(const [index,card] of cards.entries()){
         assert.ok(card.width>0&&card.height>0&&Math.abs(card.width-first.width)<=1,card.id+" equal local grid width "+context);
@@ -567,14 +571,16 @@ const brandRun=(async()=>{
         assert.equal(card.ink,card.foreground,card.id+" consistent text");
         const rgb=card.ink.match(/\d+/g).slice(0,3).map(Number);
         const brightness=rgb[0]*0.2126+rgb[1]*0.7152+rgb[2]*0.0722;
-        assert.ok(theme==="dark"?brightness>165:brightness<115,card.id+" contrast on "+theme+" tinted surface: "+card.ink);
+        // The two finance heroes use white on a deep gradient; the palette check measures every stop.
+        const deep=["finance:Collected Bill","finance:Total Due"].includes(card.id);
+        assert.ok(deep||theme==="dark"?brightness>165:brightness<115,card.id+" contrast on "+theme+" tinted surface: "+card.ink);
       }
     }
     for(const id of ["due","month","clients","sms"])assert.equal(await page.locator('[data-dash-card="'+id+'"]').count(),0,"Duplicate "+id);
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),"Dashboard has no horizontal overflow "+context);
     if(process.env.ERP_BROWSER_EVIDENCE_DIR&&language==="en"&&[390,1440].includes(width)){
-      for(const [name,selector] of [["jbd-client-summary",".jbd-client-primary"],["jbd-client-secondary",".jbd-client-secondary"],["jbd-finance-grid",".jbd-finance-grid"]]){
-        await page.locator(selector+".jbd-summary-grid").screenshot({
+      for(const [name,selector] of [["jbd-client-summary",".jbd-client-summary.jbd-summary-grid"],["jd-finance",".jd-finance"],["jd-health",".jd-health"],["jbd-finance-grid",".jbd-finance-grid.jbd-summary-grid"]]){
+        await page.locator(selector).screenshot({
           path:path.join(process.env.ERP_BROWSER_EVIDENCE_DIR,name+"-"+theme+"-"+width+".png"),animations:"disabled"
         });
       }
@@ -699,7 +705,7 @@ const brandRun=(async()=>{
    await header("ledger-name").waitFor();
    if(view==="billing"){const note=await page.locator(".bl-period-note").boundingBox(),pills=await page.getByRole("navigation",{name:"Billing quick filters"}).boundingBox(),form=await page.locator(".bl-main-filters").boundingBox();assert.ok(note.y+note.height<=pills.y+1&&pills.y+pills.height<=form.y+1,"Month, quick filters and search occupy separate rows at 1645px");
    const quick=page.getByRole("navigation",{name:"Billing quick filters"});for(const name of ["Paid","Due","Partial","All"]){const link=quick.getByRole("link",{name:new RegExp("^"+name,"i")});const count=Number((await link.locator("b").innerText()).replace(/,/g,""));await link.click();await page.waitForFunction(n=>document.querySelectorAll("#billing-list-table tbody tr[data-client-id]").length===n,count);assert.equal(await link.getAttribute("aria-current"),"page");}}
-   for(const w of [1248,1664,1920]){await page.setViewportSize({width:w,height:895});await page.waitForFunction(()=>document.querySelector("table[data-personal-grid=true]")?.offsetWidth>1000);const position=await table.evaluate(el=>{const visible=[...el.querySelectorAll("thead th .staff-sort")].filter(b=>b.getBoundingClientRect().width);const rail=document.querySelector(".j-sidebar"),bar=document.querySelector(".j-topbar"),brand=bar.querySelector(".j-brand"),style=getComputedStyle(rail),top=getComputedStyle(bar),wrap=el.closest(".client-roster-wrap")||el.parentElement;const offsets=visible.map(b=>{const a=b.closest("th").getBoundingClientRect(),r=b.getBoundingClientRect();return [a.right-r.right,Math.abs((a.y+a.height/2)-(r.y+r.height/2)),b.textContent]});return {offsets,rail:style.borderInlineEndColor,bar:top.backgroundColor,border:top.borderBottomColor,logoLine:getComputedStyle(brand).borderRightColor,logoWidth:parseFloat(getComputedStyle(brand).borderRightWidth),join:Math.abs(brand.getBoundingClientRect().bottom-bar.getBoundingClientRect().bottom),sw:parseFloat(style.borderInlineEndWidth),tw:parseFloat(top.borderBottomWidth),overflow:document.documentElement.scrollWidth-innerWidth,wide:el.offsetWidth,viewport:wrap.clientWidth}});assert.ok(position.offsets.length>=10&&position.offsets.every(([right,mid,glyph])=>right>=4&&right<=8&&mid<2&&glyph==="↕"),view+" stable sort placement "+JSON.stringify(position));assert.ok(position.rail===position.logoLine&&position.logoLine===position.border&&position.bar!=="rgb(255, 255, 255)"&&position.sw===1&&position.tw===1&&position.logoWidth===1&&position.join<=1&&position.overflow<=1&&position.wide>=position.viewport,view+" connected rail and inner table scroll "+JSON.stringify(position));}
+   for(const w of [1248,1664,1920]){await page.setViewportSize({width:w,height:895});await page.waitForFunction(()=>document.querySelector("table[data-personal-grid=true]")?.offsetWidth>1000);const position=await table.evaluate(el=>{const visible=[...el.querySelectorAll("thead th .staff-sort")].filter(b=>b.getBoundingClientRect().width);const rail=document.querySelector(".j-sidebar"),bar=document.querySelector(".j-topbar"),brand=bar.querySelector(".j-brand"),style=getComputedStyle(rail),top=getComputedStyle(bar),wrap=el.closest(".client-roster-wrap")||el.parentElement;const offsets=visible.map(b=>{const a=b.closest("th").getBoundingClientRect(),r=b.getBoundingClientRect();return [a.right-r.right,Math.abs((a.y+a.height/2)-(r.y+r.height/2)),b.textContent]});return {offsets,rail:style.borderInlineEndColor,bar:top.backgroundColor,border:top.borderBottomColor,logoLine:getComputedStyle(brand).borderRightColor,logoWidth:parseFloat(getComputedStyle(brand).borderRightWidth),join:Math.abs(brand.getBoundingClientRect().bottom-bar.getBoundingClientRect().bottom),sw:parseFloat(style.borderInlineEndWidth),tw:parseFloat(top.borderBottomWidth),overflow:document.documentElement.scrollWidth-innerWidth,wide:el.offsetWidth,viewport:wrap.clientWidth}});assert.ok(position.offsets.length>=10&&position.offsets.every(([right,mid,glyph])=>right>=4&&right<=8&&mid<2&&glyph==="↕"),view+" stable sort placement "+JSON.stringify(position));assert.ok(position.rail===position.logoLine&&position.logoLine===position.border&&position.bar==="rgb(255, 255, 255)"&&position.sw===1&&position.tw===1&&position.logoWidth===1&&position.join<=1&&position.overflow<=1&&position.wide>=position.viewport,view+" connected rail and inner table scroll "+JSON.stringify(position));}
    await page.setViewportSize({width:view==="billing"?1645:1600,height:view==="billing"?1193:760});
    const expected=["select","ledger-code","ledger-username","ledger-name","ledger-phone","ledger-zone","ledger-clientType","ledger-connectionType","ledger-package","ledger-speed","ledger-expire","ledger-monthly","ledger-received","ledger-vat","ledger-due","ledger-advance","ledger-paymentDate","ledger-server","control","status","actions"];
    // Check the compact Monitoring profile before exercising the full ledger.
@@ -848,7 +854,7 @@ const brandRun=(async()=>{
     // Approved staff chrome and active menu follow the saved primary tint.
     const active=page.locator('.j-sidebar a[aria-current="page"]').first();
     async function checkActive(primary){
-     const expected=primary==="#006d97"?"rgb(140, 37, 142)":"rgb(170, 51, 0)";
+     const expected=primary==="#006d97"?"rgb(91, 27, 107)":"rgb(170, 51, 0)";
      const seen=await active.evaluate(async el=>{
       const css=getComputedStyle(el);
       await Promise.allSettled(el.getAnimations().filter(a=>a instanceof CSSTransition).map(a=>a.finished));

@@ -1,6 +1,8 @@
 import {useEffect,useId,useState} from "react";
 import {useUiLanguage} from "../lib/use-ui-language";
 import {allowedPunches,punchButtonStatus,verifiedPunchTime,bdWorkDate,type HrmPunchName} from "../lib/hrm-punch-state";
+import {punchForm} from "../lib/attendance-capture";
+import {AttendanceWorkday} from "./AttendanceWorkday";
 import StaffSelfSummary from "./StaffSelfSummary";
 type Attendance={id:number;date:string;check_in:string|null;check_out:string|null;status:string;gross_hours:number;break_minutes:number;work_hours:number;overtime_hours:number};
 type Punch={id:number;occurred_at:string;punch_type:string;source:string;processing_status:string};
@@ -57,57 +59,13 @@ export default function MyMobileAttendance({compact=false,onRecorded}:{compact?:
   document.addEventListener("visibilitychange",whenVisible);
   return()=>{window.clearInterval(timer);window.removeEventListener("focus",checkDay);document.removeEventListener("visibilitychange",whenVisible);};
  },[workDate]);
- // A real user click initiates a fresh camera permission request and one frame capture.
- // No background camera, stored browser selfie or separate Open Camera / Capture buttons.
- async function captureFreshSelfie():Promise<{blob:Blob;capturedAt:number}>{
-  if(!navigator.mediaDevices?.getUserMedia)throw Error(t("Front camera is unavailable on this device."));
-  let stream:MediaStream|null=null;
-  const video=document.createElement("video");
-  video.muted=true;video.playsInline=true;video.autoplay=true;
-  try{
-   stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:"user",width:{ideal:720},height:{ideal:720}},audio:false});
-   video.srcObject=stream;
-   await video.play();
-   for(let n=0;n<20&&(!video.videoWidth||!video.videoHeight);n++){
-    await new Promise<void>(resolve=>setTimeout(resolve,100));
-   }
-   if(!video.videoWidth||!video.videoHeight)throw Error(t("Front camera is not ready; please try again."));
-   await new Promise<void>(resolve=>setTimeout(resolve,250));
-   const canvas=document.createElement("canvas"),scale=Math.min(1,640/video.videoWidth);
-   canvas.width=Math.max(1,Math.floor(video.videoWidth*scale));
-   canvas.height=Math.max(1,Math.floor(video.videoHeight*scale));
-   const context=canvas.getContext("2d");
-   if(!context)throw Error(t("Camera capture is unavailable."));
-   context.drawImage(video,0,0,canvas.width,canvas.height);
-   const blob=await new Promise<Blob>((resolve,reject)=>canvas.toBlob(value=>value?resolve(value):reject(Error(t("Could not take a selfie."))),"image/jpeg",0.75));
-   if(blob.size<1000||blob.size>650000)throw Error(t("Selfie image must be a valid JPEG between 1 KB and 650 KB. Please try again."));
-   return {blob,capturedAt:Date.now()};
-  }finally{
-   stream?.getTracks().forEach(track=>track.stop());
-   video.pause();video.srcObject=null;
-  }
- }
- function coords():Promise<GeolocationPosition>{
-  return new Promise((resolve,reject)=>{
-   if(!navigator.geolocation){reject(Error(t("Mobile GPS is unavailable.")));return;}
-   navigator.geolocation.getCurrentPosition(resolve,error=>{
-    if(error.code===error.PERMISSION_DENIED){reject(error);return;}
-    navigator.geolocation.getCurrentPosition(resolve,reject,{enableHighAccuracy:false,maximumAge:60000,timeout:20000});
-   },{enableHighAccuracy:true,maximumAge:0,timeout:15000});
-  });
- }
  async function submit(punch:HrmPunchName){
   if(busy)return;
   // A tab left open overnight cannot submit with yesterday's stale enabled state.
   if(todayDhaka()!==workDate){setReady(false);setWorkDate(todayDhaka());setMonth(localMonth());return;}
   setBusy(true);setActivePunch(punch);setError("");setNotice("");
   try{
-   const {blob,capturedAt}=await captureFreshSelfie();
-   const fix=await coords();
-   const body=new FormData();
-   body.set("punch_type",punch);body.set("latitude",String(fix.coords.latitude));body.set("longitude",String(fix.coords.longitude));
-   body.set("accuracy",String(fix.coords.accuracy));body.set("position_timestamp",String(fix.timestamp));
-   body.set("selfie_captured_at",String(capturedAt));body.set("selfie",new File([blob],"attendance-selfie.jpg",{type:"image/jpeg"}));
+   const body=await punchForm(punch,t);
    const r=await fetch("/api/hrm/attendance",{method:"POST",headers:{Accept:"application/json"},credentials:"same-origin",cache:"no-store",body});
    const data=await readAttendanceResponse(r);
    if(!data||typeof data!=="object")throw Error(r.redirected?t("Your staff session may have expired. Sign in again and retry."):t("Attendance server returned an unreadable response. Try again."));
@@ -139,9 +97,10 @@ export default function MyMobileAttendance({compact=false,onRecorded}:{compact?:
      {controls.map(control=>{
       const enabled=ready&&!loading&&!busy&&workDate===todayDhaka()&&month===localMonth()&&availability[control.name];
       const status=ready?punchButtonStatus(control.name,todayRow,todaysEvents,multi||sharedKiosk):{label:t(loading?"Loading…":"Unavailable"),kind:"locked" as const};
-      const recordedTime=ready&&status.kind==="done"?verifiedPunchTime(control.name,todayRow,todaysEvents):null;
+      const repeated=multi||sharedKiosk;
+      const recordedTime=ready&&(repeated||status.kind==="done")?verifiedPunchTime(control.name,todayRow,todaysEvents,repeated):null;
       const verifying=busy&&activePunch===control.name;
-      const detail=compact&&status.kind==="done"?[t("Recorded"),recordedTime].filter(Boolean).join(" · "):t(status.label);
+      const detail=compact&&(status.kind==="done"||(repeated&&recordedTime&&status.kind==="locked"))?[t("Recorded"),recordedTime].filter(Boolean).join(" · "):t(status.label);
       const statusId=punchId+"-"+control.name;
       return <button key={control.name} data-punch={control.name} data-state={status.kind} type="button" aria-label={t(control.label)} aria-describedby={statusId}
        disabled={!enabled} aria-disabled={!enabled} onClick={()=>void submit(control.name)}
@@ -153,12 +112,13 @@ export default function MyMobileAttendance({compact=false,onRecorded}:{compact?:
       </button>;
      })}
     </div>
+    {ready&&!loading?<AttendanceWorkday day={todayRow} events={todaysEvents} compact={compact}/>:null}
     {error?<p role="alert" style={{margin:"8px 0 0",padding:compact?9:12,border:"1px solid #edb7b7",borderRadius:8,background:"#fff7f7",color:"#a12626",fontSize:12,lineHeight:1.45,overflowWrap:"anywhere"}}>{t(error)}</p>:null}
     {notice?<p role="status" style={{margin:"8px 0 0",padding:compact?9:12,border:"1px solid #aedfca",borderRadius:8,background:"#f3fff8",color:"#087443",fontSize:12,lineHeight:1.45,overflowWrap:"anywhere"}}>{t(notice)}</p>:null}
     {loading?<p role="status" style={{fontSize:12,color:"#64748b",margin:"8px 0 0"}}>{t("Loading today's attendance…")}</p>:null}
     {!loading&&!ready?<button type="button" onClick={()=>void reload()} style={{...btn,marginTop:8,padding:"8px 12px",background:"#234963",fontSize:12}}>{language==="bn"?"আবার চেষ্টা করুন":"Retry"}</button>:null}
     {!compact&&!loading&&month!==localMonth()?<p role="status" style={{fontSize:12,color:"#64748b"}}>{t("Select the current month to record today's punch. Buttons are disabled when viewing a past month.")}</p>:null}
-    {!compact&&!loading&&todayRow?.check_out?<p role="status" style={{fontSize:12,color:"#087443",margin:"8px 0 0"}}>{t("Today's check-out is complete. All four buttons remain disabled.")}</p>:null}
+    {!compact&&!loading&&!multi&&!sharedKiosk&&todayRow?.check_out?<p role="status" style={{fontSize:12,color:"#087443",margin:"8px 0 0"}}>{t("Today's check-out is complete. All four buttons remain disabled.")}</p>:null}
     {sharedKiosk&&<div data-erp-style="attendance-kiosk-handoff">
       <p role="status">{language==="bn"?"শেয়ার্ড কিয়স্ক। পরের কর্মীকে দেওয়ার আগে নিজের অ্যাকাউন্ট থেকে সাইন আউট করুন।":"Shared kiosk mode · Sign out of your account before handing this browser to the next employee."}</p>
       <form method="post" action="/api/logout"><button type="submit" disabled={busy}>{language==="bn"?"সাইন আউট করে পরের কর্মীকে দিন":"Sign out for next employee"}</button></form>
