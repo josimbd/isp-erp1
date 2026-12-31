@@ -88,6 +88,18 @@ export const networkContextualLinks:NetworkLink[]=[
   {key:"link.settings-upstream-failover",to:"/settings/upstream-failover",label:"Upstream failover",bn:"আপস্ট্রিম ফেইলওভার"}
 ];
 
+/** Earlier Branch & POPs pages. They keep their menu identity, role grants and
+ * bookmarks, and open from links inside the module instead of the sidebar. */
+export const branchContextualLinks:NavItem[]=[
+ {to:"/pop/package",catalogIndex:1,label:"Branch Package"},
+ {to:"/pop/add",catalogIndex:3,label:"Add POP"},
+ {to:"/pop/list",catalogIndex:4,label:"POP List"},
+ {to:"/pop/funding",catalogIndex:5,label:"Branch Funding"},
+ {to:"/pop/payments",catalogIndex:6,label:"Client PGW Payments"},
+ {to:"/pop/settlement",catalogIndex:7,label:"PGW Transaction Settlement"},
+ {to:"/pop/notice",catalogIndex:8,label:"Branch Notice"},
+ {to:"/finance/reseller-wallets",catalogIndex:9,label:"Prepaid/Postpaid Minus Balance"}
+];
 export const navGroups: { title: string; items: NavItem[] }[] = [
   { title: "MAIN MENU", items: [
     { to: "/", label: "Dashboard", icon: "⌂", end: true },
@@ -124,16 +136,14 @@ export const navGroups: { title: string; items: NavItem[] }[] = [
     ] },
     { to: "/network", label: "Network", icon: "⌘", children: networkSections.flatMap(section=>section.items) },
     { to: "/branches", label: "Branch & POPs", icon: "▥", children: [
-      {to:"/branches",label:"Branch"},
-      {to:"/pop/package",label:"Branch Package"},
-      {to:"/pop/tariff-config",label:"Package Tariff Matrix"},
-      {to:"/pop/add",label:"Add POP"},
-      {to:"/pop/list",label:"POP List"},
-      {to:"/pop/funding",label:"Branch Funding"},
-      {to:"/pop/payments",label:"Client PGW Payments"},
-      {to:"/pop/settlement",label:"PGW Transaction Settlement"},
-      {to:"/pop/notice",label:"Branch Notice"},
-      {to:"/finance/reseller-wallets",label:"Prepaid/Postpaid Minus Balance"}
+      {to:"/branches",label:"All Branches & POPs",bn:"সব শাখা ও POP"},
+      {to:"/pop/tariff-config",catalogIndex:2,label:"Commission & Tariff Plans",bn:"কমিশন ও ট্যারিফ প্ল্যান"},
+      {to:"/pop/customers",menuKey:"branch.customers",label:"POP / Reseller Customers",bn:"POP / রিসেলার গ্রাহক"},
+      {to:"/pop/transfers",menuKey:"branch.transfers",label:"Customer Transfers",bn:"গ্রাহক স্থানান্তর"},
+      {to:"/pop/bandwidth",menuKey:"branch.bandwidth",label:"Bandwidth Usage",bn:"ব্যান্ডউইথ ব্যবহার"},
+      {to:"/pop/wallets",menuKey:"branch.wallets",label:"Wallets & Recharge",bn:"ওয়ালেট ও রিচার্জ"},
+      {to:"/pop/renewals",menuKey:"branch.renewals",label:"Day Renew & Auto Commissions",bn:"দিনভিত্তিক রিনিউ ও অটো কমিশন"},
+      {to:"/pop/sms",menuKey:"branch.sms",label:"SMS Wallet & Pricing",bn:"SMS ওয়ালেট ও মূল্য"}
     ] },
     { to: "/support", label: "Support & Ticketing", icon: "âœ‰", children: [
       { to: "/modules/tasks", label: "Task Management" }

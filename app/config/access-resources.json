@@ -174,6 +174,11 @@
     "path": "/network/ftth-gis",
     "parent": "page.network"
   },
+  "page.network-optical-distribution": {
+    "label": "Optical Distribution",
+    "path": "/network/optical-distribution",
+    "parent": "page.network"
+  },
   "page.network-router-topology": {
     "label": "Router topology",
     "path": "/network/router-topology",
@@ -219,49 +224,39 @@
     "path": "/branches",
     "parent": ""
   },
-  "page.pop-package": {
-    "label": "Branch Package",
-    "path": "/pop/package",
-    "parent": "page.branches"
-  },
   "page.pop-tariff-config": {
-    "label": "Package Tariff Matrix",
+    "label": "Commission & Tariff Plans",
     "path": "/pop/tariff-config",
     "parent": "page.branches"
   },
-  "page.pop-add": {
-    "label": "Add Branch",
-    "path": "/pop/add",
+  "page.pop-customers": {
+    "label": "POP / Reseller Customers",
+    "path": "/pop/customers",
     "parent": "page.branches"
   },
-  "page.pop-list": {
-    "label": "Branch List",
-    "path": "/pop/list",
+  "page.pop-transfers": {
+    "label": "Customer Transfers",
+    "path": "/pop/transfers",
     "parent": "page.branches"
   },
-  "page.pop-funding": {
-    "label": "Branch Funding",
-    "path": "/pop/funding",
+  "page.pop-bandwidth": {
+    "label": "Bandwidth Usage",
+    "path": "/pop/bandwidth",
     "parent": "page.branches"
   },
-  "page.pop-payments": {
-    "label": "Client PGW Payments",
-    "path": "/pop/payments",
+  "page.pop-wallets": {
+    "label": "Wallets & Recharge",
+    "path": "/pop/wallets",
     "parent": "page.branches"
   },
-  "page.pop-settlement": {
-    "label": "PGW Transaction Settlement",
-    "path": "/pop/settlement",
+  "page.pop-renewals": {
+    "label": "Day Renew & Auto Commissions",
+    "path": "/pop/renewals",
     "parent": "page.branches"
   },
-  "page.pop-notice": {
-    "label": "Branch Notice",
-    "path": "/pop/notice",
-    "parent": "page.branches"
-  },
-  "page.finance-reseller-wallets": {
-    "label": "Prepaid/Postpaid Minus Balance",
-    "path": "/finance/reseller-wallets",
+  "page.pop-sms": {
+    "label": "SMS Wallet & Pricing",
+    "path": "/pop/sms",
     "parent": "page.branches"
   },
   "page.support": {
@@ -355,8 +350,13 @@
     "parent": "page.modules-settings"
   },
   "page.settings-master": {
-    "label": "Master Settings",
+    "label": "ISP Settings",
     "path": "/settings/master",
+    "parent": "page.modules-settings"
+  },
+  "page.settings-ai-constitution": {
+    "label": "AI & System Rules",
+    "path": "/settings/ai-constitution",
     "parent": "page.modules-settings"
   },
   "page.settings-customizer": {
@@ -370,7 +370,7 @@
     "parent": "page.modules-settings"
   },
   "page.settings-billing-grace": {
-    "label": "Default grace period",
+    "label": "Billing & Client Form Presets",
     "path": "/settings/billing-grace",
     "parent": "page.modules-settings"
   },
@@ -459,6 +459,11 @@
     "path": "/security-activity",
     "parent": "page.modules-settings"
   },
+  "page.settings-security-audit-monitor": {
+    "label": "Platform Security Audit Monitor",
+    "path": "/settings/security-audit-monitor",
+    "parent": "page.modules-settings"
+  },
   "page.security-geofence": {
     "label": "Employee Geo Security",
     "path": "/security-geofence",
@@ -484,6 +489,21 @@
     "path": "/network/collector",
     "parent": "page.modules-settings"
   },
+  "page.settings-cache-server": {
+    "label": "Cache Server Settings",
+    "path": "/settings/cache-server",
+    "parent": "page.modules-settings"
+  },
+  "page.settings-cache-licenses": {
+    "label": "Cache Licenses",
+    "path": "/settings/cache-licenses",
+    "parent": "page.modules-settings"
+  },
+  "page.settings-cache-enrollment": {
+    "label": "Cache Node Enrollment",
+    "path": "/settings/cache-enrollment",
+    "parent": "page.modules-settings"
+  },
   "page.payments": {
     "label": "Payments",
     "path": "/payments",
@@ -493,6 +513,51 @@
     "label": "SMS",
     "path": "/modules/sms",
     "parent": ""
+  },
+  "page.network-cache-server": {
+    "label": "Cache Server",
+    "path": "/network/cache-server",
+    "parent": ""
+  },
+  "page.pop-package": {
+    "label": "Branch Package",
+    "path": "/pop/package",
+    "parent": "page.branches"
+  },
+  "page.pop-add": {
+    "label": "Add POP",
+    "path": "/pop/add",
+    "parent": "page.branches"
+  },
+  "page.pop-list": {
+    "label": "POP List",
+    "path": "/pop/list",
+    "parent": "page.branches"
+  },
+  "page.pop-funding": {
+    "label": "Branch Funding",
+    "path": "/pop/funding",
+    "parent": "page.branches"
+  },
+  "page.pop-payments": {
+    "label": "Client PGW Payments",
+    "path": "/pop/payments",
+    "parent": "page.branches"
+  },
+  "page.pop-settlement": {
+    "label": "PGW Transaction Settlement",
+    "path": "/pop/settlement",
+    "parent": "page.branches"
+  },
+  "page.pop-notice": {
+    "label": "Branch Notice",
+    "path": "/pop/notice",
+    "parent": "page.branches"
+  },
+  "page.finance-reseller-wallets": {
+    "label": "Prepaid/Postpaid Minus Balance",
+    "path": "/finance/reseller-wallets",
+    "parent": "page.branches"
   },
   "page.network-ip-management": {
     "label": "IP management",
@@ -519,9 +584,19 @@
     "path": "/search",
     "parent": ""
   },
+  "page.settings-quick-setup": {
+    "label": "settings/quick setup",
+    "path": "/settings/quick-setup",
+    "parent": ""
+  },
   "page.settings-network-connectors": {
     "label": "settings/network connectors",
     "path": "/settings/network-connectors",
+    "parent": ""
+  },
+  "page.cache": {
+    "label": "cache",
+    "path": "/cache",
     "parent": ""
   },
   "page.settings-disaster-recovery": {
@@ -582,6 +657,16 @@
   "page.settings-nocode-studio": {
     "label": "settings/nocode studio",
     "path": "/settings/nocode-studio",
+    "parent": ""
+  },
+  "page.system-hub": {
+    "label": "system hub",
+    "path": "/system-hub",
+    "parent": ""
+  },
+  "page.joslink-license-activate": {
+    "label": "joslink license/activate",
+    "path": "/joslink-license/activate",
     "parent": ""
   },
   "page.billing-payment-receipt": {
@@ -689,6 +774,11 @@
     "path": "/customer-retention",
     "parent": ""
   },
+  "page.settings-optical-distribution": {
+    "label": "settings/optical distribution",
+    "path": "/settings/optical-distribution",
+    "parent": ""
+  },
   "page.modules-network": {
     "label": "modules/network",
     "path": "/modules/network",
@@ -717,6 +807,11 @@
   "page.reports-btrc-dis": {
     "label": "reports/btrc dis",
     "path": "/reports/btrc-dis",
+    "parent": ""
+  },
+  "page.reports-btrc-export": {
+    "label": "reports/btrc export",
+    "path": "/reports/btrc-export",
     "parent": ""
   },
   "page.reports-btrc-ip-log": {
@@ -924,21 +1019,6 @@
     "path": "",
     "parent": "page.dashboard"
   },
-  "card.online_clients": {
-    "label": "Online Clients",
-    "path": "",
-    "parent": "page.dashboard"
-  },
-  "card.offline_clients": {
-    "label": "Offline Clients",
-    "path": "",
-    "parent": "page.dashboard"
-  },
-  "card.unknown_stale_clients": {
-    "label": "Unknown / Stale Clients",
-    "path": "",
-    "parent": "page.dashboard"
-  },
   "card.inactive_clients": {
     "label": "Inactive Clients",
     "path": "",
@@ -989,8 +1069,8 @@
     "path": "",
     "parent": "page.dashboard"
   },
-  "card.online_devices": {
-    "label": "Online Devices",
+  "card.online_clients": {
+    "label": "Online Clients",
     "path": "",
     "parent": "page.dashboard"
   },
@@ -1026,6 +1106,21 @@
   },
   "card.disabled_pop_clients": {
     "label": "Disabled POP Clients",
+    "path": "",
+    "parent": "page.dashboard"
+  },
+  "card.offline_clients": {
+    "label": "Offline Clients",
+    "path": "",
+    "parent": "page.dashboard"
+  },
+  "card.unknown_stale_clients": {
+    "label": "Unknown / Stale Clients",
+    "path": "",
+    "parent": "page.dashboard"
+  },
+  "card.online_devices": {
+    "label": "Online Devices",
     "path": "",
     "parent": "page.dashboard"
   },
@@ -1143,25 +1238,5 @@
     "label": "Central overview",
     "path": "",
     "parent": "page.dashboard"
-  },
-  "page.network-cache-server": {
-    "label": "Cache Server",
-    "path": "/network/cache-server",
-    "parent": ""
-  },
-  "page.settings-cache-server": {
-    "label": "Cache Server Settings",
-    "path": "/settings/cache-server",
-    "parent": "page.modules-settings"
-  },
-  "page.settings-cache-licenses": {
-    "label": "Cache Licenses",
-    "path": "/settings/cache-licenses",
-    "parent": "page.modules-settings"
-  },
-  "page.settings-cache-enrollment": {
-    "label": "Cache Node Enrollment",
-    "path": "/settings/cache-enrollment",
-    "parent": "page.modules-settings"
   }
 }

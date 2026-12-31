@@ -70,6 +70,7 @@ vm.runInNewContext(workerCode, {
     if(id==='../app/lib/module-access.server')return moduleAccess;
     if(id==='../app/lib/transfer-access.server')return transferAccess;
     if(id==='../app/lib/access-levels')return accessLevels;
+    if(id==='../app/lib/pop-view.server')return {popView:async()=>null};
     if(id==='../app/lib/cascade.server')return {cascade};
     if (id === '../app/lib/auth.server') return auth;
     if (id === '../app/lib/client-auth.server') return clientAuth;

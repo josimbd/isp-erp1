@@ -1,11 +1,16 @@
 import {hardwareRights} from "../lib/hardware-permissions";
 import {HardwareMatrix} from "./HardwarePermissionForm";
 import {popModes,type PopMode} from "../lib/pop-mode";
+import {answersBn,useCopy} from "./BranchSuite";
+import {PopLoginDialog,type PopLogin} from "./PopLoginDialog";
+import {PopClientSwitch} from "./PopClientSwitch";
+import type {SwitchCount} from "../lib/pop-client-switch.server";
 import { UnifiedSearchBar } from "./UnifiedSearchBar";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Form, Link, useActionData, useLocation, useNavigation, useFetcher, useRouteLoaderData } from "react-router";
 import { useUiLanguage } from "../lib/use-ui-language";
 import workspaceStyles from "../styles/operations-workspace.css?inline";
+import "../styles/branch-suite.css";
 
 interface Row {
   id: number;
@@ -16,6 +21,8 @@ interface Row {
   pop_mode?: PopMode;
   branch_id?: number;
   branch_name?: string;
+  parent_pop_id?: number|null;
+  parent_name?: string|null;
   address?: string;
   contact_person?: string;
   phone?: string;
@@ -25,12 +32,24 @@ interface Row {
   box_id?: number|null;
   created_at?: string;
   edit_revision?: string;
+  email?: string|null;
+  other_phone?: string|null;
+  district?: string|null;
+  upazila?: string|null;
+  minimum_recharge_minor?: number;
+  username_prefix?: string|null;
+  logo_asset?: string|null;
+  has_nid_number?: number;
+  has_nid_front?: number;
+  has_nid_back?: number;
   staff_id?: number;
   staff_name?: string;
   pop_name?: string;
 }
 type PopLocation={id:number;name:string;category:string;parent_id:number|null;status?:string};
 type PopCount={id:number;clients:number;online:number|null;enabled:number|null;disabled:number|null};
+type PopList={left:{id:number;n:number}[];servers:{id:number;names:string}[];rates:{id:number;n:number}[];logins:PopLogin[];changes:{entity_id:string;action:string;created_at:string;actor:string|null}[];sections:("payments"|"settlement"|"notice")[]};
+type PopSetup={roles:{role_key:string;role_name:string}[];tariffs:{scope:string;name:string;plans:number}[];credit:boolean};
 interface WorkspaceData {
   policies:{scope:string;grants_json:string}[];
   branches: Record<string, unknown>[];
@@ -44,6 +63,12 @@ interface WorkspaceData {
   canSeePopClients?:boolean;
   canSeeNetwork?:boolean;
   canSeeFunding?:boolean;
+  parentsReady?:boolean;
+  profilesReady?:boolean;
+  setup?:PopSetup|null;
+  list?:PopList;
+  switches?:SwitchCount[]|null;
+  canView?:boolean;
 }
 type Intent =
   | "branch"
@@ -51,6 +76,8 @@ type Intent =
   | "pop-update-details"
   | "branch-status"
   | "pop-assign"
+  | "pop-parent"
+  | "pop-status"
   | "staff-scope"
   | "scope-remove";
 interface Editor {
@@ -63,6 +90,8 @@ const titles: Record<Intent, string> = {
   "pop-update-details": "Edit POP",
   "branch-status": "Edit Branch",
   "pop-assign": "Assign POP",
+  "pop-parent": "Parent Branch / POP",
+  "pop-status": "Suspend / Activate POP",
   "staff-scope": "Assign staff access",
   "scope-remove": "Remove assignment",
 };
@@ -79,6 +108,12 @@ const symbols = {
   arrow: "M5 12h14m-6-6 6 6-6 6",
   edit: "m4 16 11-11 4 4L8 20l-5 1zm9-9 4 4",
   close: "m6 6 12 12M18 6 6 18",
+  eye: "M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12m10-3a3 3 0 1 0 .01 0",
+  key: "M8 11a4 4 0 1 0 .01 0m3 1 9-9m-4 4 3 3",
+  power: "M12 3v9m6-6a8 8 0 1 1-12 0",
+  tree: "M12 3v5m0 0H5v5m7-5h7v5M3 13h4v4H3zm14 0h4v4h-4z",
+  enter: "M14 4h5v16h-5M4 12h11m-4-4 4 4-4 4",
+  swap: "M4 8h15l-4-4m5 12H5l4 4",
 };
 function Icon({ name }: { name: keyof typeof symbols }) {
   return (
@@ -132,6 +167,11 @@ function BranchEditor({
   staff,
   locations,
   headOffice,
+  parentsReady,
+  profilesReady,
+  setup,
+  hasLogin,
+  onKind,
   onClose,
 }: {
   editor: Editor;
@@ -141,13 +181,36 @@ function BranchEditor({
   staff: Row[];
   locations: PopLocation[];
   headOffice: boolean;
+  parentsReady: boolean;
+  profilesReady: boolean;
+  setup?: PopSetup|null;
+  hasLogin: boolean;
+  onKind?: (intent: "branch"|"pop-create") => void;
   onClose: () => void;
 }) {
-  const { t } = useUiLanguage(),
+  const { t, language } = useUiLanguage(),
+    copy=(en:string,bn:string)=>language==="bn"?bn:en,
     ref = useRef<HTMLDialogElement>(null);
   const { intent, record } = editor,
     [branch, setBranch] = useState(String(record?.branch_id || ""));
   const [zone,setZone]=useState(String(record?.zone_id??"")),[sub,setSub]=useState(String(record?.sub_zone_id??"")),[box,setBox]=useState(String(record?.box_id??""));
+  const [postpaid,setPostpaid]=useState(false),[login,setLogin]=useState(false),[district,setDistrict]=useState(record?.district??"");
+  const creating=intent==="pop-create";
+  // Numbered codes continue from the last one. Head Office sees every POP, so only it gets a suggestion.
+  const nextCode=creating&&headOffice?String(Math.max(0,...pops.map(p=>/^\d{1,9}$/.test(p.pop_code??"")?Number(p.pop_code):0))+1).padStart(4,"0"):undefined;
+  const places=(category:string,parent?:string)=>{
+    const above=locations.find(x=>x.category==="district"&&x.name===parent);
+    return locations.filter(x=>x.category===category&&x.status==="active"&&(!above||!x.parent_id||x.parent_id===above.id));
+  };
+  const part=(en:string,bn:string)=><h3 className="bs-part">{copy(en,bn)}</h3>;
+  const modeField=<Field label={t("POP mode")} required>
+    <select name="pop_mode" defaultValue={record?.pop_mode||"own"}>
+      {Object.entries(popModes).map(([key,label])=><option key={key} value={key}>{t(label)}</option>)}
+    </select></Field>;
+  const statusField=<Field label={t("Status")} required>
+    <select name="status" defaultValue={record?.status||"active"}>
+      {(creating?["active","inactive","maintenance"]:["active","inactive"]).map(s=><option key={s} value={s}>{t(stateLabel(s))}</option>)}
+    </select></Field>;
   const popDetails=intent==="pop-create"||intent==="pop-update-details";
   const nav = useNavigation(),
     location = useLocation(),
@@ -177,10 +240,10 @@ function BranchEditor({
     <Field label={t(label)} required={required}>
       <input
         name={name}
-        defaultValue={intent==="pop-update-details"?String(record?.[name as keyof Row]??""):undefined}
+        defaultValue={intent==="pop-update-details"?String(record?.[name as keyof Row]??""):name==="pop_code"?nextCode:undefined}
         maxLength={max}
         required={required}
-        type={name === "phone" ? "tel" : "text"}
+        type={name.endsWith("phone") ? "tel" : "text"}
         pattern={
           name.endsWith("_code")
             ? "[A-Za-z0-9][A-Za-z0-9_\\-]{1,29}"
@@ -193,7 +256,7 @@ function BranchEditor({
   return (
     <dialog
       ref={ref}
-      className="bp-dialog"
+      className={popDetails?"bp-dialog bs-wide":"bp-dialog"}
       aria-labelledby="bp-dialog-title"
       onCancel={(e) => {
         e.preventDefault();
@@ -201,7 +264,7 @@ function BranchEditor({
       }}
     >
       <header>
-        <h2 id="bp-dialog-title">{t(titles[intent])}</h2>
+        <h2 id="bp-dialog-title">{onKind?copy("Add Branch / POP","শাখা / POP যোগ করুন"):t(titles[intent])}</h2>
         <button
           type="button"
           className="bp-icon-button"
@@ -213,6 +276,7 @@ function BranchEditor({
       </header>
       <Form
         method="post"
+        encType={popDetails?"multipart/form-data":undefined}
         onSubmit={() => {
           submitted.current = true;
         }}
@@ -225,7 +289,22 @@ function BranchEditor({
           </p>
         )}
         <fieldset disabled={nav.state !== "idle"}>
+          {onKind&&<div className="bs-tabs" role="group" aria-label={copy("What to add","কী যোগ করবেন")}>
+            <button type="button" aria-pressed={intent==="branch"} onClick={()=>onKind("branch")}>{copy("Own Branch","নিজস্ব শাখা")}</button>
+            <button type="button" aria-pressed={intent==="pop-create"} onClick={()=>onKind("pop-create")}>POP / {copy("Reseller","রিসেলার")}</button>
+          </div>}
           <div className="bp-fields">
+            {popDetails&&part("POP / Business information","POP / ব্যবসার তথ্য")}
+            {(intent==="pop-create"||intent==="pop-parent")&&<Field label={copy("Parent Branch / POP","প্যারেন্ট শাখা / POP")} required={!headOffice}>
+              <select name="parent" required={!headOffice} defaultValue={record?.parent_pop_id?"pop:"+record.parent_pop_id:""}>
+                <option value="">{headOffice?copy("Head Office","Head Office"):copy("Select","বাছাই করুন")}</option>
+                {intent==="pop-create"&&<optgroup label={copy("Under a branch","শাখার অধীনে")}>{branches.filter(b=>b.status==="active").map(b=><option key={b.id} value={"branch:"+b.id}>{b.name}</option>)}</optgroup>}
+                {parentsReady&&<optgroup label={copy("Under a POP (becomes a Sub-POP)","POP-এর অধীনে (Sub-POP হবে)")}>
+                  {pops.filter(p=>p.status==="active"&&p.id!==record?.id&&(intent==="pop-create"?headOffice||branches.some(b=>b.id===p.branch_id):(p.branch_id??null)===(record?.branch_id??null))).map(p=><option key={p.id} value={"pop:"+p.id}>{p.name} · {p.pop_code}</option>)}
+                </optgroup>}
+              </select>
+            </Field>}
+            {intent==="pop-status"&&<input type="hidden" name="status" value={record?.status==="active"?"inactive":"active"}/>}
             {(intent === "branch" || popDetails) && (
               <>
                 {intent!=="pop-update-details"&&textField(
@@ -240,6 +319,8 @@ function BranchEditor({
                   120,
                   true,
                 )}
+                {creating&&<>{modeField}{statusField}</>}
+                {popDetails&&part("Contact information","যোগাযোগের তথ্য")}
                 {textField("address", "Address", 300)}
                 {(intent === "branch" || popDetails) && (
                   <>
@@ -250,6 +331,15 @@ function BranchEditor({
               </>
             )}
             {popDetails&&<>
+              {profilesReady&&<>
+                <input type="hidden" name="profile" value="1"/>
+                <Field label={copy("Other phone","অন্য ফোন")}><input name="other_phone" type="tel" maxLength={30} defaultValue={record?.other_phone??""}/></Field>
+                <Field label={copy("Email","ইমেইল")} required={login}><input name="email" type="email" maxLength={254} required={login} defaultValue={record?.email??""}/></Field>
+                <Field label={copy("District","জেলা")}><input name="district" list="bp-districts" maxLength={100} value={district} onChange={e=>setDistrict(e.target.value)}/></Field>
+                <Field label={copy("Thana / Upazila","থানা / উপজেলা")}><input name="upazila" list="bp-upazilas" maxLength={100} defaultValue={record?.upazila??""}/></Field>
+                <datalist id="bp-districts">{places("district").map(x=><option key={x.id} value={x.name}/>)}</datalist>
+                <datalist id="bp-upazilas">{places("upazila",district).map(x=><option key={x.id} value={x.name}/>)}</datalist>
+              </>}
               <Field label={t("Zone")}><select name="zone_id" value={zone} onChange={e=>{setZone(e.target.value);setSub("");setBox("");}}><option value="">{t("Select Zone")}</option>{locations.filter(x=>x.category==="zone"&&(x.status==="active"||String(x.id)===zone)).map(x=><option key={x.id} value={x.id}>{x.name}</option>)}
                 {zone&&!locations.some(x=>String(x.id)===zone)&&<option value={zone}>{t("Saved location")}</option>}</select></Field>
               <Field label={t("Sub Zone")}><select name="sub_zone_id" value={sub} onChange={e=>{setSub(e.target.value);setBox("");}}><option value="">{t("Select Sub Zone")}</option>{locations.filter(x=>x.category==="sub-zone"&&String(x.parent_id)===zone&&(x.status==="active"||String(x.id)===sub)).map(x=><option key={x.id} value={x.id}>{x.name}</option>)}
@@ -264,7 +354,7 @@ function BranchEditor({
             {intent === "branch-status" && (
               <input type="hidden" name="branch_id" value={record?.id} />
             )}
-            {intent === "pop-assign" && (
+            {(intent === "pop-assign"||intent==="pop-parent"||intent==="pop-status") && (
               <input type="hidden" name="pop_id" value={record?.id} />
             )}
             {intent === "scope-remove" && (
@@ -282,11 +372,27 @@ function BranchEditor({
                 </select>
               </Field>
             )}
-            {(intent==="pop-create"||intent==="pop-assign")&&<Field label={t("POP mode")} required>
-              <select name="pop_mode" defaultValue={record?.pop_mode||"own"}>
-                {Object.entries(popModes).map(([key,label])=><option key={key} value={key}>{t(label)}</option>)}
-              </select></Field>}
-            {["pop-create", "pop-assign", "staff-scope"].includes(intent) && (
+            {intent==="pop-assign"&&modeField}
+            {headOffice&&popDetails&&(profilesReady||setup)&&<>
+              {part("Wallet & plan rates","ওয়ালেট ও প্ল্যানের রেট")}
+              {creating&&setup?.credit&&<><Field label={copy("Wallet type","ওয়ালেটের ধরন")} required><select value={postpaid?"postpaid":"prepaid"} onChange={e=>setPostpaid(e.target.value==="postpaid")}>
+                <option value="prepaid">{copy("Prepaid","প্রিপেইড")}</option><option value="postpaid">{copy("Postpaid (with credit limit)","পোস্টপেইড (ক্রেডিট লিমিটসহ)")}</option></select></Field>
+                {postpaid&&<Field label={copy("Credit limit (৳)","ক্রেডিট লিমিট (৳)")} required><input name="credit_limit" type="number" min="1" step=".01" required/></Field>}</>}
+              {profilesReady&&<Field label={copy("Minimum recharge (৳)","সর্বনিম্ন রিচার্জ (৳)")}><input name="minimum_recharge" type="number" min="0" step=".01" defaultValue={(record?.minimum_recharge_minor??0)/100}/></Field>}
+              {profilesReady&&<Field label={copy("MikroTik username prefix, such as jtr_","MikroTik ইউজারনেম প্রিফিক্স, যেমন jtr_")}><input name="username_prefix" maxLength={16} pattern="[A-Za-z0-9][A-Za-z0-9._\-]*" defaultValue={record?.username_prefix??""} autoComplete="off"/></Field>}
+              {creating&&!!setup?.tariffs.length&&<Field label={copy("Plan rates (tariff)","প্ল্যানের রেট (ট্যারিফ)")}><select name="tariff_from" defaultValue="">
+                <option value="">{copy("Default rates","ডিফল্ট রেট")}</option>{setup.tariffs.map(x=><option key={x.scope} value={x.scope}>{copy("Same as ","এর মতো: ")}{x.name} ({x.plans})</option>)}</select></Field>}
+            </>}
+            {headOffice&&popDetails&&profilesReady&&<>
+              {part("Logo & National ID","লোগো ও জাতীয় পরিচয়পত্র")}
+              <Field label={copy("POP logo for receipts (under 2 MB)","রসিদের জন্য POP লোগো (২ MB-র কম)")}><input name="logo" type="file" accept="image/png,image/jpeg,image/webp"/></Field>
+              {record?.logo_asset&&<label className="bs-login"><img src={"/ui-assets/"+record.logo_asset} alt={copy("Current logo","বর্তমান লোগো")} height={36}/><input type="checkbox" name="remove_logo"/>{copy("Remove this logo","এই লোগো সরান")}</label>}
+              <Field label={copy("Owner's National ID number","মালিকের NID নম্বর")}><input name="nid_number" inputMode="numeric" maxLength={20} autoComplete="off" placeholder={record?.has_nid_number?copy("Saved. Type to replace.","সেভ আছে। বদলাতে নতুন নম্বর লিখুন।"):undefined}/></Field>
+              <Field label={copy("NID front photo (under 5 MB)","NID সামনের ছবি (৫ MB-র কম)")}><input name="nid_front" type="file" accept="image/png,image/jpeg,image/webp"/></Field>
+              <Field label={copy("NID back photo (under 5 MB)","NID পেছনের ছবি (৫ MB-র কম)")}><input name="nid_back" type="file" accept="image/png,image/jpeg,image/webp"/></Field>
+              {record&&<SavedIdentity pop={record}/>}
+            </>}
+            {["pop-assign", "staff-scope"].includes(intent) && (
               <Field label={t("Branch")} required={branchRequired}>
                 <select
                   name="branch_id"
@@ -321,40 +427,45 @@ function BranchEditor({
                 </select>
               </Field>
             )}
-            {["branch", "pop-create", "branch-status"].includes(intent) && (
-              <Field label={t("Status")} required>
-                <select name="status" defaultValue={record?.status || "active"}>
-                  {(intent === "pop-create"
-                    ? ["active", "inactive", "maintenance"]
-                    : ["active", "inactive"]
-                  ).map((s) => (
-                    <option key={s} value={s}>
-                      {t(stateLabel(s))}
-                    </option>
-                  ))}
-                </select>
-              </Field>
-            )}
+            {["branch","branch-status"].includes(intent)&&statusField}
+            {popDetails&&!hasLogin&&profilesReady&&setup&&<>
+              {part("Login information","লগইনের তথ্য")}
+              <label className="bs-login"><input type="checkbox" name="create_login" checked={login} onChange={e=>setLogin(e.target.checked)}/>{copy("Create a login. It sees only this POP.","লগইন তৈরি করুন। এই লগইন শুধু এই POP দেখবে।")}</label>
+              {login&&<>
+                <Field label={copy("Username","ইউজারনেম")} required><input name="username" required minLength={4} maxLength={32} pattern="[A-Za-z][A-Za-z0-9._\-]{3,31}" autoComplete="off"/></Field>
+                <Field label={copy("Role (menus this POP can open)","রোল (এই POP যে মেনু দেখবে)")} required><select name="role_key" required defaultValue=""><option value="">{copy("Select","বাছাই করুন")}</option>{setup.roles.map(x=><option key={x.role_key} value={x.role_key}>{t(x.role_name)}</option>)}</select></Field>
+                <Field label={copy("Password (at least 10 characters)","পাসওয়ার্ড (কমপক্ষে ১০ অক্ষর)")} required><input name="password" type="password" required minLength={10} maxLength={256} autoComplete="new-password"/></Field>
+                <Field label={copy("Confirm password","আবার পাসওয়ার্ড দিন")} required><input name="confirm_password" type="password" required minLength={10} maxLength={256} autoComplete="new-password"/></Field>
+              </>}
+            </>}
           </div>
           {headOffice&&["branch","branch-status","pop-update-details","pop-create"].includes(intent)&&<HardwareMatrix grants={grants} creating={intent==="branch"||intent==="pop-create"}/>}
         </fieldset>
         {submitted.current && data?.error && (
-          <p role="alert">{t(data.error)}</p>
+          <p role="alert">{language==="bn"?answersBn[data.error]??t(data.error):t(data.error)}</p>
         )}
         <footer>
           <button type="button" onClick={onClose}>
             {t("Cancel")}
           </button>
-          <button className="bp-primary" disabled={nav.state !== "idle"}>
-            {t(intent === "scope-remove" ? "Remove assignment" : "Save")}
+          <button className="bp-primary bs-3d" disabled={nav.state !== "idle"}>
+            {intent==="pop-status"?record?.status==="active"?copy("Suspend","স্থগিত করুন"):copy("Activate","চালু করুন"):t(intent === "scope-remove" ? "Remove assignment" : "Save")}
           </button>
         </footer>
       </Form>
     </dialog>
   );
 }
+/** Shows a saved National ID. Every view is written to the audit log. */
+function SavedIdentity({pop}:{pop:Row}){
+  const {copy}=useCopy(),[number,setNumber]=useState(""),path="/api/pop-identity/"+pop.id+"/";
+  if(!pop.has_nid_number&&!pop.has_nid_front&&!pop.has_nid_back)return null;
+  const show=async()=>{const response=await fetch(path+"number");setNumber(response.ok?((await response.json()) as {number:string}).number:copy("Could not open.","খোলা যায়নি।"));};
+  return <p className="bs-login">{!!pop.has_nid_number&&(number?<strong>{number}</strong>:<button type="button" className="bs-plain" onClick={()=>void show()}>{copy("Show NID number","NID নম্বর দেখুন")}</button>)}
+    {!!pop.has_nid_front&&<a className="bs-plain" href={path+"front"} target="_blank" rel="noreferrer">{copy("Front photo","সামনের ছবি")}</a>}{!!pop.has_nid_back&&<a className="bs-plain" href={path+"back"} target="_blank" rel="noreferrer">{copy("Back photo","পেছনের ছবি")}</a>}</p>;
+}
 export function BranchWorkspace(data: WorkspaceData) {
-  const { t, language } = useUiLanguage(),
+  const { t, language } = useUiLanguage(),{when}=useCopy(),
     { headOffice, writableBranches } = data;
   const [branches, pops, staff, scopes] = [
     data.branches,
@@ -368,22 +479,24 @@ export function BranchWorkspace(data: WorkspaceData) {
     [query, setQuery] = useState(""),
     [branchFilter, setFilter] = useState(""),
     [editor, setEditor] = useState<Editor | null>(headOffice&&queryParams.get("create")==="branch"?{intent:"branch"}:queryParams.get("create")==="pop"&&(headOffice||writableBranches.length>0)?{intent:"pop-create"}:null);
-  const [profileId,setProfileId]=useState<number|null>(null);
+  const [profileId,setProfileId]=useState<number|null>(null),[loginId,setLoginId]=useState<number|null>(null),[switching,setSwitching]=useState<{scope:string;name:string;own:boolean}|null>(null),[walletMode,setWalletMode]=useState(""),[loginState,setLoginState]=useState("");
   const [page,setPage]=useState(1),[pageSize,setPageSize]=useState(100),[dateFrom,setDateFrom]=useState(""),[dateTo,setDateTo]=useState("");
   useEffect(()=>{const params=new URLSearchParams(routeSearch);if(params.get("tab")==="pops")setTab("pops");if(params.get("create")==="pop"&&(headOffice||writableBranches.length>0)){setTab("pops");setEditor({intent:"pop-create"});}},[routeSearch,headOffice,writableBranches.length]);
   const root=useRouteLoaderData<{hiddenMenuPaths?:string[]}>("root");
   const walletsPath="/finance/reseller-wallets";
-  const canOpenWallets=data.canSeeFunding&&!root?.hiddenMenuPaths?.includes(walletsPath);
+  const canOpenWallets=data.canSeeFunding&&!root?.hiddenMenuPaths?.some(path=>path===walletsPath||path==="/pop/wallets");
   const canOpenClients=data.canSeePopClients&&!root?.hiddenMenuPaths?.includes("/customers");
   const {data:funding,load:loadWallets,state:walletState}=useFetcher<typeof import("../routes/reseller-wallets").loader>();
   useEffect(()=>{
-    if(tab==="pops"&&canOpenWallets&&pops.length)void loadWallets(walletsPath);
-  },[tab,canOpenWallets,pops.length,loadWallets]);
+    if(tab!=="scopes"&&canOpenWallets)void loadWallets(walletsPath);
+  },[tab,canOpenWallets,loadWallets]);
   // Restrict the authorized wallet view to enabled wallets for this directory.
   // Never substitute a branch or reseller wallet with the same numeric ID.
-  const walletRows=canOpenWallets&&tab==="pops"&&walletState==="idle"&&funding?.ready?funding.wallets:[];
+  const walletRows=canOpenWallets&&tab!=="scopes"&&walletState==="idle"&&funding?.ready?funding.wallets:[];
   const wallets=new Map(walletRows.filter(w=>w.enabled&&Number.isSafeInteger(w.balance)).map(w=>[w.scope,w]));
   const walletFor=(id:number)=>wallets.get("pop:"+id);
+  const canSetMode=headOffice&&!!funding?.ready&&funding.manage;
+  const modeName=(mode?:string)=>mode==="postpaid"?copy("Postpaid","পোস্টপেইড"):mode==="prepaid"?copy("Prepaid","প্রিপেইড"):copy("Not set","ঠিক করা হয়নি");
   const visibleWallets=pops.flatMap(p=>walletFor(p.id)??[]);
   const totalMinor=visibleWallets.reduce((n,w)=>n+w.balance,0);
   const balance=(minor:number)=>Number.isSafeInteger(minor)?"৳ "+(minor/100).toLocaleString(language==="bn"?"bn-BD":"en-BD",{maximumFractionDigits:2}):"—";
@@ -437,7 +550,7 @@ export function BranchWorkspace(data: WorkspaceData) {
     setQuery("");
     setFilter("");
     setStatus("");
-    setModeFilter("");
+    setModeFilter("");setWalletMode("");setLoginState("");
     setDateFrom("");setDateTo("");setPage(1);
   }
   const selected =
@@ -446,6 +559,8 @@ export function BranchWorkspace(data: WorkspaceData) {
     (r) =>
       (!branchFilter || String(r.branch_id ?? "") === branchFilter) &&
       (!statusFilter || r.status === statusFilter) &&
+      (tab !== "pops" || !walletMode || walletFor(r.id)?.mode === walletMode) &&
+      (tab !== "pops" || !loginState || data.list?.logins.some(x=>x.pop_id===r.id&&(x.login_enabled?"open":"locked")===loginState)) &&
       (tab !== "pops" || !modeFilter || (r.pop_mode ?? "own") === modeFilter) &&
       (tab!=="pops"||(!dateFrom||Boolean(r.created_at&&r.created_at.slice(0,10)>=dateFrom))&&(!dateTo||Boolean(r.created_at&&r.created_at.slice(0,10)<=dateTo))) &&
       [
@@ -467,6 +582,22 @@ export function BranchWorkspace(data: WorkspaceData) {
   const shownRows=tab==="pops"?rows.slice((currentPage-1)*pageSize,currentPage*pageSize):rows;
   const sum=(key:"clients"|"online"|"enabled"|"disabled")=>data.popCounts&&pops.every(p=>countValue(p.id,key)!==null)?pops.reduce((n,p)=>n+(countValue(p.id,key)??0),0):null;
   const displayCount=(n:number|null)=>n===null?"—":fmt(n);
+  const list=data.list;
+  const leftOf=new Map(list?.left.map(x=>[x.id,x.n])),serverOf=new Map(list?.servers.map(x=>[x.id,x.names])),ratesOf=new Map(list?.rates.map(x=>[x.id,x.n])),loginOf=new Map(list?.logins.map(x=>[x.pop_id,x]));
+  const shows={server:!!list&&!!data.canSeeNetwork,network:canOpenClients&&!!data.canSeeNetwork};
+  // Level 1 is under Head Office or a branch. Each parent POP adds one.
+  const byId=new Map(pops.map(p=>[p.id,p]));
+  const level=(r:Row)=>{let n=1;for(let p=byId.get(r.parent_pop_id??0);p&&n<20;p=byId.get(p.parent_pop_id??0))n++;return n;};
+  const total=(value:(r:Row)=>number|null)=>rows.reduce<number|null>((sum,r)=>{const n=value(r);return sum===null||n===null?null:sum+n;},0);
+  const act=(icon:keyof typeof symbols,label:string,run:()=>void,tone?:string)=><button type="button" className="bs-icon" data-tone={tone} title={label} aria-label={label} onClick={run}><Icon name={icon}/></button>;
+  const sectionNames={payments:copy("Client PGW Payments","গ্রাহকের PGW পেমেন্ট"),settlement:copy("PGW Transaction Settlement","PGW লেনদেন সেটেলমেন্ট"),notice:copy("POP Notice","POP নোটিশ")};
+  const actionNames:Record<string,string>={"pop.create":copy("Created","তৈরি"),"pop.details.update":copy("Details changed","তথ্য পরিবর্তন"),"pop.status":copy("Status changed","স্ট্যাটাস পরিবর্তন"),"pop.clients.off":copy("Client lines turned off","গ্রাহকের লাইন বন্ধ"),"pop.clients.on":copy("Client lines turned on","গ্রাহকের লাইন চালু"),"pop.parent":copy("Parent changed","প্যারেন্ট পরিবর্তন"),"pop.branch.assign":copy("Branch or type changed","শাখা বা ধরন পরিবর্তন"),"pop.wallet.recharge":copy("Fund given","ফান্ড দেওয়া"),"pop.wallet.terms":copy("Wallet settings changed","ওয়ালেট সেটিংস পরিবর্তন")};
+  const switchOf=new Map(data.switches?.map(x=>[x.scope,x]));
+  const switchLabel=copy("Clients on / off","গ্রাহক চালু / বন্ধ");
+  const switchCell=(kind:"branch"|"pop",r:Row)=>{const scope=kind+":"+r.id;
+    return data.switches&&<td><small className="bs-cell">{switchLabel}</small><button type="button" role="switch" className="bs-switch" aria-checked={!switchOf.get(scope)?.stopped} disabled={!switchOf.has(scope)} title={switchLabel} aria-label={switchLabel+" · "+r.name}
+      onClick={()=>setSwitching({scope,name:r.name,own:kind==="branch"||(r.pop_mode??"own")==="own"})}/></td>;};
+  const loginPop=loginId===null?undefined:byId.get(loginId);
   const top = [...branches]
     .sort(
       (a, b) =>
@@ -487,7 +618,7 @@ export function BranchWorkspace(data: WorkspaceData) {
       aria-label={t(titles[intent]) + " · " + (r.name || r.staff_name)}
       onClick={() => setEditor({ intent, record: r })}
     >
-      <Icon name={intent === "scope-remove" ? "close" : "edit"} />
+      <Icon name={intent === "scope-remove" ? "close" : intent === "pop-assign" ? "swap" : "edit"} />
     </button>
   );
   return (
@@ -499,31 +630,26 @@ export function BranchWorkspace(data: WorkspaceData) {
             {t("Organization")} <span>/</span>{" "}
             {t(headOffice ? "Head office" : "My area")}
           </p>
-          <h1>{t("Main ISP → Branch → POP")}</h1>
+          <h1>{copy("All Branches & POPs","সব শাখা ও POP")}</h1>
         </div>
         <div className="bp-actions">
-          {headOffice && (
-            <button
-              type="button"
-              onClick={() => setEditor({ intent: "branch" })}
-              data-erp-style="branch-add"
-            >
-              <Icon name="plus" />
-              {t("Add branch")}
-            </button>
-          )}
           {(headOffice || writableBranches.length > 0) && (
             <button
               type="button"
+              className="bs-3d"
               onClick={() => setEditor({ intent: "pop-create" })}
-              data-erp-style="pop-add"
+              data-erp-style="branch-pop-add"
             >
-              <Icon name="plus" />
-              {t("Add POP")}
+              + {copy("Add Branch / POP","শাখা / POP যোগ করুন")}
             </button>
           )}
         </div>
       </header>
+      <nav className="bs-tabs bp-types" aria-label={copy("Type","ধরন")}>
+        {([["branches","","Own Branch","নিজস্ব শাখা"],["pops","own","Own POP","নিজস্ব POP"],["pops","mac_reseller","MAC Reseller","MAC রিসেলার"],["pops","bw_reseller","BW Reseller","BW রিসেলার"]] as const).map(([to,mode,en,bn])=>
+          <button type="button" key={en} aria-pressed={tab===to&&modeFilter===mode} onClick={()=>{selectTab(to);setModeFilter(mode);}}>{copy(en,bn)}</button>)}
+      </nav>
+      {queryParams.get("notice")&&<p className="bs-note" role="alert">{language==="bn"?answersBn[queryParams.get("notice")!]??queryParams.get("notice"):queryParams.get("notice")}</p>}
       <div className="bp-metrics">
         {tab==="pops"?<>
           {([
@@ -535,7 +661,7 @@ export function BranchWorkspace(data: WorkspaceData) {
             <span className="bp-tile-icon"><Icon name={icon}/></span>
             <span>{label}</span><strong>{fmt(mode?pops.filter(p=>p.pop_mode===mode).length:pops.length)}</strong>
           </button>)}
-          {visibleWallets.length>0&&<Link to={walletsPath} className="bp-metric tone-3">
+          {visibleWallets.length>0&&<Link to="/pop/wallets" className="bp-metric tone-3">
             <span className="bp-tile-icon"><Icon name="wallet"/></span>
             <span>{copy("Total Wallet Balance","মোট ওয়ালেট ব্যালেন্স")}</span><strong>{balance(totalMinor)}</strong>
           </Link>}
@@ -635,16 +761,21 @@ export function BranchWorkspace(data: WorkspaceData) {
                 ))}
               </select>
             )}
+            {tab==="pops"&&visibleWallets.length>0&&<select aria-label={copy("Wallet type","ওয়ালেটের ধরন")} value={walletMode} onChange={e=>{setWalletMode(e.target.value);setPage(1);}}>
+              <option value="">{copy("Prepaid & Postpaid","প্রিপেইড ও পোস্টপেইড")}</option><option value="prepaid">{copy("Prepaid","প্রিপেইড")}</option><option value="postpaid">{copy("Postpaid","পোস্টপেইড")}</option></select>}
+            {tab==="pops"&&!!list?.logins.length&&<select aria-label={copy("Login status","লগইনের অবস্থা")} value={loginState} onChange={e=>{setLoginState(e.target.value);setPage(1);}}>
+              <option value="">{copy("All logins","সব লগইন")}</option><option value="open">{copy("Login open","লগইন চালু")}</option><option value="locked">{copy("Login locked","লগইন লক")}</option></select>}
             {tab==="pops"&&<><Field label={t("Created from")}><input type="date" aria-label={t("Created from")} value={dateFrom} max={dateTo||undefined} onChange={e=>{setDateFrom(e.target.value);setPage(1);}}/></Field><Field label={t("Created to")}><input type="date" aria-label={t("Created to")} value={dateTo} min={dateFrom||undefined} onChange={e=>{setDateTo(e.target.value);setPage(1);}}/></Field><Field label={t("Rows per page")}><select value={pageSize} onChange={e=>{setPageSize(Number(e.target.value));setPage(1);}}>{[10,25,50,100,250].map(n=><option key={n} value={n}>{n}</option>)}</select></Field></>}
           </div>
+          {tab==="pops"&&!!list?.sections.length&&<nav className="bs-links" aria-label={copy("More POP pages","POP-এর আরও পেজ")}>{list.sections.filter(x=>!root?.hiddenMenuPaths?.includes("/pop/"+x)).map(x=><Link key={x} className="bp-small" to={"/pop/"+x}>{sectionNames[x]}</Link>)}</nav>}
           <div className="bp-table-wrap">
             <table>
               <thead>
                 <tr>
                   {(tab === "branches"
-                    ? ["Branch", "Contact person", "POPs", "Status", "Action"]
+                    ? ["Branch", "Contact person", "POPs", ...(data.switches?[switchLabel]:[]), ...(canSetMode?[copy("Billing mode","বিলিং মোড")]:[]), "Status", "Action"]
                     : tab === "pops"
-                      ? [copy("POP Name","পপের নাম"), "Type", ...(canOpenClients?["Active Clients"]:[]), ...(visibleWallets.length?[copy("Available Balance","বর্তমান ব্যালেন্স")]:[]), "Status", "Action"]
+                      ? [copy("POP Name","পপের নাম"), "Type", copy("Contact","যোগাযোগ"), ...(shows.server?[copy("Server","সার্ভার")]:[]), ...(headOffice?[copy("Plan rates","প্ল্যানের রেট")]:[]), ...(canOpenClients?[copy("Running","চলমান")]:[]), ...(shows.network?["Enabled","Disabled"]:[]), ...(canOpenClients?[copy("Left","চলে গেছে")]:[]), ...(data.switches?[switchLabel]:[]), ...(visibleWallets.length?[copy("Available Balance","বর্তমান ব্যালেন্স")]:[]), "Status", "Action"]
                       : ["Staff member", "Branch", "POP", "Action"]
                   ).map((l) => (
                     <th key={l} scope="col">
@@ -659,7 +790,7 @@ export function BranchWorkspace(data: WorkspaceData) {
                     <td>
                       <strong>{r.name || r.staff_name}</strong>
                       <small>
-                        {[r.branch_code || r.pop_code, tab==="pops"?r.branch_name:r.address]
+                        {[r.branch_code || r.pop_code, tab==="pops"?(r.parent_name?copy("Sub-POP of ","Sub-POP, প্যারেন্ট ")+r.parent_name:r.branch_name):r.address]
                           .filter(Boolean)
                           .join(" · ")}
                       </small>
@@ -682,6 +813,8 @@ export function BranchWorkspace(data: WorkspaceData) {
                             {fmt(r.pop_count || 0)} →
                           </button>
                         </td>
+                        {switchCell("branch",r)}
+                        {canSetMode&&<td><small className="bs-cell">{copy("Billing mode","বিলিং মোড")}</small><Link className="pop-client-link" to={"/pop/wallets?tab=branches&terms="+r.id}>{modeName(wallets.get("branch:"+r.id)?.mode)}</Link></td>}
                         <td>
                           <Status status={r.status} />
                         </td>
@@ -689,18 +822,29 @@ export function BranchWorkspace(data: WorkspaceData) {
                       </>
                     ) : tab === "pops" ? (
                       <>
-                        <td><span className="pop-type" data-mode={r.pop_mode}>{r.pop_mode==="mac_reseller"?"MAC":r.pop_mode==="bw_reseller"?t("Bandwidth"):t(popModes[r.pop_mode||"own"])}</span></td>
-                        {canOpenClients&&<td><Link className="pop-client-link" to={"/customers?pop="+r.id+"&billing_status=active"}>
-                          {countValue(r.id,"clients")===0?fmt(0):copy("View active","সক্রিয় গ্রাহক দেখুন")}
-                        </Link><small>{t("Current clients")} · {displayCount(countValue(r.id,"clients"))}</small></td>}
-                        {visibleWallets.length>0&&<td className="pop-wallet"><small>{copy("Available Balance","বর্তমান ব্যালেন্স")}</small>
+                        <td><span className="pop-type" data-mode={r.pop_mode}>{r.pop_mode==="mac_reseller"?"MAC":r.pop_mode==="bw_reseller"?t("Bandwidth"):t(popModes[r.pop_mode||"own"])}</span>
+                          <small>{walletFor(r.id)&&<>{canSetMode?<Link className="pop-client-link" to={"/pop/wallets?terms="+r.id+(r.parent_pop_id?"&tab=sub":"")}>{modeName(walletFor(r.id)!.mode)}</Link>:modeName(walletFor(r.id)!.mode)} · </>}{copy("Level ","লেভেল ")+fmt(level(r))}</small></td>
+                        <td>{r.contact_person||"—"}<small>{r.phone}</small></td>
+                        {shows.server&&<td><small className="bs-cell">{copy("Server","সার্ভার")}</small>{serverOf.get(r.id)??"—"}</td>}
+                        {headOffice&&<td><small className="bs-cell">{copy("Plan rates","প্ল্যানের রেট")}</small><Link className="pop-client-link" to={"/pop/tariff-config?scope=pop:"+r.id}>{ratesOf.get(r.id)?copy("Own rates","নিজস্ব রেট")+" ("+fmt(ratesOf.get(r.id)!)+")":copy("Default","ডিফল্ট")}</Link></td>}
+                        {canOpenClients&&<td><small className="bs-cell">{copy("Running","চলমান")}</small><Link className="pop-client-link" to={"/pop/customers?pop="+r.id}>{displayCount(countValue(r.id,"clients"))}</Link></td>}
+                        {shows.network&&(["enabled","disabled"] as const).map(key=><td key={key}><small className="bs-cell">{key==="enabled"?t("Enabled"):t("Disabled")}</small>{displayCount(countValue(r.id,key))}</td>)}
+                        {canOpenClients&&<td><small className="bs-cell">{copy("Left","চলে গেছে")}</small><Link className="pop-client-link" to={"/pop/customers?tab=left&pop="+r.id}>{fmt(leftOf.get(r.id)??0)}</Link></td>}
+                        {switchCell("pop",r)}
+                        {visibleWallets.length>0&&<td className="pop-wallet"><small className="bs-cell">{copy("Available Balance","বর্তমান ব্যালেন্স")}</small>
                           {walletFor(r.id)?balance(walletFor(r.id)!.balance):"—"}</td>}
-                        <td><Status status={r.status}/></td>
+                        <td><Status status={r.status}/>{loginOf.get(r.id)?.login_enabled===0&&<small>{copy("Login locked","লগইন লক")}</small>}</td>
                         <td><div className="bp-row-actions">
+                          {headOffice&&iconButton("pop-update-details",r)}
+                          {act("eye",t("View"),()=>setProfileId(r.id))}
                           {headOffice&&r.status==="active"&&funding?.ready&&funding.manage&&walletFor(r.id)&&
-                            <Link className="bp-small pop-recharge" to={walletsPath+"#fund-pop:"+r.id}>{copy("Recharge","রিচার্জ")}</Link>}
-                          <button type="button" className="bp-small" onClick={()=>setProfileId(r.id)}>{t("Details")}</button>
-                          {headOffice&&iconButton("pop-update-details",r)}{headOffice&&iconButton("pop-assign",r)}
+                            <Link className="bs-icon pop-recharge" data-tone="good" title={copy("Give fund","ফান্ড দিন")} aria-label={copy("Give fund","ফান্ড দিন")+" · "+r.name} to={"/pop/wallets?recharge="+r.id+(r.parent_pop_id?"&tab=sub":"")}><Icon name="plus"/></Link>}
+                          {data.canView&&(loginOf.get(r.id)?.login_enabled?<form method="post" action="/api/pop-view"><input type="hidden" name="pop_id" value={r.id}/><button className="bs-icon" title={copy("Login As POP","POP হিসেবে ঢুকুন")} aria-label={copy("Login As POP","POP হিসেবে ঢুকুন")+" · "+r.name}><Icon name="enter"/></button></form>
+                            :!loginOf.has(r.id)&&act("enter",copy("Login As POP: create a login first","POP হিসেবে ঢুকুন: আগে লগইন তৈরি করুন"),()=>setEditor({intent:"pop-update-details",record:r})))}
+                          {loginOf.has(r.id)&&act("key",copy("Login: password and lock","লগইন: পাসওয়ার্ড ও লক"),()=>setLoginId(r.id))}
+                          {headOffice&&data.parentsReady&&act("tree",copy("Parent","প্যারেন্ট"),()=>setEditor({intent:"pop-parent",record:r}))}
+                          {headOffice&&act("power",r.status==="active"?copy("Suspend","স্থগিত"):copy("Activate","চালু"),()=>setEditor({intent:"pop-status",record:r}),r.status==="active"?"bad":"good")}
+                          {headOffice&&iconButton("pop-assign",r)}
                         </div></td>
                       </>
                     ) : (
@@ -713,6 +857,13 @@ export function BranchWorkspace(data: WorkspaceData) {
                   </tr>
                 ))}
               </tbody>
+              {tab==="pops"&&canOpenClients&&rows.length>0&&<tfoot><tr>
+                <th scope="row" colSpan={3+(shows.server?1:0)+(headOffice?1:0)}>{copy("Total","মোট")}</th>
+                <td>{displayCount(total(r=>countValue(r.id,"clients")))}</td>
+                {shows.network&&<><td>{displayCount(total(r=>countValue(r.id,"enabled")))}</td><td>{displayCount(total(r=>countValue(r.id,"disabled")))}</td></>}
+                <td>{displayCount(total(r=>leftOf.get(r.id)??0))}</td>{data.switches&&<td/>}
+                {visibleWallets.length>0&&<td>{balance(rows.reduce((n,r)=>n+(walletFor(r.id)?.balance??0),0))}</td>}<td colSpan={2}/>
+              </tr></tfoot>}
             </table>
           </div>
           {rows.length === 0 && (
@@ -783,10 +934,13 @@ export function BranchWorkspace(data: WorkspaceData) {
       </div>
       {profile&&<section ref={profileRef} className="bp-panel bp-pop-profile" data-erp-style="pop-profile" aria-label={t("POP profile")}>
         <div className="bp-panel-title"><span className="bp-title-icon"><Icon name="pop"/></span><h2>{profile.name} · {profile.pop_code}</h2><button className="bp-icon-button" type="button" aria-label={t("Close")} onClick={()=>setProfileId(null)}><Icon name="close"/></button></div>
-        <dl><div><dt>{t("Branch")}</dt><dd>{profile.branch_name||t("Main ISP")}</dd></div><div><dt>{t("POP mode")}</dt><dd>{t(popModes[profile.pop_mode||"own"])}</dd></div><div><dt>{t("Contact person")}</dt><dd>{profile.contact_person||"—"}</dd></div><div><dt>{t("Phone")}</dt><dd>{profile.phone||"—"}</dd></div><div><dt>{t("Address")}</dt><dd>{profile.address||"—"}</dd></div><div><dt>{t("Status")}</dt><dd><Status status={profile.status}/></dd></div><div><dt>{t("Created on")}</dt><dd>{profile.created_at?.slice(0,10)||"—"}</dd></div>
+        <dl><div><dt>{t("Branch")}</dt><dd>{profile.branch_name||t("Main ISP")}</dd></div><div><dt>{t("POP mode")}</dt><dd>{t(popModes[profile.pop_mode||"own"])}</dd></div><div><dt>{t("Contact person")}</dt><dd>{profile.contact_person||"—"}</dd></div><div><dt>{t("Phone")}</dt><dd>{profile.phone||"—"}</dd></div>{profile.email&&<div><dt>{copy("Email","ইমেইল")}</dt><dd>{profile.email}</dd></div>}{profile.district&&<div><dt>{copy("District","জেলা")}</dt><dd>{[profile.upazila,profile.district].filter(Boolean).join(", ")}</dd></div>}{shows.server&&<div><dt>{copy("Server","সার্ভার")}</dt><dd>{serverOf.get(profile.id)??"—"}</dd></div>}{walletFor(profile.id)&&<div><dt>{copy("Available Balance","বর্তমান ব্যালেন্স")}</dt><dd>{balance(walletFor(profile.id)!.balance)}</dd></div>}{!!profile.minimum_recharge_minor&&<div><dt>{copy("Minimum recharge","সর্বনিম্ন রিচার্জ")}</dt><dd>{balance(profile.minimum_recharge_minor)}</dd></div>}<div><dt>{t("Address")}</dt><dd>{profile.address||"—"}</dd></div><div><dt>{t("Status")}</dt><dd><Status status={profile.status}/></dd></div><div><dt>{t("Created on")}</dt><dd>{profile.created_at?.slice(0,10)||"—"}</dd></div>
         {data.canSeePopClients&&<div><dt>{t("Current clients")}</dt><dd>{displayCount(countValue(profile.id,"clients"))}</dd></div>}{data.canSeeNetwork&&<><div><dt>{t("Online")}</dt><dd>{displayCount(countValue(profile.id,"online"))}</dd></div><div><dt>{t("Enabled")} / {t("Disabled")}</dt><dd>{displayCount(countValue(profile.id,"enabled"))} / {displayCount(countValue(profile.id,"disabled"))}</dd></div></>}</dl>
-        <div className="bp-row-actions">{headOffice&&<button className="bp-small" type="button" onClick={()=>setEditor({intent:"pop-update-details",record:profile})}>{t("Edit POP")}</button>}{canOpenClients&&<Link className="bp-small" to={"/customers?pop="+profile.id}>{t("Client List")}</Link>}{data.canSeeNetwork&&<Link className="bp-small" to={"/customers?pop="+profile.id+"&connection_status=online"}>{t("Online clients")}</Link>}{headOffice&&<Link className="bp-small" to={"/pop/tariff-config?scope=pop:"+profile.id}>{t("Package Tariff Matrix")}</Link>}{canOpenWallets&&<Link className="bp-small" to="/finance/reseller-wallets">{t("Branch Funding")}</Link>}</div>
+        <div className="bp-row-actions">{headOffice&&<button className="bp-small" type="button" onClick={()=>setEditor({intent:"pop-update-details",record:profile})}>{t("Edit POP")}</button>}{canOpenClients&&<Link className="bp-small" to={"/customers?pop="+profile.id}>{t("Client List")}</Link>}{data.canSeeNetwork&&<Link className="bp-small" to={"/customers?pop="+profile.id+"&connection_status=online"}>{t("Online clients")}</Link>}{headOffice&&<Link className="bp-small" to={"/pop/tariff-config?scope=pop:"+profile.id}>{t("Package Tariff Matrix")}</Link>}{canOpenClients&&<Link className="bp-small" to={"/pop/customers?tab=left&pop="+profile.id}>{copy("Left clients","চলে যাওয়া গ্রাহক")}</Link>}{canOpenWallets&&<Link className="bp-small" to={"/pop/wallets?tab=history&pop="+profile.id}>{copy("Recharge history","রিচার্জ হিস্ট্রি")}</Link>}</div>
+        {!!list?.changes.some(x=>x.entity_id===String(profile.id))&&<div className="bs-changes"><h3>{copy("Change log","পরিবর্তনের লগ")}</h3><ul>{list.changes.filter(x=>x.entity_id===String(profile.id)).slice(0,20).map((x,i)=><li key={i}><b>{actionNames[x.action]??x.action}</b> · {x.actor??"—"} · {when(x.created_at)}</li>)}</ul></div>}
       </section>}
+      {switching&&<PopClientSwitch key={switching.scope} name={switching.name} own={switching.own} count={switchOf.get(switching.scope)??{scope:switching.scope,running:0,stopped:0}} onClose={()=>setSwitching(null)}/>}
+      {loginPop&&loginOf.has(loginPop.id)&&<PopLoginDialog name={loginPop.name} login={loginOf.get(loginPop.id)!} onClose={()=>setLoginId(null)}/>}
       {editor && (
         <BranchEditor
           key={editor.intent+":"+(editor.record?.id??"new")}
@@ -797,6 +951,11 @@ export function BranchWorkspace(data: WorkspaceData) {
           staff={staff}
           locations={data.locations??[]}
           headOffice={headOffice}
+          parentsReady={!!data.parentsReady}
+          profilesReady={!!data.profilesReady}
+          setup={data.setup}
+          hasLogin={!!editor.record&&loginOf.has(editor.record.id)}
+          onKind={headOffice&&!editor.record&&(editor.intent==="branch"||editor.intent==="pop-create")?intent=>setEditor({intent}):undefined}
           onClose={() => setEditor(null)}
         />
       )}

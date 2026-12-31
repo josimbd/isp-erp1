@@ -98,12 +98,16 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
   const requestUrl = new URL(request.url);
   const pathname = requestUrl.pathname;
   const runtime = context.cloudflare.env as Env;
-  const watchLicense=(runtime as {MASTER_INSTALLATION?:string}).MASTER_INSTALLATION!=="true"||
-    !await import("./lib/commercial-license-config.server").then(m=>m.isLicenseAuthority(runtime as AuthEnv,request));
   // Published UI customization is presentation-only; its unavailable revision or
   // D1 read failure must not crash every ERP route or change staff authentication.
   const publicShell=publicShellPath(pathname) || pathname === "/api/login" || pathname === "/api/bootstrap-admin";
-  const snapshot=await (publicShell?published(runtime.DB):sidebarPublication(runtime)).catch(() => null);
+  const [licenseAuthority,snapshot]=await Promise.all([
+    (runtime as {MASTER_INSTALLATION?:string}).MASTER_INSTALLATION==="true"
+      ? import("./lib/commercial-license-config.server").then(m=>m.isLicenseAuthority(runtime as AuthEnv,request))
+      : false,
+    (publicShell?published(runtime.DB):sidebarPublication(runtime)).catch(() => null)
+  ]);
+  const watchLicense=!licenseAuthority;
   // Published revisions and KV JSON can be stale or malformed despite a
   // successful read. The shared menu/theme renderers dereference deeply nested
   // values (preset palettes, typography, navigation children, widget styles).
@@ -146,6 +150,8 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
     sessionRole:session.role,assignedRoleNames:[] as string[],staffPhotoId:null,staffName:session.name,staffEmail:session.email,sessionPermissions:session.permissions
   };
   const isAdmin=session.role==="admin"||session.role==="super_admin";
+  // A Super Admin looking as this POP sees a banner with the way back.
+  const popViewName=isAdmin?null:await import("./lib/pop-view.server").then(m=>m.popView(env as AuthEnv,request)).then(view=>view?.name??null).catch(()=>null);
   const readBilling=isAdmin||hasPermission(session,"billing.view")||hasPermission(session,"payments.view");
   const readSupport=isAdmin||hasPermission(session,"support.view")||hasPermission(session,"tickets.view");
 
@@ -153,7 +159,7 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
   let installationAdminJob:Promise<boolean>|undefined;
   const installationAdmin=()=>installationAdminJob??=tenantSettingsAdmin(env,session);
   const canViewSubscription = platformOwner && (hasPermission(session, "settings.subscription.view") || hasPermission(session, "settings.subscription.manage"));
-  const [stats, subscription, photo, assignedRoles,appearanceSnapshot] = await Promise.all([
+  const [[stats, subscription, photo, assignedRoles,appearanceSnapshot],[showNocDesk,devicesVisible,enterpriseFlags]] = await Promise.all([Promise.all([
     readBilling||readSupport?getDashboardStats(env.DB,session,{customers:false,invoices:readBilling,invoiceTotals:false,payments:false,support:readSupport,network:false,staff:false}).catch(() => null):Promise.resolve(null),
     canViewSubscription ? readSoftwareSubscription(env.DB).catch(() => null) : Promise.resolve(null),
     permittedStaffDocumentAction(session,session.staffId,"view")
@@ -167,18 +173,18 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
         .then(rows=>rows.results.map(row=>row.name)).catch(()=>[])
       : Promise.resolve([]),
     readShellAppearanceSnapshot(env)
-  ]);
-  const appearance=appearanceSnapshot?.hydrated??null;
-  // The shared layout renders two badges, not a complete business dashboard.
-  // Serialize only their authorized scoped values, including on public routes.
-  const [showNocDesk,devicesVisible,enterpriseFlags]=await Promise.all([
+  ]),
+  Promise.all([
     (isAdmin||session.role==="technician"||hasPermission(session,"tickets.manage"))?import("./lib/support-assistant.server").then(async support=>{
       const config=await support.assistantConfig(env.DB,await support.supportTenant(env));
       return !!(config.portal_enabled||config.app_enabled);
     }).catch(()=>false):false,
     import("./lib/device-workspace.server").then(m=>m.deviceWorkspaceVisible(env,session)).catch(()=>false),
     import("./lib/enterprise-controls.server").then(m=>m.enterpriseFeatures(env)).catch(()=>[])
-  ]);
+  ])]);
+  const appearance=appearanceSnapshot?.hydrated??null;
+  // The shared layout renders two badges, not a complete business dashboard.
+  // Serialize only their authorized scoped values, including on public routes.
   const mikrotikVisible=enterpriseFlags.some(f=>f.id==="mikrotik_workspace"&&f.enabled);
   const hardwareJob=import("./lib/hardware-permissions.server").then(m=>m.hardwareAccess(env.DB,session)).then(a=>(Object.keys(hardwareRights) as HardwareRight[]).filter(r=>(mikrotikVisible||!r.startsWith("mikrotik."))&&hardwareAllowed(a,r))).catch(()=>[] as HardwareRight[]);
   const enterpriseRoutes=[
@@ -197,18 +203,20 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
   if(!cacheVisibility.read)hiddenEnterpriseRoutes.add("/network/cache-server");
   if(!cacheVisibility.manage)hiddenEnterpriseRoutes.add("/settings/cache-server");
   if(!cacheVisibility.license){hiddenEnterpriseRoutes.add("/settings/cache-licenses");hiddenEnterpriseRoutes.add("/settings/cache-enrollment");}
-  const [aiCommandVisible,opticalVisible,opticalSettingsAvailable]=await Promise.all([
+  const [aiCommandVisible,opticalVisible,opticalSettingsAvailable,btrcTrafficVisible,oltMonitorVisible]=await Promise.all([
     hasPermission(session,"ai.command.view")&&import("./lib/ai-command/identity.server").then(async m=>{
       try{await m.aiCommandScope(env,request,"read");return true;}catch{}
       try{await m.aiCommandScope(env,request,"configure");return true;}catch{return false;}
     }).catch(()=>false),
     import("./lib/optical/optical-identity.server").then(m=>m.opticalMenuVisible(env,session)).catch(()=>false),
     // Configuration remains reachable for authorized administrators while the optical module is OFF.
-    isAdmin&&hasPermission(session,"network.nms.view")&&hasPermission(session,"network.nms.topology.manage")&&import("./lib/optical/optical-identity.server").then(m=>m.opticalScopeForActor(env,session,"configure")).then(()=>true).catch(()=>false)
+    isAdmin&&hasPermission(session,"network.nms.view")&&hasPermission(session,"network.nms.topology.manage")&&import("./lib/optical/optical-identity.server").then(m=>m.opticalScopeForActor(env,session,"configure")).then(()=>true).catch(()=>false),
+    import("./lib/btrc-traffic-module.server").then(m=>m.btrcTrafficAvailable()).catch(()=>false),
+    import("./lib/olt-optical-monitor-module.server").then(m=>m.oltOpticalMonitorVisible(env,session,key=>hasPermission(session,key))).catch(()=>false)
   ]);
   if(!aiCommandVisible)hiddenEnterpriseRoutes.add("/settings/ai-command-center");
-  if(!await import("./lib/btrc-traffic-module.server").then(m=>m.btrcTrafficAvailable()).catch(()=>false))hiddenEnterpriseRoutes.add("/reports/btrc-traffic-graph");
-  if(!await import("./lib/olt-optical-monitor-module.server").then(m=>m.oltOpticalMonitorVisible(env,session,key=>hasPermission(session,key))).catch(()=>false))hiddenEnterpriseRoutes.add("/network/olt-snmp-monitoring");
+  if(!btrcTrafficVisible)hiddenEnterpriseRoutes.add("/reports/btrc-traffic-graph");
+  if(!oltMonitorVisible)hiddenEnterpriseRoutes.add("/network/olt-snmp-monitoring");
   if(!opticalVisible)hiddenEnterpriseRoutes.add("/network/optical-distribution");
   if(!opticalSettingsAvailable)hiddenEnterpriseRoutes.add("/settings/optical-distribution");
   if(!isAdmin) hiddenEnterpriseRoutes.add("/settings/master");
@@ -324,9 +332,11 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
   // Badge reads share the actual pending scope and projected menu visibility.
   const pendingBadge = dashboardRootPath(pathname) && hasPermission(session,"customers.view") && !hiddenMenuPaths.includes(inactivePendingClientsLink.to)
     ? await readPendingClientCount(env.DB,session).catch(()=>null) : null;
-  const collectorManager = platformOwner && await import("./lib/collector-profiles.server").then(m=>m.canManageCollector(env as AuthEnv,session)).catch(()=>false);
-  const vendorMib=platformOwner||(isAdmin&&await installationAdmin()&&await import("./lib/collector-profiles.server").then(async m=>await m.canSelectPreset(env,session,"OLT")||await m.canSelectPreset(env,session,"SWITCH")).catch(()=>false));
-  const collectorOperator = platformOwner && await import("./lib/collector-profiles.server").then(m=>m.canOperateCollector(env as AuthEnv,session)).catch(()=>false);
+  const [collectorManager,vendorMib,collectorOperator]=await Promise.all([
+    platformOwner && import("./lib/collector-profiles.server").then(m=>m.canManageCollector(env as AuthEnv,session)).catch(()=>false),
+    platformOwner||(isAdmin&&installationAdmin().then(allowed=>allowed&&import("./lib/collector-profiles.server").then(async m=>await m.canSelectPreset(env,session,"OLT")||await m.canSelectPreset(env,session,"SWITCH")).catch(()=>false))),
+    platformOwner && import("./lib/collector-profiles.server").then(m=>m.canOperateCollector(env as AuthEnv,session)).catch(()=>false)
+  ]);
   const editorIntent=studioNavigationIntent(pathname,requestUrl.search);
   const masterEditor=editorIntent==="master"&&isAdmin&&Boolean(rights.pathLevel("/settings/master"))&&!hiddenMenuPaths.includes("/settings/master");
   const previewEditor=editorIntent==="preview"&&(platformOwner||delegatedStudio)&&hasPermission(session,"ui.customize")&&hasPermission(session,"ui.publish");
@@ -339,7 +349,7 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
         (editorIntent!=="preview"||tool.href===pathname))
     : []) : undefined;
   const syncOwner=await import("./lib/installation-identity.server").then(({installationTenant})=>installationTenant(env as AuthEnv)).then(tenant=>JSON.stringify([tenant,session.staffId])).catch(()=>null);
-  return { syncOwner,grid,studioUnavailable,centralOverviewVisible,hiddenWidgets:Object.keys(resources).filter(k=>k.startsWith("widget.")&&!rights.cards(k)).map(k=>k.slice(7)),canManageTeam:rights.canManage,capabilities:[...rights.allowed],groupedSidebar:!!projectedItems,showSmsVisibilityControl:canManageSms&&visibleKeys.has("modules-sms")&&!hiddenEnterpriseRoutes.has("/modules/sms"),studioAvailable:!!studio,studioTools,studioWords:studio?dictionary(studio.items):undefined,studioTheme:studio?.items.find(i=>i.kind==="theme"),studioCards:studio?.items.filter(i=>i.kind==="card"),watchLicense,collectorManager,collectorOperator,captureExempt,platformOwner,delegatedStudio,tenantStudioTools,vendorMib,paymentTabs,canSeeNagad,masterInlineControls,cacheVisibility,aiCommandVisible,opticalSettingsAvailable,licenseManager,enterpriseRoutes,contextualMenu,hiddenMenuPaths,menuTokens,devicesVisible,showBackupShortcut:access.has("backup_restore")&&!!projection&&!menuNodes(menuSource?.config.navigation.items??[]).some(n=>n.routeKey===routeKey("/backup-settings")),
+  return { popViewName,syncOwner,grid,studioUnavailable,centralOverviewVisible,hiddenWidgets:Object.keys(resources).filter(k=>k.startsWith("widget.")&&!rights.cards(k)).map(k=>k.slice(7)),canManageTeam:rights.canManage,capabilities:[...rights.allowed],groupedSidebar:!!projectedItems,showSmsVisibilityControl:canManageSms&&visibleKeys.has("modules-sms")&&!hiddenEnterpriseRoutes.has("/modules/sms"),studioAvailable:!!studio,studioTools,studioWords:studio?dictionary(studio.items):undefined,studioTheme:studio?.items.find(i=>i.kind==="theme"),studioCards:studio?.items.filter(i=>i.kind==="card"),watchLicense,collectorManager,collectorOperator,captureExempt,platformOwner,delegatedStudio,tenantStudioTools,vendorMib,paymentTabs,canSeeNagad,masterInlineControls,cacheVisibility,aiCommandVisible,opticalSettingsAvailable,licenseManager,enterpriseRoutes,contextualMenu,hiddenMenuPaths,menuTokens,devicesVisible,showBackupShortcut:access.has("backup_restore")&&!!projection&&!menuNodes(menuSource?.config.navigation.items??[]).some(n=>n.routeKey===routeKey("/backup-settings")),
     showMenuManager:(platformOwner||delegatedStudio)&&!!projection&&hasPermission(session,"ui.customize")&&menuNodes(projection.navigation.items).some(n=>n.routeKey===routeKey("/settings/customizer")),hardware,showNocDesk,smsModuleEnabled,canManageSms,language,ui:uiSnapshot?projection:null,brand,portalStudio:null,appearance, stats:{openTickets:readSupport?stats?.openTickets??null:null,
     unpaidInvoices:readBilling?stats?.unpaidInvoices??null:null,
     pendingShortcutAllowed:pendingBadge?.allowed===true,pendingClientCount:pendingBadge?.allowed?pendingBadge.count:null},
@@ -428,6 +438,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
           .j-menu-toggle{display:none;width:40px;height:40px;border:1px solid var(--line);border-radius:10px;background:#fff;color:#24324b;font-size:21px;cursor:pointer;align-items:center;justify-content:center;flex-shrink:0}.j-sidebar-backdrop{display:none}\n          .j-top-search-wrap{position:relative;flex:0 1 230px;width:min(230px,20vw);min-width:125px}.j-top-search{display:flex;align-items:center;background:white;border-radius:18px;overflow:hidden;width:100%}.j-search-results{position:absolute;top:calc(100% + 7px);left:0;width:min(360px,88vw);max-height:360px;overflow:auto;background:#fff;color:#24364a;border:1px solid #d8e0e7;border-radius:8px;box-shadow:0 10px 28px #07142c33;z-index:1200}.j-search-state{padding:12px 14px;color:#718096;font-size:13px}.j-search-result{display:block;padding:10px 14px;border-bottom:1px solid #edf0f3}.j-search-result:hover,.j-search-all:hover{background:#f2f6f9}.j-search-result strong{display:block;font-size:13px;color:#1e415c}.j-search-result small{display:block;font-size:11px;color:#718096;margin-top:3px}.j-search-all{display:block;padding:10px 14px;color:#147da7;font-size:12px;font-weight:700}.j-top-search input{min-width:0;flex:1;border:0;outline:0;padding:8px 12px;font-size:13px;color:#24364a}.j-top-search button{border:0;background:white;color:#1e415c;font-size:19px;padding:0 9px;cursor:pointer}.j-top-actions{display:flex;align-items:center;justify-content:flex-end;gap:8px;margin-left:auto;min-width:0}.j-language-toggle{border:1px solid #ffffff55;background:#ffffff14;color:#fff;border-radius:7px;padding:7px 10px;font-size:11px;font-weight:700;white-space:nowrap;cursor:pointer}.j-language-toggle:hover{background:#ffffff28}.j-invoice-message{font-size:12px;font-weight:700;white-space:nowrap}.j-top-alert,.j-next-bill{background:#ffc400;color:#182531;border-radius:18px;padding:7px 10px;font-size:11px;font-weight:700;white-space:nowrap}.j-top-link{color:#fff;background:#ffffff12;border-radius:5px;padding:8px 9px;font-size:11px;font-weight:700;white-space:nowrap}.j-top-icon{position:relative;width:29px;height:29px;display:grid;place-items:center;border-radius:50%;background:#ffffff14;color:#fff;font-size:14px}.j-top-icon small{position:absolute;right:-3px;top:-4px;min-width:14px;height:14px;padding:0 3px;border-radius:7px;background:#101820;color:white;font-size:9px;text-align:center;line-height:13px}.j-top-title{font-weight:700;font-size:14px;color:#fff}.j-top-sub{font-size:12px;color:#cfdae2;margin-top:3px}.j-live{display:flex;align-items:center;gap:7px;color:#e4f4ed;font-size:12px;font-weight:700;background:#ffffff12;padding:8px 11px;border-radius:5px}
           .j-live-dot{width:7px;height:7px;border-radius:50%;background:#20b879;box-shadow:0 0 0 3px #20b87922}
           .j-avatar{width:36px;height:36px;border-radius:12px;background:#eaf0ff;color:#275bd4;display:grid;place-items:center;font-weight:800}.j-mobile-logout{display:none}.j-mobile-logout button{width:100%;border:1px solid #d5dee8;background:#fff;color:#173047;border-radius:8px;padding:12px 14px;font-weight:700;text-align:left;cursor:pointer}
+          .j-pop-view{position:sticky;top:var(--ws-bar,0);z-index:30;display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;justify-content:center;padding:8px 16px;background:#5b1b6b;color:#fff;font-size:.9rem}.j-pop-view button{min-height:34px;padding:4px 14px;border:0;border-bottom:3px solid #004c73;border-radius:9px;background:#006fa8;color:#fff;font:inherit;font-weight:700;cursor:pointer}
           .j-content{padding:20px 24px;max-width:1600px;margin:0 auto;background:#f3f7fa;min-height:calc(100vh - 62px)}
           @media(width < 1101px){.j-shell{display:block}.j-sidebar{position:fixed;z-index:1001;left:0;top:0;bottom:0;width:min(82vw,320px);height:100vh;height:100dvh;max-height:100vh;max-height:100dvh;min-height:0;display:flex!important;flex-direction:column!important;overflow:hidden;transform:translateX(-105%);transition:transform .24s ease;box-shadow:12px 0 35px #07142c35;padding-bottom:env(safe-area-inset-bottom)}.j-sidebar.j-sidebar-open{transform:translateX(0)}.j-brand{height:62px;min-height:62px;flex:0 0 62px}.j-nav{display:block;flex:1 1 auto;height:calc(100dvh - 62px - env(safe-area-inset-bottom));min-height:0;max-height:calc(100dvh - 62px - env(safe-area-inset-bottom));gap:0;padding:10px 12px 28px;overflow-y:scroll;overflow-x:hidden;overscroll-behavior-y:contain;-webkit-overflow-scrolling:touch;touch-action:pan-y;scrollbar-width:thin}.j-nav-group{display:block;margin:0 0 10px}.j-nav-label,.j-side-foot{display:none}.j-nav a{white-space:normal;padding:11px 13px;margin:3px 0}.j-nav summary{padding:11px 13px}.j-sidebar-backdrop{display:block;position:fixed;inset:0;z-index:1000;background:#08132680;opacity:0;visibility:hidden;transition:opacity .2s ease,visibility .2s ease}.j-sidebar-backdrop.j-backdrop-open{opacity:1;visibility:visible}.j-menu-toggle{display:inline-flex}.j-topbar{height:62px;padding:0 14px;justify-content:flex-start}.j-topbar>div:first-child{min-width:0;flex:1}.j-top-actions{gap:6px}.j-top-search-wrap{width:165px;flex-basis:165px;min-width:0}.j-top-link{display:none}.j-invoice-message,.j-next-bill{display:none}.j-top-alert{font-size:9px;padding:7px}.j-live{display:none}.j-logout{display:flex;flex:0 0 auto}.j-top-actions > .j-logout button{width:32px;height:32px;padding:0!important;min-width:32px;border:1px solid #7bd5dc!important;border-radius:10px!important;background:linear-gradient(135deg,#ffffff,#d9fbf7)!important;color:#123c56!important;font-size:19px!important;display:grid;place-items:center;box-shadow:0 2px 8px #061b2a30}.j-mobile-logout{display:block;flex:0 0 auto;padding:12px 12px calc(12px + env(safe-area-inset-bottom));border-top:1px solid #d6dce0;background:#f1f1f1}.j-content{padding:14px 12px}}@media(max-width:620px){.j-language-toggle{font-size:10px;padding:6px 7px}.j-top-search-wrap{width:125px;flex-basis:125px}.j-top-actions{gap:5px}.j-top-alert{display:none}.j-top-icon{width:25px;height:25px}}@media(min-width:1101px){.j-menu-toggle{display:none!important}.j-sidebar{transform:none!important}.j-sidebar-backdrop{display:none!important}}@media(width < 1101px){.j-menu-toggle{display:inline-flex!important}.j-sidebar:not(.j-sidebar-open){visibility:hidden;pointer-events:none}.j-sidebar.j-sidebar-open{visibility:visible;pointer-events:auto}}\n          /* Android browsers can expose a desktop-sized CSS viewport on narrow phones. */\n          @media(max-device-width:760px){.j-shell{display:block!important;width:100%;min-width:0;overflow-x:hidden}.j-sidebar{position:fixed!important;left:0;top:0;bottom:0;width:min(82vw,320px)!important;height:100dvh!important;min-height:0!important;transform:translateX(-105%)!important;z-index:1001}.j-sidebar.j-sidebar-open{transform:translateX(0)!important}.j-menu-toggle{display:inline-flex!important}.j-sidebar-backdrop{display:block!important}.j-sidebar-backdrop.j-backdrop-open{opacity:1;visibility:visible}.j-main{width:100%;min-width:0;margin:0}.j-topbar{width:100%;min-width:0;padding-left:10px;padding-right:10px}.j-top-search-wrap{width:min(34vw,165px);flex:0 1 min(34vw,165px)}.j-content{width:100%;max-width:100%;min-width:0;padding:12px 10px;overflow-x:hidden}}
         .j-language-tabs{display:inline-flex;align-items:center;flex-shrink:0;border:1px solid #d6dded;border-radius:999px;overflow:hidden;background:#fff;margin-left:4px}.j-language-tabs button{border:0;background:transparent;color:#475569;padding:8px 10px;min-height:34px;font-size:11px;font-weight:800;cursor:pointer;white-space:nowrap}.j-language-tabs button.active{background:#6536bd;color:#fff}.j-language-tabs button:focus-visible{outline:2px solid #21b6e8;outline-offset:-2px}@media(max-width:620px){.j-language-tabs button{padding:7px 8px;font-size:10px}}`}</style>
@@ -1047,6 +1058,9 @@ export default function App() {
             canManageTeam={!!(rootData&&"canManageTeam" in rootData&&rootData.canManageTeam)} name={staffName} roleLabel={roleLabel} photoId={staffPhotoId} t={t}/>
           : <NavLink className="j-account-button" to="/login">{t("Sign in")} →</NavLink>}</div>
         </header>
+        {rootData&&"popViewName" in rootData&&rootData.popViewName&&<form className="j-pop-view" role="status" method="post" action="/api/pop-view">
+          <input type="hidden" name="intent" value="exit"/><span>{uiLanguage==="bn"?"আপনি এখন POP হিসেবে দেখছেন: ":"You are viewing as POP: "}<strong>{rootData.popViewName}</strong></span>
+          <button>{uiLanguage==="bn"?"POP View থেকে বের হোন":"Exit POP View"}</button></form>}
         <main className="j-content" data-network-page={networkWorkspaceActive||undefined}><UiLanguageContext.Provider value={uiLanguage}>
           <GlobalAutoSync owner={rootData&&"syncOwner" in rootData?rootData.syncOwner??null:null} allowed={Boolean(sessionRole)&&!monitoring&&!(rootData&&"studioUnavailable" in rootData&&rootData.studioUnavailable)&&menuVisible(location.pathname)} revision={rootData}><MasterSettingsWorkspace menu={masterSections} enabled={masterActive}>
           {networkWorkspaceActive&&sessionRole&&<NetworkWorkspaceNav allowed={hardwareVisible} role={sessionRole} permissions={sessionPermissions} lang={uiLanguage}
