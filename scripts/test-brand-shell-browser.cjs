@@ -445,7 +445,8 @@ async function checkDashboardOverviewDedupe(browser,origin){
   assert.equal(await page.locator('[data-dash-card=active-performance] .jbd-snapshot-legend a').count(),3,"Status panel keeps the links of its hidden cards");
   assert.equal(await page.locator(".jbd-period-result").count(),0,"Today's receipts are not repeated in the period bar");
   assert.equal(await page.locator(".metric-collection .jbd-receipt-count").count(),1);
-  await page.getByRole("button",{name:"This Month",exact:true}).click();await page.locator(".jbd-period-result").waitFor();
+  // Last month never equals today. "This Month" does on the first day of a month.
+  await page.getByRole("button",{name:"Last Month",exact:true}).click();await page.locator(".jbd-period-result").waitFor();
   assert.equal(await page.locator(".jbd-receipt-count").count(),0,"Another period is never labelled as today's collection");
   await save(Object.fromEntries([...empty,"extra:Left Clients"].map(id=>[id,{visible:true}])));await page.reload();await card("finance:Income").waitFor();
   for(const id of [...empty,"extra:Left Clients"])assert.equal(await card(id).count(),1,"Manage Cards turns the card on "+id);
