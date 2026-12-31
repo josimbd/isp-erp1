@@ -283,6 +283,7 @@
     "apps/control-plane/migrations/2026-12-27-cache-licenses.sql": "95d00592b8f264d92bbda650d6d29a3f0038dde157d3da9d7f42da498034d339",
     "migrations/add_cache_server_module.sql": "464da5740b1a9adfe654242f2756594687dace6446997b5f1895ae3252dade6e",
     "apps/control-plane/migrations/2026-12-27-cache-trial-claims.sql": "5e929afbe53e3321393a0ca6b0b63b154478f9d9dc84d523d930b1d54fab447d",
+    "apps/control-plane/migrations/2027-01-01-public-site-signups.sql": "62937e8f20cd2ca362a0ff74f71cf503f4166013fa5e051950b6867abb743a90",
     "migrations/add_cache_enrollment_intents.sql": "6430cac7cfb99fc51d784b030d1911e2b3881885f2366481a9b5759627d74a44",
     "migrations/add_cache_storage_selection.sql": "7f142a447e0b59556ee708cb85552cef4e1a71af6f8f933fa70746f10cb31bc6",
     "migrations/2026-12-27-ai-command-storage.sql": "beadb7ad1031aa474556fbd4bd258c69415f36957043fd165a019e0d875a70e9",
