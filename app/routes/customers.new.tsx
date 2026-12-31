@@ -29,6 +29,8 @@ import {staffPickerOptions,resolveStaffAssignment,staffAssignmentFields,type Sta
 import { CustomerFieldError } from "../lib/customer-field-error";
 import { CustomerFieldIssues, CustomerFieldMessage } from "../components/CustomerFieldIssues";
 import { useUiLanguage } from "../lib/use-ui-language";
+import {netMonthlyBill,priceLockError} from "../lib/price-lock.server";
+import {PriceLockOverride} from "../components/PriceLockOverride";
 import { Form, Link, redirect, useLoaderData, useActionData, useFetcher, useNavigation, useLocation } from "react-router";
 import { LoadingSubmitButton, useSubmissionGuard } from "../components/LoadingSubmitButton";
 import { matchesSubmission } from "../lib/ui-loading";
@@ -226,6 +228,7 @@ export async function action({ context, request }: ActionFunctionArgs) {
     }
   }
   let monthlyBillOverride:number|undefined;
+  let priceOverride:number|null=null;
   let packageListPrice:number|undefined;
   {
     const packages=await customerPackages(env.DB,session);
@@ -241,6 +244,10 @@ export async function action({ context, request }: ActionFunctionArgs) {
       monthlyBillOverride=Number(raw);
       packageListPrice=selectedPackage.price;
     }
+    const sellPrice=netMonthlyBill(monthlyBillOverride??Number(selectedPackage.price||0),permanent?.rule);
+    const locked=await priceLockError(env.DB,session,{packageId:selectedPackage.id,routerId:binding?.mikrotik_router_id,amount:sellPrice},form.get("price_override")==="1");
+    if(locked)return {error:locked,priceLock:session.role==="super_admin"};
+    if(form.get("price_override")==="1")priceOverride=sellPrice;
     if(!binding)input.server_name=selectedPackage.server_name || "";
     if(!binding)input.mikrotik_profile=selectedPackage.profile_name || input.mikrotik_profile;
     if(needed("package_server") && !input.server_name) return {field:"package_id",error:"Choose a package linked to a server for PPPoE."};
@@ -420,7 +427,7 @@ export async function action({ context, request }: ActionFunctionArgs) {
     }
     if (customerId > 0) {
       await env.DB.prepare("INSERT INTO customer_audit_logs (customer_id,action,changes_json) VALUES (?, 'customer_created', ?)")
-        .bind(customerId, JSON.stringify({ created_by_staff_id: session.staffId, created_by_role: session.role, ...(permanent?{permanent_discount:{type:permanent.rule.discount_type,value:permanent.rule.discount_value,vat_enabled:permanent.rule.vat_enabled},...(permanent.vat?{vat_policy:permanent.vat}:{})}:{}), ...(monthlyBillOverride!==undefined?{package_price:packageListPrice,monthly_bill:monthlyBillOverride}:{}), zone_id: zone?.id??null, sub_zone_id: Number(input.sub_zone)||null, nid_front_uploaded: Boolean(input.nid_photo_key), nid_back_uploaded: Boolean(nidBackObjectKey) })).run();
+        .bind(customerId, JSON.stringify({ created_by_staff_id: session.staffId, created_by_role: session.role, ...(priceOverride===null?{}:{price_lock_override:priceOverride}), ...(permanent?{permanent_discount:{type:permanent.rule.discount_type,value:permanent.rule.discount_value,vat_enabled:permanent.rule.vat_enabled},...(permanent.vat?{vat_policy:permanent.vat}:{})}:{}), ...(monthlyBillOverride!==undefined?{package_price:packageListPrice,monthly_bill:monthlyBillOverride}:{}), zone_id: zone?.id??null, sub_zone_id: Number(input.sub_zone)||null, nid_front_uploaded: Boolean(input.nid_photo_key), nid_back_uploaded: Boolean(nidBackObjectKey) })).run();
     }
     // Newly created PPPoE customers need a RouterOS provisioning command.
     // Use the saved API/REST/Agent order and preserve existing Agent delivery.
@@ -811,7 +818,7 @@ export default function NewCustomerPage() {
       if(el instanceof HTMLSelectElement && conditionSources.includes(el.name)) setConditionValues(values=>({...values,[el.name]:el.value}));
     }} onSubmit={e=>{if(kycBusy)e.preventDefault();else guardSubmit(e,submitting);}} style={{background:"transparent",borderRadius:10,padding:0}}>
 
-      {result?.error && !("field" in result)&&<div role="alert" style={{background:"#fee2e2",color:"#991b1b",padding:12,borderRadius:9,marginBottom:12,fontSize:13}}>{result.error}</div>}
+      {result?.error && !("field" in result)&&<div role="alert" style={{background:"#fee2e2",color:"#991b1b",padding:12,borderRadius:9,marginBottom:12,fontSize:13}}>{result.error}{"priceLock" in result&&result.priceLock&&<PriceLockOverride/>}</div>}
       {!layout.sections.some(part=>part.id==="service")&&policy&&inventory&&<ClientNetworkFields key={selectedPackageId} policy={policy} inventory={inventory} packageId={selectedPackageId} onProtocol={setProtocol}/>}
       <input type="hidden" name="request_id" value={createRequestId.current}/>
       <input type="hidden" name="entry_revision" value={layout.revision}/>

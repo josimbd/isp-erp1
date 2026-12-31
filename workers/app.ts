@@ -1713,6 +1713,13 @@ function requiredPermission(path: string, method: string): string | null {
   if (path === "/settings/attendance-shifts") return "hrm.devices.manage";
   if (path === "/inventory/pos") return "inventory.pos.manage";
   if (path === "/finance/reseller-wallets") return "payments.settlement.settings";
+  // Each page also limits rows to the staff member's own Branch/POP.
+  if (staffPage === "/branches") return method === "GET" || method === "HEAD" ? "branches.view" : "branches.manage";
+  if (staffPage === "/pop/customers" || staffPage === "/pop/bandwidth") return "customers.view";
+  if (staffPage === "/pop/transfers") return method === "GET" || method === "HEAD" ? "customers.view" : "customers.update";
+  if (staffPage === "/pop/wallets" || staffPage === "/pop/sms") return "payments.branch_ledger.view";
+  if (staffPage === "/pop/renewals") return "customers.expiry.extend";
+  if (staffPage.startsWith("/pop/")) return "branches.manage";
   if (path === "/settings/upstream-failover") return "network.nms.devices.manage";
   if (path === "/settings/mobile-presentation") return "ui.brand.assets";
   if (path === "/settings/expired-access") return "payments.settlement.settings";

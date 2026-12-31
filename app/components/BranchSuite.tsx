@@ -1,0 +1,77 @@
+import {useEffect,useRef,type ReactNode} from "react";
+import {Form,Link,useNavigation,useSearchParams} from "react-router";
+import {useUiLanguage} from "../lib/use-ui-language";
+import {StudioTable} from "./StudioTable";
+import "../styles/branch-suite.css";
+
+export function useCopy(){
+ const {language}=useUiLanguage(),locale=language==="bn"?"bn-BD":"en-BD";
+ return {language,copy:(en:string,bn:string)=>language==="bn"?bn:en,
+  number:(n:number)=>n.toLocaleString(locale),
+  // Saved times are UTC. Show Bangladesh time.
+  when:(utc:string)=>new Date(utc.replace(" ","T")+"Z").toLocaleString("sv-SE",{timeZone:"Asia/Dhaka"}).slice(0,16),
+  money:(minor:number)=>(minor<0?"−":"")+"৳"+(Math.abs(minor)/100).toLocaleString(locale,{minimumFractionDigits:2,maximumFractionDigits:2})};
+}
+const answersBn:Record<string,string>={
+ "The wallet balance and credit limit do not cover this amount.":"ওয়ালেটের ব্যালেন্স ও ক্রেডিট লিমিটে এই টাকা কুলায় না।",
+ "This POP wallet is off.":"এই POP-এর ওয়ালেট বন্ধ আছে।",
+ "The client changed. Reload and try again.":"গ্রাহকের তথ্য বদলেছে। পেজ রিলোড করে আবার চেষ্টা করুন।",
+ "The SMS balance is too low.":"SMS ব্যালেন্স কম।",
+ "This reference is already used.":"এই রেফারেন্স আগে ব্যবহার হয়েছে।",
+ "Setup is pending. Apply the Branch & POPs database update first.":"সেটআপ বাকি আছে। আগে Branch & POPs ডাটাবেস আপডেট প্রয়োগ করুন।",
+ "Permission required":"অনুমতি নেই","Enter a valid amount.":"সঠিক টাকার পরিমাণ দিন।","Enter a valid number.":"সঠিক সংখ্যা দিন।",
+ "Enter a reason.":"কারণ লিখুন।","Select a POP.":"একটি POP বাছাই করুন।","Saved.":"সেভ হয়েছে।",
+ "Client not found.":"গ্রাহক পাওয়া যায়নি।","Client transferred.":"গ্রাহক স্থানান্তর হয়েছে।",
+ "Recharge saved.":"রিচার্জ হয়েছে।","Client renewed.":"গ্রাহকের মেয়াদ বাড়ানো হয়েছে।",
+ "The account does not have enough cash.":"অ্যাকাউন্টে যথেষ্ট নগদ নেই।",
+};
+export type Answer={message?:string;error?:string}|undefined;
+export function SuitePage({title,note,action,result,children}:{title:[string,string];note:[string,string];action?:ReactNode;result?:Answer;children:ReactNode}){
+ const {copy,language}=useCopy(),text=result?.error??result?.message;
+ return <main className="branch-suite" data-erp-style="branch-suite">
+  <header className="bs-mast"><div><h1>{copy(...title)}</h1><p>{copy(...note)}</p></div>{action&&<div className="bs-actions">{action}</div>}</header>
+  {text&&<p className="bs-note" role={result?.error?"alert":"status"}>{language==="bn"?answersBn[text]??text:text}</p>}
+  {children}
+ </main>;
+}
+export function SetupPending(){
+ const {copy}=useCopy();
+ return <p className="bs-note" role="status">{copy("Setup is pending. This part opens after the Branch & POPs database update is applied.","সেটআপ বাকি আছে। Branch & POPs ডাটাবেস আপডেট প্রয়োগের পর এই অংশ চালু হবে।")}</p>;
+}
+/** Tabs are links, so a tab can be bookmarked and opened directly. */
+export function SuiteTabs({tabs,current}:{tabs:readonly (readonly [string,string,string])[];current:string}){
+ const {copy}=useCopy();
+ return <nav className="bs-tabs" aria-label={copy("Sections","বিভাগ")}>{tabs.map(([id,en,bn])=>
+  <Link key={id} to={"?tab="+id} aria-current={id===current?"page":undefined}>{copy(en,bn)}</Link>)}</nav>;
+}
+export type Column=readonly [en:string,bn:string,numeric?:boolean];
+export function SuiteTable({id,columns,rows,empty}:{id:string;columns:readonly Column[];rows:{key:string|number;cells:ReactNode[]}[];empty?:[string,string]}){
+ const {copy}=useCopy();
+ if(!rows.length)return <p className="bs-empty" role="status">{copy(...(empty??["No records yet.","এখনো কোনো রেকর্ড নেই।"]))}</p>;
+ return <div className="bs-table" tabIndex={0} role="region" aria-label={copy("Records","রেকর্ড")}><StudioTable tableId={id} columnKeys={columns.map(c=>c[0])}><thead><tr>{columns.map(([en,bn,numeric])=>
+  <th key={en} scope="col" className={numeric?"bs-num":undefined}>{copy(en,bn)}</th>)}</tr></thead>
+  <tbody>{rows.map(row=><tr key={row.key}>{row.cells.map((cell,i)=><td key={i} className={columns[i][2]?"bs-num":undefined}>{cell}</td>)}</tr>)}</tbody></StudioTable></div>;
+}
+export function SuiteFilter({pops,search=true}:{pops:{id:number;name:string}[];search?:boolean}){
+ const {copy}=useCopy(),[params]=useSearchParams();
+ return <Form method="get" className="bs-filter" key={params.toString()}>{params.get("tab")&&<input type="hidden" name="tab" value={params.get("tab")!}/>}
+  {search&&<label>{copy("Search client","গ্রাহক খুঁজুন")}<input type="search" name="q" defaultValue={params.get("q")??""} placeholder={copy("Name, phone or ID","নাম, ফোন বা আইডি")}/></label>}
+  <label>POP<select name="pop" defaultValue={params.get("pop")??""}><option value="">{copy("All POPs","সব POP")}</option>{pops.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
+  <button className="bs-plain">{copy("Show","দেখুন")}</button></Form>;
+}
+export function SuitePages({page,more}:{page:number;more:boolean}){
+ const {copy,number}=useCopy(),[params]=useSearchParams();
+ if(page===1&&!more)return null;
+ const to=(n:number)=>{const next=new URLSearchParams(params);next.set("page",String(n));return "?"+next;};
+ return <nav className="bs-pages" aria-label={copy("Pages","পাতা")}>{page>1&&<Link className="bs-plain" to={to(page-1)}>{copy("Previous","আগের")}</Link>}<span>{number(page)}</span>{more&&<Link className="bs-plain" to={to(page+1)}>{copy("Next","পরের")}</Link>}</nav>;
+}
+export function Save({children,name,value}:{children:ReactNode;name?:string;value?:string}){
+ const busy=useNavigation().state!=="idle";
+ return <button className="bs-3d" name={name} value={value} disabled={busy}>{children}</button>;
+}
+export function SuiteDialog({title,onClose,children}:{title:string;onClose:()=>void;children:ReactNode}){
+ const ref=useRef<HTMLDialogElement>(null),{copy}=useCopy();
+ useEffect(()=>{const d=ref.current;d?.showModal();return()=>d?.close();},[]);
+ return <dialog ref={ref} className="bs-dialog" aria-label={title} onCancel={e=>{e.preventDefault();onClose();}}>
+  <header><h2>{title}</h2><button type="button" className="bs-plain" onClick={onClose}>{copy("Close","বন্ধ")}</button></header>{children}</dialog>;
+}
