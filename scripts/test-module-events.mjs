@@ -14,6 +14,13 @@ const overrides = {
     hasPermission:(actor,p)=>p==="roles.manage"?actor.granted:actor.permissions?.includes(p)},
   "app/lib/commercial-license.server.ts":{requireLicensedAction:async()=>testEnv.locked?new Response(null,{status:423}):null},
   "app/lib/master-settings-access.server.ts":{platformSettingsOwner:async()=>testEnv.owner},
+  "app/lib/system-hub-access.server.ts":{hubHeaders:{"Cache-Control":"private, no-store","Vary":"Cookie"},hubStatus:async env=>{
+    if(!testEnv.actor)throw new Response(null,{status:401});
+    if(!testEnv.owner)throw new Response(null,{status:403});
+    return {c:{env,actor:testEnv.actor,tenant:"owner_standalone"},status:{unlocked:testEnv.hubUnlocked===true}};
+  },verifyHubActionPin:async(_c,request,pin)=>{if(!testEnv.hubUnlocked||pin!=="87654321"||request.headers.get("Origin")!==new URL(request.url).origin)throw new Response(null,{status:403});}},
+  "app/lib/commercial-license-config.server.ts":{readLicenseJSON:request=>request.json()},
+  "app/lib/module-health-review.server.ts":{moduleHealthAllowed:c=>testEnv.owner===true&&c.actor.granted===true&&testEnv.primary===true,moduleHealthReview:async()=>{testEnv.reviewReads=(testEnv.reviewReads||0)+1;return {modules:[],features:[],mutations:false,rollback:"HOLD"};}},
   "app/lib/sms-vault.server.ts":{sendSmsViaVault:async(...args)=>{testEnv.sent.push(args);return {success:true}}},
 }
 function load(file){
@@ -50,6 +57,56 @@ test("subscriber isolation, once-only registration, unsubscribe and tenant guard
   assert.equal(new Date(issues[0].timestamp).toISOString(),issues[0].timestamp)
   assert.ok(!JSON.stringify(issues).includes("sensitive"))
 })
+test("committed observations are redacted, scoped, bounded and not financial or router dispatch",async()=>{
+ const seen=[],issues=[]
+ const bus=createEventBus("tenant-a",e=>{issues.push(e);return new Promise(()=>{})})
+ assert.throws(()=>bus.on("BILL_PAID","BILLING",()=>{}),/restricted/)
+ assert.throws(()=>bus.on("PPPOE_EXPIRED","MIKROTIK_API",()=>{}),/restricted/)
+ assert.throws(()=>bus.on("CLIENT_CREATED","SMS_SWITCH",()=>{}),/restricted/)
+ const off=bus.on("BILL_PAID","UI_PORTAL",p=>{seen.push(p);assert.ok(Object.isFrozen(p));throw Error("private data")})
+ await assert.rejects(bus.publish("tenant-b","BILL_PAID",{phase:"invoice_paid"}),/scope/)
+ await assert.rejects(bus.publish("tenant-a","BILL_PAID",{phase:"invoice_paid",paymentId:44,popId:2}),/observation/)
+ await assert.rejects(bus.publish("tenant-a","PPPOE_EXPIRED",{phase:"acknowledged"}),/observation/)
+ assert.deepEqual(seen,[])
+ assert.deepEqual(await bus.publish("tenant-a","BILL_PAID",{phase:"invoice_paid"}),[{module:"UI_PORTAL",ok:false}])
+ assert.deepEqual(seen,[{phase:"invoice_paid"}]);off()
+ let aborted=false
+ bus.on("CLIENT_CREATED","UI_PORTAL",(_phase,signal)=>new Promise((_,reject)=>{
+   signal.addEventListener("abort",()=>{aborted=true;reject(Error("late failure"))},{once:true})
+ }))
+ const start=performance.now()
+ assert.deepEqual(await bus.publish("tenant-a","CLIENT_CREATED",{phase:"record_committed"}),[{module:"UI_PORTAL",ok:false}])
+ const elapsed=performance.now()-start
+ assert.ok(elapsed>=2900&&elapsed<4000,"bounded observer deadline "+elapsed)
+ assert.equal(aborted,true)
+ assert.equal(issues.length,2)
+ assert.ok(!JSON.stringify(issues).includes("private data")&&!JSON.stringify(issues).includes("tenant-a"))
+})
+
+test("unknown receipt outcome remains in review; no automatic or manual replay and no foreign tenant claim",async t=>{
+ const sql=new DatabaseSync(":memory:")
+ t.after(()=>sql.close())
+ sql.exec(fs.readFileSync("migrations/2026-12-22-worker-reliability.sql","utf8"))
+ const db={prepare(q){let args=[];const stmt=sql.prepare(q);return {bind(...a){args=a;return this},first:async()=>stmt.get(...args)??null,all:async()=>({results:stmt.all(...args)}),run:async()=>({meta:stmt.run(...args)})}}}
+ const p={paymentId:7,customerId:8,invoiceId:9},tenant="tenant-a"
+ sql.prepare("INSERT INTO failed_jobs(tenant_id,job_id,kind,payment_id,customer_id,invoice_id,status,due_ms,ticket) VALUES(?,?,'receipt_sms',?,?,?,'queued',0,?)")
+  .run(tenant,"receipt_sms:7",7,8,9,crypto.randomUUID())
+ const {runJob,dueReceipts,retryOnce}=load("src/core/retryQueue.ts")
+ let calls=0
+ await runJob(db,"tenant-b","receipt_sms",p,async()=>{calls++},1)
+ await runJob(db,tenant,"receipt_sms",{...p,customerId:99},async()=>{calls++},1)
+ assert.equal(calls,0)
+ await assert.rejects(runJob(db,tenant,"receipt_sms",p,async()=>{calls++;throw Error("lost reply")},1),/verify_delivery/)
+ const row=sql.prepare("SELECT status,ticket FROM failed_jobs").get()
+ assert.equal(row.status,"review")
+ assert.deepEqual(await dueReceipts(db,tenant,600000),[])
+ assert.equal(await retryOnce(db,tenant,5,"receipt_sms:7",row.ticket),false)
+ await runJob(db,tenant,"receipt_sms",p,async()=>{calls++},600000)
+ assert.equal(calls,1)
+ sql.prepare("UPDATE failed_jobs SET status='running',due_ms=0").run()
+ assert.deepEqual(await dueReceipts(db,tenant,600001),[])
+ assert.equal(sql.prepare("SELECT status FROM failed_jobs").get().status,"review")
+})
 test("RX, TX, ONU state, traffic and ping are local to the authorized view",async()=>{
   const a=liveState(), b=liveState()
   const samples=[{rx_power_dbm:-21,tx_power_dbm:2,status:"online"}]
@@ -71,28 +128,27 @@ test("approved OFF enqueue runs once, failure stays visible, mixed installations
   assert.equal(errors.length,1)
   await assert.rejects(restrictExpired({...env,PAYMENT_POLICY_TENANT_ID:"foreign"},async()=>{calls.push(0)},12,9))
   assert.equal(calls.length,1)
+ const {committedSummaryChange}=load("src/core/cacheLayer.ts")
+ const broken={...env,DB:{prepare:()=>({bind:()=>({run:async()=>{throw Error("fixture cache unavailable")}})})}}
+ await committedSummaryChange(broken,"CLIENT_CREATED")
+ await restrictExpired(broken,async(...args)=>{calls.push(args)},12,9)
+ assert.equal(calls.length,2,"cache projection cannot block durable authorized OFF enqueue")
 })
-test("health endpoint rejects anonymous, unprivileged and scoped staff and redacts faults",async()=>{
-  const statements=[]
-  const env={PAYMENT_POLICY_MODE:"owner_standalone",CACHE:{get:async()=>null},
-    DB:{prepare:q=>({first:async()=>{statements.push(q);if(q.includes("olt_connector"))throw Error("private detail")}})}}
-  const get=()=>loader({context:{cloudflare:{env}},request:new Request("https://example.test/api/system/module-health?tenant_id=beta")})
-  assert.equal((await get()).status,401)
-  testEnv.actor={granted:false}
-  assert.equal((await get()).status,403)
-  testEnv.actor.granted=true
-  assert.equal((await get()).status,403)
-  assert.equal(statements.length,0)
-  testEnv.owner=true
-  const response=await get(),data=await response.json()
-  assert.match(response.headers.get("Cache-Control"),/no-store/)
-  assert.equal(response.status,200)
-  assert.equal(data.modules.length,8)
-  assert.equal(data.modules.find(m=>m.tag==="[OLT_SNMP]").status,"unavailable")
-  assert.equal(data.modules.filter(m=>m.status==="readable").length,7)
-  assert.ok(statements.every(q=>q.startsWith("SELECT ")))
-  assert.ok(!JSON.stringify(data).includes("private"))
-})
+test("health endpoint rejects anonymous, unprivileged, locked and unverified authority",async()=>{
+ const env={PAYMENT_POLICY_MODE:"owner_standalone"};
+ const get=()=>loader({context:{cloudflare:{env}},request:new Request("https://example.test/api/system/module-health?tenant_id=beta")});
+ testEnv.reviewReads=0;testEnv.actor=null;testEnv.owner=false;testEnv.hubUnlocked=false;testEnv.primary=false;
+ assert.equal((await get()).status,401);
+ testEnv.actor={granted:false};assert.equal((await get()).status,403);
+ testEnv.owner=true;assert.equal((await get()).status,403);
+ testEnv.actor.granted=true;assert.equal((await get()).status,403);
+ testEnv.primary=true;assert.equal((await get()).status,403);
+ assert.equal(testEnv.reviewReads,0);
+ testEnv.hubUnlocked=true;const response=await get(),data=await response.json();
+ assert.match(response.headers.get("Cache-Control"),/no-store/);assert.equal(response.status,200);
+ assert.equal(data.mutations,false);assert.equal(data.rollback,"HOLD");assert.equal(testEnv.reviewReads,1);
+ assert.ok(!JSON.stringify(data).includes("ticket"));
+});
 test("real SQLite settlement projection, no replay, sandbox, consent and Live veto",async()=>{
  const sql=new DatabaseSync(":memory:")
  sql.exec(fs.readFileSync("migrations/2026-12-22-worker-reliability.sql","utf8"))
@@ -108,6 +164,8 @@ test("real SQLite settlement projection, no replay, sandbox, consent and Live ve
  CREATE TABLE mikrotik_agent_commands(customer_id,router_id,status,operation);
  CREATE TABLE settings(key,value);
  CREATE TABLE customers(id,name,client_code,phone,mobile_number,archived_at,billing_status);
+ CREATE TABLE reseller_wallet_entries(wallet_id,delta_minor,kind,ref UNIQUE);
+ INSERT INTO reseller_wallet_entries VALUES(41,1250,'payment_commission','fixture-existing-posting');
  CREATE TABLE customer_notification_consent(customer_id,sms_opt_in,opted_out_at);
  CREATE TABLE erp_ui_publication(singleton,revision_id);
  CREATE TABLE erp_ui_revisions(id,config_json);
@@ -149,9 +207,24 @@ test("real SQLite settlement projection, no replay, sandbox, consent and Live ve
  seed(5)
  await Promise.all([dispatchReceipts(env),dispatchReceipts(env)])
  await dispatchReceipts(env)
+ sql.exec(`INSERT INTO erp_audit_logs(id,entity_id,action,module,entity_type,after_json) VALUES(6,'5','payment.settlement.auto_settled','payments','payment','{"order_id":5}')`)
+ await dispatchReceipts(env)
  assert.equal(testEnv.sent.length,1)
+ assert.deepEqual({...sql.prepare("SELECT count(*) n,sum(delta_minor) total FROM reseller_wallet_entries").get()},{n:1,total:1250})
  assert.equal(testEnv.sent[0][3],"Received 50")
  assert.deepEqual(errors,[])
+ seed(7)
+ const originalPrepare=env.DB.prepare
+ const blockedSummary={...env.DB,prepare(q){
+  if(q.includes("VALUES(?,'summary','dashboard',?)"))return {bind:()=>({run:async()=>{throw Error("fixture projection unavailable")}})}
+  return originalPrepare(q)
+ }}
+ await dispatchReceipts({...env,DB:blockedSummary})
+ assert.equal(testEnv.sent.length,2,"verified receipt delivery unaffected by failed projection")
+ assert.equal(errors.length,1)
+ assert.equal(sql.prepare("SELECT count(*) n FROM reseller_wallet_entries").get().n,1)
+ await assert.rejects(dispatchReceipts({...env,PAYMENT_POLICY_TENANT_ID:"foreign"}))
+ assert.equal(testEnv.sent.length,2)
  assert.equal(sql.prepare("SELECT count(*) n FROM mikrotik_agent_commands").get().n,0)
  const {followEnable,retryEnable}=load("src/modules/MikroTik_API/renewal.server.ts")
  const receipt={paymentId:5,invoiceId:5,customerId:1}
@@ -188,15 +261,17 @@ test("health retry rejects CSRF, scoped, locked, stale or unauthorized requests"
  sql.prepare("INSERT INTO failed_jobs(tenant_id,job_id,kind,invoice_id,status,due_ms,ticket) VALUES(?,?,'receipt_sms',8,'failed',0,?)")
    .run("owner_standalone",id,ticket)
  const env={PAYMENT_POLICY_MODE:"owner_standalone",DB:{prepare:q=>({bind:(...a)=>({run:()=>({meta:sql.prepare(q).run(...a)})})})}}
- const post=async(origin="https://example.test")=>(await action({context:{cloudflare:{env}},request:
+ const post=async(origin="https://example.test",pin="87654321",extra={})=>(await action({context:{cloudflare:{env}},request:
    new Request("https://example.test/api/system/module-health",{method:"POST",headers:{"Content-Type":"application/json",Origin:origin},
-     body:JSON.stringify({id,ticket,tenant_id:"other"})})})).status
- testEnv.actor=null
+     body:JSON.stringify({id,ticket,pin,...extra})})})).status
+ testEnv.actor=null;testEnv.hubUnlocked=false;testEnv.primary=true
  assert.equal(await post(),401)
  testEnv.actor={staffId:5,granted:true,permissions:[]}
  testEnv.owner=false
  assert.equal(await post(),403)
  testEnv.owner=true
+ assert.equal(await post(),403)
+ testEnv.hubUnlocked=true
  assert.equal(await post(),403)
  testEnv.actor.permissions=["customers.view","billing.create_invoice"]
  assert.equal(await post("https://other.test"),403)
@@ -204,6 +279,8 @@ test("health retry rejects CSRF, scoped, locked, stale or unauthorized requests"
  assert.equal(await post(),423)
  assert.equal(sql.prepare("SELECT status FROM failed_jobs").get().status,"failed")
  testEnv.locked=false
+ assert.equal(await post("https://example.test","31415926"),403)
+ assert.equal(await post("https://example.test","87654321",{tenant_id:"other"}),400)
  assert.equal(await post(),202)
  assert.equal(await post(),409)
  assert.equal(sql.prepare("SELECT requested_by FROM failed_jobs WHERE status='queued'").get().requested_by,5)

@@ -386,7 +386,7 @@ export async function action({ context, request }: ActionFunctionArgs) {
     const customerId = Number(created.meta?.last_row_id || 0);
     if (!Number.isSafeInteger(customerId) || customerId < 1) throw new Error("The customer save did not return a valid customer ID.");
     customerCreated = true;
-    await committedSummaryChange(env as AuthEnv,"CLIENT_UPDATED");
+    await committedSummaryChange(env as AuthEnv,"CLIENT_CREATED");
     if (customerId > 0 && nidBackObjectKey) {
       // Append a private back version; the existing front pointer and OCR records stay independent.
       await nidBackHistoryStatement(env.DB, customerId, nidBackObjectKey, session.staffId).run();

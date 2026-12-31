@@ -73,6 +73,18 @@ async function requirePin(c:HubContext,pin:unknown){
  if(!await verifyPassword(await pinMaterial(c,pin),c.pin.pin_hash,c.pin.salt,c.pin.iterations))return fail(403);
  await clearQuota(c,bucket);
 }
+export async function verifyHubActionPin(c:HubContext,request:Request,pin:unknown){
+ if(request.method!=="POST"||!isSameOrigin(request)||!await hubUnlocked(c,request))return fail(403);
+ await requirePin(c,pin);
+ if(!await hubUnlocked(c,request))return fail(403);
+}
+export async function verifiedOverviewWriteFence(c:HubContext,request:Request,pin:unknown){
+ await verifyHubActionPin(c,request,pin);
+ const token=validGrantCookie(request);if(!token||!c.pin)return fail(403);
+ const digest=await scoped(c,"entry",token),now=Date.now();
+ return {sql:ownerSQL+" AND "+currentPinSql+" AND EXISTS(SELECT 1 FROM system_hub_unlock_grants WHERE "+grantWhere+")",args:[...ownerBind(c,now),...revisionBind(c),c.tenant,c.actor.staffId,c.sessionDigest,digest,"entry",c.pin.revision,c.accountFence,now]};
+}
+export function signOverviewSnapshot(c:HubContext,snapshot:unknown){return hmac(c.env,["system-hub-central-overview-config-v1",c.tenant,snapshot]);}
 const audit=(c:HubContext,action:string)=>c.env.DB.prepare("INSERT INTO erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id) SELECT ?,?,'system_hub','staff',? WHERE changes()=1").bind(c.actor.staffId,action,String(c.actor.staffId));
 async function boundedBody(request:Request){
  if(!request.body)return fail(400);

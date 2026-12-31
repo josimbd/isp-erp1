@@ -8,3 +8,5 @@ export async function loader({context,request}:LoaderFunctionArgs){
   throw new Response("Ask an administrator to enable your own HRM Attendance permission.",{status:403});
  return {staffName:s.name,staffId:s.staffId};
 }
+
+export { OptionalModuleBoundary as ErrorBoundary } from "../components/OptionalModuleBoundary";

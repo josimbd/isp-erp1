@@ -3,7 +3,7 @@ import type { CollectorTelemetryEnv } from "../lib/collector-telemetry.server";
 import "../components/network-management-nav.css";
 import { UnifiedSearchBar } from "../components/UnifiedSearchBar";
 import { UiText } from "../components/UiText";
-import { Form, Link, redirect, useLoaderData, useRevalidator } from "react-router";
+import { Form, Link, redirect, useRouteLoaderData, useLoaderData, useRevalidator } from "react-router";
 import type { LoaderFunctionArgs } from "react-router";
 import { getStaffSession, hasPermission, type AuthEnv } from "../lib/auth.server";
 import {readHardwareHealth} from "../lib/olt-network-health.server";
@@ -213,6 +213,7 @@ const miniButton:React.CSSProperties={display:"inline-flex",alignItems:"center",
 const heading:React.CSSProperties={color:"#142e45",margin:"0 0 6px",fontSize:21};
 const subText:React.CSSProperties={color:"#66798a",fontSize:12,margin:0};
 export default function OltDashboard(){
+ const opticalMonitorVisible=!(useRouteLoaderData<{hiddenMenuPaths?:string[]}>("root")?.hiddenMenuPaths??["/network/olt-snmp-monitoring"]).includes("/network/olt-snmp-monitoring");
   const {t}=useUiLanguage();
   const {selectedPonId,healthDevices,olts,pons,customers,totals,q,filter,canManage,canCustomerDetails,incidentPons,incidentCount,hasMore,connectionNote}=useLoaderData<typeof loader>();
   const revalidator=useRevalidator();
@@ -231,7 +232,7 @@ export default function OltDashboard(){
       <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
         <button type="button" style={miniButton} onClick={()=>revalidator.revalidate()} disabled={revalidator.state!=="idle"}>{revalidator.state==="idle"?t("↻ Refresh"):t("Refreshing…")}</button>
         <Link style={{...miniButton,background:"#e8f7f2",color:"#0c6e60"}} to="/network/olt-router-discovery"><UiText value={"Router-wise Auto Discovery"} /></Link>
-        <Link style={{...miniButton,background:"#f2f7ff",color:"#184b78"}} to="/network/olt-snmp-monitoring"><UiText value={"SNMP Optical Monitoring"} /></Link>
+        {opticalMonitorVisible&&<Link style={{...miniButton,background:"#f2f7ff",color:"#184b78"}} to="/network/olt-snmp-monitoring"><UiText value={"SNMP Optical Monitoring"} /></Link>}
         <Link style={{...miniButton,background:"#0d3150",color:"#fff"}} to="/modules/olts">{canManage?t("+ Add OLT / Settings"):t("OLT Devices")}</Link>
       </div>
     </header>
@@ -350,3 +351,5 @@ export default function OltDashboard(){
   </div>;
 }
 
+
+export { OptionalModuleBoundary as ErrorBoundary } from "../components/OptionalModuleBoundary";

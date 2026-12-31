@@ -57,11 +57,12 @@ console.log("PASS: existing disabled SMS preview splits recipients, validates Ba
  // Execute the actual SMS workspace component and mapped-profile controls with
  // deterministic hooks, JSX and synthetic API responses. No network/provider calls.
  const workspaceDeclarations=parsed.statements.filter(node=>{
-  if(ts.isFunctionDeclaration(node))return ["SmsMessagingPanel","SmsMappingField","SmsMappedProfileEditor","SmsApiLogDetail"].includes(node.name?.text);
+  if(ts.isFunctionDeclaration(node))return ["SmsMessagingPanel","SmsMappingField","SmsMappedProfileEditor"].includes(node.name?.text);
   return ts.isVariableStatement(node)&&node.declarationList.declarations.some(d=>ts.isIdentifier(d.name)&&["SMS_MAPPED_PUBLIC_FIELDS","isCustomSmsGateway"].includes(d.name.text));
  });
- assert.equal(workspaceDeclarations.length,6);
- const workspaceCode=ts.transpileModule(workspaceDeclarations.map(node=>node.getText(parsed)).join("\n")+"\nexport { SmsMessagingPanel,SmsMappingField,SmsMappedProfileEditor,SmsApiLogDetail };",{
+ assert.equal(workspaceDeclarations.length,5);
+ const reportCode=readFileSync("src/modules/SMS_Gateway/delivery-report/SmsDeliveryReport.tsx","utf8").replace("export default function ","function ").replace("export function ","function ");
+ const workspaceCode=ts.transpileModule(workspaceDeclarations.map(node=>node.getText(parsed)).join("\n")+"\n"+reportCode+"\nexport { SmsMessagingPanel,SmsMappingField,SmsMappedProfileEditor,SmsApiLogDetail,SmsDeliveryReport };",{
   compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX},reportDiagnostics:true
  });
  assert.equal(workspaceCode.diagnostics?.length||0,0);
@@ -86,7 +87,7 @@ console.log("PASS: existing disabled SMS preview splits recipients, validates Ba
  let refreshOptions;
  const count=message=>({characterCount:message.length,encodedUnits:message.length,parts:message?1:0,encoding:"GSM-7",message});
  vm.runInNewContext(workspaceCode.outputText,{
-  exports:workspace,RestoreSectionDefaults:()=>{throw Error("Reset is tested separately; no reset during preview");},useUiLanguage:()=>({t:v=>v}),useRevalidator:()=>({revalidate(){}}),
+  exports:workspace, SmsReportBoundary:({children})=>children,Suspense:({children})=>children,RestoreSectionDefaults:()=>{throw Error("Reset is tested separately; no reset during preview");},useUiLanguage:()=>({t:v=>v}),useRevalidator:()=>({revalidate(){}}),
   useState:initial=>{const i=hook++;if(!(i in state))state[i]=typeof initial==="function"?initial():initial;return[state[i],next=>{state[i]=typeof next==="function"?next(state[i]):next}];},
   useEffect:()=>{},useRef,useStaffListRefresh:options=>{refreshOptions=options;refresh.useStaffListRefresh(options);},
   require:name=>{assert.equal(name,"react/jsx-runtime");return{jsx,jsxs:jsx};},
@@ -99,7 +100,7 @@ console.log("PASS: existing disabled SMS preview splits recipients, validates Ba
    assert.match(url,/^\/api\/sms-logs\?/);assert.equal(options.method,undefined);logsRead++;return{ok:true,json:async()=>({data:[{source:"manual",id:1,status:"rejected",created_at:"2026-12-22",provider:liveId,can_retry:true,request_preview:{method:"POST",keys:["user","text"],values:"[redacted]"},response_preview:{success:0},failure_reason:"User name empty"},{source:"manual",id:2,status:"unknown",created_at:"2026-12-22",provider:liveId,can_retry:true},{source:"manual",id:3,status:"rejected",created_at:"2026-12-22",provider:offId,can_retry:true}],kpi:{today:0,monthly:0,failed:0},balances:{}})};}
  });
  const render=(component,props)=>{hook=0;ref=0;return workspace[component](props);};
- const panel=(masterEnabled=true,liveEnabled=true)=>render("SmsMessagingPanel",{providers:profiles,vaultAvailable:true,liveEnabled,masterEnabled});
+ const panel=(masterEnabled=true,liveEnabled=true)=>render("SmsMessagingPanel",{providers:profiles,vaultAvailable:true,liveEnabled,masterEnabled,reportAvailable:true});
  const button=(tree,label)=>nodes(tree).find(node=>node.type==="button"&&textOf(node)===label);
  let tree=panel();
  assert.equal(refreshOptions.active,false,"Provider workspace does not poll delivery logs");
@@ -136,8 +137,9 @@ console.log("PASS: existing disabled SMS preview splits recipients, validates Ba
  assert.equal(logsRead,1);
  assert.equal(refreshOptions.active,true,"Only the delivery-log tab enables the read-only adapter");
  assert.equal(refreshOptions.defaultInterval,120_000);
- assert.equal(nodes(tree).filter(node=>node.type==="button"&&textOf(node)==="Retry").length,1,"retry only definitively rejected enabled recipient path");
- assert.ok(nodes(tree).some(node=>typeof node.type==="function"&&node.type.name==="SmsApiLogDetail"&&node.props.row.failure_reason==="User name empty"));
+ const reportNode=nodes(tree).find(node=>typeof node.type==="function"&&node.type.name==="SmsDeliveryReport");assert.ok(reportNode);const reportTree=workspace.SmsDeliveryReport(reportNode.props);
+ assert.equal(nodes(reportTree).filter(node=>node.type==="button"&&textOf(node)==="Retry").length,1,"retry only definitively rejected enabled recipient path");
+ assert.ok(nodes(reportTree).some(node=>typeof node.type==="function"&&node.type.name==="SmsApiLogDetail"&&node.props.row.failure_reason==="User name empty"));
  // Actual component performs read-only 200-cap recipient review, never submits SMS.
  button(tree,"Send Bulk / Single SMS").props.onClick();tree=panel();
  button(tree,"Search").props.onClick();await new Promise(resolve=>setImmediate(resolve));tree=panel();

@@ -5,7 +5,7 @@ import {useLocalSettingsControls} from "../components/StudioWorkspace";
 import {InventoryDeviceForm} from "../components/DeviceForm";
 import {hardwareAccess} from "../lib/hardware-permissions.server";
 import {hardwareAllowed,deviceRight} from "../lib/hardware-permissions";
-import { isSmsModuleEnabled, SMS_MODULE_SETTING, smsVaultLiveAllowed, smsVaultLiveLocked, renderSmsTemplate, SMS_GATEWAY_PRESETS, SMS_BD_RELAY_LABELS, smsCatalogRelay, type SmsGatewayProvider, SMS_EVENT_TEMPLATES, type SmsEventTemplate, type SmsTemplateSetting, readSmsTemplateLibrary, SMS_VARIABLE_CHIPS, SMS_PROVIDER_HINTS, SMS_PENDING_NATIVE_CONTRACT, SMS_SERVICE_LABELS, type SmsService, type SmsGatewayControls, smsMessagingProvider, previewSmsBody, countSmsMessage, type SmsLibraryTemplate } from "../lib/sms";
+import { isSmsModuleEnabled, SMS_MODULE_SETTING, smsVaultLiveAllowed, smsVaultLiveLocked, renderSmsTemplate, SMS_GATEWAY_PRESETS, SMS_BD_RELAY_LABELS, smsCatalogRelay, type SmsGatewayProvider, SMS_EVENT_TEMPLATES, type SmsEventTemplate, type SmsTemplateSetting, readSmsTemplateLibrary, SMS_VARIABLE_CHIPS, SMS_PROVIDER_HINTS, SMS_PENDING_NATIVE_CONTRACT, SMS_SERVICE_LABELS, type SmsService, type SmsGatewayControls, smsMessagingProvider, previewSmsBody, countSmsMessage, type SmsLibraryTemplate, type SmsReportProps, smsReportPackagePresent } from "../lib/sms";
 import { readSmsGatewayCatalog, type SmsVaultContext } from "../lib/sms-vault.server";
 import {CollectionPresetField,RouterCollectionSettings} from "../components/RouterCollectionSettings";
 import { NetworkLocationFields, type NetworkLocationOptions } from "../components/NetworkLocationFields";
@@ -17,7 +17,7 @@ import MikrotikOneLineInstaller from "../components/MikrotikOneLineInstaller";
 import type {FrozenV7PreviewData,FrozenV7PreviewEnv} from "../lib/mikrotik-v7-preview.server";
 import { getStaffSession, hasPermission, isSameOrigin, type AuthEnv } from "../lib/auth.server";
 import {tenantSettingsAdmin} from "../lib/master-settings-access.server";
-import { useEffect, useRef, useState } from "react";
+import { Component, lazy, Suspense, useEffect, useRef, useState, type ComponentType, type ReactNode } from "react";
 import { Form, redirect, useLoaderData, useParams, useRevalidator } from "react-router";
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 
@@ -61,7 +61,7 @@ export async function loader({ context, params, request }: LoaderFunctionArgs) {
  const ownerSms=params.module==="sms"&&(env as SmsUiEnv).PAYMENT_POLICY_MODE==="owner_standalone"&&!(env as SmsUiEnv).PAYMENT_POLICY_TENANT_ID&&!(env as SmsUiEnv).PAYMENT_POLICY_DB;
  const smsTemplates=ownerSms?await readSmsTemplateLibrary(db):[];
  const smsPops=ownerSms&&hasPermission(session,"customers.view")?(await db.prepare("SELECT id,name FROM pops WHERE archived_at IS NULL ORDER BY name").all<{id:number;name:string}>()).results:[];
- return {routers:[] as RouterRow[],smsModuleEnabled:enabled,canManageSms,smsProviders,smsTemplates,smsPops,smsVaultAvailable:Boolean(ctx),smsLiveEnabled:Boolean(ctx&&await smsVaultLiveAllowed(db,(env as SmsUiEnv).SMS_VAULT_LIVE_ENABLED)),smsLiveGateLocked:smsVaultLiveLocked((env as SmsUiEnv).SMS_VAULT_LIVE_ENABLED)};
+ return {routers:[] as RouterRow[],smsModuleEnabled:enabled,canManageSms,smsReportAvailable:ownerSms&&canManageSms&&enabled&&smsReportPackagePresent(import.meta.glob("../../src/modules/SMS_Gateway/delivery-report/report.server.ts"),import.meta.glob("../../src/modules/SMS_Gateway/delivery-report/SmsDeliveryReport.tsx")),smsProviders,smsTemplates,smsPops,smsVaultAvailable:Boolean(ctx),smsLiveEnabled:Boolean(ctx&&await smsVaultLiveAllowed(db,(env as SmsUiEnv).SMS_VAULT_LIVE_ENABLED)),smsLiveGateLocked:smsVaultLiveLocked((env as SmsUiEnv).SMS_VAULT_LIVE_ENABLED)};
  }
  if(params.module==="mikrotik"||params.module==="olts"||params.module==="switches"){
   const access=await hardwareAccess(db,session);
@@ -882,22 +882,24 @@ function SmsMappedProfileEditor({customGateway,configured,profile,setProfile,t}:
 }
 /** Only sanitized diagnostic values produced by the server can be presented here.
  * Never construct request diagnostics from credential inputs or live recipient data. */
-function SmsApiLogDetail({row,t}:{row:{request_preview?:unknown;response_preview?:unknown;failure_reason?:string;response_shape?:string;payment_id?:number};t:(value:string)=>string}){
- const asText=(value:unknown)=>typeof value==="string"?value.slice(0,4096):value&&typeof value==="object"?JSON.stringify(value,null,2).slice(0,4096):"";
- if(!row.request_preview&&!row.response_preview&&!row.failure_reason&&!row.response_shape&&!row.payment_id)return <span>—</span>;
- return <details><summary>{t("API details")}</summary>
- {row.payment_id&&<p>{t("Receipt number")}: {row.payment_id}</p>}
- {row.request_preview!==undefined&&<><strong>{t("Masked request")}</strong><pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere",maxWidth:"24rem"}}>{asText(row.request_preview)}</pre></>}
- {row.response_preview!==undefined&&<><strong>{t("Redacted provider response")}</strong><pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere",maxWidth:"24rem"}}>{asText(row.response_preview)}</pre></>}
- {row.response_shape&&<p>{t("Response shape")}: {row.response_shape}</p>}{row.failure_reason&&<p>{t("Failure reason")}: {row.failure_reason}</p>}
- </details>;
+const smsReportViews=import.meta.glob<{default:ComponentType<SmsReportProps>}>("../../src/modules/SMS_Gateway/delivery-report/SmsDeliveryReport.tsx");
+const smsReportView=smsReportViews["../../src/modules/SMS_Gateway/delivery-report/SmsDeliveryReport.tsx"];
+const SmsDeliveryReport=lazy(async()=>{if(!smsReportView)throw Error("Delivery log unavailable");return smsReportView();});
+class SmsReportBoundary extends Component<{children:ReactNode;onUnavailable:()=>void;t:(key:string)=>string},{failed:boolean}>{
+ state={failed:false};
+ static getDerivedStateFromError(){return {failed:true};}
+ componentDidCatch(){this.props.onUnavailable();}
+ render(){return this.state.failed?<p role="status">{this.props.t("Delivery logs unavailable")}</p>:this.props.children;}
 }
-function SmsMessagingPanel({providers:status=[],vaultAvailable=false,liveEnabled=false,liveGateLocked=false,masterEnabled=false,templates=[],pops=[]}:{
+function SmsMessagingPanel({providers:status=[],vaultAvailable=false,liveEnabled=false,liveGateLocked=false,masterEnabled=false,reportAvailable=false,templates=[],pops=[]}:{
  providers?:Array<{provider:SmsGatewayProvider;configured:boolean;approved:boolean;enabled:boolean;endpoint:string;connected:boolean;controls:SmsGatewayControls;name?:string;label?:string;priority?:number|string;balanceConfigured?:boolean}>;
- vaultAvailable?:boolean;liveEnabled?:boolean;liveGateLocked?:boolean;masterEnabled?:boolean;templates?:SmsLibraryTemplate[];pops?:Array<{id:number;name:string}>;
+ vaultAvailable?:boolean;liveEnabled?:boolean;liveGateLocked?:boolean;masterEnabled?:boolean;reportAvailable?:boolean;templates?:SmsLibraryTemplate[];pops?:Array<{id:number;name:string}>;
 }={}){
  const {t}=useUiLanguage(),revalidator=useRevalidator();
  const tabs=["Gateways & API Setup","Auto-Trigger & Templates","Send Bulk / Single SMS","Live SMS API & Delivery Logs"] as const;
+ const [reportFailed,setReportFailed]=useState(false);
+ const reportVisible=masterEnabled&&reportAvailable&&!reportFailed;
+ const reportAllowed=useRef(reportVisible);reportAllowed.current=reportVisible;
  const [tab,setTab]=useState<typeof tabs[number]>(tabs[0]),[provider,setProvider]=useState<SmsGatewayProvider>("khudebarta_v2");
  const [railOpen,setRailOpen]=useState(false),railToggle=useRef<HTMLButtonElement>(null);
  const [message,setMessage]=useState(""),[query,setQuery]=useState(""),[pop,setPop]=useState(""),[due,setDue]=useState(false),[custom,setCustom]=useState(false),[numbers,setNumbers]=useState(""),[consent,setConsent]=useState(false);
@@ -982,16 +984,25 @@ function SmsMessagingPanel({providers:status=[],vaultAvailable=false,liveEnabled
  const submitTest=async()=>{const number=testMobile.trim().replace(/^\+/,"").replace(/^01/,"8801");if(busy||!ready||!testConsent||!testMessage.trim()||!/^8801[3-9]\d{8}$/.test(number))return;if(!window.confirm(t("Submit a real test message to this recipient?")))return;setBusy(true);setNotice("");try{await request({action:"custom",provider,request_id:crypto.randomUUID(),mobile_numbers:[number],consent_confirmed:true,message:testMessage});setNotice("Gateway accepted the request; delivery is not confirmed.");closeTest();}catch(error){setNotice(error instanceof Error?error.message:"Test delivery unavailable.");setTestConsent(false);}finally{void loadLogs();setBusy(false);}};
  const pendingLogs=useRef<Promise<void>|null>(null),appliedLogFilters=useRef("");
  const loadLogs=async(filtered=false,quiet=false)=>{
+  if(!reportAllowed.current){
+   if(quiet)return;
+   try{const response=await fetch("/api/sms-logs?scope=balances",{credentials:"same-origin",cache:"no-store"});
+    if(!response.ok)throw Error("Balance unavailable");
+    const result=await response.json() as {balances:typeof balances};setBalances(result.balances);
+   }catch{setBalances({});}
+   return;
+  }
+
   const selected=filtered?new URLSearchParams({q:logQuery,status:logStatus,source:logSource,from,to}).toString():appliedLogFilters.current;
   if(filtered)appliedLogFilters.current=selected;
-  while(pendingLogs.current){if(quiet)return;try{await pendingLogs.current;}catch{}if(selected!==appliedLogFilters.current)return;}
+  while(pendingLogs.current){if(quiet)return;try{await pendingLogs.current;}catch{}if(!reportAllowed.current||selected!==appliedLogFilters.current)return;}
   const task=(async()=>{
    try{
     const response=await fetch("/api/sms-logs?"+selected,{credentials:"same-origin",cache:"no-store"});
-    if(response.status===401||response.status===403){setLogs(null);setKpi(null);setBalances({});setLogCoverage(false);}
+    if(response.status===401||response.status===403||response.status===404||response.status===503){reportAllowed.current=false;setLogs(null);setKpi(null);setBalances({});setLogCoverage(false);setReportFailed(true);}
     if(!response.ok)throw Error("Delivery logs unavailable");
     const result=await response.json() as {data:NonNullable<typeof logs>;kpi:typeof kpi;balances:typeof balances;coverage?:{complete:boolean}};
-    if(selected!==appliedLogFilters.current)return;
+    if(!reportAllowed.current||selected!==appliedLogFilters.current)return;
     setLogs(result.data);setKpi(result.kpi);if(!quiet)setBalances(result.balances);setLogCoverage(result.coverage?.complete===true);
    }catch(error){
     if(quiet)throw error;
@@ -1001,9 +1012,13 @@ function SmsMessagingPanel({providers:status=[],vaultAvailable=false,liveEnabled
   pendingLogs.current=task;
   try{await task;}finally{if(pendingLogs.current===task)pendingLogs.current=null;}
  };
- useEffect(()=>{void loadLogs();},[]);
+ useEffect(()=>{if(reportAvailable&&masterEnabled)setReportFailed(false);},[reportAvailable,masterEnabled]);
+ useEffect(()=>{
+  if(!reportVisible){setLogs(null);setKpi(null);setLogCoverage(true);if(tab===tabs[3])setTab(tabs[0]);}
+  void loadLogs();
+ },[reportVisible]);
  useStaffListRefresh({revalidator:{state:"idle",revalidate:()=>loadLogs(false,true)},navigation:{state:"idle"},root:".j-content",revision:logs,defaultInterval:120_000,
-  refreshKey:appliedLogFilters.current,active:tab===tabs[3],busy:!!(busy||draft||testOpen||reauth||revealed),guard:()=>!pendingLogs.current});
+  refreshKey:appliedLogFilters.current,active:reportVisible&&tab===tabs[3],busy:!!(busy||draft||testOpen||reauth||revealed),guard:()=>!pendingLogs.current});
  const perform=async(action:"reveal"|"profile-save"|"profile-toggle"|"profile-delete"|"live-toggle"|"test"|"individual"|"bulk"|"custom",targetOverride?:typeof provider,forceOff=false)=>{
   if(busy||(["test","individual","bulk","custom"].includes(action)&&!ready))return;setBusy(true);setNotice("");setRevealed(null);
   try{
@@ -1063,14 +1078,14 @@ function SmsMessagingPanel({providers:status=[],vaultAvailable=false,liveEnabled
  <header className="sms-title-row"><div><h1>{t("SMS & Messaging")}</h1><p>{t("Configure gateways, automated message templates and campaigns")}</p></div><button className="sms-primary" type="button" onClick={addTemplate}>+ {t("Add SMS Template")}</button></header>
  <div className="sms-kpis">
  <article className="sms-kpi" data-tone="green"><span>{t("SMS Balance")}</span><strong>{currentBalance?(currentBalance.unit==="BDT"?"৳":"")+currentBalance.amount.toLocaleString(undefined,{maximumFractionDigits:4})+(currentBalance.unit==="sms"?" SMS":""):"—"}</strong><small>{currentBalance?t(currentBalance.source==="live"?"Live balance":"Manual balance")+" · "+labels[balanceProvider!]:t("No tracked balance")}</small></article>
- <article className="sms-kpi" data-tone="blue"><span>{t("Today Send")}</span><strong>{kpi?.today??"—"}</strong><small>{t("Submitted today")}</small></article>
+ {reportVisible&&<><article className="sms-kpi" data-tone="blue"><span>{t("Today Send")}</span><strong>{kpi?.today??"—"}</strong><small>{t("Submitted today")}</small></article>
  <article className="sms-kpi" data-tone="purple"><span>{t("Monthly Send")}</span><strong>{kpi?.monthly??"—"}</strong><small>{t("Submitted this month")}</small></article>
- <article className="sms-kpi" data-tone="red"><span>{t("Invalid Number / Failed")}</span><strong>{kpi?.failed??"—"}</strong><small>{t("Tracked failures this month")}</small></article>
+ <article className="sms-kpi" data-tone="red"><span>{t("Invalid Number / Failed")}</span><strong>{kpi?.failed??"—"}</strong><small>{t("Tracked failures this month")}</small></article></>}
  </div>
- {!logCoverage&&<p role="status" className="sms-warning">{t("SMS log coverage incomplete; available records only.")}</p>}
+ {reportVisible&&!logCoverage&&<p role="status" className="sms-warning">{t("SMS log coverage incomplete; available records only.")}</p>}
  <button className="settings-rail-toggle" type="button" ref={railToggle} aria-expanded={railOpen} aria-controls="sms-settings-rail" onClick={()=>setRailOpen(open=>!open)}>{t("SMS sections")} <span aria-hidden="true">{railOpen?"▴":"▾"}</span></button>
  <div className="settings-rail-layout" data-mobile-expanded={railOpen?"true":"false"}>
- <nav id="sms-settings-rail" aria-label={t("SMS sections")} className="sms-tabs settings-rail-nav" onKeyDown={event=>{if(event.key==="Escape"&&railOpen){setRailOpen(false);railToggle.current?.focus();}}}>{tabs.map(name=><button key={name} type="button" aria-pressed={tab===name} onClick={()=>{setTab(name);if(name===tabs[3])void loadLogs(true);if(railToggle.current?.offsetWidth){setRailOpen(false);railToggle.current.focus();}}}>{t(name)}{name===tabs[1]?" ("+templates.filter(row=>row.id!=="monthly_bill").length+")":""}</button>)}</nav>
+ <nav id="sms-settings-rail" aria-label={t("SMS sections")} className="sms-tabs settings-rail-nav" onKeyDown={event=>{if(event.key==="Escape"&&railOpen){setRailOpen(false);railToggle.current?.focus();}}}>{tabs.filter(name=>name!==tabs[3]||reportVisible).map(name=><button key={name} type="button" aria-pressed={tab===name} onClick={()=>{setTab(name);if(name===tabs[3])void loadLogs(true);if(railToggle.current?.offsetWidth){setRailOpen(false);railToggle.current.focus();}}}>{t(name)}{name===tabs[1]?" ("+templates.filter(row=>row.id!=="monthly_bill").length+")":""}</button>)}</nav>
  <div className="settings-rail-panel">
  {notice&&<p role="status" className="sms-notice">{t(notice)}</p>}
  {tab===tabs[0]&&vaultAvailable&&<RestoreSectionDefaults busy={busy} description={["Turn off live SMS delivery. Keep providers, templates and history.","সরাসরি এসএমএস পাঠানো বন্ধ হবে। গেটওয়ে, টেমপ্লেট ও ইতিহাস থাকবে।"]} restore={()=>perform("live-toggle",undefined,true)}/>}
@@ -1145,7 +1160,7 @@ function SmsMessagingPanel({providers:status=[],vaultAvailable=false,liveEnabled
  <p>{t("Templates start OFF. Saving or enabling a template does not activate new automated event delivery.")}</p>
  <div className="sms-template-list">{templateRows.map(row=><div className="sms-template-row" key={row.id}><div><strong>{row.name}</strong><p>{row.language==="bn"?row.bn:row.en}</p></div><button type="button" role="switch" className="sms-switch" aria-label={row.name+" "+t("ON/OFF")} aria-checked={row.enabled} disabled={busy} onClick={()=>void saveTemplate(row,!row.enabled)}><span/></button><button type="button" onClick={()=>setDraft({...row})}>{t("Edit")}</button></div>)}</div>
  {!templateRows.length&&<p>{t("No records found")}</p>}
- </article>:tab===tabs[2]?<div className="sms-gateway-grid"><article className="sms-card"><h2>{t("Send Bulk / Single SMS")}</h2><label>{t("Gateway")}<select value={ready?provider:""} onChange={e=>setProvider(e.target.value as SmsGatewayProvider)}><option value="">{t("Select enabled gateway")}</option>{sendable.map(row=><option key={row.provider} value={row.provider}>{labels[row.provider]}</option>)}</select></label>{recipientPicker}{!custom&&<><button type="button" disabled={busy||!ids.length||!message.trim()} onClick={()=>void reviewRecipients()}>{t("Review recipients (no send)")}</button>{reviewed&&<div role="status"><strong>{t("Simulation only. No messages sent.")}</strong><p>{t("Eligible")}: {reviewed.eligible} / {reviewed.selected} · {t("Opted out")}: {reviewed.opted_out} · {t("Contact unavailable")}: {reviewed.contact_unavailable} · {t("Estimated SMS units")}: {reviewed.estimated_units}</p></div>}</>}<button className="sms-primary" type="button" disabled={!sendAllowed()} onClick={()=>send()}>{t("Send SMS")}</button></article><aside className="sms-card"><h2>{t("Live Mobile SMS Preview")}</h2>{mobile(message,liveMetric)}</aside></div>:<article className="sms-card"><h2>{t("Live SMS API & Delivery Logs")}</h2><div className="sms-log-filters"><label>{t("Search")}<input value={logQuery} onChange={e=>setLogQuery(e.target.value)} placeholder={t("Gateway / masked recipient / status")}/></label><label>{t("Status")}<select value={logStatus} onChange={e=>setLogStatus(e.target.value)}><option value="">{t("All")}</option>{["accepted","submitted","sent","delivered","failed","invalid","rejected","unknown","queued","sending","not_configured","skipped_off","api_response_unverified","api_unavailable"].map(k=><option key={k}>{k}</option>)}</select></label><label>{t("Source")}<select value={logSource} onChange={e=>setLogSource(e.target.value)}><option value="">{t("All")}</option>{["legacy","manual","invoice","invoice_queue","outbox","connection_check","automatic_api"].map(k=><option key={k}>{k}</option>)}</select></label><label>{t("From")}<input type="date" value={from} onChange={e=>setFrom(e.target.value)}/></label><label>{t("To")}<input type="date" value={to} onChange={e=>setTo(e.target.value)}/></label><button type="button" className="sms-primary" onClick={()=>void loadLogs(true)}>{t("Apply filters")}</button></div><p>{t("Dhaka date filters; latest 50 matching audit records. KPI excludes mirrored queue rows and unclassified historical manual records.")}</p>{logs&&<div className="sms-table-scroll"><table><thead><tr>{["Date (UTC)","Source","Gateway","Recipient","Status","Delivery Report","API details","Action"].map(key=><th key={key}>{t(key)}</th>)}</tr></thead><tbody>{logs.map(row=><tr key={row.source+":"+row.id}><td>{row.created_at}</td><td>{t(row.source)}</td><td>{row.provider&&Object.hasOwn(labels,row.provider)?labels[row.provider as SmsGatewayProvider]:"—"}</td><td>{row.recipient||"—"}</td><td>{t(row.status||"unknown")}{typeof row.provider_http_status==="number"&&<small> · HTTP {row.provider_http_status}</small>}</td><td>{row.delivery_status?t(row.delivery_status):"—"}{row.can_refresh===1&&status.find(item=>item.provider===row.provider)?.controls.services.dlr.enabled&&row.delivery_status!=="delivered"&&row.delivery_status!=="failed"&&<button type="button" disabled={busy} onClick={()=>void refreshDelivery(row.id)}>{t("Check delivery")}</button>}</td><td><SmsApiLogDetail row={row} t={t}/></td><td>{row.can_retry&&row.source==="manual"&&row.status==="rejected"&&readyForRetry(row.provider)?<button type="button" disabled={busy} onClick={()=>void retryRejected(row)}>{t("Retry")}</button>:"—"}</td></tr>)}</tbody></table>{!logs.length&&<p>{t("No records found")}</p>}</div>}</article>}
+ </article>:tab===tabs[2]?<div className="sms-gateway-grid"><article className="sms-card"><h2>{t("Send Bulk / Single SMS")}</h2><label>{t("Gateway")}<select value={ready?provider:""} onChange={e=>setProvider(e.target.value as SmsGatewayProvider)}><option value="">{t("Select enabled gateway")}</option>{sendable.map(row=><option key={row.provider} value={row.provider}>{labels[row.provider]}</option>)}</select></label>{recipientPicker}{!custom&&<><button type="button" disabled={busy||!ids.length||!message.trim()} onClick={()=>void reviewRecipients()}>{t("Review recipients (no send)")}</button>{reviewed&&<div role="status"><strong>{t("Simulation only. No messages sent.")}</strong><p>{t("Eligible")}: {reviewed.eligible} / {reviewed.selected} · {t("Opted out")}: {reviewed.opted_out} · {t("Contact unavailable")}: {reviewed.contact_unavailable} · {t("Estimated SMS units")}: {reviewed.estimated_units}</p></div>}</>}<button className="sms-primary" type="button" disabled={!sendAllowed()} onClick={()=>send()}>{t("Send SMS")}</button></article><aside className="sms-card"><h2>{t("Live Mobile SMS Preview")}</h2>{mobile(message,liveMetric)}</aside></div>:(reportVisible?<SmsReportBoundary onUnavailable={()=>{reportAllowed.current=false;setReportFailed(true);}} t={t}><Suspense fallback={<p role="status">{t("Loading")}</p>}><SmsDeliveryReport t={t} labels={labels} logs={logs} logQuery={logQuery} setLogQuery={setLogQuery} logStatus={logStatus} setLogStatus={setLogStatus} logSource={logSource} setLogSource={setLogSource} from={from} setFrom={setFrom} to={to} setTo={setTo} loadLogs={loadLogs} busy={busy} canRefresh={row=>row.can_refresh===1&&!!status.find(item=>item.provider===row.provider)?.controls.services.dlr.enabled&&row.delivery_status!=="delivered"&&row.delivery_status!=="failed"} readyForRetry={readyForRetry} retryRejected={retryRejected} refreshDelivery={refreshDelivery}/></Suspense></SmsReportBoundary>:null)}
  </div></div>
  <dialog ref={testDialog} className="sms-editor-dialog" onCancel={closeTest} onClose={closeTest} aria-labelledby="sms-test-title">{testOpen&&<div className="sms-editor-content"><div className="sms-title-row"><h2 id="sms-test-title">{t("Verify & Send Test SMS")} · {labels[provider]}</h2><button type="button" onClick={closeTest} aria-label={t("Close")}>×</button></div><label>{t("Mobile number")}<input type="tel" value={testMobile} onChange={e=>{setTestMobile(e.target.value);setTestConsent(false);}} maxLength={16} autoComplete="off" placeholder="01XXXXXXXXX"/></label><label>{t("SMS BODY")}<textarea rows={4} value={testMessage} maxLength={640} onChange={e=>{setTestMessage(e.target.value);setTestConsent(false);}}/></label>{counter(metric(testMessage))}<label className="sms-inline"><input type="checkbox" checked={testConsent} onChange={e=>setTestConsent(e.target.checked)}/>{t("I have recipient consent to send this message.")}</label>{notice&&<p role="status">{t(notice)}</p>}<div className="sms-actions"><button className="sms-primary" type="button" disabled={busy||!ready||!testConsent||!testMessage.trim()||!/^(?:\+?88)?01[3-9]\d{8}$/.test(testMobile.trim())} onClick={()=>void submitTest()}>{t("Send Test SMS")}</button><button type="button" onClick={closeTest}>{t("Cancel")}</button></div></div>}</dialog>
  <dialog ref={dialog} className="sms-editor-dialog" onCancel={()=>setDraft(null)} onClose={()=>setDraft(null)} aria-labelledby="sms-template-title">{draft&&<div className="sms-editor-content"><div className="sms-title-row"><h2 id="sms-template-title">{draft.id.startsWith("custom_")&&!templates.some(row=>row.id===draft.id)?t("Add SMS Template"):t("Edit SMS Template")}</h2><button type="button" onClick={()=>setDraft(null)} aria-label={t("Close")}>×</button></div><div className="sms-editor-grid"><div className="sms-card"><label>{t("Template Name")}<input value={draft.name} maxLength={100} onChange={e=>setDraft({...draft,name:e.target.value})}/></label><label>{t("Language")}<select value={draft.language} onChange={e=>setDraft({...draft,language:e.target.value as "bn"|"en"})}><option value="bn">বাংলা</option><option value="en">English</option></select></label><div className="sms-chips" aria-label={t("Dynamic variables")}>{SMS_VARIABLE_CHIPS.map(key=><button type="button" key={key} onMouseDown={e=>e.preventDefault()} onClick={()=>insert(key)} title={key==="Password"?"Reserved placeholder; never use a real password for SMS":undefined}>{"{"+key+"}"}</button>)}</div><label>{t("SMS BODY")}<textarea ref={editor} value={draftBody} rows={6} maxLength={640} onChange={e=>setDraft({...draft,[draft.language]:e.target.value})}/></label>{counter(draftMetric)}<small>{t("Preview uses placeholder values only. Never include real passwords or verification codes.")}</small></div><aside className="sms-card">{mobile(draftMetric.message,draftMetric)}</aside></div>{notice&&<p role="status">{t(notice)}</p>}<div className="sms-actions"><button type="button" onClick={()=>setDraft({...draft,[draft.language]:""})}>{t("Clear")}</button><button className="sms-primary" type="button" disabled={busy||!draft.name.trim()||!draftBody.trim()} onClick={()=>void saveTemplate(draft)}>{t("Update / Save")}</button><button type="button" onClick={()=>setDraft(null)}>{t("Close")}</button></div></div>}</dialog>
@@ -1162,7 +1177,7 @@ export default function ModulePlaceholder() {
     return <>{module==="sms"&&manage&&<Form id="master-sms" method="post" style={{display:"flex",gap:12,alignItems:"center",flexWrap:"wrap",marginBottom:16}}>
     <input type="hidden" name="intent" value="update_sms_switch"/>
     <label>{t("Master SMS")} <select key={String(enabled)} name="sms_module_enabled" defaultValue={enabled?"1":"0"}><option value="0">OFF</option><option value="1">ON</option></select></label><button type="submit">{t("Save")}</button>
-    </Form>}{module==="settings"?<AdminSecuritySettings/>:manage?<SmsMessagingPanel providers={"smsProviders" in data?data.smsProviders:[]} vaultAvailable={"smsVaultAvailable" in data&&data.smsVaultAvailable===true} masterEnabled={enabled} liveEnabled={"smsLiveEnabled" in data&&data.smsLiveEnabled===true} liveGateLocked={"smsLiveGateLocked" in data&&data.smsLiveGateLocked===true} templates={"smsTemplates" in data?data.smsTemplates:[]} pops={"smsPops" in data?data.smsPops:[]}/>:null}</>;
+    </Form>}{module==="settings"?<AdminSecuritySettings/>:manage?<SmsMessagingPanel providers={"smsProviders" in data?data.smsProviders:[]} vaultAvailable={"smsVaultAvailable" in data&&data.smsVaultAvailable===true} masterEnabled={enabled} reportAvailable={"smsReportAvailable" in data&&data.smsReportAvailable===true} liveEnabled={"smsLiveEnabled" in data&&data.smsLiveEnabled===true} liveGateLocked={"smsLiveGateLocked" in data&&data.smsLiveGateLocked===true} templates={"smsTemplates" in data?data.smsTemplates:[]} pops={"smsPops" in data?data.smsPops:[]}/>:null}</>;
   }
   if (module === "staff" || module === "hr-payroll") return <StaffHrmPage/>;
   if (module === "mikrotik") { const moduleData = data as { canAdd?:boolean;routers: RouterRow[]; canEditTelemetry?:boolean; routerLoadError?: boolean; branches:any[]; pops:any[]; canManage:boolean; frozenV7?:FrozenV7PreviewData|null }; return <MikroTikPage canAdd={Boolean(moduleData.canAdd)} routers={moduleData.routers || []} canEditTelemetry={Boolean(moduleData.canEditTelemetry)} routerLoadError={Boolean(moduleData.routerLoadError)} branches={moduleData.branches||[]} pops={moduleData.pops||[]} canManage={Boolean(moduleData.canManage)} frozenV7={moduleData.frozenV7}/>; }

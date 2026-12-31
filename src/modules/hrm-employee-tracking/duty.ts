@@ -1,9 +1,4 @@
-export type TrackingPunch={
- id:number;punch_type:string;occurred_at:string;source:string;processing_status:string;
- latitude:number|null;longitude:number|null;location_accuracy:number|null;location_name?:string|null;selfie_url?:string|null
-};
-export type TrackingDailyAttendance={check_in:string|null;check_out:string|null;work_hours:number|null;break_minutes:number|null;status:string|null};
-export type EmployeeDutyState="no_punch"|"on_duty"|"on_lunch"|"checked_out"|"incomplete"|"review_pending";
+import type {TrackingPunch,TrackingDailyAttendance,EmployeeDutyState} from "../../../app/lib/hrm-tracking-contract";
 export function deriveEmployeeDuty(events:TrackingPunch[],attendance:TrackingDailyAttendance|null|undefined,isToday:boolean){
  const processed=events.filter(e=>e.processing_status==="processed").slice().sort((a,b)=>a.occurred_at.localeCompare(b.occurred_at)||a.id-b.id);
  const pending=events.some(e=>e.processing_status==="pending");

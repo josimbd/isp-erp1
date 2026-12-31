@@ -110,3 +110,5 @@ export default function HrmAttendanceHistory({embedded=false,reportMonth}:{embed
   </section>
  </div>;
 }
+
+export { OptionalModuleBoundary as ErrorBoundary } from "../components/OptionalModuleBoundary";

@@ -157,7 +157,10 @@ async function buildPreview(outputDirectory = path.join(repo, 'artifacts/client-
     if (compiled.diagnostics?.length) throw new Error(ts.formatDiagnosticsWithColorAndContext(compiled.diagnostics, {
       getCanonicalFileName: value => value, getCurrentDirectory: () => repo, getNewLine: () => '\n',
     }));
-    const code = compiled.outputText.replace(/require\("([^"\n]+)"\)/g, (_all, specifier) => {
+    // The roster/router visual fixture does not ship the optional SMS report.
+    // Vite's actual module presence is exercised in its own native fixture.
+    const fixtureOutput=id==='app/routes/module-placeholder.tsx'?compiled.outputText.replace(/import\.meta\.glob\(["']\.\.\/\.\.\/src\/modules\/SMS_Gateway\/delivery-report\/(?:report\.server\.ts|SmsDeliveryReport\.tsx)["']\)/g,'({})'):compiled.outputText;
+    const code = fixtureOutput.replace(/require\("([^"\n]+)"\)/g, (_all, specifier) => {
       if(specifier.startsWith('.')&&specifier.endsWith('?raw')){
         const raw=fs.realpathSync(resolveFile(specifier.slice(0,-4),file));
         const relative=path.relative(fs.realpathSync(repo),raw);

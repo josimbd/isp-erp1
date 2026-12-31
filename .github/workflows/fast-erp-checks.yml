@@ -157,6 +157,7 @@ jobs:
           node scripts/test-billing-status-action.mjs
           node scripts/test-erp-display-copy.cjs
           node scripts/test-commercial-lifecycle-browser.mjs
+          node scripts/test-runtime-isolation-browser.mjs
           node scripts/test-quick-setup-browser.cjs
           node scripts/test-navigation-speed-browser.cjs
           node scripts/test-btrc-vat-browser.cjs

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import {readFileSync} from "node:fs"
 import {buildSync} from "esbuild"
 import {createRequire} from "node:module"
 import React from "react"
@@ -30,9 +31,9 @@ for(const [route,section] of [["dashboard","overview"],["branches","clients"],["
  ["modules-mikrotik","network"],["modules-sms","communication"],["settings-attendance-shifts","communication"],
  ["settings-customizer","system"],["staff-permissions","system"],["settings-software-subscription","system"]])
  assert.ok(find(groups.find(g=>g.id===section).items,route),route)
-function render(items,lang,grant,current="/billing/list"){
+function render(items,lang,grant,current="/billing/list",analyzer=grant){
  const {sidebar,sections}=masterSettingsNavigation(items)
- const directory={sections,analyzer:grant,health:grant,licenses:grant,payments:grant}
+ const directory={sections,analyzer,health:grant,licenses:grant,payments:grant}
  return renderToStaticMarkup(React.createElement(MemoryRouter,{initialEntries:[current]},
    React.createElement(PublishedMenu,{items:sidebar,lang,directory})))
 }
@@ -48,6 +49,11 @@ for(const lang of ["en","bn"]){
  assert.equal(hrefs.includes("/network/accounting"),false,"legacy accounting link remains inside IP Log, not duplicate menu")
  const btrcOff=structuredClone(initial);find(btrcOff,"reports-btrc-upstream").visible=false
  assert.doesNotMatch(render(btrcOff,lang,true),/href="\/reports\/btrc-upstream"/)
+ const trafficOff=structuredClone(initial);find(trafficOff,"reports-btrc-traffic-graph").visible=false
+ const trafficHidden=render(trafficOff,lang,true)
+ assert.doesNotMatch(trafficHidden,/href="\/reports\/btrc-traffic-graph"/)
+ assert.ok(trafficHidden.includes('href="/reports/btrc-dis"')&&trafficHidden.includes('href="/reports/btrc-ip-log"'),"Independent traffic leaf OFF preserves sibling BTRC reports")
+
 
  assert.equal(new Set(hrefs).size,hrefs.length)
  const bwBuy=["items","categories","providers","bills"].map(tab=>"/modules/bandwidth-buy?tab="+tab)
@@ -91,7 +97,8 @@ for(const lang of ["en","bn"]){
  assert.ok(hrefs.includes("/modules/sms#master-sms"))
  assert.ok(hrefs.includes("/#overview-heading"))
  assert.ok(!hrefs.includes("/settings/software-subscription#license-manager"))
- assert.equal((html.match(/class="module-health"/g)||[]).length,0)
+ const overviewOff=render(initial,lang,true,"/",false);assert.doesNotMatch(overviewOff,/href="\/#overview-heading"/);assert.ok(overviewOff.includes('href="/"'),"Core dashboard remains visible when optional overview is OFF")
+ assert.doesNotMatch(html,/class="module-health"|1-Click System Health/,"Module health belongs inside PIN-protected System Hub only")
  assert.equal(html.match(/data-network-section=/g)?.length,5)
  assert.ok(!render(initial,lang,false).match(/module-health|#license-manager|#overview-heading|tab=gateways/))
  const hidden=structuredClone(initial)
@@ -100,6 +107,7 @@ for(const lang of ["en","bn"]){
  assert.doesNotMatch(restricted,/module-health|#license-manager|#overview-heading|href="\/modules\/sms|href="\/payments|settings\/customizer|staff-permissions/)
  assert.equal(render([],lang,true),"")
 }
+assert.match(readFileSync("app/root.tsx","utf8"),/btrcTrafficAvailable\(\)\).catch\(\(\)=>false\)\)hiddenEnterpriseRoutes.add\("\/reports\/btrc-traffic-graph"\)/)
 console.log("PASS six groups, BN/EN, "+inputKeys.length+" original key/route pairs (Payments/legacy accounting omitted only from staff display), contextual workspaces, ancestor OFF and restricted controls")
 
 for(const [role,assigned,title] of [["super_admin",[],"Admin Dashboard"],["staff",["HR Manager"],"HRM Dashboard"],["technician",[],"Technician Dashboard"],["staff",["Billing Staff"],"Billing Dashboard"],["staff",["Support"],"Support Dashboard"],["manager",["POP Manager"],"POP Dashboard"],["staff",["Billing","Support"],"Staff Dashboard"]]){

@@ -1,15 +1,16 @@
 import type {SafetyBackupReview,SafetyBackupEnv} from "./platform-backup-review.server";
+import type {ModuleHealthReview} from "./module-health-review.server";
 import type {HubContext} from "./system-hub-access.server";
 import {hasPermission} from "./auth.server";
 import {platformSettingsOwner} from "./master-settings-access.server";
 import {readStorageGovernance} from "./storage-governance.server";
 import {readStorageRoutingDraft} from "./storage-routing-draft.server";
 
-export const hubSections=["overview","vault","sessions","audit","backup","storage","collector","constitution","security-monitor"] as const;
+export const hubSections=["overview","vault","sessions","audit","backup","storage","collector","constitution","security-monitor","module-health"] as const;
 export type HubSection=typeof hubSections[number];
 export const hubSection=(v:string|null):HubSection=>hubSections.includes(v as HubSection)?v as HubSection:"overview";
 type Metric={label:string;value:number|string|null};
-export type HubProjection={section:HubSection;metrics:Metric[];safetyBackup?:SafetyBackupReview;rows?:Record<string,string|number|null>[];links?:{to:string;label:string}[]};
+export type HubProjection={section:HubSection;metrics:Metric[];safetyBackup?:SafetyBackupReview;moduleHealth?:ModuleHealthReview;rows?:Record<string,string|number|null>[];links?:{to:string;label:string}[]};
 const numberOrNull=(v:unknown)=>typeof v==="number"&&Number.isSafeInteger(v)&&v>=0?v:null;
 const timestamp=(v:unknown)=>typeof v==="number"&&Number.isSafeInteger(v)&&v>0&&v<=8640000000000000?new Date(v).toISOString():typeof v==="string"&&/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z?$/.test(v)?v:null;
 const eventLabels=new Set(["login","login_success","login_failed","logout","login_attempt","session_revoked","session_expired","password_change","passkey_enrolled","login_denied","failed","success"]);
@@ -28,6 +29,10 @@ const count=async(c:HubContext,sql:string,...args:(string|number)[])=>numberOrNu
 export async function hubProjection(c:HubContext,section:HubSection):Promise<HubProjection>{
  const metrics:Metric[]=[],links:{to:string;label:string}[]=[];
  if(section==="overview")return {section,metrics:[{label:"Owner-only session",value:"Verified"},{label:"Backup and storage",value:"Native modules"},{label:"Credential values",value:"Never shown"}]};
+ if(section==="module-health"){
+  const {moduleHealthReview}=await import("./module-health-review.server");
+  return {section,metrics,moduleHealth:await moduleHealthReview(c)};
+ }
  if(section==="vault"){
   const smsPrefix="sms_vault:"+c.tenant+":",storagePrefix="storage.provider.credentials.v1."+c.tenant+".";
   metrics.push({label:"Encrypted payment profiles",value:await count(c,"SELECT count(*) n FROM payment_merchant_accounts WHERE encrypted_credentials IS NOT NULL AND encryption_iv IS NOT NULL")},

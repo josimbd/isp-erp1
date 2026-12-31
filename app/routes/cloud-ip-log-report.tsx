@@ -52,3 +52,5 @@ export default function CloudIpLogReport(){
     <small>{t("Only existing metadata is searched. This page cannot activate or alter a router, collector, or billing service.")}</small>
   </main>;
 }
+
+export { OptionalModuleBoundary as ErrorBoundary } from "../components/OptionalModuleBoundary";

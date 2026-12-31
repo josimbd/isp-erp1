@@ -2,8 +2,20 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');const path=require('node:path');
 const {build}=require('esbuild');
 const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
+// Legacy esbuild fixture tests the authorized present UI; actual glob/discovery
+// and physically omitted client+server Vite builds have their own native test.
+const presentFixture={name:'present-ai-storage-fixture',setup(build){
+ build.onLoad({filter:/AiStorageAdapter\.tsx$/},args=>{
+  const source=fs.readFileSync(args.path,'utf8');
+  const expression=/const views=import\.meta\.glob[^;]+;/;
+  assert.ok(expression.test(source));
+  return {loader:'tsx',resolveDir:path.dirname(args.path),contents:source.replace(expression,'const views={"../../../src/modules/ai-storage/StorageWorkspace.tsx":()=>import("../../../src/modules/ai-storage/StorageWorkspace.tsx")};')};
+ });
+ build.onResolve({filter:/ai-storage-module\.server$/},()=>({path:'fixture-server-only',namespace:'ai-storage-browser-fixture'}));
+ build.onLoad({filter:/.*/,namespace:'ai-storage-browser-fixture'},()=>({contents:'export function aiStorageAvailable(){throw Error("Server discovery in browser fixture")}'}));
+}};
 (async()=>{
- const js=(await build({stdin:{resolveDir:process.cwd(),loader:'tsx',contents:`import {createRoot} from 'react-dom/client';import {AiCommandWorkspace} from './app/routes/settings.ai-command-center';createRoot(document.getElementById('app')).render(<AiCommandWorkspace canConfigure={true}/>);`},bundle:true,write:false,platform:'browser',jsx:'automatic',loader:{'.css':'empty'},nodePaths:process.env.NODE_PATH?[process.env.NODE_PATH]:[],define:{'process.env.NODE_ENV':'"production"'}})).outputFiles[0].text;
+ const js=(await build({stdin:{resolveDir:process.cwd(),loader:'tsx',contents:`import {createRoot} from 'react-dom/client';import {AiCommandWorkspace} from './app/routes/settings.ai-command-center';createRoot(document.getElementById('app')).render(<AiCommandWorkspace canConfigure={true} storageAvailable={true}/>);`},bundle:true,write:false,plugins:[presentFixture],platform:'browser',jsx:'automatic',loader:{'.css':'empty'},nodePaths:process.env.NODE_PATH?[process.env.NODE_PATH]:[],define:{'process.env.NODE_ENV':'"production"'}})).outputFiles[0].text;
  const css=fs.readFileSync('app/styles/theme-tokens.css','utf8')+'\n'+fs.readFileSync('app/styles/jupiter-brand.css','utf8')+'\n'+fs.readFileSync('app/components/ai-command/workspace.css','utf8');
  const browser=await chromium.launch(process.env.CHROMIUM_EXECUTABLE_PATH?{executablePath:process.env.CHROMIUM_EXECUTABLE_PATH,args:['--no-sandbox']}:{args:['--no-sandbox']});
  const settings={enabled:0,control_level:1,provider_dispatch_enabled:0,allow_paid:0,accept_global_solutions:0,smart_noc_sync_enabled:0,field_guide_enabled:0,quota_warn_percent:80,revision:1,installed:true};

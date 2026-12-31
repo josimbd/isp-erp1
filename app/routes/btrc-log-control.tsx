@@ -99,3 +99,5 @@ function LegacyBtrc(){
  useEffect(()=>{fetch("/api/btrc-accounting-settings",{cache:"no-store"}).then(async r=>{const j=await r.json() as any;if(!r.ok||!j.success)throw Error(j.error||"Unavailable");setRows(j.routers||[])}).catch(e=>setError(e.message))},[]);
  return <section style={{border:"1px solid #dbe3ef",borderRadius:14,background:"#fff",padding:18}}><h2 style={{marginTop:0}}>Router BTRC Collection Controls</h2><p>Existing router collection settings remain available.</p>{error&&<p role="alert">{error}</p>}{rows.map(row=><article key={row.router_id} style={{padding:10,borderTop:"1px solid #e2e8f0"}}><strong>{row.router_name}</strong> · accounting {row.accounting_enabled?"ON":"OFF"} · retention {row.retention_days} days</article>)}</section>;
 }
+
+export { OptionalModuleBoundary as ErrorBoundary } from "../components/OptionalModuleBoundary";

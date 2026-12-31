@@ -9,6 +9,7 @@ import React from "react";
 import {renderToStaticMarkup} from "react-dom/server";
 import * as router from "react-router";
 import * as jsx from "react/jsx-runtime";
+import {build} from "esbuild";
 
 function load(path,deps){
  const result=ts.transpileModule(readFileSync(path,"utf8"),{fileName:path,compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX},reportDiagnostics:true});
@@ -20,34 +21,33 @@ function load(path,deps){
 let language="en",root={platformOwner:true,hiddenMenuPaths:["/storage-governance"]};
 const displayFormat=load("app/lib/display-format.ts",{});
 const {CommercialLifecycleWorkspace}=load("app/components/CommercialLifecycleWorkspace.tsx",{react:React,"react/jsx-runtime":jsx,"react-router":router,"../lib/display-format":displayFormat});
-const healthModule=load("app/components/ModuleHealth.tsx",{react:React,"react/jsx-runtime":jsx});
+const {ModuleHealth}=load("app/components/ModuleHealth.tsx",{react:React,"react/jsx-runtime":jsx,"../lib/display-format":displayFormat});
 const {SystemHubWorkspace}=load("app/components/SystemHubWorkspace.tsx",{
- react:React,"react/jsx-runtime":jsx,"react-router":{...router,useRevalidator:()=>({revalidate(){throw Error("No mutation in SSR")}}),useNavigation:()=>({state:"idle"}),useRouteLoaderData:()=>root},
+ react:React,"react/jsx-runtime":jsx,"react-router":{...router,useRevalidator:()=>({state:"idle",revalidate(){throw Error("No mutation in SSR")}}),useNavigation:()=>({state:"idle"}),useRouteLoaderData:()=>root},
  "../lib/use-ui-language":{useUiLanguage:()=>({language})},
  "../lib/passkey-browser":{authenticateBrowserPasskey:()=>{throw Error("No credential request during SSR")}},
  "./CommercialLifecycleWorkspace":{CommercialLifecycleWorkspace},
- "./ModuleHealth":healthModule,
+ "./ModuleHealth":{ModuleHealth},
+ "./LicenseManager":{LicenseManager:()=>null},
  "../lib/display-format":displayFormat
 });
 const unlocked={ready:true,pinConfigured:true,unlocked:true,passkeyReady:true,expiresAt:Date.now()+600_000};
 const locked={...unlocked,unlocked:false,expiresAt:null};
 const poison={section:"vault",metrics:[{label:"SECRET_FIXTURE",value:"DO_NOT_RENDER"}],rows:[{secret:"FORBIDDEN_FIXTURE"}],links:[{to:"/storage-governance",label:"FORBIDDEN_LINK"}]};
-const render=(status,section="overview",projection=null)=>renderToStaticMarkup(React.createElement(router.MemoryRouter,null,React.createElement(SystemHubWorkspace,{data:{status,section,projection}})));
+const render=(status,section="overview",projection=null,moduleHealthAvailable=false)=>renderToStaticMarkup(React.createElement(router.MemoryRouter,null,React.createElement(SystemHubWorkspace,{data:{status,section,projection,moduleHealthAvailable}})));
 const lockHTML=render(locked,"vault",poison);
 assert.match(lockHTML,/Unlock required/);
 assert.match(lockHTML,/type="password"/);
 assert.doesNotMatch(lockHTML,/SECRET_FIXTURE|DO_NOT_RENDER|FORBIDDEN_FIXTURE|FORBIDDEN_LINK|hub-rail|Commercial lifecycle review/);
 assert.match(render(unlocked,"overview",{section:"overview",metrics:[]}),/Commercial lifecycle review/);
 const overview={section:"overview",metrics:[]};
-for(const [platformOwner,sessionPermissions,hasHealth] of [[true,["*"],true],[true,["roles.manage"],true],[true,[],false],[false,["*"],false]]){
- root={platformOwner,sessionPermissions,hiddenMenuPaths:[]};
- assert.equal(render(unlocked,"overview",overview).includes("data-hub-module-health"),hasHealth);
- assert.doesNotMatch(render(locked,"overview",overview),/data-hub-module-health|1-Click System Health/);
- assert.doesNotMatch(render(unlocked,"vault",{section:"vault",metrics:[]}),/data-hub-module-health|1-Click System Health/);
+for(const platformOwner of [true,false]){
+ root={platformOwner,sessionPermissions:["*"],hiddenMenuPaths:[]};
+ assert.doesNotMatch(render(unlocked,"overview",overview),/data-hub-module-health|1-Click System Health/);
+ assert.doesNotMatch(render(locked,"overview",overview,true),/section=module-health/);
+ if(!platformOwner)assert.doesNotMatch(render(unlocked,"overview",overview,true),/section=module-health/);
 }
-for(const bn of [false,true])assert.match(renderToStaticMarkup(React.createElement(healthModule.ModuleHealth,{bn})),bn?/সিস্টেমের অবস্থা দেখুন/:/1-Click System Health/);
 root={platformOwner:true,hiddenMenuPaths:["/storage-governance"]};
-console.log("PASS owner-only PIN-unlocked Hub health scope: roles.manage, wildcard, buyer/denied, locked and non-overview denial; idle Health SSR performs no request.");
 const setup=render({...locked,pinConfigured:false});
 assert.match(setup,/Set PIN with passkey/);
 assert.match(setup,/Current ERP password/);
@@ -148,3 +148,46 @@ assert.ok(queries.some(q=>q.args.includes("fixture-tenant")));
 assert.ok(queries.some(q=>q.args.includes("sms_vault:fixture-tenant:")));
 assert.ok(queries.some(q=>q.args.includes("storage.provider.credentials.v1.fixture-tenant.")));
 console.log("PASS System Hub actual SSR EN/BN setup, unavailable, locked, audit and owner-native visibility; read-only tenant metadata SQL and leakage masks; responsive CSS contract.");
+
+// Actual projection, existing local health probes and configured features in a disposable SQLite database.
+const source=await build({entryPoints:["app/lib/module-health-review.server.ts"],bundle:true,write:false,platform:"node",format:"esm",define:{"import.meta.env":JSON.stringify({VITE_JUPITERBD_RELEASE_SHA:"a".repeat(40)})}});
+const monitor=await import("data:text/javascript;base64,"+Buffer.from(source.outputFiles[0].contents).toString("base64"));
+const healthDb=new DatabaseSync(":memory:");
+healthDb.exec(`CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT);CREATE TABLE staff(id INTEGER);CREATE TABLE customers(id INTEGER);CREATE TABLE payment_settlements(payment_id INTEGER);CREATE TABLE mikrotik_agent_commands(router_id INTEGER);CREATE TABLE hrm_attendance_events(id INTEGER);CREATE TABLE invoices(id INTEGER);INSERT INTO settings VALUES('enterprise.owner_standalone.mikrotik_workspace','off'),('enterprise.owner_standalone.network_device_workspace','on'),('enterprise.owner_standalone.ai_command_center','on'),('sms_module_enabled','0'),('enterprise.other.ai_command_center','SECRET_OTHER_TENANT_FIXTURE'),('sms_api_key','SECRET_PROVIDER_FIXTURE');`);
+const healthQueries=[],cacheKeys=[];
+const metadataDb={prepare(query){assert.match(query,/^SELECT /);const statement=healthDb.prepare(query);const stmt=(args)=>({bind(...v){return stmt(v)},async first(){return statement.get(...args)??null},async all(){return {results:statement.all(...args)}}});healthQueries.push(query);return stmt([]);}};
+const now=Date.now(),cache={async get(key){cacheKeys.push(key);return key.endsWith(":BILLING")?new Date(now-1000).toISOString():key.endsWith(":CLIENT_POP")?new Date(now-25*60*60_000).toISOString():key.endsWith(":AUTH")?new Date(now+60000).toISOString():null;}};
+const authority=JSON.parse(readFileSync("app/config/license-authority.json","utf8")).authority;
+const ownerCtx={tenant:"owner_standalone",env:{DB:metadataDb,CACHE:cache,PAYMENT_POLICY_MODE:"owner_standalone",MASTER_INSTALLATION:"true",STAFF_WEBAUTHN_ORIGIN:authority},actor:{role:"super_admin",permissions:["roles.manage"],staffId:1},auth:{staff_passkey_required:1},pin:{revision:1},scope:{origin:authority,tenantId:"owner_standalone",staffId:1},credential:{origin:authority}};
+for(const denied of [{...ownerCtx,tenant:"foreign"},{...ownerCtx,env:{...ownerCtx.env,PAYMENT_POLICY_MODE:"central_managed",PAYMENT_POLICY_TENANT_ID:"fixture-tenant",PAYMENT_POLICY_DB:{}}},{...ownerCtx,scope:{...ownerCtx.scope,staffId:9}},{...ownerCtx,env:{...ownerCtx.env,MASTER_INSTALLATION:undefined}},{...ownerCtx,env:{...ownerCtx.env,ERP_INSTALL_MODE:"isolated-d1-v1"}},{...ownerCtx,env:{...ownerCtx.env,STAFF_WEBAUTHN_ORIGIN:"https://wrong.invalid"}},{...ownerCtx,scope:{origin:"https://wrong.invalid"}},{...ownerCtx,credential:null},{...ownerCtx,pin:null},{...ownerCtx,actor:{...ownerCtx.actor,role:"admin"}},{...ownerCtx,actor:{...ownerCtx.actor,permissions:[]}}]){
+ assert.equal(monitor.moduleHealthAllowed(denied),false);await assert.rejects(()=>monitor.moduleHealthReview(denied),e=>e.status===403);
+}
+assert.equal(healthQueries.length,0);assert.equal(cacheKeys.length,0);
+const result=await monitor.moduleHealthReview(ownerCtx);
+assert.equal(result.releaseSha,"a".repeat(40));assert.equal(result.rollback,"HOLD");assert.equal(result.mutations,false);assert.equal(result.overviewControl,null,"roles.manage without dashboard.view never exposes setting controls");
+assert.equal(result.modules.length,24);assert.equal(result.features.length,Object.keys(JSON.parse(readFileSync("app/config/enterprise-features.json","utf8"))).length+1);assert.ok(result.features.some(row=>row.id==="quick_setup_wizard"));
+const row=id=>result.modules.find(row=>row.id===id),flag=id=>result.features.find(row=>row.id===id);
+assert.equal(row("billing").health,"recent_error");assert.equal(row("billing").recentErrorMinimum,1);
+assert.equal(row("clients").health,"stale");assert.equal(row("clients").recentErrorMinimum,null);
+assert.equal(row("auth").health,"unknown");assert.equal(row("auth").lastErrorAt,null);
+assert.equal(row("olt_onu").health,"unavailable");assert.equal(row("olt_onu").lastErrorAt,null);
+assert.equal(row("mikrotik").health,"not_checked");assert.equal(row("notifications").health,"not_checked");
+assert.equal(row("inventory").configuration,"entitled");assert.equal(row("inventory").health,"unknown");
+assert.equal(flag("mikrotik_workspace").configuration,"disabled");assert.equal(flag("sms_module").configuration,"disabled");assert.equal(flag("ai_command_center").configuration,"active");
+assert.ok(!healthQueries.some(q=>q.includes("mikrotik_agent_commands")));assert.ok(!cacheKeys.some(key=>/MIKROTIK_API|SMS_SWITCH/.test(key)));
+assert.ok(cacheKeys.every(key=>key.startsWith("module-health:v1:owner_standalone:")));
+assert.doesNotMatch(JSON.stringify(result),/SECRET_|ticket|invoice_id|router_id|staff_id|private|stack/i);
+const report={section:"module-health",metrics:[],moduleHealth:result};
+language="en";root={platformOwner:true,hiddenMenuPaths:[]};
+const monitorHtml=render(unlocked,"module-health",report,true);
+assert.match(monitorHtml,/Module Health &amp; Safe Update Monitor/);assert.match(monitorHtml,/HOLD — rollback verification required/);assert.match(monitorHtml,/At least one error in 24h/);assert.doesNotMatch(monitorHtml,/name="pin"|type="submit"|Retry job|SECRET_|method="post"/);
+assert.doesNotMatch(render(locked,"module-health",report,true),/module-health-review|HOLD — rollback|section=module-health/);
+root={platformOwner:false,hiddenMenuPaths:[]};assert.doesNotMatch(render(unlocked,"module-health",report,true),/module-health-review|section=module-health|HOLD — rollback|Module Health &amp; Safe Update Monitor/);
+root={platformOwner:true,hiddenMenuPaths:[]};assert.doesNotMatch(render(unlocked,"module-health",report,false),/module-health-review|section=module-health/);
+language="bn";assert.match(render(unlocked,"module-health",report,true),/মডিউল স্বাস্থ্য ও নিরাপদ আপডেট/);
+healthQueries.length=0;cacheKeys.length=0;
+healthDb.exec("UPDATE settings SET value='1' WHERE key='sms_module_enabled'");
+const smsOn=await monitor.moduleHealthReview(ownerCtx);assert.equal(smsOn.features.find(row=>row.id==="sms_module").configuration,"active");assert.equal(smsOn.modules.find(row=>row.id==="notifications").health,"readable");assert.ok(cacheKeys.includes("module-health:v1:owner_standalone:SMS_SWITCH"));
+healthDb.exec("UPDATE settings SET value='invalid' WHERE key='sms_module_enabled'");cacheKeys.length=0;
+const smsUnknown=await monitor.moduleHealthReview(ownerCtx);assert.equal(smsUnknown.features.find(row=>row.id==="sms_module").configuration,"unknown");assert.equal(smsUnknown.modules.find(row=>row.id==="notifications").health,"not_checked");assert.ok(!cacheKeys.some(key=>key.endsWith("SMS_SWITCH")));
+healthDb.close();console.log("PASS actual primary authority module metadata review: strict owner/PIN/passkey and role, no external access, disabled probe skip, scoped feature settings, stale/error/unknown, no identifiers, SSR EN/BN, no writes or rollback action");

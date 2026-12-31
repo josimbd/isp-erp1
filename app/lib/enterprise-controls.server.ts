@@ -35,6 +35,12 @@ export async function saveFeature(env:PaymentPolicyEnv,actor:StaffSession,id:str
  if(!Object.hasOwn(labels,id)||!["on","off","inherit"].includes(mode))throw new Response("Invalid feature",{status:400});
  if(!await canManageFeatures(env,actor)||(await centralControls(env))["feature."+id]==="locked")throw new Response("Feature unavailable",{status:403});
  const tenant=await installationTenant(env),key="enterprise."+tenant+"."+id;
+ if(tenant==="owner_standalone"&&id==="central_overview"){
+  const {readOverviewSetting,overviewChange,commitOverviewSetting,nativeOverviewFence,overviewMode}=await import("./overview-setting.server");
+  const before=await readOverviewSetting(env.DB);
+  if(!before||!overviewMode(mode)||!await commitOverviewSetting(env.DB,before,overviewChange(before,mode,actor,"native","set",null),nativeOverviewFence(actor)))throw new Response("Settings changed. Reload before saving.",{status:409});
+  return;
+ }
  const write=mode==="inherit"?env.DB.prepare("DELETE FROM settings WHERE key=?").bind(key):env.DB.prepare("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind(key,mode);
  await env.DB.batch([write,env.DB.prepare("INSERT INTO erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,after_json) VALUES(?,'enterprise.feature.change','settings','tenant',?,?)").bind(actor.staffId,tenant,JSON.stringify({id,mode}))]);
 }

@@ -672,6 +672,11 @@ event.run(1,100,gpsAt,'check_in','mobile','processed',23.5,90.5,12,'verified-pho
 event.run(2,100,today+'T10:00:00+06:00','break_start','mobile','pending',24,91,2,'pending-private-photo',JSON.stringify({attendance_location:'Private pending location'}));
 event.run(3,200,gpsAt,'check_in','mobile','processed',25,92,10,'foreign-photo',null);
 event.run(4,401,gpsAt,'check_in','mobile','processed',26,93,9,'direct-photo',null);
+// The legacy VM fixture tests the actual present implementation; native Vite
+// presence/absence/fault discovery is verified in its own browser/SSR fixture.
+const actualTracking=await load('src/modules/hrm-employee-tracking/reader.server.ts');
+if(actualTracking.status!=='evaluated')await actualTracking.evaluate();
+mocks['hrm-tracking-module.server.ts']={employeeTrackingAvailable:()=>true,employeeTrackingReader:async deps=>actualTracking.namespace.createEmployeeTrackingReader(deps)};
 const tracking=await route('api.hrm.employee-tracking.tsx');
 const trackingArgs=()=>args('/api/hrm/employee-tracking?date='+today);
 principal=actor(100,'admin',['*']);

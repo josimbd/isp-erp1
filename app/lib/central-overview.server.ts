@@ -1,5 +1,6 @@
 import {hasPermission,type StaffSession} from "./auth.server";
-import {canManageFeatures,enterpriseFeatures} from "./enterprise-controls.server";
+import {unrestrictedDashboardScope} from "../../src/core/cacheLayer";
+import {canManageFeatures,enterpriseFeatures,featureEnabled} from "./enterprise-controls.server";
 import {installationTenant} from "./installation-identity.server";
 import type {PaymentPolicyEnv} from "./payment-tenant-policy.server";
 import {routerOverview} from "./package-network.server";
@@ -21,7 +22,7 @@ function group(states:State[]):Counts{
 export async function readCentralOverview(env:PaymentPolicyEnv,actor:StaffSession,hardwareOlt?:Counts|null){
  if(!hasPermission(actor,"dashboard.view")||!["super_admin","admin"].includes(actor.role))return null;
  const tenant=await installationTenant(env);
- if(!await canManageFeatures(env,actor))return null;
+ if(!await canManageFeatures(env,actor)||!await unrestrictedDashboardScope(env.DB,actor))return null;
  const on=new Set((await enterpriseFeatures(env)).filter(x=>x.enabled).map(x=>x.id));
  if(!on.has("central_overview"))return null;
  const db=env.DB,perm=(key:string)=>hasPermission(actor,key);
@@ -55,6 +56,7 @@ export async function readCentralOverview(env:PaymentPolicyEnv,actor:StaffSessio
  const billingStatuses=perm("customers.view")&&perm("billing.view")?await db.prepare(`SELECT o.name AS label,lower(coalesce(nullif(o.code,''),o.name)) AS value,coalesce(counts.n,0) AS count
   FROM config_options o LEFT JOIN (SELECT lower(billing_status) AS value,count(*) AS n FROM customers WHERE archived_at IS NULL GROUP BY lower(billing_status)) counts
   ON counts.value=lower(coalesce(nullif(o.code,''),o.name)) WHERE o.category='billing-status' AND o.status='active' ORDER BY o.name`).all<{label:string;value:string;count:number}>().then(r=>r.results).catch(()=>undefined):undefined;
+ if(!await featureEnabled(env,"central_overview"))return null;
  return {billingStatuses,asOf:Date.now(),canOpenCollector:control?.enabled&&actor.role==="super_admin",customers,cash,debt,routers:routers?(routerRows?group(routerRows.map(r=>r.state)):null):undefined,
   tunnels:routers&&!disabled!.includes("vpn.workspace")&&!disabled!.includes("mode.tunnel_rest")?(routerRows?group(routerRows.flatMap(r=>r.tunnel?[r.tunnel]:[])):null):undefined,olt,collector,spikes,paybill,preflight,monthly};
 }

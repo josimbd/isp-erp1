@@ -88,3 +88,5 @@ export default function Collector() {
     </fieldset><footer><button type="button" disabled={saving} onClick={()=>setEdit(null)}>Cancel</button> <button disabled={saving} value="draft">Save draft</button> <button disabled={saving} value="publish">Publish profile</button></footer></form>}
     {notice&&<p role="status">{notice}</p>}</section></main>;
 }
+
+export { OptionalModuleBoundary as ErrorBoundary } from "../components/OptionalModuleBoundary";

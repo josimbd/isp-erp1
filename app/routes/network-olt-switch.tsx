@@ -155,3 +155,5 @@ export function OltSwitchInspector({initial,oracleHost=false}:{oracleHost?:boole
    }
  }catch(e){notice(l("Device saved.","ডিভাইস সেভ হয়েছে।")+" "+(e instanceof Error?e.message:"Collector unavailable"))}finally{refresh(n=>n+1)}}finally{endLoading()}}}/>}</section>;
 }
+
+export { OptionalModuleBoundary as ErrorBoundary } from "../components/OptionalModuleBoundary";

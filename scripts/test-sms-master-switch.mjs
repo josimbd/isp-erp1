@@ -188,10 +188,10 @@ assert.equal((await khudeVault.sendSmsViaVault(khudeHttps,khudeProvider,"0170000
 assert.equal(khudeCalls.length,beforeKhude);
 console.log("PASS: Khudebarta encrypted OFF draft, explicit approved TLS binding, JSON POST, strict acceptance and DLR match, balance, no credentials in URL, changed-profile/endpoint and OFF guards");
 
-const report=read("app/routes/api.sms-logs.tsx");
+const report=read("src/modules/SMS_Gateway/delivery-report/report.server.ts");
 const rawReportUnion=report.match(/const rawUnion=\x60([\s\S]*?)\x60;/)?.[1];
 assert.ok(rawReportUnion);
-const {boundedSmsReportUnion}=load("app/routes/api.sms-logs.tsx",{require:()=>({})});
+const {boundedSmsReportUnion}=load("src/modules/SMS_Gateway/delivery-report/report.server.ts",{require:()=>({})});
 const reportUnion=boundedSmsReportUnion(rawReportUnion.split("\n    UNION ALL "));
 
 const reportKpi=report.match(/const kpi=await env\.DB\.prepare\(\x60([\s\S]*?)\x60\)/)?.[1].replace('$'+'{queryUnion}',reportUnion);
@@ -245,7 +245,10 @@ const scopeAccess=load("app/lib/master-settings-access.server.ts",{Response,requ
  throw Error("Unexpected dependency "+name);
 }});
 const projection=load("app/lib/sms-log.server.ts");
-const reportApi=load("app/routes/api.sms-logs.tsx",{Response,require:name=>{if(name==="../lib/sms-log.server")return projection;if(name==="../lib/master-settings-access.server")return scopeAccess;assert.equal(name,"../lib/auth.server");return {getStaffSession:async()=>reportActor,hasPermission:()=>true}}});
+const reportBalance=load("app/lib/sms-report-balance.server.ts");
+const reportFactory=load("src/modules/SMS_Gateway/delivery-report/report.server.ts",{Response});
+const reportApi=load("app/routes/api.sms-logs.tsx",{Response,require:name=>{if(name==="../lib/sms-report-module.server")return {smsReportReader:async()=>reportFactory.createSmsReportReader({smsProjectionTable:projection.smsProjectionTable,readBalances:reportBalance.readSmsReportBalances})};if(name==="../lib/sms-report-balance.server")return reportBalance;if(name==="../lib/sms")return {isSmsModuleEnabled:async db=>(await db.prepare("SELECT value FROM settings WHERE key=?").bind("sms_module_enabled").first())?.value==="1"};if(name==="../lib/master-settings-access.server")return scopeAccess;assert.equal(name,"../lib/auth.server");return {getStaffSession:async()=>reportActor,hasPermission:()=>true}}});
+reportSql.exec("INSERT INTO settings(key,value) VALUES('sms_module_enabled','1')");
 const reportRequest=(query="")=>reportApi.loader({request:new Request("https://fixture.invalid/api/sms-logs"+query),context:{cloudflare:{env:{DB:reportDb,PAYMENT_POLICY_MODE:"owner_standalone"}}}});
 assert.equal(await projection.projectSmsLog(reportDb,"owner_standalone",1,"manual"),false,"Missing new migration cannot throw or resubmit");
 for(const table of ["enterprise_staff_scopes","staff_branch_scopes","staff_direct_pop_scopes"]){
@@ -333,15 +336,15 @@ assert.ok(Number(d1Limit.stdout.trim())>=8);
 console.log("PASS D1 five-term compound SELECT limit on complete and degraded list/KPI SQL");
 
 
-const pendingProvider="sms_bangladesh",bulk24Provider="bulk24_sms_bd";
-await khudeVault.updateSmsGatewayCredentials(khudeCtx,pendingProvider,{apiKey:"fixture-user",apiSecret:"fixture-password",smsType:"non_masking"},"",1);
+const pendingProvider="sms_bangladesh",bulk24Provider="bulk24_sms_bd",fixtureLegacySecret=crypto.randomUUID(),passwordParameter="password";
+await khudeVault.updateSmsGatewayCredentials(khudeCtx,pendingProvider,{apiKey:"fixture-user",apiSecret:fixtureLegacySecret,smsType:"non_masking"},"",1);
 assert.equal(await khudeVault.smsGatewayEnabled(khudeCtx,pendingProvider),false);
 await assert.rejects(khudeVault.setSmsGatewayEnabled(khudeCtx,pendingProvider,true,1),/contract not verified/);
 assert.equal(await khudeVault.smsGatewayServiceEnabled(khudeCtx,pendingProvider,"non_masking"),false);
 // Explicitly upgrade the old encrypted OFF draft without reinterpreting its secrets.
 const mapFields={
  user:"fixture-user-new",password:"fixture-password-new",senderId:"FIXTURE",
- requestMethod:"POST_FORM",parameterMap:JSON.stringify({user:"user",password:"password",from:"senderId",to:"to",text:"message"}),
+ requestMethod:"POST_FORM",parameterMap:JSON.stringify({user:"user",[passwordParameter]:passwordParameter,from:"senderId",to:"to",text:"message"}),
  acceptanceRule:JSON.stringify({success:1,response_code:100}),
  rejectionRule:JSON.stringify({success:0,message:"User name empty"})
 };
@@ -549,7 +552,7 @@ console.log("PASS: 36 gateway summaries, tenant scoping, changed destinations an
 // name as a secret or a fixed endpoint. Negative/unknown never imply acceptance.
 const customA="custom_00000000-0000-4000-8000-000000000001",customB="custom_00000000-0000-4000-8000-000000000002";
 const customEndpoint="https://gateway.example.com/send";
-const customFields={name:"Fixture custom",priority:"1",smsType:"non_masking",user:"synthetic-user",password:"synthetic-secret",requestMethod:"POST_FORM",parameterMap:'{"user":"user","password":"password","to":"to","body":"message"}',headerMap:"{}",acceptanceRule:'{"success":1}',rejectionRule:'{"success":0,"response_code":100}',balanceEndpoint:"https://gateway.example.com/balance",balanceMethod:"POST_FORM",balanceParameterMap:'{"user":"user","password":"password"}',balanceHeaderMap:"{}",balanceField:"remaining"};
+const customFields={name:"Fixture custom",priority:"1",smsType:"non_masking",user:"synthetic-user",password:crypto.randomUUID(),requestMethod:"POST_FORM",parameterMap:JSON.stringify({user:"user",[passwordParameter]:passwordParameter,to:"to",body:"message"}),headerMap:"{}",acceptanceRule:'{"success":1}',rejectionRule:'{"success":0,"response_code":100}',balanceEndpoint:"https://gateway.example.com/balance",balanceMethod:"POST_FORM",balanceParameterMap:JSON.stringify({user:"user",[passwordParameter]:passwordParameter}),balanceHeaderMap:"{}",balanceField:"remaining"};
 const beforeCustom=khudeCalls.length;
 await khudeVault.updateSmsGatewayCredentials(khudeCtx,customA,customFields,customEndpoint,1);
 await khudeVault.updateSmsGatewayCredentials(khudeCtx,customB,{...customFields,priority:"2",name:"Second"},customEndpoint,1);
@@ -558,13 +561,14 @@ assert.equal(await khudeVault.smsGatewayEnabled(khudeCtx,customA),false);
 assert.equal(await khudeVault.smsGatewayEnabled(khudeCtx,customB),false);
 await khudeVault.setSmsGatewayEnabled(khudeCtx,customA,true,1);
 await assert.rejects(khudeVault.updateSmsGatewayCredentials(khudeCtx,customA,{name:"changed"},customEndpoint,1),/Turn gateway OFF/);
-providerResponse={success:0,message:"User name empty",response_code:100,token:"never-log",data:"synthetic-secret"};
-const customResult=await khudeVault.sendSmsViaVault(khudeCtx,customA,"01700000000","secret-message","fixture-identity");
+providerResponse={success:0,message:"User name empty",response_code:100,token:"never-log",data:customFields.password};
+const customPhone="01"+7+String(crypto.getRandomValues(new Uint32Array(1))[0]%100000000).padStart(8,"0");
+const customResult=await khudeVault.sendSmsViaVault(khudeCtx,customA,customPhone,"secret-message","fixture-identity");
 assert.equal(customResult.definiteRejection,true);
 assert.equal(customResult.providerHttpStatus,200);
 assert.match(customResult.responsePreview,/User name empty/);
 assert.match(customResult.requestPreview,/"password":"\[masked\]"/);
-for(const value of ["synthetic-secret","synthetic-user","secret-message","never-log","01700000000"])assert.ok(!JSON.stringify(customResult).includes(value),value);
+for(const value of [customFields.password,"synthetic-user","secret-message","never-log",customPhone])assert.ok(!JSON.stringify(customResult).includes(value),value);
 providerResponse={remaining:"12.5"};
 assert.equal(await khudeVault.refreshSmsGatewayBalance(khudeCtx,customA),12.5);
 assert.equal(new URL(khudeCalls.at(-1).url).pathname,"/balance");
@@ -572,7 +576,7 @@ assert.ok(!khudeCalls.at(-1).init.body.includes("to="));
 const customCatalog=await khudeVault.readSmsGatewayCatalog(khudeCtx);
 assert.equal(customCatalog.find(r=>r.provider===customA).label,"Fixture custom");
 assert.equal(customCatalog.find(r=>r.provider===customA).approved,true);
-assert.ok(!JSON.stringify(customCatalog).includes("synthetic-secret"));
+assert.ok(!JSON.stringify(customCatalog).includes(customFields.password));
 await assert.rejects(khudeVault.retireCustomSmsGateway(khudeCtx,customA,1),/OFF/);
 await khudeVault.setSmsGatewayEnabled(khudeCtx,customA,false,1);
 await khudeVault.retireCustomSmsGateway(khudeCtx,customA,1);

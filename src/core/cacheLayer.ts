@@ -23,16 +23,25 @@ export function countersOnly(name:Name,value:unknown){
       (key==="available"?n===true:typeof n==="number"&&Number.isSafeInteger(n)&&n>=0)))
 }
 
-export async function invalidateSummary(db:D1Database,tenant:string) {
-  await db.prepare(`INSERT INTO erp_reliability_state(tenant_id,kind,event_key,revision)
+export function summaryRevisionStatement(db:D1Database,tenant:string,revision:string,fence?:{eventKey:string;revision:string}) {
+  if(fence)return db.prepare(`INSERT INTO erp_reliability_state(tenant_id,kind,event_key,revision)
+    SELECT ?,'summary','dashboard',? WHERE EXISTS(SELECT 1 FROM erp_reliability_state WHERE tenant_id=? AND kind='summary' AND event_key=? AND revision=?)
+    ON CONFLICT(tenant_id,kind,event_key) DO UPDATE SET revision=excluded.revision`).bind(tenant,revision,tenant,fence.eventKey,fence.revision)
+  return db.prepare(`INSERT INTO erp_reliability_state(tenant_id,kind,event_key,revision)
     VALUES(?,'summary','dashboard',?) ON CONFLICT(tenant_id,kind,event_key)
-    DO UPDATE SET revision=excluded.revision`).bind(tenant,crypto.randomUUID()).run()
+    DO UPDATE SET revision=excluded.revision`).bind(tenant,revision)
+}
+export async function invalidateSummary(db:D1Database,tenant:string) {
+  await summaryRevisionStatement(db,tenant,crypto.randomUUID()).run()
 }
 
 export function summaryEvents(db:D1Database,tenant:string){
   const bus=createEventBus(tenant)
   bus.on("OLT_TELEMETRY_UPDATED","UI_PORTAL",()=>invalidateSummary(db,tenant))
   bus.on("CLIENT_UPDATED","UI_PORTAL",()=>invalidateSummary(db,tenant))
+  bus.on("CLIENT_CREATED","UI_PORTAL",()=>invalidateSummary(db,tenant))
+  bus.on("BILL_PAID","UI_PORTAL",()=>invalidateSummary(db,tenant))
+  bus.on("PPPOE_EXPIRED","UI_PORTAL",()=>invalidateSummary(db,tenant))
   bus.on("SETTINGS_SAVED","UI_PORTAL",()=>invalidateSummary(db,tenant))
   bus.on("PACKAGE_UPDATED","UI_PORTAL",()=>invalidateSummary(db,tenant))
   bus.on("MENU_PUBLISHED","UI_PORTAL",()=>invalidateSummary(db,tenant))
@@ -42,10 +51,12 @@ export function summaryEvents(db:D1Database,tenant:string){
 /** No actor or payload is stored in a shared cache-generation event. The
  * verified installation and committed mutation own the call. A failed
  * invalidation never makes the client repeat a successful mutation. */
-export async function committedSummaryChange(env:PaymentPolicyEnv,event:"CLIENT_UPDATED"|"SETTINGS_SAVED"|"PACKAGE_UPDATED"|"MENU_PUBLISHED"){
+export async function committedSummaryChange(env:PaymentPolicyEnv,event:"CLIENT_CREATED"|"CLIENT_UPDATED"|"SETTINGS_SAVED"|"PACKAGE_UPDATED"|"MENU_PUBLISHED"){
   try{
     const tenant=await installationTenant(env)
-    await summaryEvents(env.DB,tenant).publish(tenant,event,{})
+    const bus=summaryEvents(env.DB,tenant)
+    if(event==="CLIENT_CREATED")await bus.publish(tenant,event,{phase:"record_committed"})
+    else await bus.publish(tenant,event,{})
   }catch{report(failure("UI_PORTAL"))}
 }
 

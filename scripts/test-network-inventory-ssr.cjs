@@ -77,6 +77,7 @@ const smsFixture = Object.freeze({
   smsCatalogRelay: unexpected,
   smsMessagingProvider: unexpected,
   readSmsTemplateLibrary: unexpected,
+  smsReportPackagePresent: unexpected,
   smsVaultLiveAllowed: unexpected,
   smsVaultLiveLocked: unexpected,
   previewSmsBody: unexpected,
@@ -96,6 +97,10 @@ const smsFixture = Object.freeze({
   getSmsConfig: unexpected,
 });
 const source = fs.readFileSync(path.resolve('app/routes/module-placeholder.tsx'), 'utf8');
+// This legacy CommonJS network-only fixture has no SMS report package; the
+// dedicated native Vite fixture executes the real present/absent report path.
+const withoutSmsReportGlob=code=>code.replace(/import\.meta\.glob\(["']\.\.\/\.\.\/src\/modules\/SMS_Gateway\/delivery-report\/(?:report\.server\.ts|SmsDeliveryReport\.tsx)["']\)/g,'({})');
+
 // Guard the client-side navigation regression that server-only SSR cannot observe:
 // category changes must remount the form; data revalidation must replace cached rows.
 assert.match(source, /<NetworkDeviceInventory key=\{module\}/,
@@ -134,10 +139,10 @@ assert.match(source, /if\(readAccessDenied\)return <main role="alert"/,
   'Denied device access must hide edit/delete controls and show a notice');
 
 
-const output = ts.transpileModule(source, {
+const output = withoutSmsReportGlob(ts.transpileModule(source, {
   fileName: 'module-placeholder.tsx',
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX },
-}).outputText;
+}).outputText);
 const exported = {};
 let routeRequire;
 vm.runInNewContext(output, {
@@ -342,9 +347,9 @@ function installerLifecycleFixture(file,exportName,initialProps,options={}) {
   if(!lifecyclePrograms.has(file)){
     const suffix=exportName==='FixtureMikroTikPage'?'\nexport { MikroTikPage as FixtureMikroTikPage };\n':
       exportName==='FixtureSnmpInstallSettings'?'\nexport { SnmpInstallSettings as FixtureSnmpInstallSettings };\n':'';
-    lifecyclePrograms.set(file,ts.transpileModule(fs.readFileSync(file,'utf8')+suffix,{
+    lifecyclePrograms.set(file,withoutSmsReportGlob(ts.transpileModule(fs.readFileSync(file,'utf8')+suffix,{
       fileName:file,compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX},
-    }).outputText);
+    }).outputText));
   }
   vm.runInNewContext(lifecyclePrograms.get(file),{
     exports:loaded,Response,Request,FormData,URL,URLSearchParams,AbortController,structuredClone,console,Error,

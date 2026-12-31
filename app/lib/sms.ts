@@ -290,3 +290,7 @@ export async function readSmsTemplateLibrary(db:D1Database):Promise<SmsLibraryTe
  }
  return [...entries.values()];
 }
+
+// Client-safe optional delivery report contract. No provider, database or server module runtime import.
+export type {SmsReportProps} from "./sms-report-contract";
+export const smsReportPackagePresent=(readers:object,views:object)=>Object.keys(readers).length===1&&Object.keys(views).length===1;

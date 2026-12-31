@@ -52,3 +52,5 @@ export default function UbuntuCollector() {
     inspector={data.inspector?<OltSwitchInspector initial={data.inspector} oracleHost/>:undefined}
   />;
 }
+
+export { OptionalModuleBoundary as ErrorBoundary } from "../components/OptionalModuleBoundary";
