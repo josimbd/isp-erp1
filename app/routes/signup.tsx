@@ -47,7 +47,7 @@ export default function Signup(){
     <p>{t("Your address","আপনার ঠিকানা")}: <strong>{done.domain}</strong></p>
     <p>{t("We will call you and switch your software on.","আমরা যোগাযোগ করে আপনার সফটওয়্যার চালু করে দেব।")}</p></section>:
   <fetcher.Form method="post" className="signup-form">
-   {page.free.count>0&&<p>{t("Free for the first","প্রথম")} {page.free.count} {t(...units[page.free.unit])}{t(".","ফ্রি।")}</p>}
+   {page.free.count>0&&<p>{t("Free for the first","প্রথম")} {page.free.count} {t(...units[page.free.unit])}{t("."," ফ্রি।")}</p>}
    <fieldset className="signup-packages"><legend>{t("Choose a package","প্যাকেজ বাছুন")}</legend>
     {page.packages.map(pack=><label key={pack.serviceId} data-chosen={chosen===pack.serviceId||undefined}>
      <input type="radio" name="serviceId" value={pack.serviceId} checked={chosen===pack.serviceId} onChange={()=>setChosen(pack.serviceId)}/>
