@@ -7,7 +7,7 @@ import {platformSettingsOwner} from "./master-settings-access.server";
 import {readStorageGovernance} from "./storage-governance.server";
 import {readStorageRoutingDraft} from "./storage-routing-draft.server";
 
-export const hubSections=["overview","vault","sessions","audit","backup","storage","collector","constitution","security-monitor","module-health","branding","billing","pop-policy","gateways","gateway-center","hrm","ai-training"] as const;
+export const hubSections=["overview","vault","sessions","audit","backup","storage","collector","constitution","security-monitor","module-health","branding","billing","pop-policy","gateways","gateway-center","sms-resale","hrm","ai-training"] as const;
 export type HubSection=typeof hubSections[number];
 export const hubSection=(v:string|null):HubSection=>hubSections.includes(v as HubSection)?v as HubSection:"overview";
 type Metric={label:string;value:number|string|null};
@@ -98,6 +98,7 @@ export async function hubProjection(c:HubContext,section:HubSection):Promise<Hub
  const metrics:Metric[]=[],links:{to:string;label:string}[]=[];
  if(section==="overview")return {section,metrics:[{label:"Owner-only session",value:"Verified"},{label:"Backup and storage",value:"Native modules"},{label:"Credential values",value:"Never shown"}]};
  if(["branding","billing","pop-policy","gateways","hrm","ai-training"].includes(section))return commandCenter(c,section);
+ if(section==="sms-resale")return {section,metrics:[{label:"Credential values",value:"Never shown"}]};
  if(section==="gateway-center"){
   const {gatewayCenter}=await import("./system-hub-gateways.server");
   const center=await gatewayCenter(c);
