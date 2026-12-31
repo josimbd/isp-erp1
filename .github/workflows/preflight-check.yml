@@ -82,12 +82,20 @@ jobs:
       - name: Select changed paths
         id: paths
         run: node scripts/smart-test.mjs --plan
+      - name: Verify exact successful PR QA tree for Main reuse
+        id: qa_reuse
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.paths.outputs.heavy == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          QA_REUSE_ENABLED: 'true'
+        run: python3 .github/scripts/qa-tree-proof.py verify
       - name: Provision isolated schema interpreter
+        if: (steps.paths.outputs.heavy == 'true' || github.event_name == 'workflow_dispatch') && steps.qa_reuse.outputs.reuse != 'true'
         uses: actions/setup-python@v5
         with:
           python-version: '3.12'
       - name: Run isolated checks
-        if: steps.paths.outputs.heavy == 'true' || github.event_name == 'workflow_dispatch'
+        if: (steps.paths.outputs.heavy == 'true' || github.event_name == 'workflow_dispatch') && steps.qa_reuse.outputs.reuse != 'true'
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
@@ -102,13 +110,29 @@ jobs:
           "$ORACLE_SCHEMA_PYTHON" -I -m pip check
           node scripts/preflight.js
           test -z "$(git status --porcelain --untracked-files=normal)"
-      - name: Verify exact successful PR QA tree for Main reuse
-        id: qa_reuse
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.paths.outputs.heavy == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          QA_REUSE_ENABLED: 'true'
-        run: python3 .github/scripts/qa-tree-proof.py verify
+
+      - name: Recheck exact Main core TypeScript after verified PR matrix
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.paths.outputs.heavy == 'true' && steps.qa_reuse.outputs.reuse == 'true'
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test -z "$(git status --porcelain --untracked-files=normal)"
+          # Preserve the clean workspace and regenerate Worker/router types.
+          # The identical locked dependencies have already been installed.
+          core_dir="$(mktemp -d "$RUNNER_TEMP/erp-core.XXXXXXXX")"
+          trap 'rm -rf -- "$core_dir"' EXIT
+          mkdir -m 700 "$core_dir/source" "$core_dir/home"
+          git archive "$GITHUB_SHA" | tar -xf - -C "$core_dir/source"
+          ln -s "$GITHUB_WORKSPACE/node_modules" "$core_dir/source/node_modules"
+          (
+            cd "$core_dir/source"
+            env -i PATH="$PATH" HOME="$core_dir/home" CI=true LANG=C.UTF-8 TZ=UTC \
+              WRANGLER_SEND_METRICS=false VITE_JUPITERBD_RELEASE_SHA="$GITHUB_SHA" \
+              npm run typecheck
+          )
+          test -z "$(git status --porcelain --untracked-files=normal)"
+          echo 'Reused the authenticated PR isolated matrix only; fresh core, selected, security and Main build checks remain required.'
+
 
   smart:
     if: github.repository == 'josimbd/isp-erp1' && github.event.repository.private == false
@@ -128,6 +152,7 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
+      actions: read
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:

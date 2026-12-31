@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import {unreachable} from "./dead-code.mjs"
 import {existsSync,readFileSync} from "node:fs"
-import {select,plan,suites,docsOnly,moduleOwner,moduleFeedback,feedbackPlan,prioritizeFull,runModule} from "./smart-test.mjs"
+import {select,plan,suites,docsOnly,moduleOwner,moduleFeedback,feedbackPlan,prioritizeFull,runModule,addHosted,canonicalGroupInventory} from "./smart-test.mjs"
 for(const [p,g] of [
  ["app/styles/main.css","ui"], ["app/lib/sidebar-menu.ts","ui"], ["src/config/sidebarMenuConfig.ts","ui"],
  ["app/routes/billing.tsx","Billing"],["app/routes/api.sms-send.tsx","SMS_Gateway"],
@@ -75,6 +75,26 @@ for(const path of ["app/root.tsx","app/routes.ts","app/lib/auth.server.ts","app/
  assert.equal(moduleFeedback([path],sourceGraph([path])).scope,"full",path)
 assert.equal(moduleFeedback([sms],{syntax:["unresolved"],links:new Map()}).scope,"full")
 assert.equal(moduleFeedback([sms],sourceGraph([])).scope,"full")
+// Whole-job pre-push inventory is sourced from the actual hosted workflow.
+const monitor="app/routes/network-online-clients.tsx"
+const monitorFeedback=addHosted(moduleFeedback([monitor],sourceGraph([monitor])))
+assert.equal(monitorFeedback.scope,"module")
+assert.equal(new Set(monitorFeedback.hosted.map(g=>g.job)).size,4)
+const canonical=Object.fromEntries(monitorFeedback.hosted.map(g=>[g.job,g.tests]))
+for(const name of ["test-online-clients-monitoring.mjs","test-mobile-native-role-navigation.mjs","test-customer-monitoring-freshness.mjs"])
+ assert.ok(canonical["network-and-mobile"].includes(name),name)
+for(const name of ["test-brand-shell-browser.cjs","test-billing-reference-cross-list-browser.cjs","test-monitoring-navigation-browser.cjs","test-license-manager-browser.cjs","test-global-date-picker-browser.cjs"])
+ assert.ok(canonical["client-roster-browser"].includes(name),name)
+assert.ok(canonical["dashboard-and-billing-regressions"].includes("test-dashboard-scope.mjs"))
+assert.ok(addHosted(moduleFeedback(["app/components/PublishedUi.tsx"],sourceGraph(["app/components/PublishedUi.tsx"]))).hosted.length===4)
+for(const file of ["scripts/test-online-clients-monitoring.mjs","scripts/test-brand-shell-browser.cjs","app/root.tsx","package-lock.json","migrations/test.sql",".github/workflows/preflight-check.yml"]){
+ const fallback=addHosted(moduleFeedback([file],sourceGraph([file])))
+ assert.equal(fallback.scope,"full",file);assert.equal(fallback.hosted.length,4,file)
+}
+assert.deepEqual(addHosted(moduleFeedback(["docs/guide.md"],null)).hosted,[])
+for(const group of monitorFeedback.hosted){assert.equal(new Set(group.tests).size,group.tests.length);assert.ok(group.tests.length>0)}
+assert.throws(()=>canonicalGroupInventory(["network-and-mobile"],"  network-and-mobile:\n"),/inventory drift/)
+assert.throws(()=>canonicalGroupInventory(["not-a-job"]),/Unknown full QA group/)
 const raw=(file,mode="100644 100644",status="M")=>`:${mode} 123abcd 456abcd ${status}\0${file}\0`
 const diffGit=(file=sms,status=raw(file),patch="+value = 1")=>(...args)=>{
  if(args[0]==="merge-base"){assert.deepEqual(args,["merge-base","--is-ancestor",sha,"HEAD"]);return ""}
