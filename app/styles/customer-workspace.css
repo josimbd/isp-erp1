@@ -85,7 +85,7 @@
 .client-quick .btn-3d span {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 @media(max-width:767px){
  @layer subscriber-lists {
-  .j-shell.appearance-shell[data-jupiter-brand] .j-content #customer-list-table.client-roster-table>tbody>tr[data-client-id][data-ref-expanded]:not(:has(>[data-roster-order=custom])):has(.client-quick:not(:empty)) {padding-bottom:48px!important}
+  .j-shell.appearance-shell[data-jupiter-brand] .j-content #customer-list-table.client-roster-table>tbody>tr[data-client-id][data-ref-expanded]:not(:has(>[data-roster-order=custom])):has(.client-quick:not(:empty)):is(#customer-list-table tr):is(#customer-list-table tr) {padding-bottom:48px!important}
  }
  .client-quick {position:absolute;inset:auto 8px 9px;width:auto;margin:0!important}
  .j-shell .j-content .client-quick .btn-3d {flex:1 1 0;width:auto;min-height:30px;padding:5px 10px;font-size:12px}
