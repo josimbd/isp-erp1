@@ -12,7 +12,7 @@ export function ClientQuickAddProvider({allowed,zoneId="",subZoneId="",children}
 }
 const titles = {zone:"Zone",sub_zone:"Sub Zone",box_id:"Box",package_id:"Package",client_type:"Client Type"} as const;
 type Kind = keyof typeof titles;
-type PackageData = {canManageVat?:boolean;vatPolicy?:boolean;vatPreset?:import("../lib/billing-discount").VatPolicy|null;packagePolicy:NetworkPolicy|null;extensionSections:UiSection[];extensionValues:Record<number,Record<string,unknown>>;routers:any[];profiles:any[];clientTypes:ConfigChoice[];vasServices:VasChoice[]};
+type PackageData = {canManageVat?:boolean;vatPolicy?:boolean;vatExempt?:boolean;vatPreset?:import("../lib/billing-discount").VatPolicy|null;packagePolicy:NetworkPolicy|null;extensionSections:UiSection[];extensionValues:Record<number,Record<string,unknown>>;routers:any[];profiles:any[];clientTypes:ConfigChoice[];vasServices:VasChoice[]};
 
 export function ClientQuickAddButton({field}:{field:string}) {
   const {allowed,zoneId,subZoneId}=useContext(PermissionContext);
@@ -56,7 +56,7 @@ function ClientQuickAddDialog({kind,parentId,onClose}:{kind:Kind;parentId:string
   return <dialog ref={dialog} className="client-quick-add-dialog" aria-labelledby={heading} onCancel={event=>{event.preventDefault();if(!busy)onClose();}} onClick={event=>event.stopPropagation()} onChange={event=>event.stopPropagation()}>
     <header><h2 id={heading}>{t("Add")} {t(titles[kind])}</h2><button type="button" aria-label={t("Close")} disabled={busy} onClick={onClose}>×</button></header>
     <div className="client-quick-add-body">
-      {kind==="package_id" ? load.data ? <PackageForm canManageVat={load.data.canManageVat} vatPolicy={load.data.vatPolicy} vatPreset={load.data.vatPreset} routers={load.data.routers} profiles={load.data.profiles} clientTypes={load.data.clientTypes} vasServices={load.data.vasServices} packagePolicy={load.data.packagePolicy} extensionSections={load.data.extensionSections} extensionValues={load.data.extensionValues} action={action} onSaved={onClose} stopSubmitPropagation onBusyChange={setPackageBusy}/> : <p role="status">{t("Loading...")}</p> :
+      {kind==="package_id" ? load.data ? <PackageForm canManageVat={load.data.canManageVat} vatPolicy={load.data.vatPolicy} vatExempt={load.data.vatExempt} vatPreset={load.data.vatPreset} routers={load.data.routers} profiles={load.data.profiles} clientTypes={load.data.clientTypes} vasServices={load.data.vasServices} packagePolicy={load.data.packagePolicy} extensionSections={load.data.extensionSections} extensionValues={load.data.extensionValues} action={action} onSaved={onClose} stopSubmitPropagation onBusyChange={setPackageBusy}/> : <p role="status">{t("Loading...")}</p> :
       <save.Form method="post" action={action} onSubmit={event=>{event.stopPropagation();if(busy||submitted.current){event.preventDefault();return;}previousData.current=save.data;submitted.current=true;setLocked(true);}}>
         <input type="hidden" name="intent" value={localLocation?"quick-add-location":"create"}/>{localLocation?<><input type="hidden" name="category" value={kind==="sub_zone"?"sub-zone":"box"}/><input type="hidden" name="parent_id" value={parentId}/></>:<input type="hidden" name="status" value="active"/>}
         <label><span>{t(titles[kind])} <em aria-hidden="true">*</em></span><input autoFocus required name={localLocation?"location_name":"name"} maxLength={120}/></label>

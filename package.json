@@ -47,6 +47,7 @@
     "test:monitoring-navigation": "node scripts/test-monitoring-navigation-browser.cjs",
     "test:ui-loading": "node scripts/test-ui-loading-state.mjs && node scripts/test-ui-loading-browser.cjs",
     "test:webhook-review": "node scripts/test-missing-client-webhook-review.mjs",
+    "test:billing-engine": "node scripts/test-billing-engine.mjs",
     "test:operations-tasks": "cd tools/oracle-receiver && python3 -B -m unittest test_operations_tasks.py",
     "test:appearance": "node --experimental-vm-modules scripts/test-erp-appearance-studio.mjs",
     "test:client-bulk-import": "node scripts/test-client-bulk-import.mjs && node scripts/test-client-import-browser.mjs",

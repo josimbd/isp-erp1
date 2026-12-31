@@ -1,4 +1,4 @@
-import {invoiceVatPaisa,type VatPolicy,type VatMode,vatRate} from "../lib/billing-discount";
+import {invoiceVatPaisa,type VatPolicy,type PackageVatMode,vatRate} from "../lib/billing-discount";
 import { useEffect, useRef, useState } from "react";
 import { useFetcher } from "react-router";
 import { useUiLanguage } from "../lib/use-ui-language";
@@ -40,12 +40,12 @@ function PackageMikrotikProfileFields({routers,profiles,defaultRouterId="",defau
  </div>;
 }
 
-export type PackageRecord={vat_percent?:number;vat_mode?:VatMode|null;vas_mode?:string|null;client_form_mode:"package"|"selectable"|null;network_protocol:string|null;pppoe_server:string|null;ip_pool:string|null;operational_id:number;name:string;speed_mbps:number;bandwidth_allocation_mb:number|null;price:number;duration_days:number;description:string|null;client_type_id:number|null;client_type_name:string|null;display_on_profile:number;mikrotik_router_id:number|null;mikrotik_profile_name:string|null;status:string;vas_services:any[]};
+export type PackageRecord={vat_percent?:number;vat_mode?:PackageVatMode|null;vat_exempt?:number|null;vas_mode?:string|null;client_form_mode:"package"|"selectable"|null;network_protocol:string|null;pppoe_server:string|null;ip_pool:string|null;operational_id:number;name:string;speed_mbps:number;bandwidth_allocation_mb:number|null;price:number;duration_days:number;description:string|null;client_type_id:number|null;client_type_name:string|null;display_on_profile:number;mikrotik_router_id:number|null;mikrotik_profile_name:string|null;status:string;vas_services:any[]};
 export type ConfigChoice={id:number;name:string};
 export type VasChoice={id:number;name:string;price:number;billing_cycle:string;is_active:number};
 
 
-export function PackageForm({item,routers,profiles,clientTypes,vasServices,onSaved,packagePolicy,extensionSections,extensionValues,action,stopSubmitPropagation=false,onBusyChange,canManageVat=true,vatPolicy=false,vatPreset=null}:{canManageVat?:boolean;vatPolicy?:boolean;vatPreset?:VatPolicy|null;item?:PackageRecord|null;routers:any[];profiles:any[];clientTypes:ConfigChoice[];vasServices:VasChoice[];onSaved:(message:string,packageId?:number)=>void;packagePolicy:NetworkPolicy|null;extensionSections:UiSection[];extensionValues:Record<number,Record<string,unknown>>;action?:string;stopSubmitPropagation?:boolean;onBusyChange?:(busy:boolean)=>void}){
+export function PackageForm({item,routers,profiles,clientTypes,vasServices,onSaved,packagePolicy,extensionSections,extensionValues,action,stopSubmitPropagation=false,onBusyChange,canManageVat=true,vatPolicy=false,vatPreset=null,vatExempt=false}:{canManageVat?:boolean;vatPolicy?:boolean;vatPreset?:VatPolicy|null;vatExempt?:boolean;item?:PackageRecord|null;routers:any[];profiles:any[];clientTypes:ConfigChoice[];vasServices:VasChoice[];onSaved:(message:string,packageId?:number)=>void;packagePolicy:NetworkPolicy|null;extensionSections:UiSection[];extensionValues:Record<number,Record<string,unknown>>;action?:string;stopSubmitPropagation?:boolean;onBusyChange?:(busy:boolean)=>void}){
  const {t}=useUiLanguage();
  const fetcher=useFetcher<{ok?:boolean;error?:string;message?:string;packageId?:number}>();
  const submitted=useRef(false);
@@ -53,9 +53,10 @@ export function PackageForm({item,routers,profiles,clientTypes,vasServices,onSav
  const [protocol,setProtocol]=useState(item?.network_protocol??"");
  const [price,setPrice]=useState(String(item?.price??""));
  const [rate,setRate]=useState(String(item?.vat_percent??(vatPolicy?vatPreset?.rate:0)??0));
- const [mode,setMode]=useState<VatMode>(item?.vat_mode??(item?"excluded":vatPreset?.mode??"excluded"));
+ const [mode,setMode]=useState<PackageVatMode>(vatExempt&&item?.vat_exempt===1?"none":item?.vat_mode??(item?"excluded":vatPreset?.mode??"excluded"));
+ const exempt=mode==="none";
  let preview:ReturnType<typeof invoiceVatPaisa>|null=null;
- if(price&&Number.isFinite(Number(price))&&Number(price)>=0)try{preview=invoiceVatPaisa(Math.round(Number(price)*100),{rate:vatRate(rate),mode});}catch{/* Invalid form input has no preview. */}
+ if(price&&Number.isFinite(Number(price))&&Number(price)>=0)try{preview=invoiceVatPaisa(Math.round(Number(price)*100),exempt?null:{rate:vatRate(rate),mode:mode as Exclude<PackageVatMode,"none">});}catch{/* Invalid form input has no preview. */}
  const busy=fetcher.state!=="idle";
  useEffect(()=>{onBusyChange?.(busy);},[busy,onBusyChange]);
  const pppoeApplicable=!protocol||protocol==="pppoe";
@@ -80,8 +81,8 @@ export function PackageForm({item,routers,profiles,clientTypes,vasServices,onSav
   <label style={compactLabel}>{t("Speed (Mbps)")} *<input name="speed_mbps" type="number" min="1" max="100000" required defaultValue={item?.speed_mbps||""} placeholder={t("Speed")} style={input}/></label>
   <label style={compactLabel}>{t("Bandwidth Allocation (MB)")}<input name="bandwidth_allocation_mb" type="number" min="0" max="1000000000" defaultValue={item?.bandwidth_allocation_mb??""} placeholder={t("For BTRC reports")} style={input}/></label>
   <label style={compactLabel}>{t("Monthly price (BDT)")} *<input name="price" type="number" min="0" max="100000000" step="0.01" required value={price} onChange={e=>setPrice(e.target.value)} placeholder={t("Price")} style={input}/></label>
-  {canManageVat&&<label style={compactLabel}>{t("VAT (%)")}<input type="number" min="0" max="100" step="0.01" name="vat_percent" required value={rate} onChange={e=>setRate(e.target.value)} style={input}/></label>}
-  {canManageVat&&vatPolicy&&<><label style={compactLabel}>{t("VAT mode")}<select name="vat_mode" value={mode} onChange={e=>setMode(e.target.value as VatMode)} style={input}><option value="excluded">{t("VAT Excluded")}</option><option value="included">{t("VAT Included")}</option></select></label>{vatPreset&&<button type="button" onClick={()=>{setRate(String(vatPreset.rate));setMode(vatPreset.mode);}}>{t("Use ISP VAT preset")}</button>}{preview&&<output style={{gridColumn:"1/-1"}}>{t("VAT")}: ৳{(preview.vat/100).toFixed(2)} · {t("Total Payable")}: ৳{(preview.total/100).toFixed(2)} ({t("When Apply VAT is enabled")})</output>}</>}
+  {canManageVat&&<label style={compactLabel}>{t("VAT (%)")}<input type="number" min="0" max="100" step="0.01" name="vat_percent" required readOnly={exempt} value={exempt?"0":rate} onChange={e=>setRate(e.target.value)} style={input}/></label>}
+  {canManageVat&&vatPolicy&&<><label style={compactLabel}>{t("VAT mode")}<select name="vat_mode" value={mode} onChange={e=>setMode(e.target.value as PackageVatMode)} style={input}><option value="excluded">{t("VAT Excluded")}</option><option value="included">{t("VAT Included")}</option>{vatExempt&&<option value="none">{t("No VAT (exempt)")}</option>}</select></label>{vatPreset&&<button type="button" onClick={()=>{setRate(String(vatPreset.rate));setMode(vatPreset.mode);}}>{t("Use ISP VAT preset")}</button>}{preview&&<output style={{gridColumn:"1/-1"}}>{t("VAT")}: ৳{(preview.vat/100).toFixed(2)} · {t("Total Payable")}: ৳{(preview.total/100).toFixed(2)} ({t("When Apply VAT is enabled")})</output>}</>}
   <label style={compactLabel}>{t("Duration (days)")}<input name="duration_days" type="number" min="1" max="3650" defaultValue={item?.duration_days||30} style={input}/></label>
   <div style={{gridColumn:"1/-1",fontSize:12,fontWeight:600}}>{t("Client form mode")}: {packagePolicy?.mode==="package"?t("Option 2: Package Auto-Bind"):t("Option 1: Form Selectable")}</div>
   {visible("protocol_type")&&<label style={compactLabel}>{t("Network protocol")}<select name="network_protocol" value={protocol} onChange={e=>setProtocol(e.target.value)} style={input}><option value="">{t("Unspecified")}</option>{protocol&&packagePolicy&&!packagePolicy.protocols.some(p=>p===protocol)&&<option value={protocol}>{t("Existing binding (disabled protocol)")}</option>}{Object.entries(protocolNames).filter(([id])=>!packagePolicy||packagePolicy.protocols.some(p=>p===id)).map(([id,name])=><option key={id} value={id}>{name}</option>)}</select></label>}

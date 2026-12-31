@@ -1,4 +1,4 @@
-import {billingVatPermission,vatMode,vatRate,vatSchemaReady} from "../lib/billing-discount";
+import {billingVatPermission,packageVatExemptReady,packageVatMode,vatRate,vatSchemaReady} from "../lib/billing-discount";
 import {readVatPreset} from "../lib/billing-vat.server";
 import { PackageForm, type PackageRecord, type ConfigChoice, type VasChoice } from "../components/PackageForm";
 import {committedSummaryChange} from "../../src/core/cacheLayer";
@@ -46,9 +46,9 @@ function packageSaveFailure(error:unknown){
  if(/CHECK constraint failed|NOT NULL constraint failed/i.test(message))return Response.json({error:"A package field violates a database constraint. Check the submitted values."},{status:400});
  return Response.json({error:"Package save failed. No success was confirmed. Contact the administrator to check package_save_failed logs."},{status:500});
 }
-async function loadPackages(db:D1Database,vatPolicy:boolean){
+async function loadPackages(db:D1Database,vatPolicy:boolean,vatExempt=false){
  await ensurePackageSchema(db);
- const read=(fields:string)=>db.prepare(`SELECT p.id AS operational_id,p.client_form_mode,p.name,p.speed_mbps,p.bandwidth_allocation_mb,p.price,coalesce(pd.vat_percent,0) AS vat_percent,${vatPolicy?"pd.vat_mode,":""}pd.assignment_mode AS vas_mode,p.duration_days,p.description,p.client_type_id,p.display_on_profile,${fields},p.mikrotik_router_id,p.mikrotik_profile_name,CASE WHEN p.is_active=1 THEN 'active' ELSE 'inactive' END AS status,ct.name AS client_type_name FROM packages p LEFT JOIN package_configuration_details pd ON pd.package_id=p.id LEFT JOIN config_options ct ON ct.id=p.client_type_id AND ct.category='client-type' ORDER BY p.name`).all();
+ const read=(fields:string)=>db.prepare(`SELECT p.id AS operational_id,p.client_form_mode,p.name,p.speed_mbps,p.bandwidth_allocation_mb,p.price,coalesce(pd.vat_percent,0) AS vat_percent,${vatPolicy?"pd.vat_mode,":""}${vatExempt?"pd.vat_exempt,":""}pd.assignment_mode AS vas_mode,p.duration_days,p.description,p.client_type_id,p.display_on_profile,${fields},p.mikrotik_router_id,p.mikrotik_profile_name,CASE WHEN p.is_active=1 THEN 'active' ELSE 'inactive' END AS status,ct.name AS client_type_name FROM packages p LEFT JOIN package_configuration_details pd ON pd.package_id=p.id LEFT JOIN config_options ct ON ct.id=p.client_type_id AND ct.category='client-type' ORDER BY p.name`).all();
  const fields=["network_protocol","pppoe_server","ip_pool"];
  try{return await read(fields.map(name=>"p."+name).join(","));}
  catch(error){
@@ -68,6 +68,7 @@ export async function loader({context,params,request}:LoaderFunctionArgs){
  await installationTenant(context.cloudflare.env as AuthEnv);
  const staff=type==="package"?actor:null;
  const vatPolicy=staff?await vatSchemaReady(db):false;
+ const vatExempt=vatPolicy&&await packageVatExemptReady(db);
  const canManageVat=!vatPolicy||hasPermission(actor,billingVatPermission);
  const vatPreset=staff&&vatPolicy&&canManageVat?(await readVatPreset(context.cloudflare.env as AuthEnv)).preset:null;
  if(type==="package"&&!staff)throw new Response("Staff authentication required",{status:401});
@@ -82,7 +83,7 @@ export async function loader({context,params,request}:LoaderFunctionArgs){
  let vasServices:any[]=[];
  if(type==="package"){
    const [r,types,services,links]=await Promise.all([
-     loadPackages(db,vatPolicy),
+     loadPackages(db,vatPolicy,vatExempt),
      db.prepare("SELECT id,name FROM config_options WHERE category='client-type' AND status='active' ORDER BY name").all(),
      db.prepare("SELECT id,name,price,billing_cycle,is_active FROM vas_services ORDER BY is_active DESC,name").all(),
      db.prepare("SELECT pvs.package_id,pvs.vas_service_id,pvs.assignment_mode,v.name AS vas_service_name FROM package_vas_services pvs JOIN vas_services v ON v.id=pvs.vas_service_id").all()
@@ -115,7 +116,7 @@ export async function loader({context,params,request}:LoaderFunctionArgs){
  const permitted=staff&&!canManageAdministration?await networkInventory(db,staff):null;
  if(permitted){const ids=new Set(permitted.packages.map(p=>p.id));items=items.filter(p=>ids.has(p.operational_id));}
  const extensionSections=type==="package"?await formSections(db,"package"):[];
- return {administration,administrationView,canManageAdministration,packagePolicy,canManageVat,vatPolicy,vatPreset,extensionSections,extensionValues:extensionSections.length?await existingValues(db,"package"):{},type,category,items,parents,routers:permitted?.routers??routers,profiles:permitted?.profiles??profiles,clientTypes,vasServices};
+ return {administration,administrationView,canManageAdministration,packagePolicy,canManageVat,vatPolicy,vatExempt,vatPreset,extensionSections,extensionValues:extensionSections.length?await existingValues(db,"package"):{},type,category,items,parents,routers:permitted?.routers??routers,profiles:permitted?.profiles??profiles,clientTypes,vasServices};
 }
 
 export async function action({context,params,request}:ActionFunctionArgs){
@@ -206,11 +207,18 @@ export async function action({context,params,request}:ActionFunctionArgs){
     const vatPolicy=await vatSchemaReady(db),vatRaw=form.get("vat_percent"),modeRaw=form.get("vat_mode");
     if(vatPolicy&&(vatRaw!==null||modeRaw!==null)&&!hasPermission(actor,billingVatPermission))return Response.json({error:"VAT management permission required."},{status:403});
     if(!vatPolicy&&modeRaw!==null)return Response.json({error:"VAT policy migration required."},{status:409});
-    let vat:number|null=null,mode:string|null=null;
-    try{if(vatRaw!==null)vat=vatRate(vatRaw);if(modeRaw!==null)mode=vatMode(modeRaw);}catch(error){return Response.json({error:(error as Error).message},{status:400});}
+    let vat:number|null=null,mode:string|null=null,exempt:0|1|null=null;
+    try{if(vatRaw!==null)vat=vatRate(vatRaw);if(modeRaw!==null)mode=packageVatMode(modeRaw);}catch(error){return Response.json({error:(error as Error).message},{status:400});}
+    // "No VAT" is a 0% exempt package; the excluded mode keeps the issued-invoice VAT trigger unchanged.
+    if(mode!==null){
+     if(mode==="none"&&!await packageVatExemptReady(db))return Response.json({error:"VAT exemption migration required."},{status:409});
+     exempt=mode==="none"?1:0;
+     if(mode==="none"){vat=0;mode="excluded";}
+    }
     const metadata=(packageId:number|null)=>vatPolicy
      ?db.prepare("INSERT INTO package_configuration_details(package_id,vat_percent,assignment_mode,vat_mode) SELECT coalesce(?,max(id)),coalesce(?,(SELECT vat_percent FROM package_configuration_details WHERE package_id=?),0),?,coalesce(?,(SELECT vat_mode FROM package_configuration_details WHERE package_id=?)) FROM packages WHERE true ON CONFLICT(package_id) DO UPDATE SET vat_percent=excluded.vat_percent,assignment_mode=excluded.assignment_mode,vat_mode=excluded.vat_mode").bind(packageId,vat,packageId,assignmentMode,mode,packageId)
      :db.prepare("INSERT INTO package_configuration_details(package_id,vat_percent,assignment_mode) SELECT coalesce(?,max(id)),coalesce(?,(SELECT vat_percent FROM package_configuration_details WHERE package_id=?),0),? FROM packages WHERE true ON CONFLICT(package_id) DO UPDATE SET vat_percent=excluded.vat_percent,assignment_mode=excluded.assignment_mode").bind(packageId,vat,packageId,assignmentMode);
+    const exemption=(packageId:number|null)=>exempt===null?[]:[db.prepare("UPDATE package_configuration_details SET vat_exempt=? WHERE package_id=coalesce(?,(SELECT max(id) FROM packages))").bind(exempt,packageId)];
     const vasIds=[...new Set(form.getAll("vas_service_ids").map(Number))];
     if(!name||!form.has("price")||String(form.get("price")??"").trim()===""||!Number.isSafeInteger(speed)||speed<1||speed>100000||!Number.isFinite(price)||price<0||price>100000000||!Number.isSafeInteger(duration)||duration<1||duration>3650||!["active","inactive"].includes(status))return Response.json({error:"Enter a valid package name, speed, monthly price, duration and status."},{status:400});
     if(!head&&!inventory?.routers.some(r=>r.id===routerId))return Response.json({error:"Package router outside your management scope."},{status:403});
@@ -237,14 +245,14 @@ export async function action({context,params,request}:ActionFunctionArgs){
     if(intent==="update"){
      const change=db.prepare("UPDATE packages SET "+baseColumns.map(column=>column+"=?").join(",")+" WHERE id=?").bind(...values,id);
      const tariffExists=await db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='package_tariff_rates'").first();
-     const statements=[change,metadata(id),...(tariffExists?[db.prepare("UPDATE package_tariff_rates SET monthly_minor=? WHERE package_id=? AND scope='global'").bind(Math.round(price*100),id)]:[]),...fieldWrites(db,"package",actor.staffId,extra,id),db.prepare("DELETE FROM package_vas_services WHERE package_id=?").bind(id),...vasIds.map(vasId=>db.prepare("INSERT INTO package_vas_services(package_id,vas_service_id,assignment_mode) VALUES(?,?,?)").bind(id,vasId,assignmentMode))];
+     const statements=[change,metadata(id),...exemption(id),...(tariffExists?[db.prepare("UPDATE package_tariff_rates SET monthly_minor=? WHERE package_id=? AND scope='global'").bind(Math.round(price*100),id)]:[]),...fieldWrites(db,"package",actor.staffId,extra,id),db.prepare("DELETE FROM package_vas_services WHERE package_id=?").bind(id),...vasIds.map(vasId=>db.prepare("INSERT INTO package_vas_services(package_id,vas_service_id,assignment_mode) VALUES(?,?,?)").bind(id,vasId,assignmentMode))];
      const [updated]=await db.batch(statements);
      if(Number(updated.meta?.changes??0)!==1)return Response.json({error:"Package was not updated. Refresh the package list."},{status:409});
      await committedSummaryChange(context.cloudflare.env as AuthEnv,"PACKAGE_UPDATED");
      return Response.json({ok:true,packageId:id,message:"Package changes saved successfully."});
     }
     const insert=db.prepare("INSERT INTO packages("+baseColumns.join(",")+") VALUES("+baseColumns.map(()=>"?").join(",")+")").bind(...values);
-    const statements=[insert,metadata(null),...fieldWrites(db,"package",actor.staffId,extra)];
+    const statements=[insert,metadata(null),...exemption(null),...fieldWrites(db,"package",actor.staffId,extra)];
     // The INSERT above allocates the largest package ID inside this atomic batch.
     if(vasIds.length)statements.push(db.prepare("INSERT INTO package_vas_services(package_id,vas_service_id,assignment_mode) SELECT (SELECT MAX(id) FROM packages),value,? FROM json_each(?)").bind(assignmentMode,JSON.stringify(vasIds)));
     const [created]=await db.batch(statements);
@@ -413,7 +421,7 @@ function BoxConfiguration({items,parents}:{items:BoxItem[];parents:BoxParent[]})
 function PackageConfiguration({items,routers,profiles,clientTypes,vasServices}:{items:PackageRecord[];routers:any[];profiles:any[];clientTypes:ConfigChoice[];vasServices:VasChoice[]}){
  const {t}=useUiLanguage();
  const actionData=useActionData<typeof action>() as {error?:string}|undefined;
- const {administration,administrationView,canManageAdministration,packagePolicy,vatPolicy,canManageVat,vatPreset,extensionSections,extensionValues}=useLoaderData<typeof loader>();
+ const {administration,administrationView,canManageAdministration,packagePolicy,vatPolicy,vatExempt,canManageVat,vatPreset,extensionSections,extensionValues}=useLoaderData<typeof loader>();
  const location=useLocation();
  const master=new URLSearchParams(location.search).get("workspace")==="master";
  const settingsHref="/configuration/package?view=administration"+(master?"&workspace=master":"");
@@ -436,12 +444,12 @@ function PackageConfiguration({items,routers,profiles,clientTypes,vasServices}:{
    {canManageAdministration&&<Link to={settingsHref}>{t("Client network settings & package tariffs")}</Link>}
    <button type="button" style={button} onClick={()=>setAdding(true)}>+ {t("Add Package")}</button>
   </div>
-  {adding&&<div style={{...modalBackdrop,zIndex:1100}}><section role="dialog" aria-modal="true" aria-label={t("Add Package")} style={modalPanel}><header style={modalHeader}><h2>{t("Add Package")}</h2><button aria-label={t("Close")} onClick={()=>setAdding(false)} style={modalClose}>×</button></header><div style={{padding:14}}><PackageForm canManageVat={canManageVat} vatPolicy={vatPolicy} vatPreset={vatPreset} packagePolicy={packagePolicy} extensionSections={extensionSections} extensionValues={extensionValues} routers={routers} profiles={profiles} clientTypes={clientTypes} vasServices={vasServices} onSaved={m=>{setAdding(false);setToast(m)}}/></div></section></div>}
+  {adding&&<div style={{...modalBackdrop,zIndex:1100}}><section role="dialog" aria-modal="true" aria-label={t("Add Package")} style={modalPanel}><header style={modalHeader}><h2>{t("Add Package")}</h2><button aria-label={t("Close")} onClick={()=>setAdding(false)} style={modalClose}>×</button></header><div style={{padding:14}}><PackageForm canManageVat={canManageVat} vatPolicy={vatPolicy} vatExempt={vatExempt} vatPreset={vatPreset} packagePolicy={packagePolicy} extensionSections={extensionSections} extensionValues={extensionValues} routers={routers} profiles={profiles} clientTypes={clientTypes} vasServices={vasServices} onSaved={m=>{setAdding(false);setToast(m)}}/></div></section></div>}
   <section style={compactCard}><h2 style={{fontSize:14,margin:"0 0 10px"}}>{t("Packages")} ({items.length})</h2><ConfigControls p={p}/><div style={{overflowX:"auto"}}><table style={{width:"100%",borderCollapse:"collapse",minWidth:940}}><thead><tr>{["Serial","Name","Details","Client Type","Speed","BTRC MB","Price","Duration","VAS","Profile","Status","Action"].map(x=><th key={x} style={th}>{t(x)}</th>)}</tr></thead><tbody>
    {p.rows.map((item,i)=><tr key={item.operational_id}><td style={td}>{p.offset+i+1}</td><td style={td}><strong>{item.name}</strong></td><td style={td}>{item.description||"—"}</td><td style={td}>{item.client_type_name||"All"}</td><td style={td}>{item.speed_mbps} Mbps</td><td style={td}>{item.bandwidth_allocation_mb??"—"}</td><td style={td}>৳{Number(item.price).toFixed(2)}</td><td style={td}>{item.duration_days||30} days</td><td style={td}><div>{item.vas_services.length?item.vas_services.map((x:any)=>x.vas_service_name||"VAS").join(", "):"—"}</div>{item.vas_services.length>0&&<small style={{color:"#64748b"}}>{item.vas_services[0].assignment_mode==="automatic"?t("Automatic"):t("Manual")}</small>}</td><td style={td}>{item.mikrotik_profile_name||"—"}{item.display_on_profile===0&&<small style={{display:"block",color:"#64748b"}}>{t("Hidden from client profile")}</small>}</td><td style={td}>{item.status}</td><td style={td}><div style={{display:"flex",gap:6,flexWrap:"wrap"}}><button type="button" onClick={()=>setEditing(item)} style={button}>{t("Edit")}</button><Form method="post" onSubmit={event=>{if(!window.confirm("Do you really want to delete?"))event.preventDefault();}}><input type="hidden" name="intent" value="delete"/><input type="hidden" name="id" value={item.operational_id}/><input type="hidden" name="name" value={item.name}/><input type="hidden" name="speed_mbps" value={item.speed_mbps}/><input type="hidden" name="price" value={item.price}/><input type="hidden" name="duration_days" value={item.duration_days||30}/><input type="hidden" name="status" value={item.status}/><button style={danger}>{t("Delete")}</button></Form></div></td></tr>)}
    {!p.rows.length&&<tr><td colSpan={12} style={{...td,textAlign:"center",padding:24,color:"#64748b"}}>{t("No packages yet.")}</td></tr>}
   </tbody></table></div><ConfigPages p={p}/></section>
-  {editing&&<div role="presentation" onMouseDown={event=>{if(event.target===event.currentTarget)setEditing(null)}} style={{...modalBackdrop,zIndex:1100}}><section role="dialog" aria-modal="true" aria-labelledby="edit-package-title" style={{...modalPanel,width:"min(960px,100%)"}}><header style={modalHeader}><h2 id="edit-package-title" style={{margin:0,fontSize:15}}>{t("Edit Package")}: {editing.name}</h2><button type="button" aria-label={t("Close")} onClick={()=>setEditing(null)} style={modalClose}>×</button></header><div style={{padding:14}}><PackageForm canManageVat={canManageVat} vatPolicy={vatPolicy} vatPreset={vatPreset} packagePolicy={packagePolicy} extensionSections={extensionSections} extensionValues={extensionValues} key={editing.operational_id} item={editing} routers={routers} profiles={profiles} clientTypes={clientTypes} vasServices={vasServices} onSaved={message=>{setEditing(null);setToast(message);}}/></div></section></div>}
+  {editing&&<div role="presentation" onMouseDown={event=>{if(event.target===event.currentTarget)setEditing(null)}} style={{...modalBackdrop,zIndex:1100}}><section role="dialog" aria-modal="true" aria-labelledby="edit-package-title" style={{...modalPanel,width:"min(960px,100%)"}}><header style={modalHeader}><h2 id="edit-package-title" style={{margin:0,fontSize:15}}>{t("Edit Package")}: {editing.name}</h2><button type="button" aria-label={t("Close")} onClick={()=>setEditing(null)} style={modalClose}>×</button></header><div style={{padding:14}}><PackageForm canManageVat={canManageVat} vatPolicy={vatPolicy} vatExempt={vatExempt} vatPreset={vatPreset} packagePolicy={packagePolicy} extensionSections={extensionSections} extensionValues={extensionValues} key={editing.operational_id} item={editing} routers={routers} profiles={profiles} clientTypes={clientTypes} vasServices={vasServices} onSaved={message=>{setEditing(null);setToast(message);}}/></div></section></div>}
  </main>;
 }
 
