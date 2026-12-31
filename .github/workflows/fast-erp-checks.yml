@@ -228,7 +228,7 @@ jobs:
           QA_FAILED: ${{ job.status != 'success' }}
           QA_STEP_OUTCOMES: '{"grouped": "${{ steps.qa_grouped.outcome }}", "roster": "${{ steps.qa_roster.outcome }}", "brand": "${{ steps.qa_brand.outcome }}", "master": "${{ steps.qa_master.outcome }}", "cross_list": "${{ steps.qa_cross_list.outcome }}", "language": "${{ steps.qa_language.outcome }}", "calendar": "${{ steps.qa_calendar.outcome }}", "olt": "${{ steps.qa_olt.outcome }}"}'
         run: python3 .github/scripts/artifact-storage.py visual --failed "$QA_FAILED"
-      - name: Save necessary 30-day review evidence
+      - name: Save necessary 1-day review evidence
         if: always() && steps.visual_budget.outputs.allow == 'true'
         id: visual_upload
         continue-on-error: true
@@ -237,7 +237,7 @@ jobs:
           name: client-roster-visual-review-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ steps.visual_budget.outputs.path }}
           if-no-files-found: error
-          retention-days: 30
+          retention-days: 1
           compression-level: 0
       - name: Reconcile ambiguous complete evidence upload
         if: always() && steps.visual_budget.outcome == 'success' && steps.visual_upload.outcome == 'failure'
@@ -253,7 +253,7 @@ jobs:
           test "${{ steps.visual_manifest.outcome }}" = "success"
           test "${{ steps.visual_budget.outcome }}" = "success"
           if [ "${{ steps.visual_upload.outcome }}" != "success" ] && [ "${{ steps.visual_reconcile.outputs.accepted }}" != "true" ]; then
-            echo "Required 30-day evidence could not be preserved: fail closed." >&2
+            echo "Required 1-day evidence could not be preserved: fail closed." >&2
             exit 1
           fi
           if [ "${{ steps.visual_budget.outputs.full }}" = "true" ]; then

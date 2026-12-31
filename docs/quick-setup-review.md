@@ -59,7 +59,7 @@ Run the synthetic review tests using `npm run test:quick-setup`. The local backe
   package creation and optional skip. If required, set PLAYWRIGHT_MODULE and
   BROWSER_BIN to local browser dependencies. All four required viewport originals
   and their outcome metrics use the existing `artifacts/client-roster` directory
-  and are retained by the existing compact 30-day evidence gate.
+  and are retained by the existing compact 1-day evidence gate.
 - Existing first-installation and frozen MikroTik boundary suites.
 
 This is intentionally a separate draft PR. Full canonical CI and a real approved

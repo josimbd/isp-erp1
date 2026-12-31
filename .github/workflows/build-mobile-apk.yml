@@ -85,7 +85,7 @@ jobs:
           name: jupiterbd-android-release-${{ github.sha }}
           path: apps/mobile/android-release.json
           if-no-files-found: error
-          retention-days: 30
+          retention-days: 1
       - name: Expo build location
         if: always()
         run: echo "View signed APK and build logs at https://expo.dev/accounts/jupiterbd/projects/jupiterbd-erp-mobile/builds"
