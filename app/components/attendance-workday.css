@@ -9,3 +9,5 @@
 .attendance-workday li strong {margin-inline-start:auto}
 .attendance-workday[data-compact] {display:flex;flex-wrap:wrap;gap:5px 16px;margin-top:8px;padding:8px 11px;font-size:12px}
 .attendance-workday-note {margin:8px 0 0;font-size:12px;color:#a16207}
+/* The hours line sits under the punches; the history link stays on their row. */
+.j-shell[data-theme] .jbd-dashboard .jbd-compact-title .jbd-attendance-strip:has(.attendance-workday)>:has(>.jbd-attendance-history) {align-self:flex-start!important}

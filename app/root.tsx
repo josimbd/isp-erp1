@@ -66,6 +66,7 @@ import "./styles/global-layout-margins.css";
 import "./styles/unified-search.css";
 import "./styles/support-assistant.css";
 import "./styles/monitoring-product.css";
+import "./styles/buttons-3d.css";
 import "./styles/workspace-theme.css";
 import "./styles/client-workflow.css";
 import "./styles/client-form-reference.css";
