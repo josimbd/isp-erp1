@@ -270,10 +270,30 @@ async function checkDashboardPalette(browser,origin){
  await page.route("**/*",route=>{if(new URL(route.request().url()).origin===origin)return route.continue();external.push(route.request().url());return route.abort();});
  const base=origin+"/?page=dashboard&header_shortcuts=fresh&snapshot_case=ready&finance_primary=ready&reporting_case=ready";
  const captures=[];
- const readPalette=()=>page.locator(".jbd-dashboard").evaluate(async dash=>{
+ // The shell and dashboard mount light before restoring persisted dark mode.
+ // Semantic tokens change immediately but the card border animates for 160ms.
+ // Wait for the requested rendered theme and finite transitions, then assert
+ // the exact final colors (never retry or relax a failed color assertion).
+ const settlePalette=async theme=>{
+  const dashboard=page.locator('.j-shell[data-theme="'+theme+'"] .jbd-dashboard[data-theme="'+theme+'"]');
+  await dashboard.waitFor({timeout:5000});
+  await dashboard.evaluate(async dash=>{
+   await document.fonts.ready;
+   const frame=()=>new Promise(resolve=>requestAnimationFrame(resolve));
+   await frame();await frame();
+   const deadline=performance.now()+2000;
+   while(performance.now()<deadline){
+    const transitions=dash.getAnimations({subtree:true}).filter(a=>a instanceof CSSTransition&&(a.pending||!["finished","idle"].includes(a.playState)));
+    if(!transitions.length)return;
+    await frame();
+   }
+   throw new Error("Dashboard CSS transitions did not settle");
+  });
+ };
+ const readPalette=async theme=>{
+  await settlePalette(theme);
+  return page.locator(".jbd-dashboard").evaluate(async dash=>{
   await document.fonts.ready;
-  // Theme colors change with a transition. Read them after it ends.
-  await Promise.all(dash.getAnimations({subtree:true}).filter(a=>Number.isFinite(a.effect?.getComputedTiming().endTime)).map(a=>a.finished.catch(()=>{})));
   const canvas=document.createElement("canvas");canvas.width=canvas.height=1;
   const ctx=canvas.getContext("2d",{willReadFrequently:true});
   const rgb=value=>{ctx.clearRect(0,0,1,1);ctx.fillStyle="#000";ctx.fillStyle=value;ctx.fillRect(0,0,1,1);return Array.from(ctx.getImageData(0,0,1,1).data).slice(0,3);};
@@ -289,7 +309,8 @@ async function checkDashboardPalette(browser,origin){
   const columns=[...dash.querySelectorAll(".month-column>i")].slice(0,2).map(el=>getComputedStyle(el).backgroundImage);
   return {cyan:rgb(style.getPropertyValue("--jos-cyan")),plum:rgb(style.getPropertyValue("--jos-plum")),shellPrimary:getComputedStyle(shell).getPropertyValue("--erp-primary").trim(),semantic:Object.fromEntries(semantic),customer:panel("active-performance"),billing:panel("billing-snapshot"),cards,live,columns,overflow:document.documentElement.scrollWidth-innerWidth,
    packageColors:[...dash.querySelectorAll(".jbd-package-distribution .jbd-table i")].map(e=>rgb(getComputedStyle(e).backgroundColor)),receiptColors:[...dash.querySelectorAll(".jbd-recorded-receipts .jbd-snapshot-legend i")].map(e=>rgb(getComputedStyle(e).backgroundColor))};
- });
+  });
+ };
 
  // Native appearance:none makes CSS accentColor insufficient. Sample actual
  // rasterized fill pixels, in the middle of each known synthetic amount.
@@ -341,13 +362,21 @@ async function checkDashboardPalette(browser,origin){
   for(const width of [360,390,1440])for(const theme of ["light","dark"])for(const language of ["en","bn"]){
    const label=`${width}-${theme}-${language}`;await page.setViewportSize({width,height:900});
    await page.goto(base+`&theme=${theme}&language=${language}&published=surface`);await page.locator(".jbd-snapshot-ring").first().waitFor();
-   const result=await readPalette();assertPalette(result,label);result.paintedProgress=await checkPaintedProgress(result,label);captures.push({label,result});
+   const result=await readPalette(theme);assertPalette(result,label);result.paintedProgress=await checkPaintedProgress(result,label);captures.push({label,result});
    if(evidence){for(const [part,selector] of [["status",".jbd-snapshot-grid"],["cards",".jbd-client-primary"],["live",".jbd-live-status-strip"]])await page.locator(selector).screenshot({path:path.join(evidence,label+"-"+part+".png")});}
    console.log("PASS Dashboard logo/semantic palette, contrast and fit",label);
+   if(width===360&&theme==="light"&&language==="en"){
+    await page.locator(".erp-theme-tools button").click();
+    const toggled=await readPalette("dark");
+    const collected=toggled.cards.find(c=>c.id==="finance:Collected Bill");
+    assert.notDeepEqual(toggled.semantic.positive,result.semantic.positive,"Actual theme toggle changes the positive tone");
+    assert.deepEqual(collected.border,toggled.semantic.positive,"Actual theme toggle finishes the exact positive tone");
+   }
   }
-  await page.goto(base+"&theme=light&language=en&published=palette");await page.locator(".jbd-snapshot-ring").first().waitFor();const custom=await readPalette();assertPalette(custom,"explicit published tenant palette",true);custom.paintedProgress=await checkPaintedProgress(custom,"explicit published tenant palette");captures.push({label:"custom",result:custom});
+  await page.goto(base+"&theme=light&language=en&published=palette");await page.locator(".jbd-snapshot-ring").first().waitFor();const custom=await readPalette("light");assertPalette(custom,"explicit published tenant palette",true);custom.paintedProgress=await checkPaintedProgress(custom,"explicit published tenant palette");captures.push({label:"custom",result:custom});
   await page.evaluate(()=>localStorage.setItem("jupiter-dashboard-layout:1",JSON.stringify({"finance:Collected Bill":{color:"rose"},"finance:Discount":{visible:false}})));
   await page.reload();await page.locator('[data-dash-card="finance:Collected Bill"][data-card-color="rose"]').waitFor();
+  await settlePalette("light");
   assert.equal(await page.locator('[data-dash-card="finance:Discount"]').count(),0,"Saved OFF metric omitted entirely");
   // Chromium may serialize the same opaque CSS color as rgb() or oklab().
   // Verify its actual sRGB channels and the painted edge, not that spelling.
@@ -376,8 +405,8 @@ async function checkDashboardPalette(browser,origin){
   console.log("PASS saved per-card rose computed and painted channels",savedColor.serialized,savedColor.rgba,paintedSaved);
   await page.evaluate(()=>localStorage.removeItem("jupiter-dashboard-layout:1"));
   await page.goto(base+"&theme=dark&language=bn&published=surface&live_presence=unknown");await page.locator(".jbd-live-status-strip").waitFor();
-  const unknown=await readPalette();assert.deepEqual(unknown.live[0].edge,unknown.semantic.unknown);assert.deepEqual(unknown.live[1].edge,unknown.semantic.unknown);assert.equal(unknown.live[0].available,"false");
-  await page.goto(base.replace("snapshot_case=ready","snapshot_case=unreconciled")+"&theme=light&language=en&published=surface");await page.locator('[data-dash-card="billing-snapshot"] .jbd-snapshot-legend').waitFor();const unreconciled=await readPalette();assert.equal(unreconciled.billing.ring.length,0);assert.deepEqual(unreconciled.billing.legend.map(v=>v.dot),[unreconciled.semantic.positive,unreconciled.semantic.negative,unreconciled.semantic.discount]);
+  const unknown=await readPalette("dark");assert.deepEqual(unknown.live[0].edge,unknown.semantic.unknown);assert.deepEqual(unknown.live[1].edge,unknown.semantic.unknown);assert.equal(unknown.live[0].available,"false");
+  await page.goto(base.replace("snapshot_case=ready","snapshot_case=unreconciled")+"&theme=light&language=en&published=surface");await page.locator('[data-dash-card="billing-snapshot"] .jbd-snapshot-legend').waitFor();const unreconciled=await readPalette("light");assert.equal(unreconciled.billing.ring.length,0);assert.deepEqual(unreconciled.billing.legend.map(v=>v.dot),[unreconciled.semantic.positive,unreconciled.semantic.negative,unreconciled.semantic.discount]);
   assert.deepEqual(errors,[]);assert.ok(external.every(url=>new URL(url).origin==="https://fonts.googleapis.com"),"Only the pre-existing Google Fonts request was attempted; all external traffic aborted");if(evidence)fs.writeFileSync(path.join(evidence,"palette-metrics.json"),JSON.stringify({captures,external,errors},null,2));
   console.log("PASS actual custom tenant and saved per-card color, OFF, unknown/unavailable and unreconciled chart semantics");
  }finally{await page.close();}
