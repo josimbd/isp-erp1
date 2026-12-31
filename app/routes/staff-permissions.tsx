@@ -1,8 +1,6 @@
 import {tenantSettingsAdmin} from "../lib/master-settings-access.server";
 import {moduleAccess} from "../lib/module-access.server";
-import {settingsTabAccess} from "../lib/payment-settings-access.server";
 import { useUiLanguage } from "../lib/use-ui-language";
-import { SettingsWorkspaceNav } from "../components/SettingsWorkspaceNav";
 import { useEffect, useState } from "react";
 import { useLoaderData, useRevalidator } from "react-router";
 import { actionLevel } from "../lib/access-levels";
@@ -19,7 +17,7 @@ export async function loader({context,request}:LoaderFunctionArgs) {
     env.DB.prepare("SELECT p.permission_key,p.module,p.action,p.description,r.role_key,COALESCE(rp.allowed,0) AS allowed FROM permissions p CROSS JOIN roles r LEFT JOIN role_permissions rp ON rp.permission_id=p.id AND rp.role_id=r.id WHERE r.role_key NOT IN ('admin','super_admin') ORDER BY r.role_name,p.module,p.action").all()
   ]);
   const access=await moduleAccess(env);
-  return {branches:access.has("branches"),canOnboard:access.pathAllowed("/modules/hrm-staff")&&(session.permissions.includes("*")||session.permissions.includes("hrm.view")),canPortal:access.pathAllowed("/modules/client-portal-manage"),roles:roles.results,staff:staff.results,permissions:permissions.results.filter(p=>access.permissionAllowed(String(p.module),String(p.permission_key))),tabs:await settingsTabAccess(env,session)};
+  return {branches:access.has("branches"),canOnboard:access.pathAllowed("/modules/hrm-staff")&&(session.permissions.includes("*")||session.permissions.includes("hrm.view")),canPortal:access.pathAllowed("/modules/client-portal-manage"),roles:roles.results,staff:staff.results,permissions:permissions.results.filter(p=>access.permissionAllowed(String(p.module),String(p.permission_key)))};
 }
 
 type AccessLevel="none"|"read"|"write"|"full";
@@ -31,7 +29,7 @@ function permissionForLevel(permissionKey:string,level:AccessLevel) {
 
 export default function StaffPermissionsPage() {
     const { t } = useUiLanguage();
-const {roles,staff,permissions,tabs,branches,canOnboard,canPortal}=useLoaderData<typeof loader>();
+const {roles,staff,permissions,branches,canOnboard,canPortal}=useLoaderData<typeof loader>();
   const revalidator=useRevalidator();
   const activeRoles=(roles as any[]).filter(r=>Number(r.is_active)!==0);
   const [search,setSearch]=useState("");
@@ -97,7 +95,7 @@ const {roles,staff,permissions,tabs,branches,canOnboard,canPortal}=useLoaderData
   }
   const groups=new Map<string,any[]>();
   for(const p of selected){if(!groups.has(p.module))groups.set(p.module,[]);groups.get(p.module)!.push(p);}
-  return <main style={{maxWidth:1260,margin:"0 auto",color:"var(--color-text-main)"}}><SettingsWorkspaceNav visible={tabs}/>
+  return <main style={{maxWidth:1260,margin:"0 auto",color:"var(--color-text-main)"}}>
     <header style={{marginBottom:20}}><div style={{fontSize:12,color:"var(--color-text-main)"}}>JupiterBD ERP / Security</div><h1 style={{fontSize:25,margin:"6px 0"}}>{t("App Users & Access")}</h1><p style={{color:"var(--color-text-main)",margin:0}}>Control staff access by role and module with Read, Write and Full access levels.</p></header>
     {notice&&<p role="status" style={{padding:12,background:"#ecfdf5",color:"#047857",borderRadius:8}}>{notice}</p>}
     {error&&<p role="alert" style={{padding:12,background:"#fef2f2",color:"#b91c1c",borderRadius:8}}>{error}</p>}

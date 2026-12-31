@@ -200,8 +200,9 @@ const html = renderToStaticMarkup(
 const hrefs = Array.from(html.matchAll(/href="([^"]+)"/g), (m) => m[1]);
 assert.equal(hrefs.length, new Set(hrefs).size);
 assert.match(html,/href="\/customers"[^>]*>Client List<\/a><a[^>]*href="\/network\/online-clients"[^>]*>Client Monitoring List<\/a>/);
-for(const path of ["/network/traffic-graphs","/network/packet-loss","/network/olt-dashboard","/network/ftth-gis","/network/devices","/support/noc","/network/collector/ubuntu","/network/collector"])
+for(const path of ["/network/traffic-graphs","/network/packet-loss","/network/olt-dashboard","/network/ftth-gis","/network/devices","/support/noc","/network/collector"])
   assert.equal(hrefs.filter(h=>h===path).length,1,path);
+for(const path of ["/network/collector/ubuntu","/settings/ai-constitution","/settings/security-audit-monitor","/storage-governance","/settings/disaster-recovery","/settings/cache-licenses","/settings/cache-enrollment","/system-hub"])assert.ok(!hrefs.includes(path),"Platform shortcut belongs to PIN Hub: "+path);
 assert.equal((html.match(/data-network-section=/g)||[]).length,5,"Only five Network sidebar entries");
 for(const section of ["Graphs","Ping","Monitoring","FTTH GIS Map","All Devices"])assert.ok(html.includes(section+"</a>"));
 for(const route of ["/modules/mikrotik","/modules/switches","/modules/olts","/network/olt-router-discovery"])

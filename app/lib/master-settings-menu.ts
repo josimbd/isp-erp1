@@ -1,3 +1,4 @@
+import { isPlatformHubOnlyPath } from "./master-settings-groups";
 import { defaultMenu, destinations } from "./ui-catalog";
 import { isRetiredSidebarRoute, menuNodes } from "./sidebar-menu";
 import type { UiNavItem } from "./ui-types";
@@ -13,7 +14,7 @@ let catalog: ReturnType<typeof catalogSettings> | undefined;
 export function masterSettingsNavigation(items: UiNavItem[]) {
   const sections: UiNavItem[] = [];
   const seen = new Set<string>();
-  const enabled = (nodes: UiNavItem[]): UiNavItem[] => nodes.filter(n => n.visible).map(n => ({ ...n, children: enabled(n.children) }));
+  const enabled = (nodes: UiNavItem[]): UiNavItem[] => nodes.filter(n => n.visible && (!n.routeKey || !isPlatformHubOnlyPath(destinations[n.routeKey]?.path??""))).map(n => ({ ...n, children: enabled(n.children) }));
   const enabledMenu = enabled(items);
   // Adopted No-Code Studio rows can still place the original SMS entry under
   // Settings. Promote only the already-authorized, visible entry before the
@@ -34,7 +35,7 @@ export function masterSettingsNavigation(items: UiNavItem[]) {
 
   const {folderKey,routes:settingsRoutes} = catalog ??= catalogSettings();
   const isFolder = (item: UiNavItem) => item.routeKey === "modules-settings" || item.key === folderKey;
-  const masterEntry = { ...master, children: [] };
+  const masterEntry = { ...master, label:{en:master.label.en==="Master Settings"?"ISP Settings":master.label.en,bn:master.label.bn==="মাস্টার সেটিংস"?"আইএসপি সেটিংস":master.label.bn}, children: [] };
   function section(node: UiNavItem): UiNavItem[] {
     const children = node.children.flatMap(section);
     if(node.routeKey==="modules-sms"||node.routeKey==="settings-sms-management")return children;
@@ -66,5 +67,5 @@ export function masterSettingsNavigation(items: UiNavItem[]) {
       return node.routeKey || children.length ? [{ ...node, children }] : [];
     });
   }
-  return { sidebar: partition(visible), master, sections };
+  return { sidebar: partition(visible), master:masterEntry, sections };
 }

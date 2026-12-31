@@ -192,6 +192,7 @@ const masterSettings=load("app/routes/settings.master.tsx",{
  "../lib/ui-loading":{matchesSubmission:unexpectedSettingsUi},
  "../lib/module-access.server":(await import("./fixtures/cascade-route-fixture.cjs")).default.moduleAccess,
  "../lib/master-settings-access.server":masterSettingsAccess,
+ "../lib/master-settings-groups":load("app/lib/master-settings-groups.ts"),
  "../lib/billing-vat.server":load("app/lib/billing-vat.server.ts",{
   "./billing-discount":load("app/lib/billing-discount.ts"),
   "./auth.server":auth,
@@ -226,7 +227,7 @@ try {
  assert.equal(result.canConfigureWallets,false);
  assert.equal(result.vatPreset,null);
  assert.equal(result.canPostJournal,false);
- assert.equal(result.loginLocationRequired,null);assert.equal(result.canManageLicenses,false);
+ assert.equal(result.loginLocationRequired,null);assert.equal(Object.hasOwn(result,"canManageLicenses"),false,"Ordinary ISP Settings no longer carries a License Manager capability; retained only in authorized System Hub");
  assert.equal(result.showInventorySetup,false);
  assert.equal(result.sections.find(x=>x.to==="/settings/customizer").show,false);
  assert.equal(result.sections.find(x=>x.to==="/settings/ai-constitution").show,false);

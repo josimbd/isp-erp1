@@ -1,9 +1,11 @@
-import {useEffect,useRef,useState,type FormEvent} from "react";
+import {lazy,Suspense,useEffect,useRef,useState,type FormEvent} from "react";
 import {Link,useNavigation,useRevalidator,useRouteLoaderData} from "react-router";
 import {useUiLanguage} from "../lib/use-ui-language";
 import {displayCalendarDate} from "../lib/display-format";
 import {authenticateBrowserPasskey} from "../lib/passkey-browser";
 import {CommercialLifecycleWorkspace} from "./CommercialLifecycleWorkspace";
+const ModuleHealth=lazy(()=>import("./ModuleHealth").then(m=>({default:m.ModuleHealth})));
+const LicenseManager=lazy(()=>import("./LicenseManager").then(m=>({default:m.LicenseManager})));
 import type {SafetyBackupReview} from "../lib/platform-backup-review.server";
 import type {HubProjection,HubSection} from "../lib/system-hub-projections.server";
 type Status={ready:boolean;pinConfigured:boolean;unlocked:boolean;passkeyReady:boolean;expiresAt?:number|null};
@@ -89,7 +91,7 @@ function SafetyBackupPanel({data,t}:{data:SafetyBackupReview;t:(value:string)=>s
 export function SystemHubWorkspace({data}:{data:HubData}){
  const {language}=useUiLanguage(),t=(s:string)=>language==="bn"?(bn[s]??s):s;
  const revalidator=useRevalidator(),navigation=useNavigation();
- const root=useRouteLoaderData("root") as {hiddenMenuPaths?:string[];platformOwner?:boolean}|undefined;
+ const root=useRouteLoaderData("root") as {hiddenMenuPaths?:string[];platformOwner?:boolean;sessionPermissions?:string[];licenseManager?:boolean;cacheVisibility?:{license?:boolean}}|undefined;
  const [busy,setBusy]=useState(false),[message,setMessage]=useState(""),[reset,setReset]=useState(false),[expired,setExpired]=useState(false);
  const [auditRows,setAuditRows]=useState<AuditRow[]|null>(null),[visibilityPending,setVisibilityPending]=useState(false);
  const inFlight=useRef(false),generation=useRef(0);
@@ -183,7 +185,7 @@ export function SystemHubWorkspace({data}:{data:HubData}){
       {data.projection.rows&&table(data.projection.rows)}
       {!!data.projection.links?.length&&<div className="hub-native"><p>{t("Native modules use their own access controls.")}</p>{data.projection.links.filter(link=>root?.platformOwner===true&&!root.hiddenMenuPaths?.includes(link.to)).map(link=><Link key={link.to} to={link.to}>{t(link.label)}</Link>)}</div>}
       {data.section==="backup"&&root?.platformOwner===true&&data.projection.safetyBackup&&<SafetyBackupPanel data={data.projection.safetyBackup} t={t}/>}
-      {data.section==="overview"&&<>{root?.platformOwner===true&&<CommercialLifecycleWorkspace english={language!=="bn"} nativeLicenseVisible={!root.hiddenMenuPaths?.includes("/settings/software-subscription")}/>}<button className="hub-secondary" type="button" disabled={busy} onClick={()=>{setAuditRows(null);setReset(true);}}>{t("Reset PIN")}</button></>}</>:<p>{t("No authorized information is available.")}</p>}
+      {data.section==="overview"&&<>{root?.platformOwner===true&&root.sessionPermissions?.some(p=>p==="*"||p==="roles.manage")&&<div className="hub-metric" data-hub-module-health><Suspense fallback={<p role="status">{t("Working…")}</p>}><ModuleHealth bn={language==="bn"}/></Suspense></div>}{root?.platformOwner===true&&<CommercialLifecycleWorkspace english={language!=="bn"} nativeLicenseVisible={root.licenseManager===true&&!root.hiddenMenuPaths?.includes("/settings/software-subscription")}/>}{root?.platformOwner===true&&root.licenseManager===true&&!root.hiddenMenuPaths?.includes("/settings/software-subscription")&&<div className="license-workspace"><Suspense fallback={<p role="status">{t("Working…")}</p>}><LicenseManager/></Suspense></div>}{root?.platformOwner===true&&root.cacheVisibility?.license===true&&<div className="hub-native">{!root.hiddenMenuPaths?.includes("/settings/cache-licenses")&&<Link to="/settings/cache-licenses">{t("Cache Licenses")}</Link>}{!root.hiddenMenuPaths?.includes("/settings/cache-enrollment")&&<Link to="/settings/cache-enrollment">{t("Cache Node Enrollment")}</Link>}</div>}<button className="hub-secondary" type="button" disabled={busy} onClick={()=>{setAuditRows(null);setReset(true);}}>{t("Reset PIN")}</button></>}</>:<p>{t("No authorized information is available.")}</p>}
     </section>
    </div>}
  </main>;

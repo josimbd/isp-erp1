@@ -233,7 +233,7 @@ async function checkStudioOrdinaryPages(browser) {
    await page.evaluate(()=>document.fonts.ready);
    assert.equal(await headings.count(),6);
    assert.deepEqual((await headings.allTextContents()).map(s=>s.slice(0,2)),["1.","2.","3.","4.","5.","6."]);
-   assert.equal(await page.locator('a[href="/settings/software-subscription?workspace=master"]').count(),role==="owner"?1:0);
+   assert.equal(await page.locator('a[href="/settings/software-subscription"]').count(),role==="owner"?1:0);
    assert.equal(await page.locator('a[href="/settings/mobile-presentation?workspace=master"],a[href="/modules/sms?workspace=master"]').count(),0);
    assert.equal(await page.locator('#master-settings-menu a[href^="/settings/payments"], #master-settings-menu a[href^="/payments"]').count(),0);
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);

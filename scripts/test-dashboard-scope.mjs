@@ -9,10 +9,12 @@ import { createRequire, stripTypeScriptTypes } from 'node:module';
 import { DatabaseSync } from 'node:sqlite';
 import {navigationIntentPath,preloadModulePath} from '../app/lib/navigation-warmup.ts';
 import { buildSync } from 'esbuild';
+import {createHash} from 'node:crypto';
 
 let principal=null;
 let cardLevels={};
 const {fixtureCascade,accessLevels,moduleAccess}=createRequire(import.meta.url)('./fixtures/cascade-route-fixture.cjs');
+let enterpriseFlagReads=0,enterpriseFlagOn=false;
 const context=vm.createContext({canAccessPopSection,Response,Request,URL,Headers,Date,Intl,console:{...console,error(){}},crypto});
 context.cascade=(env,actor)=>fixtureCascade(env,actor,sqlite.prepare("SELECT branch_id,pop_id FROM enterprise_staff_scopes WHERE staff_id=? ORDER BY branch_id,pop_id").all(actor.staffId),[],cardLevels);
 Object.assign(context,accessLevels,moduleAccess);
@@ -113,13 +115,13 @@ const settingsDependencies=buildSync({
 const settingsModule={exports:{}};
 new Function('module','exports','require',settingsDependencies)(settingsModule,settingsModule.exports,createRequire(import.meta.url));
 Object.assign(context,settingsModule.exports);
-const layoutLoader=rootSource.slice(rootSource.indexOf('const publicShellPath ='),rootSource.indexOf('\nexport function Layout'));
+const layoutLoader=rootSource.slice(rootSource.indexOf('const dashboardRootPath ='),rootSource.indexOf('\nexport function Layout'));
 vm.runInContext(stripTypeScriptTypes(layoutLoader,{mode:'strip'})
   .replace('export const shouldRevalidate','const shouldRevalidate')
   .replace('export async function loader','async function layoutLoader')
   +'\nglobalThis.layoutLoader=layoutLoader;globalThis.shouldRevalidate=shouldRevalidate;',context,{
   async importModuleDynamically(specifier){
-    const stubs=specifier==="./lib/cascade.server"?{cascade:context.cascade}:specifier==="./lib/enterprise-controls.server"?{featureEnabled:async()=>false}:
+    const stubs=specifier==="./lib/cascade.server"?{cascade:context.cascade}:specifier==="./lib/enterprise-controls.server"?{featureEnabled:async()=>false,enterpriseFeatures:async()=>{enterpriseFlagReads++;return [{id:"night_boost",enabled:enterpriseFlagOn}]}}:
       specifier==="./lib/collector-profiles.server"?{canManageCollector:async()=>false,canOperateCollector:async()=>false}:null;
     if(!stubs)throw Error("Optional dashboard dependency unavailable: "+specifier);
     const mod=new vm.SyntheticModule(Object.keys(stubs),function(){for(const [name,value] of Object.entries(stubs))this.setExport(name,value);},{context});
@@ -134,6 +136,8 @@ const revalidate=(current,next,defaultShouldRevalidate=false)=>context.shouldRev
   nextUrl:new URL(next,'https://erp.example.invalid'),defaultShouldRevalidate
 });
 assert.equal(revalidate('/customers','/billing/list'),false);
+assert.equal(revalidate('/customers','/'),true,'Dashboard entry obtains fresh authorized pending badge');
+assert.equal(revalidate('/','/customers'),false,'Leaving Dashboard does not force an extra root read');
 assert.equal(revalidate('/customers','/billing/list',true),true);
 assert.equal(revalidate('/customers','/settings/nocode-studio'),true);
 assert.equal(revalidate('/settings/nocode-studio','/customers'),true);
@@ -236,10 +240,33 @@ const executedSql=[];
 function statement(sql,args=[]){return{bind(...values){return statement(sql,values);},async run(){const r=sqlite.prepare(sql).run(...args);return {meta:{changes:r.changes}};},async first(){queries++;executedSql.push(sql);if(beforeRead)await beforeRead(sql);if(failedQuery&&sql.includes(failedQuery))throw Error('Fixture D1 read failure');return sqlite.prepare(sql).get(...args)??null;},async all(){queries++;executedSql.push(sql);if(beforeRead)await beforeRead(sql);if(failedQuery&&sql.includes(failedQuery))throw Error('Fixture D1 read failure');return{results:sqlite.prepare(sql).all(...args)};}};}
 const env={DB:{prepare:statement},PAYMENT_POLICY_MODE:'owner_standalone'};
 const call=(query='')=>context.loader({context:{cloudflare:{env}},request:new Request('https://erp.example.invalid/'+query)});
-const layoutCall=()=>context.layoutLoader({context:{cloudflare:{env}},request:new Request('https://erp.example.invalid/portal')});
+const layoutCall=(path='/')=>context.layoutLoader({context:{cloudflare:{env}},request:new Request('https://erp.example.invalid'+path)});
 const apiCall=()=>context.apiLoader({context:{cloudflare:{env}},request:new Request('https://erp.example.invalid/api/dashboard')});
 const actor=(id,permissions=['dashboard.view','customers.view','billing.view','support.view','network.view','pop.view','inventory.view','hrm.view'],role='manager')=>({staffId:id,name:'Fixture',email:'fixture@example.invalid',permissions,role});
 const plain=value=>JSON.parse(JSON.stringify(value));
+// Same exact synthetic actor/database for before/after root query measurement.
+principal=actor(1,['*'],'admin');
+const rootMetrics=[];
+for(const path of ['/configuration/package','/']){
+  const start=executedSql.length,result=await layoutCall(path),sql=executedSql.slice(start);
+  rootMetrics.push({path,reads:sql.length,invoiceCounts:sql.filter(q=>q.includes('COUNT(*) AS total FROM invoices i')).length,adminScopeChecks:sql.filter(q=>q.includes('UNION ALL SELECT 1 FROM staff_branch_scopes WHERE staff_id=?')).length,pending:result.stats?.pendingShortcutAllowed===true,stats:plain(result.stats),fingerprints:sql.map(q=>createHash('sha256').update(q.replace(/\s+/g,' ').trim()).digest('hex'))});
+}
+console.log("SYNTHETIC_ROOT_METRICS "+JSON.stringify(rootMetrics));
+assert.equal(rootMetrics[0].invoiceCounts,1,'Only unpaid invoice count in shared header');
+assert.equal(rootMetrics[1].invoiceCounts,1);
+assert.equal(rootMetrics[0].adminScopeChecks,1,'Repeated authenticated admin scope reads coalesced');
+assert.equal(rootMetrics[1].adminScopeChecks,2,'Dashboard retains the pending helper independent scope check');
+assert.equal(enterpriseFlagReads,2,'One direct enterprise feature snapshot per actual root request');
+assert.deepEqual(rootMetrics[0].stats,{openTickets:7,unpaidInvoices:7,pendingShortcutAllowed:false,pendingClientCount:null});
+assert.deepEqual(rootMetrics[1].stats,{openTickets:7,unpaidInvoices:7,pendingShortcutAllowed:true,pendingClientCount:0});
+assert.ok(rootMetrics[0].reads<rootMetrics[1].reads,'Ordinary pages skip the pending badge projection');
+enterpriseFlagOn=true;
+assert.ok((await layoutCall('/customers')).enterpriseRoutes.includes('/customers/turbo-boost'));
+enterpriseFlagOn=false;
+assert.ok(!(await layoutCall('/customers')).enterpriseRoutes.includes('/customers/turbo-boost'),'Next request immediately observes feature OFF');
+assert.equal(enterpriseFlagReads,4);
+
+
 // A slow independent receipt read must start alongside chart and other cards.
 principal=actor(100);
 let release,collectionStarted,chartStarted;
