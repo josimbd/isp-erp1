@@ -15,6 +15,7 @@ assert.deepEqual(stores(commercial).filter(x=>[...stores(cfg),...stores(cfg.prev
 assert.ok(!JSON.stringify(commercial).includes("jupiterbd"));
 for(const key of ["main","assets","triggers","compatibility_date","compatibility_flags"])assert.deepEqual(commercial[key],cfg[key],key);
 for(const c of [cfg,commercial])assert.equal(c.account_id,undefined,"Each account deploys with its own token");
+assert.equal(commercial.workers_dev,false,"The commercial ERP opens only through its own domain");
 for(const mutate of [
  c=>{delete c.vars.PAYMENT_POLICY_MODE},
  c=>{c.kv_namespaces=[]},

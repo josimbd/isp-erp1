@@ -10,6 +10,9 @@
   "compatibility_flags": ["nodejs_compat"],
   "observability": { "enabled": true },
   "upload_source_maps": false,
+  // Open only through its own domain. Without this line a deploy also publishes a workers.dev address.
+  "workers_dev": false,
+  "preview_urls": false,
   "vars": {
     "PAYMENT_POLICY_MODE": "owner_standalone",
     "STAFF_SESSION_D1_MODE": "authoritative"
