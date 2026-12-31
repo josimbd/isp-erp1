@@ -1,0 +1,41 @@
+// Feature-local copy leaves the shared dictionaries and existing pages untouched.
+const bn:Record<string,string>={
+  "Monthly Compliance & Finance Audit": "মাসিক কমপ্লায়েন্স ও আর্থিক অডিট",
+  "Internal evidence summary": "অভ্যন্তরীণ তথ্যভিত্তিক সারাংশ",
+  "Unavailable is not zero. Historical active roster and closing due are not reconstructed. Official BTRC reports remain separate.": "তথ্য নেই মানে শূন্য নয়। পুরোনো সক্রিয় গ্রাহক তালিকা ও মাসশেষের বকেয়া অনুমান করা হয় না। অফিসিয়াল BTRC রিপোর্ট পৃথক রয়েছে।",
+  "Issued bill total": "ইস্যু করা মোট বিল",
+  "Completed collection": "সম্পন্ন বিল আদায়",
+  "Current due on selected issued bills": "নির্বাচিত সময়ের ইস্যু করা বিলের বর্তমান বকেয়া",
+  "Verified POP and reseller commission": "যাচাইকৃত POP ও রিসেলার কমিশন",
+  "Excluded commission entries": "বাদ দেওয়া কমিশন এন্ট্রি",
+  "Recognized journal expense": "জার্নালে স্বীকৃত খরচ",
+  "Recorded POP expense": "নথিভুক্ত POP খরচ",
+  "Recorded upstream line allocation": "নথিভুক্ত আপস্ট্রিম ব্যান্ডউইথ",
+  "Upstream purchase records": "আপস্ট্রিম ক্রয় রেকর্ড",
+  "Recorded qualifying subscribers": "নথিভুক্ত যোগ্য গ্রাহক",
+  "Recorded subscriber allocation": "নথিভুক্ত গ্রাহক ব্যান্ডউইথ",
+  "Historical active roster / zone / package": "পুরোনো সক্রিয় গ্রাহক / জোন / প্যাকেজ",
+  "Current active subscribers": "বর্তমান সক্রিয় গ্রাহক",
+  "Current roster": "বর্তমান গ্রাহক তালিকা",
+  "Non-archived, non-cancelled invoices by issue date; current retained records.": "ইস্যু তারিখ অনুযায়ী সংরক্ষিত, আর্কাইভ বা বাতিল নয় এমন বিল।",
+  "Receipt date; linked completed receipts including advance; sandbox excluded.": "রসিদের তারিখ অনুযায়ী অগ্রিমসহ সম্পন্ন আদায়; টেস্ট পেমেন্ট বাদ।",
+  "Current real reporting due for bills issued in selected period; not historical closing balance.": "নির্বাচিত সময়ের বিলের বর্তমান প্রকৃত বকেয়া; ঐতিহাসিক মাসশেষের হিসাব নয়।",
+  "Posted commission only with linked real completed receipt; not estimated commission or cash paid.": "প্রকৃত সম্পন্ন রসিদ-সংযুক্ত কমিশন; অনুমান বা নগদ পরিশোধ নয়।",
+  "Unverified, duplicate or sandbox payment provenance; not included in amount.": "অযাচাইকৃত, ডুপ্লিকেট বা টেস্ট পেমেন্ট; মোট টাকায় ধরা হয়নি।",
+  "Net signed expense-account postings including dated reversals; excludes unposted costs.": "তারিখভিত্তিক রিভার্সালসহ জার্নালের নেট খরচ; অনথিভুক্ত খরচ বাদ।",
+  "POP expense register only; separate from journal because records may overlap.": "শুধু POP খরচ রেজিস্টার; জার্নালে একই খরচ থাকতে পারে বলে আলাদা দেখানো হয়েছে।",
+  "Sum of overlapping active upstream purchase records; not concurrent capacity or measured traffic.": "সময় মিলে যাওয়া সক্রিয় আপস্ট্রিম ক্রয় রেকর্ডের যোগফল; একই সময়ের ক্ষমতা বা প্রকৃত ট্রাফিক নয়।",
+  "Retained non-inactive records; historical revisions are not reconstructed.": "সংরক্ষিত সক্রিয় রেকর্ড; পুরোনো সংশোধিত তথ্য অনুমান করা হয়নি।",
+  "Saved complete monthly PPPoE participation snapshot; not active subscription status.": "সংরক্ষিত পূর্ণ মাসের PPPoE ব্যবহারকারী স্ন্যাপশট; সাবস্ক্রিপশন সক্রিয়তার তথ্য নয়।",
+  "Snapshot package-speed sum at generation; unavailable if any allocation is absent.": "স্ন্যাপশট তৈরির সময়ের প্যাকেজ স্পিডের যোগফল; কোনো বরাদ্দ অনুপস্থিত হলে তথ্য নেই।",
+  "Partial months cannot be reconstructed from monthly snapshots.": "মাসিক স্ন্যাপশট থেকে আংশিক মাস অনুমান করা যায় না।",
+  "Saved DIS snapshots do not record historical lifecycle status or zone/package identity.": "সংরক্ষিত DIS স্ন্যাপশটে পুরোনো স্ট্যাটাস বা জোন/প্যাকেজের তথ্য নেই।",
+  "Current active, validly activated non-archived roster; confirmed synthetic exclusions applied.": "বৈধভাবে সক্রিয়, আর্কাইভ নয় এমন বর্তমান গ্রাহক; নিশ্চিত টেস্ট গ্রাহক বাদ।",
+  "Current zone/package roster, not historical.": "বর্তমান জোন/প্যাকেজ তালিকা; পুরোনো তথ্য নয়।",
+  "Configured allocation, not measured throughput.": "নির্ধারিত ব্যান্ডউইথ; প্রকৃত ট্রাফিক নয়।",
+  "Partial-period subscriber count": "আংশিক সময়ের গ্রাহক সংখ্যা",
+};
+export function monthlyAuditText(value:string,language:string,translate:(value:string)=>string){
+ const translated=translate(value);
+ return language==="bn"&&translated===value&&Object.hasOwn(bn,value)?bn[value]:translated;
+}
