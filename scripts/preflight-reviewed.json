@@ -292,6 +292,7 @@
     "migrations/2026-12-28-commercial-lifecycle-review.sql": "d2e81591ad55cd7d0c5c752020e4907b5f3702f96ba057cf96503736c730e9ca",
     "migrations/2026-12-28-btrc-upstream-vat.sql": "b085a6e555f8a5104d461b9cbbdacc4f2c77a437db07ee5ed3a2e3f85cb6aa1f",
     "migrations/2026-12-29-vat-preset-review.sql": "ea07a4160b6d61bf2a7fbed93f054f5bbe11ba272cd427dcba30e39bc38e30d7",
+    "migrations/2026-12-31-branch-pop-suite.sql": "0810158ce8969fe1f94a5b036838fc49c8bfb388c4a79cd2564ec447bcdb5a4d",
     "migrations/2026-12-31-hrm-kiosk-pin.sql": "1e35cb5f75aa70f62ce451c894a35b5b70c6c6f439040e6c8e53b35ccb3be709",
     "migrations/2026-12-31-hrm-payroll-advance-deductions.sql": "5e8985e39fe0ba6e3b02bf3610be63817c2c3f1175fe24466c9cfd5cc8dbad33",
     "migrations/2026-12-31-inventory-stock-issues.sql": "1eccd7d56500aeb6f7c5a666f0f67a6e9ec3b90d767f1ff5909a6de68aaa3d5b"
@@ -435,5 +436,5 @@
     "workers/app.ts runAutoSuspend 2",
     "workers/app.ts sendSms 5"
   ],
-  "tests": "e727b8d38c03ceeac6f14ae0a5101acb9ddf25de258383e1e44c975c6d5c0ad5"
+  "tests": "e1c1643c32c46e81d422087521e243756ee0f1dbc9b3ff6ce99f26d94ab85f75"
 }

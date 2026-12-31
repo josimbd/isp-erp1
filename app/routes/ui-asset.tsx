@@ -1,6 +1,7 @@
 import {saveBrandImage} from "../lib/brand-image.server";
 import {readInvoiceBrand,invoiceBrandPermission} from "../lib/invoice-presentation";
 import type {ActionFunctionArgs,LoaderFunctionArgs} from "react-router";
+import {isPopLogo} from "../lib/pop-brand.server";
 import {getStaffSession,hasPermission} from "../lib/auth.server";
 import {published,requireUi,type UiEnv} from "../lib/ui-settings.server";
 export async function action({request,context}:ActionFunctionArgs){
@@ -32,6 +33,8 @@ export async function loader({context,params,request}:LoaderFunctionArgs){
  if(!allowed){
    try{const {readMobileProfile}=await import("../lib/mobile-presentation.server");const {profile}=await readMobileProfile(env);allowed=[profile.logo,profile.splash].includes("/ui-assets/"+id)}catch{}
  }
+ // A POP logo is printed on the receipts its clients open.
+ if(!allowed)allowed=await isPopLogo(env.DB,id);
  let invoiceLogo=false;
  if(!allowed){
  const billingBrand=await readInvoiceBrand(env.DB);

@@ -1,3 +1,4 @@
+import {belowBuyRate,priceLockMessage} from "./price-lock.server";
 import { digestHex, hasPermission, type StaffSession } from "./auth.server";
 import { STAFF_CUSTOMER_SCOPE_SQL } from "./customer-branch-scope.server";
 import { listActionGranted, listFieldsGranted, readListLayout } from "./list-layout.server";
@@ -252,6 +253,10 @@ export async function editIssuedInvoice(db: D1Database, actor: StaffSession, inp
   if (network && (!target || !network.packages.some(pkg => pkg.id === target.id))) throw new InvoiceEditorError("Choose an active, verified package on this client's current router.", 409);
   const current = network?.customer;
   const serviceChange = Boolean(current && target && (Number(current.package_id) !== target.id || Number(current.monthly_bill) !== Number(target.price) || current.mikrotik_profile !== target.mikrotik_profile_name));
+  if (serviceChange && target) {
+    const floor = await belowBuyRate(db, { packageId: target.id, routerId: Number(current!.router_id), amount: target.price });
+    if (floor !== null) throw new InvoiceEditorError(priceLockMessage(floor, false), 409);
+  }
   if (!financialChange && notes === String(old.notes || "") && !serviceChange)
     return { success: true, customer_id: customerId, invoice_id: invoiceId, invoice: await publicInvoice(old), current_package_updated: false, router_sync: "unchanged", message: "No changes to save." };
 

@@ -18,11 +18,14 @@ export function canonicalRoute(route: string): string {
 
 export type MenuAliases = Record<string, string[]>;
 
+// These open from links inside Branch & POPs. Their nodes stay for saved role grants.
+const branchPageRoutes=new Set(["pop-package","pop-add","pop-list","pop-funding","pop-payments","pop-settlement","pop-notice","finance-reseller-wallets"]);
 export function isRetiredSidebarRoute(route:string|null){
   const key=route&&canonicalRoute(route);
   return key==="modules-mikrotik-telemetry-live"||key==="modules-mikrotik-telemetry-setup"||
     key==="network-ip-management"||key==="settings-upstream-failover"||
-    key==="modules-purchase"||key==="modules-assets"||key==="modules-sales-service";
+    key==="modules-purchase"||key==="modules-assets"||key==="modules-sales-service"||
+    branchPageRoutes.has(key??"");
 }
 export const isRetiredInventoryRoute=(key:string|null)=>key==='modules-purchase'||key==='modules-assets'||key==='modules-sales-service';
 
@@ -225,33 +228,31 @@ export function smsSuiteMenu(items:UiNavItem[],defaults:UiNavItem[]):UiNavItem[]
  return result;
 }
 
-/** Apply the owner-approved Billing and Branch ordering to saved and default menus. */
+/** Give saved layouts the Branch & POPs sub-menus in order. Saved keys, custom
+ * names, hidden items and items the owner moved elsewhere stay as they are. */
+export function branchSuiteMenu(items:UiNavItem[],defaults:UiNavItem[]):UiNavItem[]{
+ const source=canonicalMenu(items),seed=defaults.find(n=>n.routeKey==="branches");
+ const root=menuNodes(source).find(n=>n.routeKey==="branches");
+ if(!seed||!root)return source;
+ const all=menuNodes(source),own=menuNodes(root.children),wallet=all.find(n=>n.routeKey==="finance-reseller-wallets");
+ const suite=seed.children.filter(n=>!isRetiredSidebarRoute(n.routeKey)).flatMap(target=>{
+  const same=(n:UiNavItem)=>n.key===target.key||n.routeKey===target.routeKey,saved=own.find(same);
+  if(saved)return [{...saved,label:saved.label.en==="Package Tariff Matrix"?target.label:saved.label}];
+  if(all.some(same))return [];
+  const shown=target.routeKey!=="pop-wallets"||!wallet||wallet.visible;
+  return [{...target,visible:root.visible&&target.visible&&shown,children:[]}];
+ });
+ const used=new Set(suite.map(n=>n.key));
+ root.children=[...suite,...root.children.filter(n=>!used.has(n.key))];
+ return source;
+}
+
+/** Keep Branch & POPs next to Billing in saved and default menus. */
 export function billingSidebarMenu(items: UiNavItem[]): UiNavItem[] {
   const roots = canonicalMenu(items);
-  const billing = roots.find(n => n.routeKey === "billing-list");
-  const branch = roots.find(n => n.routeKey === "branches");
-  if (!billing) return roots;
-  const walletRoute = "finance-reseller-wallets";
-  let wallet: UiNavItem | undefined;
-  function removeWallet(nodes: UiNavItem[], visible: boolean): UiNavItem[] {
-    return nodes.flatMap(n => {
-      const shown = visible && n.visible;
-      if (n.routeKey === walletRoute) {
-        wallet = { ...n, visible: shown };
-        return [];
-      }
-      return [{ ...n, children: removeWallet(n.children, shown) }];
-    });
-  }
-  // Retain the original menu key and inherited visibility when moving the link.
-  const result = removeWallet(roots, true);
-  const target = result.find(n => n.routeKey === "billing-list");
-  if (target && wallet) target.children.push(wallet);
-  const branchIndex = result.findIndex(n => n.routeKey === "branches");
-  if (branch && branchIndex >= 0) {
-    const [entry] = result.splice(branchIndex, 1);
-    const billingIndex = result.findIndex(n => n.routeKey === "billing-list");
-    result.splice(billingIndex + 1, 0, entry);
-  }
-  return result;
+  const branchIndex = roots.findIndex(n => n.routeKey === "branches");
+  if (branchIndex < 0 || !roots.some(n => n.routeKey === "billing-list")) return roots;
+  const [branch] = roots.splice(branchIndex, 1);
+  roots.splice(roots.findIndex(n => n.routeKey === "billing-list") + 1, 0, branch);
+  return roots;
 }

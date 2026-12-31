@@ -202,7 +202,13 @@ assert.equal(hrefs.length, new Set(hrefs).size);
 // A generic Overview is represented by the same authorized parent landing.
 // Named native child destinations still render independently.
 assert.doesNotMatch(html,/>Overview<\/a>/);
-for(const path of ["/branches","/modules/hr-payroll","/support","/modules/accounting"]){
+// Branch & POPs lists exactly these sub-menus, in this order.
+const branchSuite=["/branches","/pop/tariff-config","/pop/customers","/pop/transfers","/pop/bandwidth","/pop/wallets","/pop/renewals","/pop/sms"];
+assert.deepEqual(hrefs.filter(path=>path==="/branches"||path.startsWith("/pop/")||path==="/finance/reseller-wallets"),branchSuite);
+for(const name of ["All Branches &amp; POPs","Commission &amp; Tariff Plans","POP / Reseller Customers","Customer Transfers","Bandwidth Usage","Wallets &amp; Recharge","Day Renew &amp; Auto Commissions","SMS Wallet &amp; Pricing"])
+  assert.ok(html.includes(">"+name+"</a>"),name);
+assert.ok(menuNodes(defaults).some(n=>n.routeKey==="finance-reseller-wallets"),"Earlier pages keep their role grants");
+for(const path of ["/modules/hr-payroll","/support","/modules/accounting"]){
   const parent=Array.from(html.matchAll(/<a[^>]*class="[^"]*j-nav-parent-landing[^"]*"[^>]*>/g),m=>m[0]);
   assert.ok(parent.some(a=>a.includes('href="'+path+'"')),"Generic parent remains a real landing: "+path);
 }

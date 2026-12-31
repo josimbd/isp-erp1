@@ -90,7 +90,7 @@ function submit(user,value,rev='') {return settings.action(request('POST',user,{
  let d={brand:{companyName:'Jupiter Online Services',showLogo:false},invoices:[fixture],canEdit:false,exactInvoice:true};
  const loader=moduleOf('app/routes/billing-invoices-print.tsx',{
   '../lib/invoice-presentation':presentation,'../lib/invoice-paper':paper,'../lib/auth.server':auth,
-  '../components/InvoiceSheet':view,'../lib/ui-settings.server':{},'../lib/customer-branch-scope.server':{},
+  '../components/InvoiceSheet':view,'../lib/pop-brand.server':{popBrands:async()=>new Map()},'../lib/ui-settings.server':{},'../lib/customer-branch-scope.server':{},
   '../styles/invoice-sheet.css?inline':{default:css,__esModule:true},
   'react-router':{Link:'a',useLoaderData:()=>d,useLocation:()=>({key:'fixture'})},'../lib/use-ui-language':{useUiLanguage:()=>({language:'en',t:s=>s})},
  });

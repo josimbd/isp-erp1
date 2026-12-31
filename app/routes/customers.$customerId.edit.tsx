@@ -47,6 +47,8 @@ import { encryptNid } from "../lib/nid-encryption.server";
 import { getStaffSession, hasPermission, isSameOrigin, type AuthEnv } from "../lib/auth.server";
 import { STAFF_CUSTOMER_SCOPE_SQL } from "../lib/customer-branch-scope.server";
 import { getLatestNidBackDocument, nidBackHistoryStatement, validateCustomerImageUploads } from "../lib/customer-documents.server";
+import {netMonthlyBill,priceLockError} from "../lib/price-lock.server";
+import {PriceLockOverride} from "../components/PriceLockOverride";
 import { Form, Link, redirect, useActionData, useFetcher, useLoaderData } from "react-router";
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 
@@ -408,6 +410,11 @@ export async function action({ context, params, request }: ActionFunctionArgs) {
   } else {
     monthlyBill = manualMonthlyBill;
   }
+  const priceOverride=form.get("price_override")==="1";
+  if(input.status!=="left"&&(monthlyBill!==Number(current.monthly_bill||0)||Number(current.package_id||0)!==Number(packageId||0)||Number(current.mikrotik_router_id||0)!==Number(nextRouterId||0)||discountChanged)){
+    const locked=await priceLockError(db,editorSession,{packageId,routerId:nextRouterId,amount:netMonthlyBill(monthlyBill,permanent?.rule??current)},priceOverride);
+    if(locked)return {error:locked,priceLock:editorSession.role==="super_admin"};
+  }
 
 // BEGIN owner-freeze: customer-zone-validation
   const boxId = input.box_id ? Number(input.box_id) : null;
@@ -607,6 +614,7 @@ export async function action({ context, params, request }: ActionFunctionArgs) {
     if (String(old ?? "") !== String(next ?? "")) changes[key] = { from: old, to: next };
   }
   if (String(current.monthly_bill ?? 0) !== String(monthlyBill)) changes.monthly_bill = { from: Number(current.monthly_bill || 0), to: monthlyBill };
+  if(priceOverride&&changes.monthly_bill)changes.price_lock_override={from:false,to:true};
   if(Number(current.mikrotik_router_id||0)!==Number(nextRouterId||0))
     changes.mikrotik_router_id={from:current.mikrotik_router_id??null,to:nextRouterId};
   if (String(current.latitude ?? "") !== String(latitude ?? "")) changes.latitude = { from: current.latitude ?? null, to: latitude };
@@ -1042,7 +1050,7 @@ export default function EditCustomerPage() {
     <header className="client-form-intro"><div><Link to="/customers">{t("Customers")}</Link><h1>{t("Edit Customer")}</h1></div><div className="client-entry-header-actions">{canManageFields&&<CustomerEntrySettings layout={layout} used={used}/>}<span className="client-form-key"><em className="client-required" aria-hidden="true">*</em> {t("Required fields")}</span></div></header>
     <ClientQuickAddProvider allowed={!!canQuickConfigure} zoneId={zoneId} subZoneId={subZoneId}><CustomerFieldIssues issue={null}>
     <Form ref={editForm} className="customer-edit-form" method="post" encType="multipart/form-data" onSubmit={e=>{if(kycBusy)e.preventDefault();}} onChange={e=>{const el=e.target;if(el instanceof HTMLSelectElement&&conditionSources.includes(el.name))setConditionValues(v=>({...v,[el.name]:el.value}));}} style={{background:"transparent",borderRadius:10,padding:0}}>
-      {result&&"error" in result&&result.error&&<div role="alert" style={{background:"#fee2e2",color:"#991b1b",padding:12,borderRadius:9,marginBottom:12,fontSize:13}}>{result.error}</div>}
+      {result&&"error" in result&&result.error&&<div role="alert" style={{background:"#fee2e2",color:"#991b1b",padding:12,borderRadius:9,marginBottom:12,fontSize:13}}>{result.error}{"priceLock" in result&&result.priceLock&&<PriceLockOverride/>}</div>}
       <input type="hidden" name="intent" value="entry-parity"/>
       <input type="hidden" name="entry_revision" value={layout.revision}/>
       <input type="hidden" name="published_revision" value={publishedRevision}/>

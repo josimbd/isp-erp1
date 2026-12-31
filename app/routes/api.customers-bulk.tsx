@@ -1,3 +1,4 @@
+import {clientsBelowBuyRate,mayOverridePrice} from "../lib/price-lock.server";
 import {releaseTenantSql} from "../lib/customer-release-fields";
 import {committedSummaryChange} from "../../src/core/cacheLayer";
 import {customerConnectorOptions,customerConnectorScope,staffIdentitySchema} from "../lib/customer-onboarding-options.server";
@@ -106,6 +107,8 @@ export async function action({ context, request }: ActionFunctionArgs) {
     if (!Number.isSafeInteger(packageId) || packageId <= 0) return Response.json({ success: false, message: "Choose an active package" }, { status: 400 });
     const pkg = await db.prepare("SELECT id,name,price FROM packages WHERE id=? AND is_active=1").bind(packageId).first<{id:number;name:string;price:number}>();
     if (!pkg) return Response.json({ success: false, message: "Selected package is unavailable" }, { status: 400 });
+    if(await clientsBelowBuyRate(db,ids,packageId,Number(pkg.price||0))&&!(input.priceOverride===true&&await mayOverridePrice(db,session)))
+      return Response.json({ success: false, message: "Sell price cannot be below the POP buy rate. Only the ISP Super Admin can override this." }, { status: 409 });
     update = db.prepare("UPDATE customers SET package_id=?,monthly_bill=?,updated_at=datetime('now') WHERE id IN (" + placeholders + ")").bind(packageId,Number(pkg.price||0),...ids);
     summary = "Customer package changed to " + pkg.name + " and monthly bill set to " + Number(pkg.price||0);
   } else {

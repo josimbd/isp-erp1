@@ -2,6 +2,11 @@ import { customerGraceSql } from "./customer-grace";
 import { addUtcCalendarDays, dhakaCalendarDate, remainingBalance } from "./daily-billing-preflight";
 import { linkedCustomerRouter } from "./customer-connection.server";
 
+// A line restored by the Branch / POP switch follows the normal due rule again, also after a later
+// automatic renewal. ON set by hand for one client still wins.
+const switchedByBranch=(control:string)=>`EXISTS(SELECT 1 FROM customer_connection_control_audit mark
+  WHERE mark.customer_id=${control}.customer_id AND mark.action='requested' AND mark.detail LIKE 'branch switch%'
+    AND (mark.version=${control}.version OR ${control}.requested_by_staff_id IS NULL))`;
 type Candidate = {id:number;username:string;router_id:number};
 type Enqueue = (db:D1Database,routerId:number,customerId:number)=>Promise<void>;
 export type ScheduledAutoOffResult = {
@@ -55,7 +60,8 @@ export async function runScheduledAutoOff(db:D1Database,when:Date,enqueue:Enqueu
       AND lower(trim(coalesce(c.billing_status,'')))='active'
       AND lower(trim(coalesce(c.protocol_type,'')))='pppoe'
       AND coalesce(c.is_vip,0)=0
-      AND (ctrl.customer_id IS NULL OR (ctrl.requested_by_staff_id IS NULL AND ctrl.desired_state='off' AND ctrl.sync_state='failed' AND ctrl.requested_pppoe_username IS NULL AND ctrl.last_error='Auto OFF cancelled: no longer eligible'))
+      AND (ctrl.customer_id IS NULL OR (ctrl.requested_by_staff_id IS NULL AND ctrl.desired_state='off' AND ctrl.sync_state='failed' AND ctrl.requested_pppoe_username IS NULL AND ctrl.last_error='Auto OFF cancelled: no longer eligible')
+        OR (ctrl.desired_state='on' AND ${switchedByBranch("ctrl")}))
       AND COALESCE(${customerGraceSql},'')<?
       AND coalesce(old.manual_override,0)=0
       AND coalesce(old.desired_enabled,1)=1
@@ -88,10 +94,10 @@ export async function runScheduledAutoOff(db:D1Database,when:Date,enqueue:Enqueu
         SELECT c.id,'off','pending',1,trim(c.username),NULL ${eligible}
           AND c.id=? AND trim(c.username)=? AND r.id=?
           AND EXISTS(SELECT 1 FROM settings WHERE key='auto_off_enabled' AND value='true')
-        ON CONFLICT(customer_id) DO UPDATE SET version=version+1,requested_pppoe_username=excluded.requested_pppoe_username,
+        ON CONFLICT(customer_id) DO UPDATE SET desired_state='off',requested_by_staff_id=NULL,version=version+1,requested_pppoe_username=excluded.requested_pppoe_username,
           sync_state='pending',retry_count=0,next_retry_at=NULL,last_error=NULL,requested_at=datetime('now')
-        WHERE requested_by_staff_id IS NULL AND desired_state='off' AND sync_state='failed' AND requested_pppoe_username IS NULL
-          AND last_error='Auto OFF cancelled: no longer eligible'
+        WHERE (requested_by_staff_id IS NULL AND desired_state='off' AND sync_state='failed' AND requested_pppoe_username IS NULL
+          AND last_error='Auto OFF cancelled: no longer eligible') OR (desired_state='on' AND ${switchedByBranch("customer_connection_control")})
       `).bind(date,cutoff,date,customer.id,customer.username,customer.router_id).run();
       if(Number(saved.meta?.changes)!==1){result.skipped++;continue;}
       // Use the same versioned Router Agent command as the manual ON/OFF switch.

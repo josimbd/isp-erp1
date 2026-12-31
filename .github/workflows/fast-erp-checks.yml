@@ -87,6 +87,8 @@ jobs:
     concurrency:
       group: erp-primary-visual-artifact
       cancel-in-progress: false
+      # Keep every waiting PR in line. Without this a newer push cancels the one already waiting.
+      queue: max
     # Keep the existing internal-PR execution boundary.
     # Reuse the same suites for verified core changes, main releases and manual QA.
     if: github.repository == 'josimbd/isp-erp1' && github.event.repository.private == false && ((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name == 'workflow_dispatch' || inputs.smart_heavy == true)) && !(github.event_name == 'push' && github.ref == 'refs/heads/main' && inputs.reuse_full == true)
@@ -228,7 +230,7 @@ jobs:
           QA_FAILED: ${{ job.status != 'success' }}
           QA_STEP_OUTCOMES: '{"grouped": "${{ steps.qa_grouped.outcome }}", "roster": "${{ steps.qa_roster.outcome }}", "brand": "${{ steps.qa_brand.outcome }}", "master": "${{ steps.qa_master.outcome }}", "cross_list": "${{ steps.qa_cross_list.outcome }}", "language": "${{ steps.qa_language.outcome }}", "calendar": "${{ steps.qa_calendar.outcome }}", "olt": "${{ steps.qa_olt.outcome }}"}'
         run: python3 .github/scripts/artifact-storage.py visual --failed "$QA_FAILED"
-      - name: Save necessary review evidence
+      - name: Save necessary 1-day review evidence
         if: always() && steps.visual_budget.outputs.allow == 'true'
         id: visual_upload
         continue-on-error: true

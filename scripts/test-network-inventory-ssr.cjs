@@ -915,7 +915,7 @@ async function verifyNetworkInventoryLoaderFailures() {
   assert.ok(!JSON.stringify(network).includes('/modules/mikrotik/telemetry/setup'));
   const shell=fs.readFileSync('app/root.tsx','utf8');
   assert.ok(!shell.includes('mikrotik-workspace-tabs'));
-  assert.match(shell,/const \[aiCommandVisible,opticalVisible,opticalSettingsAvailable\]=await Promise\.all\(\[/,'Keep the independent Optical decision in the parallel authorization group');
+  assert.match(shell,/const \[aiCommandVisible,opticalVisible,opticalSettingsAvailable,btrcTrafficVisible,oltMonitorVisible\]=await Promise\.all\(\[/,'Keep the independent Optical decision in the parallel authorization group');
   assert.match(shell,/import\("\.\/lib\/optical\/optical-identity\.server"\)\.then\(m=>m\.opticalMenuVisible\(env,session\)\)\.catch\(\(\)=>false\),/,'Optical authorization failure is still a deny');
   assert.match(shell,/if\(!opticalVisible\)hiddenEnterpriseRoutes\.add\("\/network\/optical-distribution"\)/,'Optical menu fails closed when disabled or authorization cannot be established');
   assert.ok(!shell.includes('<details className="j-monitor-menu"'),'Network destinations live in the vertical sidebar');

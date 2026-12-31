@@ -1,6 +1,7 @@
 import { formatReferencedMonth, readReferencedMonths } from "../lib/payment-referenced-months";
 import {requirePrint} from "../lib/ui-settings.server";
 import {DocumentNotes} from "../components/DocumentNotes";
+import {popBrands} from "../lib/pop-brand.server";
 import {printedBrand} from "../lib/invoice-presentation";
 import { useUiLanguage } from "../lib/use-ui-language";
 import { useLoaderData } from "react-router";
@@ -44,7 +45,8 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
   const metadata=hasReferencedMonths?await env.DB.prepare(`SELECT referenced_months_json FROM payments
     WHERE id=? AND customer_id=? AND invoice_id=? AND lower(payment_status)='completed' AND approved_at IS NOT NULL`)
     .bind(payment.id,payment.customer_id,payment.invoice_id).first<{referenced_months_json:string|null}>():null;
-  return Response.json({ payment:{...payment,referenced_months:readReferencedMonths(metadata?.referenced_months_json)},brand:await printedBrand(env.DB,"receipt") }, { headers: { "Cache-Control": "no-store" } });
+  const brand=await printedBrand(env.DB,"receipt"),customer=Number(payment.customer_id);
+  return Response.json({ payment:{...payment,referenced_months:readReferencedMonths(metadata?.referenced_months_json)},brand:(await popBrands(env.DB,brand,"customer",[customer]))[customer]??brand }, { headers: { "Cache-Control": "no-store" } });
 }
 
 const money = (value: unknown) => "৳" + Number(value || 0).toLocaleString("en-BD", { minimumFractionDigits: 2, maximumFractionDigits: 2 });

@@ -9,7 +9,7 @@ import {
   type Appearance,
 } from "../lib/erp-appearance";
 import { defaultMenu, destinations } from "../lib/ui-catalog";
-import { networkMenu, menuNodes } from "../lib/sidebar-menu";
+import { branchSuiteMenu, networkMenu, menuNodes } from "../lib/sidebar-menu";
 import { sidebarTenant } from "../lib/sidebar-store.server";
 import type { PaymentPolicyEnv } from "../lib/payment-tenant-policy.server";
 import type { UiNavItem, UiLabel } from "../lib/ui-types";
@@ -113,7 +113,7 @@ export async function openStudio(env: PaymentPolicyEnv): Promise<Store> {
     }
     const defaults = defaultMenu();
     const menus = networkMenu(
-      config.navigation.items.length ? config.navigation.items : defaults,
+      branchSuiteMenu(config.navigation.items.length ? config.navigation.items : defaults, defaults),
       defaults,
     );
     // Seed and claim together. Only the first initializer may install the templates.
