@@ -493,6 +493,8 @@ jobs:
         run: node scripts/test-customer-monitoring-freshness.mjs
       - name: Traffic graph time gaps and offline history
         run: node scripts/test-traffic-graph-gaps.cjs
+      - name: Bounded scoped Dashboard telemetry and legacy network query parity
+        run: node scripts/test-phase2-network-queries.cjs
       - name: Packet loss custom target IPv6 and WAN metadata
         run: node --experimental-strip-types scripts/test-packet-loss-custom-targets.mjs
       - name: Command Center routes and preservation

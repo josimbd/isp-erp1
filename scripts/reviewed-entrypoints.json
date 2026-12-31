@@ -64,7 +64,6 @@
   "scripts/test-payment-global-profiles.mjs",
   "scripts/test-payment-integration-keys.mjs",
   "scripts/test-phase2-client-workspace.cjs",
-  "scripts/test-phase2-network-queries.cjs",
   "scripts/test-provider-collection-history.mjs",
   "scripts/test-receive-cancel.mjs",
   "scripts/test-router-display-clock.cjs",

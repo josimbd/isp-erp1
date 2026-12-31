@@ -46,7 +46,7 @@ async function main(){
  workerImports['../app/lib/transfer-access.server']=access.transferAccess;
  workerImports['../app/lib/commercial-license.server']={commercialGate:async()=>null};
 workerImports['../app/lib/installation-guard.server']={installationGate:async()=>null};
- workerImports['../app/lib/auth.server']={getStaffSession:async()=>null,beginStaffVerification(){},shareStaffVerification(){},SessionReadUnavailable:class extends Error{}};
+ workerImports['../app/lib/auth.server']={...access.auth,getStaffSession:async()=>null,beginStaffVerification(){},shareStaffVerification(){},SessionReadUnavailable:class extends Error{}};
  workerImports['../app/lib/hardware-permissions']=compile('hardware-permissions.ts',fs.readFileSync(path.join(ROOT,'app/lib/hardware-permissions.ts'),'utf8'),()=>{throw Error('Unexpected hardware import');});
  workerImports['react-router']={createRequestHandler:()=>async()=>{dispatched++;return new Response('independently authenticated route dispatcher',{status:218});}};
  const worker=compile(workerFile,workerText.replaceAll('import.meta.env','({MODE:"test",VITE_JUPITERBD_RELEASE_SHA:""})'),name=>{assert(Object.hasOwn(workerImports,name),'Unexpected Worker import '+name);return workerImports[name];}).default;

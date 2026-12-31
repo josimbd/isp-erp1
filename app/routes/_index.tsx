@@ -716,7 +716,7 @@ export default function DashboardPage() {
       const controller=new AbortController();active=controller;
       const timeout=window.setTimeout(()=>{clear();controller.abort();},10_000);
       try{
-        const response=await fetch("/api/network-ingest/status",{headers:{Accept:"application/json"},credentials:"same-origin",cache:"no-store",signal:controller.signal});
+        const response=await fetch("/api/network-ingest/status?view=dashboard",{headers:{Accept:"application/json"},credentials:"same-origin",cache:"no-store",signal:controller.signal});
         if(disposed||controller.signal.aborted||document.visibilityState!=="visible")return;
         if(response.status===401||response.status===403){denied=true;stopTimer();clear();return;}
         const payload=response.ok?await response.json():null;
