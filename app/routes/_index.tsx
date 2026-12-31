@@ -826,8 +826,8 @@ export default function DashboardPage() {
     ["Total Due",money(finance.due),"Outstanding invoices","/billing/list?payment_status=due","billing"],
     ["Service Sales Invoice",money(dashboardData.monthlySales?.services==null?null:dashboardData.monthlySales.services/100),"Service sales","/inventory/pos?sales=service&month="+dhakaMonth+"#documents","sales"],
     ["Product Sales Invoice",money(dashboardData.monthlySales?.products==null?null:dashboardData.monthlySales.products/100),"Product sales","/inventory/pos?sales=product&month="+dhakaMonth+"#documents","sales"],
-    ["Income",accountingValue("income"),"Income records",dashboardData.accounting?.href.income??"/finance/journal?month="+dhakaMonth+"#income","income"],
-    ["Expense",accountingValue("expense"),"Expense records",dashboardData.accounting?.href.expense??"/finance/journal?month="+dhakaMonth+"#expense","expense"],
+    ["Income",accountingValue("income"),"Income records","/finance/journal?month="+dhakaMonth+"#income","income"],
+    ["Expense",accountingValue("expense"),"Expense records","/finance/journal?month="+dhakaMonth+"#expense","expense"],
     ["Credited Amount","—","POP credit records","/pop/funding","pop"],
     ["POP Fund","—","POP funds","/pop/funding","pop"],
     ["POP Bill","—","POP billing","/pop/payments","pop"],
@@ -839,9 +839,12 @@ export default function DashboardPage() {
     ["SMS Balance","—","SMS service","/modules/sms","sms"],
     ["Purchase Payable Due","—","Purchase payables","/inventory/pos?documents=purchase#documents","purchase"],
     ["Purchase Paid Amount","—","Purchase payments","/inventory/pos?documents=purchase#documents","purchase"],
-    ["Cash On Hand",accountingValue("cash"),"Daily account",dashboardData.accounting?.href.cash??"/finance/journal?month="+dhakaMonth+"#cash","daily_account"]
+    ["Cash On Hand",accountingValue("cash"),"Daily account","/finance/journal?month="+dhakaMonth+"#cash","daily_account"]
   ] as const;
-  const visibleFinanceCards=financeCards.filter(([label, , ,to,module])=>dashboardData.canReadFinance&&
+  // The tuples above keep the journal routes; viewers with ledger access open the ledger pages.
+  const ledger=dashboardData.accounting?.href;
+  const ledgerHref:Record<string,string|undefined>={Income:ledger?.income,Expense:ledger?.expense,"Cash On Hand":ledger?.cash};
+  const visibleFinanceCards=financeCards.map(([label,value,note,to,module])=>[label,value,note,ledgerHref[label]??to,module] as const).filter(([label, , ,to,module])=>dashboardData.canReadFinance&&
     canFollow(to)&&(!to.startsWith("/finance/journal")||dashboardData.canOpenJournal)&&
     (module!=="purchase"||dashboardData.canOpenPurchases)&&(module!=="sales"||dashboardData.monthlySales!=null)&&showCard(label)&&!dashboardAccess?.hiddenMenuPaths?.includes(to.split("?")[0])&&(module!=="sms"||showSms)&&canViewModule(module));
   // User-local presentation preferences; permissions remain enforced by visibleCards.
