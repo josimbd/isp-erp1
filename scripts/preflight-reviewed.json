@@ -292,7 +292,7 @@
     "migrations/2026-12-28-commercial-lifecycle-review.sql": "d2e81591ad55cd7d0c5c752020e4907b5f3702f96ba057cf96503736c730e9ca",
     "migrations/2026-12-28-btrc-upstream-vat.sql": "b085a6e555f8a5104d461b9cbbdacc4f2c77a437db07ee5ed3a2e3f85cb6aa1f",
     "migrations/2026-12-29-vat-preset-review.sql": "ea07a4160b6d61bf2a7fbed93f054f5bbe11ba272cd427dcba30e39bc38e30d7",
-    "migrations/2026-12-31-branch-pop-suite.sql": "34c8f377d57a5e18abf817b773c16b02760f576fbb3573e379c8b8d146e8c7cc"
+    "migrations/2026-12-31-branch-pop-suite.sql": "549ce9db236c22125c92445f4f3207961b3f88474c0a99b4f3e98075cfe48407"
   },
   "edges": [
     "app/lib/auto-suspend.ts -> app/lib/sms.ts",

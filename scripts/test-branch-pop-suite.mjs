@@ -15,6 +15,7 @@ const bundle=(await build({stdin:{resolveDir:process.cwd(),contents:`
  export * as renewals from "./app/routes/pop.renewals";
  export * as sms from "./app/routes/pop.sms";
  export * as lock from "./app/lib/price-lock.server";
+ export {requestConnection} from "./app/lib/customer-connection.server";
  export * as menu from "./app/lib/sidebar-menu";
  export {defaultMenu} from "./app/lib/ui-catalog";
 `},bundle:true,write:false,platform:"node",format:"cjs",jsx:"automatic",loader:{".css":"empty"},external:["react","react/*","react-router"],
@@ -31,7 +32,7 @@ const app=loaded.exports;
 const sql=new DatabaseSync(":memory:");
 sql.exec(fs.readFileSync("schema.sql","utf8"));
 // Columns that older installations added outside the migration files.
-for(const column of ["expire_date TEXT","client_code TEXT","username TEXT","billing_status TEXT","mikrotik_router_id INTEGER","client_type TEXT","billing_start_month TEXT"])try{sql.exec("ALTER TABLE customers ADD COLUMN "+column);}catch{/* already in schema */}
+for(const column of ["expire_date TEXT","client_code TEXT","username TEXT","billing_status TEXT","mikrotik_router_id INTEGER","client_type TEXT","billing_start_month TEXT","protocol_type TEXT"])try{sql.exec("ALTER TABLE customers ADD COLUMN "+column);}catch{/* already in schema */}
 const files=fs.readdirSync("migrations").filter(f=>f.endsWith(".sql")).sort();
 for(const file of files)try{sql.exec(fs.readFileSync("migrations/"+file,"utf8"));}catch(error){if(/branch-pop-suite|reseller-wallets|package-network-tariffs/.test(file))throw error;}
 sql.exec(fs.readFileSync("migrations/2026-12-31-branch-pop-suite.sql","utf8")); // safe to run again
@@ -176,6 +177,39 @@ assert.equal(balance(1),3000,"40 SMS at 0.50 taka cost 20 taka");
 await refused(post("sms",owner,{intent:"usage",pop_id:1,units:41,reference:"S2",note:"Used"}),/too low/);
 await assert.rejects(post("sms",alpha,{intent:"grant",pop_id:1,units:5,reference:"S3"}),status(403));
 assert.deepEqual((await load("sms",north)).entries.map(e=>e.pop_name),["Alpha"]);
+
+// 4b. One switch for every client of a POP. It restores only what it turned off.
+{
+ const pop=80;
+ sql.exec(`INSERT INTO pops(id,branch_id,pop_code,name,pop_mode,status) VALUES(80,10,'SW','Switch POP','mac_reseller','active');
+  INSERT INTO erp_mikrotik_routers(id,name,host,username,password_ciphertext,is_active,branch_id,pop_id) VALUES(80,'R80','h80','u','x',1,10,80);`);
+ for(const [id,state,billing] of [[801,"active","active"],[802,"active","active"],[803,"active","active"],[804,"left","left"],[805,"active","active"]])
+  sql.prepare("INSERT INTO customers(id,name,phone,package_id,status,billing_status,monthly_bill,client_code,mikrotik_router_id,username,protocol_type) VALUES(?,?,?,1,?,?,500,?,80,?,'pppoe')").run(id,"Line "+id,"0"+id,state,billing,"C"+id,"line"+id);
+ const change=(id,to,version,actor=1)=>app.requestConnection(DB,id,to,actor,version);
+ const flip=async(actor,state)=>{const answer=await post("branches",actor,{intent:"pop-clients",pop_id:pop,state});return {status:answer.status,...await answer.json()};};
+ const ids=answer=>answer.clients.map(c=>c.id),counts=async()=>(await load("branches",owner)).switches.find(x=>x.id===pop);
+ assert.equal((await change(803,"off",0,null)).status,200,"Billing had already turned this client off");
+ assert.deepEqual({...await counts()},{id:pop,running:3,stopped:0});
+ for(const actor of [north,alpha,{...north,permissions:["*"]},{...admin,permissions:["branches.manage","customers.update"]}])assert.equal((await flip(actor,"off")).status,403);
+ assert.equal((await load("branches",north)).switches,null,"Only Head Office sees the switch");
+ assert.equal((await flip(owner,"maybe")).status,400);
+ const off=await flip(owner,"off");
+ assert.deepEqual(ids(off),[801,802,805],"Left and already stopped clients are not touched");
+ assert.equal(count("customer_connection_control"),1,"The action itself changes no line");
+ for(const c of off.clients)assert.equal((await change(c.id,"off",c.version)).status,200);
+ assert.deepEqual({...await counts()},{id:pop,running:0,stopped:3});
+ // Staff turned one client on and off again by hand, so the switch leaves that client off.
+ await change(802,"on",1);await change(802,"off",2);
+ // The router refused one request. It can be tried again and is still restored.
+ sql.exec("UPDATE customer_connection_control SET sync_state='failed',requested_pppoe_username=NULL WHERE customer_id=805");
+ const again=await flip(owner,"off");assert.deepEqual(ids(again),[805]);
+ assert.equal((await change(805,"off",again.clients[0].version)).status,200);
+ const on=await flip(owner,"on");assert.deepEqual(ids(on),[801,805]);
+ for(const c of on.clients)assert.equal((await change(c.id,"on",c.version)).status,200);
+ assert.deepEqual({...await counts()},{id:pop,running:2,stopped:0});
+ assert.deepEqual(sql.prepare("SELECT action FROM erp_audit_logs WHERE action LIKE 'pop.clients.%' ORDER BY id").all().map(x=>x.action),["pop.clients.off","pop.clients.off","pop.clients.on"]);
+ sql.exec("UPDATE customers SET archived_at='2026-01-01' WHERE id BETWEEN 801 AND 805");
+}
 
 // 5. Customers stay inside each staff member's Branch/POP.
 const ids=async(actor,search="")=>(await load("customers",actor,search)).rows.map(r=>r.id).sort();

@@ -4,11 +4,14 @@ import {CUSTOMER_DIRECTORY_ROUTER_MATCH_SQL} from "../lib/db";
 import { BranchWorkspace } from "../components/BranchWorkspace";
 import {readPopMode} from "../lib/pop-mode";
 import {newPopWrites,popListDetails,popProfiles,popSetupChoices,profileWrites} from "../lib/pop-setup.server";
+import {popClientSwitches,startPopSwitch} from "../lib/pop-client-switch.server";
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 import { useLoaderData } from "react-router";
 import { getStaffSession, hasPermission, isSameOrigin, type AuthEnv } from "../lib/auth.server";
 
 function denied(){return new Response("Branch management permission required",{status:403});}
+// The same two permissions as the ON/OFF switch of one client.
+const maySwitchClients=(actor:Parameters<typeof hasPermission>[0])=>hasPermission(actor,"customers.update")&&hasPermission(actor,"network.mikrotik.manage");
 async function requireManager(env:AuthEnv,request:Request){
  const session=await getStaffSession(env,request);
  if(!session||(!hasPermission(session,"branches.manage")&&session.role!=="admin"&&session.role!=="super_admin")) throw denied();
@@ -77,14 +80,14 @@ export async function loader({context,request}:LoaderFunctionArgs){
    popCounts=stats.results as PopCounts[];
   }catch{ /* optional aggregate unavailable; do not substitute zero */ }
  }
- const [links,profiles,setup,list]=await Promise.all([parentLinks(db),popProfiles(db),headOffice&&manages?popSetupChoices(db,actor):null,
-  popListDetails(db,actor,{headOffice,clients:canSeePopClients,network:canSeeNetwork})]);
+ const [links,profiles,setup,list,switches]=await Promise.all([parentLinks(db),popProfiles(db),headOffice&&manages?popSetupChoices(db,actor):null,
+  popListDetails(db,actor,{headOffice,clients:canSeePopClients,network:canSeeNetwork}),headOffice&&manages&&maySwitchClients(actor)?popClientSwitches(db):null]);
  const details=new Map(profiles?.map(({pop_id,...profile})=>[pop_id,profile])),above=new Map(links?.map(link=>[link.pop_id,link.parent_pop_id])),names=new Map(pops.results.map(row=>[row.id,row.name]));
  const popRows=await Promise.all(pops.results.map(async row=>({
   ...row,...details.get(Number(row.id)),parent_pop_id:above.get(Number(row.id))??null,parent_name:names.get(above.get(Number(row.id)))??null,
   ...(headOffice?{edit_revision:await popEditRevision(row)}:{})
  })));
- return {policies,branches:branches.results,pops:popRows,staff:staff.results,scopes:scopes.results,headOffice,writableBranches,locations,popCounts,canSeePopClients,canSeeNetwork,canSeeFunding,parentsReady:links!==null,profilesReady:profiles!==null,setup,list};
+ return {policies,branches:branches.results,pops:popRows,staff:staff.results,scopes:scopes.results,headOffice,writableBranches,locations,popCounts,canSeePopClients,canSeeNetwork,canSeeFunding,parentsReady:links!==null,profilesReady:profiles!==null,setup,list,switches};
 
 }
 // Every new POP starts prepaid with no credit. Billing-only installations have no wallet tables.
@@ -206,6 +209,12 @@ export async function action({context,request}:ActionFunctionArgs){
     env.DB.prepare("INSERT INTO erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,after_json) SELECT ?,'pop.status','branches','pop',?,? WHERE changes()=1").bind(actor.staffId,String(id),JSON.stringify({status}))]);
    if(!changed.meta.changes)return Response.json({error:"POP not found."},{status:404});
    return Response.redirect(new URL("/branches?tab=pops",request.url),303);
+  }else if(intent==="pop-clients"){
+   const id=n("pop_id"),state=s("state",3);
+   if(!headOffice||!maySwitchClients(actor))return Response.json({error:"Permission required"},{status:403});
+   if(!["on","off"].includes(state)||!await env.DB.prepare("SELECT 1 FROM pops WHERE id=?").bind(id).first())return Response.json({error:"Select a POP."},{status:400});
+   if(!await popClientSwitches(env.DB))return Response.json({error:"Setup is pending. Apply the Branch & POPs database update first."},{status:503});
+   return Response.json({turnOn:state==="on",clients:await startPopSwitch(env.DB,actor.staffId,id,state==="on")});
   }else if(intent==="pop-parent"){
    const id=n("pop_id");
    if(!headOffice||!id||!f.has("parent")||(parentText&&!parentPop))return Response.json({error:"Select a valid parent POP."},{status:400});

@@ -79,5 +79,5 @@ export function SuiteDialog({title,onClose,children}:{title:string;onClose:()=>v
  const ref=useRef<HTMLDialogElement>(null),{copy}=useCopy();
  useEffect(()=>{const d=ref.current;d?.showModal();return()=>d?.close();},[]);
  return <dialog ref={ref} className="bs-dialog" aria-label={title} onCancel={e=>{e.preventDefault();onClose();}}>
-  <header><h2>{title}</h2><button type="button" className="bs-plain" onClick={onClose}>{copy("Close","বন্ধ")}</button></header>{children}</dialog>;
+  <header><h2>{title}</h2><button type="button" className="bs-plain" onClick={onClose}>{copy("Close","ফিরে যান")}</button></header>{children}</dialog>;
 }

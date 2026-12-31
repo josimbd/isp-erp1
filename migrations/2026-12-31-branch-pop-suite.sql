@@ -121,3 +121,13 @@ CREATE TABLE IF NOT EXISTS pop_profiles (
  updated_by INTEGER REFERENCES staff(id),
  updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+-- Clients that the POP client switch turned off. "On" restores only these.
+-- version is the ON/OFF request that turned the client off; a newer request replaces it.
+CREATE TABLE IF NOT EXISTS pop_client_switches (
+ customer_id INTEGER PRIMARY KEY REFERENCES customers(id),
+ pop_id INTEGER NOT NULL REFERENCES pops(id),
+ version INTEGER NOT NULL CHECK(version>0),
+ actor_id INTEGER NOT NULL REFERENCES staff(id),
+ created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS pop_client_switches_pop ON pop_client_switches(pop_id);
