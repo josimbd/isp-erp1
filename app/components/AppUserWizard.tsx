@@ -49,7 +49,7 @@ export function AppUserWizard({users,roles,selfId,start,onClose,onDone}:{users:A
  // The button sits inside the employee's profile form in HRM. React passes this
  // submit up to that form too, which would save the profile and close the wizard.
  function next(e:React.FormEvent){e.preventDefault();e.stopPropagation();if(step<3)setStep(step+1);else void save();}
- return <div className="branch-suite ra-scope"><SuiteDialog title={start?copy("App login and role","অ্যাপ লগইন ও রোল")+" · "+start.name:copy("New app user","নতুন অ্যাপ ইউজার")} onClose={()=>{if(!busy){if(done.current.size)onDone();onClose();}}}>
+ return <div className="branch-suite ra-scope"><SuiteDialog title={start?copy("App login and role","অ্যাপ লগইন ও রোল")+" · "+start.name:copy("New staff access","নতুন স্টাফ অ্যাক্সেস")} onClose={()=>{if(!busy){if(done.current.size)onDone();onClose();}}}>
   <ol className="ra-steps">{steps.map((name,i)=><li key={name} aria-current={step===i+1?"step":undefined} data-done={finished||step>i+1}>{number(i+1)}. {name}</li>)}</ol>
   {error&&<p className="bs-note" role="alert">{error}{done.current.size>0&&" "+copy("Finished parts are kept. Press Save again to continue.","যেটুকু হয়েছে তা রাখা আছে। বাকিটুকুর জন্য আবার সেভ চাপুন।")}</p>}
   {password&&<OneTimePassword value={password}/>}

@@ -16,7 +16,9 @@ function load(file,imports={}){
 const levels=load("app/lib/access-levels.ts",{"../config/access-resources.json":JSON.parse(readFileSync("app/config/access-resources.json","utf8"))});
 const cut=load("app/lib/staff-revocation.server.ts");
 const access={has:()=>true,capabilityAllowed:()=>true,pathAllowed:()=>true,permissionAllowed:()=>true,level:()=>3};
+const roleDefaults=load("app/lib/default-role-access.ts",{"./access-levels":levels,"../config/default-role-access.json":JSON.parse(readFileSync("app/config/default-role-access.json","utf8"))});
 const cascade=load("app/lib/cascade.server.ts",{
+ "./default-role-access":roleDefaults,
  "./staff-revocation.server":cut,"./access-levels":levels,
  "../config/access-actions.json":JSON.parse(readFileSync("app/config/access-actions.json","utf8")),
  "../config/access-capabilities.json":{},"./installation-identity.server":{installationTenant:async()=>"owner_standalone"},
@@ -38,6 +40,7 @@ const portal=load("app/routes/api.portal.login.tsx",{
  "../lib/login-landing":load("app/lib/login-landing.ts"),"../lib/cascade.server":cascade
 });
 const imports={"../lib/auth.server":auth,"../lib/staff-revocation.server":cut,
+ "../lib/customer-onboarding-otp.server":{normalizeBangladeshMobile:v=>v==="1234567"?"8800000000000":""},
  "../lib/module-access.server":{moduleAccess:async()=>access},
  "../lib/master-settings-access.server":{tenantSettingsAdmin:async(_,s)=>s.role==="admin"},
  "../lib/cascade.server":cascade,"../lib/access-levels":levels,
@@ -132,6 +135,37 @@ for(const mode of ["authoritative","kv"]){
  const cookie=async()=>{const r=await signIn();assert.equal(r.status,200);return r.headers.get("Set-Cookie").split(";")[0].split("=")[1];};
  const verify=(token,mobile=false)=>auth.getStaffSession(env,request(token,null,mobile),false,{throwOnError:true});
  const toggle=enabled=>post(controls,{staff_id:2,operation:"set_login_enabled",enabled});
+ // Super Admin may switch an Admin's login only; an Admin may not, and nothing else opens up.
+ const adminLogin=(id,token,operation="set_login_enabled",extra={})=>post(controls,{staff_id:id,operation,enabled:false,current_password:password,...extra},token);
+ db.prepare("INSERT INTO staff_auth VALUES(1,?,?,?)").run(passwordHash,passwordSalt,iterations);
+ db.exec("ALTER TABLE staff ADD COLUMN phone; ALTER TABLE customers ADD COLUMN portal_username; CREATE TABLE staff_password_resets(staff_id,used_at)");
+ const roleOf=id=>db.prepare("SELECT role FROM staff WHERE id=?").get(id).role;
+ const before=[roleOf(1),roleOf(3)];
+ db.exec("UPDATE staff SET role='admin' WHERE id IN (1,3)");
+ const plainAdmin=await auth.createAdminSession(env,1);
+ assert.equal((await adminLogin(3,plainAdmin)).status,403);
+ db.exec("UPDATE staff SET role='super_admin' WHERE id=1");
+ const superAdmin=await auth.createAdminSession(env,1),target=await auth.createAdminSession(env,3);
+ assert.equal((await adminLogin(3,superAdmin,"set_login_enabled",{current_password:"wrong password"})).status,403);
+ assert.equal((await adminLogin(3,superAdmin,"set_email",{current_password:"",value:"x@example.invalid"})).status,403);
+ const peerEmail=db.prepare("SELECT email FROM staff WHERE id=3").get().email;
+ assert.equal((await adminLogin(3,superAdmin,"set_email",{value:"not-an-email"})).status,400);
+ assert.equal((await adminLogin(3,superAdmin,"set_email",{value:"staff@example.invalid"})).status,409);
+ assert.equal((await adminLogin(3,superAdmin,"set_email",{value:"moved@example.invalid"})).status,200);
+ assert.equal((await adminLogin(3,superAdmin,"set_mobile",{value:"1234567"})).status,200);
+ assert.equal(db.prepare("SELECT email FROM staff WHERE id=3").get().email,"moved@example.invalid");
+ assert.ok(db.prepare("SELECT phone FROM staff WHERE id=3").get().phone==="8800000000000");
+ assert.equal((await adminLogin(3,superAdmin,"set_login_id",{login_id:"second.admin"})).status,200);
+ assert.equal((await adminLogin(3,superAdmin,"reset_password")).status,200);
+ db.prepare("UPDATE staff SET email=?,phone=NULL WHERE id=3").run(peerEmail);
+ db.exec("DELETE FROM staff_auth WHERE staff_id=3");
+ assert.equal((await adminLogin(1,superAdmin)).status,403);
+ assert.equal((await adminLogin(3,superAdmin)).status,200);
+ assert.equal(await verify(target),null);
+ assert.equal(db.prepare("SELECT login_enabled FROM hrm_staff_account_controls WHERE staff_id=3").get().login_enabled,0);
+ db.exec("DELETE FROM hrm_staff_account_controls WHERE staff_id=3; DELETE FROM staff_auth WHERE staff_id=1");
+ db.prepare("UPDATE staff SET role=? WHERE id=1").run(before[0]);
+ db.prepare("UPDATE staff SET role=? WHERE id=3").run(before[1]);
  const deny=key=>post(overrides,{staff_id:2,permission_key:key,mode:"deny"});
  const web=await cookie(),mobile=(await (await signIn(true)).json()).mobileToken;
  assert.ok(await verify(mobile,true));

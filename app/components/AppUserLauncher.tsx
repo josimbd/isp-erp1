@@ -26,7 +26,7 @@ export default function AppUserLauncher({staffId,onSaved}:{staffId?:number;onSav
   finally{setBusy(false);}
  }
  return <>
-  <button ref={button} type="button" disabled={busy} onClick={()=>void open()} style={{padding:"8px 14px",borderRadius:8,border:"none",background:"var(--color-primary)",color:"#fff",fontWeight:600,cursor:"pointer"}}>{busy?t("Loading…"):t(staffId?"App Login & Role":"New App User")}</button>
+  <button ref={button} type="button" disabled={busy} onClick={()=>void open()} style={{padding:"8px 14px",borderRadius:8,border:"none",background:"var(--color-primary)",color:"#fff",fontWeight:600,cursor:"pointer"}}>{busy?t("Loading…"):t(staffId?"App Login & Role":"New Staff Access")}</button>
   {error&&<span role="alert" style={{alignSelf:"center",fontSize:12,color:"#a33b35"}}>{t(error)}</span>}
   {/* A form may not sit inside another form, so leave the surrounding one. */}
   {data&&createPortal(<Suspense fallback={null}><AppUserWizard users={data.users} roles={data.roles} selfId={data.selfId} start={staffId?data.users.find(u=>u.id===staffId):undefined} onClose={()=>setData(null)} onDone={()=>onSaved?.()}/></Suspense>,button.current?.closest("form")?.parentElement??document.body)}

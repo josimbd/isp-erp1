@@ -27,7 +27,7 @@ export function RoleAccessEditor({roles,pages,actions,granted,limits,labels,role
   const total=own.length+parts.length,given=own.filter(a=>view.allowed(a.permission_key)).length+parts.filter(c=>view.level(c.key)>0).length,shown=!!query||open[p.key];
   return <div key={p.key} className="ra-node" data-access-page={p.key}>
    <div className="ra-row" data-root={depth===0} style={{paddingInlineStart:12+Math.min(depth,3)*22}}>
-    <label className="bs-check ra-name"><input type="checkbox" checked={level>0} disabled={busy||!role} onChange={e=>stage(family(p.key),e.target.checked?3:0)}/><span>{p.label}<small>{p.path}</small></span></label>
+    <label className="bs-check ra-name"><input type="checkbox" checked={level>0} disabled={busy||!role} onChange={e=>stage(family(p.key),e.target.checked?3:0)}/><span>{p.label}</span></label>
     <div className="ra-levels" role="radiogroup" aria-label={p.label}>{[3,2,1].filter(n=>n<=p.max).map(n=><label key={n}><input type="radio" name={"level-"+p.key} checked={level===n} disabled={busy||!role} onChange={()=>stage(subs.length?family(p.key):[p.key],n)}/>{names[n]}</label>)}</div>
     <div className="ra-more">
      {total>0&&<button type="button" className="bs-plain" disabled={!role} onClick={()=>setPopup({key:p.key,title:p.label})}>{copy("Options","অপশন")} {number(given)}/{number(total)}</button>}

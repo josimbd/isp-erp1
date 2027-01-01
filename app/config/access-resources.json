@@ -450,7 +450,7 @@
     "parent": "page.modules-settings"
   },
   "page.staff-permissions": {
-    "label": "App Users & Access",
+    "label": "Staff Access",
     "path": "/staff-permissions",
     "parent": "page.modules-settings"
   },
@@ -580,312 +580,312 @@
     "parent": ""
   },
   "page.search": {
-    "label": "search",
+    "label": "Global Search",
     "path": "/search",
     "parent": ""
   },
   "page.settings-quick-setup": {
-    "label": "settings/quick setup",
+    "label": "Quick Setup",
     "path": "/settings/quick-setup",
     "parent": ""
   },
   "page.settings-network-connectors": {
-    "label": "settings/network connectors",
+    "label": "Network Connectors",
     "path": "/settings/network-connectors",
     "parent": ""
   },
   "page.cache": {
-    "label": "cache",
+    "label": "Cache Workspace",
     "path": "/cache",
     "parent": ""
   },
   "page.settings-disaster-recovery": {
-    "label": "settings/disaster recovery",
+    "label": "Disaster Recovery",
     "path": "/settings/disaster-recovery",
     "parent": ""
   },
   "page.finance-journal": {
-    "label": "finance/journal",
+    "label": "Accounting Journal",
     "path": "/finance/journal",
     "parent": ""
   },
   "page.settings-attendance-shifts": {
-    "label": "settings/attendance shifts",
+    "label": "Attendance Shifts",
     "path": "/settings/attendance-shifts",
     "parent": ""
   },
   "page.field-tasks": {
-    "label": "field/tasks",
+    "label": "Field Tasks",
     "path": "/field/tasks",
     "parent": ""
   },
   "page.inventory-customers": {
-    "label": "inventory/customers",
+    "label": "Inventory Customers",
     "path": "/inventory/customers",
     "parent": ""
   },
   "page.settings-enterprise-control": {
-    "label": "settings/enterprise control",
+    "label": "Enterprise Control",
     "path": "/settings/enterprise-control",
     "parent": ""
   },
   "page.settings-mobile-presentation": {
-    "label": "settings/mobile presentation",
+    "label": "Mobile App Appearance",
     "path": "/settings/mobile-presentation",
     "parent": ""
   },
   "page.my-profile": {
-    "label": "my profile",
+    "label": "My Profile",
     "path": "/my-profile",
     "parent": ""
   },
   "page.billing": {
-    "label": "billing",
+    "label": "Billing Home",
     "path": "/billing",
     "parent": ""
   },
   "page.billing-run": {
-    "label": "billing/run",
+    "label": "Bill Generation Run",
     "path": "/billing/run",
     "parent": ""
   },
   "page.billing-daily-operations": {
-    "label": "billing/daily operations",
+    "label": "Daily Billing Operations",
     "path": "/billing/daily-operations",
     "parent": ""
   },
   "page.settings-nocode-studio": {
-    "label": "settings/nocode studio",
+    "label": "No-Code Studio",
     "path": "/settings/nocode-studio",
     "parent": ""
   },
   "page.system-hub": {
-    "label": "system hub",
+    "label": "System Hub",
     "path": "/system-hub",
     "parent": ""
   },
   "page.joslink-license-activate": {
-    "label": "joslink license/activate",
+    "label": "JosLink License Activation",
     "path": "/joslink-license/activate",
     "parent": ""
   },
   "page.billing-payment-receipt": {
-    "label": "billing/payment receipt",
+    "label": "Payment Receipt",
     "path": "/billing/payment-receipt",
     "parent": ""
   },
   "page.billing-invoices-print": {
-    "label": "billing/invoices/print",
+    "label": "Invoice Printing",
     "path": "/billing/invoices/print",
     "parent": ""
   },
   "page.billing-payment-matching": {
-    "label": "billing/payment matching",
+    "label": "Payment Matching",
     "path": "/billing/payment-matching",
     "parent": ""
   },
   "page.bkash-v2": {
-    "label": "bkash v2",
+    "label": "bKash Tokenized Payment",
     "path": "/bkash-v2",
     "parent": ""
   },
   "page.bkash-paybill-v14": {
-    "label": "bkash paybill v14",
+    "label": "bKash PayBill",
     "path": "/bkash-paybill-v14",
     "parent": ""
   },
   "page.pay-expired": {
-    "label": "pay/expired",
+    "label": "Expired Client Payment Page",
     "path": "/pay/expired",
     "parent": ""
   },
   "page.payments-approvals": {
-    "label": "payments/approvals",
+    "label": "Payment Approvals",
     "path": "/payments/approvals",
     "parent": ""
   },
   "page.settings-payments": {
-    "label": "settings/payments",
+    "label": "Payment Gateway Settings",
     "path": "/settings/payments",
     "parent": ""
   },
   "page.settings-payments-bkash-paybill-v14": {
-    "label": "settings/payments/bkash paybill v14",
+    "label": "bKash PayBill Settings",
     "path": "/settings/payments/bkash-paybill-v14",
     "parent": ""
   },
   "page.settings-payments-bkash-v2": {
-    "label": "settings/payments/bkash v2",
+    "label": "bKash Tokenized Settings",
     "path": "/settings/payments/bkash-v2",
     "parent": ""
   },
   "page.payments-transfers": {
-    "label": "payments/transfers",
+    "label": "Payment Transfers",
     "path": "/payments/transfers",
     "parent": ""
   },
   "page.finance-controls": {
-    "label": "finance controls",
+    "label": "Finance Controls",
     "path": "/finance-controls",
     "parent": ""
   },
   "page.demo-finance": {
-    "label": "demo finance",
+    "label": "Demo Finance",
     "path": "/demo-finance",
     "parent": ""
   },
   "page.support-noc": {
-    "label": "support/noc",
+    "label": "NOC Support Desk",
     "path": "/support/noc",
     "parent": ""
   },
   "page.backup-settings": {
-    "label": "backup settings",
+    "label": "Backup Settings",
     "path": "/backup-settings",
     "parent": ""
   },
   "page.storage-governance": {
-    "label": "storage governance",
+    "label": "Storage Management",
     "path": "/storage-governance",
     "parent": ""
   },
   "page.inventory-items": {
-    "label": "inventory/items",
+    "label": "Inventory Items",
     "path": "/inventory/items",
     "parent": ""
   },
   "page.customers-bulk-import": {
-    "label": "customers/bulk import",
+    "label": "Client Bulk Import",
     "path": "/customers/bulk-import",
     "parent": ""
   },
   "page.settings-customer-service-terms": {
-    "label": "settings/customer service terms",
+    "label": "Client Service Terms",
     "path": "/settings/customer-service-terms",
     "parent": ""
   },
   "page.customers-turbo-boost": {
-    "label": "customers/turbo boost",
+    "label": "Turbo Boost",
     "path": "/customers/turbo-boost",
     "parent": ""
   },
   "page.customer-retention": {
-    "label": "customer retention",
+    "label": "Client Retention",
     "path": "/customer-retention",
     "parent": ""
   },
   "page.settings-optical-distribution": {
-    "label": "settings/optical distribution",
+    "label": "Optical Distribution Settings",
     "path": "/settings/optical-distribution",
     "parent": ""
   },
   "page.modules-network": {
-    "label": "modules/network",
+    "label": "Network Modules",
     "path": "/modules/network",
     "parent": ""
   },
   "page.network-accounting": {
-    "label": "network/accounting",
+    "label": "Network Traffic Accounting",
     "path": "/network/accounting",
     "parent": ""
   },
   "page.btrc-settings": {
-    "label": "btrc/settings",
+    "label": "BTRC Settings",
     "path": "/btrc/settings",
     "parent": ""
   },
   "page.btrc-log-control": {
-    "label": "btrc/log control",
+    "label": "BTRC Log Control",
     "path": "/btrc/log-control",
     "parent": ""
   },
   "page.network-packet-loss-targets": {
-    "label": "network/packet loss/targets",
+    "label": "Packet Loss Targets",
     "path": "/network/packet-loss/targets",
     "parent": ""
   },
   "page.reports-btrc-dis": {
-    "label": "reports/btrc dis",
+    "label": "BTRC DIS Report",
     "path": "/reports/btrc-dis",
     "parent": ""
   },
   "page.reports-btrc-export": {
-    "label": "reports/btrc export",
+    "label": "BTRC Export",
     "path": "/reports/btrc-export",
     "parent": ""
   },
   "page.reports-btrc-ip-log": {
-    "label": "reports/btrc ip log",
+    "label": "BTRC IP Log",
     "path": "/reports/btrc-ip-log",
     "parent": ""
   },
   "page.reports-btrc-ip-log.csv": {
-    "label": "reports/btrc ip log.csv",
+    "label": "BTRC IP Log (CSV)",
     "path": "/reports/btrc-ip-log.csv",
     "parent": ""
   },
   "page.reports-btrc-ip-log.xlsx": {
-    "label": "reports/btrc ip log.xlsx",
+    "label": "BTRC IP Log (Excel)",
     "path": "/reports/btrc-ip-log.xlsx",
     "parent": ""
   },
   "page.reports-btrc-ip-log.print": {
-    "label": "reports/btrc ip log.print",
+    "label": "BTRC IP Log (Print)",
     "path": "/reports/btrc-ip-log.print",
     "parent": ""
   },
   "page.reports-btrc-traffic-graph": {
-    "label": "reports/btrc traffic graph",
+    "label": "BTRC Traffic Graph",
     "path": "/reports/btrc-traffic-graph",
     "parent": ""
   },
   "page.reports-btrc-client-detail": {
-    "label": "reports/btrc client detail",
+    "label": "BTRC Client Details",
     "path": "/reports/btrc-client-detail",
     "parent": ""
   },
   "page.reports-btrc-client-detail.csv": {
-    "label": "reports/btrc client detail.csv",
+    "label": "BTRC Client Details (CSV)",
     "path": "/reports/btrc-client-detail.csv",
     "parent": ""
   },
   "page.reports-btrc-upstream": {
-    "label": "reports/btrc upstream",
+    "label": "BTRC Upstream Report",
     "path": "/reports/btrc-upstream",
     "parent": ""
   },
   "page.jos-ai": {
-    "label": "jos ai",
+    "label": "JOS AI Assistant",
     "path": "/jos-ai",
     "parent": ""
   },
   "page.jos-ai-logs": {
-    "label": "jos ai logs",
+    "label": "JOS AI Logs",
     "path": "/jos-ai-logs",
     "parent": ""
   },
   "page.modules-hrm-attendance-history": {
-    "label": "modules/hrm attendance history",
+    "label": "Attendance History",
     "path": "/modules/hrm-attendance-history",
     "parent": ""
   },
   "page.billing-lookup": {
-    "label": "billing/lookup",
+    "label": "Bill Lookup",
     "path": "/billing/lookup",
     "parent": ""
   },
   "page.settings-expired-access": {
-    "label": "settings/expired access",
+    "label": "Expired Client Access",
     "path": "/settings/expired-access",
     "parent": ""
   },
   "page.internet-expired": {
-    "label": "internet expired",
+    "label": "Internet Expired Page",
     "path": "/internet-expired",
     "parent": ""
   },
   "page.settings-sms-management": {
-    "label": "settings/sms management",
+    "label": "SMS Management",
     "path": "/settings/sms-management",
     "parent": ""
   },

@@ -457,6 +457,19 @@ function PasskeyEnrollment(){
   return <section><p>Register a passkey on this verified HTTPS origin. Your password and biometric/security-key verification will both be required at the next login. Store the eight recovery codes privately. Setup is unavailable until the tenant security configuration and D1 migration are ready.</p><form onSubmit={setup} className="profile-form"><label>Current password<input name="current_password" type="password" autoComplete="current-password" required maxLength={256}/></label><button type="submit" disabled={busy}>{busy?"Verifying…":"Register passkey"}</button></form>{error&&<p role="alert">{error}</p>}</section>;
 }
 
+function LoginIdChange({current}:{current:string}){
+  const [busy,setBusy]=useState(false),[error,setError]=useState(""),[done,setDone]=useState(false);
+  async function save(event:FormEvent<HTMLFormElement>){
+    event.preventDefault();if(busy)return;
+    const body=new FormData(event.currentTarget);body.set("intent","login_id");
+    setBusy(true);setError("");
+    try{await requestProfile("",body);setDone(true);}
+    catch(e){setError(e instanceof Error?e.message:"Could not change the Login ID.");}finally{setBusy(false);}
+  }
+  if(done)return <section><p role="status">Login ID changed. <a href="/login">Sign in again</a></p></section>;
+  return <section><h3>Change Login ID</h3><form onSubmit={save} className="profile-form"><label>New Login ID<input name="login_id" defaultValue={current} required minLength={4} maxLength={32} autoComplete="username"/></label><label>Current password<input name="current_password" type="password" autoComplete="current-password" required maxLength={256}/></label><button type="submit" disabled={busy}>{busy?"Saving…":"Save Login ID"}</button></form>{error&&<p role="alert">{error}</p>}</section>;
+}
+
 export default function MyProfile() {
   const { t } = useUiLanguage(),
     [tab, setTab] = useState<Tab>(tabs[0]),
@@ -531,12 +544,17 @@ export default function MyProfile() {
               {tab === tabs[6] ? <div key={tab}><Authenticator/><PasskeyEnrollment/></div> : tab === tabs[4] || tab === tabs[5] ? (
                 <History key={tab} login={tab === tabs[5]} />
               ) : (
-                <ProfileForm
-                  key={tab}
-                  tab={tab}
-                  profile={profile}
-                  refresh={refresh}
-                />
+                <>
+                  <ProfileForm
+                    key={tab}
+                    tab={tab}
+                    profile={profile}
+                    refresh={refresh}
+                  />
+                  {tab === "Change Password" && ["admin", "super_admin"].includes(profile.role) && (
+                    <LoginIdChange current={profile.login_id || ""} />
+                  )}
+                </>
               )}
             </div>
           </section>

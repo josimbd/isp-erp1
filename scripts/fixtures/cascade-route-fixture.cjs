@@ -38,7 +38,7 @@ async function fixtureCascade(_env, actor, scopes = [], capabilities = [], level
     all:async()=>{
       assert.deepEqual(args,[actor.staffId]);
       if(sql==="SELECT branch_id,pop_id FROM enterprise_staff_scopes WHERE staff_id=? ORDER BY branch_id,pop_id")return {results:scopes};
-      if(sql.startsWith("SELECT r.id FROM staff_role_assignments a JOIN roles r "))return {results:[]};
+      if(/^SELECT r\.(id|\*) FROM staff_role_assignments a JOIN roles r /.test(sql))return {results:[]};
       throw Error("Unexpected fixture access-policy query: "+sql);
     }
   });

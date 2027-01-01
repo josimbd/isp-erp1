@@ -187,7 +187,7 @@ export const navGroups: { title: string; items: NavItem[] }[] = [
       ]},
       {to:"/modules/vas",catalogIndex:8,label:"VAS"},
       {to:"/portal-notices",catalogIndex:10,label:"Customer Portal Notices"},
-      {to:"/staff-permissions",catalogIndex:11,label:"App Users & Access"},
+      {to:"/staff-permissions",catalogIndex:11,label:"Staff Access"},
       {to:"/security-activity",catalogIndex:12,label:"Security Activity"},
       {to:"/settings/security-audit-monitor",label:"Platform Security Audit Monitor",bn:"প্ল্যাটফর্ম নিরাপত্তা অডিট",menuKey:"settings.security_audit"},
       {to:"/security-geofence",catalogIndex:13,label:"Employee Geo Security"},

@@ -48,5 +48,15 @@ assert.ok((await read("?history=activity")).rows.some(x=>x.event==="profile.pass
 const palette={revision:"",light:{menu:{background:"#112233"}},dark:{fields:{text:"#eeeeee"}}};
 assert.equal((await post(colors,palette,true)).status,403);session.permissions=["settings.appearance.manage"];
 assert.ok((await post(colors,palette,true)).appearance);assert.equal((await post(colors,palette,true)).status,409);assert.equal((await post(colors,{...palette,dark:{fields:{text:"red"}}},true)).status,400);
+// Own Login ID: administrators only, with the current password.
+db.exec("CREATE TABLE customers(id INTEGER PRIMARY KEY,portal_username TEXT); INSERT INTO customers VALUES(1,'taken.client')");
+const rename={intent:"login_id",login_id:"first.admin",current_password:next};
+assert.equal((await post(profile,rename)).status,403);
+session={staffId:1,role:"super_admin",permissions:["*"]};
+assert.equal((await post(profile,{...rename,current_password:"invalid"})).status,403);
+assert.equal((await post(profile,{...rename,login_id:"taken.client"})).status,409);
+assert.equal((await post(profile,{...rename,login_id:"a b"})).status,400);
+assert.ok((await post(profile,rename)).signIn);
+assert.equal(db.prepare("SELECT login_id FROM hrm_staff_account_controls WHERE staff_id=1").get().login_id,"first.admin");
 session=null;assert.equal((await post(profile,pw)).status,401);
 console.log("PASS: scoped self profile, own history, verified contact update, password rotation and permission-checked shared appearance.");

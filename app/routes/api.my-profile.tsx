@@ -281,10 +281,10 @@ export async function action(args: ActionFunctionArgs) {
     ]);
     return reply({ success: true });
   }
-  if (!["password", "send", "confirm"].includes(intent))
+  if (!["password", "login_id", "send", "confirm"].includes(intent))
     return fail("Unknown profile action.");
   const channel = get("channel");
-  if (intent !== "password" && !["email", "mobile"].includes(channel))
+  if (!["password", "login_id"].includes(intent) && !["email", "mobile"].includes(channel))
     return fail("Choose email or mobile.");
   const auth = await db
     .prepare(
@@ -319,6 +319,27 @@ export async function action(args: ActionFunctionArgs) {
       return fail("Current password is incorrect.", 403);
     }
     await env.CACHE.delete(throttle);
+  }
+  if (intent === "login_id") {
+    if (session.role !== "admin" && session.role !== "super_admin")
+      return fail("Only an administrator can change their own Login ID.", 403);
+    const loginId = get("login_id").trim().toLowerCase();
+    if (!/^[a-z][a-z0-9._-]{3,31}$/.test(loginId) || ["admin","root","system","support","superadmin"].includes(loginId))
+      return fail("Login ID must start with a letter and have 4–32 letters, numbers, dots, underscores or hyphens.");
+    const taken = await db
+      .prepare("SELECT 1 FROM staff WHERE id<>? AND lower(email)=? UNION ALL SELECT 1 FROM hrm_staff_account_controls WHERE staff_id<>? AND lower(login_id)=? UNION ALL SELECT 1 FROM customers WHERE lower(trim(portal_username))=? LIMIT 1")
+      .bind(id, loginId, id, loginId, loginId)
+      .first();
+    if (taken) return fail("This Login ID is already in use.", 409);
+    await db.batch([
+      db
+        .prepare(
+          "INSERT INTO hrm_staff_account_controls(staff_id,login_id,revoked_after_ms,changed_by) VALUES(?,?,?,?) ON CONFLICT(staff_id) DO UPDATE SET login_id=excluded.login_id,revoked_after_ms=max(COALESCE(revoked_after_ms,0),excluded.revoked_after_ms),changed_by=excluded.changed_by,changed_at=datetime('now')",
+        )
+        .bind(id, loginId, Date.now(), id),
+      audit(db, id, "profile.login_id.change"),
+    ]);
+    return reply({ success: true, signIn: true });
   }
   if (intent === "password") {
     const next = get("new_password");
