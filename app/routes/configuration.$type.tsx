@@ -144,7 +144,7 @@ export async function action({context,params,request}:ActionFunctionArgs){
    }
  }
  if(type==="package"){
-   if(["network-policy","tariff-save","tariff-default-all","tariff-reset","tariff-merchant"].includes(intent)){
+   if(["network-policy","tariff-save","tariff-default-all","tariff-reset","tariff-delete","tariff-merchant"].includes(intent)){
     const actor=await getStaffSession(context.cloudflare.env as AuthEnv,request);
     if(!actor)throw new Response("Staff authentication required",{status:401});
     try{await savePackageAdministration(db,actor,form);}catch(e){if(e instanceof Response)throw e;return Response.json({error:(e as Error).message},{status:400});}

@@ -55,6 +55,16 @@ export async function savePackageAdministration(db:D1Database,actor:StaffSession
    writes=[db.prepare("INSERT INTO package_tariff_rates(package_id,scope,monthly_minor,buy_minor,sell_minor) VALUES(?,?,?,?,?) ON CONFLICT(package_id,scope) DO UPDATE SET monthly_minor=excluded.monthly_minor,buy_minor=excluded.buy_minor,sell_minor=excluded.sell_minor,use_global=0").bind(id,scope,monthly,buy,sell)];
    if(scope==="global")writes.push(db.prepare("UPDATE packages SET price=? WHERE id=?").bind(monthly/100,id));
    details={...details,monthly,buy,sell};
+  }else if(intent==="tariff-delete"){
+   const old=await db.prepare("SELECT monthly_minor,buy_minor,sell_minor,use_global FROM package_tariff_rates WHERE package_id=? AND scope=?").bind(id,scope).first();
+   if(!old)throw Error("This rate is already deleted.");
+   // Rows that follow the default need its amounts.
+   const [removed]=await db.batch([
+    db.prepare("DELETE FROM package_tariff_rates WHERE package_id=?1 AND scope=?2 AND (?2<>'global' OR NOT EXISTS(SELECT 1 FROM package_tariff_rates r WHERE r.package_id=?1 AND r.scope<>'global' AND r.use_global=1))").bind(id,scope),
+    db.prepare("INSERT INTO erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,before_json) SELECT ?,?,'packages','configuration',?,? WHERE changes()=1").bind(actor.staffId,intent,String(id),JSON.stringify({id,scope,...old}))
+   ]);
+   if(!removed.meta.changes)throw Error("A Branch or POP follows this default rate. Delete or change that rate first.");
+   return;
   }else if(intent==="tariff-reset"&&scope!=="global"&&await db.prepare("SELECT 1 FROM package_tariff_rates WHERE package_id=? AND scope='global'").bind(id).first())writes=[db.prepare("INSERT INTO package_tariff_rates(package_id,scope,monthly_minor,buy_minor,sell_minor,use_global) SELECT package_id,?,monthly_minor,buy_minor,sell_minor,1 FROM package_tariff_rates WHERE package_id=? AND scope='global' ON CONFLICT(package_id,scope) DO UPDATE SET use_global=1").bind(scope,id)];
   else if(intent==="tariff-default-all"&&scope==="global"&&f.get("confirm_default_all")==="on"){
    const count=Number(f.get("preview_count")),saved=String(f.get("saved_rates")??"");

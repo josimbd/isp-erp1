@@ -115,6 +115,16 @@ async function run(browser){
    await page.waitForFunction(()=>window.fixtureWrites.length===1);
    assert.deepEqual(await page.evaluate(()=>window.fixtureWrites[0]),{intent:"pop-update-details",scope:"1",matrix:true,rights:["collector.view"]});
    await page.locator("dialog").waitFor({state:"detached"});
+   // Delete names the POP and sends only its ID.
+   await open(page,'.bp-directory tbody tr:first-child .pop-actions > .bs-icon[data-tone=bad]');
+   assert.equal(await matrix(page).count(),0);assert.equal(await page.locator('dialog[open] input[name=pop_id]').inputValue(),"1");
+   if(screenshots)await page.screenshot({path:path.join(screenshots,"branch-pop-delete-"+label+".png"),animations:"disabled"});
+   await page.locator('dialog[open] .bp-primary').click();await page.waitForFunction(()=>window.fixtureWrites.length===2);
+   assert.deepEqual(await page.evaluate(()=>[window.fixtureWrites[1].intent,window.fixtureWrites[1].scope]),["pop-delete","1"]);
+   await page.locator("dialog").waitFor({state:"detached"});
+   await page.locator('.bp-directory tbody tr:first-child .pop-more summary').click();
+   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),label+" row actions fit");
+   if(screenshots)await page.screenshot({path:path.join(screenshots,"branch-pop-actions-"+label+".png"),animations:"disabled"});
    await open(page,'.bp-directory tbody tr:first-child .bp-icon-button:last-child');
    assert.equal(await matrix(page).count(),0,"Assign POP is not a permission editor");
    await close(page);

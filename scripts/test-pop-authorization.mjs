@@ -113,7 +113,7 @@ async function exerciseEdit(db){
   getStaffSession:env=>env.session,hasPermission:(user,key)=>user.permissions.includes(key),
   isSameOrigin:req=>req.headers.get("origin")===new URL(req.url).origin,hardwareRights,readPopMode,
   // The extra form fields have their own checks in test-branch-pop-suite.mjs.
-  popProfiles:async()=>null,popSetupChoices:async()=>null,popListDetails:async()=>null,profileWrites:async()=>[],newPopWrites:async()=>[]
+  archivedPops:async()=>({ids:new Set(),codes:[]}),isArchivedPop:async()=>false,popProfiles:async()=>null,popSetupChoices:async()=>null,popListDetails:async()=>null,profileWrites:async()=>[],newPopWrites:async()=>[]
  });
  let beforeBatch;
  const DB={

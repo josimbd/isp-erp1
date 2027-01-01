@@ -20,6 +20,7 @@ const bundle=(await build({stdin:{resolveDir:process.cwd(),contents:`
  export {withPopPrefix} from "./app/lib/pop-username.server";
  export {popBrands,isPopLogo} from "./app/lib/pop-brand.server";
  export * as identity from "./app/routes/api.pop-identity.$popId.$part";
+ export {savePackageAdministration as saveRate} from "./app/lib/package-tariff.server";
  export * as menu from "./app/lib/sidebar-menu";
  export {defaultMenu} from "./app/lib/ui-catalog";
 `},bundle:true,write:false,platform:"node",format:"cjs",jsx:"automatic",loader:{".css":"empty"},external:["react","react/*","react-router"],
@@ -37,9 +38,11 @@ const sql=new DatabaseSync(":memory:");
 sql.exec(fs.readFileSync("schema.sql","utf8"));
 // Columns that older installations added outside the migration files.
 for(const column of ["expire_date TEXT","client_code TEXT","username TEXT","billing_status TEXT","mikrotik_router_id INTEGER","client_type TEXT","billing_start_month TEXT","protocol_type TEXT"])try{sql.exec("ALTER TABLE customers ADD COLUMN "+column);}catch{/* already in schema */}
+const addArchive=()=>{try{sql.exec("ALTER TABLE pops ADD COLUMN archived_at TEXT");}catch{/* already in schema */}};
 const files=fs.readdirSync("migrations").filter(f=>f.endsWith(".sql")).sort();
 for(const file of files)try{sql.exec(fs.readFileSync("migrations/"+file,"utf8"));}catch(error){if(/branch-pop-suite|reseller-wallets|package-network-tariffs/.test(file))throw error;}
 sql.exec(fs.readFileSync("migrations/2026-12-31-branch-pop-suite.sql","utf8")); // safe to run again
+addArchive();
 const count=table=>sql.prepare("SELECT COUNT(*) AS n FROM "+table).get().n;
 for(const table of ["pops","pop_parents","customer_pop_transfers","pop_day_renewals","pop_sms_entries"])assert.equal(count(table),0,"No demo rows: "+table);
 
@@ -416,7 +419,17 @@ assert.equal((await load("wallets",nobody,"?tab=cash")).cash.accounts.length,0);
  const boss=await pop.createAdminSession(env,1);assert.equal(await who(boss),1);
  for(const id of [2,login]){const token=await pop.createAdminSession(env,id);const answer=await call("action",session(token),{pop_id:2});assert.equal(set(answer,"jupiter_session"),undefined,"Only the Super Admin");assert.match(notice(answer),/Super Admin|Permission/);}
  assert.equal((await call("action",session(boss),{pop_id:2},"https://other.invalid")).status,403);
- assert.match(notice(await call("action",session(boss),{pop_id:80})),/no login/);
+ // The first click makes a login that sees only that POP. The next one uses it again.
+ const people=()=>sql.prepare("SELECT COUNT(*) AS n FROM staff").get().n,start=people();
+ assert.match(notice(await call("action",session(boss),{pop_id:80})),/POP Admin role/);assert.equal(people(),start);
+ sql.exec("INSERT INTO roles(role_key,role_name,is_active) SELECT 'pop_admin','POP Admin',1 WHERE NOT EXISTS(SELECT 1 FROM roles WHERE role_key='pop_admin');INSERT OR IGNORE INTO role_permissions(role_id,permission_id,allowed) SELECT r.id,p.id,1 FROM roles r JOIN permissions p ON p.permission_key='payments.view' WHERE r.role_key='pop_admin'");
+ for(const id of [2,login]){const token=await pop.createAdminSession(env,id);await call("action",session(token),{pop_id:80});assert.equal(people(),start,"Only the Super Admin makes a login");}
+ for(let i=0;i<2;i++){
+  const made=await call("action",session(boss),{pop_id:80}),token=set(made,"jupiter_session");assert.ok(token,notice(made));assert.equal(people(),start+1);
+  const id=await who(token);assert.deepEqual(sql.prepare("SELECT branch_id,pop_id FROM enterprise_staff_scopes WHERE staff_id=?").all(id).map(x=>({...x})),[{branch_id:10,pop_id:80}]);
+  assert.equal(sql.prepare("SELECT role FROM staff WHERE id=?").get(id).role,"staff");
+ }
+ assert.match(notice(await call("action",session(boss),{pop_id:9999})),/Select a POP/);
  const open=await call("action",session(boss),{pop_id:2}),view=set(open,"jupiter_session"),back=set(open,"jupiter_pop_return");
  assert.equal(await who(view),login);assert.equal(back,boss);assert.ok(open.headers.getSetCookie().every(x=>/HttpOnly; Secure; SameSite=Strict/.test(x)));
  const seen=token=>pop.popView(env,new Request(origin,{headers:{Cookie:session(token)}}));
@@ -434,6 +447,37 @@ assert.equal((await load("wallets",nobody,"?tab=cash")).cash.accounts.length,0);
  const wrong=await call("action",cookie(session(set(second,"jupiter_session")),"jupiter_pop_return="+other),{intent:"exit"});assert.equal(new URL(wrong.headers.get("location")).pathname,"/login");assert.equal(set(wrong,"jupiter_session"),"");
  const third=await call("action",session(boss),{pop_id:2}),last=set(third,"jupiter_session");
  await call("logout",cookie(session(last),"jupiter_pop_return="+boss));assert.equal(await who(last),undefined);assert.equal(await who(boss),undefined);
+}
+// 11. Delete a POP. It is hidden and its login closes; history stays.
+{
+ const remove=(actor,id)=>post("branches",actor,{intent:"pop-delete",pop_id:id}),why=async(id,pattern)=>{const r=await remove(owner,id);assert.equal(r.status,409);assert.match((await r.json()).error,pattern);};
+ assert.equal((await remove({...north,permissions:[...all,"branches.manage"]},80)).status,403);
+ await why(1,/routers/);
+ sql.exec("INSERT INTO pops(id,branch_id,pop_code,name,pop_mode,status) VALUES(90,10,'0090','Top','own','active'),(91,10,'0091','Below','own','active');INSERT INTO pop_parents(pop_id,parent_pop_id,assigned_by) VALUES(91,90,1)");
+ await why(90,/Sub-POP/);
+ sql.exec("INSERT OR IGNORE INTO reseller_wallet_installation VALUES(1,'synthetic');INSERT INTO reseller_wallets(id,tenant_id,scope,mode,rate_bps,credit_limit_minor,enabled) VALUES(900,(SELECT tenant_id FROM reseller_wallet_installation),'pop:91','prepaid',0,0,1);INSERT INTO reseller_wallet_entries(wallet_id,ref,kind,delta_minor,gross_minor) VALUES(900,'t1','funding',500,500)");
+ await why(91,/wallet balance/);
+ sql.exec("UPDATE pops SET archived_at='2026-01-01' WHERE id=91");assert.equal((await remove(owner,91)).status,404);sql.exec("UPDATE pops SET archived_at=NULL WHERE id=91");
+ sql.exec("INSERT INTO reseller_wallet_entries(wallet_id,ref,kind,delta_minor,gross_minor) VALUES(900,'t2','charge',-500,500)");
+ await why(80,/routers/);sql.exec("UPDATE erp_mikrotik_routers SET pop_id=3 WHERE pop_id=80");
+ for(const id of [91,90,80]){const r=await remove(owner,id);assert.equal(r.status,303,id+" "+(r.status===303?"":(await r.json()).error));}
+ const row=sql.prepare("SELECT p.status,p.archived_at,c.login_enabled FROM pops p JOIN enterprise_staff_scopes e ON e.pop_id=p.id JOIN hrm_staff_account_controls c ON c.staff_id=e.staff_id WHERE p.id=80").get();
+ assert.ok(row.archived_at);assert.equal(row.status,"inactive");assert.equal(row.login_enabled,0);
+ const seen=await load("branches",owner);assert.ok(![80,90,91].some(id=>seen.pops.some(p=>p.id===id)));assert.ok(seen.usedCodes.includes("0091"),"Codes are not suggested again");
+ assert.equal(seen.branches.find(b=>b.id===10).pop_count,seen.pops.filter(p=>p.branch_id===10).length);
+ assert.equal((await post("branches",owner,{intent:"pop-status",pop_id:80,status:"active"})).status,404);
+ assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM erp_audit_logs WHERE action='pop.delete'").get().n,3);
+}
+// 12. Delete a saved rate. The default stays while another rate follows it.
+{
+ const rate=(intent,scope,more={})=>{const f=new FormData();for(const [k,v] of Object.entries({intent,scope,package_id:1,...more}))f.set(k,String(v));return app.saveRate(DB,owner,f);};
+ const has=scope=>!!sql.prepare("SELECT 1 FROM package_tariff_rates WHERE package_id=1 AND scope=?").get(scope);
+ sql.exec("DELETE FROM package_tariff_rates WHERE scope<>'global'");
+ await rate("tariff-save","pop:1",{monthly:500,buy:300,sell:450});assert.ok(has("pop:1"));
+ await rate("tariff-reset","pop:1");await assert.rejects(()=>rate("tariff-delete","global"),/follows this default/);assert.ok(has("global"));
+ await rate("tariff-delete","pop:1");assert.ok(!has("pop:1"));await assert.rejects(()=>rate("tariff-delete","pop:1"),/already deleted/);
+ await rate("tariff-delete","global");assert.ok(!has("global"));
+ assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM erp_audit_logs WHERE action='tariff-delete'").get().n,2);
 }
 sql.close();
 console.log("PASS: Branch & POPs hierarchy, prepaid wallet and credit, day renew and commission, SMS, transfers, price lock, branch cash handover, staff scope, menu, billing mode, automatic OFF after the switch, prefix, logo, National ID and POP view");

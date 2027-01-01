@@ -27,11 +27,13 @@ export async function optional<T>(read:Promise<T>):Promise<T|null>{
 }
 export type SuitePop={id:number;name:string;pop_code:string;pop_mode:string|null;status:string;branch_id:number|null;branch_name:string|null;parent_pop_id:number|null;parent_name:string|null};
 export async function suitePops(s:SuiteActor):Promise<SuitePop[]>{
- const [pops,parents]=await Promise.all([
+ const [saved,parents,archived]=await Promise.all([
   s.db.prepare(`SELECT p.id,p.name,p.pop_code,p.pop_mode,p.status,p.branch_id,b.name AS branch_name FROM pops p
    LEFT JOIN branches b ON b.id=p.branch_id WHERE ${inScope("p.branch_id","p.id")} ORDER BY p.name`).bind(...s.binds).all<Omit<SuitePop,"parent_pop_id"|"parent_name">>(),
-  optional(s.db.prepare("SELECT pop_id,parent_pop_id FROM pop_parents").all<{pop_id:number;parent_pop_id:number}>())
+  optional(s.db.prepare("SELECT pop_id,parent_pop_id FROM pop_parents").all<{pop_id:number;parent_pop_id:number}>()),
+  optional(s.db.prepare("SELECT id FROM pops WHERE archived_at IS NOT NULL").all<{id:number}>())
  ]);
+ const gone=new Set(archived?.results.map(p=>p.id)),pops={results:saved.results.filter(p=>!gone.has(p.id))};
  const names=new Map(pops.results.map(p=>[p.id,p.name])),above=new Map(parents?.results.map(p=>[p.pop_id,p.parent_pop_id]));
  return pops.results.map(p=>{const parent=above.get(p.id)??null;return {...p,parent_pop_id:parent,parent_name:parent?names.get(parent)??null:null};});
 }

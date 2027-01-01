@@ -69,6 +69,7 @@ interface WorkspaceData {
   list?:PopList;
   switches?:SwitchCount[]|null;
   canView?:boolean;
+  usedCodes?:string[];
 }
 type Intent =
   | "branch"
@@ -78,6 +79,7 @@ type Intent =
   | "pop-assign"
   | "pop-parent"
   | "pop-status"
+  | "pop-delete"
   | "staff-scope"
   | "scope-remove";
 interface Editor {
@@ -92,6 +94,7 @@ const titles: Record<Intent, string> = {
   "pop-assign": "Assign POP",
   "pop-parent": "Parent Branch / POP",
   "pop-status": "Suspend / Activate POP",
+  "pop-delete": "Delete POP",
   "staff-scope": "Assign staff access",
   "scope-remove": "Remove assignment",
 };
@@ -112,6 +115,8 @@ const symbols = {
   key: "M8 11a4 4 0 1 0 .01 0m3 1 9-9m-4 4 3 3",
   power: "M12 3v9m6-6a8 8 0 1 1-12 0",
   tree: "M12 3v5m0 0H5v5m7-5h7v5M3 13h4v4H3zm14 0h4v4h-4z",
+  trash: "M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5m4-5v5",
+  tag: "M3 12V4h8l10 10-8 8zM7.5 8h.01",
   enter: "M14 4h5v16h-5M4 12h11m-4-4 4 4-4 4",
   swap: "M4 8h15l-4-4m5 12H5l4 4",
 };
@@ -171,6 +176,7 @@ function BranchEditor({
   profilesReady,
   setup,
   hasLogin,
+  usedCodes,
   onKind,
   onClose,
 }: {
@@ -185,6 +191,7 @@ function BranchEditor({
   profilesReady: boolean;
   setup?: PopSetup|null;
   hasLogin: boolean;
+  usedCodes: string[];
   onKind?: (intent: "branch"|"pop-create") => void;
   onClose: () => void;
 }) {
@@ -197,7 +204,7 @@ function BranchEditor({
   const [postpaid,setPostpaid]=useState(false),[login,setLogin]=useState(false),[district,setDistrict]=useState(record?.district??"");
   const creating=intent==="pop-create";
   // Numbered codes continue from the last one. Head Office sees every POP, so only it gets a suggestion.
-  const nextCode=creating&&headOffice?String(Math.max(0,...pops.map(p=>/^\d{1,9}$/.test(p.pop_code??"")?Number(p.pop_code):0))+1).padStart(4,"0"):undefined;
+  const nextCode=creating&&headOffice?String(Math.max(0,...[...pops.map(p=>p.pop_code??""),...usedCodes].map(code=>/^\d{1,9}$/.test(code)?Number(code):0))+1).padStart(4,"0"):undefined;
   const places=(category:string,parent?:string)=>{
     const above=locations.find(x=>x.category==="district"&&x.name===parent);
     return locations.filter(x=>x.category===category&&x.status==="active"&&(!above||!x.parent_id||x.parent_id===above.id));
@@ -304,6 +311,7 @@ function BranchEditor({
                 </optgroup>}
               </select>
             </Field>}
+            {intent==="pop-delete"&&<p className="bs-confirm">{copy("The POP leaves every list and its login closes. Old bills and records are kept. A POP with routers, clients, Sub-POPs or a balance cannot be deleted.","POP-টি সব তালিকা থেকে সরে যাবে এবং এর লগইন বন্ধ হবে। পুরোনো বিল ও রেকর্ড থাকবে। রাউটার, গ্রাহক, Sub-POP বা ব্যালেন্স থাকলে ডিলিট হবে না।")}</p>}
             {intent==="pop-status"&&<input type="hidden" name="status" value={record?.status==="active"?"inactive":"active"}/>}
             {(intent === "branch" || popDetails) && (
               <>
@@ -354,7 +362,7 @@ function BranchEditor({
             {intent === "branch-status" && (
               <input type="hidden" name="branch_id" value={record?.id} />
             )}
-            {(intent === "pop-assign"||intent==="pop-parent"||intent==="pop-status") && (
+            {(intent === "pop-assign"||intent==="pop-parent"||intent==="pop-status"||intent==="pop-delete") && (
               <input type="hidden" name="pop_id" value={record?.id} />
             )}
             {intent === "scope-remove" && (
@@ -448,8 +456,8 @@ function BranchEditor({
           <button type="button" onClick={onClose}>
             {t("Cancel")}
           </button>
-          <button className="bp-primary bs-3d" disabled={nav.state !== "idle"}>
-            {intent==="pop-status"?record?.status==="active"?copy("Suspend","স্থগিত করুন"):copy("Activate","চালু করুন"):t(intent === "scope-remove" ? "Remove assignment" : "Save")}
+          <button className="bp-primary bs-3d" data-tone={intent==="pop-delete"?"bad":undefined} disabled={nav.state !== "idle"}>
+            {intent==="pop-delete"?copy("Delete POP","POP ডিলিট করুন"):intent==="pop-status"?record?.status==="active"?copy("Suspend","স্থগিত করুন"):copy("Activate","চালু করুন"):t(intent === "scope-remove" ? "Remove assignment" : "Save")}
           </button>
         </footer>
       </Form>
@@ -591,7 +599,7 @@ export function BranchWorkspace(data: WorkspaceData) {
   const total=(value:(r:Row)=>number|null)=>rows.reduce<number|null>((sum,r)=>{const n=value(r);return sum===null||n===null?null:sum+n;},0);
   const act=(icon:keyof typeof symbols,label:string,run:()=>void,tone?:string)=><button type="button" className="bs-icon" data-tone={tone} title={label} aria-label={label} onClick={run}><Icon name={icon}/></button>;
   const sectionNames={payments:copy("Client PGW Payments","গ্রাহকের PGW পেমেন্ট"),settlement:copy("PGW Transaction Settlement","PGW লেনদেন সেটেলমেন্ট"),notice:copy("POP Notice","POP নোটিশ")};
-  const actionNames:Record<string,string>={"pop.create":copy("Created","তৈরি"),"pop.details.update":copy("Details changed","তথ্য পরিবর্তন"),"pop.status":copy("Status changed","স্ট্যাটাস পরিবর্তন"),"pop.clients.off":copy("Client lines turned off","গ্রাহকের লাইন বন্ধ"),"pop.clients.on":copy("Client lines turned on","গ্রাহকের লাইন চালু"),"pop.parent":copy("Parent changed","প্যারেন্ট পরিবর্তন"),"pop.branch.assign":copy("Branch or type changed","শাখা বা ধরন পরিবর্তন"),"pop.wallet.recharge":copy("Fund given","ফান্ড দেওয়া"),"pop.wallet.terms":copy("Wallet settings changed","ওয়ালেট সেটিংস পরিবর্তন")};
+  const actionNames:Record<string,string>={"pop.create":copy("Created","তৈরি"),"pop.details.update":copy("Details changed","তথ্য পরিবর্তন"),"pop.delete":copy("Deleted","ডিলিট"),"pop.status":copy("Status changed","স্ট্যাটাস পরিবর্তন"),"pop.clients.off":copy("Client lines turned off","গ্রাহকের লাইন বন্ধ"),"pop.clients.on":copy("Client lines turned on","গ্রাহকের লাইন চালু"),"pop.parent":copy("Parent changed","প্যারেন্ট পরিবর্তন"),"pop.branch.assign":copy("Branch or type changed","শাখা বা ধরন পরিবর্তন"),"pop.wallet.recharge":copy("Fund given","ফান্ড দেওয়া"),"pop.wallet.terms":copy("Wallet settings changed","ওয়ালেট সেটিংস পরিবর্তন")};
   const switchOf=new Map(data.switches?.map(x=>[x.scope,x]));
   const switchLabel=copy("Clients on / off","গ্রাহক চালু / বন্ধ");
   const switchCell=(kind:"branch"|"pop",r:Row)=>{const scope=kind+":"+r.id;
@@ -834,17 +842,20 @@ export function BranchWorkspace(data: WorkspaceData) {
                         {visibleWallets.length>0&&<td className="pop-wallet"><small className="bs-cell">{copy("Available Balance","বর্তমান ব্যালেন্স")}</small>
                           {walletFor(r.id)?balance(walletFor(r.id)!.balance):"—"}</td>}
                         <td><Status status={r.status}/>{loginOf.get(r.id)?.login_enabled===0&&<small>{copy("Login locked","লগইন লক")}</small>}</td>
-                        <td><div className="bp-row-actions">
+                        <td><div className="bp-row-actions pop-actions">
+                          {data.canView&&(!loginOf.has(r.id)||!!loginOf.get(r.id)?.login_enabled)&&<form method="post" action="/api/pop-view"><input type="hidden" name="pop_id" value={r.id}/><button className="pop-enter" title={copy("Login As POP","POP হিসেবে ঢুকুন")} aria-label={copy("Login As POP","POP হিসেবে ঢুকুন")+" · "+r.name}><Icon name="enter"/>{copy("Enter","ঢুকুন")}</button></form>}
                           {headOffice&&iconButton("pop-update-details",r)}
+                          {headOffice&&<Link className="bs-icon" title={copy("Package rates","প্যাকেজের রেট")} aria-label={copy("Package rates","প্যাকেজের রেট")+" · "+r.name} to={"/pop/tariff-config?scope=pop:"+r.id}><Icon name="tag"/></Link>}
                           {act("eye",t("View"),()=>setProfileId(r.id))}
                           {headOffice&&r.status==="active"&&funding?.ready&&funding.manage&&walletFor(r.id)&&
                             <Link className="bs-icon pop-recharge" data-tone="good" title={copy("Give fund","ফান্ড দিন")} aria-label={copy("Give fund","ফান্ড দিন")+" · "+r.name} to={"/pop/wallets?recharge="+r.id+(r.parent_pop_id?"&tab=sub":"")}><Icon name="plus"/></Link>}
-                          {data.canView&&(loginOf.get(r.id)?.login_enabled?<form method="post" action="/api/pop-view"><input type="hidden" name="pop_id" value={r.id}/><button className="bs-icon" title={copy("Login As POP","POP হিসেবে ঢুকুন")} aria-label={copy("Login As POP","POP হিসেবে ঢুকুন")+" · "+r.name}><Icon name="enter"/></button></form>
-                            :!loginOf.has(r.id)&&act("enter",copy("Login As POP: create a login first","POP হিসেবে ঢুকুন: আগে লগইন তৈরি করুন"),()=>setEditor({intent:"pop-update-details",record:r})))}
+                          {headOffice&&act("trash",copy("Delete POP","POP ডিলিট করুন"),()=>setEditor({intent:"pop-delete",record:r}),"bad")}
+                          {headOffice&&<details className="pop-more"><summary>{copy("More","আরও")}</summary><div>
                           {loginOf.has(r.id)&&act("key",copy("Login: password and lock","লগইন: পাসওয়ার্ড ও লক"),()=>setLoginId(r.id))}
-                          {headOffice&&data.parentsReady&&act("tree",copy("Parent","প্যারেন্ট"),()=>setEditor({intent:"pop-parent",record:r}))}
-                          {headOffice&&act("power",r.status==="active"?copy("Suspend","স্থগিত"):copy("Activate","চালু"),()=>setEditor({intent:"pop-status",record:r}),r.status==="active"?"bad":"good")}
-                          {headOffice&&iconButton("pop-assign",r)}
+                          {data.parentsReady&&act("tree",copy("Parent","প্যারেন্ট"),()=>setEditor({intent:"pop-parent",record:r}))}
+                          {act("power",r.status==="active"?copy("Suspend","স্থগিত"):copy("Activate","চালু"),()=>setEditor({intent:"pop-status",record:r}),r.status==="active"?"bad":"good")}
+                          {iconButton("pop-assign",r)}
+                          </div></details>}
                         </div></td>
                       </>
                     ) : (
@@ -954,6 +965,7 @@ export function BranchWorkspace(data: WorkspaceData) {
           parentsReady={!!data.parentsReady}
           profilesReady={!!data.profilesReady}
           setup={data.setup}
+          usedCodes={data.usedCodes??[]}
           hasLogin={!!editor.record&&loginOf.has(editor.record.id)}
           onKind={headOffice&&!editor.record&&(editor.intent==="branch"||editor.intent==="pop-create")?intent=>setEditor({intent}):undefined}
           onClose={() => setEditor(null)}

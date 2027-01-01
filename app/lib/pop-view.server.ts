@@ -1,6 +1,7 @@
 import {createAdminSession,destroyAdminSession,digestHex,getStaffSession,readSessionToken,sessionCookie,type AuthEnv} from "./auth.server";
 import {optional,suiteActor} from "./branch-suite.server";
-import {popLogin} from "./pop-setup.server";
+import {isArchivedPop} from "./pop-archive.server";
+import {ensurePopLogin} from "./pop-setup.server";
 
 /* A Super Admin opens the ERP as one POP. The view is a real session of the POP's own login,
  * so every page keeps the POP's limits. The admin's session waits in a second cookie. */
@@ -32,7 +33,10 @@ export async function popViewWrite(env:AuthEnv,view:PopView,method:string,path:s
 export async function startPopView(env:AuthEnv,request:Request,popId:number){
  const s=await suiteActor(env,request,"branches.manage"),own=readSessionToken(request);
  if(!s.superAdmin||!own||request.headers.has("Authorization"))throw new Response("Only the ISP Super Admin can open a POP view.",{status:403});
- const login=await popLogin(env.DB,popId);
+ if(!Number.isSafeInteger(popId)||popId<1||await isArchivedPop(env.DB,popId))throw new Response("Select a POP.",{status:404});
+ // No account is made while the view itself cannot be recorded.
+ if(!await optional(env.DB.prepare("SELECT 1 FROM pop_view_sessions LIMIT 1").all()))throw new Response("Setup is pending. Apply the Branch & POPs database update first.",{status:503});
+ const login=await ensurePopLogin(env.DB,s.actor,popId);
  if(!login)throw new Response("This POP has no login yet. Create one in Edit POP first.",{status:409});
  if(!login.login_enabled)throw new Response("This POP login is locked. Unlock it first.",{status:409});
  const token=await createAdminSession(env,login.staff_id);
