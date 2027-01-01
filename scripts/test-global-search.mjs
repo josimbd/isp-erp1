@@ -47,6 +47,7 @@ let visible=menu, fields=[], staff={role:"staff",staffId:7,permissions:["custome
 const route=fixture("app/routes/api.global-search.ts",{
   "../lib/enterprise-controls.server":controls,
   "../lib/master-settings-access.server":access,
+  "../lib/system-hub-owner.server":fixture("app/lib/system-hub-owner.server.ts",{"./commercial-license-config.server":{isLicenseAuthority:env=>env.MASTER_INSTALLATION==="true"},"./master-settings-access.server":access}),
   "../lib/master-settings-groups":masterGroups,
   "../lib/auth.server":{getStaffSession:async()=>staff,hasPermission:(actor,perm)=>actor.permissions.includes(perm)||actor.permissions.includes("*")},
   "../lib/customer-branch-scope.server":scope,
