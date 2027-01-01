@@ -133,15 +133,50 @@ export async function syncAccountingEntries(db:D1Database,tenant:string,force=fa
  return claim.start_date;
 }
 
+// Costs are read from the records that own them, never copied: a corrected or
+// reversed payment changes the book by itself and nothing can count twice.
+// Salaries are daily totals per office without names, because staff who may see
+// the accounts are not always allowed to see payroll.
+const headOf=(method:string)=>`CASE WHEN lower(${method})='cash' THEN 'Cash' WHEN lower(${method}) LIKE 'bkash%' THEN 'bKash' WHEN lower(${method}) LIKE 'nagad%' THEN 'Nagad'
+  WHEN lower(${method}) LIKE 'bank%' OR lower(${method}) IN ('cheque','check') THEN 'Bank' ELSE 'Other' END`;
+const COLUMNS="id,tenant_id,entry_type,category,account_head,amount,reference_type,reference_id,note,entry_date,created_by,created_at,voided_at,unit";
+async function book(db:D1Database,tenant:string,start:string){
+ if(!/^[A-Za-z0-9._:-]{1,128}$/.test(tenant)||!validDate(start))fail("Accounting installation unavailable",503);
+ const found=new Set((await db.prepare(`SELECT name FROM sqlite_master WHERE name IN ('hrm_payroll_disbursements','hrm_salary_advance_receipts','hrm_salary_advances',
+  'accounting_journal_documents','bw_buy_payments','inv_vendor_purchase_links','inventory_pos_documents','jos_inventory_branches')`).all<{name:string}>()).results.map(r=>r.name));
+ const has=(...names:string[])=>names.every(n=>found.has(n)),parts=[`SELECT ${COLUMNS} FROM accounting_entries WHERE tenant_id='${tenant}'`];
+ // D1 allows few UNION terms, so each source is a single one.
+ const daily=(key:number,ref:string,from:string)=>`SELECT -(min(x.n)*10+${key}),'${tenant}',x.type,x.category,x.head,sum(x.paisa),'${ref}',x.day||':'||x.unit||':'||x.head||':'||x.type,
+   count(*)||' payment(s)',x.day,NULL,x.day,NULL,x.unit FROM (${from}) x WHERE x.paisa>0 AND x.day>='${start}' GROUP BY x.day,x.unit,x.head,x.type,x.category`;
+ // One payroll book per database, so these rows belong to this installation.
+ if(has("hrm_payroll_disbursements"))parts.push(daily(1,"payroll",
+  `SELECT d.id n,'EXPENSE' type,'Staff Salary' category,CAST(round(d.amount*100) AS INTEGER) paisa,d.payment_date day,${headOf("d.payment_method")} head,${collectorUnit("d.staff_id")} unit FROM hrm_payroll_disbursements d`));
+ if(has("hrm_salary_advance_receipts","hrm_salary_advances"))parts.push(daily(2,"salary_advance",
+  `SELECT r.rowid n,CASE r.kind WHEN 'repayment' THEN 'INCOME' ELSE 'EXPENSE' END type,CASE r.kind WHEN 'repayment' THEN 'Salary Advance Returned' ELSE 'Salary Advance' END category,
+   r.amount_minor paisa,r.payment_date day,${headOf("r.payment_method")} head,${collectorUnit("a.staff_id")} unit
+   FROM hrm_salary_advance_receipts r JOIN hrm_salary_advances a ON a.tenant_id=r.tenant_id AND a.id=r.advance_id WHERE r.tenant_id='${tenant}'`));
+ if(has("accounting_journal_documents")){
+  const bandwidth=has("bw_buy_payments"),stock=has("inv_vendor_purchase_links","inventory_pos_documents","jos_inventory_branches");
+  // A purchase belongs to the office whose stock received it. Other bills belong to the office that paid.
+  parts.push(`SELECT -(v.id*10+4),v.tenant_id,'EXPENSE',${bandwidth?"CASE WHEN b.voucher_id IS NOT NULL THEN 'Bandwidth Bill' ELSE ":""}${stock?"CASE WHEN k.payable_id IS NOT NULL THEN 'Inventory Purchase' ELSE 'Vendor Payment' END":"'Vendor Payment'"}${bandwidth?" END":""},
+    ${bandwidth?`CASE WHEN b.voucher_id IS NULL THEN 'Cash' ELSE ${headOf("b.method")} END`:"'Cash'"},v.net_minor,'vendor_payment',CAST(v.id AS TEXT),substr(v.counterparty,1,140),v.posted_on,v.actor_id,v.created_at,NULL,
+    ${stock?`CASE WHEN k.payable_id IS NULL THEN ${collectorUnit("v.actor_id")} WHEN o.code GLOB 'erp:pop:[0-9]*' THEN 'p:'||substr(o.code,9) WHEN o.code GLOB 'erp:branch:[0-9]*' THEN 'b:'||substr(o.code,12) ELSE 'head' END`:collectorUnit("v.actor_id")}
+   FROM accounting_journal_documents v${bandwidth?" LEFT JOIN bw_buy_payments b ON b.voucher_id=v.id AND b.tenant_id=v.tenant_id":""}${stock?` LEFT JOIN inv_vendor_purchase_links k ON k.payable_id=v.vendor_invoice AND k.tenant_id=v.tenant_id
+    LEFT JOIN inventory_pos_documents d ON d.id=k.purchase_id LEFT JOIN jos_inventory_branches o ON o.id=d.branch_id`:""}
+   WHERE v.tenant_id='${tenant}' AND v.kind='vendor_payment' AND v.posting_sign=1 AND v.reversed_by_reference IS NULL AND v.net_minor>0 AND v.posted_on>='${start}'`);
+ }
+ return "("+parts.join(" UNION ALL ")+")";
+}
+
 const LIVE="e.tenant_id=? AND e.voided_at IS NULL";
 const signed="CASE e.entry_type WHEN 'INCOME' THEN e.amount ELSE -e.amount END";
 
-async function headBalances(db:D1Database,tenant:string,day:string,units:string){
+async function headBalances(db:D1Database,tenant:string,day:string,units:string,ledger:string){
  const rows=await db.prepare(`SELECT e.account_head,
    coalesce(sum(CASE WHEN e.entry_date<?2 OR e.entry_date=?2 AND e.reference_type='opening' THEN ${signed} END),0) opening,
    coalesce(sum(CASE WHEN e.entry_date=?2 AND e.entry_type='INCOME' AND e.reference_type<>'opening' THEN e.amount END),0) income,
    coalesce(sum(CASE WHEN e.entry_date=?2 AND e.entry_type='EXPENSE' THEN e.amount END),0) expense
-  FROM accounting_entries e WHERE e.tenant_id=?1 AND e.voided_at IS NULL AND e.unit IN (${units}) AND e.entry_date<=?2 GROUP BY e.account_head`)
+  FROM ${ledger} e WHERE e.tenant_id=?1 AND e.voided_at IS NULL AND e.unit IN (${units}) AND e.entry_date<=?2 GROUP BY e.account_head`)
   .bind(tenant,day).all<{account_head:AccountHead;opening:number;income:number;expense:number}>();
  const found=new Map(rows.results.map(r=>[r.account_head,r]));
  return ACCOUNT_HEADS.filter(h=>h!=="Other"||found.has(h)).map(h=>{
@@ -160,6 +195,7 @@ export async function loadAccounting(env:AuthEnv,request:Request,page:Accounting
  const units=unitList(a.units,unit);
  const startDate=await syncAccountingEntries(db,a.tenant).catch(error=>{console.error("Accounting sync unavailable",error);return null;})
   ??await syncState(db,a.tenant);
+ const ledger=await book(db,a.tenant,startDate);
  const type:EntryType|null=page==="income"?"INCOME":page==="expense"?"EXPENSE":null;
  const where=page==="daily"?" AND e.entry_date=?":" AND substr(e.entry_date,1,7)=?";
  const scope=page==="daily"?day:month;
@@ -168,21 +204,21 @@ export async function loadAccounting(env:AuthEnv,request:Request,page:Accounting
  const limit=500;
  const [entries,totals,byCategory,categories,heads,byUnit]=await Promise.all([
   db.prepare(`SELECT e.id,e.entry_type,e.category,e.account_head,e.amount,e.reference_type,e.reference_id,e.note,e.entry_date,e.unit,e.created_at,e.voided_at,s.name created_by_name
-   FROM accounting_entries e LEFT JOIN staff s ON s.id=e.created_by WHERE e.tenant_id=?${where}${filters}
-   ORDER BY e.entry_date DESC,e.id DESC LIMIT ${limit+1}`).bind(...args).all<Entry>(),
+   FROM ${ledger} e LEFT JOIN staff s ON s.id=e.created_by WHERE e.tenant_id=?${where}${filters}
+   ORDER BY e.entry_date DESC,e.created_at DESC,e.id DESC LIMIT ${limit+1}`).bind(...args).all<Entry>(),
   db.prepare(`SELECT coalesce(sum(CASE WHEN e.entry_type='INCOME' AND e.reference_type<>'opening' THEN e.amount END),0) income,
    coalesce(sum(CASE WHEN e.entry_type='EXPENSE' THEN e.amount END),0) expense,
    coalesce(sum(CASE WHEN e.reference_type='opening' THEN e.amount END),0) opening
-   FROM accounting_entries e WHERE ${LIVE}${where}${filters}`).bind(...args).first<{income:number;expense:number;opening:number}>(),
-  db.prepare(`SELECT e.entry_type,e.category,sum(e.amount) amount,count(*) n FROM accounting_entries e
+   FROM ${ledger} e WHERE ${LIVE}${where}${filters}`).bind(...args).first<{income:number;expense:number;opening:number}>(),
+  db.prepare(`SELECT e.entry_type,e.category,sum(e.amount) amount,count(*) n FROM ${ledger} e
    WHERE ${LIVE}${where}${filters} AND e.reference_type<>'opening' GROUP BY e.entry_type,e.category ORDER BY e.entry_type DESC,amount DESC LIMIT 100`).bind(...args)
    .all<{entry_type:EntryType;category:string;amount:number;n:number}>(),
-  db.prepare(`SELECT DISTINCT e.category FROM accounting_entries e WHERE ${LIVE} AND e.unit IN (${units})${type?" AND e.entry_type='"+type+"'":""} AND e.reference_type<>'opening' ORDER BY e.category LIMIT 200`)
+  db.prepare(`SELECT DISTINCT e.category FROM ${ledger} e WHERE ${LIVE} AND e.unit IN (${units})${type?" AND e.entry_type='"+type+"'":""} AND e.reference_type<>'opening' ORDER BY e.category LIMIT 200`)
    .bind(a.tenant).all<{category:string}>(),
-  headBalances(db,a.tenant,page==="daily"?day:today,units),
+  headBalances(db,a.tenant,page==="daily"?day:today,units,ledger),
   db.prepare(`SELECT e.unit,coalesce(sum(CASE WHEN e.entry_type='INCOME' AND e.reference_type<>'opening' THEN e.amount END),0) income,
    coalesce(sum(CASE WHEN e.entry_type='EXPENSE' THEN e.amount END),0) expense
-   FROM accounting_entries e WHERE ${LIVE}${where}${filters} GROUP BY e.unit`).bind(...args).all<{unit:string;income:number;expense:number}>()
+   FROM ${ledger} e WHERE ${LIVE}${where}${filters} GROUP BY e.unit`).bind(...args).all<{unit:string;income:number;expense:number}>()
  ]);
  return {page,today,month,day,category,head,startDate,
   entries:entries.results.slice(0,limit),truncated:entries.results.length>limit,
@@ -267,13 +303,14 @@ export async function readDashboardAccounting(env:AuthEnv,actor:StaffSession,rig
  if(!await accountingReady(db))return null;
  const {units}=await accountingUnits(db,actor);if(!units.length)return null;
  const tenant=await installationTenant(env).catch(()=>null);if(!tenant)return null;
- await syncAccountingEntries(db,tenant).catch(error=>console.error("Accounting sync unavailable",error));
+ const start=await syncAccountingEntries(db,tenant).catch(error=>{console.error("Accounting sync unavailable",error);return null;})??await syncState(db,tenant);
+ const ledger=await book(db,tenant,start);
  const today=dhakaToday(),month=today.slice(0,7);
  const row=await db.prepare(`SELECT count(*) n,
    sum(CASE WHEN e.entry_type='INCOME' AND e.reference_type<>'opening' AND substr(e.entry_date,1,7)=?2 THEN e.amount END) income,
    sum(CASE WHEN e.entry_type='EXPENSE' AND substr(e.entry_date,1,7)=?2 THEN e.amount END) expense,
    sum(CASE WHEN e.account_head='Cash' THEN ${signed} END) cash
-  FROM accounting_entries e WHERE e.tenant_id=?1 AND e.voided_at IS NULL AND e.unit IN (${unitList(units)}) AND e.entry_date<=?3`)
+  FROM ${ledger} e WHERE e.tenant_id=?1 AND e.voided_at IS NULL AND e.unit IN (${unitList(units)}) AND e.entry_date<=?3`)
   .bind(tenant,month,today).first<{n:number;income:number|null;expense:number|null;cash:number|null}>();
  const any=Number(row?.n)>0,show=(page:AccountingPage,v:number|null|undefined)=>any&&rights.pathLevel(ACCOUNTING_PAGES[page])>0?Number(v??0):null;
  return {income:show("income",row?.income),expense:show("expense",row?.expense),cash:show("daily",row?.cash),
