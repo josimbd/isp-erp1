@@ -52,7 +52,7 @@ const env = {
         throw Error("Unexpected query: " + sql);
       },
       async all() {
-        if (sql.includes("FROM settings WHERE key LIKE")) return {results: workspaceEnabled?[]:[{key:"enterprise.owner_standalone.mikrotik_workspace",value:"off"}]};
+        if (sql.includes("FROM settings WHERE key>=? AND key<?")) return {results: workspaceEnabled?[]:[{key:"enterprise.owner_standalone.mikrotik_workspace",value:"off"}]};
         if(sql.startsWith("SELECT DISTINCT p.permission_key FROM staff_role_assignments"))return {results:grantedPermissions.map(permission_key=>({permission_key}))};
         if (sql.includes("staff_role_assignments") || sql.includes("hrm_staff_permission_overrides")) return {results:[]};
         throw Error("Unexpected query: " + sql);
