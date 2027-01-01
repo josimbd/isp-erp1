@@ -101,9 +101,14 @@ export async function captureCustomerEditFields(db:D1Database,id:number,data:For
 // published forms. A failed identity/permission check on a migrated DB is fatal.
 import type {PaymentPolicyEnv} from "./payment-tenant-policy.server";
 import type {Entity as StudioEntity,FieldView} from "../services/zeroCodeEngine.server";
+// A found table is remembered for this running instance; a missing one is not.
+const studioTables=new WeakMap<D1Database,Set<string>>();
 export async function hasStudioTables(db:D1Database, inspector=false){
   const name=inspector?"erp_page_table_columns":"studio_tenant";
-  return Boolean(await db.prepare("SELECT 1 AS ready FROM sqlite_master WHERE type='table' AND name=?").bind(name).first());
+  if(studioTables.get(db)?.has(name))return true;
+  const found=Boolean(await db.prepare("SELECT 1 AS ready FROM sqlite_master WHERE type='table' AND name=?").bind(name).first());
+  if(found)studioTables.set(db,(studioTables.get(db)??new Set()).add(name));
+  return found;
 }
 export async function studioFieldsFor(env:PaymentPolicyEnv,entity:StudioEntity,record?:number):Promise<FieldView>{
   if(!await hasStudioTables(env.DB))return {fields:[],values:{},version:0,schema:0};

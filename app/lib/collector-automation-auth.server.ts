@@ -10,7 +10,11 @@ export async function automationActor(db:D1Database,id:number,authorizedMs:numbe
  if(!row)return null;
  return {staffId:row.id,name:row.name,email:row.email,role:row.role,permissions:await currentStaffPermissions(db,row.id,row.role)};
 }
+// Only a complete, installed schema is remembered; tables are never removed.
+const automationReady=new WeakSet<D1Database>();
 export async function automationSchema(db:D1Database){
+ if(automationReady.has(db))return true;
  const row=await db.prepare("SELECT count(*) n FROM sqlite_schema WHERE type='table' AND name IN ('network_config_backup_schedules','network_config_backup_schedule_runs','collector_host_alert_settings','collector_host_alert_deliveries')").first<{n:number}>();
- return row?.n===4;
+ if(row?.n!==4)return false;
+ automationReady.add(db);return true;
 }
