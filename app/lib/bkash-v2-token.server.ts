@@ -54,6 +54,14 @@ export function providerError(e:V2Env,o:Record<string,unknown>){
  const raw=String(o.externalCode??o.statusCode??o.errorCode??"UNKNOWN").slice(0,40);
  return {externalCode:/^[a-zA-Z0-9_-]+$/.test(raw)?raw:"UNKNOWN",errorMessageEn:message};
 }
+/** bKash's own words on a rejection, safe to keep: one short line, no phone
+ * numbers and no long token-like strings. Credentials are already replaced by
+ * providerError. */
+export function providerNote(message:unknown){
+ if(typeof message!=="string")return null;
+ const text=message.replace(/[^\x20-\x7e]/g," ").replace(/\b01\d{9}\b/g,"[REDACTED]").replace(/[A-Za-z0-9._~+/=-]{24,}/g,"[REDACTED]").replace(/\s+/g," ").trim().slice(0,160);
+ return text&&text!=="Gateway result not confirmed"?text:null;
+}
 const safeKeys=["mode","paymentId","paymentID","trxId","trxID","originalTrxId","originalTrxAmount","refundTrxId","amount","refundAmount","currency","intent","merchantInvoiceNumber","merchantInvoice","transactionStatus","refundTransactionStatus","maxRefundableAmount","statusCode","externalCode","expires_in","token_type","paymentCreateTime","paymentExecuteTime","completedTime","verificationStatus","creditedAmount","couponAmount"];
 export function sanitized(o:Record<string,unknown>,depth=0):Record<string,unknown>{
  const out:Record<string,unknown>={};
@@ -117,7 +125,7 @@ export async function postV2(e:V2Env,tenant:string,op:Operation,payload:Record<s
    // The existing S-3 table expressly permits sandbox only. Keep production
    // evidence compact and separate: never store token strings, payloads,
    // payer details or raw provider text in the general audit trail.
-   try{await run(e,"INSERT INTO erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,after_json) VALUES(NULL,'payments.bkash_v2.api_call','payments','bkash_v2_profile',?,?)",tenant+":live",JSON.stringify({environment:c.mode,operation:op,httpStatus:status,outcome:evidence.outcome,providerCode:/^\d{1,12}$/.test(String(evidence.externalCode??evidence.statusCode??""))?String(evidence.externalCode??evidence.statusCode):null,durationMs:clock()-start}));}catch{/* no retry of monetary side effects */}
+   try{await run(e,"INSERT INTO erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,after_json) VALUES(NULL,'payments.bkash_v2.api_call','payments','bkash_v2_profile',?,?)",tenant+":live",JSON.stringify({environment:c.mode,operation:op,httpStatus:status,outcome:evidence.outcome,providerCode:/^\d{1,12}$/.test(String(evidence.externalCode??evidence.statusCode??""))?String(evidence.externalCode??evidence.statusCode):null,durationMs:clock()-start,...(evidence.outcome!=="PROVIDER_RESPONSE_OK"&&providerNote(evidence.errorMessageEn)?{providerMessage:providerNote(evidence.errorMessageEn)}:{})}));}catch{/* no retry of monetary side effects */}
   }
  }
 }

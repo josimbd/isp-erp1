@@ -157,3 +157,17 @@ db.exec("UPDATE bkash_v2_token SET call_newer_ms=0,lease_until_ms=0; UPDATE bkas
 const endpoint=await api("production-endpoint",{baseUrl:"https://other.pay.bka.sh/v2/",formPause:true});
 assert.equal(endpoint.status,200,JSON.stringify(endpoint.data));assert.equal(endpoint.data.paused,true);assert.equal(db.prepare("SELECT enabled FROM bkash_v2_mode_control WHERE tenant_id='fixture'").get().enabled,0);assert.equal(calls,1);
 console.log("PASS direct one-click credential and endpoint edits automatically pause only after safety checks; no manual toggle or automatic re-enable.");
+
+// A live rejection keeps bKash's own words (never credentials, tokens or phone
+// numbers) in the audit trail and on the page, so the reason is visible.
+db.exec("UPDATE bkash_v2_token SET ciphertext=NULL,iv=NULL,expires_at_ms=0,call_newer_ms=0,call_older_ms=0,lease_until_ms=0");
+globalThis.fetch=async()=>Response.json({statusCode:"9999",statusMessage:"Invalid credential for "+values.username+" token "+"a".repeat(40)+" call "+["017","12345678"].join("")});
+const rejected=await api("connection",{environment:"live"});assert.notEqual(rejected.status,200);
+const call=JSON.parse(db.prepare("SELECT after_json FROM erp_audit_logs WHERE action='payments.bkash_v2.api_call' ORDER BY rowid DESC LIMIT 1").get().after_json);
+assert.equal(call.providerCode,"9999");
+assert.equal(call.providerMessage,"Invalid credential for [REDACTED] token [REDACTED] call [REDACTED]");
+const shown=(await v2ConnectionObservations(e,"fixture")).live;
+assert.equal(shown.status,"not_connected");
+assert.equal(shown.detail,"TOKEN_REJECTED · bKash 9999: Invalid credential for [REDACTED] token [REDACTED] call [REDACTED]");
+for(const secret of Object.values(values))assert.ok(!JSON.stringify(call).includes(secret)&&!shown.detail.includes(secret));
+console.log("PASS live rejection keeps bKash's code and redacted message in the audit and on the page.");
