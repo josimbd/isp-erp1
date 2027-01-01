@@ -60,6 +60,9 @@ const cases=[
  ['renewal ON failed at router',f=>renewed(f,{sync:'failed'}),0],
  ['active portal promise',f=>{renewed(f);f.sql.exec("INSERT INTO expired_portal_requests VALUES('t',1,2,'grace','active',0,2)");},0,true],
  ['closed portal promise',f=>{renewed(f);f.sql.exec("INSERT INTO expired_portal_requests VALUES('t',1,2,'grace','closed',0,2)");},1,true],
+ ['active portal promise despite old Branch/POP ON mark',f=>{renewed(f);f.sql.exec("INSERT INTO expired_portal_requests VALUES('t',1,2,'grace','active',0,2); INSERT INTO customer_connection_control_audit(customer_id,version,actor_staff_id,desired_state,action,detail) VALUES(1,1,9,'on','requested','branch switch synthetic')");},0,true],
+ ['closed portal promise after old Branch/POP ON mark',f=>{renewed(f);f.sql.exec("INSERT INTO expired_portal_requests VALUES('t',1,2,'grace','closed',0,2); INSERT INTO customer_connection_control_audit(customer_id,version,actor_staff_id,desired_state,action,detail) VALUES(1,1,9,'on','requested','branch switch synthetic')");},1,true],
+ ['another customer promise does not protect selected line',f=>{renewed(f);f.sql.exec("INSERT INTO expired_portal_requests VALUES('t',2,2,'grace','active',0,2)");},1,true],
  ['renewal and paid again',f=>{renewed(f);f.sql.exec("UPDATE invoices SET status='paid' WHERE id=2; INSERT INTO payments VALUES(2,1,2,500,0,'completed')");},0],
  ['renewal then VIP',f=>{renewed(f);f.sql.exec("UPDATE customers SET is_vip=1");},0],
 ];
@@ -71,6 +74,11 @@ for(const [name,setup,expect,portal] of cases){
   assert.equal(audit.actor_staff_id,null);assert.equal(audit.desired_state,'off');}
  console.log('ok',name,'queued',q.length);
 }
-// A second tick in the same window must not queue the same line again.
+// Promise can be accepted after the read but before the reserved OFF write.
+{const f=fixture(true);renewed(f);f.sql.exec("INSERT INTO customer_connection_control_audit(customer_id,version,actor_staff_id,desired_state,action,detail) VALUES(1,1,9,'on','requested','branch switch synthetic')");
+ const original=f.db.prepare;
+ f.db.prepare=q=>{if(q.includes("INSERT OR IGNORE INTO customer_connection_control"))f.sql.exec("INSERT INTO expired_portal_requests VALUES('t',1,2,'grace','active',0,2)");return original(q);};
+ const {r,q,ctrl}=await run(f);assert.equal(r.eligible,1);assert.equal(r.skipped,1);assert.equal(q.length,0);assert.equal(ctrl.desired_state,'on');assert.equal(ctrl.version,2);console.log('ok concurrent promise protects branch-restored customer');}
+ // A second tick in the same window must not queue the same line again.
 {const f=fixture(false);renewed(f);await run(f);const {q}=await run(f);assert.equal(q.length,0,'idempotent');console.log('ok second tick queues nothing');}
 console.log('PASS: automatic ON re-arms auto-OFF; staff ON, pending/failed ON, portal promise, payment and VIP still protect');

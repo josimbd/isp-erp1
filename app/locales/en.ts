@@ -5894,6 +5894,4 @@ export const en = {
   "Issued VAT (selected invoices)": "Issued VAT (selected invoices)",
   "Issued VAT (all invoices)": "Issued VAT (all invoices)",
   "No VAT (exempt)": "No VAT (exempt)",
-  "Free clients: ৳0 monthly record": "Free clients: ৳0 monthly record",
-  "Free clients: no monthly record": "Free clients: no monthly record",
 } as const;

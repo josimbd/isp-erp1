@@ -6233,6 +6233,4 @@ export const bn = {
   "Issued VAT (selected invoices)": "ইস্যু করা ভ্যাট (নির্বাচিত ইনভয়েস)",
   "Issued VAT (all invoices)": "ইস্যু করা ভ্যাট (সব ইনভয়েস)",
   "No VAT (exempt)": "ভ্যাট নেই (অব্যাহতি)",
-  "Free clients: ৳0 monthly record": "ফ্রি গ্রাহক: প্রতি মাসে ৳০ রেকর্ড",
-  "Free clients: no monthly record": "ফ্রি গ্রাহক: মাসিক রেকর্ড নয়",
 } as const;

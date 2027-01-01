@@ -6,7 +6,6 @@ import {readDashboardReceiptPeriod,type DashboardReceiptPeriod as ReceiptPeriodD
 import {readDashboardReporting,type DashboardReporting,type ReceiptBreakdown,type PackageBreakdown} from "../lib/dashboard-reporting.server";
 import {DashboardMetricIcon} from "../components/DashboardMetricIcon";
 import {currentSales,saleScope} from "../lib/pos-sales.server";
-import {readDashboardAccounting} from "../lib/accounting-entries.server";
 import {cascade} from "../lib/cascade.server";
 import {resources} from "../lib/access-levels";
 import {CollectionsChart,DeviceTable,SplitMeter,Trend,dashboardDevices} from "../components/DashboardMetrics";
@@ -358,7 +357,6 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
     (isAdmin||hasPermission(session,"dashboard.finance.view"))&&rights.permission("dashboard.finance.view")
     ?saleScope(env as AuthEnv,session,{profile:false,rights}).catch(()=>null):Promise.resolve(null);
   const salesJob=salesAccessJob.then(salesAccess=>salesAccess?currentSales(db,salesAccess,todayDhaka.slice(0,7),productCard,serviceCard).catch(()=>null):null);
-  const accountingJob=canReadFinance?readDashboardAccounting(env as AuthEnv,session,rights).catch(()=>null):Promise.resolve(null);
   const canPunchAttendance=scopeAdmin || hasPermission(session,"hrm.attendance.self");
   const overviewJob=scopeAdmin&&widget("central-overview")?hardwareSummaryJob.then(hardwareSummary=>readCentralOverview(env,session,hardwareSummary?.view.olt?hardwareSummary.olt:null).catch(()=>null)):null;
   const layoutJob=(canPunchAttendance || scopeAdmin || readCustomers || readBilling || readNetwork || readSupport || readPopExpenses || readPayroll || readInventory || canRead("settings")) ? readDashboardLayout(db).catch(()=>null) : defaultDashboardLayout;
@@ -394,7 +392,6 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
   });
   return {
     monthlySales,hardwareSummary,canReadNetworkTelemetry,
-    accounting:await accountingJob,
     hiddenResources:Object.keys(resources).filter(k=>!rights.cards(k)),
     centralOverview:overviewJob,
     expiringClients:widget("expiry")?expiringClients:[],
@@ -817,8 +814,6 @@ export default function DashboardPage() {
   const showSupport=canViewModule("support","tickets");
   const showCustomers=canViewModule("customers");
   const showBilling=canViewModule("billing","payments");
-  // Ledger-backed cards stay "—" until the accounting ledger has a live entry.
-  const accountingValue=(key:"income"|"expense"|"cash")=>{const v=dashboardData.accounting?.[key];return v==null?"—":money(v/100);};
   const financeCards=[
     ["Monthly Bill",money(operations[8]?.total),"Active clients monthly billing","/billing/list","billing"],
     ["Collected Bill",money(operations[9]?.total),"Payments received this month",monthlyCollections,"billing"],
@@ -826,8 +821,8 @@ export default function DashboardPage() {
     ["Total Due",money(finance.due),"Outstanding invoices","/billing/list?payment_status=due","billing"],
     ["Service Sales Invoice",money(dashboardData.monthlySales?.services==null?null:dashboardData.monthlySales.services/100),"Service sales","/inventory/pos?sales=service&month="+dhakaMonth+"#documents","sales"],
     ["Product Sales Invoice",money(dashboardData.monthlySales?.products==null?null:dashboardData.monthlySales.products/100),"Product sales","/inventory/pos?sales=product&month="+dhakaMonth+"#documents","sales"],
-    ["Income",accountingValue("income"),"Income records","/finance/journal?month="+dhakaMonth+"#income","income"],
-    ["Expense",accountingValue("expense"),"Expense records","/finance/journal?month="+dhakaMonth+"#expense","expense"],
+    ["Income","—","Income records","/finance/journal?month="+dhakaMonth+"#income","income"],
+    ["Expense","—","Expense records","/finance/journal?month="+dhakaMonth+"#expense","expense"],
     ["Credited Amount","—","POP credit records","/pop/funding","pop"],
     ["POP Fund","—","POP funds","/pop/funding","pop"],
     ["POP Bill","—","POP billing","/pop/payments","pop"],
@@ -839,12 +834,9 @@ export default function DashboardPage() {
     ["SMS Balance","—","SMS service","/modules/sms","sms"],
     ["Purchase Payable Due","—","Purchase payables","/inventory/pos?documents=purchase#documents","purchase"],
     ["Purchase Paid Amount","—","Purchase payments","/inventory/pos?documents=purchase#documents","purchase"],
-    ["Cash On Hand",accountingValue("cash"),"Daily account","/finance/journal?month="+dhakaMonth+"#cash","daily_account"]
+    ["Cash On Hand","—","Daily account","/finance/journal?month="+dhakaMonth+"#cash","daily_account"]
   ] as const;
-  // The tuples above keep the journal routes; viewers with ledger access open the ledger pages.
-  const ledger=dashboardData.accounting?.href;
-  const ledgerHref:Record<string,string|undefined>={Income:ledger?.income,Expense:ledger?.expense,"Cash On Hand":ledger?.cash};
-  const visibleFinanceCards=financeCards.map(([label,value,note,to,module])=>[label,value,note,ledgerHref[label]??to,module] as const).filter(([label, , ,to,module])=>dashboardData.canReadFinance&&
+  const visibleFinanceCards=financeCards.filter(([label, , ,to,module])=>dashboardData.canReadFinance&&
     canFollow(to)&&(!to.startsWith("/finance/journal")||dashboardData.canOpenJournal)&&
     (module!=="purchase"||dashboardData.canOpenPurchases)&&(module!=="sales"||dashboardData.monthlySales!=null)&&showCard(label)&&!dashboardAccess?.hiddenMenuPaths?.includes(to.split("?")[0])&&(module!=="sms"||showSms)&&canViewModule(module));
   // User-local presentation preferences; permissions remain enforced by visibleCards.

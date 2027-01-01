@@ -1,5 +1,4 @@
 export const prorationSetting="billing.prorate_activation_cycle";
-export const freeZeroInvoiceSetting="billing.free_zero_invoice";
 export async function prorateActivation(db:D1Database){
  const row=await db.prepare("SELECT value FROM settings WHERE key=?").bind(prorationSetting).first<{value:string}>();
  return row?.value==="1";

@@ -1,6 +1,6 @@
 import {recurringDiscountReady} from "./billing-discount";
-import { ACTIVE_BILLING_CUSTOMER_SQL, FREE_TIER_CUSTOMER_SQL } from "./billing-eligibility";
-import {prorateActivation,activationCycleSql,permanentAutoBilling,freeZeroInvoiceSetting} from "./billing-proration.server";
+import { ACTIVE_BILLING_CUSTOMER_SQL } from "./billing-eligibility";
+import {prorateActivation,activationCycleSql,permanentAutoBilling} from "./billing-proration.server";
 import { STAFF_CUSTOMER_SCOPE_SQL } from "./customer-branch-scope.server";
 
 /** Evaluate installation-wide admin access and current assignments in the same query. */
@@ -63,7 +63,6 @@ export async function generateMonthlyInvoices(db: D1Database, input: MonthlyBill
   const nextDue="date("+nextDueMonth+",printf('+%d days',min(cycle.due_day,cast(strftime('%d',date("+nextDueMonth+",'+1 month','-1 day')) as integer))-1))";
   const payableOn=enabled?"CASE WHEN "+dueDateExpr+"<"+billedOn+" THEN "+nextDue+" ELSE "+dueDateExpr+" END":dueDateExpr;
   const withDiscount=await recurringDiscountReady(db);
-  const freeRecords=!input.activationCatchUp&&(await db.prepare("SELECT value FROM settings WHERE key=?").bind(freeZeroInvoiceSetting).first<{value:string}>())?.value==="1";
   const statements = [
     db.prepare(`
       INSERT OR IGNORE INTO invoices
@@ -87,29 +86,6 @@ export async function generateMonthlyInvoices(db: D1Database, input: MonthlyBill
         )
     `.replace("billing_period, billing_run_id)",withDiscount?"billing_period, billing_run_id, permanent_discount_pending)":"billing_period, billing_run_id)").replace("cycle.period, cycle.run_id",withDiscount?"cycle.period, cycle.run_id, 1":"cycle.period, cycle.run_id")).bind(input.period, issueDate, input.dueDate, runId, input.dueDay, input.fixedBillingDay,
       ...(input.generationMode === "client_billing_date" ? [input.asOfDate] : []), ...scope.args),
-    // Free-tier ৳0 records use their own run marker, so they are never counted,
-    // totalled or announced as a bill.
-    ...(freeRecords?[db.prepare(`
-      INSERT OR IGNORE INTO invoices
-        (invoice_number, customer_id, package_id, amount, status, issue_date, due_date, paid_date, notes, billing_period, billing_run_id${withDiscount?", permanent_discount_pending":""})
-      SELECT
-        'JBD-' || replace(cycle.period, '-', '') || '-' || upper(hex(randomblob(8))),
-        c.id, c.package_id, 0, 'paid', ${issueDateExpr}, ${dueDateExpr}, ${issueDateExpr},
-        'Free service for ' || cycle.period, cycle.period, cycle.run_id || ':free'${withDiscount?", 1":""}
-      FROM customers c
-      CROSS JOIN (SELECT ? AS period, ? AS issue_date, ? AS due_date, ? AS run_id, ? AS due_day, ? AS fixed_billing_day) cycle
-      WHERE ${FREE_TIER_CUSTOMER_SQL}
-        ${startFilter}
-        ${clientDueFilter}
-        ${scope.sql}
-        AND NOT EXISTS (
-          SELECT 1 FROM invoices existing
-          WHERE existing.customer_id = c.id
-            AND (existing.billing_period = cycle.period
-              OR (existing.billing_period IS NULL AND substr(existing.issue_date, 1, 7) = cycle.period))
-        )
-    `).bind(input.period, issueDate, input.dueDate, runId, input.dueDay, input.fixedBillingDay,
-      ...(input.generationMode === "client_billing_date" ? [input.asOfDate] : []), ...scope.args)]:[]),
     db.prepare(`
       INSERT OR IGNORE INTO invoice_notification_queue (invoice_id, channel)
       SELECT i.id, 'sms' FROM invoices i JOIN customers c ON c.id=i.customer_id
@@ -132,7 +108,6 @@ export async function generateMonthlyInvoices(db: D1Database, input: MonthlyBill
   ];
   const results = await db.batch(statements);
   const created = Number(results[0]?.meta?.changes || 0);
-  const freeCreated = freeRecords ? Number(results[1]?.meta?.changes || 0) : 0;
   const run = await db.prepare(`
     SELECT total_amount,
       (SELECT COUNT(*) FROM invoice_notification_queue q JOIN invoices i ON i.id=q.invoice_id WHERE i.billing_run_id=? AND q.channel='sms') AS sms_queued,
@@ -143,7 +118,6 @@ export async function generateMonthlyInvoices(db: D1Database, input: MonthlyBill
     runId,
     period: input.period,
     created,
-    freeCreated,
     totalAmount: Number(run?.total_amount || 0),
     smsQueued: Number(run?.sms_queued || 0),
     emailQueued: Number(run?.email_queued || 0)

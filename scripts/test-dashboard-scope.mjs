@@ -82,8 +82,6 @@ context.readCustomerStatusSnapshot=async(_db,actor,now)=>{assert.equal(actor,pri
 context.readBillingPeriodSnapshot=async(_db,actor,month,now)=>{assert.equal(actor,principal);assert.match(month,/^\d{4}-\d{2}$/);assert.ok(Number.isFinite(now.getTime()));return {available:false,reason:"scope_or_schema_unavailable"};};
 context.getStaffSession=async()=>principal;
 context.saleScope=async()=>null;
-// Ledger SQL, sync and access fences are exercised in test-accounting-entries.mjs.
-context.readDashboardAccounting=async(_env,actor)=>{assert.equal(actor,principal);return null;};
 context.hasPermission=(actor,key)=>actor?.permissions.some(p=>p==='*'||p===key);
 const source=fs.readFileSync('app/routes/_index.tsx','utf8');
 const loaderSource=source.slice(source.indexOf('export async function loader'),source.indexOf('\nconst money='));
@@ -880,3 +878,24 @@ console.log('PASS dashboard loader: Branch/POP/customer/network/staff isolation,
 
 assert.ok(reportingActors.length>0,"Authorized native Dashboard launches the reviewed reporting projection");
 console.log("PASS native Dashboard reporting helper authenticated integration");
+
+// Defer the unqualified parallel accounting prototype. The qualified journal
+// remains the sole source of posted income/expense and signed cash movement.
+const routeRegistry=fs.readFileSync('app/routes.ts','utf8');
+const plannedModules=fs.readFileSync('app/routes/module-placeholder.tsx','utf8');
+const journalSource=fs.readFileSync('app/routes/finance-journal.tsx','utf8');
+assert.ok(routeRegistry.includes('route("finance/journal","routes/finance-journal.tsx")'),"Canonical journal remains registered");
+assert.ok(routeRegistry.includes('route("modules/:module", "routes/module-placeholder.tsx")'),"Deferred accounting links still have the qualified placeholder route");
+for(const module of ['accounting','income','expense','daily-account']){
+  assert.ok(!routeRegistry.includes(`route("modules/${module}", "routes/accounting.tsx"`),"Unqualified parallel ledger route stays unregistered");
+  assert.ok(plannedModules.includes(`${module==='daily-account'?'"daily-account"':module}:{title:`),"Planned module metadata retained: "+module);
+}
+assert.ok(!source.includes('accounting-entries.server')&&!source.includes('accountingValue(')&&!source.includes('readDashboardAccounting'),"Dashboard must not import or display the partial ledger projection");
+for(const [label,anchor] of [['Income','income'],['Expense','expense'],['Cash On Hand','cash']]){
+  assert.ok(source.includes(`["${label}","—",`),"Unqualified dashboard amount remains unavailable: "+label);
+  assert.ok(source.includes(`+dhakaMonth+"#${anchor}"`),"Dashboard retains canonical journal navigation: "+label);
+}
+assert.ok(!executedSql.some(q=>/\baccounting_(?:entries|sync_state)\b/i.test(q)),"Real dashboard loader never reads or initializes the deferred ledger");
+assert.ok(journalSource.includes('Cash movement {money(account("cash"))}'),"Signed journal cash movement is not relabelled as available cash");
+assert.ok(!fs.existsSync('migrations/2027-01-01-accounting-entries.sql'),"No unapproved prototype migration in candidate");
+console.log("PASS qualified accounting navigation and unavailable dashboard values; no duplicate ledger reads or migration");

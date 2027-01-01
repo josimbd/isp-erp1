@@ -208,15 +208,16 @@ export async function action({context,params,request}:ActionFunctionArgs){
     if(vatPolicy&&(vatRaw!==null||modeRaw!==null)&&!hasPermission(actor,billingVatPermission))return Response.json({error:"VAT management permission required."},{status:403});
     if(!vatPolicy&&modeRaw!==null)return Response.json({error:"VAT policy migration required."},{status:409});
     let vat:number|null=null,mode:string|null=null,exempt:0|1|null=null;
+    const exemptionReady=vatPolicy&&await packageVatExemptReady(db);
     try{if(vatRaw!==null)vat=vatRate(vatRaw);if(modeRaw!==null)mode=packageVatMode(modeRaw);}catch(error){return Response.json({error:(error as Error).message},{status:400});}
     // "No VAT" is a 0% exempt package; the excluded mode keeps the issued-invoice VAT trigger unchanged.
     if(mode!==null){
-     if(mode==="none"&&!await packageVatExemptReady(db))return Response.json({error:"VAT exemption migration required."},{status:409});
-     exempt=mode==="none"?1:0;
+     if(mode==="none"&&!exemptionReady)return Response.json({error:"VAT exemption migration required."},{status:409});
+     exempt=exemptionReady?(mode==="none"?1:0):null;
      if(mode==="none"){vat=0;mode="excluded";}
     }
     const metadata=(packageId:number|null)=>vatPolicy
-     ?db.prepare("INSERT INTO package_configuration_details(package_id,vat_percent,assignment_mode,vat_mode) SELECT coalesce(?,max(id)),coalesce(?,(SELECT vat_percent FROM package_configuration_details WHERE package_id=?),0),?,coalesce(?,(SELECT vat_mode FROM package_configuration_details WHERE package_id=?)) FROM packages WHERE true ON CONFLICT(package_id) DO UPDATE SET vat_percent=excluded.vat_percent,assignment_mode=excluded.assignment_mode,vat_mode=excluded.vat_mode").bind(packageId,vat,packageId,assignmentMode,mode,packageId)
+     ?db.prepare("INSERT INTO package_configuration_details(package_id,vat_percent,assignment_mode,vat_mode) SELECT coalesce(?,max(id)),coalesce(?,(SELECT vat_percent FROM package_configuration_details WHERE package_id=?),0),?,coalesce(?,(SELECT vat_mode FROM package_configuration_details WHERE package_id=?)) FROM packages WHERE true ON CONFLICT(package_id) DO UPDATE SET vat_percent="+(exemptionReady&&mode===null?"CASE WHEN package_configuration_details.vat_exempt=1 THEN 0 ELSE excluded.vat_percent END":"excluded.vat_percent")+",assignment_mode=excluded.assignment_mode,vat_mode=excluded.vat_mode").bind(packageId,vat,packageId,assignmentMode,mode,packageId)
      :db.prepare("INSERT INTO package_configuration_details(package_id,vat_percent,assignment_mode) SELECT coalesce(?,max(id)),coalesce(?,(SELECT vat_percent FROM package_configuration_details WHERE package_id=?),0),? FROM packages WHERE true ON CONFLICT(package_id) DO UPDATE SET vat_percent=excluded.vat_percent,assignment_mode=excluded.assignment_mode").bind(packageId,vat,packageId,assignmentMode);
     const exemption=(packageId:number|null)=>exempt===null?[]:[db.prepare("UPDATE package_configuration_details SET vat_exempt=? WHERE package_id=coalesce(?,(SELECT max(id) FROM packages))").bind(exempt,packageId)];
     const vasIds=[...new Set(form.getAll("vas_service_ids").map(Number))];

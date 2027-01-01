@@ -3,7 +3,7 @@ import {Link} from "react-router";
 
 type Entry={solution_id:string;version:number;category:string;title_bn:string;title_en:string;guidance_bn:string;guidance_en:string;status:string;content_digest:string;kind?:"QA"|"POLICY";enabled?:number;knowledge_revision?:number};
 type Answer={success?:boolean;error?:string;solutions?:Entry[]};
-const api="/api/ai-command/memory";
+const api="/api/ai-command/memory?surface=system-hub";
 const send=(body:Record<string,unknown>)=>fetch(api,{method:"POST",credentials:"same-origin",cache:"no-store",headers:{"Content-Type":"application/json","Accept":"application/json"},body:JSON.stringify(body)});
 
 /** Owner editor for the built-in AI. Uses the native AI Command Center API and its own permissions. */
@@ -24,21 +24,21 @@ export function SystemHubAiTraining({bn}:{bn:boolean}){
  };
  useEffect(()=>{void load();},[]);
  async function act(body:Record<string,unknown>,done:string){
-  if(busy)return;setBusy(true);setNotice("");
-  try{const r=await send(body),data=await r.json() as Answer;setNotice(r.ok&&data.success?done:tr("Not saved. Reload and try again.","সংরক্ষণ হয়নি। আবার লোড করে চেষ্টা করুন।"));await load();}
-  catch{setNotice(tr("Not saved. Reload and try again.","সংরক্ষণ হয়নি। আবার লোড করে চেষ্টা করুন।"));}
+  if(busy)return false;setBusy(true);setNotice("");
+  try{const r=await send(body),data=await r.json() as Answer;const saved=r.ok&&data.success===true;setNotice(saved?done:tr("Not saved. Reload and try again.","সংরক্ষণ হয়নি। আবার লোড করে চেষ্টা করুন।"));await load();return saved;}
+  catch{setNotice(tr("Not saved. Reload and try again.","সংরক্ষণ হয়নি। আবার লোড করে চেষ্টা করুন।"));return false;}
   finally{setBusy(false);}
  }
  async function add(event:FormEvent<HTMLFormElement>){
   event.preventDefault();
   const form=event.currentTarget,v=new FormData(form),field=(k:string)=>String(v.get(k)??"").trim();
-  await act({operation:"draft",scope_kind:"TENANT",kind:field("kind")==="POLICY"?"POLICY":"QA",category:field("category"),title_bn:field("title_bn"),title_en:field("title_en"),guidance_bn:field("guidance_bn"),guidance_en:field("guidance_en")},tr("Saved as a draft. Approve it to start using it.","খসড়া হিসেবে সংরক্ষণ হয়েছে। ব্যবহার শুরু করতে অনুমোদন দিন।"));
-  form.reset();
+  const saved=await act({operation:"draft",scope_kind:"TENANT",kind:field("kind")==="POLICY"?"POLICY":"QA",category:field("category"),title_bn:field("title_bn"),title_en:field("title_en"),guidance_bn:field("guidance_bn"),guidance_en:field("guidance_en")},tr("Saved as a draft. Approve it to start using it.","খসড়া হিসেবে সংরক্ষণ হয়েছে। ব্যবহার শুরু করতে অনুমোদন দিন।"));
+  if(saved)form.reset();
  }
  if(entries===null)return <p role="status">{tr("Loading…","লোড হচ্ছে…")}</p>;
- if(unavailable)return <div className="hub-native"><p>{tr("Turn on the AI Command Center and its approval permission to train the built-in AI here.","এখানে বিল্ট-ইন এআই শেখাতে AI কমান্ড সেন্টার ও তার অনুমোদনের অনুমতি চালু করুন।")}</p><Link to="/settings/ai-command-center">{tr("Open AI Command Center","AI কমান্ড সেন্টার খুলুন")}</Link></div>;
+ if(unavailable)return <div className="hub-native"><p>{tr("Training is unavailable. Check that the System Hub is unlocked, the AI Command Center and approval permissions are enabled, and the training schema is installed.","প্রশিক্ষণ এখন ব্যবহারযোগ্য নয়। System Hub আনলক, AI কমান্ড সেন্টার ও অনুমোদনের অনুমতি চালু এবং প্রশিক্ষণ স্কিমা ইনস্টল আছে কিনা যাচাই করুন।")}</p><Link to="/settings/ai-command-center">{tr("Open AI Command Center","AI কমান্ড সেন্টার খুলুন")}</Link></div>;
  return <section className="ai-train" aria-label={tr("Built-in AI training","বিল্ট-ইন এআই প্রশিক্ষণ")}>
-  <p>{tr("Questions, answers and ISP policies you add here are used by the zero-cost built-in AI. It answers when a staff question matches a saved question exactly. Nothing is sent to an outside AI.","এখানে যোগ করা প্রশ্ন, উত্তর ও ISP নীতিমালা বিনা খরচের বিল্ট-ইন এআই ব্যবহার করে। স্টাফের প্রশ্ন সংরক্ষিত প্রশ্নের সাথে হুবহু মিললে উত্তর দেয়। বাইরের কোনো এআই-তে কিছু পাঠানো হয় না।")}</p>
+  <p>{tr("Questions, answers and ISP policies you add here are used by the zero-cost built-in AI. It answers when a staff question matches a saved question exactly. Nothing is sent to an outside AI. Do not save passwords, credentials, personal or customer information.","এখানে যোগ করা প্রশ্ন, উত্তর ও ISP নীতিমালা বিনা খরচের বিল্ট-ইন এআই ব্যবহার করে। স্টাফের প্রশ্ন সংরক্ষিত প্রশ্নের সাথে হুবহু মিললে উত্তর দেয়। বাইরের কোনো এআই-তে কিছু পাঠানো হয় না। পাসওয়ার্ড, গোপন তথ্য বা গ্রাহকের ব্যক্তিগত তথ্য সংরক্ষণ করবেন না।")}</p>
   {notice&&<p className="hub-notice" role="status">{notice}</p>}
   <form className="ai-train-form" onSubmit={add}>
    <label>{tr("Type","ধরন")}<select name="kind" defaultValue="QA"><option value="QA">{tr("Question & answer","প্রশ্ন ও উত্তর")}</option><option value="POLICY">{tr("ISP policy","ISP নীতিমালা")}</option></select></label>
