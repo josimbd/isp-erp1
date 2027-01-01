@@ -295,7 +295,8 @@
     "migrations/2026-12-31-branch-pop-suite.sql": "0810158ce8969fe1f94a5b036838fc49c8bfb388c4a79cd2564ec447bcdb5a4d",
     "migrations/2027-01-01-accounting-entries.sql": "e787bc5386deb7088136367a9b4f7bf770513fbb691b731224b316a4007503d6",
     "migrations/2027-01-01-billing-engine.sql": "8e15fd88ac99fd9d2274f55f5f82425034ea736f5114f448c9e5a3942ca362c0",
-    "migrations/2027-01-01-system-hub-ai-training.sql": "52ba201593005a828b6c7ed06c2550b1083be17c36f2ceb75ef99f478b71a5bd"
+    "migrations/2027-01-01-system-hub-ai-training.sql": "52ba201593005a828b6c7ed06c2550b1083be17c36f2ceb75ef99f478b71a5bd",
+    "migrations/2027-01-01-joslink-sms-wallet.sql": "65cff6f4e309b3536c59d4652e9a0d50f985a126912eeaba209b3f324e3bfc5a"
   },
   "edges": [
     "app/lib/auto-suspend.ts -> app/lib/sms.ts",
@@ -309,6 +310,10 @@
     "app/lib/inventory-campaign.server.ts -> app/lib/sms-vault.server.ts",
     "app/lib/inventory-campaign.server.ts -> app/lib/sms.ts",
     "app/lib/invoice-editor.server.ts -> app/lib/auth.server.ts",
+    "app/lib/joslink-sms-client.server.ts -> app/lib/sms-vault.server.ts",
+    "app/lib/joslink-sms-client.server.ts -> app/lib/sms.ts",
+    "app/lib/joslink-sms-host.server.ts -> app/lib/sms-vault.server.ts",
+    "app/lib/joslink-sms-host.server.ts -> app/lib/sms.ts",
     "app/lib/login-location.server.ts -> app/lib/payment-tenant-policy.server.ts",
     "app/lib/mikrotik-api-observations.server.ts -> app/lib/auth.server.ts",
     "app/lib/mikrotik-api-profiles.server.ts -> app/lib/auth.server.ts",
@@ -436,5 +441,5 @@
     "workers/app.ts runAutoSuspend 2",
     "workers/app.ts sendSms 5"
   ],
-  "tests": "77ab6d584df65e2369e898384e85f70f232f879c0684b6ee836d1440e727cc2a"
+  "tests": "d004f19fd514eac15af7822d49cae84ab6403a861e6189e554bfd32c848cebe3"
 }
