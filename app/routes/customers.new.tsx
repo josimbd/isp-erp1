@@ -29,6 +29,7 @@ import {PublishedFields} from "../components/PublishedFields";
 import {captureFields,fieldInput,fieldWrites,formSections} from "../lib/ui-fields.server";
 import {staffPickerOptions,resolveStaffAssignment,staffAssignmentFields,type StaffAssignment,type StaffAssignmentField,customerPackages,routerPlaces,type RouterPlaces} from "../lib/customer-onboarding-options.server";
 import { CustomerFieldError } from "../lib/customer-field-error";
+import { clientLimit, clientLimitFailure } from "../lib/commercial-license-scope.server";
 import { CustomerFieldIssues, CustomerFieldMessage } from "../components/CustomerFieldIssues";
 import { useUiLanguage } from "../lib/use-ui-language";
 import {netMonthlyBill,priceLockError} from "../lib/price-lock.server";
@@ -342,6 +343,7 @@ export async function action({ context, request }: ActionFunctionArgs) {
       }
     }
     const commercialBlock=(env as typeof env&{JOSLINK_COMMERCIAL_PROVISIONING?:string}).JOSLINK_COMMERCIAL_PROVISIONING==="true"?await import("../lib/joslink-commercial-provisioning.server").then(m=>m.requireJoslinkProvisioning(env,request)):null;if(commercialBlock)throw commercialBlock;
+    const clients=await clientLimit(env as AuthEnv);if(clients.full)return {error:clients.full};
     // The authenticated create permission and complete file selection were checked above.
     if (paperlessEkyc) {
       const secret = getCustomerOtpSecret(env);
@@ -391,7 +393,7 @@ export async function action({ context, request }: ActionFunctionArgs) {
       uploaded.push(onboardingSignatureKey);
     }
     customerCreateAttempted = true;
-    const created = await createCustomer(env.DB, input, env.PPPOE_ENCRYPTION_KEY, env.NID_ENCRYPTION_KEY, monthlyBillOverride,customValues,layout.revision,fieldWrites(env.DB,"customer",session.staffId,extensionValues),binding,nameBn,trace?[trace,...studioWrites]:studioWrites,receipt?.stamp(),permanent??undefined,Object.keys(identityAssignments).length?{actor:session,fields:identityAssignments}:undefined,lifecycle?.status,lifecycle?.status==="left"?receipt!.leftHistory():undefined);
+    const created = await createCustomer(env.DB, input, env.PPPOE_ENCRYPTION_KEY, env.NID_ENCRYPTION_KEY, monthlyBillOverride,customValues,layout.revision,fieldWrites(env.DB,"customer",session.staffId,extensionValues),binding,nameBn,[...(trace?[trace]:[]),...studioWrites,...clients.guard],receipt?.stamp(),permanent??undefined,Object.keys(identityAssignments).length?{actor:session,fields:identityAssignments}:undefined,lifecycle?.status,lifecycle?.status==="left"?receipt!.leftHistory():undefined);
     const customerId = Number(created.meta?.last_row_id || 0);
     if (!Number.isSafeInteger(customerId) || customerId < 1) throw new Error("The customer save did not return a valid customer ID.");
     customerCreated = true;
@@ -460,10 +462,12 @@ export async function action({ context, request }: ActionFunctionArgs) {
     if(error instanceof Response&&error.status===402&&error.headers.get("X-JOSLink-Activation")==="required")throw error;
     // A failed response can follow a committed customer insert. Only clean up
     // before an insert was attempted, so a saved front image is never deleted.
-    const knownFieldFailure=error instanceof CustomerFieldError && !customerCreated;
+    const overLimit=clientLimitFailure(env as AuthEnv,error);
+    const knownFieldFailure=(error instanceof CustomerFieldError || !!overLimit) && !customerCreated;
     if ((!customerCreateAttempted || knownFieldFailure) && otpReservation) await releaseReservedCustomerOtp(env.DB, otpReservation.challengeId).catch(() => undefined);
     if (bucket && (!customerCreateAttempted || knownFieldFailure)) await Promise.all(uploaded.map(key => bucket.delete(key).catch(() => undefined)));
     if (error instanceof CustomerFieldError && knownFieldFailure) return error.field ? {field:error.field,error:error.message} : {error:error.message};
+    if (overLimit && knownFieldFailure) return {error:overLimit};
     const message = error instanceof Response ? "Customer submission could not be verified. Open Client List before retrying." : error instanceof Error ? error.message : "Customer could not be created";
     return { error: customerCreated ? "The customer was created, but a follow-up record failed. Do not submit again; open the saved customer from Client List and contact an administrator." : customerCreateAttempted ? message + " Check Client List before retrying; the save result could not be confirmed and uploaded documents have been kept." : message };
   }

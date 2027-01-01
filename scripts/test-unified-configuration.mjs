@@ -12,6 +12,7 @@ const options=compile("app/lib/configuration-options.ts");
 const identity=compile("app/lib/installation-identity.server.ts",{"./payment-tenant-policy.server":{paymentPortalTenant:e=>e.tenant}});
 const events=compile("src/core/eventBus.ts");
 const cache=compile("src/core/cacheLayer.ts",{"./eventBus":events,"../../app/lib/installation-identity.server":identity});
+let vasOn=true;
 const route=compile("app/routes/configuration.$type.tsx",{
  "../lib/billing-discount":compile("app/lib/billing-discount.ts"),
  "../../src/core/cacheLayer":cache,
@@ -19,7 +20,8 @@ const route=compile("app/routes/configuration.$type.tsx",{
  "../lib/auth.server":{getStaffSession:async e=>e.actor,hasPermission:(a,k)=>a?.permissions.includes(k),isSameOrigin:r=>r.headers.get("Origin")===new URL(r.url).origin},
  "../lib/package-schema.server":{ensurePackageSchema:async()=>{}},
  "../lib/package-network.server":{headquarters:async()=>true,networkPolicy:async()=>null},
- "../lib/ui-fields.server":{captureFields:async()=>[],fieldInput:()=>({}),fieldWrites:()=>[]}
+ "../lib/ui-fields.server":{captureFields:async()=>[],fieldInput:()=>({}),fieldWrites:()=>[]},
+ "../lib/module-access.server":{moduleAccess:async()=>({has:key=>key!=="vas"||vasOn})}
 });
 const migration=read("migrations/2026-12-06-unified-configuration.sql")+read("migrations/2026-12-22-worker-reliability.sql");
 function fixture(tenant){
@@ -72,6 +74,19 @@ r=await submit("package",{...pack,intent:"update",id:pid,vat_percent:"5",display
 assert.equal(a.cx.prepare("SELECT display_on_profile FROM packages WHERE id=?").get(pid).display_on_profile,0);
 assert.equal((await submit("package",{...pack,intent:"update",id:pid,vat_percent:"101"})).status,400);
 assert.equal(a.cx.prepare("SELECT vat_percent FROM package_configuration_details WHERE package_id=?").get(pid).vat_percent,5);
+// OTT & VAS off: the form has no VAS fields, a direct POST is refused and saved links survive a package edit.
+{
+ const {assignment_mode,...plain}=pack,links=()=>a.cx.prepare("SELECT vas_service_id,assignment_mode FROM package_vas_services WHERE package_id=?").all(pid).map(row=>({...row}));
+ a.cx.exec("INSERT INTO vas_services(id,name,price,billing_cycle,is_active) VALUES(9,'Fixture OTT',100,'monthly',1)");
+ assert.ok((await submit("package",{...pack,intent:"update",id:pid,vas_service_ids:9})).ok);
+ const linked=[{vas_service_id:9,assignment_mode:"automatic"}];assert.deepEqual(links(),linked);
+ vasOn=false;
+ for(const forged of [{vas_service_ids:9},{assignment_mode}])assert.equal((await submit("package",{...plain,...forged,intent:"update",id:pid})).status,403);
+ r=await submit("package",{...plain,intent:"update",id:pid,price:"600"});assert.ok(r.ok,await r.clone().text());
+ assert.equal(a.cx.prepare("SELECT price FROM packages WHERE id=?").get(pid).price,600);assert.deepEqual(links(),linked);
+ assert.equal(a.cx.prepare("SELECT assignment_mode FROM package_configuration_details WHERE package_id=?").get(pid).assignment_mode,"automatic");
+ vasOn=true;assert.ok((await submit("package",{...pack,intent:"update",id:pid})).ok);assert.deepEqual(links(),[]);
+}
 
 const actor={staffId:1,role:"admin",permissions:["billing.vat.manage"]};
 const auth={hasPermission:(a,k)=>a.permissions.includes(k)};
@@ -116,12 +131,14 @@ const listRoute=compile("app/routes/configuration.$type.tsx",{
  "../lib/configuration-options":{choicesSql:"SELECT fixture_choices",configuredProtocols:(p)=>p},
  "../lib/package-network.server":{headquarters:async(_db,actor)=>actor.role==="admin",networkPolicy:async()=>policy,networkInventory:async()=>{inventoryReads++;return {packages:[{id:2}],routers:[],profiles:[]}}},
  "../lib/package-tariff.server":{packageAdministration:async()=>{administrationReads++;return {policy,tariffsReady:true,rates:[],branches:[],pops:[],merchants:[]}},savePackageAdministration:async(_db,actor)=>{if(actor.role!=="admin")throw new Response("forbidden",{status:403});administrationSaves++}},
- "../lib/ui-fields.server":{formSections:async()=>[]}
+ "../lib/ui-fields.server":{formSections:async()=>[]},
+ "../lib/module-access.server":{moduleAccess:async()=>({has:key=>key!=="vas"||vasOn})}
 });
 const loadEnv={actor:{role:"admin",permissions:["roles.manage"]},DB:{prepare(sql){return {all:async()=>({results:sql.includes("SELECT p.id AS operational_id")?[{operational_id:1},{operational_id:2}]:[]})}}}};
 const loadView=(query="",env=loadEnv)=>listRoute.loader({context:{cloudflare:{env}},params:{type:"package"},request:new Request("https://fixture.invalid/configuration/package"+query)});
 let view=await loadView();
 assert.equal(view.administration,null);assert.equal(view.canManageAdministration,true);assert.equal(view.items.length,2);assert.equal(administrationReads,0);assert.equal(inventoryReads,0);
+assert.deepEqual(view.vasServices,[]);vasOn=false;assert.equal((await loadView()).vasServices,null,"OTT & VAS off leaves the VAS section out");vasOn=true;
 view=await loadView("?view=administration&workspace=master");assert.equal(view.administrationView,true);assert.ok(view.administration);assert.equal(administrationReads,1);
 const scoped={...loadEnv,actor:{role:"staff",permissions:["roles.manage"]}};
 view=await loadView("",scoped);assert.equal(view.administration,null);assert.equal(view.canManageAdministration,false);assert.deepEqual(view.items.map(x=>x.operational_id),[2]);assert.equal(inventoryReads,1);

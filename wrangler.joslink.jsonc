@@ -5,7 +5,7 @@
   // Each Cloudflare account builds this repository with its own token, so no account id is written here.
   "$schema": "./node_modules/wrangler/config-schema.json",
   "name": "joslink-commercial-erp",
-  "main": "./workers/app.ts",
+  "main": "./workers/joslink.ts",
   "compatibility_date": "2026-10-23",
   "compatibility_flags": ["nodejs_compat"],
   "observability": { "enabled": true },
@@ -18,6 +18,10 @@
     "STAFF_SESSION_D1_MODE": "authoritative"
   },
   "assets": { "directory": "./build/client" },
+  // One SQLite database per hosted ISP. Nothing uses it until ISP_HOSTING_MODE is set.
+  // A release that adds or changes this must use `wrangler deploy`, not `versions upload`.
+  "durable_objects": { "bindings": [{ "name": "ISP_DATABASE", "class_name": "IspDatabase" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["IspDatabase"] }],
   "triggers": { "crons": ["0 2 * * *", "*/5 * * * *", "5 18 * * *", "* * * * *"] },
   "d1_databases": [
     { "binding": "DB", "database_name": "joslink-commercial-db", "database_id": "0e9e5cb0-2866-475b-b33c-8650f55ba8e3" }

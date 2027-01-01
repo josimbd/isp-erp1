@@ -38,6 +38,9 @@ dialog.page-help-dialog {padding:0; width:min(640px,calc(100% - 24px)); max-heig
   --jos-plum: var(--jos-royal-plum);
   --jos-cyan: var(--jos-vibrant-cyan);
   --jos-connector: #0499d4;
+  /* Owner-approved pair for primary 3D buttons in the licence and System Hub workspaces. */
+  --jos-royal-plum: #5b1b6b;
+  --jos-vibrant-cyan: #0088cc;
   --jos-brand-action: #006d97;
   --jos-brand-blue-light: #66c1e4;
   --jos-brand-plum-light: #cc9fcd;
@@ -1364,3 +1367,13 @@ dialog.page-help-dialog {padding:0; width:min(640px,calc(100% - 24px)); max-heig
  .j-notification-ticker .j-ticker-track {animation:none}
  .j-notification-ticker .j-ticker-viewport {overflow-x:auto;scrollbar-width:thin}
 }
+
+.otp-channels{display:grid;gap:10px;min-width:0;margin-top:14px;padding:14px;border:1px solid #d5ddea;border-radius:14px}
+.otp-channels h3,.otp-channels p{margin:0;line-height:1.5}.otp-channels h3{font-size:1rem}
+.otp-channels summary{min-height:40px;display:flex;align-items:center;font-weight:600;cursor:pointer}
+.otp-channels form{display:flex;flex-wrap:wrap;gap:10px;align-items:end;padding:8px 0}
+.otp-channels label{display:grid;gap:4px;flex:1 1 220px;min-width:0;font-size:.85rem}
+.otp-channels input{min-width:0;min-height:40px;padding:6px 10px;border:1px solid #c3cde0;border-radius:10px;font:inherit}
+.otp-channels button{min-height:40px;padding:6px 16px;border:1px solid #d5ddea;border-radius:10px;font:inherit;font-weight:600;cursor:pointer}
+.otp-channels button[type=submit]{border:0;color:#fff;background:linear-gradient(135deg,var(--jos-royal-plum,#5b1b6b),var(--jos-vibrant-cyan,#0088cc));box-shadow:0 3px 0 #31103b}
+.totp-setup{margin-bottom:18px}.totp-setup h3 span{white-space:nowrap;font-size:12px;border:1px solid currentColor;border-radius:99px;padding:1px 8px;margin-left:6px}.totp-setup label{display:grid;gap:4px;margin-bottom:10px;max-width:340px}.totp-setup input,.totp-codes{min-height:40px;padding:8px 10px;border:1px solid #9fb3c4;border-radius:8px;font:inherit;width:100%}.totp-codes{max-width:340px;font-family:monospace}.totp-setup button{min-height:40px;padding:8px 16px;border:0;border-radius:8px;color:#fff;background:linear-gradient(135deg,var(--jos-royal-plum,#5b1b6b),var(--jos-vibrant-cyan,#0088cc));box-shadow:0 3px 0 #3d1248;font-weight:700;cursor:pointer}.totp-qr{display:block;width:200px;height:200px}.totp-setup code{word-break:break-all}
