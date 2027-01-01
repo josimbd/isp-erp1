@@ -9,7 +9,8 @@ import {ispDatabase,type IspDatabaseStub} from "./client";
 type Bindings=Record<string,unknown>;
 const stores=["CUSTOMER_DOCUMENTS","BRAND_ASSETS","BACKUPS"] as const;
 // Never handed to an ISP: central data, platform authority and installer settings.
-const platformOnly=["ISP_DATABASE","SAAS_COMMERCE_DB","SAAS_CATALOG_TENANT_ID","ISP_HOSTING_MODE","MASTER_INSTALLATION","LICENSE_SIGNING_SECRET","PAYMENT_POLICY_DB","PAYMENT_POLICY_TENANT_ID","ADMIN_SETUP_TOKEN","ERP_INSTALL_MODE","JOSLINK_NODE_ID","JOSLINK_NODE_SECRET","JOSLINK_MAIN_ORIGIN"];
+const platformOnly=["ISP_DATABASE","SAAS_COMMERCE_DB","SAAS_CATALOG_TENANT_ID","ISP_HOSTING_MODE","MASTER_INSTALLATION","LICENSE_SIGNING_SECRET","PAYMENT_POLICY_DB","PAYMENT_POLICY_TENANT_ID","ADMIN_SETUP_TOKEN","ERP_INSTALL_MODE","JOSLINK_NODE_ID","JOSLINK_NODE_SECRET","JOSLINK_MAIN_ORIGIN",
+ "JOSLINK_BKASH_MODE","JOSLINK_BKASH_BASE_URL","JOSLINK_BKASH_APP_KEY","JOSLINK_BKASH_APP_SECRET","JOSLINK_BKASH_USERNAME","JOSLINK_BKASH_PASSWORD","JOSLINK_BKASH_AUTH_STYLE","JOSLINK_BKASH_CHECKOUT_HOSTS"];
 // The platform's sending accounts. An ISP gets them only as the default for one-time codes.
 export const codeAccounts=["RESEND_API_KEY","EMAIL_FROM","OTP_WHATSAPP_TOKEN","OTP_WHATSAPP_PHONE_ID","OTP_WHATSAPP_TEMPLATE","SMS_GATEWAY_URL","SMS_GATEWAY_TOKEN","TELEGRAM_BOT_TOKEN","TELEGRAM_BOT_NAME"];
 
@@ -66,10 +67,12 @@ const refused=(status:number)=>new Response(status===404?"Not found":"This ISP s
 /** The platform's own sending accounts, as far as it has them. */
 export const platformCodes=(env:object)=>Object.fromEntries(codeAccounts.flatMap(name=>name in env?[[name,(env as Bindings)[name]]]:[]));
 type Prepare=(own:D1Database,tenant:string)=>Promise<void>;
+/** What an ISP that is switched off is shown, when there is something to pay. */
+type Locked=(tenant:string,request:Request)=>Promise<Response|null>;
 /** An ISP whose database is kept in another Cloudflare account is answered there. */
 type Remote=(node:{id:string;origin:string},tenant:string,request:Request)=>Promise<Response>;
 /** The env to serve this request with, or the refusal to send instead. */
-export async function hostedEnv<E extends HostingEnv>(env:E,request:Request,prepare?:Prepare,remote?:Remote):Promise<E|Response>{
+export async function hostedEnv<E extends HostingEnv>(env:E,request:Request,prepare?:Prepare,remote?:Remote,locked?:Locked):Promise<E|Response>{
  if(env.ISP_HOSTING_MODE!=="shared-v1")return env;
  const host=new URL(request.url).hostname,base=normalizeLicenseDomain(env.JOSLINK_BASE_DOMAIN);
  // The installation's own address and the base domain keep the installation's data.
@@ -81,7 +84,7 @@ export async function hostedEnv<E extends HostingEnv>(env:E,request:Request,prep
   .bind(host).first<{tenant_id:string;state:string;term:string|null;expires_at_ms:number|null;node_id:string|null;node_origin:string|null;node_enabled:number|null}>();
  if(!row)return refused(404);
  const status=ispStatus(row.state,row.term,row.expires_at_ms,Date.now());
- if(status!=="free"&&status!=="active")return refused(403);
+ if(status!=="free"&&status!=="active")return await locked?.(row.tenant_id,request)??refused(403);
  // Never fall back to a database here: that would open a second, empty one.
  if(row.node_id)return remote&&row.node_origin&&row.node_enabled===1?remote({id:row.node_id,origin:row.node_origin},row.tenant_id,request):refused(503);
  const scoped=tenantEnv(env,row.tenant_id,"https://"+host,spaces.get(spaces.idFromName(row.tenant_id)));

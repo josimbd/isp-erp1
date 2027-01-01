@@ -283,6 +283,23 @@ async function setNode(call:Call,data:Data){
  ]);
 }
 
+/** A payment bKash has confirmed: extends the licence once and switches the ISP on. */
+export async function payLicense(call:Call,tenant:string,order:string,months:number){
+ const row=await call.db.prepare(ispSelect+" WHERE t.tenant_id=?").bind(tenant).first<IspRow>()??refuse(404,"no_isp");
+ const paid=await call.db.prepare("SELECT status FROM saas_software_payments WHERE order_id=? AND tenant_id=?").bind(order,tenant).first<{status:string}>();
+ if(paid?.status==="settled")return;
+ if(paid?.status!=="paid"||row.term==="lifetime"||row.revision===null)return refuse(409,"not_payable");
+ const expires=addMonths(Math.max(call.now,row.expires_at_ms??0),months),term=months===1?"monthly":months===12?"yearly":"custom";
+ await commit(call,tenant,"isp.paid",
+  call.db.prepare("UPDATE saas_software_payments SET status='settled',updated_at_ms=? WHERE order_id=? AND status='paid' AND EXISTS(SELECT 1 FROM saas_isp_plans WHERE tenant_id=? AND revision=?)").bind(call.now,order,tenant,row.revision),
+  {state:row.state,term:row.term,expiresAt:row.expires_at_ms},{term,expiresAt:expires,months,order},
+  (done,rid)=>[
+   touchIsp(call,tenant,row.revision!),
+   call.db.prepare("UPDATE saas_tenants SET state='active' WHERE tenant_id=? AND "+done).bind(tenant,rid),
+   writeLicense(call,tenant,term,call.now,expires,done,rid)
+  ]);
+}
+
 const reads:Record<string,(call:Call,data:Data)=>Promise<object>>={state:catalog,isps,audit};
 const writes:Record<string,(call:Call,data:Data)=>Promise<unknown>>={
  "package.save":savePackage,"prices.save":savePrices,"terms.save":saveTerms,"isp.create":createIsp,"isp.plan":setPlan,
