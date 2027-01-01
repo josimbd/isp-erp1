@@ -450,7 +450,7 @@
     "parent": "page.modules-settings"
   },
   "page.staff-permissions": {
-    "label": "App Users & Access",
+    "label": "Staff Access",
     "path": "/staff-permissions",
     "parent": "page.modules-settings"
   },

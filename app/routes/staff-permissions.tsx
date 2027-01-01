@@ -66,9 +66,9 @@ const {roles,staff,modules,canOnboard,canPortal}=useLoaderData<typeof loader>();
   }
   const roleNames=(s:any)=>isProtected(s)?s.role==="admin"?"Admin":"Super Admin":String(s.assigned_roles||"").split(",").filter(Boolean).map(key=>(roles as any[]).find(r=>r.role_key===key)?.role_name||key).join(", ")||t("Not assigned");
   const selected=(staff as any[]).find(s=>String(s.id)===staffId);
-  const tabs=[["users","Application Users"],["groups","User Roles (Group)"],["matrix","Role Modules (Granular Matrix)"],...(canPortal?[["portal","Client Portal Menus"]]:[])] as [typeof activeTab,string][];
+  const tabs=[["users","Staff Access"],["groups","User Roles (Group)"],["matrix","Role Modules (Granular Matrix)"],...(canPortal?[["portal","Client Portal Menus"]]:[])] as [typeof activeTab,string][];
   return <main className="au-page">
-    <header className="au-head"><h1>{t("App Users & Access")}</h1><span>JupiterBD ERP / Security · {t("Staff accounts and role assignments · passwords are never displayed")}</span></header>
+    <header className="au-head"><h1>{t("Staff Access")}</h1><span>JupiterBD ERP / Security · {t("Staff accounts and role assignments · passwords are never displayed")}</span></header>
     {notice&&<p role="status" className="au-note au-ok">{notice}</p>}
     {error&&<p role="alert" className="au-note au-bad">{error}</p>}
     <nav aria-label={t("User management sections")} className="au-tabs">

@@ -1527,6 +1527,8 @@ export const bn = {
   "Staff Employee": "কর্মী",
   "Recorded": "নথিভুক্ত",
   "User management sections": "ব্যবহারকারী ব্যবস্থাপনার বিভাগ",
+  "Staff Access": "স্টাফ অ্যাক্সেস",
+  "New Staff Access": "নতুন স্টাফ অ্যাক্সেস",
   "Application Users": "অ্যাপ্লিকেশন ব্যবহারকারী",
   "User Roles & Permissions": "ব্যবহারকারীর ভূমিকা ও অনুমতি",
   "Staff accounts and role assignments · passwords are never displayed": "স্টাফ অ্যাকাউন্ট ও ভূমিকা নির্ধারণ · পাসওয়ার্ড দেখানো হয় না",
