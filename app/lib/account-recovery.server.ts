@@ -1,6 +1,6 @@
 import {digestHex,hashPassword,type AuthEnv} from "./auth.server";
 import {setClientPassword} from "./client-auth.server";
-import {recoveryWays,sendRecoveryCode,type RecoveryEnv as DeliveryEnv} from "./recovery-code.server";
+import {recoveryWays,sendRecoveryCodeResult,type RecoveryDelivery,type RecoveryEnv as DeliveryEnv} from "./recovery-code.server";
 import {telegramChat} from "./telegram-link.server";
 
 // Delivery belongs to recovery-code.server: this ISP's own channels and the SMS
@@ -58,13 +58,20 @@ export async function deliverRecovery(env:RecoveryEnv,purpose:"password"|"login_
  const db=env.DB,accounts=await findAccounts(db,identity);
  if(!accounts.length)return;
  const contact=!!localMobile(identity)||isEmail(identity),name=await ispName(db);
- const report=async(ok:boolean)=>{if(!ok)await db.prepare("INSERT INTO system_logs(level,category,message) VALUES('warning','system','Account recovery message was not accepted by the gateway')").run();};
+ const report=async(result:RecoveryDelivery)=>{
+  if(result!=="accepted")await db.prepare("INSERT INTO system_logs(level,category,message) VALUES('warning','system',?)").bind(result==="unknown"?"Account recovery message acceptance is unconfirmed":"Account recovery message was not accepted by the gateway").run();
+ };
  if(purpose==="login_id"||contact&&accounts.length>1){
   // Only the owner of that exact mobile or email receives the list.
   if(!contact)return;
-  const typed=localMobile(identity),ids=accounts.slice(0,6).map(a=>a.login).join(", ");
+  const typed=localMobile(identity);
+  // A login ID that looks like an email or mobile is not proof of ownership
+  // of that address. Include only accounts whose recorded contact matches.
+  const matching=accounts.filter(a=>typed?!!a.phone&&localMobile(a.phone)===typed:first(a.email)?.toLowerCase()===identity.toLowerCase());
+  if(!matching.length)return;
+  const ids=matching.slice(0,6).map(a=>a.login).join(", ");
   // WhatsApp code templates cannot carry a list, so it goes as SMS or email text.
-  await report(await sendRecoveryCode(env,typed?{mobile:typed}:{email:identity},ids,name+(purpose==="password"?": several accounts use this contact. Reset with your own login ID:":": your login ID is"),fetch,["sms","email"]).catch(()=>false));
+  await report(await sendRecoveryCodeResult(env,typed?{mobile:typed}:{email:matching[0].email},ids,name+(purpose==="password"?": several accounts use this contact. Reset with your own login ID:":": your login ID is"),fetch,["sms","email"]).catch(()=>"rejected" as const));
   return;
  }
  if(accounts.length!==1)return;
@@ -80,9 +87,9 @@ export async function deliverRecovery(env:RecoveryEnv,purpose:"password"|"login_
  if(saved.meta.changes!==1)return;
  // Only the newest code works.
  await db.prepare("UPDATE account_recovery_codes SET used_at=datetime('now') WHERE account_kind=? AND account_id=? AND used_at IS NULL AND request_hash<>?").bind(account.kind,account.id,requestHash).run();
- const ok=await sendRecoveryCode(env,to,code,`${name}: your password reset code (${CODE_MINUTES} minutes) is`).catch(()=>false);
- if(!ok)await db.prepare("UPDATE account_recovery_codes SET used_at=datetime('now') WHERE request_hash=?").bind(requestHash).run();
- await report(ok);
+ const result=await sendRecoveryCodeResult(env,to,code,`${name}: your password reset code (${CODE_MINUTES} minutes) is`).catch(()=>"rejected" as const);
+ if(result==="rejected")await db.prepare("UPDATE account_recovery_codes SET used_at=datetime('now') WHERE request_hash=?").bind(requestHash).run();
+ await report(result);
 }
 
 export async function completeRecovery(env:RecoveryEnv,requestId:string,code:string,password:string,meta:{ip:string;ua:string}):Promise<boolean>{

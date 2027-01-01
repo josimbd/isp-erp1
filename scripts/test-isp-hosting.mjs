@@ -29,6 +29,10 @@ assert.equal(alpha.JOSLINK_HOSTED_TENANT,"alpha");
 const mailing=await at("alpha.base.invalid",{RESEND_API_KEY:"synthetic"});
 assert.equal(mailing.RESEND_API_KEY,undefined,"an ISP does not send its own mail from the platform account");
 assert.equal(mailing.OTP_DEFAULT.RESEND_API_KEY,"synthetic");
+const privateMailKeys=["OTP_EMAIL_ENABLED","OTP_EMAIL_DAILY_CAP","OTP_EMAIL_FROM_NAME","OTP_RESEND_API_KEY","OTP_RESEND_FROM","OTP_EMAIL_CF","OTP_CLOUDFLARE_ACCOUNT_ID","OTP_CLOUDFLARE_API_TOKEN","OTP_CLOUDFLARE_VERIFIED","OTP_CLOUDFLARE_FROM","OTP_CLOUDFLARE_RECIPIENTS","BILLING_EMAIL_RESEND_KEY","BILLING_EMAIL_FROM","BILLING_EMAIL_ENABLED","BILLING_EMAIL_START_AT","BILLING_EMAIL_FROM_NAME","BILLING_EMAIL_DAILY_CAP"];
+const scopedMail=await at("alpha.base.invalid",Object.fromEntries(privateMailKeys.map(key=>[key,"synthetic"])));
+for(const key of privateMailKeys){assert.equal(scopedMail[key],undefined,key);assert.equal(scopedMail.OTP_DEFAULT[key],undefined,key);}
+
 for(const name of ["SAAS_COMMERCE_DB","ISP_DATABASE","LICENSE_SIGNING_SECRET","ADMIN_SETUP_TOKEN","MASTER_INSTALLATION"])assert.equal(alpha[name],undefined,name);
 assert.equal(alpha.ERP_INSTALL_ORIGIN,"https://alpha.base.invalid");
 const object=await alpha.CUSTOMER_DOCUMENTS.get("nid/1.jpg");

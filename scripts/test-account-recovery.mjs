@@ -6,7 +6,7 @@ import {createRequire} from "node:module";
 import {DatabaseSync} from "node:sqlite";
 import {build} from "esbuild";
 
-const sent=[];let smsWorks=true;
+const sent=[];let smsWorks=true,mailStatus=200;
 const text=(await build({stdin:{resolveDir:process.cwd(),contents:`export * as ask from "./app/routes/api.password-reset.request";export * as finish from "./app/routes/api.password-reset.complete";
  export {hashPassword,verifyPassword} from "./app/lib/auth.server";`},bundle:true,write:false,platform:"node",format:"cjs",jsx:"automatic",loader:{".css":"empty"},external:["react","react/*","react-router"],
  plugins:[{name:"gateway-doubles",setup(b){
@@ -27,7 +27,7 @@ const env={DB,CACHE,EMAIL_FROM:"erp@example.invalid",SMS_GATEWAY_URL:"https://sm
 globalThis.fetch=async(url,init)=>{const b=JSON.parse(init.body);
  if(String(url)===env.SMS_GATEWAY_URL){sent.push({via:"sms",to:b.to,message:b.message});return new Response("{}",{status:smsWorks?200:500});}
  if(String(url).startsWith("https://api.telegram.org/")){sent.push({via:"telegram",to:b.chat_id,message:b.text});return new Response("{}");}
- assert.equal(url,"https://api.resend.com/emails");sent.push({via:"email",to:b.to[0],message:b.text});return new Response("{}");};
+ assert.equal(url,"https://api.resend.com/emails");sent.push({via:"email",to:b.to[0],message:b.text,from:b.from});return new Response("{}",{status:mailStatus});};
 
 const mobile=tail=>["017","22000",tail].join(""),old="fixture old password",fresh="fixture new password";
 const h=await app.hashPassword(old);
@@ -92,3 +92,29 @@ for(const identity of ["nobody.here",mobile("903"),"CL-954",mobile("999")]){
  env.SMS_GATEWAY_URL="";
  const ways=await (await app.ask.loader({context:{cloudflare:{env}}})).json();assert.deepEqual(ways,{sms:false,email:false,telegram:false});assert.equal((await ask("owner.one")).status,503);}
 console.log("PASS account recovery: staff, POP and client reset and ID lookup, neutral answers, limits, lockouts and gateway failure");
+
+// Primary managed email integrates with the new unified recovery; there are
+// no legacy password-reset links, nor any send to an unrecorded address.
+sql.exec("DELETE FROM staff_password_reset_attempts;DELETE FROM account_recovery_codes");
+Object.assign(env,{PAYMENT_POLICY_MODE:"owner_standalone",OTP_EMAIL_ENABLED:"true",OTP_EMAIL_FROM_NAME:"Fixture ISP",OTP_RESEND_FROM:"otp@example.invalid",OTP_RESEND_API_KEY:"synthetic-dedicated"});
+assert.deepEqual(await (await app.ask.loader({context:{cloudflare:{env}}})).json(),{sms:false,email:false,telegram:false},"provider key alone does not enable recovery");
+sql.prepare("INSERT INTO settings(key,value) VALUES('managed_otp_email_v1',?)").run(JSON.stringify({enabled:true,resendOn:true,cloudflareOn:false,dailyCap:40,revision:1,senderName:"Fixture ISP"}));
+assert.equal((await (await app.ask.loader({context:{cloudflare:{env}}})).json()).email,true);
+env.SMS_GATEWAY_URL="https://sms.example.invalid/send";smsWorks=true;
+// An accepted managed email reaches the contact recorded on the account.
+{const a=await ask("cl-951");assert.equal(a.status,200);assert.equal(a.sent.length,1);assert.equal(a.sent[0].via,"email");assert.equal(a.sent[0].to,"client951@example.invalid");assert.equal(a.sent[0].from,"Fixture ISP <otp@example.invalid>");assert.equal(await finish(a.body.request_id,codeIn(a.sent[0])),200);}
+// A login ID resembling an email must not leak account identities to that address.
+staff(905,"staff",mobile("905"),"alias@example.invalid");
+{const a=await ask("alias@example.invalid","login_id");assert.equal(a.status,200);assert.equal(a.sent.length,0);
+ const b=await ask("staff905@example.invalid","login_id");assert.equal(b.sent.length,1);assert.equal(b.sent[0].to,"staff905@example.invalid");assert.match(b.sent[0].message,/alias@example.invalid/);}
+// A lost/unknown response may still deliver; never send an additional gateway
+// message and retain the same bounded, single-use challenge until expiry.
+mailStatus=500;
+{const a=await ask("owner.one");assert.equal(a.sent.length,1);assert.equal(a.sent[0].via,"email");assert.equal(await finish(a.body.request_id,codeIn(a.sent[0])),200);assert.equal(await finish(a.body.request_id,codeIn(a.sent[0])),400);}
+mailStatus=422;
+{const a=await ask("owner.one");assert.equal(a.sent.length,2);assert.equal(a.sent[0].via,"email");assert.equal(a.sent[1].via,"sms");assert.equal(await finish(a.body.request_id,codeIn(a.sent[1])),200);}
+mailStatus=200;
+sql.prepare("UPDATE settings SET value=? WHERE key='managed_otp_email_v1'").run(JSON.stringify({enabled:false,resendOn:true,cloudflareOn:false,dailyCap:40,revision:2,senderName:"Fixture ISP"}));
+env.RESEND_API_KEY="legacy"; // a previously saved default must not bypass OFF.
+{const a=await ask("owner.one");assert.equal(a.sent.length,1);assert.equal(a.sent[0].via,"sms");assert.equal((await (await app.ask.loader({context:{cloudflare:{env}}})).json()).email,false);}
+console.log("PASS managed primary mail in unified recovery: exact stored contacts, policy OFF, accepted, unknown and definitive fallback");
