@@ -293,6 +293,7 @@ export default [
   route("api/mobile/client", "routes/api.mobile.client.tsx"),
   route("api/client/nid", "routes/api.client.nid.tsx"),
   route("api/client-portal/credentials", "routes/api.client-portal-credentials.tsx"),
+  route("api/client-portal/sections", "routes/api.client-portal-sections.tsx"),
   route("api/bandwidth", "routes/api.bandwidth.tsx"),
   route("api/change-password", "routes/api.change-password.tsx"),
   route("api/customers", "routes/api.customers.tsx"),

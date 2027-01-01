@@ -1,4 +1,5 @@
-import {lazy,Suspense,useState} from "react";
+import {lazy,Suspense,useRef,useState} from "react";
+import {createPortal} from "react-dom";
 import type {AppUser} from "./AppUserWizard";
 import type {AccessRole} from "./RoleAccessEditor";
 import {useUiLanguage} from "../lib/use-ui-language";
@@ -10,6 +11,7 @@ type Data={users:AppUser[];roles:AccessRole[];selfId:number};
 export default function AppUserLauncher({staffId,onSaved}:{staffId?:number;onSaved?:()=>void}){
  const {t}=useUiLanguage();
  const [data,setData]=useState<Data|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState("");
+ const button=useRef<HTMLButtonElement>(null);
  async function open(){
   setBusy(true);setError("");
   try{
@@ -24,8 +26,9 @@ export default function AppUserLauncher({staffId,onSaved}:{staffId?:number;onSav
   finally{setBusy(false);}
  }
  return <>
-  <button type="button" disabled={busy} onClick={()=>void open()} style={{padding:"8px 14px",borderRadius:8,border:"none",background:"var(--color-primary)",color:"#fff",fontWeight:600,cursor:"pointer"}}>{busy?t("Loading…"):t(staffId?"App Login & Role":"New App User")}</button>
+  <button ref={button} type="button" disabled={busy} onClick={()=>void open()} style={{padding:"8px 14px",borderRadius:8,border:"none",background:"var(--color-primary)",color:"#fff",fontWeight:600,cursor:"pointer"}}>{busy?t("Loading…"):t(staffId?"App Login & Role":"New App User")}</button>
   {error&&<span role="alert" style={{alignSelf:"center",fontSize:12,color:"#a33b35"}}>{t(error)}</span>}
-  {data&&<Suspense fallback={null}><AppUserWizard users={data.users} roles={data.roles} selfId={data.selfId} start={staffId?data.users.find(u=>u.id===staffId):undefined} onClose={()=>setData(null)} onDone={()=>onSaved?.()}/></Suspense>}
+  {/* A form may not sit inside another form, so leave the surrounding one. */}
+  {data&&createPortal(<Suspense fallback={null}><AppUserWizard users={data.users} roles={data.roles} selfId={data.selfId} start={staffId?data.users.find(u=>u.id===staffId):undefined} onClose={()=>setData(null)} onDone={()=>onSaved?.()}/></Suspense>,button.current?.closest("form")?.parentElement??document.body)}
  </>;
 }

@@ -3,6 +3,7 @@ import {moduleAccess} from "../lib/module-access.server";
 import { useUiLanguage } from "../lib/use-ui-language";
 import { lazy, Suspense, useEffect, useState } from "react";
 import { useLoaderData, useRevalidator } from "react-router";
+import {PortalSectionSwitches} from "../components/PortalSectionSwitches";
 import AppUserLauncher from "../components/AppUserLauncher";
 const RoleAccessPanel=lazy(()=>import("../components/RoleAccessPanel").then(m=>({default:m.RoleAccessPanel})));
 import type { LoaderFunctionArgs } from "react-router";
@@ -113,7 +114,7 @@ const {roles,staff,branches,canOnboard,canPortal}=useLoaderData<typeof loader>()
     </section>}
     {activeTab==="portal"&&<section style={{background:"var(--bg-surface)",border:surfaceBorder,borderRadius:12,padding:18}}>
       <h2 style={{fontSize:18,marginTop:0}}>{t("Client Portal Menus")}</h2>
-      <p style={{color:"var(--color-text-main)"}}>Client portal menu visibility is not backed by a tenant-scoped preference API in this branch. Existing client portal access controls remain available here.</p>
+      <PortalSectionSwitches/>
       {canPortal&&<a href="/modules/client-portal-manage" style={{...primary,display:"inline-block",textDecoration:"none"}}>{t("Open Client Portal Access")}</a>}
     </section>}
     {activeTab==="matrix"&&<section style={{background:"var(--bg-surface)",border:surfaceBorder,borderRadius:12,padding:18}}><h2 style={{fontSize:17,marginTop:0}}>{t("Role permission matrix")}</h2><Suspense fallback={<p role="status">{t("Loading…")}</p>}><RoleAccessPanel roleKey={roleKey} onRole={setRoleKey} onNotice={setNotice} onDirty={setDirty}/></Suspense></section>}

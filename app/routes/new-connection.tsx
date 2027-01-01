@@ -79,7 +79,7 @@ export default function NewConnection(){
    <select id="nc-type" name="request_type" value={type} onChange={e=>setType(e.target.value)}><option value="new_connection">{l("New connection","নতুন সংযোগ")}</option><option value="relocation">{l("Move my connection (existing client)","সংযোগ অন্য ঠিকানায় নেওয়া (পুরনো গ্রাহক)")}</option>
     <option value="change_package">{l("Change package (existing client)","প্যাকেজ বদল (পুরনো গ্রাহক)")}</option><option value="other">{l("Other (existing client)","অন্যান্য (পুরনো গ্রাহক)")}</option></select>
    {existing&&<><label htmlFor="nc-code">{l("Client code","গ্রাহক কোড")}</label><input id="nc-code" name="client_code" required maxLength={60}/></>}
-   <button type="button" className="entry-submit" onClick={locate} disabled={finding}>{finding?l("Checking…","দেখা হচ্ছে…"):l("Use my location and check coverage","আমার লোকেশন দিয়ে সার্ভিস আছে কিনা দেখুন")}</button>
+   <button type="button" className="entry-submit" style={{marginBottom:15}} onClick={locate} disabled={finding}>{finding?l("Checking…","দেখা হচ্ছে…"):l("Use my location and check coverage","আমার লোকেশন দিয়ে সার্ভিস আছে কিনা দেখুন")}</button>
    {spot&&<><input type="hidden" name="latitude" value={spot.latitude}/><input type="hidden" name="longitude" value={spot.longitude}/><input type="hidden" name="accuracy" value={spot.accuracy}/></>}
    {(coverage||message)&&<p className="entry-message" role="status">{message||l(...WORDS[coverage!])}{area&&!message&&<strong> {area}</strong>}</p>}
    <label htmlFor="nc-name">{l("Your name","আপনার নাম")}</label><input id="nc-name" name="name" required minLength={2} maxLength={150} autoComplete="name"/>

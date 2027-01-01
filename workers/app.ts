@@ -1690,7 +1690,7 @@ function requiredPermission(path: string, method: string): string | null {
   if (path === "/api/billing-runs" || path === "/api/monthly-billing-settings") return method === "GET" || method === "HEAD" ? "billing.view" : "billing.create_invoice";
   if (path === "/api/hrm/payroll/approve") return "hrm.payroll.approve";
   if (path.startsWith("/modules/staff") || path.startsWith("/modules/hr-payroll")) return "hrm.view";
-  if (path === "/api/client-portal/credentials") return "customers.portal.manage";
+  if (path === "/api/client-portal/credentials" || path === "/api/client-portal/sections") return "customers.portal.manage";
   if (path === "/api/ip-management" || path === "/api/ip-management/allocations") return method === "GET" || method === "HEAD" ? "network.view" : "network.manage";
   if (path === "/api/network-ingest/status" || path === "/api/network-monitoring") return null;
   // Graph API enforces per-category view permission and branch/POP scope itself.
@@ -2182,6 +2182,8 @@ export default {
 
     const response = await requestHandler(request, Object.assign({cloudflare:{env,ctx}}, {verificationRequest:request,routePermission:requiredPermission,commercialPaybillOnly,paymentAuthorizationAudit}));
     const secured=securityHeaders(response);
+    if(response.ok&&request.method==="POST"&&["/api/login","/api/client/login","/api/portal/login","/api/mobile/unified-login"].includes(path))
+      ctx.waitUntil(import("../app/lib/login-network.server").then(m=>m.noteLoginNetwork(env.DB,request)).catch(()=>{}));
     if(inventoryVerification){secured.headers.set("Referrer-Policy","no-referrer");secured.headers.set("X-Robots-Tag","noindex, nofollow, noarchive");}
     if((env as AuthEnv).SESSION_GRACE_HMAC_KEY&&!request.headers.has("Authorization")&&request.method==="POST"){
       const cookies=secured.headers.getSetCookie();
