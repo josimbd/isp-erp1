@@ -145,23 +145,25 @@ async function book(db:D1Database,tenant:string,start:string){
  const found=new Set((await db.prepare(`SELECT name FROM sqlite_master WHERE name IN ('hrm_payroll_disbursements','hrm_salary_advance_receipts','hrm_salary_advances',
   'accounting_journal_documents','bw_buy_payments','inv_vendor_purchase_links','inventory_pos_documents','jos_inventory_branches')`).all<{name:string}>()).results.map(r=>r.name));
  const has=(...names:string[])=>names.every(n=>found.has(n)),parts=[`SELECT ${COLUMNS} FROM accounting_entries WHERE tenant_id='${tenant}'`];
- const daily=(key:number,type:EntryType,category:string,ref:string,from:string)=>`SELECT -(min(x.n)*10+${key}),'${tenant}','${type}','${category}',x.head,sum(x.paisa),'${ref}',x.day||':'||x.unit||':'||x.head,
-   count(*)||' payment(s)',x.day,NULL,x.day,NULL,x.unit FROM (${from}) x WHERE x.paisa>0 AND x.day>='${start}' GROUP BY x.day,x.unit,x.head`;
+ // D1 allows few UNION terms, so each source is a single one.
+ const daily=(key:number,ref:string,from:string)=>`SELECT -(min(x.n)*10+${key}),'${tenant}',x.type,x.category,x.head,sum(x.paisa),'${ref}',x.day||':'||x.unit||':'||x.head||':'||x.type,
+   count(*)||' payment(s)',x.day,NULL,x.day,NULL,x.unit FROM (${from}) x WHERE x.paisa>0 AND x.day>='${start}' GROUP BY x.day,x.unit,x.head,x.type,x.category`;
  // One payroll book per database, so these rows belong to this installation.
- if(has("hrm_payroll_disbursements"))parts.push(daily(1,"EXPENSE","Staff Salary","payroll",
-  `SELECT d.id n,CAST(round(d.amount*100) AS INTEGER) paisa,d.payment_date day,${headOf("d.payment_method")} head,${collectorUnit("d.staff_id")} unit FROM hrm_payroll_disbursements d`));
- if(has("hrm_salary_advance_receipts","hrm_salary_advances"))for(const [key,kind,type,category] of [[2,"disbursement","EXPENSE","Salary Advance"],[3,"repayment","INCOME","Salary Advance Returned"]] as const)
-  parts.push(daily(key,type,category,"salary_advance",`SELECT r.rowid n,r.amount_minor paisa,r.payment_date day,${headOf("r.payment_method")} head,${collectorUnit("a.staff_id")} unit
-   FROM hrm_salary_advance_receipts r JOIN hrm_salary_advances a ON a.tenant_id=r.tenant_id AND a.id=r.advance_id WHERE r.tenant_id='${tenant}' AND r.kind='${kind}'`));
+ if(has("hrm_payroll_disbursements"))parts.push(daily(1,"payroll",
+  `SELECT d.id n,'EXPENSE' type,'Staff Salary' category,CAST(round(d.amount*100) AS INTEGER) paisa,d.payment_date day,${headOf("d.payment_method")} head,${collectorUnit("d.staff_id")} unit FROM hrm_payroll_disbursements d`));
+ if(has("hrm_salary_advance_receipts","hrm_salary_advances"))parts.push(daily(2,"salary_advance",
+  `SELECT r.rowid n,CASE r.kind WHEN 'repayment' THEN 'INCOME' ELSE 'EXPENSE' END type,CASE r.kind WHEN 'repayment' THEN 'Salary Advance Returned' ELSE 'Salary Advance' END category,
+   r.amount_minor paisa,r.payment_date day,${headOf("r.payment_method")} head,${collectorUnit("a.staff_id")} unit
+   FROM hrm_salary_advance_receipts r JOIN hrm_salary_advances a ON a.tenant_id=r.tenant_id AND a.id=r.advance_id WHERE r.tenant_id='${tenant}'`));
  if(has("accounting_journal_documents")){
   const bandwidth=has("bw_buy_payments"),stock=has("inv_vendor_purchase_links","inventory_pos_documents","jos_inventory_branches");
   // A purchase belongs to the office whose stock received it. Other bills belong to the office that paid.
-  const office=stock?`(SELECT CASE WHEN o.code GLOB 'erp:pop:[0-9]*' THEN 'p:'||substr(o.code,9) WHEN o.code GLOB 'erp:branch:[0-9]*' THEN 'b:'||substr(o.code,12) ELSE 'head' END
-    FROM inv_vendor_purchase_links l JOIN inventory_pos_documents d ON d.id=l.purchase_id JOIN jos_inventory_branches o ON o.id=d.branch_id WHERE l.tenant_id=v.tenant_id AND l.payable_id=v.vendor_invoice)`:"NULL";
-  const line=bandwidth?"(SELECT b.method FROM bw_buy_payments b WHERE b.tenant_id=v.tenant_id AND b.voucher_id=v.id)":"NULL";
-  parts.push(`SELECT -(v.id*10+4),v.tenant_id,'EXPENSE',CASE WHEN ${line} IS NOT NULL THEN 'Bandwidth Bill' WHEN ${office} IS NOT NULL THEN 'Inventory Purchase' ELSE 'Vendor Payment' END,
-    CASE WHEN ${line} IS NULL THEN 'Cash' ELSE ${headOf(line)} END,v.net_minor,'vendor_payment',CAST(v.id AS TEXT),substr(v.counterparty,1,140),v.posted_on,v.actor_id,v.created_at,NULL,coalesce(${office},${collectorUnit("v.actor_id")})
-   FROM accounting_journal_documents v WHERE v.tenant_id='${tenant}' AND v.kind='vendor_payment' AND v.posting_sign=1 AND v.reversed_by_reference IS NULL AND v.net_minor>0 AND v.posted_on>='${start}'`);
+  parts.push(`SELECT -(v.id*10+4),v.tenant_id,'EXPENSE',${bandwidth?"CASE WHEN b.voucher_id IS NOT NULL THEN 'Bandwidth Bill' ELSE ":""}${stock?"CASE WHEN k.payable_id IS NOT NULL THEN 'Inventory Purchase' ELSE 'Vendor Payment' END":"'Vendor Payment'"}${bandwidth?" END":""},
+    ${bandwidth?`CASE WHEN b.voucher_id IS NULL THEN 'Cash' ELSE ${headOf("b.method")} END`:"'Cash'"},v.net_minor,'vendor_payment',CAST(v.id AS TEXT),substr(v.counterparty,1,140),v.posted_on,v.actor_id,v.created_at,NULL,
+    ${stock?`CASE WHEN k.payable_id IS NULL THEN ${collectorUnit("v.actor_id")} WHEN o.code GLOB 'erp:pop:[0-9]*' THEN 'p:'||substr(o.code,9) WHEN o.code GLOB 'erp:branch:[0-9]*' THEN 'b:'||substr(o.code,12) ELSE 'head' END`:collectorUnit("v.actor_id")}
+   FROM accounting_journal_documents v${bandwidth?" LEFT JOIN bw_buy_payments b ON b.voucher_id=v.id AND b.tenant_id=v.tenant_id":""}${stock?` LEFT JOIN inv_vendor_purchase_links k ON k.payable_id=v.vendor_invoice AND k.tenant_id=v.tenant_id
+    LEFT JOIN inventory_pos_documents d ON d.id=k.purchase_id LEFT JOIN jos_inventory_branches o ON o.id=d.branch_id`:""}
+   WHERE v.tenant_id='${tenant}' AND v.kind='vendor_payment' AND v.posting_sign=1 AND v.reversed_by_reference IS NULL AND v.net_minor>0 AND v.posted_on>='${start}'`);
  }
  return "("+parts.join(" UNION ALL ")+")";
 }
