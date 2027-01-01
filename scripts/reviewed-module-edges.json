@@ -80,6 +80,7 @@
   "app/routes/api.bkash-paybill-v14.settings.ts -> app/lib/auth.server.ts {getStaffSession,isSameOrigin}",
   "app/routes/api.client-portal-credentials.tsx -> app/lib/auth.server.ts {getStaffSession,hasPermission,isSameOrigin,typeAuthEnv}",
   "app/routes/api.client-portal-credentials.tsx -> app/lib/client-auth.server.ts {setClientPassword}",
+  "app/routes/api.client-portal-sections.tsx -> app/lib/auth.server.ts {getStaffSession,isSameOrigin,typeAuthEnv}",
   "app/routes/api.client-remote-ip.ts -> app/lib/auth.server.ts {getStaffSession,hasPermission,typeAuthEnv}",
   "app/routes/api.client-remote-ip.ts -> app/lib/mikrotik-api-observations.server.ts {readRouterApi}",
   "app/routes/api.client-remote-ip.ts -> app/lib/mikrotik-collection.server.ts {routerCollection}",

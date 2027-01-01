@@ -155,6 +155,12 @@ async function invoiceQuote(env:V14Env,c:ScopedCustomer,month:string){
  const invoice=candidates[0],due=result.invoices.find(x=>x.invoiceId===invoice.id),minor=Math.round((due?.outstandingAmount??0)*100);
  return minor>0&&toProviderMonth(invoice.billing_period)?{invoice,minor}:null;
 }
+async function billAlreadyPaid(env:V14Env,customerId:number,month:string){
+ const open=await env.DB.prepare("SELECT 1 FROM invoices WHERE customer_id=? AND archived_at IS NULL AND status IN ('unpaid','overdue','partial') AND (?='' OR billing_period=?) LIMIT 1").bind(customerId,month,month).first();
+ if(open)return false;
+ const paid=await env.DB.prepare("SELECT status FROM invoices WHERE customer_id=? AND archived_at IS NULL AND billing_period IS NOT NULL AND (?='' OR billing_period=?) ORDER BY billing_period DESC,id DESC LIMIT 1").bind(customerId,month,month).first<{status:string}>();
+ return paid?.status==="paid";
+}
 type Receipt={customer_id:number;client_code:string;trx:string;amount_minor:number;billing_period:string;approved_at:string;reference_number:number};
 // ERP generates a bookkeeping key only after independent verification.
 async function inboundOrderKey(tenant:string,merchantId:number,trx:string){
@@ -283,6 +289,10 @@ export async function handleBkashPaybillV14(env:V14Env,request:Request){
     if(concurrent)return concurrent.c.id===c.id&&concurrent.receipt.amount_minor===minor&&(!month||concurrent.receipt.billing_period===month)
      ?success({...receiptFields(concurrent.receipt,concurrent.paidAt),ConsumerName:c.name}):error("435","Transaction does not match bill");
    }
+   // Guide v1.4 §2: 436 when the bill is already paid. Only when nothing is
+   // open for that month (or at all) and the month's bill, or the latest bill,
+   // is paid; otherwise the lookup stays 404.
+   if(await billAlreadyPaid(env,c.id,month))return error("436","Already paid");
    return error("404","No single outstanding bill matches");
   }
   if(minor!==null&&minor!==quote.minor)return error("439","Amount does not match bill");

@@ -2,7 +2,7 @@ const assert=require('node:assert/strict'), fs=require('node:fs'),path=require('
 const mocks={
 "auth.server":`export const getStaffSession=async e=>e.actor, hasPermission=(a,p)=>a.permissions.includes(p), isSameOrigin=req=>req.headers.get("Origin")===new URL(req.url).origin,digestHex=async v=>[...new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(v)))].map(x=>x.toString(16).padStart(2,"0")).join(""),currentStaffPermissions=()=>[];`,
 "installation-identity.server":`export const installationTenant=async e=>e.tenant`,
-"module-access.server":`export const moduleAccess=async e=>({has:k=>k==="olt_onu"&&!e.moduleOff,pathAllowed:p=>p==="/network/ftth-gis"&&!e.moduleOff})`,
+"module-access.server":`export const moduleAccess=async e=>({has:k=>k==="fiber"&&!e.moduleOff,pathAllowed:p=>p==="/network/ftth-gis"&&!e.moduleOff})`,
 "cascade.server":`export const cascade=async e=>({pathLevel:()=>e.level??3,permission:p=>e.deniedPermission!==p})`,
 "hardware-permissions.server":`export const hardwareAccess=async (_,a)=>a.hw`,
 "master-settings-access.server":`export const tenantSettingsAdmin=async()=>true`

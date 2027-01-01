@@ -1,0 +1,29 @@
+/* App user wizard and role permission editor. Colours come from the shared branch-suite tokens. */
+.ra-scope{display:contents}
+.ra-layout{display:grid;grid-template-columns:minmax(220px,270px) minmax(0,1fr);gap:14px;align-items:start}
+.ra-side{display:grid;gap:10px;padding:14px;border:1px solid var(--bs-line);border-radius:12px;background:var(--bs-soft)}
+.ra-side h2{margin:0;font-size:1rem}
+.ra-side label{display:grid;gap:5px;font-size:.84rem;font-weight:650;color:var(--bs-muted)}
+.ra-side dl{display:grid;gap:4px;margin:0}
+.ra-side dl div{display:flex;justify-content:space-between;gap:8px}
+.ra-side dd{margin:0;font-weight:700}
+.ra-side select,.ra-tree input[type=search]{width:100%;min-height:38px;padding:6px 10px;border:1px solid var(--bs-line);border-radius:9px;background:var(--bs-paper);color:var(--bs-ink);font:inherit}
+.ra-tree{min-width:0}
+.ra-scroll{display:grid;max-height:70vh;overflow:auto;border:1px solid var(--bs-line);border-radius:12px;background:var(--bs-paper)}
+.ra-node{content-visibility:auto;contain-intrinsic-size:auto 56px}
+.ra-row{display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:8px 12px;border-bottom:1px solid var(--bs-line)}
+.ra-row[data-root=true]{background:var(--bs-soft)}
+.ra-name{flex:1 1 220px;min-width:0}
+.ra-name small,.ra-options small{display:block;color:var(--bs-muted);font-size:.74rem;overflow-wrap:anywhere}
+.ra-levels{display:flex;gap:10px;flex-wrap:wrap;font-size:.84rem}
+.ra-levels label{display:inline-flex;align-items:center;gap:4px}
+.ra-more{display:flex;gap:8px;flex-wrap:wrap}
+.ra-options{display:grid;gap:6px;max-height:50vh;overflow:auto;margin:0;padding:10px;border:1px solid var(--bs-line);border-radius:10px}
+.ra-steps{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 12px;padding:0;list-style:none;font-size:.84rem}
+.ra-steps li{padding:6px 10px;border:1px solid var(--bs-line);border-radius:999px;color:var(--bs-muted)}
+.ra-steps li[aria-current=step],.ra-steps li[data-done=true]{border-color:var(--bs-cyan);color:var(--bs-ink);font-weight:700}
+.ra-scope .bs-form :is(input,select){width:100%;min-height:38px;padding:6px 10px;border:1px solid var(--bs-line);border-radius:9px;background:var(--bs-paper);color:var(--bs-ink);font:inherit}
+.ra-wide{grid-column:1/-1}
+.ra-foot{justify-content:flex-end;margin-top:12px}
+.ra-secret{display:block;margin:6px 0;font-size:1rem;overflow-wrap:anywhere;user-select:all}
+@media(max-width:760px){.ra-layout{grid-template-columns:minmax(0,1fr)}.ra-scroll{max-height:none}}

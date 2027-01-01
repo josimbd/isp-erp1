@@ -36,7 +36,7 @@ const mocks = {
     releaseReservedCustomerOtp: async () => {throw new Error('Unexpected OTP operation');},
     reserveVerifiedCustomerOtp: async () => {throw new Error('Unexpected OTP operation');},
   },
-  'db.ts': {createCustomer: async (db,input,_secretKey,_nidKey,override,...rest) => {
+  'db.ts': {getCustomersPaginated: async () => {throw new Error('Unexpected directory read');}, createCustomer: async (db,input,_secretKey,_nidKey,override,...rest) => {
     if(realCreateFixtures.has(db)){
       const real=await load('app/lib/db.ts',{real:true});
       if(real.status!=='evaluated')await real.evaluate();
@@ -164,6 +164,11 @@ const currentBack = (state,id=1) => state.sqlite.prepare("SELECT object_key FROM
 
 const create=await route('customers.new.tsx');
 const edit=await route('customers.$customerId.edit.tsx');
+const {rememberLicenseScope}=(await load('app/lib/commercial-license-scope.server.ts')).namespace;
+function licenseClients(env,clientLimit){
+  env.ERP_INSTALL_ORIGIN='https://erp.example.invalid';
+  rememberLicenseScope(env.ERP_INSTALL_ORIGIN,{tenantId:'fixture',expiryDate:'2099-01-01',modules:null,clientLimit});
+}
 principal=actor();
 
 // Import leaves an unknown required-storage phone as empty text and mobile_number as NULL.
@@ -963,6 +968,43 @@ console.log('PASS existing profile edit without router evidence; new clients and
   } finally { sqlite.close(); }
 }
 console.log('PASS Bangla name Add → Edit → reload, omission versus clear, field visibility, Branch/POP and custom data preservation');
+
+// The licence's client limit on Add Client: checked before the save and again inside it.
+{
+  const state=fixture(), {sqlite,env}=state;
+  try {
+    realCreateFixtures.add(env.DB);
+    principal=actor();
+    const count=()=>sqlite.prepare('SELECT count(*) n FROM customers').get().n;
+    const add=(code,files)=>{const body=newForm(files);body.set('client_code',code);body.set('username',code.toLowerCase());return call(create.action,args(state,body));};
+    assert.equal(count(),2);
+    licenseClients(env,2);
+    assert.match((await add('LIMIT-1',{nid_photo:image()})).error,/allows 2 clients[\s\S]+ক্লায়েন্ট সীমা/u);
+    assert.deepEqual([count(),state.puts.length],[2,0],'Refused before any upload');
+    licenseClients(env,3);
+    state.beforeBatch=sql=>sql.exec("INSERT INTO customers(name,phone,client_code) VALUES('Added first','','FIRST')");
+    assert.match((await add('LIMIT-1',{nid_photo:image()})).error,/allows 3 clients/,'Two people adding at once');
+    assert.equal(count(),3);
+    assert.ok(state.puts.length>0);
+    assert.deepEqual([...state.deletes].sort(),state.puts.map(item=>item.key).sort(),'A refused save keeps no document');
+    assertSaved(await call(edit.action,args(state,form({name:'Edited at the limit'}))),'Existing clients stay editable');
+    licenseClients(env,1);
+    assertSaved(await call(edit.action,args(state,form({name:'Edited above a lowered limit'}))),'A lowered limit changes no client');
+    const api=await route('api.customers.tsx'),viaApi=code=>call(api.action,{...args(state,''),request:new Request('https://erp.example.invalid/api/customers',{method:'POST',
+      headers:{Origin:'https://erp.example.invalid','Content-Type':'application/json'},body:JSON.stringify({name:'API client',phone:form().get('phone'),client_code:code,package_id:1,protocol_type:'ipoe'})})});
+    licenseClients(env,3);
+    const refused=await viaApi('LIMIT-API');
+    assert.equal(refused.status,409);
+    assert.match((await refused.json()).message,/allows 3 clients/);
+    assert.equal(count(),3);
+    licenseClients(env,4);
+    assertSaved(await add('LIMIT-1'),'A higher limit');
+    licenseClients(env,null);
+    assertSaved(await add('LIMIT-2'),'No limit');
+    assert.equal(count(),5);
+  } finally { sqlite.close(); }
+}
+console.log('PASS licence client limit on Add Client: pre-check, simultaneous adds, document cleanup, and edits stay possible');
 
 // Before the additive migration, name reads are compatible and explicit
 // Bangla-name saves fail atomically instead of claiming persistence.

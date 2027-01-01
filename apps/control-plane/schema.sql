@@ -33,7 +33,7 @@ INSERT OR IGNORE INTO saas_module_catalog(module_key) VALUES
  ('dashboard'),('clients'),('billing'),('payments'),('mikrotik'),('pppoe_monitoring'),
  ('olt_onu'),('switch_monitoring'),('btrc_logs'),('collector'),('hrm'),('accounting'),
  ('branches'),('customer_portal'),('mobile'),('notifications'),('ai_support'),
- ('backup_restore'),('branding'),('white_label_app'),('inventory'),('support'),('reseller');
+ ('backup_restore'),('branding'),('white_label_app'),('inventory'),('support'),('reseller'),('fiber'),('vas');
 CREATE TABLE IF NOT EXISTS saas_module_grants (
   tenant_id TEXT NOT NULL REFERENCES saas_tenants(tenant_id) ON DELETE RESTRICT,
   module_key TEXT NOT NULL REFERENCES saas_module_catalog(module_key) ON DELETE RESTRICT,
@@ -381,3 +381,81 @@ CREATE TRIGGER IF NOT EXISTS saas_demo_links_immutable BEFORE UPDATE ON saas_dem
 WHEN NEW.link_id IS NOT OLD.link_id OR NEW.tenant_id IS NOT OLD.tenant_id OR NEW.token_hash IS NOT OLD.token_hash OR NEW.label IS NOT OLD.label OR NEW.created_by IS NOT OLD.created_by OR NEW.created_at_ms IS NOT OLD.created_at_ms OR NEW.expires_at_ms IS NOT OLD.expires_at_ms OR OLD.revoked_at_ms IS NOT NULL OR NEW.revoked_at_ms IS NULL
 BEGIN SELECT RAISE(ABORT,'demo links may only be revoked once'); END;
 CREATE TRIGGER IF NOT EXISTS saas_demo_links_no_delete BEFORE DELETE ON saas_demo_links BEGIN SELECT RAISE(ABORT,'demo link audit retained'); END;
+
+-- JOSLink packages, prices and per-ISP plans. Central control database only.
+-- Packages reuse saas_services; client slabs reuse saas_service_plans.
+CREATE TABLE IF NOT EXISTS saas_package_terms (
+ tenant_id TEXT NOT NULL,
+ service_id TEXT NOT NULL,
+ branch_limit INTEGER CHECK(branch_limit IS NULL OR (typeof(branch_limit)='integer' AND branch_limit BETWEEN 1 AND 10000)),
+ sort_order INTEGER NOT NULL DEFAULT 0 CHECK(typeof(sort_order)='integer'),
+ PRIMARY KEY(tenant_id,service_id),
+ FOREIGN KEY(tenant_id,service_id) REFERENCES saas_services(tenant_id,service_id) ON DELETE RESTRICT
+);
+CREATE TABLE IF NOT EXISTS saas_catalog_settings (
+ tenant_id TEXT PRIMARY KEY NOT NULL REFERENCES saas_tenants(tenant_id) ON DELETE RESTRICT,
+ free_count INTEGER NOT NULL CHECK(typeof(free_count)='integer' AND free_count BETWEEN 0 AND 3650),
+ free_unit TEXT NOT NULL CHECK(free_unit IN ('day','week','month','year')),
+ revision INTEGER NOT NULL DEFAULT 1 CHECK(typeof(revision)='integer' AND revision>0),
+ updated_by TEXT NOT NULL,
+ updated_at_ms INTEGER NOT NULL CHECK(typeof(updated_at_ms)='integer')
+);
+CREATE TABLE IF NOT EXISTS saas_term_discounts (
+ tenant_id TEXT NOT NULL REFERENCES saas_tenants(tenant_id) ON DELETE RESTRICT,
+ months INTEGER NOT NULL CHECK(typeof(months)='integer' AND months BETWEEN 1 AND 120),
+ discount_bp INTEGER NOT NULL DEFAULT 0 CHECK(typeof(discount_bp)='integer' AND discount_bp BETWEEN 0 AND 10000),
+ enabled INTEGER NOT NULL DEFAULT 1 CHECK(typeof(enabled)='integer' AND enabled IN (0,1)),
+ PRIMARY KEY(tenant_id,months)
+);
+CREATE TABLE IF NOT EXISTS saas_isp_plans (
+ tenant_id TEXT PRIMARY KEY NOT NULL REFERENCES saas_tenants(tenant_id) ON DELETE RESTRICT,
+ catalog_tenant_id TEXT NOT NULL,
+ service_id TEXT NOT NULL,
+ custom_price_minor INTEGER CHECK(custom_price_minor IS NULL OR (typeof(custom_price_minor)='integer' AND custom_price_minor BETWEEN 0 AND 100000000000)),
+ active_clients INTEGER CHECK(active_clients IS NULL OR (typeof(active_clients)='integer' AND active_clients BETWEEN 0 AND 10000000)),
+ clients_at_ms INTEGER,
+ modules_json TEXT CHECK(modules_json IS NULL OR (json_valid(modules_json) AND json_type(modules_json)='array' AND length(modules_json)<=4096)),
+ revision INTEGER NOT NULL DEFAULT 1 CHECK(typeof(revision)='integer' AND revision>0),
+ updated_by TEXT NOT NULL,
+ updated_at_ms INTEGER NOT NULL CHECK(typeof(updated_at_ms)='integer'),
+ FOREIGN KEY(catalog_tenant_id,service_id) REFERENCES saas_services(tenant_id,service_id) ON DELETE RESTRICT
+);
+CREATE TABLE IF NOT EXISTS saas_control_audit_details (
+ request_id TEXT PRIMARY KEY NOT NULL REFERENCES saas_control_audit(request_id) ON DELETE RESTRICT,
+ before_json TEXT CHECK(before_json IS NULL OR (json_valid(before_json) AND length(before_json)<=8192)),
+ after_json TEXT CHECK(after_json IS NULL OR (json_valid(after_json) AND length(after_json)<=8192))
+);
+CREATE TRIGGER IF NOT EXISTS saas_audit_details_no_update BEFORE UPDATE ON saas_control_audit_details BEGIN
+ SELECT RAISE(ABORT,'audit records are immutable');
+END;
+CREATE TRIGGER IF NOT EXISTS saas_audit_details_no_delete BEFORE DELETE ON saas_control_audit_details BEGIN
+ SELECT RAISE(ABORT,'audit records are immutable');
+END;
+-- Single-use request numbers from the Master System Hub. Rows expire in minutes.
+CREATE TABLE IF NOT EXISTS saas_control_requests (
+ nonce TEXT PRIMARY KEY NOT NULL CHECK(length(nonce) BETWEEN 22 AND 64),
+ expires_at_ms INTEGER NOT NULL CHECK(typeof(expires_at_ms)='integer')
+);
+
+-- Contact details an ISP gives when it registers. Central database only.
+CREATE TABLE IF NOT EXISTS saas_isp_contacts (
+ tenant_id TEXT PRIMARY KEY NOT NULL REFERENCES saas_tenants(tenant_id) ON DELETE RESTRICT,
+ owner_name TEXT NOT NULL CHECK(length(trim(owner_name)) BETWEEN 1 AND 120),
+ mobile TEXT NOT NULL UNIQUE CHECK(length(mobile)=11 AND mobile NOT GLOB '*[^0-9]*'),
+ email TEXT NOT NULL UNIQUE CHECK(length(email) BETWEEN 6 AND 254 AND email=lower(email)),
+ created_at_ms INTEGER NOT NULL CHECK(typeof(created_at_ms)='integer')
+);
+CREATE TABLE IF NOT EXISTS saas_signup_attempts (
+ bucket TEXT PRIMARY KEY NOT NULL CHECK(length(bucket)=64),
+ attempts INTEGER NOT NULL CHECK(typeof(attempts)='integer' AND attempts>0),
+ expires_at_ms INTEGER NOT NULL CHECK(typeof(expires_at_ms)='integer')
+);
+CREATE TABLE IF NOT EXISTS saas_signup_codes (
+ signup_id TEXT PRIMARY KEY NOT NULL CHECK(length(signup_id)=36),
+ code_hash TEXT NOT NULL CHECK(length(code_hash)=64),
+ details_json TEXT NOT NULL CHECK(json_valid(details_json)),
+ next_channel INTEGER NOT NULL CHECK(typeof(next_channel)='integer' AND next_channel>=0),
+ sends INTEGER NOT NULL CHECK(typeof(sends)='integer' AND sends>0),
+ tries INTEGER NOT NULL DEFAULT 0 CHECK(typeof(tries)='integer' AND tries>=0),
+ expires_at_ms INTEGER NOT NULL CHECK(typeof(expires_at_ms)='integer')
+);

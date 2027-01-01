@@ -21,7 +21,7 @@ function load(path,deps){
 let language="en",root={platformOwner:true,hiddenMenuPaths:["/storage-governance"]};
 const displayFormat=load("app/lib/display-format.ts",{});
 const {CommercialLifecycleWorkspace}=load("app/components/CommercialLifecycleWorkspace.tsx",{react:React,"react/jsx-runtime":jsx,"react-router":router,"../lib/display-format":displayFormat});
-const {ModuleHealth}=load("app/components/ModuleHealth.tsx",{react:React,"react/jsx-runtime":jsx,"../lib/display-format":displayFormat});
+const {ModuleHealth}=load("app/components/ModuleHealth.tsx",{react:React,"react/jsx-runtime":jsx,"../lib/display-format":displayFormat,"../config/module-names":load("app/config/module-names.ts")});
 const {SystemHubWorkspace}=load("app/components/SystemHubWorkspace.tsx",{
  react:React,"react/jsx-runtime":jsx,"react-router":{...router,useRevalidator:()=>({state:"idle",revalidate(){throw Error("No mutation in SSR")}}),useNavigation:()=>({state:"idle"}),useRouteLoaderData:()=>root},
  "../lib/use-ui-language":{useUiLanguage:()=>({language})},
@@ -172,7 +172,7 @@ for(const denied of [{...ownerCtx,tenant:"foreign"},{...ownerCtx,env:{...ownerCt
 assert.equal(healthQueries.length,0);assert.equal(cacheKeys.length,0);
 const result=await monitor.moduleHealthReview(ownerCtx);
 assert.equal(result.releaseSha,"a".repeat(40));assert.equal(result.rollback,"HOLD");assert.equal(result.mutations,false);assert.equal(result.overviewControl,null,"roles.manage without dashboard.view never exposes setting controls");
-assert.equal(result.modules.length,24);assert.equal(result.features.length,Object.keys(JSON.parse(readFileSync("app/config/enterprise-features.json","utf8"))).length+1);assert.ok(result.features.some(row=>row.id==="quick_setup_wizard"));
+assert.equal(result.modules.length,26);assert.equal(result.features.length,Object.keys(JSON.parse(readFileSync("app/config/enterprise-features.json","utf8"))).length+1);assert.ok(result.features.some(row=>row.id==="quick_setup_wizard"));
 const row=id=>result.modules.find(row=>row.id===id),flag=id=>result.features.find(row=>row.id===id);
 assert.equal(row("billing").health,"recent_error");assert.equal(row("billing").recentErrorMinimum,1);
 assert.equal(row("clients").health,"stale");assert.equal(row("clients").recentErrorMinimum,null);

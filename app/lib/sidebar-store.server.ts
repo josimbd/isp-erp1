@@ -51,7 +51,7 @@ export async function sidebarTenant(env: PaymentPolicyEnv) {
 
 export type MenuState = { navigation: UiNavigation; aliases: MenuAliases };
 type Slot = `revision.${number}` | `draft.${number}.${number}`;
-function storageKey(tenant: string, slot: Slot) {
+export function storageKey(tenant: string, slot: Slot | "revision.") {
   return "ui.sidebar." + tenant + "." + slot;
 }
 export function menuState(
@@ -73,6 +73,9 @@ export async function readMenu(
     .prepare("SELECT value FROM settings WHERE key=?")
     .bind(storageKey(tenant, slot))
     .first<string>("value");
+  return savedMenu(json,legacy);
+}
+export function savedMenu(json:string|null,legacy:UiNavigation):MenuState{
   if(!json)return menuState(legacy);
   const saved=JSON.parse(json) as MenuState;
   return menuState(saved.navigation,saved.aliases);

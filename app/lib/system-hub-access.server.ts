@@ -1,5 +1,5 @@
 import {getStaffSession,readSessionToken,digestHex,hashPassword,verifyPassword,isSameOrigin,type AuthEnv,type StaffSession} from "./auth.server";
-import {platformSettingsOwner} from "./master-settings-access.server";
+import {systemHubOwner} from "./system-hub-owner.server";
 import {paymentPortalTenant} from "./payment-tenant-policy.server";
 import {configuredPasskeyScope,loadStaffPasskey,verifyNativeAssertion,toBase64Url,type AssertionWire,type PasskeyScope} from "./staff-webauthn.server";
 
@@ -30,7 +30,7 @@ const scoped=(c:HubContext,purpose:string,v:string)=>hmac(c.env,["system-hub-v1"
 const pinMaterial=(c:HubContext,pin:string)=>hmac(c.env,["system-hub-pin-v1",c.tenant,c.actor.staffId,pin]);
 export async function hubContext(env:HubEnv,request:Request):Promise<HubContext>{
  const actor=await getStaffSession(env,request,false,{throwOnError:true});
- if(!actor||!await platformSettingsOwner(env,actor))return fail(actor?403:401);
+ if(!actor||!await systemHubOwner(env,actor))return fail(actor?403:401);
  const tenant=paymentPortalTenant(env),token=readSessionToken(request);
  if(!tenant||env.STAFF_SESSION_D1_MODE!=="authoritative"||!token)return fail(403);
  const sessionDigest=await digestHex(token),now=Date.now();

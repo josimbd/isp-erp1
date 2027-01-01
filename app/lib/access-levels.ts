@@ -53,6 +53,18 @@ export function actionLevel(permission:string){
 }
 
 
+/** Menu that owns an action. An area without an entry stays unassigned, so callers can still list it. */
+export const actionAreas:Record<string,string>={
+ customers:"/customers",payments:"/billing/collections",payment:"/settings/payments",billing:"/billing/list",
+ ai:"/settings/ai-command-center",network:"/network",backup:"/backup-settings",inventory:"/modules/inventory",hrm:"/modules/hr-payroll",
+ sms:"/modules/sms",roles:"/staff-permissions",branches:"/branches"
+};
+export function actionPage(permission:string){
+ const area=permission.split(".")[0];
+ return area==="dashboard"?"page.dashboard":Object.hasOwn(actionAreas,area)?resourceOf(actionAreas[area]):"";
+}
+export const levelAllows=(permission:string,level:number)=>level>=3||level>0&&actionLevel(permission)<=level;
+
 export function checkAction(level:number,method:string,permission:string|null){
  if(method==="GET"||method==="HEAD")return level>=1;
  if(method==="DELETE"||!permission)return level>=3;

@@ -538,7 +538,7 @@
     {
       "fingerprint": "92fc6e28b92fa6c188ac31d9be3683d0268db77b6cab1d56c3d3b747470b138d",
       "fileSha256": "053150b640a7ce75eff69d1a22cae7f0f94ad64ce9a855db544dda0929316519",
-      "line": 4962,
+      "line": 4963,
       "category": "email-shaped",
       "reason": "Dependency deprecation message in locked package metadata"
     },
