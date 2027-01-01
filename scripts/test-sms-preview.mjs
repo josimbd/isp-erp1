@@ -86,7 +86,7 @@ console.log("PASS: existing disabled SMS preview splits recipients, validates Ba
  const refresh=loadRefreshModule("app/components/use-staff-list-refresh.ts",{react:refreshReact,"../lib/staff-auto-sync":syncPolicy,"../lib/customer-updates":syncUpdates,"../../src/core/eventBus":syncBus});
  let refreshOptions;
  const count=message=>({characterCount:message.length,encodedUnits:message.length,parts:message?1:0,encoding:"GSM-7",message});
- vm.runInNewContext(workspaceCode.outputText,{
+ vm.runInNewContext(workspaceCode.outputText,{OtpChannels:()=>null,
   exports:workspace, SmsReportBoundary:({children})=>children,Suspense:({children})=>children,RestoreSectionDefaults:()=>{throw Error("Reset is tested separately; no reset during preview");},useUiLanguage:()=>({t:v=>v}),useRevalidator:()=>({revalidate(){}}),
   useState:initial=>{const i=hook++;if(!(i in state))state[i]=typeof initial==="function"?initial():initial;return[state[i],next=>{state[i]=typeof next==="function"?next(state[i]):next}];},
   useEffect:()=>{},useRef,useStaffListRefresh:options=>{refreshOptions=options;refresh.useStaffListRefresh(options);},

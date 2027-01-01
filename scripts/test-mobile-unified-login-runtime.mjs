@@ -544,6 +544,30 @@ sqlite.exec("DELETE FROM staff_auth_login_limits");
 delete env.STAFF_WEBAUTHN_ORIGIN;
 console.log("PASS verified-password factor diagnostics in web and mobile, neutral credential failures, audit and no session cookie");
 
+// Authenticator 2FA for staff without a passkey, through the same sign-in path.
+sqlite.exec("DELETE FROM staff_passkey_recovery_codes; DELETE FROM staff_passkey_credentials; UPDATE hrm_staff_account_controls SET staff_passkey_required=0 WHERE staff_id=2; DELETE FROM staff_auth_login_limits; CREATE TABLE IF NOT EXISTS erp_audit_logs(id INTEGER PRIMARY KEY,actor_staff_id INTEGER,action TEXT,module TEXT,entity_type TEXT,entity_id TEXT)");
+env.SMS_VAULT_ROOT_KEY="ab".repeat(32);
+const totpModule=await load('app/lib/totp.server.ts'); await totpModule.evaluate();
+const totp=totpModule.namespace;
+const app=await totp.beginTotp(env,2,"admin");
+const backup=await totp.confirmTotp(env,2,await totp.totpCode(app.secret,Math.floor(Date.now()/30000)));
+assert.equal(backup.length,8);
+response=await signIn("admin");
+assert.equal(response.status,428);
+assert.equal((await response.json()).totpRequired,true);
+assert.equal(response.headers.get("Set-Cookie"),null);
+response=await signIn("admin",{mfa:{method:"totp",code:"0000000000"}});
+assert.equal(response.status,401);
+assert.equal(response.headers.get("Set-Cookie"),null);
+response=await signIn("admin",{mfa:{method:"recovery",code:backup[0]}});
+assert.equal(response.status,200);
+response=await signIn("admin",{mfa:{method:"recovery",code:backup[0]}});
+assert.equal(response.status,401);
+await totp.removeTotp(env,2,2);
+response=await signIn("admin");
+assert.equal(response.status,200);
+console.log("PASS authenticator 2FA gates staff sign-in and each backup code works once");
+
 
 env.CACHE=legacyCache;
 delete env.STAFF_SESSION_D1_MODE;

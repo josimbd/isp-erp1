@@ -16,7 +16,7 @@ export async function action({request,context}:ActionFunctionArgs){
  const purpose=body?.purpose==="login_id"?"login_id":"password",identity=typeof body?.identity==="string"?body.identity.trim():"";
  if(!identity||identity.length>254)return reply({success:false,error:"Enter your user ID, mobile number or email."},400);
  const channels=await recoveryChannels(env);
- if(!channels.sms&&!channels.email)return reply({success:false,error:"Self-service recovery is not switched on yet. Please contact your ISP office."},503);
+ if(!channels.sms&&!channels.email&&!channels.telegram)return reply({success:false,error:"Self-service recovery is not switched on yet. Please contact your ISP office."},503);
  if(!await allowAttempt(env.DB,identity,request.headers.get("CF-Connecting-IP")||"unknown"))
   return reply({success:false,error:"Too many requests. Try again after 15 minutes."},429,{"Retry-After":"900"});
  const requestId=crypto.randomUUID();
@@ -24,5 +24,5 @@ export async function action({request,context}:ActionFunctionArgs){
  if(context.cloudflare.ctx)context.cloudflare.ctx.waitUntil(work);else await work;
  // The same answer for known and unknown accounts.
  return reply({success:true,...(purpose==="password"?{request_id:requestId}:{}),
-  message:purpose==="password"?"If the details match an account, a 6-digit code is on its way to its registered mobile or email.":"If the details match an account, its login ID is on its way to you."});
+  message:purpose==="password"?"If the details match an account, a 6-digit code is on its way to its registered email, mobile or Telegram.":"If the details match an account, its login ID is on its way to you."});
 }

@@ -82,6 +82,8 @@
   --lm-paper:var(--erp-card,var(--jos-paper));
   --lm-muted:var(--erp-mutedText,var(--jos-muted));
   --lm-border:var(--erp-border,var(--jos-line));
+  --lm-plum:var(--jos-royal-plum);
+  --lm-cyan:var(--jos-vibrant-cyan);
 }
 .license-workspace .subscription-settings { max-width:none; margin:28px 0 0; }
 .license-manager { scroll-margin-top:6rem; }
@@ -97,10 +99,16 @@
   box-sizing:border-box; min-width:0; min-height:40px; padding:8px 12px; font:inherit; font-size:.875rem;
   border:1px solid var(--lm-border); border-radius:8px; color:inherit; background:var(--lm-paper);
 }
-.license-manager button { cursor:pointer; font-weight:650; }
+.license-manager button { cursor:pointer; font-weight:650; border-bottom-width:3px; }
 .license-manager button:disabled { opacity:.6; cursor:default; }
-.license-manager button.license-primary { color:var(--erp-buttonText,var(--jos-action-text)); background:var(--lm-accent); border-color:var(--lm-accent); }
 .license-manager button:hover:not(:disabled) { border-color:var(--lm-accent); filter:brightness(.95); }
+.license-manager button.license-primary {
+  --edge:color-mix(in srgb,var(--lm-plum) 70%,#000); color:#fff; border:0; border-radius:10px; margin-bottom:4px;
+  background:linear-gradient(115deg,var(--lm-plum),color-mix(in srgb,var(--lm-plum) 45%,var(--lm-cyan)) 60%,color-mix(in srgb,var(--lm-cyan) 82%,#000));
+  box-shadow:inset 0 1px #ffffff40,0 4px 0 var(--edge);
+}
+.license-manager button.license-primary:hover:not(:disabled) { filter:brightness(1.07); }
+.license-manager button.license-primary:active:not(:disabled) { transform:translateY(3px); box-shadow:inset 0 1px #ffffff40,0 1px 0 var(--edge); }
 .license-manager :focus-visible { outline:2px solid var(--lm-accent); outline-offset:2px; }
 .license-tools .erp-search-bar { flex:1 1 18rem; width:100%; max-width:30rem; }
 .license-list { list-style:none; margin:16px 0 0; padding:0; border:1px solid var(--lm-border); border-radius:12px; background:var(--lm-paper); }
@@ -119,9 +127,18 @@
 }
 .license-manager dialog::backdrop { background:rgb(12 29 51 / .53); }
 .license-manager dialog :is(form,.license-receipt,label) { display:grid; grid-template-columns:minmax(0,1fr); gap:14px; }
-.license-manager dialog label { gap:5px; font-size:.9rem; font-weight:650; }
+.license-manager dialog[open] label { gap:5px; font-size:.9rem; font-weight:650; }
 .license-manager dialog :is(input,select) { width:100%; font-weight:400; }
-.license-manager dialog input[readonly][name="domain"] { color:var(--lm-muted); }
+.license-manager dialog input[readonly]:is([name="domain"],[name="tenantId"]) { color:var(--lm-muted); }
+.license-manager dialog:has(fieldset) { width:min(44rem,calc(100% - 24px)); }
+.license-manager dialog[open] form:has(fieldset) { grid-template-columns:repeat(auto-fit,minmax(min(100%,15rem),1fr)); align-items:start; }
+.license-manager dialog form > :is(h2,p,fieldset,.license-actions) { grid-column:1 / -1; }
+.license-manager dialog label small { font-weight:400; }
+.license-manager dialog fieldset { display:grid; gap:10px; min-width:0; margin:0; padding:8px 14px 14px; border:1px solid var(--lm-border); border-radius:10px; }
+.license-manager dialog legend { padding:0 6px; font-size:.9rem; font-weight:650; }
+.license-modules { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%,8.2rem),1fr)); gap:2px 12px; }
+.license-manager dialog[open] .license-modules label { display:flex; align-items:center; gap:8px; min-height:32px; font-size:.85rem; font-weight:500; cursor:pointer; }
+.license-manager dialog .license-modules input { flex:none; width:18px; height:18px; min-height:0; margin:0; padding:0; accent-color:var(--lm-plum); }
 .license-manager dialog p { margin:0; }
 .license-manager dialog .license-actions { justify-content:flex-end; }
 .license-receipt input { font-family:monospace; }

@@ -26,7 +26,7 @@ const auth=load("app/lib/auth.server.ts",{"./cascade.server":cascade});
 const login=load("app/lib/staff-login.server.ts",{
  "./auth.server":auth,"./login-location.server":{loginLocationRequired:async()=>false,loginFix:()=>null},
  "./staff-network-guard.server":{checkNetworkGuard:async()=>null},"./hrm-login-geofence":{},
- "./staff-webauthn.server":{readPasskeyRequirement:async()=>({required:false,schemaReady:true})}
+ "./staff-webauthn.server":{readPasskeyRequirement:async()=>({required:false,schemaReady:true})},"./totp.server":{totpEnabled:async()=>false}
 });
 const api=load("app/routes/api.login.tsx",{"../lib/staff-login.server":login});
 const unified=load("app/routes/api.mobile.unified-login.tsx",{

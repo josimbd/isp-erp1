@@ -1,16 +1,12 @@
 import {digestHex,hashPassword,type AuthEnv} from "./auth.server";
 import {setClientPassword} from "./client-auth.server";
-import {getSmsConfig,isSmsGatewayProvider,sendSms} from "./sms";
-import {sendSmsViaVault,smsGatewayConfigured,type SmsVaultContext} from "./sms-vault.server";
+import {recoveryWays,sendRecoveryCode,type RecoveryEnv as DeliveryEnv} from "./recovery-code.server";
+import {telegramChat} from "./telegram-link.server";
 
-// Every installation uses its own gateway: the SMS gateway switched ON in that
-// ISP's SMS settings, and that installation's own email key. Nothing is shared.
-export type RecoveryEnv=AuthEnv&{RESEND_API_KEY?:string;EMAIL_FROM?:string;INVOICE_FROM_EMAIL?:string;
- PAYMENT_POLICY_MODE?:string;PAYMENT_POLICY_TENANT_ID?:string;PAYMENT_POLICY_DB?:unknown;
- SMS_VAULT_ROOT_KEY?:string;SMS_APPROVED_ENDPOINTS_JSON?:string;SMS_VAULT_LIVE_ENABLED?:string};
-export type Channel="sms"|"email";
+// Delivery belongs to recovery-code.server: this ISP's own channels and the SMS
+// gateway it has switched on come first, then the platform's default.
+export type RecoveryEnv=AuthEnv&DeliveryEnv;
 type Account={kind:"staff"|"client";id:number;login:string;phone:string|null;email:string|null};
-type Sender=(to:string,message:string,ref:string)=>Promise<boolean>;
 
 const CODE_MINUTES=10,MAX_TRIES=5,CODES_PER_HOUR=5;
 const first=(s:string|null|undefined)=>s?.trim()||null;
@@ -19,41 +15,11 @@ export function localMobile(value:string):string|null{
 }
 const isEmail=(s:string)=>/^[^\s@]{1,64}@[^\s@]+\.[^\s@]{2,}$/.test(s);
 
-function vault(env:RecoveryEnv):SmsVaultContext|null{
- if(env.PAYMENT_POLICY_MODE!=="owner_standalone"||env.PAYMENT_POLICY_TENANT_ID||env.PAYMENT_POLICY_DB||!/^[a-f0-9]{64}$/i.test(env.SMS_VAULT_ROOT_KEY||""))return null;
- try{
-  const approvedEndpoints=JSON.parse(env.SMS_APPROVED_ENDPOINTS_JSON||"{}");
-  return {db:env.DB,tenantId:"owner_standalone",rootSecret:env.SMS_VAULT_ROOT_KEY!,approvedEndpoints:approvedEndpoints&&typeof approvedEndpoints==="object"?approvedEndpoints:{},deploymentLiveSetting:env.SMS_VAULT_LIVE_ENABLED};
- }catch{return null;}
-}
-async function smsSender(env:RecoveryEnv):Promise<Sender|null>{
- const ctx=vault(env);
- if(ctx){
-  const switches=await env.DB.prepare("SELECT key,value FROM settings WHERE key IN ('sms_module_enabled','sms_vault_live_enabled') OR (key GLOB 'sms_vault:owner_standalone:*:enabled' AND value='1') ORDER BY key").all<{key:string;value:string}>();
-  const on=(key:string)=>switches.results.some(r=>r.key===key&&r.value==="1");
-  if(on("sms_module_enabled")&&on("sms_vault_live_enabled")&&env.SMS_VAULT_LIVE_ENABLED!=="0")
-   for(const row of switches.results){
-    const provider=row.key.split(":")[2];
-    if(!row.key.startsWith("sms_vault:")||!isSmsGatewayProvider(provider)||["telegram_bot","viber"].includes(provider)||!await smsGatewayConfigured(ctx,provider).catch(()=>false))continue;
-    return async(to,message,ref)=>(await sendSmsViaVault(ctx,provider,to,message,ref)).success;
-   }
- }
- if(await getSmsConfig(env.DB))return async(to,message,ref)=>(await sendSms(env.DB,to,message,ref,{deploymentLiveSetting:env.SMS_VAULT_LIVE_ENABLED})).success;
- return null;
-}
-function emailSender(env:RecoveryEnv,name:string):Sender|null{
- const key=first(env.RESEND_API_KEY),from=first(env.EMAIL_FROM)??first(env.INVOICE_FROM_EMAIL);
- if(!key||!from)return null;
- return async(to,message)=>(await fetch("https://api.resend.com/emails",{method:"POST",redirect:"error",signal:AbortSignal.timeout(10_000),
-  headers:{Authorization:"Bearer "+key,"Content-Type":"application/json"},body:JSON.stringify({from,to:[to],subject:name+" account recovery",text:message})})).ok;
-}
 async function ispName(db:D1Database){
  try{const {published}=await import("./ui-settings.server");return (await published(db))?.config?.branding?.companyName?.trim().slice(0,40)||"ISP ERP";}
  catch{return "ISP ERP";}
 }
-export async function recoveryChannels(env:RecoveryEnv){
- return {sms:!!await smsSender(env).catch(()=>null),email:!!emailSender(env,"")};
-}
+export const recoveryChannels=(env:RecoveryEnv)=>recoveryWays(env).catch(()=>({sms:false,email:false,telegram:false}));
 
 const STAFF=`SELECT s.id,COALESCE(c.login_id,s.email) login,s.phone,s.email FROM staff s JOIN staff_auth a ON a.staff_id=s.id
  LEFT JOIN hrm_staff_account_controls c ON c.staff_id=s.id WHERE s.is_active=1 AND COALESCE(c.login_enabled,1)=1 AND `;
@@ -92,34 +58,29 @@ export async function deliverRecovery(env:RecoveryEnv,purpose:"password"|"login_
  const db=env.DB,accounts=await findAccounts(db,identity);
  if(!accounts.length)return;
  const contact=!!localMobile(identity)||isEmail(identity),name=await ispName(db);
- const sms=await smsSender(env),email=emailSender(env,name);
- // A typed mobile or email is where the message goes. A typed ID uses the contact on file, mobile first.
- const route=(a:Account):{channel:Channel;to:string;send:Sender}|null=>{
-  const phone=a.phone?localMobile(a.phone):null,mail=first(a.email);
-  const bySms=phone&&sms?{channel:"sms" as const,to:phone,send:sms}:null,byMail=mail&&isEmail(mail)&&email?{channel:"email" as const,to:mail,send:email}:null;
-  return isEmail(identity)?byMail:localMobile(identity)?bySms:bySms??byMail;
- };
  const report=async(ok:boolean)=>{if(!ok)await db.prepare("INSERT INTO system_logs(level,category,message) VALUES('warning','system','Account recovery message was not accepted by the gateway')").run();};
  if(purpose==="login_id"||contact&&accounts.length>1){
   // Only the owner of that exact mobile or email receives the list.
   if(!contact)return;
-  const target=route(accounts.find(a=>localMobile(identity)?localMobile(a.phone??"")===localMobile(identity):first(a.email)?.toLowerCase()===identity.toLowerCase())??accounts[0]);
-  if(!target)return;
-  const ids=accounts.slice(0,6).map(a=>a.login).join(", ");
-  await report(await target.send(target.to,`${name}: your login ID: ${ids}.${purpose==="password"?" Enter the ID you need to reset its password.":""}`,"recovery-id:"+requestId).catch(()=>false));
+  const typed=localMobile(identity),ids=accounts.slice(0,6).map(a=>a.login).join(", ");
+  // WhatsApp code templates cannot carry a list, so it goes as SMS or email text.
+  await report(await sendRecoveryCode(env,typed?{mobile:typed}:{email:identity},ids,name+(purpose==="password"?": several accounts use this contact. Reset with your own login ID:":": your login ID is"),fetch,["sms","email"]).catch(()=>false));
   return;
  }
  if(accounts.length!==1)return;
- const account=accounts[0],target=route(account);if(!target)return;
+ const account=accounts[0],phone=account.phone?localMobile(account.phone):null,mail=first(account.email);
+ // The code goes only to contacts already on file, free channels before paid ones.
+ const to={telegram:account.kind==="staff"?await telegramChat(env,account.id):null,email:mail&&isEmail(mail)?mail:null,mobile:phone};
+ if(!to.telegram&&!to.email&&!to.mobile)return;
  const code=newCode(),requestHash=await digestHex(requestId);
  const saved=await db.prepare(`INSERT INTO account_recovery_codes(request_hash,account_kind,account_id,channel,code_hash,expires_at)
   SELECT ?1,?2,?3,?4,?5,datetime('now','+${CODE_MINUTES} minutes')
   WHERE (SELECT count(*) FROM account_recovery_codes WHERE account_kind=?2 AND account_id=?3 AND created_at>datetime('now','-1 hour'))<${CODES_PER_HOUR}`)
-  .bind(requestHash,account.kind,account.id,target.channel,await codeHash(requestId,code)).run();
+  .bind(requestHash,account.kind,account.id,to.mobile?"sms":"email",await codeHash(requestId,code)).run();
  if(saved.meta.changes!==1)return;
  // Only the newest code works.
  await db.prepare("UPDATE account_recovery_codes SET used_at=datetime('now') WHERE account_kind=? AND account_id=? AND used_at IS NULL AND request_hash<>?").bind(account.kind,account.id,requestHash).run();
- const ok=await target.send(target.to,`${name}: ${code} is your password reset code. It expires in ${CODE_MINUTES} minutes. Do not share it.`,"recovery:"+requestId).catch(()=>false);
+ const ok=await sendRecoveryCode(env,to,code,`${name}: your password reset code (${CODE_MINUTES} minutes) is`).catch(()=>false);
  if(!ok)await db.prepare("UPDATE account_recovery_codes SET used_at=datetime('now') WHERE request_hash=?").bind(requestHash).run();
  await report(ok);
 }

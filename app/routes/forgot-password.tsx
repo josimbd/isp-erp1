@@ -7,7 +7,7 @@ const bangla:Record<string,string>={
  "Enter your user ID, mobile number or email.":"ইউজার আইডি, মোবাইল নম্বর বা ইমেইল দিন।",
  "Self-service recovery is not switched on yet. Please contact your ISP office.":"নিজে পাসওয়ার্ড রিসেট করার ব্যবস্থা এখনো চালু হয়নি। আপনার ISP অফিসে যোগাযোগ করুন।",
  "Too many requests. Try again after 15 minutes.":"অনেকবার চেষ্টা হয়েছে। ১৫ মিনিট পর আবার চেষ্টা করুন।",
- "If the details match an account, a 6-digit code is on its way to its registered mobile or email.":"তথ্য মিললে নিবন্ধিত মোবাইল বা ইমেইলে ৬ সংখ্যার কোড যাচ্ছে।",
+ "If the details match an account, a 6-digit code is on its way to its registered email, mobile or Telegram.":"তথ্য মিললে নিবন্ধিত ইমেইল, মোবাইল বা টেলিগ্রামে ৬ সংখ্যার কোড যাচ্ছে।",
  "If the details match an account, its login ID is on its way to you.":"তথ্য মিললে আপনার লগইন আইডি পাঠানো হচ্ছে।",
  "Use a password of at least 12 characters.":"অন্তত ১২ অক্ষরের পাসওয়ার্ড দিন।",
  "This code is wrong or has expired. Check it, or request a new one.":"কোড ভুল বা মেয়াদ শেষ। আবার দেখুন, না হলে নতুন কোড নিন।",
@@ -18,9 +18,9 @@ export default function ForgotPasswordPage(){
  const {language,t}=useUiLanguage(),bn=language==="bn",l=(en:string,b:string)=>bn?b:en;
  const [purpose,setPurpose]=useState<"password"|"login_id">("password"),[identity,setIdentity]=useState(""),[requestId,setRequestId]=useState("");
  const [code,setCode]=useState(""),[password,setPassword]=useState(""),[confirm,setConfirm]=useState(""),[busy,setBusy]=useState(false);
- const [notice,setNotice]=useState<{text:string;error:boolean}|null>(null),[ways,setWays]=useState<{sms:boolean;email:boolean}|null>(null);
- useEffect(()=>{void fetch("/api/password-reset/request",{cache:"no-store"}).then(async r=>{if(r.ok)setWays(await r.json() as {sms:boolean;email:boolean});}).catch(()=>{});},[]);
- const step=requestId?"code":"ask",off=!!ways&&!ways.sms&&!ways.email;
+ const [notice,setNotice]=useState<{text:string;error:boolean}|null>(null),[ways,setWays]=useState<{sms:boolean;email:boolean;telegram:boolean}|null>(null);
+ useEffect(()=>{void fetch("/api/password-reset/request",{cache:"no-store"}).then(async r=>{if(r.ok)setWays(await r.json() as {sms:boolean;email:boolean;telegram:boolean});}).catch(()=>{});},[]);
+ const step=requestId?"code":"ask",off=!!ways&&!ways.sms&&!ways.email&&!ways.telegram;
  const shown=(text:string)=>bn?bangla[text]??t(text):text;
  async function submit(event:FormEvent){
   event.preventDefault();if(busy)return;

@@ -72,7 +72,7 @@ try{
    await page.goto(url+"&locked=1");await page.locator(".hub-lock").waitFor();assert.equal(await area.count(),0);assert.equal(await page.locator('a[href*="section=module-health"]').count(),0);
    await page.goto(url+"&tenant=1");await page.locator(".hub-layout").waitFor();assert.equal(await area.count(),0);assert.equal(await page.locator('a[href*="section=module-health"]').count(),0);
    await page.goto(url+"&held=1");await page.locator(".hub-layout").waitFor();assert.equal(await area.count(),0);assert.equal(await page.locator('a[href*="section=module-health"]').count(),0);
-   await page.goto(url);await area.waitFor();assert.equal(await area.locator("[data-module-health]").count(),24);assert.equal(await area.locator("[data-feature-health]").count(),23);assert.equal(await area.locator("form").count(),0);assert.equal(await area.getByRole("button").count(),1);
+   await page.goto(url);await area.waitFor();assert.equal(await area.locator("[data-module-health]").count(),26);assert.equal(await area.locator("[data-feature-health]").count(),23);assert.equal(await area.locator("form").count(),0);assert.equal(await area.getByRole("button").count(),1);
    assert.equal(await area.locator('[data-module-health=billing] [data-state=recent_error]').count(),1);
    assert.equal(await area.locator('[data-feature-health=mikrotik_workspace] [data-state=disabled]').count(),1);
    assert.equal(await area.locator('[data-module-health=mikrotik] [data-state=not_checked]').count(),1);

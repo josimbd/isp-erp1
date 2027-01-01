@@ -6,16 +6,12 @@ import {createRequire} from "node:module";
 import {DatabaseSync} from "node:sqlite";
 import {build} from "esbuild";
 
-const sent=[];globalThis.recoveryFixture={smsOn:true,smsWorks:true,sent};
+const sent=[];let smsWorks=true;
 const text=(await build({stdin:{resolveDir:process.cwd(),contents:`export * as ask from "./app/routes/api.password-reset.request";export * as finish from "./app/routes/api.password-reset.complete";
  export {hashPassword,verifyPassword} from "./app/lib/auth.server";`},bundle:true,write:false,platform:"node",format:"cjs",jsx:"automatic",loader:{".css":"empty"},external:["react","react/*","react-router"],
  plugins:[{name:"gateway-doubles",setup(b){
-  b.onResolve({filter:/\/(sms|sms-vault\.server|ui-settings\.server)$/},a=>/account-recovery/.test(a.importer)?{path:a.path.split("/").pop(),namespace:"double"}:undefined);
-  b.onLoad({filter:/.*/,namespace:"double"},a=>({contents:a.path==="sms"?
-   `export const getSmsConfig=async()=>globalThis.recoveryFixture.smsOn?{}:null;export const isSmsGatewayProvider=()=>false;
-    export const sendSms=async(_,to,message)=>{globalThis.recoveryFixture.sent.push({via:"sms",to,message});return {success:globalThis.recoveryFixture.smsWorks};};`:
-   a.path==="sms-vault.server"?`export const sendSmsViaVault=async()=>({success:false});export const smsGatewayConfigured=async()=>false;`:
-   `export const published=async()=>({config:{branding:{companyName:"Fixture ISP"}}});`}));
+  b.onResolve({filter:/\/ui-settings\.server$/},a=>/account-recovery/.test(a.importer)?{path:"brand",namespace:"double"}:undefined);
+  b.onLoad({filter:/.*/,namespace:"double"},()=>({contents:`export const published=async()=>({config:{branding:{companyName:"Fixture ISP"}}});`}));
  }}]})).outputFiles[0].text;
 const loaded={exports:{}};new Function("module","exports","require",text)(loaded,loaded.exports,createRequire(import.meta.url));
 const app=loaded.exports;
@@ -27,8 +23,11 @@ sql.exec(fs.readFileSync("migrations/2027-01-02-account-recovery.sql","utf8")); 
 const DB={prepare(q){let args=[];const o={bind(...v){args=v;return o;},first:async()=>sql.prepare(q).get(...args)??null,all:async()=>({results:sql.prepare(q).all(...args)}),run:async()=>({success:true,meta:{changes:Number(sql.prepare(q).run(...args).changes)}})};return o;},
  async batch(items){sql.exec("BEGIN");try{const out=[];for(const i of items)out.push(await i.run());sql.exec("COMMIT");return out;}catch(e){sql.exec("ROLLBACK");throw e;}}};
 const kv=new Map(),CACHE={get:async k=>kv.get(k)??null,put:async(k,v)=>void kv.set(k,v),delete:async k=>void kv.delete(k),list:async({prefix})=>({keys:[...kv.keys()].filter(k=>k.startsWith(prefix)).map(name=>({name})),list_complete:true})};
-const env={DB,CACHE,RESEND_API_KEY:"fixture",EMAIL_FROM:"erp@example.invalid"};
-globalThis.fetch=async(url,init)=>{assert.equal(url,"https://api.resend.com/emails");const b=JSON.parse(init.body);sent.push({via:"email",to:b.to[0],message:b.text});return new Response("{}");};
+const env={DB,CACHE,EMAIL_FROM:"erp@example.invalid",SMS_GATEWAY_URL:"https://sms.example.invalid/send",SMS_GATEWAY_TOKEN:"fixture"};
+globalThis.fetch=async(url,init)=>{const b=JSON.parse(init.body);
+ if(String(url)===env.SMS_GATEWAY_URL){sent.push({via:"sms",to:b.to,message:b.message});return new Response("{}",{status:smsWorks?200:500});}
+ if(String(url).startsWith("https://api.telegram.org/")){sent.push({via:"telegram",to:b.chat_id,message:b.text});return new Response("{}");}
+ assert.equal(url,"https://api.resend.com/emails");sent.push({via:"email",to:b.to[0],message:b.text});return new Response("{}");};
 
 const mobile=tail=>["017","22000",tail].join(""),old="fixture old password",fresh="fixture new password";
 const h=await app.hashPassword(old);
@@ -54,6 +53,7 @@ const opens=async(table,key,id,password)=>{const r=sql.prepare(`SELECT * FROM ${
 // 1. Staff, POP and client accounts reset by ID, mobile or email; old password stops working.
 for(const [identity,to,table,key,id] of [["owner.one",mobile("901"),"staff_auth","staff_id",901],[mobile("902"),mobile("902"),"staff_auth","staff_id",902],
  ["STAFF904@example.invalid","staff904@example.invalid","staff_auth","staff_id",904],["cl-951",mobile("951"),"customer_portal_auth","customer_id",951]]){
+ env.RESEND_API_KEY=to.includes("@")?"fixture":"";
  const a=await ask(identity);assert.equal(a.status,200);assert.equal(a.sent.length,1,identity);assert.equal(a.sent[0].to,to);assert.match(a.sent[0].message,/^Fixture ISP: /);
  const code=codeIn(a.sent[0]);assert.ok(!JSON.stringify(sql.prepare("SELECT * FROM account_recovery_codes").all()).includes(a.body.request_id),"The request key is never stored");
  assert.equal(await finish(a.body.request_id,code),200,identity);
@@ -61,6 +61,10 @@ for(const [identity,to,table,key,id] of [["owner.one",mobile("901"),"staff_auth"
  assert.equal(await finish(a.body.request_id,code),400,"A code works once");
 }
 assert.ok(sql.prepare("SELECT revoked_after_ms r FROM hrm_staff_account_controls WHERE staff_id=901").get().r>0,"Old sessions are cut off");
+// 1b. Free channels go first: a linked Telegram, then email; SMS only when they are missing or fail.
+env.RESEND_API_KEY="fixture";assert.equal((await ask("pop.two")).sent[0].via,"email");
+env.TELEGRAM_BOT_TOKEN="fixture";sql.exec("INSERT INTO settings(key,value) VALUES('telegram_staff_902','777')");assert.equal((await ask("pop.two")).sent[0].via,"telegram");
+env.TELEGRAM_BOT_TOKEN="";env.RESEND_API_KEY="";sql.exec("DELETE FROM account_recovery_codes WHERE account_id=902");
 // 2. Unknown, locked and closed accounts get the same answer and no message.
 const known=(await ask("owner.one")).body;
 for(const identity of ["nobody.here",mobile("903"),"CL-954",mobile("999")]){
@@ -77,14 +81,14 @@ for(const identity of ["nobody.here",mobile("903"),"CL-954",mobile("999")]){
  const b=await ask("pop.two"),c=await ask("pop.two");assert.equal(await finish(b.body.request_id,codeIn(b.sent[0])),400);
  sql.exec("UPDATE account_recovery_codes SET expires_at=datetime('now','-1 minute') WHERE used_at IS NULL");assert.equal(await finish(c.body.request_id,codeIn(c.sent[0])),400);}
 // 6. An account locked after the code was sent cannot use it.
-{const a=await ask("nophone.four");sql.exec("UPDATE hrm_staff_account_controls SET login_enabled=0 WHERE staff_id=904");assert.equal(await finish(a.body.request_id,codeIn(a.sent[0])),400);}
+{env.RESEND_API_KEY="fixture";const a=await ask("nophone.four");env.RESEND_API_KEY="";sql.exec("UPDATE hrm_staff_account_controls SET login_enabled=0 WHERE staff_id=904");assert.equal(await finish(a.body.request_id,codeIn(a.sent[0])),400);}
 // 7. Limits by typed identity and by address, origin check, short password.
 {let last;for(let i=0;i<6;i++)last=await ask("limit.me");assert.equal(last.status,429);
  for(let i=0;i<21;i++)last=await ask("spread."+i,"password",origin,"203.0.113.9");assert.equal(last.status,429);
  assert.equal((await ask("owner.one","password","https://evil.invalid")).status,403);assert.equal(await finish(known.request_id,"123456","short"),400);}
 // 8. Failed gateway cancels the code. With nothing switched on the page says so.
-{recoveryFixture.smsWorks=false;sql.exec("DELETE FROM staff_password_reset_attempts;DELETE FROM account_recovery_codes");
+{smsWorks=false;sql.exec("DELETE FROM staff_password_reset_attempts;DELETE FROM account_recovery_codes");
  const a=await ask("owner.one");assert.equal(await finish(a.body.request_id,codeIn(a.sent[0])),400);assert.equal(sql.prepare("SELECT count(*) n FROM system_logs WHERE message LIKE 'Account recovery%'").get().n,1);
- recoveryFixture.smsOn=false;env.RESEND_API_KEY="";
- const ways=await (await app.ask.loader({context:{cloudflare:{env}}})).json();assert.deepEqual(ways,{sms:false,email:false});assert.equal((await ask("owner.one")).status,503);}
+ env.SMS_GATEWAY_URL="";
+ const ways=await (await app.ask.loader({context:{cloudflare:{env}}})).json();assert.deepEqual(ways,{sms:false,email:false,telegram:false});assert.equal((await ask("owner.one")).status,503);}
 console.log("PASS account recovery: staff, POP and client reset and ID lookup, neutral answers, limits, lockouts and gateway failure");

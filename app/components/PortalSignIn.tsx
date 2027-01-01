@@ -11,7 +11,7 @@ export function PortalSignIn({previewBrand}:{previewBrand?:UiBrand}) {
  const publishedBrand=useRouteLoaderData<{brand:UiBrand|null}>("root")?.brand;
  const design=(previewBrand??publishedBrand)?.loginDesign??defaultLoginDesign;
   const {language,t}=useUiLanguage();
- const [notice,setNotice]=useState<Notice>(null);const [busy,setBusy]=useState(false);
+ const [notice,setNotice]=useState<Notice>(null);const [askCode,setAskCode]=useState(false);const [busy,setBusy]=useState(false);
  const submitting=useRef(false);
  async function login(event:FormEvent<HTMLFormElement>){
    event.preventDefault();
@@ -34,14 +34,16 @@ export function PortalSignIn({previewBrand}:{previewBrand?:UiBrand}) {
      const base={identifier:form.get("identifier"),password:form.get("password"),rememberMe:form.has("rememberMe")};
      const post=async(mfa?:unknown)=>fetch("/api/portal/login",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({...base,...fix,...(mfa?{mfa}:{})})});
      const code=String(form.get("recovery_code")||"").trim();
-     type Result={success?:boolean;error?:string;next?:string;locationRequired?:boolean;mfaRequired?:boolean;challenge?:string;rpId?:string;credentialId?:string};
-     const recovery=code?{method:"recovery",code}:undefined;
+     type Result={success?:boolean;error?:string;next?:string;locationRequired?:boolean;mfaRequired?:boolean;totpRequired?:boolean;challenge?:string;rpId?:string;credentialId?:string};
+     const appCode=String(form.get("app_code")||"").trim();
+     const recovery=appCode?{method:"totp",code:appCode}:code?{method:"recovery",code}:undefined;
      let response=await post(recovery),result=await response.json() as Result;
      if(!fix&&(response.status===400||response.status===428)&&result.locationRequired===true){
        fix=await getFix();
        response=await post(recovery);
        result=await response.json() as Result;
      }
+     if(response.status===428&&result.totpRequired===true){setAskCode(true);setNotice({text:result.error||"",error:false});return;}
      if(response.status===428&&result.mfaRequired===true&&result.challenge&&result.rpId&&result.credentialId){
        try{
          const assertion=await authenticateBrowserPasskey({challenge:result.challenge,rpId:result.rpId,credentialId:result.credentialId});
@@ -68,6 +70,7 @@ export function PortalSignIn({previewBrand}:{previewBrand?:UiBrand}) {
        <form id="j-staff-login" method="post" action="/api/portal/login" onSubmit={login}>
          <label htmlFor="j-login-email">{bn?"ইউজার আইডি বা মোবাইল নম্বর":"User ID or mobile number"}</label><input id="j-login-email" name="identifier" placeholder={bn?"ইউজার আইডি / ক্লায়েন্ট কোড / মোবাইল":"User ID / client code / mobile"} autoComplete="username" required maxLength={254}/>
          <label htmlFor="j-login-password">{t("Password")}</label><div className="login-password"><input id="j-login-password" name="password" type={visiblePassword?"text":"password"} autoComplete="current-password" enterKeyHint="go" required maxLength={256}/><button type="button" className="login-eye" aria-label={visiblePassword?(bn?"পাসওয়ার্ড লুকান":"Hide password"):(bn?"পাসওয়ার্ড দেখুন":"Show password")} aria-pressed={visiblePassword} onClick={()=>setVisiblePassword(v=>!v)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/>{visiblePassword&&<path d="m3 3 18 18"/>}</svg></button></div>
+         {askCode&&<><label htmlFor="j-login-code">{bn?"Authenticator অ্যাপের ৬ সংখ্যার কোড":"6-digit authenticator code"}</label><input id="j-login-code" name="app_code" inputMode="numeric" autoComplete="one-time-code" maxLength={16} autoFocus required/><p className="entry-note">{bn?"ফোন কাছে না থাকলে একটি ব্যাকআপ কোড লিখুন।":"Without the phone, type one of your backup codes."}</p></>}
          <details><summary>{bn?"রিকভারি কোড দিয়ে প্রবেশ":"Use a recovery code"}</summary><label htmlFor="j-login-recovery">{bn?"একবার ব্যবহারযোগ্য রিকভারি কোড":"Single-use recovery code"}</label><input id="j-login-recovery" name="recovery_code" type="password" maxLength={32} autoComplete="off" spellCheck={false}/></details>
          <div className="entry-options"><label><input type="checkbox" name="rememberMe"/>{t("Remember me")}</label><a href="/forgot-password">{t("Forgot password?")}</a></div>
          <button data-erp-style="staff-login-submit" className="entry-submit" type="submit" disabled={busy}>{busy?t("Signing in…"):design.submitButton.buttonLabel[language]||t("Sign in")}</button>

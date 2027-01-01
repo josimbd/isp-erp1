@@ -1881,6 +1881,11 @@ export default {
       const {integrationPing}=await import("../app/lib/payment-integration-keys.server");
       return securityHeaders(await integrationPing(env,request));
     }
+    // JOSLink only: signed instructions from the Master System Hub; 404 when unset.
+    if(path==="/api/joslink-control"){
+      const {handleControl}=await import("../app/lib/isp-packages/registry.server");
+      return securityHeaders(await handleControl(request,env as Env&import("../app/lib/isp-packages/registry.server").RegistryEnv));
+    }
     if(path==="/api/security-audit-monitor/github-webhook"){
       return securityHeaders(await import("../app/lib/security-audit-monitor.server").then(m=>m.securityAuditGithubWebhook(env,request)));
     }
@@ -1926,6 +1931,7 @@ export default {
     // Both heartbeat actions authenticate and renew only the caller’s own session.
     // Only the exact POST evidence resource route has independent device authentication.
     const publicPaths = new Set([...(path==="/api/ai-constitution"&&request.method==="GET"?[path]:[]),...(path==="/api/recovery-agent"&&request.method==="POST"?[path]:[]),...(path==="/api/upstream-agent"&&["GET","POST"].includes(request.method)?[path]:[]),...(path==="/api/mobile/presentation"&&request.method==="GET"?[path]:[]),...(page==="/billing/lookup"&&["GET","HEAD","POST"].includes(request.method)?[page]:[]),...(path==="/api/support/consent-diagnostics"&&request.method==="GET"&&(env as Env & {ERP_SUPPORT_MODE?:string}).ERP_SUPPORT_MODE==="consent-diagnostics-v1"?[path]:[]),...(page==="/install"&&["GET","HEAD"].includes(request.method)&&(env as Env & {ERP_INSTALL_MODE?:string}).ERP_INSTALL_MODE==="isolated-d1-v1"?["/install"]:[]),...(page==="/internet-expired"&&["GET","HEAD"].includes(request.method)?["/internet-expired"]:[]),"/api/session-heartbeat","/api/client/session-heartbeat","/api/portal/login","/login", "/api/login", "/api/mobile/unified-login", "/api/bootstrap-admin", "/client/login", "/client/register", "/new-connection", "/api/coverage-check", "/forgot-password", "/api/client/login", "/api/password-reset/request", "/api/password-reset/complete", "/api/nms/ingest", "/api/nms/agent-config",...(path==="/api/mfs-personal-webhook"&&request.method==="POST"?["/api/mfs-personal-webhook"]:[])]);
+    if(page==="/signup") publicPaths.add(page); // JOSLink ISP registration; the route is a 404 unless that installation opens it.
     if(path==="/api/pop-view"&&request.method==="POST") publicPaths.add(path); // Checks the Super Admin, or the open POP view, and the origin itself.
     if(page==="/cache"&&["GET","HEAD"].includes(request.method)) publicPaths.add(page); // Informational standalone page only, no anonymous credentials or payments.
     if(page==="/pay/expired"&&["GET","HEAD"].includes(request.method)) publicPaths.add(page);
