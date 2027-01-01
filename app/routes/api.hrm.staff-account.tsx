@@ -9,6 +9,9 @@ function randomStrongPassword(){
  return Array.from(bytes,b=>secretAlphabet[b%secretAlphabet.length]).join("");
 }
 const securityAdmin=(s:{role:string})=>s.role==="admin"||s.role==="super_admin";
+const protectedAccount=(role:string)=>role==="admin"||role==="super_admin";
+// Only a Super Admin may switch another Admin's login off or on. Everything else on an administrator stays protected.
+const mayToggleLogin=(actorRole:string,targetRole:string)=>!protectedAccount(targetRole)||(actorRole==="super_admin"&&targetRole==="admin");
 const queryAccount="SELECT s.id,s.name,s.email,s.role,s.is_active,c.login_id,COALESCE(c.login_enabled,1) AS login_enabled,COALESCE(c.revoked_after_ms,0) AS revoked_after_ms,c.password_created_at,CASE WHEN a.staff_id IS NULL THEN 0 ELSE 1 END AS has_password FROM staff s LEFT JOIN hrm_staff_account_controls c ON c.staff_id=s.id LEFT JOIN staff_auth a ON a.staff_id=s.id WHERE s.id=?";
 async function accountFor(env:AuthEnv,id:number){
  return env.DB.prepare(queryAccount).bind(id).first<Account>();
@@ -21,7 +24,7 @@ export async function loader({request,context}:LoaderFunctionArgs){
  if(!id)return reply({success:false,error:"Valid staff ID required"},400);
  const account=await accountFor(env,id);
  if(!account)return reply({success:false,error:"Employee not found"},404);
- return reply({success:true,staff:account,canManage:s.staffId!==id&&!["admin","super_admin"].includes(account.role),
+ return reply({success:true,staff:account,canManage:s.staffId!==id&&!protectedAccount(account.role),canToggleLogin:s.staffId!==id&&mayToggleLogin(s.role,account.role),
   note:"Login ID is a unique sign-in alias, not the internal Staff database ID or Employee Code. Email remains unchanged. Passwords are nonreversible and are never displayed."});
 }
 export async function action({request,context}:ActionFunctionArgs){
@@ -38,7 +41,7 @@ export async function action({request,context}:ActionFunctionArgs){
  if(id===s.staffId)return reply({success:false,error:"Cannot modify your own ERP login and security controls"},403);
  const target=await accountFor(env,id);
  if(!target)return reply({success:false,error:"Employee not found"},404);
- if(["admin","super_admin"].includes(target.role))return reply({success:false,error:"Protected administrator account cannot be modified here"},403);
+ if(protectedAccount(target.role)&&!(op==="set_login_enabled"&&mayToggleLogin(s.role,target.role)))return reply({success:false,error:"Protected administrator account cannot be modified here"},403);
  const now=Date.now();
  if(op==="set_login_id"){
   const loginId=typeof input.login_id==="string"?input.login_id.trim().toLowerCase():"";

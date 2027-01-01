@@ -132,6 +132,24 @@ for(const mode of ["authoritative","kv"]){
  const cookie=async()=>{const r=await signIn();assert.equal(r.status,200);return r.headers.get("Set-Cookie").split(";")[0].split("=")[1];};
  const verify=(token,mobile=false)=>auth.getStaffSession(env,request(token,null,mobile),false,{throwOnError:true});
  const toggle=enabled=>post(controls,{staff_id:2,operation:"set_login_enabled",enabled});
+ // Super Admin may switch an Admin's login only; an Admin may not, and nothing else opens up.
+ const adminLogin=(id,token,operation="set_login_enabled")=>post(controls,{staff_id:id,operation,enabled:false},token);
+ const roleOf=id=>db.prepare("SELECT role FROM staff WHERE id=?").get(id).role;
+ const before=[roleOf(1),roleOf(3)];
+ db.exec("UPDATE staff SET role='admin' WHERE id IN (1,3)");
+ const plainAdmin=await auth.createAdminSession(env,1);
+ assert.equal((await adminLogin(3,plainAdmin)).status,403);
+ db.exec("UPDATE staff SET role='super_admin' WHERE id=1");
+ const superAdmin=await auth.createAdminSession(env,1),target=await auth.createAdminSession(env,3);
+ for(const operation of ["reset_password","set_login_id","clear_login_id","revoke_sessions"])
+  assert.equal((await adminLogin(3,superAdmin,operation)).status,403);
+ assert.equal((await adminLogin(1,superAdmin)).status,403);
+ assert.equal((await adminLogin(3,superAdmin)).status,200);
+ assert.equal(await verify(target),null);
+ assert.equal(db.prepare("SELECT login_enabled FROM hrm_staff_account_controls WHERE staff_id=3").get().login_enabled,0);
+ db.exec("DELETE FROM hrm_staff_account_controls WHERE staff_id=3");
+ db.prepare("UPDATE staff SET role=? WHERE id=1").run(before[0]);
+ db.prepare("UPDATE staff SET role=? WHERE id=3").run(before[1]);
  const deny=key=>post(overrides,{staff_id:2,permission_key:key,mode:"deny"});
  const web=await cookie(),mobile=(await (await signIn(true)).json()).mobileToken;
  assert.ok(await verify(mobile,true));
