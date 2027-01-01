@@ -57,12 +57,13 @@ export async function entryPresets(env: EnvWithKey) {
   let next = "";
   if (p.enabled.code) {
     const n = await env.DB.prepare(
-      `SELECT max(cast(substr(client_code,length(?1)+1) AS INTEGER)) n FROM customers WHERE lower(substr(client_code,1,length(?1)))=lower(?1) AND substr(client_code,length(?1)+1)<>'' AND substr(client_code,length(?1)+1) NOT GLOB '*[^0-9]*'`,
+      `SELECT substr(client_code,length(?1)+1) AS digits FROM customers WHERE lower(substr(client_code,1,length(?1)))=lower(?1) AND substr(client_code,length(?1)+1)<>'' AND substr(client_code,length(?1)+1) NOT GLOB '*[^0-9]*' ORDER BY CAST(digits AS INTEGER) DESC, length(digits) DESC LIMIT 1`,
     )
       .bind(p.prefix)
-      .first<{ n: number | null }>();
-    const seq = Math.max(p.sequence, (n?.n ?? 0) + 1);
-    if (Number.isSafeInteger(seq)) next = p.prefix + seq;
+      .first<{ digits: string }>();
+    const digits = n?.digits ?? "";
+    const seq = Math.max(p.sequence, Number(digits) + 1);
+    if (Number.isSafeInteger(seq)) next = p.prefix + String(seq).padStart(digits.length, "0");
   }
   return { ...publicValues, next };
 }
