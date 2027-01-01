@@ -8,7 +8,7 @@ import {data,useFetcher,useLoaderData,useRevalidator,type LoaderFunctionArgs} fr
 import {getStaffSession,hasPermission} from "../lib/auth.server";
 import {settingsTabAccess} from "../lib/payment-settings-access.server";
 import {paymentPortalTenant} from "../lib/payment-tenant-policy.server";
-import {all,one} from "../lib/bkash-v2-token.server";
+import {all,one} from "../lib/bkash-v2-token.server";import {BkashEndpointField} from "../components/BkashEndpointField";
 
 type HistoryRun={merchant_invoice_number:string;sandbox_invoice:string;amount_minor:number;status:string;trx_id:string|null;created_at_ms:number};
 type ArchiveRecord={kind:"transaction"|"api_log";source_ref:string;record_json:string;created_at_ms:number};
@@ -59,7 +59,7 @@ export default function BkashV2Settings(){
  const chosenMerchant=cfg.liveMerchants.find(m=>String(m.id)===liveMerchant);
  const [activationDate,setActivationDate]=useState(""),[expiryDate,setExpiryDate]=useState("");
  useEffect(()=>{const window=editingMode==="live"&&chosenMerchant?{activationAtMs:chosenMerchant.activation_at_ms,expiryAtMs:chosenMerchant.expiry_at_ms}:cfg.validity[editingMode];setActivationDate(dateValue(window.activationAtMs));setExpiryDate(dateValue(window.expiryAtMs));},[editingMode,chosenMerchant?.id,chosenMerchant?.activation_at_ms,chosenMerchant?.expiry_at_ms,cfg.validity]);
- const [productionBase,setProductionBase]=useState(cfg.productionBase);
+ // Production Base URL now lives in BkashEndpointField.
 
  useEffect(()=>setEnabled(cfg.enabled),[cfg.enabled]);
  const historyFetcher=useFetcher<typeof loader>(),revalidator=useRevalidator();
@@ -188,7 +188,7 @@ export default function BkashV2Settings(){
     </fieldset>
     <p className="pg-muted">Active environment: {cfg.environment==="sandbox"?"Sandbox":"Live / Production"} · Editing: {editingMode==="sandbox"?"Sandbox":"Live / Production"}</p>
     {editingMode!==cfg.environment&&<div className="space-y-1"><button type="button" className={button} disabled={busy||!cfg.migrated} onClick={()=>{if(!profiles[editingMode].configured){setError("আগে Credentials দিন");return;}void call("mode",{environment:editingMode});}}>Use selected environment</button>{editingMode==="live"&&!cfg.liveEndpointReady&&<p className="pg-muted">Production endpoint configuration is pending. You may select the mode and save credentials now; provider connection and payment remain unavailable until verified.</p>}</div>}
-    {editingMode==="live"&&<div className="rounded border p-3 space-y-2"><label className="block text-sm">Production Base URL<input type="url" className="block w-full rounded border p-2" value={productionBase} onChange={e=>setProductionBase(e.target.value)} autoComplete="off" spellCheck={false}/></label><button type="button" className={button} disabled={busy} onClick={()=>void call("production-endpoint",{baseUrl:productionBase})}>{enabled?"Save endpoint (pause checkout if changed)":"Save Production endpoint"}</button><p className="pg-muted">HTTPS bKash domains and V2 checkout path only. Saving does not establish a provider connection.</p></div>}
+    {editingMode==="live"&&<BkashEndpointField current={cfg.productionBase} enabled={enabled} onSaved={paused=>{if(paused)setEnabled(false);void revalidator.revalidate();}}/>}
     <label className="block">Gateway Type<select className="block w-full rounded border p-2" defaultValue="without"><option value="without">bKash Tokenized API (Without Agreement)</option><option value="with" disabled>With Agreement (not enabled)</option></select></label>
     <form key={editingMode} ref={credentialForm} className="rounded border p-3" aria-label={`${editingMode==="sandbox"?"Sandbox":"Production"} credentials`} autoComplete="off" noValidate onSubmit={saveProfile}>
      <h3 className="font-semibold">{editingMode==="sandbox"?"Sandbox credentials":"Production credentials"} · {profiles[editingMode].configured?"Configured":"Missing"}</h3>
