@@ -13,7 +13,9 @@ const bindings=c=>[...c.d1_databases,...c.kv_namespaces,...c.r2_buckets].map(x=>
 assert.notEqual(commercial.name,cfg.name);assert.deepEqual(bindings(commercial),bindings(cfg));
 assert.deepEqual(stores(commercial).filter(x=>[...stores(cfg),...stores(cfg.previews)].includes(x)),[]);
 assert.ok(!JSON.stringify(commercial).includes("jupiterbd"));
-for(const key of ["main","assets","triggers","compatibility_date","compatibility_flags"])assert.deepEqual(commercial[key],cfg[key],key);
+// The JOSLink entry is app.ts plus the per-ISP database class and address routing.
+assert.equal(cfg.main,"./workers/app.ts");assert.equal(commercial.main,"./workers/joslink.ts");
+for(const key of ["assets","triggers","compatibility_date","compatibility_flags"])assert.deepEqual(commercial[key],cfg[key],key);
 for(const c of [cfg,commercial])assert.equal(c.account_id,undefined,"Each account deploys with its own token");
 assert.equal(commercial.workers_dev,false,"The commercial ERP opens only through its own domain");
 for(const mutate of [
