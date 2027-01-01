@@ -1,6 +1,6 @@
 import type {LoaderFunctionArgs} from "react-router";
 import {reportHeaders} from "../lib/btrc-reporting.server";
-import {loadAudit} from "./monthly-compliance-audit";
+import {loadAudit} from "../lib/monthly-compliance-audit-load.server";
 
 // Resource route: the browser receives the attachment instead of an SSR document.
 export async function loader(args:LoaderFunctionArgs){
