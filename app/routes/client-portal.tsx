@@ -1,3 +1,4 @@
+import {hiddenPortalSections} from "../lib/portal-sections.server";
 import {ClientBypassControl} from "../components/cache-management/ClientBypassControl";
 import {customerDiscountBreakdown} from "../lib/permanent-discount.server";
 import {nagadAvailable} from "../lib/nagad-checkout.server";
@@ -34,8 +35,9 @@ export async function loader({ request, context }: LoaderFunctionArgs) {
     FROM customers c LEFT JOIN packages p ON p.id=c.package_id WHERE c.id=? LIMIT 1
   `).bind(session.customerId).first<any>();
   if(!customer) throw redirect("/client/login");
+  const hidden=await hiddenPortalSections(env.DB);
   let audit:any[]=[];
-  try {
+  if(!hidden.includes("changes")) try {
     const rows=await env.DB.prepare(`
       SELECT a.id,a.action,a.changes_json,a.created_at,s.name AS staff_name
       FROM customer_audit_logs a
@@ -45,7 +47,7 @@ export async function loader({ request, context }: LoaderFunctionArgs) {
     audit=Array.isArray(rows.results)?rows.results:[];
   } catch(error) { console.error("Client portal change log unavailable",error); }
   const hasCreated=audit.some((a:any)=>a.action==="customer_created");
-  if(!hasCreated && customer.created_at) audit.unshift({id:"created-fallback",action:"customer_created",created_at:customer.created_at,staff_name:null,changes_json:"{}"});
+  if(!hidden.includes("changes") && !hasCreated && customer.created_at) audit.unshift({id:"created-fallback",action:"customer_created",created_at:customer.created_at,staff_name:null,changes_json:"{}"});
   const graphAccess=await env.DB.prepare("SELECT is_enabled FROM customer_usage_graph_access WHERE customer_id=?").bind(session.customerId).first<{is_enabled:number}>();
   const safeRows=async (label:string,sql:string,values:unknown[]=[])=>{
     try{const result=await env.DB.prepare(sql).bind(...values).all();return Array.isArray(result.results)?result.results:[];}
@@ -63,8 +65,8 @@ export async function loader({ request, context }: LoaderFunctionArgs) {
         AND (a.scope_type='global' OR (a.scope_type='zone' AND a.scope_id=z.id)
           OR (a.scope_type='sub-zone' AND a.scope_id=sz.id) OR (a.scope_type='box' AND a.scope_id=b.id))
       ORDER BY CASE a.severity WHEN 'critical' THEN 0 WHEN 'warning' THEN 1 ELSE 2 END,a.created_at DESC LIMIT 20`,[session.customerId]),
-    safeRows("active tickets","SELECT id,ticket_number,subject,status,created_at,updated_at FROM tickets WHERE customer_id=? AND lower(status) IN ('open','in_progress','pending') ORDER BY created_at DESC,id DESC LIMIT 30",[session.customerId]),
-    safeRows("ticket messages",`SELECT m.id,m.ticket_id,m.sender_type,m.sender_name,m.body,m.created_at
+    hidden.includes("support")?[]:safeRows("active tickets","SELECT id,ticket_number,subject,status,created_at,updated_at FROM tickets WHERE customer_id=? AND lower(status) IN ('open','in_progress','pending') ORDER BY created_at DESC,id DESC LIMIT 30",[session.customerId]),
+    hidden.includes("support")?[]:safeRows("ticket messages",`SELECT m.id,m.ticket_id,m.sender_type,m.sender_name,m.body,m.created_at
       FROM customer_ticket_messages m JOIN tickets t ON t.id=m.ticket_id
       WHERE m.customer_id=? AND t.customer_id=? AND lower(t.status) IN ('open','in_progress','pending')
       ORDER BY m.created_at DESC,m.id DESC LIMIT 300`,[session.customerId,session.customerId]),
@@ -75,7 +77,7 @@ export async function loader({ request, context }: LoaderFunctionArgs) {
   const hosted=Object.fromEntries(paymentProviders.map(provider=>[provider,approved.find(r=>r.provider===provider&&r.url)?.url??null]));
   const nagadCheckout=await nagadAvailable(env,session.customerId);
   const paymentLogos=await logoSources(env,paymentProviders);
-  return {invoiceDiscountBreakdown:await customerDiscountBreakdown(env.DB,session.customerId),androidDownload:await androidDownloadLink(context.cloudflare.env,request).catch(()=>null),paymentLogos,paymentProviders,hosted,nagadCheckout,customer,audit,canViewUsageGraph:!graphAccess||Number(graphAccess.is_enabled)===1,announcements,tickets,ticketMessages};
+  return {hidden,invoiceDiscountBreakdown:await customerDiscountBreakdown(env.DB,session.customerId),androidDownload:await androidDownloadLink(context.cloudflare.env,request).catch(()=>null),paymentLogos,paymentProviders,hosted,nagadCheckout,customer,audit,canViewUsageGraph:!hidden.includes("usage")&&(!graphAccess||Number(graphAccess.is_enabled)===1),announcements,tickets,ticketMessages};
 }
 export async function action({request,context}:ActionFunctionArgs){
   const headers={"Cache-Control":"no-store"};
@@ -84,6 +86,7 @@ export async function action({request,context}:ActionFunctionArgs){
   const session=await getClientSession(env,request);
   if(!session)return Response.json({success:false,error:"Customer login required"},{status:401,headers});
   let form:FormData;try{form=await request.formData();}catch{return Response.json({success:false,error:"Invalid request body"},{status:400,headers});}
+  if((await hiddenPortalSections(env.DB)).includes("support"))return Response.json({success:false,error:"Support chat is switched off. Please call your ISP office."},{status:403,headers});
   const ticketId=Number(form.get("ticket_id"));
   const message=String(form.get("message")||"").trim();
   if(form.get("intent")!=="reply"||!Number.isSafeInteger(ticketId)||ticketId<=0||!message||message.length>2000)return Response.json({success:false,error:"Enter a reply under 2,000 characters"},{status:400,headers});
@@ -98,7 +101,7 @@ export async function action({request,context}:ActionFunctionArgs){
 }
 export default function ClientPortalPage() {
     const { t } = useUiLanguage();
-const {invoiceDiscountBreakdown,androidDownload,paymentLogos,paymentProviders,hosted,nagadCheckout,customer,audit,canViewUsageGraph,announcements,tickets,ticketMessages}=useLoaderData<typeof loader>();
+const {hidden,invoiceDiscountBreakdown,androidDownload,paymentLogos,paymentProviders,hosted,nagadCheckout,customer,audit,canViewUsageGraph,announcements,tickets,ticketMessages}=useLoaderData<typeof loader>();
   const chatFetcher=useFetcher<any>();
   const revalidator=useRevalidator();
   const [drafts,setDrafts]=useState<Record<number,string>>({});
@@ -192,10 +195,10 @@ const {invoiceDiscountBreakdown,androidDownload,paymentLogos,paymentProviders,ho
           {nagadCheckout&&<p style={{marginBottom:12}}><a href="/client/pay/nagad" className="inline-block rounded bg-orange-600 px-4 py-2 font-semibold text-white">Pay with Nagad Checkout</a></p>}
           {!nagadCheckout&&paymentProviders.length===0&&<p style={{fontSize:12}}>{t("Online payment is not available. Contact support for verified payment instructions.")}</p>}
           {paymentProviders.length>0&&<div style={{marginBottom:14}}><h2 style={{fontSize:16}}>{t("Available PayBill providers")}</h2>{paymentProviders.map(p=><p key={p} style={{display:"flex",alignItems:"center",gap:8}}><PaymentProviderLogo provider={p} src={paymentLogos[p]} size={32}/>{hosted[p]?<a href={hosted[p]!} target="_blank" rel="noopener noreferrer">{p==="BKASH_PAYBILL"?"Pay with bKash":"Pay with Nagad"}</a>:(p==="BKASH_PAYBILL"?"bKash PayBill":"Nagad PayBill")}</p>)}<small>{t("Use your client code in the provider app.")}</small></div>}
-          <h2 style={{fontSize:16,margin:"0 0 5px"}}>{t("Support Chat")}</h2><p style={{fontSize:12,color:"#64748b",margin:"0 0 12px"}}>{t("Reply to your currently open support tickets. Messages are visible to you and authorized support staff.")}</p>
-          {tickets.length?(tickets as any[]).map((ticket:any)=>{const conversation=messagesByTicket[Number(ticket.id)]||[];return <article key={ticket.id} style={{border:"1px solid #e3eaf0",borderRadius:9,padding:11,marginTop:9}}><div style={{display:"flex",justifyContent:"space-between",gap:8,flexWrap:"wrap"}}><strong>{ticket.ticket_number||`Ticket #${ticket.id}`} · {ticket.subject}</strong><span style={{fontSize:11,color:"#64748b"}}>{t(String(ticket.status))}</span></div><div style={{display:"grid",gap:7,margin:"10px 0"}}>{conversation.length?conversation.map((entry:any)=><div key={entry.id} style={{padding:8,borderRadius:7,background:entry.sender_type==="customer"?"#edf7fc":"#f3f5f8",fontSize:12}}><b>{entry.sender_name}</b><small style={{float:"right",color:"#718096"}}>{String(entry.created_at||"").replace("T"," ").slice(0,16)}</small><div style={{whiteSpace:"pre-wrap",marginTop:4}}>{entry.body}</div></div>):<div style={{fontSize:12,color:"#718096"}}>{t("No replies yet.")}</div>}</div><chatFetcher.Form method="post" action="/client" style={{display:"flex",gap:8,flexWrap:"wrap"}}><input type="hidden" name="intent" value="reply"/><input type="hidden" name="ticket_id" value={ticket.id}/><textarea aria-label={t("Message to support")} name="message" maxLength={2000} required value={drafts[Number(ticket.id)]||""} onChange={event=>setDrafts(current=>({...current,[Number(ticket.id)]:event.target.value}))} placeholder={t("Write a message")} style={{flex:"1 1 220px",minWidth:0,padding:10,border:"1px solid #cbd5e1",borderRadius:7}}/><button disabled={chatFetcher.state!=="idle"} style={{padding:"9px 12px",border:0,borderRadius:7,background:"#21465e",color:"#fff",fontWeight:700}}>{chatFetcher.state!=="idle"?t("Sending…"):t("Send reply")}</button></chatFetcher.Form>{chatFetcher.data?.error&&<p role="alert" style={{fontSize:12,color:"#b42318"}}>{t(chatFetcher.data.error)}</p>}</article>;}):<div style={{padding:10,background:"#f8fafc",borderRadius:7,fontSize:12,color:"#64748b"}}>{t("There are no active tickets. Contact support to open a ticket.")}</div>}
+          {!hidden.includes("support")&&<><h2 style={{fontSize:16,margin:"0 0 5px"}}>{t("Support Chat")}</h2><p style={{fontSize:12,color:"#64748b",margin:"0 0 12px"}}>{t("Reply to your currently open support tickets. Messages are visible to you and authorized support staff.")}</p>
+          {tickets.length?(tickets as any[]).map((ticket:any)=>{const conversation=messagesByTicket[Number(ticket.id)]||[];return <article key={ticket.id} style={{border:"1px solid #e3eaf0",borderRadius:9,padding:11,marginTop:9}}><div style={{display:"flex",justifyContent:"space-between",gap:8,flexWrap:"wrap"}}><strong>{ticket.ticket_number||`Ticket #${ticket.id}`} · {ticket.subject}</strong><span style={{fontSize:11,color:"#64748b"}}>{t(String(ticket.status))}</span></div><div style={{display:"grid",gap:7,margin:"10px 0"}}>{conversation.length?conversation.map((entry:any)=><div key={entry.id} style={{padding:8,borderRadius:7,background:entry.sender_type==="customer"?"#edf7fc":"#f3f5f8",fontSize:12}}><b>{entry.sender_name}</b><small style={{float:"right",color:"#718096"}}>{String(entry.created_at||"").replace("T"," ").slice(0,16)}</small><div style={{whiteSpace:"pre-wrap",marginTop:4}}>{entry.body}</div></div>):<div style={{fontSize:12,color:"#718096"}}>{t("No replies yet.")}</div>}</div><chatFetcher.Form method="post" action="/client" style={{display:"flex",gap:8,flexWrap:"wrap"}}><input type="hidden" name="intent" value="reply"/><input type="hidden" name="ticket_id" value={ticket.id}/><textarea aria-label={t("Message to support")} name="message" maxLength={2000} required value={drafts[Number(ticket.id)]||""} onChange={event=>setDrafts(current=>({...current,[Number(ticket.id)]:event.target.value}))} placeholder={t("Write a message")} style={{flex:"1 1 220px",minWidth:0,padding:10,border:"1px solid #cbd5e1",borderRadius:7}}/><button disabled={chatFetcher.state!=="idle"} style={{padding:"9px 12px",border:0,borderRadius:7,background:"#21465e",color:"#fff",fontWeight:700}}>{chatFetcher.state!=="idle"?t("Sending…"):t("Send reply")}</button></chatFetcher.Form>{chatFetcher.data?.error&&<p role="alert" style={{fontSize:12,color:"#b42318"}}>{t(chatFetcher.data.error)}</p>}</article>;}):<div style={{padding:10,background:"#f8fafc",borderRadius:7,fontSize:12,color:"#64748b"}}>{t("There are no active tickets. Contact support to open a ticket.")}</div>}</>}
         </section>
-        <section style={{background:"#fff",border:"1px solid #dbe3eb",borderRadius:10,overflow:"hidden"}}>
+        {!hidden.includes("changes")&&<section style={{background:"#fff",border:"1px solid #dbe3eb",borderRadius:10,overflow:"hidden"}}>
           <h2 style={{margin:0,padding:"12px 15px",background:"#21465e",color:"#fff",fontSize:14}}>{t("Customer Change Log")}</h2>
           <div style={{padding:14,display:"grid",gap:10}}>
             {audit.length?audit.map((entry:any)=><div key={entry.id} style={{borderBottom:"1px solid #edf0f3",paddingBottom:9,fontSize:12}}>
@@ -204,7 +207,7 @@ const {invoiceDiscountBreakdown,androidDownload,paymentLogos,paymentProviders,ho
               {entry.action==="customer_created"&&<div style={{marginTop:4}}>Created by: {entry.staff_name||"Historical creator information unavailable"}</div>}
             </div>):<div style={{fontSize:12,color:"#64748b"}}>{t("No change history available.")}</div>}
           </div>
-        </section>
+        </section>}
       </div>
     </section>
     {canViewUsageGraph?<section style={{marginTop:16,padding:20,border:"1px solid #dbe7ef",borderRadius:10}}>
@@ -212,17 +215,17 @@ const {invoiceDiscountBreakdown,androidDownload,paymentLogos,paymentProviders,ho
       <p style={{fontSize:13,color:"#64748b"}}>{t("View your download and upload usage history. Other customers' or network devices' data are not shown here.")}</p>
       <a href="/client/usage" style={{display:"inline-block",padding:"10px 15px",borderRadius:8,background:"#21465e",color:"#fff",fontSize:13,fontWeight:700}}>{t("View My Usage Graph")}</a>
     </section>:null}
-    <section style={{marginTop:16,padding:20,border:"1px solid #dbe7ef",borderRadius:10}}>
+    {!hidden.includes("location")&&<section style={{marginTop:16,padding:20,border:"1px solid #dbe7ef",borderRadius:10}}>
       <h2 style={{fontSize:16,marginTop:0}}>{t("My Internet Connection Location")}</h2>
       <p style={{fontSize:13,color:"#64748b"}}>{t("GPS permission is required to update your location. For security, your location is saved only when your PPPoE username is found in a live MikroTik active session.")}</p>
       <button type="button" onClick={updateMyLocation} disabled={locationBusy||busy} style={{padding:"10px 14px",border:0,borderRadius:7,background:"#21465e",color:"#fff"}}>{locationBusy?t("Checking…"):t("Verify & Update My Location")}</button>
       {locationStatus&&<p role="status" style={{fontSize:13,color:"#475569",marginBottom:0}}>{locationStatus}</p>}
-    </section>
+    </section>}
     <section style={{marginTop:24,padding:20,border:"1px solid #e2e8f0",borderRadius:10}}>
       <h2 style={{fontSize:16,marginTop:0}}>{t("Account")}</h2>
-      <p>Customer Code: <strong>{customer.customerCode}</strong></p>
+      <p>Customer Code: <strong>{customer.client_code}</strong></p>
     </section>
-    <section style={{marginTop:16,padding:20,border:"1px solid #e2e8f0",borderRadius:10}}>
+    {!hidden.includes("nid")&&<section style={{marginTop:16,padding:20,border:"1px solid #e2e8f0",borderRadius:10}}>
       <h2 style={{fontSize:16,marginTop:0}}>{t("My National ID (NID)")}</h2>
       <p style={{fontSize:13,color:"#64748b"}}>Only the NID attached to your authenticated customer account can be shown. Re-enter your portal password to reveal the full number. Each full reveal is recorded.</p>
       <p style={{fontSize:18,fontWeight:700,letterSpacing:1,margin:"14px 0"}}>{nid}</p>
@@ -233,6 +236,6 @@ const {invoiceDiscountBreakdown,androidDownload,paymentLogos,paymentProviders,ho
       {revealed&&<button type="button" onClick={()=>{setRevealed(false);setNid(nid.replace(/\d(?=\d{4})/g,"•"));}} style={{marginTop:8,padding:"8px 12px",border:"1px solid #cbd5e1",borderRadius:6,background:"#fff"}}>{t("Hide NID")}</button>}
       {nidError&&<p role="alert" style={{fontSize:12,color:"#b91c1c"}}>{nidError}</p>}
       {!nidAvailable&&!revealed&&<p style={{fontSize:12,color:"#64748b"}}>{t("Your NID has not yet been securely added to the portal.")}</p>}
-    </section>
+    </section>}
   </main>;
 }
