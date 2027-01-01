@@ -4,7 +4,8 @@ type ChannelRow={channel:string;payment:boolean;separate:boolean;single:boolean}
 type Charge={percent_bp:number;fixed_paisa:number;fee_bearer:string};
 type Isp={account_id:string;label:string;enabled:number;modes:Record<string,string>;charges:Record<string,Charge>;payout:{frequency:string;weekday:number|null;method:string;destination_label:string|null};payable_paisa:number;collected_paisa:number;charges_paisa:number};
 type Batch={batch_id:number;account_id:string;amount_paisa:number;status:string;created_at_ms:number};
-type Overview={ok:boolean;error?:string;channels?:ChannelRow[];isps?:Isp[];batches?:Batch[]};
+type MessageRate={account_id:string;channel:string;rate_paisa:number;daily_cap:number;sent_today:number};
+type Overview={ok:boolean;error?:string;channels?:ChannelRow[];isps?:Isp[];batches?:Batch[];messaging?:{whatsapp_provider:string|null;email_ready:boolean;rates:MessageRate[]}};
 const api="/api/system-hub/joslink-shared";
 const taka=(paisa:number)=>"৳"+(paisa/100).toFixed(2);
 const names:Record<string,[string,string]>={
@@ -38,7 +39,7 @@ export function SystemHubSharedChannels({bn}:{bn:boolean}){
  const pin=<label>{tr("Hub PIN","হাব PIN")}<input name="pin" type="password" autoComplete="off" inputMode="numeric" pattern="[0-9]{8,16}" minLength={8} maxLength={16} required/></label>;
  if(!data)return <p role="status">{tr("Loading…","লোড হচ্ছে…")}</p>;
  if(!data.ok)return <div className="hub-native"><p>{data.error==="SHARED_CHANNELS_OFF"?tr("Shared channels are off on this installation. They need JOSLINK_SMS_HOST and JOSLINK_SHARED_CHANNELS set to on in Cloudflare.","এই ইনস্টলেশনে শেয়ার্ড চ্যানেল বন্ধ। চালু করতে Cloudflare-এ JOSLINK_SMS_HOST ও JOSLINK_SHARED_CHANNELS দুটোই on দিন।"):tr("Shared channels are unavailable right now.","শেয়ার্ড চ্যানেল এখন পাওয়া যাচ্ছে না।")}</p></div>;
- const channels=data.channels??[],isps=data.isps??[],batches=data.batches??[];
+ const channels=data.channels??[],isps=data.isps??[],batches=data.batches??[],messaging=data.messaging;
  const payments=channels.filter(c=>c.payment);
  const ispSelect=<label>{tr("ISP","ISP")}<select name="account_id" required>{isps.map(a=><option key={a.account_id} value={a.account_id}>{a.label}</option>)}</select></label>;
  return <section className="hub-gw" aria-label={tr("Shared payments & messaging","শেয়ার্ড পেমেন্ট ও মেসেজিং")}>
@@ -77,6 +78,23 @@ export function SystemHubSharedChannels({bn}:{bn:boolean}){
    <label>{tr("Day (weekly)","দিন (সাপ্তাহিক)")}<select name="weekday">{(bn?["রবি","সোম","মঙ্গল","বুধ","বৃহস্পতি","শুক্র","শনি"]:["Sun","Mon","Tue","Wed","Thu","Fri","Sat"]).map((d,i)=><option key={d} value={i}>{d}</option>)}</select></label>
    <label>{tr("Paid to","কোথায় যাবে")}<select name="method"><option value="bank">{tr("Bank","ব্যাংক")}</option><option value="bkash">bKash</option><option value="nagad">Nagad</option></select></label>
    <label>{tr("Short name","ছোট নাম")}<input name="destination_label" maxLength={80}/></label>{pin}<button className="hub-3d" disabled={busy||!isps.length}>{tr("Save","সেভ")}</button>
+  </form>
+  <h3>{tr("Messages through our setup","আমাদের সেটআপে মেসেজ")}</h3>
+  <p>{tr("WhatsApp sends through your saved gateway; Email sends from your verified address with the ISP's name shown. Each message is charged from the ISP's JOSLink wallet, within its daily limit. Telegram needs each customer to start your bot first, so it does not send yet.","WhatsApp আপনার সেভ করা গেটওয়ে দিয়ে যাবে। Email যাবে আপনার যাচাই করা ঠিকানা থেকে, নাম থাকবে ISP-এর। প্রতিটা মেসেজের টাকা ISP-এর JOSLink ওয়ালেট থেকে কাটবে, দৈনিক সীমার মধ্যে। Telegram-এ প্রতিটা গ্রাহককে আগে আপনার বট চালু করতে হয়, তাই এখনো পাঠানো যায় না।")}</p>
+  <p>{tr("WhatsApp gateway","WhatsApp গেটওয়ে")}: {messaging?.whatsapp_provider??tr("not selected","বাছাই হয়নি")} · {tr("Email sender","Email প্রেরক")}: {messaging?.email_ready?tr("ready","প্রস্তুত"):tr("not set (RESEND_API_KEY and JOSLINK_EMAIL_FROM)","সেট হয়নি (RESEND_API_KEY ও JOSLINK_EMAIL_FROM)")}</p>
+  <div className="hub-table-wrap"><table className="hub-table"><caption>{tr("Message rates","মেসেজের রেট")}</caption>
+   <thead><tr><th scope="col">ISP</th><th scope="col">{tr("Channel","চ্যানেল")}</th><th scope="col">{tr("Rate","রেট")}</th><th scope="col">{tr("Sent in 24 hours","২৪ ঘণ্টায় পাঠানো")}</th></tr></thead>
+   <tbody>{messaging?.rates.length?messaging.rates.map(r=><tr key={r.account_id+r.channel}><th scope="row">{isps.find(a=>a.account_id===r.account_id)?.label??r.account_id}</th><td>{name(r.channel)}</td><td>{taka(r.rate_paisa)}</td><td>{r.sent_today} / {r.daily_cap}</td></tr>)
+    :<tr><td colSpan={4}>{tr("No message rates yet.","এখনো কোনো মেসেজ রেট নেই।")}</td></tr>}</tbody></table></div>
+  <form className="hub-form" onSubmit={submit(v=>({op:"message-provider",provider:String(v.get("provider")??"")}),tr("Gateway saved.","গেটওয়ে সেভ হয়েছে।"))}>
+   <h3>{tr("WhatsApp gateway for ISPs","ISP-দের জন্য WhatsApp গেটওয়ে")}</h3>
+   <label>{tr("Gateway","গেটওয়ে")}<select name="provider"><option value="meta_whatsapp_cloud">WhatsApp Cloud</option><option value="whatsapp_qr_api">WhatsApp QR</option></select></label>{pin}<button className="hub-3d" disabled={busy}>{tr("Save","সেভ")}</button>
+  </form>
+  <form className="hub-form" onSubmit={submit(v=>({op:"message-rate",account_id:String(v.get("account_id")??""),channel:String(v.get("channel")??""),rate_paisa:Math.round(Number(v.get("rate"))*100),daily_cap:Number(v.get("daily_cap"))}),tr("Rate saved.","রেট সেভ হয়েছে।"))}>
+   <h3>{tr("Rate per message","প্রতি মেসেজের রেট")}</h3>{ispSelect}
+   <label>{tr("Channel","চ্যানেল")}<select name="channel"><option value="whatsapp">WhatsApp</option><option value="email">{name("email")}</option><option value="telegram">Telegram</option></select></label>
+   <label>{tr("Rate (৳)","রেট (৳)")}<input name="rate" type="number" step="0.01" min="0.01" max="1000" required/></label>
+   <label>{tr("Daily limit","দৈনিক সীমা")}<input name="daily_cap" type="number" step="1" min="1" max="100000" defaultValue="500" required/></label>{pin}<button className="hub-3d" disabled={busy||!isps.length}>{tr("Save","সেভ")}</button>
   </form>
   <div className="hub-table-wrap"><table className="hub-table"><caption>{tr("Payouts","পেআউট")}</caption>
    <thead><tr><th scope="col">#</th><th scope="col">ISP</th><th scope="col">{tr("Amount","টাকা")}</th><th scope="col">{tr("Status","অবস্থা")}</th></tr></thead>

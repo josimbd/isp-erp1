@@ -93,7 +93,8 @@ async function actingFor(e:HostEnv,caller:Account,target:unknown){
  return c[0];
 }
 
-function hostContext(e:HostEnv):SmsVaultContext{
+/** The owner's own SMS vault context, for the host relays only. */
+export function hostSmsContext(e:HostEnv):SmsVaultContext{
  if(!/^[a-f0-9]{64}$/i.test(e.SMS_VAULT_ROOT_KEY||""))throw new HostError("HOST_SMS_UNAVAILABLE",503);
  let parsed:unknown;try{parsed=JSON.parse(e.SMS_APPROVED_ENDPOINTS_JSON||"{}");}catch{throw new HostError("HOST_SMS_UNAVAILABLE",503);}
  if(!parsed||typeof parsed!=="object"||Array.isArray(parsed))throw new HostError("HOST_SMS_UNAVAILABLE",503);
@@ -136,7 +137,7 @@ export async function sendForAccount(e:HostEnv,caller:Account,input:Record<strin
   throw new HostError(short.length?"INSUFFICIENT_BALANCE":"CHARGE_FAILED",short.length?402:409);
  }
  let outcome:SmsResult;
- try{outcome=await send(hostContext(e),provider,to,message,"joslink:"+target.account_id+":"+requestId);}
+ try{outcome=await send(hostSmsContext(e),provider,to,message,"joslink:"+target.account_id+":"+requestId);}
  catch{outcome={success:false,error:"Host gateway unavailable"};}
  const status=outcome.success?"accepted":outcome.definiteRejection||outcome.skipped?"rejected":"unknown";
  const writes=[e.DB.prepare("UPDATE joslink_sms_dispatch SET status=?,provider_http_status=?,updated_at_ms=? WHERE account_id=? AND request_id=? AND status='sending'").bind(status,outcome.providerHttpStatus??null,now(),target.account_id,requestId)];

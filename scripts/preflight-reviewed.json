@@ -305,7 +305,8 @@
     "migrations/2027-01-01-system-hub-ai-training.sql": "52ba201593005a828b6c7ed06c2550b1083be17c36f2ceb75ef99f478b71a5bd",
     "migrations/2027-01-01-joslink-sms-wallet.sql": "65cff6f4e309b3536c59d4652e9a0d50f985a126912eeaba209b3f324e3bfc5a",
     "migrations/2026-12-31-search-log-indexes.sql": "a3a4769e5f3b0f6af23d658ea58b0badb1ef2f364494af8e4858963a9fa4e6ab",
-    "migrations/2027-01-02-joslink-shared-channels.sql": "88b1b3c52449831dcf1a1168f3e3ed57d44b388aa7d082d617e9c9e0fe0fe933"
+    "migrations/2027-01-02-joslink-shared-channels.sql": "88b1b3c52449831dcf1a1168f3e3ed57d44b388aa7d082d617e9c9e0fe0fe933",
+    "migrations/2027-01-02-joslink-message-relay.sql": "dee3df36d92b5d59e63b6887ed85fb27bb1da29ca9d718e7d0d5b8624820e180"
   },
   "edges": [
     "app/lib/auto-suspend.ts -> app/lib/sms.ts",
@@ -319,6 +320,8 @@
     "app/lib/inventory-campaign.server.ts -> app/lib/sms-vault.server.ts",
     "app/lib/inventory-campaign.server.ts -> app/lib/sms.ts",
     "app/lib/invoice-editor.server.ts -> app/lib/auth.server.ts",
+    "app/lib/joslink-message-relay.server.ts -> app/lib/sms-vault.server.ts",
+    "app/lib/joslink-message-relay.server.ts -> app/lib/sms.ts",
     "app/lib/joslink-sms-client.server.ts -> app/lib/sms-vault.server.ts",
     "app/lib/joslink-sms-client.server.ts -> app/lib/sms.ts",
     "app/lib/joslink-sms-host.server.ts -> app/lib/sms-vault.server.ts",
@@ -441,6 +444,7 @@
     "app/lib/auto-suspend.ts notifySuspension 4",
     "app/lib/field-dispatch.server.ts sendSms 5",
     "app/lib/inventory-campaign.server.ts sendSmsViaVault 5",
+    "app/lib/joslink-message-relay.server.ts sendSmsViaVault 5",
     "app/lib/recovery-code.server.ts sendSmsViaVault 4",
     "app/lib/sms.ts sendSms 5",
     "app/lib/sms.ts sendSms 5",
@@ -453,5 +457,5 @@
     "workers/app.ts runAutoSuspend 2",
     "workers/app.ts sendSms 5"
   ],
-  "tests": "85616cfae6ae1dea9e8f3871731ff4e62118824c1fbc001717f397db9e2605c8"
+  "tests": "1cf366f65021e83e0b65a59f7ab13194f1868344e21d4722bd813ababc95fee5"
 }
