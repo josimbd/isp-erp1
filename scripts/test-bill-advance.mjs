@@ -585,12 +585,18 @@ const actorCode=readFileSync("app/lib/invoice-editor.server.ts","utf8").match(/e
 const actorGuard=vm.runInNewContext(stripTypeScriptTypes(actorCode.replace("export ",""))+"\nactorGuard",{STAFF_CUSTOMER_SCOPE_SQL});
 let moveActor=11,revokedKey="";
 const moves=vm.runInNewContext(stripTypeScriptTypes(identitySource+"\n"+moveSource)+"\n({transferAccess,previewMove,pendingMoves,movePayment})",{
- ...reviewScope,actorGuard,Request,Response,crypto,isSameOrigin:()=>true,getStaffSession:()=>({staffId:moveActor,role:"staff"}),
- hasPermission:(_,key)=>key!==revokedKey
+ ...reviewScope,actorGuard,Request,Response,crypto,URL
 });
+const staffAccess={getStaffSession:async()=>({staffId:moveActor,role:"staff"}),hasPermission:(_,key)=>key!==revokedKey};
+const moveRequest=(get=false)=>new Request("https://fixture.invalid/api/payment-reassignments",{
+ method:get?"GET":"POST",headers:{"Content-Type":"application/json",Origin:"https://fixture.invalid"}
+});
+await assert.rejects(moves.transferAccess(env,new Request("https://fixture.invalid/api/payment-reassignments",{
+ method:"POST",headers:{"Content-Type":"application/json"}
+}),false,staffAccess),e=>e.status===403);
 async function invokeMove(body,reviewing=false,preview=false){
  try{
-  const context=await moves.transferAccess(env,{method:preview?"GET":"POST",headers:new Headers({"Content-Type":"application/json"})},reviewing);
+  const context=await moves.transferAccess(env,moveRequest(preview),reviewing,staffAccess);
   if(preview)return await moves.previewMove(context,new URLSearchParams(body));
   return await moves.movePayment(context,body,reviewing);
  }catch(error){if(error instanceof Response)return error;throw error}
@@ -636,7 +642,7 @@ assert.equal((await invokeMove(direct)).status,409);
 assert.equal(balance(924),0);assert.equal(balance(930),120);assert.equal(net(),beforeDirect);
 db.exec("UPDATE hrm_staff_permission_overrides SET allowed=1 WHERE permission_id=1;INSERT INTO tenant_installation_state VALUES('other')");
 const managed={...env,PAYMENT_POLICY_MODE:"central_managed",PAYMENT_POLICY_TENANT_ID:"test",PAYMENT_POLICY_DB:{}};
-await assert.rejects(moves.transferAccess(managed,{method:"GET"},false),e=>e.status===403);
+await assert.rejects(moves.transferAccess(managed,moveRequest(true),false,staffAccess),e=>e.status===403);
 assert.equal((await invokeMove(direct)).status,200);
 assert.equal((await invokeMove(direct)).status,409);
 assert.equal(net(),beforeDirect);assert.equal(balance(924),120);assert.equal(balance(930),0);

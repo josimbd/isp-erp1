@@ -1861,6 +1861,7 @@ export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
     const path = url.pathname;
+    let paymentMatchingAccess:{canRequest:boolean;canReview:boolean;canMatch:boolean;canAssign:boolean}|undefined;
     let paymentAuthorizationAudit:((staffId:number)=>Promise<void>)|undefined;
     try{
     const licenseResponse=await commercialGate(env,request,ctx);
@@ -2095,6 +2096,16 @@ export default {
         if(permission==="payments.create"||permission.includes("credit"))return securityHeaders(forbidden("Bill Receive / Credit Permission Required · বিল গ্রহণ বা ক্রেডিটের অনুমতি প্রয়োজন।",permission));
         return securityHeaders(forbidden(undefined,permission));
       }
+      // Reuse the verified session and current page ceiling for this loader.
+      // The mutation routes independently verify grants and both customer scopes.
+      if(page==="/billing/payment-matching"){
+        const verified=session;
+        const granted=(key:string)=>rights.permission(key)&&hasPermission(verified,key);
+        const move=level>=3&&granted("payments.view")&&granted("customers.view");
+        const canMatch=(session.role==="admin"||session.role==="super_admin")&&granted("payments.unmatched.view");
+        paymentMatchingAccess={canRequest:move&&granted("payments.reassign.request"),
+          canReview:move&&granted("payments.reassign.approve"),canMatch,canAssign:canMatch&&level>=3&&granted("payments.unmatched.assign")};
+      }
       const reportReader = page === "/modules/reports" && ["customers.view","billing.view","payments.view","audit.view","network.view"].some(key => hasPermission(session, key));
       if (page === "/modules/reports" && !reportReader && session.role !== "admin" && session.role !== "super_admin") {
         return securityHeaders(Response.json({ success: false, error: "Report access permission required" }, { status: 403 }));
@@ -2188,7 +2199,7 @@ export default {
     if (path === "/api/mikrotik/routers" || path === "/api/mikrotik/interfaces" || (path === "/api/network/devices" && !workspaceDeviceRequest)) { const staffSession=await getStaffSession(env as AuthEnv,request); if(!staffSession)return securityHeaders(Response.json({success:false,error:"Authentication required."},{status:401})); if(path==="/api/mikrotik/routers"&&!hasPermission(staffSession,request.method==="GET"||request.method==="HEAD"?"network.mikrotik.view":"network.mikrotik.manage"))return securityHeaders(Response.json({success:false,error:"MikroTik category permission required."},{status:403})); if(path==="/api/mikrotik/interfaces"&&!hasPermission(staffSession,"network.mikrotik.view"))return securityHeaders(Response.json({success:false,error:"MikroTik view permission required."},{status:403})); if(path==="/api/network/devices"&&request.method==="GET"&&!hasPermission(staffSession,"network.devices.view"))return securityHeaders(Response.json({success:false,error:"Network device inventory view permission required."},{status:403})); if(path==="/api/network/devices"&&request.method!=="GET"&&!hasPermission(staffSession,"network.devices.manage"))return securityHeaders(Response.json({success:false,error:"Network device inventory manage permission required."},{status:403})); if(path==="/api/mikrotik/routers")return securityHeaders(await handleMikrotikRouters(request,env,staffSession)); if(path==="/api/mikrotik/interfaces")return securityHeaders(await handleMikrotikInterfaceStatus(request,env,staffSession)); try{return securityHeaders(await handleNetworkDevices(request,env,staffSession));}catch(error){console.error("Network device inventory API error",{method:request.method,category:"network_devices",message:error instanceof Error?error.message:String(error)});return securityHeaders(Response.json({success:false,error:"Device inventory database operation failed. Check Worker logs and D1 migration status.",code:"NETWORK_DEVICE_STORAGE_ERROR"},{status:500,headers:{"Cache-Control":"no-store"}}));} }
     if (path === "/api/network-monitoring") { const staffSession=await getStaffSession(env as AuthEnv,request); if(!staffSession)return securityHeaders(Response.json({success:false,error:"Authentication required."},{status:401})); if(!networkIsAdmin(staffSession)&&!["network.mikrotik.view","network.olt.view","network.switch.view"].some(key=>hasPermission(staffSession,key)))return securityHeaders(Response.json({success:false,error:"Network category view permission required."},{status:403})); return securityHeaders(await handleNetworkMonitoring(request,env,staffSession)); }
 
-    const response = await requestHandler(request, Object.assign({cloudflare:{env,ctx}}, {verificationRequest:request,routePermission:requiredPermission,commercialPaybillOnly,paymentAuthorizationAudit}));
+    const response = await requestHandler(request, Object.assign({cloudflare:{env,ctx}}, {verificationRequest:request,routePermission:requiredPermission,commercialPaybillOnly,paymentAuthorizationAudit,paymentMatchingAccess}));
     const secured=securityHeaders(response);
     if(response.ok&&request.cf?.asOrganization&&request.method==="POST"&&["/api/login","/api/client/login","/api/portal/login","/api/mobile/unified-login"].includes(path))
       ctx.waitUntil(import("../app/lib/login-network.server").then(m=>m.noteLoginNetwork(env.DB,request)).catch(()=>{}));

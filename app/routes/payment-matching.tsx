@@ -1,22 +1,16 @@
 import {useEffect,useState,useRef} from "react";
 import {useLoaderData,type LoaderFunctionArgs} from "react-router";
-import {getStaffSession,hasPermission,type AuthEnv} from "../lib/auth.server";
 import {useUiLanguage} from "../lib/use-ui-language";
-import {publishCustomerUpdate} from "../lib/customer-updates";
+import {receiptReassigned} from "../../src/core/events/receipt-reassigned";
 import {displayBdt} from "../lib/display-format";
 import "../styles/daily-collection.css";
 
 export async function loader({context,request}:LoaderFunctionArgs){
- const session=await getStaffSession(context.cloudflare.env as AuthEnv,request);
- if(!session||!hasPermission(session,"billing.view"))throw new Response("Billing permission required",{status:403});
- const lookup=hasPermission(session,"payments.view")&&hasPermission(session,"customers.view");
- const canRequest=lookup&&hasPermission(session,"payments.reassign.request");
- const canReview=lookup&&hasPermission(session,"payments.reassign.approve");
- const canMatch=hasPermission(session,"payments.unmatched.view")&&["admin","super_admin"].includes(session.role);
- if(!canRequest&&!canReview&&!canMatch)throw new Response("Permission required",{status:403});
+ const access=(context as {paymentMatchingAccess?:{canRequest:boolean;canReview:boolean;canMatch:boolean;canAssign:boolean}}).paymentMatchingAccess;
+ if(!access||(!access.canRequest&&!access.canReview&&!access.canMatch))
+   throw new Response("Payment matching permission required",{status:403});
  const payment=new URL(request.url).searchParams.get("payment_id")||"";
- return {canRequest,canReview,canMatch,canAssign:canMatch&&hasPermission(session,"payments.unmatched.assign"),
-   initial:canRequest&&/^[1-9]\d*$/.test(payment)?payment:""};
+ return {...access,initial:access.canRequest&&/^[1-9]\d*$/.test(payment)?payment:""};
 }
 
 type Preview={
@@ -71,7 +65,7 @@ export default function PaymentMatching(){
      reason:reason.trim(),mode:preview.direct?"direct":"request"});
    if(result){
      if(preview.direct){
-       publishCustomerUpdate(row.source_customer_id,"payment");publishCustomerUpdate(target.customer_id,"payment");
+       void receiptReassigned(row.source_customer_id,target.customer_id);
      }
      setNotice((bn?(preview.direct?"টাকা সরানো হয়েছে। দুই বিলের হিসাব আপডেট হয়েছে।":"অনুমোদনের অপেক্ষায় আছে। এখনো টাকা সরেনি।"):result.message)+" · "+result.request_number);
      setPaymentId("");setCode("");setReason("");
@@ -82,7 +76,7 @@ export default function PaymentMatching(){
    const result=await submit("/api/payment-reassignment-approvals",{request_id:r.id,decision,reason:decision==="reject"?reasonForReject:undefined});
    if(result){
      if(decision==="approve"){
-       publishCustomerUpdate(r.source_customer_id,"payment");publishCustomerUpdate(r.target_customer_id,"payment");
+       void receiptReassigned(r.source_customer_id,r.target_customer_id);
      }
      setNotice(result.message||"");setDecline(null);setReasonForReject("");await loadReviews();
    }

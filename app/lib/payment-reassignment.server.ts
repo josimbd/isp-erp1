@@ -1,4 +1,4 @@
-import {getStaffSession,hasPermission,isSameOrigin,type AuthEnv,type StaffSession} from "./auth.server";
+import type {PaymentPolicyEnv} from "./payment-tenant-policy.server";
 import {actorGuard} from "./invoice-editor.server";
 import {installationTenant} from "./installation-identity.server";
 import {PAYMENT_REVIEW_SCOPE_SQL,PAYMENT_GLOBAL_REVIEW_SQL,paymentReviewScopeArgs} from "./payment-review-scope.server";
@@ -16,11 +16,19 @@ const directGrant=`EXISTS(SELECT 1 FROM hrm_staff_permission_overrides o
     AND NOT EXISTS(SELECT 1 FROM staff_branch_scopes sc WHERE sc.staff_id=owner.id)
     AND NOT EXISTS(SELECT 1 FROM staff_direct_pop_scopes sc WHERE sc.staff_id=owner.id))`;
 
-export async function transferAccess(env:AuthEnv,request:Request,review:boolean){
+type StaffSession=Parameters<typeof actorGuard>[0];
+type StaffAccess={
+  getStaffSession:(env:PaymentPolicyEnv,request:Request)=>Promise<StaffSession|null>;
+  hasPermission:(actor:StaffSession,key:string)=>boolean;
+};
+
+// Session verification belongs to the existing HTTP routes. Only a server-
+// supplied staff session and access policy can authorize this ledger operation.
+export async function transferAccess(env:PaymentPolicyEnv,request:Request,review:boolean,{getStaffSession,hasPermission}:StaffAccess){
   const started=Date.now();
   if(request.method!=="GET"&&request.method!=="HEAD"){
     if(request.method!=="POST")return deny(405,"Method not allowed");
-    if(!isSameOrigin(request))return deny(403,"Same origin required");
+    if(request.headers.get("Origin")!==new URL(request.url).origin)return deny(403,"Same origin required");
     if(request.headers.get("Content-Type")?.split(";")[0].trim().toLowerCase()!=="application/json")
       return deny(415,"JSON required");
   }
@@ -37,7 +45,7 @@ export async function transferAccess(env:AuthEnv,request:Request,review:boolean)
     !!await env.DB.prepare("SELECT 1 WHERE "+explicit).bind(...directArgs).first();
   const tenantSql=managed?"(SELECT COUNT(*) FROM tenant_installation_state)=1 AND (SELECT tenant_id FROM tenant_installation_state)=?":"1";
   const tenantArgs=managed?[tenant]:[];
-  return {db:env.DB,actor,tenant,tenantSql,tenantArgs,permission,direct,explicit,directArgs,started};
+  return {db:env.DB,actor,tenant,tenantSql,tenantArgs,permission,direct,explicit,directArgs,started,canDiscount:hasPermission(actor,"payments.discount.apply")};
 }
 type Access=Awaited<ReturnType<typeof transferAccess>>;
 type Move={id:number;request_number:string;payment_id:number;source_customer_id:number;source_invoice_id:number;
@@ -84,7 +92,7 @@ async function source(ctx:Access,id:number){
   if(!positive(id))return deny(400,"Select a payment");
   const row=await ctx.db.prepare(sourceSql).bind(id,...paymentReviewScopeArgs(ctx.actor)).first<Source>();
   if(!row)return deny(409,"Select a posted manual payment in your scope without advances, handovers or prior settlement adjustments.");
-  if(row.discount_amount>0&&!hasPermission(ctx.actor,"payments.discount.apply"))return deny(403,"Discount permission required");
+  if(row.discount_amount>0&&!ctx.canDiscount)return deny(403,"Discount permission required");
   return row;
 }
 const targetArgs=(s:Source,actor:StaffSession)=>[s.source_customer_id,...paymentReviewScopeArgs(actor),Math.round((s.amount+s.discount_amount)*100)];

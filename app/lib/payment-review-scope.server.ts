@@ -1,4 +1,5 @@
-import type {AuthEnv,StaffSession} from "./auth.server";
+import type {StaffSession} from "./auth.server";
+import type {PaymentPolicyEnv} from "./payment-tenant-policy.server";
 import {installationTenant} from "./installation-identity.server";
 import {STAFF_CUSTOMER_SCOPE_SQL} from "./customer-branch-scope.server";
 
@@ -34,11 +35,11 @@ export function matchesPendingEntry(row:PendingEntry,expected:unknown) {
     "discount_amount","payment_method","payment_date"] as const).every(key=>row[key]===snapshot[key]);
 }
 
-// The bound installation owns these legacy tables. Recheck its identity, the
+// The bound installation owns these legacy tables. Recheck its identity and the
 // original manual entry inside the write transaction. Only editing can
 // use the existing scoped staff grant. Withdrawal and account allocation
 // always require installation-wide administrator access.
-export async function manualReviewGuard(env:AuthEnv,actor:Reviewer,editStartedAt?:number) {
+export async function manualReviewGuard(env:PaymentPolicyEnv,actor:Reviewer,editStartedAt?:number) {
   const staffEdit=!["admin","super_admin"].includes(actor.role);
   if(staffEdit&&editStartedAt===undefined)return null;
   const access=staffEdit?`${PAYMENT_REVIEW_SCOPE_SQL}
