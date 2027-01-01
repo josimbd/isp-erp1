@@ -5,6 +5,7 @@ import origins from "../config/license-authority.json";
 // the verification service via a request header, tenant setting or redirect.
 export const authority = origins.authority;
 export const website = origins.website;
+export const publisher = origins.publisher;
 export type LicenseEnv = AuthEnv & {
   MASTER_INSTALLATION?: string;
   LICENSE_SIGNING_SECRET?: string;

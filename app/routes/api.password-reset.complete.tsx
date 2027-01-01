@@ -1,5 +1,6 @@
 import type { ActionFunctionArgs } from "react-router";
 import { digestHex,hashPassword,isSameOrigin } from "../lib/auth.server";
+import { completeClientReset, type ClientRecoveryEnv } from "../lib/client-recovery.server";
 type Env={DB:D1Database;CACHE:KVNamespace};
 export async function action({request,context}:ActionFunctionArgs){
  if(request.method!=="POST")return Response.json({success:false,error:"Method not allowed"},{status:405});
@@ -7,6 +8,7 @@ export async function action({request,context}:ActionFunctionArgs){
  const env=context.cloudflare.env as Env;let body:any;try{body=await request.json();}catch{return Response.json({success:false,error:"Invalid request"},{status:400});}
  const password=typeof body?.password==="string"?body.password:"";
  if(password.length<12||password.length>256)return Response.json({success:false,error:"Use a password of at least 12 characters."},{status:400});
+ if(body?.account==="client")return completeClientReset(env as unknown as ClientRecoveryEnv,request,String(body.identity??""),String(body.otp??"").trim(),password);
  let reset:{id:number;staff_id:number}|null=null;
  if(body?.channel==="mobile"){
   const phone=typeof body?.identity==="string"?body.identity.trim().slice(0,30):"";
