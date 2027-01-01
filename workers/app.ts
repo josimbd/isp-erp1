@@ -3,7 +3,7 @@ import {invoiceOutcome,smsFailure} from "../src/core/retryQueue";
 import {installationTenant} from "../app/lib/installation-identity.server";
 import {storeRouterTelemetry,type CollectorTelemetryEnv} from "../app/lib/collector-telemetry.server";
 import {routerConfigStamp} from "../app/lib/router-connection-evidence.server";
-import {protectedPlatformRequest} from "../app/lib/master-settings-groups";
+import {isSystemHubArea,protectedPlatformRequest,settingsAreaForPath} from "../app/lib/master-settings-groups";
 import {noteOverviewFailure} from "../app/lib/overview-failures.server";
 import {commercialGate,requireLicensedAction} from "../app/lib/commercial-license.server";
 import {isInventoryVerifyPath} from "../app/lib/inventory-public-path";
@@ -2071,7 +2071,9 @@ export default {
         return securityHeaders(forbidden("Exit POP View first · আগে POP View থেকে বের হোন।"));
       // Protect platform documents and admin APIs without intercepting machine callbacks.
       if (protectedPlatformRequest(page,request.method,url.searchParams) &&
-        !await import("../app/lib/master-settings-access.server").then(m=>m.platformSettingsOwner(env as AuthEnv,session)))
+        !await (isSystemHubArea(settingsAreaForPath(page))
+          ? import("../app/lib/system-hub-owner.server").then(m=>m.systemHubOwner(env as AuthEnv,session))
+          : import("../app/lib/master-settings-access.server").then(m=>m.platformSettingsOwner(env as AuthEnv,session))))
         return securityHeaders(Response.json({error:"Platform settings access required"},{status:403,headers:{"Cache-Control":"private, no-store"}}));
       if(staffAdminRoutes.has(page)&&
          session.role!=="admin"&&session.role!=="super_admin")return securityHeaders(forbidden());
