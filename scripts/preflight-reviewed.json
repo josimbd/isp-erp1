@@ -295,7 +295,8 @@
     "migrations/2026-12-31-branch-pop-suite.sql": "0810158ce8969fe1f94a5b036838fc49c8bfb388c4a79cd2564ec447bcdb5a4d",
     "migrations/2027-01-01-accounting-entries.sql": "e787bc5386deb7088136367a9b4f7bf770513fbb691b731224b316a4007503d6",
     "migrations/2027-01-01-billing-engine.sql": "8e15fd88ac99fd9d2274f55f5f82425034ea736f5114f448c9e5a3942ca362c0",
-    "migrations/2027-01-01-system-hub-ai-training.sql": "52ba201593005a828b6c7ed06c2550b1083be17c36f2ceb75ef99f478b71a5bd"
+    "migrations/2027-01-01-system-hub-ai-training.sql": "52ba201593005a828b6c7ed06c2550b1083be17c36f2ceb75ef99f478b71a5bd",
+    "migrations/2026-12-30-cache-permission-registry.sql": "6bfc8371162d7f246d50b22e046538d3ab25d8f62f446bb0e39f88fdeced7a0c"
   },
   "edges": [
     "app/lib/auto-suspend.ts -> app/lib/sms.ts",

@@ -5,6 +5,7 @@ import { defaultMenu } from "./ui-catalog";
 import {
   billingSidebarMenu,
   branchSuiteMenu,
+  adoptMenuDestinations,
   canonicalRoute,
   menuAliases,
   menuNodes,
@@ -58,10 +59,9 @@ export function menuState(
   navigation: UiNavigation,
   aliases: MenuAliases = {},
 ): MenuState {
-  return {
-    navigation: { ...navigation, items: billingSidebarMenu(networkMenu(branchSuiteMenu(navigation.items,defaultMenu()),defaultMenu())) },
-    aliases: menuAliases(navigation.items, aliases),
-  };
+  const defaults=defaultMenu();
+  const items=billingSidebarMenu(networkMenu(branchSuiteMenu(adoptMenuDestinations(navigation.items,defaults,aliases),defaults),defaults));
+  return {navigation:{...navigation,items},aliases:menuAliases(items,menuAliases(navigation.items,aliases))};
 }
 export async function readMenu(
   db: D1Database,
