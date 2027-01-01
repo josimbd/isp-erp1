@@ -1,6 +1,7 @@
 import { useUiLanguage } from "../lib/use-ui-language";
 import type { LoaderFunctionArgs } from "react-router";
 import { redirect, useLoaderData } from "react-router";
+import {hiddenPortalSections} from "../lib/portal-sections.server";
 import { getClientSession } from "../lib/client-auth.server";
 import type { AuthEnv } from "../lib/auth.server";
 
@@ -24,6 +25,7 @@ export async function loader({context,request}:LoaderFunctionArgs) {
  if(!client)throw redirect("/client/login");
  const access=await env.DB.prepare("SELECT is_enabled FROM customer_usage_graph_access WHERE customer_id=?").bind(client.customerId).first<{is_enabled:number}>();
  if(access&&Number(access.is_enabled)===0)throw new Response("Your usage graph is not enabled for this account.",{status:403});
+ if((await hiddenPortalSections(env.DB)).includes("usage"))throw new Response("The usage graph is switched off by your ISP.",{status:403});
  const url=new URL(request.url);
  const {range,window,period}=rangeParams(url.searchParams.get("range")||"");
  // No customer_id, router_id, PPP username or raw network IP is accepted.

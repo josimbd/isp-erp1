@@ -5,6 +5,7 @@ import {useStaffListRefresh} from "../components/use-staff-list-refresh";
 import {useUiLanguage} from "../lib/use-ui-language";
 import LegacyEmployeeImport from "../components/LegacyEmployeeImport";
 import StaffOnboardingForm from "../components/StaffOnboardingForm";
+import AppUserLauncher from "../components/AppUserLauncher";
 import StaffProfileWorkspace from "../components/StaffProfileWorkspace";
 import StaffDocumentsPanel from "../components/StaffDocumentsPanel";
 import StaffEmployeeSecurityPanel from "../components/StaffEmployeeSecurityPanel";
@@ -102,7 +103,7 @@ export default function HrmStaffDirectory(){
   <label style={label}>{t("Department")}<input style={input} required maxLength={100} value={edit.department||""} onChange={e=>setEdit(v=>v?{...v,department:e.target.value}:v)}/></label>
   <label style={label}>{t("Hire date")}<input style={input} type="date" value={(edit.hire_date||"").slice(0,10)} onChange={e=>setEdit(v=>v?{...v,hire_date:e.target.value}:v)}/></label>
   {data.canSalaryManage&&edit.salary!==null?<label style={label}>{t("Monthly salary (BDT)")}<input style={input} type="number" step="0.01" min="0" max="1000000000" value={edit.salary} onChange={e=>setEdit(v=>v?{...v,salary:Number(e.target.value)}:v)}/><span style={{fontSize:11,fontWeight:400,color:"#64748b"}}>{edit.id===data.ownStaffId?"Own salary changes are blocked by the server.":"Salary changes are audited."}</span></label>:null}
-  <div style={{display:"flex",gap:8,alignItems:"end"}}><button disabled={busy} style={btn}>{busy?t("Saving…"):t("Save Profile")}</button><button type="button" style={{...btn,background:"#eff3f7",color:"#173047"}} onClick={()=>setEdit(null)}>{t("Close")}</button></div>
+  <div style={{display:"flex",gap:8,alignItems:"end"}}><button disabled={busy} style={btn}>{busy?t("Saving…"):t("Save Profile")}</button><button type="button" style={{...btn,background:"#eff3f7",color:"#173047"}} onClick={()=>setEdit(null)}>{t("Close")}</button>{data.canSecurityManage&&edit.id!==data.ownStaffId?<AppUserLauncher key={edit.id} staffId={edit.id} onSaved={()=>void load()}/>:null}</div>
  </form><p style={{fontSize:11,color:"#64748b"}}>{t("Changing an HR profile does not reset credentials, activate a disabled account or change Security roles. Previous payroll rows are preserved.")}</p></section>:null}
   {documentsStaff&&data?.canDocuments?<div style={{display:"grid",gap:9}}><div style={{display:"flex",justifyContent:"flex-end"}}><button type="button" style={{...btn,background:"#eaf1f7",color:"#17445e"}} onClick={()=>setDocumentsStaff(null)}>{t("Close Documents")}</button></div><StaffDocumentsPanel staffId={documentsStaff.id} staffName={documentsStaff.name}/></div>:null}
   {securityStaff&&data?.canSecurityManage?<div style={{display:"grid",gap:9}}><div style={{display:"flex",justifyContent:"flex-end"}}><button type="button" style={{...btn,background:"#eaf1f7",color:"#17445e"}} onClick={()=>setSecurityStaff(null)}>{t("Close Access & Security")}</button></div><StaffEmployeeSecurityPanel staffId={securityStaff.id} staffName={securityStaff.name}/></div>:null}

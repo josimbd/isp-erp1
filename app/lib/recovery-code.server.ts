@@ -1,7 +1,7 @@
 /** One-time codes for staff, admins and clients (password recovery, profile
  * checks). The installation's own channels go first; the platform default is used
  * only when those are missing or fail. */
-import {channels,sendCode,type CodeEnv,type Recipient} from "./send-code.server";
+import {channels,sendCode,type Channel,type CodeEnv,type Recipient} from "./send-code.server";
 import {canKeepChannels,savedChannels} from "./otp-settings.server";
 import {sendSmsViaVault,type SmsVaultContext} from "./sms-vault.server";
 import {SMS_GATEWAY_PRESETS,type SmsGatewayProvider} from "./sms";
@@ -18,9 +18,17 @@ function gateway(env:RecoveryEnv):SmsVaultContext|null{
 }
 export const canSendCode=(env:RecoveryEnv)=>channels(env).length>0||channels(env.OTP_DEFAULT??{}).length>0||gateway(env)!==null||canKeepChannels(env);
 
-export async function sendRecoveryCode(env:RecoveryEnv,to:Recipient,code:string,purpose="Your password reset code (5 minutes) is",transport:typeof fetch=fetch):Promise<boolean>{
+/** What a person can really choose now: a gateway counts only when it is switched on. */
+export async function recoveryWays(env:RecoveryEnv){
+ const ready=new Set([...channels(await savedChannels(env)),...channels(env.OTP_DEFAULT??env)]);
+ const on=gateway(env)?(await env.DB.prepare("SELECT key,value FROM settings WHERE key IN ('sms_module_enabled','sms_vault_live_enabled') OR (key GLOB 'sms_vault:owner_standalone:*:enabled' AND value='1')").all<{key:string;value:string}>()).results:[];
+ const has=(key:string)=>on.some(r=>r.key===key&&r.value==="1");
+ return {sms:ready.has("sms")||ready.has("whatsapp")||has("sms_module_enabled")&&has("sms_vault_live_enabled")&&on.some(r=>r.key.startsWith("sms_vault:")),email:ready.has("email"),telegram:ready.has("telegram")};
+}
+
+export async function sendRecoveryCode(env:RecoveryEnv,to:Recipient,code:string,purpose="Your password reset code (5 minutes) is",transport:typeof fetch=fetch,only?:Channel[]):Promise<boolean>{
  const own=await savedChannels(env);
- if(await sendCode(own,0,to,code,transport,purpose))return true;
+ if(await sendCode(own,0,to,code,transport,purpose,only))return true;
  const ctx=gateway(env);
  if(ctx&&to.mobile){
   const first:SmsGatewayProvider[]=["whatsapp_qr_api","android_sim_gateway"];
@@ -29,5 +37,5 @@ export async function sendRecoveryCode(env:RecoveryEnv,to:Recipient,code:string,
    try{if((await sendSmsViaVault(ctx,provider,to.mobile,purpose+" "+code+". Do not share it.")).success)return true;}catch{}
   }
  }
- return await sendCode(env.OTP_DEFAULT??env,0,to,code,transport,purpose)!==null;
+ return await sendCode(env.OTP_DEFAULT??env,0,to,code,transport,purpose,only)!==null;
 }
