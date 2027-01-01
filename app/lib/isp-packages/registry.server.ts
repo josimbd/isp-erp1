@@ -201,7 +201,7 @@ async function setModules(call:Call,data:Data){
 const writeLicense=(call:Call,id:string,term:string,starts:number,expires:number|null,done:string,rid:string)=>call.db.prepare(
  "INSERT INTO saas_licenses(tenant_id,term,starts_at_ms,expires_at_ms) SELECT ?,?,?,? WHERE "+done+" ON CONFLICT(tenant_id) DO UPDATE SET term=excluded.term,expires_at_ms=excluded.expires_at_ms"
 ).bind(id,term,starts,expires,rid);
-async function setLicense(call:Call,data:Data){
+export async function setLicense(call:Call,data:Data){
  const {id,row,revision}=await isp(call,data);needsPlan(row);
  const on=data.on===true,free=(await catalog(call)).free;
  // The first ON starts the free period once. Later ON/OFF keeps the dates.

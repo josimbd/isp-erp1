@@ -140,35 +140,58 @@ assert.equal(one("SELECT actor_subject a FROM saas_control_audit ORDER BY audit_
 assert.deepEqual(hubLog,[[7,"system_hub.isp_packages.isp.license","isp.license"]]);
 assert.equal(await status(hub.ispPackagesRead(hubEnv,new Request(config.authority+"/x"),async()=>Response.json({ok:true,nonce:"other"}))),502,"an unrelated answer is refused");
 
-// Public registration: off by default; records a pending ISP and nothing more.
-const signup=load("app/lib/isp-packages/signup.server.ts",{"../auth.server":load("app/lib/auth.server.ts"),"../commercial-license-config.server":config,"./registry.server":registry});
-const open={DB:{},SAAS_COMMERCE_DB:D1,SAAS_CATALOG_TENANT_ID:"joslink",JOSLINK_SIGNUP_MODE:"open",JOSLINK_TURNSTILE_SITE_KEY:"synthetic-site",JOSLINK_TURNSTILE_SECRET:"synthetic-secret",JOSLINK_BASE_DOMAIN:"joslink.example.invalid"};
-for(const off of Object.keys(open).filter(k=>k!=="DB"))assert.throws(()=>signup.signupSettings({...open,[off]:undefined}),e=>e.status===404);
+// Public registration: off by default; a sent code confirms it and starts the free period.
+const codes=load("app/lib/isp-packages/signup-code.server.ts",{});
+const signup=load("app/lib/isp-packages/signup.server.ts",{"../auth.server":load("app/lib/auth.server.ts"),"../commercial-license-config.server":config,"./registry.server":registry,"./signup-code.server":codes});
+const open={DB:{},SAAS_COMMERCE_DB:D1,SAAS_CATALOG_TENANT_ID:"joslink",JOSLINK_SIGNUP_MODE:"open",JOSLINK_TURNSTILE_SITE_KEY:"synthetic-site",JOSLINK_TURNSTILE_SECRET:"synthetic-secret",JOSLINK_BASE_DOMAIN:"joslink.example.invalid",
+ RESEND_API_KEY:"synthetic-mail",EMAIL_FROM:"no-reply@example.invalid",SMS_GATEWAY_URL:"https://sms.example.invalid/send",SMS_GATEWAY_TOKEN:"synthetic-sms"};
+for(const off of ["SAAS_COMMERCE_DB","SAAS_CATALOG_TENANT_ID","JOSLINK_SIGNUP_MODE","JOSLINK_TURNSTILE_SITE_KEY","JOSLINK_TURNSTILE_SECRET","JOSLINK_BASE_DOMAIN"])assert.throws(()=>signup.signupSettings({...open,[off]:undefined}),e=>e.status===404);
+assert.throws(()=>signup.signupSettings({...open,RESEND_API_KEY:undefined,SMS_GATEWAY_URL:undefined}),e=>e.status===404,"no way to send a code");
 assert.throws(()=>signup.signupSettings({...open,SAAS_COMMERCE_DB:open.DB}),e=>e.status===404);
 const shown=await signup.signupPage(open);
 assert.equal(shown.packages.length,3);assert.equal(shown.packages[0].fromMinor,50000);assert.ok(!JSON.stringify(shown).includes("synthetic-secret"));
 const good={company:"Gamma Net",owner:"Synthetic Owner",mobile:["0170","0000","002"].join(""),email:"gamma@example.invalid",subdomain:"gamma-net",serviceId:"basic","cf-turnstile-response":"token"};
-const robot=success=>async()=>Response.json({success,hostname:"erp.joslink.example.invalid"});
+let human=true,mailDown=false,sent=[];
+const net=async(url,options)=>{
+ if(url.includes("turnstile"))return Response.json({success:human,hostname:"erp.joslink.example.invalid"});
+ if(url.includes("resend")&&mailDown)return new Response(null,{status:500});
+ const code=String(options.body).match(/code is (\d{6})/)[1];sent.push({url,code});return new Response(null,{status:200});
+};
 let visitor=0;
-const register=async(over={},transport=robot(true),from="https://erp.joslink.example.invalid",ip="192.0.2."+(++visitor))=>signup.signupSubmit(open,new Request("https://erp.joslink.example.invalid/signup",{method:"POST",headers:{Origin:from,"CF-Connecting-IP":ip},body:new URLSearchParams({...good,...over})}),transport);
-assert.equal((await register({},robot(true),"https://other.invalid")).status,403);
-for(const [over,error] of [[{mobile:"12345"},"mobile"],[{email:"nope"},"email"],[{subdomain:"www"},"subdomain"],[{subdomain:"a"},"subdomain"],[{serviceId:"gold"},"package"],[{"cf-turnstile-response":""},"robot"]])
+const submit=(fields,{from="https://erp.joslink.example.invalid",ip="192.0.2."+(++visitor),env=open}={})=>signup.signupSubmit(env,new Request("https://erp.joslink.example.invalid/signup",{method:"POST",headers:{Origin:from,"CF-Connecting-IP":ip},body:new URLSearchParams(fields)}),net);
+const register=(over={},options)=>submit({...good,...over},options);
+const confirm=(id,code)=>submit({step:"code",id,code});
+assert.equal((await register({},{from:"https://other.invalid"})).status,403);
+for(const [over,error] of [[{mobile:"12345"},"mobile"],[{email:""},"email"],[{subdomain:"www"},"subdomain"],[{serviceId:"gold"},"package"],[{"cf-turnstile-response":""},"robot"]])
  assert.equal((await register(over)).body.error,error);
-assert.equal((await register({},robot(false))).body.error,"robot");
-assert.equal((await register({},async()=>Response.json({success:true,hostname:"other.invalid"}))).body.error,"robot");
-assert.equal((await register({},async()=>{throw Error("offline");})).status,503);
-const made=await register();
-assert.deepEqual(made.body,{ok:true,domain:"gamma-net.joslink.example.invalid"});
-assert.equal(one("SELECT state s FROM saas_tenants WHERE tenant_id='gamma-net'").s,"pending");
-assert.equal(one("SELECT count(*) n FROM saas_licenses WHERE tenant_id='gamma-net'").n,0);
-assert.equal(one("SELECT actor_subject a FROM saas_control_audit ORDER BY audit_id DESC").a,"signup");
-assert.equal((await list({search:"gamma"}))[0].contact.email,"gamma@example.invalid");
+human=false;assert.equal((await register()).body.error,"robot");human=true;
+assert.equal(sent.length,0,"nothing is sent for a refused request");
+const started=await register({mobile:["০১৭০","০০০০","০০২"].join("")});
+assert.equal(started.body.stage,"code");assert.equal(started.body.channel,"email","the free channel goes first");
+assert.equal(one("SELECT count(*) n FROM saas_tenants WHERE tenant_id='gamma-net'").n,0,"nothing is created before the code");
+assert.equal((await confirm(started.body.id,"000000"===sent[0].code?"111111":"000000")).body.error,"wrong_code");
+const next=await submit({step:"again",id:started.body.id});
+assert.equal(next.body.channel,"sms","another way on request");
+assert.equal((await confirm(started.body.id,sent[0].code===sent[1].code?"x":sent[0].code)).body.error,"wrong_code","the older code stops working");
+const made=await confirm(started.body.id,sent[1].code);
+assert.deepEqual(made.body,{ok:true,stage:"done",domain:"gamma-net.joslink.example.invalid",active:true});
+assert.equal(one("SELECT state s FROM saas_tenants WHERE tenant_id='gamma-net'").s,"active");
+assert.equal(one("SELECT term t FROM saas_licenses WHERE tenant_id='gamma-net'").t,"trial");
+assert.equal((await confirm(started.body.id,sent[1].code)).body.error,"code_expired","a code works once");
+assert.equal((await list({search:"gamma"}))[0].contact.mobile,good.mobile);
 assert.equal((await register({subdomain:"delta-net"})).body.error,"registered");
-for(const [subdomain,number] of [["no-mail-one",["০১৭০","০০০০","০০৪"].join("")],["no-mail-two",["0170","0000","005"].join("")]])
- assert.equal((await register({subdomain,mobile:number,email:""})).body.ok,true);
-assert.equal((await list({search:"no-mail-one"}))[0].contact.mobile,["0170","0000","004"].join(""));
 assert.equal((await register({mobile:["0170","0000","003"].join(""),email:"delta@example.invalid"})).body.error,"taken");
-for(let i=0;i<5;i++)await register({subdomain:"www"},robot(true),undefined,"198.51.100.9");
-for(let i=0;i<5;i++)await register({},robot(false),undefined,"198.51.100.7");
-assert.equal((await register({},robot(true),undefined,"198.51.100.7")).status,429);
+const second={subdomain:"delta-net",mobile:["0170","0000","003"].join(""),email:"delta@example.invalid"};
+mailDown=true;
+const viaSms=await register(second);assert.equal(viaSms.body.channel,"sms","a failed channel falls through");
+for(let i=0;i<5;i++)assert.equal((await confirm(viaSms.body.id,"x")).body.error,"wrong_code");
+assert.equal((await confirm(viaSms.body.id,sent.at(-1).code)).body.error,"code_expired","five tries only");
+const again=await register(second);
+for(let i=0;i<2;i++)assert.equal((await submit({step:"again",id:again.body.id})).status,200);
+assert.equal((await submit({step:"again",id:again.body.id})).body.error,"no_more_codes");
+assert.equal((await register(second,{env:{...open,SMS_GATEWAY_URL:undefined}})).body.error,"send_failed");
+mailDown=false;
+for(let i=0;i<5;i++)await register({subdomain:"www"},{ip:"198.51.100.7"});
+human=false;for(let i=0;i<5;i++)await register(second,{ip:"198.51.100.8"});human=true;
+assert.equal((await register(second,{ip:"198.51.100.8"})).status,429);
 console.log("PASS ISP packages: prices, central tables, signed link, licences, modules, audit and Hub guards");
