@@ -291,6 +291,7 @@
     "migrations/2026-12-24-ai-constitution.sql": "d3efcf86908210d88f9d284c951506ee1e8e3672a6bba7453369910f2510135c",
     "migrations/2026-12-28-commercial-lifecycle-review.sql": "d2e81591ad55cd7d0c5c752020e4907b5f3702f96ba057cf96503736c730e9ca",
     "migrations/2026-12-28-btrc-upstream-vat.sql": "b085a6e555f8a5104d461b9cbbdacc4f2c77a437db07ee5ed3a2e3f85cb6aa1f",
+    "migrations/2026-12-29-field-ticket-resolution-review.sql": "6d7688acb0bd39f7bb661bdabd4ee52b4e99269dd8691a43a1052478a679f112",
     "migrations/2026-12-29-vat-preset-review.sql": "ea07a4160b6d61bf2a7fbed93f054f5bbe11ba272cd427dcba30e39bc38e30d7",
     "migrations/2026-12-31-branch-pop-suite.sql": "0810158ce8969fe1f94a5b036838fc49c8bfb388c4a79cd2564ec447bcdb5a4d",
     "migrations/2027-01-01-accounting-entries.sql": "e787bc5386deb7088136367a9b4f7bf770513fbb691b731224b316a4007503d6",
@@ -436,5 +437,5 @@
     "workers/app.ts runAutoSuspend 2",
     "workers/app.ts sendSms 5"
   ],
-  "tests": "80a5bde8b4544e1283acd188e7c66876b6b6d62c0231e3984ff1d3e0802c5432"
+  "tests": "c651ec0f05e3380f5761c5b2bd31fb3acaabba088c914aa6f1c4a3b85e6d9757"
 }
