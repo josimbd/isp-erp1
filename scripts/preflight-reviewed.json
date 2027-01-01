@@ -33,7 +33,7 @@
     "apps/control-plane/migrations/joslink-packages/0002_signup.sql": "890f3ef363587af23e74845252d2bd4973057cd621ce553cf962def97c178c07",
     "migrations/2026-12-31-commercial-license-scopes.sql": "49a6a5df3acf87ac6d4e0e4543d51ae7869a820bb2bfd067d70b971801e55446",
     "apps/control-plane/migrations/joslink-packages/0003_nodes.sql": "1ca9b3d43867c7f476753ad9e095e6509439bd29c1f9051af6a2236288f3547c",
-    "apps/control-plane/migrations/joslink-packages/0004_software_payments.sql": "a4043348727118493afd4827cc45a8335008365ccbe44ae167c23691b47e61d2",
+    "apps/control-plane/migrations/joslink-packages/0004_software_payments.sql": "93e345f7e1d18ca1244f36719d66aa4de29ec3658d7457679b67484758b0418d",
     "apps/control-plane/schema.sql": "960c6f64695f0eafff776b825d1a67fc29b72d427becc6a1d852809dba051b8d",
     "migrations/0001_staff_auth.sql": "c0d77dfb92d5bd564676c03795e981355f3ba32a6b1fe19fdeca561a956b89ee",
     "migrations/0002_config_options.sql": "8b96b28aee9db14882000e4d5303f48b48a9223aaf7626c82d6569168cb4c471",
