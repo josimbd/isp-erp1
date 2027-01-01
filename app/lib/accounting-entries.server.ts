@@ -1,0 +1,242 @@
+import {getStaffSession,hasPermission,isSameOrigin,type AuthEnv,type StaffSession} from "./auth.server";
+import {cascade} from "./cascade.server";
+import {installationTenant} from "./installation-identity.server";
+import {sandboxPaymentSql} from "./provider-payment-history.server";
+import {ACCOUNT_HEADS,ACCOUNTING_PAGES,parseTaka,type AccountHead,type AccountingPage,type EntryType} from "./accounting-entries";
+
+type Rights=Awaited<ReturnType<typeof cascade>>;
+type Access={env:AuthEnv;tenant:string;actor:StaffSession;rights:Rights;page:AccountingPage};
+export type Entry={id:number;entry_type:EntryType;category:string;account_head:AccountHead;amount:number;reference_type:string;reference_id:string;note:string|null;entry_date:string;created_by_name:string|null;created_at:string;voided_at:string|null};
+export type HeadBalance={account_head:AccountHead;opening:number;income:number;expense:number;closing:number};
+export type AccountingData={page:AccountingPage;today:string;month:string;day:string;category:string;head:string;startDate:string;
+ entries:Entry[];categories:string[];totals:{income:number;expense:number;opening:number};byCategory:{entry_type:EntryType;category:string;amount:number;n:number}[];
+ heads:HeadBalance[];canManage:boolean;requestId:string;truncated:boolean};
+export type DashboardAccounting={income:number|null;expense:number|null;cash:number|null;href:{income:string;expense:string;cash:string}};
+
+const SYNC_INTERVAL_MS=60_000;
+const AUTO_SOURCES=["isp_payment","pos_receipt"];
+function fail(message:string,status=400):never{throw new Response(message,{status,headers:{"Cache-Control":"private, no-store"}});}
+export function dhakaToday(){return new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Dhaka",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());}
+const validDate=(s:string)=>/^\d{4}-\d\d-\d\d$/.test(s)&&Number.isFinite(Date.parse(s))&&new Date(s).toISOString().slice(0,10)===s;
+const validMonth=(s:string)=>/^\d{4}-(0[1-9]|1[0-2])$/.test(s);
+const validUUID=(s:string)=>/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(s);
+function text(f:FormData,name:string,max:number,required=false){
+ const s=String(f.get(name)??"").trim();
+ if((required&&!s)||s.length>max||/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(s))fail(`Invalid ${name}`);
+ return s;
+}
+
+export async function accountingReady(db:D1Database){
+ const row=await db.prepare("SELECT count(*) n FROM sqlite_master WHERE type='table' AND name IN ('accounting_entries','accounting_sync_state')").first<{n:number}>();
+ return Number(row?.n)===2;
+}
+
+// Ledger balances are installation-wide like the canonical journal, so a
+// Branch/POP-scoped staff member must never read or write them.
+async function installationWide(db:D1Database,actor:StaffSession){
+ return !await db.prepare("SELECT 1 FROM staff_branch_scopes WHERE staff_id=? UNION ALL SELECT 1 FROM enterprise_staff_scopes WHERE staff_id=? LIMIT 1").bind(actor.staffId,actor.staffId).first();
+}
+function canView(actor:StaffSession,rights:Rights){
+ return (hasPermission(actor,"finance.journal.manage")&&rights.permission("finance.journal.manage"))||
+  (hasPermission(actor,"dashboard.finance.view")&&rights.permission("dashboard.finance.view"));
+}
+function canManageIn(a:Access){
+ return hasPermission(a.actor,"finance.journal.manage")&&a.rights.permission("finance.journal.manage")&&a.rights.pathLevel(ACCOUNTING_PAGES[a.page])>=3;
+}
+
+async function accountingAccess(env:AuthEnv,request:Request,page:AccountingPage):Promise<Access>{
+ const actor=await getStaffSession(env,request,false,{throwOnError:true});
+ if(!actor)fail("Staff authentication required",401);
+ const rights=await cascade(env,actor);
+ if(rights.pathLevel(ACCOUNTING_PAGES[page])<1||!canView(actor,rights))fail("Accounting permission required · হিসাব দেখার অনুমতি প্রয়োজন",403);
+ if(!await installationWide(env.DB,actor))fail("Installation-wide accounting permission required",403);
+ if(!await accountingReady(env.DB))fail("Accounting schema is unavailable; apply the reviewed accounting migration first",503);
+ return {env,tenant:await installationTenant(env),actor,rights,page};
+}
+
+async function syncState(db:D1Database,tenant:string){
+ await db.prepare("INSERT OR IGNORE INTO accounting_sync_state(tenant_id,start_date) VALUES(?,?)").bind(tenant,dhakaToday()).run();
+ return (await db.prepare("SELECT start_date FROM accounting_sync_state WHERE tenant_id=?").bind(tenant).first<{start_date:string}>())?.start_date??dhakaToday();
+}
+
+// Mirrors completed ISP payments and recorded POS cash receipts into the
+// ledger. Each source row maps to exactly one entry through the unique
+// (tenant, reference_type, reference_id) key, so replays only refresh it.
+// Sources that stop qualifying (reversed, corrected, sandbox) are voided.
+function mirrorStatements(db:D1Database,tenant:string,start:string,withPos:boolean){
+ const qualifying=`lower(p.payment_status)='completed' AND NOT ${sandboxPaymentSql("p")}
+   AND date(p.payment_date,'+6 hours')>=?2 AND round((p.amount+coalesce(p.advance_amount,0))*100)>0`;
+ const refresh=`ON CONFLICT(tenant_id,reference_type,reference_id) DO UPDATE SET amount=excluded.amount,account_head=excluded.account_head,
+   entry_date=excluded.entry_date,voided_at=NULL,voided_by=NULL
+  WHERE accounting_entries.amount<>excluded.amount OR accounting_entries.account_head<>excluded.account_head
+   OR accounting_entries.entry_date<>excluded.entry_date OR accounting_entries.voided_at IS NOT NULL`;
+ const statements=[
+  db.prepare(`INSERT INTO accounting_entries(tenant_id,entry_type,category,account_head,amount,reference_type,reference_id,note,entry_date,created_by)
+   SELECT ?1,'INCOME','ISP Bill Collection',
+    CASE WHEN lower(trim(coalesce(p.payment_method,'')))='cash' THEN 'Cash'
+     WHEN lower(trim(coalesce(p.payment_method,''))) LIKE 'bkash%' THEN 'bKash'
+     WHEN lower(trim(coalesce(p.payment_method,''))) LIKE 'nagad%' THEN 'Nagad'
+     WHEN lower(trim(coalesce(p.payment_method,''))) IN ('bank','bank_transfer') THEN 'Bank' ELSE 'Other' END,
+    CAST(round((p.amount+coalesce(p.advance_amount,0))*100) AS INTEGER),'isp_payment',CAST(p.id AS TEXT),
+    nullif(substr(coalesce(i.invoice_number,''),1,140),''),date(p.payment_date,'+6 hours'),
+    (SELECT s.id FROM staff s WHERE s.id=coalesce(p.received_by,p.entry_by))
+   FROM payments p LEFT JOIN invoices i ON i.id=p.invoice_id WHERE ${qualifying} ${refresh}`).bind(tenant,start),
+  db.prepare(`UPDATE accounting_entries SET voided_at=CURRENT_TIMESTAMP WHERE tenant_id=?1 AND reference_type='isp_payment' AND voided_at IS NULL
+   AND reference_id NOT IN (SELECT CAST(p.id AS TEXT) FROM payments p WHERE ${qualifying})`).bind(tenant,start)
+ ];
+ if(withPos)statements.push(
+  db.prepare(`INSERT INTO accounting_entries(tenant_id,entry_type,category,account_head,amount,reference_type,reference_id,note,entry_date,created_by)
+   SELECT r.tenant_id,'INCOME','POS Sales','Cash',r.amount,'pos_receipt',CAST(r.id AS TEXT),nullif(substr(coalesce(r.reference,''),1,140),''),r.posted_on,
+    (SELECT s.id FROM staff s WHERE s.id=r.actor_id)
+   FROM pos_recorded_cash r WHERE r.tenant_id=?1 AND r.posted_on>=?2 AND r.amount>0 ${refresh}`).bind(tenant,start),
+  db.prepare(`UPDATE accounting_entries SET voided_at=CURRENT_TIMESTAMP WHERE tenant_id=?1 AND reference_type='pos_receipt' AND voided_at IS NULL
+   AND reference_id NOT IN (SELECT CAST(r.id AS TEXT) FROM pos_recorded_cash r WHERE r.tenant_id=?1 AND r.posted_on>=?2 AND r.amount>0)`).bind(tenant,start));
+ return statements;
+}
+
+export async function syncAccountingEntries(db:D1Database,tenant:string,force=false){
+ const start=await syncState(db,tenant),now=Date.now();
+ // Claim the sync slot first so concurrent dashboard loads do not repeat it.
+ const claim=await db.prepare("UPDATE accounting_sync_state SET synced_at_ms=? WHERE tenant_id=? AND (?=1 OR synced_at_ms<=?) RETURNING start_date")
+  .bind(now,tenant,force?1:0,now-SYNC_INTERVAL_MS).first<{start_date:string}>();
+ if(!claim)return start;
+ const withPos=!!await db.prepare("SELECT 1 FROM sqlite_master WHERE type='view' AND name='pos_recorded_cash'").first();
+ await db.batch(mirrorStatements(db,tenant,claim.start_date,withPos));
+ return claim.start_date;
+}
+
+const LIVE="e.tenant_id=? AND e.voided_at IS NULL";
+const signed="CASE e.entry_type WHEN 'INCOME' THEN e.amount ELSE -e.amount END";
+
+async function headBalances(db:D1Database,tenant:string,day:string){
+ const rows=await db.prepare(`SELECT e.account_head,
+   coalesce(sum(CASE WHEN e.entry_date<?2 OR e.entry_date=?2 AND e.reference_type='opening' THEN ${signed} END),0) opening,
+   coalesce(sum(CASE WHEN e.entry_date=?2 AND e.entry_type='INCOME' AND e.reference_type<>'opening' THEN e.amount END),0) income,
+   coalesce(sum(CASE WHEN e.entry_date=?2 AND e.entry_type='EXPENSE' THEN e.amount END),0) expense
+  FROM accounting_entries e WHERE e.tenant_id=?1 AND e.voided_at IS NULL AND e.entry_date<=?2 GROUP BY e.account_head`)
+  .bind(tenant,day).all<{account_head:AccountHead;opening:number;income:number;expense:number}>();
+ const found=new Map(rows.results.map(r=>[r.account_head,r]));
+ return ACCOUNT_HEADS.filter(h=>h!=="Other"||found.has(h)).map(h=>{
+  const r=found.get(h)??{account_head:h,opening:0,income:0,expense:0};
+  return {...r,closing:r.opening+r.income-r.expense};
+ });
+}
+
+export async function loadAccounting(env:AuthEnv,request:Request,page:AccountingPage):Promise<AccountingData>{
+ const a=await accountingAccess(env,request,page),db=env.DB,u=new URL(request.url),today=dhakaToday();
+ const month=u.searchParams.get("month")||today.slice(0,7),day=u.searchParams.get("date")||today;
+ const category=(u.searchParams.get("category")||"").trim().slice(0,80),head=u.searchParams.get("head")||"";
+ if(!validMonth(month)||!validDate(day)||head&&!ACCOUNT_HEADS.includes(head as AccountHead))fail("Invalid filter");
+ const startDate=await syncAccountingEntries(db,a.tenant).catch(error=>{console.error("Accounting sync unavailable",error);return null;})
+  ??await syncState(db,a.tenant);
+ const type:EntryType|null=page==="income"?"INCOME":page==="expense"?"EXPENSE":null;
+ const where=page==="daily"?" AND e.entry_date=?":" AND substr(e.entry_date,1,7)=?";
+ const scope=page==="daily"?day:month;
+ const filters=(type?" AND e.entry_type='"+type+"'":"")+(category?" AND e.category=?":"")+(head?" AND e.account_head=?":"");
+ const args=[a.tenant,scope,...(category?[category]:[]),...(head?[head]:[])];
+ const limit=500;
+ const [entries,totals,byCategory,categories,heads]=await Promise.all([
+  db.prepare(`SELECT e.id,e.entry_type,e.category,e.account_head,e.amount,e.reference_type,e.reference_id,e.note,e.entry_date,e.created_at,e.voided_at,s.name created_by_name
+   FROM accounting_entries e LEFT JOIN staff s ON s.id=e.created_by WHERE e.tenant_id=?${where}${filters}
+   ORDER BY e.entry_date DESC,e.id DESC LIMIT ${limit+1}`).bind(...args).all<Entry>(),
+  db.prepare(`SELECT coalesce(sum(CASE WHEN e.entry_type='INCOME' AND e.reference_type<>'opening' THEN e.amount END),0) income,
+   coalesce(sum(CASE WHEN e.entry_type='EXPENSE' THEN e.amount END),0) expense,
+   coalesce(sum(CASE WHEN e.reference_type='opening' THEN e.amount END),0) opening
+   FROM accounting_entries e WHERE ${LIVE}${where}${filters}`).bind(...args).first<{income:number;expense:number;opening:number}>(),
+  db.prepare(`SELECT e.entry_type,e.category,sum(e.amount) amount,count(*) n FROM accounting_entries e
+   WHERE ${LIVE}${where}${filters} AND e.reference_type<>'opening' GROUP BY e.entry_type,e.category ORDER BY e.entry_type DESC,amount DESC LIMIT 100`).bind(...args)
+   .all<{entry_type:EntryType;category:string;amount:number;n:number}>(),
+  db.prepare(`SELECT DISTINCT e.category FROM accounting_entries e WHERE ${LIVE}${type?" AND e.entry_type='"+type+"'":""} AND e.reference_type<>'opening' ORDER BY e.category LIMIT 200`)
+   .bind(a.tenant).all<{category:string}>(),
+  headBalances(db,a.tenant,page==="daily"?day:today)
+ ]);
+ return {page,today,month,day,category,head,startDate,
+  entries:entries.results.slice(0,limit),truncated:entries.results.length>limit,
+  categories:categories.results.map(c=>c.category),totals:totals??{income:0,expense:0,opening:0},
+  byCategory:byCategory.results,heads,canManage:canManageIn(a),requestId:crypto.randomUUID()};
+}
+
+async function boundedForm(request:Request){
+ const length=Number(request.headers.get("Content-Length")||0);
+ if(!Number.isSafeInteger(length)||length>16384)fail("Accounting form exceeds size limit",413);
+ if(!request.headers.get("Content-Type")?.startsWith("application/x-www-form-urlencoded"))fail("Only URL-encoded forms are supported",415);
+ const body=await request.text();if(body.length>16384)fail("Accounting form exceeds size limit",413);
+ return new URLSearchParams(body);
+}
+
+export async function mutateAccounting(env:AuthEnv,request:Request,page:AccountingPage){
+ if(request.method!=="POST"||!isSameOrigin(request))fail("Same-origin POST required",403);
+ const a=await accountingAccess(env,request,page),{tenant,actor}=a,db=env.DB;
+ if(!canManageIn(a))fail("Accounting manage permission required · হিসাব সংরক্ষণের অনুমতি প্রয়োজন",403);
+ const raw=await boundedForm(request),f=new FormData();raw.forEach((v,k)=>f.append(k,v));
+ const intent=text(f,"intent",30,true),today=dhakaToday();
+ const audit=(action:string,entity:string,after:unknown)=>db.prepare("INSERT INTO erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,after_json) VALUES(?,?,'accounting','accounting_entry',?,?)")
+  .bind(actor.staffId,"accounting."+action,entity,JSON.stringify({tenant_id:tenant,...after as object}));
+ if(intent==="entry.create"||intent==="opening.create"){
+  const requestId=text(f,"request_id",36,true);if(!validUUID(requestId))fail("Invalid request identifier");
+  const opening=intent==="opening.create";
+  const type=opening?"INCOME":text(f,"entry_type",10,true);
+  if(type!=="INCOME"&&type!=="EXPENSE")fail("Invalid entry type");
+  const head=text(f,"account_head",10,true) as AccountHead;if(!ACCOUNT_HEADS.includes(head))fail("Invalid account head");
+  const category=opening?"Opening Balance":text(f,"category",80,true);
+  const amount=parseTaka(text(f,"amount",18,true));if(amount===null)fail("Enter a valid amount above zero · সঠিক টাকার পরিমাণ লিখুন");
+  const entryDate=text(f,"entry_date",10,true);if(!validDate(entryDate)||entryDate>today)fail("Choose a valid date that is not in the future");
+  const note=text(f,"note",500)||null,refType=opening?"opening":"manual";
+  const existing=await db.prepare("SELECT entry_type,category,account_head,amount,entry_date,coalesce(note,'') note,created_by FROM accounting_entries WHERE tenant_id=? AND reference_type=? AND reference_id=?").bind(tenant,refType,requestId).first<{entry_type:string;category:string;account_head:string;amount:number;entry_date:string;note:string;created_by:number|null}>();
+  if(existing){
+   if(existing.entry_type!==type||existing.category!==category||existing.account_head!==head||existing.amount!==amount||existing.entry_date!==entryDate||existing.note!==(note??"")||existing.created_by!==actor.staffId)fail("This form was already used for a different entry. Refresh and try again.",409);
+   return {message:"Already saved · একই এন্ট্রি আবার যোগ হয়নি"};
+  }
+  const results=await db.batch([
+   db.prepare(`INSERT INTO accounting_entries(tenant_id,entry_type,category,account_head,amount,reference_type,reference_id,note,entry_date,created_by)
+    VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(tenant_id,reference_type,reference_id) DO NOTHING`).bind(tenant,type,category,head,amount,refType,requestId,note,entryDate,actor.staffId),
+   audit(opening?"opening.create":"entry.create",requestId,{entry_type:type,category,account_head:head,amount,entry_date:entryDate})
+  ]);
+  if(results.some(r=>!r.success))fail("Accounting write unavailable",503);
+  return {message:opening?"Opening balance saved · প্রারম্ভিক জের সংরক্ষিত":"Entry saved · এন্ট্রি সংরক্ষিত"};
+ }
+ if(intent==="entry.void"){
+  const id=Number(text(f,"id",16,true)),reason=text(f,"reason",300,true);if(!Number.isSafeInteger(id)||id<1)fail("Invalid entry");
+  const row=await db.prepare("SELECT reference_type,voided_at FROM accounting_entries WHERE tenant_id=? AND id=?").bind(tenant,id).first<{reference_type:string;voided_at:string|null}>();
+  if(!row)fail("Entry not found",404);
+  if(AUTO_SOURCES.includes(row.reference_type))fail("This entry follows its ISP bill or POS receipt. Correct the original record instead.",409);
+  if(row.voided_at)return {message:"Already voided · আগেই বাতিল করা হয়েছে"};
+  await db.batch([
+   db.prepare("UPDATE accounting_entries SET voided_at=CURRENT_TIMESTAMP,voided_by=?,note=substr(coalesce(note||char(10),'')||'Void: '||?,1,500) WHERE tenant_id=? AND id=? AND voided_at IS NULL").bind(actor.staffId,reason,tenant,id),
+   audit("entry.void",String(id),{reason})
+  ]);
+  return {message:"Entry voided · এন্ট্রি বাতিল হয়েছে"};
+ }
+ if(intent==="start.update"){
+  const start=text(f,"start_date",10,true);if(!validDate(start)||start>today)fail("Choose a valid start date that is not in the future");
+  await syncState(db,tenant);
+  await db.batch([
+   db.prepare("UPDATE accounting_sync_state SET start_date=?,synced_at_ms=0,updated_by=?,updated_at=CURRENT_TIMESTAMP WHERE tenant_id=?").bind(start,actor.staffId,tenant),
+   audit("start.update",tenant,{start_date:start})
+  ]);
+  await syncAccountingEntries(db,tenant,true);
+  return {message:"Ledger start date updated · হিসাব শুরুর তারিখ হালনাগাদ হয়েছে"};
+ }
+ fail("Unknown accounting action");
+}
+
+// Dashboard Income / Expense / Cash On Hand. Returns null when the viewer has
+// no accounting access or the schema is missing; each value stays null until
+// at least one live entry exists, so the card keeps its empty state.
+export async function readDashboardAccounting(env:AuthEnv,actor:StaffSession,rights:Rights):Promise<DashboardAccounting|null>{
+ const db=env.DB;
+ if(!canView(actor,rights)||!Object.values(ACCOUNTING_PAGES).some(p=>rights.pathLevel(p)>0))return null;
+ if(!await accountingReady(db)||!await installationWide(db,actor))return null;
+ const tenant=await installationTenant(env).catch(()=>null);if(!tenant)return null;
+ await syncAccountingEntries(db,tenant).catch(error=>console.error("Accounting sync unavailable",error));
+ const today=dhakaToday(),month=today.slice(0,7);
+ const row=await db.prepare(`SELECT count(*) n,
+   sum(CASE WHEN e.entry_type='INCOME' AND e.reference_type<>'opening' AND substr(e.entry_date,1,7)=?2 THEN e.amount END) income,
+   sum(CASE WHEN e.entry_type='EXPENSE' AND substr(e.entry_date,1,7)=?2 THEN e.amount END) expense,
+   sum(CASE WHEN e.account_head='Cash' THEN ${signed} END) cash
+  FROM accounting_entries e WHERE e.tenant_id=?1 AND e.voided_at IS NULL AND e.entry_date<=?3`)
+  .bind(tenant,month,today).first<{n:number;income:number|null;expense:number|null;cash:number|null}>();
+ const any=Number(row?.n)>0,show=(page:AccountingPage,v:number|null|undefined)=>any&&rights.pathLevel(ACCOUNTING_PAGES[page])>0?Number(v??0):null;
+ return {income:show("income",row?.income),expense:show("expense",row?.expense),cash:show("daily",row?.cash),
+  href:{income:ACCOUNTING_PAGES.income+"?month="+month,expense:ACCOUNTING_PAGES.expense+"?month="+month,cash:ACCOUNTING_PAGES.daily}};
+}
