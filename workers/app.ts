@@ -1726,6 +1726,8 @@ function requiredPermission(path: string, method: string): string | null {
   if (path === "/settings/expired-access") return "payments.settlement.settings";
   if (path === "/payments") return method === "GET" || method === "HEAD" ? "payments.settlement.view" : "payments.settlement.settings";
   if (path === "/settings/payments") return method === "GET" || method === "HEAD" ? "payments.settlement.view" : "payments.settlement.settings";
+  if (path === "/api/payment-reassignments") return "payments.reassign.request";
+  if (path === "/api/payment-reassignment-approvals") return "payments.reassign.approve";
   if (path === "/api/payments/cancel") return "payments.refund";
   if (path === "/payments/approvals" || path === "/api/payments/approvals") return "payments.approve";
   if (path === "/payments/transfers") return "payments.view";

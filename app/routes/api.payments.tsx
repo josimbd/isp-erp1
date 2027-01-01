@@ -5,6 +5,7 @@ import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 import { getStaffSession, hasPermission, isSameOrigin, type AuthEnv } from "../lib/auth.server";
 
 import { STAFF_CUSTOMER_SCOPE_SQL } from "../lib/customer-branch-scope.server";
+import { manualReviewGuard, matchesPendingEntry } from "../lib/payment-review-scope.server";
 import { paymentStaffDirectorySql, PAYMENT_STAFF_SCOPE_SQL } from "../lib/payment-staff.server";
 
 const PAGE_SIZE = 25;
@@ -93,6 +94,7 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
 }
 
 export async function action({ context, request }: ActionFunctionArgs) {
+  const editStartedAt=Date.now();
   const licenseBlock = await requireLicensedAction(context.cloudflare.env,request);
   if (licenseBlock) return licenseBlock;
   if (request.method !== "POST") return Response.json({ success:false,error:"Method not allowed" }, { status:405 });
@@ -134,8 +136,14 @@ export async function action({ context, request }: ActionFunctionArgs) {
   if(input.intent==="update"){
     const paymentId=Number(input.payment_id);
     if(!Number.isSafeInteger(paymentId)||paymentId<=0)return Response.json({success:false,error:"Invalid payment"},{status:400});
-    const old=await env.DB.prepare("SELECT p.id,p.invoice_id,p.amount,p.discount_amount,p.payment_method,p.reference,p.notes,p.payment_date,p.received_by,p.payment_status FROM payments p LEFT JOIN customers c ON c.id=p.customer_id WHERE p.id=?" + scopeSql).bind(paymentId, ...scopeArgs).first<any>();
+    const financial=["amount","discount_amount","payment_method","payment_date","advance_amount"].some(key=>input[key]!==undefined);
+    if(financial&&(!hasPermission(session,"payments.create")||!hasPermission(session,"payments.entry.edit")||!hasPermission(session,"payments.view")))
+      return Response.json({success:false,error:"Payment edit permission required"},{status:403});
+    const extra=financial?",p.customer_id,p.entry_by,p.advance_amount,p.applied_amount,p.transaction_id":"";
+    const old=await env.DB.prepare("SELECT p.id,p.invoice_id,p.amount,p.discount_amount,p.payment_method,p.reference,p.notes,p.payment_date,p.received_by,p.payment_status"+extra+" FROM payments p LEFT JOIN customers c ON c.id=p.customer_id WHERE p.id=?" + scopeSql).bind(paymentId, ...scopeArgs).first<any>();
     if(!old)return Response.json({success:false,error:"Payment not found"},{status:404});
+    const stale=()=>Response.json({success:false,error:"Pending payment changed or unavailable. Refresh before editing."},{status:409});
+    let guardSql="",guardArgs:unknown[]=[];
     const updates:Array<[string,unknown,unknown]>=[];
     if(typeof input.notes==="string"&&input.notes.trim().slice(0,500)!==(old.notes||"")){if(!hasPermission(session,"payments.remarks.edit"))return Response.json({success:false,error:"Remarks edit permission required"},{status:403});updates.push(["notes",old.notes||null,input.notes.trim().slice(0,500)||null]);}
     if(input.received_by!==undefined){
@@ -149,16 +157,61 @@ export async function action({ context, request }: ActionFunctionArgs) {
         updates.push(["received_by",old.received_by,next]);
       }
     }
-    for(const key of ["amount","discount_amount","payment_method","reference","payment_date"] as const){if(input[key]===undefined)continue;if(old.payment_status!=="pending"&&!(["reference"] as string[]).includes(key))return Response.json({success:false,error:"Only pending payments can have financial details edited"},{status:409});if(!hasPermission(session,"payments.entry.edit"))return Response.json({success:false,error:"Payment edit permission required"},{status:403});let next:unknown=input[key];if(key==="amount"||key==="discount_amount"){next=Number(next);if(!Number.isFinite(next)||Number(next)<0||(key==="amount"&&Number(next)===0))return Response.json({success:false,error:"Invalid payment amount or discount"},{status:400});if(key==="discount_amount"&&Number(next)>0&&!hasPermission(session,"payments.discount.apply"))return Response.json({success:false,error:"Discount permission required"},{status:403});}if(key==="payment_method"){next=String(next).toLowerCase();if(!METHODS.has(String(next)))return Response.json({success:false,error:"Invalid payment method"},{status:400});}if(key==="reference")next=String(next||"").trim().slice(0,100)||null;if(key==="payment_date"){next=String(next);if(!/^\d{4}-\d{2}-\d{2}$/.test(String(next))||Number.isNaN(Date.parse(String(next)+"T00:00:00Z")))return Response.json({success:false,error:"Invalid payment date"},{status:400});const today=new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Dhaka"}).format(new Date());if(String(next)<today&&!hasPermission(session,"payments.date.backdate"))return Response.json({success:false,error:"Backdated payments require special permission"},{status:403});}if(String(next??"")!==String(old[key]??""))updates.push([key,old[key]??null,next]);}
+    if(input.reference!==undefined){
+      if(!hasPermission(session,"payments.entry.edit"))return Response.json({success:false,error:"Payment edit permission required"},{status:403});
+      const reference=String(input.reference||"").trim().slice(0,100)||null;
+      if(reference!==(old.reference||null))updates.push(["reference",old.reference??null,reference]);
+    }
+    if(financial){
+      if(old.payment_status!=="pending")return stale();
+      const guard=await manualReviewGuard(env,session,editStartedAt);
+      if(!guard)return Response.json({success:false,error:"Payment edit permission required"},{status:403});
+      if(!matchesPendingEntry(old,input.expected))return stale();
+      if(input.received_by!==undefined||input.reference!==undefined)
+        return Response.json({success:false,error:"Edit the receiver or reference separately."},{status:400});
+      const amount=input.amount===undefined?old.amount:input.amount;
+      const advance=input.advance_amount===undefined?old.advance_amount:input.advance_amount;
+      const discount=input.discount_amount===undefined?old.discount_amount:input.discount_amount;
+      const money=(n:unknown):n is number=>typeof n==="number"&&Number.isFinite(n)&&n>=0&&n<=100000000&&Math.abs(Math.round(n*100)-n*100)<0.00001;
+      if(!money(amount)||!money(advance)||!money(discount)||amount+advance<=0||amount+advance>100000000)
+        return Response.json({success:false,error:"Use a positive receipt amount and up to two decimal places."},{status:400});
+      if(discount!==old.discount_amount&&!hasPermission(session,"payments.discount.apply"))
+        return Response.json({success:false,error:"Discount permission required"},{status:403});
+      const method=input.payment_method===undefined?old.payment_method:input.payment_method;
+      if(typeof method!=="string"||!METHODS.has(method))
+        return Response.json({success:false,error:"Invalid payment method"},{status:400});
+      const day=input.payment_date===undefined?old.payment_date:input.payment_date;
+      if(day!==old.payment_date){
+        const today=new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Dhaka"}).format(new Date());
+        if(typeof day!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(day)||!Number.isFinite(Date.parse(day))||
+           new Date(day).toISOString().slice(0,10)!==day||day>today)
+          return Response.json({success:false,error:"Choose a valid payment date no later than today."},{status:400});
+        if(day<today&&!hasPermission(session,"payments.date.backdate"))
+          return Response.json({success:false,error:"Backdated payments require special permission"},{status:403});
+      }
+      const next={amount,advance_amount:advance,discount_amount:discount,payment_method:method,payment_date:day};
+      for(const [key,value] of Object.entries(next))if(old[key]!==value)updates.push([key,old[key],value]);
+      if(old.applied_amount!=null&&old.applied_amount!==amount)updates.push(["applied_amount",old.applied_amount,amount]);
+      // Reserve only the invoice portion. Never silently turn a correction into new credit.
+      const applied=Math.round(amount*100)+Math.round(discount*100);
+      guardSql=` AND EXISTS(SELECT 1 FROM payments p JOIN invoices i ON i.id=p.invoice_id
+        WHERE p.id=payments.id AND p.transaction_id IS ? AND p.customer_id=? AND p.entry_by IS ? AND p.received_by IS ?
+          AND p.amount=? AND p.advance_amount=? AND p.applied_amount IS ? AND p.discount_amount=?
+          AND p.payment_method=? AND p.payment_date IS ? AND ${guard.sql}
+          AND (ROUND(i.amount*100)-ROUND(COALESCE(i.advance_applied,0)*100)-
+            COALESCE((SELECT SUM(ROUND((COALESCE(x.applied_amount,x.amount)+x.discount_amount)*100))
+              FROM payments x WHERE x.invoice_id=i.id AND x.id<>p.id AND x.payment_status IN ('pending','completed')),0))
+              ${advance>0?"=":">="} ?)`;
+      guardArgs=[old.transaction_id,old.customer_id,old.entry_by,old.received_by,old.amount,old.advance_amount,
+        old.applied_amount,old.discount_amount,old.payment_method,old.payment_date,...guard.args,applied];
+    }
     if(!updates.length)return Response.json({success:true,message:"No changes to save"});
-    const nextAmount=Number(updates.find(([k])=>k==="amount")?.[2]??old.amount),nextDiscount=Number(updates.find(([k])=>k==="discount_amount")?.[2]??old.discount_amount);
-    if(updates.some(([k])=>k==="amount"||k==="discount_amount")){const balance=await env.DB.prepare("SELECT i.amount-COALESCE((SELECT SUM(p.amount+p.discount_amount) FROM payments p WHERE p.invoice_id=i.id AND p.id<>? AND p.payment_status IN ('completed','pending')),0) AS remaining FROM invoices i WHERE i.id=?").bind(paymentId,old.invoice_id).first<{remaining:number}>();if(!balance||nextAmount+nextDiscount>Number(balance.remaining)+0.00001)return Response.json({success:false,error:"Edited payment and discount exceed the invoice balance",remaining:Math.max(0,Number(balance?.remaining||0))},{status:409});}
     // If another employee approved, reassigned or edited this payment, require a fresh read.
     const predicates=updates.map(([key])=>key+" IS ?").join(" AND ");
     const change=env.DB.prepare("UPDATE payments SET "+updates.map(([key])=>key+"=?").join(",")+
-      " WHERE id=? AND invoice_id IS ? AND payment_status=? AND "+predicates+
+      " WHERE id=? AND invoice_id IS ? AND payment_status=? AND "+predicates+guardSql+
       (adminScope?"":" AND EXISTS(SELECT 1 FROM customers c WHERE c.id=payments.customer_id"+scopeSql+")"))
-      .bind(...updates.map(([, ,value])=>value),paymentId,old.invoice_id,old.payment_status,...updates.map(([,value])=>value),...scopeArgs);
+      .bind(...updates.map(([, ,value])=>value),paymentId,old.invoice_id,old.payment_status,...updates.map(([,value])=>value),...guardArgs,...scopeArgs);
     const history=updates.map(([key,previous,next])=>env.DB.prepare(
       "INSERT INTO payment_change_history(payment_id,field_name,old_value,new_value,changed_by) SELECT ?,?,?,?,? WHERE changes()=1"
     ).bind(paymentId,key,previous===null?null:String(previous),next===null?null:String(next),session.staffId));
@@ -167,7 +220,7 @@ export async function action({ context, request }: ActionFunctionArgs) {
     await auditAuthorization(session.staffId);
     try{
       const [saved]=await env.DB.batch([change,...history,audit]);
-      if(!saved.meta.changes)return Response.json({success:false,error:"Payment changed. Reload before editing."},{status:409});
+      if(!saved.meta.changes)return Response.json({success:false,error:"Check the invoice balance and refresh before editing this pending payment."},{status:409});
       return Response.json({success:true,message:"Payment details updated"},{headers:{"Cache-Control":"no-store"}});
     }catch{return Response.json({success:false,error:"Payment update or audit history could not be saved"},{status:500});}
   }

@@ -1,51 +1,13 @@
-import type {ActionFunctionArgs} from "react-router";
-import {getStaffSession,hasPermission,type AuthEnv} from "../lib/auth.server";
-export async function loader({context,request}:import("react-router").LoaderFunctionArgs){
- const env=context.cloudflare.env as AuthEnv;const s=await getStaffSession(env,request);
- if(!s||!hasPermission(s,"payments.reassign.approve"))return Response.json({success:false,error:"Reassignment review permission required"},{status:403});
- const {results}=await env.DB.prepare("SELECT r.*,p.payment_method,c1.name AS source_customer_name,c2.name AS target_customer_name,i1.invoice_number AS source_invoice_number,i2.invoice_number AS target_invoice_number FROM payment_reassignment_requests r JOIN payments p ON p.id=r.payment_id JOIN customers c1 ON c1.id=r.source_customer_id JOIN customers c2 ON c2.id=r.target_customer_id JOIN invoices i1 ON i1.id=r.source_invoice_id JOIN invoices i2 ON i2.id=r.target_invoice_id WHERE r.status='pending' ORDER BY r.created_at ASC LIMIT 100").all();
- return Response.json({success:true,data:results},{headers:{"Cache-Control":"no-store"}});
+import type {ActionFunctionArgs,LoaderFunctionArgs} from "react-router";
+import type {AuthEnv} from "../lib/auth.server";
+import {movePayment,pendingMoves,sendMove,transferAccess} from "../lib/payment-reassignment.server";
+
+export async function loader({context,request}:LoaderFunctionArgs){
+  return pendingMoves(await transferAccess(context.cloudflare.env as AuthEnv,request,true));
 }
 export async function action({context,request}:ActionFunctionArgs){
- if(request.method!=="POST")return Response.json({success:false,error:"Method not allowed"},{status:405});
- const env=context.cloudflare.env as AuthEnv;const s=await getStaffSession(env,request);
- if(!s||!hasPermission(s,"payments.reassign.approve"))return Response.json({success:false,error:"Reassignment approval permission required"},{status:403});
- if(!request.headers.get("Content-Type")?.toLowerCase().includes("application/json"))return Response.json({success:false,error:"JSON request body required"},{status:415});
- let b:any;try{b=await request.json()}catch{return Response.json({success:false,error:"Malformed JSON"},{status:400})}
- const id=Number(b?.request_id),decision=b?.decision==="approve"?"approved":b?.decision==="reject"?"rejected":null;
- if(!Number.isSafeInteger(id)||id<=0||!decision)return Response.json({success:false,error:"Valid request_id and decision are required"},{status:400});
- const r=await env.DB.prepare("SELECT * FROM payment_reassignment_requests WHERE id=? AND status='pending'").bind(id).first<any>();
- if(!r)return Response.json({success:false,error:"Reassignment request is no longer pending"},{status:409});
- if(Number(r.requested_by)===s.staffId)return Response.json({success:false,error:"Requester cannot approve or reject their own reassignment"},{status:403});
- if(decision==="rejected"){
-  const results=await env.DB.batch([
-   env.DB.prepare("UPDATE payment_reassignment_requests SET status='rejected',reviewed_by=?,reviewed_at=datetime('now') WHERE id=? AND status='pending' AND requested_by<>?").bind(s.staffId,id,s.staffId),
-   env.DB.prepare("INSERT INTO erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,after_json) SELECT ?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM payment_reassignment_requests WHERE id=? AND status='rejected' AND reviewed_by=?)").bind(s.staffId,"payment.reassignment.rejected","payments","payment_reassignment",String(id),JSON.stringify({reason:typeof b.reason==="string"?b.reason.slice(0,500):""}),id,s.staffId)
-  ]);
-  if(Number(results[0]?.meta?.changes||0)!==1)return Response.json({success:false,error:"Request was already processed"},{status:409});
-  return Response.json({success:true,message:"Reassignment rejected"});
- }
- const p=await env.DB.prepare("SELECT id,invoice_id,customer_id,amount,advance_amount,discount_amount,payment_method,entry_by,received_by,payment_status,entered_customer_code,payer_name,payer_phone FROM payments WHERE id=?").bind(r.payment_id).first<any>();
- if(!p||p.payment_status!=="completed"||Number(p.invoice_id)!==Number(r.source_invoice_id)||Number(p.customer_id)!==Number(r.source_customer_id))return Response.json({success:false,error:"Original payment changed; reassignment cannot proceed"},{status:409});
- const target=await env.DB.prepare("SELECT id,customer_id,amount,status FROM invoices WHERE id=? AND archived_at IS NULL").bind(r.target_invoice_id).first<any>();
- if(!target||Number(target.customer_id)!==Number(r.target_customer_id)||target.status==="cancelled")return Response.json({success:false,error:"Target invoice is no longer valid"},{status:409});
- const balance=await env.DB.prepare("SELECT COALESCE(SUM(amount+discount_amount),0) AS total FROM payments WHERE invoice_id=? AND payment_status IN ('completed','pending')").bind(r.target_invoice_id).first<any>();
- if(Number(r.amount)+Number(p.discount_amount||0)>Number(target.amount)-Number(balance?.total||0)+0.00001)return Response.json({success:false,error:"Target invoice no longer has enough outstanding balance"},{status:409});
- const ledger=await env.DB.prepare("SELECT account_id FROM finance_ledger_entries WHERE reference_type='payment' AND reference_id=? AND direction='in' AND entry_type='customer_payment'").bind(String(p.id)).first<any>();
- if(!ledger)return Response.json({success:false,error:"Original payment has no matching finance ledger entry. Manual finance review is required; no changes made."},{status:409});
- const newPaymentId=crypto.randomUUID();
- try{
-  const results=await env.DB.batch([
-   env.DB.prepare("UPDATE payment_reassignment_requests SET status='approved',reviewed_by=?,reviewed_at=datetime('now'),completed_at=datetime('now') WHERE id=? AND status='pending' AND requested_by<>? AND EXISTS(SELECT 1 FROM payments WHERE id=? AND payment_status='completed' AND invoice_id=? AND customer_id=?) AND EXISTS(SELECT 1 FROM invoices WHERE id=? AND customer_id=? AND status<>'cancelled' AND amount-(SELECT COALESCE(SUM(amount+discount_amount),0) FROM payments WHERE invoice_id=? AND payment_status IN ('completed','pending'))>=?)").bind(s.staffId,id,s.staffId,p.id,r.source_invoice_id,r.source_customer_id,r.target_invoice_id,r.target_customer_id,r.target_invoice_id,Number(r.amount)+Number(p.discount_amount||0)),
-   env.DB.prepare("UPDATE payments SET payment_status='reversed' WHERE id=? AND payment_status='completed' AND invoice_id=? AND customer_id=? AND EXISTS(SELECT 1 FROM payment_reassignment_requests WHERE id=? AND status='approved' AND reviewed_by=?)").bind(p.id,r.source_invoice_id,r.source_customer_id,id,s.staffId),
-   env.DB.prepare("INSERT INTO finance_ledger_entries(account_id,direction,amount,currency,entry_type,reference_type,reference_id,description,created_by) SELECT ?,'out',?,'BDT','payment_reassignment_reversal','payment_reassignment',?,?,? WHERE EXISTS(SELECT 1 FROM payments WHERE id=? AND payment_status='reversed') AND NOT EXISTS(SELECT 1 FROM finance_ledger_entries WHERE reference_type='payment_reassignment' AND reference_id=? AND direction='out')").bind(ledger.account_id,Number(r.amount)+Number(p.advance_amount),r.request_number,"Reverse original payment "+p.id,s.staffId,p.id,r.request_number),
-   env.DB.prepare("INSERT INTO payments(invoice_id,customer_id,amount,advance_amount,discount_amount,payment_method,transaction_id,reference,notes,payment_status,entry_by,received_by,approved_by,approved_at,entered_customer_code,payer_name,payer_phone) SELECT ?,?,?,?,?,?,?,NULL,?,'completed',?,?,?,datetime('now'),?,?,? WHERE EXISTS(SELECT 1 FROM payment_reassignment_requests WHERE id=? AND status='approved' AND reviewed_by=?) AND EXISTS(SELECT 1 FROM payments WHERE id=? AND payment_status='reversed')").bind(r.target_invoice_id,r.target_customer_id,r.amount,p.advance_amount,p.discount_amount||0,p.payment_method,newPaymentId,"Reassigned from payment "+p.id,p.entry_by,p.received_by,s.staffId,p.entered_customer_code,p.payer_name,p.payer_phone,id,s.staffId,p.id),
-   env.DB.prepare("INSERT INTO finance_ledger_entries(account_id,direction,amount,currency,entry_type,reference_type,reference_id,description,created_by) SELECT ?,'in',?,'BDT','payment_reassignment_settlement','payment_reassignment',?,?,? WHERE EXISTS(SELECT 1 FROM payments WHERE transaction_id=? AND payment_status='completed' AND approved_by=?) AND NOT EXISTS(SELECT 1 FROM finance_ledger_entries WHERE reference_type='payment_reassignment' AND reference_id=? AND direction='in')").bind(ledger.account_id,Number(r.amount)+Number(p.advance_amount),r.request_number,"Settle target invoice "+r.target_invoice_id,s.staffId,newPaymentId,s.staffId,r.request_number),
-   env.DB.prepare("UPDATE invoices SET status=CASE WHEN (SELECT COALESCE(SUM(amount+discount_amount),0) FROM payments WHERE invoice_id=? AND payment_status='completed')>=amount THEN 'paid' WHEN (SELECT COALESCE(SUM(amount+discount_amount),0) FROM payments WHERE invoice_id=? AND payment_status='completed')>0 THEN 'partial' ELSE 'unpaid' END,paid_date=CASE WHEN (SELECT COALESCE(SUM(amount+discount_amount),0) FROM payments WHERE invoice_id=? AND payment_status='completed')>=amount THEN datetime('now') ELSE NULL END WHERE id=?").bind(r.source_invoice_id,r.source_invoice_id,r.source_invoice_id,r.source_invoice_id),
-   env.DB.prepare("UPDATE invoices SET status=CASE WHEN (SELECT COALESCE(SUM(amount+discount_amount),0) FROM payments WHERE invoice_id=? AND payment_status='completed')>=amount THEN 'paid' WHEN (SELECT COALESCE(SUM(amount+discount_amount),0) FROM payments WHERE invoice_id=? AND payment_status='completed')>0 THEN 'partial' ELSE 'unpaid' END,paid_date=CASE WHEN (SELECT COALESCE(SUM(amount+discount_amount),0) FROM payments WHERE invoice_id=? AND payment_status='completed')>=amount THEN datetime('now') ELSE NULL END WHERE id=?").bind(r.target_invoice_id,r.target_invoice_id,r.target_invoice_id,r.target_invoice_id),
-   env.DB.prepare("INSERT INTO erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,before_json,after_json) SELECT ?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM payment_reassignment_requests WHERE id=? AND status='approved' AND reviewed_by=?)").bind(s.staffId,"payment.reassignment.completed","payments","payment_reassignment",String(id),JSON.stringify({old_payment_id:p.id,source_invoice_id:r.source_invoice_id,source_customer_id:r.source_customer_id}),JSON.stringify({new_payment_id:newPaymentId,target_invoice_id:r.target_invoice_id,target_customer_id:r.target_customer_id,amount:r.amount,ledger_account_id:ledger.account_id}),id,s.staffId)
-  ]);
-  if(Number(results[0]?.meta?.changes||0)!==1)return Response.json({success:false,error:"Reassignment request was processed concurrently or target balance changed; no duplicate settlement was made"},{status:409});
-  return Response.json({success:true,message:"Payment reassigned. Original settlement reversed and target invoice settled.",new_payment_id:newPaymentId});
- }catch{return Response.json({success:false,error:"Reassignment could not be completed. Check payment and finance ledgers before retrying."},{status:500})}
+  const ctx=await transferAccess(context.cloudflare.env as AuthEnv,request,true);
+  const body=await request.json().catch(()=>null);
+  if(!body||typeof body!=="object"||Array.isArray(body))return sendMove({success:false,error:"Invalid decision"},400);
+  return movePayment(ctx,body as Record<string,unknown>,true);
 }
