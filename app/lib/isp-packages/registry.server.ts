@@ -44,14 +44,15 @@ type ServiceRow={service_id:string;name_en:string;name_bn:string;feature_keys_js
 type SlabRow={service_id:string;client_limit:number;price_minor:number};
 type FreeRow={free_count:number;free_unit:FreeUnit;revision:number};
 export async function catalog(call:Call){
- const [services,slabs,discounts,free,modules,nodes,portal]=await Promise.all([
+ const [services,slabs,discounts,free,modules,nodes,portal,texts]=await Promise.all([
   call.db.prepare("SELECT s.service_id,s.name_en,s.name_bn,s.feature_keys_json,s.enabled,s.revision,t.branch_limit FROM saas_services s JOIN saas_package_terms t ON t.tenant_id=s.tenant_id AND t.service_id=s.service_id WHERE s.tenant_id=? ORDER BY t.sort_order,s.service_id LIMIT 24").bind(call.issuer).all<ServiceRow>(),
   call.db.prepare("SELECT service_id,client_limit,price_minor FROM saas_service_plans WHERE tenant_id=? AND enabled=1 AND billing_cycle='monthly' AND plan_id LIKE 'slab-%' AND client_limit IS NOT NULL ORDER BY service_id,client_limit LIMIT 576").bind(call.issuer).all<SlabRow>(),
   call.db.prepare("SELECT months,discount_bp,enabled FROM saas_term_discounts WHERE tenant_id=? ORDER BY months LIMIT 120").bind(call.issuer).all<{months:number;discount_bp:number;enabled:number}>(),
   call.db.prepare("SELECT free_count,free_unit,revision FROM saas_catalog_settings WHERE tenant_id=?").bind(call.issuer).first<FreeRow>(),
   call.db.prepare("SELECT module_key FROM saas_module_catalog ORDER BY rowid").all<{module_key:string}>(),
   call.db.prepare("SELECT x.node_id,x.name,x.origin,x.enabled,x.is_default,x.revision,count(n.tenant_id) isps FROM saas_nodes x LEFT JOIN saas_tenant_nodes n ON n.node_id=x.node_id GROUP BY x.node_id ORDER BY x.name LIMIT 100").all<{node_id:string;name:string;origin:string;enabled:number;is_default:number;revision:number;isps:number}>(),
-  call.db.prepare("SELECT enabled FROM saas_portal_access WHERE tenant_id=?").bind(call.issuer).first<{enabled:number}>()
+  call.db.prepare("SELECT enabled FROM saas_portal_access WHERE tenant_id=?").bind(call.issuer).first<{enabled:number}>(),
+  call.db.prepare("SELECT text_key,text_bn,text_en FROM saas_portal_texts").all<{text_key:string;text_bn:string;text_en:string}>()
  ]);
  return {
   packages:services.results.map(s=>({serviceId:s.service_id,nameEn:s.name_en,nameBn:s.name_bn,modules:JSON.parse(s.feature_keys_json) as string[],enabled:s.enabled===1,revision:s.revision,branchLimit:s.branch_limit,
@@ -60,6 +61,7 @@ export async function catalog(call:Call){
   free:free?{count:free.free_count,unit:free.free_unit,revision:free.revision}:{count:0,unit:"day" as FreeUnit,revision:0},
   modules:modules.results.map(m=>m.module_key),
   portalOn:portal?.enabled!==0,
+  texts:Object.fromEntries(texts.results.map(x=>[x.text_key,{bn:x.text_bn,en:x.text_en}])),
   nodes:nodes.results.map(n=>({nodeId:n.node_id,name:n.name,origin:n.origin,enabled:n.enabled===1,isDefault:n.is_default===1,revision:n.revision,isps:n.isps}))
  };
 }
@@ -302,6 +304,16 @@ export async function payLicense(call:Call,tenant:string,order:string,months:num
   ]);
 }
 
+/** The wording of the billing portal. An empty text keeps the built-in one. */
+async function setTexts(call:Call,data:Data){
+ const key=String(data.key);
+ if(!["login","expired","pay"].includes(key))return refuse(400,"invalid_text");
+ const clean=(v:unknown)=>{if(typeof v!=="string"||v.length>400)return refuse(400,"invalid_text");return v.trim();};
+ const bn=clean(data.bn),en=clean(data.en);
+ await commit(call,call.issuer,"portal.texts",
+  call.db.prepare("INSERT INTO saas_portal_texts(text_key,text_bn,text_en,updated_at_ms) VALUES(?,?,?,?) ON CONFLICT(text_key) DO UPDATE SET text_bn=excluded.text_bn,text_en=excluded.text_en,updated_at_ms=excluded.updated_at_ms").bind(key,bn,en,call.now),
+  null,{key});
+}
 /** The billing portal at crm.<base domain>: for everyone, or for one ISP. */
 async function setPortal(call:Call,data:Data){
  const tenant=data.tenantId===null?call.issuer:slug(data.tenantId),on=data.on===true?1:0;
@@ -312,7 +324,7 @@ async function setPortal(call:Call,data:Data){
 const reads:Record<string,(call:Call,data:Data)=>Promise<object>>={state:catalog,isps,audit};
 const writes:Record<string,(call:Call,data:Data)=>Promise<unknown>>={
  "package.save":savePackage,"prices.save":savePrices,"terms.save":saveTerms,"isp.create":createIsp,"isp.plan":setPlan,
- "isp.modules":setModules,"node.save":saveNode,"node.key":showNodeKey,"isp.node":setNode,"isp.license":setLicense,"isp.free":extendFree,"isp.renew":renew,"portal.set":setPortal
+ "isp.modules":setModules,"node.save":saveNode,"node.key":showNodeKey,"isp.node":setNode,"isp.license":setLicense,"isp.free":extendFree,"isp.renew":renew,"portal.set":setPortal,"portal.texts":setTexts
 };
 export const readOps=Object.keys(reads),writeOps=Object.keys(writes);
 const skewMs=60_000,maxBody=16_384;

@@ -12,7 +12,7 @@ export {gateways} from "./app/lib/isp-packages/gateways/index.server";`,resolveD
 const {billingPortal,hostedEnv,lockedIsp,softwareAccount,paymentCallback,recoverPayments,callbackPath,gateways}=await import("data:text/javascript;base64,"+Buffer.from(out.outputFiles[0].text).toString("base64"));
 
 const sqlite=new DatabaseSync(":memory:");sqlite.exec("PRAGMA foreign_keys=ON");
-for(const file of ["schema.sql",...["0001_packages","0002_signup","0003_nodes","0004_software_payments"].map(n=>"migrations/joslink-packages/"+n+".sql")])sqlite.exec(readFileSync("apps/control-plane/"+file,"utf8"));
+for(const file of ["schema.sql",...["0001_packages","0002_signup","0003_nodes","0004_software_payments","0005_portal_texts"].map(n=>"migrations/joslink-packages/"+n+".sql")])sqlite.exec(readFileSync("apps/control-plane/"+file,"utf8"));
 const statement=(sql,args=[])=>({bind:(...v)=>statement(sql,v),first:async c=>{const row=sqlite.prepare(sql).get(...args)??null;return c?row?.[c]??null:row;},
  all:async()=>({results:sqlite.prepare(sql).all(...args)}),run:async()=>({meta:{changes:Number(sqlite.prepare(sql).run(...args).changes)}})});
 const db={prepare:statement,async batch(list){sqlite.exec("BEGIN");try{const done=[];for(const s of list)done.push(await s.run());sqlite.exec("COMMIT");return done;}catch(e){sqlite.exec("ROLLBACK");throw e;}}};

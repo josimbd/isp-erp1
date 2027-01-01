@@ -35,6 +35,7 @@ const errors:Record<string,[string,string]>={
 const statuses:Record<IspStatus,[string,string]>={pending:["Pending","অপেক্ষমাণ"],free:["Free period","ফ্রি মেয়াদ"],active:["Active","সক্রিয়"],expired:["Expired","মেয়াদ শেষ"],suspended:["Off","বন্ধ"]};
 const units:Record<string,[string,string]>={day:["days","দিন"],week:["weeks","সপ্তাহ"],month:["months","মাস"],year:["years","বছর"]};
 const actions:Record<string,[string,string]>={
+ "portal.texts":["Portal wording changed","পোর্টালের লেখা বদলানো"],
  "portal.set":["Billing portal switched","বিল পোর্টাল চালু/বন্ধ"],"isp.paid":["Paid online","অনলাইনে পরিশোধ"],
  "package.save":["Package changed","প্যাকেজ বদল"],"prices.save":["Prices changed","দাম বদল"],"terms.save":["Free period or discounts changed","ফ্রি মেয়াদ বা ছাড় বদল"],
  "isp.create":["ISP added","ISP যোগ"],"node.save":["Cloudflare account saved","Cloudflare অ্যাকাউন্ট সংরক্ষণ"],"node.key":["Account key shown","অ্যাকাউন্টের কী দেখা হয়েছে"],"isp.node":["Database account chosen","ডাটাবেসের অ্যাকাউন্ট বাছাই"],"isp.plan":["Package or price changed","প্যাকেজ বা দাম বদল"],"isp.modules":["Modules changed","মডিউল বদল"],
@@ -259,6 +260,13 @@ export function IspPackages({bn}:{bn:boolean}){
      <label>{t("Package","প্যাকেজ")}<select name="serviceId"><option value="">{t("All","সব")}</option>{catalog.packages.map(p=><option key={p.serviceId} value={p.serviceId}>{bn?p.nameBn:p.nameEn}</option>)}</select></label>
      <button type="submit" className="isp-button">{t("Show","দেখান")}</button>
     </form>
+    <details className="isp-card"><summary><strong>{t("Billing portal wording","বিল পোর্টালের লেখা")}</strong></summary>
+     {(["login","expired","pay"] as const).map(key=><SaveForm key={key} t={t} busy={busy} label={t("Save","সংরক্ষণ")} onSave={(v,pin)=>save("portal.texts",{key,bn:String(v.get("bn")??""),en:String(v.get("en")??"")},pin)}>
+      <h4>{({login:t("Login page","লগইন পেজ"),expired:t("Expired banner","মেয়াদ শেষের বার্তা"),pay:t("Payment section","পেমেন্ট অংশ")})[key]}</h4>
+      <label>{t("Bangla","বাংলা")}<textarea name="bn" maxLength={400} defaultValue={catalog.texts?.[key]?.bn??""}/></label>
+      <label>English<textarea name="en" maxLength={400} defaultValue={catalog.texts?.[key]?.en??""}/></label>
+     </SaveForm>)}
+    </details>
     <details className="isp-card"><summary><strong>{t("Billing portal (crm)","বিল পোর্টাল (crm)")}<small>{catalog.portalOn?t("On for every ISP","সব ISP-র জন্য চালু"):t("Off for every ISP","সব ISP-র জন্য বন্ধ")}</small></strong></summary>
      <SaveForm t={t} busy={busy} danger={catalog.portalOn} label={catalog.portalOn?t("Close the portal","পোর্টাল বন্ধ করুন"):t("Open the portal","পোর্টাল চালু করুন")} onSave={(_,pin)=>save("portal.set",{tenantId:null,on:!catalog.portalOn},pin)}/>
     </details>

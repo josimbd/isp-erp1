@@ -10,6 +10,7 @@ import {requestLanguage} from "../language-preference";
 import {handleStaffLogin} from "../staff-login.server";
 import {gateways as listed} from "./gateways/index.server";
 import {portalOn,softwareAccount,type PayEnv} from "./pay.server";
+import type {Call} from "./registry.server";
 import type {SoftwareAccount} from "./account";
 
 type PortalEnv=PayEnv&HostingEnv;
@@ -36,9 +37,13 @@ header button{min-height:38px;background:#fff;color:#5b1b6b;box-shadow:none}tabl
 </style></head><body>${content}</body></html>`;
 }
 type Words=(en:string,bn:string)=>string;
-function signIn(bn:boolean,t:Words,isp:string,notice:string|null,locate:string){
+type Texts=Record<string,{bn:string;en:string}>;
+/** The Hub's wording for this key, else the built-in one. */
+const wording=(texts:Texts,key:string,bn:boolean,en:string,bangla:string)=>{const v=texts[key]?.[bn?"bn":"en"];return v?escape(v):(bn?bangla:en);};
+function signIn(bn:boolean,t:Words,isp:string,notice:string|null,locate:string,texts:Texts={}){
+
  return page(bn,t("Billing portal","বিল পোর্টাল"),`<main class="narrow"><section class="card"><h1>${t("Billing portal","বিল পোর্টাল")}</h1>
-<small>${t("Use the same user and password as your ISP software.","আপনার ISP সফটওয়্যারের user ও password দিন।")}</small>
+<small>${wording(texts,"login",bn,"Use the same user and password as your ISP software.","আপনার ISP সফটওয়্যারের user ও password দিন।")}</small>
 ${notice?`<p class="alert" role="alert">${escape(notice)}</p>`:""}
 <form method="post" action="/login">
 <label>${t("ISP name (first part of your address)","ISP নাম (আপনার ঠিকানার প্রথম অংশ)")}<input name="isp" value="${escape(isp)}" required maxlength="63" autocomplete="organization"></label>
@@ -49,15 +54,15 @@ ${notice?`<p class="alert" role="alert">${escape(notice)}</p>`:""}
 <button type="submit">${t("Sign in","লগইন")}</button></form></section></main>
 ${locate?`<script nonce="${locate}">navigator.geolocation&&navigator.geolocation.getCurrentPosition(function(p){for(var k of ["latitude","longitude","accuracy"])document.querySelector("[name="+k+"]").value=p.coords[k];},function(){},{enableHighAccuracy:true,timeout:15000})</script>`:""}`);
 }
-export function dashboard(bn:boolean,t:Words,account:SoftwareAccount,erp:string,notice:string|null){
+export function dashboard(bn:boolean,t:Words,account:SoftwareAccount,erp:string,notice:string|null,texts:Texts={}){
  const taka=(amount:number)=>"৳"+(amount/100).toFixed(2),date=(ms:number)=>new Intl.DateTimeFormat(bn?"bn-BD":"en-GB",{dateStyle:"medium",timeZone:"Asia/Dhaka"}).format(ms);
- const pay=!account.terms.length?"":account.gateways.length?`<section class="card"><h2>${t("Pay","বিল পরিশোধ")}</h2><form method="post" action="/pay">
+ const pay=!account.terms.length?"":account.gateways.length?`<section class="card"><h2>${t("Pay","বিল পরিশোধ")}</h2><p>${wording(texts,"pay",bn,"Pay below. The software switches on by itself as soon as the payment is confirmed.","নিচে পরিশোধ করুন। পেমেন্ট নিশ্চিত হলেই সফটওয়্যার নিজে চালু হবে।")}</p><form method="post" action="/pay">
 <label>${t("Pay for","কত মাসের")}<select name="months">${account.terms.map(x=>`<option value="${x.months}">${x.months} ${t("month(s)","মাস")} — ${taka(x.amount)}</option>`).join("")}</select></label>
 ${account.gateways.map(g=>`<button type="submit" name="gateway" value="${g.key}">${escape(t("Pay with "+g.name,g.name+" দিয়ে পরিশোধ করুন"))}</button>`).join("")}</form></section>`
   :`<section class="card"><p>${t("Online payment is not available just now.","এখন অনলাইনে পরিশোধ করা যাচ্ছে না।")}</p></section>`;
  const card=(label:string,value:string)=>`<div class="card"><small>${label}</small><strong>${value}</strong></div>`;
  return page(bn,account.name,`<header><span>${escape(account.name)}</span><form method="post" action="/logout"><button type="submit">${t("Log out","লগআউট")}</button></form></header><main>
-${account.due>0?`<p class="alert" role="alert">${t("The software is switched off. Pay below and it switches on by itself.","সফটওয়্যার বন্ধ আছে। নিচে পরিশোধ করলে নিজে চালু হবে।")}</p>`:""}
+${account.due>0?`<p class="alert" role="alert">${wording(texts,"expired",bn,"The software is switched off. Pay below and it switches on by itself.","সফটওয়্যার বন্ধ আছে। নিচে পরিশোধ করলে নিজে চালু হবে।")}</p>`:""}
 ${notice?`<p class="alert" role="alert">${escape(notice)}</p>`:""}
 <div class="stats">${card(t("Total due","মোট বকেয়া"),taka(account.due))}${card(t("Monthly charge","মাসিক চার্জ"),account.monthly===null?"—":taka(account.monthly))}${card(t("Valid until","মেয়াদ"),account.term==="lifetime"?t("Lifetime","আজীবন"):account.expiresAt?date(account.expiresAt):"—")}${card(t("Package","প্যাকেজ"),escape(account.packageName??"—"))}</div>
 ${pay}
@@ -66,12 +71,14 @@ ${account.invoices.map(x=>`<tr><td>${x.number}</td><td>${date(x.paidAt)}</td><td
 <p><a href="${escape(erp)}">${t("Open my ISP software","আমার ISP সফটওয়্যার খুলুন")}</a></p></main>`);
 }
 
+/** The Hub's wording, read on each page so a change shows at once. */
+const textsOf=async(register:Call):Promise<Texts>=>Object.fromEntries((await register.db.prepare("SELECT text_key,text_bn,text_en FROM saas_portal_texts").all<{text_key:string;text_bn:string;text_en:string}>()).results.map(x=>[x.text_key,{bn:x.text_bn,en:x.text_en}]));
 export async function billingPortal(env:PortalEnv,request:Request,now=Date.now(),gateways=listed,login=handleStaffLogin):Promise<Response|null>{
  const base=normalizeLicenseDomain(env.JOSLINK_BASE_DOMAIN),url=new URL(request.url);
  if(env.ISP_HOSTING_MODE!=="shared-v1"||!base||url.hostname!=="crm."+base)return null;
  const db=env.SAAS_COMMERCE_DB,spaces=env.ISP_DATABASE,issuer=env.SAAS_CATALOG_TENANT_ID;
  if(!db||!spaces||!issuer||db===env.DB)return new Response("Not available",{status:503});
- const register={db,issuer,actor:"portal",now},bn=(requestLanguage(request.headers.get("Cookie"))??"bn")==="bn",t:Words=(en,value)=>bn?value:en;
+ const register={db,issuer,actor:"portal",now},texts=await textsOf(register),bn=(requestLanguage(request.headers.get("Cookie"))??"bn")==="bn",t:Words=(en,value)=>bn?value:en;
  /** One ISP by its name: its ERP env and address, or null when there is no portal for it. */
  const find=async(name:string)=>{
   if(!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(name))return null;
@@ -83,7 +90,7 @@ export async function billingPortal(env:PortalEnv,request:Request,now=Date.now()
   return {tenant:row.tenant_id,origin,env:tenantEnv(env,row.tenant_id,origin,spaces.get(spaces.idFromName(row.tenant_id))) as unknown as AuthEnv};
  };
  const wrong=t("The ISP name, user or password is not correct.","ISP নাম, user বা password সঠিক নয়।");
- const asked=(name:string,notice:string|null,status=200,locate=false)=>{const nonce=locate?crypto.randomUUID():"";return respond(signIn(bn,t,name,notice,nonce),status,{},nonce);};
+ const asked=(name:string,notice:string|null,status=200,locate=false)=>{const nonce=locate?crypto.randomUUID():"";return respond(signIn(bn,t,name,notice,nonce,texts),status,{},nonce);};
  /** The ERP session behind the portal cookie, checked again on every request. */
  const held=(request.headers.get("Cookie")??"").split(";").map(x=>x.trim()).find(x=>x.startsWith(cookieName+"="))?.slice(cookieName.length+1)??"";
  const [heldName,token]=held.split(".");
@@ -131,5 +138,5 @@ export async function billingPortal(env:PortalEnv,request:Request,now=Date.now()
   notice=t("The payment could not start. Please try again shortly.","পেমেন্ট শুরু করা যায়নি। একটু পরে আবার চেষ্টা করুন।");
  }else if(url.pathname!=="/"||!["GET","HEAD"].includes(request.method))return move("/");
  const account=await bill.summary(now);
- return account?respond(dashboard(bn,t,account,isp.origin,notice)):move("/",cookie("",0));
+ return account?respond(dashboard(bn,t,account,isp.origin,notice,texts)):move("/",cookie("",0));
 }

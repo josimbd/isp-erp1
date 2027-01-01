@@ -25,7 +25,7 @@ const d1=sqlite=>{
  return {prepare:statement,batch:list=>run(list)};
 };
 const central=new DatabaseSync(":memory:");
-for(const file of ["schema.sql","migrations/joslink-packages/0001_packages.sql","migrations/joslink-packages/0002_signup.sql","migrations/joslink-packages/0003_nodes.sql","migrations/joslink-packages/0004_software_payments.sql"])central.exec(readFileSync("apps/control-plane/"+file,"utf8"));
+for(const file of ["schema.sql","migrations/joslink-packages/0001_packages.sql","migrations/joslink-packages/0002_signup.sql","migrations/joslink-packages/0003_nodes.sql","migrations/joslink-packages/0004_software_payments.sql","migrations/joslink-packages/0005_portal_texts.sql"])central.exec(readFileSync("apps/control-plane/"+file,"utf8"));
 const template=new DatabaseSync(":memory:");
 template.exec(`CREATE TABLE d1_migrations(id INTEGER PRIMARY KEY,name TEXT UNIQUE);INSERT INTO d1_migrations VALUES(1,'one');
 CREATE TABLE roles(id INTEGER PRIMARY KEY,is_system INTEGER,created_at TEXT);INSERT INTO roles VALUES(1,1,'2027');
