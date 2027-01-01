@@ -34,11 +34,11 @@ const localDB=()=>{const db=new DatabaseSync(':memory:');db.exec(fs.readFileSync
  db.exec('PRAGMA foreign_keys=OFF; CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT,updated_at TEXT)');
  function prep(sql,args=[]){return {bind:(...v)=>prep(sql,v),
   run:async()=>({meta:db.prepare(sql).run(...args)}),
-  all:async()=>({results:sql.startsWith('SELECT a.customer_id')?fixture.posted?[{customer_id:42,client_code:'TEST-42',trx:'FIXTURE-42',amount_minor:50000,billing_period:'2026-12',approved_at:'2026-12-17 12:10:00',reference_number:55}]:[]:sql.includes('FROM invoices WHERE')?Array.from({length:fixture.duplicate?2:1},()=>({id:31,billing_period:'2026-12',due_date:'2026-12-28'})):db.prepare(sql).all(...args)}),
-  first:async()=>sql.includes('FROM payment_merchant_accounts')?{id:7,branch_id:7,pop_id:4,environment:'live'}:sql.includes('FROM payment_gateway_scopes')?{enabled:1}:sql.includes('FROM customers')?{name:'Fixture customer',client_code:'TEST-42'}:db.prepare(sql).get(...args)??null,
+  all:async()=>({results:sql.startsWith('SELECT a.customer_id')?fixture.posted?[{customer_id:42,client_code:'TEST-42',trx:'FIXTURE-42',amount_minor:50000,billing_period:'2026-12',approved_at:'2026-12-17 12:10:00',reference_number:55}]:[]:sql.includes('FROM invoices WHERE')?Array.from({length:fixture.noneOpen?0:fixture.duplicate?2:1},()=>({id:31,billing_period:'2026-12',due_date:'2026-12-28'})):db.prepare(sql).all(...args)}),
+  first:async()=>sql.includes('FROM invoices WHERE')&&sql.includes("status IN ('unpaid'")?(fixture.noneOpen?null:{1:1}):sql.includes('FROM invoices WHERE')?(fixture.lastInvoice?{status:fixture.lastInvoice}:null):sql.includes('FROM payment_merchant_accounts')?{id:7,branch_id:7,pop_id:4,environment:'live'}:sql.includes('FROM payment_gateway_scopes')?{enabled:1}:sql.includes('FROM customers')?{name:'Fixture customer',client_code:'TEST-42'}:db.prepare(sql).get(...args)??null,
  };}return {db,prepare:prep};};
 async function setup(){
- Object.assign(fixture,{posted:false,settle:0,merchantAllowed:true,approval:null,customerAllowed:true,settleConflict:false,duplicate:false,remaining:500});
+ Object.assign(fixture,{noneOpen:false,lastInvoice:null,posted:false,settle:0,merchantAllowed:true,approval:null,customerAllowed:true,settleConflict:false,duplicate:false,remaining:500});
  const DB=localDB(),env={DB,BKASH_V14_VAULT_KEY:'19'.repeat(32),BKASH_V14_INGRESS:'explicit-v1',BKASH_V14_ORIGINS:'["https://test-erp.example","https://test-root.example"]',BKASH_V14_ENVIRONMENT:'live',BKASH_V14_MERCHANT_ACCOUNT_ID:'7'};
  await api.saveBkashV14Profile(env,'owner_standalone',5,creds);
  return env;
@@ -75,6 +75,15 @@ test('both configured hosts return identical supported response, wrong origin/me
  fixture.customerAllowed=false;
  const denied=await expected(await api.handleBkashPaybillV14(env,request('queryBill',fields)),'404');
  assert.equal(denied.ConsumerName,undefined);
+});
+test('already paid bill answers 436; no bill at all stays 404',async()=>{
+ const env=await setup();fixture.noneOpen=true;fixture.lastInvoice='paid';
+ await expected(await api.handleBkashPaybillV14(env,request('queryBill',fields)),'436');
+ fixture.lastInvoice=null;
+ await expected(await api.handleBkashPaybillV14(env,request('queryBill',fields)),'404');
+ fixture.lastInvoice='cancelled';
+ await expected(await api.handleBkashPaybillV14(env,request('queryBill',fields)),'404');
+ assert.equal(fixture.settle,0);
 });
 test('requires one unambiguous invoice and exact amount; no implicit partial payment',async()=>{
  const env=await setup();fixture.duplicate=true;

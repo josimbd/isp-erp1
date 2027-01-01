@@ -28,6 +28,7 @@ try {
  const group=(purpose="payment",override={})=>Array.from({length:10},(_,i)=>client(i,purpose,override));
  const calls=[];
  let reject=false;
+ let deadRefresh=false;
  globalThis.fetch=async(url,init)=>{
   const op=new URL(url).pathname.split("/").pop();
   assert.ok(["grant-token","refresh-token"].includes(op));
@@ -35,6 +36,7 @@ try {
   if(op==="refresh-token")assert.equal(JSON.parse(init.body).refresh_token,"fixture-refresh");
   await sleep(150); // force other independent workers to see the active lease
   if(reject)return Response.json({statusCode:"9999"},{status:429});
+  if(deadRefresh&&op==="refresh-token")return Response.json({statusCode:"9999",statusMessage:"System Error"},{status:200});
   return Response.json({statusCode:"0000",expires_in:3600,id_token:"fixture-access-"+n,refresh_token:"fixture-refresh"});
  };
  assert.deepEqual(await Promise.all(group()),Array(10).fill("fixture-access-1"));
@@ -76,6 +78,27 @@ try {
  assert.equal(a.prepare("SELECT lease_id FROM bkash_v2_token WHERE scope=?").get(scope).lease_id,null);
  assert.ok(!JSON.stringify(a.prepare("SELECT * FROM bkash_v2_api_logs").all()).includes("fixture-access-"));
  console.log("PASS expired lease recovery retains auth budget and encrypted token/audit redaction; no real provider calls");
+ // A revoked refresh token (HTTP 200 + 9999) must fall back to one Grant in
+ // the same reservation and never be sent again.
+ const dead={BKASH_V2_USERNAME:"dead-refresh-fixture"};
+ advance(3700000);
+ assert.equal(await client(0,"payment",dead),"fixture-access-7");
+ const deadScope=a.prepare("SELECT scope FROM bkash_v2_token ORDER BY call_newer_ms DESC LIMIT 1").get().scope;
+ advance(121000);a.prepare("UPDATE bkash_v2_token SET expires_at_ms=? WHERE scope=?").run(Date.now()-1,deadScope);
+ deadRefresh=true;const before=calls.length;
+ assert.deepEqual(await Promise.all(group("connection",dead)),Array(10).fill("fixture-access-9"));
+ assert.deepEqual(calls.slice(before),["refresh-token","grant-token"]);
+ // Budget spent (two reservations this hour): a clear wait message, no call.
+ advance(121000);a.prepare("UPDATE bkash_v2_token SET expires_at_ms=? WHERE scope=?").run(Date.now()-1,deadScope);
+ const waited=await client(0,"connection",dead).catch(x=>x);
+ assert.equal(waited.code,"TOKEN_BUSY_OR_RATE_LIMIT");assert.equal(waited.detail.externalCode,"TOKEN_BUDGET_WAIT");assert.match(waited.detail.errorMessageEn,/two token requests per hour.*\d+ minutes?/);
+ assert.equal(calls.length,before+2);
+ // The new Grant's refresh token is stored; once bKash accepts refresh again,
+ // the next expiry refreshes instead of granting.
+ deadRefresh=false;advance(3600000);
+ assert.equal(await client(1,"payment",dead),"fixture-access-10");
+ assert.deepEqual(calls.slice(before),["refresh-token","grant-token","refresh-token"]);
+ console.log("PASS revoked refresh token falls back to one Grant, is never resent, and the hourly budget gives a clear wait time");
 }finally{
  globalThis.fetch=origFetch;Date.now=realNow;a.close();b.close();rmSync(dir,{recursive:true,force:true});
 }
