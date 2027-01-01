@@ -11,10 +11,22 @@ const permission="payments.branch_ledger.view";
 export async function loader({context,request}:LoaderFunctionArgs){
  const env=context.cloudflare.env as AuthEnv,s=await suiteActor(env,request,permission),{url,page,pop}=suiteFilter(request);
  const tab=tabs.find(x=>x===url.searchParams.get("tab"))??"pops";
+ const showMode=s.can("payments.wallet.mode.view"),showCredit=showMode&&s.can("payments.wallet.credit.view");
+ const showCommission=s.can("payments.wallet.commission.view"),showTotals=s.can("billing.summary.view");
+ const showHistory=s.can("payments.wallet.history.view"),showBills=showMode&&s.can("payments.wallet.bills.view");
+ if(!s.can("payments.wallet.view")||(tab==="history"&&!showHistory)||(tab==="bills"&&!showBills))
+   throw new Response("Wallet permission required",{status:403});
  const asked=url.searchParams.get("month")??"",month=/^20\d{2}-(0[1-9]|1[0-2])$/.test(asked)?asked:new Date(Date.now()+6*3600_000).toISOString().slice(0,7);
  const [pops,branches,wallets,bills,history,cash]=await Promise.all([suitePops(s),walletBranches(s),walletRows(env,s),tab==="bills"?monthlyBills(env,s,month):[],tab==="history"?rechargeRows(env,s,page,pop):[],tab==="cash"?branchCash(s):null]);
- return {tab,page,recharge:Number(url.searchParams.get("recharge"))||0,terms:Number(url.searchParams.get("terms"))||0,pops,branches,wallets,month,bills,history:history.slice(0,PAGE_SIZE),more:history.length>PAGE_SIZE,cash,staffId:s.actor.staffId,
-  canManage:s.headOffice&&s.can("payments.settlement.settings"),superAdmin:s.superAdmin,canHandover:s.can("payments.transfer.request"),
+ if(!s.can("branches.type.view"))for(const row of pops)Reflect.deleteProperty(row,"pop_mode");
+ for(const wallet of wallets??[]){
+  for(const key of Object.keys(wallet)){
+   if(!["id","scope","enabled","revision","balance",...(showMode?["mode"]:[]),...(showCredit?["credit_limit_minor","credit_expires_ms"]:[]),...(showCommission?["rate_bps"]:[])].includes(key))Reflect.deleteProperty(wallet,key);
+  }
+ }
+ const manager=s.headOffice&&s.can("payments.settlement.settings");
+ return {showMode,showCredit,showCommission,showTotals,showHistory,showBills,canReturn:manager&&s.can("payments.wallet.return"),canRecharge:manager&&s.can("payments.wallet.recharge"),tab,page,recharge:Number(url.searchParams.get("recharge"))||0,terms:Number(url.searchParams.get("terms"))||0,pops,branches,wallets,month,bills,history:history.slice(0,PAGE_SIZE),more:history.length>PAGE_SIZE,cash,staffId:s.actor.staffId,
+  canManage:manager&&showCredit&&showCommission&&s.can("payments.wallet.terms"),superAdmin:s.superAdmin,canHandover:s.can("payments.transfer.request"),
   canReceive:s.headOffice&&s.can("payments.transfer.approve"),canRegister:s.headOffice&&s.can("branches.manage"),canCreateCash:s.headOffice&&s.can("payments.accounts.manage"),
   nextRef:crypto.randomUUID().slice(0,8).toUpperCase()};
 }
@@ -23,6 +35,10 @@ export async function action({context,request}:ActionFunctionArgs){
  if(request.method!=="POST"||!isSameOrigin(request))throw new Response("Permission required",{status:403});
  const f=await request.formData(),intent=String(f.get("intent"));
  return answer(async()=>{
+  // Wallet keys gate only recharge and terms; cash handover keeps its own transfer permissions.
+  if((intent==="recharge"||intent==="terms")&&!s.can("payments.wallet.view")||(intent==="recharge"&&!s.can("payments.wallet.recharge"))||
+    (intent==="terms"&&!["terms","mode.view","credit.view","commission.view"].every(k=>s.can("payments.wallet."+k))))
+   throw new Response("Permission required for this wallet action",{status:403});
   if(intent==="recharge")return recharge(env,s,f);
   if(intent==="terms")return saveTerms(env,s,f);
   if(intent==="cash-account")return createCashAccount(s,f);
@@ -34,20 +50,20 @@ export async function action({context,request}:ActionFunctionArgs){
 type Data=Awaited<ReturnType<typeof loader>>;
 const modeName=(mode?:string):[string,string]=>mode==="postpaid"?["Postpaid","পোস্টপেইড"]:mode==="prepaid"?["Prepaid","প্রিপেইড"]:["Not set","ঠিক করা হয়নি"];
 function Wallets({d}:{d:Data}){
- const {copy,money,number}=useCopy(),[open,setOpen]=useState<{id:number;form:"recharge"|"terms"}|null>(!d.canManage?null:d.recharge?{id:d.recharge,form:"recharge"}:d.terms&&(d.tab!=="branches"||d.superAdmin)?{id:d.terms,form:"terms"}:null);
+ const {copy,money,number}=useCopy(),[open,setOpen]=useState<{id:number;form:"recharge"|"terms"}|null>(d.canRecharge&&d.recharge?{id:d.recharge,form:"recharge"}:d.canManage&&d.terms&&(d.tab!=="branches"||d.superAdmin)?{id:d.terms,form:"terms"}:null);
  const branch=d.tab==="branches",kind=branch?"branch":"pop",walletOf=new Map(d.wallets?.map(w=>[w.scope,w])),byOwner=(id:number)=>walletOf.get(kind+":"+id);
  const owners=branch?d.branches.map(b=>({id:b.id,name:b.name,status:b.status,note:b.branch_code}))
   :d.pops.filter(p=>Boolean(p.parent_pop_id)===(d.tab==="sub")).map(p=>({id:p.id,name:p.name,status:p.status,note:[p.pop_code,p.parent_name?copy("Parent ","প্যারেন্ট ")+p.parent_name:p.branch_name].filter(Boolean).join(" · ")}));
  const total=owners.reduce((n,p)=>n+(byOwner(p.id)?.balance??0),0),due=owners.reduce((n,p)=>n+Math.min(0,byOwner(p.id)?.balance??0),0);
  const picked=open&&owners.find(p=>p.id===open.id),wallet=picked?byOwner(picked.id):undefined;
- return <><dl className="bs-cards"><div><dt>{copy("Wallets","ওয়ালেট")}</dt><dd>{number(owners.filter(p=>byOwner(p.id)).length)}</dd></div><div><dt>{copy("Total balance","মোট ব্যালেন্স")}</dt><dd>{money(total)}</dd></div><div><dt>{copy("Credit used","ব্যবহৃত ক্রেডিট")}</dt><dd>{money(-due)}</dd></div></dl>
+ return <><dl className="bs-cards"><div><dt>{copy("Wallets","ওয়ালেট")}</dt><dd>{number(owners.filter(p=>byOwner(p.id)).length)}</dd></div>{d.showTotals&&<><div><dt>{copy("Total balance","মোট ব্যালেন্স")}</dt><dd>{money(total)}</dd></div><div><dt>{copy("Credit used","ব্যবহৃত ক্রেডিট")}</dt><dd>{money(-due)}</dd></div></>}</dl>
  <section className="bs-panel"><SuiteTable id={branch?"branch-wallets":d.tab==="sub"?"sub-pop-wallets":"pop-wallets"} empty={d.tab==="sub"?["No Sub-POP yet. Choose a parent POP when you add a POP.","এখনো কোনো Sub-POP নেই। POP যোগ করার সময় প্যারেন্ট POP বাছাই করুন।"]:undefined}
-  columns={[branch?["Own Branch","নিজস্ব শাখা"]:["POP / Reseller","POP / রিসেলার"],["Billing mode","বিলিং মোড"],["Balance","ব্যালেন্স",true],["Credit limit","ক্রেডিট লিমিট",true],["Available","খরচ করা যাবে",true],["Commission","কমিশন",true],["Action","কাজ"]]}
+  columns={[branch?["Own Branch","নিজস্ব শাখা"]:["POP / Reseller","POP / রিসেলার"],...(d.showMode?[["Billing mode","বিলিং মোড"] as [string,string]]:[]),["Balance","ব্যালেন্স",true],...(d.showCredit?[["Credit limit","ক্রেডিট লিমিট",true],["Available","খরচ করা যাবে",true]] as [string,string,boolean][]:[]),...(d.showCommission?[["Commission","কমিশন",true] as [string,string,boolean]]:[]),["Action","কাজ"]]}
   rows={owners.map(p=>{const w=byOwner(p.id),balance=w?.balance??0,credit=w?.mode==="postpaid"?w.credit_limit_minor:0;return {key:p.id,cells:[
    <><strong>{p.name}</strong><small>{p.note}</small></>,
-   w&&!w.enabled?copy("Off","বন্ধ"):copy(...modeName(w?.mode??(branch?undefined:"prepaid"))),
-   <span className={balance<0?"bs-out":undefined}>{money(balance)}</span>,money(credit),money(Math.max(0,balance+credit)),number((w?.rate_bps??0)/100)+"%",
-   d.canManage?<span className="bs-actions"><button type="button" className="bs-3d" disabled={p.status!=="active"||w?.enabled===0||(branch&&!w)} onClick={()=>setOpen({id:p.id,form:"recharge"})}>{copy("Recharge","রিচার্জ")}</button>{(!branch||d.superAdmin)&&<button type="button" className="bs-plain" onClick={()=>setOpen({id:p.id,form:"terms"})}>{d.superAdmin?copy("Billing mode","বিলিং মোড"):copy("Settings","সেটিংস")}</button>}</span>:"—"]};})}/></section>
+   ...(d.showMode?[w&&!w.enabled?copy("Off","বন্ধ"):copy(...modeName(w?.mode??(branch?undefined:"prepaid")))]:[]),
+   <span className={balance<0?"bs-out":undefined}>{money(balance)}</span>,...(d.showCredit?[money(credit),money(Math.max(0,balance+credit))]:[]),...(d.showCommission?[number((w?.rate_bps??0)/100)+"%"]:[]),
+   (d.canManage||d.canRecharge)?<span className="bs-actions">{d.canRecharge&&<button type="button" className="bs-3d" disabled={p.status!=="active"||w?.enabled===0||(branch&&!w)} onClick={()=>setOpen({id:p.id,form:"recharge"})}>{copy("Recharge","রিচার্জ")}</button>}{d.canManage&&(!branch||d.superAdmin)&&<button type="button" className="bs-plain" onClick={()=>setOpen({id:p.id,form:"terms"})}>{d.superAdmin?copy("Billing mode","বিলিং মোড"):copy("Settings","সেটিংস")}</button>}</span>:"—"]};})}/></section>
  {picked&&open&&<SuiteDialog title={picked.name} onClose={()=>setOpen(null)}><Form method="post" className="bs-form" onSubmit={()=>setTimeout(()=>setOpen(null))}>
   <input type="hidden" name={kind+"_id"} value={picked.id}/><input type="hidden" name="intent" value={open.form}/>
   {open.form==="recharge"?<><label>{copy("Amount (৳)","টাকা (৳)")}<input name="amount" type="number" min=".01" step=".01" required autoFocus/></label><label>{copy("Reference","রেফারেন্স")}<input name="reference" defaultValue={"RC-"+d.nextRef} maxLength={72} required/></label>
@@ -95,8 +111,8 @@ function Cash({d}:{d:Data}){
 export default function PopWallets(){
  const d=useLoaderData<typeof loader>(),result=useActionData<typeof action>(),{copy,money,when}=useCopy();
  return <SuitePage title={["Wallets & Recharge","ওয়ালেট ও রিচার্জ"]} note={["Prepaid or postpaid wallets for own branches, POPs and Sub-POPs, and branch cash.","নিজস্ব শাখা, POP ও Sub-POP-এর প্রিপেইড বা পোস্টপেইড ওয়ালেট এবং শাখার নগদ হিসাব।"]} result={result}
-  action={d.canManage&&<Link className="bs-3d" to="/finance/reseller-wallets">{copy("Returns & refunds","ফেরত ও সমন্বয়")}</Link>}>
-  <SuiteTabs current={d.tab} tabs={[["pops","POP/Reseller Wallets","POP/রিসেলার ওয়ালেট"],["sub","Sub-Reseller Wallets","সাব-রিসেলার ওয়ালেট"],["branches","Own Branch Wallets","নিজস্ব শাখার ওয়ালেট"],["bills","Postpaid Monthly Bills","পোস্টপেইড মাসিক বিল"],["history","Recharge History","রিচার্জের ইতিহাস"],["cash","Own Branch Cash","নিজস্ব শাখার নগদ"]]}/>
+  action={d.canReturn&&<Link className="bs-3d" to="/finance/reseller-wallets">{copy("Returns & refunds","ফেরত ও সমন্বয়")}</Link>}>
+  <SuiteTabs current={d.tab} tabs={[["pops","POP/Reseller Wallets","POP/রিসেলার ওয়ালেট"],["sub","Sub-Reseller Wallets","সাব-রিসেলার ওয়ালেট"],["branches","Own Branch Wallets","নিজস্ব শাখার ওয়ালেট"],...(d.showBills?[["bills","Postpaid Monthly Bills","পোস্টপেইড মাসিক বিল"] as [string,string,string]]:[]),...(d.showHistory?[["history","Recharge History","রিচার্জের ইতিহাস"] as [string,string,string]]:[]),["cash","Own Branch Cash","নিজস্ব শাখার নগদ"]]}/>
   {d.tab==="cash"?<Cash d={d}/>:!d.wallets?<SetupPending/>:d.tab==="history"?<section className="bs-panel"><SuiteFilter pops={d.pops} search={false}/>
    <SuiteTable id="pop-recharges" columns={[["Date","তারিখ"],["POP / Reseller","POP / রিসেলার"],["Reference","রেফারেন্স"],["Amount","টাকা",true],["By","করেছেন"]]}
     rows={d.history.map(h=>({key:h.id,cells:[when(h.noted_at),h.pop_name,h.ref.replace(/^operator:/,""),money(h.delta_minor),h.actor_name||"—"]}))}/><SuitePages page={d.page} more={d.more}/></section>

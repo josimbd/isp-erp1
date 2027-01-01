@@ -176,6 +176,9 @@ export async function action({ context, request }: ActionFunctionArgs) {
   const method = typeof input.payment_method === "string" ? input.payment_method.trim().toLowerCase() : "";
   const reference = typeof input.reference === "string" ? input.reference.trim().slice(0,100) : "";
   const notes = typeof input.notes === "string" ? input.notes.trim().slice(0,500) : "";
+  if(hasPermission(session,"billing.single.view")&&!hasPermission(session,"payments.view")&&
+     (!Number.isSafeInteger(input.linked_customer_id)||Number(input.linked_customer_id)<1))
+    return Response.json({success:false,error:"Select one assigned customer."},{status:403});
   const customerCode = typeof input.customer_code === "string" ? input.customer_code.trim().slice(0,80) : "";
   const payerName = typeof input.payer_name === "string" ? input.payer_name.trim().slice(0,120) : "";
   const payerPhone = typeof input.payer_phone === "string" ? input.payer_phone.trim().slice(0,30) : "";

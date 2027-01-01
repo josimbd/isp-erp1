@@ -8,6 +8,7 @@ import {installationTenant} from "../lib/installation-identity.server";
 async function access(env:AuthEnv,request:Request,write=true){
  const actor=await getStaffSession(env,request,false,{throwOnError:true});
  if(!actor)throw new Response("Staff required",{status:401});
+ if(!hasPermission(actor,"payments.wallet.view"))throw new Response("Wallet permission required",{status:403});
  const scoped=!!await env.DB.prepare("SELECT 1 FROM enterprise_staff_scopes WHERE staff_id=? LIMIT 1").bind(actor.staffId).first();
  const legacyScoped=await env.DB.prepare("SELECT 1 FROM staff_branch_scopes WHERE staff_id=? LIMIT 1").bind(actor.staffId).first();
  const manage=!legacyScoped&&!scoped&&["admin","super_admin"].includes(actor.role)&&hasPermission(actor,"payments.settlement.settings");
@@ -24,9 +25,13 @@ async function loadWallets({context,request}:LoaderFunctionArgs){
      AND p.branch_id IS sc.branch_id AND (sc.pop_id IS NULL OR sc.pop_id=p.id))))`;
  const args=manage?[tenant]:[tenant,actor.staffId];
  const [wallets,entries]=await Promise.all([
-   env.DB.prepare(`SELECT w.*,coalesce(sum(e.delta_minor),0) balance FROM reseller_wallets w LEFT JOIN reseller_wallet_entries e ON w.id=e.wallet_id
+   env.DB.prepare(`SELECT w.id,w.scope,w.enabled,w.revision,
+    ${hasPermission(actor,"payments.wallet.mode.view")?"w.mode":"NULL"} mode,
+    ${hasPermission(actor,"payments.wallet.commission.view")?"w.rate_bps":"NULL"} rate_bps,
+    ${hasPermission(actor,"payments.wallet.credit.view")?"w.credit_limit_minor,w.credit_expires_ms":"NULL credit_limit_minor,NULL credit_expires_ms"},
+    coalesce(sum(e.delta_minor),0) balance FROM reseller_wallets w LEFT JOIN reseller_wallet_entries e ON w.id=e.wallet_id
      WHERE w.tenant_id=?${fence} GROUP BY w.id ORDER BY scope`).bind(...args).all<Wallet>(),
-   env.DB.prepare(`SELECT w.scope,e.ref,CASE WHEN e.ref GLOB 'clawback:*' THEN 'BALANCE_CLAWBACK' WHEN e.ref GLOB 'clawback-reversal:*' THEN 'BALANCE_CLAWBACK_REVERSAL' ELSE e.kind END AS kind,
+   !hasPermission(actor,"payments.wallet.history.view")?Promise.resolve({results:[] as Entry[]}):env.DB.prepare(`SELECT w.scope,e.ref,CASE WHEN e.ref GLOB 'clawback:*' THEN 'BALANCE_CLAWBACK' WHEN e.ref GLOB 'clawback-reversal:*' THEN 'BALANCE_CLAWBACK_REVERSAL' ELSE e.kind END AS kind,
      e.delta_minor,e.gross_minor,e.tenant_minor,e.noted_at,e.actor_id,CASE WHEN e.ref GLOB 'clawback-reversal:*' THEN r.reason ELSE c.reason END reason, CASE WHEN e.ref GLOB 'clawback:*' AND r.clawback_id IS NULL THEN c.id END reversible,
      SUM(e.delta_minor) OVER (PARTITION BY e.wallet_id ORDER BY e.id ROWS UNBOUNDED PRECEDING) AS balance_after
      ,staff.name AS actor_name FROM reseller_wallet_entries e JOIN reseller_wallets w ON w.id=e.wallet_id LEFT JOIN staff ON staff.id=e.actor_id
@@ -36,7 +41,8 @@ async function loadWallets({context,request}:LoaderFunctionArgs){
  const choices=manage?(await env.DB.prepare(`SELECT 'branch:'||id scope,name FROM branches WHERE status='active' UNION ALL
    SELECT 'pop:'||id,name FROM pops WHERE status='active' UNION ALL SELECT 'reseller:'||id,name FROM bw_resellers WHERE status='active' ORDER BY name`).all<{scope:string;name:string}>()).results:[];
  const accounts=manage?(await env.DB.prepare("SELECT id,account_name FROM finance_accounts WHERE branch_id IS NULL AND pop_id IS NULL AND status='active' ORDER BY account_name").all<Account>()).results:[];
- return {returns:manage?await returnWorkspace(env.DB,tenant):null,wallets:wallets.results,entries:entries.results,accounts,choices,manage};
+ const canReturn=manage&&hasPermission(actor,"payments.wallet.return");
+ return {showHistory:hasPermission(actor,"payments.wallet.history.view"),canReturn,canApproveReturn:manage&&hasPermission(actor,"payments.wallet.return.approve"),canRecharge:manage&&hasPermission(actor,"payments.wallet.recharge"),returns:canReturn&&hasPermission(actor,"payments.wallet.return.approve")?await returnWorkspace(env.DB,tenant):null,wallets:wallets.results,entries:entries.results,accounts,choices,manage:manage&&["terms","credit.view","mode.view","commission.view"].every(k=>hasPermission(actor,"payments.wallet."+k))};
 }
 function amount(v:FormDataEntryValue|null){
  const value=String(v??"").trim();
@@ -47,6 +53,10 @@ async function updateWallet({context,request}:ActionFunctionArgs){
  const env=context.cloudflare.env as AuthEnv,{tenant,actor}=await access(env,request);
  if(!isSameOrigin(request)||request.method!=="POST")throw new Response("Invalid request",{status:403});
  const f=await request.formData(),scope=String(f.get("scope")||""),intent=String(f.get("intent")||"save");
+ const needed=["clawback","request-return"].includes(intent)?"return":
+  ["reverse-clawback","approve-return"].includes(intent)?"return.approve":
+  intent==="entry"?(f.get("kind")==="funding"?"recharge":"return"):"terms";
+ if(!hasPermission(actor,"payments.wallet."+needed))throw new Response("Wallet action permission required",{status:403});
  if(["service-terms","save-return-policy","approve-return","request-return"].includes(intent))return handleReturn(env.DB,tenant,actor.staffId,f);
  const match=/^(branch|pop|reseller):([1-9]\d*)$/.exec(scope);if(!match)throw new Response("Invalid owner",{status:400});
  const wallet=await env.DB.prepare("SELECT * FROM reseller_wallets WHERE tenant_id=? AND scope=?").bind(tenant,scope).first<Wallet>();
@@ -163,13 +173,13 @@ export default function Wallets(){
  if(!data.ready)return <main className="support-workspace"><h1>Branch, POP &amp; reseller wallets</h1><p role="status">Wallet setup is pending. Balances and transactions are unavailable until the wallet migrations are applied.</p></main>;
  const {wallets,entries,choices,accounts,manage,returns}=data;
  return <main className="support-workspace"><p><a href="/pop/wallets">← Wallets &amp; Recharge / ওয়ালেট ও রিচার্জ</a></p><h1>Branch Funding &amp; Wallet</h1><a href="/pop/funding?view=register">Funding register / আগের তহবিলের হিসাব</a>{result&&<p role="status">{result.message}</p>}
- {manage&&<WalletClawbacks wallets={wallets} accounts={accounts} choices={choices}/>}
+ {data.canReturn&&<WalletClawbacks wallets={wallets} accounts={accounts} choices={choices}/>}
  {returns&&<WalletReturns data={returns} scopes={wallets.filter(w=>w.enabled&&/^(branch|pop):/.test(w.scope)).map(w=>w.scope)}/>}
  {manage&&<details open><summary>Add wallet · ওয়ালেট তৈরি</summary><Terms choices={choices.filter(c=>!wallets.some(w=>w.scope===c.scope))}/></details>}
  {wallets.map(w=><section className="expired-editor" key={w.id}><h2>{choices.find(c=>c.scope===w.scope)?.name||w.scope}</h2>{manage&&<details open><summary>Prepaid / Postpaid · ওয়ালেটের ঋণসীমা</summary><Terms w={w} choices={choices} key={w.revision}/></details>}
- {!!w.enabled&&<><p>Balance · BDT {money(w.balance)}</p>{manage&&<Form method="post" id={"fund-"+w.scope} className="expired-grid"><input type="hidden" name="scope" value={w.scope}/><input type="hidden" name="intent" value="entry"/><label>Transaction<select name="kind"><option value="funding">Funding</option><option value="charge">Charge</option></select></label><label>Amount (BDT)<input name="amount" type="number" min=".01" step=".01" required/></label><label>Unique reference<input name="ref" required/></label><button>Record entry</button></Form>}
- <StudioTable tableId="t1"><caption>Recent entries (BDT)</caption><thead><tr>{["Date","Reference","Movement","Previous balance / আগের ব্যালান্স","Credit or debit / জমা বা খরচ","New balance / নতুন ব্যালান্স","Gross collected","ISP share","Created by / এন্ট্রিকারী","Reason / কারণ"].map(h=><th key={h}>{h}</th>)}</tr></thead><tbody>{entries.filter(e=>e.scope===w.scope).map(e=><tr key={e.ref}><td>{e.noted_at}</td><td>{e.ref}</td><td>{e.kind}</td><td>{money(e.balance_after-e.delta_minor)}</td><td>{money(e.delta_minor)}</td><td>{money(e.balance_after)}</td><td>{money(e.gross_minor)}</td><td>{money(e.tenant_minor)}</td><td>{e.actor_name??e.actor_id??"System / সিস্টেম"}</td><td>{e.reason??"—"}{manage&&e.reversible&&<details><summary>Reverse clawback / টাকা ফেরত দিন</summary>
+ {!!w.enabled&&<><p>Balance · BDT {money(w.balance)}</p>{data.canRecharge&&<Form method="post" id={"fund-"+w.scope} className="expired-grid"><input type="hidden" name="scope" value={w.scope}/><input type="hidden" name="intent" value="entry"/><label>Transaction<select name="kind"><option value="funding">Funding</option>{data.canReturn&&<option value="charge">Charge</option>}</select></label><label>Amount (BDT)<input name="amount" type="number" min=".01" step=".01" required/></label><label>Unique reference<input name="ref" required/></label><button>Record entry</button></Form>}
+ {data.showHistory&&<StudioTable tableId="t1"><caption>Recent entries (BDT)</caption><thead><tr>{["Date","Reference","Movement","Previous balance / আগের ব্যালান্স","Credit or debit / জমা বা খরচ","New balance / নতুন ব্যালান্স","Gross collected","ISP share","Created by / এন্ট্রিকারী","Reason / কারণ"].map(h=><th key={h}>{h}</th>)}</tr></thead><tbody>{entries.filter(e=>e.scope===w.scope).map(e=><tr key={e.ref}><td>{e.noted_at}</td><td>{e.ref}</td><td>{e.kind}</td><td>{money(e.balance_after-e.delta_minor)}</td><td>{money(e.delta_minor)}</td><td>{money(e.balance_after)}</td><td>{money(e.gross_minor)}</td><td>{money(e.tenant_minor)}</td><td>{e.actor_name??e.actor_id??"System / সিস্টেম"}</td><td>{e.reason??"—"}{data.canApproveReturn&&e.reversible&&<details><summary>Reverse clawback / টাকা ফেরত দিন</summary>
  <Form method="post"><input type="hidden" name="intent" value="reverse-clawback"/><input type="hidden" name="scope" value={w.scope}/>
  <input type="hidden" name="clawback_id" value={e.reversible}/><label>Reason / কারণ<input name="reason" required maxLength={500}/></label>
- <p>Return {money(-e.delta_minor)} from the ISP account to this wallet. / মূল হিসাব থেকে এই টাকা ওয়ালেটে ফেরত যাবে।</p><button>Post reversal / ফেরত দিন</button></Form></details>}</td></tr>)}</tbody></StudioTable></>}</section>)}</main>;
+ <p>Return {money(-e.delta_minor)} from the ISP account to this wallet. / মূল হিসাব থেকে এই টাকা ওয়ালেটে ফেরত যাবে।</p><button>Post reversal / ফেরত দিন</button></Form></details>}</td></tr>)}</tbody></StudioTable>}</>}</section>)}</main>;
 }

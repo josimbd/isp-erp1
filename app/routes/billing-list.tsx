@@ -311,6 +311,10 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
   if(!hasPermission(session,"payments.view"))for(const row of rows.results as any[])delete row.period_receipt_payment_id;
   // Legacy response totals are still part of the loader payload. Redact them
   // along with the visible month totals, rather than only hiding their UI.
+  if(!hasPermission(session,"billing.summary.view")){
+    for(const key of ["generated","monthly","due","received","advance"])if(summary)Reflect.deleteProperty(summary,key);
+    for(const key of ["billed_amount","due","collected"])if(periodSummary)Reflect.deleteProperty(periodSummary,key);
+  }
   const summaryFields:Record<string,string[]>={"Monthly Bill":["generated","monthly"],"Due":["due"],"Received":["received"],"Advance":["advance"]};
   for(const [label,keys] of Object.entries(summaryFields))if(!readable(label)&&summary)for(const key of keys)delete (summary as any)[key];
   if(periodSummary&&!readable("Monthly Bill"))delete (periodSummary as any).billed_amount;

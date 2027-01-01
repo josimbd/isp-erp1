@@ -148,7 +148,9 @@ function execute(sql, args, first) {
 }
 const env = { DB: { prepare: statement } };
 const call = (query = '') => context.loader({ context: { cloudflare: { env } }, request: new Request(`https://erp.example.invalid/billing/list${query}`) });
-const actor = (id, permissions = ['billing.view'], role = 'manager') => ({ staffId: id, name: 'Fixture', email: 'fixture@example.invalid', role, permissions });
+// billing.summary.view is granted wherever billing.view was (2027-01-01-staff-finance-scope.sql).
+const keepAccess = permissions => permissions.includes('billing.view') ? [...permissions, 'billing.summary.view'] : permissions;
+const actor = (id, permissions = ['billing.view'], role = 'manager') => ({ staffId: id, name: 'Fixture', email: 'fixture@example.invalid', role, permissions: keepAccess(permissions) });
 const plain = value => JSON.parse(JSON.stringify(value));
 const sortedIds = rows => Array.from(rows, row => row.id).sort((a, b) => a - b);
 const expectedSummary = ids => ({

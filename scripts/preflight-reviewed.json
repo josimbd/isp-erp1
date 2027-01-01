@@ -301,6 +301,7 @@
     "migrations/2027-01-02-accounting-units.sql": "f4949ea9b083f64596fc83e0b08e15f08ede00e54fbea7cfbd9be79492284368",
     "migrations/2027-01-02-login-networks.sql": "4ff518a6fd9459e2b8daf3cb651b9ae27bf97dfd5bcbc0384f0808de29e1f65c",
     "migrations/2027-01-02-request-coverage.sql": "e79aaef2256f4ea25b8bb571e3f6cb6f8a24bd7d21194e0dfa3c4298962210b7",
+    "migrations/2027-01-01-staff-finance-scope.sql": "4a57605ba2799cbd597fe7d755c311370801aec4257d0c12e10a969929678f8e",
     "migrations/2027-01-01-billing-engine.sql": "8e15fd88ac99fd9d2274f55f5f82425034ea736f5114f448c9e5a3942ca362c0",
     "migrations/2027-01-01-system-hub-ai-training.sql": "52ba201593005a828b6c7ed06c2550b1083be17c36f2ceb75ef99f478b71a5bd",
     "migrations/2026-12-31-search-log-indexes.sql": "a3a4769e5f3b0f6af23d658ea58b0badb1ef2f364494af8e4858963a9fa4e6ab"
@@ -447,5 +448,5 @@
     "workers/app.ts runAutoSuspend 2",
     "workers/app.ts sendSms 5"
   ],
-  "tests": "39b871ce598f9232a92aaa7af6a06dc98d65101f2617320ee127955034b4e4be"
+  "tests": "60052f0568a938af229de5b5e76c770efe5ca31b86b04def636031aff9e896b4"
 }

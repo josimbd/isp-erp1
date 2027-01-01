@@ -170,7 +170,8 @@ function statement(sql,args=[]) {
   };
 }
 const db={prepare:statement,async batch(statements){sqlite.exec('BEGIN');try{const results=[];for(const s of statements)results.push(await s.run());sqlite.exec('COMMIT');return results;}catch(error){sqlite.exec('ROLLBACK');throw error;}}};
-const permissions=['customers.view','billing.view','payments.view','billing.create_invoice','payments.create','payments.remarks.edit','customers.create'];
+// customers.type.view is granted wherever customers.view was (2027-01-01-staff-finance-scope.sql).
+const permissions=['customers.view','customers.type.view','billing.view','payments.view','billing.create_invoice','payments.create','payments.remarks.edit','customers.create'];
 const actor=(id=100,role='manager',grants=permissions)=>({staffId:id,role,name:'Fixture',email:'fixture@example.invalid',permissions:grants});
 const args=(url,method='GET',body,origin='https://erp.example.invalid')=>({request:new Request('https://erp.example.invalid'+url,{method,headers:{Origin:origin,'Content-Type':'application/json'},...(body===undefined?{}:{body:JSON.stringify(body)})}),context:{cloudflare:{env:{DB:db,PAYMENT_POLICY_MODE:'owner_standalone'}}}});
 // Pre-link shared authority once; concurrent VM import paths otherwise
