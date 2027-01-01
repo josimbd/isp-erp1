@@ -1,4 +1,4 @@
-.au-page{--au-plum:var(--jos-royal-plum,#5b1b6b);--au-cyan:var(--jos-vibrant-cyan,#0088cc);--au-line:color-mix(in srgb,var(--au-cyan) 22%,transparent);max-width:1260px;margin:0 auto;color:var(--color-text-main)}
+.au-page{--au-plum:var(--jos-royal-plum,#5b1b6b);--au-cyan:var(--jos-vibrant-cyan,#0088cc);--au-line:color-mix(in srgb,var(--au-cyan) 22%,transparent);width:100%;margin:0;color:var(--color-text-main)}
 .au-head{display:flex;justify-content:space-between;align-items:flex-end;flex-wrap:wrap;gap:4px 12px;margin-bottom:8px}.au-head>div{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 10px}.au-head h1{font-size:21px;margin:0}.au-head span{font-size:11px;opacity:.75}
 .au-bar{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;border-bottom:1px solid var(--au-line);margin:0 -14px 12px;padding:0 14px}
 .au-tabs{display:flex;flex-wrap:wrap;gap:2px}

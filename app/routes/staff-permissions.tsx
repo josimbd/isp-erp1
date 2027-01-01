@@ -67,9 +67,9 @@ const {roles,staff,modules,canOnboard,canPortal}=useLoaderData<typeof loader>();
   }
   const roleNames=(s:any)=>isProtected(s)?s.role==="admin"?"Admin":"Super Admin":String(s.assigned_roles||"").split(",").filter(Boolean).map(key=>(roles as any[]).find(r=>r.role_key===key)?.role_name||key).join(", ")||t("Not assigned");
   const selected=(staff as any[]).find(s=>String(s.id)===staffId);
-  const tabs=[["users","Staff Access"],["groups","User Roles (Group)"],["matrix","Role Modules (Granular Matrix)"],...(canPortal?[["portal","Client Portal Menus"]]:[])] as [typeof activeTab,string][];
+  const tabs=[["users","Staff List"],["groups","User Roles (Group)"],["matrix","Role Modules (Granular Matrix)"],...(canPortal?[["portal","Client Portal Menus"]]:[])] as [typeof activeTab,string][];
   return <main className="au-page">
-    <header className="au-head"><div><h1>{t("Staff Access")}</h1><span>{t("Staff accounts and role assignments · passwords are never displayed")}</span></div><span>JupiterBD ERP › {t("Staff Access")}</span></header>
+    <header className="au-head"><div><h1>{t("Staff Access")}</h1><span>{t("Staff accounts and role assignments · passwords are never displayed")}</span></div></header>
     {notice&&<p role="status" className="au-note au-ok">{notice}</p>}
     {error&&<p role="alert" className="au-note au-bad">{error}</p>}
     <div className="au-card">
