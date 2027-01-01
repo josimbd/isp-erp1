@@ -1,7 +1,7 @@
 /** One-time codes for staff, admins and clients (password recovery, profile
  * checks). The installation's own channels go first; the platform default is used
  * only when those are missing or fail. */
-import {channels,sendCode,type CodeEnv,type Recipient} from "./send-code.server";
+import {channels,managedOtpEmail,sendCode,type CodeEnv,type Recipient} from "./send-code.server";
 import {canKeepChannels,savedChannels} from "./otp-settings.server";
 import {sendSmsViaVault,type SmsVaultContext} from "./sms-vault.server";
 import {SMS_GATEWAY_PRESETS,type SmsGatewayProvider} from "./sms";
@@ -20,6 +20,9 @@ export const canSendCode=(env:RecoveryEnv)=>channels(env).length>0||channels(env
 
 export async function sendRecoveryCode(env:RecoveryEnv,to:Recipient,code:string,purpose="Your password reset code (5 minutes) is",transport:typeof fetch=fetch):Promise<boolean>{
  const own=await savedChannels(env);
+ // The dedicated owner-only mail route replaces only the legacy email account.
+ // Other installation-selected channels retain their existing priority.
+ if(managedOtpEmail(env)){delete own.RESEND_API_KEY;delete own.EMAIL_FROM;}
  if(await sendCode(own,0,to,code,transport,purpose))return true;
  const ctx=gateway(env);
  if(ctx&&to.mobile){

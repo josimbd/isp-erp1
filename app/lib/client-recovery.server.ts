@@ -3,6 +3,7 @@
 import {digestHex,type AuthEnv} from "./auth.server";
 import {setClientPassword} from "./client-auth.server";
 import {sendRecoveryCode,type RecoveryEnv} from "./recovery-code.server";
+import {managedOtpEmail,sendOtpEmail} from "./send-code.server";
 
 export type ClientRecoveryEnv=RecoveryEnv&AuthEnv;
 const ttl=300,headers={"Cache-Control":"no-store"};
@@ -28,7 +29,13 @@ export async function requestClientCode(env:ClientRecoveryEnv,request:Request,id
  if(found){
   const otp=String(crypto.getRandomValues(new Uint32Array(1))[0]%1_000_000).padStart(6,"0");
   await env.CACHE.put(codeKey(found.id),await codeHash(found.id,otp),{expirationTtl:ttl});
-  if(!await sendRecoveryCode(env,{email:found.email,mobile:found.phone},otp))await env.CACHE.delete(codeKey(found.id));
+  // The owner has enabled a separate email account for registered addresses.
+  // A provider timeout may still deliver the same code, so keep its expiry and
+  // do not send another email or SMS for this attempt.
+  const mail=managedOtpEmail(env)&&found.email
+   ?await sendOtpEmail(env,{to:found.email,subject:"Password reset code",text:"Your password reset code (5 minutes) is "+otp+". Do not share it."})
+   :null;
+  if(mail!=="accepted"&&mail!=="unknown"&&!await sendRecoveryCode(env,{email:mail===null?found.email:null,mobile:found.phone},otp))await env.CACHE.delete(codeKey(found.id));
  }
  return reply(true,"If the account details match, a code has been sent.");
 }
