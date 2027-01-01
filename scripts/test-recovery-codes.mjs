@@ -3,10 +3,9 @@ import assert from "node:assert/strict";
 import {createRequire} from "node:module";
 import {DatabaseSync} from "node:sqlite";
 const require=createRequire(import.meta.url),{build}=require("esbuild");
-const source=`export * from "./app/lib/client-recovery.server";
-export {sendRecoveryCode,canSendCode} from "./app/lib/recovery-code.server";
-export * from "./app/lib/otp-settings.server";
+const source=`export {sendRecoveryCode,sendRecoveryCodeResult,recoveryWays,canSendCode} from "./app/lib/recovery-code.server";
 export {sendCode,sendOtpEmail,otpEmailConfigured,managedOtpEmailStatus,saveManagedOtpEmail} from "./app/lib/send-code.server";
+export * from "./app/lib/otp-settings.server";
 export {action as ask} from "./app/routes/api.password-reset.request";`;
 const out=await build({stdin:{contents:source,resolveDir:process.cwd(),loader:"ts"},bundle:true,format:"esm",platform:"neutral",write:false,external:["cloudflare:*"],mainFields:["module","main"]});
 const lib=await import("data:text/javascript;base64,"+Buffer.from(out.outputFiles[0].text).toString("base64"));
@@ -28,18 +27,7 @@ try{
  assert.match(sent.at(-1).url,/api\.telegram\.org/);assert.equal(sent.at(-1).body.chat_id,"777");
  assert.equal(await lib.sendRecoveryCode(botEnv,{email:"staff@example.invalid"},"123456"),true);
  assert.match(sent.at(-1).url,/resend/);sent=[];assert.equal(lib.canSendCode(env),true);
- const unknown=await lib.requestClientCode(env,request(),"NOBODY");assert.equal(unknown.status,200);assert.equal(sent.length,0);
- const asked=await lib.requestClientCode(env,request(),"c100");
- assert.deepEqual(await asked.json(),await unknown.json(),"the answer never says whether an account exists");
- assert.match(sent[0].url,/resend/,"the free channel goes first");
- const code=codeIn(sent[0]),wrong=code==="000000"?"111111":"000000",fresh=["synthetic","fresh","1"].join("-");
- assert.equal((await lib.completeClientReset(env,request(),"C100",wrong,fresh)).status,400);
- assert.equal(writes.length,0);
- assert.equal((await lib.completeClientReset(env,request(),"C100",code,fresh)).status,200);
- assert.ok(writes.some(sql=>/customer_portal_auth/.test(sql)));
- assert.equal((await lib.completeClientReset(env,request(),"C100",code,fresh)).status,400,"a code works once");
- for(let i=0;i<2;i++)await lib.completeClientReset(env,request(),"C100",wrong,fresh);
- assert.equal((await lib.completeClientReset(env,request(),"C100",wrong,fresh)).status,429);
+ // Client and staff account recovery itself is covered by test-account-recovery.mjs.
  mailDown=true;sent=[];
  assert.equal(await lib.sendRecoveryCode(env,{email:"a@example.invalid",mobile:["0170","0000","009"].join("")},"123456"),true);
  assert.match(sent[0].url,/sms\.example/,"a failed email falls through to SMS");
@@ -59,7 +47,6 @@ try{
  assert.match(sent[0].url,/own-sms/,"the installation's own channel goes before the default");
  sent=[];await lib.sendRecoveryCode(own,{email:"a@example.invalid"},"123456");assert.match(sent[0].url,/resend/,"default where it has none");
  assert.equal(await lib.saveChannel(own,1,"sms",null),200);assert.equal((await lib.channelStatus(own)).sms,false);
-
  // Production-only dedicated sender, explicit verified-address CF fallback, and
  // atomic local quota. All provider requests are stubbed; no actual email.
  const quota=new DatabaseSync(":memory:");
@@ -84,6 +71,7 @@ try{
  assert.equal(lib.otpEmailConfigured({...managed,OTP_EMAIL_ENABLED:"false"}),false);
  assert.equal(lib.otpEmailConfigured({...managed,JOSLINK_HOSTED_TENANT:"other"}),false);
  assert.equal(await lib.sendOtpEmail(managed,message,adapter),"rejected");assert.equal(rsSent.length,0,"default OFF");
+ assert.equal((await lib.recoveryWays(managed)).email,false);
  const policy={enabled:true,resendOn:true,cloudflareOn:true,dailyCap:40,revision:0,senderName:"Synthetic ISP"};
  assert.equal((await lib.managedOtpEmailStatus(managed)).senderName,"Synthetic ISP");
  assert.equal(await lib.saveManagedOtpEmail(managed,1,digest,{...policy,senderName:"Unsafe\r\nBcc:test@example.invalid"},now),400);
@@ -117,37 +105,27 @@ try{
  // No managed key can accidentally be used by the legacy invoice key path.
  assert.equal(await lib.sendOtpEmail({...managed,OTP_EMAIL_ENABLED:"false"},message,adapter),"rejected");
 
- // Owner's managed staff link and client recovery use only stored addresses.
- // Reset links follow the requesting installation; no external URL from config.
+ // Reconcile with the unified recovery route; email readiness follows saved policy.
  quota.exec("DELETE FROM settings WHERE key='otp_email_daily_quota_v1'");
  assert.equal(await lib.saveManagedOtpEmail(managed,1,digest,{...policy,dailyCap:40,revision:2},now),200);
  // An OFF between primary rejection and second claim must prevent fallback.
  const cfBefore=cfSent.length;
  const changing=async()=>{assert.equal(await lib.saveManagedOtpEmail(managed,1,digest,{...policy,enabled:false,revision:3},now),200);return new Response(null,{status:429});};
  assert.equal(await lib.sendOtpEmail(managed,message,changing),"rejected");assert.equal(cfSent.length,cfBefore);
+ assert.equal((await lib.recoveryWays({...managed,RESEND_API_KEY:"legacy",EMAIL_FROM:"legacy@example.invalid"})).email,false);
  assert.equal(await lib.saveManagedOtpEmail(managed,1,digest,{...policy,resendOn:true,cloudflareOn:false,revision:4},now),200);
- const records=[];
- const recoveryDb={prepare:sql=>sql.includes("otp_email_daily_quota_v1")||sql.includes("SELECT value FROM settings WHERE key=?")?mailDb.prepare(sql):({bind:(...args)=>({
-  first:async()=>sql.includes("FROM staff WHERE")&&args[0]==="staff@example.invalid"?{id:11,name:"Synthetic",email:"staff@example.invalid",phone:""}:sql.includes("customer_portal_auth")&&String(args[0]).toUpperCase()==="C100"?{id:7,phone:["0170","0000","009"].join(""),email:"client@example.invalid"}:null,
-  run:async()=>(records.push({sql,args}),{meta:{changes:1}})
- })})};
- const recoveryEnv={...managed,DB:recoveryDb,CACHE,APP_BASE_URL:"https://other.example.invalid"};
- globalThis.fetch=adapter;mode=200;rsSent=[];
- const staffRequest=new Request("https://erp.example.invalid/api",{method:"POST",headers:{Origin:"https://erp.example.invalid","Content-Type":"application/json","CF-Connecting-IP":"192.0.2.2"},body:JSON.stringify({channel:"email",identity:"staff@example.invalid"})});
- const staffReset=await lib.ask({request:staffRequest,context:{cloudflare:{env:recoveryEnv}}});
- assert.equal(staffReset.status,200);
- assert.equal(rsSent.length,1);assert.deepEqual(rsSent[0].body.to,["staff@example.invalid"]);
- assert.match(rsSent[0].body.text,/https:\/\/erp\.example\.invalid\/forgot-password/);assert.ok(!rsSent[0].body.html.includes("other.example.invalid"));
- assert.ok(records.some(row=>row.sql.includes("INSERT INTO staff_password_resets")));
- store.clear();rsSent=[];
- const managedClient=await lib.requestClientCode(recoveryEnv,request(),"C100");
- assert.equal(managedClient.status,200);assert.deepEqual(rsSent[0].body.to,["client@example.invalid"]);
- const otp=codeIn(rsSent[0]);
- assert.equal((await lib.completeClientReset(recoveryEnv,request(),"C100",otp,"new-synthetic-password")).status,200);
- mode="timeout";rsSent=[];store.clear();
- await lib.requestClientCode(recoveryEnv,request(),"C100");
- assert.equal(rsSent.length,1,"unknown acceptance does not trigger another send");
- assert.ok(store.has("auth:client-reset:7"),"uncertain mail may still deliver a valid code until expiry");
+ assert.equal((await lib.recoveryWays(managed)).email,true);
+ mode="timeout";rsSent=[];
+ const unknownEnv={...managed,SMS_GATEWAY_URL:"https://sms.example.invalid/send",SMS_GATEWAY_TOKEN:"synthetic"};
+ assert.equal(await lib.sendRecoveryCodeResult(unknownEnv,{email:message.to,mobile:["0170","0000","009"].join("")},"123456",undefined,adapter),"unknown");
+ assert.equal(rsSent.length,1,"ambiguous managed delivery does not reach another gateway");
+ const order=[];
+ const definitive=async(url)=>{order.push(String(url));return new Response(null,{status:String(url).includes("resend")?422:200});};
+ assert.equal(await lib.sendRecoveryCodeResult(unknownEnv,{email:message.to,mobile:["0170","0000","009"].join("")},"123456",undefined,definitive),"accepted");
+ assert.equal(order.length,2);assert.match(order[0],/resend/);assert.match(order[1],/sms\.example/);
+ order.length=0;
+ assert.equal(await lib.sendRecoveryCodeResult(unknownEnv,{email:message.to,mobile:["0170","0000","009"].join("")},"123456",undefined,definitive,["email"]),"rejected");
+ assert.equal(order.length,1,"exact email-only recovery has no SMS fallback");
  // The optional REST lane avoids publishing existing infrastructure bindings.
  // Only the private validated account and Email Sending Write secret are used.
  quota.exec("DELETE FROM settings WHERE key='otp_email_daily_quota_v1'");
@@ -165,7 +143,7 @@ try{
  assert.equal(await lib.sendOtpEmail(privateRest,message,async()=>Response.json({success:true,result:{message_id:"synthetic-id"}})),"unknown");
  quota.close();
 }finally{globalThis.fetch=real;}
-console.log("PASS recovery codes: free channel first, fallbacks, client reset, single use and limits");
+console.log("PASS recovery codes: free channel first, fallbacks and saved channels");
 
 // One actual Workers/D1 fixture proves conditional policy+audit writes and
 // quota reservations use D1 semantics, not only the in-memory SQLite adapter.

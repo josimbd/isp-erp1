@@ -28,8 +28,14 @@ approved release/settings path:
   has actually been verified. Free Cloudflare mail is not an arbitrary-recipient
   substitute for Resend.
 
-The dedicated route handles verification and account recovery, not invoices.
-Users receive recovery only at their recorded address. Cloudflare failover is
+The dedicated route handles verification and unified account recovery, not invoices.
+Keep the merged opaque request ID and six-digit password recovery, login ID
+lookup, rate limits, token consumption and account revocation. No legacy reset
+links are reintroduced. Login ID messages are restricted to accounts whose
+recorded contact actually matches the supplied mobile/email, not a login that
+happens to look like a contact. A managed provider unknown outcome keeps the
+current challenge valid until its normal expiry, without sending another mail
+or SMS. Users receive recovery only at their recorded address. Cloudflare failover is
 allowed for a documented Resend 429 rejection and a destination on the explicit
 verified list; an uncertain submission never initiates another email. The
 primary credentials and binding are stripped from hosted ISP request contexts.
@@ -68,3 +74,8 @@ Each domain requires its own server permission checks, notification template,
 ON/OFF, rate limits, outcome/history and tests. One failed module may not prevent
 another from functioning. A queued or unknown provider outcome is not a
 confirmed delivery. Do not turn on all senders in a single uncontrolled release.
+
+The separate all-ISP rollout must use tenant-resolved dedicated provider
+configuration and isolated immutable claims, rather than sharing this primary
+installation's sender, secret or quota. Hosted and dedicated tenant activation
+requires separate sender verification, consent and exact tenant-bound QA.

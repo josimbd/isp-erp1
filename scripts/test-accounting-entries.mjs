@@ -28,7 +28,7 @@ sql.exec(fs.readFileSync("schema.sql","utf8"));
 // Columns that older installations added outside the migration files.
 for(const column of ["expire_date TEXT","client_code TEXT","username TEXT","billing_status TEXT","mikrotik_router_id INTEGER","client_type TEXT","billing_start_month TEXT","protocol_type TEXT"])try{sql.exec("ALTER TABLE customers ADD COLUMN "+column);}catch{/* already in schema */}
 for(const file of fs.readdirSync("migrations").filter(f=>f.endsWith(".sql")).sort())
- try{sql.exec(fs.readFileSync("migrations/"+file,"utf8"));}catch(error){if(/accounting-entries/.test(file))throw error;}
+ try{sql.exec(fs.readFileSync("migrations/"+file,"utf8"));}catch(error){if(/accounting-(entries|units)/.test(file))throw error;}
 const migration=fs.readFileSync("migrations/2027-01-01-accounting-entries.sql","utf8");
 sql.exec(migration);sql.exec(migration); // safe to apply twice
 assert.equal(sql.prepare("SELECT count(*) n FROM accounting_entries").get().n,0,"No demo rows");
@@ -121,7 +121,8 @@ for(const bad of ["0","-5","1.234","1e3","","abc"])assert.equal(app.parseTaka(ba
  const cards=await app.readDashboardAccounting({DB},owner,rights);
  assert.deepEqual([cards.income,cards.expense,cards.cash],[81000,15000,135000]);
  assert.equal(cards.href.income,"/modules/income?month="+today.slice(0,7));
- assert.equal(await app.readDashboardAccounting({DB},scoped,await app.cascade({DB,actor:scoped},scoped)),null,"Branch-scoped staff never see installation balances");
+ const own=await app.readDashboardAccounting({DB},scoped,await app.cascade({DB,actor:scoped},scoped));
+ assert.ok(!own||[own.income,own.expense,own.cash].every(v=>v===null),"Branch-scoped staff never see Head Office balances");
 }
 
 // 7. Only manual rows can be voided; mirrored rows follow their source.
@@ -147,7 +148,8 @@ for(const bad of ["0","-5","1.234","1e3","","abc"])assert.equal(app.parseTaka(ba
 {
  const d=await load("/modules/income",viewer);assert.equal(d.canManage,false);
  await assert.rejects(post("/modules/income",viewer,{intent:"entry.create",request_id:crypto.randomUUID(),entry_type:"INCOME",category:"Other",account_head:"Cash",amount:"5",entry_date:today}),status(403));
- await assert.rejects(load("/modules/income",scoped),status(403));
+ const own=await load("/modules/income",scoped);
+ assert.deepEqual([own.headOffice,own.units.map(u=>u.key),own.entries.length,own.totals.income],[false,["b:10"],0,0],"Branch staff see only their Branch");
  await assert.rejects(load("/modules/income",{staffId:2,role:"staff",permissions:["dashboard.view"]}),status(403));
  await assert.rejects(load("/modules/income-x",owner),status(404));
 }
@@ -161,5 +163,69 @@ for(const bad of ["0","-5","1.234","1e3","","abc"])assert.equal(app.parseTaka(ba
  assert.deepEqual(entries("pos_receipt").map(e=>[e.reference_id,e.account_head,e.amount,e.voided_at]),[["900","Cash",25000,null]],"Only this tenant's receipt is mirrored");
  sql.exec("DELETE FROM pos_cash_fixture WHERE id=900");resync();await load("/modules/income",owner);
  assert.ok(entries("pos_receipt")[0].voided_at,"A corrected-away receipt is voided");
+}
+const reseller12={staffId:4,role:"staff",permissions:["finance.journal.manage","dashboard.finance.view"]};
+// 11. Every office keeps its own book; a reseller POP's book is private to it.
+{
+ sql.exec(`INSERT INTO pops(id,pop_code,name,branch_id,pop_mode) VALUES(5,'OWN5','Own POP',10,'own'),(6,'RES6','Reseller POP',10,'mac_reseller');
+  INSERT INTO staff(id,name,email,role) VALUES(4,'Reseller','reseller@example.invalid','staff');
+  INSERT INTO staff_branch_scopes(staff_id,branch_id,pop_id,assigned_by) VALUES(4,10,6,1);`);
+ const reseller={staffId:4,role:"staff",permissions:["finance.journal.manage","dashboard.finance.view"]};
+ const add=(actor,unit,amount)=>post("/modules/expense",actor,{intent:"entry.create",request_id:crypto.randomUUID(),entry_type:"EXPENSE",category:"Staff Salary",account_head:"Cash",amount,entry_date:today,...(unit&&{unit})});
+ assert.match((await add(scoped,"","10")).message,/saved/i);
+ assert.match((await add(reseller,"","20")).message,/saved/i);
+ assert.match((await add(owner,"p:5","30")).message,/saved/i);
+ for(const [actor,unit] of [[owner,"p:6"],[scoped,"head"],[scoped,"p:6"],[reseller,"b:10"]])await assert.rejects(add(actor,unit,"1"),status(403));
+ const head=await load("/modules/expense",owner),branch=await load("/modules/expense",scoped),res=await load("/modules/expense",reseller);
+ assert.deepEqual(head.units.map(u=>u.key),["head","b:10","p:5"]);
+ assert.equal(head.totals.expense,4000,"Head Office totals its own offices, not the reseller");
+ assert.deepEqual(branch.units.map(u=>u.key),["b:10","p:5"]);assert.equal(branch.totals.expense,4000);
+ assert.deepEqual(res.units.map(u=>u.key),["p:6"]);assert.equal(res.totals.expense,2000);
+ await assert.rejects(load("/modules/expense",owner,"?unit=p:6"),status(403));
+ await assert.rejects(load("/modules/expense",scoped,"?unit=head"),status(403));
+ const hidden=sql.prepare("SELECT id FROM accounting_entries WHERE unit='p:6'").get().id;
+ assert.match((await post("/modules/expense",owner,{intent:"entry.void",id:hidden,reason:"x"})).error,/not found/);
+ await assert.rejects(post("/modules/accounting",scoped,{intent:"start.update",start_date:today}),status(403));
+ sql.exec("INSERT INTO payments(id,invoice_id,customer_id,amount,payment_method,payment_status,payment_date,received_by) VALUES(9,1,101,40,'cash','completed','"+at(today)+"',4)");
+ resync();
+ assert.equal((await load("/modules/income",reseller)).totals.income,4000,"A collection stays with the office that collected it");
+ assert.throws(()=>sql.exec("UPDATE accounting_entries SET unit='head' WHERE unit='p:6'"),/immutable/);
+}
+// 12. Salary, advances, bandwidth and stock payments come from their own records.
+{
+ const book=async(actor,search="")=>{const d=await load("/modules/expense",actor,search);return Object.fromEntries(d.byCategory.map(c=>[c.category,c.amount]));};
+ const before=await book(owner),beforeBranch=await book(scoped),beforeReseller=await book(reseller12);
+ sql.exec("PRAGMA foreign_keys=OFF");
+ const pay2=sql.prepare("INSERT INTO hrm_payroll_disbursements(payroll_id,staff_id,amount,payment_method,payment_reference,payment_date,recorded_by) VALUES(?,?,?,?,?,?,1)");
+ pay2.run(801,1,100.5,"cash","REF-801",today);pay2.run(802,2,200,"cash","REF-802",today);pay2.run(803,3,300,"bank_transfer","REF-803",today);pay2.run(804,4,400,"cash","REF-804",today);pay2.run(805,1,999,"cash","REF-805","2019-12-31");
+ const d=await load("/modules/expense",owner),rows=d.entries.filter(e=>e.reference_type==="payroll");
+ assert.deepEqual(rows.map(r=>[r.unit,r.account_head,r.amount]).sort(),[["b:10","Bank",30000],["head","Cash",30050]],"Daily office totals, without the reseller or dates before the book starts");
+ assert.ok(rows.every(r=>!/Owner|Viewer|Branch staff/.test(JSON.stringify(r))),"No employee names");
+ assert.equal((await book(scoped))["Staff Salary"]-(beforeBranch["Staff Salary"]??0),30000);assert.equal((await book(reseller12))["Staff Salary"]-(beforeReseller["Staff Salary"]??0),40000);
+ sql.exec("INSERT INTO hrm_salary_advances(tenant_id,id,staff_id,amount_minor,reason,state,created_by) VALUES('synthetic','adv1',3,5000,'Need','pending',1)");
+ const receipt=sql.prepare("INSERT INTO hrm_salary_advance_receipts(tenant_id,id,advance_id,kind,amount_minor,payment_method,payment_reference,payment_date,recorded_by) VALUES('synthetic',?,'adv1',?,?,'cash',?,?,1)");
+ receipt.run("r1","disbursement",5000,"ADV-0001",today);receipt.run("r2","repayment",2000,"ADV-0002",today);
+ assert.equal((await book(owner))["Salary Advance"],5000);
+ assert.equal((await load("/modules/income",scoped)).byCategory.find(c=>c.category==="Salary Advance Returned").amount,2000);
+ // Vendor payments: an invoice, its payment, then a reversal through the real journal tables.
+ const voucher=sql.prepare("INSERT INTO accounting_vouchers(id,tenant_id,reference,posted_on,kind,counterparty,net_minor,vat_minor,sd_minor,vendor_invoice,actor_id) VALUES(?,?,?,?,?,'Fixture Vendor',?,0,0,?,?)");
+ voucher.run(7001,"synthetic","INV-7001",today,"vendor_invoice",90000,null,1);voucher.run(7002,"synthetic","PAY-7002",today,"vendor_payment",25000,7001,1);voucher.run(7003,"other-tenant","INV-7003",today,"vendor_invoice",90000,null,1);voucher.run(7004,"other-tenant","PAY-7004",today,"vendor_payment",25000,7003,1);
+ assert.equal((await book(owner))["Vendor Payment"],25000,"Only paid money, only this installation");
+ for(const f of fs.readdirSync("migrations/enterprise").sort())try{sql.exec(fs.readFileSync("migrations/enterprise/"+f,"utf8"));}catch{/* only the vendor link table matters here, and it is checked below */}
+ sql.exec("PRAGMA foreign_keys=OFF");
+ const linkTriggers=sql.prepare("SELECT name FROM sqlite_master WHERE type='trigger' AND tbl_name IN ('inv_vendor_purchase_links','inventory_pos_documents')").all();for(const t of linkTriggers)sql.exec('DROP TRIGGER "'+t.name+'"');
+ const linked=!!sql.prepare("SELECT 1 FROM sqlite_master WHERE name='inv_vendor_purchase_links'").get();assert.ok(linked,"Vendor purchase table is present");
+ sql.exec("INSERT INTO jos_inventory_branches(id,name,code) VALUES(910,'Own POP store','erp:pop:5');INSERT INTO inventory_pos_documents(id,tenant_id,branch_id,ref,kind,counterparty,actor_id,digest) VALUES(920,'synthetic',910,'PO-920','purchase','Fixture Vendor',1,'x');INSERT INTO inv_vendor_purchase_links(tenant_id,vendor_id,purchase_id,payable_id) VALUES('synthetic','v1',920,7001)");
+ const stock=await load("/modules/expense",owner,"?unit=p:5");assert.equal(stock.byCategory.find(c=>c.category==="Inventory Purchase").amount,25000,"Stock cost sits with the office that received it");
+ assert.equal((await book(owner))["Vendor Payment"],undefined);
+ const reversal=sql.prepare("SELECT group_concat(name) c FROM pragma_table_info('accounting_journal_reversals')").get().c.split(",");
+ for(const t of sql.prepare("SELECT name FROM sqlite_master WHERE type='trigger' AND tbl_name IN ('accounting_journal_reversals','accounting_vouchers')").all())sql.exec('DROP TRIGGER "'+t.name+'"');
+ const fill={tenant_id:"synthetic",original_voucher_id:7002,reference:"REV-7002",reason:"Wrong amount",actor_id:1,created_by:1,posted_on:today,reversed_on:today,created_at:today};
+ sql.prepare(`INSERT INTO accounting_journal_reversals(${reversal.join(",")}) VALUES(${reversal.map(()=>"?").join(",")})`).run(...reversal.map(c=>c==="id"?1:fill[c]??"x"));
+ assert.equal((await book(owner))["Inventory Purchase"],undefined,"A reversed payment leaves the book by itself");
+ sql.exec("DELETE FROM accounting_journal_reversals");
+ const all=await load("/modules/accounting",owner);assert.equal(all.byUnit.reduce((n,u)=>n+u.expense,0),all.totals.expense,"Office totals add up to the whole");
+ assert.match((await post("/modules/expense",owner,{intent:"entry.void",id:rows[0].id,reason:"x"})).error,/Invalid entry/,"Source records are corrected at their source");
+ assert.equal(sql.prepare("SELECT count(*) n FROM accounting_entries WHERE reference_type NOT IN ('manual','opening','isp_payment','pos_receipt')").get().n,0,"Nothing is copied");
 }
 console.log("accounting entries: ok");

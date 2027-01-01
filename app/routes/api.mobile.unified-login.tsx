@@ -5,6 +5,16 @@ import { rejectStaffLoginAttempt } from "../lib/staff-login.server";
 import { action as clientLogin } from "./api.client.login";
 import type {MonitoringEnvironment} from "../lib/monitoring-product";
 
+async function uniqueClientCode(db: D1Database, identifier: string): Promise<string | null> {
+  const digits = identifier.replace(/[\s+()-]/g, "");
+  const mobile = /^(?:88)?(01\d{9})$/.exec(digits)?.[1];
+  const values = mobile ? [mobile, "88" + mobile, "+88" + mobile] : [identifier.toLowerCase()];
+  const match = mobile ? "c.phone IN (?,?,?)" : "lower(trim(c.username))=?1 OR lower(trim(c.pppoe_username))=?1";
+  const rows = await db.prepare(`SELECT c.client_code FROM customers c JOIN customer_portal_auth a ON a.customer_id=c.id
+    WHERE (${match}) AND c.status='active' AND a.is_enabled=1 AND c.client_code IS NOT NULL LIMIT 2`).bind(...values).all<{client_code:string}>();
+  return rows.results.length === 1 ? rows.results[0].client_code : null;
+}
+
 /** Server-side identity resolution. Existing login handlers retain all rate limits,
  * location checks, audit trails, session handling and password verification. */
 export async function action(args: ActionFunctionArgs) {
@@ -31,8 +41,11 @@ export async function action(args: ActionFunctionArgs) {
   ]);
   // Unknown or ambiguous identifiers use the existing staff failure policy.
   // Collisions are always denied; neither matching account may be authenticated.
-  const kind = client && !staff ? "client" : "staff";
-  const body = JSON.stringify({ ...input, ...(kind === "client" ? {customerCode:identifier} : {email:identifier}) });
+  // A client may also type a mobile number or username. It counts only when it
+  // points to exactly one active portal account and no staff login uses it.
+  const clientCode = client ? identifier : staff ? null : await uniqueClientCode(env.DB, identifier);
+  const kind = clientCode && !staff ? "client" : "staff";
+  const body = JSON.stringify({ ...input, ...(kind === "client" ? {customerCode:clientCode} : {email:identifier}) });
   const forwarded = new Request(request, {body});
   let response: Response;
   if (staff && client) response = await rejectStaffLoginAttempt({...args,request:forwarded});
