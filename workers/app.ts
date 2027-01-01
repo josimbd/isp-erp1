@@ -2182,7 +2182,7 @@ export default {
 
     const response = await requestHandler(request, Object.assign({cloudflare:{env,ctx}}, {verificationRequest:request,routePermission:requiredPermission,commercialPaybillOnly,paymentAuthorizationAudit}));
     const secured=securityHeaders(response);
-    if(response.ok&&request.method==="POST"&&["/api/login","/api/client/login","/api/portal/login","/api/mobile/unified-login"].includes(path))
+    if(response.ok&&request.cf?.asOrganization&&request.method==="POST"&&["/api/login","/api/client/login","/api/portal/login","/api/mobile/unified-login"].includes(path))
       ctx.waitUntil(import("../app/lib/login-network.server").then(m=>m.noteLoginNetwork(env.DB,request)).catch(()=>{}));
     if(inventoryVerification){secured.headers.set("Referrer-Policy","no-referrer");secured.headers.set("X-Robots-Tag","noindex, nofollow, noarchive");}
     if((env as AuthEnv).SESSION_GRACE_HMAC_KEY&&!request.headers.has("Authorization")&&request.method==="POST"){
