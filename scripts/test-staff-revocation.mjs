@@ -34,7 +34,8 @@ const unified=load("app/routes/api.mobile.unified-login.tsx",{
 });
 const portal=load("app/routes/api.portal.login.tsx",{
  "../lib/auth.server":auth,"./api.mobile.unified-login":unified,"../lib/billing-portal.server":{},
- "../lib/login-location.server":{},"../lib/client-auth.server":{}
+ "../lib/login-location.server":{},"../lib/client-auth.server":{},
+ "../lib/login-landing":load("app/lib/login-landing.ts"),"../lib/cascade.server":cascade
 });
 const imports={"../lib/auth.server":auth,"../lib/staff-revocation.server":cut,
  "../lib/module-access.server":{moduleAccess:async()=>access},
