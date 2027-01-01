@@ -78,9 +78,9 @@ export async function hostedEnv<E extends HostingEnv>(env:E,request:Request,prep
  if(!row)return refused(404);
  const status=ispStatus(row.state,row.term,row.expires_at_ms,Date.now());
  if(status!=="free"&&status!=="active")return refused(403);
- const own=tenantEnv(env,row.tenant_id,"https://"+host,spaces.get(spaces.idFromName(row.tenant_id)));
- if(prepare)await prepare((own as {DB:D1Database}).DB,row.tenant_id);
+ const scoped=tenantEnv(env,row.tenant_id,"https://"+host,spaces.get(spaces.idFromName(row.tenant_id)));
+ if(prepare)await prepare((scoped as {DB:D1Database}).DB,row.tenant_id);
  // The platform's accounts and saved channels are this ISP's default for codes only.
  const platform=Object.fromEntries(codeAccounts.flatMap(name=>name in env?[[name,(env as Bindings)[name]]]:[]));
- return Object.assign(own,{OTP_DEFAULT:{...platform,...await savedChannels(env as unknown as OtpEnv)}});
+ return Object.assign(scoped,{OTP_DEFAULT:{...platform,...await savedChannels(env as unknown as OtpEnv)}});
 }
