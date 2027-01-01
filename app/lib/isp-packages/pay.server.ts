@@ -7,6 +7,7 @@ import {gateways as listed} from "./gateways/index.server";
 import type {Gateway,Order} from "./gateways/types";
 import {catalog,payLicense,type Call} from "./registry.server";
 import {slabFor,termTotal} from "./price";
+import {normalizeLicenseDomain} from "../commercial-license-config.server";
 import type {SoftwareAccount} from "./account";
 
 export type PayEnv={DB:D1Database;SAAS_COMMERCE_DB?:D1Database;SAAS_CATALOG_TENANT_ID?:string;ERP_INSTALL_ORIGIN?:string;JOSLINK_BASE_DOMAIN?:string};
@@ -126,6 +127,9 @@ export async function lockedIsp(env:PayEnv,request:Request,tenant:string,now=Dat
   return to?move(to):html(page(language,owed,offered,language==="bn"?"পেমেন্ট শুরু করা যায়নি। একটু পরে আবার চেষ্টা করুন।":"The payment could not start. Please try again shortly."),502);
  }
  if(url.pathname.startsWith("/api/")||!["GET","HEAD"].includes(request.method))return Response.json({ok:false,error:"payment_due"},{status:402,headers});
+  // The ISP's own address sends its staff to the billing portal, where they sign in and pay.
+ const base=normalizeLicenseDomain(env.JOSLINK_BASE_DOMAIN);
+ if(base&&await portalOn(register,tenant))return move("https://crm."+base+"/?isp="+encodeURIComponent(tenant));
  const failed=url.searchParams.get("pay")==="failed";
  return html(page(language,owed,offered,failed?(language==="bn"?"পেমেন্ট সম্পন্ন হয়নি। টাকা কেটে থাকলে আবার দেবেন না, কয়েক মিনিট পরে পেজটি খুলুন।":"The payment did not finish. If money left your account do not pay again; reload in a few minutes."):null),402);
 }

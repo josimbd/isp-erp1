@@ -49,7 +49,7 @@ ${notice?`<p class="alert" role="alert">${escape(notice)}</p>`:""}
 <button type="submit">${t("Sign in","লগইন")}</button></form></section></main>
 ${locate?`<script nonce="${locate}">navigator.geolocation&&navigator.geolocation.getCurrentPosition(function(p){for(var k of ["latitude","longitude","accuracy"])document.querySelector("[name="+k+"]").value=p.coords[k];},function(){},{enableHighAccuracy:true,timeout:15000})</script>`:""}`);
 }
-function dashboard(bn:boolean,t:Words,account:SoftwareAccount,erp:string,notice:string|null){
+export function dashboard(bn:boolean,t:Words,account:SoftwareAccount,erp:string,notice:string|null){
  const taka=(amount:number)=>"৳"+(amount/100).toFixed(2),date=(ms:number)=>new Intl.DateTimeFormat(bn?"bn-BD":"en-GB",{dateStyle:"medium",timeZone:"Asia/Dhaka"}).format(ms);
  const pay=!account.terms.length?"":account.gateways.length?`<section class="card"><h2>${t("Pay","বিল পরিশোধ")}</h2><form method="post" action="/pay">
 <label>${t("Pay for","কত মাসের")}<select name="months">${account.terms.map(x=>`<option value="${x.months}">${x.months} ${t("month(s)","মাস")} — ${taka(x.amount)}</option>`).join("")}</select></label>
@@ -57,6 +57,7 @@ ${account.gateways.map(g=>`<button type="submit" name="gateway" value="${g.key}"
   :`<section class="card"><p>${t("Online payment is not available just now.","এখন অনলাইনে পরিশোধ করা যাচ্ছে না।")}</p></section>`;
  const card=(label:string,value:string)=>`<div class="card"><small>${label}</small><strong>${value}</strong></div>`;
  return page(bn,account.name,`<header><span>${escape(account.name)}</span><form method="post" action="/logout"><button type="submit">${t("Log out","লগআউট")}</button></form></header><main>
+${account.due>0?`<p class="alert" role="alert">${t("The software is switched off. Pay below and it switches on by itself.","সফটওয়্যার বন্ধ আছে। নিচে পরিশোধ করলে নিজে চালু হবে।")}</p>`:""}
 ${notice?`<p class="alert" role="alert">${escape(notice)}</p>`:""}
 <div class="stats">${card(t("Total due","মোট বকেয়া"),taka(account.due))}${card(t("Monthly charge","মাসিক চার্জ"),account.monthly===null?"—":taka(account.monthly))}${card(t("Valid until","মেয়াদ"),account.term==="lifetime"?t("Lifetime","আজীবন"):account.expiresAt?date(account.expiresAt):"—")}${card(t("Package","প্যাকেজ"),escape(account.packageName??"—"))}</div>
 ${pay}

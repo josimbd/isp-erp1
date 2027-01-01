@@ -34,11 +34,16 @@ const env={DB:{},SAAS_COMMERCE_DB:db,SAAS_CATALOG_TENANT_ID:"joslink",ERP_INSTAL
 const visit=(url,init,e=env)=>hostedEnv(e,new Request(url,init),undefined,undefined,(tenant,request)=>lockedIsp(e,request,tenant,now,[fake]));
 const post=(months,gateway="fakepay",origin="https://alpha.base.invalid")=>visit("https://alpha.base.invalid/license-pay",{method:"POST",headers:{Origin:origin,"Content-Type":"application/x-www-form-urlencoded"},body:new URLSearchParams({months:String(months),gateway})});
 
+sqlite.exec("INSERT INTO saas_portal_access VALUES('alpha',0)");
 const notice=await visit("https://alpha.base.invalid/clients"),text=await notice.text();
 assert.equal(notice.status,402);assert.match(text,/বিল পরিশোধ/);assert.match(text,/৳500\.00/);assert.match(text,/FakePay/);assert.match(text,/Alpha &#60;Net&#62;/);
 assert.equal((await visit("https://alpha.base.invalid/api/customers")).status,402);
 assert.equal((await visit("https://fresh.base.invalid/")).status,403,"never switched on: nothing to pay");
 assert.match(await (await visit("https://alpha.base.invalid/",{},{...env,FAKEPAY:""})).text(),/যোগাযোগ/,"no gateway set: no pay button");
+sqlite.exec("DELETE FROM saas_portal_access");
+const moved=await visit("https://alpha.base.invalid/clients");
+assert.equal(moved.status,303);assert.equal(moved.headers.get("Location"),"https://crm.base.invalid/?isp=alpha","a switched-off ISP goes to the billing portal");
+sqlite.exec("INSERT INTO saas_portal_access VALUES('alpha',0)");
 assert.equal((await post(1,"fakepay","https://evil.invalid")).status,403);
 assert.equal((await post(7)).status,502,"a term that is not offered");
 assert.equal((await post(1,"nagad")).status,502,"a gateway that is not offered");
@@ -85,6 +90,7 @@ assert.equal((await visit("https://alpha.base.invalid/")).status,403);
 assert.deepEqual((await account.summary(now)).terms,[],"lifetime owes nothing");
 
 // The portal: same login as the ERP, own bill only, and System Hub can close it.
+sqlite.exec("DELETE FROM saas_portal_access");
 sqlite.exec("UPDATE saas_licenses SET term='monthly',expires_at_ms="+(now-day)+" WHERE tenant_id='alpha'");
 const crm="https://crm.base.invalid",space={idFromName:n=>n,get:()=>({run:async()=>[]})},portalEnv={...env,ISP_DATABASE:space};
 let seenLogin=null;
