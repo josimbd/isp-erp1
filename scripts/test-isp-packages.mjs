@@ -141,8 +141,15 @@ assert.equal((await call("isp.node",{tenantId:"said-home",revision:1,nodeId:"sec
 assert.equal((await call("isp.node",{tenantId:"said-home",revision:2,nodeId:null},vault)).status,200);assert.equal(placed("said-home"),null);
 assert.equal((await call("isp.license",{tenantId:"said-home",revision:3,on:true},vault)).status,200);
 assert.equal((await call("isp.node",{tenantId:"said-home",revision:4,nodeId:"second"},vault)).error,"database_already_placed");
+// The Hub may name the ISP's first admin.
+const person={owner:"Synthetic Owner",mobile:["0170","0000","002"].join(""),email:"hub-owner@example.invalid"};
+assert.equal((await add("with-admin",{contact:{...person,mobile:"123"}})).error,"invalid_mobile");
+assert.equal((await add("with-admin",{contact:person})).status,200);
+assert.equal(one("SELECT owner_name n FROM saas_isp_contacts WHERE tenant_id='with-admin'").n,"Synthetic Owner");
+assert.equal((await add("same-admin",{contact:person})).error,"contact_taken");
+assert.equal(placed("with-admin"),"second");
 state=(await call("state",{},vault)).data;
-assert.deepEqual(state.nodes.map(n=>[n.nodeId,n.isps,n.isDefault]),[["second",2,true]]);
+assert.deepEqual(state.nodes.map(n=>[n.nodeId,n.isps,n.isDefault]),[["second",3,true]]);
 
 const hub=load("app/lib/isp-packages/hub.server.ts",{"../commercial-license-config.server":config,"../system-hub-access.server":hubAccess,"../auth.server":{isSameOrigin:r=>r.headers.get("Origin")===new URL(r.url).origin},"./link.server":link,"./registry.server":registry});
 const hubLog=[];

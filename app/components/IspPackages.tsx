@@ -22,6 +22,9 @@ const errors:Record<string,[string,string]>={
  not_in_free_period:["This ISP is not in a free period.","এই ISP ফ্রি মেয়াদে নেই।"],
  lifetime_licence:["A lifetime licence needs no renewal.","লাইফটাইম লাইসেন্স নবায়ন লাগে না।"],
  pin:["The PIN was not accepted.","পিন গ্রহণ হয়নি।"],
+ invalid_mobile:["Enter an 11-digit mobile number.","১১ সংখ্যার মোবাইল নম্বর দিন।"],
+ invalid_email:["Enter a valid email.","সঠিক ইমেইল দিন।"],
+ contact_taken:["This mobile or email belongs to another ISP.","এই মোবাইল বা ইমেইল অন্য ISP-র।"],
  no_node:["That account is not available.","অ্যাকাউন্টটি এখন চালু নেই।"],
  origin_taken:["This address is already on another account.","এই ঠিকানা আরেকটি অ্যাকাউন্টে দেওয়া আছে।"],
  invalid_origin:["Enter only the Worker's https:// address.","শুধু Worker-এর https:// ঠিকানা দিন।"],
@@ -254,12 +257,15 @@ export function IspPackages({bn}:{bn:boolean}){
      <button type="submit" className="isp-button">{t("Show","দেখান")}</button>
     </form>
     <details className="isp-card"><summary><strong>{t("+ Add ISP","+ নতুন ISP")}</strong></summary>
-     <SaveForm t={t} busy={busy} label={t("Add ISP","ISP যোগ করুন")} onSave={(v,pin)=>save("isp.create",{name:v.get("name"),tenantId:v.get("tenantId"),domain:String(v.get("domain")).trim()||null,serviceId:v.get("serviceId"),nodeId:v.get("nodeId")??""},pin)}>
-      <p>{t("This only registers the ISP. Its ERP is not created automatically yet.","এতে শুধু ISP নথিভুক্ত হবে। তার ERP এখনো নিজে থেকে তৈরি হয় না।")}</p>
+     <SaveForm t={t} busy={busy} label={t("Add ISP","ISP যোগ করুন")} onSave={(v,pin)=>save("isp.create",{name:v.get("name"),tenantId:v.get("tenantId"),domain:String(v.get("domain")).trim()||null,serviceId:v.get("serviceId"),nodeId:v.get("nodeId")??"",contact:{owner:v.get("owner"),mobile:String(v.get("mobile")).trim(),email:String(v.get("email")).trim()}},pin)}>
+      <p>{t("Licence ON starts the ISP's ERP at its domain. The first Super Admin is made for the person below, who sets a password through password recovery.","লাইসেন্স ON করলে ডোমেইনে ISP-র ERP চালু হবে। নিচের ব্যক্তির নামে প্রথম Super Admin হবে, তিনি পাসওয়ার্ড রিকভারি দিয়ে পাসওয়ার্ড দেবেন।")}</p>
       <div className="isp-grid">
        <label>{t("ISP name","ISP-এর নাম")}<input name="name" maxLength={120} required/></label>
        <label>{t("ISP ID (a-z, 0-9, -)","ISP আইডি (a-z, 0-9, -)")}<input name="tenantId" pattern="[a-z0-9](?:[a-z0-9\-]{0,61}[a-z0-9])?" maxLength={63} required/></label>
-       <label>{t("Domain (optional)","ডোমেইন (ঐচ্ছিক)")}<input name="domain" maxLength={253}/></label>
+       <label>{t("Domain (name.joslinkbd.com)","ডোমেইন (name.joslinkbd.com)")}<input name="domain" maxLength={253}/></label>
+       <label>{t("Admin's name","Admin-এর নাম")}<input name="owner" maxLength={120} required/></label>
+       <label>{t("Admin's mobile","Admin-এর মোবাইল")}<input name="mobile" inputMode="numeric" pattern="01[3-9][0-9]{8}" maxLength={11} required/></label>
+       <label>{t("Admin's email","Admin-এর ইমেইল")}<input name="email" type="email" maxLength={254} required/></label>
        <label>{t("Package","প্যাকেজ")}<select name="serviceId" required>{catalog.packages.filter(p=>p.enabled).map(p=><option key={p.serviceId} value={p.serviceId}>{bn?p.nameBn:p.nameEn}</option>)}</select></label>
        <NodeSelect nodes={catalog.nodes} t={t} value={catalog.nodes.find(n=>n.isDefault)?.nodeId??""}/>
       </div>

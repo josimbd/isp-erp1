@@ -160,6 +160,12 @@ export async function createIsp(call:Call,data:Data,extra:(done:string,id:string
  const id=slug(data.tenantId),name=text(data.name),pack=await service(call,slug(data.serviceId));
  const domain=data.domain?normalizeLicenseDomain(data.domain)??refuse(400,"invalid_domain"):null;
  if(id===call.issuer)return refuse(409,"id_taken");
+ // Whose Super Admin the ISP's ERP is given. Registration stores its own.
+ const person=data.contact as Data|null|undefined;
+ const contact=person?{owner:text(person.owner),mobile:text(person.mobile,11),email:text(person.email,254).toLowerCase()}:null;
+ if(contact&&!/^01[3-9]\d{8}$/.test(contact.mobile))return refuse(400,"invalid_mobile");
+ if(contact&&!/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/.test(contact.email))return refuse(400,"invalid_email");
+ if(contact&&await call.db.prepare("SELECT 1 FROM saas_isp_contacts WHERE mobile=? OR email=?").bind(contact.mobile,contact.email).first())return refuse(409,"contact_taken");
  // Not said: the account chosen for new ISPs. An empty value: the JOSLink account itself.
  const node=data.nodeId===undefined
   ?(await call.db.prepare("SELECT node_id FROM saas_nodes WHERE is_default=1 AND enabled=1").first<{node_id:string}>())?.node_id??null
@@ -176,6 +182,7 @@ export async function createIsp(call:Call,data:Data,extra:(done:string,id:string
    call.db.prepare("INSERT OR IGNORE INTO saas_limits(tenant_id,resource_key,max_count) SELECT ?,'clients',NULL WHERE "+done).bind(id,rid),
    grants(call,rid,done,"t.tenant_id=?",pack.feature_keys_json,id),
    ...node?[call.db.prepare("INSERT INTO saas_tenant_nodes(tenant_id,node_id) SELECT ?,? WHERE "+done).bind(id,node,rid)]:[],
+   ...contact?[call.db.prepare("INSERT INTO saas_isp_contacts(tenant_id,owner_name,mobile,email,created_at_ms) SELECT ?,?,?,?,? WHERE "+done).bind(id,contact.owner,contact.mobile,contact.email,call.now,rid)]:[],
    ...extra(done,rid)
   ]);
 }
