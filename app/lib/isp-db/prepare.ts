@@ -7,7 +7,7 @@ import {provision} from "./provision";
  * own through password recovery, which sends the code to the registered contact. */
 export async function firstAdmin(central:D1Database,own:D1Database,tenant:string){
  if(await own.prepare("SELECT 1 FROM staff LIMIT 1").first())return;
- const contact=await central.prepare("SELECT c.owner_name,c.mobile,c.email,t.name FROM saas_isp_contacts c JOIN saas_tenants t ON t.tenant_id=c.tenant_id WHERE c.tenant_id=?")
+ const contact=await central.prepare("SELECT c.owner_name,c.mobile,c.email,t.display_name name FROM saas_isp_contacts c JOIN saas_tenants t ON t.tenant_id=c.tenant_id WHERE c.tenant_id=?")
   .bind(tenant).first<{owner_name:string;mobile:string;email:string;name:string}>();
  if(!contact)return;
  const unknown=Array.from(crypto.getRandomValues(new Uint8Array(32)),b=>b.toString(16).padStart(2,"0")).join("");

@@ -45,7 +45,7 @@ export default {async fetch(request,env){
   ...parts.filter(p=>p.type==="table").map(p=>template.prepare(p.sql)),
   ...Object.entries(data).flatMap(([table,rows])=>rows.map(row=>template.prepare("INSERT OR REPLACE INTO "+table+"("+Object.keys(row).join()+") VALUES("+Object.keys(row).map(()=>"?").join()+")").bind(...Object.values(row)))),
   ...parts.filter(p=>p.type!=="table").map(p=>template.prepare(p.sql))]);
- await central.batch([central.prepare("CREATE TABLE saas_tenants(tenant_id TEXT,name TEXT)"),central.prepare("CREATE TABLE saas_isp_contacts(tenant_id TEXT,owner_name TEXT,mobile TEXT,email TEXT)"),
+ await central.batch([central.prepare("CREATE TABLE saas_tenants(tenant_id TEXT,display_name TEXT)"),central.prepare("CREATE TABLE saas_isp_contacts(tenant_id TEXT,owner_name TEXT,mobile TEXT,email TEXT)"),
   central.prepare("INSERT INTO saas_tenants VALUES('alpha','Alpha Net')"),central.prepare("INSERT INTO saas_isp_contacts VALUES('alpha','Synthetic Owner',?,'owner@example.invalid')").bind(["0170","0000","001"].join(""))]);
  const out={};
  await prepareIsp(template,central,own,"alpha");
