@@ -450,5 +450,5 @@
     "workers/app.ts runAutoSuspend 2",
     "workers/app.ts sendSms 5"
   ],
-  "tests": "aa99e61a908b6a460f5d1c641ea747eddecaffe15c6fb8b4da4546feed63f941"
+  "tests": "214115d86d8a97da74f9385b0b6b6bbc83a2bab97481565e94a6f34575fcace3"
 }

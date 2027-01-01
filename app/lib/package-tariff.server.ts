@@ -55,6 +55,22 @@ export async function savePackageAdministration(db:D1Database,actor:StaffSession
    writes=[db.prepare("INSERT INTO package_tariff_rates(package_id,scope,monthly_minor,buy_minor,sell_minor) VALUES(?,?,?,?,?) ON CONFLICT(package_id,scope) DO UPDATE SET monthly_minor=excluded.monthly_minor,buy_minor=excluded.buy_minor,sell_minor=excluded.sell_minor,use_global=0").bind(id,scope,monthly,buy,sell)];
    if(scope==="global")writes.push(db.prepare("UPDATE packages SET price=? WHERE id=?").bind(monthly/100,id));
    details={...details,monthly,buy,sell};
+  }else if(intent==="tariff-delete"){
+   if(scope==="global")throw Error("The global default rate cannot be deleted. Change it instead.");
+   const seen=String(f.get("seen_rate")??"");
+   const match=/^(\d+)\/(\d+)\/(\d+)\/([01])$/.exec(seen);
+   if(!match)throw Error("Refresh the page and try again.");
+   const [monthly,buy,sell,useGlobal]=match.slice(1).map(Number);
+   // Delete only the rate the admin reviewed. The audit row is written in the same batch, only when the row went.
+   const [removed]=await db.batch([
+    db.prepare("DELETE FROM package_tariff_rates WHERE package_id=? AND scope=? AND monthly_minor=? AND buy_minor=? AND sell_minor=? AND use_global=?").bind(id,scope,monthly,buy,sell,useGlobal),
+    db.prepare("INSERT INTO erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,before_json) SELECT ?,?,'packages','configuration',?,? WHERE changes()=1").bind(actor.staffId,intent,String(id),JSON.stringify({id,scope,monthly,buy,sell,use_global:useGlobal}))
+   ]);
+   if(Number(removed.meta.changes)!==1){
+    const still=await db.prepare("SELECT 1 FROM package_tariff_rates WHERE package_id=? AND scope=?").bind(id,scope).first();
+    throw Error(still?"This rate was changed just now. Refresh and review it before deleting.":"This rate is already deleted.");
+   }
+   return;
   }else if(intent==="tariff-reset"&&scope!=="global"&&await db.prepare("SELECT 1 FROM package_tariff_rates WHERE package_id=? AND scope='global'").bind(id).first())writes=[db.prepare("INSERT INTO package_tariff_rates(package_id,scope,monthly_minor,buy_minor,sell_minor,use_global) SELECT package_id,?,monthly_minor,buy_minor,sell_minor,1 FROM package_tariff_rates WHERE package_id=? AND scope='global' ON CONFLICT(package_id,scope) DO UPDATE SET use_global=1").bind(scope,id)];
   else if(intent==="tariff-default-all"&&scope==="global"&&f.get("confirm_default_all")==="on"){
    const count=Number(f.get("preview_count")),saved=String(f.get("saved_rates")??"");

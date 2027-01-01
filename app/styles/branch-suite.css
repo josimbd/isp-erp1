@@ -77,3 +77,10 @@
 .branch-suite .pop-tariff-table :is(th,td){border-bottom:1px solid var(--bs-line)}
 .branch-suite .bs-plan-form fieldset{display:grid;gap:12px;border:0;padding:0;margin:0}.bs-plan-form legend{margin-bottom:10px;font-weight:700}.bs-plan-form :is(label,div){display:grid;gap:8px}
 @media(max-width:560px){.bs-mast .bs-actions,.bs-mast .bs-3d{width:100%}.bs-panel{padding:12px}}
+.bs-chip{display:inline-block;padding:3px 9px;border:1px solid var(--bs-line);border-radius:999px;background:var(--bs-soft);color:var(--bs-muted);font-size:.78rem;font-weight:650;white-space:nowrap}
+.bs-chip[data-own=yes]{border-color:var(--bs-good);color:var(--bs-good)}
+.branch-suite .package-admin button[data-tone=bad]{color:var(--bs-bad)}
+.branch-suite .package-admin .bs-table tbody tr:hover{background:var(--bs-soft)}
+.bs-advanced{border:1px solid var(--bs-line);border-radius:12px;padding:12px}.bs-advanced summary{cursor:pointer;font-weight:650}
+.branch-suite .bs-advanced form{display:flex;flex-wrap:wrap;gap:10px;align-items:end;margin-top:10px}
+@media(max-width:560px){.pop-tariff-table table{min-width:0}.pop-tariff-table thead{display:none}.pop-tariff-table tr{display:grid;grid-template-columns:1fr 1fr;gap:2px 10px;padding:10px 0;border-bottom:1px solid var(--bs-line)}.branch-suite .pop-tariff-table td{padding:3px 0;border:0;text-align:left!important}.pop-tariff-table td:is(:first-child,:last-child){grid-column:1/-1}.pop-tariff-table td[data-label]::before{content:attr(data-label)": ";color:var(--bs-muted);font-size:.8rem}}
