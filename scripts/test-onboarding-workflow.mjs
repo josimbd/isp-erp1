@@ -172,7 +172,7 @@ assert.equal(await presetOptions(presetEnv,{role:"staff",staffId:8,permissions:[
 function presetForm(revision,extended=true){
  const f=new FormData();
  for(const [key,value] of Object.entries({revision,sequence:1,prefix:"",pattern:"prefix",loginPrefix:"",rule:"random",email:"",status:"pending",package:"",zone:"",on_status:"1",district:"Fixture district",upazila:"Fixture thana",clientType:"Fixture type",connectionType:"Fixture connection",activationDate:"2028-02-29",billingMonth:"2028-03"}))f.set(key,String(value));
- if(extended){f.set("extended_presets","1");for(const key of presetLib.extendedPresets)f.set("on_"+key,"1");}
+ if(extended){f.set("extended_presets","1");for(const key of presetLib.extendedPresets)f.set("on_"+key,"1");f.set("on_connectedBy","1");}
  return f;
 }
 const invalid=presetForm(1);invalid.set("activationDate","2026-02-29");assert.match((await savePresets(presetEnv,admin,invalid)).error,/valid/);
@@ -181,6 +181,19 @@ assert.equal((await savePresets(presetEnv,admin,presetForm(1))).error,"");
 assert.equal(sql.prepare("SELECT secret_ciphertext FROM client_form_presets WHERE tenant_id='owner_standalone'").get().secret_ciphertext,"fixture-retained-cipher");
 const saved=await entryPresets(presetEnv);
 assert.equal(saved.revision,2);assert.equal(saved.clientType,"Fixture type");assert.equal(saved.activationDate,"2028-02-29");
+assert.equal(saved.enabled.connectedBy,true);assert.equal(saved.enabled.assignedTo,false);
+assert.equal(presetLib.presetLifecycle(saved),"pending");
+assert.equal(presetLib.presetLifecycle({...saved,status:"active"}),"active");
+assert.equal(presetLib.presetLifecycle({...saved,status:"free"}),"free");
+for(const unsafe of ["left","blocked","due",""])assert.equal(presetLib.presetLifecycle({...saved,status:unsafe}),null,"A new client never starts as "+unsafe);
+assert.equal(presetLib.presetLifecycle({...saved,clean:true,status:"active"}),null);
+assert.equal(presetLib.presetLifecycle({...saved,enabled:{...saved.enabled,status:false},status:"active"}),null);
+const plans=[{id:1,name:"ISP 100 Mbps",speed_mbps:100,price:1500},{id:2,name:"Basic 5Mbps",speed_mbps:5,price:400},{id:3,name:"ISP 10 Mbps",speed_mbps:10,price:500},{id:4,name:"Test",speed_mbps:null,price:0},{id:5,name:"Home 10",speed_mbps:10,price:450}];
+assert.deepEqual(presetLib.packageSpeedOrder(plans).map(p=>p.id),[2,5,3,1,4],"Packages sort by speed, then price; unknown speed last");
+assert.deepEqual(plans.filter(p=>presetLib.packageMatches(p,"10 mbps")).map(p=>p.id),[3,5]);
+assert.deepEqual(plans.filter(p=>presetLib.packageMatches(p,"isp 100")).map(p=>p.id),[1]);
+assert.deepEqual(plans.filter(p=>presetLib.packageMatches(p,"1500")).map(p=>p.id),[1]);
+assert.equal(plans.filter(p=>presetLib.packageMatches(p,"")).length,plans.length);
 assert.deepEqual(presetLib.presetSuggestion(saved,"district","",options.choices.district),{initial:"Fixture district",suggestion:null});
 assert.deepEqual(presetLib.presetSuggestion({...saved,clean:true},"district","",options.choices.district),{initial:"",suggestion:{value:"Fixture district",label:"Fixture district"}});
 assert.equal(presetLib.presetSuggestion(saved,"district","",[]).initial,"");
@@ -191,6 +204,7 @@ assert.equal(presetLib.presetSuggestion({...saved,activationDate:"today"},"activ
 assert.match((await savePresets(presetEnv,admin,presetForm(1))).error,/changed/);
 assert.equal((await savePresets(presetEnv,admin,presetForm(2,false))).error,"");
 assert.equal((await entryPresets(presetEnv)).activationDate,"2028-02-29");
+assert.equal((await entryPresets(presetEnv)).enabled.connectedBy,true,"A form without the new rows keeps the staff preset");
 revokePreset=true;assert.match((await savePresets(presetEnv,admin,presetForm(3))).error,/changed/);revokePreset=false;
 assert.equal((await readPresets(presetEnv)).revision,3);
 assert.equal(await presetOptions(presetEnv,admin),null);await assert.rejects(()=>savePresets(presetEnv,admin,presetForm(3)),e=>e.status===403);
