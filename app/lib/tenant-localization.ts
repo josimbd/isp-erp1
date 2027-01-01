@@ -88,3 +88,17 @@ export function suggestTenantLocalization(country:string):TenantLocalization|nul
  const currency_symbol=new Intl.NumberFormat(preset.locale,{style:"currency",currency:preset.currency,currencyDisplay:"narrowSymbol"}).formatToParts(0).find(p=>p.type==="currency")?.value??preset.currency;
  return validateTenantLocalization({country_code:code,phone_dial_code:preset.dial,address_region_label:preset.region,kyc_id_label:preset.kyc,default_locale:preset.locale,number_grouping:preset.grouping,timezone:preset.timezone,date_format:preset.date,time_format:"24h",week_start_day:preset.week,currency_code:preset.currency,currency_symbol,currency_position:"before",currency_decimals:2,fiscal_year_start_month:1});
 }
+
+/** Runtime CLDR hints for any ISO region, including those without a preset.
+ * Only suggestions for the form; the installer still validates every value. */
+export function regionHints(country:string):{locale:string|null;timezones:string[];week_start_day:TenantLocalization["week_start_day"]|null}{
+ const code=country.trim().toUpperCase();
+ if(!/^[A-Z]{2}$/.test(code))return {locale:null,timezones:[],week_start_day:null};
+ try{
+  const region=new Intl.Locale("und",{region:code}).maximize() as Intl.Locale&{getTimeZones?:()=>string[];timeZones?:string[];getWeekInfo?:()=>{firstDay:number};weekInfo?:{firstDay:number}};
+  const timezones=region.getTimeZones?.()??region.timeZones??[];
+  const firstDay=(region.getWeekInfo?.()??region.weekInfo)?.firstDay;
+  const week=firstDay===6?"saturday":firstDay===7?"sunday":firstDay===1?"monday":null;
+  return {locale:region.language+"-"+code,timezones,week_start_day:week};
+ }catch{return {locale:null,timezones:[],week_start_day:null};}
+}
