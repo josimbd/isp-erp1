@@ -193,7 +193,22 @@ async function completion(e:V2Env,p:Tx,d:Record<string,unknown>,from:string){
 async function guardErpTestOrder(e:V2Env,p:Tx){
  if(p.environment==="sandbox"&&p.tenant_id!==STAGE_TENANT&&p.sandbox_invoice?.startsWith("ERP-"))await requireTest(e as TestEnv,p.tenant_id);
 }
-export async function query(e:V2Env,p:Tx,allowCancel=false){
+// An order is held only while bKash may still complete it. Execute is the only
+// call that collects money and it runs once, after the initiated->executing
+// fence, so an initiated order that bKash reports as not Completed can be
+// released safely. A later success callback then finds no initiated row and
+// never executes. Abandoned checkouts are released after this window.
+export const V2_STALE_INITIATED_MS=60*60000;
+// Recovery checks this many orders per profile on each five-minute run.
+export const V2_RECOVERY_BATCH=10;
+async function release(e:V2Env,p:Tx){
+ const now=clock();
+ await e.DB.batch([
+  e.DB.prepare("UPDATE bkash_v2_transactions SET status='retryable',checkout_url=NULL,updated_at_ms=? WHERE merchant_invoice_number=? AND status='initiated' AND trx_id IS NULL").bind(now,p.merchant_invoice_number),
+  e.DB.prepare("UPDATE payment_checkout_attempts SET status='cancelled',updated_at=datetime('now') WHERE internal_order_id=? AND gateway='bkash' AND status IN('draft','initiated','pending') AND provider_transaction_id IS NULL AND EXISTS(SELECT 1 FROM bkash_v2_transactions t WHERE t.merchant_invoice_number=? AND t.status='retryable')").bind(p.merchant_invoice_number,p.merchant_invoice_number)
+ ]);
+}
+export async function query(e:V2Env,p:Tx,allowCancel=false,releaseUnpaid=false){
  await guardErpTestOrder(e,p);
  if(p.status==="verified"){await settle(e,p);return;}
  if(!p.payment_id||!["initiated","executing","query_pending","cancel_review","settled"].includes(p.status))throw new V2Error("PAYMENT_ID_NOT_AVAILABLE",409);
@@ -203,6 +218,9 @@ export async function query(e:V2Env,p:Tx,allowCancel=false){
    if(verifiedResult(p,d)!==p.trx_id)throw new V2Error("TRX_MISMATCH",409);
    if(d.maxRefundableAmount!==undefined)await run(e,"UPDATE bkash_v2_transactions SET max_refund_minor=COALESCE(max_refund_minor,?) WHERE merchant_invoice_number=?",Math.min(p.amount_minor,minor(d.maxRefundableAmount)),p.merchant_invoice_number);
   }else await completion(e,p,d,p.status);
+ }else if(releaseUnpaid&&p.status==="initiated"&&typeof d.transactionStatus==="string"&&d.paymentId===p.payment_id){
+  // Provider answered for this exact payment and it is not Completed.
+  await release(e,p);
  }else if(allowCancel&&p.status==="cancel_review"&&d.transactionStatus==="Initiated"&&d.paymentId===p.payment_id&&(d.merchantInvoiceNumber??d.merchantInvoice)===p.merchant_invoice_number&&minor(d.amount)===p.amount_minor&&d.currency==="BDT"){
   // No retry/second checkout unless the provider confirms terminal cancellation.
   // Initiated alone is not terminal: keep it fenced for staff review.
@@ -226,6 +244,11 @@ export async function callback(e:V2Env,r:Request,t:string,nonce:string){
    // Execute timeout, HTTP ambiguity, and provider errors all require Query.
    try{await query(e,fresh);}catch{/* scheduled recovery; never repeat Execute */}
   }
+ }else if(status!=="success"&&c.mode==="live"&&p.status==="initiated"){
+  // Live cancel/failure never sent Execute, so the order stays initiated.
+  // Query now settles a Completed payment; otherwise scheduled recovery
+  // queries again after the hold window and only then releases the invoice.
+  try{await query(e,p);}catch{/* scheduled recovery */}
  }else if(status!=="success"&&await state(e,p,c.mode==="sandbox"?"cancel_review":"query_pending","initiated")){
   // Live cancellation/failure is not a success proof. Keep the order fenced;
   // automatic reconciliation uses Query, never a second Execute or manual approval.
@@ -538,7 +561,7 @@ export async function recoverBkashV2(e:V2Env){
  if(e.BKASH_V2_ENABLED!=="true")return;
  const t=tenant(e);
  // Active mode only selects new orders. Recovery keeps each original profile.
- const profiles=await all<{environment:Mode}>(e,"SELECT DISTINCT environment FROM bkash_v2_transactions WHERE tenant_id=? AND (status IN ('executing','query_pending','verified') OR EXISTS(SELECT 1 FROM bkash_v2_refunds r WHERE r.merchant_invoice_number=bkash_v2_transactions.merchant_invoice_number AND r.status IN ('sending','unknown')))",t);
+ const profiles=await all<{environment:Mode}>(e,"SELECT DISTINCT environment FROM bkash_v2_transactions WHERE tenant_id=? AND (status IN ('executing','query_pending','verified') OR (status='initiated' AND payment_id IS NOT NULL AND updated_at_ms<?) OR EXISTS(SELECT 1 FROM bkash_v2_refunds r WHERE r.merchant_invoice_number=bkash_v2_transactions.merchant_invoice_number AND r.status IN ('sending','unknown')))",t,clock()-V2_STALE_INITIATED_MS);
  for(const row of profiles){
   try{await recoverProfile(await profileEnv(e as VaultEnv,t,row.environment),t);}
   catch{console.warn("Payment recovery unavailable for "+row.environment);}
@@ -547,12 +570,18 @@ export async function recoverBkashV2(e:V2Env){
 async function recoverProfile(e:V2Env,t:string){
  const c=cfg(e);
  // Bound each cron invocation. Never re-execute or re-refund; only query/status.
- const rows=await all<Tx>(e,"SELECT * FROM bkash_v2_transactions WHERE tenant_id=? AND environment=? AND status IN ('executing','query_pending','verified') AND updated_at_ms<? ORDER BY updated_at_ms LIMIT 1",t,c.mode,clock()-120000);
+ const rows=await all<Tx>(e,"SELECT * FROM bkash_v2_transactions WHERE tenant_id=? AND environment=? AND status IN ('executing','query_pending','verified') AND updated_at_ms<? ORDER BY updated_at_ms LIMIT ?",t,c.mode,clock()-120000,V2_RECOVERY_BATCH);
  for(const p of rows){
   try{await query(e,p);}catch{/* uncertain results stay fenced */}
   // Rotate an unresolved order after every check (including an Initiated response)
   // so it cannot starve other pending payments during automatic reconciliation.
   await run(e,"UPDATE bkash_v2_transactions SET updated_at_ms=? WHERE merchant_invoice_number=? AND status=?",clock(),p.merchant_invoice_number,p.status);
+ }
+ // Abandoned checkouts: Query settles a Completed payment or releases the invoice.
+ const stale=await all<Tx>(e,"SELECT * FROM bkash_v2_transactions WHERE tenant_id=? AND environment=? AND status='initiated' AND payment_id IS NOT NULL AND updated_at_ms<? ORDER BY updated_at_ms LIMIT ?",t,c.mode,clock()-V2_STALE_INITIATED_MS,V2_RECOVERY_BATCH);
+ for(const p of stale){
+  try{await query(e,p,false,true);}catch{/* uncertain results stay held */}
+  await run(e,"UPDATE bkash_v2_transactions SET updated_at_ms=? WHERE merchant_invoice_number=? AND status='initiated'",clock(),p.merchant_invoice_number);
  }
  const pending=await one<Refund>(e,"SELECT r.* FROM bkash_v2_refunds r JOIN bkash_v2_transactions p ON p.merchant_invoice_number=r.merchant_invoice_number WHERE p.tenant_id=? AND p.environment=? AND r.status IN ('sending','unknown') AND r.updated_at_ms<? ORDER BY r.updated_at_ms LIMIT 1",t,c.mode,clock()-120000);
  if(pending)try{await refundStatus(e,await find(e,t,c.mode,pending.merchant_invoice_number),pending);}catch{await run(e,"UPDATE bkash_v2_refunds SET updated_at_ms=? WHERE approval_id=? AND status IN ('sending','unknown')",clock(),pending.approval_id);}
