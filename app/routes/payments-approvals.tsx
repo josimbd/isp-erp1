@@ -16,6 +16,7 @@ export default function PaymentApprovalsPage(){
  const [busy,setBusy]=useState("");
  const [notice,setNotice]=useState("");
  const [error,setError]=useState("");
+ const [reviewLink,setReviewLink]=useState("");
  const [paymentAccess,setPaymentAccess]=useState(true);
  const [transferAccess,setTransferAccess]=useState(true);
  async function load(){
@@ -44,13 +45,16 @@ export default function PaymentApprovalsPage(){
    reason=answer.trim();
    if(!reason||reason.length>500){setError("Enter a rejection reason of 1 to 500 characters.");return;}
   }
-  const key=kind+":"+id;setBusy(key);setError("");setNotice("");
+  const key=kind+":"+id;setBusy(key);setError("");setNotice("");setReviewLink("");
   try{
    const url=kind==="payment"?"/api/payments/approvals":"/api/payment-transfers/approvals";
    const payload=kind==="payment"?{payment_id:id,decision,reason}:{request_id:id,decision};
    const r=await fetch(url,{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});
    const j=await r.json() as any;
-   if(!r.ok||!j.success) throw new Error(j.error||"Decision could not be saved");
+   if(!r.ok||!j.success){
+     if(payment&&Array.isArray(j.accounts))setReviewLink("/billing/collections?period=custom&filter_customer_id="+payment.customer_id+"&payment_id="+payment.id);
+     setError(j.error||"Decision could not be saved");return;
+   }
    if(payment)publishCustomerUpdate(Number(payment.customer_id),"payment");
    setNotice("Decision saved.");await load();
   }catch{setError("The decision could not be confirmed. Refresh the list before trying again.");}
@@ -65,7 +69,7 @@ export default function PaymentApprovalsPage(){
    <button onClick={()=>void load()} disabled={loading||!!busy} style={btn("#334155")}>↻ Refresh</button>
   </header>
   {notice&&<p role="status" style={{background:"#ecfdf5",color:"#047857",padding:11,borderRadius:8}}>{t(notice)}</p>}
-  {error&&<p role="alert" style={{background:"#fef2f2",color:"#b91c1c",padding:11,borderRadius:8}}>{t(error)}</p>}
+  {error&&<p role="alert" style={{background:"#fef2f2",color:"#b91c1c",padding:11,borderRadius:8}}>{t(error)} {reviewLink&&<a href={reviewLink}>{language==="bn"?"আদায়ের হিসাব বাছুন":"Choose account in Daily Collection"}</a>}</p>}
   {paymentAccess&&<section style={panel}>
    <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:12}}><h2 style={{fontSize:17,margin:0}}>{t("Pending customer payments")}</h2><strong>{payments.length}</strong></div>
    {loading?<p style={{color:"#64748b"}}>Loading…</p>:payments.length===0?<p style={{color:"#64748b"}}>{t("No pending customer payments.")}</p>:

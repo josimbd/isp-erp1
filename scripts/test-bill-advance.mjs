@@ -482,3 +482,169 @@ assert.equal((await manualPost(scopedId)).status,200);assert.equal(engineCalls,2
 assert.equal(db.prepare("SELECT COUNT(*) n FROM fixture_settlement_effect").get().n,1);
 db.exec("DELETE FROM staff_branch_scopes WHERE staff_id=1");
 console.log("PASS manual settlement list and action enforce scoped admin and atomic authorization without modifying protected gateway code");
+
+// Reuse the ordinary receive and approval API and an isolated installation.
+db.exec(`
+ ALTER TABLE erp_audit_logs ADD COLUMN before_json;
+ ALTER TABLE invoices ADD COLUMN due_date;
+ ALTER TABLE finance_accounts ADD COLUMN branch_id;
+ ALTER TABLE finance_accounts ADD COLUMN pop_id;
+ ALTER TABLE finance_ledger_entries ADD COLUMN id;
+ CREATE TABLE payment_change_history(payment_id,field_name,old_value,new_value,changed_by);
+ CREATE TABLE tenant_installation_state(tenant_id);
+ CREATE TABLE permissions(id INTEGER PRIMARY KEY,permission_key TEXT UNIQUE);
+ CREATE TABLE hrm_staff_permission_overrides(staff_id,permission_id,allowed,changed_by);
+ CREATE TABLE accounting_vouchers(source_entry);
+ CREATE TABLE collector_cash_handovers(payment_id);
+ CREATE TABLE invoice_tariff_settlements(invoice_id,payment_id);
+ CREATE TABLE wallet_unused_returns(invoice_id);
+ CREATE TABLE branch_pop_ledger_entries(invoice_id);
+ CREATE TABLE payment_checkout_attempts(invoice_id,status);
+ ${matchingMigration.slice(matchingEnd,matchingMigration.indexOf("INSERT OR IGNORE INTO permissions",matchingEnd))}
+ INSERT INTO staff VALUES(11,'Branch cashier','staff',1),(12,'Other reviewer','staff',1);
+ INSERT INTO staff_branch_scopes VALUES(11,60,61),(12,60,61);
+ INSERT INTO customers(id,client_code,name,mikrotik_router_id) VALUES(31,'P31','First',42),(32,'P32','Second',42);
+ INSERT INTO finance_accounts(id,account_name,status,branch_id) VALUES(3,'branch','active',60),(4,'old','inactive',NULL);
+ INSERT INTO invoices(id,customer_id,amount,status,paid_amount,due_amount,invoice_number)
+   VALUES(930,32,240,'unpaid',0,240,'B-930');
+ CREATE TABLE role_permissions(role_id,permission_id,allowed);
+ CREATE TABLE hrm_staff_account_controls(staff_id,login_enabled,revoked_after_ms);
+ INSERT INTO permissions VALUES(1,'payments.reassign.direct'),(2,'payments.reassign.request'),(3,'payments.reassign.approve'),
+   (4,'payments.view'),(5,'billing.view'),(6,'customers.view'),(7,'payments.entry.edit'),(8,'payments.create');
+ INSERT INTO hrm_staff_permission_overrides SELECT s.id,k.id,1,1 FROM staff s JOIN permissions k
+   WHERE s.id IN (11,12) AND k.id>1;
+ INSERT INTO hrm_staff_permission_overrides VALUES(11,1,0,1);
+`);
+function manualBill(id,method="cash"){
+ db.prepare("INSERT INTO invoices(id,customer_id,amount,status,paid_amount,due_amount,invoice_number) VALUES(?,31,120,'unpaid',0,120,?)").run(id,"A-"+id);
+ db.prepare(`INSERT INTO payments(id,invoice_id,customer_id,amount,advance_amount,discount_amount,payment_method,
+   transaction_id,payment_date,payment_status,entry_by,received_by) VALUES(?,?,31,120,0,0,?,?,'2026-01-01','pending',1,1)`).run(id,id,method,"tx-"+id);
+ db.prepare("INSERT INTO erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id) VALUES(1,'payment.created','payments','payment',?)").run("tx-"+id);
+ return {...db.prepare("SELECT * FROM payments WHERE id=?").get(id)};
+}
+setRole("super_admin");
+const currentEntry=manualBill(921,"other");
+const choice={payment_ids:[921],decision:"approve",expected:currentEntry};
+const prompt=await post(approve,1,choice);
+assert.equal(prompt.status,409);
+assert.deepEqual(prompt.accounts.map(a=>a.id),[1],"Only active installation-wide accounts are selectable");
+assert.equal(entry(921).payment_status,"pending");
+const credit={...choice,finance_account_id:1,reason:"Confirmed actual cash collection"};
+assert.equal((await post(approve,1,{...credit,reason:" "})).status,400);
+assert.equal((await post(approve,1,{...credit,finance_account_id:3})).status,409);
+beforeBatch=()=>db.exec("UPDATE finance_accounts SET status='inactive' WHERE id=1");
+assert.equal((await post(approve,1,credit)).status,409);
+db.exec("UPDATE finance_accounts SET status='active' WHERE id=1");
+assert.equal((await post(approve,1,credit)).status,200);
+assert.equal(reviewLog(921).manual_account,true);
+assert.equal(reviewLog(921).reason,credit.reason);
+assert.equal((await post(approve,1,credit)).status,409);
+setRole("admin");
+const pendingEdit=manualBill(922);
+const amend={intent:"update",payment_id:922,expected:pendingEdit,amount:95,discount_amount:5,payment_method:"bank"};
+assert.equal((await post(receive,1,{...amend,amount:0.001})).status,400);
+assert.equal((await post(receive,1,{...amend,amount:130})).status,409);
+assert.equal((await post(receive,1,amend)).status,200);
+assert.equal((await post(receive,1,amend)).status,409);
+assert.equal((await post(approve,1,{payment_id:922,decision:"approve",expected:pendingEdit})).status,409);
+const edited={...db.prepare("SELECT * FROM payments WHERE id=922").get()};
+assert.equal(edited.amount,95);assert.equal(edited.discount_amount,5);assert.equal(edited.payment_method,"bank");
+const cancel={payment_id:922,expected:edited,decision:"withdraw",reason:"Duplicate entry"};
+assert.equal((await post(approve,1,{...cancel,reason:""})).status,400);
+assert.equal((await post(approve,2,cancel)).status,403);
+assert.equal((await post(approve,1,cancel)).status,200);
+assert.equal(entry(922).payment_status,"rejected");assert.equal(entry(922).approved_by,null);
+assert.equal((await post(approve,1,cancel)).status,409);
+assert.equal(db.prepare("SELECT new_value FROM payment_change_history WHERE payment_id=922 AND field_name='withdrawal_reason'").get().new_value,cancel.reason);
+assert.equal(db.prepare("SELECT count(*) n FROM finance_ledger_entries WHERE reference_id='922'").get().n,0);
+assert.equal((await post(receive,1,{...amend,payment_id:921,expected:currentEntry})).status,409);
+const linkedPayment=manualBill(923);
+db.exec("INSERT INTO payment_settlements(payment_id,status) VALUES(923,'pending')");
+assert.equal((await post(approve,1,{...cancel,payment_id:923,expected:linkedPayment})).status,403);
+assert.equal((await post(receive,1,{...amend,payment_id:923,expected:linkedPayment})).status,409);
+console.log("PASS missing receiving account, deliberate allocation, stale edits, withdrawal audit and settlement isolation");
+
+const staffEntry=manualBill(925);
+actorRole="staff";
+const patchBill={intent:"update",payment_id:925,expected:staffEntry,amount:115};
+deniedPermission="payments.entry.edit";
+assert.equal((await post(receive,11,patchBill)).status,403);
+deniedPermission=undefined;
+beforeBatch=()=>db.exec("UPDATE hrm_staff_permission_overrides SET allowed=0 WHERE staff_id=11 AND permission_id=7");
+assert.equal((await post(receive,11,patchBill)).status,409);
+db.exec("UPDATE hrm_staff_permission_overrides SET allowed=1 WHERE staff_id=11 AND permission_id=7");
+assert.equal((await post(receive,11,patchBill)).status,200);
+assert.equal(db.prepare("SELECT amount FROM payments WHERE id=925").get().amount,115);
+setRole("admin");
+console.log("PASS scoped staff editing after explicit permission, denial and revocation");
+
+const moveSource=readFileSync("app/lib/payment-reassignment.server.ts","utf8").replace(/^import .*;$/gm,"").replaceAll("export ","");
+const identitySource=["app/lib/payment-tenant-policy.server.ts","app/lib/installation-identity.server.ts"]
+ .map(p=>readFileSync(p,"utf8").replace(/^import .*;$/gm,"").replaceAll("export ","")).join("\n");
+const actorCode=readFileSync("app/lib/invoice-editor.server.ts","utf8").match(/export function actorGuard\([^]*?^}/m)[0];
+const actorGuard=vm.runInNewContext(stripTypeScriptTypes(actorCode.replace("export ",""))+"\nactorGuard",{STAFF_CUSTOMER_SCOPE_SQL});
+let moveActor=11,revokedKey="";
+const moves=vm.runInNewContext(stripTypeScriptTypes(identitySource+"\n"+moveSource)+"\n({transferAccess,previewMove,pendingMoves,movePayment})",{
+ ...reviewScope,actorGuard,Request,Response,crypto,URL
+});
+const staffAccess={getStaffSession:async()=>({staffId:moveActor,role:"staff"}),hasPermission:(_,key)=>key!==revokedKey};
+const moveRequest=(get=false)=>new Request("https://fixture.invalid/api/payment-reassignments",{
+ method:get?"GET":"POST",headers:{"Content-Type":"application/json",Origin:"https://fixture.invalid"}
+});
+await assert.rejects(moves.transferAccess(env,new Request("https://fixture.invalid/api/payment-reassignments",{
+ method:"POST",headers:{"Content-Type":"application/json"}
+}),false,staffAccess),e=>e.status===403);
+async function invokeMove(body,reviewing=false,preview=false){
+ try{
+  const context=await moves.transferAccess(env,moveRequest(preview),reviewing,staffAccess);
+  if(preview)return await moves.previewMove(context,new URLSearchParams(body));
+  return await moves.movePayment(context,body,reviewing);
+ }catch(error){if(error instanceof Response)return error;throw error}
+}
+const move={payment_id:921,target_invoice_id:930,target_customer_id:32,client_code:"P32",source_customer_id:31,
+  source_invoice_id:921,amount:120,discount_amount:0,mode:"request",reason:"Wrong customer ID"};
+const balance=id=>db.prepare("SELECT due_amount FROM invoices WHERE id=?").get(id).due_amount;
+const net=()=>db.prepare("SELECT SUM(CASE WHEN direction='in' THEN amount ELSE -amount END) total FROM finance_ledger_entries").get().total;
+const originalNet=net();
+const preview=await (await invokeMove(move,false,true)).json();
+assert.equal(preview.direct,false);assert.equal(preview.invoices[0].id,930);
+assert.equal((await invokeMove({...move,mode:"direct"})).status,409,"A client cannot promote a request to direct");
+revokedKey="payments.reassign.request";assert.equal((await invokeMove(move)).status,403);revokedKey="";
+db.exec("UPDATE staff_branch_scopes SET pop_id=62 WHERE staff_id=11");
+assert.equal((await invokeMove(move)).status,409);
+db.exec("UPDATE staff_branch_scopes SET pop_id=61 WHERE staff_id=11");
+beforeBatch=()=>db.exec("UPDATE hrm_staff_permission_overrides SET allowed=0 WHERE staff_id=11 AND permission_id=2");
+assert.equal((await invokeMove(move)).status,409,"Revoked transfer permission stops the request inside the write batch");
+db.exec("UPDATE hrm_staff_permission_overrides SET allowed=1 WHERE staff_id=11 AND permission_id=2");
+assert.equal((await invokeMove(move)).status,201);
+assert.equal((await invokeMove(move)).status,409);
+assert.equal(balance(921),0);assert.equal(balance(930),240);
+const approveMove={decision:"approve",request_id:db.prepare("SELECT id FROM payment_reassignment_requests WHERE payment_id=921").get().id};
+assert.equal((await invokeMove(approveMove,true)).status,403);
+moveActor=12;
+beforeBatch=()=>db.exec("UPDATE invoices SET amount=90 WHERE id=930");
+assert.equal((await invokeMove(approveMove,true)).status,409);
+assert.equal(entry(921).payment_status,"completed");assert.equal(net(),originalNet);
+db.exec("UPDATE invoices SET amount=240 WHERE id=930");
+assert.equal((await invokeMove(approveMove,true)).status,200);
+assert.equal((await invokeMove(approveMove,true)).status,409);
+assert.equal(entry(921).payment_status,"reversed");
+assert.equal(balance(921),120);assert.equal(balance(930),120);assert.equal(net(),originalNet);
+manualBill(924);
+assert.equal((await post(approve,1,{payment_id:924,decision:"approve"})).status,200);
+const direct={...move,payment_id:924,source_invoice_id:924,mode:"direct"};
+moveActor=11;
+db.exec("UPDATE hrm_staff_permission_overrides SET allowed=1 WHERE permission_id=1");
+const beforeDirect=net();
+assert.equal((await (await invokeMove(direct,false,true)).json()).direct,true);
+beforeBatch=()=>db.exec("UPDATE hrm_staff_permission_overrides SET allowed=0 WHERE permission_id=1");
+assert.equal((await invokeMove(direct)).status,409);
+assert.equal(balance(924),0);assert.equal(balance(930),120);assert.equal(net(),beforeDirect);
+db.exec("UPDATE hrm_staff_permission_overrides SET allowed=1 WHERE permission_id=1;INSERT INTO tenant_installation_state VALUES('other')");
+const managed={...env,PAYMENT_POLICY_MODE:"central_managed",PAYMENT_POLICY_TENANT_ID:"test",PAYMENT_POLICY_DB:{}};
+await assert.rejects(moves.transferAccess(managed,moveRequest(true),false,staffAccess),e=>e.status===403);
+assert.equal((await invokeMove(direct)).status,200);
+assert.equal((await invokeMove(direct)).status,409);
+assert.equal(net(),beforeDirect);assert.equal(balance(924),120);assert.equal(balance(930),0);
+assert.equal(db.prepare("SELECT reviewed_by FROM payment_reassignment_requests WHERE payment_id=924").get().reviewed_by,null);
+console.log("PASS per-staff direct and reviewed client transfers, invoice reconciliation, tenant and POP checks, revocation and replay");

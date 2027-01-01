@@ -38,6 +38,12 @@ export async function loader({context,request}:LoaderFunctionArgs){
  const canBackdate=hasPermission(session,"payments.date.backdate");
  const canDiscount=hasPermission(session,"payments.discount.apply");
  const canEditRemarks=hasPermission(session,"payments.remarks.edit");
+ const canEditPending=canCreate&&hasPermission(session,"payments.entry.edit");
+ const canWithdraw=rights.owner&&canApprove&&hasPermission(session,"payments.refund");
+ const canMatch=hasPermission(session,"billing.view")&&hasPermission(session,"customers.view")&&rights.pathLevel("/billing/payment-matching")>=3;
+ const canReassign=canMatch&&hasPermission(session,"payments.reassign.request");
+ const canChooseDirect=canReassign&&hasPermission(session,"payments.reassign.direct");
+ const canReviewMoves=canMatch&&hasPermission(session,"payments.reassign.approve");
  const url=new URL(request.url);
  const receiptLookup=url.searchParams.get("view")==="approved-receipt";
  const receiptPeriod=url.searchParams.get("billing_period");
@@ -225,6 +231,9 @@ export async function loader({context,request}:LoaderFunctionArgs){
  const {results:payments}=await db.prepare(`
    SELECT ${sourceExpr} AS payment_source,p.id,p.invoice_id,p.customer_id,p.received_by,p.entry_by,p.approved_by,(p.amount+p.advance_amount) AS amount,p.amount AS applied_amount,p.advance_amount,p.discount_amount,p.payment_method,p.transaction_id,p.reference,p.payment_date,p.payment_status,p.approved_at,p.notes,p.created_at,(SELECT s.status FROM payment_settlements s WHERE s.payment_id=p.id) AS settlement_status,
    ${referencedMonthsAvailable?"p.referenced_months_json,":""}
+   ${canEditPending||canWithdraw||canReassign?`CASE WHEN p.payment_status IN ('pending','completed') AND p.entry_by IS NOT NULL
+     THEN EXISTS(SELECT 1 FROM erp_audit_logs ac WHERE ac.module='payments' AND ac.entity_type='payment' AND ac.action='payment.created'
+       AND ac.actor_staff_id=p.entry_by AND ac.entity_id=p.transaction_id) ELSE 0 END AS manual_entry,`:""}
    c.name AS customer_name,c.phone AS customer_phone,c.client_code,c.username,c.monthly_bill,
    i.invoice_number,i.amount AS invoice_amount,COALESCE(i.billing_period,substr(i.issue_date,1,7)) AS billing_period,pkg.name AS package_name,z.name AS zone_name,
    CASE WHEN i.id IS NULL OR i.status='cancelled' THEN NULL ELSE ${invoiceReportingDueSql('i')} END AS balance_due,
@@ -254,7 +263,7 @@ export async function loader({context,request}:LoaderFunctionArgs){
    return [...result.entries()].map(([value,total])=>({[key]:value,...total})).sort((a,b)=>b.received-a.received);
  };
  const methodTotals=grouped("method","method_received"),sourceTotals=grouped("payment_source","received");
-  return {discounted,dashboardCalendar,exportAllowed,printAllowed,collectionTab,canViewSandbox:adminScope&&hasPermission(session,"payment.configure")&&hasPermission(session,"payments.settlement.settings"),filterCustomerId,month,paymentId,canSelfApprove:canApprove&&adminScope,payments:payments.map(({referenced_months_json,...p}:any)=>({...p,customer_phone:rights.allowed.has("clients.phone")?p.customer_phone:null,referenced_months:readReferencedMonths(referenced_months_json)})),referencedMonthsAvailable,invoices,staff,zones,summary,methodTotals,sourceTotals,due,total,page:current,pages,limit,showAll,from,to,period,periodValue,method,source,status,receivedBy,approvedBy,entryBy,username,q,zone,canApprove,canCreate,canAssignReceiver,canBackdate,canDiscount,canEditRemarks,entryByName:session.name,staffId:session.staffId,initialCustomer};
+  return {discounted,dashboardCalendar,exportAllowed,printAllowed,collectionTab,canViewSandbox:adminScope&&hasPermission(session,"payment.configure")&&hasPermission(session,"payments.settlement.settings"),filterCustomerId,month,paymentId,canSelfApprove:canApprove&&adminScope,canEditPending,canWithdraw,canReassign,canChooseDirect,canReviewMoves,todayDhaka,payments:payments.map(({referenced_months_json,...p}:any)=>({...p,customer_phone:rights.allowed.has("clients.phone")?p.customer_phone:null,referenced_months:readReferencedMonths(referenced_months_json)})),referencedMonthsAvailable,invoices,staff,zones,summary,methodTotals,sourceTotals,due,total,page:current,pages,limit,showAll,from,to,period,periodValue,method,source,status,receivedBy,approvedBy,entryBy,username,q,zone,canApprove,canCreate,canAssignReceiver,canBackdate,canDiscount,canEditRemarks,entryByName:session.name,staffId:session.staffId,initialCustomer};
 }
 const SOURCE_LABELS:Record<string,string>={
  bkash_pgw:"bKash PGW (Popup)",nagad_pgw:"Nagad PGW (Checkout)",bkash_paybill:"bKash PayBill",nagad_paybill:"Nagad PayBill",merchant_webhook:"Merchant Webhook (Direct Payment)",cash_manual:"Cash / Manual",sandbox:"Sandbox Test",unknown:"Not recorded"
@@ -338,6 +347,13 @@ function StaffPicker({staff,name,initial="",label,placeholder,originalName}:{
    <input type="hidden" name={name} value={selected}/>
  </label>;
 }
+function pendingSnapshot(p:any){
+ return {id:p.id,invoice_id:p.invoice_id,customer_id:p.customer_id,entry_by:p.entry_by,received_by:p.received_by,
+   amount:p.applied_amount,advance_amount:p.advance_amount,discount_amount:p.discount_amount,
+   payment_method:p.payment_method,payment_date:p.payment_date};
+}
+type ReviewAction="approve"|"reject"|"edit"|"withdraw";
+type AccountOption={id:number;account_name:string};
 export default function DailyCollection(){
  const data=useLoaderData<typeof loader>();
  const ledgerKey=JSON.stringify([data.collectionTab,data.filterCustomerId,data.month,data.paymentId,data.page,data.limit,data.from,data.to,data.method,data.source,data.status,data.receivedBy,data.approvedBy,data.entryBy,data.username,data.q,data.zone,data.provider?.filters,data.provider?.print]);
@@ -501,7 +517,11 @@ function CollectionView({data}:{data:any}){
  const closeCollection=()=>{setCollect(null);restoreFocus();};
  const closePicker=()=>{setCustomerModal(false);setCustomerQuery("");restoreFocus();};
  const [selection,setSelection]=useState<number[]>([]);
- const [review,setReview]=useState<"approve"|"reject"|null>(null);
+ const [review,setReview]=useState<ReviewAction|null>(null);
+ const [reviewRows,setReviewRows]=useState<any[]>([]);
+ const [options,setOptions]=useState<AccountOption[]|null>(null);
+ const [accountId,setAccountId]=useState("");
+ const reviewRow=reviewRows[0];
  const [rejectReason,setRejectReason]=useState("");
  const [bulkBusy,setBulkBusy]=useState(false);
  const [bulkNotice,setBulkNotice]=useState("");
@@ -527,10 +547,17 @@ function CollectionView({data}:{data:any}){
  const includesOwn=selected.some(isOwn);
  const selectedPaymentIds:number[]=selected.map((p:any)=>Number(p.id));
  const allPendingSelected=!!pendingPageIds.length&&selected.length===pendingPageIds.length;
+ const ordinary=(p:any)=>!!p.manual_entry&&!p.settlement_status&&p.payment_source==="cash_manual";
+ const canEdit=(p:any)=>data.canEditPending&&ordinary(p)&&p.payment_status==="pending";
+ const canWithdraw=(p:any)=>data.canWithdraw&&ordinary(p)&&p.payment_status==="pending"&&p.entry_by===data.staffId;
+ const startReview=(decision:ReviewAction,rows:any[])=>{
+   if(!rows.length||bulkBusy)return;
+   setReviewRows(rows);setOptions(null);setAccountId("");setBulkNotice("");setRejectReason("");setReview(decision);
+ };
  const openReview=(decision:"approve"|"reject",id?:number)=>{
    if(!data.canApprove||bulkBusy||(decision==="reject"&&(id===undefined?includesOwn:eligible.some((p:any)=>p.id===id&&isOwn(p)))))return;
    if(id!==undefined)setSelection([id]);
-   setBulkNotice("");setRejectReason("");setReview(decision);
+   startReview(decision,id===undefined?selected:eligible.filter((p:any)=>p.id===id));
  };
  const togglePayment=(id:number,checked:boolean)=>setSelection(checked?[...selectedPaymentIds,id]:selectedPaymentIds.filter(x=>x!==id));
  const invalidSelection=selection.length!==selected.length||!selected.length||selected.length>100;
@@ -538,20 +565,38 @@ function CollectionView({data}:{data:any}){
    const dialog=reviewDialog.current;
    if(!review||!dialog)return;
    dialog.showModal();
-   if(review==="reject")dialog.querySelector<HTMLTextAreaElement>("#payment-reject-reason")?.focus();
+   if(review==="reject"||review==="withdraw")dialog.querySelector<HTMLTextAreaElement>("#payment-reject-reason")?.focus();
    return ()=>dialog.close();
  },[review]);
- const submitReview=async()=>{
-  if(!data.canApprove||!review||invalidSelection)return;
-  const decision=review,rows=selected;
-  const reason=rejectReason.trim();
-  if(reviewLock.current||bulkBusy||(decision==="reject"&&(includesOwn||!reason)))return;
+ const cancelling=review==="reject"||review==="withdraw";
+ const needsAccount=review==="approve"&&options!==null;
+ const invalidReview=!reviewRow||reviewRows.length>100||
+   (review==="edit"?!canEdit(reviewRow):review==="withdraw"?!canWithdraw(reviewRow):
+     !data.canApprove||reviewRows.some(p=>!canReview(p)||(review==="reject"&&isOwn(p))))||
+   ((cancelling||needsAccount)&&!rejectReason.trim())||(needsAccount&&!accountId);
+ const submitReview=async(form:HTMLFormElement)=>{
+  if(!review||invalidReview||reviewLock.current||bulkBusy)return;
+  const decision=review,rows=reviewRows,reason=rejectReason.trim();
+  const fields=new FormData(form);
+  const expected=rows.length===1?pendingSnapshot(reviewRow):undefined;
+  const body=decision==="edit"?{
+    intent:"update",payment_id:reviewRow.id,expected,amount:Number(fields.get("amount")),
+    ...(fields.has("advance_amount")?{advance_amount:Number(fields.get("advance_amount"))}:{}),
+    ...(fields.has("discount_amount")?{discount_amount:Number(fields.get("discount_amount"))}:{}),
+    payment_method:fields.get("payment_method"),payment_date:fields.get("payment_date")
+  }:{payment_ids:rows.map(p=>Number(p.id)),decision,expected,
+    ...(cancelling||needsAccount?{reason}:{}),...(needsAccount?{finance_account_id:Number(accountId)}:{})};
   reviewLock.current=true;setBulkBusy(true);setBulkNotice("");
   try{
-   const response=await fetch("/api/payments/approvals",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({payment_ids:rows.map((p:any)=>Number(p.id)),decision,...(decision==="reject"?{reason}:{})})});
-   const result=await response.json() as {success?:boolean;message?:string;error?:string};
+   const response=await fetch(decision==="edit"?"/api/payments":"/api/payments/approvals",{
+     method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+   const result=await response.json() as {success?:boolean;error?:string;accounts?:AccountOption[]};
+   if(decision==="approve"&&response.status===409&&Array.isArray(result.accounts)){
+     setOptions(result.accounts);setAccountId("");return;
+   }
    if(!response.ok||!result.success)throw new Error(result.error||"Payment decision failed");
-   setBulkNotice(decision==="approve"?(bn?"বিল এন্ট্রি অনুমোদিত হয়েছে।":"Payment approved."):(bn?"এন্ট্রি বাতিল হয়েছে। বাতিলের কারণ সংরক্ষিত আছে।":"Payment rejected. The audit history retains the reason."));
+   setBulkNotice(decision==="edit"?(bn?"বিল সংশোধন হয়েছে। অনুমোদন বাকি।":"Payment updated. Approval is still pending."):
+     decision==="approve"?(bn?"বিল এন্ট্রি অনুমোদিত হয়েছে।":"Payment approved."):(bn?"এন্ট্রি বাতিল হয়েছে। কারণ সংরক্ষিত আছে।":"Entry cancelled. The reason was recorded."));
    setSelection([]);setReview(null);setRejectReason("");setSubmittedClient(null);
    for(const id of new Set<number>(rows.map((p:any)=>Number(p.customer_id))))publishCustomerUpdate(id,"payment");
    void revalidator.revalidate();
@@ -623,7 +668,8 @@ function CollectionView({data}:{data:any}){
   <div className="actions">
     {data.exportAllowed&&<button className="export-action" type="button" onClick={()=>void authorizedExport("payments.export","csv",exportCsv)}>{t("Generate CSV")}</button>}
     {data.exportAllowed&&<button className="export-action" type="button" onClick={()=>void authorizedExport("payments.export","print/pdf",()=>window.print())}>{t("Generate PDF")}</button>}
-    <button className="receive-cta" data-menu-key="daily-receive-bill" type="button" disabled={!data.canCreate} title={data.canCreate?undefined:"Payment entry permission required"} onClick={e=>{opener.current=e.currentTarget;setCustomerQuery("");setCustomerModal(true);}}>{t("＋ Receive Bill")}</button>
+    {data.canCreate&&<button className="receive-cta" data-menu-key="daily-receive-bill" type="button" onClick={e=>{opener.current=e.currentTarget;setCustomerQuery("");setCustomerModal(true);}}>{t("＋ Receive Bill")}</button>}
+    {data.canReviewMoves&&<Link data-menu-key="daily-review-moves" to="/billing/payment-matching#reviews">{bn?"ট্রান্সফার অনুমোদন":"Review transfers"}</Link>}
     {data.canApprove&&<>
       <button type="button" data-menu-key="daily-approve" data-help-with-selection="" disabled={invalidSelection||bulkBusy} onClick={()=>openReview("approve")}>✓ {t("Approve Selected Transaction")} ({selected.length})</button>
       <button type="button" data-menu-key="daily-reject" style={{background:"#b91c1c"}} data-help-with-selection="" disabled={invalidSelection||bulkBusy||includesOwn} onClick={()=>openReview("reject")}>✕ {t("Reject Selected")} ({selected.length})</button>
@@ -704,6 +750,15 @@ function CollectionView({data}:{data:any}){
               <path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/>
             </svg> {t("Reject")}</button>}
         </>}
+        {canEdit(p)&&<button type="button" className="entry-change" data-menu-key="daily-edit-pending"
+          onClick={()=>startReview("edit",[p])}>{bn?"এডিট":"Edit pending"}</button>}
+        {canWithdraw(p)&&<button type="button" className="entry-change" data-menu-key="daily-withdraw"
+          onClick={()=>startReview("withdraw",[p])}>{bn?"এন্ট্রি বাতিল":"Cancel entry"}</button>}
+        {data.canReassign&&ordinary(p)&&p.payment_status==="completed"&&p.approved_at&&Number(p.advance_amount)===0&&
+          <Link className="entry-change" data-menu-key="daily-reassign"
+            title={data.canChooseDirect?(bn?"টাকা সরানোর আগে অনুমোদনের নিয়ম যাচাই করুন।":"Check the approval mode before confirming."):(bn?"দ্বিতীয় অনুমোদন প্রয়োজন।":"Requires a second reviewer.")}
+            to={"/billing/payment-matching?payment_id="+p.id+"#transfer"}>
+            {bn?"অন্য ক্লায়েন্টে ট্রান্সফার":"Transfer to client"}</Link>}
         {!reversed&&data.canCreate&&p.customer_id&&<button type="button" className="bill-receive-button" data-collection-row-receive=""
           onClick={e=>openCollection({id:p.customer_id,name:p.customer_name,client_code:p.client_code,phone:p.customer_phone},e.currentTarget,p.balance_due===0&&p.payment_status==="completed"?"paid":"unpaid")}>{t("Receive Bill")}</button>}
         {p.payment_status==="completed"&&p.approved_at&&p.invoice_id&&<a href={"/billing/payment-receipt?payment_id="+encodeURIComponent(String(p.id))} data-menu-key="print-receipt" target="_blank" rel="noopener noreferrer" style={{display:"block",marginTop:5,color:"#075985",fontWeight:700,fontSize:10}}>{t("Print Receipt")}</a>}
@@ -752,20 +807,37 @@ function CollectionView({data}:{data:any}){
  </section>}
  {review&&<dialog ref={reviewDialog} className="customer-dialog entry-review" aria-labelledby="review-title" aria-describedby="review-summary" aria-busy={bulkBusy}
     onCancel={e=>{e.preventDefault();if(!bulkBusy)setReview(null);}}>
-   <div className="modal-head"><h2 id="review-title">{review==="reject"?(bn?"অপেক্ষমাণ এন্ট্রি বাতিল করবেন?":"Delete pending entries?"):t("Confirm Approval")}</h2>
-     <button type="button" disabled={bulkBusy} onClick={()=>setReview(null)} aria-label={t("Close")}>×</button></div>
-   <p id="review-summary"><strong>{selected.length} · {money(selected.reduce((sum:number,p:any)=>sum+Number(p.amount||0),0))}</strong></p>
-   <ul>{selected.map((p:any)=><li key={p.id}>#{p.id} · {p.client_code||p.customer_name} · {money(p.amount)} · {p.entry_by_name||t("Not recorded")}</li>)}</ul>
-   {review==="approve"&&includesOwn&&<p>{bn?"এই তালিকায় আপনার নিজের বিল এন্ট্রি আছে। আপনার অনুমোদন অডিট লগে সংরক্ষণ করা হবে।":"This selection includes your own bill entry. The audit log will record your self-approval."}</p>}
-   {review==="reject"&&<>
-     <p>{bn?"এন্ট্রি বাতিল হবে। কারণসহ রেকর্ডটি বাতিল তালিকায় থাকবে।":"Entries move to Rejected. The audit history keeps your reason."}</p>
-     <label htmlFor="payment-reject-reason">{t("Reason")}</label><textarea id="payment-reject-reason" rows={3} maxLength={500} required value={rejectReason} onChange={e=>setRejectReason(e.target.value)} placeholder={t("Reason for rejecting payment")}/>
-   </>}
-   {invalidSelection&&<p role="alert">{bn?"তালিকা বদলেছে। আবার বাছুন।":"Entries changed. Close and select again."}</p>}
-   {bulkNotice&&<p role="alert">{bulkNotice}</p>}
-   <footer><button type="button" style={{background:"#64748b"}} disabled={bulkBusy} onClick={()=>setReview(null)}>{t("Cancel")}</button>
-     <button type="button" data-decision={review} disabled={bulkBusy||invalidSelection||review==="reject"&&(includesOwn||!rejectReason.trim())} onClick={()=>void submitReview()}>
-       {bulkBusy?"…":review==="reject"?(bn?"বাতিল নিশ্চিত করুন":"Confirm rejection"):t("Confirm Approval")}</button></footer>
+   <form onSubmit={e=>{e.preventDefault();void submitReview(e.currentTarget);}}>
+    <div className="modal-head"><h2 id="review-title">{cancelling?(bn?"এন্ট্রি বাতিল করবেন?":"Cancel pending entry?"):
+      review==="edit"?(bn?"বিল এডিট":"Edit pending bill"):t("Confirm Approval")}</h2>
+      <button type="button" disabled={bulkBusy} onClick={()=>setReview(null)} aria-label={t("Close")}>×</button></div>
+    <p id="review-summary"><strong>{reviewRows.length} · {money(reviewRows.reduce((sum,p)=>sum+Number(p.amount||0),0))}</strong></p>
+    <ul>{reviewRows.map(p=><li key={p.id}>#{p.id} · {p.client_code||p.customer_name} · {money(p.amount)} · {p.payment_method} · {p.entry_by_name||t("Not recorded")}</li>)}</ul>
+    {review==="edit"&&reviewRow&&<div className="entry-fields">
+      <label>{bn?"বিলে জমা":"Invoice amount received"}<input name="amount" type="number" step="0.01" min={Number(reviewRow.advance_amount)>0?0:0.01} required defaultValue={reviewRow.applied_amount}/></label>
+      {Number(reviewRow.advance_amount)>0&&<label>{t("Advance")}<input name="advance_amount" type="number" step="0.01" min="0" required defaultValue={reviewRow.advance_amount}/></label>}
+      {data.canDiscount&&<label>{t("Discount")}<input name="discount_amount" type="number" step="0.01" min="0" required defaultValue={reviewRow.discount_amount}/></label>}
+      <label>{t("Payment Method")}<select name="payment_method" required defaultValue={reviewRow.payment_method}>
+        {METHODS.filter(method=>method!=="upay"&&(method!=="sslcommerz"||method===reviewRow.payment_method)).map(method=>
+          <option key={method} value={method}>{t(method.replaceAll("_"," "))}</option>)}</select></label>
+      <label>{t("Payment Date")}<input name="payment_date" type="date" required max={data.todayDhaka}
+        readOnly={!data.canBackdate&&String(reviewRow.payment_date).slice(0,10)!==data.todayDhaka} min={data.canBackdate?undefined:String(reviewRow.payment_date).slice(0,10)} defaultValue={String(reviewRow.payment_date).slice(0,10)}/></label>
+    </div>}
+    {review==="approve"&&reviewRows.some(isOwn)&&<p>{bn?"নিজের বিল অনুমোদনের তথ্য অডিট লগে থাকবে।":"Your self-approval will be recorded in the audit log."}</p>}
+    {needsAccount&&<div className="entry-fields">
+      <p role="alert">{bn?"এই পদ্ধতির সক্রিয় হিসাব নেই। টাকা যে হিসাবে পেয়েছেন সেটি বাছুন।":"No matching account. Select the account that actually received this payment."}</p>
+      {options?.length?<label>{bn?"জমার হিসাব":"Receiving account"}<select data-menu-key="daily-post-account" required value={accountId} onChange={e=>setAccountId(e.target.value)}>
+        <option value="">{bn?"হিসাব বাছুন":"Choose account"}</option>
+        {options.map(a=><option value={a.id} key={a.id}>{a.account_name}</option>)}</select></label>:
+        <p>{bn?"এই ISP-র সক্রিয় সাধারণ হিসাব প্রয়োজন।":"An active ISP-wide finance account is required."}</p>}
+    </div>}
+    {cancelling&&<p>{bn?"মূল এন্ট্রি ও বাতিলের কারণ সংরক্ষিত থাকবে।":"The original entry and cancellation reason will be retained."}</p>}
+    {(cancelling||needsAccount)&&<label>{bn?"কারণ":t("Reason")}<textarea id="payment-reject-reason" rows={3} maxLength={500} required value={rejectReason} onChange={e=>setRejectReason(e.target.value)}/></label>}
+    {bulkNotice&&<p role="alert">{bulkNotice}</p>}
+    <footer><button type="button" disabled={bulkBusy} onClick={()=>setReview(null)}>{t("Close")}</button>
+      <button type="submit" data-decision={review} disabled={bulkBusy||invalidReview}>
+        {bulkBusy?"…":cancelling?(bn?"বাতিল নিশ্চিত করুন":"Confirm cancellation"):review==="edit"?t("Save"):t("Confirm Approval")}</button></footer>
+   </form>
  </dialog>}
  </>}
  {linked&&<div className="linked-collection"><div className="customer-dialog receive-card">

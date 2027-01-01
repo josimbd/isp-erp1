@@ -5,6 +5,8 @@ import type {LoaderFunctionArgs,ActionFunctionArgs} from "react-router";
 import {getStaffSession,readActiveRoles,isSameOrigin,type AuthEnv} from "../lib/auth.server";
 const response=(data:unknown,status=200)=>Response.json(data,{status,headers:{"Cache-Control":"private, no-store"}});
 type PermissionRecord={permission_id:number;permission_key:string;module:string;action:string;description:string|null;role_granted:number;override_allowed:number|null};
+const directMove="payments.reassign.direct";
+const directAction="reassign_direct";
 const validId=(v:unknown)=>Number.isSafeInteger(Number(v))&&Number(v)>0?Number(v):null;
 export async function loader({request,context}:LoaderFunctionArgs){
  const env=context.cloudflare.env as AuthEnv,actor=await getStaffSession(env,request);
@@ -20,7 +22,11 @@ export async function loader({request,context}:LoaderFunctionArgs){
   readActiveRoles(predicate=>env.DB.prepare(`SELECT role_key,role_name FROM roles WHERE role_key NOT IN ('admin','super_admin') AND ${predicate} ORDER BY role_name`).all<{role_key:string;role_name:string}>(),false)
  ]);
  const access=await moduleAccess(env);
- const data=(perms.results||[]).filter(p=>access.permissionAllowed(p.module,p.permission_key)).map(p=>({...p,effective:person.role==="admin"||person.role==="super_admin"||p.override_allowed===1||(p.override_allowed===null&&p.role_granted===1)}));
+ // Make the individual switch available before the first assignment without a schema change.
+ if(!perms.results.some(p=>p.permission_key===directMove)&&perms.results.some(p=>p.permission_key==="payments.reassign.request"))
+   perms.results.push({permission_id:0,permission_key:directMove,module:"payments",action:directAction,
+     description:"Allow immediate client payment transfer",role_granted:0,override_allowed:null});
+ const data=(perms.results||[]).filter(p=>access.permissionAllowed(p.module,p.permission_key)).map(p=>({...p,effective:person.role==="admin"||person.role==="super_admin"||p.override_allowed===1||(p.permission_key!==directMove&&p.override_allowed===null&&p.role_granted===1)}));
  return response({success:true,staff:person,roles:roles.results||[],available_roles:availableRoles.results||[],permissions:data,mode:"inherit/allow/deny",
   canManage:staffId!==actor.staffId&&!["admin","super_admin"].includes(person.role),
   note:"Each permission applies to this employee only. Inherit follows their assigned roles; Allow grants this key; Deny removes this key. Existing server-side scope limits and protected administrator actions remain enforced."});
@@ -59,7 +65,7 @@ export async function action({request,context}:ActionFunctionArgs){
   const write=(action:string)=>read(action)||/(create|add|update|edit|upload|record|collect|receive|issue|reply|respond|resolve|close|manage|generate)/.test(action.toLowerCase());
   const setValue=(action:string)=>level==="full"?1:/(export|download|delete)/i.test(action)?0:level==="write"&&write(action)?1:level==="read"&&read(action)?1:0;
   try{
-   const batch=records.results.map(p=>level==="inherit"?
+   const batch=records.results.filter(p=>p.permission_key!==directMove||level!=="full").map(p=>level==="inherit"?
      env.DB.prepare("DELETE FROM hrm_staff_permission_overrides WHERE staff_id=? AND permission_id=?").bind(staffId,p.id):
      env.DB.prepare("INSERT INTO hrm_staff_permission_overrides(staff_id,permission_id,allowed,changed_by,changed_at) VALUES(?,?,?,?,datetime('now')) ON CONFLICT(staff_id,permission_id) DO UPDATE SET allowed=excluded.allowed,changed_by=excluded.changed_by,changed_at=excluded.changed_at").bind(staffId,p.id,setValue(p.action),actor.staffId));
    if(level!=="full")batch.push(revokeAccess(env.DB,actor.staffId,"staff",staffId));
@@ -70,6 +76,12 @@ export async function action({request,context}:ActionFunctionArgs){
  }
  if(!key||key.length>128||!["inherit","allow","deny"].includes(mode))
   return response({success:false,error:"Valid Permission and Inherit/Allow/Deny choice required"},400);
+ if(key===directMove){
+   if(!access.permissionAllowed("payments",key)||!access.permissionAllowed("payments","payments.reassign.request"))
+     return response({success:false,error:"Transfer permission unavailable"},403);
+   await env.DB.prepare("INSERT OR IGNORE INTO permissions(permission_key,module,action,description) VALUES(?,'payments',?,?)")
+     .bind(directMove,directAction,"Allow immediate client payment transfer only with individual authorization").run();
+ }
  const permission=await env.DB.prepare("SELECT id,module,permission_key FROM permissions WHERE permission_key=?").bind(key).first<{id:number;module:string;permission_key:string}>();
  if(!permission||!access.permissionAllowed(permission.module,permission.permission_key))return response({success:false,error:"Unknown ERP permission"},404);
  const previous=await env.DB.prepare("SELECT allowed FROM hrm_staff_permission_overrides WHERE staff_id=? AND permission_id=?").bind(staffId,permission.id).first<{allowed:number}>();

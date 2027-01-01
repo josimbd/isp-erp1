@@ -1,14 +1,41 @@
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 import { getStaffSession, hasPermission, isSameOrigin, type AuthEnv } from "../lib/auth.server";
 import {PaymentSettlementEngine,SettlementError} from "../lib/payment-settlement.server";
-import {PAYMENT_REVIEW_SCOPE_SQL,paymentReviewScopeArgs,paymentReviewAllowed,scopedPendingPayment,guardStaffSettlement} from "../lib/payment-review-scope.server";
+import {PAYMENT_REVIEW_SCOPE_SQL,paymentReviewScopeArgs,paymentReviewAllowed,scopedPendingPayment,guardStaffSettlement,manualReviewGuard,matchesPendingEntry,type ManualReviewGuard} from "../lib/payment-review-scope.server";
 
 type PaymentIdentity = { entry_by: number | null; received_by: number | null };
 type PendingPayment = PaymentIdentity & {
   id: number; invoice_id: number; customer_id: number; amount: number; advance_amount: number;
   discount_amount: number; payment_method: string; payment_status: string; transaction_id: string | null;
-  settlement: number;
+  settlement: number; payment_date:string|null;
 };
+type AccountChoice={id:number;account_name:string};
+type Allocation={guard:ManualReviewGuard;account:AccountChoice};
+const generalAccount="status='active' AND branch_id IS NULL AND pop_id IS NULL";
+const conflict=(error:string)=>Response.json({success:false,error},{status:409});
+
+// Withdrawing an unposted entry is not a reviewer's approval. Keep the author,
+// receiver and original amount intact, with the actor and reason in the audit.
+async function withdraw(db:D1Database,row:PendingPayment,actor:{staffId:number;role:string},
+  guard:ManualReviewGuard,reason:string) {
+  const audit=JSON.stringify({decision:"withdraw",reason,tenant:guard.tenant,role:actor.role,
+    initiator:row.entry_by,received_by:row.received_by,invoice_id:row.invoice_id});
+  const [change]=await db.batch([
+    db.prepare(`UPDATE payments AS p SET payment_status='rejected'
+      WHERE p.id=? AND p.invoice_id=? AND p.customer_id=? AND p.entry_by=? AND p.received_by IS ?
+        AND p.transaction_id IS ? AND p.payment_date IS ? AND p.payment_method=?
+        AND p.amount=? AND p.advance_amount=? AND p.discount_amount=? AND ${guard.sql}`)
+      .bind(row.id,row.invoice_id,row.customer_id,actor.staffId,row.received_by,row.transaction_id,
+        row.payment_date,row.payment_method,row.amount,row.advance_amount,row.discount_amount,...guard.args),
+    db.prepare(`INSERT INTO erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,after_json)
+      SELECT ?,'payment.withdrawn','payments','payment',?,? WHERE changes()=1`)
+      .bind(actor.staffId,String(row.id),audit),
+    db.prepare(`INSERT INTO payment_change_history(payment_id,field_name,old_value,new_value,changed_by)
+      SELECT ?,'withdrawal_reason','pending',?,? WHERE changes()=1`).bind(row.id,reason,actor.staffId)
+  ]);
+  if(!change.meta.changes)return conflict("Pending entry changed or unavailable. Refresh before cancelling.");
+  return Response.json({success:true,message:"Pending entry cancelled"},{headers:{"Cache-Control":"no-store"}});
+}
 const isOwn = (p: PaymentIdentity, id: number) => p.entry_by === id || p.received_by === id;
 const canApproveOwn = (p: PaymentIdentity, actor: {role:string; staffId:number}) =>
   (actor.role === "admin" || actor.role === "super_admin") &&
@@ -17,7 +44,8 @@ const canApproveOwn = (p: PaymentIdentity, actor: {role:string; staffId:number})
 // The database exception covers an exact set of ordinary pending entries in
 // this D1 transaction. Standard independent reviews never open a review context.
 function reviewStatements(db:D1Database, rows:PendingPayment[], actor:{staffId:number;role:string},
-  decision:"completed"|"rejected", bulk:boolean, reason:string, accounts:Map<string,number>, ownIds:number[], balances:boolean) {
+  decision:"completed"|"rejected", bulk:boolean, reason:string, accounts:Map<string,number>, ownIds:number[], balances:boolean,
+  allocation?:Allocation) {
   const reviewer=actor.staffId, count=rows.length, operation=crypto.randomUUID();
   const contextIds=JSON.stringify(ownIds);
   const expected=JSON.stringify(rows.map(p=>({
@@ -25,6 +53,8 @@ function reviewStatements(db:D1Database, rows:PendingPayment[], actor:{staffId:n
     audit:{
       decision, batch:bulk, selected_count:count, reason:reason||null, approval_operation:operation,
       finance_account_id:accounts.get(p.payment_method.toLowerCase())??null,
+      ...(allocation?{manual_account:true,tenant:allocation.guard.tenant,role:actor.role,
+        payment_method:p.payment_method,account_name:allocation.account.account_name}:{}),
       selfApproval:isOwn(p,reviewer), initiator:p.entry_by, received_by:p.received_by, approver:reviewer
     }
   })));
@@ -38,8 +68,12 @@ function reviewStatements(db:D1Database, rows:PendingPayment[], actor:{staffId:n
     AND EXISTS (SELECT 1 FROM invoices i JOIN customers c ON c.id=i.customer_id
       WHERE i.id=p.invoice_id AND i.customer_id=p.customer_id AND c.archived_at IS NULL
         AND i.archived_at IS NULL AND i.status IN ('unpaid','partial','overdue','paid'))
-    AND EXISTS (SELECT 1 FROM finance_accounts a WHERE a.id=json_extract(e.value,'$.account')
-      AND a.account_name=p.payment_method COLLATE NOCASE AND a.status='active')
+    ${allocation?`AND ${allocation.guard.sql}
+      AND NOT EXISTS(SELECT 1 FROM finance_accounts WHERE account_name=p.payment_method COLLATE NOCASE AND status='active')
+      AND EXISTS(SELECT 1 FROM finance_accounts WHERE id=json_extract(e.value,'$.account')
+        AND account_name=? COLLATE BINARY AND ${generalAccount})`:
+      `AND EXISTS (SELECT 1 FROM finance_accounts a WHERE a.id=json_extract(e.value,'$.account')
+        AND a.account_name=p.payment_method COLLATE NOCASE AND a.status='active')`}
     AND NOT EXISTS (SELECT 1 FROM finance_ledger_entries old WHERE old.reference_type='payment'
       AND old.reference_id=CAST(p.id AS TEXT) AND old.entry_type='customer_payment')`:"";
   // Recheck the active role and every selected identity and amount under the
@@ -52,6 +86,7 @@ function reviewStatements(db:D1Database, rows:PendingPayment[], actor:{staffId:n
         AND p.customer_id IS json_extract(e.value,'$.customer_id')
         AND p.invoice_id IS json_extract(e.value,'$.invoice_id')
         AND p.transaction_id IS json_extract(e.value,'$.transaction_id')
+        AND p.payment_date IS json_extract(e.value,'$.payment_date')
         AND p.entry_by IS json_extract(e.value,'$.entry_by')
         AND p.received_by IS json_extract(e.value,'$.received_by')
         AND p.amount IS json_extract(e.value,'$.amount')
@@ -69,7 +104,8 @@ function reviewStatements(db:D1Database, rows:PendingPayment[], actor:{staffId:n
         ${financial})
     UPDATE payments SET payment_status=?,approved_by=?,approved_at=datetime('now')
     WHERE id IN (SELECT id FROM eligible) AND (SELECT COUNT(*) FROM eligible)=?`)
-    .bind(expected,reviewer,actor.role,...paymentReviewScopeArgs(actor),contextIds,decision,reviewer,count));
+    .bind(expected,reviewer,actor.role,...paymentReviewScopeArgs(actor),contextIds,
+      ...(allocation?[...allocation.guard.args,allocation.account.account_name]:[]),decision,reviewer,count));
   // erp_audit_logs.action is NOT NULL. Any missed transition aborts the whole
   // batch. Only rows with a receipt from this operation can update the books.
   statements.push(db.prepare(`INSERT INTO erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,after_json)
@@ -136,15 +172,25 @@ export async function action({context,request}:ActionFunctionArgs) {
   if(!body || typeof body!=="object" || Array.isArray(body)) return Response.json({success:false,error:"Invalid request body"},{status:400});
   const input=body as Record<string,unknown>;
   const reason=typeof input.reason==="string"?input.reason.trim():"";
-  if(input.decision==="reject"&&(!reason||reason.length>500))
+  const withdrawing=input.decision==="withdraw";
+  const choosing=input.finance_account_id!==undefined;
+  if((input.decision==="reject"||withdrawing||choosing)&&(!reason||reason.length>500))
     return Response.json({success:false,error:"A rejection reason of 1 to 500 characters is required."},{status:400});
   const rawIds=Array.isArray(input.payment_ids)?input.payment_ids:null;
   // Route assigned unmatched receipts through the canonical engine. Keep
   // ordinary legacy bulk approval atomic; do not partially approve a mixed batch.
   const candidateIds=rawIds?rawIds.map(Number):[Number(input.payment_id)];
+  if((withdrawing||choosing)&&(candidateIds.length!==1||!input.expected||
+      (choosing&&(input.decision!=="approve"||!Number.isSafeInteger(input.finance_account_id)||Number(input.finance_account_id)<=0))))
+    return Response.json({success:false,error:"Confirm one pending payment and its current details."},{status:400});
+  if((withdrawing||choosing)&&(!hasPermission(session,"payments.view")||
+      !hasPermission(session,withdrawing?"payments.refund":"payments.ledger.view")||
+      !["admin","super_admin"].includes(session.role)))
+    return Response.json({success:false,error:"ISP administrator permission required."},{status:403});
   if(candidateIds.length>0&&candidateIds.length<=100&&candidateIds.every(id=>Number.isSafeInteger(id)&&id>0)){
     const assigned=await env.DB.prepare("SELECT DISTINCT p.id FROM payments p JOIN payment_reference_registry r ON r.source_type='payment' AND r.source_id=p.transaction_id JOIN unmatched_payments u ON lower(trim(u.transaction_reference))=r.normalized_reference WHERE p.id IN ("+candidateIds.map(()=>"?").join(",")+") AND u.status='assigned_pending' AND u.assigned_customer_id=p.customer_id AND u.assigned_invoice_id=p.invoice_id").bind(...candidateIds).all<{id:number}>();
     if(assigned.results.length){
+      if(choosing||withdrawing)return conflict("Use settlement review for an assigned payment.");
       if(candidateIds.length!==1)return Response.json({success:false,error:"Approve assigned unmatched receipts individually; no payments changed."},{status:409});
       if(input.decision!=="approve")return Response.json({success:false,error:"Assigned unmatched receipt requires settlement review for rejection."},{status:409});
       try{
@@ -160,13 +206,13 @@ export async function action({context,request}:ActionFunctionArgs) {
   }
 
   const ids=candidateIds;
-  const decision=input.decision==="approve"?"completed":input.decision==="reject"?"rejected":null;
+  const decision=input.decision==="approve"?"completed":input.decision==="reject"||withdrawing?"rejected":null;
   if(!decision||ids.length<1||ids.length>100||ids.some(id=>!Number.isSafeInteger(id)||id<=0)||new Set(ids).size!==ids.length)
     return Response.json({success:false,error:"Select between 1 and 100 unique valid payments and a decision."},{status:400});
   try{
     const {results:rows}=await env.DB.prepare(`SELECT id,invoice_id,customer_id,entry_by,received_by,
       amount,COALESCE(advance_amount,0) AS advance_amount,COALESCE(discount_amount,0) AS discount_amount,
-      payment_method,payment_status,transaction_id,
+      payment_method,payment_status,transaction_id,payment_date,
       EXISTS(SELECT 1 FROM payment_settlements ps WHERE ps.payment_id=payments.id) AS settlement
       FROM payments WHERE id IN (SELECT value FROM json_each(?))`).bind(JSON.stringify(ids)).all<PendingPayment>();
     if(rows.length!==ids.length)
@@ -177,15 +223,41 @@ export async function action({context,request}:ActionFunctionArgs) {
     }
     if(rows.some(p=>p.payment_status!=="pending"))
       return Response.json({success:false,error:"One or more selected payments are no longer pending. Refresh and select again."},{status:409});
+    if(input.expected!==undefined&&(rows.length!==1||!matchesPendingEntry(rows[0],input.expected)))
+      return conflict("Payment changed. Refresh and review the new details.");
+    if(withdrawing){
+      const guard=await manualReviewGuard(env,session);
+      if(!guard||rows[0].settlement||rows[0].entry_by!==session.staffId)
+        return Response.json({success:false,error:"Only your own pending manual bill can be withdrawn."},{status:403});
+      return await withdraw(env.DB,rows[0],session,guard,reason);
+    }
     const own=rows.filter(p=>isOwn(p,session.staffId));
     if(own.length&&(decision!=="completed"||own.some(p=>p.settlement||!canApproveOwn(p,session))))
       return Response.json({success:false,error:"Another approver must review this collection."},{status:403});
     const accounts=new Map<string,number>();
+    let allocation:Allocation|undefined;
     if(decision==="completed"){
       for(const method of new Set(rows.map(p=>p.payment_method.toLowerCase()))){
         const account=await env.DB.prepare("SELECT id FROM finance_accounts WHERE account_name=? COLLATE NOCASE AND status='active'")
           .bind(method).first<{id:number}>();
-        if(!account)return Response.json({success:false,error:"Create an active Finance Account for payment method: "+method},{status:409});
+        if(account&&choosing)return conflict("The payment method now has an active account. Refresh and review.");
+        if(!account){
+          const message="No active finance account for "+method+".";
+          if(rows.length!==1)return conflict(message+" Review this payment separately.");
+          if(rows[0].settlement||!hasPermission(session,"payments.view")||!hasPermission(session,"payments.ledger.view"))
+            return conflict(message);
+          const guard=await manualReviewGuard(env,session);
+          if(!guard||!await env.DB.prepare(`SELECT 1 FROM payments p WHERE p.id=? AND ${guard.sql}`)
+            .bind(rows[0].id,...guard.args).first())return conflict(message);
+          const options=await env.DB.prepare(`SELECT id,account_name FROM finance_accounts
+            WHERE ${generalAccount} ORDER BY account_name,id LIMIT 100`).all<AccountChoice>();
+          const selected=options.results.find(a=>a.id===input.finance_account_id);
+          if(!selected)return Response.json({success:false,error:message,accounts:options.results},
+            {status:409,headers:{"Cache-Control":"private, no-store"}});
+          allocation={guard,account:selected};
+          accounts.set(method,selected.id);
+          continue;
+        }
         accounts.set(method,account.id);
       }
     }
@@ -198,12 +270,13 @@ export async function action({context,request}:ActionFunctionArgs) {
       balances=["paid_amount","due_amount","advance_applied"].every(name=>invoiceInfo.results.some(c=>c.name===name)) &&
         paymentInfo.results.some(c=>c.name==="applied_amount");
     }
-    const statements=reviewStatements(env.DB,rows,session,decision,!!rawIds,reason.slice(0,500),accounts,own.map(p=>p.id),balances);
+    const statements=reviewStatements(env.DB,rows,session,decision,!!rawIds,reason.slice(0,500),accounts,own.map(p=>p.id),balances,allocation);
     const results=await env.DB.batch(statements);
     if(Number(results[own.length?1:0]?.meta?.changes)!==ids.length)
       return Response.json({success:false,error:"Selected payments changed. Refresh and retry."},{status:409});
     return Response.json({success:true,message:(rawIds?ids.length+" selected payment(s) ":"Payment ")+(decision==="completed"?"approved":"rejected")},{headers:{"Cache-Control":"no-store"}});
   }catch(error){
+    if(error instanceof Response)return error;
     if(/NOT NULL constraint failed: erp_audit_logs\.action|outside assigned Branch|cannot approve or reject their own payment/i.test(String(error)))
       return Response.json({success:false,error:"Payment details or review access changed. No changes were committed. Refresh and retry."},{status:409});
     return Response.json({success:false,error:"Payment decision could not be saved. Check the ledger before retrying."},{status:500});

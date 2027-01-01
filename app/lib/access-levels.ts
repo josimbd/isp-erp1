@@ -17,6 +17,8 @@ const aliases:Record<string,string>={
  "/api/ai-command":"/settings/ai-command-center",
  "/network/optical-distribution":"/network/ftth-gis","/settings/optical-distribution":"/network/ftth-gis","/api/optical":"/network/ftth-gis",
  "/payments/bkash-v2":"/settings/payments/bkash-v2","/payments/bkash-paybill-v14":"/settings/payments/bkash-paybill-v14",
+ "/api/payment-reassignments":"/billing/payment-matching",
+ "/api/payment-reassignment-approvals":"/billing/payment-matching",
  "/api/payments":"/billing/collections","/api/invoices":"/billing/list","/api/monthly-billing-settings":"/billing/list",
  "/api/hrm/payroll-advances":"/modules/hrm-payroll-payments",
  "/api/hrm/staff-account":"/staff-permissions","/api/hrm/staff-activity":"/staff-permissions",
