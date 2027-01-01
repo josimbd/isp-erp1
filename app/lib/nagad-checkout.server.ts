@@ -96,10 +96,20 @@ export async function finishNagad(e:Env,callback:URL,providedNonce:string){
  if(!saved)return error("NAGAD_ORDER_NOT_FOUND");
  const detail=JSON.parse(saved.value) as Detail;
  if(detail.nonce!==providedNonce||callback.searchParams.get("payment_ref_id")!==detail.paymentReferenceId||callback.searchParams.get("merchant")!==detail.merchantId)return error("NAGAD_CALLBACK_MISMATCH");
+ return verifyOrder(e,t,id,detail);
+}
+// One verify path for the browser callback and scheduled recovery. Only the
+// independent HTTPS Verify answer can settle or release an attempt.
+async function verifyOrder(e:Env,t:string,id:string,detail:Detail,recovery=false):Promise<{settled:boolean}>{
  const order=await e.DB.prepare("SELECT id,internal_order_id,merchant_account_id,customer_id,invoice_id,amount_minor,status,provider_transaction_id FROM payment_checkout_attempts WHERE internal_order_id=? AND gateway='nagad' AND environment='live'").bind(id).first<Order>();
  if(!order)return error("NAGAD_ORDER_NOT_FOUND");
  if(order.status==="settled")return {settled:true};
  if(!["pending","initiated","review","verified"].includes(order.status))return error("NAGAD_ORDER_NOT_VERIFIABLE");
+ if(recovery){
+  const scope=await getPaymentSettlementScope(e.DB,order.customer_id,null);
+  const branch=await merchantReceivesCustomer(e.DB,order.merchant_account_id,scope.branch_id,scope.pop_id);
+  if(!branch||!await permitsMerchantPortal(e,order.merchant_account_id,"customer_portal",branch,scope.pop_id,null)||!await suiteChannelAllowed(e,order.customer_id,"checkout"))return error("NAGAD_SCOPE_DISABLED");
+ }
  const {row,c}=await getMerchant(e,order.merchant_account_id);
  if(await merchantDigest(row)!==detail.credentialDigest||c.merchantId!==detail.merchantId)return error("NAGAD_MERCHANT_CHANGED_REVIEW");
  // The callback status is never evidence of payment. Only the independent
@@ -109,7 +119,7 @@ export async function finishNagad(e:Env,callback:URL,providedNonce:string){
  catch(err){
   // Only a matching HTTPS Verify response proving Cancelled/Aborted may
   // release an unverified attempt. Never downgrade a verified or settled one.
-  if(err instanceof NagadError&&["NAGAD_PAYMENT_TERMINAL_Cancelled","NAGAD_PAYMENT_TERMINAL_Aborted"].includes(err.code)){
+  if(err instanceof NagadError&&["NAGAD_PAYMENT_TERMINAL_Cancelled","NAGAD_PAYMENT_TERMINAL_Aborted"].includes(err.code)&&(!recovery||order.status!=="pending")){
    await e.DB.prepare("UPDATE payment_checkout_attempts SET status='cancelled',updated_at=datetime('now') WHERE id=? AND status IN('pending','initiated','review') AND provider_transaction_id IS NULL").bind(order.id).run();
   }
   throw err;
@@ -120,4 +130,23 @@ export async function finishNagad(e:Env,callback:URL,providedNonce:string){
  if(changed.meta.changes!==1){const current=await e.DB.prepare("SELECT status FROM payment_checkout_attempts WHERE id=?").bind(order.id).first<{status:string}>();if(current?.status==="settled")return {settled:true};return error("NAGAD_ORDER_CHANGED");}
  try{await processIncomingPayment(e,{gateway:"nagad",checkoutProvider:"NAGAD_CHECKOUT",invoiceId:order.invoice_id,customerId:order.customer_id,amount:order.amount_minor/100,transactionId:result.transactionId,internalOrderId:id,verificationSource:"provider-server-verify:nagad-checkout",verifiedByServer:true,currency:"BDT"});return {settled:true};}
  catch{const current=await e.DB.prepare("SELECT status FROM payment_checkout_attempts WHERE id=?").bind(order.id).first<{status:string}>();return {settled:current?.status==="settled"};}
+}
+// Bounded reconciliation, only for attempts backed by this installation's saved order.
+export const NAGAD_RECOVERY_BATCH=10;
+export async function recoverNagad(e:Env){
+ const t=paymentPortalTenant(e);if(!t)return;
+ const policy=await readPaymentPolicy(e);
+ if(!permitsGateway(policy,"NAGAD_CHECKOUT")||!permitsFeature(policy,"live_mode")||!permitsFeature(policy,"auto_settlement_renewal")||await getSettlementMode(e.DB,"nagad")!=="auto")return;
+ const prefix=orderKey(t,"");
+ const rows=(await e.DB.prepare("SELECT a.id,a.internal_order_id,a.updated_at,s.value FROM payment_checkout_attempts a JOIN settings s ON s.key=?||a.internal_order_id WHERE a.gateway='nagad' AND a.environment='live' AND a.status IN('pending','initiated','review','verified') AND a.updated_at<datetime('now','-2 minutes') ORDER BY a.updated_at,a.id LIMIT ?").bind(prefix,NAGAD_RECOVERY_BATCH).all<{id:number;internal_order_id:string;updated_at:string;value:string}>()).results??[];
+ for(const row of rows){
+  try{
+   const detail=JSON.parse(row.value) as Detail;
+   if(!/^[A-Za-z0-9]{5,20}$/.test(row.internal_order_id)||!detail||typeof detail.paymentReferenceId!=="string"||typeof detail.merchantId!=="string"||! /^[a-f0-9]{64}$/.test(detail.credentialDigest)||! /^[a-f0-9]{64}$/.test(detail.nonce))continue;
+   // Claim the stale attempt once; another overlapping recovery must not re-query it.
+   const claim=await e.DB.prepare("UPDATE payment_checkout_attempts SET updated_at=datetime('now') WHERE id=? AND internal_order_id=? AND gateway='nagad' AND environment='live' AND status IN('pending','initiated','review','verified') AND updated_at=? AND EXISTS(SELECT 1 FROM settings WHERE key=? AND value=?)").bind(row.id,row.internal_order_id,row.updated_at,orderKey(t,row.internal_order_id),row.value).run();
+   if(claim.meta.changes!==1)continue;
+   await verifyOrder(e,t,row.internal_order_id,detail,true);
+  }catch{/* uncertain results stay held */}
+ }
 }

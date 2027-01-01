@@ -25,3 +25,9 @@ assert.ok(!restore.includes("fetch("));
 for(const name of ["team-access","settings-customizer","settings.nocode-studio","settings.payments.bkash-v2","settings.payments.bkash-paybill-v14","module-placeholder"])
  assert.ok(read("app/routes/"+name+".tsx").includes("<RestoreSectionDefaults"),name);
 console.log("PASS studio navigation, narrow editor, hidden routes, bilingual labels, gateway layout parity and scoped restore bindings");
+
+// Desktop Payment Gateways uses the native vertical provider list, not a card grid.
+const referenceWorkspaces=read("app/styles/reference-workspaces.css");
+assert.doesNotMatch(referenceWorkspaces,/\.j-shell \.pg-page \.pg-master\s*\{[^}]*grid-template-columns/);
+assert.doesNotMatch(referenceWorkspaces,/\.j-shell \.pg-page \.pg-split\s*\{[^}]*grid-template-columns/);
+assert.match(payment,/@media\(min-width:1024px\)\{\.pg-split\{flex-direction:row;align-items:flex-start\}\.pg-master\{flex:0 0 20%;min-width:210px;max-width:250px\}\}/);

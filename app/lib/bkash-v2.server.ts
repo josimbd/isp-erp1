@@ -193,6 +193,10 @@ async function completion(e:V2Env,p:Tx,d:Record<string,unknown>,from:string){
 async function guardErpTestOrder(e:V2Env,p:Tx){
  if(p.environment==="sandbox"&&p.tenant_id!==STAGE_TENANT&&p.sandbox_invoice?.startsWith("ERP-"))await requireTest(e as TestEnv,p.tenant_id);
 }
+// An expired local hold is not evidence that the provider cannot complete it.
+// Reconcile stale attempts without releasing the invoice or repeating Execute.
+export const V2_STALE_INITIATED_MS=60*60000;
+export const V2_RECOVERY_BATCH=10;
 export async function query(e:V2Env,p:Tx,allowCancel=false){
  await guardErpTestOrder(e,p);
  if(p.status==="verified"){await settle(e,p);return;}
@@ -538,7 +542,7 @@ export async function recoverBkashV2(e:V2Env){
  if(e.BKASH_V2_ENABLED!=="true")return;
  const t=tenant(e);
  // Active mode only selects new orders. Recovery keeps each original profile.
- const profiles=await all<{environment:Mode}>(e,"SELECT DISTINCT environment FROM bkash_v2_transactions WHERE tenant_id=? AND (status IN ('executing','query_pending','verified') OR EXISTS(SELECT 1 FROM bkash_v2_refunds r WHERE r.merchant_invoice_number=bkash_v2_transactions.merchant_invoice_number AND r.status IN ('sending','unknown')))",t);
+ const profiles=await all<{environment:Mode}>(e,"SELECT DISTINCT environment FROM bkash_v2_transactions WHERE tenant_id=? AND (status IN ('executing','query_pending','verified') OR (status='initiated' AND payment_id IS NOT NULL AND updated_at_ms<?) OR EXISTS(SELECT 1 FROM bkash_v2_refunds r WHERE r.merchant_invoice_number=bkash_v2_transactions.merchant_invoice_number AND r.status IN ('sending','unknown')))",t,clock()-V2_STALE_INITIATED_MS);
  for(const row of profiles){
   try{await recoverProfile(await profileEnv(e as VaultEnv,t,row.environment),t);}
   catch{console.warn("Payment recovery unavailable for "+row.environment);}
@@ -547,12 +551,18 @@ export async function recoverBkashV2(e:V2Env){
 async function recoverProfile(e:V2Env,t:string){
  const c=cfg(e);
  // Bound each cron invocation. Never re-execute or re-refund; only query/status.
- const rows=await all<Tx>(e,"SELECT * FROM bkash_v2_transactions WHERE tenant_id=? AND environment=? AND status IN ('executing','query_pending','verified') AND updated_at_ms<? ORDER BY updated_at_ms LIMIT 1",t,c.mode,clock()-120000);
+ const rows=await all<Tx>(e,"SELECT * FROM bkash_v2_transactions WHERE tenant_id=? AND environment=? AND status IN ('executing','query_pending','verified') AND updated_at_ms<? ORDER BY updated_at_ms LIMIT ?",t,c.mode,clock()-120000,V2_RECOVERY_BATCH);
  for(const p of rows){
   try{await query(e,p);}catch{/* uncertain results stay fenced */}
   // Rotate an unresolved order after every check (including an Initiated response)
   // so it cannot starve other pending payments during automatic reconciliation.
   await run(e,"UPDATE bkash_v2_transactions SET updated_at_ms=? WHERE merchant_invoice_number=? AND status=?",clock(),p.merchant_invoice_number,p.status);
+ }
+ // Stale initiated checkouts are queried; all non-completed results stay held.
+ const stale=await all<Tx>(e,"SELECT * FROM bkash_v2_transactions WHERE tenant_id=? AND environment=? AND status='initiated' AND payment_id IS NOT NULL AND updated_at_ms<? ORDER BY updated_at_ms LIMIT ?",t,c.mode,clock()-V2_STALE_INITIATED_MS,V2_RECOVERY_BATCH);
+ for(const p of stale){
+  try{await query(e,p);}catch{/* uncertain results stay held */}
+  await run(e,"UPDATE bkash_v2_transactions SET updated_at_ms=? WHERE merchant_invoice_number=? AND status='initiated'",clock(),p.merchant_invoice_number);
  }
  const pending=await one<Refund>(e,"SELECT r.* FROM bkash_v2_refunds r JOIN bkash_v2_transactions p ON p.merchant_invoice_number=r.merchant_invoice_number WHERE p.tenant_id=? AND p.environment=? AND r.status IN ('sending','unknown') AND r.updated_at_ms<? ORDER BY r.updated_at_ms LIMIT 1",t,c.mode,clock()-120000);
  if(pending)try{await refundStatus(e,await find(e,t,c.mode,pending.merchant_invoice_number),pending);}catch{await run(e,"UPDATE bkash_v2_refunds SET updated_at_ms=? WHERE approval_id=? AND status IN ('sending','unknown')",clock(),pending.approval_id);}
