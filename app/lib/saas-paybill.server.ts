@@ -1,3 +1,4 @@
+import {subscriptionTermEnd} from '../../apps/control-plane/subscription-terms.mjs';
 import type {AuthEnv} from "./auth.server";
 import {getSettlementMode} from "./payment-settlement.server";
 import type {MerchantIdentity,PaymentClaim,VerificationResult} from "./payment-provider-verification.server";
@@ -55,12 +56,7 @@ function amountMinor(value:string):number|null{
 }
 export function commercialRenewalEnd(start:number,cycle:string):number{
  if(!positive(start)||start>8640000000000000||!["monthly","yearly"].includes(cycle))throw Error("Invalid renewal");
- const d=new Date(start),day=d.getUTCDate();
- d.setUTCDate(1);d.setUTCMonth(d.getUTCMonth()+(cycle==="yearly"?12:1));
- const last=new Date(d.getTime());last.setUTCMonth(last.getUTCMonth()+1,0);
- d.setUTCDate(Math.min(day,last.getUTCDate()));
- const end=d.getTime();if(!positive(end)||end<=start||end>8640000000000000)throw Error("Invalid renewal");
- return end;
+ return subscriptionTermEnd(start,cycle==="yearly"?"year":"month",1);
 }
 // Called only after existing authenticated PayBill query resolves the merchant.
 export async function queryCommercialPaybill(env:CommercialPaybillEnv,provider:Provider,merchantId:number,code:string):Promise<CommercialResult|null>{
