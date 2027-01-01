@@ -1488,6 +1488,8 @@ export const en = {
   "User management sections": "User management sections",
   "Staff Access": "Staff Access",
   "New Staff Access": "New Staff Access",
+  "All staff": "All staff",
+  "Sr. No.": "Sr. No.",
   "Application Users": "Application Users",
   "User Roles & Permissions": "User Roles & Permissions",
   "Staff accounts and role assignments · passwords are never displayed": "Staff accounts and role assignments · passwords are never displayed",

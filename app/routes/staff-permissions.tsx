@@ -35,6 +35,7 @@ const {roles,staff,modules,canOnboard,canPortal}=useLoaderData<typeof loader>();
   const [search,setSearch]=useState("");
   const [statusFilter,setStatusFilter]=useState("");
   const [roleFilter,setRoleFilter]=useState("");
+  const [staffFilter,setStaffFilter]=useState("");
   const [page,setPage]=useState(1);
   const [pageSize,setPageSize]=useState(25);
   const [staffId,setStaffId]=useState("");
@@ -50,7 +51,7 @@ const {roles,staff,modules,canOnboard,canPortal}=useLoaderData<typeof loader>();
   const switchTab=(tab:typeof activeTab)=>{if(canNavigate){setActiveTab(tab);}};
   const isProtected=(s:any)=>["admin","super_admin"].includes(s.role);
   const userStatus=(s:any)=>!s.is_active?"inactive":!s.has_password?"notassigned":!s.login_enabled?"inactive":"active";
-  const visibleStaff=(staff as any[]).filter(s=>(!statusFilter||userStatus(s)===statusFilter)&&(!roleFilter||String(s.assigned_roles??"").split(",").includes(roleFilter))&&`${s.name} ${s.email} ${s.login_id??""}`.toLowerCase().includes(search.trim().toLowerCase()));
+  const visibleStaff=(staff as any[]).filter(s=>(!statusFilter||userStatus(s)===statusFilter)&&(!staffFilter||String(s.id)===staffFilter)&&(!roleFilter||String(s.assigned_roles??"").split(",").includes(roleFilter))&&`${s.name} ${s.email} ${s.login_id??""}`.toLowerCase().includes(search.trim().toLowerCase()));
   const pages=Math.max(1,Math.ceil(visibleStaff.length/pageSize));
   const currentPage=Math.min(page,pages);
   async function post(url:string,payload:Record<string,unknown>) {
@@ -68,38 +69,40 @@ const {roles,staff,modules,canOnboard,canPortal}=useLoaderData<typeof loader>();
   const selected=(staff as any[]).find(s=>String(s.id)===staffId);
   const tabs=[["users","Staff Access"],["groups","User Roles (Group)"],["matrix","Role Modules (Granular Matrix)"],...(canPortal?[["portal","Client Portal Menus"]]:[])] as [typeof activeTab,string][];
   return <main className="au-page">
-    <header className="au-head"><h1>{t("Staff Access")}</h1><span>JupiterBD ERP / Security · {t("Staff accounts and role assignments · passwords are never displayed")}</span></header>
+    <header className="au-head"><div><h1>{t("Staff Access")}</h1><span>{t("Staff accounts and role assignments · passwords are never displayed")}</span></div><span>JupiterBD ERP › {t("Staff Access")}</span></header>
     {notice&&<p role="status" className="au-note au-ok">{notice}</p>}
     {error&&<p role="alert" className="au-note au-bad">{error}</p>}
-    <nav aria-label={t("User management sections")} className="au-tabs">
-      {tabs.map(([key,label])=><button key={key} type="button" aria-pressed={activeTab===key} disabled={!canNavigate} onClick={()=>switchTab(key)}>{t(label)}</button>)}
-    </nav>
-    {activeTab==="users"&&<section className="au-card">
-      <div className="au-tools">
-        <input type="search" aria-label={t("Search users")} value={search} onChange={e=>{setSearch(e.target.value);setPage(1);}} placeholder={t("Name, login ID or email")}/>
-        <select aria-label={t("User status")} value={statusFilter} onChange={e=>{setStatusFilter(e.target.value);setPage(1);}}><option value="">{t("All statuses")}</option><option value="active">{t("Active")}</option><option value="inactive">{t("Inactive")}</option><option value="notassigned">{t("Login not assigned")}</option></select>
-        <select aria-label={t("User role")} value={roleFilter} onChange={e=>{setRoleFilter(e.target.value);setPage(1);}}><option value="">{t("All roles")}</option>{(roles as any[]).map(r=><option key={r.role_key} value={r.role_key}>{r.role_name}</option>)}</select>
-        <select aria-label={t("Rows per page")} value={pageSize} onChange={e=>{setPageSize(Number(e.target.value));setPage(1);}}>{[10,25,50,100].map(n=><option key={n} value={n}>{n} / {t("page")}</option>)}</select>
-        <div className="au-actions">
-          {canOnboard&&<AppUserLauncher onSaved={()=>revalidator.revalidate()}/>}
-          <button type="button" className="au-btn" onClick={()=>switchTab("groups")}>{t("New Role")}</button>
-          <button type="button" className="au-btn au-primary" onClick={()=>switchTab("matrix")}>{t("Set Role Permissions")}</button>
-        </div>
+    <div className="au-card">
+    <div className="au-bar">
+      <nav aria-label={t("User management sections")} className="au-tabs">
+        {tabs.map(([key,label])=><button key={key} type="button" aria-pressed={activeTab===key} disabled={!canNavigate} onClick={()=>switchTab(key)}>{t(label)}</button>)}
+      </nav>
+      {activeTab==="users"&&canOnboard&&<AppUserLauncher onSaved={()=>revalidator.revalidate()}/>}
+    </div>
+    {activeTab==="users"&&<section>
+      <div className="au-filters">
+        <label>{t("User status")}<select value={statusFilter} onChange={e=>{setStatusFilter(e.target.value);setPage(1);}}><option value="">{t("All statuses")}</option><option value="active">{t("Active")}</option><option value="inactive">{t("Inactive")}</option><option value="notassigned">{t("Login not assigned")}</option></select></label>
+        <label>{t("Staff")}<select value={staffFilter} onChange={e=>{setStaffFilter(e.target.value);setPage(1);}}><option value="">{t("All staff")}</option>{(staff as any[]).map(s=><option key={s.id} value={String(s.id)}>{s.name}</option>)}</select></label>
+        <label>{t("User role")}<select value={roleFilter} onChange={e=>{setRoleFilter(e.target.value);setPage(1);}}><option value="">{t("All roles")}</option>{(roles as any[]).map(r=><option key={r.role_key} value={r.role_key}>{r.role_name}</option>)}</select></label>
       </div>
-      <div className="au-scroll"><table className="au-table"><thead><tr><th>{t("Staff")}</th><th>{t("Login ID")}</th><th>{t("Role / Group")}</th><th>{t("Assigned Modules")}</th><th>{t("Login status")}</th><th>{t("Action")}</th></tr></thead><tbody>
-      {visibleStaff.slice((currentPage-1)*pageSize,currentPage*pageSize).map(s=>{const state=userStatus(s),own=(modules as Record<string,string[]>)[String(s.id)]||[];return <tr key={s.id}>
-        <td><b>{s.name}</b><small>{s.email}</small></td><td>{s.login_id||s.email}</td><td>{roleNames(s)}</td>
-        <td title={isProtected(s)?undefined:own.map(moduleName).join(", ")}>{isProtected(s)?<span className="au-chip">{t("All modules")}</span>:own.length?<>{own.slice(0,3).map(m=><span key={m} className="au-chip">{moduleName(m)}</span>)}{own.length>3&&<span className="au-chip">+{own.length-3}</span>}</>:"—"}</td>
+      <div className="au-tools">
+        <label>{t("Show")} <select value={pageSize} onChange={e=>{setPageSize(Number(e.target.value));setPage(1);}}>{[10,25,50,100].map(n=><option key={n} value={n}>{n}</option>)}</select> {t("entries")}</label>
+        <label>{t("Search")}: <input type="search" aria-label={t("Search users")} value={search} onChange={e=>{setSearch(e.target.value);setPage(1);}} placeholder={t("Name, login ID or email")}/></label>
+      </div>
+      <div className="au-scroll"><table className="au-table"><thead><tr><th>{t("Sr. No.")}</th><th>{t("Login ID")}</th><th>{t("Status")}</th><th>{t("Staff")}</th><th>{t("Role / Group")}</th><th>{t("Assigned Modules")}</th><th>{t("Action")}</th></tr></thead><tbody>
+      {visibleStaff.slice((currentPage-1)*pageSize,currentPage*pageSize).map((s,index)=>{const state=userStatus(s),own=(modules as Record<string,string[]>)[String(s.id)]||[];return <tr key={s.id}>
+        <td>{(currentPage-1)*pageSize+index+1}</td><td>{s.login_id||s.email}</td>
         <td><span className={"au-badge au-"+state}>{t(state==="active"?"Active":state==="inactive"?"Inactive":"Login not assigned")}</span></td>
+        <td><b>{s.name}</b><small>{s.email}</small></td><td>{roleNames(s)}</td>
+        <td title={isProtected(s)?undefined:own.map(moduleName).join(", ")}>{isProtected(s)?<span className="au-chip">{t("All modules")}</span>:own.length?<>{own.slice(0,3).map(m=><span key={m} className="au-chip">{moduleName(m)}</span>)}{own.length>3&&<span className="au-chip">+{own.length-3}</span>}</>:"—"}</td>
         <td><button type="button" className="au-btn" disabled={!!saving} aria-haspopup="dialog" onClick={()=>setStaffId(String(s.id))}>{t("Manage access")}</button></td></tr>})}
-      {!visibleStaff.length&&<tr><td colSpan={6}>{t("No matching staff")}</td></tr>}
+      {!visibleStaff.length&&<tr><td colSpan={7}>{t("No matching staff")}</td></tr>}
       </tbody></table></div>
       <div className="au-foot">
-        <span>{visibleStaff.length} {t("users")} · {currentPage}/{pages}</span><div><button type="button" className="au-btn" disabled={currentPage<=1} onClick={()=>setPage(currentPage-1)}>{t("Previous")}</button><button type="button" className="au-btn" disabled={currentPage>=pages} onClick={()=>setPage(currentPage+1)}>{t("Next")}</button></div>
+        <span>{t("Showing")} {visibleStaff.length?(currentPage-1)*pageSize+1:0}–{Math.min(currentPage*pageSize,visibleStaff.length)} {t("of")} {visibleStaff.length}</span><div><button type="button" className="au-btn" disabled={currentPage<=1} onClick={()=>setPage(currentPage-1)}>{t("Previous")}</button><span className="au-pageno">{currentPage}</span><button type="button" className="au-btn" disabled={currentPage>=pages} onClick={()=>setPage(currentPage+1)}>{t("Next")}</button></div>
       </div>
     </section>}
-    {activeTab==="users"&&selected&&<UserAccessDrawer key={staffId} staffId={Number(staffId)} roles={activeRoles} currentRole={String(selected.assigned_roles||"").split(",")[0]||""} canOnboard={canOnboard} onClose={()=>setStaffId("")} onAccountUpdated={()=>revalidator.revalidate()}/>}
-    {activeTab==="groups"&&<section style={{background:"var(--bg-surface)",border:surfaceBorder,borderRadius:12,padding:18}}>
+    {activeTab==="groups"&&<section>
       <h2 style={{fontSize:18,marginTop:0}}>{t("User Roles (Group)")}</h2>
       <p style={{fontSize:12,color:"var(--color-text-main)"}}>Custom roles are stored in this installation. Built-in roles remain protected. Deactivating a custom role removes its grants from active sessions on the next permission refresh.</p>
       <form onSubmit={e=>{e.preventDefault();void post("/api/staff/roles",{operation:"create_role",role_key:roleKeyDraft,role_name:roleNameDraft,description:roleDescriptionDraft});}} style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(180px,1fr))",gap:10,marginBottom:16}}>
@@ -110,13 +113,15 @@ const {roles,staff,modules,canOnboard,canPortal}=useLoaderData<typeof loader>();
       </form>
       <div style={{display:"grid",gap:8}}>{(roles as any[]).map(r=><article key={r.id} style={{display:"flex",justifyContent:"space-between",gap:12,alignItems:"center",padding:12,border:surfaceBorder,borderRadius:9,flexWrap:"wrap"}}><div><b>{r.role_name}</b><small style={{display:"block",color:"var(--color-text-main)"}}>{r.role_key} · {r.is_system?"Built-in":"Custom"} · {r.is_active?"Active":"Inactive"}</small><span>{r.description}</span> · <small>{(staff as any[]).filter(s=>String(s.assigned_roles||"").split(",").includes(r.role_key)).length} {t("users")}</small></div>{Number(r.is_active)===1&&<button style={smallButton} disabled={!!saving} onClick={()=>{setRoleKey(r.role_key);switchTab("matrix");}}>{t("Permissions")}</button>}{!r.is_system&&<div style={{display:"flex",gap:6}}><button style={smallButton} disabled={!!saving} onClick={()=>{const name=window.prompt("Role name",r.role_name);if(name===null)return;const description=window.prompt("Description",r.description||"");if(description===null)return;void post("/api/staff/roles",{operation:"update_role",id:r.id,role_name:name,description});}}>Edit</button><button style={smallButton} disabled={!!saving} onClick={()=>post("/api/staff/roles",{operation:"set_role_status",id:r.id,is_active:!r.is_active})}>{r.is_active?"Deactivate":"Activate"}</button></div>}</article>)}</div>
     </section>}
-    {activeTab==="portal"&&<section style={{background:"var(--bg-surface)",border:surfaceBorder,borderRadius:12,padding:18}}>
+    {activeTab==="portal"&&<section>
       <h2 style={{fontSize:18,marginTop:0}}>{t("Client Portal Menus")}</h2>
       <PortalSectionSwitches/>
       {canPortal&&<a href="/modules/client-portal-manage" style={{...primary,display:"inline-block",textDecoration:"none"}}>{t("Open Client Portal Access")}</a>}
     </section>}
-    {activeTab==="matrix"&&<section style={{background:"var(--bg-surface)",border:surfaceBorder,borderRadius:12,padding:18}}><h2 style={{fontSize:17,marginTop:0}}>{t("Role permission matrix")}</h2><Suspense fallback={<p role="status">{t("Loading…")}</p>}><RoleAccessPanel roleKey={roleKey} onRole={setRoleKey} onNotice={setNotice} onDirty={setDirty}/></Suspense></section>}
+    {activeTab==="matrix"&&<section><h2 style={{fontSize:17,marginTop:0}}>{t("Role permission matrix")}</h2><Suspense fallback={<p role="status">{t("Loading…")}</p>}><RoleAccessPanel roleKey={roleKey} onRole={setRoleKey} onNotice={setNotice} onDirty={setDirty}/></Suspense></section>}
 
+    </div>
+    {activeTab==="users"&&selected&&<UserAccessDrawer key={staffId} staffId={Number(staffId)} roles={activeRoles} currentRole={String(selected.assigned_roles||"").split(",")[0]||""} canOnboard={canOnboard} onClose={()=>setStaffId("")} onAccountUpdated={()=>revalidator.revalidate()}/>}
     <p style={{fontSize:11,color:"var(--color-text-main)",marginTop:14}}>Security note: permission changes are recorded in the audit log. The server evaluates effective permissions and applicable access limits.</p>
   </main>;
 }
