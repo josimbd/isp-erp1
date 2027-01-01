@@ -1,0 +1,38 @@
+{
+  // Commercial ERP on the account with the paid plan. joslinkbd.com itself stays on its
+  // own account, where apps/joslink-edge forwards requests here. Same code as wrangler.jsonc,
+  // with its own database, storage and secrets; nothing is shared with isp-erp.
+  // Build:  ERP_WRANGLER_CONFIG=wrangler.joslink-paid.jsonc npm run build
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "joslink-commercial-erp",
+  "main": "./workers/joslink.ts",
+  "compatibility_date": "2026-10-23",
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": { "enabled": true },
+  "upload_source_maps": false,
+  // The forwarder reaches it here. With JOSLINK_EDGE_SECRET set, every other visitor gets 404.
+  "workers_dev": true,
+  "preview_urls": false,
+  "vars": {
+    "PAYMENT_POLICY_MODE": "owner_standalone",
+    "STAFF_SESSION_D1_MODE": "authoritative"
+  },
+  "assets": { "directory": "./build/client" },
+  // One SQLite database per hosted ISP. Nothing uses it until ISP_HOSTING_MODE is set.
+  // A release that adds or changes this must use `wrangler deploy`, not `versions upload`.
+  "durable_objects": { "bindings": [{ "name": "ISP_DATABASE", "class_name": "IspDatabase" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["IspDatabase"] }],
+  "triggers": { "crons": ["0 2 * * *", "*/5 * * * *", "5 18 * * *", "* * * * *"] },
+  "d1_databases": [
+    { "binding": "DB", "database_name": "joslink-commercial-db", "database_id": "ab6047ce-acc1-4d31-bf69-cc20fd1051f3" }
+  ],
+  "r2_buckets": [
+    { "binding": "CUSTOMER_DOCUMENTS", "bucket_name": "joslink-commercial-documents" },
+    { "binding": "BRAND_ASSETS", "bucket_name": "joslink-commercial-branding" },
+    { "binding": "BACKUPS", "bucket_name": "joslink-commercial-backups" },
+    { "binding": "MOBILE_APP_DOWNLOADS", "bucket_name": "joslink-commercial-mobile" }
+  ],
+  "kv_namespaces": [
+    { "binding": "CACHE", "id": "502ee7bf0bed4a1d9f7d69c517934855" }
+  ]
+}
