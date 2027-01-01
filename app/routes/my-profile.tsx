@@ -1,3 +1,4 @@
+import { Authenticator } from "../components/Authenticator";
 import { UnifiedSearchBar } from "../components/UnifiedSearchBar";
 import { useEffect, useState, type FormEvent } from "react";
 import { useRevalidator } from "react-router";
@@ -527,7 +528,7 @@ export default function MyProfile() {
             </nav>
             <div className="profile-pane">
               <h2>{t(tab)}</h2>
-              {tab === tabs[6] ? <PasskeyEnrollment key={tab}/> : tab === tabs[4] || tab === tabs[5] ? (
+              {tab === tabs[6] ? <div key={tab}><Authenticator/><PasskeyEnrollment/></div> : tab === tabs[4] || tab === tabs[5] ? (
                 <History key={tab} login={tab === tabs[5]} />
               ) : (
                 <ProfileForm

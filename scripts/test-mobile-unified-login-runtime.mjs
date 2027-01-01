@@ -24,7 +24,7 @@ function sourceModule(file) {
   assert.equal(source.diagnostics?.length || 0, 0, 'TypeScript syntax in ' + absolute);
   const module = new vm.SourceTextModule(source.outputText, { context, identifier: absolute,
     async importModuleDynamically(specifier){
-      if(specifier!=='./cascade.server')throw Error('Unexpected dynamic login dependency: '+specifier);
+      if(!['./cascade.server','../lib/cascade.server'].includes(specifier))throw Error('Unexpected dynamic login dependency: '+specifier);
       const imported=new vm.SyntheticModule(['cascade'],function(){this.setExport('cascade',cascade);},{context});
       await imported.link(()=>{});await imported.evaluate();return imported;
     }
@@ -101,7 +101,7 @@ sqlite.exec(`
   CREATE TABLE staff(id INTEGER PRIMARY KEY,name TEXT,email TEXT,role TEXT,is_active INTEGER);
   CREATE TABLE staff_auth(staff_id INTEGER,password_hash TEXT,password_salt TEXT,iterations INTEGER);
   CREATE TABLE hrm_staff_account_controls(staff_id INTEGER,login_id TEXT,login_enabled INTEGER,revoked_after_ms INTEGER);
-  CREATE TABLE customers(id INTEGER PRIMARY KEY,name TEXT,client_code TEXT,status TEXT);
+  CREATE TABLE customers(id INTEGER PRIMARY KEY,name TEXT,client_code TEXT,status TEXT,phone TEXT,username TEXT,pppoe_username TEXT);
   CREATE TABLE customer_portal_auth(customer_id INTEGER,password_hash TEXT,password_salt TEXT,iterations INTEGER,is_enabled INTEGER);
   CREATE TABLE staff_login_activity(id INTEGER PRIMARY KEY,staff_id INTEGER,event_type TEXT,ip_address TEXT,user_agent TEXT,latitude REAL,longitude REAL,location_accuracy REAL,actor_type TEXT,actor_id TEXT,actor_label TEXT,actor_identifier TEXT);
   CREATE TABLE staff_geo_login_policies(staff_id INTEGER,mode TEXT);
@@ -143,7 +143,7 @@ for (const [id, login, role, active, enabled] of staffFixtures) {
 }
 sqlite.exec('INSERT INTO hrm_staff_permission_overrides VALUES(3,1,0),(3,3,1)');
 for (const [id, code, status, enabled] of [[101, 'C100', 'active', 1], [102, 'COLLISION', 'active', 1], [103, 'CLIENT-LOCKED', 'active', 0], [104, 'CLIENT-INACTIVE', 'inactive', 1]]) {
-  sqlite.prepare('INSERT INTO customers VALUES(?,?,?,?)').run(id, `Customer ${id}`, code, status);
+  sqlite.prepare('INSERT INTO customers(id,name,client_code,status) VALUES(?,?,?,?)').run(id, `Customer ${id}`, code, status);
   sqlite.prepare('INSERT INTO customer_portal_auth VALUES(?,?,?,?,?)').run(id, hash.passwordHash, hash.passwordSalt, hash.iterations, enabled);
 }
 
@@ -284,7 +284,7 @@ body = await response.json(); assert.equal(response.status, 200); assert.equal(b
 
 // The shared web form chooses the destination on the server and never exposes a mobile token.
 sqlite.exec("INSERT INTO permissions VALUES(4,'branches.manage');INSERT INTO hrm_staff_permission_overrides VALUES(5,4,1)");
-for(const [identifier,next] of [['C100','/client'],['admin','/'],['employee','/my-profile'],['reseller','/pop/list']]){
+for(const [identifier,next] of [['C100','/client'],['admin','/'],['employee','/customers'],['reseller','/pop/list']]){
  reset();
  const request=makeRequest(input(identifier,{role:'admin',next:'/'}),{Cookie:'jupiter_client_session=previous; jupiter_session=previous'},'https://erp.example.invalid/api/portal/login');
  const res=await invoke(request);
@@ -544,11 +544,57 @@ sqlite.exec("DELETE FROM staff_auth_login_limits");
 delete env.STAFF_WEBAUTHN_ORIGIN;
 console.log("PASS verified-password factor diagnostics in web and mobile, neutral credential failures, audit and no session cookie");
 
+// Authenticator 2FA for staff without a passkey, through the same sign-in path.
+sqlite.exec("DELETE FROM staff_passkey_recovery_codes; DELETE FROM staff_passkey_credentials; UPDATE hrm_staff_account_controls SET staff_passkey_required=0 WHERE staff_id=2; DELETE FROM staff_auth_login_limits; CREATE TABLE IF NOT EXISTS erp_audit_logs(id INTEGER PRIMARY KEY,actor_staff_id INTEGER,action TEXT,module TEXT,entity_type TEXT,entity_id TEXT)");
+env.SMS_VAULT_ROOT_KEY="ab".repeat(32);
+const totpModule=await load('app/lib/totp.server.ts'); await totpModule.evaluate();
+const totp=totpModule.namespace;
+const app=await totp.beginTotp(env,2,"admin");
+const backup=await totp.confirmTotp(env,2,await totp.totpCode(app.secret,Math.floor(Date.now()/30000)));
+assert.equal(backup.length,8);
+response=await signIn("admin");
+assert.equal(response.status,428);
+assert.equal((await response.json()).totpRequired,true);
+assert.equal(response.headers.get("Set-Cookie"),null);
+response=await signIn("admin",{mfa:{method:"totp",code:"0000000000"}});
+assert.equal(response.status,401);
+assert.equal(response.headers.get("Set-Cookie"),null);
+response=await signIn("admin",{mfa:{method:"recovery",code:backup[0]}});
+assert.equal(response.status,200);
+response=await signIn("admin",{mfa:{method:"recovery",code:backup[0]}});
+assert.equal(response.status,401);
+await totp.removeTotp(env,2,2);
+response=await signIn("admin");
+assert.equal(response.status,200);
+console.log("PASS authenticator 2FA gates staff sign-in and each backup code works once");
+
 
 env.CACHE=legacyCache;
 delete env.STAFF_SESSION_D1_MODE;
 delete env.PAYMENT_POLICY_MODE;
 console.log("PASS staff login with D1 quotas and sessions during KV outage; rate limit, reset, outage denial, logout");
+
+// One sign-in box: clients may type a mobile number or username, only when it is theirs alone.
+{
+ const testPhone=tail=>['017','11000',tail].join('');
+ reset();env.PAYMENT_POLICY_MODE='owner_standalone';
+ sqlite.exec("UPDATE customers SET phone='"+testPhone('101')+"',username='rahim.home',pppoe_username='rahim-ppp' WHERE id=101");
+ const add=(id,code,status,enabled,phone,username)=>{
+  sqlite.prepare('INSERT INTO customers(id,name,client_code,status,phone,username) VALUES(?,?,?,?,?,?)').run(id,'Customer '+id,code,status,phone,username);
+  sqlite.prepare('INSERT INTO customer_portal_auth VALUES(?,?,?,?,?)').run(id,hash.passwordHash,hash.passwordSalt,hash.iterations,enabled);
+ };
+ add(111,'D1','active',1,testPhone('111'),null);add(112,'D2','active',1,'88'+testPhone('111'),null);
+ add(113,'D3','active',0,testPhone('113'),'off.user');add(114,'D4','active',1,testPhone('114'),'employee');
+ const portal=id=>invoke(makeRequest(input(id),{},'https://erp.example.invalid/api/portal/login'));
+ for(const id of ['C100',testPhone('101'),'+880 '+testPhone('101').slice(1,5)+'-'+testPhone('101').slice(5),'88'+testPhone('101'),'Rahim.Home','rahim-ppp']){
+  const r=await portal(id);assert.equal(r.status,200,id);assert.equal((await r.json()).next,'/client',id);
+ }
+ for(const id of [testPhone('111'),testPhone('113'),'off.user',testPhone('999')]){
+  const r=await portal(id);assert.equal(r.status,401,id);assert.equal(r.headers.get('Set-Cookie'),null);assert.deepEqual(await r.json(),genericFailure,id);
+ }
+ const staffWins=await portal('employee');assert.equal((await staffWins.json()).next,'/customers','A client username never blocks or replaces a staff login');
+ console.log('PASS one sign-in box: client code, mobile and username; shared, disabled and unknown numbers refused');
+}
 
 sqlite.close();
 console.log('PASS actual Worker + unified login: exact public route, protected siblings, collision throttle/audit, neutral failures, server roles/permissions, wrong/unknown/locked accounts, cookie/bearer restoration and revocation, explicit-block expiry versus alert GPS delay, web compatibility and fail-closed audit.');

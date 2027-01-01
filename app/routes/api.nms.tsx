@@ -8,8 +8,12 @@ import { encryptNmsSnmpCredential, oracleSyncAdmin, oracleRouterAdmin } from "..
 import { STAFF_CUSTOMER_SCOPE_SQL } from "../lib/customer-branch-scope.server";
 import { loadClientNetworkObservations } from "../lib/online-client-monitoring.server";
 import { VERIFIED_CUSTOMER_ONU_SQL } from "../lib/verified-customer-onu.server";
+import { moduleAccess } from "../lib/module-access.server";
 
 const json=(data:unknown,status=200)=>Response.json(data,{status,headers:{"Cache-Control":"no-store"}});
+// Splitters, cable routes and ONU paths belong to the Fiber module, not to monitoring.
+const fiberOperation=/^(?:gis_|(?:create_splitter|delete_splitter|save_fiber_route|save_onu_path)$)/;
+const fiberOff=()=>json({success:false,error:"Fiber management is off for this ISP"},403);
 const admin=(s:any)=>s.role==="admin"||s.role==="super_admin";
 const can=(s:any,p:string)=>admin(s)||hasPermission(s,p);
 const int=(v:unknown)=>{const n=Number(v);return Number.isSafeInteger(n)&&n>0?n:null;};
@@ -65,7 +69,7 @@ export async function loader({request,context}:LoaderFunctionArgs){
  // A row popover receives only this authorized customer's measurements. Keep
  // this branch before the existing whole-network dashboard reads.
  const query=new URL(request.url);
- if(query.searchParams.get("view")==="fiber_gis")return (await import("../lib/fiber-gis.server")).gisView(env,session);
+ if(query.searchParams.get("view")==="fiber_gis")return (await moduleAccess(env)).has("fiber")?(await import("../lib/fiber-gis.server")).gisView(env,session):fiberOff();
  if(query.searchParams.get("view")==="customer"){
   if(!can(session,"customers.view"))return json({success:false,error:"Customer view permission required"},403);
   const customerId=int(query.searchParams.get("customer_id"));
@@ -151,19 +155,20 @@ export async function loader({request,context}:LoaderFunctionArgs){
      ? {...headers,"Content-Disposition":'attachment; filename="nms-history.json"'}:headers});
   }catch{return json({success:false,error:"Collector NMS history unavailable."},503);}
  }
+ const fiber=(await moduleAccess(env)).has("fiber");
  const [devices,agents,onus,alerts,splitters,fiberRoutes,auditLogs,interfaces]=await Promise.all([
   env.DB.prepare(`SELECT d.id,d.name,d.type,d.brand,d.model,d.vendor,d.management_host,d.management_port,d.firmware_version,d.device_type,d.mikrotik_router_id,d.ip_address,d.status,d.branch_id,d.pop_id,loc.latitude,loc.longitude,COALESCE(s.connection_mode,'outbound_agent') connection_mode,s.snmp_version,s.snmp_port,s.polling_enabled,s.updated_at,CASE WHEN ${routerSnmpLink} THEN 1 ELSE 0 END AS router_snmp_linked FROM network_devices d LEFT JOIN nms_device_settings s ON s.device_id=d.id LEFT JOIN device_locations loc ON loc.device_id=d.id WHERE ${scope} ORDER BY d.name LIMIT 500`).bind(...bindScope).all(),
   env.DB.prepare(`SELECT a.id,a.router_device_id,d.name router_name,a.agent_name,a.is_active,a.last_seen_at,a.last_error,a.created_at FROM nms_agent_registrations a JOIN network_devices d ON d.id=a.router_device_id WHERE ${scope} ORDER BY a.created_at DESC LIMIT 100`).bind(...bindScope).all(),
   env.DB.prepare(`SELECT o.id,o.olt_device_id,COALESCE(d.model,d.name) olt_name,o.olt_label,CASE WHEN COALESCE(d.management_host,d.ip_address) IS NULL THEN NULL WHEN d.management_port IS NULL THEN COALESCE(d.management_host,d.ip_address) ELSE COALESCE(d.management_host,d.ip_address)||':'||d.management_port END olt_ip_address,o.pon_port_key,o.onu_key,o.client_code,o.user_name,o.client_name,o.client_mac_address,o.ip_address,o.olt_port,o.serial_number,o.learned_mac,o.status,o.rx_power_dbm,o.tx_power_dbm,o.last_deregister_time,o.distance_m,o.last_deregister_reason,o.description,o.last_seen_at,m.customer_id,COALESCE(c.client_code,CAST(m.customer_id AS TEXT),o.client_code) resolved_client_code,COALESCE(m.pppoe_username,o.user_name) resolved_user_name,COALESCE(c.name,o.client_name) resolved_client_name,COALESCE(m.caller_id_mac,o.client_mac_address) resolved_client_mac,o.olt_label resolved_olt_label,prev.snapshot_at previous_synced_at,prev.snapshot_json previous_snapshot,m.pppoe_username,m.confidence,m.router_bridge_interface,m.router_vlan_id,p.leaf_splitter_id,p.expected_rx_dbm FROM nms_olt_onus o JOIN network_devices d ON d.id=o.olt_device_id LEFT JOIN nms_onu_pppoe_mappings m ON m.onu_id=o.id LEFT JOIN customers c ON c.id=m.customer_id LEFT JOIN nms_onu_paths p ON p.onu_id=o.id LEFT JOIN nms_olt_onu_previous_snapshots prev ON prev.onu_id=o.id WHERE ${scope} ORDER BY o.last_seen_at DESC LIMIT 300`).bind(...bindScope).all(),
   env.COLLECTOR_TELEMETRY_MODE?Promise.resolve({results:[]}):env.DB.prepare(`SELECT e.id,e.device_id,e.entity_kind,e.entity_key,e.severity,e.message,e.detected_at,e.resolved_at,e.delivery_status,d.name device_name,r.rule_type,CASE WHEN e.entity_kind='support_pon' AND (EXISTS(SELECT 1 FROM nms_olt_onus onu WHERE onu.olt_device_id=d.id AND onu.pon_port_key=e.entity_key) OR EXISTS(SELECT 1 FROM nms_splitters sp WHERE sp.parent_olt_device_id=d.id AND sp.parent_pon_key=e.entity_key)) THEN 1 ELSE 0 END known_pon FROM nms_alert_events e LEFT JOIN network_devices d ON d.id=e.device_id LEFT JOIN nms_alert_rules r ON r.id=e.rule_id WHERE ((d.id IS NULL AND ?=1) OR (d.id IS NOT NULL AND ${scope})) ORDER BY e.detected_at DESC LIMIT 100`).bind(Number(access.head),...bindScope).all(),
-  env.DB.prepare(`WITH RECURSIVE visible_splitters(id,branch_id,pop_id) AS (
+  !fiber?Promise.resolve({results:[]}):env.DB.prepare(`WITH RECURSIVE visible_splitters(id,branch_id,pop_id) AS (
    SELECT root.id,root.branch_id,root.pop_id FROM nms_splitters root JOIN network_devices d ON d.id=root.parent_olt_device_id
    WHERE root.parent_splitter_id IS NULL AND root.branch_id IS d.branch_id AND root.pop_id IS d.pop_id AND ${scope}
    UNION
    SELECT child.id,child.branch_id,child.pop_id FROM nms_splitters child JOIN visible_splitters parent ON parent.id=child.parent_splitter_id
    WHERE child.branch_id IS parent.branch_id AND child.pop_id IS parent.pop_id
   ) SELECT s.id,s.name,s.split_ratio,s.parent_olt_device_id,s.parent_pon_key,s.parent_splitter_id,s.fiber_length_m,s.fusion_splice_count,s.latitude,s.longitude,max(0,cast(substr(s.split_ratio,3) AS INTEGER)-(SELECT COUNT(*) FROM nms_onu_paths path WHERE path.leaf_splitter_id=s.id)-(SELECT COUNT(*) FROM nms_splitters child WHERE child.parent_splitter_id=s.id)) AS free_ports FROM nms_splitters s WHERE (?=1 OR s.id IN (SELECT id FROM visible_splitters)) ORDER BY s.name LIMIT 300`).bind(...bindScope,Number(access.head)).all(),
-  env.DB.prepare(`SELECT fr.id,fr.name,fr.from_device_id,fr.to_device_id,fr.core_count,fr.path_coordinates,fr.color,fr.cable_length_m,fr.status FROM fiber_routes fr WHERE (?=1 OR (EXISTS(SELECT 1 FROM network_devices d WHERE d.id=fr.from_device_id AND ${scope}) AND EXISTS(SELECT 1 FROM network_devices d WHERE d.id=fr.to_device_id AND ${scope}))) ORDER BY fr.name LIMIT 500`).bind(Number(access.head),...bindScope,...bindScope).all(),
+  !fiber?Promise.resolve({results:[]}):env.DB.prepare(`SELECT fr.id,fr.name,fr.from_device_id,fr.to_device_id,fr.core_count,fr.path_coordinates,fr.color,fr.cable_length_m,fr.status FROM fiber_routes fr WHERE (?=1 OR (EXISTS(SELECT 1 FROM network_devices d WHERE d.id=fr.from_device_id AND ${scope}) AND EXISTS(SELECT 1 FROM network_devices d WHERE d.id=fr.to_device_id AND ${scope}))) ORDER BY fr.name LIMIT 500`).bind(Number(access.head),...bindScope,...bindScope).all(),
   auditDetails?env.DB.prepare("SELECT l.id,l.actor_staff_id,st.name actor_name,l.action,l.entity_type,l.entity_id,CASE WHEN ?=1 THEN l.after_json ELSE NULL END AS after_json,l.created_at FROM nms_audit_logs l LEFT JOIN staff st ON st.id=l.actor_staff_id WHERE (?=1 OR l.actor_staff_id=?) ORDER BY l.created_at DESC LIMIT 100").bind(Number(access.head),Number(access.head),session.staffId).all():Promise.resolve({results:[]})
   ,env.DB.prepare(`SELECT i.device_id,d.name device_name,i.if_index,i.if_name,i.if_descr,i.if_type,i.oper_status,i.last_sample_at FROM nms_discovered_interfaces i JOIN network_devices d ON d.id=i.device_id WHERE ${scope} ORDER BY d.name,i.if_index LIMIT 2000`).bind(...bindScope).all()
  ]);
@@ -240,7 +245,7 @@ export async function loader({request,context}:LoaderFunctionArgs){
      .map(row=>alertPayload(row,alertDetails,names.get(row.device_id)));
   }catch{return json({success:false,error:"Collector NMS alerts unavailable."},503);}
  }
- return json({success:true,devices:displayDevices,agents:displayAgents,onus:safeOnus,alerts:displayAlerts,splitters:splitters.results||[],fiberRoutes:fiberRoutes.results||[],auditLogs:auditLogs.results||[],interfaces:interfaces.results||[],graph,permissions:{enrollInventory:admin(session),manageOracleSync:canManageCollector(env,session),manageDevices:can(session,"network.nms.devices.manage"),manageTopology:can(session,"network.nms.topology.manage"),manageSnmp:can(session,"network.nms.snmp.manage"),viewGraphs:can(session,"network.nms.graphs.view"),viewAudit:can(session,"network.nms.audit.view"),manageAlerts:can(session,"network.nms.alerts.manage")}});
+ return json({success:true,devices:displayDevices,agents:displayAgents,onus:safeOnus,alerts:displayAlerts,splitters:splitters.results||[],fiberRoutes:fiberRoutes.results||[],auditLogs:auditLogs.results||[],interfaces:interfaces.results||[],graph,permissions:{fiber,enrollInventory:admin(session),manageOracleSync:canManageCollector(env,session),manageDevices:can(session,"network.nms.devices.manage"),manageTopology:can(session,"network.nms.topology.manage"),manageSnmp:can(session,"network.nms.snmp.manage"),viewGraphs:can(session,"network.nms.graphs.view"),viewAudit:can(session,"network.nms.audit.view"),manageAlerts:can(session,"network.nms.alerts.manage")}});
 }
 
 export async function action({request,context}:ActionFunctionArgs){
@@ -249,6 +254,7 @@ export async function action({request,context}:ActionFunctionArgs){
  if(!isSameOrigin(request))return json({success:false,error:"Cross-origin request blocked"},403);
  let body:any;try{body=await request.json();}catch{return json({success:false,error:"Malformed JSON"},400);}
  const operation=text(body?.operation,50);
+ if(operation&&fiberOperation.test(operation)&&!(await moduleAccess(env)).has("fiber"))return fiberOff();
  if(operation?.startsWith("gis_"))return (await import("../lib/fiber-gis.server")).gisWrite(env,session,body);
  if(operation?.startsWith("oracle_router_")){
    if(!admin(session)||!hasPermission(session,"network.mikrotik.manage"))return json({success:false,error:"Administrator MikroTik management permission required"},403);

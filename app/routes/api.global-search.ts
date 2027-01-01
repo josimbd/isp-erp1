@@ -1,5 +1,6 @@
 import {platformSettingsOwner,settingsAreaAccess} from "../lib/master-settings-access.server";
-import {isMobileSettingsLink,platformSettingsRoutes} from "../lib/master-settings-groups";
+import {systemHubOwner} from "../lib/system-hub-owner.server";
+import {isMobileSettingsLink,isSystemHubArea,platformSettingsRoutes} from "../lib/master-settings-groups";
 import { centralControls } from "../lib/enterprise-controls.server";
 import type { LoaderFunctionArgs } from "react-router";
 import { getStaffSession, hasPermission, type AuthEnv } from "../lib/auth.server";
@@ -31,8 +32,9 @@ export async function loader({ request, context }: LoaderFunctionArgs) {
   const controls = await centralControls(env).catch(() => null);
   if (!controls) return Response.json({groups:[]}, {headers});
   const owner=await platformSettingsOwner(env,staff);
+  const hub=await systemHubOwner(env,staff,owner);
   const studio=owner||await settingsAreaAccess(env,staff,"ui_studio",controls);
-  const hidden=new Set(Object.entries(platformSettingsRoutes).filter(([,area])=>!owner&&!(area==="ui_studio"&&studio)).map(([path])=>path));
+  const hidden=new Set(Object.entries(platformSettingsRoutes).filter(([,area])=>isSystemHubArea(area)?!hub:!owner&&!(area==="ui_studio"&&studio)).map(([path])=>path));
   for(const {path} of Object.values(destinations))if(isMobileSettingsLink(path))hidden.add(path);
   const ui = await staffProjection(db, staff, snapshot, checkRoute, controls,hidden);
   const menu = new Map<string, UiNavItem>();

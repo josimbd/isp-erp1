@@ -1,5 +1,11 @@
 # System Hub foundation (not deployed)
 
+The Hub exists only on the product owner's own installation (the licence
+authority: `MASTER_INSTALLATION` plus the configured authority origin). A
+separate ISP installation never shows the menu item or search result, and
+its Super Admin gets 403 from the Hub, AI & System Rules, and Security Audit
+Monitor pages and their platform APIs. Other owner settings are unchanged.
+
 The fixed owner-only sidebar item is separate from published/custom navigation,
 so it cannot be granted to tenant, staff or reseller roles or duplicated by
 a custom menu. The canonical platform ownership gate also protects the

@@ -12,7 +12,10 @@ const official = new URL("/", website).href;
 const origin = "https://customer.example.invalid";
 const protectedUrl = origin + "/customers?next=https://elsewhere.example.invalid/";
 const endpoint = origin + "/api/license/activate";
-const message = "Unlicensed Copy — Please activate your license from Jupiter Online Services";
+const words = {
+  en:{state:"Unlicensed Domain",title:"Activation Required",safe:"Your data is safe"},
+  bn:{state:"লাইসেন্সবিহীন ডোমেইন",title:"লাইসেন্স চালু করতে হবে",safe:"আপনার ডাটা নিরাপদ আছে"},
+};
 const source = buildSync({
   entryPoints:["app/lib/commercial-license-screen.server.ts"], platform:"node", format:"cjs",
   write:false, bundle:true, minify:true,
@@ -21,9 +24,10 @@ const compiled = {exports:{}};
 vm.runInNewContext(source, {module:compiled, exports:compiled.exports, crypto, URL,
   Headers, Request, Response, TextEncoder, TextDecoder, btoa, atob});
 const {lockedPage} = compiled.exports;
+const opened = (url, language) => lockedPage(new Request(url, language ? {headers:{Cookie:"jupiter-ui-language="+language}} : {}));
 
 async function exercise(browser, idle) {
-  const context = await browser.newContext({viewport:{width:360,height:740},serviceWorkers:"block"});
+  const context = await browser.newContext({viewport:{width:360,height:740},serviceWorkers:"block",colorScheme:idle?"dark":"light"});
   try {
     const errors = [], requests = [], attempts = [];
     const page = await context.newPage();
@@ -40,7 +44,7 @@ async function exercise(browser, idle) {
       const url = request.url();
       requests.push({url, method:request.method(), headers:request.headers()});
       if (url === protectedUrl && request.method() === "GET") {
-        const response = await lockedPage();
+        const response = opened(protectedUrl,"en");
         const headers = Object.fromEntries(response.headers);
         return route.fulfill({headers,status:response.status,body:await response.text()});
       }
@@ -64,8 +68,16 @@ async function exercise(browser, idle) {
     assert.match(csp,/form-action 'none'/);
     assert.doesNotMatch(csp,/unsafe-inline|unsafe-eval/);
     assert.equal(response.headers()["referrer-policy"], "no-referrer");
-    assert.ok((await page.locator("body").innerText()).replace(/\s+/g," ").includes(message));
-    const input = page.getByLabel("Enter License Key",{exact:true});
+    const text = async () => (await page.locator("main").innerText()).normalize("NFC").replace(/\s+/g," ");
+    const shows = async (language) => {
+      const visible = await text(), other = language==="en" ? "bn" : "en";
+      for (const line of Object.values(words[language])) assert.ok(visible.includes(line.normalize("NFC")),line);
+      for (const line of Object.values(words[other])) assert.ok(!visible.includes(line.normalize("NFC")),line);
+      assert.ok(visible.includes(new URL(origin).hostname),"names the domain that needs a licence");
+    };
+    await shows("en");
+    assert.equal(await page.locator('label[for="key"]').innerText(),"Enter License Key");
+    const input = page.locator("#key");
     const button = page.getByRole("button",{name:"Activate",exact:true});
     assert.equal(await input.isVisible(),true);
     assert.equal(await button.isVisible(),true);
@@ -87,6 +99,12 @@ async function exercise(browser, idle) {
       }
       await page.setViewportSize({width:360,height:740});
       const licenseKey = "JOS-"+randomBytes(32).toString("base64url");
+      const language = page.locator("#language");
+      await language.click();
+      await shows("bn");
+      assert.equal(await page.getByRole("button",{name:"চালু করুন",exact:true}).isVisible(),true);
+      await language.click();
+      await shows("en");
       await page.keyboard.press("Tab");
       assert.ok(await input.evaluate(el=>el===document.activeElement));
       await input.fill(licenseKey);
@@ -128,6 +146,10 @@ async function exercise(browser, idle) {
 }
 
 (async()=>{
+  // Bangla is the default. An address that is not a licensable domain is never printed.
+  assert.match(await opened(protectedUrl).text(),/<html lang="bn">/);
+  assert.match(await lockedPage().text(),/<html lang="bn">/);
+  for (const url of ["http://127.0.0.1/","http://localhost/"]) assert.doesNotMatch(await opened(url).text(),/id="domain"/);
   const browser=await chromium.launch({headless:true,
     executablePath:process.env.BROWSER_BIN||process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH||undefined,
     args:["--disable-background-networking","--disable-dev-shm-usage"]});

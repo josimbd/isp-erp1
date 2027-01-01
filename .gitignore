@@ -73,5 +73,11 @@ AI_RULES.md
 !/migrations/2026-12-24-ai-constitution.sql
 # Additive Branch & POPs schema source; this exact path is not a data export.
 !/migrations/2026-12-31-branch-pop-suite.sql
+# Additive licence scope columns; reviewed schema source, not a data export.
+!/migrations/2026-12-31-commercial-license-scopes.sql
+# JOSLink central package tables and starting prices; reviewed source, not a data export.
+!/apps/control-plane/migrations/joslink-packages/0001_packages.sql
+!/apps/control-plane/migrations/joslink-packages/0002_signup.sql
 # Additive accounting ledger schema source; this exact path is not a data export.
 !/migrations/2027-01-01-accounting-entries.sql
+!/migrations/2026-12-31-search-log-indexes.sql

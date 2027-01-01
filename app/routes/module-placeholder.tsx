@@ -2,6 +2,7 @@ import {OutageNoticePanel} from "../components/OutageNoticePanel";
 import {useStaffListRefresh} from "../components/use-staff-list-refresh";
 import {RestoreSectionDefaults} from "../components/RestoreSectionDefaults";
 import "../styles/settings-workspace.css";
+import {OtpChannels} from "../components/OtpChannels";
 import {useLocalSettingsControls} from "../components/StudioWorkspace";
 import {InventoryDeviceForm} from "../components/DeviceForm";
 import {hardwareAccess} from "../lib/hardware-permissions.server";
@@ -893,7 +894,7 @@ function SmsMessagingPanel({providers:status=[],vaultAvailable=false,liveEnabled
  providers?:Array<{provider:SmsGatewayProvider;configured:boolean;approved:boolean;enabled:boolean;endpoint:string;connected:boolean;controls:SmsGatewayControls;name?:string;label?:string;priority?:number|string;balanceConfigured?:boolean}>;
  vaultAvailable?:boolean;liveEnabled?:boolean;liveGateLocked?:boolean;masterEnabled?:boolean;reportAvailable?:boolean;templates?:SmsLibraryTemplate[];pops?:Array<{id:number;name:string}>;
 }={}){
- const {t}=useUiLanguage(),revalidator=useRevalidator();
+ const {t,language}=useUiLanguage(),revalidator=useRevalidator();
  const tabs=["Gateways & API Setup","Auto-Trigger & Templates","Send Bulk / Single SMS","Live SMS API & Delivery Logs"] as const;
  const [reportFailed,setReportFailed]=useState(false);
  const reportVisible=masterEnabled&&reportAvailable&&!reportFailed;
@@ -1162,6 +1163,7 @@ function SmsMessagingPanel({providers:status=[],vaultAvailable=false,liveEnabled
  </div></div>
  <dialog ref={testDialog} className="sms-editor-dialog" onCancel={closeTest} onClose={closeTest} aria-labelledby="sms-test-title">{testOpen&&<div className="sms-editor-content"><div className="sms-title-row"><h2 id="sms-test-title">{t("Verify & Send Test SMS")} · {labels[provider]}</h2><button type="button" onClick={closeTest} aria-label={t("Close")}>×</button></div><label>{t("Mobile number")}<input type="tel" value={testMobile} onChange={e=>{setTestMobile(e.target.value);setTestConsent(false);}} maxLength={16} autoComplete="off" placeholder="01XXXXXXXXX"/></label><label>{t("SMS BODY")}<textarea rows={4} value={testMessage} maxLength={640} onChange={e=>{setTestMessage(e.target.value);setTestConsent(false);}}/></label>{counter(metric(testMessage))}<label className="sms-inline"><input type="checkbox" checked={testConsent} onChange={e=>setTestConsent(e.target.checked)}/>{t("I have recipient consent to send this message.")}</label>{notice&&<p role="status">{t(notice)}</p>}<div className="sms-actions"><button className="sms-primary" type="button" disabled={busy||!ready||!testConsent||!testMessage.trim()||!/^(?:\+?88)?01[3-9]\d{8}$/.test(testMobile.trim())} onClick={()=>void submitTest()}>{t("Send Test SMS")}</button><button type="button" onClick={closeTest}>{t("Cancel")}</button></div></div>}</dialog>
  <dialog ref={dialog} className="sms-editor-dialog" onCancel={()=>setDraft(null)} onClose={()=>setDraft(null)} aria-labelledby="sms-template-title">{draft&&<div className="sms-editor-content"><div className="sms-title-row"><h2 id="sms-template-title">{draft.id.startsWith("custom_")&&!templates.some(row=>row.id===draft.id)?t("Add SMS Template"):t("Edit SMS Template")}</h2><button type="button" onClick={()=>setDraft(null)} aria-label={t("Close")}>×</button></div><div className="sms-editor-grid"><div className="sms-card"><label>{t("Template Name")}<input value={draft.name} maxLength={100} onChange={e=>setDraft({...draft,name:e.target.value})}/></label><label>{t("Language")}<select value={draft.language} onChange={e=>setDraft({...draft,language:e.target.value as "bn"|"en"})}><option value="bn">বাংলা</option><option value="en">English</option></select></label><div className="sms-chips" aria-label={t("Dynamic variables")}>{SMS_VARIABLE_CHIPS.map(key=><button type="button" key={key} onMouseDown={e=>e.preventDefault()} onClick={()=>insert(key)} title={key==="Password"?"Reserved placeholder; never use a real password for SMS":undefined}>{"{"+key+"}"}</button>)}</div><label>{t("SMS BODY")}<textarea ref={editor} value={draftBody} rows={6} maxLength={640} onChange={e=>setDraft({...draft,[draft.language]:e.target.value})}/></label>{counter(draftMetric)}<small>{t("Preview uses placeholder values only. Never include real passwords or verification codes.")}</small></div><aside className="sms-card">{mobile(draftMetric.message,draftMetric)}</aside></div>{notice&&<p role="status">{t(notice)}</p>}<div className="sms-actions"><button type="button" onClick={()=>setDraft({...draft,[draft.language]:""})}>{t("Clear")}</button><button className="sms-primary" type="button" disabled={busy||!draft.name.trim()||!draftBody.trim()} onClick={()=>void saveTemplate(draft)}>{t("Update / Save")}</button><button type="button" onClick={()=>setDraft(null)}>{t("Close")}</button></div></div>}</dialog>
+ {tab===tabs[0]&&<OtpChannels bn={language==="bn"}/>}
  </section>;
 }
 

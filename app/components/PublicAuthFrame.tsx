@@ -8,7 +8,7 @@ import type {ReactNode} from "react";
 import {useUiLanguage} from "../lib/use-ui-language";
 
 export function PublicAuthFrame({title,styleKey,children,previewBrand}:{title?:string;styleKey:string;children:ReactNode;previewBrand?:UiBrand}){
- const publishedBrand=useRouteLoaderData<{brand:UiBrand|null}>("root")?.brand;
+ const root=useRouteLoaderData<{brand:UiBrand|null}>("root"),publishedBrand=root?.brand;
 
 
  const brand=previewBrand??publishedBrand;
@@ -21,7 +21,7 @@ export function PublicAuthFrame({title,styleKey,children,previewBrand}:{title?:s
  return <main className="login-reference" data-align={design.backdrop.alignment} data-background={background} data-logo-placement={design.panel.logoPlacement} style={loginDesignVariables(design)} aria-label={heading||(bn?"লগইন":"Sign in")}>
    {background==="image"&&brand?.bannerMode==="uploaded"?<img className="login-art" src={imageUrl(brand.bannerMode,brand.bannerAsset,"")} alt=""/>:<div className="login-art network-waves" aria-hidden="true"/>}
      <nav className="entry-nav" aria-label={bn?"গ্রাহক সেবা":"Customer services"}>
-       {design.content.newConnectionLink&&<a data-menu-key="new-connection" href="https://jupiterbd.net/#cta">{bn?"নতুন সংযোগের আবেদন":"Request New Connection"}</a>}
+       {design.content.newConnectionLink&&<a data-menu-key="new-connection" href="/new-connection">{bn?"নতুন সংযোগের আবেদন":"Request New Connection"}</a>}
        {design.content.registrationLink&&<a data-menu-key="client-registration" href="/client/register">{bn?"ক্লায়েন্ট রেজিস্ট্রেশন":"Client Registration"}</a>}
        <div className="entry-lang" role="group" aria-label={bn?"ভাষা":"Language"}>
          <button type="button" aria-pressed={!bn} onClick={()=>bn&&toggle()}>EN</button>

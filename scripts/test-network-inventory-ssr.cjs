@@ -151,6 +151,8 @@ vm.runInNewContext(output, {
     if (specifier === 'react' || specifier === 'react/jsx-runtime') return require(specifier);
     // This route's stylesheet is a side-effect-only import; SSR checks markup here.
     if (specifier === '../styles/settings-workspace.css') return {};
+    // The code-channel form loads its state in the browser and renders nothing on the server.
+    if (specifier === '../components/OtpChannels') return { OtpChannels: () => null };
     if (specifier === 'react-router') return { useParams: () => routeParams, useLoaderData: () => routeData, Form: unexpected, redirect: unexpected, useRevalidator: unexpected };
     if (specifier === '../lib/sms' || specifier === '~/lib/sms' || specifier === '../lib/sms-vault.server') return smsFixture;
     if (specifier === '../lib/use-ui-language') return {
@@ -915,7 +917,7 @@ async function verifyNetworkInventoryLoaderFailures() {
   assert.ok(!JSON.stringify(network).includes('/modules/mikrotik/telemetry/setup'));
   const shell=fs.readFileSync('app/root.tsx','utf8');
   assert.ok(!shell.includes('mikrotik-workspace-tabs'));
-  assert.match(shell,/const \[aiCommandVisible,opticalVisible,opticalSettingsAvailable,btrcTrafficVisible,oltMonitorVisible\]=await Promise\.all\(\[/,'Keep the independent Optical decision in the parallel authorization group');
+  assert.match(shell,/\n    \[aiCommandVisible,opticalVisible,opticalSettingsAvailable,btrcTrafficVisible,oltMonitorVisible\],[\s\S]*?\n  \]=await Promise\.all\(\[/,'Keep the independent Optical decision in the parallel authorization group');
   assert.match(shell,/import\("\.\/lib\/optical\/optical-identity\.server"\)\.then\(m=>m\.opticalMenuVisible\(env,session\)\)\.catch\(\(\)=>false\),/,'Optical authorization failure is still a deny');
   assert.match(shell,/if\(!opticalVisible\)hiddenEnterpriseRoutes\.add\("\/network\/optical-distribution"\)/,'Optical menu fails closed when disabled or authorization cannot be established');
   assert.ok(!shell.includes('<details className="j-monitor-menu"'),'Network destinations live in the vertical sidebar');
