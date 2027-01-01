@@ -80,6 +80,16 @@ await send("isp-alpha",wa("req-00004"));
 await assert.rejects(()=>send("isp-alpha",wa("req-00005")),/DAILY_CAP_REACHED/);
 assert.equal(bal("isp-alpha"),850);
 
+// The ERP's own WhatsApp relay gateway format works unchanged.
+credit("isp-alpha",200,"bkash-TOPUP2");
+await relay.relayChange(env,{op:"message-rate",account_id:"isp-alpha",channel:"whatsapp",rate_paisa:50,daily_cap:5},1);
+assert.deepEqual(plain(await relay.whatsappGatewaySend(env,caller("isp-alpha"),{provider:"whatsapp_qr_api",to:mob,message:"Hi",sender:"isp-alpha"},"support:00042",deps)),{accepted:true,message_id:"support:00042"});
+await assert.rejects(()=>relay.whatsappGatewaySend(env,caller("isp-alpha"),{to:mob,message:"Hi"},null,deps),/INVALID_REQUEST_ID/);
+vaultNext={success:false,definiteRejection:true,providerHttpStatus:400};
+assert.deepEqual(plain(await relay.whatsappGatewaySend(env,caller("isp-alpha"),{to:mob,message:"Hi"},"support:00043",deps)),{accepted:false,status:"rejected"});
+vaultNext={success:true,providerHttpStatus:200};
+assert.equal(bal("isp-alpha"),1000);
+
 // Email: the owner's address sends under the ISP's name with header characters dropped; text is escaped.
 assert.equal(plain(await send("isp-alpha",mail("mail-00001",{reply_to:"help@alpha.example.test"}))).status,"accepted");
 assert.equal(mails.length,1);
@@ -89,11 +99,11 @@ assert.ok(!mails[0].from.includes("\n"));
 await assert.rejects(()=>send("isp-alpha",mail("mail-00002",{to:"bad@@x"})),/INVALID_RECIPIENT/);
 await assert.rejects(()=>send("isp-alpha",mail("mail-00002",{subject:""})),/INVALID_SUBJECT/);
 await assert.rejects(()=>relay.sendMessage({...env,JOSLINK_EMAIL_FROM:""},caller("isp-alpha"),mail("mail-00003"),deps),/HOST_EMAIL_UNAVAILABLE/);
-assert.equal(bal("isp-alpha"),820);
+assert.equal(bal("isp-alpha"),970);
 const html=readFileSync("app/lib/joslink-message-relay.server.ts","utf8");
 assert.ok(html.includes("escapeHtml(mail.text)"),"email body is escaped into HTML");
 mailNext={accepted:false,definite:true,status:422};
-assert.equal(plain(await send("isp-alpha",mail("mail-00004"))).status,"rejected");assert.equal(bal("isp-alpha"),820);
+assert.equal(plain(await send("isp-alpha",mail("mail-00004"))).status,"rejected");assert.equal(bal("isp-alpha"),970);
 
 // Switching the owner option off stops the relay at once.
 await shared.sharedChange(env,{op:"option",channel:"whatsapp",option:"separate",enabled:false},1);
@@ -102,7 +112,7 @@ await assert.rejects(()=>send("isp-alpha",wa("req-00009")),/CHANNEL_NOT_SHARED/)
 // Overview shows presence only, and counts today's messages.
 const view=plain(await relay.relayOverview(env));
 assert.equal(view.whatsapp_provider,"meta_whatsapp_cloud");assert.equal(view.email_ready,true);
-assert.equal(view.rates.find(r=>r.channel==="whatsapp").sent_today,3);
+assert.equal(view.rates.find(r=>r.channel==="whatsapp").sent_today,4);
 assert.ok(!JSON.stringify(view).includes("test-key"));
 assert.equal(sql.prepare("SELECT COUNT(*) n FROM joslink_sms_ledger WHERE recipient IS NOT NULL AND recipient NOT GLOB '[*][*][*][0-9][0-9][0-9][0-9]'").get().n,0,"phone numbers are masked in the ledger");
 console.log("JOSLink message relay: owner setup only, wallet charge once, refunds, daily cap, email sender and masking OK");

@@ -124,6 +124,14 @@ export async function sendMessage(e:RelayEnv,caller:Caller,input:Record<string,u
  return {request_id:requestId,status,charged_paisa:status==="rejected"?0:rate.rate_paisa};
 }
 
+/** The same send, answered in the request and reply format of the ERP's own
+ * WhatsApp relay gateway, so an ISP switches without code changes. Its
+ * Idempotency-Key is the request ID; a message without one is refused. */
+export async function whatsappGatewaySend(e:RelayEnv,caller:Caller,body:Record<string,unknown>,idempotencyKey:string|null,deps:{vault?:VaultSender}={}){
+ const out=await sendMessage(e,caller,{channel:"whatsapp",request_id:idempotencyKey??"",to:body.to,message:body.message},deps);
+ return out.status==="accepted"?{accepted:true,message_id:out.request_id}:{accepted:false,status:out.status};
+}
+
 /** Owner settings from System Hub: which saved WhatsApp gateway sends, and each
  * ISP's rate and daily cap per channel. */
 export async function relayChange(e:RelayEnv,input:Record<string,unknown>,staffId:number){

@@ -1,3 +1,5 @@
+import { relayMail, invoiceMailText } from "./joslink-relay-mail.server";
+
 export interface InvoiceEmailInput {
   to: string;
   customerName: string;
@@ -14,11 +16,18 @@ type EmailEnv = Env & {
   PUBLIC_APP_URL?: string;
 };
 
+// One relayed mail per invoice, kind and day: a same-day retry is sent once.
+const mailRequestId = (kind: string, invoiceNumber: string) =>
+  ("invoice-" + kind + ":" + new Date().toISOString().slice(0, 10) + ":" + invoiceNumber.replace(/[^A-Za-z0-9._-]/g, "-")).slice(0, 80);
+
 /** Send a transactional invoice email through Resend. Secrets are Worker bindings, never D1 settings. */
 export async function sendInvoiceEmail(
   env: EmailEnv,
   input: InvoiceEmailInput
 ): Promise<{ success: boolean; error?: string }> {
+  const relayed = await relayMail(env, {to: input.to, requestId: mailRequestId("new", input.invoiceNumber),
+    ...invoiceMailText({customerName: input.customerName, invoiceNumber: input.invoiceNumber, amount: input.amount, dueDate: input.dueDate, link: input.invoiceUrl})});
+  if (relayed) return relayed;
   const apiKey = env.RESEND_API_KEY?.trim();
   const fromEmail = env.INVOICE_FROM_EMAIL?.trim();
   const fromName = (env.INVOICE_FROM_NAME || "Jupiter Online Services").trim();
@@ -61,6 +70,10 @@ export async function sendMonthlyBillingEmail(
   env: EmailEnv,
   input: Omit<InvoiceEmailInput, "invoiceUrl">
 ): Promise<{ success: boolean; error?: string }> {
+  const portal = env.PUBLIC_APP_URL?.trim() ? env.PUBLIC_APP_URL.trim().replace(/\/+$/, "") + "/client/login" : null;
+  const relayed = await relayMail(env, {to: input.to, requestId: mailRequestId("notice", input.invoiceNumber),
+    ...invoiceMailText({customerName: input.customerName, invoiceNumber: input.invoiceNumber, amount: input.amount, dueDate: input.dueDate, link: portal})});
+  if (relayed) return relayed;
   const apiKey = env.RESEND_API_KEY?.trim();
   const fromEmail = env.INVOICE_FROM_EMAIL?.trim();
   const fromName = (env.INVOICE_FROM_NAME || "Jupiter Online Services").trim();
