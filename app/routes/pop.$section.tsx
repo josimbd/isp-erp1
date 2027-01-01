@@ -128,8 +128,8 @@ export async function action({context,params,request}:ActionFunctionArgs){
  const audit=async(action:string,entityType:string,entityId:string,details:unknown)=>db.prepare("INSERT INTO erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,after_json) VALUES(?,?,?,?,?,?)").bind(actor.staffId,action,"pop",entityType,entityId,JSON.stringify(details)).run();
  const f=await request.formData();const intent=String(f.get("intent")||"create");
  const num=(k:string)=>Number(f.get(k)||0);const str=(k:string,max=500)=>String(f.get(k)||"").trim().slice(0,max);
- if(section==="tariff-config"&&["tariff-save","tariff-default-all","tariff-reset","tariff-merchant"].includes(intent)){
-  try{await savePackageAdministration(db,actor,f);return {message:"Tariff settings saved."};}
+ if(section==="tariff-config"&&["tariff-save","tariff-default-all","tariff-reset","tariff-merchant","tariff-delete"].includes(intent)){
+  try{await savePackageAdministration(db,actor,f);return {message:intent==="tariff-delete"?"Tariff rate deleted.":"Tariff settings saved."};}
   catch(error){if(error instanceof Response)throw error;return {error:error instanceof Error?error.message:"Unable to save tariff."};}
  }
  const rawPopId=f.get("pop_id");
