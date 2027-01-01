@@ -26,8 +26,6 @@ import { canWriteD1Telemetry, runStorageGovernanceReadOnly } from "../app/lib/st
 import { runHrmSecurityArchive } from "../app/lib/hrm-security-archive.server";
 import { runAutoSuspend } from "../app/lib/auto-suspend";
 import { runScheduledAutoOff } from "../app/lib/scheduled-auto-off.server";
-// One database per ISP on the JOSLink installation; unused without its binding.
-export {IspDatabase} from "./isp-database";
 import { reconcileTurboBoosts } from "../app/lib/turbo-boost.server";
 import { runCustomerSchedules } from "../app/lib/customer-scheduler.server";
 import { digestHex, getStaffSession, beginStaffVerification, shareStaffVerification, sessionVerifyReason, hasPermission, isSameOrigin, type AuthEnv, type StaffSession } from "../app/lib/auth.server";

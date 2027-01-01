@@ -5,7 +5,7 @@
   // Each Cloudflare account builds this repository with its own token, so no account id is written here.
   "$schema": "./node_modules/wrangler/config-schema.json",
   "name": "joslink-commercial-erp",
-  "main": "./workers/app.ts",
+  "main": "./workers/joslink.ts",
   "compatibility_date": "2026-10-23",
   "compatibility_flags": ["nodejs_compat"],
   "observability": { "enabled": true },
