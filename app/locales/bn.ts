@@ -6235,4 +6235,6 @@ export const bn = {
   "No VAT (exempt)": "ভ্যাট নেই (অব্যাহতি)",
   "Free clients: ৳0 monthly record": "ফ্রি গ্রাহক: প্রতি মাসে ৳০ রেকর্ড",
   "Free clients: no monthly record": "ফ্রি গ্রাহক: মাসিক রেকর্ড নয়",
+  "Assigned Modules": "নির্ধারিত মডিউল",
+  "page": "পেজ",
 } as const;

@@ -5896,4 +5896,6 @@ export const en = {
   "No VAT (exempt)": "No VAT (exempt)",
   "Free clients: ৳0 monthly record": "Free clients: ৳0 monthly record",
   "Free clients: no monthly record": "Free clients: no monthly record",
+  "Assigned Modules": "Assigned Modules",
+  "page": "page",
 } as const;
