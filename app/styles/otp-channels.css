@@ -1,0 +1,8 @@
+.otp-channels{display:grid;gap:10px;min-width:0;margin-top:14px;padding:14px;border:1px solid #d5ddea;border-radius:14px}
+.otp-channels h3,.otp-channels p{margin:0;line-height:1.5}.otp-channels h3{font-size:1rem}
+.otp-channels summary{min-height:40px;display:flex;align-items:center;font-weight:600;cursor:pointer}
+.otp-channels form{display:flex;flex-wrap:wrap;gap:10px;align-items:end;padding:8px 0}
+.otp-channels label{display:grid;gap:4px;flex:1 1 220px;min-width:0;font-size:.85rem}
+.otp-channels input{min-width:0;min-height:40px;padding:6px 10px;border:1px solid #c3cde0;border-radius:10px;font:inherit}
+.otp-channels button{min-height:40px;padding:6px 16px;border:1px solid #d5ddea;border-radius:10px;font:inherit;font-weight:600;cursor:pointer}
+.otp-channels button[type=submit]{border:0;color:#fff;background:linear-gradient(135deg,var(--jos-royal-plum,#5b1b6b),var(--jos-vibrant-cyan,#0088cc));box-shadow:0 3px 0 #31103b}

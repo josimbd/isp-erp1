@@ -1,7 +1,8 @@
-/** One-time codes for staff, admins and clients (password recovery, profile checks). Uses whatever the
- * installation has, cheapest first: its email allowance, then the ISP's own
- * WhatsApp and SMS gateways, then the platform's paid channels. */
+/** One-time codes for staff, admins and clients (password recovery, profile
+ * checks). The installation's own channels go first; the platform default is used
+ * only when those are missing or fail. */
 import {channels,sendCode,type CodeEnv,type Recipient} from "./send-code.server";
+import {canKeepChannels,savedChannels} from "./otp-settings.server";
 import {sendSmsViaVault,type SmsVaultContext} from "./sms-vault.server";
 import {SMS_GATEWAY_PRESETS,type SmsGatewayProvider} from "./sms";
 
@@ -15,17 +16,18 @@ function gateway(env:RecoveryEnv):SmsVaultContext|null{
  try{const parsed=JSON.parse(env.SMS_APPROVED_ENDPOINTS_JSON||"{}");if(parsed&&typeof parsed==="object")approvedEndpoints=parsed;}catch{return null;}
  return {db:env.DB,tenantId:"owner_standalone",rootSecret:env.SMS_VAULT_ROOT_KEY!,approvedEndpoints,deploymentLiveSetting:env.SMS_VAULT_LIVE_ENABLED};
 }
-export const canSendCode=(env:RecoveryEnv)=>channels(env).length>0||gateway(env)!==null;
+export const canSendCode=(env:RecoveryEnv)=>channels(env).length>0||gateway(env)!==null||canKeepChannels(env);
 
 export async function sendRecoveryCode(env:RecoveryEnv,to:Recipient,code:string,purpose="Your password reset code (5 minutes) is",transport:typeof fetch=fetch):Promise<boolean>{
- if(await sendCode(env,0,to,code,transport,purpose,["email"]))return true;
+ const own=await savedChannels(env);
+ if(await sendCode(own,0,to,code,transport,purpose))return true;
  const ctx=gateway(env);
  if(ctx&&to.mobile){
-  const own:SmsGatewayProvider[]=["whatsapp_qr_api","android_sim_gateway"];
-  const rest=(Object.keys(SMS_GATEWAY_PRESETS) as SmsGatewayProvider[]).filter(key=>!own.includes(key)&&key!=="telegram_bot"&&key!=="viber");
-  for(const provider of [...own,...rest]){
+  const first:SmsGatewayProvider[]=["whatsapp_qr_api","android_sim_gateway"];
+  const rest=(Object.keys(SMS_GATEWAY_PRESETS) as SmsGatewayProvider[]).filter(key=>!first.includes(key)&&key!=="telegram_bot"&&key!=="viber");
+  for(const provider of [...first,...rest]){
    try{if((await sendSmsViaVault(ctx,provider,to.mobile,purpose+" "+code+". Do not share it.")).success)return true;}catch{}
   }
  }
- return await sendCode(env,0,to,code,transport,purpose,["whatsapp","sms"])!==null;
+ return await sendCode(env,0,to,code,transport,purpose)!==null;
 }

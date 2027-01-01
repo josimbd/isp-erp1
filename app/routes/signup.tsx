@@ -1,5 +1,6 @@
 import {useEffect,useRef,useState} from "react";
 import {data as reply,useFetcher,useLoaderData,type ActionFunctionArgs,type LoaderFunctionArgs} from "react-router";
+import {savedChannels,type OtpEnv} from "../lib/otp-settings.server";
 import {signupHeaders,signupPage,signupSubmit,type SignupEnv,type SignupResult} from "../lib/isp-packages/signup.server";
 import {moduleNames} from "../config/module-names";
 import {useUiLanguage} from "../lib/use-ui-language";
@@ -7,9 +8,11 @@ import "../styles/signup.css";
 
 export const headers=()=>signupHeaders;
 export const meta=()=>[{title:"JOSLink — ISP registration"}];
-export async function loader({context}:LoaderFunctionArgs){return signupPage(context.cloudflare.env as SignupEnv);}
+// Channels saved in System Hub count as well as deployment secrets.
+const signupEnv=async(env:unknown)=>({...env as SignupEnv,...await savedChannels(env as OtpEnv)}) as SignupEnv;
+export async function loader({context}:LoaderFunctionArgs){return signupPage(await signupEnv(context.cloudflare.env));}
 export async function action({context,request}:ActionFunctionArgs){
- const result=await signupSubmit(context.cloudflare.env as SignupEnv,request);
+ const result=await signupSubmit(await signupEnv(context.cloudflare.env),request);
  return reply(result.body,{status:result.status,headers:signupHeaders});
 }
 const errors:Record<string,[string,string]>={

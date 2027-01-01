@@ -6,6 +6,7 @@ import {authenticateBrowserPasskey} from "../lib/passkey-browser";
 import {ModuleHealth} from "./ModuleHealth";
 import {CommercialLifecycleWorkspace} from "./CommercialLifecycleWorkspace";
 const IspPackages=lazy(()=>import("./IspPackages").then(m=>({default:m.IspPackages})));
+const OtpChannels=lazy(()=>import("./OtpChannels").then(m=>({default:m.OtpChannels})));
 import {SystemHubAiTraining} from "./SystemHubAiTraining";
 import {hubTabs,hubTabOf} from "../lib/system-hub-tabs";
 const LicenseManager=lazy(()=>import("./LicenseManager").then(m=>({default:m.LicenseManager})));
@@ -230,6 +231,7 @@ export function SystemHubWorkspace({data}:{data:HubData}){
       {data.section==="ai-training"&&root?.platformOwner===true&&<SystemHubAiTraining bn={language==="bn"}/>}
       {data.section==="module-health"&&root?.platformOwner===true&&data.moduleHealthAvailable===true&&data.projection.moduleHealth&&<ModuleHealth data={data.projection.moduleHealth} bn={language==="bn"} busy={revalidator.state!=="idle"} onRefresh={()=>void revalidator.revalidate()}/>}
       {data.section==="backup"&&root?.platformOwner===true&&data.projection.safetyBackup&&<SafetyBackupPanel data={data.projection.safetyBackup} t={t}/>}
+      {data.section==="gateways"&&root?.platformOwner===true&&<Suspense fallback={<p role="status">{t("Working…")}</p>}><OtpChannels bn={language==="bn"}/></Suspense>}
       {data.section==="isp-packages"&&root?.platformOwner===true&&data.ispPackagesAvailable===true&&<Suspense fallback={<p role="status">{t("Working…")}</p>}><IspPackages bn={language==="bn"}/></Suspense>}
       {data.section==="overview"&&tracker&&tracker.revision!==undefined&&typeof tracker.url==="string"&&<details className="hub-metric" data-menu-key="system-hub.release-tracker.settings">
        <summary>{t("Release Tracker settings")}</summary>

@@ -3,6 +3,7 @@
  * Off unless the installation sets ISP_HOSTING_MODE; unknown names get nothing. */
 import {normalizeLicenseDomain} from "../commercial-license-config.server";
 import {ispStatus} from "../isp-packages/price";
+import {savedChannels,type OtpEnv} from "../otp-settings.server";
 import {ispDatabase,type IspDatabaseStub} from "./client";
 
 type Bindings=Record<string,unknown>;
@@ -71,5 +72,7 @@ export async function hostedEnv<E extends HostingEnv>(env:E,request:Request):Pro
  if(!row)return refused(404);
  const status=ispStatus(row.state,row.term,row.expires_at_ms,Date.now());
  if(status!=="free"&&status!=="active")return refused(403);
- return tenantEnv(env,row.tenant_id,"https://"+host,spaces.get(spaces.idFromName(row.tenant_id)));
+ // The main installation's saved code channels become this ISP's default.
+ const defaults=await savedChannels(env as unknown as OtpEnv);
+ return Object.assign(tenantEnv(env,row.tenant_id,"https://"+host,spaces.get(spaces.idFromName(row.tenant_id))),defaults);
 }
