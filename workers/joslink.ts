@@ -4,6 +4,7 @@
 import app from "./app";
 import {hostedEnv,type HostingEnv} from "../app/lib/isp-db/tenant";
 import {prepareIsp} from "../app/lib/isp-db/prepare";
+import {fromEdge,type EdgeEnv} from "../app/lib/edge-forward.server";
 export {IspDatabase} from "./isp-database";
 
 type Platform=Env & HostingEnv;
@@ -12,8 +13,10 @@ const open=(env:Platform,request:Request)=>hostedEnv(env,request,(own,tenant)=>p
 export default {
  ...app,
  async fetch(request:Request,env:Env,ctx:ExecutionContext){
-  const chosen=await open(env as Platform,request);
-  return chosen instanceof Response?chosen:app.fetch!(request as Parameters<NonNullable<typeof app.fetch>>[0],chosen,ctx);
+  const inbound=fromEdge(env as Env & EdgeEnv,request);
+  if(inbound instanceof Response)return inbound;
+  const chosen=await open(env as Platform,inbound);
+  return chosen instanceof Response?chosen:app.fetch!(inbound as Parameters<NonNullable<typeof app.fetch>>[0],chosen,ctx);
  },
  /** The installation's own jobs first, then each running ISP's, on its own data. */
  async scheduled(event:ScheduledController,env:Env,ctx:ExecutionContext){
