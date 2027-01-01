@@ -96,6 +96,11 @@ export async function finishNagad(e:Env,callback:URL,providedNonce:string){
  if(!saved)return error("NAGAD_ORDER_NOT_FOUND");
  const detail=JSON.parse(saved.value) as Detail;
  if(detail.nonce!==providedNonce||callback.searchParams.get("payment_ref_id")!==detail.paymentReferenceId||callback.searchParams.get("merchant")!==detail.merchantId)return error("NAGAD_CALLBACK_MISMATCH");
+ return verifyOrder(e,t,id,detail);
+}
+// One verify path for the browser callback and scheduled recovery. Only the
+// independent HTTPS Verify answer can settle or release an attempt.
+async function verifyOrder(e:Env,t:string,id:string,detail:Detail):Promise<{settled:boolean}>{
  const order=await e.DB.prepare("SELECT id,internal_order_id,merchant_account_id,customer_id,invoice_id,amount_minor,status,provider_transaction_id FROM payment_checkout_attempts WHERE internal_order_id=? AND gateway='nagad' AND environment='live'").bind(id).first<Order>();
  if(!order)return error("NAGAD_ORDER_NOT_FOUND");
  if(order.status==="settled")return {settled:true};
@@ -120,4 +125,23 @@ export async function finishNagad(e:Env,callback:URL,providedNonce:string){
  if(changed.meta.changes!==1){const current=await e.DB.prepare("SELECT status FROM payment_checkout_attempts WHERE id=?").bind(order.id).first<{status:string}>();if(current?.status==="settled")return {settled:true};return error("NAGAD_ORDER_CHANGED");}
  try{await processIncomingPayment(e,{gateway:"nagad",checkoutProvider:"NAGAD_CHECKOUT",invoiceId:order.invoice_id,customerId:order.customer_id,amount:order.amount_minor/100,transactionId:result.transactionId,internalOrderId:id,verificationSource:"provider-server-verify:nagad-checkout",verifiedByServer:true,currency:"BDT"});return {settled:true};}
  catch{const current=await e.DB.prepare("SELECT status FROM payment_checkout_attempts WHERE id=?").bind(order.id).first<{status:string}>();return {settled:current?.status==="settled"};}
+}
+// Recovery checks this many held live attempts on each five-minute run.
+export const NAGAD_RECOVERY_BATCH=10;
+/** Scheduled recovery for customers who paid but never returned to the
+ * callback page. It re-runs Verify for held attempts (oldest check first):
+ * Success settles once, Cancelled/Aborted releases the invoice, anything else
+ * stays held and is checked again on a later run. */
+export async function recoverNagad(e:Env){
+ const t=paymentPortalTenant(e);if(!t)return;
+ const rows=(await e.DB.prepare("SELECT internal_order_id FROM payment_checkout_attempts WHERE gateway='nagad' AND environment='live' AND status IN('pending','initiated','review','verified') AND updated_at<datetime('now','-2 minutes') ORDER BY updated_at,id LIMIT ?").bind(NAGAD_RECOVERY_BATCH).all<{internal_order_id:string}>()).results??[];
+ for(const row of rows){
+  const id=row.internal_order_id;
+  try{
+   const saved=await e.DB.prepare("SELECT value FROM settings WHERE key=?").bind(orderKey(t,id)).first<{value:string}>();
+   if(saved)await verifyOrder(e,t,id,JSON.parse(saved.value) as Detail);
+  }catch{/* uncertain results stay held */}
+  // Rotate so one unresolved attempt cannot starve the others.
+  await e.DB.prepare("UPDATE payment_checkout_attempts SET updated_at=datetime('now') WHERE internal_order_id=? AND status IN('pending','initiated','review','verified')").bind(id).run();
+ }
 }
