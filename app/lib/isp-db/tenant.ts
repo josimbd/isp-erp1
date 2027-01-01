@@ -9,9 +9,9 @@ import {ispDatabase,type IspDatabaseStub} from "./client";
 type Bindings=Record<string,unknown>;
 const stores=["CUSTOMER_DOCUMENTS","BRAND_ASSETS","BACKUPS"] as const;
 // Never handed to an ISP: central data, platform authority and installer settings.
-const platformOnly=["ISP_DATABASE","SAAS_COMMERCE_DB","SAAS_CATALOG_TENANT_ID","ISP_HOSTING_MODE","MASTER_INSTALLATION","LICENSE_SIGNING_SECRET","PAYMENT_POLICY_DB","PAYMENT_POLICY_TENANT_ID","ADMIN_SETUP_TOKEN","ERP_INSTALL_MODE"];
+const platformOnly=["ISP_DATABASE","SAAS_COMMERCE_DB","SAAS_CATALOG_TENANT_ID","ISP_HOSTING_MODE","MASTER_INSTALLATION","LICENSE_SIGNING_SECRET","PAYMENT_POLICY_DB","PAYMENT_POLICY_TENANT_ID","ADMIN_SETUP_TOKEN","ERP_INSTALL_MODE","JOSLINK_NODE_ID","JOSLINK_NODE_SECRET","JOSLINK_MAIN_ORIGIN"];
 // The platform's sending accounts. An ISP gets them only as the default for one-time codes.
-const codeAccounts=["RESEND_API_KEY","EMAIL_FROM","OTP_WHATSAPP_TOKEN","OTP_WHATSAPP_PHONE_ID","OTP_WHATSAPP_TEMPLATE","SMS_GATEWAY_URL","SMS_GATEWAY_TOKEN","TELEGRAM_BOT_TOKEN","TELEGRAM_BOT_NAME"];
+export const codeAccounts=["RESEND_API_KEY","EMAIL_FROM","OTP_WHATSAPP_TOKEN","OTP_WHATSAPP_PHONE_ID","OTP_WHATSAPP_TEMPLATE","SMS_GATEWAY_URL","SMS_GATEWAY_TOKEN","TELEGRAM_BOT_TOKEN","TELEGRAM_BOT_NAME"];
 
 export function tenantStore(bucket:R2Bucket,tenant:string):R2Bucket{
  const prefix="isp/"+tenant+"/",add=(key:string)=>prefix+key;
@@ -63,9 +63,13 @@ export type HostingEnv={ISP_HOSTING_MODE?:string;JOSLINK_BASE_DOMAIN?:string;ERP
  ISP_DATABASE?:{idFromName(name:string):unknown;get(id:unknown):IspDatabaseStub}};
 const refused=(status:number)=>new Response(status===404?"Not found":"This ISP software is not switched on.",{status,headers:{"Cache-Control":"private, no-store","Content-Type":"text/plain; charset=utf-8","X-Content-Type-Options":"nosniff"}});
 
+/** The platform's own sending accounts, as far as it has them. */
+export const platformCodes=(env:object)=>Object.fromEntries(codeAccounts.flatMap(name=>name in env?[[name,(env as Bindings)[name]]]:[]));
 type Prepare=(own:D1Database,tenant:string)=>Promise<void>;
+/** An ISP whose database is kept in another Cloudflare account is answered there. */
+type Remote=(node:{id:string;origin:string},tenant:string,request:Request)=>Promise<Response>;
 /** The env to serve this request with, or the refusal to send instead. */
-export async function hostedEnv<E extends HostingEnv>(env:E,request:Request,prepare?:Prepare):Promise<E|Response>{
+export async function hostedEnv<E extends HostingEnv>(env:E,request:Request,prepare?:Prepare,remote?:Remote):Promise<E|Response>{
  if(env.ISP_HOSTING_MODE!=="shared-v1")return env;
  const host=new URL(request.url).hostname,base=normalizeLicenseDomain(env.JOSLINK_BASE_DOMAIN);
  // The installation's own address and the base domain keep the installation's data.
@@ -73,14 +77,15 @@ export async function hostedEnv<E extends HostingEnv>(env:E,request:Request,prep
  if(!base||host===own||host===base||host==="www."+base||!host.endsWith("."+base))return env;
  const db=env.SAAS_COMMERCE_DB,spaces=env.ISP_DATABASE;
  if(!db||db===env.DB||!spaces)return refused(503);
- const row=await db.prepare("SELECT t.tenant_id,t.state,l.term,l.expires_at_ms FROM saas_domains d JOIN saas_tenants t ON t.tenant_id=d.tenant_id LEFT JOIN saas_licenses l ON l.tenant_id=t.tenant_id WHERE d.hostname=?")
-  .bind(host).first<{tenant_id:string;state:string;term:string|null;expires_at_ms:number|null}>();
+ const row=await db.prepare("SELECT t.tenant_id,t.state,l.term,l.expires_at_ms,n.node_id,x.origin node_origin,x.enabled node_enabled FROM saas_domains d JOIN saas_tenants t ON t.tenant_id=d.tenant_id LEFT JOIN saas_licenses l ON l.tenant_id=t.tenant_id LEFT JOIN saas_tenant_nodes n ON n.tenant_id=t.tenant_id LEFT JOIN saas_nodes x ON x.node_id=n.node_id WHERE d.hostname=?")
+  .bind(host).first<{tenant_id:string;state:string;term:string|null;expires_at_ms:number|null;node_id:string|null;node_origin:string|null;node_enabled:number|null}>();
  if(!row)return refused(404);
  const status=ispStatus(row.state,row.term,row.expires_at_ms,Date.now());
  if(status!=="free"&&status!=="active")return refused(403);
+ // Never fall back to a database here: that would open a second, empty one.
+ if(row.node_id)return remote&&row.node_origin&&row.node_enabled===1?remote({id:row.node_id,origin:row.node_origin},row.tenant_id,request):refused(503);
  const scoped=tenantEnv(env,row.tenant_id,"https://"+host,spaces.get(spaces.idFromName(row.tenant_id)));
  if(prepare)await prepare((scoped as {DB:D1Database}).DB,row.tenant_id);
  // The platform's accounts and saved channels are this ISP's default for codes only.
- const platform=Object.fromEntries(codeAccounts.flatMap(name=>name in env?[[name,(env as Bindings)[name]]]:[]));
- return Object.assign(scoped,{OTP_DEFAULT:{...platform,...await savedChannels(env as unknown as OtpEnv)}});
+ return Object.assign(scoped,{OTP_DEFAULT:{...platformCodes(env),...await savedChannels(env as unknown as OtpEnv)}});
 }
