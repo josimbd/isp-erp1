@@ -16,7 +16,9 @@ function load(file,imports={}){
 const levels=load("app/lib/access-levels.ts",{"../config/access-resources.json":JSON.parse(readFileSync("app/config/access-resources.json","utf8"))});
 const cut=load("app/lib/staff-revocation.server.ts");
 const access={has:()=>true,capabilityAllowed:()=>true,pathAllowed:()=>true,permissionAllowed:()=>true,level:()=>3};
+const roleDefaults=load("app/lib/default-role-access.ts",{"./access-levels":levels,"../config/default-role-access.json":JSON.parse(readFileSync("app/config/default-role-access.json","utf8"))});
 const cascade=load("app/lib/cascade.server.ts",{
+ "./default-role-access":roleDefaults,
  "./staff-revocation.server":cut,"./access-levels":levels,
  "../config/access-actions.json":JSON.parse(readFileSync("app/config/access-actions.json","utf8")),
  "../config/access-capabilities.json":{},"./installation-identity.server":{installationTenant:async()=>"owner_standalone"},

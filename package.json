@@ -19,6 +19,7 @@
     "test:sms-report-module-isolation":"node scripts/test-sms-report-module-isolation.mjs",
     "test:joslink-commercial-provisioning": "node scripts/test-joslink-commercial-provisioning.mjs",
     "test:joslink-license-contract": "node scripts/test-joslink-license-contract.mjs",
+    "test:default-role-access": "node scripts/test-default-role-access.mjs",
     "test:staff-revocation": "node scripts/test-staff-revocation.mjs",
     "test:dashboard-protocol-reporting": "node scripts/test-dashboard-protocol-reporting.mjs",
     "test:dashboard-snapshots": "node scripts/test-dashboard-snapshots.mjs",
