@@ -37,12 +37,31 @@ function HeadSelect({value=""}:{value?:string}){
  return <Field label={l("Account","অ্যাকাউন্ট")}><select name="account_head" required defaultValue={value||"Cash"}>{ACCOUNT_HEADS.map(h=><option key={h} value={h}>{l(HEAD_LABELS[h].en,HEAD_LABELS[h].bn)}</option>)}</select></Field>;
 }
 
+function unitName(d:AccountingData,key:string,l:(en:string,bn:string)=>string){
+ const u=d.units.find(x=>x.key===key);
+ return !u?key:u.kind==="head"?l("Head Office","হেড অফিস"):(u.kind==="branch"?l("Branch","ব্রাঞ্চ"):l("POP","পপ"))+" · "+u.name;
+}
+function UnitSelect({d}:{d:AccountingData}){
+ const l=useL();
+ if(d.units.length<2)return <input type="hidden" name="unit" value={d.units[0]?.key??""}/>;
+ return <Field label={l("Office","অফিস")}><select name="unit" required defaultValue={d.unit||d.units[0].key}>{d.units.map(u=><option key={u.key} value={u.key}>{unitName(d,u.key,l)}</option>)}</select></Field>;
+}
+function ByUnit({d}:{d:AccountingData}){
+ const l=useL();
+ if(d.units.length<2||d.unit)return null;
+ return <section className="acc-card"><h2>{l("Profit and loss by office this month","এ মাসে অফিস অনুযায়ী লাভ-ক্ষতি")}</h2><div className="acc-table"><StudioTable tableId="accounting-units"><thead><tr>
+  <th>{l("Office","অফিস")}</th><th className="acc-num">{l("Income","আয়")}</th><th className="acc-num">{l("Expense","ব্যয়")}</th><th className="acc-num">{l("Net","নিট")}</th></tr></thead>
+  <tbody>{d.units.map(u=>{const r=d.byUnit.find(x=>x.unit===u.key),income=r?.income??0,expense=r?.expense??0;
+   return <tr key={u.key}><td><Link to={"?month="+d.month+"&unit="+encodeURIComponent(u.key)}>{unitName(d,u.key,l)}</Link></td><td className="acc-num acc-in">{formatTaka(income)}</td><td className="acc-num acc-out">{formatTaka(expense)}</td><td className="acc-num"><strong>{formatTaka(income-expense)}</strong></td></tr>;})}</tbody></StudioTable></div></section>;
+}
+
 function EntryForm({d,type}:{d:AccountingData;type:EntryType}){
  const l=useL(),listId="acc-categories-"+type;
  const suggestions=[...new Set([...CATEGORY_SUGGESTIONS[type].map(c=>c.en),...d.categories])];
  return <Form method="post" className="acc-form" key={d.requestId}>
   <input type="hidden" name="intent" value="entry.create"/><input type="hidden" name="request_id" value={d.requestId}/><input type="hidden" name="entry_type" value={type}/>
   <div className="acc-grid">
+   <UnitSelect d={d}/>
    <Field label={l("Category","খাত")}><input name="category" list={listId} required maxLength={80} placeholder={type==="EXPENSE"?l("e.g. Office Rent","যেমন: অফিস ভাড়া"):l("e.g. Connection Fee","যেমন: সংযোগ ফি")}/></Field>
    <datalist id={listId}>{suggestions.map(c=><option key={c} value={c}/>)}</datalist>
    <HeadSelect/>
@@ -68,12 +87,12 @@ function EntryTable({d,showType}:{d:AccountingData;showType:boolean}){
  if(!d.entries.length)return <p className="acc-empty">{l("No entries for this period yet.","এই সময়ের জন্য এখনো কোনো এন্ট্রি নেই।")}</p>;
  return <div className="acc-table"><StudioTable tableId={"accounting-"+d.page}><thead><tr>
   <th>{l("Date","তারিখ")}</th>{showType&&<th>{l("Type","ধরন")}</th>}<th>{l("Category","খাত")}</th><th>{l("Account","অ্যাকাউন্ট")}</th>
-  <th>{l("Source","উৎস")}</th><th className="acc-num">{l("Amount","পরিমাণ")}</th><th>{l("Note","নোট")}</th><th>{l("Entered by","এন্ট্রি করেছেন")}</th><th>{l("Action","অ্যাকশন")}</th>
+  {d.units.length>1&&<th>{l("Office","অফিস")}</th>}<th>{l("Source","উৎস")}</th><th className="acc-num">{l("Amount","পরিমাণ")}</th><th>{l("Note","নোট")}</th><th>{l("Entered by","এন্ট্রি করেছেন")}</th><th>{l("Action","অ্যাকশন")}</th>
  </tr></thead><tbody>{d.entries.map(e=>{
   const source=SOURCE_LABELS[e.reference_type]??SOURCE_LABELS.manual;
   return <tr key={e.id} data-voided={e.voided_at?"true":undefined}>
    <td>{e.entry_date}</td>{showType&&<td><span className="acc-chip" data-type={e.entry_type}>{e.entry_type==="INCOME"?l("Income","আয়"):l("Expense","ব্যয়")}</span></td>}
-   <td>{e.category}</td><td>{l(HEAD_LABELS[e.account_head].en,HEAD_LABELS[e.account_head].bn)}</td><td>{l(source.en,source.bn)}</td>
+   <td>{e.category}</td><td>{l(HEAD_LABELS[e.account_head].en,HEAD_LABELS[e.account_head].bn)}</td>{d.units.length>1&&<td>{unitName(d,e.unit,l)}</td>}<td>{l(source.en,source.bn)}</td>
    <td className="acc-num">{formatTaka(e.amount)}</td><td className="acc-note">{e.note??""}{e.voided_at&&<em> · {l("Voided","বাতিল")}</em>}</td>
    <td>{e.created_by_name??(e.reference_type==="manual"||e.reference_type==="opening"?"—":l("Automatic","স্বয়ংক্রিয়"))}</td>
    <td>{d.canManage&&!e.voided_at&&(e.reference_type==="manual"||e.reference_type==="opening")?<VoidForm entry={e}/>:null}</td>
@@ -87,6 +106,7 @@ function Filters({d}:{d:AccountingData}){
    :<Field label={l("Month","মাস")}><input type="month" name="month" defaultValue={d.month}/></Field>}
   {withCategory&&<Field label={l("Category","খাত")}><select name="category" defaultValue={d.category}><option value="">{l("All categories","সব খাত")}</option>{d.categories.map(c=><option key={c} value={c}>{c}</option>)}</select></Field>}
   {d.page!=="overview"&&<Field label={l("Account","অ্যাকাউন্ট")}><select name="head" defaultValue={d.head}><option value="">{l("All accounts","সব অ্যাকাউন্ট")}</option>{ACCOUNT_HEADS.map(h=><option key={h} value={h}>{l(HEAD_LABELS[h].en,HEAD_LABELS[h].bn)}</option>)}</select></Field>}
+  {d.units.length>1&&<Field label={l("Office","অফিস")}><select name="unit" defaultValue={d.unit}><option value="">{l("All my offices","আমার সব অফিস")}</option>{d.units.map(u=><option key={u.key} value={u.key}>{unitName(d,u.key,l)}</option>)}</select></Field>}
   <button className="acc-btn" type="submit">{l("Show","দেখুন")}</button>
  </Form>;
 }
@@ -118,7 +138,7 @@ export default function AccountingPage(){
  const [showStart,setShowStart]=useState(false);
  return <main className="acc-page">
   <header className="acc-hero"><div><h1>{l(title,titleBn)}</h1><p>{l(sub,subBn)}</p></div>
-   <p className="acc-start">{l("Ledger records from","হিসাব শুরু")} <strong>{d.startDate}</strong>{d.canManage&&d.page==="overview"&&<button type="button" className="acc-btn acc-btn-ghost" onClick={()=>setShowStart(v=>!v)}>{l("Change","পরিবর্তন")}</button>}</p>
+   <p className="acc-start">{l("Ledger records from","হিসাব শুরু")} <strong>{d.startDate}</strong>{d.canManage&&d.headOffice&&d.page==="overview"&&<button type="button" className="acc-btn acc-btn-ghost" onClick={()=>setShowStart(v=>!v)}>{l("Change","পরিবর্তন")}</button>}</p>
   </header>
   <nav className="acc-tabs" aria-label={l("Accounting pages","হিসাবের পাতা")}>{tabs.map(([key,en,bn])=><Link key={key} to={ACCOUNTING_PAGES[key]} aria-current={d.page===key?"page":undefined}>{l(en,bn)}</Link>)}</nav>
   {result&&<p role="status" className={"acc-notice"+(result.error?" acc-error":"")}>{result.error??result.message}</p>}
@@ -132,6 +152,7 @@ export default function AccountingPage(){
    <div className="acc-kpis"><Kpi label={l("Income this month","এ মাসের আয়")} value={d.totals.income} tone="income"/><Kpi label={l("Expense this month","এ মাসের ব্যয়")} value={d.totals.expense} tone="expense"/>
     <Kpi label={l("Net","নিট")} value={d.totals.income-d.totals.expense} tone="net"/><Kpi label={l("Cash on hand today","আজ হাতে নগদ")} value={d.heads.find(h=>h.account_head==="Cash")?.closing??0} tone="cash"/></div>
    <section className="acc-card"><h2>{l("Balance by account today","আজ অ্যাকাউন্ট অনুযায়ী জের")}</h2><Balances d={d}/></section>
+   <ByUnit d={d}/>
    <Breakdown d={d}/>
    <section className="acc-card"><h2>{l("This month's entries","এ মাসের এন্ট্রি")}</h2><EntryTable d={d} showType/></section>
   </>}
@@ -149,7 +170,7 @@ export default function AccountingPage(){
    <section className="acc-card"><h2>{l("Cashbook","ক্যাশবুক")} · {d.day}</h2><Balances d={d}/></section>
    {d.canManage&&<details className="acc-card acc-add"><summary>{l("Set opening balance","প্রারম্ভিক জের যোগ করুন")}</summary>
     <Form method="post" className="acc-form" key={d.requestId}><input type="hidden" name="intent" value="opening.create"/><input type="hidden" name="request_id" value={d.requestId}/>
-     <div className="acc-grid"><HeadSelect/><Field label={l("Amount (৳)","টাকার পরিমাণ (৳)")}><input name="amount" inputMode="decimal" required maxLength={18} pattern="[0-9,]+(\.[0-9]{1,2})?"/></Field>
+     <div className="acc-grid"><UnitSelect d={d}/><HeadSelect/><Field label={l("Amount (৳)","টাকার পরিমাণ (৳)")}><input name="amount" inputMode="decimal" required maxLength={18} pattern="[0-9,]+(\.[0-9]{1,2})?"/></Field>
       <Field label={l("Date","তারিখ")}><input name="entry_date" type="date" required max={d.today} defaultValue={d.startDate}/></Field><Field label={l("Note","নোট")}><input name="note" maxLength={500}/></Field></div>
      <p className="acc-hint">{l("Use this once per account for the cash, bKash, Nagad or bank money you already hold. It is not counted as income.","হাতে থাকা নগদ, বিকাশ, নগদ বা ব্যাংকের টাকার জন্য প্রতিটি অ্যাকাউন্টে একবার দিন। এটি আয় হিসেবে গণনা হয় না।")}</p>
      <Save>{l("Save opening balance","প্রারম্ভিক জের সংরক্ষণ করুন")}</Save></Form></details>}
