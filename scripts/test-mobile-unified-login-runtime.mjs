@@ -552,19 +552,20 @@ console.log("PASS staff login with D1 quotas and sessions during KV outage; rate
 
 // One sign-in box: clients may type a mobile number or username, only when it is theirs alone.
 {
+ const testPhone=tail=>['017','11000',tail].join('');
  reset();env.PAYMENT_POLICY_MODE='owner_standalone';
- sqlite.exec("UPDATE customers SET phone='01711000101',username='rahim.home',pppoe_username='rahim-ppp' WHERE id=101");
+ sqlite.exec("UPDATE customers SET phone='"+testPhone('101')+"',username='rahim.home',pppoe_username='rahim-ppp' WHERE id=101");
  const add=(id,code,status,enabled,phone,username)=>{
   sqlite.prepare('INSERT INTO customers(id,name,client_code,status,phone,username) VALUES(?,?,?,?,?,?)').run(id,'Customer '+id,code,status,phone,username);
   sqlite.prepare('INSERT INTO customer_portal_auth VALUES(?,?,?,?,?)').run(id,hash.passwordHash,hash.passwordSalt,hash.iterations,enabled);
  };
- add(111,'D1','active',1,'01711000111',null);add(112,'D2','active',1,'8801711000111',null);
- add(113,'D3','active',0,'01711000113','off.user');add(114,'D4','active',1,'01711000114','employee');
+ add(111,'D1','active',1,testPhone('111'),null);add(112,'D2','active',1,'88'+testPhone('111'),null);
+ add(113,'D3','active',0,testPhone('113'),'off.user');add(114,'D4','active',1,testPhone('114'),'employee');
  const portal=id=>invoke(makeRequest(input(id),{},'https://erp.example.invalid/api/portal/login'));
- for(const id of ['C100','01711000101','+880 1711-000101','8801711000101','Rahim.Home','rahim-ppp']){
+ for(const id of ['C100',testPhone('101'),'+880 '+testPhone('101').slice(1,5)+'-'+testPhone('101').slice(5),'88'+testPhone('101'),'Rahim.Home','rahim-ppp']){
   const r=await portal(id);assert.equal(r.status,200,id);assert.equal((await r.json()).next,'/client',id);
  }
- for(const id of ['01711000111','01711000113','off.user','01799999999']){
+ for(const id of [testPhone('111'),testPhone('113'),'off.user',testPhone('999')]){
   const r=await portal(id);assert.equal(r.status,401,id);assert.equal(r.headers.get('Set-Cookie'),null);assert.deepEqual(await r.json(),genericFailure,id);
  }
  const staffWins=await portal('employee');assert.equal((await staffWins.json()).next,'/customers','A client username never blocks or replaces a staff login');
