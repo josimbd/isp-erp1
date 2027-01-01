@@ -27,8 +27,10 @@ const sql=new DatabaseSync(":memory:");
 sql.exec(fs.readFileSync("schema.sql","utf8"));
 // Columns that older installations added outside the migration files.
 for(const column of ["expire_date TEXT","client_code TEXT","username TEXT","billing_status TEXT","mikrotik_router_id INTEGER","client_type TEXT","billing_start_month TEXT","protocol_type TEXT"])try{sql.exec("ALTER TABLE customers ADD COLUMN "+column);}catch{/* already in schema */}
+// Live installations also have pops.archived_at, added outside the migration files.
+const addPopArchive=()=>{try{sql.exec("ALTER TABLE pops ADD COLUMN archived_at TEXT");}catch{/* already there */}};
 for(const file of fs.readdirSync("migrations").filter(f=>f.endsWith(".sql")).sort())
- try{sql.exec(fs.readFileSync("migrations/"+file,"utf8"));}catch(error){if(/accounting-entries/.test(file))throw error;}
+ try{addPopArchive();sql.exec(fs.readFileSync("migrations/"+file,"utf8"));}catch(error){if(/accounting-entries/.test(file))throw error;}
 const migration=fs.readFileSync("migrations/2027-01-01-accounting-entries.sql","utf8");
 sql.exec(migration);sql.exec(migration); // safe to apply twice
 assert.equal(sql.prepare("SELECT count(*) n FROM accounting_entries").get().n,0,"No demo rows");
