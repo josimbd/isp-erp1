@@ -5,7 +5,8 @@
 import {digestHex,isSameOrigin} from "../auth.server";
 import {normalizeLicenseDomain} from "../commercial-license-config.server";
 import {catalog,createIsp,Refused,setLicense,type Call} from "./registry.server";
-import {channels,sendCode,type Channel,type CodeEnv} from "./signup-code.server";
+import {channels,sendCode,type Channel,type CodeEnv} from "../send-code.server";
+const purpose="JOSLink: your registration code (10 minutes) is";
 
 export type SignupEnv=CodeEnv&{DB?:unknown;SAAS_COMMERCE_DB?:D1Database;SAAS_CATALOG_TENANT_ID?:string;JOSLINK_SIGNUP_MODE?:string;
  JOSLINK_TURNSTILE_SITE_KEY?:string;JOSLINK_TURNSTILE_SECRET?:string;JOSLINK_BASE_DOMAIN?:string};
@@ -74,7 +75,7 @@ async function start(env:SignupEnv,request:Request,field:(name:string)=>string,n
  const current=await catalog({db,issuer,actor:"signup",now});
  if(!current.packages.some(p=>p.enabled&&p.serviceId===serviceId))return no(400,"package");
  const id=crypto.randomUUID(),code=newCode(),details:Details={company,owner,mobile,email,subdomain,serviceId};
- const sent=await sendCode(env,0,details,code,transport);
+ const sent=await sendCode(env,0,details,code,transport,purpose);
  if(!sent)return no(503,"send_failed");
  await db.prepare("INSERT INTO saas_signup_codes(signup_id,code_hash,details_json,next_channel,sends,expires_at_ms) VALUES(?,?,?,?,1,?)")
   .bind(id,await codeHash(id,code),JSON.stringify(details),sent.next,now+life).run();
@@ -88,7 +89,7 @@ async function again(env:SignupEnv,id:string,now:number,transport:typeof fetch){
  const row=await db.prepare("UPDATE saas_signup_codes SET sends=sends+1 WHERE signup_id=? AND expires_at_ms>=? AND sends<? RETURNING details_json,next_channel")
   .bind(id,now,maxSends).first<{details_json:string;next_channel:number}>();
  if(!row)return no(429,"no_more_codes");
- const code=newCode(),sent=await sendCode(env,row.next_channel,JSON.parse(row.details_json) as Details,code,transport);
+ const code=newCode(),sent=await sendCode(env,row.next_channel,JSON.parse(row.details_json) as Details,code,transport,purpose);
  if(!sent)return no(503,"send_failed");
  await db.prepare("UPDATE saas_signup_codes SET code_hash=?,next_channel=?,tries=0,expires_at_ms=? WHERE signup_id=?").bind(await codeHash(id,code),sent.next,now+life,id).run();
  return yes({ok:true,stage:"code",id,channel:sent.channel});

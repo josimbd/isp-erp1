@@ -1,4 +1,5 @@
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
+import { sendRecoveryCode, type RecoveryEnv } from "../lib/recovery-code.server";
 import {
   getStaffSession,
   hashPassword,
@@ -140,38 +141,8 @@ async function sendCode(
   to: string,
   code: string,
 ) {
-  const message =
-    "Your JupiterBD profile verification code is " +
-    code +
-    ". It expires in 5 minutes.";
-  if (channel === "email" && env.RESEND_API_KEY && env.EMAIL_FROM)
-    return (
-      await fetch("https://api.resend.com/emails", {
-        method: "POST",
-        headers: {
-          Authorization: "Bearer " + env.RESEND_API_KEY,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          from: env.EMAIL_FROM,
-          to: [to],
-          subject: "Verify your JupiterBD email",
-          text: message,
-        }),
-      })
-    ).ok;
-  if (channel === "mobile" && env.SMS_GATEWAY_URL && env.SMS_GATEWAY_TOKEN)
-    return (
-      await fetch(env.SMS_GATEWAY_URL, {
-        method: "POST",
-        headers: {
-          Authorization: "Bearer " + env.SMS_GATEWAY_TOKEN,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ to, message }),
-      })
-    ).ok;
-  return false;
+  // The code proves this exact contact, so it never falls over to the other one.
+  return sendRecoveryCode(env, channel === "email" ? { email: to } : { mobile: to }, code, "Your profile verification code (5 minutes) is");
 }
 export async function action(args: ActionFunctionArgs) {
   const { request, context } = args;

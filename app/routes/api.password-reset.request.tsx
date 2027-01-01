@@ -1,6 +1,8 @@
 import type { ActionFunctionArgs } from "react-router";
-import { digestHex, isSameOrigin } from "../lib/auth.server";
-type Env = { DB:D1Database; CACHE:KVNamespace; RESEND_API_KEY?:string; EMAIL_FROM?:string; APP_BASE_URL?:string; SMS_GATEWAY_URL?:string; SMS_GATEWAY_TOKEN?:string };
+import { digestHex, isSameOrigin, type AuthEnv } from "../lib/auth.server";
+import { canSendCode, sendRecoveryCode, type RecoveryEnv } from "../lib/recovery-code.server";
+import { requestClientCode } from "../lib/client-recovery.server";
+type Env = RecoveryEnv & AuthEnv & { APP_BASE_URL?:string };
 const generic={success:true,message:"If the account details match, recovery instructions will be sent."};
 function hex(bytes:Uint8Array){return Array.from(bytes,b=>b.toString(16).padStart(2,"0")).join("");}
 export async function action({request,context}:ActionFunctionArgs){
@@ -8,10 +10,11 @@ export async function action({request,context}:ActionFunctionArgs){
  if(!isSameOrigin(request)) return Response.json({success:false,error:"Invalid request origin"},{status:403});
  const env=context.cloudflare.env as Env;
  let body:any; try{body=await request.json();}catch{return Response.json({success:false,error:"Invalid request"},{status:400});}
+ if(body?.account==="client") return requestClientCode(env,request,typeof body.identity==="string"?body.identity:"");
  const channel=body?.channel==="mobile"?"mobile":"email";
  const identity=typeof body?.identity==="string"?body.identity.trim().slice(0,254):"";
  if(!identity) return Response.json({success:false,error:"Enter your email or mobile number."},{status:400});
- if(channel==="mobile"&&(!env.SMS_GATEWAY_URL||!env.SMS_GATEWAY_TOKEN)) return Response.json({success:false,error:"Mobile recovery will be enabled after the SMS Gateway is connected. Please use Email recovery for now."},{status:503,headers:{"Cache-Control":"no-store"}});
+ if(channel==="mobile"&&!canSendCode(env)) return Response.json({success:false,error:"Mobile recovery needs a connected WhatsApp or SMS gateway. Please use Email recovery for now."},{status:503,headers:{"Cache-Control":"no-store"}});
  if(channel==="email"&&(!env.RESEND_API_KEY||!env.EMAIL_FROM)) return Response.json({success:false,error:"Email recovery is not configured yet. Please contact the system administrator."},{status:503,headers:{"Cache-Control":"no-store"}});
  const ip=request.headers.get("CF-Connecting-IP")||"unknown";
  const identityHash=await digestHex(channel+"|"+identity.toLowerCase());
@@ -35,12 +38,10 @@ export async function action({request,context}:ActionFunctionArgs){
   const sent=await fetch("https://api.resend.com/emails",{method:"POST",headers:{"Authorization":"Bearer "+env.RESEND_API_KEY,"Content-Type":"application/json"},body:JSON.stringify({from:env.EMAIL_FROM,to:[staff.email],subject:"JupiterBD ERP password reset",html:"<p>Hello "+String(staff.name||"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]!))+",</p><p>Use the secure link below to reset your password. It expires in 5 minutes and can only be used once.</p><p><a href=\""+url+"\">Reset password</a></p><p>If you did not request this, ignore this email.</p>"})});
   if(!sent.ok){await env.DB.prepare("UPDATE staff_password_resets SET used_at=datetime('now') WHERE token_hash=?").bind(tokenHash).run();return Response.json(generic,{headers:{"Cache-Control":"no-store"}});}
  }else{
-  if(!env.SMS_GATEWAY_URL||!env.SMS_GATEWAY_TOKEN||!staff.phone) return Response.json({success:false,error:"Mobile recovery is not active yet. Please use Email recovery until the SMS Gateway is connected."},{status:503,headers:{"Cache-Control":"no-store"}});
   const otp=String(crypto.getRandomValues(new Uint32Array(1))[0]%1000000).padStart(6,"0");
   const otpHash=await digestHex("mobile-reset|"+staff.id+"|"+otp);
   await env.DB.prepare("UPDATE staff_password_resets SET token_hash=? WHERE token_hash=?").bind(otpHash,tokenHash).run();
-  const sent=await fetch(env.SMS_GATEWAY_URL,{method:"POST",headers:{"Authorization":"Bearer "+env.SMS_GATEWAY_TOKEN,"Content-Type":"application/json"},body:JSON.stringify({to:staff.phone,message:"Your JupiterBD ERP password reset OTP is "+otp+". It expires in 5 minutes."})});
-  if(!sent.ok){await env.DB.prepare("UPDATE staff_password_resets SET used_at=datetime('now') WHERE token_hash=?").bind(otpHash).run();return Response.json({success:false,error:"SMS could not be sent. Please try Email recovery."},{status:503});}
+  if(!await sendRecoveryCode(env,{email:staff.email,mobile:staff.phone},otp)){await env.DB.prepare("UPDATE staff_password_resets SET used_at=datetime('now') WHERE token_hash=?").bind(otpHash).run();return Response.json({success:false,error:"The code could not be sent. Please try Email recovery."},{status:503});}
  }
  return Response.json(generic,{headers:{"Cache-Control":"no-store"}});
 }

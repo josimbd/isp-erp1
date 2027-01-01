@@ -141,8 +141,8 @@ assert.deepEqual(hubLog,[[7,"system_hub.isp_packages.isp.license","isp.license"]
 assert.equal(await status(hub.ispPackagesRead(hubEnv,new Request(config.authority+"/x"),async()=>Response.json({ok:true,nonce:"other"}))),502,"an unrelated answer is refused");
 
 // Public registration: off by default; a sent code confirms it and starts the free period.
-const codes=load("app/lib/isp-packages/signup-code.server.ts",{});
-const signup=load("app/lib/isp-packages/signup.server.ts",{"../auth.server":load("app/lib/auth.server.ts"),"../commercial-license-config.server":config,"./registry.server":registry,"./signup-code.server":codes});
+const codes=load("app/lib/send-code.server.ts",{});
+const signup=load("app/lib/isp-packages/signup.server.ts",{"../auth.server":load("app/lib/auth.server.ts"),"../commercial-license-config.server":config,"./registry.server":registry,"../send-code.server":codes});
 const open={DB:{},SAAS_COMMERCE_DB:D1,SAAS_CATALOG_TENANT_ID:"joslink",JOSLINK_SIGNUP_MODE:"open",JOSLINK_TURNSTILE_SITE_KEY:"synthetic-site",JOSLINK_TURNSTILE_SECRET:"synthetic-secret",JOSLINK_BASE_DOMAIN:"joslink.example.invalid",
  RESEND_API_KEY:"synthetic-mail",EMAIL_FROM:"no-reply@example.invalid",SMS_GATEWAY_URL:"https://sms.example.invalid/send",SMS_GATEWAY_TOKEN:"synthetic-sms"};
 for(const off of ["SAAS_COMMERCE_DB","SAAS_CATALOG_TENANT_ID","JOSLINK_SIGNUP_MODE","JOSLINK_TURNSTILE_SITE_KEY","JOSLINK_TURNSTILE_SECRET","JOSLINK_BASE_DOMAIN"])assert.throws(()=>signup.signupSettings({...open,[off]:undefined}),e=>e.status===404);
@@ -155,7 +155,7 @@ let human=true,mailDown=false,sent=[];
 const net=async(url,options)=>{
  if(url.includes("turnstile"))return Response.json({success:human,hostname:"erp.joslink.example.invalid"});
  if(url.includes("resend")&&mailDown)return new Response(null,{status:500});
- const code=String(options.body).match(/code is (\d{6})/)[1];sent.push({url,code});return new Response(null,{status:200});
+ const code=String(options.body).match(/is (\d{6})/)[1];sent.push({url,code});return new Response(null,{status:200});
 };
 let visitor=0;
 const submit=(fields,{from="https://erp.joslink.example.invalid",ip="192.0.2."+(++visitor),env=open}={})=>signup.signupSubmit(env,new Request("https://erp.joslink.example.invalid/signup",{method:"POST",headers:{Origin:from,"CF-Connecting-IP":ip},body:new URLSearchParams(fields)}),net);
