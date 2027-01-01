@@ -10,6 +10,7 @@ const OtpChannels=lazy(()=>import("./OtpChannels").then(m=>({default:m.OtpChanne
 import {SystemHubAiTraining} from "./SystemHubAiTraining";
 import {SystemHubGatewayCenter} from "./SystemHubGatewayCenter";
 import {SystemHubSmsResale} from "./SystemHubSmsResale";
+import {SystemHubSharedChannels} from "./SystemHubSharedChannels";
 import {hubTabs,hubTabOf} from "../lib/system-hub-tabs";
 const LicenseManager=lazy(()=>import("./LicenseManager").then(m=>({default:m.LicenseManager})));
 import type {SafetyBackupReview} from "../lib/platform-backup-review.server";
@@ -19,7 +20,7 @@ type Status={ready:boolean;pinConfigured:boolean;unlocked:boolean;passkeyReady:b
 type HubData={status:Status;section:HubSection;projection:HubProjection|null;moduleHealthAvailable?:boolean;ispPackagesAvailable?:boolean;releaseTracker?:(Partial<TrackerSetting>&{enabled:boolean})|null};
 type AuditRow=Record<string,string|number|null>;
 type Answer={ok?:boolean;challenge?:string;rpId?:string;credentialId?:string;audit?:AuditRow[];status?:Status};
-const labels:Record<string,string>={overview:"Overview",vault:"Vault metadata",sessions:"Login & sessions",audit:"Operational audit",backup:"Backup & recovery",storage:"Storage governance",collector:"Collector & nodes",constitution:"AI & System Rules","security-monitor":"Platform Security Audit Monitor","module-health":"Module Health & Safe Update Monitor",branding:"White-label Branding",billing:"Billing & VAT Defaults","pop-policy":"POP Global Policy",gateways:"Gateways, SMS & WhatsApp","gateway-center":"Gateway Center",hrm:"HRM & Kiosk Defaults","ai-training":"AI Training (Built-in AI)","isp-packages":"ISPs & packages","sms-resale":"JOSLink SMS resale"};
+const labels:Record<string,string>={overview:"Overview",vault:"Vault metadata",sessions:"Login & sessions",audit:"Operational audit",backup:"Backup & recovery",storage:"Storage governance",collector:"Collector & nodes",constitution:"AI & System Rules","security-monitor":"Platform Security Audit Monitor","module-health":"Module Health & Safe Update Monitor",branding:"White-label Branding",billing:"Billing & VAT Defaults","pop-policy":"POP Global Policy",gateways:"Gateways, SMS & WhatsApp","gateway-center":"Gateway Center",hrm:"HRM & Kiosk Defaults","ai-training":"AI Training (Built-in AI)","isp-packages":"ISPs & packages","sms-resale":"JOSLink SMS resale","shared-channels":"Shared payments & messaging"};
 const bn:Record<string,string>={
  "Release Tracker":"রিলিজ ট্র্যাকার","Release Tracker settings":"রিলিজ ট্র্যাকার সেটিংস",
  "Show in System Hub":"সিস্টেম হাবে দেখান","Tracker URL (HTTPS)":"ট্র্যাকারের লিংক (HTTPS)",
@@ -47,7 +48,7 @@ const bn:Record<string,string>={
  "Branches":"ব্রাঞ্চ","POPs":"POP","Open native Branch & POP Policy":"বিদ্যমান ব্রাঞ্চ ও POP নীতি খুলুন","Open native Enterprise Control":"বিদ্যমান এন্টারপ্রাইজ কন্ট্রোল খুলুন",
  "SMS module":"SMS মডিউল","Open native SMS & WhatsApp":"বিদ্যমান SMS ও WhatsApp খুলুন",
  "Attendance devices":"হাজিরা ডিভাইস","Open native Attendance Shifts":"বিদ্যমান হাজিরা শিফট খুলুন","Open native Kiosk & Attendance Devices":"বিদ্যমান কিয়স্ক ও হাজিরা ডিভাইস খুলুন","Open native Kiosk Enrollment":"বিদ্যমান কিয়স্ক নিবন্ধন খুলুন","Open native Attendance Locations":"বিদ্যমান হাজিরার স্থান খুলুন",
- "Gateway Center":"গেটওয়ে সেন্টার","JOSLink SMS resale":"JOSLink SMS বিক্রি","Gateways set up":"সেটআপ হওয়া গেটওয়ে","Gateways live":"লাইভ গেটওয়ে","Errors (7 days)":"এরর (৭ দিন)",
+ "Gateway Center":"গেটওয়ে সেন্টার","JOSLink SMS resale":"JOSLink SMS বিক্রি","Shared payments & messaging":"শেয়ার্ড পেমেন্ট ও মেসেজিং","Payouts":"পেআউট","Owner approval only":"শুধু মালিকের অনুমোদনে","Gateways set up":"সেটআপ হওয়া গেটওয়ে","Gateways live":"লাইভ গেটওয়ে","Errors (7 days)":"এরর (৭ দিন)",
  "Approved knowledge":"অনুমোদিত জ্ঞান-এন্ট্রি","Switched OFF":"বন্ধ রাখা","Open native AI Command Center":"বিদ্যমান AI কমান্ড সেন্টার খুলুন",
  "Active MikroTik routers":"সক্রিয় MikroTik রাউটার","Open native Network Collector":"বিদ্যমান নেটওয়ার্ক কালেক্টর খুলুন","Open native OLT SNMP Monitoring":"বিদ্যমান OLT SNMP মনিটরিং খুলুন","Open native Network Connectors":"বিদ্যমান নেটওয়ার্ক কানেক্টর খুলুন",
  "AI & System Rules":"এআই ও সিস্টেম নিয়ম","Platform Security Audit Monitor":"প্ল্যাটফর্ম নিরাপত্তা অডিট","Open native AI & System Rules":"বিদ্যমান এআই ও সিস্টেম নিয়ম খুলুন","Open native Platform Security Audit Monitor":"বিদ্যমান প্ল্যাটফর্ম নিরাপত্তা অডিট খুলুন",
@@ -233,6 +234,7 @@ export function SystemHubWorkspace({data}:{data:HubData}){
       {!!data.projection.links?.length&&<div className="hub-native"><p>{t("Native modules use their own access controls.")}</p>{data.projection.links.filter(link=>root?.platformOwner===true&&!root.hiddenMenuPaths?.includes(link.to)).map(link=><Link key={link.to} to={link.to}>{t(link.label)}</Link>)}</div>}
       {data.section==="ai-training"&&root?.platformOwner===true&&<SystemHubAiTraining bn={language==="bn"}/>}
       {data.section==="sms-resale"&&root?.platformOwner===true&&<SystemHubSmsResale bn={language==="bn"}/>}
+      {data.section==="shared-channels"&&root?.platformOwner===true&&<SystemHubSharedChannels bn={language==="bn"}/>}
       {data.section==="gateway-center"&&root?.platformOwner===true&&data.projection.gatewayCenter&&<SystemHubGatewayCenter data={data.projection.gatewayCenter} bn={language==="bn"} busy={revalidator.state!=="idle"} onRefresh={()=>void revalidator.revalidate()}/>}
       {data.section==="module-health"&&root?.platformOwner===true&&data.moduleHealthAvailable===true&&data.projection.moduleHealth&&<ModuleHealth data={data.projection.moduleHealth} bn={language==="bn"} busy={revalidator.state!=="idle"} onRefresh={()=>void revalidator.revalidate()}/>}
       {data.section==="backup"&&root?.platformOwner===true&&data.projection.safetyBackup&&<SafetyBackupPanel data={data.projection.safetyBackup} t={t}/>}

@@ -31,6 +31,7 @@ const {SystemHubWorkspace}=load("app/components/SystemHubWorkspace.tsx",{
  "./LicenseManager":{LicenseManager:()=>null},
  "./SystemHubAiTraining":load("app/components/SystemHubAiTraining.tsx",{react:React,"react/jsx-runtime":jsx,"react-router":router}),
  "./SystemHubSmsResale":load("app/components/SystemHubSmsResale.tsx",{react:React,"react/jsx-runtime":jsx,"react-router":router}),
+ "./SystemHubSharedChannels":load("app/components/SystemHubSharedChannels.tsx",{react:React,"react/jsx-runtime":jsx,"react-router":router}),
  "./SystemHubGatewayCenter":load("app/components/SystemHubGatewayCenter.tsx",{react:React,"react/jsx-runtime":jsx,"react-router":router}),
  "../lib/system-hub-tabs":load("app/lib/system-hub-tabs.ts",{}),
  "../lib/display-format":displayFormat
