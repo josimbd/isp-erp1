@@ -32,12 +32,15 @@ const origin="https://erp.example.test",secret="fixture-setup-token-not-a-real-s
 const claims={version:1,license_id:"fixture-license",tenant_id:"tenant-a",client_name:"Fixture",allowed_domains:["erp.example.test"],allowed_modules:["dashboard"],expires_at:"lifetime"};
 async function sign(claims){const bytes=Buffer.from(JSON.stringify(claims)),signature=await webcrypto.subtle.sign("Ed25519",key.privateKey,Buffer.concat([Buffer.from("ERP-LICENSE-V1\n"),bytes]));return bytes.toString("base64url")+"."+Buffer.from(signature).toString("base64url");}
 const body={setupToken:secret,license:await sign(claims),organization_name:"Fixture ISP",name:"Initial Admin",email:"admin@example.test",phone:"+447700900123",password:"fixture-password-only",localization:locale.suggestTenantLocalization("US")};
-function fixture(id="tenant-a"){
+function fixture(id="tenant-a",{countTriggers=false,packageTable=false}={}){
  const sql=new DatabaseSync(":memory:");
  sql.exec("CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT,updated_at TEXT DEFAULT CURRENT_TIMESTAMP)");
  sql.exec("PRAGMA foreign_keys=ON;CREATE TABLE staff(id INTEGER PRIMARY KEY,name TEXT NOT NULL,email TEXT UNIQUE NOT NULL,phone TEXT,role TEXT,is_active INTEGER);CREATE TABLE erp_audit_logs(actor_staff_id INTEGER,action TEXT,module TEXT,entity_type TEXT,entity_id TEXT,before_json TEXT,after_json TEXT);"+["customers","invoices","payments","payment_merchant_accounts","network_ingest_routers","erp_mikrotik_routers","packages","pop_funding","customer_network_devices","roles","permissions","role_permissions"].filter(t=>t!=="permissions"&&t!=="pop_funding").map(t=>"CREATE TABLE "+t+"(id INTEGER PRIMARY KEY);").join("")+"CREATE TABLE permissions(id INTEGER PRIMARY KEY,permission_key TEXT UNIQUE,module TEXT,action TEXT,description TEXT);CREATE TABLE pop_funding(id INTEGER PRIMARY KEY,entry_type TEXT);");
  for(const path of ["migrations/0001_staff_auth.sql","migrations/0153_erp_ui_customizer.sql","migrations/2026-11-29-tenant-localization-settings.sql","migrations/2026-11-29-tenant-installation-state.sql"])sql.exec(read(path));
- const stmt=(query,args=[])=>({bind(...v){return stmt(query,v);},async first(){return sql.prepare(query).get(...args)??null;},runSync(){const r=sql.prepare(query).run(...args);return {success:true,meta:{changes:Number(r.changes)}};}});
+ if(packageTable)sql.exec("CREATE TABLE pops(id INTEGER PRIMARY KEY);"+read("migrations/2026-11-30-signed-package-limits.sql"));
+ // countTriggers reports changes the way a host may that counts trigger writes too.
+ const total=()=>sql.prepare("SELECT total_changes() n").get().n;
+ const stmt=(query,args=[])=>({bind(...v){return stmt(query,v);},async first(){return sql.prepare(query).get(...args)??null;},runSync(){const before=total(),r=sql.prepare(query).run(...args);return {success:true,meta:{changes:countTriggers?total()-before:Number(r.changes)}};}});
  const db={prepare:stmt,async batch(statements){sql.exec("BEGIN");try{const out=statements.map(s=>s.runSync());sql.exec("COMMIT");return out;}catch(e){sql.exec("ROLLBACK");throw e;}}};
  return {sql,env:{DB:db,PAYMENT_POLICY_MODE:"central_managed",PAYMENT_POLICY_TENANT_ID:id,PAYMENT_POLICY_DB:{},ERP_INSTALL_MODE:"isolated-d1-v1",ERP_INSTALL_ORIGIN:origin,ERP_LICENSE_PUBLIC_KEY:publicKey,ADMIN_SETUP_TOKEN:secret}};
 }
@@ -59,7 +62,8 @@ assert.equal((await perform(occupied)).status,409);assert.equal(count(occupied,"
 const rollback=fixture();rollback.sql.exec("CREATE TRIGGER fixture_abort BEFORE INSERT ON erp_ui_revisions BEGIN SELECT RAISE(ABORT,'synthetic failure'); END");
 assert.equal((await perform(rollback)).status,503);for(const table of ["staff","staff_auth","auth_bootstrap","tenant_installation_state","tenant_localization_settings","erp_ui_revisions","settings"])assert.equal(count(rollback,table),0,table);
 const results=await Promise.all([perform(a),perform(a)]);
-assert.deepEqual(results.map(r=>r.status).sort(),[201,409]);
+assert.deepEqual(results.map(r=>r.status).sort(),[200,201],"A double submit of the same setup reports the finished installation, not an error");
+assert.equal((await results.find(r=>r.status===200).json()).already,true);
 assert.equal(results.find(r=>r.status===201).headers.has("Set-Cookie"),false);
 for(const table of ["staff","staff_auth","auth_bootstrap","tenant_installation_state","tenant_localization_settings","erp_ui_revisions"])assert.equal(count(a,table),1,table);
 assert.equal(a.sql.prepare("SELECT role FROM staff").get().role,"super_admin");
@@ -72,9 +76,29 @@ const installedControl=a.sql.prepare("SELECT value FROM settings WHERE key=?").g
 assert.equal(installedControl,JSON.stringify(collectorPolicy.collectorControlDefaults()));
 assert.equal(count(a,"settings"),1,"Concurrent installation seeds one durable collector policy");
 assert.equal(await install.installationReady(a.env,new Request(origin+"/install")),false);
+// Retrying after success (lost response) never repeats initialization.
+const snapshot=()=>JSON.stringify(["staff","staff_auth","auth_bootstrap","tenant_installation_state","tenant_localization_settings","erp_ui_revisions","settings","erp_audit_logs"].map(t=>a.sql.prepare("SELECT * FROM "+t).all()));
+const settled=snapshot(),retry=await perform(a);
+assert.equal(retry.status,200);assert.equal((await retry.json()).success,true);assert.equal(snapshot(),settled,"A retry writes nothing");
+assert.equal((await perform(a,{...body,email:"other@example.test"})).status,409,"Another administrator cannot claim a finished installation");
+assert.equal((await perform(a,{...body,setupToken:"incorrect"})).status,403,"The finished state is shown only with the setup token");
+// Synthetic hosts: one that counts trigger writes in meta.changes (the UI
+// publish trigger writes two more rows), and a capped signed package.
+for(const [label,options,payload] of [["trigger-counted changes",{countTriggers:true},body],
+ ["signed package limits",{packageTable:true},{...body,license:await sign({...claims,issued_at_ms:1,limits:{clients:5,routers:5,pops:5}})}]]){
+ const f=fixture("tenant-a",options);
+ const first=await perform(f,payload);
+ assert.equal(first.status,201,label);
+ assert.equal(count(f,"tenant_installation_state"),1,label);assert.equal(count(f,"staff"),1,label);
+ assert.equal((await perform(f,payload)).status,200,label+": retry");assert.equal(count(f,"staff"),1,label);
+ f.sql.close();
+}
+// Partial results are recovery, not a lock: never a false 409.
+const partial=fixture();partial.sql.exec("CREATE TRIGGER fixture_drop_locale AFTER INSERT ON tenant_localization_settings BEGIN DELETE FROM tenant_localization_settings; END");
+assert.equal((await perform(partial)).status,503);partial.sql.close();
 const explicitOff=JSON.stringify({...collectorPolicy.collectorControlDefaults(),enabled:false,offline_after_seconds:300});
 a.sql.prepare("UPDATE settings SET value=? WHERE key=?").run(explicitOff,collectorPolicy.collectorControlKey);
-assert.equal((await perform(a)).status,409);
+assert.equal((await perform(a)).status,200,"A repeated setup reports completion and writes nothing");
 assert.equal(a.sql.prepare("SELECT value FROM settings WHERE key=?").get(collectorPolicy.collectorControlKey).value,explicitOff,"Duplicate setup cannot reset a saved OFF policy");
 const preseeded=fixture();
 preseeded.sql.prepare("INSERT INTO settings(key,value) VALUES(?,?)").run(collectorPolicy.collectorControlKey,explicitOff);

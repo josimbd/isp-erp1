@@ -9,7 +9,8 @@ import {collectorControlDefaults,collectorControlKey} from "./collector-policy.s
 
 export type InstallationEnv=PaymentPolicyEnv & {ERP_INSTALL_MODE?:string;ERP_INSTALL_ORIGIN?:string;ERP_LICENSE_PUBLIC_KEY?:string};
 const noStore={"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff"};
-const reply=(success:boolean,message:string,status:number)=>Response.json({success,message},{status,headers:noStore});
+const reply=(success:boolean,message:string,status:number,extra:Record<string,unknown>={})=>Response.json({success,message,...extra},{status,headers:noStore});
+const invalidField=(field:string,message:string)=>reply(false,message,400,{field});
 
 // Only fresh, dedicated, already-migrated DBs qualify. Never infer tenant or
 // installer origin from the request body or a forwarded Host header.
@@ -52,6 +53,16 @@ async function boundedJson(request:Request):Promise<unknown>{
   raw+=decoder.decode();return JSON.parse(raw);
  }finally{await reader.cancel().catch(()=>{});reader.releaseLock();}
 }
+// A repeated request after a completed setup (double submit, lost response,
+// browser retry) gets the finished state back instead of an error. It writes
+// nothing and needs the same setup token, signed license and administrator.
+async function completedBy(env:InstallationEnv,tenantId:string,license:string,email:string){
+ const row=await env.DB.prepare(`SELECT 1 AS done FROM tenant_installation_state t
+  WHERE t.tenant_id=? AND t.signed_license=? AND EXISTS(SELECT 1 FROM staff s JOIN staff_auth a ON a.staff_id=s.id WHERE s.email=? AND s.role='super_admin')`)
+  .bind(tenantId,license,email).first<{done:number}>().catch(()=>null);
+ return row?.done===1;
+}
+const alreadyComplete=()=>reply(true,"This installation is already complete. Sign in using the normal login page.",200,{already:true});
 function clean(value:unknown,max:number){
  if(typeof value!=="string"||!value.trim()||value.length>max||/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/u.test(value))throw Error("Invalid text");
  return value.trim();
@@ -73,14 +84,17 @@ export async function completeTenantInstallation(env:InstallationEnv,request:Req
  if(license.status!=="active")return reply(false,"A valid installation license is required.",403);
  const licenseToken=body.license;
  let name:string,email:string,phone:string,org:string,password:string,profile:ReturnType<typeof validateTenantLocalization>,brandJson:string;
+ // Each field is checked on its own so the page can point at the one to fix.
+ try{org=clean(body.organization_name,80);}catch{return invalidField("organization_name","Enter the organization name (up to 80 characters).");}
+ try{name=clean(body.name,150);}catch{return invalidField("name","Enter the administrator's name.");}
+ try{email=clean(body.email,254).toLowerCase();if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))throw Error("Invalid email");}
+ catch{return invalidField("email","Enter a valid email address.");}
+ try{phone=body.phone===""?"":clean(body.phone,30);if(phone&&!/^\+[1-9]\d{6,14}$/.test(phone))throw Error("Use E.164 phone");}
+ catch{return invalidField("phone","Check the phone number. Enter it without the country code.");}
+ if(typeof body.password!=="string"||body.password.length<12||body.password.length>256)return invalidField("password","Use a password of at least 12 characters.");
+ password=body.password;
+ try{profile=validateTenantLocalization(body.localization);}catch{return invalidField("localization","Check the country settings: time zone, language, currency and dial code.");}
  try{
-  name=clean(body.name,150);email=clean(body.email,254).toLowerCase();org=clean(body.organization_name,80);
-  if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))throw Error("Invalid email");
-  phone=body.phone===""?"":clean(body.phone,30);
-  if(phone&&!/^\+[1-9]\d{6,14}$/.test(phone))throw Error("Use E.164 phone");
-  if(typeof body.password!=="string"||body.password.length<12||body.password.length>256)throw Error("Invalid password");
-  password=body.password;
-  profile=validateTenantLocalization(body.localization);
   // Publish through the existing immutable UI revision/catalog contract, not
   // another branding table. New installations never inherit an ISP's logo.
   const ui=defaultUi();
@@ -90,8 +104,11 @@ export async function completeTenantInstallation(env:InstallationEnv,request:Req
     address:"",helpline:""};
   ui.documents=ui.documents.map(d=>({...d,showLogo:false}));
   validateUi(ui);brandJson=JSON.stringify(ui);
- }catch{return reply(false,"Verify organization, administrator and localization fields.",400);}
- if(!await installationReady(env,request))return reply(false,"Installation is locked or the isolated schema is not ready.",409);
+ }catch{return invalidField("organization_name","Check the organization name.");}
+ if(!await installationReady(env,request)){
+  if(await completedBy(env,ctx.tenantId,licenseToken,email))return alreadyComplete();
+  return reply(false,"Installation is locked or the isolated schema is not ready.",409);
+ }
  try{
   const hashed=await hashPassword(password),claim=crypto.randomUUID(),now=Date.now();
   const owns="EXISTS(SELECT 1 FROM tenant_installation_state WHERE tenant_id=? AND claim_id=?)";
@@ -118,7 +135,21 @@ export async function completeTenantInstallation(env:InstallationEnv,request:Req
    ,...(quota?[quota]:[])
   ];
   const result=await env.DB.batch(statements);
-  if(result.length!==statements.length||!result.every((r,index)=>r.success&&(Number(r.meta?.changes)===1||statements[index]===collectorDefaults&&Number(r.meta?.changes)===0)))return reply(false,"Installation is locked or needs recovery review.",409);
+  if(result.length!==statements.length||!result.every(r=>r.success))return reply(false,"Installation could not be completed. Verify the isolated database and migration history.",503);
+  // The stored claim decides the outcome, not per-statement change counts:
+  // D1 can count rows written by triggers (the UI publish trigger writes two
+  // more), and a package-limit row that is already current changes nothing.
+  const outcome=await env.DB.prepare(`SELECT
+    EXISTS(SELECT 1 FROM tenant_installation_state WHERE tenant_id=? AND claim_id=?) AS won,
+    EXISTS(SELECT 1 FROM staff s JOIN staff_auth a ON a.staff_id=s.id WHERE s.email=? AND s.role='super_admin') AS admin,
+    EXISTS(SELECT 1 FROM tenant_localization_settings WHERE tenant_id=? AND change_id=?) AS locale,
+    EXISTS(SELECT 1 FROM erp_ui_revisions WHERE request_id=?) AS brand`)
+   .bind(ctx.tenantId,claim,email,ctx.tenantId,claim,claim).first<{won:number;admin:number;locale:number;brand:number}>();
+  if(!outcome?.won){
+   if(await completedBy(env,ctx.tenantId,licenseToken,email))return alreadyComplete();
+   return reply(false,"Installation is locked or the isolated schema is not ready.",409);
+  }
+  if(!outcome.admin||!outcome.locale||!outcome.brand)return reply(false,"Installation needs recovery review. Do not retry; contact support.",503);
   // No automatic login/session bypass; use the existing verified login flow.
   return reply(true,"Administrator and installation profile created. Sign in using the normal login page.",201);
  }catch{return reply(false,"Installation could not be completed. Verify the isolated database and migration history.",503);}
