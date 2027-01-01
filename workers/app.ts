@@ -3,7 +3,7 @@ import {invoiceOutcome,smsFailure} from "../src/core/retryQueue";
 import {installationTenant} from "../app/lib/installation-identity.server";
 import {storeRouterTelemetry,type CollectorTelemetryEnv} from "../app/lib/collector-telemetry.server";
 import {routerConfigStamp} from "../app/lib/router-connection-evidence.server";
-import {protectedPlatformRequest} from "../app/lib/master-settings-groups";
+import {isSystemHubArea,protectedPlatformRequest,settingsAreaForPath} from "../app/lib/master-settings-groups";
 import {noteOverviewFailure} from "../app/lib/overview-failures.server";
 import {commercialGate,requireLicensedAction} from "../app/lib/commercial-license.server";
 import {isInventoryVerifyPath} from "../app/lib/inventory-public-path";
@@ -1690,7 +1690,7 @@ function requiredPermission(path: string, method: string): string | null {
   if (path === "/api/billing-runs" || path === "/api/monthly-billing-settings") return method === "GET" || method === "HEAD" ? "billing.view" : "billing.create_invoice";
   if (path === "/api/hrm/payroll/approve") return "hrm.payroll.approve";
   if (path.startsWith("/modules/staff") || path.startsWith("/modules/hr-payroll")) return "hrm.view";
-  if (path === "/api/client-portal/credentials") return "customers.portal.manage";
+  if (path === "/api/client-portal/credentials" || path === "/api/client-portal/sections") return "customers.portal.manage";
   if (path === "/api/ip-management" || path === "/api/ip-management/allocations") return method === "GET" || method === "HEAD" ? "network.view" : "network.manage";
   if (path === "/api/network-ingest/status" || path === "/api/network-monitoring") return null;
   // Graph API enforces per-category view permission and branch/POP scope itself.
@@ -1881,6 +1881,11 @@ export default {
       const {integrationPing}=await import("../app/lib/payment-integration-keys.server");
       return securityHeaders(await integrationPing(env,request));
     }
+    // JOSLink only: signed instructions from the Master System Hub; 404 when unset.
+    if(path==="/api/joslink-control"){
+      const {handleControl}=await import("../app/lib/isp-packages/registry.server");
+      return securityHeaders(await handleControl(request,env as Env&import("../app/lib/isp-packages/registry.server").RegistryEnv));
+    }
     if(path==="/api/security-audit-monitor/github-webhook"){
       return securityHeaders(await import("../app/lib/security-audit-monitor.server").then(m=>m.securityAuditGithubWebhook(env,request)));
     }
@@ -1925,7 +1930,8 @@ export default {
     }
     // Both heartbeat actions authenticate and renew only the caller’s own session.
     // Only the exact POST evidence resource route has independent device authentication.
-    const publicPaths = new Set([...(path==="/api/ai-constitution"&&request.method==="GET"?[path]:[]),...(path==="/api/recovery-agent"&&request.method==="POST"?[path]:[]),...(path==="/api/upstream-agent"&&["GET","POST"].includes(request.method)?[path]:[]),...(path==="/api/mobile/presentation"&&request.method==="GET"?[path]:[]),...(page==="/billing/lookup"&&["GET","HEAD","POST"].includes(request.method)?[page]:[]),...(path==="/api/support/consent-diagnostics"&&request.method==="GET"&&(env as Env & {ERP_SUPPORT_MODE?:string}).ERP_SUPPORT_MODE==="consent-diagnostics-v1"?[path]:[]),...(page==="/install"&&["GET","HEAD"].includes(request.method)&&(env as Env & {ERP_INSTALL_MODE?:string}).ERP_INSTALL_MODE==="isolated-d1-v1"?["/install"]:[]),...(page==="/internet-expired"&&["GET","HEAD"].includes(request.method)?["/internet-expired"]:[]),"/api/session-heartbeat","/api/client/session-heartbeat","/api/portal/login","/login", "/api/login", "/api/mobile/unified-login", "/api/bootstrap-admin", "/client/login", "/client/register", "/forgot-password", "/api/client/login", "/api/password-reset/request", "/api/password-reset/complete", "/api/nms/ingest", "/api/nms/agent-config",...(path==="/api/mfs-personal-webhook"&&request.method==="POST"?["/api/mfs-personal-webhook"]:[])]);
+    const publicPaths = new Set([...(path==="/api/ai-constitution"&&request.method==="GET"?[path]:[]),...(path==="/api/recovery-agent"&&request.method==="POST"?[path]:[]),...(path==="/api/upstream-agent"&&["GET","POST"].includes(request.method)?[path]:[]),...(path==="/api/mobile/presentation"&&request.method==="GET"?[path]:[]),...(page==="/billing/lookup"&&["GET","HEAD","POST"].includes(request.method)?[page]:[]),...(path==="/api/support/consent-diagnostics"&&request.method==="GET"&&(env as Env & {ERP_SUPPORT_MODE?:string}).ERP_SUPPORT_MODE==="consent-diagnostics-v1"?[path]:[]),...(page==="/install"&&["GET","HEAD"].includes(request.method)&&(env as Env & {ERP_INSTALL_MODE?:string}).ERP_INSTALL_MODE==="isolated-d1-v1"?["/install"]:[]),...(page==="/internet-expired"&&["GET","HEAD"].includes(request.method)?["/internet-expired"]:[]),"/api/session-heartbeat","/api/client/session-heartbeat","/api/portal/login","/login", "/api/login", "/api/mobile/unified-login", "/api/bootstrap-admin", "/client/login", "/client/register", "/new-connection", "/api/coverage-check", "/forgot-password", "/api/client/login", "/api/password-reset/request", "/api/password-reset/complete", "/api/nms/ingest", "/api/nms/agent-config",...(path==="/api/mfs-personal-webhook"&&request.method==="POST"?["/api/mfs-personal-webhook"]:[])]);
+    if(page==="/signup") publicPaths.add(page); // JOSLink ISP registration; the route is a 404 unless that installation opens it.
     if(path==="/api/pop-view"&&request.method==="POST") publicPaths.add(path); // Checks the Super Admin, or the open POP view, and the origin itself.
     if(page==="/cache"&&["GET","HEAD"].includes(request.method)) publicPaths.add(page); // Informational standalone page only, no anonymous credentials or payments.
     if(page==="/pay/expired"&&["GET","HEAD"].includes(request.method)) publicPaths.add(page);
@@ -2069,7 +2075,9 @@ export default {
         return securityHeaders(forbidden("Exit POP View first · আগে POP View থেকে বের হোন।"));
       // Protect platform documents and admin APIs without intercepting machine callbacks.
       if (protectedPlatformRequest(page,request.method,url.searchParams) &&
-        !await import("../app/lib/master-settings-access.server").then(m=>m.platformSettingsOwner(env as AuthEnv,session)))
+        !await (isSystemHubArea(settingsAreaForPath(page))
+          ? import("../app/lib/system-hub-owner.server").then(m=>m.systemHubOwner(env as AuthEnv,session))
+          : import("../app/lib/master-settings-access.server").then(m=>m.platformSettingsOwner(env as AuthEnv,session))))
         return securityHeaders(Response.json({error:"Platform settings access required"},{status:403,headers:{"Cache-Control":"private, no-store"}}));
       if(staffAdminRoutes.has(page)&&
          session.role!=="admin"&&session.role!=="super_admin")return securityHeaders(forbidden());
@@ -2180,6 +2188,8 @@ export default {
 
     const response = await requestHandler(request, Object.assign({cloudflare:{env,ctx}}, {verificationRequest:request,routePermission:requiredPermission,commercialPaybillOnly,paymentAuthorizationAudit}));
     const secured=securityHeaders(response);
+    if(response.ok&&request.cf?.asOrganization&&request.method==="POST"&&["/api/login","/api/client/login","/api/portal/login","/api/mobile/unified-login"].includes(path))
+      ctx.waitUntil(import("../app/lib/login-network.server").then(m=>m.noteLoginNetwork(env.DB,request)).catch(()=>{}));
     if(inventoryVerification){secured.headers.set("Referrer-Policy","no-referrer");secured.headers.set("X-Robots-Tag","noindex, nofollow, noarchive");}
     if((env as AuthEnv).SESSION_GRACE_HMAC_KEY&&!request.headers.has("Authorization")&&request.method==="POST"){
       const cookies=secured.headers.getSetCookie();

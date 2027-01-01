@@ -1,0 +1,233 @@
+import {useEffect,useState,type FormEvent,type ReactNode} from "react";
+import {moduleNames} from "../config/module-names";
+import {displayCalendarDate} from "../lib/display-format";
+import {termTotal,type IspStatus} from "../lib/isp-packages/price";
+import type {Catalog,Isp} from "../lib/isp-packages/registry.server";
+
+type Audit={id:number;actor:string;tenantId:string;action:string;at:string;before:string|null;after:string|null};
+type Answer={ok?:boolean;connected?:boolean;publicKey?:string|null;error?:string;data?:unknown};
+type Save=(op:string,data:unknown,pin:string)=>Promise<boolean>;
+type T=(en:string,bn:string)=>string;
+const api="/api/system-hub/isp-packages";
+const errors:Record<string,[string,string]>={
+ locked:["Unlock System Hub again.","সিস্টেম হাব আবার আনলক করুন।"],
+ unreachable:["JOSLink did not answer. Nothing is known to have changed; reload to check.","JOSLink থেকে উত্তর আসেনি। পরিবর্তন হয়েছে কি না দেখতে আবার লোড করুন।"],
+ not_connected:["JOSLink is not connected yet.","JOSLink এখনো সংযুক্ত নয়।"],
+ changed_elsewhere:["This changed elsewhere. Reload and try again.","অন্য কোথাও বদলেছে। আবার লোড করে চেষ্টা করুন।"],
+ id_taken:["This ISP ID is already used.","এই ISP আইডি আগে থেকেই আছে।"],
+ domain_taken:["This domain is already used.","এই ডোমেইন আগে থেকেই আছে।"],
+ invalid_domain:["Enter a valid domain.","সঠিক ডোমেইন দিন।"],
+ slab_order:["Client limits must increase from row to row.","প্রতি সারিতে গ্রাহক সীমা আগের চেয়ে বেশি হতে হবে।"],
+ choose_package_first:["Choose a package for this ISP first.","আগে এই ISP-এর প্যাকেজ বাছুন।"],
+ not_in_free_period:["This ISP is not in a free period.","এই ISP ফ্রি মেয়াদে নেই।"],
+ lifetime_licence:["A lifetime licence needs no renewal.","লাইফটাইম লাইসেন্স নবায়ন লাগে না।"],
+ pin:["The PIN was not accepted.","পিন গ্রহণ হয়নি।"]
+};
+const statuses:Record<IspStatus,[string,string]>={pending:["Pending","অপেক্ষমাণ"],free:["Free period","ফ্রি মেয়াদ"],active:["Active","সক্রিয়"],expired:["Expired","মেয়াদ শেষ"],suspended:["Off","বন্ধ"]};
+const units:Record<string,[string,string]>={day:["days","দিন"],week:["weeks","সপ্তাহ"],month:["months","মাস"],year:["years","বছর"]};
+const actions:Record<string,[string,string]>={
+ "package.save":["Package changed","প্যাকেজ বদল"],"prices.save":["Prices changed","দাম বদল"],"terms.save":["Free period or discounts changed","ফ্রি মেয়াদ বা ছাড় বদল"],
+ "isp.create":["ISP added","ISP যোগ"],"isp.plan":["Package or price changed","প্যাকেজ বা দাম বদল"],"isp.modules":["Modules changed","মডিউল বদল"],
+ "isp.on":["Licence ON","লাইসেন্স ON"],"isp.off":["Licence OFF","লাইসেন্স OFF"],"isp.free.extend":["Free period extended","ফ্রি মেয়াদ বাড়ানো"],"isp.renew":["Renewed by hand","হাতে নবায়ন"]
+};
+const taka=(minor:number|null)=>minor===null?"—":"৳"+(minor/100).toLocaleString("en-US");
+const minor=(value:FormDataEntryValue|null)=>String(value??"").trim()===""?null:Math.round(Number(value)*100);
+const day=(ms:number|null)=>ms===null?"—":displayCalendarDate(new Date(ms).toISOString());
+const moduleName=(key:string,bn:boolean)=>moduleNames[key as keyof typeof moduleNames]?.[bn?1:0]??key;
+
+function SaveForm({t,busy,label,onSave,children,danger}:{t:T;busy:boolean;label:string;onSave:(values:FormData,pin:string)=>Promise<boolean>;children?:ReactNode;danger?:boolean}){
+ async function submit(event:FormEvent<HTMLFormElement>){
+  event.preventDefault();
+  const form=event.currentTarget,values=new FormData(form);
+  if(await onSave(values,String(values.get("pin")??"")))form.reset();
+  else (form.elements.namedItem("pin") as HTMLInputElement).value="";
+ }
+ return <form className="isp-form" onSubmit={submit}>{children}
+  <div className="isp-confirm">
+   <label>{t("Security PIN","সিকিউরিটি পিন")}<input name="pin" type="password" inputMode="numeric" autoComplete="off" pattern="[0-9]{8,16}" maxLength={16} required/></label>
+   <button type="submit" className={danger?"isp-button isp-danger":"isp-button"} disabled={busy}>{label}</button>
+  </div>
+ </form>;
+}
+function Modules({all,selected,bn}:{all:string[];selected:string[];bn:boolean}){
+ return <fieldset className="isp-modules"><legend>{bn?"মডিউল":"Modules"}</legend>{all.map(key=><label key={key}>
+  <input type="checkbox" name="module" value={key} defaultChecked={key==="dashboard"||selected.includes(key)} disabled={key==="dashboard"}/>{moduleName(key,bn)}</label>)}</fieldset>;
+}
+
+function PackageCard({pack,catalog,t,bn,busy,save}:{pack:Catalog["packages"][number];catalog:Catalog;t:T;bn:boolean;busy:boolean;save:Save}){
+ const [slabs,setSlabs]=useState(()=>pack.slabs.map(s=>({limit:String(s.limit),price:String(s.priceMinor/100)})));
+ const change=(i:number,key:"limit"|"price",value:string)=>setSlabs(rows=>rows.map((row,n)=>n===i?{...row,[key]:value}:row));
+ return <details className="isp-card"><summary><strong>{bn?pack.nameBn:pack.nameEn}</strong>
+   <span>{pack.slabs[0]?taka(pack.slabs[0].priceMinor)+t(" / month from"," / মাস থেকে"):"—"}</span>
+   <span className={"isp-badge "+(pack.enabled?"is-active":"is-suspended")}>{pack.enabled?"ON":"OFF"}</span></summary>
+  <h4>{t("Price by active clients","সক্রিয় গ্রাহক অনুযায়ী দাম")}</h4>
+  <SaveForm t={t} busy={busy} label={t("Save prices","দাম সংরক্ষণ")} onSave={(_,pin)=>save("prices.save",{serviceId:pack.serviceId,revision:pack.revision,slabs:slabs.map(s=>({limit:Number(s.limit),priceMinor:Math.round(Number(s.price)*100)}))},pin)}>
+   <div className="isp-table-wrap"><table className="isp-table"><thead><tr><th>{t("Up to clients","সর্বোচ্চ গ্রাহক")}</th><th>{t("Monthly ৳","মাসিক ৳")}</th><th>{t("Yearly","বার্ষিক")}</th><th><span className="sr-only">{t("Remove","বাদ")}</span></th></tr></thead>
+    <tbody>{slabs.map((row,i)=><tr key={i}>
+     <td><input aria-label={t("Up to clients","সর্বোচ্চ গ্রাহক")} type="number" min={1} max={10000000} required value={row.limit} onChange={e=>change(i,"limit",e.target.value)}/></td>
+     <td><input aria-label={t("Monthly ৳","মাসিক ৳")} type="number" min={0} step="0.01" required value={row.price} onChange={e=>change(i,"price",e.target.value)}/></td>
+     <td>{taka(Math.round(Number(row.price)*1200))}</td>
+     <td><button type="button" className="isp-link" disabled={slabs.length<2} onClick={()=>setSlabs(rows=>rows.filter((_,n)=>n!==i))}>{t("Remove","বাদ")}</button></td>
+    </tr>)}</tbody></table></div>
+   <button type="button" className="isp-link" disabled={slabs.length>=24} onClick={()=>setSlabs(rows=>[...rows,{limit:"",price:""}])}>{t("+ Add slab","+ স্ল্যাব যোগ")}</button>
+  </SaveForm>
+  <h4>{t("Package details","প্যাকেজের বিবরণ")}</h4>
+  <SaveForm t={t} busy={busy} label={t("Save package","প্যাকেজ সংরক্ষণ")} onSave={(v,pin)=>save("package.save",{serviceId:pack.serviceId,revision:pack.revision,nameEn:v.get("nameEn"),nameBn:v.get("nameBn"),branchLimit:v.get("branchLimit")?Number(v.get("branchLimit")):null,enabled:v.get("enabled")==="on",modules:v.getAll("module")},pin)}>
+   <div className="isp-grid">
+    <label>{t("Name (English)","নাম (ইংরেজি)")}<input name="nameEn" defaultValue={pack.nameEn} maxLength={120} required/></label>
+    <label>{t("Name (Bangla)","নাম (বাংলা)")}<input name="nameBn" defaultValue={pack.nameBn} maxLength={120} required/></label>
+    <label>{t("Branch limit (empty = unlimited)","ব্রাঞ্চ সীমা (খালি = সীমাহীন)")}<input name="branchLimit" type="number" min={1} max={10000} defaultValue={pack.branchLimit??""}/></label>
+    <label className="isp-check"><input name="enabled" type="checkbox" defaultChecked={pack.enabled}/>{t("Offered to ISPs","ISP-দের জন্য চালু")}</label>
+   </div>
+   <Modules all={catalog.modules} selected={pack.modules} bn={bn}/>
+  </SaveForm>
+ </details>;
+}
+
+function Terms({catalog,t,busy,save}:{catalog:Catalog;t:T;busy:boolean;save:Save}){
+ const [rows,setRows]=useState(()=>catalog.discounts.filter(d=>d.enabled).map(d=>({months:String(d.months),percent:String(d.discountBp/100)})));
+ const change=(i:number,key:"months"|"percent",value:string)=>setRows(list=>list.map((row,n)=>n===i?{...row,[key]:value}:row));
+ const sample=catalog.packages[0]?.slabs[0]?.priceMinor??0;
+ return <SaveForm t={t} busy={busy} label={t("Save","সংরক্ষণ")} onSave={(v,pin)=>save("terms.save",{revision:catalog.free.revision,freeCount:Number(v.get("freeCount")),freeUnit:v.get("freeUnit"),discounts:rows.map(r=>({months:Number(r.months),discountBp:Math.round(Number(r.percent)*100),enabled:true}))},pin)}>
+  <h4>{t("Free period for a new ISP","নতুন ISP-এর ফ্রি মেয়াদ")}</h4>
+  <div className="isp-grid">
+   <label>{t("Length","পরিমাণ")}<input name="freeCount" type="number" min={0} max={3650} defaultValue={catalog.free.count} required/></label>
+   <label>{t("Unit","একক")}<select name="freeUnit" defaultValue={catalog.free.unit}>{Object.entries(units).map(([key,label])=><option key={key} value={key}>{t(...label)}</option>)}</select></label>
+  </div>
+  <h4>{t("Terms and discounts","মেয়াদ ও ছাড়")}</h4>
+  <div className="isp-table-wrap"><table className="isp-table"><thead><tr><th>{t("Months","মাস")}</th><th>{t("Discount %","ছাড় %")}</th><th>{t("Example","উদাহরণ")} ({taka(sample)})</th><th><span className="sr-only">{t("Remove","বাদ")}</span></th></tr></thead>
+   <tbody>{rows.map((row,i)=><tr key={i}>
+    <td><input aria-label={t("Months","মাস")} type="number" min={1} max={120} required value={row.months} onChange={e=>change(i,"months",e.target.value)}/></td>
+    <td><input aria-label={t("Discount %","ছাড় %")} type="number" min={0} max={100} step="0.01" required value={row.percent} onChange={e=>change(i,"percent",e.target.value)}/></td>
+    <td>{taka(termTotal(sample,Number(row.months),Math.round(Number(row.percent)*100)))}</td>
+    <td><button type="button" className="isp-link" onClick={()=>setRows(list=>list.filter((_,n)=>n!==i))}>{t("Remove","বাদ")}</button></td>
+   </tr>)}</tbody></table></div>
+  <button type="button" className="isp-link" disabled={rows.length>=36} onClick={()=>setRows(list=>[...list,{months:"",percent:"0"}])}>{t("+ Add term","+ মেয়াদ যোগ")}</button>
+ </SaveForm>;
+}
+
+function IspCard({isp,catalog,t,bn,busy,save}:{isp:Isp;catalog:Catalog;t:T;bn:boolean;busy:boolean;save:Save}){
+ const pack=catalog.packages.find(p=>p.serviceId===isp.serviceId),target={tenantId:isp.tenantId,revision:isp.revision};
+ const options=catalog.packages.map(p=><option key={p.serviceId} value={p.serviceId}>{bn?p.nameBn:p.nameEn}</option>);
+ return <details className="isp-card"><summary>
+   <strong>{isp.name}<small>{isp.domain??isp.tenantId}</small></strong>
+   <span>{pack?(bn?pack.nameBn:pack.nameEn):t("No package","প্যাকেজ নেই")}<small>{taka(isp.monthlyMinor)}{t(" / month"," / মাস")}</small></span>
+   <span>{t("Clients","গ্রাহক")}: {isp.activeClients??"—"}<small>{t("Expires","মেয়াদ")}: {day(isp.expiresAt)}</small></span>
+   <span className={"isp-badge is-"+isp.status}>{t(...statuses[isp.status])}</span></summary>
+  {isp.contact&&<p>{t("Registered by","রেজিস্ট্রেশন করেছেন")}: {isp.contact.name} · <a href={"tel:"+isp.contact.mobile}>{isp.contact.mobile}</a>{isp.contact.email&&" · "+isp.contact.email}</p>}
+  <h4>{t("Package and price","প্যাকেজ ও দাম")}</h4>
+  <SaveForm t={t} busy={busy} label={t("Save","সংরক্ষণ")} onSave={(v,pin)=>save("isp.plan",{...target,serviceId:v.get("serviceId"),customPriceMinor:minor(v.get("price"))},pin)}>
+   <div className="isp-grid">
+    <label>{t("Package","প্যাকেজ")}<select name="serviceId" defaultValue={isp.serviceId??""} required><option value="" disabled>—</option>{options}</select></label>
+    <label>{t("Custom monthly ৳ (empty = slab price)","নিজস্ব মাসিক ৳ (খালি = স্ল্যাবের দাম)")}<input name="price" type="number" min={0} step="0.01" defaultValue={isp.customPriceMinor===null?"":isp.customPriceMinor/100}/></label>
+   </div>
+  </SaveForm>
+  {isp.serviceId&&<>
+   <h4>{t("Licence","লাইসেন্স")}</h4>
+   <SaveForm t={t} busy={busy} danger={isp.on} label={isp.on?t("Turn licence OFF","লাইসেন্স OFF করুন"):t("Turn licence ON","লাইসেন্স ON করুন")} onSave={(_,pin)=>save("isp.license",{...target,on:!isp.on},pin)}>
+    {!isp.term&&<p>{t("The first ON starts the free period.","প্রথমবার ON করলে ফ্রি মেয়াদ শুরু হবে।")}</p>}
+   </SaveForm>
+   {isp.term==="trial"&&<><h4>{t("Extend free period","ফ্রি মেয়াদ বাড়ান")}</h4>
+    <SaveForm t={t} busy={busy} label={t("Extend","বাড়ান")} onSave={(v,pin)=>save("isp.free",{...target,count:Number(v.get("count")),unit:v.get("unit"),note:v.get("note")},pin)}>
+     <div className="isp-grid"><label>{t("Length","পরিমাণ")}<input name="count" type="number" min={1} max={3650} required/></label>
+      <label>{t("Unit","একক")}<select name="unit">{Object.entries(units).map(([key,label])=><option key={key} value={key}>{t(...label)}</option>)}</select></label>
+      <label>{t("Reason","কারণ")}<input name="note" maxLength={200} required/></label></div>
+    </SaveForm></>}
+   <h4>{t("Renew by hand","হাতে নবায়ন")}</h4>
+   <SaveForm t={t} busy={busy} label={t("Renew","নবায়ন")} onSave={(v,pin)=>save("isp.renew",{...target,months:Number(v.get("months")),note:v.get("note")},pin)}>
+    <div className="isp-grid"><label>{t("Months","মাস")}<input name="months" type="number" min={1} max={120} defaultValue={1} required/></label>
+     <label>{t("Payment note or reference","পেমেন্টের নোট বা রেফারেন্স")}<input name="note" maxLength={200} required/></label></div>
+   </SaveForm>
+   <h4>{t("Modules for this ISP","এই ISP-এর মডিউল")}</h4>
+   <SaveForm t={t} busy={busy} label={t("Save modules","মডিউল সংরক্ষণ")} onSave={(v,pin)=>save("isp.modules",{...target,modules:v.get("follow")==="on"?null:v.getAll("module")},pin)}>
+    <label className="isp-check"><input type="checkbox" name="follow" defaultChecked={isp.modules===null}/>{t("Follow the package (ticks below are ignored)","প্যাকেজ অনুযায়ী থাকবে (নিচের টিক ধরা হবে না)")}</label>
+    <Modules all={catalog.modules} selected={isp.modules??pack?.modules??[]} bn={bn}/>
+   </SaveForm>
+  </>}
+ </details>;
+}
+
+async function read(query:Record<string,string>):Promise<Answer>{
+ const response=await fetch(api+"?"+new URLSearchParams(query),{credentials:"same-origin",cache:"no-store"});
+ const answer=await response.json().catch(()=>({})) as Answer;
+ return response.ok?answer:{...answer,ok:false,error:response.status===403?"locked":answer.error};
+}
+export function IspPackages({bn}:{bn:boolean}){
+ const t:T=(en,value)=>bn?value:en;
+ const [tab,setTab]=useState<"isps"|"packages"|"terms"|"history">("isps");
+ const [catalog,setCatalog]=useState<Catalog|null>(null),[link,setLink]=useState<{connected:boolean;publicKey:string|null}|null>(null);
+ const [isps,setIsps]=useState<{isps:Isp[];next:string|null}|null>(null),[log,setLog]=useState<{audit:Audit[];next:number|null}|null>(null);
+ const [filter,setFilter]=useState<{search:string;status:string;serviceId:string;after:string}>({search:"",status:"",serviceId:"",after:""});
+ const [message,setMessage]=useState<[string,string]|null>(null),[busy,setBusy]=useState(false),[version,setVersion]=useState(0),[before,setBefore]=useState(0);
+ const failed=(error?:string)=>setMessage(errors[error??""]??["The request was not completed.","কাজটি সম্পন্ন হয়নি।"]);
+ useEffect(()=>{let live=true;
+  void read({view:"state"}).then(answer=>{
+   if(!live)return;
+   if(!answer.ok){failed(answer.error);return;}
+   setLink({connected:answer.connected===true,publicKey:answer.publicKey??null});
+   if(answer.connected)setCatalog(answer.data as Catalog);
+  }).catch(()=>live&&failed("unreachable"));
+  return()=>{live=false;};
+ },[version]);
+ useEffect(()=>{let live=true;
+  if(!link?.connected||(tab!=="isps"&&tab!=="history"))return;
+  const query=tab==="history"?{view:"audit",...before?{before:String(before)}:{}}:{view:"isps",...Object.fromEntries(Object.entries(filter).filter(([,v])=>v))};
+  void read(query as Record<string,string>).then(answer=>{
+   if(!live)return;
+   if(!answer.ok)failed(answer.error);
+   else if(tab==="history")setLog(answer.data as {audit:Audit[];next:number|null});
+   else setIsps(answer.data as {isps:Isp[];next:string|null});
+  }).catch(()=>live&&failed("unreachable"));
+  return()=>{live=false;};
+ },[link?.connected,tab,filter,before,version]);
+ const save:Save=async(op,data,pin)=>{
+  setBusy(true);setMessage(null);
+  try{
+   const response=await fetch(api,{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({op,data,pin})});
+   const answer=await response.json().catch(()=>({})) as Answer;
+   if(!response.ok||!answer.ok){failed(answer.error??(response.status===403?"pin":undefined));return false;}
+   setMessage(["Saved.","সংরক্ষণ হয়েছে।"]);setVersion(v=>v+1);return true;
+  }catch{failed("unreachable");return false;}
+  finally{setBusy(false);}
+ };
+ const tabs=[["isps",t("ISPs","ISP তালিকা")],["packages",t("Packages & prices","প্যাকেজ ও দাম")],["terms",t("Free period & discounts","ফ্রি ও ছাড়")],["history",t("History","ইতিহাস")]] as const;
+ return <div className="isp">
+  {message&&<p className="isp-notice" role="status">{t(...message)}</p>}
+  {!link?<p role="status">{t("Loading…","লোড হচ্ছে…")}</p>:!link.connected?<section className="isp-card isp-off">
+    <span className="isp-badge is-suspended">OFF</span>
+    <h3>{t("JOSLink is not connected","JOSLink সংযুক্ত নয়")}</h3>
+    <p>{t("Nothing here can change anything until the connection is set up with your approval.","আপনার অনুমতি নিয়ে সংযোগ চালু না করা পর্যন্ত এখান থেকে কিছু বদলাবে না।")}</p>
+    {link.publicKey&&<p>{t("Public key for JOSLink","JOSLink-এর জন্য পাবলিক কী")}<code>{link.publicKey}</code></p>}
+   </section>:!catalog?<p role="status">{t("Loading…","লোড হচ্ছে…")}</p>:<>
+   <nav className="isp-tabs" aria-label={t("ISPs & packages","ISP ও প্যাকেজ")}>{tabs.map(([key,label])=><button type="button" key={key} aria-pressed={tab===key} onClick={()=>{setTab(key);setMessage(null);}}>{label}</button>)}</nav>
+   {tab==="packages"&&catalog.packages.map(pack=><PackageCard key={pack.serviceId+":"+pack.revision} pack={pack} catalog={catalog} t={t} bn={bn} busy={busy} save={save}/>)}
+   {tab==="terms"&&<Terms key={catalog.free.revision} catalog={catalog} t={t} busy={busy} save={save}/>}
+   {tab==="isps"&&<>
+    <form className="isp-grid isp-filter" onSubmit={e=>{e.preventDefault();const v=new FormData(e.currentTarget);setFilter({search:String(v.get("search")),status:String(v.get("status")),serviceId:String(v.get("serviceId")),after:""});}}>
+     <label>{t("Search","খুঁজুন")}<input name="search" maxLength={80} placeholder={t("Name, ID or domain","নাম, আইডি বা ডোমেইন")}/></label>
+     <label>{t("Status","অবস্থা")}<select name="status"><option value="">{t("All","সব")}</option>{Object.entries(statuses).map(([key,label])=><option key={key} value={key}>{t(...label)}</option>)}</select></label>
+     <label>{t("Package","প্যাকেজ")}<select name="serviceId"><option value="">{t("All","সব")}</option>{catalog.packages.map(p=><option key={p.serviceId} value={p.serviceId}>{bn?p.nameBn:p.nameEn}</option>)}</select></label>
+     <button type="submit" className="isp-button">{t("Show","দেখান")}</button>
+    </form>
+    <details className="isp-card"><summary><strong>{t("+ Add ISP","+ নতুন ISP")}</strong></summary>
+     <SaveForm t={t} busy={busy} label={t("Add ISP","ISP যোগ করুন")} onSave={(v,pin)=>save("isp.create",{name:v.get("name"),tenantId:v.get("tenantId"),domain:String(v.get("domain")).trim()||null,serviceId:v.get("serviceId")},pin)}>
+      <p>{t("This only registers the ISP. Its ERP is not created automatically yet.","এতে শুধু ISP নথিভুক্ত হবে। তার ERP এখনো নিজে থেকে তৈরি হয় না।")}</p>
+      <div className="isp-grid">
+       <label>{t("ISP name","ISP-এর নাম")}<input name="name" maxLength={120} required/></label>
+       <label>{t("ISP ID (a-z, 0-9, -)","ISP আইডি (a-z, 0-9, -)")}<input name="tenantId" pattern="[a-z0-9](?:[a-z0-9\-]{0,61}[a-z0-9])?" maxLength={63} required/></label>
+       <label>{t("Domain (optional)","ডোমেইন (ঐচ্ছিক)")}<input name="domain" maxLength={253}/></label>
+       <label>{t("Package","প্যাকেজ")}<select name="serviceId" required>{catalog.packages.filter(p=>p.enabled).map(p=><option key={p.serviceId} value={p.serviceId}>{bn?p.nameBn:p.nameEn}</option>)}</select></label>
+      </div>
+     </SaveForm>
+    </details>
+    {!isps?<p role="status">{t("Loading…","লোড হচ্ছে…")}</p>:isps.isps.length?isps.isps.map(isp=><IspCard key={isp.tenantId+":"+isp.revision} isp={isp} catalog={catalog} t={t} bn={bn} busy={busy} save={save}/>):<p>{t("No ISP found.","কোনো ISP পাওয়া যায়নি।")}</p>}
+    {isps?.next&&<button type="button" className="isp-link" onClick={()=>setFilter(f=>({...f,after:isps.next!}))}>{t("Next page","পরের পাতা")}</button>}
+   </>}
+   {tab==="history"&&(!log?<p role="status">{t("Loading…","লোড হচ্ছে…")}</p>:<>
+    {log.audit.length?log.audit.map(row=><details className="isp-card" key={row.id}><summary><strong>{actions[row.action]?t(...actions[row.action]):row.action}<small>{row.tenantId}</small></strong><span>{row.actor}<small>{row.at} UTC</small></span></summary>
+     <p>{t("Before","আগে")}</p><code>{row.before??"—"}</code><p>{t("After","পরে")}</p><code>{row.after??"—"}</code></details>):<p>{t("No history yet.","এখনো কোনো ইতিহাস নেই।")}</p>}
+    {log.next&&<button type="button" className="isp-link" onClick={()=>setBefore(log.next!)}>{t("Older","আরও পুরোনো")}</button>}
+   </>)}
+  </>}
+ </div>;
+}

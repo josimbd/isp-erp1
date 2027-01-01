@@ -26,7 +26,7 @@ const auth=load("app/lib/auth.server.ts",{"./cascade.server":cascade});
 const login=load("app/lib/staff-login.server.ts",{
  "./auth.server":auth,"./login-location.server":{loginLocationRequired:async()=>false,loginFix:()=>null},
  "./staff-network-guard.server":{checkNetworkGuard:async()=>null},"./hrm-login-geofence":{},
- "./staff-webauthn.server":{readPasskeyRequirement:async()=>({required:false,schemaReady:true})}
+ "./staff-webauthn.server":{readPasskeyRequirement:async()=>({required:false,schemaReady:true})},"./totp.server":{totpEnabled:async()=>false}
 });
 const api=load("app/routes/api.login.tsx",{"../lib/staff-login.server":login});
 const unified=load("app/routes/api.mobile.unified-login.tsx",{
@@ -34,11 +34,14 @@ const unified=load("app/routes/api.mobile.unified-login.tsx",{
 });
 const portal=load("app/routes/api.portal.login.tsx",{
  "../lib/auth.server":auth,"./api.mobile.unified-login":unified,"../lib/billing-portal.server":{},
- "../lib/login-location.server":{},"../lib/client-auth.server":{}
+ "../lib/login-location.server":{},"../lib/client-auth.server":{},
+ "../lib/login-landing":load("app/lib/login-landing.ts"),"../lib/cascade.server":cascade
 });
 const imports={"../lib/auth.server":auth,"../lib/staff-revocation.server":cut,
  "../lib/module-access.server":{moduleAccess:async()=>access},
- "../lib/master-settings-access.server":{tenantSettingsAdmin:async(_,s)=>s.role==="admin"}};
+ "../lib/master-settings-access.server":{tenantSettingsAdmin:async(_,s)=>s.role==="admin"},
+ "../lib/cascade.server":cascade,"../lib/access-levels":levels,
+ "../config/access-actions.json":JSON.parse(readFileSync("app/config/access-actions.json","utf8"))};
 const controls=load("app/routes/api.hrm.staff-account.tsx",imports);
 const overrides=load("app/routes/api.hrm.staff-permissions.tsx",imports);
 const roles=load("app/routes/api.role-permissions.tsx",imports);

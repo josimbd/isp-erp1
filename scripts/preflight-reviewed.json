@@ -29,7 +29,10 @@
     "apps/control-plane/migrations/joslink-license/0001_license_control.sql": "9eeb93940a47a7f8e4bc465d28124caa93ef8e279d40fa031ca501387108b120",
     "schema.sql": "150b02026728325e5dc865237b51a8ac208aef7bc4600a32478a2581e75b627d",
     "apps/control-plane/migrations/2026-12-27-ai-global-noc.sql": "02e56c014dad8decbae2fd581bc63659f0812c0c6eacb4d9e63926dec4a23193",
-    "apps/control-plane/schema.sql": "72ad7e72b85a26740679f908d8258001cfd65860eac25eee25c60459d86ac8dd",
+    "apps/control-plane/migrations/joslink-packages/0001_packages.sql": "39d91933be4f2f90d8a0aaae787e55c32725f894ec4e7562bf8227bd80293371",
+    "apps/control-plane/migrations/joslink-packages/0002_signup.sql": "890f3ef363587af23e74845252d2bd4973057cd621ce553cf962def97c178c07",
+    "migrations/2026-12-31-commercial-license-scopes.sql": "49a6a5df3acf87ac6d4e0e4543d51ae7869a820bb2bfd067d70b971801e55446",
+    "apps/control-plane/schema.sql": "960c6f64695f0eafff776b825d1a67fc29b72d427becc6a1d852809dba051b8d",
     "migrations/0001_staff_auth.sql": "c0d77dfb92d5bd564676c03795e981355f3ba32a6b1fe19fdeca561a956b89ee",
     "migrations/0002_config_options.sql": "8b96b28aee9db14882000e4d5303f48b48a9223aaf7626c82d6569168cb4c471",
     "migrations/0003_zone_subzone_box.sql": "151ac84b46c89b68aa51e25b57be98298ee7ef75feaff90fc4ef5629cc60c0c5",
@@ -294,6 +297,10 @@
     "migrations/2026-12-29-vat-preset-review.sql": "ea07a4160b6d61bf2a7fbed93f054f5bbe11ba272cd427dcba30e39bc38e30d7",
     "migrations/2026-12-31-branch-pop-suite.sql": "0810158ce8969fe1f94a5b036838fc49c8bfb388c4a79cd2564ec447bcdb5a4d",
     "migrations/2027-01-01-accounting-entries.sql": "e787bc5386deb7088136367a9b4f7bf770513fbb691b731224b316a4007503d6",
+    "migrations/2027-01-02-account-recovery.sql": "d6065d05d50a96921ac20a067338a05a769c4d997801334fe47fcd96e2b0aa19",
+    "migrations/2027-01-02-accounting-units.sql": "f4949ea9b083f64596fc83e0b08e15f08ede00e54fbea7cfbd9be79492284368",
+    "migrations/2027-01-02-login-networks.sql": "4ff518a6fd9459e2b8daf3cb651b9ae27bf97dfd5bcbc0384f0808de29e1f65c",
+    "migrations/2027-01-02-request-coverage.sql": "e79aaef2256f4ea25b8bb571e3f6cb6f8a24bd7d21194e0dfa3c4298962210b7",
     "migrations/2027-01-01-billing-engine.sql": "8e15fd88ac99fd9d2274f55f5f82425034ea736f5114f448c9e5a3942ca362c0",
     "migrations/2027-01-01-system-hub-ai-training.sql": "52ba201593005a828b6c7ed06c2550b1083be17c36f2ceb75ef99f478b71a5bd",
     "migrations/2026-12-29-wallet-service-debits-review.sql": "5642a285c7421bd25321f0669b5f1793dd210f43f3cd603323cf896cdd261140",
@@ -346,6 +353,8 @@
     "app/lib/payments-suite-webhook.server.ts -> app/lib/auth.server.ts",
     "app/lib/pppoe-agent.server.ts -> app/lib/auth.server.ts",
     "app/lib/quick-setup.server.ts -> app/lib/sms.ts",
+    "app/lib/recovery-code.server.ts -> app/lib/sms-vault.server.ts",
+    "app/lib/recovery-code.server.ts -> app/lib/sms.ts",
     "app/lib/sms-vault.server.ts -> app/lib/payment-merchant-vault.server.ts",
     "app/lib/sms-vault.server.ts -> src/core/circuitBreaker.ts",
     "app/lib/support-delivery.server.ts -> app/lib/sms-vault.server.ts",
@@ -427,6 +436,7 @@
     "app/lib/auto-suspend.ts notifySuspension 4",
     "app/lib/field-dispatch.server.ts sendSms 5",
     "app/lib/inventory-campaign.server.ts sendSmsViaVault 5",
+    "app/lib/recovery-code.server.ts sendSmsViaVault 4",
     "app/lib/sms.ts sendSms 5",
     "app/lib/sms.ts sendSms 5",
     "app/lib/support-delivery.server.ts sendSmsViaVault 5",
@@ -438,5 +448,5 @@
     "workers/app.ts runAutoSuspend 2",
     "workers/app.ts sendSms 5"
   ],
-  "tests": "6056d4ab795b187502182c850ae5d4f9fe80cf447987ce252347ed08a17b3b44"
+  "tests": "39b871ce598f9232a92aaa7af6a06dc98d65101f2617320ee127955034b4e4be"
 }
