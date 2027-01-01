@@ -19,6 +19,7 @@ sql.exec("CREATE TABLE permissions(permission_key TEXT UNIQUE,module TEXT,action
 sql.exec(read("migrations/0006_customer_requests.sql"));
 sql.exec(read("migrations/0151_client_request_setup.sql"));
 sql.exec(read("migrations/2026-12-22-client-request-workflow.sql"));
+sql.exec(read("migrations/2027-01-02-request-coverage.sql"));
 const testPhoneA=['017','12345678'].join(''),testPhoneB=['018','12345678'].join(''),testLegacyPhone='017'+'0'.repeat(8);
 sql.exec(`INSERT INTO staff VALUES(1,'Head','admin','management',1),(2,'Tech One','staff','field',1),(3,'Tech Two','staff','field',1),(4,'Other','staff','field',1),(5,'Inactive','staff','field',0); INSERT INTO branches VALUES(1,'active'),(2,'active'); INSERT INTO pops VALUES(1,1,'active'),(2,2,'active'),(3,NULL,'active'); INSERT INTO staff_branch_scopes VALUES(2,1,1),(3,1,1),(4,2,2),(5,1,1); INSERT INTO erp_mikrotik_routers VALUES(1,1,1,1),(2,2,2,1),(3,NULL,3,1); INSERT INTO packages VALUES(1,'Fixture package A',500,1,1),(2,'Fixture package B',400,1,2),(3,'Fixture direct pop',300,1,3); INSERT INTO config_options VALUES(1,'Zone A','zone',NULL,'active'),(2,'Sub A','sub-zone',1,'active'),(3,'Home','client-type',NULL,'active'),(4,'Fiber','connection-type',NULL,'active'); INSERT INTO customers VALUES(1,'MATCH','${testPhoneA}',NULL,1,1),(2,'WRONG-PHONE','${testPhoneB}',NULL,1,1),(3,'OTHER-POP','${testPhoneA}',NULL,2,2); INSERT INTO customer_requests(request_number,applicant_name,phone,requested_package_id) VALUES('LEGACY','Legacy fixture','${testLegacyPhone}',1);`);
 function statement(q,args=[]){
