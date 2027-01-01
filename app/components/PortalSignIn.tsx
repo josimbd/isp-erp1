@@ -4,6 +4,7 @@ import type {UiBrand} from "../lib/ui-types";
 import {PublicAuthFrame} from "./PublicAuthFrame";
 import { useRef, useState, type FormEvent } from "react";
 import { useUiLanguage } from "../lib/use-ui-language";
+import {landingPath} from "../lib/login-landing";
 import {authenticateBrowserPasskey} from "../lib/passkey-browser";
 type Notice = { text: string; error: boolean } | null;
 export function PortalSignIn({previewBrand}:{previewBrand?:UiBrand}) {
@@ -49,7 +50,7 @@ export function PortalSignIn({previewBrand}:{previewBrand?:UiBrand}) {
        }catch{setNotice({text:"Passkey verification cancelled or unavailable. You can enter a single-use recovery code below.",error:true});return;}
      }
      if(!response.ok||!result.success){setNotice({text:result.error||"Request failed. Please try again.",error:true});return;}
-     window.location.assign(["/","/network/nms","/client","/pop/list","/my-profile","/internet-expired"].includes(result.next||"")?result.next!:"/");
+     window.location.assign(landingPath(result.next));
    }catch(error){
      const code=typeof error==="object"&&error!==null&&"code" in error?error.code:undefined;
      if(code==="unsupported"){setNotice({text:"This browser does not support location verification. Please use a supported browser.",error:true});return;}
@@ -65,7 +66,7 @@ export function PortalSignIn({previewBrand}:{previewBrand?:UiBrand}) {
  return <PublicAuthFrame styleKey="staff-login" previewBrand={previewBrand}>
        {notice&&<p className={"entry-message"+(notice.error?" error":"")} role={notice.error?"alert":"status"}>{t(notice.text)}</p>}
        <form id="j-staff-login" method="post" action="/api/portal/login" onSubmit={login}>
-         <label htmlFor="j-login-email">{bn?"ইউজার আইডি":"User ID"}</label><input id="j-login-email" name="identifier" placeholder={bn?"আপনার ইউজার আইডি":"Your user ID"} autoComplete="username" required maxLength={254}/>
+         <label htmlFor="j-login-email">{bn?"ইউজার আইডি বা মোবাইল নম্বর":"User ID or mobile number"}</label><input id="j-login-email" name="identifier" placeholder={bn?"ইউজার আইডি / ক্লায়েন্ট কোড / মোবাইল":"User ID / client code / mobile"} autoComplete="username" required maxLength={254}/>
          <label htmlFor="j-login-password">{t("Password")}</label><div className="login-password"><input id="j-login-password" name="password" type={visiblePassword?"text":"password"} autoComplete="current-password" enterKeyHint="go" required maxLength={256}/><button type="button" className="login-eye" aria-label={visiblePassword?(bn?"পাসওয়ার্ড লুকান":"Hide password"):(bn?"পাসওয়ার্ড দেখুন":"Show password")} aria-pressed={visiblePassword} onClick={()=>setVisiblePassword(v=>!v)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/>{visiblePassword&&<path d="m3 3 18 18"/>}</svg></button></div>
          <details><summary>{bn?"রিকভারি কোড দিয়ে প্রবেশ":"Use a recovery code"}</summary><label htmlFor="j-login-recovery">{bn?"একবার ব্যবহারযোগ্য রিকভারি কোড":"Single-use recovery code"}</label><input id="j-login-recovery" name="recovery_code" type="password" maxLength={32} autoComplete="off" spellCheck={false}/></details>
          <div className="entry-options"><label><input type="checkbox" name="rememberMe"/>{t("Remember me")}</label><a href="/forgot-password">{t("Forgot password?")}</a></div>
