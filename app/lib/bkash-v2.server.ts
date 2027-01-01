@@ -10,6 +10,7 @@ import {getClientSession} from "./client-auth.server";
 import {settingsTabAccess} from "./payment-settings-access.server";
 import {paymentPortalTenant,readPaymentPolicy,permitsFeature,permitsGateway,permitsMerchantPortal} from "./payment-tenant-policy.server";
 import {getPaymentSettlementScope,merchantReceivesCustomer,permitsV2OrdinaryInvoice,processIncomingPayment} from "./payment-settlement.server";
+import {paymentReturnPage} from "./payment-return-page.server.ts";
 import {cfg,one,run,all,clock,digest,minor,money,ident,providerOK,providerError,sanitized,gateway,getV2Token,checkoutUrl,V2Error,V2_PROVIDER,type V2Env,type Mode} from "./bkash-v2-token.server";
 
 export type Tx={merchant_invoice_number:string;tenant_id:string;environment:Mode;merchant_account_id:number|null;customer_id:number|null;invoice_id:number|null;sandbox_invoice:string|null;payer_reference:string;amount_minor:number;payment_id:string|null;trx_id:string|null;checkout_url:string|null;signature_hash:string|null;callback_key:string;status:string;max_refund_minor:number|null;created_at_ms:number;updated_at_ms:number};
@@ -256,7 +257,9 @@ export async function callback(e:V2Env,r:Request,t:string,nonce:string){
  }
  const current=await find(e,t,c.mode,p.merchant_invoice_number);
  // No callback parameters, tokens, identifiers, or wallet details in the response page.
- return new Response(current.status==="settled"?"Payment verified. You may close this page.":c.mode==="sandbox"?"Payment is pending verification or review. Do not pay again.":"Payment is not yet verified. Automatic verification continues. Do not pay again.",{headers:{"Content-Type":"text/plain; charset=utf-8","Cache-Control":"no-store","Referrer-Policy":"no-referrer"}});
+ // Go back to the page that started the payment: every Sandbox order is
+ // started by staff on the bKash settings page; Live orders by a customer.
+ return paymentReturnPage(current.status==="settled"?"Payment verified.":c.mode==="sandbox"?"Payment is pending verification or review. Do not pay again.":"Payment is not yet verified. Automatic verification continues. Do not pay again.",current.environment==="live"&&current.customer_id!==null?"customer":"staff");
 }
 // V2 refund status looks up the original payment ID, not the transaction ID.
 const refundStatusPayload=(p:Tx)=>({paymentID:ident(p.payment_id)});

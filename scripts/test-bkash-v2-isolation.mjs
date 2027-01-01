@@ -75,7 +75,10 @@ const created=await api("create",demo);assert.equal(created.status,200,JSON.stri
 const replay=await api("create",demo);assert.equal(replay.data.merchantInvoiceNumber,created.data.merchantInvoiceNumber);assert.equal(calls.create,1);
 const bad=new URL(payment.successCallbackURL);bad.searchParams.set("signature","bad");
 assert.equal((await handleBkashV2Request(e,new Request(bad))).status,403);assert.equal(calls.execute,0);
-await handleBkashV2Request(e,new Request(payment.successCallbackURL));
+const returned=await handleBkashV2Request(e,new Request(payment.successCallbackURL)),returnedPage=await returned.text();
+// A Sandbox order is started by staff, so the browser goes back to the bKash settings page.
+assert.match(returnedPage,/http-equiv="refresh" content="3;url=\/settings\/payments\/bkash-v2"/);assert.match(returnedPage,/href="\/settings\/payments\/bkash-v2"/);
+assert.doesNotMatch(returnedPage,/PID-|mock\+signature|paymentID/);
 await handleBkashV2Request(e,new Request(payment.successCallbackURL));
 assert.equal(calls.execute,1);assert.equal(calls.query,1);
 assert.equal(db.prepare("SELECT status FROM bkash_v2_transactions").get().status,"settled");

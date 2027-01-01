@@ -147,7 +147,10 @@ export async function nagadVerify(c:Credentials,ip:string,expected:{orderId:stri
   if(["Cancelled","Aborted"].includes(String(answer.status)))return fail("NAGAD_PAYMENT_TERMINAL_"+answer.status);
   return fail("NAGAD_PAYMENT_NOT_SUCCESS");
  }
- if(answer.statusCode!=null&&answer.statusCode!=="00_000_00")return fail("NAGAD_PAYMENT_NOT_SUCCESS");
+ // Guide v3.3 shows "00_000_00" (verify) and "00_000_000" (callback); the
+ // live API is also seen answering "000". Any all-zero success code is OK;
+ // status must still be Success and amount, order and merchant must match.
+ if(answer.statusCode!=null&&!/^0{2,3}(?:_0{3}_0{2,3})?$/.test(String(answer.statusCode)))return fail("NAGAD_PAYMENT_NOT_SUCCESS");
  const transactionId=answer.issuerPaymentRefNo;
  if(typeof transactionId!=="string"||! /^[A-Za-z0-9]{8,20}$/.test(transactionId))return fail("NAGAD_INVALID_TRANSACTION");
  return {transactionId,amountMinor:expected.amountMinor,merchantId:c.merchantId,orderId:expected.orderId,paymentReferenceId:expected.paymentReferenceId};

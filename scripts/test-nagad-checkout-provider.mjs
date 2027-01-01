@@ -16,7 +16,7 @@ for(const [privateType,publicType] of [["pkcs8","spki"],["pkcs1","pkcs1"]]){
  assert.deepEqual(n.normalizedNagadKeys({...raw,...canonical},"sandbox"),canonical);
 }
 assert.throws(()=>n.normalizedNagadKeys({...credentials,merchantPrivateKey:"NotAK3y"},"sandbox"),/NAGAD_INVALID_RSA_KEY/);
-let count=0,wrongSignature=false,wrongAmount=false,wrongStatus=false;
+let count=0,wrongSignature=false,wrongAmount=false,wrongStatus=false,statusCode="00_000_00";
 const reply=async(url,options)=>{
  count++;
  assert.equal(options.redirect,"manual");assert.ok(options.signal);
@@ -37,7 +37,7 @@ const reply=async(url,options)=>{
   return Response.json({callBackUrl:"https://sandbox.mynagad.com/pay/demo"});
  }
  assert.ok(url.endsWith("/verify/payment/"+reference));
- return Response.json({merchantId:credentials.merchantId,orderId:id,paymentRefId:reference,amount:wrongAmount?"10.04":"10.05",merchantMobileNo:credentials.merchantNumber,status:wrongStatus?"Success\n":"Success",statusCode:"00_000_00",issuerPaymentRefNo:"ABCDE123"});
+ return Response.json({merchantId:credentials.merchantId,orderId:id,paymentRefId:reference,amount:wrongAmount?"10.04":"10.05",merchantMobileNo:credentials.merchantNumber,status:wrongStatus?"Success\n":"Success",statusCode,issuerPaymentRefNo:"ABCDE123"});
 };
 const initialized=await n.nagadInitialize(c,ip,id,reply);
 assert.equal(initialized.paymentReferenceId,reference);
@@ -46,7 +46,9 @@ const expected={orderId:id,paymentReferenceId:reference,amountMinor:1005};
 assert.equal((await n.nagadVerify(c,ip,expected,reply)).transactionId,"ABCDE123");
 wrongSignature=true;await assert.rejects(n.nagadInitialize(c,ip,id,reply),/NAGAD_INVALID_SIGNED_RESPONSE/);
 wrongAmount=true;await assert.rejects(n.nagadVerify(c,ip,expected,reply),/NAGAD_VERIFICATION_MISMATCH/);wrongAmount=false;
-wrongStatus=true;await assert.rejects(n.nagadVerify(c,ip,expected,reply),/NAGAD_PAYMENT_NOT_SUCCESS/);
+wrongStatus=true;await assert.rejects(n.nagadVerify(c,ip,expected,reply),/NAGAD_PAYMENT_NOT_SUCCESS/);wrongStatus=false;
+for(statusCode of ["000","00_000_000"])assert.equal((await n.nagadVerify(c,ip,expected,reply)).transactionId,"ABCDE123");
+statusCode="00_000_001";await assert.rejects(n.nagadVerify(c,ip,expected,reply),/NAGAD_PAYMENT_NOT_SUCCESS/);statusCode="00_000_00";
 await assert.rejects(n.nagadInitialize(c,ip,id,async()=>new Response(null,{status:302,headers:{Location:"https://evil.test"}})),/NAGAD_HTTP_302/);
 assert.throws(()=>n.nagadCredentials({...credentials,apiBase:"https://evil.test"},"live"),/NAGAD_UNAPPROVED_ENDPOINT/);
 assert.throws(()=>n.nagadCheckoutUrl("https://mynagad.com.evil.test/pay","live"),/NAGAD_INVALID_CHECKOUT_URL/);
