@@ -161,6 +161,7 @@ export default function AccountingPage(){
    <div className="acc-kpis"><Kpi label={d.page==="income"?l("Total income","মোট আয়"):l("Total expense","মোট ব্যয়")} value={d.page==="income"?d.totals.income:d.totals.expense} tone={d.page==="income"?"income":"expense"}/></div>
    {d.canManage&&<details className="acc-card acc-add"><summary>{d.page==="income"?l("Add income","আয় যোগ করুন"):l("Add expense","খরচ যোগ করুন")}</summary><EntryForm d={d} type={d.page==="income"?"INCOME":"EXPENSE"}/></details>}
    {d.page==="income"&&<p className="acc-hint">{l("Paid ISP bills and POS cash receipts appear here automatically.","পরিশোধিত ISP বিল ও POS নগদ রসিদ এখানে নিজে থেকেই যোগ হয়।")}</p>}
+   {d.page==="expense"&&<p className="acc-hint">{l("Salary, salary advances, bandwidth bills and stock purchases appear here automatically once their payment is recorded. Do not add them again by hand.","বেতন, অগ্রিম বেতন, ব্যান্ডউইথ বিল ও মালামাল কেনার টাকা পেমেন্ট লেখা হলেই এখানে আসে। হাতে আবার লিখবেন না।")}</p>}
    <section className="acc-card"><EntryTable d={d} showType={false}/></section>
   </>}
 
