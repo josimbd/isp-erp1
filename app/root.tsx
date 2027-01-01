@@ -83,7 +83,7 @@ export const meta: MetaFunction = ({data}) => {
 
 import {isInventoryVerifyPath} from "./lib/inventory-public-path";
 const dashboardRootPath = (path:string) => path === "/" || path === "/_root.data";
-const publicShellPath = (path: string) => ["/login", "/forgot-password", "/internet-expired", "/pay/expired", "/billing/lookup", "/install"].includes(path) || path === "/client" || path.startsWith("/client/") || (path.replace(/\.data$/, "").startsWith("/verify/") || path.replace(/\.data$/, "").startsWith("/inventory/verify/"));
+const publicShellPath = (path: string) => ["/login", "/new-connection", "/forgot-password", "/internet-expired", "/pay/expired", "/billing/lookup", "/install"].includes(path) || path === "/client" || path.startsWith("/client/") || (path.replace(/\.data$/, "").startsWith("/verify/") || path.replace(/\.data$/, "").startsWith("/inventory/verify/"));
 
 // React Router can reuse parent loaders on sibling navigation. Never reuse a
 // previous editor's location-specific tool payload on an ordinary page (or
@@ -129,7 +129,7 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
     const studio = publicShellPath(pathname) ? (await readShellAppearanceSnapshot(runtime))?.hydrated.studio : null;
     // Public presentation shares only design tokens, never staff preferences or navigation grants.
     const portalStudio = studio ? {...studio, button_placements_json: DEFAULT_APPEARANCE_CONFIG.button_placements_json} : null;
-    return { jupiterSite:/(^|\.)jupiterbd\.net$/.test(requestUrl.hostname),watchLicense,language,ui:null,brand,portalStudio,appearance:null as Appearance|null, stats: null, subscription: null, sessionRole: null, assignedRoleNames:[] as string[], staffPhotoId:null, staffName:"", staffEmail:"", sessionPermissions: [] as string[] };
+    return { watchLicense,language,ui:null,brand,portalStudio,appearance:null as Appearance|null, stats: null, subscription: null, sessionRole: null, assignedRoleNames:[] as string[], staffPhotoId:null, staffName:"", staffEmail:"", sessionPermissions: [] as string[] };
   }
   const env = context.cloudflare.env as Env;
   // Fail closed on session-store/DB outages without falsely declaring logout.
