@@ -82,6 +82,8 @@ context.readCustomerStatusSnapshot=async(_db,actor,now)=>{assert.equal(actor,pri
 context.readBillingPeriodSnapshot=async(_db,actor,month,now)=>{assert.equal(actor,principal);assert.match(month,/^\d{4}-\d{2}$/);assert.ok(Number.isFinite(now.getTime()));return {available:false,reason:"scope_or_schema_unavailable"};};
 context.getStaffSession=async()=>principal;
 context.saleScope=async()=>null;
+// Ledger SQL, sync and access fences are exercised in test-accounting-entries.mjs.
+context.readDashboardAccounting=async(_env,actor)=>{assert.equal(actor,principal);return null;};
 context.hasPermission=(actor,key)=>actor?.permissions.some(p=>p==='*'||p===key);
 const source=fs.readFileSync('app/routes/_index.tsx','utf8');
 const loaderSource=source.slice(source.indexOf('export async function loader'),source.indexOf('\nconst money='));
