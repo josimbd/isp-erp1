@@ -1,7 +1,6 @@
 import {useStaffListRefresh} from "../components/use-staff-list-refresh";
 import {RestoreSectionDefaults} from "../components/RestoreSectionDefaults";
 import "../styles/settings-workspace.css";
-import "../styles/otp-channels.css";
 import {OtpChannels} from "../components/OtpChannels";
 import {useLocalSettingsControls} from "../components/StudioWorkspace";
 import {InventoryDeviceForm} from "../components/DeviceForm";
