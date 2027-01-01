@@ -294,12 +294,15 @@
     "migrations/2026-12-29-vat-preset-review.sql": "ea07a4160b6d61bf2a7fbed93f054f5bbe11ba272cd427dcba30e39bc38e30d7",
     "migrations/2026-12-31-branch-pop-suite.sql": "0810158ce8969fe1f94a5b036838fc49c8bfb388c4a79cd2564ec447bcdb5a4d",
     "migrations/2027-01-01-accounting-entries.sql": "e787bc5386deb7088136367a9b4f7bf770513fbb691b731224b316a4007503d6",
+    "migrations/2027-01-02-account-recovery.sql": "d6065d05d50a96921ac20a067338a05a769c4d997801334fe47fcd96e2b0aa19",
     "migrations/2027-01-02-accounting-units.sql": "f4949ea9b083f64596fc83e0b08e15f08ede00e54fbea7cfbd9be79492284368",
     "migrations/2027-01-01-billing-engine.sql": "8e15fd88ac99fd9d2274f55f5f82425034ea736f5114f448c9e5a3942ca362c0",
     "migrations/2027-01-01-system-hub-ai-training.sql": "52ba201593005a828b6c7ed06c2550b1083be17c36f2ceb75ef99f478b71a5bd",
     "migrations/2026-12-31-search-log-indexes.sql": "a3a4769e5f3b0f6af23d658ea58b0badb1ef2f364494af8e4858963a9fa4e6ab"
   },
   "edges": [
+    "app/lib/account-recovery.server.ts -> app/lib/sms-vault.server.ts",
+    "app/lib/account-recovery.server.ts -> app/lib/sms.ts",
     "app/lib/auto-suspend.ts -> app/lib/sms.ts",
     "app/lib/billing-portal.server.ts -> app/lib/auth.server.ts",
     "app/lib/billing-vat.server.ts -> app/lib/auth.server.ts",
@@ -424,6 +427,8 @@
     "workers/lib/mikrotik-frozen-ingest.ts -> app/lib/payment-tenant-policy.server.ts"
   ],
   "calls": [
+    "app/lib/account-recovery.server.ts sendSms 5",
+    "app/lib/account-recovery.server.ts sendSmsViaVault 5",
     "app/lib/auto-suspend.ts notifySuspension 4",
     "app/lib/field-dispatch.server.ts sendSms 5",
     "app/lib/inventory-campaign.server.ts sendSmsViaVault 5",
@@ -438,5 +443,5 @@
     "workers/app.ts runAutoSuspend 2",
     "workers/app.ts sendSms 5"
   ],
-  "tests": "6056d4ab795b187502182c850ae5d4f9fe80cf447987ce252347ed08a17b3b44"
+  "tests": "6ed06eb2e959ca74ce3e75e77d82392f934813664843f11a15e849a293ed1ed4"
 }
