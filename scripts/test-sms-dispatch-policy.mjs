@@ -114,3 +114,7 @@ for(const [opts,status] of [[{role:"manager"},403],[{password:""},200],[{valid:f
  [{prior:5},200],[{kill:"0"},403],[{kill:"false"},403],[{enabled:"1"},400],[{},200],[{role:"super_admin",kill:"0",enabled:false},200]])
  assert.equal(await toggle(opts),status);
 console.log("PASS 10 real route toggle cases including session checks, revocation, no re-prompt, veto and batched audit");
+
+// Include the outage notice route in the existing SMS QA gate.
+const {execFileSync}=await import("node:child_process");
+execFileSync(process.execPath,["scripts/test-outage-notices.cjs"],{stdio:"inherit"});
