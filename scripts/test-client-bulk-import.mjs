@@ -28,6 +28,9 @@ function moduleUnderTest(name, dependencies = {}) {
   return exports;
 }
 const common = moduleUnderTest("client-import");
+const license = moduleUnderTest("commercial-license-scope.server", {
+  "../config/modules.registry": moduleUnderTest("../config/modules.registry"),
+});
 const server = moduleUnderTest("client-import.server", {
   "./client-import": common,
   // The price lock has its own checks in test-branch-pop-suite.mjs.
@@ -45,6 +48,7 @@ const server = moduleUnderTest("client-import.server", {
   "./installation-identity.server": {
     installationTenant: async (e) => e.tenant,
   },
+  "./commercial-license-scope.server": license,
 });
 const expected = {
   "ID/IP": "username",
@@ -107,7 +111,7 @@ if (process.env.CLIENT_IMPORT_TEST_SCHEMA) {
   );
 } else {
   sqlite.exec(`
-    CREATE TABLE customers(id INTEGER PRIMARY KEY,name TEXT NOT NULL,phone TEXT NOT NULL,mobile_number TEXT,username TEXT,pppoe_username TEXT,client_code TEXT UNIQUE,archived_at TEXT,package_id INTEGER,mikrotik_router_id INTEGER,zone TEXT,branch_id INTEGER,pop_id INTEGER,email TEXT,address TEXT,monthly_bill REAL,mikrotik_profile TEXT,billing_status TEXT,billing_day INTEGER,expire_date TEXT,connection_date TEXT,updated_at TEXT);
+    CREATE TABLE customers(id INTEGER PRIMARY KEY,name TEXT NOT NULL,phone TEXT NOT NULL,mobile_number TEXT,username TEXT,pppoe_username TEXT,client_code TEXT UNIQUE,status TEXT DEFAULT 'active',archived_at TEXT,package_id INTEGER,mikrotik_router_id INTEGER,zone TEXT,branch_id INTEGER,pop_id INTEGER,email TEXT,address TEXT,monthly_bill REAL,mikrotik_profile TEXT,billing_status TEXT,billing_day INTEGER,expire_date TEXT,connection_date TEXT,updated_at TEXT);
     CREATE TABLE packages(id INTEGER PRIMARY KEY,name TEXT,price REAL,is_active INTEGER,mikrotik_router_id INTEGER);
     CREATE TABLE erp_mikrotik_routers(id INTEGER PRIMARY KEY,name TEXT,host TEXT,username TEXT,password_ciphertext TEXT,branch_id INTEGER,pop_id INTEGER,is_active INTEGER DEFAULT 1);
     CREATE TABLE legacy_client_codes(client_code TEXT COLLATE NOCASE PRIMARY KEY,customer_id INTEGER);
@@ -326,8 +330,31 @@ assert.equal(
     .get().n,
   0,
 );
+// A licence limit refuses the whole chunk, keeps existing clients and still allows updates.
+const clients = () => sqlite.prepare("SELECT count(*) AS n FROM customers").get().n;
+const saved = () => sqlite.prepare("SELECT count(*) AS n FROM client_import_results").get().n;
+const installation = "https://isp.example.test";
+const total = clients(), results = saved();
+const limited = async (clientLimit, rows) => {
+  license.rememberLicenseScope(installation, { tenantId: "tenant-a", expiryDate: "2099-01-01", modules: null, clientLimit });
+  const { limit } = await server.importAccess({ ...env, ERP_INSTALL_ORIGIN: installation }, request);
+  return post({ ...unrestricted, limit }, rows);
+};
+const refused = async (clientLimit, rows) => {
+  const error = await limited(clientLimit, rows).then(() => null, (e) => e);
+  assert.equal(error?.status, 409);
+  assert.ok((await error.text()).includes(String(clientLimit)), "a clear client limit message");
+};
+await refused(total + 1, [{ username: "limit-1" }, { username: "limit-2" }]);
+assert.deepEqual([clients(), saved()], [total, results]);
+assert.equal((await limited(total + 1, [{ username: "limit-1" }])).rows[0].decision, "create");
+await refused(total + 1, [{ username: "limit-2" }]);
+for (const clientLimit of [total + 1, 1])
+  assert.equal((await limited(clientLimit, [{ username: "final", name: "Limit " + clientLimit }])).rows[0].decision, "update");
+await refused(1, [{ username: "limit-2" }]);
+assert.equal(clients(), total + 1);
 console.log(
-  "PASS — headers, CSV, identifiers, validation, tenant binding, Branch/POP, PDF toggle, skip/update, retries and 250+2 atomic chunks.",
+  "PASS — headers, CSV, identifiers, validation, tenant binding, Branch/POP, PDF toggle, skip/update, retries, 250+2 atomic chunks and the licence client limit.",
 );
 
 // Router discovery imports use the observed service, mapping and package ID,
