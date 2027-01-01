@@ -160,6 +160,19 @@ const renew=(actor,client,days,charge,reference)=>post("renewals",actor,{client,
 await ok(renew(alpha,"C101",10,10000,"D1"),"Client renewed.");
 assert.equal(balance(1),0,"10 of 30 days of a 300 taka rate is 100 taka");
 await ok(renew(alpha,"C101",10,10000,"D1"),"Client renewed.");assert.equal(balance(1),0,"Repeat is charged once");
+ // An idempotency reference is bound to the original customer, POP, actor, days and charge.
+ const expiryReplay=sql.prepare("SELECT expire_date FROM customers WHERE id=101").get().expire_date;
+ const receiptsBefore=count("pop_day_renewals"), ledgerBefore=count("reseller_wallet_entries");
+ await refused(renew(alpha,"C102",10,10000,"D1"),/not found/);
+ await refused(renew(alpha,"C101",10,9999,"D1"),/reference is already used/);
+ await refused(renew(owner,"C101",10,10000,"D1"),/reference is already used/);
+ sql.exec("INSERT INTO customers(id,name,phone,package_id,status,billing_status,monthly_bill,client_code,mikrotik_router_id,expire_date,updated_at) VALUES(105,'Same POP replay target','0500',1,'active','active',500,'C105',11,'2020-01-01','2026-01-01 00:00:00')");
+ await refused(renew(alpha,"C105",10,10000,"D1"),/reference is already used/);
+ assert.deepEqual([count("pop_day_renewals"),count("reseller_wallet_entries"),balance(1)],[receiptsBefore,ledgerBefore,0]);
+ assert.equal(sql.prepare("SELECT expire_date FROM customers WHERE id=101").get().expire_date,expiryReplay);
+ assert.equal(sql.prepare("SELECT expire_date FROM customers WHERE id=105").get().expire_date,"2020-01-01");
+ sql.exec("DELETE FROM customers WHERE id=105");
+
 await ok(renew(alpha,"C101",5,5000,"D2"),"Client renewed.");assert.equal(balance(1),-5000,"Credit limit is used");
 const before=sql.prepare("SELECT expire_date FROM customers WHERE id=101").get().expire_date;
 await refused(renew(alpha,"C101",1,1000,"D3"),/do not cover/);
