@@ -2,7 +2,7 @@ import {checkPublication,transactionChecks,removedBindings,customerValues} from 
 import {entryValueTable} from "./customer-entry-storage";
 import type {Item as StudioItem} from "../services/zeroCodeEngine.server";
 import {branchSuiteMenu,inventorySuiteMenu,isRetiredInventoryRoute,networkMenu,paymentsSuiteMenu,smsSuiteMenu,menuAliases,menuNodes,type MenuAliases} from "./sidebar-menu";
-import {sidebarTenant,menuState,readMenu,draftMenuWrite,revisionMenuWrite,revisionNavigation} from "./sidebar-store.server";
+import {sidebarTenant,storageKey,savedMenu,menuState,readMenu,draftMenuWrite,revisionMenuWrite,revisionNavigation} from "./sidebar-store.server";
 import {inventoryPanels} from "./inventory-navigation";
 import {ownerSettingsLinks} from "./owner-settings-menu";
 import type {PaymentPolicyEnv} from "./payment-tenant-policy.server";
@@ -21,16 +21,18 @@ export async function sidebarPublication(env:PaymentPolicyEnv & {CACHE?:KVNamesp
  return published(env.DB,env.CACHE,await sidebarTenant(env));
 }
 export async function published(db:D1Database,cache?:KVNamespace,tenant?:string):Promise<Snapshot>{
- let top:{revision_id:number|null}|null;
- try{top=await db.prepare("SELECT revision_id FROM erp_ui_publication WHERE singleton=1").first<{revision_id:number|null}>();}
- catch(e){if(!String(e).includes("no such table"))throw e;return {revision:0,config:defaultUi()};}
+ // Pointer, branding and menu in one read: always current, no waiting between them.
+ let top:{revision_id:number|null;config_json:string|null;menu:string|null}|null;
+ try{top=await db.prepare(`SELECT p.revision_id,r.config_json,${tenant?"(SELECT value FROM settings WHERE key=?||p.revision_id)":"NULL"} AS menu
+   FROM erp_ui_publication p LEFT JOIN erp_ui_revisions r ON r.id=p.revision_id WHERE p.singleton=1`)
+   .bind(...(tenant?[storageKey(tenant,"revision.")]:[])).first();}
+ catch(e){if(!/no such table: (?:main\.)?erp_ui_/.test(String(e)))throw e;return {revision:0,config:defaultUi()};}
  const revision=top?.revision_id||0;
  if(!revision)return {revision:0,config:defaultUi()};
  // Published custom labels, role visibility and branding are not safe shared-KV metadata.
- const row=await db.prepare("SELECT config_json FROM erp_ui_revisions WHERE id=?").bind(revision).first<{config_json:string}>();
- if(!row)throw new Error("Published revision is missing");
- const config=JSON.parse(row.config_json) as UiConfig;
- const state=tenant?await readMenu(db,tenant,`revision.${revision}`,config.navigation):null;
+ if(!top?.config_json)throw new Error("Published revision is missing");
+ const config=JSON.parse(top.config_json) as UiConfig;
+ const state=tenant?savedMenu(top.menu,config.navigation):null;
  if(state)config.navigation=state.navigation;
  const result:Snapshot={revision,config,aliases:state?.aliases};
  return result;
