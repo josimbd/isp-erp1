@@ -5,6 +5,8 @@ import {displayCalendarDate} from "../lib/display-format";
 import {authenticateBrowserPasskey} from "../lib/passkey-browser";
 import {ModuleHealth} from "./ModuleHealth";
 import {CommercialLifecycleWorkspace} from "./CommercialLifecycleWorkspace";
+const IspPackages=lazy(()=>import("./IspPackages").then(m=>({default:m.IspPackages})));
+const OtpChannels=lazy(()=>import("./OtpChannels").then(m=>({default:m.OtpChannels})));
 import {SystemHubAiTraining} from "./SystemHubAiTraining";
 import {SystemHubGatewayCenter} from "./SystemHubGatewayCenter";
 import {hubTabs,hubTabOf} from "../lib/system-hub-tabs";
@@ -13,10 +15,10 @@ import type {SafetyBackupReview} from "../lib/platform-backup-review.server";
 import type {TrackerSetting} from "../lib/system-hub-tracker.server";
 import type {HubProjection,HubSection} from "../lib/system-hub-projections.server";
 type Status={ready:boolean;pinConfigured:boolean;unlocked:boolean;passkeyReady:boolean;expiresAt?:number|null};
-type HubData={status:Status;section:HubSection;projection:HubProjection|null;moduleHealthAvailable?:boolean;releaseTracker?:(Partial<TrackerSetting>&{enabled:boolean})|null};
+type HubData={status:Status;section:HubSection;projection:HubProjection|null;moduleHealthAvailable?:boolean;ispPackagesAvailable?:boolean;releaseTracker?:(Partial<TrackerSetting>&{enabled:boolean})|null};
 type AuditRow=Record<string,string|number|null>;
 type Answer={ok?:boolean;challenge?:string;rpId?:string;credentialId?:string;audit?:AuditRow[];status?:Status};
-const labels:Record<string,string>={overview:"Overview",vault:"Vault metadata",sessions:"Login & sessions",audit:"Operational audit",backup:"Backup & recovery",storage:"Storage governance",collector:"Collector & nodes",constitution:"AI & System Rules","security-monitor":"Platform Security Audit Monitor","module-health":"Module Health & Safe Update Monitor",branding:"White-label Branding",billing:"Billing & VAT Defaults","pop-policy":"POP Global Policy",gateways:"Gateways, SMS & WhatsApp","gateway-center":"Gateway Center",hrm:"HRM & Kiosk Defaults","ai-training":"AI Training (Built-in AI)"};
+const labels:Record<string,string>={overview:"Overview",vault:"Vault metadata",sessions:"Login & sessions",audit:"Operational audit",backup:"Backup & recovery",storage:"Storage governance",collector:"Collector & nodes",constitution:"AI & System Rules","security-monitor":"Platform Security Audit Monitor","module-health":"Module Health & Safe Update Monitor",branding:"White-label Branding",billing:"Billing & VAT Defaults","pop-policy":"POP Global Policy",gateways:"Gateways, SMS & WhatsApp","gateway-center":"Gateway Center",hrm:"HRM & Kiosk Defaults","ai-training":"AI Training (Built-in AI)","isp-packages":"ISPs & packages"};
 const bn:Record<string,string>={
  "Release Tracker":"রিলিজ ট্র্যাকার","Release Tracker settings":"রিলিজ ট্র্যাকার সেটিংস",
  "Show in System Hub":"সিস্টেম হাবে দেখান","Tracker URL (HTTPS)":"ট্র্যাকারের লিংক (HTTPS)",
@@ -48,6 +50,7 @@ const bn:Record<string,string>={
  "Approved knowledge":"অনুমোদিত জ্ঞান-এন্ট্রি","Switched OFF":"বন্ধ রাখা","Open native AI Command Center":"বিদ্যমান AI কমান্ড সেন্টার খুলুন",
  "Active MikroTik routers":"সক্রিয় MikroTik রাউটার","Open native Network Collector":"বিদ্যমান নেটওয়ার্ক কালেক্টর খুলুন","Open native OLT SNMP Monitoring":"বিদ্যমান OLT SNMP মনিটরিং খুলুন","Open native Network Connectors":"বিদ্যমান নেটওয়ার্ক কানেক্টর খুলুন",
  "AI & System Rules":"এআই ও সিস্টেম নিয়ম","Platform Security Audit Monitor":"প্ল্যাটফর্ম নিরাপত্তা অডিট","Open native AI & System Rules":"বিদ্যমান এআই ও সিস্টেম নিয়ম খুলুন","Open native Platform Security Audit Monitor":"বিদ্যমান প্ল্যাটফর্ম নিরাপত্তা অডিট খুলুন",
+ "ISPs & packages":"ISP ও প্যাকেজ",
  "System Hub":"সিস্টেম হাব","Overview":"সংক্ষিপ্ত বিবরণ","Vault metadata":"ভল্টের তথ্য","Login & sessions":"লগইন ও সেশন","Operational audit":"অপারেশনাল অডিট",
  "Backup & recovery":"ব্যাকআপ ও পুনরুদ্ধার","Storage governance":"স্টোরেজ নিয়ন্ত্রণ","Collector & nodes":"কালেক্টর ও নোড",
  "Owner security workspace":"মালিকের নিরাপত্তা কর্মক্ষেত্র","Lock":"লক করুন","Unlock":"আনলক করুন","Security PIN":"সিকিউরিটি পিন","Current ERP password":"বর্তমান ইআরপি পাসওয়ার্ড",
@@ -131,7 +134,7 @@ export function SystemHubWorkspace({data}:{data:HubData}){
   return()=>{if(timer!==undefined)window.clearTimeout(timer);document.removeEventListener("visibilitychange",vis);};
  },[data.status.unlocked,expiry]);
  const unlocked=data.status.unlocked&&!expired&&!visibilityPending&&navigation.state==="idle";
- const visibleSections=(list:readonly HubSection[])=>list.filter(section=>section!=="module-health"||(root?.platformOwner===true&&data.moduleHealthAvailable===true));
+ const visibleSections=(list:readonly HubSection[])=>list.filter(section=>section!=="isp-packages"||(root?.platformOwner===true&&data.ispPackagesAvailable===true)).filter(section=>section!=="module-health"||(root?.platformOwner===true&&data.moduleHealthAvailable===true));
  const currentTab=hubTabOf(data.section),railSections=visibleSections(currentTab.sections);
  const beginBusy=()=>{if(inFlight.current)return false;inFlight.current=true;setBusy(true);setMessage("");return true;};
  const endBusy=()=>{inFlight.current=false;setBusy(false);};
@@ -231,6 +234,8 @@ export function SystemHubWorkspace({data}:{data:HubData}){
       {data.section==="gateway-center"&&root?.platformOwner===true&&data.projection.gatewayCenter&&<SystemHubGatewayCenter data={data.projection.gatewayCenter} bn={language==="bn"} busy={revalidator.state!=="idle"} onRefresh={()=>void revalidator.revalidate()}/>}
       {data.section==="module-health"&&root?.platformOwner===true&&data.moduleHealthAvailable===true&&data.projection.moduleHealth&&<ModuleHealth data={data.projection.moduleHealth} bn={language==="bn"} busy={revalidator.state!=="idle"} onRefresh={()=>void revalidator.revalidate()}/>}
       {data.section==="backup"&&root?.platformOwner===true&&data.projection.safetyBackup&&<SafetyBackupPanel data={data.projection.safetyBackup} t={t}/>}
+      {data.section==="gateways"&&root?.platformOwner===true&&<Suspense fallback={<p role="status">{t("Working…")}</p>}><OtpChannels bn={language==="bn"}/></Suspense>}
+      {data.section==="isp-packages"&&root?.platformOwner===true&&data.ispPackagesAvailable===true&&<Suspense fallback={<p role="status">{t("Working…")}</p>}><IspPackages bn={language==="bn"}/></Suspense>}
       {data.section==="overview"&&tracker&&tracker.revision!==undefined&&typeof tracker.url==="string"&&<details className="hub-metric" data-menu-key="system-hub.release-tracker.settings">
        <summary>{t("Release Tracker settings")}</summary>
        <form className="hub-form" onSubmit={saveTracker} key={tracker.revision??"new"}>

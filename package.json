@@ -63,6 +63,7 @@
     "preflight": "node scripts/preflight.js",
     "prebuild": "node scripts/preflight.js && node scripts/copy-ocr-assets.mjs && npm run test:payment-logo",
     "test:payment-logo": "node scripts/test-payment-logo-security.mjs",
+    "check:private-repo": "node scripts/private-repo-readiness.mjs",
     "test:portable": "node scripts/test-portable-runtime.mjs"
   },
   "dependencies": {
@@ -77,6 +78,7 @@
     "isbot": "^5.1.17",
     "leaflet": "1.9.4",
     "pdfjs-dist": "6.5.438",
+    "qrcode-generator": "1.4.4",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "react-router": "^7.2.0",

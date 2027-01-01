@@ -1,4 +1,5 @@
 import {loginFix,loginLocationRequired} from "./login-location.server";
+import {totpEnabled,verifyTotp} from "./totp.server";
 import {checkNetworkGuard} from "./staff-network-guard.server";
 import type { ActionFunctionArgs } from "react-router";
 import { interactiveStaff,createAdminSession,digestHex,isSameOrigin,sessionCookie,staffGeoPolicyMode,verifyPassword,reserveStaffLoginQuota,retrySessionRead,type AuthEnv } from "./auth.server";
@@ -92,6 +93,20 @@ async function staffLoginAttempt({request,context}:ActionFunctionArgs,denyAuthen
    await env.DB.prepare("INSERT INTO staff_login_activity(staff_id,event_type,ip_address,user_agent,latitude,longitude,location_accuracy,actor_type,actor_identifier) VALUES(NULL,'login_failed',?,?,?,?,?,'staff',?)").bind(ip,ua,lat,lon,accuracy,email).run();
    // This branch is reached only after a verified password and a required factor.
    return Response.json({success:false,code:"MFA_VERIFICATION_FAILED",error:"Passkey or recovery code verification failed. Use your registered passkey or an unused recovery code."},{status:401,headers:{"Cache-Control":"no-store"}});
+  }
+ }
+ // The authenticator app is the second factor of staff who turned it on and
+ // have no passkey. The app's code box or the recovery code box both work.
+ else{
+  let enrolled:boolean;
+  try{enrolled=await totpEnabled(env,Number(staff.id));}catch{return Response.json({success:false,error:"Account security verification unavailable.",retryable:true},{status:503,headers:{"Cache-Control":"no-store"}});}
+  if(enrolled){
+   if(body?.mfa===undefined)return Response.json({success:false,mfaRequired:true,totpRequired:true,error:"Enter the 6-digit code from your authenticator app."},{status:428,headers:{"Cache-Control":"no-store"}});
+   if(!await verifyTotp(env,Number(staff.id),body.mfa?.code).catch(()=>false)){
+    if(d1Quota===null)await env.CACHE.put(throttleKey,String(attempts+1),{expirationTtl:LOGIN_WINDOW_SECONDS});
+    await env.DB.prepare("INSERT INTO staff_login_activity(staff_id,event_type,ip_address,user_agent,latitude,longitude,location_accuracy,actor_type,actor_identifier) VALUES(NULL,'login_failed',?,?,?,?,?,'staff',?)").bind(ip,ua,lat,lon,accuracy,email).run();
+    return Response.json({success:false,code:"MFA_VERIFICATION_FAILED",error:"The authenticator code or backup code is not correct."},{status:401,headers:{"Cache-Control":"no-store"}});
+   }
   }
  }
  if(d1Quota===null)await env.CACHE.delete(throttleKey);

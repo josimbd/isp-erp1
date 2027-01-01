@@ -82,7 +82,7 @@ export const meta: MetaFunction = () => [
 
 import {isInventoryVerifyPath} from "./lib/inventory-public-path";
 const dashboardRootPath = (path:string) => path === "/" || path === "/_root.data";
-const publicShellPath = (path: string) => ["/login", "/forgot-password", "/internet-expired", "/pay/expired", "/billing/lookup", "/install"].includes(path) || path === "/client" || path.startsWith("/client/") || (path.replace(/\.data$/, "").startsWith("/verify/") || path.replace(/\.data$/, "").startsWith("/inventory/verify/"));
+const publicShellPath = (path: string) => ["/login", "/forgot-password", "/internet-expired", "/pay/expired", "/billing/lookup", "/install", "/signup"].includes(path) || path === "/client" || path.startsWith("/client/") || (path.replace(/\.data$/, "").startsWith("/verify/") || path.replace(/\.data$/, "").startsWith("/inventory/verify/"));
 
 // React Router can reuse parent loaders on sibling navigation. Never reuse a
 // previous editor's location-specific tool payload on an ordinary page (or

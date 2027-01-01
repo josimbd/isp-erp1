@@ -26,6 +26,7 @@ function load(file) {
 const {canManageLicenses, manageLicenses, readLicense} = load(resolve("app/lib/commercial-license-registry.server.ts"));
 const {authority} = JSON.parse(read("app/config/license-authority.json"));
 const migration = read("migrations/2026-12-12-commercial-licenses.sql");
+const limitsMigration = read("migrations/2026-12-31-commercial-license-scopes.sql");
 const sqlite = new DatabaseSync(":memory:");
 sqlite.exec(`
  CREATE TABLE staff(id INTEGER PRIMARY KEY, name TEXT, email TEXT, is_active INTEGER, role TEXT);
@@ -41,6 +42,9 @@ sqlite.exec(`
  CREATE TABLE staff_branch_scopes(staff_id INTEGER, branch_id INTEGER, pop_id INTEGER);
  INSERT INTO staff VALUES(1,'Owner','owner@example.invalid',1,'super_admin'),(2,'Admin','admin@example.invalid',1,'admin');
  INSERT INTO hrm_staff_account_controls VALUES(1,1,0);
+ INSERT INTO roles VALUES(1,1); INSERT INTO permissions VALUES(1,'customers.view');
+ INSERT INTO role_permissions VALUES(1,1,1); INSERT INTO staff_role_assignments VALUES(1,1),(2,1);
+ CREATE TABLE staff_geo_active_sessions(session_digest TEXT PRIMARY KEY,staff_id INTEGER,last_verified_ms INTEGER);
  CREATE TABLE customers(id INTEGER PRIMARY KEY,name TEXT);
  INSERT INTO customers VALUES(1,'Unchanged');
 `);
@@ -127,7 +131,11 @@ for (const bad of [
   {customerName:" "},{customerName:"a".repeat(5000)},{customerName:"bad\nname"},
   {licenseKey:"injected"},{revision:crypto.randomUUID()},{action:"rotate"},{action:"delete"},
 ]) await api(400,{...create,...bad});
-assert.deepEqual((await api(200)).licenses,[]);
+const empty = await api(200);
+assert.deepEqual(empty.licenses,[]);
+assert.equal(empty.limitsReady,false,"limits wait for their own migration");
+const tenantId = "isp-example", limits = {tenantId, modules:["clients","dashboard","billing"], clientLimit:300};
+await api(503,{...create,...limits});
 console.log("PASS master origin, Super Admin, scope, CSRF, signing and input checks");
 
 const issued = await api(200, {...create,domain:domain.toUpperCase()});
@@ -135,7 +143,9 @@ assert.match(issued.licenseKey, /^JOS-[A-Za-z0-9_-]{43}$/);
 assert.equal(Buffer.from(issued.licenseKey.slice(4),"base64url").length, 32);
 assert.equal(issued.license.domain, domain);
 assert.equal(issued.license.customerName, create.customerName);
-assert.deepEqual(Object.keys(issued.license).sort(), ["customerName","domain","expiryDate","revision","status"]);
+const noLimits = {tenantId:null, modules:null, clientLimit:null};
+assert.deepEqual(Object.keys(issued.license).sort(), ["clientLimit","customerName","domain","expiryDate","modules","revision","status","tenantId"]);
+assert.deepEqual({...issued.license,...noLimits},issued.license);
 const digest = sha(issued.licenseKey);
 sqlite.exec(migration); // safe re-application, including issued keys
 const dbRow = () => sqlite.prepare("SELECT * FROM commercial_licenses WHERE domain=?").get(domain);
@@ -144,6 +154,7 @@ assert.equal(dbRow().key_hash,digest);
 assert.equal(JSON.stringify(dbRow()).includes(issued.licenseKey),false);
 assert.deepEqual(await readLicense(env,domain), {
   keyHash:digest,status:"active",expiresAt:Date.parse("2032-02-29T18:00:00.000Z"),
+  scope:{...noLimits,expiryDate:"2032-02-29"},
 });
 assert.equal(await readLicense({...env,MASTER_INSTALLATION:"false"},domain),null);
 assert.equal(await readLicense(env,"wrong.example.test"),null);
@@ -192,6 +203,59 @@ assert.deepEqual(results.map(r=>r.status).sort(),[200,409]);
 assert.equal(audit().length,5);
 assert.equal(sqlite.prepare("SELECT name FROM customers").get().name,"Unchanged");
 console.log("PASS compare-and-set races, revoked sessions, changed scope, audit rollback and data preservation");
+
+// Apply the additive limits table on top of licences that already exist.
+const before = sqlite.prepare("SELECT * FROM commercial_licenses").all();
+sqlite.exec(limitsMigration);
+sqlite.exec(limitsMigration);
+assert.deepEqual(sqlite.prepare("SELECT * FROM commercial_licenses").all(),before);
+const scopes = () => sqlite.prepare("SELECT domain,tenant_id,modules_json,client_limit FROM commercial_license_scopes").all().map(row => ({...row}));
+for (const bad of [["Upper",null,1],["-start",null,1],["end-",null,1],["",null,1],["a_b",null,1],["ok","{}",1],["ok","broken",1],["ok",null,0],["ok",null,1.5],["ok",null,1000001]])
+  assert.throws(() => sqlite.prepare("INSERT INTO commercial_license_scopes(domain,tenant_id,modules_json,client_limit) VALUES(?,?,?,?)").run(domain,...bad), /constraint/i, JSON.stringify(bad));
+const legacy = await api(200);
+assert.equal(legacy.limitsReady,true);
+const current = legacy.licenses.find(row => row.domain===domain);
+assert.deepEqual({...current,...noLimits},current,"an older licence stays unlimited");
+const edit = {action:"update",...current};
+// A page opened before the update sends no limits. It must keep working and invent nothing.
+const {tenantId:_tenant,modules:_modules,clientLimit:_limit,...older} = edit;
+const kept = (await api(200,older)).license;
+assert.deepEqual(scopes(),[]);
+for (const bad of [
+  {tenantId:"Not Valid"},{tenantId:"-isp"},{tenantId:"a".repeat(64)},{tenantId:null},{modules:[]},{modules:["billing"]},
+  {modules:["dashboard","unknown"]},{modules:["dashboard","dashboard"]},{modules:"dashboard"},{clientLimit:0},{clientLimit:-1},
+  {clientLimit:1.5},{clientLimit:"300"},{clientLimit:1000001},{maxClients:5},
+]) await api(400,{action:"update",...kept,...limits,...bad});
+assert.deepEqual(scopes(),[]);
+const bound = (await api(200,{action:"update",...kept,...limits})).license;
+assert.deepEqual([bound.tenantId,bound.modules,bound.clientLimit],[tenantId,["dashboard","clients","billing"],300]);
+assert.deepEqual(scopes(),[{domain,tenant_id:tenantId,modules_json:'["dashboard","clients","billing"]',client_limit:300}]);
+assert.deepEqual((await readLicense(env,domain)).scope,{tenantId,modules:["dashboard","clients","billing"],clientLimit:300,expiryDate:"2032-05-01"});
+await api(400,{action:"update",...bound,tenantId:"another-isp"});
+await api(400,{action:"update",...bound,...noLimits});
+await api(400,{action:"rotate",...bound,clientLimit:900});
+const reissued = (await api(200,{action:"rotate",domain,revision:bound.revision})).license;
+assert.deepEqual([reissued.tenantId,reissued.modules,reissued.clientLimit],[tenantId,bound.modules,300],"a new key keeps the limits");
+sqlite.exec(`CREATE TRIGGER audit_down BEFORE INSERT ON erp_audit_logs BEGIN SELECT RAISE(ABORT,'audit unavailable'); END`);
+await api(503,{action:"update",...reissued,clientLimit:900});
+sqlite.exec("DROP TRIGGER audit_down");
+assert.equal(scopes()[0].client_limit,300,"limits roll back with the audit");
+const race = await Promise.all([600,900].map(clientLimit => manageLicenses(env,request({action:"update",...reissued,clientLimit}))));
+assert.deepEqual(race.map(r => r.status).sort(),[200,409]);
+const won = (await race.find(r => r.status===200).json()).license;
+assert.equal(scopes()[0].client_limit,won.clientLimit,"the losing edit writes no limit");
+const open = (await api(200,{action:"update",...won,modules:null,clientLimit:null})).license;
+assert.deepEqual([open.modules,open.clientLimit,scopes()[0].modules_json],[null,null,null]);
+await api(400,{...create,domain:"second.example.test"});
+const second = await api(200,{...create,...limits,domain:"second.example.test"});
+assert.equal(second.license.tenantId,tenantId);
+assert.equal(scopes().length,2);
+assert.ok(audit().some(row => JSON.parse(row.after_json).clientLimit===300));
+assert.equal(JSON.stringify(audit()).includes(tenantId),false,"the tenant stays out of staff reports");
+sqlite.prepare("UPDATE commercial_license_scopes SET modules_json=? WHERE domain=?").run('["dashboard","clients","future_module"]',domain);
+assert.deepEqual((await readLicense(env,domain)).scope.modules,["dashboard","clients"],"a rollback skips a module it does not know");
+sqlite.exec("DELETE FROM commercial_license_scopes WHERE domain='second.example.test'; DELETE FROM commercial_licenses WHERE domain='second.example.test'");
+console.log("PASS tenant, module and client limits: additive migration, validation, fixed tenant, rotation, races, rollback and audit");
 
 const insert = sqlite.prepare(`INSERT INTO commercial_licenses(domain,id,customer_name,key_hash,expiry_date,status,revision)
     VALUES(?,?,'Fixture',?,'2032-02-29','active',?)`);
