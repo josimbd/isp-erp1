@@ -67,22 +67,22 @@ export default function AutomaticActivityPage() {
     event.preventDefault();
     fetcher.submit({auto_off_enabled:enabled,auto_off_time_dhaka:time,auto_off_grace_days:grace,confirmed},{method:"POST",encType:"application/json"});
   };
-  const field:React.CSSProperties={display:"block",fontSize:13,fontWeight:700,color:"#334155",marginBottom:6};
-  const input:React.CSSProperties={width:"100%",maxWidth:320,border:"1px solid #cbd5e1",borderRadius:8,padding:10,fontSize:14,color:"#0f172a",background:"#fff"};
-  return <main style={{maxWidth:1030,margin:"0 auto",padding:"18px 14px 32px",color:"#173047"}}>
+  const field:React.CSSProperties={display:"block",fontSize:13,fontWeight:700,color:"var(--color-text-main,var(--jos-ink))",marginBottom:6};
+  const input:React.CSSProperties={width:"100%",maxWidth:320,border:"1px solid var(--workspace-soft-border,var(--surface-border,var(--jos-line)))",borderRadius:8,padding:10,fontSize:14,color:"#0f172a",background:"var(--bg-surface,var(--jos-paper))"};
+  return <main className="erp-fluid-workspace" style={{color:"var(--color-text-main,var(--jos-ink))"}}>
     <h1 style={{fontSize:24,margin:"4px 0 6px"}}>{t("Automatic Activity")}</h1>
-    <p style={{fontSize:13,color:"#64748b",marginBottom:18}}>{t("Bangladesh time (Asia/Dhaka) · Admin-controlled billing and expiry activity.")}</p>
-    <section style={{background:"#fff",border:"1px solid #dce6ed",borderRadius:12,padding:18,marginBottom:16}}>
+    <p style={{fontSize:13,color:"var(--jos-muted)",marginBottom:18}}>{t("Bangladesh time (Asia/Dhaka) · Admin-controlled billing and expiry activity.")}</p>
+    <section style={{background:"var(--bg-surface,var(--jos-paper))",border:"1px solid var(--workspace-soft-border,var(--surface-border,var(--jos-line)))",borderRadius:12,padding:18,marginBottom:16}}>
       <h2 style={{fontSize:17,margin:"0 0 8px"}}>{t("Daily Billing & Expiry Preview")}</h2>
-      <p style={{fontSize:13,color:"#64748b"}}>{t("Preview runs at 12:05 AM Bangladesh time. It never disables a client or changes payments.")}</p>
+      <p style={{fontSize:13,color:"var(--jos-muted)"}}>{t("Preview runs at 12:05 AM Bangladesh time. It never disables a client or changes payments.")}</p>
       <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(140px,1fr))",gap:9,marginBottom:12}}>
-        {([["Active PPPoE",preview.active_pppoe],["Expired",preview.expired_candidates],["Expire today",preview.expiring_today],["Expire in 3 days",preview.three_day_warning_candidates],["VIP exempt",preview.exempt_vip]] as const).map(([name,value])=><div key={name} style={{padding:12,borderRadius:9,background:"#f1f5f9"}}><small>{t(name)}</small><strong style={{display:"block",fontSize:23}}>{value}</strong></div>)}
+        {([["Active PPPoE",preview.active_pppoe],["Expired",preview.expired_candidates],["Expire today",preview.expiring_today],["Expire in 3 days",preview.three_day_warning_candidates],["VIP exempt",preview.exempt_vip]] as const).map(([name,value])=><div key={name} style={{padding:12,borderRadius:9,background:"var(--workspace-soft-surface,color-mix(in srgb,var(--bg-surface,var(--jos-paper)) 94%,var(--color-text-main,var(--jos-ink))))"}}><small>{t(name)}</small><strong style={{display:"block",fontSize:23}}>{value}</strong></div>)}
       </div>
       <Link to="/billing/daily-operations" style={{color:"#1466a3",fontWeight:700}}>{t("Open full expiry preview →")}</Link>
     </section>
-    <section style={{background:"#fff",border:"1px solid #dce6ed",borderRadius:12,padding:18}}>
+    <section style={{background:"var(--bg-surface,var(--jos-paper))",border:"1px solid var(--workspace-soft-border,var(--surface-border,var(--jos-line)))",borderRadius:12,padding:18}}>
       <h2 style={{fontSize:17,margin:"0 0 8px"}}>{t("Automatic PPPoE OFF")}</h2>
-      <p style={{fontSize:13,color:"#64748b"}}>{t("Only active, non-VIP PPPoE clients with active billing and an expired date after the grace period are candidates. Existing manual ON/OFF overrides are preserved. Router Agent acknowledgement is required to confirm a successful OFF. Invoice history is unchanged.")}</p>
+      <p style={{fontSize:13,color:"var(--jos-muted)"}}>{t("Only active, non-VIP PPPoE clients with active billing and an expired date after the grace period are candidates. Existing manual ON/OFF overrides are preserved. Router Agent acknowledgement is required to confirm a successful OFF. Invoice history is unchanged.")}</p>
       <fetcher.Form method="post" onSubmit={save} style={{display:"grid",gap:16,maxWidth:520}}>
         <div><label htmlFor="auto-off-enabled" style={field}>{t("Auto OFF")}</label>
           <select id="auto-off-enabled" value={enabled?"on":"off"} onChange={e=>{setEnabled(e.target.value==="on");setConfirmed(false);}} style={input}>
@@ -106,7 +106,7 @@ export default function AutomaticActivityPage() {
         </button>
       </fetcher.Form>
       {fetcher.data&&<p role="status" style={{fontSize:13,color:fetcher.data.success?"#166534":"#b91c1c"}}>{t(fetcher.data.success?fetcher.data.message||"":fetcher.data.error||"")}</p>}
-      <p style={{fontSize:12,color:"#64748b",marginTop:14}}>{t("OFF begins at the selected time, in bounded batches over up to one hour. Switching the schedule OFF stops new requests; requests already delivered to routers are not automatically restored. Existing invoices, billing cycles and the 12:05 AM read-only preview remain unchanged.")}</p>
+      <p style={{fontSize:12,color:"var(--jos-muted)",marginTop:14}}>{t("OFF begins at the selected time, in bounded batches over up to one hour. Switching the schedule OFF stops new requests; requests already delivered to routers are not automatically restored. Existing invoices, billing cycles and the 12:05 AM read-only preview remain unchanged.")}</p>
     </section>
   </main>;
 }

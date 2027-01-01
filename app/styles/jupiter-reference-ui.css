@@ -799,12 +799,12 @@
 .j-shell[data-theme=dark]{color-scheme:dark}
 .j-shell[data-theme=dark] :is(.staff-profile-page,.appearance-dialog){--pf-bg:#17253a;--pf-text:#e3ecfa;--pf-muted:#afc2da;--pf-line:#42536c;--pf-soft:#1d3048;--pf-accent:#7150ab}
 .j-shell[data-theme=dark] :is(.j-main,.j-content,.j-content>main,.j-content>div>main){background:#101a2a!important;color:#e3ecfa}
-.j-shell[data-theme=dark] .j-content :is(section,article,dialog,.card,.panel,table,.new-customer-card,.entry-settings-dialog,.client-extra-editor){--section-tint:#17253a;--section-head:#20324b;--section-accent:#b8c9ff;background-color:#17253a!important;color:#e3ecfa!important;border-color:#3a4d66!important}
-.j-shell[data-theme=dark] .j-content :is(label,legend,h1,h2,h3,h4,dt,dd,th,td,.jos-field-caption){color:#e5ecf8!important}
-.j-shell[data-theme=dark] .j-content :is(thead,th,.new-customer-card header,.entry-section-edit){background-color:#223550!important}
+.j-shell[data-theme=dark] .j-content :is(section,article,dialog,.card,.panel,table,.new-customer-card,.entry-settings-dialog,.client-extra-editor):not(.erp-fluid-workspace :not(dialog,[role=dialog],dialog *,[role=dialog] *)){--section-tint:#17253a;--section-head:#20324b;--section-accent:#b8c9ff;background-color:#17253a!important;color:#e3ecfa!important;border-color:#3a4d66!important}
+.j-shell[data-theme=dark] .j-content :is(label,legend,h1,h2,h3,h4,dt,dd,th,td,.jos-field-caption):not(.erp-fluid-workspace :not(dialog,[role=dialog],dialog *,[role=dialog] *)){color:#e5ecf8!important}
+.j-shell[data-theme=dark] .j-content :is(thead,th,.new-customer-card header,.entry-section-edit):not(.erp-fluid-workspace :not(dialog,[role=dialog],dialog *,[role=dialog] *)){background-color:#223550!important}
 .j-shell[data-theme=dark] :is(.j-account-dropdown,.j-monitor-menu[open]>div,.j-search-results){background:#17253a!important;color:#e3ecfa!important}
 .j-shell[data-theme=dark] .j-account-dropdown :is(a,button,strong,small){color:#e3ecfa!important}
-.j-shell[data-theme=dark] .j-content :is(input:not([type=checkbox],[type=radio],[type=color],[type=submit]),select,textarea){background:#111e31!important;color:#e3ecfa!important;border-color:#51657e!important}
+.j-shell[data-theme=dark] .j-content :is(input:not([type=checkbox],[type=radio],[type=color],[type=submit]),select,textarea):not(.erp-fluid-workspace :not(dialog,[role=dialog],dialog *,[role=dialog] *)){background:#111e31!important;color:#e3ecfa!important;border-color:#51657e!important}
 .j-shell[data-theme=dark] .j-content :is(div,form,fieldset,td,tr,main,aside,section)[style*="background: white"],.j-shell[data-theme=dark] .j-content :is(div,form,fieldset,td,tr,main,aside,section)[style*="background: rgb(255, 255, 255)"]{background:#17253a!important;color:#e3ecfa!important}
 @media(max-width:680px){.profile-layout,.profile-form fieldset{grid-template-columns:1fr}.profile-summary dl{display:grid;grid-template-columns:1fr 1fr;gap:0 8px}.profile-detail nav button{font-size:12px}.j-shell .j-topbar .erp-theme-tools button{width:26px;height:28px;font-size:15px}.profile-pane,.profile-summary{padding:12px}}
 @media print{.j-shell:has(.staff-profile-page) :is(.j-sidebar,.j-topbar,.profile-summary,.profile-detail nav,.profile-tools,.profile-filters){display:none!important}.profile-layout{display:block}.profile-table{overflow:visible}.profile-detail{box-shadow:none}}

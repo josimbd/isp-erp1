@@ -83,8 +83,8 @@ export async function action({ context, request }: ActionFunctionArgs) {
   return Response.json({ success: true, message: "Notice created" }, { status: 201, headers });
 }
 
-const inputStyle: React.CSSProperties = { width: "100%", padding: "9px 10px", border: "1px solid #cbd5e1", borderRadius: 7, background: "#fff", color: "#1e293b" };
-const cardStyle: React.CSSProperties = { background: "#fff", border: "1px solid #dce5ec", borderRadius: 11, padding: 16 };
+const inputStyle: React.CSSProperties = { width: "100%", padding: "9px 10px", border: "1px solid var(--workspace-soft-border,var(--surface-border,var(--jos-line)))", borderRadius: 7, background: "var(--bg-surface,var(--jos-paper))", color: "var(--color-text-main,var(--jos-ink))" };
+const cardStyle: React.CSSProperties = { background: "var(--bg-surface,var(--jos-paper))", border: "1px solid var(--workspace-soft-border,var(--surface-border,var(--jos-line)))", borderRadius: 11, padding: 16 };
 
 export default function PortalNoticesPage() {
   const { t } = useUiLanguage();
@@ -128,10 +128,10 @@ export default function PortalNoticesPage() {
     ? t("Global")
     : scopes.find((scope: any) => Number(scope.id) === Number(notice.scope_id))?.name || t("Area unavailable");
 
-  return <main style={{ maxWidth: 1100, margin: "0 auto", color: "#1e293b" }}>
+  return <main className="erp-fluid-workspace" style={{ color: "var(--color-text-main,var(--jos-ink))" }}>
     <header style={{ display: "flex", justifyContent: "space-between", gap: 12, alignItems: "center", flexWrap: "wrap", marginBottom: 14 }}>
-      <div><h1 style={{ margin: 0, fontSize: 24 }}>{t("Customer Portal Notices")}</h1><p style={{ margin: "4px 0 0", color: "#64748b", fontSize: 13 }}>{t("Broadcast global or area-specific service and maintenance notices.")}</p></div>
-      <span style={{ fontSize: 12, color: "#64748b" }}>{t("Admin only · append-only creation · pause instead of delete")}</span>
+      <div><h1 style={{ margin: 0, fontSize: 24 }}>{t("Customer Portal Notices")}</h1><p style={{ margin: "4px 0 0", color: "var(--jos-muted)", fontSize: 13 }}>{t("Broadcast global or area-specific service and maintenance notices.")}</p></div>
+      <span style={{ fontSize: 12, color: "var(--jos-muted)" }}>{t("Admin only · append-only creation · pause instead of delete")}</span>
     </header>
     <section style={cardStyle}>
       <h2 style={{ fontSize: 16, margin: "0 0 12px" }}>{t("Create Notice")}</h2>
@@ -149,9 +149,9 @@ export default function PortalNoticesPage() {
     <section style={{ ...cardStyle, marginTop: 14 }}>
       <h2 style={{ fontSize: 16, margin: "0 0 12px" }}>{t("Recent notices")}</h2>
       {notices.length ? <div style={{ display: "grid", gap: 8 }}>{notices.map((notice: any) => <article key={notice.id} style={{ border: "1px solid #e6edf3", borderRadius: 9, padding: 12, display: "flex", gap: 12, justifyContent: "space-between", alignItems: "center", flexWrap: "wrap" }}>
-        <div style={{ minWidth: 220, flex: 1 }}><strong>{notice.title}</strong><div style={{ fontSize: 12, color: "#526477", whiteSpace: "pre-wrap", marginTop: 4 }}>{notice.body}</div><small style={{ color: "#748397" }}>{t(String(notice.severity))} · {scopeName(notice)} · {notice.created_at}</small></div>
-        <button type="button" disabled={fetcher.state !== "idle"} onClick={() => fetcher.submit({ intent: "toggle", id: String(notice.id) }, { method: "post", encType: "application/json" })} style={{ padding: "8px 12px", border: "1px solid #cbd5e1", borderRadius: 7, background: notice.is_active ? "#fff7ed" : "#ecfdf5", color: notice.is_active ? "#9a3412" : "#166534", fontWeight: 700 }}>{notice.is_active ? t("Pause") : t("Resume")}</button>
-      </article>)}</div> : <p style={{ color: "#718096", fontSize: 13 }}>{t("No customer portal notices have been created.")}</p>}
+        <div style={{ minWidth: 220, flex: 1 }}><strong>{notice.title}</strong><div style={{ fontSize: 12, color: "var(--color-text-main,var(--jos-ink))", whiteSpace: "pre-wrap", marginTop: 4 }}>{notice.body}</div><small style={{ color: "#748397" }}>{t(String(notice.severity))} · {scopeName(notice)} · {notice.created_at}</small></div>
+        <button type="button" disabled={fetcher.state !== "idle"} onClick={() => fetcher.submit({ intent: "toggle", id: String(notice.id) }, { method: "post", encType: "application/json" })} style={{ padding: "8px 12px", border: "1px solid var(--workspace-soft-border,var(--surface-border,var(--jos-line)))", borderRadius: 7, background: notice.is_active ? "#fff7ed" : "#ecfdf5", color: notice.is_active ? "#9a3412" : "#166534", fontWeight: 700 }}>{notice.is_active ? t("Pause") : t("Resume")}</button>
+      </article>)}</div> : <p style={{ color: "var(--jos-muted)", fontSize: 13 }}>{t("No customer portal notices have been created.")}</p>}
     </section>
   </main>;
 }

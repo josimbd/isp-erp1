@@ -132,7 +132,7 @@ export default function BtrcDisReport() {
   const {t}=useUiLanguage();
   const d=useLoaderData<typeof loader>();
   const download=(format:string)=>{const p=periodQuery(d.period);p.set("format",format);p.set("report","dis");if(d.includingVat)p.set("vat_basis","including");return "/reports/btrc-export?"+p.toString()};
-  return <main style={{maxWidth:1400,minWidth:0,margin:"0 auto",padding:20,display:"grid",gridTemplateColumns:"minmax(0,1fr)",gap:14,color:"var(--color-text-main)"}}>
+  return <main className="erp-fluid-workspace" style={{minWidth:0,display:"grid",gridTemplateColumns:"minmax(0,1fr)",gap:14,color:"var(--color-text-main)"}}>
     <header style={{display:"flex",justifyContent:"space-between",gap:12,alignItems:"center",flexWrap:"wrap"}}>
       <div><small>{t("JupiterBD ERP / BTRC")}</small><h1 style={{margin:"6px 0"}}>{t("BTRC Monthly DIS Report")}</h1><small>{t("Automatic monthly snapshot · Excel-compatible CSV · 11 columns")}</small></div>
       {d.selectedMonths.length>0&&d.canExport&&!d.vatMissing?<div style={{display:"flex",gap:8,flexWrap:"wrap"}}><a href={download("csv")} style={primary}>{t("Download CSV")}</a><a href={download("pdf")} style={primary}>{t("Download PDF")}</a><a href={download("json")} style={primary}>{t("Download JSON")}</a></div>:null}
@@ -158,5 +158,5 @@ export default function BtrcDisReport() {
 const panel:React.CSSProperties={minWidth:0,background:"var(--bg-surface)",border:"1px solid var(--surface-border)",borderRadius:10,padding:13};
 const lab:React.CSSProperties={display:"grid",gap:5,fontSize:11,fontWeight:700};
 const field:React.CSSProperties={height:38,padding:"0 9px",border:"1px solid var(--surface-border)",borderRadius:7,background:"var(--bg-surface)",minWidth:220};
-const primary:React.CSSProperties={display:"inline-flex",alignItems:"center",justifyContent:"center",height:37,padding:"0 13px",border:0,borderRadius:7,background:"var(--color-primary)",color:"var(--color-on-primary,white)",fontWeight:700,textDecoration:"none",cursor:"pointer"};
+const primary:React.CSSProperties={display:"inline-flex",alignItems:"center",justifyContent:"center",height:37,padding:"0 13px",border:0,borderRadius:7,background:"var(--workspace-action-bg,var(--color-primary,var(--jos-action)))",color:"var(--workspace-action-text,var(--color-on-primary,#fff))",fontWeight:700,textDecoration:"none",cursor:"pointer"};
 const link:React.CSSProperties={display:"inline-flex",alignItems:"center",justifyContent:"center",height:32,padding:"0 9px",border:"1px solid var(--surface-border)",borderRadius:7,background:"var(--bg-surface)",color:"var(--color-text-main)",fontWeight:650,textDecoration:"none",cursor:"pointer"};

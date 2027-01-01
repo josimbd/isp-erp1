@@ -1157,4 +1157,4 @@ const brandRun=(async()=>{
   console.log("PASS actual staff shell on Clients, Billing, Billing Status, Edit Package, Analyzer, VPN, Network, MikroTik and Collectors at 360 and 1440 px, navigation, gradient, tenant color tokens and page width.");
  }finally{await browser?.close();if(server.listening)await new Promise(ok=>server.close(ok));fs.rmSync(dir,{recursive:true,force:true})}
 })();
-((overviewDupeOnly||paletteOnly||mobileSyncOnly||stickyHeaderOnly||editorGearOnly||dashboardNoFullSyncOnly)?brandRun:brandRun.then(()=>require("./test-mobile-header.cjs")())).catch(e=>{console.error(e);process.exitCode=1});
+((overviewDupeOnly||paletteOnly||mobileSyncOnly||stickyHeaderOnly||editorGearOnly||dashboardNoFullSyncOnly)?brandRun:brandRun.then(()=>require("./test-mobile-header.cjs")()).then(()=>require("./test-staff-fluid-workspaces-browser.cjs")())).catch(e=>{console.error(e);process.exitCode=1});
