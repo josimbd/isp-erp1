@@ -10,6 +10,7 @@ import {
 } from "../lib/auth.server";
 import {readSessionToken,reserveStaffLoginQuota} from "../lib/auth.server";
 import {configuredPasskeyScope,readPasskeyRequirement,passkeyUserHandle,issueNativeChallenge,enrollNativePasskey,type RegistrationWire} from "../lib/staff-webauthn.server";
+import {beginTotp,confirmTotp,removeTotp,totpEnabled,verifyTotp} from "../lib/totp.server";
 import { permittedStaffDocumentAction } from "../lib/hrm-staff-document-access.server";
 import { normalizeBangladeshMobile } from "../lib/customer-onboarding-otp.server";
 import { STAFF_DOCUMENT_MAX_BYTES } from "../lib/hrm-staff-document-utils";
@@ -188,6 +189,39 @@ export async function action(args: ActionFunctionArgs) {
       // transaction advances the account revocation fence for older sessions.
       return reply({success:true,recoveryCodes:codes,signIn:true});
     }catch{return fail("Passkey setup failed or changed. Do not retry a successful enrollment; use the account recovery procedure if needed.",409);}
+  }
+  if (intent.startsWith("totp_")) {
+    const own=await totpEnabled(env,id);
+    if(intent==="totp_status")return reply({success:true,enabled:own,superAdmin:session.role==="super_admin"});
+    const password=get("current_password");
+    if(!password||password.length>256)return fail("Current password required.",400);
+    const ip=request.headers.get("CF-Connecting-IP")||"unknown";
+    if(await reserveStaffLoginQuota(env,await digestHex("totp|"+id+"|"+ip),await digestHex(ip))===false)return fail("Too many attempts. Try again in 15 minutes.",429);
+    const auth=await db.prepare("SELECT password_hash,password_salt,iterations FROM staff_auth WHERE staff_id=?").bind(id).first<{password_hash:string;password_salt:string;iterations:number}>();
+    if(!auth||!await verifyPassword(password,auth.password_hash,auth.password_salt,auth.iterations))return fail("Current password is incorrect.",403);
+    if(intent==="totp_begin"){
+      const setup=await beginTotp(env,id,session.email||String(id));
+      return setup?reply({success:true,...setup}):fail(own?"2FA is already on.":"2FA needs the server's encryption key. Ask the administrator.",own?409:503);
+    }
+    if(intent==="totp_confirm"){
+      const codes=await confirmTotp(env,id,get("code").trim());
+      return codes?reply({success:true,backupCodes:codes}):fail("That code did not match. Check the app and try again.",400);
+    }
+    if(intent==="totp_remove"){
+      if(!own||!await verifyTotp(env,id,get("code")))return fail("Enter a current app code or an unused backup code.",403);
+      await removeTotp(env,id,id);
+      return reply({success:true});
+    }
+    // A colleague lost the phone and the backup codes: only the Super Admin may switch theirs off.
+    if(intent==="totp_reset_staff"){
+      if(session.role!=="super_admin")return fail("Only the Super Admin can do this.",403);
+      if(own&&!await verifyTotp(env,id,get("code")))return fail("Enter your own current app code.",403);
+      const target=await db.prepare("SELECT s.id FROM staff s LEFT JOIN hrm_staff_account_controls c ON c.staff_id=s.id WHERE lower(COALESCE(c.login_id,s.email))=? LIMIT 1").bind(get("login_id").trim().toLowerCase()).first<{id:number}>();
+      if(!target||target.id===id||!await totpEnabled(env,target.id))return fail("No other staff member with 2FA on has that login ID.",404);
+      await removeTotp(env,id,target.id);
+      return reply({success:true});
+    }
+    return fail("Invalid form.");
   }
   if (intent === "photo") {
     if (!permittedStaffDocumentAction(session, id, "upload"))
