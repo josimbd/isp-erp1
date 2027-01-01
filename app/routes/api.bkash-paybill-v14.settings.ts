@@ -1,7 +1,7 @@
 import type {ActionFunctionArgs,LoaderFunctionArgs} from "react-router";
 import {getStaffSession,isSameOrigin} from "../lib/auth.server";
 import {
- acceptingPaybill,paybillSwitchKey,paybillSourceKey,paybillSourceEntry,paybillSources,bkashV14SettingsStatus,bkashV14VaultReady,boundedPaybillBody,credentialInput,saveBkashV14Profile,type V14Env,
+ acceptingPaybill,paybillSwitchKey,paybillSourceKey,paybillSourceEntry,paybillSources,generatePaybillCredential,paybillEndpoints,bkashV14SettingsStatus,bkashV14VaultReady,boundedPaybillBody,credentialInput,saveBkashV14Profile,type V14Env,
 } from "../lib/bkash-paybill-v14.server";
 import {installationTenant} from "../lib/installation-identity.server";
 import {settingsTabAccess} from "../lib/payment-settings-access.server";
@@ -20,7 +20,7 @@ export async function loader(args:LoaderFunctionArgs){
   const g=await guard(args);if(g instanceof Response)return g;
   const enabled=await acceptingPaybill(g.env,g.tenant);
   const status=bkashV14VaultReady(g.env)?await bkashV14SettingsStatus(g.env,g.tenant):{configured:false,ready:false};
-  return reply({success:true,...status,enabled,ingress:g.env.BKASH_V14_INGRESS==="explicit-v1",sources:await paybillSources(g.env,g.tenant),verifier:!!g.env.BKASH_V14_VERIFIER});
+  return reply({success:true,...status,enabled,ingress:g.env.BKASH_V14_INGRESS==="explicit-v1",sources:await paybillSources(g.env,g.tenant),verifier:!!g.env.BKASH_V14_VERIFIER,endpoints:paybillEndpoints(g.env,new URL(args.request.url).origin)});
  }catch{return fail("bKash PayBill settings unavailable",503);}
 }
 export async function action(args:ActionFunctionArgs){
@@ -53,6 +53,18 @@ export async function action(args:ActionFunctionArgs){
     g.env.DB.prepare("INSERT INTO erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,after_json) VALUES(?,'payments.paybill_v14.sources','payments','gateway',?,?)").bind(g.staff.staffId,g.tenant,JSON.stringify({count:unique.length}))
    ]);
    return reply({success:true,sources:unique});
+  }
+  if(input&&typeof input==="object"&&"generate" in input&&(input as {generate:unknown}).generate===true){
+   // ERP makes the login that we give to bKash. Shown once; replacing one
+   // stops bKash's calls until bKash updates it, so that needs REPLACE.
+   if(!bkashV14VaultReady(g.env))return fail("Dedicated bKash PayBill vault unavailable",503);
+   const keys=Object.keys(input).sort().join(",");
+   if(keys!=="generate"&&keys!=="confirmation,generate")return fail("Invalid settings",400);
+   if((await bkashV14SettingsStatus(g.env,g.tenant)).configured&&(input as {confirmation?:unknown}).confirmation!=="REPLACE")return fail("A PayBill login already exists. Type REPLACE to make a new one; bKash must then be given the new login.",409);
+   const made=generatePaybillCredential();
+   await saveBkashV14Profile(g.env,g.tenant,g.staff.staffId,made);
+   await g.env.DB.prepare("INSERT INTO erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,after_json) VALUES(?,'payments.paybill_v14.login_generated','payments','gateway',?,?)").bind(g.staff.staffId,g.tenant,JSON.stringify({replaced:(input as {confirmation?:unknown}).confirmation==="REPLACE"})).run();
+   return reply({success:true,credential:made,endpoints:paybillEndpoints(g.env,new URL(request.url).origin)});
   }
   if(!bkashV14VaultReady(g.env))return fail("Dedicated bKash PayBill vault unavailable",503);
   const credentials=credentialInput(input);

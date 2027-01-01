@@ -380,6 +380,31 @@ const upayApproval={
   ],
   "acceptance_evidence": "Owner explicitly approved two exact candidates. Targeted synthetic merchant authorization/init/status, profile security, approved-cohort proof and idempotent billing checks; exact build and live verification required before any final freeze."
 };
+const totalDueApproval={
+  "id": "owner-20270102-paybill-total-due",
+  "status": "approved-pending-live-confirmation",
+  "owner_warning": "Only bKash PayBill v1.4 total due: one verified provider payment may settle every open bill of one customer, oldest first, in one D1 batch. Each part is a fully checked ordinary settlement; the first part keeps the provider TrxId, later parts use TrxId-P<n>. Other gateways, checkout, sandbox and the single-bill path stay unchanged.",
+  "owner_approval": "2027-01-02 Asia/Dhaka: ২ নম্বর (এক পেমেন্টে সব বকেয়া মাস, পুরোনো থেকে; payment-settlement.server.ts শুধু এই কাজের জন্য)",
+  "reason": "Split processIncomingPayment into prepare/finish without changing its checks or statements, and add processIncomingPaymentParts (2-12 distinct ordinary bKash bills of one customer, one atomic batch, renewal queued once after the last bill).",
+  "previous_baseline": "Previous owner-approved candidate 672bdd5d7c719957211635c79840b50365b7d5163958322416976be2542055ea (upay) and historical baseline retained.",
+  "affected_boundaries": [
+    "phase1-additional-paybill-total-due"
+  ],
+  "affected_files": [
+    "app/lib/payment-settlement.server.ts",
+    "docs/mikrotik-pppoe-installer-freeze.json",
+    "scripts/test-phase1-api-baseline.mjs"
+  ],
+  "approved_changes": [
+    {
+      "path": "app/lib/payment-settlement.server.ts",
+      "baseline_sha256": "e56cce4fbd5cc6e78315650dac16be3af4955f1077f3dcbf72b9eecd8b5002cc",
+      "previous_candidate_sha256": "672bdd5d7c719957211635c79840b50365b7d5163958322416976be2542055ea",
+      "candidate_sha256": "4aa25bb301ef939aff7e1ae15914bbeec4b023f165cdcd8bc158a7766e7bb9ef"
+    }
+  ],
+  "acceptance_evidence": "Local: test-bkash-paybill-v14-settlement.cjs (real SQLite: total due, part/over payment 439, all-or-nothing rollback, concurrent replay, one TrxId, other customer untouched, single-bill path, guarded PPPoE queue), the PayBill v1.4 unit suite, bKash V2, Nagad, upay and settlement suites pass. Exact build and live verification required."
+};
 const uniformApproval={
   "id": "owner-20261221-uniform-provider-panels",
   "status": "approved-pending-live-confirmation",
@@ -464,7 +489,7 @@ function verifyVaultApproval(value){
 }
 function verifyV2Approval(value){
   const paths=v2Approval.approved_changes.map(c=>c.path);
-  const records=value.owner_unfreeze_records.filter(r=>r&&r.id!==previewApproval.id&&r.id!==erpTestApproval.id&&r.id!==v2RuntimeApproval.id&&r.id!==paymentUiApproval.id&&r.id!==nagadApproval.id&&r.id!==nagadEgressApproval.id&&r.id!==nagadAuditApproval.id&&r.id!==upayApproval.id&&r.id!==uniformApproval.id&&r.id!==paymentFormApproval.id&&(
+  const records=value.owner_unfreeze_records.filter(r=>r&&r.id!==previewApproval.id&&r.id!==erpTestApproval.id&&r.id!==v2RuntimeApproval.id&&r.id!==paymentUiApproval.id&&r.id!==nagadApproval.id&&r.id!==nagadEgressApproval.id&&r.id!==nagadAuditApproval.id&&r.id!==upayApproval.id&&r.id!==totalDueApproval.id&&r.id!==uniformApproval.id&&r.id!==paymentFormApproval.id&&(
     r.id===v2Approval.id||r.affected_boundaries?.some(b=>v2Approval.affected_boundaries.includes(b))||
     r.approved_changes?.some(c=>paths.includes(c?.path))||paths.includes(r.approved_change?.path)
   ));
@@ -492,6 +517,9 @@ function verifyV2Approval(value){
   assert.equal(paymentFormRecords.length,1,"Exactly one scoped approved payment form candidate");
   assert.deepEqual(paymentFormRecords[0],paymentFormApproval,"Payment form exception exceeds exact owner-approved scope");
   assert.equal(paymentFormApproval.approved_changes[0].previous_candidate_sha256,uniformApproval.approved_changes[0].candidate_sha256);
+  const totalDueRecords=value.owner_unfreeze_records.filter(r=>r&&(r.id===totalDueApproval.id||r.affected_boundaries?.includes(totalDueApproval.affected_boundaries[0])));
+  assert.equal(totalDueRecords.length,1,"Exactly one PayBill total due approval");assert.deepEqual(totalDueRecords[0],totalDueApproval,"PayBill total due exception exceeds exact owner-approved scope");
+  assert.equal(totalDueApproval.approved_changes[0].previous_candidate_sha256,upayApproval.approved_changes[1].candidate_sha256);
   const upayRecords=value.owner_unfreeze_records.filter(r=>r&&(r.id===upayApproval.id||r.affected_boundaries?.includes(upayApproval.affected_boundaries[0])));
   assert.equal(upayRecords.length,1,"Exactly one upay scoped approval");assert.deepEqual(upayRecords[0],upayApproval);
   assert.equal(upayApproval.approved_changes[0].previous_candidate_sha256,nagadAuditApproval.approved_changes[0].candidate_sha256);
@@ -588,7 +616,9 @@ function verify(value,read){
     if(vault)assert.equal(entry.sha256,vault.baseline_sha256,"Historical merchant vault baseline changed");
     const paymentForm=paymentFormApproval.approved_changes.find(change=>change.path===entry.path);
     if(paymentForm)assert.equal(entry.sha256,paymentForm.baseline_sha256,"Historical Payments form baseline changed");
-    const expected=paymentForm?.candidate_sha256??vault?.candidate_sha256??uniform?.candidate_sha256??upay?.candidate_sha256??audit?.candidate_sha256??egress?.candidate_sha256??nagad?.candidate_sha256??paymentUi?.candidate_sha256??(publisher?currentPredecessorApproval.approved_changes[0].candidate_sha256:timer?.candidate_sha256??v2Runtime?.candidate_sha256??erpTest?.candidate_sha256??preview?.candidate_sha256??v2?.candidate_sha256??entry.sha256);
+    const totalDue=totalDueApproval.approved_changes.find(change=>change.path===entry.path);
+    if(totalDue)assert.equal(entry.sha256,totalDue.baseline_sha256);
+    const expected=totalDue?.candidate_sha256??paymentForm?.candidate_sha256??vault?.candidate_sha256??uniform?.candidate_sha256??upay?.candidate_sha256??audit?.candidate_sha256??egress?.candidate_sha256??nagad?.candidate_sha256??paymentUi?.candidate_sha256??(publisher?currentPredecessorApproval.approved_changes[0].candidate_sha256:timer?.candidate_sha256??v2Runtime?.candidate_sha256??erpTest?.candidate_sha256??preview?.candidate_sha256??v2?.candidate_sha256??entry.sha256);
     assert.equal(hash(read(entry.path).replace(/\r\n/g,"\n")),expected,`Owner-locked Phase 1 baseline changed: ${entry.path}`);
   }
 }
@@ -708,5 +738,10 @@ reject(value=>{paymentFormRecord(value).affected_files.push("app/lib/payment-mer
 reject(value=>{paymentFormRecord(value).status="accepted-live";});
 reject(()=>{},path=>path===paymentFormPath?read(path)+"\n// unapproved drift\n":read(path));
 verify(manifest,path=>read(path).replace(/\r\n/g,"\n").replace(/\n/g,"\r\n"));
+const totalDueRecord=value=>value.owner_unfreeze_records.find(record=>record.id===totalDueApproval.id);
+reject(value=>{value.owner_unfreeze_records=value.owner_unfreeze_records.filter(record=>record.id!==totalDueApproval.id);});
+reject(value=>{value.owner_unfreeze_records.push(structuredClone(totalDueRecord(value)));});
+reject(value=>{totalDueRecord(value).approved_changes[0].candidate_sha256=hash(read("app/lib/payment-settlement.server.ts")+"\n// total due drift\n");});
+reject(value=>{totalDueRecord(value).affected_files.push("app/lib/payment-provider-verification.server.ts");});
 console.log(`PASS Phase 1 owner-confirmed 2044cc4 baseline: 67 canonical boundaries retained; 14 additional files verified against historical or explicitly approved exact candidate hashes, including merchant vault; ${rejected} rejection fixtures and CRLF checkout passed. New post-live lifetime acceptance remains pending.`);
 
