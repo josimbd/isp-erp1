@@ -151,6 +151,8 @@ vm.runInNewContext(output, {
     if (specifier === 'react' || specifier === 'react/jsx-runtime') return require(specifier);
     // This route's stylesheet is a side-effect-only import; SSR checks markup here.
     if (specifier === '../styles/settings-workspace.css') return {};
+    // The code-channel form loads its state in the browser and renders nothing on the server.
+    if (specifier === '../components/OtpChannels') return { OtpChannels: () => null };
     if (specifier === 'react-router') return { useParams: () => routeParams, useLoaderData: () => routeData, Form: unexpected, redirect: unexpected, useRevalidator: unexpected };
     if (specifier === '../lib/sms' || specifier === '~/lib/sms' || specifier === '../lib/sms-vault.server') return smsFixture;
     if (specifier === '../lib/use-ui-language') return {
