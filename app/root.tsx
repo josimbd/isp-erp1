@@ -277,6 +277,8 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
   }
   if(!hasPermission(session,"customers.view")||!hasPermission(session,"customers.create"))hiddenEnterpriseRoutes.add("/customers/new");
   if(!isAdmin||!await installationAdmin())hiddenEnterpriseRoutes.add("/staff-permissions");
+  if(!isAdmin||!await installationAdmin()||!hasPermission(session,"payments.settlement.settings")||
+    (session.role!=="super_admin"&&!hasPermission(session,"payment.configure")))hiddenEnterpriseRoutes.add("/settings/expired-access");
   const delegatedStudio=!platformOwner&&await settingsAreaAccess(env,session,"ui_studio",centralMenu);
   const [paymentTabs,paymentPolicy,masterInlineControls,licenseManager]=await Promise.all([
     settingsTabAccess(env,session).catch(()=>({payments:false,mfs:false,roles:false,settlements:false})),

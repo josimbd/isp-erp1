@@ -36,7 +36,7 @@ export async function loader({ request, context }: LoaderFunctionArgs) {
     return [];
   };
   const expired=await dueForPortal(env,session.customerId).catch(()=>false);
-  const portal=expired?await projectPortal(env,session.customerId,true):null;
+  const portal=expired?await projectPortal(env,session.customerId,true,true):null;
   return Response.json({
     success: true,billDue:portal,
     customer: {

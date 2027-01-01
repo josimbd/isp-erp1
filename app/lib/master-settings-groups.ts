@@ -40,7 +40,7 @@ export function settingsAreaForPath(pathname:string):PlatformSettingsArea|undefi
 }
 export const masterGroupTargets:Readonly<Record<MasterGroupId,readonly string[]>>={
  company:["/settings","/modules/settings","/settings/software-subscription","/portal-notices","/modules/vas"],
- billing:["/settings/payments","/settings/payments/bkash-paybill-v14","/settings/payments#nagad","/settings/payments?tab=mfs","/billing/payment-settlements","/settings/invoice-brand","/settings/billing-grace","/settings/automatic-activity","/finance/journal"],
+ billing:["/settings/payments","/settings/payments/bkash-paybill-v14","/settings/payments#nagad","/settings/payments?tab=mfs","/billing/payment-settlements","/settings/invoice-brand","/settings/billing-grace","/settings/expired-access","/settings/automatic-activity","/finance/journal"],
  server:["/settings/cache-server","/settings/cache-licenses","/settings/cache-enrollment","/settings/network-connectors","/network/collector/ubuntu","/storage-governance","/backup-settings","/settings/disaster-recovery"],
  network:["/settings/optical-distribution","/settings/upstream-failover","/network/collector","/configuration/zone","/configuration/sub-zone","/configuration/box","/configuration/district","/configuration/upazila","/configuration/package","/configuration/protocol-type","/configuration/connection-type","/configuration/client-type","/configuration/billing-status","/network/ip-management"],
  notifications:["/settings/list-layout/clients","/settings/list-layout/billing","/settings#report-export-controls"],

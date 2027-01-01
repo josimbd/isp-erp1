@@ -8,7 +8,7 @@ import {permitsGateway,readPaymentPolicy} from "./payment-tenant-policy.server";
 const routes:Record<string,RegExp>={
  dashboard:/^(?:$|dashboard(?:-|$))/,
  clients:/^(?:customers?|customer-retention|website-connection|map-customers|change-package|orders|package-history|zones)(?:[-/]|$)/,
- billing:/^(?:billing|monthly-billing|cron\/daily-billing|invoices?|settings\/(?:invoice-brand|billing-grace)|customers\/[^/]+\/billing-date)(?:[-/]|$)/,
+ billing:/^(?:billing|monthly-billing|cron\/daily-billing|invoices?|settings\/(?:invoice-brand|billing-grace|expired-access)|customers\/[^/]+\/billing-date)(?:[-/]|$)/,
  payments:/^(?:(?:settings\/|billing\/|client\/|webhooks\/)?(?:pay|payments?|bkash|nagad|upay|unmatched-payments|merchant-payment|mfs|proxy-installer))(?:[-/]|$)/,
  mikrotik:/^(?:network$|(?:integrations\/|network\/|modules\/)?mikrotik|modules\/network|network\/(?:router-topology|olt-router-discovery|cache-server))(?:[-/]|$)/,
  pppoe_monitoring:/^(?:network\/online-clients|pppoe|client-remote-ip)(?:[-/]|$)/,
@@ -20,7 +20,7 @@ const routes:Record<string,RegExp>={
  accounting:/^(?:finance|demo-finance)(?:[-/]|$)/,
  branches:/^(?:pop|branches)(?:[-/]|$)/,
  reseller:/^(?:reseller|finance\/reseller-wallets|pop\/(?:wallets|renewals|sms))(?:[-/]|$)/,
- customer_portal:/^(?:client|client-portal|portal|modules\/client-portal|internet-expired|pay\/expired)(?:[-/]|$)/,
+ customer_portal:/^(?:client|client-portal|portal|modules\/client-portal|settings\/expired-access|internet-expired|pay\/expired)(?:[-/]|$)/,
  notifications:/^(?:(?:settings\/|modules\/)?sms|portal-notices|billing-notifications)(?:[-/]|$)/,
  mobile:/^(?:mobile|settings\/mobile-presentation)(?:[-/]|$)/,
  ai_support:/^(?:(?:client\/)?jos-ai|(?:client|mobile)\/support-assistant|(?:settings\/)?ai-command(?:-center)?)(?:[-/]|$)/,
