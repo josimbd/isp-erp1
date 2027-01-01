@@ -44,13 +44,14 @@ type ServiceRow={service_id:string;name_en:string;name_bn:string;feature_keys_js
 type SlabRow={service_id:string;client_limit:number;price_minor:number};
 type FreeRow={free_count:number;free_unit:FreeUnit;revision:number};
 export async function catalog(call:Call){
- const [services,slabs,discounts,free,modules,nodes]=await Promise.all([
+ const [services,slabs,discounts,free,modules,nodes,portal]=await Promise.all([
   call.db.prepare("SELECT s.service_id,s.name_en,s.name_bn,s.feature_keys_json,s.enabled,s.revision,t.branch_limit FROM saas_services s JOIN saas_package_terms t ON t.tenant_id=s.tenant_id AND t.service_id=s.service_id WHERE s.tenant_id=? ORDER BY t.sort_order,s.service_id LIMIT 24").bind(call.issuer).all<ServiceRow>(),
   call.db.prepare("SELECT service_id,client_limit,price_minor FROM saas_service_plans WHERE tenant_id=? AND enabled=1 AND billing_cycle='monthly' AND plan_id LIKE 'slab-%' AND client_limit IS NOT NULL ORDER BY service_id,client_limit LIMIT 576").bind(call.issuer).all<SlabRow>(),
   call.db.prepare("SELECT months,discount_bp,enabled FROM saas_term_discounts WHERE tenant_id=? ORDER BY months LIMIT 120").bind(call.issuer).all<{months:number;discount_bp:number;enabled:number}>(),
   call.db.prepare("SELECT free_count,free_unit,revision FROM saas_catalog_settings WHERE tenant_id=?").bind(call.issuer).first<FreeRow>(),
   call.db.prepare("SELECT module_key FROM saas_module_catalog ORDER BY rowid").all<{module_key:string}>(),
-  call.db.prepare("SELECT x.node_id,x.name,x.origin,x.enabled,x.is_default,x.revision,count(n.tenant_id) isps FROM saas_nodes x LEFT JOIN saas_tenant_nodes n ON n.node_id=x.node_id GROUP BY x.node_id ORDER BY x.name LIMIT 100").all<{node_id:string;name:string;origin:string;enabled:number;is_default:number;revision:number;isps:number}>()
+  call.db.prepare("SELECT x.node_id,x.name,x.origin,x.enabled,x.is_default,x.revision,count(n.tenant_id) isps FROM saas_nodes x LEFT JOIN saas_tenant_nodes n ON n.node_id=x.node_id GROUP BY x.node_id ORDER BY x.name LIMIT 100").all<{node_id:string;name:string;origin:string;enabled:number;is_default:number;revision:number;isps:number}>(),
+  call.db.prepare("SELECT enabled FROM saas_portal_access WHERE tenant_id=?").bind(call.issuer).first<{enabled:number}>()
  ]);
  return {
   packages:services.results.map(s=>({serviceId:s.service_id,nameEn:s.name_en,nameBn:s.name_bn,modules:JSON.parse(s.feature_keys_json) as string[],enabled:s.enabled===1,revision:s.revision,branchLimit:s.branch_limit,
@@ -58,12 +59,13 @@ export async function catalog(call:Call){
   discounts:discounts.results.map(d=>({months:d.months,discountBp:d.discount_bp,enabled:d.enabled===1})),
   free:free?{count:free.free_count,unit:free.free_unit,revision:free.revision}:{count:0,unit:"day" as FreeUnit,revision:0},
   modules:modules.results.map(m=>m.module_key),
+  portalOn:portal?.enabled!==0,
   nodes:nodes.results.map(n=>({nodeId:n.node_id,name:n.name,origin:n.origin,enabled:n.enabled===1,isDefault:n.is_default===1,revision:n.revision,isps:n.isps}))
  };
 }
 
-type IspRow={node_id?:string|null;owner_name?:string|null;mobile?:string|null;email?:string|null;tenant_id:string;display_name:string;state:string;hostname:string|null;term:string|null;expires_at_ms:number|null;service_id:string|null;custom_price_minor:number|null;active_clients:number|null;modules_json:string|null;revision:number|null};
-const ispSelect="SELECT t.tenant_id,t.display_name,t.state,(SELECT hostname FROM saas_domains d WHERE d.tenant_id=t.tenant_id ORDER BY hostname LIMIT 1) AS hostname,l.term,l.expires_at_ms,p.service_id,p.custom_price_minor,p.active_clients,p.modules_json,p.revision,k.owner_name,k.mobile,k.email,(SELECT node_id FROM saas_tenant_nodes n WHERE n.tenant_id=t.tenant_id) AS node_id FROM saas_tenants t LEFT JOIN saas_isp_contacts k ON k.tenant_id=t.tenant_id LEFT JOIN saas_licenses l ON l.tenant_id=t.tenant_id LEFT JOIN saas_isp_plans p ON p.tenant_id=t.tenant_id";
+type IspRow={portal_enabled?:number|null;node_id?:string|null;owner_name?:string|null;mobile?:string|null;email?:string|null;tenant_id:string;display_name:string;state:string;hostname:string|null;term:string|null;expires_at_ms:number|null;service_id:string|null;custom_price_minor:number|null;active_clients:number|null;modules_json:string|null;revision:number|null};
+const ispSelect="SELECT t.tenant_id,t.display_name,t.state,(SELECT hostname FROM saas_domains d WHERE d.tenant_id=t.tenant_id ORDER BY hostname LIMIT 1) AS hostname,l.term,l.expires_at_ms,p.service_id,p.custom_price_minor,p.active_clients,p.modules_json,p.revision,k.owner_name,k.mobile,k.email,(SELECT enabled FROM saas_portal_access WHERE tenant_id=t.tenant_id) AS portal_enabled,(SELECT node_id FROM saas_tenant_nodes n WHERE n.tenant_id=t.tenant_id) AS node_id FROM saas_tenants t LEFT JOIN saas_isp_contacts k ON k.tenant_id=t.tenant_id LEFT JOIN saas_licenses l ON l.tenant_id=t.tenant_id LEFT JOIN saas_isp_plans p ON p.tenant_id=t.tenant_id";
 const statusSql:Record<IspStatus,string>={
  pending:"t.state='pending'",suspended:"t.state='suspended'",
  expired:"t.state='active' AND COALESCE(l.term,'')<>'lifetime' AND COALESCE(l.expires_at_ms,0)<=?",
@@ -72,7 +74,7 @@ const statusSql:Record<IspStatus,string>={
 };
 function ispView(row:IspRow,now:number,slabs:(id:string)=>{limit:number;priceMinor:number}[]){
  const slab=row.service_id&&row.active_clients!==null?slabFor(slabs(row.service_id),row.active_clients):null;
- return {tenantId:row.tenant_id,name:row.display_name,domain:row.hostname,status:ispStatus(row.state,row.term,row.expires_at_ms,now),on:row.state==="active",
+ return {tenantId:row.tenant_id,name:row.display_name,domain:row.hostname,status:ispStatus(row.state,row.term,row.expires_at_ms,now),on:row.state==="active",portalOn:row.portal_enabled!==0,
   term:row.term,expiresAt:row.expires_at_ms,nodeId:row.node_id??null,databasePlaced:!!row.term||row.state!=="pending",serviceId:row.service_id,customPriceMinor:row.custom_price_minor,activeClients:row.active_clients,
   monthlyMinor:row.custom_price_minor??slab?.priceMinor??null,contact:row.mobile?{name:row.owner_name!,mobile:row.mobile,email:row.email??null}:null,modules:row.modules_json?JSON.parse(row.modules_json) as string[]:null,revision:row.revision??0};
 }
@@ -300,10 +302,17 @@ export async function payLicense(call:Call,tenant:string,order:string,months:num
   ]);
 }
 
+/** The billing portal at crm.<base domain>: for everyone, or for one ISP. */
+async function setPortal(call:Call,data:Data){
+ const tenant=data.tenantId===null?call.issuer:slug(data.tenantId),on=data.on===true?1:0;
+ if(tenant!==call.issuer&&!await call.db.prepare("SELECT 1 FROM saas_tenants WHERE tenant_id=?").bind(tenant).first())return refuse(404,"no_isp");
+ await commit(call,tenant,"portal.set",call.db.prepare("INSERT INTO saas_portal_access(tenant_id,enabled) VALUES(?,?) ON CONFLICT(tenant_id) DO UPDATE SET enabled=excluded.enabled WHERE enabled<>excluded.enabled").bind(tenant,on),null,{on:on===1});
+}
+
 const reads:Record<string,(call:Call,data:Data)=>Promise<object>>={state:catalog,isps,audit};
 const writes:Record<string,(call:Call,data:Data)=>Promise<unknown>>={
  "package.save":savePackage,"prices.save":savePrices,"terms.save":saveTerms,"isp.create":createIsp,"isp.plan":setPlan,
- "isp.modules":setModules,"node.save":saveNode,"node.key":showNodeKey,"isp.node":setNode,"isp.license":setLicense,"isp.free":extendFree,"isp.renew":renew
+ "isp.modules":setModules,"node.save":saveNode,"node.key":showNodeKey,"isp.node":setNode,"isp.license":setLicense,"isp.free":extendFree,"isp.renew":renew,"portal.set":setPortal
 };
 export const readOps=Object.keys(reads),writeOps=Object.keys(writes);
 const skewMs=60_000,maxBody=16_384;

@@ -9,7 +9,7 @@ import {catalog,payLicense,type Call} from "./registry.server";
 import {slabFor,termTotal} from "./price";
 import type {SoftwareAccount} from "./account";
 
-export type PayEnv={DB:D1Database;SAAS_COMMERCE_DB?:D1Database;SAAS_CATALOG_TENANT_ID?:string;ERP_INSTALL_ORIGIN?:string};
+export type PayEnv={DB:D1Database;SAAS_COMMERCE_DB?:D1Database;SAAS_CATALOG_TENANT_ID?:string;ERP_INSTALL_ORIGIN?:string;JOSLINK_BASE_DOMAIN?:string};
 export const payPath="/license-pay";
 export const callbackPath="/api/joslink-pay/callback/";
 const headers={"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer","X-Frame-Options":"DENY",
@@ -65,26 +65,28 @@ const move=(to:string)=>new Response(null,{status:303,headers:{...headers,Locati
 const hex=()=>Array.from(crypto.getRandomValues(new Uint8Array(32)),x=>x.toString(16).padStart(2,"0")).join("");
 const mark=(db:D1Database,order:string,status:string,from:string,now:number)=>db.prepare("UPDATE saas_software_payments SET status=?,updated_at_ms=? WHERE order_id=? AND status=?").bind(status,now,order,from).run();
 
-async function checkout(env:PayEnv,{gateway,client}:Ready,register:Call,owed:Bill,months:number){
+async function checkout(env:PayEnv,{gateway,client}:Ready,register:Call,owed:Bill,months:number,from:"erp"|"portal"="erp"){
  const term=owed.terms.find(x=>x.months===months);
  if(!term)return null;
  // A second press within a few minutes goes back to the same payment page.
- const open=await register.db.prepare("SELECT checkout_url FROM saas_software_payments WHERE tenant_id=? AND gateway=? AND months=? AND amount_minor=? AND status='initiated' AND created_at_ms>? ORDER BY created_at_ms DESC LIMIT 1")
-  .bind(owed.tenant,gateway.key,months,term.amount,register.now-600_000).first<{checkout_url:string}>();
+ const open=await register.db.prepare("SELECT checkout_url FROM saas_software_payments WHERE tenant_id=? AND gateway=? AND months=? AND amount_minor=? AND return_to=? AND status='initiated' AND created_at_ms>? ORDER BY created_at_ms DESC LIMIT 1")
+  .bind(owed.tenant,gateway.key,months,term.amount,from,register.now-600_000).first<{checkout_url:string}>();
  if(open)return open.checkout_url;
  const recent=await register.db.prepare("SELECT count(*) n FROM saas_software_payments WHERE tenant_id=? AND created_at_ms>?").bind(owed.tenant,register.now-3_600_000).first<{n:number}>();
  if(recent!.n>=8)return null;
  const id="JS"+crypto.randomUUID().replace(/-/g,""),key=hex(),callbackURL=env.ERP_INSTALL_ORIGIN+callbackPath+key;
- await register.db.prepare("INSERT INTO saas_software_payments(order_id,tenant_id,gateway,months,amount_minor,callback_key,status,created_at_ms,updated_at_ms) VALUES(?,?,?,?,?,?,'creating',?,?)").bind(id,owed.tenant,gateway.key,months,term.amount,key,register.now,register.now).run();
+ await register.db.prepare("INSERT INTO saas_software_payments(order_id,tenant_id,gateway,months,amount_minor,return_to,callback_key,status,created_at_ms,updated_at_ms) VALUES(?,?,?,?,?,?,?,'creating',?,?)").bind(id,owed.tenant,gateway.key,months,term.amount,from,key,register.now,register.now).run();
  try{
   const opened=await gateway.start(client,{id,amountMinor:term.amount},callbackURL);
   await register.db.prepare("UPDATE saas_software_payments SET payment_id=?,signature_hash=?,checkout_url=?,status='initiated',updated_at_ms=? WHERE order_id=? AND status='creating'").bind(opened.paymentId,opened.signatureHash,opened.checkoutUrl,register.now,id).run();
   return opened.checkoutUrl;
  }catch{await mark(register.db,id,"failed","creating",register.now);console.warn("Software payment could not start",{tenant:owed.tenant,gateway:gateway.key});return null;}
 }
+/** System Hub may close the billing portal for everyone or for one ISP. */
+export const portalOn=async(register:Call,tenant:string)=>!await register.db.prepare("SELECT 1 FROM saas_portal_access WHERE tenant_id IN (?,?) AND enabled=0").bind(register.issuer,tenant).first();
 /** What a running ISP sees of its own software account, and how it pays early.
  * The ERP route decides who may see it; this only ever reads this one ISP. */
-export function softwareAccount(env:PayEnv,tenant:string,gateways=listed){
+export function softwareAccount(env:PayEnv,tenant:string,gateways=listed,from:"erp"|"portal"="erp"){
  return {
   async summary(now=Date.now()):Promise<SoftwareAccount|null>{
    const register=call(env,now);
@@ -96,7 +98,8 @@ export function softwareAccount(env:PayEnv,tenant:string,gateways=listed){
    const {results}=await register.db.prepare("SELECT order_id,months,amount_minor,gateway,trx_id,status,updated_at_ms FROM saas_software_payments WHERE tenant_id=? AND status IN ('paid','settled') ORDER BY updated_at_ms DESC LIMIT 60")
     .bind(tenant).all<{order_id:string;months:number;amount_minor:number;gateway:string;trx_id:string|null;status:string;updated_at_ms:number}>();
    const expired=row.expires_at_ms!==null&&row.expires_at_ms<=now;
-   return {name:row.display_name,packageName:row.package,term:row.term,expiresAt:row.expires_at_ms,monthly:owed?.monthly??null,due:expired?owed?.monthly??0:0,
+   const portal=env.JOSLINK_BASE_DOMAIN&&await portalOn(register,tenant)?"https://crm."+env.JOSLINK_BASE_DOMAIN+"/?isp="+tenant:null;
+   return {portal,name:row.display_name,packageName:row.package,term:row.term,expiresAt:row.expires_at_ms,monthly:owed?.monthly??null,due:expired?owed?.monthly??0:0,
     terms:owed?.terms??[],gateways:offered.map(({gateway})=>({key:gateway.key,name:gateway.name})),
     invoices:results.map(x=>({number:x.order_id.slice(0,12),months:x.months,amountMinor:x.amount_minor,gateway:gateways.find(g=>g.key===x.gateway)?.name??x.gateway,trxId:x.trx_id,paidAt:x.updated_at_ms}))};
   },
@@ -105,7 +108,7 @@ export function softwareAccount(env:PayEnv,tenant:string,gateways=listed){
    const register=call(env,now);
    if(!register)return null;
    const owed=await bill(register,tenant),chosen=(await ready(env,gateways)).find(x=>x.gateway.key===key);
-   return owed&&chosen?checkout(env,chosen,register,owed,months):null;
+   return owed&&chosen?checkout(env,chosen,register,owed,months,from):null;
   }
  };
 }
@@ -153,7 +156,8 @@ export async function paymentCallback(env:PayEnv,request:Request,now=Date.now(),
   catch{try{done=await confirm(using,register,order,false);}catch{console.warn("Software payment left for the scheduled check",{tenant:order.tenant_id});}}
  }
  const home=await register.db.prepare("SELECT hostname FROM saas_domains WHERE tenant_id=? ORDER BY hostname LIMIT 1").bind(order.tenant_id).first<{hostname:string}>();
- return home?move("https://"+home.hostname+"/settings/software-subscription"+(done?"":"?pay=failed")):notFound;
+ const back=order.return_to==="portal"&&env.JOSLINK_BASE_DOMAIN?"https://crm."+env.JOSLINK_BASE_DOMAIN+"/":home&&"https://"+home.hostname+"/settings/software-subscription";
+ return back?move(back+(done?"":"?pay=failed")):notFound;
 }
 /** Payments a gateway took that the browser never brought back. */
 export async function recoverPayments(env:PayEnv,now=Date.now(),gateways=listed){

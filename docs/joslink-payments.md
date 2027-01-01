@@ -25,3 +25,11 @@ A running ISP finds its bill under Settings, Software Subscription: total due, m
 charge, validity, paid invoices and early payment. Only staff with the subscription
 permission see it. Invoices are the payments made here. ISPs whose database is on
 another account's node do not have the page yet.
+
+## The billing portal
+`crm.<base domain>` shows an ISP the same bill. The ISP signs in with its ERP user and
+password (Super Admin, or staff with the subscription permission); the ERP's own login
+does the check, so second factor and attempt limits apply. It works while the ISP is
+switched off. Every hosted ISP on the main account has it without any setup. System Hub,
+ISP Packages, can close it for everyone or for one ISP. It needs no new route where
+`*.<base domain>` already reaches the Worker.

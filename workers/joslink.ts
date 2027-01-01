@@ -6,6 +6,7 @@ import {hostedEnv,type HostingEnv} from "../app/lib/isp-db/tenant";
 import {prepareIsp} from "../app/lib/isp-db/prepare";
 import {fromEdge,type EdgeEnv} from "../app/lib/edge-forward.server";
 import {lockedIsp,paymentCallback,softwareAccount,recoverPayments,type PayEnv} from "../app/lib/isp-packages/pay.server";
+import {billingPortal} from "../app/lib/isp-packages/portal.server";
 import {nodeCronPath} from "../app/lib/isp-nodes/link.server";
 import {nodeTenant,sendToNode,type MainEnv} from "../app/lib/isp-nodes/main.server";
 export {IspDatabase} from "./isp-database";
@@ -20,7 +21,8 @@ export default {
  async fetch(request:Request,env:Env,ctx:ExecutionContext){
   const inbound=fromEdge(env as Env & EdgeEnv,request);
   if(inbound instanceof Response)return inbound;
-  const asked=await nodeTenant(env as unknown as MainEnv,inbound)??await paymentCallback(env as unknown as PayEnv,inbound);
+  const asked=await nodeTenant(env as unknown as MainEnv,inbound)??await paymentCallback(env as unknown as PayEnv,inbound)
+   ??await billingPortal(env as unknown as PayEnv & HostingEnv,inbound);
   if(asked)return asked;
   const chosen=await open(env as Platform,inbound);
   return chosen instanceof Response?chosen:app.fetch!(inbound as Parameters<NonNullable<typeof app.fetch>>[0],chosen,ctx);

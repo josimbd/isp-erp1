@@ -25,6 +25,7 @@ export function SoftwareAccountPanel({account,checkout,failed,returnedUnpaid}:{a
    {account.gateways.map(g=><button key={g.key} type="submit" name="gateway" value={g.key} disabled={busy||!!checkout}>{say("Pay with "+g.name,g.name+" দিয়ে পরিশোধ করুন")}</button>)}
    {failed&&<small role="alert">{say("The payment could not start. Please try again shortly.","পেমেন্ট শুরু করা যায়নি। একটু পরে আবার চেষ্টা করুন।")}</small>}
   </Form>:<p>{say("Online payment is not available just now.","এখন অনলাইনে পরিশোধ করা যাচ্ছে না।")}</p>)}
+  {account.portal&&<p><a href={account.portal} target="_blank" rel="noopener noreferrer">{say("Open the billing portal","বিল পোর্টাল খুলুন")}</a></p>}
   <h2>{say("Paid invoices","পরিশোধিত ইনভয়েস")}</h2>
   {account.invoices.length?<div style={{overflowX:"auto"}}><table>
    <thead><tr><th>{say("Invoice","ইনভয়েস")}</th><th>{say("Date","তারিখ")}</th><th>{say("Months","মাস")}</th><th>{say("Amount","টাকা")}</th><th>{say("Paid by","মাধ্যম")}</th><th>TrxID</th></tr></thead>

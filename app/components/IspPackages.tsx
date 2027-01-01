@@ -35,6 +35,7 @@ const errors:Record<string,[string,string]>={
 const statuses:Record<IspStatus,[string,string]>={pending:["Pending","অপেক্ষমাণ"],free:["Free period","ফ্রি মেয়াদ"],active:["Active","সক্রিয়"],expired:["Expired","মেয়াদ শেষ"],suspended:["Off","বন্ধ"]};
 const units:Record<string,[string,string]>={day:["days","দিন"],week:["weeks","সপ্তাহ"],month:["months","মাস"],year:["years","বছর"]};
 const actions:Record<string,[string,string]>={
+ "portal.set":["Billing portal switched","বিল পোর্টাল চালু/বন্ধ"],"isp.paid":["Paid online","অনলাইনে পরিশোধ"],
  "package.save":["Package changed","প্যাকেজ বদল"],"prices.save":["Prices changed","দাম বদল"],"terms.save":["Free period or discounts changed","ফ্রি মেয়াদ বা ছাড় বদল"],
  "isp.create":["ISP added","ISP যোগ"],"node.save":["Cloudflare account saved","Cloudflare অ্যাকাউন্ট সংরক্ষণ"],"node.key":["Account key shown","অ্যাকাউন্টের কী দেখা হয়েছে"],"isp.node":["Database account chosen","ডাটাবেসের অ্যাকাউন্ট বাছাই"],"isp.plan":["Package or price changed","প্যাকেজ বা দাম বদল"],"isp.modules":["Modules changed","মডিউল বদল"],
  "isp.on":["Licence ON","লাইসেন্স ON"],"isp.off":["Licence OFF","লাইসেন্স OFF"],"isp.free.extend":["Free period extended","ফ্রি মেয়াদ বাড়ানো"],"isp.renew":["Renewed by hand","হাতে নবায়ন"]
@@ -156,6 +157,8 @@ function IspCard({isp,catalog,t,bn,busy,save}:{isp:Isp;catalog:Catalog;t:T;bn:bo
    <span>{t("Clients","গ্রাহক")}: {isp.activeClients??"—"}<small>{t("Expires","মেয়াদ")}: {day(isp.expiresAt)}</small></span>
    <span className={"isp-badge is-"+isp.status}>{t(...statuses[isp.status])}</span></summary>
   {isp.contact&&<p>{t("Registered by","রেজিস্ট্রেশন করেছেন")}: {isp.contact.name} · <a href={"tel:"+isp.contact.mobile}>{isp.contact.mobile}</a>{isp.contact.email&&" · "+isp.contact.email}</p>}
+  <h4>{t("Billing portal (crm)","বিল পোর্টাল (crm)")}</h4>
+  <SaveForm t={t} busy={busy} label={isp.portalOn?t("Close for this ISP","এই ISP-র জন্য বন্ধ করুন"):t("Open for this ISP","এই ISP-র জন্য চালু করুন")} onSave={(_,pin)=>save("portal.set",{tenantId:isp.tenantId,on:!isp.portalOn},pin)}/>
   <h4>{t("Package and price","প্যাকেজ ও দাম")}</h4>
   <SaveForm t={t} busy={busy} label={t("Save","সংরক্ষণ")} onSave={(v,pin)=>save("isp.plan",{...target,serviceId:v.get("serviceId"),customPriceMinor:minor(v.get("price"))},pin)}>
    <div className="isp-grid">
@@ -256,6 +259,9 @@ export function IspPackages({bn}:{bn:boolean}){
      <label>{t("Package","প্যাকেজ")}<select name="serviceId"><option value="">{t("All","সব")}</option>{catalog.packages.map(p=><option key={p.serviceId} value={p.serviceId}>{bn?p.nameBn:p.nameEn}</option>)}</select></label>
      <button type="submit" className="isp-button">{t("Show","দেখান")}</button>
     </form>
+    <details className="isp-card"><summary><strong>{t("Billing portal (crm)","বিল পোর্টাল (crm)")}<small>{catalog.portalOn?t("On for every ISP","সব ISP-র জন্য চালু"):t("Off for every ISP","সব ISP-র জন্য বন্ধ")}</small></strong></summary>
+     <SaveForm t={t} busy={busy} danger={catalog.portalOn} label={catalog.portalOn?t("Close the portal","পোর্টাল বন্ধ করুন"):t("Open the portal","পোর্টাল চালু করুন")} onSave={(_,pin)=>save("portal.set",{tenantId:null,on:!catalog.portalOn},pin)}/>
+    </details>
     <details className="isp-card"><summary><strong>{t("+ Add ISP","+ নতুন ISP")}</strong></summary>
      <SaveForm t={t} busy={busy} label={t("Add ISP","ISP যোগ করুন")} onSave={(v,pin)=>save("isp.create",{name:v.get("name"),tenantId:v.get("tenantId"),domain:String(v.get("domain")).trim()||null,serviceId:v.get("serviceId"),nodeId:v.get("nodeId")??"",contact:{owner:v.get("owner"),mobile:String(v.get("mobile")).trim(),email:String(v.get("email")).trim()}},pin)}>
       <p>{t("Licence ON starts the ISP's ERP at its domain. The first Super Admin is made for the person below, who sets a password through password recovery.","লাইসেন্স ON করলে ডোমেইনে ISP-র ERP চালু হবে। নিচের ব্যক্তির নামে প্রথম Super Admin হবে, তিনি পাসওয়ার্ড রিকভারি দিয়ে পাসওয়ার্ড দেবেন।")}</p>

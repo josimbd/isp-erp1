@@ -19,7 +19,7 @@ assert.equal(price.termTotal(50000,12,1000),540000);
 
 // The central database: base schema, then the JOSLink file, both safe to repeat.
 const sqlite=new DatabaseSync(":memory:");sqlite.exec("PRAGMA foreign_keys=ON");
-for(const file of ["schema.sql","migrations/joslink-packages/0001_packages.sql","migrations/joslink-packages/0002_signup.sql","migrations/joslink-packages/0003_nodes.sql","schema.sql","migrations/joslink-packages/0001_packages.sql","migrations/joslink-packages/0002_signup.sql"])sqlite.exec(readFileSync("apps/control-plane/"+file,"utf8"));
+for(const file of ["schema.sql","migrations/joslink-packages/0001_packages.sql","migrations/joslink-packages/0002_signup.sql","migrations/joslink-packages/0003_nodes.sql","migrations/joslink-packages/0004_software_payments.sql","schema.sql","migrations/joslink-packages/0001_packages.sql","migrations/joslink-packages/0002_signup.sql"])sqlite.exec(readFileSync("apps/control-plane/"+file,"utf8"));
 const stmt=(sql,args=[])=>({bind:(...values)=>stmt(sql,values),async first(column){const row=sqlite.prepare(sql).get(...args)??null;return column?row?.[column]??null:row;},async all(){return {results:sqlite.prepare(sql).all(...args)};},async run(){return {meta:{changes:Number(sqlite.prepare(sql).run(...args).changes)}};}});
 const D1={prepare:stmt,async batch(list){sqlite.exec("BEGIN");try{const out=[];for(const s of list)out.push(await s.run());sqlite.exec("COMMIT");return out;}catch(e){sqlite.exec("ROLLBACK");throw e;}}};
 const one=(sql,...args)=>sqlite.prepare(sql).get(...args);

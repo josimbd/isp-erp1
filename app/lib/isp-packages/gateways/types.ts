@@ -1,7 +1,7 @@
 /** What JOSLink needs from a payment gateway. Payments, licences and the page
  * the ISP sees are the same for all of them, so a new gateway is one file that
  * fills this in, added to the list in index.server.ts. */
-export type Order={order_id:string;tenant_id:string;gateway:string;months:number;amount_minor:number;payment_id:string|null;signature_hash:string|null;checkout_url:string|null;trx_id:string|null;status:string;created_at_ms:number};
+export type Order={order_id:string;tenant_id:string;gateway:string;months:number;amount_minor:number;payment_id:string|null;signature_hash:string|null;checkout_url:string|null;trx_id:string|null;status:string;return_to:string;created_at_ms:number};
 export type Gateway<Client=unknown>={
  /** Stored with each payment, so it must never change. */
  key:string;

@@ -5,10 +5,11 @@ import {createRequire} from "node:module";
 import {readFileSync} from "node:fs";
 import {DatabaseSync} from "node:sqlite";
 const require=createRequire(import.meta.url),{build}=require("esbuild");
-const out=await build({stdin:{contents:`export {hostedEnv} from "./app/lib/isp-db/tenant";
+const out=await build({stdin:{contents:`export {billingPortal} from "./app/lib/isp-packages/portal.server";
+export {hostedEnv} from "./app/lib/isp-db/tenant";
 export {lockedIsp,softwareAccount,paymentCallback,recoverPayments,callbackPath} from "./app/lib/isp-packages/pay.server";
 export {gateways} from "./app/lib/isp-packages/gateways/index.server";`,resolveDir:".",loader:"ts"},bundle:true,format:"esm",platform:"node",write:false});
-const {hostedEnv,lockedIsp,softwareAccount,paymentCallback,recoverPayments,callbackPath,gateways}=await import("data:text/javascript;base64,"+Buffer.from(out.outputFiles[0].text).toString("base64"));
+const {billingPortal,hostedEnv,lockedIsp,softwareAccount,paymentCallback,recoverPayments,callbackPath,gateways}=await import("data:text/javascript;base64,"+Buffer.from(out.outputFiles[0].text).toString("base64"));
 
 const sqlite=new DatabaseSync(":memory:");sqlite.exec("PRAGMA foreign_keys=ON");
 for(const file of ["schema.sql",...["0001_packages","0002_signup","0003_nodes","0004_software_payments"].map(n=>"migrations/joslink-packages/"+n+".sql")])sqlite.exec(readFileSync("apps/control-plane/"+file,"utf8"));
@@ -82,6 +83,31 @@ assert.equal(await account.pay("nagad",1,now),null);
 sqlite.exec("UPDATE saas_licenses SET term='lifetime',expires_at_ms=NULL WHERE tenant_id='alpha';UPDATE saas_tenants SET state='suspended' WHERE tenant_id='alpha'");
 assert.equal((await visit("https://alpha.base.invalid/")).status,403);
 assert.deepEqual((await account.summary(now)).terms,[],"lifetime owes nothing");
+
+// The portal: same login as the ERP, own bill only, and System Hub can close it.
+sqlite.exec("UPDATE saas_licenses SET term='monthly',expires_at_ms="+(now-day)+" WHERE tenant_id='alpha'");
+const crm="https://crm.base.invalid",space={idFromName:n=>n,get:()=>({run:async()=>[]})},portalEnv={...env,ISP_DATABASE:space};
+let seenLogin=null;
+const refuse=async({request,context})=>{seenLogin={url:request.url,body:await request.json(),tenant:context.cloudflare.env.JOSLINK_HOSTED_TENANT,central:context.cloudflare.env.SAAS_COMMERCE_DB};return Response.json({success:false},{status:401});};
+const enter=(isp,e=portalEnv,origin=crm)=>billingPortal(e,new Request(crm+"/login",{method:"POST",headers:{Origin:origin,"Content-Type":"application/x-www-form-urlencoded"},body:new URLSearchParams({isp,login:"owner",password:"p"})}),now,[fake],refuse);
+assert.equal(await billingPortal(portalEnv,new Request("https://alpha.base.invalid/"),now),null,"only the crm address");
+assert.match(await (await billingPortal(portalEnv,new Request(crm+"/?isp=alpha"),now)).text(),/value="alpha"/);
+assert.equal((await enter("alpha",portalEnv,"https://evil.invalid")).status,403);
+assert.equal((await enter("nobody")).status,401);assert.equal(seenLogin,null,"an unknown ISP reaches no database");
+assert.equal((await enter("alpha")).status,401);
+assert.deepEqual([seenLogin.url,seenLogin.tenant,seenLogin.central],["https://alpha.base.invalid/api/login","alpha",undefined]);
+const forged=await billingPortal(portalEnv,new Request(crm+"/pay",{method:"POST",headers:{Origin:crm,Cookie:"__Host-joslink_crm=alpha."+"a".repeat(64)},body:new URLSearchParams({months:"1",gateway:"fakepay"})}),now,[fake]);
+assert.equal(forged.headers.get("Location"),"/","a made-up session pays and sees nothing");
+for(const closed of ["alpha","joslink"]){
+ sqlite.exec("INSERT INTO saas_portal_access VALUES('"+closed+"',0)");seenLogin=null;
+ assert.equal((await enter("alpha")).status,401);assert.equal(seenLogin,null);
+ assert.equal((await softwareAccount(env,"alpha",[fake]).summary(now)).portal,null);
+ sqlite.exec("DELETE FROM saas_portal_access");
+}
+assert.match(await softwareAccount(env,"alpha",[fake],"portal").pay("fakepay",1,now),/pay\.invalid/);paidTrx="TRXPORTAL";
+const viaPortal=one("SELECT * FROM saas_software_payments WHERE return_to='portal' AND status='initiated'");
+const home=await paymentCallback(env,new Request("https://erp.base.invalid"+callbackPath+viaPortal.callback_key+"?status=success&paymentID="+viaPortal.payment_id),now,[fake]);
+assert.equal(home.headers.get("Location"),"https://crm.base.invalid/","paid from the portal, back to the portal");
 
 // bKash itself is offered only with every merchant setting present.
 assert.deepEqual(gateways.map(g=>g.key),["bkash"]);
