@@ -79,6 +79,6 @@ assert.equal((await visit("https://alpha.base.invalid/")).status,403);
 // bKash itself is offered only with every merchant setting present.
 assert.deepEqual(gateways.map(g=>g.key),["bkash"]);
 assert.equal(await gateways[0].client({...env,SMS_VAULT_ROOT_KEY:"k".repeat(32),JOSLINK_BKASH_MODE:"sandbox"}),null);
-const merchant={...env,SMS_VAULT_ROOT_KEY:"k".repeat(32),JOSLINK_BKASH_MODE:"sandbox",JOSLINK_BKASH_BASE_URL:"https://tokenized.sandbox.bka.sh/v2",JOSLINK_BKASH_APP_KEY:"synthetic",JOSLINK_BKASH_APP_SECRET:"synthetic",JOSLINK_BKASH_USERNAME:"synthetic",JOSLINK_BKASH_PASSWORD:"synthetic"};
+const merchant={...env,SMS_VAULT_ROOT_KEY:"k".repeat(32),JOSLINK_BKASH_MODE:"sandbox",JOSLINK_BKASH_BASE_URL:"https://tokenized.sandbox.bka.sh/v2",...Object.fromEntries(["APP_KEY","APP_SECRET","USERNAME","PASSWORD"].map(name=>["JOSLINK_BKASH_"+name,crypto.randomUUID()]))};
 assert.equal((await gateways[0].client(merchant)).BKASH_V2_ENVIRONMENT,"sandbox");
 console.log("PASS ISP payments: notice when off, only a confirmed payment switches on, once, for any listed gateway");
