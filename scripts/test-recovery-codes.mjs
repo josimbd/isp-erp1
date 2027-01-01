@@ -19,7 +19,13 @@ const env={DB,CACHE,RESEND_API_KEY:"synthetic",EMAIL_FROM:"no-reply@example.inva
 const request=()=>new Request("https://erp.example.invalid/api",{method:"POST",headers:{"CF-Connecting-IP":"192.0.2.1"}});
 const codeIn=message=>JSON.stringify(message.body).match(/is (\d{6})/)[1];
 try{
- assert.equal(lib.canSendCode({DB}),false);assert.equal(lib.canSendCode(env),true);
+ assert.equal(lib.canSendCode({DB}),false);
+ // Telegram costs nothing, so a linked chat is tried before email.
+ const botEnv={...env,TELEGRAM_BOT_TOKEN:"synthetic"};
+ assert.equal(await lib.sendRecoveryCode(botEnv,{email:"staff@example.invalid",telegram:"777"},"123456"),true);
+ assert.match(sent.at(-1).url,/api\.telegram\.org/);assert.equal(sent.at(-1).body.chat_id,"777");
+ assert.equal(await lib.sendRecoveryCode(botEnv,{email:"staff@example.invalid"},"123456"),true);
+ assert.match(sent.at(-1).url,/resend/);sent=[];assert.equal(lib.canSendCode(env),true);
  const unknown=await lib.requestClientCode(env,request(),"NOBODY");assert.equal(unknown.status,200);assert.equal(sent.length,0);
  const asked=await lib.requestClientCode(env,request(),"c100");
  assert.deepEqual(await asked.json(),await unknown.json(),"the answer never says whether an account exists");
@@ -46,7 +52,7 @@ try{
  assert.equal(await lib.saveChannel({...own,SMS_VAULT_ROOT_KEY:undefined},1,"sms",{url,token:"synthetic-own"}),503);
  assert.equal(await lib.saveChannel(own,1,"sms",{url,token:"synthetic-own"}),200);
  assert.ok(![...rows.values()].join("").includes("own-sms"),"stored encrypted");
- assert.deepEqual(await lib.channelStatus(own),{email:false,whatsapp:false,sms:true});
+ assert.deepEqual(await lib.channelStatus(own),{email:false,whatsapp:false,sms:true,telegram:false});
  mailDown=false;sent=[];await lib.sendRecoveryCode(own,{email:"a@example.invalid",mobile:["0170","0000","009"].join("")},"123456");
  assert.match(sent[0].url,/own-sms/,"the installation's own channel goes before the default");
  sent=[];await lib.sendRecoveryCode(own,{email:"a@example.invalid"},"123456");assert.match(sent[0].url,/resend/,"default where it has none");
