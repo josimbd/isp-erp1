@@ -37,6 +37,11 @@ function useRequestWords(){
 function HiddenRevision({row,intent}:{row:any;intent:string}){
  return <><input type="hidden" name="intent" value={intent}/><input type="hidden" name="id" value={row.id}/><input type="hidden" name="revision" value={row.revision}/></>;
 }
+const coverageWords:Record<string,[string,string]>={covered:["Service available","সার্ভিস আছে"],nearby:["Nearby, needs survey","কাছাকাছি, সার্ভে দরকার"],outside:["No service yet","এখনো সার্ভিস নেই"],unknown:["Check coverage","কভারেজ যাচাই করুন"]};
+function coverageCell(c:{coverage:string;area_name:string|null;distance_m:number|null;latitude:number|null;longitude:number|null}|undefined,tr:(en:string,bn:string)=>string){
+ if(!c)return null;
+ return <>{tr(...(coverageWords[c.coverage]??coverageWords.unknown))}{c.area_name?" · "+c.area_name:""}{c.distance_m!=null?" · "+c.distance_m+" m":""}{c.latitude!=null&&c.longitude!=null&&<> <a href={"https://www.google.com/maps?q="+c.latitude+","+c.longitude} target="_blank" rel="noopener noreferrer">{tr("Map","ম্যাপ")}</a></>}</>;
+}
 function RequestWizard({d,row,result,onClose}:{d:Data;row:any;result:Result;onClose?:()=>void}){
  const {t,tr}=useRequestWords();
  const [step,setStep]=useState(0),[zone,setZone]=useState(String(row?.zone_id??"")),[sub,setSub]=useState(String(row?.subzone_id??"")),[rate,setRate]=useState(String(row?.monthly_bill??"")),[sameAddress,setSameAddress]=useState(false),[present,setPresent]=useState(String(row?.address??"")),[permanent,setPermanent]=useState(String(row?.permanent_address??""));
@@ -160,7 +165,7 @@ export default function CustomerRequestsPage(){
   {item&&d.canAssign&&["pending","assigned"].includes(item.setup_status)&&<RequestSetup key={item.id} row={item} d={d} onClose={()=>setEditing(null)}/>}
   {reviewItem&&d.canApprove&&<ReviewPanel key={reviewItem.id} row={reviewItem} d={d} onClose={()=>setReview(null)}/>}
   <section><h2>{t("Client requests")} · {d.total}</h2><div className="rq-scroll"><table><thead><tr>{columns.map(c=><th key={c}>{t(c)}</th>)}<th>{tr("OTC reporting","সংযোগ চার্জ রিপোর্ট")}</th><th>{tr("Actions","কার্যক্রম")}</th></tr></thead>
-   <tbody>{d.requests.map((r,i)=><tr key={r.id}>{[d.offset+i+1,r.applicant_name,r.phone,r.address,r.zone,r.subzone,r.client_type,r.connection_type,r.package_name,r.monthly_bill,r.billing_day,r.connection_charge,t(cap(r.connectivity)),r.creator,timestamp(r.created_at),setup(r.setup_status),names(r),timestamp(r.setup_time),<Duration start={r.created_at} end={r.setup_time||(r.setup_status==="cancelled"?r.updated_at:"")}/>,r.request_number,t(cap(r.request_type)),t(cap(r.status)),otcLabel(r.otc_state)].map((v,j)=><td key={j}>{v??"—"}</td>)}
+   <tbody>{d.requests.map((r,i)=><tr key={r.id}>{[d.offset+i+1,r.applicant_name,r.phone,d.coverage?.[r.id]?<>{r.address}<small style={{display:"block",whiteSpace:"normal"}}>{coverageCell(d.coverage[r.id],tr)}</small></>:r.address,r.zone,r.subzone,r.client_type,r.connection_type,r.package_name,r.monthly_bill,r.billing_day,r.connection_charge,t(cap(r.connectivity)),r.creator,timestamp(r.created_at),setup(r.setup_status),names(r),timestamp(r.setup_time),<Duration start={r.created_at} end={r.setup_time||(r.setup_status==="cancelled"?r.updated_at:"")}/>,r.request_number,t(cap(r.request_type)),t(cap(r.status)),otcLabel(r.otc_state)].map((v,j)=><td key={j}>{v??"—"}</td>)}
    <td style={{whiteSpace:"nowrap"}}>
     {d.canEdit&&r.status==="pending"&&r.setup_status==="pending"&&!r.assigned_to&&!assignedIds(r).length&&<Link to={withParams({edit:String(r.id)})} onClick={()=>{setCreating(false);setEditing(null);setReview(null);}}>{t("Edit")}</Link>}
     {d.canAssign&&["pending","approved"].includes(r.status)&&["pending","assigned"].includes(r.setup_status)&&<button type="button" onClick={()=>{setEditing(r.id);setReview(null);setCreating(false);}}>{t("Assign")}</button>}

@@ -171,6 +171,9 @@ assert.equal(grant("alpha-net","dashboard"),1);assert.equal(one("SELECT state s 
 assert.equal(one("SELECT actor_subject a FROM saas_control_audit ORDER BY audit_id DESC").a,"staff:7");
 assert.deepEqual(hubLog,[[7,"system_hub.isp_packages.isp.license","isp.license"]]);
 assert.equal(await status(hub.ispPackagesRead(hubEnv,new Request(config.authority+"/x"),async()=>Response.json({ok:true,nonce:"other"}))),502,"an unrelated answer is refused");
+const unset=await (await hub.ispPackagesRead(hubEnv,new Request(config.authority+"/x"),async()=>Response.json({ok:false},{status:404}))).json();
+assert.equal(unset.connected,false,"a JOSLink without this key shows as not connected");
+assert.match(unset.publicKey,/^[\w-]{43}$/);
 
 // Public registration: off by default; a sent code confirms it and starts the free period.
 const codes=load("app/lib/send-code.server.ts",{});

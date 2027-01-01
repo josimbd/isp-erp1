@@ -16,7 +16,8 @@ export const HEAD_LABELS:Record<AccountHead,{en:string;bn:string}>={
 };
 export const SOURCE_LABELS:Record<string,{en:string;bn:string}>={
  manual:{en:"Manual",bn:"ম্যানুয়াল"},opening:{en:"Opening balance",bn:"প্রারম্ভিক জের"},
- isp_payment:{en:"ISP bill",bn:"ISP বিল"},pos_receipt:{en:"POS receipt",bn:"POS রসিদ"}
+ isp_payment:{en:"ISP bill",bn:"ISP বিল"},pos_receipt:{en:"POS receipt",bn:"POS রসিদ"},
+ payroll:{en:"Payroll",bn:"বেতন"},salary_advance:{en:"Salary advance",bn:"অগ্রিম বেতন"},vendor_payment:{en:"Vendor payment",bn:"ভেন্ডর পেমেন্ট"}
 };
 
 // Taka text to paisa. Accepts at most two decimals and rejects zero,
