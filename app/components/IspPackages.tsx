@@ -183,9 +183,10 @@ function IspCard({isp,catalog,t,bn,busy,save}:{isp:Isp;catalog:Catalog;t:T;bn:bo
       <label>{t("Unit","একক")}<select name="unit">{Object.entries(units).map(([key,label])=><option key={key} value={key}>{t(...label)}</option>)}</select></label>
       <label>{t("Reason","কারণ")}<input name="note" maxLength={200} required/></label></div>
     </SaveForm></>}
-   <h4>{t("Renew by hand","হাতে নবায়ন")}</h4>
-   <SaveForm t={t} busy={busy} label={t("Renew","নবায়ন")} onSave={(v,pin)=>save("isp.renew",{...target,months:Number(v.get("months")),note:v.get("note")},pin)}>
-    <div className="isp-grid"><label>{t("Months","মাস")}<input name="months" type="number" min={1} max={120} defaultValue={1} required/></label>
+   <h4>{t("Extend or renew (any length)","মেয়াদ বাড়ান বা নবায়ন (যেকোনো সময়)")}</h4>
+   <SaveForm t={t} busy={busy} label={t("Extend","বাড়ান")} onSave={(v,pin)=>save("isp.renew",{...target,count:Number(v.get("count")),unit:v.get("unit"),note:v.get("note")},pin)}>
+    <div className="isp-grid"><label>{t("Length","পরিমাণ")}<input name="count" type="number" min={1} max={3650} defaultValue={1} required/></label>
+     <label>{t("Unit","একক")}<select name="unit" defaultValue="month">{Object.entries(units).map(([key,label])=><option key={key} value={key}>{t(...label)}</option>)}</select></label>
      <label>{t("Payment note or reference","পেমেন্টের নোট বা রেফারেন্স")}<input name="note" maxLength={200} required/></label></div>
    </SaveForm>
    <h4>{t("Modules for this ISP","এই ISP-এর মডিউল")}</h4>

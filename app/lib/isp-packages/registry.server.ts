@@ -239,12 +239,16 @@ async function extendFree(call:Call,data:Data){
  await commit(call,id,"isp.free.extend",touchIsp(call,id,revision),{expiresAt:row.expires_at_ms},{expiresAt:expires,count,unit,note},
   (done,rid)=>[writeLicense(call,id,"trial",call.now,expires,done,rid)]);
 }
+/** Any length, in days, weeks, months or years. An old months-only request still works. */
 async function renew(call:Call,data:Data){
  const {id,row,revision}=await isp(call,data);needsPlan(row);
- const months=int(data.months,1,120),note=text(data.note,200);
+ const unit=data.unit===undefined?"month":String(data.unit);
+ if(!["day","week","month","year"].includes(unit))return refuse(400,"invalid_unit");
+ const count=int(data.count??data.months,1,unit==="day"?3650:unit==="week"?520:unit==="month"?120:10),note=text(data.note,200);
  if(row.term==="lifetime")return refuse(409,"lifetime_licence");
- const expires=addMonths(Math.max(call.now,row.expires_at_ms??0),months),term=months===1?"monthly":months===12?"yearly":"custom";
- await commit(call,id,"isp.renew",touchIsp(call,id,revision),{term:row.term,expiresAt:row.expires_at_ms},{term,expiresAt:expires,months,note},
+ const expires=freeEnd(Math.max(call.now,row.expires_at_ms??0),count,unit as FreeUnit);
+ const months=unit==="month"?count:unit==="year"?count*12:0,term=months===1?"monthly":months===12?"yearly":"custom";
+ await commit(call,id,"isp.renew",touchIsp(call,id,revision),{term:row.term,expiresAt:row.expires_at_ms},{term,expiresAt:expires,unit,count,note},
   (done,rid)=>[writeLicense(call,id,term,call.now,expires,done,rid)]);
 }
 

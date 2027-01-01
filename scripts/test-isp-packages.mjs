@@ -81,6 +81,8 @@ assert.equal((await act("isp.renew",{months:1,note:"cash 1"})).status,200);
 [alpha]=await list();assert.equal(alpha.status,"active");assert.equal(alpha.term,"monthly");assert.equal(alpha.expiresAt,price.addMonths(now+44*86400000,1));
 assert.equal((await act("isp.free",{count:1,unit:"day",note:"x"})).error,"not_in_free_period");
 assert.equal((await act("isp.renew",{months:1})).status,400,"a note is required");
+assert.equal((await act("isp.renew",{count:3,unit:"day",note:"grace 3 days"})).status,200,"any length, days");
+assert.equal((await act("isp.renew",{count:1,unit:"hour",note:"x"})).status,400,"unknown unit refused");
 assert.equal((await call("isp.license",{tenantId:"alpha-net",revision:1,on:false})).error,"changed_elsewhere");
 
 // Count and prices
