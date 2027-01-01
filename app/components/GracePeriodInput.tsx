@@ -12,7 +12,14 @@ export function GracePeriodInput({date,today,allowance,bn,onDate,onDuration,focu
   const limit=max==null?undefined:unit==="hours"?max*24:max;
   const exhausted=max===0||(allowance?.maxCount!=null&&allowance.used>=allowance.maxCount);
   const timed=date.includes("T")&&Number.isFinite(Date.parse(date));
+  const promise=(days:number)=>{setUnit("days");setQuantity(String(days));onDuration?.("days",days);};
   return <div className="cbs-grace-period">
+    <div className="cbs-promise" role="group" aria-label={bn?"পেমেন্টের প্রতিশ্রুতি":"Promise to pay"}>
+      <span>{bn?"পেমেন্টের প্রতিশ্রুতি":"Promise to pay"}</span>
+      {[1,3,7].map(days=><button key={days} type="button" className="cbs-promise-chip" data-menu-key={"grace-promise-"+days}
+        disabled={exhausted||(max!=null&&days>max)} aria-pressed={unit==="days"&&quantity===String(days)} onClick={()=>promise(days)}>
+        {bn?`+${days.toLocaleString("bn-BD")} দিন`:`+${days} ${days===1?"day":"days"}`}</button>)}
+    </div>
     <label>{bn?"গ্রেস নির্ধারণ":"Grace period"}
       <select name="graceUnit" value={unit} onChange={e=>{
         const next=e.target.value as typeof unit;setUnit(next);setQuantity("");

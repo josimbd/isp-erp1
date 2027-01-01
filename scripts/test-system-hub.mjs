@@ -7,12 +7,13 @@ const load=(file,imports={})=>{const mod={exports:{}};new Function("exports","mo
 const auth=load("app/lib/auth.server.ts"),passkey=load("app/lib/staff-webauthn.server.ts",{"./auth.server":auth});
 const groups=load("app/lib/master-settings-groups.ts"),policy=load("app/lib/payment-tenant-policy.server.ts");
 const owner=load("app/lib/master-settings-access.server.ts",{"./payment-tenant-policy.server":policy,"./enterprise-controls.server":{centralControls:async()=>null},"./master-settings-groups":groups});
-const access=load("app/lib/system-hub-access.server.ts",{"./auth.server":auth,"./master-settings-access.server":owner,"./payment-tenant-policy.server":policy,"./staff-webauthn.server":passkey});
+const tracker=load("app/lib/system-hub-tracker.server.ts");
+const access=load("app/lib/system-hub-access.server.ts",{"./auth.server":auth,"./master-settings-access.server":owner,"./payment-tenant-policy.server":policy,"./staff-webauthn.server":passkey,"./system-hub-tracker.server":tracker});
 let projectionReads=0,auditReads=0;
 const projection={hubProjection:async()=>{projectionReads++;return {source:"synthetic-safe"};},hubSection:()=> "overview",hubAuditReview:async()=>{auditReads++;return [{source:"synthetic-safe"}];}};
-const api=load("app/routes/api.system-hub.ts",{"../lib/system-hub-access.server":access,"../lib/system-hub-projections.server":projection});
+const api=load("app/routes/api.system-hub.ts",{"../lib/system-hub-access.server":access,"../lib/system-hub-projections.server":projection,"../lib/system-hub-tracker.server":tracker});
 const db=new DatabaseSync(":memory:");
-db.exec("PRAGMA foreign_keys=ON; CREATE TABLE staff(id INTEGER PRIMARY KEY,name TEXT,email TEXT,role TEXT,is_active INTEGER);CREATE TABLE staff_auth(staff_id INTEGER PRIMARY KEY,password_hash TEXT,password_salt TEXT,iterations INTEGER);CREATE TABLE hrm_staff_account_controls(staff_id INTEGER PRIMARY KEY,login_enabled INTEGER DEFAULT 1,revoked_after_ms INTEGER DEFAULT 0);CREATE TABLE staff_geo_active_sessions(session_digest TEXT PRIMARY KEY,staff_id INTEGER,last_verified_ms INTEGER);CREATE TABLE enterprise_staff_scopes(staff_id INTEGER,branch_id INTEGER,pop_id INTEGER);CREATE TABLE staff_branch_scopes(staff_id INTEGER);CREATE TABLE staff_direct_pop_scopes(staff_id INTEGER);CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT);CREATE TABLE erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,after_json);INSERT INTO staff VALUES(1,'Synthetic Owner','fixture@example.invalid','super_admin',1),(2,'Synthetic Admin','fixture2@example.invalid','admin',1),(3,'Synthetic Scoped','fixture3@example.invalid','super_admin',1);INSERT INTO staff_branch_scopes VALUES(3);");
+db.exec("PRAGMA foreign_keys=ON; CREATE TABLE staff(id INTEGER PRIMARY KEY,name TEXT,email TEXT,role TEXT,is_active INTEGER);CREATE TABLE staff_auth(staff_id INTEGER PRIMARY KEY,password_hash TEXT,password_salt TEXT,iterations INTEGER);CREATE TABLE hrm_staff_account_controls(staff_id INTEGER PRIMARY KEY,login_enabled INTEGER DEFAULT 1,revoked_after_ms INTEGER DEFAULT 0);CREATE TABLE staff_geo_active_sessions(session_digest TEXT PRIMARY KEY,staff_id INTEGER,last_verified_ms INTEGER);CREATE TABLE enterprise_staff_scopes(staff_id INTEGER,branch_id INTEGER,pop_id INTEGER);CREATE TABLE staff_branch_scopes(staff_id INTEGER);CREATE TABLE staff_direct_pop_scopes(staff_id INTEGER);CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT,updated_at TEXT DEFAULT CURRENT_TIMESTAMP);CREATE TABLE erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,after_json);INSERT INTO staff VALUES(1,'Synthetic Owner','fixture@example.invalid','super_admin',1),(2,'Synthetic Admin','fixture2@example.invalid','admin',1),(3,'Synthetic Scoped','fixture3@example.invalid','super_admin',1);INSERT INTO staff_branch_scopes VALUES(3);");
 for(const name of ["2026-11-29-staff-session-d1-authority.sql","2026-11-29-staff-passkey-recovery.sql","2026-12-24-system-hub-security.sql","2026-12-24-system-hub-security.sql","2026-12-22-worker-reliability.sql"])db.exec(readFileSync("migrations/"+name,"utf8"));
 let beforeFeatureClaim=null,beforeDiagnosticWrite=null,beforeHealthRead=null;const queries=[];
 function stmt(sql,args=[]){queries.push(sql);return {query:sql,bind(...values){return stmt(sql,values)},async first(column){if(beforeHealthRead&&sql==="SELECT 1 FROM staff LIMIT 1"){const run=beforeHealthRead;beforeHealthRead=null;run();}const row=db.prepare(sql).get(...args)??null;return column?row?.[column]??null:row;},async all(){return {results:db.prepare(sql).all(...args)}},async run(){if(beforeDiagnosticWrite&&sql.includes("INSERT INTO settings(key,value) SELECT")&&String(args[0]).includes("last_failure")){const run=beforeDiagnosticWrite;beforeDiagnosticWrite=null;run();}return {meta:{changes:Number(db.prepare(sql).run(...args).changes)}}}}}
@@ -66,6 +67,29 @@ await assert.rejects(()=>access.verifyHubActionPin(retryContext,retryRequest,"31
 await assert.rejects(()=>access.verifyHubActionPin(retryContext,request({pin},token,grant,"https://other.invalid"),pin),e=>e.status===403);
 await assert.rejects(()=>access.verifyHubActionPin(retryContext,request({pin},token),pin),e=>e.status===403);
 await access.verifyHubActionPin(retryContext,retryRequest,pin);
+// Actual tracker redirect and PIN/CAS authorisation against the same synthetic D1.
+const trackerUrl="https://tracker.example.invalid/";
+const trackerBody={op:"release-tracker",url:trackerUrl,enabled:true,revision:null,pin};
+const openTracker=(session=token,grantCookie=grant,e=env)=>api.loader({context:{cloudflare:{env:e}},request:new Request(scope.origin+"/api/system-hub?open=release-tracker",{headers:{Cookie:"jupiter_session="+session+(grantCookie?"; "+grantCookie:"")}})});
+assert.equal((await openTracker()).status,404);
+assert.equal((await openTracker(token,"")).status,403);
+assert.equal((await openTracker(admin,grant)).status,403);
+assert.equal((await call(trackerBody,token,"")).status,403);
+assert.equal((await call(trackerBody,token,grant,env,"https://other.invalid")).status,403);
+assert.equal((await call({...trackerBody,url:"http://tracker.example.invalid"},token,grant)).status,400);
+assert.equal((await call(trackerBody,token,grant)).status,200);
+const trackerSetting=await tracker.readReleaseTracker(retryContext);
+assert.equal(trackerSetting.enabled,true);
+const redirect=await openTracker();
+assert.equal(redirect.status,302);assert.equal(redirect.headers.get("Location"),trackerUrl);
+assert.equal(redirect.headers.get("Referrer-Policy"),"no-referrer");
+assert.equal((await call(trackerBody,token,grant)).status,409);
+assert.equal((await openTracker(token2,grant)).status,403);
+assert.equal((await call({...trackerBody,enabled:false,revision:trackerSetting.revision},token,grant)).status,200);
+assert.equal((await openTracker()).status,404);
+assert.equal((await tracker.readReleaseTracker({...retryContext,tenant:"other_fixture"})).enabled,false);
+assert.equal(db.prepare("SELECT count(*) n FROM erp_audit_logs WHERE action LIKE 'system_hub.tracker.%'").get().n,2);
+assert.ok(!JSON.stringify(db.prepare("SELECT * FROM erp_audit_logs WHERE action LIKE 'system_hub.tracker.%'").all()).includes(trackerUrl));
 // Actual native module-health API and existing feature writer against the same isolated, signed Hub session.
 const controlBundle=async sha=>{
  const source=await build({stdin:{resolveDir:process.cwd(),contents:'export * as route from "./app/routes/api.system.module-health.ts";export * as dashboard from "./app/routes/api.dashboard.tsx";export {readOverviewControl} from "./app/lib/module-health-control.server.ts";export {saveFeature} from "./app/lib/enterprise-controls.server.ts";export {readCentralOverview} from "./app/lib/central-overview.server.ts";export {noteOverviewFailure} from "./app/lib/overview-failures.server.ts";'},bundle:true,write:false,platform:"node",format:"esm",define:{"import.meta.env":JSON.stringify({VITE_JUPITERBD_RELEASE_SHA:sha})}});

@@ -5,16 +5,23 @@ import {displayCalendarDate} from "../lib/display-format";
 import {authenticateBrowserPasskey} from "../lib/passkey-browser";
 import {ModuleHealth} from "./ModuleHealth";
 import {CommercialLifecycleWorkspace} from "./CommercialLifecycleWorkspace";
+import {SystemHubAiTraining} from "./SystemHubAiTraining";
+import {hubTabs,hubTabOf} from "../lib/system-hub-tabs";
 const LicenseManager=lazy(()=>import("./LicenseManager").then(m=>({default:m.LicenseManager})));
 import type {SafetyBackupReview} from "../lib/platform-backup-review.server";
+import type {TrackerSetting} from "../lib/system-hub-tracker.server";
 import type {HubProjection,HubSection} from "../lib/system-hub-projections.server";
 type Status={ready:boolean;pinConfigured:boolean;unlocked:boolean;passkeyReady:boolean;expiresAt?:number|null};
-type HubData={status:Status;section:HubSection;projection:HubProjection|null;moduleHealthAvailable?:boolean};
+type HubData={status:Status;section:HubSection;projection:HubProjection|null;moduleHealthAvailable?:boolean;releaseTracker?:(Partial<TrackerSetting>&{enabled:boolean})|null};
 type AuditRow=Record<string,string|number|null>;
 type Answer={ok?:boolean;challenge?:string;rpId?:string;credentialId?:string;audit?:AuditRow[];status?:Status};
-const sections:readonly HubSection[]=["overview","vault","sessions","audit","backup","storage","collector","constitution","security-monitor","module-health"];
-const labels:Record<string,string>={overview:"Overview",vault:"Vault metadata",sessions:"Login & sessions",audit:"Operational audit",backup:"Backup & recovery",storage:"Storage governance",collector:"Collector & nodes",constitution:"AI & System Rules","security-monitor":"Platform Security Audit Monitor","module-health":"Module Health & Safe Update Monitor"};
+const labels:Record<string,string>={overview:"Overview",vault:"Vault metadata",sessions:"Login & sessions",audit:"Operational audit",backup:"Backup & recovery",storage:"Storage governance",collector:"Collector & nodes",constitution:"AI & System Rules","security-monitor":"Platform Security Audit Monitor","module-health":"Module Health & Safe Update Monitor",branding:"White-label Branding",billing:"Billing & VAT Defaults","pop-policy":"POP Global Policy",gateways:"Gateways, SMS & WhatsApp",hrm:"HRM & Kiosk Defaults","ai-training":"AI Training (Built-in AI)"};
 const bn:Record<string,string>={
+ "Release Tracker":"রিলিজ ট্র্যাকার","Release Tracker settings":"রিলিজ ট্র্যাকার সেটিংস",
+ "Show in System Hub":"সিস্টেম হাবে দেখান","Tracker URL (HTTPS)":"ট্র্যাকারের লিংক (HTTPS)",
+ "Save settings":"সেটিংস সংরক্ষণ করুন","Tracker settings saved.":"ট্র্যাকার সেটিংস সংরক্ষিত হয়েছে।",
+ "Use an HTTPS link without credentials, query or fragment.":"লগইন তথ্য, কোয়েরি বা ফ্র্যাগমেন্ট ছাড়া HTTPS লিংক দিন।",
+ "Settings changed. Reload before saving.":"সেটিংস বদলেছে। আবার লোড করে সংরক্ষণ করুন।",
  "Mandatory same-account D1 safety backup":"বাধ্যতামূলক একই অ্যাকাউন্টের D1 নিরাপত্তা ব্যাকআপ",
  "Review only — no backup, deletion or restore is executed here.":"শুধু যাচাই — এখান থেকে ব্যাকআপ, ডিলিট বা রিস্টোর চালানো হয় না।",
  "Optional ISP Multi-Storage copies do not replace or disable this protection.":"ISP-এর ঐচ্ছিক মাল্টি-স্টোরেজ কপি এই সুরক্ষা বাতিল বা প্রতিস্থাপন করে না।",
@@ -29,6 +36,15 @@ const bn:Record<string,string>={
  "No restore qualifies for preview":"পূর্বরূপের উপযোগী রিস্টোর নেই","The byte budget is operator-configured, not the R2 free-tier GB-month allowance.":"বাইট সীমা অপারেটরের নির্ধারিত; এটি R2 ফ্রি-টিয়ারের GB-month বরাদ্দ নয়।",
 
  "Module Health & Safe Update Monitor":"মডিউল স্বাস্থ্য ও নিরাপদ আপডেট",
+ "White-label Branding":"হোয়াইট-লেবেল ব্র্যান্ডিং","Billing & VAT Defaults":"বিলিং ও ভ্যাট ডিফল্ট","MikroTik / SNMP / OLT Collectors":"MikroTik / SNMP / OLT কালেক্টর","POP Global Policy":"POP সাধারণ নীতি","Gateways, SMS & WhatsApp":"গেটওয়ে, SMS ও WhatsApp","HRM & Kiosk Defaults":"HRM ও কিয়স্ক ডিফল্ট","License & Audit Logs":"লাইসেন্স ও অডিট লগ","AI Training & Rules":"এআই প্রশিক্ষণ ও নিয়ম","AI Training (Built-in AI)":"এআই প্রশিক্ষণ (বিল্ট-ইন এআই)","Command center sections":"কমান্ড সেন্টারের বিভাগ",
+ "Open native Appearance Studio":"বিদ্যমান অ্যাপিয়ারেন্স স্টুডিও খুলুন","Open native Invoice & Receipt Branding":"বিদ্যমান ইনভয়েস ও রসিদের ব্র্যান্ডিং খুলুন","Open native Mobile App Branding":"বিদ্যমান মোবাইল অ্যাপ ব্র্যান্ডিং খুলুন",
+ "ISP VAT preset":"ISP ভ্যাট হার","Automatic Internet OFF":"স্বয়ংক্রিয় ইন্টারনেট বন্ধ","Internet OFF grace days":"ইন্টারনেট বন্ধের গ্রেস দিন","Billing suspension grace days":"বিলিং স্থগিতের গ্রেস দিন","Pro-rata first bill":"প্রথম বিল আনুপাতিক","Free clients ৳0 record":"ফ্রি গ্রাহকের ৳০ রেকর্ড","VIP clients (never auto OFF)":"VIP গ্রাহক (কখনো স্বয়ংক্রিয় বন্ধ নয়)","No VAT packages":"ভ্যাটমুক্ত প্যাকেজ","Not set":"সেট করা হয়নি","VAT Included":"ভ্যাটসহ","VAT Excluded":"ভ্যাট ছাড়া","On":"চালু","Off":"বন্ধ",
+ "Open native Billing, Grace & Pro-rata":"বিদ্যমান বিলিং, গ্রেস ও আনুপাতিক সেটিং খুলুন","Open native VAT Preset":"বিদ্যমান ভ্যাট হার খুলুন","Open native Package VAT":"বিদ্যমান প্যাকেজ ভ্যাট খুলুন","Open native Billing Schedule":"বিদ্যমান বিলিং সময়সূচি খুলুন",
+ "Branches":"ব্রাঞ্চ","POPs":"POP","Open native Branch & POP Policy":"বিদ্যমান ব্রাঞ্চ ও POP নীতি খুলুন","Open native Enterprise Control":"বিদ্যমান এন্টারপ্রাইজ কন্ট্রোল খুলুন",
+ "SMS module":"SMS মডিউল","Open native SMS & WhatsApp":"বিদ্যমান SMS ও WhatsApp খুলুন",
+ "Attendance devices":"হাজিরা ডিভাইস","Open native Attendance Shifts":"বিদ্যমান হাজিরা শিফট খুলুন","Open native Kiosk & Attendance Devices":"বিদ্যমান কিয়স্ক ও হাজিরা ডিভাইস খুলুন","Open native Kiosk Enrollment":"বিদ্যমান কিয়স্ক নিবন্ধন খুলুন","Open native Attendance Locations":"বিদ্যমান হাজিরার স্থান খুলুন",
+ "Approved knowledge":"অনুমোদিত জ্ঞান-এন্ট্রি","Switched OFF":"বন্ধ রাখা","Open native AI Command Center":"বিদ্যমান AI কমান্ড সেন্টার খুলুন",
+ "Active MikroTik routers":"সক্রিয় MikroTik রাউটার","Open native Network Collector":"বিদ্যমান নেটওয়ার্ক কালেক্টর খুলুন","Open native OLT SNMP Monitoring":"বিদ্যমান OLT SNMP মনিটরিং খুলুন","Open native Network Connectors":"বিদ্যমান নেটওয়ার্ক কানেক্টর খুলুন",
  "AI & System Rules":"এআই ও সিস্টেম নিয়ম","Platform Security Audit Monitor":"প্ল্যাটফর্ম নিরাপত্তা অডিট","Open native AI & System Rules":"বিদ্যমান এআই ও সিস্টেম নিয়ম খুলুন","Open native Platform Security Audit Monitor":"বিদ্যমান প্ল্যাটফর্ম নিরাপত্তা অডিট খুলুন",
  "System Hub":"সিস্টেম হাব","Overview":"সংক্ষিপ্ত বিবরণ","Vault metadata":"ভল্টের তথ্য","Login & sessions":"লগইন ও সেশন","Operational audit":"অপারেশনাল অডিট",
  "Backup & recovery":"ব্যাকআপ ও পুনরুদ্ধার","Storage governance":"স্টোরেজ নিয়ন্ত্রণ","Collector & nodes":"কালেক্টর ও নোড",
@@ -113,6 +129,8 @@ export function SystemHubWorkspace({data}:{data:HubData}){
   return()=>{if(timer!==undefined)window.clearTimeout(timer);document.removeEventListener("visibilitychange",vis);};
  },[data.status.unlocked,expiry]);
  const unlocked=data.status.unlocked&&!expired&&!visibilityPending&&navigation.state==="idle";
+ const visibleSections=(list:readonly HubSection[])=>list.filter(section=>section!=="module-health"||(root?.platformOwner===true&&data.moduleHealthAvailable===true));
+ const currentTab=hubTabOf(data.section),railSections=visibleSections(currentTab.sections);
  const beginBusy=()=>{if(inFlight.current)return false;inFlight.current=true;setBusy(true);setMessage("");return true;};
  const endBusy=()=>{inFlight.current=false;setBusy(false);};
  const fail=(status:number)=>setMessage(status===429?"Too many attempts. Try again after the security hold.":"Verification failed or access expired. Try again securely.");
@@ -144,6 +162,25 @@ export function SystemHubWorkspace({data}:{data:HubData}){
   generation.current++;setExpired(true);setAuditRows(null);
   try{const r=await post({op:"lock"});if(!r.ok){fail(r.status);return;}void revalidator.revalidate();}
   catch{fail(503);}finally{endBusy();}
+ }
+ const tracker=root?.platformOwner===true&&unlocked?data.releaseTracker:null;
+ async function saveTracker(event:FormEvent<HTMLFormElement>){
+  event.preventDefault();
+  if(!tracker||tracker.revision===undefined||!beginBusy())return;
+  const form=event.currentTarget,values=new FormData(form),current=generation.current;
+  try{
+   const response=await post({op:"release-tracker",url:String(values.get("url")??"").trim(),enabled:values.has("enabled"),revision:tracker.revision,pin:values.get("pin")});
+   if(current!==generation.current)return;
+   if(response.status===400){setMessage("Use an HTTPS link without credentials, query or fragment.");return;}
+   if(response.status===409){setMessage("Settings changed. Reload before saving.");void revalidator.revalidate();return;}
+   if(!response.ok){fail(response.status);if(response.status===401||response.status===403)void revalidator.revalidate();return;}
+   await revalidator.revalidate();
+   if(current===generation.current)setMessage("Tracker settings saved.");
+  }catch{fail(503);}finally{
+   const pin=form.elements.namedItem("pin");
+   if(pin instanceof HTMLInputElement)pin.value="";
+   endBusy();
+  }
  }
  async function review(event:FormEvent<HTMLFormElement>){
   event.preventDefault();if(!beginBusy())return;
@@ -178,17 +215,30 @@ export function SystemHubWorkspace({data}:{data:HubData}){
    !unlocked||reset?<section className="hub-panel hub-lock"><h2>{t("Unlock required")}</h2>
     {!data.status.pinConfigured||reset?<>{!data.status.pinConfigured&&<p>{t("PIN setup is required before opening System Hub.")}</p>}{setupForm}</>:<form className="hub-form" onSubmit={unlock}>{pinInput("pin","Security PIN")}<button type="submit" disabled={busy}>{t(busy?"Working…":"Unlock")}</button><button className="hub-secondary" type="button" disabled={busy} onClick={()=>setReset(true)}>{t("Reset PIN")}</button></form>}
    </section>:
-   <div className="hub-layout">
-    <nav className="hub-rail" aria-label={t("System Hub")}>{sections.filter(section=>section!=="module-health"||(root?.platformOwner===true&&data.moduleHealthAvailable===true)).map(section=><Link key={section} to={"/system-hub?section="+section} aria-current={data.section===section?"page":undefined} className={data.section===section?"hub-current":""}>{t(labels[section])}</Link>)}</nav>
+   <><nav className="hub-tabs" aria-label={t("System Hub")}>{hubTabs.map(tab=>{const first=visibleSections(tab.sections)[0];return first&&<Link key={tab.id} to={"/system-hub?section="+first} data-menu-key={"system-hub-tab-"+tab.id} aria-current={currentTab.id===tab.id?"page":undefined} className={"hub-tab"+(currentTab.id===tab.id?" hub-current":"")}>{t(tab.label)}</Link>;})}</nav>
+   <div className={"hub-layout"+(railSections.length<2?" is-single":"")}>
+    {railSections.length>1&&<nav className="hub-rail" aria-label={t("Command center sections")}>{railSections.map(section=><Link key={section} to={"/system-hub?section="+section} aria-current={data.section===section?"page":undefined} className={data.section===section?"hub-current":""}>{t(labels[section])}</Link>)}
+     {currentTab.id==="license"&&tracker?.enabled===true&&<a data-menu-key="system-hub.release-tracker" href="/api/system-hub?open=release-tracker" target="_blank" rel="noopener noreferrer">{t("Release Tracker")} <span aria-hidden="true">↗</span></a>}
+    </nav>}
     <section className="hub-panel"><h2>{t(data.section==="module-health"&&!(root?.platformOwner===true&&data.moduleHealthAvailable===true)?"No authorized information is available.":labels[data.section])}</h2>
      {data.section==="audit"?<><p>{t("Audit review requires a new one-use PIN confirmation.")}</p><form className="hub-form" onSubmit={review}>{pinInput("pin","Security PIN")}<label className="hub-check"><input name="confirm" type="checkbox" required/>{t("I confirm this read-only, redacted audit review.")}</label><button type="submit" disabled={busy}>{t(busy?"Working…":"Review audit")}</button></form>{auditRows!==null&&table(auditRows)}</>:
      data.projection?.section===data.section?<><div className="hub-metrics">{data.projection.metrics.map(metric=><div className="hub-metric" key={metric.label}><span>{t(metric.label)}</span><strong>{metric.value===null?"—":t(String(metric.value))}</strong></div>)}</div>
       {data.projection.rows&&table(data.projection.rows)}
       {!!data.projection.links?.length&&<div className="hub-native"><p>{t("Native modules use their own access controls.")}</p>{data.projection.links.filter(link=>root?.platformOwner===true&&!root.hiddenMenuPaths?.includes(link.to)).map(link=><Link key={link.to} to={link.to}>{t(link.label)}</Link>)}</div>}
+      {data.section==="ai-training"&&root?.platformOwner===true&&<SystemHubAiTraining bn={language==="bn"}/>}
       {data.section==="module-health"&&root?.platformOwner===true&&data.moduleHealthAvailable===true&&data.projection.moduleHealth&&<ModuleHealth data={data.projection.moduleHealth} bn={language==="bn"} busy={revalidator.state!=="idle"} onRefresh={()=>void revalidator.revalidate()}/>}
       {data.section==="backup"&&root?.platformOwner===true&&data.projection.safetyBackup&&<SafetyBackupPanel data={data.projection.safetyBackup} t={t}/>}
+      {data.section==="overview"&&tracker&&tracker.revision!==undefined&&typeof tracker.url==="string"&&<details className="hub-metric" data-menu-key="system-hub.release-tracker.settings">
+       <summary>{t("Release Tracker settings")}</summary>
+       <form className="hub-form" onSubmit={saveTracker} key={tracker.revision??"new"}>
+        <label>{t("Tracker URL (HTTPS)")}<input type="url" name="url" autoComplete="off" maxLength={2048} required defaultValue={tracker.url}/></label>
+        <label className="hub-check"><input type="checkbox" name="enabled" defaultChecked={tracker.enabled}/>{t("Show in System Hub")}</label>
+        {pinInput("pin","Security PIN")}
+        <button type="submit" disabled={busy}>{t(busy?"Working…":"Save settings")}</button>
+       </form>
+      </details>}
       {data.section==="overview"&&<>{root?.platformOwner===true&&<CommercialLifecycleWorkspace english={language!=="bn"} nativeLicenseVisible={root.licenseManager===true&&!root.hiddenMenuPaths?.includes("/settings/software-subscription")}/>}{root?.platformOwner===true&&root.licenseManager===true&&!root.hiddenMenuPaths?.includes("/settings/software-subscription")&&<div className="license-workspace"><Suspense fallback={<p role="status">{t("Working…")}</p>}><LicenseManager/></Suspense></div>}{root?.platformOwner===true&&root.cacheVisibility?.license===true&&<div className="hub-native">{!root.hiddenMenuPaths?.includes("/settings/cache-licenses")&&<Link to="/settings/cache-licenses">{t("Cache Licenses")}</Link>}{!root.hiddenMenuPaths?.includes("/settings/cache-enrollment")&&<Link to="/settings/cache-enrollment">{t("Cache Node Enrollment")}</Link>}</div>}<button className="hub-secondary" type="button" disabled={busy} onClick={()=>{setAuditRows(null);setReset(true);}}>{t("Reset PIN")}</button></>}</>:<p>{t("No authorized information is available.")}</p>}
     </section>
-   </div>}
+   </div></>}
  </main>;
 }
