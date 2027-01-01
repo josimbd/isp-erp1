@@ -76,6 +76,31 @@ function merchantId(env:V14Env){
  return /^\d{1,12}$/.test(id)&&Number(id)>0?Number(id):null;
 }
 export const paybillSwitchKey=(tenant:string)=>"payments:paybill-v14:accept:"+tenant;
+/** Per-tenant list of bKash PayBill source addresses (IPv4, IPv4/CIDR or
+ * exact IPv6). Guide v1.4 has no biller-side inquiry API, so when no separate
+ * verifier is bound, a payBill is accepted as proof only if its credentials
+ * match AND it comes from one of these addresses. Empty list: no such trust. */
+export const paybillSourceKey=(tenant:string)=>"payments:paybill-v14:source-ips:"+tenant;
+const v4=(ip:string)=>{const p=ip.split(".");if(p.length!==4||p.some(x=>!/^\d{1,3}$/.test(x)||Number(x)>255))return null;return p.reduce((n,x)=>n*256+Number(x),0);};
+const v6=(ip:string)=>/^[0-9a-f:]{2,39}$/i.test(ip)&&ip.includes(":")?ip.toLowerCase():null;
+export function paybillSourceEntry(raw:unknown):string|null{
+ if(typeof raw!=="string")return null;const x=raw.trim();
+ const [ip,bits]=x.split("/");
+ if(bits!==undefined){const b=Number(bits);if(!/^\d{1,2}$/.test(bits)||b<8||b>32||v4(ip)===null)return null;return ip+"/"+b;}
+ return v4(x)!==null?x:v6(x);
+}
+export function paybillSourceAllowed(list:readonly string[],ip:string|null){
+ if(!ip)return false;const a=v4(ip.trim()),six=v6(ip.trim());
+ return list.some(entry=>{
+  const [base,bits]=entry.split("/");
+  if(bits!==undefined){if(a===null)return false;const size=Math.pow(2,32-Number(bits));return Math.floor(a/size)===Math.floor(v4(base)!/size);}
+  return a!==null?v4(entry)===a:six!==null&&entry===six;
+ });
+}
+export async function paybillSources(env:V14Env,tenant:string):Promise<string[]>{
+ const row=await env.DB.prepare("SELECT value FROM settings WHERE key=?").bind(paybillSourceKey(tenant)).first<{value:string}>();
+ try{const a:unknown=JSON.parse(row?.value||"[]");return Array.isArray(a)?a.map(paybillSourceEntry).filter((x):x is string=>!!x).slice(0,32):[];}catch{return [];}
+}
 export async function acceptingPaybill(env:V14Env,tenant:string){
  const row=await env.DB.prepare("SELECT value FROM settings WHERE key=?").bind(paybillSwitchKey(tenant)).first<{value:string}>();
  // Existing installations inherit the explicit ingress, never enable a new deployment.
@@ -225,6 +250,9 @@ export async function handleBkashPaybillV14(env:V14Env,request:Request){
  try{
   const tenant=await installationTenant(env),policy=await readPaymentPolicy(env);
   if(!permitsGateway(policy,provider)||(live&&!permitsFeature(policy,"live_mode")))return error("403","Authentication failed",403);
+  // When the owner has listed bKash's source addresses, nothing else may call.
+  const sources=await paybillSources(env,tenant),fromBkash=sources.length>0&&paybillSourceAllowed(sources,request.headers.get("CF-Connecting-IP"));
+  if(sources.length&&!fromBkash)return error("403","Authentication failed",403);
   // Fixed per-installation cap; unlike a caller-controlled key it cannot grow
   // without bound. Deploy ingress IP/WAF controls before exposing this route.
   const bucket=Math.floor(Date.now()/60000);
@@ -305,12 +333,17 @@ export async function handleBkashPaybillV14(env:V14Env,request:Request){
   if(minor!==null&&minor!==quote.minor)return error("439","Amount does not match bill");
   if(op==="queryBill")return success({ConsumerName:c.name,BillAmount:textMoney(quote.minor),BillMonth:toProviderMonth(quote.invoice.billing_period),QueryTime:stamp(),...(quote.invoice.due_date&&/^\d{4}-\d{2}-\d{2}$/.test(quote.invoice.due_date)?{BillDueDate:quote.invoice.due_date.replaceAll("-","")}:{})});
   const review={key,tenant,merchantId:m.id,trx:b.TrxId,customerId:c.id,invoiceId:quote.invoice.id,minor:quote.minor,month:quote.invoice.billing_period!};
-  if(!env.BKASH_V14_VERIFIER)return await queueReview(env,review,"verification_unavailable");
-  // The binding must independently verify a completed bKash PayBill payment,
-  // not merely echo the callback or supply a checkout order.
   const proofRequest={tenantId:tenant,merchantId:m.id,transactionId:b.TrxId,customerId:c.id,customerCode:c.code,invoiceId:quote.invoice.id,amountMinor:quote.minor,currency:"BDT",billingPeriod:quote.invoice.billing_period};
   let proof:typeof proofRequest & {verified?:boolean;creditShortCode?:string;transactionStatus?:string};
-  try{
+  if(!env.BKASH_V14_VERIFIER){
+   // Guide v1.4 model (owner's choice): bKash's authenticated payBill from a
+   // listed bKash address is the proof. Credentials were already checked above.
+   if(!fromBkash)return await queueReview(env,review,"verification_unavailable");
+   proof={...proofRequest,verified:true,transactionStatus:"Completed",creditShortCode:"PAYBILL-V14-GUIDE:"+m.id};
+   await env.DB.prepare("INSERT INTO erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,after_json) VALUES(NULL,'payments.paybill_v14.guide_proof','payments','merchant_account',?,?)").bind(String(m.id),JSON.stringify({trx:b.TrxId,invoiceId:quote.invoice.id,amountMinor:quote.minor})).run().catch(()=>{});
+  }else try{
+   // The binding must independently verify a completed bKash PayBill payment,
+   // not merely echo the callback or supply a checkout order.
    const verification=await env.BKASH_V14_VERIFIER.fetch(new Request("https://bkash-paybill-verifier.invalid/verify",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(proofRequest),redirect:"error",signal:AbortSignal.timeout(5000)}));
    if(!verification.ok)return await queueReview(env,review,"verification_unavailable");
    proof=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(await boundedPaybillBody(verification)));
