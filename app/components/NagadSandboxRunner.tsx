@@ -1,4 +1,4 @@
-import {useState} from "react";
+import {useState} from "react";import {PaymentGatewayRules} from "./PaymentGatewayRules";
 type Step={at:string;step:string;method:string;request:Record<string,unknown>;httpStatus:number|null;response:unknown};
 type Run={provider:string;environment:string;orderId:string;amount:string;currency:string;createdAt:string;updatedAt:string;status:string;paymentReferenceId?:string;trxId?:string;error?:string;steps:Step[];settlement:string;checkoutUrl?:string};
 type HistoryRow={orderId:string;amountMinor:number;status:string;trxId?:string;createdAt:number};
@@ -23,7 +23,7 @@ export function NagadSandboxRunner(){
   }catch(e){setNotice(e instanceof Error?e.message:"Sandbox request failed");}finally{setBusy(false);}
  }
  const json=current?JSON.stringify((({checkoutUrl,...sanitized})=>sanitized)(current),null,2):"";
- return <section className="pg-panel ng-sandbox" aria-label="Nagad Sandbox Test Runner"><style>{styles}</style>
+ return <section className="pg-panel ng-sandbox" aria-label="Nagad Sandbox Test Runner"><style>{styles}</style><PaymentGatewayRules gateway="nagad"/>
   <div className="ng-head"><div><h3>Nagad Sandbox Test Runner</h3><p className="pg-muted">৳10.00 · Initialize → Complete → Checkout → Verify. Test only; never settles an ERP invoice.</p></div><span className="ng-badge ng-pending">SANDBOX</span></div>
   <div className="ng-actions"><button type="button" disabled={busy} onClick={()=>void perform("sandbox-history")}>{loaded?"Refresh history":"Load Sandbox profile & history"}</button>
   {loaded&&<><label>Saved Sandbox profile <select value={profile} onChange={e=>setProfile(e.target.value)} disabled={busy}><option value="">Select profile</option>{profiles.map(p=><option value={p.id} key={p.id}>{p.name}</option>)}</select></label><button className="pg-primary" type="button" disabled={busy||!profile} onClick={()=>void perform("sandbox-start")}>Run ৳10 Sandbox Test</button></>}
