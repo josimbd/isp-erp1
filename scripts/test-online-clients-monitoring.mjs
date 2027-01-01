@@ -52,6 +52,7 @@ function load(file){
         if(authOutage){if(options?.throwOnError)throw Error('Private fixture session-store failure');return null;}
         return principal;
       },hasPermission:(actor,key)=>actor.permissions.includes('*')||actor.permissions.includes(key)};
+      if(specifier.endsWith('/module-access.server'))return {moduleAccess:async()=>({has:()=>true})};
       assert.ok(specifier.startsWith('.'),'No external service imports');
       if(specifier.endsWith('?raw')){
         const raw=fs.realpathSync(path.resolve(path.dirname(file),specifier.slice(0,-4)));

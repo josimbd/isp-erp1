@@ -1,0 +1,18 @@
+.signup{box-sizing:border-box;max-width:920px;min-height:100vh;margin:0 auto;padding:20px 14px;display:grid;gap:14px;align-content:start;color:#1e293b;--brand:linear-gradient(135deg,var(--jos-royal-plum,#5b1b6b),var(--jos-vibrant-cyan,#0088cc))}
+body:has(.signup){background:#f4f7fb}
+.signup *{box-sizing:border-box}.signup h1,.signup h2,.signup p{margin:0;line-height:1.4}.signup h1{font-size:1.4rem}
+.signup header{display:flex;justify-content:space-between;align-items:center;gap:10px}
+.signup button{min-height:44px;padding:8px 16px;border:1px solid #d5ddea;border-radius:12px;background:#fff;color:inherit;font:inherit;font-weight:600;cursor:pointer}
+.signup .signup-submit{border:0;background:var(--brand);color:#fff;box-shadow:0 4px 0 #31103b,0 8px 16px #13263d26}
+.signup .signup-submit:active{transform:translateY(2px);box-shadow:0 2px 0 #31103b}.signup .signup-submit:disabled{opacity:.6}
+.signup-code{display:grid;gap:14px}.signup-form[hidden]{display:none}.signup-form,.signup-card{display:grid;gap:14px;padding:16px;background:#fff;border:1px solid #d5ddea;border-radius:16px;min-width:0;overflow-wrap:anywhere}
+.signup label{display:grid;gap:6px;min-width:0;font-weight:600;font-size:.9rem}
+.signup input:not([type=radio]){width:100%;min-width:0;min-height:46px;padding:8px 12px;border:1px solid #c3cde0;border-radius:12px;background:#fff;color:inherit;font:inherit}
+.signup-packages{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:10px;min-width:0;margin:0;padding:0;border:0}
+.signup-packages legend{margin-bottom:8px;font-weight:600}
+.signup-packages label{align-content:start;padding:12px;border:2px solid #d5ddea;border-radius:14px;cursor:pointer;font-weight:400}
+.signup-packages label[data-chosen]{border-color:var(--jos-royal-plum,#5b1b6b);background:#faf5fb}
+.signup-packages input{justify-self:start;margin:0}.signup-packages summary{min-height:32px;display:flex;align-items:center;color:var(--jos-royal-plum,#5b1b6b);font-size:.85rem;font-weight:600;cursor:pointer}.signup-hello{font-size:1.05rem}.signup-packages strong{font-size:1.1rem}.signup-packages small{color:#52617b;line-height:1.5}
+.signup-address{display:flex;align-items:center;gap:6px;min-width:0}.signup-address input{flex:1}
+.signup-check{min-height:65px}.signup-error{color:#b42318;font-weight:600}
+.signup :is(button,input):focus-visible{outline:2px solid var(--jos-vibrant-cyan,#0088cc);outline-offset:2px}

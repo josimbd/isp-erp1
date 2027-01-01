@@ -12,7 +12,7 @@ export function ClientQuickAddProvider({allowed,zoneId="",subZoneId="",children}
 }
 const titles = {zone:"Zone",sub_zone:"Sub Zone",box_id:"Box",package_id:"Package",client_type:"Client Type"} as const;
 type Kind = keyof typeof titles;
-type PackageData = {canManageVat?:boolean;vatPolicy?:boolean;vatExempt?:boolean;vatPreset?:import("../lib/billing-discount").VatPolicy|null;packagePolicy:NetworkPolicy|null;extensionSections:UiSection[];extensionValues:Record<number,Record<string,unknown>>;routers:any[];profiles:any[];clientTypes:ConfigChoice[];vasServices:VasChoice[]};
+type PackageData = {canManageVat?:boolean;vatPolicy?:boolean;vatExempt?:boolean;vatPreset?:import("../lib/billing-discount").VatPolicy|null;packagePolicy:NetworkPolicy|null;extensionSections:UiSection[];extensionValues:Record<number,Record<string,unknown>>;routers:any[];profiles:any[];clientTypes:ConfigChoice[];vasServices:VasChoice[]|null};
 
 export function ClientQuickAddButton({field}:{field:string}) {
   const {allowed,zoneId,subZoneId}=useContext(PermissionContext);
