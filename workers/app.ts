@@ -2214,6 +2214,9 @@ export default {
     if(event.cron==="*/5 * * * *"&&(env as {BKASH_V2_ENABLED?:string}).BKASH_V2_ENABLED==="true"&&(env as MonitoringEnvironment).ISP_PRODUCT_MODE!=="monitoring"){
       ctx.waitUntil(import("../app/lib/bkash-v2.server").then(m=>m.recoverBkashV2(env)).catch(()=>console.warn("bKash V2 reconciliation unavailable")));
     }
+    if(event.cron==="*/5 * * * *"&&(env as MonitoringEnvironment).ISP_PRODUCT_MODE!=="monitoring"){
+      ctx.waitUntil(import("../app/lib/nagad-checkout.server").then(m=>m.recoverNagad(env as never)).catch(()=>console.warn("Nagad reconciliation unavailable")));
+    }
     if(event.cron==="*/5 * * * *" && (env as {SECURITY_AUDIT_ROOT_KEY?:string}).SECURITY_AUDIT_ROOT_KEY){
       ctx.waitUntil(import("../app/lib/security-audit-monitor.server").then(m=>m.runSecurityAudit(env)).catch(()=>console.warn("Security audit monitor unavailable")));
     }

@@ -18,7 +18,7 @@ const javascript = ts.transpileModule(methodSource + "\nreturn scheduled;", {
   compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
 }).outputText;
 let installationBlocked = false, monitoringAllowed = true;
-const automationCalls = [], opticalCalls = [], imports = [], messages = [], routerTicks = [];
+const automationCalls = [], opticalCalls = [], nagadCalls = [], imports = [], messages = [], routerTicks = [];
 const noOp = async () => ({});
 const bindings = {
   commercialGate:async()=>null, requireLicensedAction:async()=>null,
@@ -31,6 +31,9 @@ const bindings = {
     };
     if (path.endsWith("optical-discovery.server")) return {
       runOpticalScheduledProjection: async env => { opticalCalls.push(env); },
+    };
+    if (path.endsWith("nagad-checkout.server")) return {
+      recoverNagad: async env => { nagadCalls.push(env); },
     };
     return { deliverSupportNotifications: noOp, expirePortalPromises: noOp, expireStaffGrace: noOp };
   },
@@ -46,7 +49,7 @@ const bindings = {
 const scheduled = new Function(...Object.keys(bindings), javascript)(...Object.values(bindings));
 const now = Date.UTC(2026, 11, 2, 0);
 async function tick(mode, cron = "*/5 * * * *") {
-  automationCalls.length = 0; opticalCalls.length = 0; imports.length = 0; messages.length = 0; routerTicks.length = 0;
+  automationCalls.length = 0; opticalCalls.length = 0; nagadCalls.length = 0; imports.length = 0; messages.length = 0; routerTicks.length = 0;
   const pending = [], env = { ISP_PRODUCT_MODE: mode, DB: { prepare: () => ({ first: async () => null }) } };
   await scheduled({ cron, scheduledTime: now }, env, { waitUntil: promise => pending.push(promise) });
   await Promise.all(pending);
@@ -65,13 +68,15 @@ for (const mode of ["monitoring", "erp"]) {
   assert.equal(imports.filter(path => path.endsWith("collector-automation.server")).length, 1);
   assert.deepEqual(opticalCalls,[env],"One bounded optical projection per authorized five-minute tick");
   assert.equal(imports.filter(path => path.endsWith("optical-discovery.server")).length,1);
-  await tick(mode, "0 2 * * *"); assert.equal(automationCalls.length, 0); assert.equal(opticalCalls.length,0);
-  await tick(mode, "5 18 * * *"); assert.equal(automationCalls.length, 0); assert.equal(opticalCalls.length,0);
+  assert.deepEqual(nagadCalls, mode === "erp" ? [env] : [], "Nagad recovery runs once per ERP five-minute tick and never in monitoring mode");
+  await tick(mode, "0 2 * * *"); assert.equal(automationCalls.length, 0); assert.equal(opticalCalls.length,0); assert.equal(nagadCalls.length,0);
+  await tick(mode, "5 18 * * *"); assert.equal(automationCalls.length, 0); assert.equal(opticalCalls.length,0); assert.equal(nagadCalls.length,0);
 }
 const minuteEnv=await tick("erp","* * * * *");
 assert.deepEqual(routerTicks,[minuteEnv],"Dedicated minute tick runs only router synchronization");
 assert.equal(automationCalls.length,0,"Minute tick does not accelerate collector automation");
 assert.equal(opticalCalls.length,0,"Minute tick does not accelerate optical projection");
+assert.equal(nagadCalls.length,0,"Minute tick does not run Nagad recovery");
 assert.equal(imports.length,0,"Minute tick does not run billing/support/other imports");
 await tick("monitoring","* * * * *");assert.equal(routerTicks.length,0,"Monitoring-only installation retains its existing scheduler");
 installationBlocked=true;await tick("erp","* * * * *");assert.equal(routerTicks.length,0,"Unverified installation never runs router synchronization");
