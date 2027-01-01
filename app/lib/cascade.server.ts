@@ -3,6 +3,7 @@ import {resources,allowedLevel,resourceOf,forbidden,actionLevel,actionAreas} fro
 import actions from "../config/access-actions.json";
 import catalog from "../config/access-capabilities.json";
 import type {AuthEnv,StaffSession} from "./auth.server";
+import {defaultRoleLevel,defaultRoleLevels} from "./default-role-access";
 import {installationTenant} from "./installation-identity.server";
 import {moduleAccess} from "./module-access.server";
 
@@ -42,7 +43,11 @@ export async function cascade(env:AuthEnv,actor:StaffSession){
  const policy:Policy=JSON.parse(raw??"{}");
  const owner=admin(me)&&!me.scopes.length&&actor.role===me.role;
  const available=keys.filter(k=>access.capabilityAllowed(k));
- const roles=async(id:number)=>(await db.prepare("SELECT r.id FROM staff_role_assignments a JOIN roles r ON r.id=a.role_id WHERE a.staff_id=? AND r.is_active=1").bind(id).all<{id:number}>()).results.map(r=>roleKey(r.id));
+ const builtIn=new Map<string,string>();
+ const roles=async(id:number)=>(await db.prepare("SELECT r.* FROM staff_role_assignments a JOIN roles r ON r.id=a.role_id WHERE a.staff_id=? AND r.is_active=1").bind(id).all<{id:number;role_key?:string;is_system?:number}>()).results.map(r=>{
+   if(r.is_system===1&&r.role_key)builtIn.set(roleKey(r.id),r.role_key);
+   return roleKey(r.id);
+ });
  const capped=(person:Subject,key:Capability)=>person.scopes.every(s=>valid(s)&&get(policy,scopeKey(s),key)?.on===true&&
     (s.pop_id===null||s.branch_id===null||get(policy,"branch:"+s.branch_id,key)?.on===true));
  const direct=(person:Subject,key:Capability,assigned:string[])=>{
@@ -73,7 +78,7 @@ export async function cascade(env:AuthEnv,actor:StaffSession){
      s.branch_id===null?3:policy["branch:"+s.branch_id]?.[k]?.level??3));
    const individual=policy[member(person.id)]?.[k];
    const direct=individual&&individual.assignment===signature(person)&&!individual.delegated?individual.level:undefined;
-   return Math.min(access.level(k),direct??3,...cap,...roleIds.map(id=>policy[id]?.[k]?.level??3));
+   return Math.min(access.level(k),direct??3,...cap,...roleIds.map(id=>policy[id]?.[k]?.level??defaultRoleLevel(builtIn.get(id)??"",k)));
  };
  for(const entry of Object.values(policy[member(me.id)]??{})){
    if(!entry.delegated||entry.level===undefined||parents.has(entry.by))continue;
@@ -115,19 +120,19 @@ export async function cascade(env:AuthEnv,actor:StaffSession){
  async function editor(){
    if(!canManage)return denied();
    const targets:{id:string;label:string;levels:Record<string,number>;options:Capability[];on:Capability[]}[]=[];
-   function add(id:string,label:string,options:Capability[]){
-    targets.push({id,label,levels:Object.fromEntries(Object.entries(policy[id]??{}).flatMap(([k,v])=>v.level===undefined?[]:[[k,v.level]])),options,on:options.filter(k=>get(policy,id,k)?.on)});
+   function add(id:string,label:string,options:Capability[],defaults:Record<string,number>={}){
+    targets.push({id,label,levels:{...defaults,...Object.fromEntries(Object.entries(policy[id]??{}).flatMap(([k,v])=>v.level===undefined?[]:[[k,v.level]]))},options,on:options.filter(k=>get(policy,id,k)?.on)});
    }
    if(owner){
     const [branches,pops,groups]=await Promise.all([
      db.prepare("SELECT id,name FROM branches ORDER BY name").all<{id:number;name:string}>(),
      db.prepare("SELECT id,name,branch_id FROM pops WHERE status='active' ORDER BY name").all<{id:number;name:string;branch_id:number|null}>(),
-     db.prepare("SELECT id,role_name FROM roles WHERE is_active=1 AND role_key NOT IN ('admin','super_admin') ORDER BY role_name").all<{id:number;role_name:string}>()]);
+     db.prepare("SELECT * FROM roles WHERE is_active=1 AND role_key NOT IN ('admin','super_admin') ORDER BY role_name").all<{id:number;role_name:string;role_key?:string;is_system?:number}>()]);
     if(access.has("branches")){
      for(const b of branches.results)add("branch:"+b.id,"Branch · "+b.name,visible);
      for(const p of pops.results)add("pop:"+p.id,"POP · "+p.name,visible.filter(k=>p.branch_id===null||get(policy,"branch:"+p.branch_id,k)?.on));
     }
-    for(const r of groups.results)add(roleKey(r.id),"Role · "+r.role_name,visible.filter(k=>k!=="branches.delegate"));
+    for(const r of groups.results)add(roleKey(r.id),"Role · "+r.role_name,visible.filter(k=>k!=="branches.delegate"),r.is_system===1&&r.role_key?defaultRoleLevels(r.role_key):{});
    }
    const staff=(await db.prepare("SELECT id,name,role FROM staff WHERE is_active=1 ORDER BY name").all<Identity>()).results;
    const scopes=(await db.prepare("SELECT staff_id,branch_id,pop_id FROM enterprise_staff_scopes ORDER BY branch_id,pop_id").all<Scope&{staff_id:number}>()).results;

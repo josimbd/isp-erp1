@@ -1,0 +1,24 @@
+{
+ "always": ["page.dashboard","page.my-profile","page.search","page.pay-expired","page.internet-expired"],
+ "areas": {
+  "clients": ["page.customers","page.customers-bulk-import","page.customers-turbo-boost","page.customer-retention"],
+  "billing": ["page.billing-list","page.billing","page.billing-run","page.billing-daily-operations","page.billing-payment-receipt","page.billing-invoices-print","page.billing-payment-matching","page.billing-lookup","page.payments","page.payments-approvals","page.payments-transfers"],
+  "accounting": ["page.modules-accounting","page.finance-journal","page.finance-controls"],
+  "reports": ["page.modules-reports"],
+  "support": ["page.support","page.support-noc","page.field-tasks"],
+  "sms": ["page.modules-sms"],
+  "network": ["page.network","page.network-cache-server","page.network-ip-management","page.modules-mikrotik-telemetry-setup","page.modules-mikrotik-telemetry-live","page.modules-network","page.network-accounting","page.network-packet-loss-targets","page.btrc-settings","page.btrc-log-control","page.reports-btrc-dis","page.reports-btrc-export","page.reports-btrc-ip-log","page.reports-btrc-ip-log.csv","page.reports-btrc-ip-log.xlsx","page.reports-btrc-ip-log.print","page.reports-btrc-traffic-graph","page.reports-btrc-client-detail","page.reports-btrc-client-detail.csv","page.reports-btrc-upstream"],
+  "hr": ["page.modules-hr-payroll","page.modules-hrm-attendance-history","page.settings-attendance-shifts"]
+ },
+ "selfService": {"root":"page.modules-hr-payroll","pages":["page.modules-hrm-my-attendance","page.modules-hrm-my-payslips","page.modules-leave","page.modules-events"]},
+ "roles": {
+  "billing_staff": {"clients":3,"billing":3,"sms":3,"support":1},
+  "accounts": {"billing":3,"accounting":3,"clients":1,"reports":1},
+  "support_staff": {"support":3,"clients":1,"billing":1,"network":1},
+  "network_engineer": {"network":3,"support":3,"clients":1},
+  "hr_manager": {"hr":3,"reports":1},
+  "manager": {"clients":3,"billing":3,"support":3,"sms":3,"accounting":1,"reports":1,"network":1},
+  "viewer": {"clients":1,"billing":1,"reports":1,"network":1},
+  "staff": {}
+ }
+}
