@@ -21,9 +21,7 @@
     "JOSLINK_BASE_DOMAIN": "joslinkbd.com",
     // The register of ISPs, managed from the Master System Hub. Public registration stays closed.
     "SAAS_CATALOG_TENANT_ID": "joslink",
-    "JOSLINK_CONTROL_MODE": "signed-v1",
-    // Sender of code emails. The matching RESEND_API_KEY is a secret set in Cloudflare.
-    "EMAIL_FROM": "JOSLink <noreply@notify.joslinkbd.com>"
+    "JOSLINK_CONTROL_MODE": "signed-v1"
   },
   "assets": { "directory": "./build/client" },
   // One SQLite database per hosted ISP. Nothing uses it until ISP_HOSTING_MODE is set.
