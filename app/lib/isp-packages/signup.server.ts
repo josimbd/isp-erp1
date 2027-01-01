@@ -11,7 +11,7 @@ const purpose="JOSLink: your registration code (10 minutes) is";
 export type SignupEnv=CodeEnv&{DB?:unknown;SAAS_COMMERCE_DB?:D1Database;SAAS_CATALOG_TENANT_ID?:string;JOSLINK_SIGNUP_MODE?:string;
  JOSLINK_TURNSTILE_SITE_KEY?:string;JOSLINK_TURNSTILE_SECRET?:string;JOSLINK_BASE_DOMAIN?:string};
 export const signupHeaders={"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer"};
-const reserved=new Set(["www","erp","admin","api","app","mail","smtp","ftp","ns1","ns2","vpn","portal","pay","billing","support","status","demo","test","joslink"]);
+const reserved=new Set(["www","erp","admin","api","app","mail","smtp","ftp","ns1","ns2","vpn","portal","pay","billing","crm","support","status","demo","test","joslink"]);
 const perHour=5,hour=3_600_000,maxPending=500;
 
 export function signupSettings(env:SignupEnv){

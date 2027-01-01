@@ -1,4 +1,6 @@
 import { useEffect,useState } from "react";
+import {SoftwareAccountPanel} from "../components/SoftwareAccountPanel";
+import type {SoftwareBilling} from "../lib/isp-packages/account";
 import {canManageLicenses} from "../lib/commercial-license-registry.server";
 import {SupportConsentPanel} from "../components/SupportConsentPanel";
 import {supportConsentAvailable,type SupportConsentEnv} from "../lib/tenant-support-consent.server";
@@ -6,6 +8,9 @@ import { Form, useActionData, useLoaderData, useNavigation, useLocation, useNavi
 import { getStaffSession, hasPermission, isSameOrigin, type AuthEnv } from "../lib/auth.server";
 import { readSoftwareSubscription, subscriptionKey, validSubscription } from "../lib/software-subscription";
 import { useUiLanguage } from "../lib/use-ui-language";
+
+// Present only for an ISP hosted on JOSLink; its bill comes from there.
+const billingOf=(env:AuthEnv)=>(env as AuthEnv&{JOSLINK_BILLING?:SoftwareBilling}).JOSLINK_BILLING;
 
 async function requireManager(env: AuthEnv, request: Request) {
   const actor = await getStaffSession(env, request);
@@ -22,14 +27,19 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
   const licenses=actor.role==="super_admin"&&await canManageLicenses(env,request,actor).catch(()=>false);
   const subscription=hasPermission(actor,"settings.subscription.manage");
   if(!licenses&&!subscription)throw new Response("Software subscription management permission required",{status:403});
-  const settings=subscription?await readSoftwareSubscription(env.DB):null;
-  return {settings,licenses,supportConsent:subscription&&await supportConsentAvailable(env as SupportConsentEnv,request,actor)};
+  const account=subscription?await billingOf(env)?.summary()??null:null;
+  const settings=subscription&&!account?await readSoftwareSubscription(env.DB):null;
+  return {settings,account,returnedUnpaid:new URL(request.url).searchParams.get("pay")==="failed",licenses,supportConsent:subscription&&await supportConsentAvailable(env as SupportConsentEnv,request,actor)};
 }
 export async function action({ context, request }: ActionFunctionArgs) {
   if (request.method !== "POST" || !isSameOrigin(request)) throw new Response("Invalid request", { status: 403 });
   const env = context.cloudflare.env as AuthEnv;
   await requireManager(env, request);
   const form = await request.formData();
+  if(form.get("intent")==="pay"){
+   const checkout=await billingOf(env)?.pay(String(form.get("gateway")),Number(form.get("months")))??null;
+   return {field:"",saved:false,checkout,payFailed:!checkout};
+  }
   const value = {
     enabled: form.get("enabled") === "on",
     portalUrl: String(form.get("portalUrl") || "").trim(),
@@ -43,7 +53,7 @@ export async function action({ context, request }: ActionFunctionArgs) {
 }
 
 export default function SoftwareSubscriptionSettings() {
-  const {settings,licenses,supportConsent} = useLoaderData<typeof loader>();
+  const {settings,account,returnedUnpaid,licenses,supportConsent} = useLoaderData<typeof loader>();
   const result = useActionData<typeof action>();
   const navigation = useNavigation();
   const [enabled, setEnabled] = useState(settings?.enabled??false);
@@ -51,6 +61,8 @@ export default function SoftwareSubscriptionSettings() {
   const location=useLocation(),navigate=useNavigate();
   useEffect(()=>{if(licenses&&location.hash==="#license-manager")void navigate("/system-hub?section=overview#license-manager",{replace:true});},[licenses,location.hash,navigate]);
   return <main>
+    {account&&<SoftwareAccountPanel account={account} returnedUnpaid={returnedUnpaid} checkout={result&&"checkout" in result?result.checkout??null:null} failed={!!result&&"payFailed" in result&&!!result.payFailed}/>}
+    {account&&supportConsent&&<section className="subscription-settings"><SupportConsentPanel/></section>}
     {settings&&<section className="subscription-settings">
     <h1>{t("Software Subscription")}</h1>
     <p>{t("Open the provider’s CRM to sign in and view your software invoices, balance and account details.")}</p>
