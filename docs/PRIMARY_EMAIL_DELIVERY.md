@@ -13,6 +13,8 @@ approved release/settings path:
 - `OTP_EMAIL_ENABLED`: deployment provisioning gate, absent or false retains the legacy flow. The owner must separately enable the managed Email lane in the existing Email Settings UI; no default sends.
 - `OTP_RESEND_API_KEY`: secret restricted to the verified sender domain.
 - `OTP_RESEND_FROM`: verified sender email address.
+- `OTP_EMAIL_FROM_NAME`: configurable owner brand display name, editable in
+  ERP Email Settings. It changes only the display label, not a verified address.
 - `OTP_EMAIL_DAILY_CAP`: deployment ceiling 1–40, default 40. The ERP Email Settings limit may lower it; atomic reservation in the existing
   installation settings table. Failed and uncertain provider attempts consume
   the reservation. Provider account quotas still apply.

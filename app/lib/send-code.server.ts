@@ -3,31 +3,35 @@
 type OtpEmailMessage={to:string;subject:string;text:string;html?:string};
 type OtpMailResult="accepted"|"rejected"|"unknown";
 export type CodeEnv={RESEND_API_KEY?:string;EMAIL_FROM?:string;
- DB?:unknown;PAYMENT_POLICY_MODE?:string;PAYMENT_POLICY_TENANT_ID?:string;PAYMENT_POLICY_DB?:unknown;JOSLINK_HOSTED_TENANT?:string;STAFF_SESSION_D1_MODE?:string;OTP_EMAIL_ENABLED?:string;OTP_EMAIL_DAILY_CAP?:string;OTP_RESEND_API_KEY?:string;OTP_RESEND_FROM?:string;
+ DB?:unknown;PAYMENT_POLICY_MODE?:string;PAYMENT_POLICY_TENANT_ID?:string;PAYMENT_POLICY_DB?:unknown;JOSLINK_HOSTED_TENANT?:string;STAFF_SESSION_D1_MODE?:string;OTP_EMAIL_ENABLED?:string;OTP_EMAIL_DAILY_CAP?:string;OTP_EMAIL_FROM_NAME?:string;OTP_RESEND_API_KEY?:string;OTP_RESEND_FROM?:string;
  OTP_EMAIL_CF?:SendEmail;OTP_CLOUDFLARE_ACCOUNT_ID?:string;OTP_CLOUDFLARE_API_TOKEN?:string;OTP_CLOUDFLARE_VERIFIED?:string;OTP_CLOUDFLARE_FROM?:string;OTP_CLOUDFLARE_RECIPIENTS?:string;OTP_WHATSAPP_TOKEN?:string;OTP_WHATSAPP_PHONE_ID?:string;OTP_WHATSAPP_TEMPLATE?:string;SMS_GATEWAY_URL?:string;SMS_GATEWAY_TOKEN?:string;TELEGRAM_BOT_TOKEN?:string;TELEGRAM_BOT_NAME?:string};
 export type Channel="telegram"|"email"|"whatsapp"|"sms";
 
 const address=(value:string|undefined)=>!!value&&value.length<=254&&/^[^\s@<>;,]+@[^\s@<>;,]+\.[a-z]{2,}$/i.test(value);
 export const managedOtpEmail=(env:CodeEnv)=>env.OTP_EMAIL_ENABLED==="true"&&env.PAYMENT_POLICY_MODE==="owner_standalone"&&!env.PAYMENT_POLICY_TENANT_ID&&!env.PAYMENT_POLICY_DB&&!env.JOSLINK_HOSTED_TENANT;
 const policyKey="managed_otp_email_v1";
-type ManagedPolicy={enabled:boolean;resendOn:boolean;cloudflareOn:boolean;dailyCap:number;revision:number};
-const defaults:ManagedPolicy={enabled:false,resendOn:false,cloudflareOn:false,dailyCap:40,revision:0};
-const isPolicy=(p:unknown):p is ManagedPolicy=>{
+type ManagedPolicy={enabled:boolean;resendOn:boolean;cloudflareOn:boolean;dailyCap:number;revision:number;senderName:string};
+type StoredPolicy=Omit<ManagedPolicy,"senderName">&{senderName?:string};
+const validSenderName=(value:unknown):value is string=>typeof value==="string"&&value.length<=100&&value.trim()===value&&/^[\p{L}\p{N}\p{M} .&'()_-]*$/u.test(value);
+const defaultSenderName=(env:CodeEnv)=>{const name=env.OTP_EMAIL_FROM_NAME?.trim()??"";return validSenderName(name)?name:"";};
+const defaults=(env:CodeEnv):ManagedPolicy=>({enabled:false,resendOn:false,cloudflareOn:false,dailyCap:40,revision:0,senderName:defaultSenderName(env)});
+const isPolicy=(p:unknown):p is StoredPolicy=>{
  if(!p||typeof p!=="object")return false;
  const a=p as Record<string,unknown>;
  return typeof a.enabled==="boolean"&&typeof a.resendOn==="boolean"&&typeof a.cloudflareOn==="boolean"&&
   Number.isInteger(a.dailyCap)&&Number(a.dailyCap)>=1&&Number(a.dailyCap)<=40&&
-  Number.isSafeInteger(a.revision)&&Number(a.revision)>=0&&(!a.enabled||a.resendOn||a.cloudflareOn);
+  Number.isSafeInteger(a.revision)&&Number(a.revision)>=0&&(!a.enabled||a.resendOn||a.cloudflareOn)&&
+  (a.senderName===undefined||validSenderName(a.senderName));
 };
 async function readManagedPolicy(env:CodeEnv):Promise<{policy:ManagedPolicy;raw:string|null;valid:boolean}>{
- if(!managedOtpEmail(env)||!env.DB)return {policy:defaults,raw:null,valid:false};
+ if(!managedOtpEmail(env)||!env.DB)return {policy:defaults(env),raw:null,valid:false};
  try{
   const row=await (env.DB as D1Database).prepare("SELECT value FROM settings WHERE key=?").bind(policyKey).first<{value:string}>();
-  if(!row)return {policy:defaults,raw:null,valid:true};
+  if(!row)return {policy:defaults(env),raw:null,valid:true};
   const p:unknown=JSON.parse(row.value);
-  if(!isPolicy(p)||p.revision<1)return {policy:defaults,raw:null,valid:false};
-  return {policy:{enabled:p.enabled,resendOn:p.resendOn,cloudflareOn:p.cloudflareOn,dailyCap:p.dailyCap,revision:p.revision},raw:row.value,valid:true};
- }catch{return {policy:defaults,raw:null,valid:false};}
+  if(!isPolicy(p)||p.revision<1)return {policy:defaults(env),raw:null,valid:false};
+  return {policy:{enabled:p.enabled,resendOn:p.resendOn,cloudflareOn:p.cloudflareOn,dailyCap:p.dailyCap,revision:p.revision,senderName:p.senderName??defaultSenderName(env)},raw:row.value,valid:true};
+ }catch{return {policy:defaults(env),raw:null,valid:false};}
 }
 
 function resendReady(env:CodeEnv){return !!env.OTP_RESEND_API_KEY?.trim()&&address(env.OTP_RESEND_FROM);}
@@ -39,16 +43,16 @@ function cfRestReady(env:CodeEnv){
   /^[!-~]{8,200}$/.test(env.OTP_CLOUDFLARE_API_TOKEN??"");
 }
 function cfReady(env:CodeEnv){return env.OTP_CLOUDFLARE_VERIFIED==="true"&&(!!env.OTP_EMAIL_CF||cfRestReady(env))&&address(env.OTP_CLOUDFLARE_FROM)&&verifiedCloudflareRecipients(env).length>0;}
-async function sendCloudflareOtp(env:CodeEnv,message:OtpEmailMessage,transport:typeof fetch):Promise<OtpMailResult>{
+async function sendCloudflareOtp(env:CodeEnv,message:OtpEmailMessage,senderName:string,transport:typeof fetch):Promise<OtpMailResult>{
  try{
   if(env.OTP_EMAIL_CF){
-   const sent=await env.OTP_EMAIL_CF.send({...message,from:env.OTP_CLOUDFLARE_FROM!});
+   const sent=await env.OTP_EMAIL_CF.send({...message,from:senderName?{email:env.OTP_CLOUDFLARE_FROM!,name:senderName}:env.OTP_CLOUDFLARE_FROM!});
    return sent?.messageId?"accepted":"unknown";
   }
   // Private, account-scoped Email Sending Write token. No production account
   // ID or infrastructure configuration is committed to the public source.
   if(!cfRestReady(env))return "rejected";
-  const response=await transport("https://api.cloudflare.com/client/v4/accounts/"+env.OTP_CLOUDFLARE_ACCOUNT_ID+"/email/sending/send",{method:"POST",headers:{Authorization:"Bearer "+env.OTP_CLOUDFLARE_API_TOKEN,"Content-Type":"application/json"},body:JSON.stringify({...message,from:env.OTP_CLOUDFLARE_FROM}),signal:AbortSignal.timeout(8_000),redirect:"error"});
+  const response=await transport("https://api.cloudflare.com/client/v4/accounts/"+env.OTP_CLOUDFLARE_ACCOUNT_ID+"/email/sending/send",{method:"POST",headers:{Authorization:"Bearer "+env.OTP_CLOUDFLARE_API_TOKEN,"Content-Type":"application/json"},body:JSON.stringify({...message,from:senderName?{address:env.OTP_CLOUDFLARE_FROM,name:senderName}:env.OTP_CLOUDFLARE_FROM}),signal:AbortSignal.timeout(8_000),redirect:"error"});
   if(!response.ok)return response.status>=500||response.status===408||response.status===409?"unknown":"rejected";
   const result=await response.json() as {success?:boolean;result?:{message_id?:string;delivered?:string[];queued?:string[];permanent_bounces?:string[];suppressed_recipients?:string[]}};
   const data=result.result,recipient=message.to.toLowerCase();
@@ -66,14 +70,14 @@ export async function managedOtpEmailStatus(env:CodeEnv){
  * authoritative D1 session and actor must still be valid in the same write. */
 export async function saveManagedOtpEmail(env:CodeEnv,actorId:number,sessionDigest:string,value:unknown,now=Date.now()):Promise<200|400|403|409|503>{
  if(!managedOtpEmail(env)||env.STAFF_SESSION_D1_MODE!=="authoritative"||!env.DB||!Number.isSafeInteger(actorId)||actorId<1||!/^[0-9a-f]{64}$/.test(sessionDigest))return 403;
- if(!isPolicy(value))return 400;
+ if(!isPolicy(value)||!validSenderName(value.senderName))return 400;
  const current=await readManagedPolicy(env);
  if(!current.valid)return 503;
  if(value.revision!==current.policy.revision)return 409;
  if(value.revision>=Number.MAX_SAFE_INTEGER)return 409;
  if(value.enabled&&((value.resendOn&&!resendReady(env)&&(!current.policy.enabled||!current.policy.resendOn))||
   (value.cloudflareOn&&!cfReady(env)&&(!current.policy.enabled||!current.policy.cloudflareOn))))return 400;
- const policy:ManagedPolicy={enabled:value.enabled,resendOn:value.resendOn,cloudflareOn:value.cloudflareOn,dailyCap:value.dailyCap,revision:value.revision+1};
+ const policy:ManagedPolicy={enabled:value.enabled,resendOn:value.resendOn,cloudflareOn:value.cloudflareOn,dailyCap:value.dailyCap,revision:value.revision+1,senderName:value.senderName};
  const raw=JSON.stringify(policy),db=env.DB as D1Database;
  const fence=`EXISTS(SELECT 1 FROM staff s JOIN staff_auth_session_records r ON r.staff_id=s.id
   LEFT JOIN hrm_staff_account_controls c ON c.staff_id=s.id
@@ -124,7 +128,7 @@ export async function sendOtpEmail(env:CodeEnv,message:OtpEmailMessage,transport
  if((!resendAllowed&&!cfAllowed)||!await reserveOtpEmail(env,state.policy,state.raw))return "rejected";
  if(resendAllowed){
   try{
-   const result=await transport("https://api.resend.com/emails",{method:"POST",headers:{Authorization:"Bearer "+env.OTP_RESEND_API_KEY,"Content-Type":"application/json"},body:JSON.stringify({...message,from:env.OTP_RESEND_FROM,to:[message.to]}),signal:AbortSignal.timeout(8_000)});
+   const result=await transport("https://api.resend.com/emails",{method:"POST",headers:{Authorization:"Bearer "+env.OTP_RESEND_API_KEY,"Content-Type":"application/json"},body:JSON.stringify({...message,from:state.policy.senderName?state.policy.senderName+" <"+env.OTP_RESEND_FROM+">":env.OTP_RESEND_FROM,to:[message.to]}),signal:AbortSignal.timeout(8_000)});
    if(result.ok)return "accepted";
    // Do not retry invalid recipients, requests in conflict, or provider errors
    // whose acceptance is uncertain. 429 is a documented quota/rate rejection.
@@ -133,7 +137,7 @@ export async function sendOtpEmail(env:CodeEnv,message:OtpEmailMessage,transport
   }catch{return "unknown";}
  }
  if(!cfAllowed)return "rejected";
- return sendCloudflareOtp(env,message,transport);
+ return sendCloudflareOtp(env,message,state.policy.senderName,transport);
 }
 
 export function channels(env:CodeEnv):Channel[]{

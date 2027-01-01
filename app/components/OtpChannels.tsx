@@ -7,14 +7,15 @@ const kinds=[
  {kind:"telegram",title:["Telegram bot (free)","Telegram bot (ফ্রি)"],fields:[["botToken","Bot token","password"],["botName","Bot username","text"]]}
 ] as const;
 type Saved=Record<string,boolean>;
-type ManagedEmail={enabled:boolean;resendOn:boolean;cloudflareOn:boolean;dailyCap:number;resendReady:boolean;cloudflareReady:boolean;revision:number;valid?:boolean};
+type ManagedEmail={enabled:boolean;resendOn:boolean;cloudflareOn:boolean;dailyCap:number;resendReady:boolean;cloudflareReady:boolean;revision:number;senderName:string;valid?:boolean};
 type ChannelState={ready:boolean;saved:Saved;managedEmail?:ManagedEmail;legacyEmailAllowed?:boolean};
-type ManagedDraft=Pick<ManagedEmail,"enabled"|"resendOn"|"cloudflareOn"|"revision">&{dailyCap:string};
+type ManagedDraft=Pick<ManagedEmail,"enabled"|"resendOn"|"cloudflareOn"|"revision"|"senderName">&{dailyCap:string};
 type ChannelReply=Partial<ChannelState>&{error?:string};
+const senderNameValid=(value:string)=>value.length<=100&&/^[\p{L}\p{N}\p{M} .&'()_-]*$/u.test(value.trim());
 const dailyCapValid=(value:number)=>Number.isInteger(value)&&value>=1&&value<=40;
-const draftFrom=(value:ManagedEmail):ManagedDraft=>({enabled:value.enabled,resendOn:value.resendOn,cloudflareOn:value.cloudflareOn,dailyCap:String(value.dailyCap),revision:value.revision});
+const draftFrom=(value:ManagedEmail):ManagedDraft=>({enabled:value.enabled,resendOn:value.resendOn,cloudflareOn:value.cloudflareOn,dailyCap:String(value.dailyCap),revision:value.revision,senderName:value.senderName});
 function validManaged(value:ManagedEmail|undefined):value is ManagedEmail{
- return !!value&&[value.enabled,value.resendOn,value.cloudflareOn,value.resendReady,value.cloudflareReady].every(v=>typeof v==="boolean")&&dailyCapValid(value.dailyCap)&&Number.isSafeInteger(value.revision)&&value.revision>=0;
+ return !!value&&[value.enabled,value.resendOn,value.cloudflareOn,value.resendReady,value.cloudflareReady].every(v=>typeof v==="boolean")&&dailyCapValid(value.dailyCap)&&typeof value.senderName==="string"&&senderNameValid(value.senderName)&&Number.isSafeInteger(value.revision)&&value.revision>=0;
 }
 
 /** Channels for one-time codes. Saved values are never shown again. */
@@ -42,17 +43,17 @@ export function OtpChannels({bn}:{bn:boolean}){
  }
  const managed=state?.managedEmail;
  const cap=Number(managedDraft?.dailyCap);
- const validDraft=!!managedDraft&&!!managed&&managed.valid!==false&&dailyCapValid(cap)&&(!managedDraft.enabled||(
+ const validDraft=!!managedDraft&&!!managed&&managed.valid!==false&&senderNameValid(managedDraft.senderName)&&dailyCapValid(cap)&&(!managedDraft.enabled||(
   (managedDraft.resendOn||managedDraft.cloudflareOn)&&(!managedDraft.resendOn||managed.resendReady)&&(!managedDraft.cloudflareOn||managed.cloudflareReady)
  ));
  const invalidPolicy=managed?.valid===false;
- const dirty=!!managedDraft&&!!managed&&(managedDraft.enabled!==managed.enabled||managedDraft.resendOn!==managed.resendOn||managedDraft.cloudflareOn!==managed.cloudflareOn||cap!==managed.dailyCap);
+ const dirty=!!managedDraft&&!!managed&&(managedDraft.enabled!==managed.enabled||managedDraft.resendOn!==managed.resendOn||managedDraft.cloudflareOn!==managed.cloudflareOn||cap!==managed.dailyCap||managedDraft.senderName.trim()!==managed.senderName);
  async function saveManaged(){
   if(inFlight.current||!managedDraft||!validDraft||!dirty||reloadRequired)return;
   inFlight.current=true;setBusy(true);setNote("");
   try{
-   const {enabled,resendOn,cloudflareOn,revision}=managedDraft;
-   const r=await fetch("/api/otp-channels",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({kind:"managed_email",values:{enabled,resendOn,cloudflareOn,dailyCap:cap,revision}})});
+   const {enabled,resendOn,cloudflareOn,revision,senderName}=managedDraft;
+   const r=await fetch("/api/otp-channels",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({kind:"managed_email",values:{enabled,resendOn,cloudflareOn,dailyCap:cap,revision,senderName:senderName.trim()}})});
    const answer=await r.json() as ChannelReply;
    if(r.ok&&answer.saved&&validManaged(answer.managedEmail)){
     accept({...state!,...answer,saved:answer.saved,managedEmail:answer.managedEmail});setNote(t("Email settings saved.","ইমেইল সেটিংস সংরক্ষণ হয়েছে।"));
@@ -88,11 +89,12 @@ export function OtpChannels({bn}:{bn:boolean}){
      <p>{provider.ready?t("Configuration available","কনফিগারেশন প্রস্তুত"):t("Configuration unavailable","কনফিগারেশন প্রস্তুত নয়")}</p>
      {provider.key==="cloudflareOn"&&<p>{t("Verified destination addresses only.","শুধু যাচাইকৃত গন্তব্য ইমেইল ঠিকানা।")}</p>}
     </div>)}
+    <label>{t("From display name","প্রেরকের নাম (From)")}<input type="text" maxLength={100} value={managedDraft.senderName} disabled={busy||reloadRequired||invalidPolicy} onChange={e=>setManagedDraft(old=>old?{...old,senderName:e.target.value}:old)}/><small>{t("The verified sender address stays unchanged.","যাচাইকৃত প্রেরকের ইমেইল ঠিকানা অপরিবর্তিত থাকবে।")}</small></label>
     <label>{t("Daily email limit (1–40)","দৈনিক ইমেইল সীমা (১–৪০)")}<input type="number" min={1} max={40} step={1} required value={managedDraft.dailyCap} disabled={busy||reloadRequired||invalidPolicy} onChange={e=>setManagedDraft(old=>old?{...old,dailyCap:e.target.value}:old)}/></label>
     <button type="submit" disabled={busy||reloadRequired||!validDraft||!dirty}>{t("Save","সংরক্ষণ")}</button>
     {(reloadRequired||invalidPolicy)&&<button type="button" disabled={busy} onClick={()=>void reloadManaged()}>{t("Reload current settings","বর্তমান সেটিংস দেখুন")}</button>}
    </form>
-   {!validDraft&&managedDraft.enabled&&<p role="status">{t("Select at least one available provider and a limit from 1 to 40.","অন্তত একটি প্রস্তুত প্রোভাইডার এবং ১ থেকে ৪০-এর মধ্যে সীমা নির্বাচন করুন।")}</p>}
+   {!validDraft&&managedDraft.enabled&&<p role="status">{t("Check the provider, display name and a limit from 1 to 40.","প্রোভাইডার, প্রেরকের নাম ও ১ থেকে ৪০-এর মধ্যে সীমা যাচাই করুন।")}</p>}
   </details>}
   {!state.ready&&<p role="alert">{t("Secure storage is not set up on this installation yet.","এই ইনস্টলেশনে নিরাপদ স্টোরেজ এখনো সেট করা হয়নি।")}</p>}
   {kinds.filter(item=>item.kind!=="email"||showLegacyEmail).map(item=><details key={item.kind}><summary>{t(item.title[0],item.title[1])} — {state.saved[item.kind]?t("Added","যোগ করা আছে"):t("Default","ডিফল্ট")}</summary>

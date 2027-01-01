@@ -78,13 +78,15 @@ try{
 
  let cfSent=[],rsSent=[],mode=200;
  const adapter=async(url,options)=>{rsSent.push({url,headers:options.headers,body:JSON.parse(options.body)});if(mode==="timeout")throw Error("unknown");return new Response(null,{status:mode});};
- const managed={DB:mailDb,PAYMENT_POLICY_MODE:"owner_standalone",STAFF_SESSION_D1_MODE:"authoritative",OTP_EMAIL_ENABLED:"true",OTP_CLOUDFLARE_VERIFIED:"true",OTP_EMAIL_DAILY_CAP:"40",OTP_RESEND_API_KEY:"synthetic-dedicated",OTP_RESEND_FROM:"otp@example.invalid",OTP_EMAIL_CF:{send:async message=>{cfSent.push(message);return {messageId:"synthetic"};}},OTP_CLOUDFLARE_FROM:"staff@example.invalid",OTP_CLOUDFLARE_RECIPIENTS:"owner@example.invalid"};
+ const managed={DB:mailDb,PAYMENT_POLICY_MODE:"owner_standalone",STAFF_SESSION_D1_MODE:"authoritative",OTP_EMAIL_ENABLED:"true",OTP_EMAIL_FROM_NAME:"Synthetic ISP",OTP_CLOUDFLARE_VERIFIED:"true",OTP_EMAIL_DAILY_CAP:"40",OTP_RESEND_API_KEY:"synthetic-dedicated",OTP_RESEND_FROM:"otp@example.invalid",OTP_EMAIL_CF:{send:async message=>{cfSent.push(message);return {messageId:"synthetic"};}},OTP_CLOUDFLARE_FROM:"staff@example.invalid",OTP_CLOUDFLARE_RECIPIENTS:"owner@example.invalid"};
  const message={to:"owner@example.invalid",subject:"Code",text:"Synthetic code"};
  assert.equal(lib.otpEmailConfigured(managed),true);
  assert.equal(lib.otpEmailConfigured({...managed,OTP_EMAIL_ENABLED:"false"}),false);
  assert.equal(lib.otpEmailConfigured({...managed,JOSLINK_HOSTED_TENANT:"other"}),false);
  assert.equal(await lib.sendOtpEmail(managed,message,adapter),"rejected");assert.equal(rsSent.length,0,"default OFF");
- const policy={enabled:true,resendOn:true,cloudflareOn:true,dailyCap:40,revision:0};
+ const policy={enabled:true,resendOn:true,cloudflareOn:true,dailyCap:40,revision:0,senderName:"Synthetic ISP"};
+ assert.equal((await lib.managedOtpEmailStatus(managed)).senderName,"Synthetic ISP");
+ assert.equal(await lib.saveManagedOtpEmail(managed,1,digest,{...policy,senderName:"Unsafe\r\nBcc:test@example.invalid"},now),400);
  assert.equal(await lib.saveManagedOtpEmail(managed,2,digest,policy,now),409,"non-owner SQL fence");
  assert.equal(await lib.saveManagedOtpEmail({...managed,OTP_CLOUDFLARE_VERIFIED:"false"},1,digest,policy,now),400,"cannot enable unverified Cloudflare");
  assert.equal(await lib.saveManagedOtpEmail(managed,1,digest,policy,now),200);
@@ -96,10 +98,10 @@ try{
  assert.equal(await lib.saveManagedOtpEmail(managed,1,digest,{...policy,revision:1,dailyCap:39},now),409,"revoked session denied");
  quota.exec("UPDATE staff_auth_session_records SET revoked_at_ms=NULL WHERE staff_id=1");
  assert.equal(await lib.sendOtpEmail(managed,message,adapter),"accepted");
- assert.equal(rsSent.at(-1).headers.Authorization,"Bearer synthetic-dedicated");assert.equal(cfSent.length,0);
+ assert.equal(rsSent.at(-1).headers.Authorization,"Bearer synthetic-dedicated");assert.equal(rsSent.at(-1).body.from,"Synthetic ISP <otp@example.invalid>");assert.equal(cfSent.length,0);
  mode=429;
  assert.equal(await lib.sendOtpEmail(managed,message,adapter),"accepted");assert.equal(cfSent.length,1);
- assert.equal(cfSent[0].from,"staff@example.invalid");assert.equal(cfSent[0].to,message.to);
+ assert.deepEqual(cfSent[0].from,{email:"staff@example.invalid",name:"Synthetic ISP"});assert.equal(cfSent[0].to,message.to);
  assert.equal(await lib.sendOtpEmail(managed,{...message,to:"other@example.invalid"},adapter),"rejected");assert.equal(cfSent.length,1);
  for(const unknown of [500,408,409,"timeout"]){mode=unknown;assert.equal(await lib.sendOtpEmail(managed,message,adapter),"unknown");assert.equal(cfSent.length,1);}
  mode=422;assert.equal(await lib.sendOtpEmail(managed,message,adapter),"rejected");assert.equal(cfSent.length,1);
@@ -109,9 +111,9 @@ try{
  assert.equal(await lib.sendOtpEmail({...managed,DB:undefined},message,adapter),"rejected");
  const actual=Number(quota.prepare("SELECT value FROM settings WHERE key='otp_email_daily_quota_v1'").get().value.split(":")[1]);
  const cap=actual+2;
- assert.equal(await lib.saveManagedOtpEmail(managed,1,digest,{...policy,dailyCap:cap,revision:1},now),200);
+ assert.equal(await lib.saveManagedOtpEmail(managed,1,digest,{...policy,dailyCap:cap,revision:1,senderName:"Synthetic Updated"},now),200);
  const results=await Promise.all(Array.from({length:6},()=>lib.sendOtpEmail(managed,message,adapter)));
- assert.equal(results.filter(x=>x==="accepted").length,2);assert.equal(rsSent.length,before+2);
+ assert.equal(results.filter(x=>x==="accepted").length,2);assert.equal(rsSent.length,before+2);assert.equal(rsSent.at(-1).body.from,"Synthetic Updated <otp@example.invalid>");
  // No managed key can accidentally be used by the legacy invoice key path.
  assert.equal(await lib.sendOtpEmail({...managed,OTP_EMAIL_ENABLED:"false"},message,adapter),"rejected");
 
@@ -155,7 +157,7 @@ try{
  const restProvider=async(url,options)=>{restCalls.push({url,headers:options.headers,body:JSON.parse(options.body),redirect:options.redirect});return Response.json({success:true,result:{message_id:"synthetic-id",queued:[message.to],delivered:[],permanent_bounces:[],suppressed_recipients:[]}});};
  assert.equal(await lib.sendOtpEmail(privateRest,message,restProvider),"accepted");
  assert.equal(restCalls[0].url,"https://api.cloudflare.com/client/v4/accounts/"+"c".repeat(32)+"/email/sending/send");
- assert.equal(restCalls[0].headers.Authorization,"Bearer synthetic-sending-only");assert.equal(restCalls[0].redirect,"error");
+ assert.equal(restCalls[0].headers.Authorization,"Bearer synthetic-sending-only");assert.deepEqual(restCalls[0].body.from,{address:"staff@example.invalid",name:"Synthetic ISP"});assert.equal(restCalls[0].redirect,"error");
  assert.equal(await lib.sendOtpEmail(privateRest,{...message,to:"other@example.invalid"},restProvider),"rejected");assert.equal(restCalls.length,1);
  assert.equal(await lib.sendOtpEmail({...privateRest,OTP_CLOUDFLARE_VERIFIED:"false"},message,restProvider),"rejected");
  assert.equal(await lib.sendOtpEmail({...privateRest,OTP_CLOUDFLARE_ACCOUNT_ID:"invalid"},message,restProvider),"rejected");assert.equal(restCalls.length,1);
@@ -184,7 +186,7 @@ export default {async fetch(request,bindings){
  let submitted=0;
  const transport=async()=>{submitted++;return new Response(null,{status:200});};
  const mail={to:"owner@example.invalid",subject:"Synthetic",text:"Synthetic"};
- const policy={enabled:true,resendOn:true,cloudflareOn:false,dailyCap:2,revision:0};
+ const policy={enabled:true,resendOn:true,cloudflareOn:false,dailyCap:2,revision:0,senderName:"Synthetic ISP"};
  const before=await sendOtpEmail(env,mail,transport);
  const saved=await saveManagedOtpEmail(env,1,digest,policy,now);
  const stale=await saveManagedOtpEmail(env,1,digest,policy,now);
