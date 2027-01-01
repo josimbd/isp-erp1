@@ -301,6 +301,8 @@
     "migrations/2026-12-31-search-log-indexes.sql": "a3a4769e5f3b0f6af23d658ea58b0badb1ef2f364494af8e4858963a9fa4e6ab"
   },
   "edges": [
+    "app/lib/account-recovery.server.ts -> app/lib/sms-vault.server.ts",
+    "app/lib/account-recovery.server.ts -> app/lib/sms.ts",
     "app/lib/auto-suspend.ts -> app/lib/sms.ts",
     "app/lib/billing-portal.server.ts -> app/lib/auth.server.ts",
     "app/lib/billing-vat.server.ts -> app/lib/auth.server.ts",
@@ -425,6 +427,8 @@
     "workers/lib/mikrotik-frozen-ingest.ts -> app/lib/payment-tenant-policy.server.ts"
   ],
   "calls": [
+    "app/lib/account-recovery.server.ts sendSms 5",
+    "app/lib/account-recovery.server.ts sendSmsViaVault 5",
     "app/lib/auto-suspend.ts notifySuspension 4",
     "app/lib/field-dispatch.server.ts sendSms 5",
     "app/lib/inventory-campaign.server.ts sendSmsViaVault 5",
