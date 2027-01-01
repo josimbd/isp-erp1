@@ -121,13 +121,13 @@ async function pay(invoice,amount,gateway,merchant,tx){
  sql.exec(fs.readFileSync("migrations/2026-12-20-bkash-v2-credential-controls.sql","utf8"));
  sql.exec("CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT,updated_at TEXT)");
  const runtime={...live,BKASH_V2_BASE_URL:"https://live.example.test/v2/",BKASH_V2_API_HOST:"live.example.test",BKASH_V2_CHECKOUT_HOSTS:"checkout.example.test",BKASH_V2_CALLBACK_ORIGIN:"https://erp.example.test",BKASH_V2_APP_KEY:"fixture-key",BKASH_V2_APP_SECRET:"fixture-secret",BKASH_V2_USERNAME:"fixture-user",BKASH_V2_PASSWORD:"fixture-password",BKASH_V2_TOKEN_ENCRYPTION_KEY:"a".repeat(64),BKASH_V2_AUTH_STYLE:"raw"};
- let executeCalls=0,queryCalls=0,grantCalls=0,remoteCompleted=false;
+ let executeCalls=0,queryCalls=0,grantCalls=0,remoteCompleted=false,queryDown=false;
  const proof={paymentId:"PID-V2-CB",merchantInvoiceNumber:"order-v2-cb",amount:"100.00",currency:"BDT",intent:"sale",trxId:"TRX-V2-CB",transactionStatus:"Completed"};
  globalThis.fetch=async(url,opt)=>{
   const path=new URL(url).pathname,body=JSON.parse(opt.body);
   if(path.endsWith("/auth/grant-token")){grantCalls++;return Response.json({id_token:"local-fixture-token",expires_in:3600,statusCode:"0000"});}
   if(path.endsWith("/payment/execute")){executeCalls++;return Response.json({...proof,paymentId:body.paymentId,merchantInvoiceNumber:"order-v2-direct",trxId:"TRX-V2-DIRECT"});}
-  if(path.endsWith("/query/payment")){queryCalls++;return Response.json(remoteCompleted?proof:{...proof,transactionStatus:"Initiated",trxId:undefined});}
+  if(path.endsWith("/query/payment")){queryCalls++;if(queryDown)throw Error("synthetic timeout");return Response.json(remoteCompleted&&body.paymentId===proof.paymentId?proof:{...proof,paymentId:body.paymentId,merchantInvoiceNumber:undefined,transactionStatus:"Initiated",trxId:undefined});}
   throw Error("Unexpected synthetic provider operation");
  };
  const signature="fixture-cb-signature",hash=await digest(signature),nonce="cb-order-nonce";
@@ -140,10 +140,10 @@ async function pay(invoice,amount,gateway,merchant,tx){
  seed("order-v2-cb",5,"PID-V2-CB",nonce);
  const failed=await callback(runtime,request(nonce,"PID-V2-CB","failure"),"owner_standalone",nonce);
  assert.match(await failed.text(),/Automatic verification continues/);
- assert.equal(sql.prepare("SELECT status FROM bkash_v2_transactions WHERE merchant_invoice_number='order-v2-cb'").get().status,"query_pending");
+ assert.equal(sql.prepare("SELECT status FROM bkash_v2_transactions WHERE merchant_invoice_number='order-v2-cb'").get().status,"initiated");
  assert.equal(sql.prepare("SELECT status FROM invoices WHERE id=5").get().status,"unpaid");
  assert.equal(executeCalls,0);assert.equal(queryCalls,1);
- sql.prepare("UPDATE bkash_v2_transactions SET updated_at_ms=? WHERE merchant_invoice_number='order-v2-cb'").run(Date.now()-180000);
+ sql.prepare("UPDATE bkash_v2_transactions SET updated_at_ms=? WHERE merchant_invoice_number='order-v2-cb'").run(Date.now()-61*60000);
  remoteCompleted=true;await recoverBkashV2(runtime);
  assert.equal(sql.prepare("SELECT status FROM invoices WHERE id=5").get().status,"paid");assert.equal(v2Expiry(),expected(60));
  assert.equal(sql.prepare("SELECT status FROM bkash_v2_transactions WHERE merchant_invoice_number='order-v2-cb'").get().status,"settled");
@@ -157,6 +157,43 @@ async function pay(invoice,amount,gateway,merchant,tx){
  assert.equal(sql.prepare("SELECT count(*) n FROM bkash_v2_transactions WHERE environment='live' AND status='cancel_review'").get().n,0);
  console.log("PASS Live callback: immediate verified auto settlement, uncertain callback remains unpaid, scheduled Query settles without manual approval, no duplicate Execute, no live Review state");
  console.log("PASS V2 live proof, sandbox deny, legacy provider deny, independent V2 auto switch, mismatch deny, one ledger payment and expiry renewal, replay reject; legacy settlement mode unchanged");
+
+ // Held orders are released only after the hold window and only when bKash
+ // answers for that exact payment with a status other than Completed.
+ sql.exec("INSERT INTO invoices VALUES(10,2,2,100,'unpaid',NULL,NULL),(11,2,2,100,'unpaid',NULL,NULL)");
+ seed("order-v2-abandon",10,"PID-V2-AB","ab-nonce");
+ const held=n=>sql.prepare("SELECT status,checkout_url FROM bkash_v2_transactions WHERE merchant_invoice_number=?").get(n);
+ const attempt=n=>sql.prepare("SELECT status FROM payment_checkout_attempts WHERE internal_order_id=?").get(n).status;
+ await recoverBkashV2(runtime);
+ assert.equal(held("order-v2-abandon").status,"initiated","a fresh checkout is never released");
+ const cancelled=await callback(runtime,request("ab-nonce","PID-V2-AB","cancel"),"owner_standalone","ab-nonce");
+ assert.match(await cancelled.text(),/Automatic verification continues/);
+ assert.equal(held("order-v2-abandon").status,"initiated","live cancel keeps the order held for the window");
+ sql.prepare("UPDATE bkash_v2_transactions SET updated_at_ms=? WHERE merchant_invoice_number='order-v2-abandon'").run(Date.now()-61*60000);
+ queryDown=true;await recoverBkashV2(runtime);queryDown=false;
+ assert.equal(held("order-v2-abandon").status,"initiated","an uncertain Query never releases");
+ sql.prepare("UPDATE bkash_v2_transactions SET updated_at_ms=? WHERE merchant_invoice_number='order-v2-abandon'").run(Date.now()-61*60000);
+ const executeBefore=executeCalls;
+ await recoverBkashV2(runtime);
+ assert.deepEqual({...held("order-v2-abandon")},{status:"retryable",checkout_url:null});
+ assert.equal(attempt("order-v2-abandon"),"cancelled");
+ assert.equal(sql.prepare("SELECT status FROM invoices WHERE id=10").get().status,"unpaid");
+ // A late success callback for a released order never executes or settles.
+ const late=await callback(runtime,request("ab-nonce","PID-V2-AB","success"),"owner_standalone","ab-nonce");
+ assert.doesNotMatch(await late.text(),/^Payment verified/);
+ assert.equal(executeCalls,executeBefore);assert.equal(held("order-v2-abandon").status,"retryable");
+ // The invoice can now take a new checkout.
+ seed("order-v2-retry",10,"PID-V2-RETRY","retry-nonce");
+ assert.equal(held("order-v2-retry").status,"initiated");
+ console.log("PASS Abandoned or cancelled live checkout: held during the window, uncertain Query keeps it, then released once, late success never executes, invoice payable again");
+ // Recovery works through a batch per run instead of one order.
+ const batch=[];for(let i=0;i<12;i++){const inv=2000+i,order="order-v2-batch-"+i;batch.push(order);
+  sql.prepare("INSERT INTO invoices VALUES(?,2,2,100,'unpaid',NULL,NULL)").run(inv);seed(order,inv,"PID-V2-BATCH-"+i,"batch-nonce-"+i);
+  sql.prepare("UPDATE bkash_v2_transactions SET status='query_pending',updated_at_ms=? WHERE merchant_invoice_number=?").run(Date.now()-180000-i,order);}
+ const queriesBefore=queryCalls;await recoverBkashV2(runtime);
+ assert.equal(queryCalls-queriesBefore,10);
+ assert.equal(sql.prepare("SELECT COUNT(*) n FROM bkash_v2_transactions WHERE merchant_invoice_number LIKE 'order-v2-batch-%' AND status='query_pending'").get().n,12,"query_pending (Execute may have run) is never released");
+ console.log("PASS Scheduled recovery checks ten orders per run and never releases an order whose Execute may have run");
  // Nagad online checkout uses the same atomic ledger/renewal engine, but
  // cannot use a PayBill or sandbox proof.
  sql.exec(`INSERT INTO payment_merchant_accounts VALUES(4,'NAGAD_CHECKOUT',1,NULL,'live','verified',0,NULL);
@@ -211,7 +248,7 @@ async function pay(invoice,amount,gateway,merchant,tx){
  INSERT INTO invoices VALUES(9,2,2,100,'unpaid',NULL,NULL);`);
  const box=await encryptMerchant(values,cipherKey,["NAGAD_CHECKOUT",1,null,"live","fixture"]);
  sql.prepare("UPDATE payment_merchant_accounts SET account_name='fixture',encrypted_credentials=?,encryption_iv=? WHERE id=4").run(box.encrypted_credentials,box.encryption_iv);
- let lastOrder="",lastRef="",lastCb="",providerSucceeded=false,verifyCount=0;
+ let lastOrder="",lastRef="",lastCb="",providerSucceeded=false,verifyCount=0,nagadStatus=null;
  globalThis.fetch=async(url,options)=>{
   assert.equal(options.redirect,"manual");assert.ok(url.startsWith("https://api.mynagad.com/api/dfs/"));
   if(options.method==="POST"){
@@ -226,7 +263,7 @@ async function pay(invoice,amount,gateway,merchant,tx){
    }
    assert.equal(plain.orderId,lastOrder);assert.equal(plain.amount,"100.00");assert.equal(plain.currencyCode,"050");lastCb=body.merchantCallbackURL;return Response.json({callBackUrl:"https://pay.mynagad.com/test-checkout"});
   }
-  verifyCount++;return Response.json({merchantId:values.merchantId,orderId:lastOrder,paymentRefId:lastRef,amount:"100.00",status:providerSucceeded?"Success":"InProgress",statusCode:"00_000_00",issuerPaymentRefNo:"NGSYNTH123"});
+  verifyCount++;return Response.json({merchantId:values.merchantId,orderId:lastOrder,paymentRefId:lastRef,amount:"100.00",status:nagadStatus??(providerSucceeded?"Success":"InProgress"),statusCode:"00_000_00",issuerPaymentRefNo:("NG"+lastOrder).slice(0,20)});
  };
  const profile=await saveGlobalProfile(ngEnv,"owner_standalone",{id:"",provider:"nagad",environment:"live",accountName:"synthetic",desiredEnabled:true,values},1);
  assert.equal(await nagadAvailable(ngEnv,2),false);
@@ -246,6 +283,31 @@ async function pay(invoice,amount,gateway,merchant,tx){
  assert.equal(verifyCount,2);
  assert.equal(sql.prepare("SELECT COUNT(*) n FROM payment_settlements WHERE invoice_id=9").get().n,1);
  console.log("PASS Nagad encrypted profile, genuine synthetic signed handshake, portal checkout, callback verification, fake status denial and idempotent settlement");
+
+ // Customer paid but never came back to the callback page: recovery verifies.
+ const {recoverNagad}=await import("../app/lib/nagad-checkout.server.ts");
+ const nagadAttempt=id=>sql.prepare("SELECT status FROM payment_checkout_attempts WHERE internal_order_id=?").get(id).status;
+ const age=id=>sql.prepare("UPDATE payment_checkout_attempts SET updated_at=datetime('now','-10 minutes') WHERE internal_order_id=?").run(id);
+ sql.exec("INSERT INTO invoices VALUES(12,2,2,100,'unpaid',NULL,NULL),(13,2,2,100,'unpaid',NULL,NULL)");
+ providerSucceeded=false;
+ await startNagad(ngEnv,2,12,"203.0.113.10","https://erp.example.test");const paidOrder=lastOrder;
+ await recoverNagad(ngEnv);assert.equal(nagadAttempt(paidOrder),"initiated","fresh attempts wait for the customer");
+ age(paidOrder);await recoverNagad(ngEnv);
+ assert.equal(nagadAttempt(paidOrder),"initiated","not yet paid stays held");
+ assert.equal(sql.prepare("SELECT status FROM invoices WHERE id=12").get().status,"unpaid");
+ providerSucceeded=true;age(paidOrder);await recoverNagad(ngEnv);
+ assert.equal(nagadAttempt(paidOrder),"settled");
+ assert.equal(sql.prepare("SELECT status FROM invoices WHERE id=12").get().status,"paid");
+ age(paidOrder);await recoverNagad(ngEnv);
+ assert.equal(sql.prepare("SELECT COUNT(*) n FROM payment_settlements WHERE invoice_id=12").get().n,1);
+ // Cancelled at Nagad: recovery releases the invoice for a new payment.
+ providerSucceeded=false;
+ await startNagad(ngEnv,2,13,"203.0.113.10","https://erp.example.test");const cancelledOrder=lastOrder;
+ nagadStatus="Cancelled";age(cancelledOrder);await recoverNagad(ngEnv);nagadStatus=null;
+ assert.equal(nagadAttempt(cancelledOrder),"cancelled");
+ assert.equal(sql.prepare("SELECT status FROM invoices WHERE id=13").get().status,"unpaid");
+ assert.equal(typeof await startNagad(ngEnv,2,13,"203.0.113.10","https://erp.example.test"),"string");
+ console.log("PASS Nagad scheduled recovery: settles a paid order without the callback once, keeps unpaid orders held, releases a Cancelled order");
 
 
 
