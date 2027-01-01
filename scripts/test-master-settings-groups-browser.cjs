@@ -4,6 +4,43 @@ const {build,buildSync}=require("esbuild");
 const {chromium}=require(process.env.PLAYWRIGHT_MODULE||"playwright");
 // This fixture exercises the shared native settings rail with real navigation,
 // not a copy of its controls. It never loads live tenant data.
+async function checkExpiryDesigner(browser){
+ const bundle=buildSync({stdin:{resolveDir:process.cwd(),loader:"tsx",contents:`
+   import {createRoot} from "react-dom/client";
+   import {createMemoryRouter,RouterProvider} from "react-router";
+   import {defaultTemplate} from "./app/lib/expired-portal";
+   import {ExpiredPortalEditor} from "./app/components/ExpiredPortalEditor";
+   const data={template:defaultTemplate(),revision:0,scope:"tenant",choices:[],requests:[],lookup:true};
+   const router=createMemoryRouter([{path:"/",element:<ExpiredPortalEditor data={data}/> }]);
+   createRoot(document.getElementById("app")).render(<RouterProvider router={router}/>);
+ `},bundle:true,write:false,platform:"browser",jsx:"automatic",loader:{".css":"empty"},define:{"process.env.NODE_ENV":'"production"'}}).outputFiles[0].text;
+ const css=fs.readFileSync("app/styles/theme-tokens.css","utf8")+fs.readFileSync("app/components/expired-portal.css","utf8");
+ for(const width of [360,390,412,1280,1440,1536])for(const mode of ["light","dark"]){
+  const page=await browser.newPage({viewport:{width,height:850}});
+  try{
+   await page.route("**/*",r=>r.request().resourceType()==="document"?r.fulfill({contentType:"text/html",body:'<div class="j-shell" data-theme="'+mode+'"><main class="ep-work" id="app"></main></div>'}):r.abort());
+   await page.goto("https://fixture.invalid/expiry");
+   await page.addStyleTag({content:css});await page.addScriptTag({content:bundle});
+   const preview=page.locator(".ep-sample"),title=page.locator('textarea[name="title"]');
+   await title.waitFor({timeout:5000});
+   await title.fill("Bill ");
+   await page.locator('button[title="{due}"]').click();
+   assert.equal(await title.inputValue(),"Bill {due}");
+   assert.equal(await preview.locator("h1").textContent(),"Bill 500");
+   await page.getByRole("button",{name:"Dark",exact:true}).click();
+   assert.equal(await preview.locator(".expired-card").getAttribute("data-ep-theme"),"Dark");
+   assert.equal(await preview.locator("a[href],form").count(),0);
+   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),"Expiry designer overflow "+width+" "+mode);
+   await page.getByRole("button",{name:"Desktop",exact:true}).click();
+   await page.getByRole("button",{name:"না চেনা গেলে",exact:true}).click();
+   assert.equal(await preview.locator(".ep-lookup").count(),1);
+   assert.doesNotMatch(await preview.innerText(),/DEMO-01|Bill 500/);
+   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),"Expiry preview overflow "+width+" "+mode);
+  }finally{await page.close()}
+ }
+ console.log("PASS Expiry Portal insert, themes, responsive preview, disabled payment and unidentified customer (12 layouts)");
+}
+
 async function checkSettingsRail(browser) {
   const bundle=buildSync({stdin:{resolveDir:process.cwd(),loader:"tsx",contents:`
     import React from "react";
@@ -219,6 +256,7 @@ async function checkStudioOrdinaryPages(browser) {
   if(process.argv.includes("--studio-navigation-only"))return;
   await checkSettingsRail(browser);
   await checkPackageWorkspace(browser);
+  await checkExpiryDesigner(browser);
   for(const [role,width,language] of [["tenant-off",390,"bn"],["tenant",390,"bn"],["owner",1440,"en"]]){
    const page=await browser.newPage({viewport:{width,height:800}});
    page.setDefaultTimeout(5000);

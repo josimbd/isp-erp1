@@ -35,7 +35,7 @@ export async function loader(input:LoaderFunctionArgs){
   const wide=owner&&!await db.prepare("SELECT 1 FROM staff_branch_scopes WHERE staff_id=? LIMIT 1").bind(actor.staffId).first();
   const presets=wide?await presetOptions(env,actor):null;
   const schedule=wide&&hasPermission(actor,"billing.view")&&hasPermission(actor,"billing.create_invoice")?await readBillingSchedule(db).catch(()=>null):null;
-  const canRestrict=wide&&hasPermission(actor,"payments.settlement.settings")&&(actor.role==="super_admin"||hasPermission(actor,"payment.configure"));
+  const canRestrict=wide&&hasPermission(actor,"network.mikrotik.view")&&hasPermission(actor,"network.mikrotik.manage")&&hasPermission(actor,"payments.settlement.settings")&&(actor.role==="super_admin"||hasPermission(actor,"payment.configure"));
   const rows=await db.prepare("SELECT key,value FROM settings WHERE key IN ('auto_off_grace_days','suspend_grace_days','auto_off_enabled','auto_off_time_dhaka')").all<{key:string;value:string}>();
   let subjects:{key:string;name:string}[]=[],limits:Limit[]=[];
   if(owner){
