@@ -19,3 +19,9 @@ Set these on `joslink-commercial-erp`, all as secrets. Use your own merchant acc
 Add one file in `app/lib/isp-packages/gateways/` that fills in `types.ts`, and list it
 in `index.server.ts`. The notice, the records, the licence extension and the scheduled
 check need no change. Each gateway needs its own code and merchant account.
+
+## The ISP's own bill page
+A running ISP finds its bill under Settings, Software Subscription: total due, monthly
+charge, validity, paid invoices and early payment. Only staff with the subscription
+permission see it. Invoices are the payments made here. ISPs whose database is on
+another account's node do not have the page yet.

@@ -7,6 +7,7 @@ import {gateways as listed} from "./gateways/index.server";
 import type {Gateway,Order} from "./gateways/types";
 import {catalog,payLicense,type Call} from "./registry.server";
 import {slabFor,termTotal} from "./price";
+import type {SoftwareAccount} from "./account";
 
 export type PayEnv={DB:D1Database;SAAS_COMMERCE_DB?:D1Database;SAAS_CATALOG_TENANT_ID?:string;ERP_INSTALL_ORIGIN?:string};
 export const payPath="/license-pay";
@@ -81,6 +82,33 @@ async function checkout(env:PayEnv,{gateway,client}:Ready,register:Call,owed:Bil
   return opened.checkoutUrl;
  }catch{await mark(register.db,id,"failed","creating",register.now);console.warn("Software payment could not start",{tenant:owed.tenant,gateway:gateway.key});return null;}
 }
+/** What a running ISP sees of its own software account, and how it pays early.
+ * The ERP route decides who may see it; this only ever reads this one ISP. */
+export function softwareAccount(env:PayEnv,tenant:string,gateways=listed){
+ return {
+  async summary(now=Date.now()):Promise<SoftwareAccount|null>{
+   const register=call(env,now);
+   if(!register)return null;
+   const row=await register.db.prepare("SELECT t.display_name,l.term,l.expires_at_ms,s.name_bn package FROM saas_tenants t LEFT JOIN saas_licenses l ON l.tenant_id=t.tenant_id LEFT JOIN saas_isp_plans p ON p.tenant_id=t.tenant_id LEFT JOIN saas_services s ON s.tenant_id=p.catalog_tenant_id AND s.service_id=p.service_id WHERE t.tenant_id=?")
+    .bind(tenant).first<{display_name:string;term:string|null;expires_at_ms:number|null;package:string|null}>();
+   if(!row)return null;
+   const owed=await bill(register,tenant),offered=await ready(env,gateways);
+   const {results}=await register.db.prepare("SELECT order_id,months,amount_minor,gateway,trx_id,status,updated_at_ms FROM saas_software_payments WHERE tenant_id=? AND status IN ('paid','settled') ORDER BY updated_at_ms DESC LIMIT 60")
+    .bind(tenant).all<{order_id:string;months:number;amount_minor:number;gateway:string;trx_id:string|null;status:string;updated_at_ms:number}>();
+   const expired=row.expires_at_ms!==null&&row.expires_at_ms<=now;
+   return {name:row.display_name,packageName:row.package,term:row.term,expiresAt:row.expires_at_ms,monthly:owed?.monthly??null,due:expired?owed?.monthly??0:0,
+    terms:owed?.terms??[],gateways:offered.map(({gateway})=>({key:gateway.key,name:gateway.name})),
+    invoices:results.map(x=>({number:x.order_id.slice(0,12),months:x.months,amountMinor:x.amount_minor,gateway:gateways.find(g=>g.key===x.gateway)?.name??x.gateway,trxId:x.trx_id,paidAt:x.updated_at_ms}))};
+  },
+  /** The gateway page to send the browser to, or null. */
+  async pay(key:string,months:number,now=Date.now()):Promise<string|null>{
+   const register=call(env,now);
+   if(!register)return null;
+   const owed=await bill(register,tenant),chosen=(await ready(env,gateways)).find(x=>x.gateway.key===key);
+   return owed&&chosen?checkout(env,chosen,register,owed,months):null;
+  }
+ };
+}
 /** The answer for an ISP that is switched off. */
 export async function lockedIsp(env:PayEnv,request:Request,tenant:string,now=Date.now(),gateways=listed):Promise<Response|null>{
  const register=call(env,now);
@@ -125,7 +153,7 @@ export async function paymentCallback(env:PayEnv,request:Request,now=Date.now(),
   catch{try{done=await confirm(using,register,order,false);}catch{console.warn("Software payment left for the scheduled check",{tenant:order.tenant_id});}}
  }
  const home=await register.db.prepare("SELECT hostname FROM saas_domains WHERE tenant_id=? ORDER BY hostname LIMIT 1").bind(order.tenant_id).first<{hostname:string}>();
- return home?move("https://"+home.hostname+(done?"/":"/?pay=failed")):notFound;
+ return home?move("https://"+home.hostname+"/settings/software-subscription"+(done?"":"?pay=failed")):notFound;
 }
 /** Payments a gateway took that the browser never brought back. */
 export async function recoverPayments(env:PayEnv,now=Date.now(),gateways=listed){

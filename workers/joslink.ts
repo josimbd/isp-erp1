@@ -5,7 +5,7 @@ import app from "./app";
 import {hostedEnv,type HostingEnv} from "../app/lib/isp-db/tenant";
 import {prepareIsp} from "../app/lib/isp-db/prepare";
 import {fromEdge,type EdgeEnv} from "../app/lib/edge-forward.server";
-import {lockedIsp,paymentCallback,recoverPayments,type PayEnv} from "../app/lib/isp-packages/pay.server";
+import {lockedIsp,paymentCallback,softwareAccount,recoverPayments,type PayEnv} from "../app/lib/isp-packages/pay.server";
 import {nodeCronPath} from "../app/lib/isp-nodes/link.server";
 import {nodeTenant,sendToNode,type MainEnv} from "../app/lib/isp-nodes/main.server";
 export {IspDatabase} from "./isp-database";
@@ -13,7 +13,7 @@ export {IspDatabase} from "./isp-database";
 type Platform=Env & HostingEnv;
 const open=(env:Platform,request:Request,cron?:string)=>hostedEnv(env,request,(own,tenant)=>prepareIsp(env.DB,env.SAAS_COMMERCE_DB!,own,tenant),
  (node,tenant,inbound)=>sendToNode(env as unknown as MainEnv,node,tenant,inbound,cron),
- (tenant,inbound)=>lockedIsp(env as unknown as PayEnv,inbound,tenant));
+ (tenant,inbound)=>lockedIsp(env as unknown as PayEnv,inbound,tenant),tenant=>softwareAccount(env as unknown as PayEnv,tenant));
 
 export default {
  ...app,

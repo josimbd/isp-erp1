@@ -6,9 +6,9 @@ import {readFileSync} from "node:fs";
 import {DatabaseSync} from "node:sqlite";
 const require=createRequire(import.meta.url),{build}=require("esbuild");
 const out=await build({stdin:{contents:`export {hostedEnv} from "./app/lib/isp-db/tenant";
-export {lockedIsp,paymentCallback,recoverPayments,callbackPath} from "./app/lib/isp-packages/pay.server";
+export {lockedIsp,softwareAccount,paymentCallback,recoverPayments,callbackPath} from "./app/lib/isp-packages/pay.server";
 export {gateways} from "./app/lib/isp-packages/gateways/index.server";`,resolveDir:".",loader:"ts"},bundle:true,format:"esm",platform:"node",write:false});
-const {hostedEnv,lockedIsp,paymentCallback,recoverPayments,callbackPath,gateways}=await import("data:text/javascript;base64,"+Buffer.from(out.outputFiles[0].text).toString("base64"));
+const {hostedEnv,lockedIsp,softwareAccount,paymentCallback,recoverPayments,callbackPath,gateways}=await import("data:text/javascript;base64,"+Buffer.from(out.outputFiles[0].text).toString("base64"));
 
 const sqlite=new DatabaseSync(":memory:");sqlite.exec("PRAGMA foreign_keys=ON");
 for(const file of ["schema.sql",...["0001_packages","0002_signup","0003_nodes","0004_software_payments"].map(n=>"migrations/joslink-packages/"+n+".sql")])sqlite.exec(readFileSync("apps/control-plane/"+file,"utf8"));
@@ -50,16 +50,16 @@ assert.equal(order.amount_minor,50000);assert.equal(order.gateway,"fakepay");
 const back=(status,paymentID=order.payment_id,key=order.callback_key)=>paymentCallback(env,new Request("https://erp.base.invalid"+callbackPath+key+"?status="+status+"&paymentID="+paymentID),now,[fake]);
 assert.equal((await back("success","other")).status,404);
 assert.equal((await back("success",order.payment_id,"0".repeat(64))).status,404);
-assert.equal((await back("success")).headers.get("Location"),"https://alpha.base.invalid/?pay=failed","a return without the gateway's word changes nothing");
+assert.equal((await back("success")).headers.get("Location"),"https://alpha.base.invalid/settings/software-subscription?pay=failed","a return without the gateway's word changes nothing");
 assert.equal(one("SELECT expires_at_ms e FROM saas_licenses WHERE tenant_id='alpha'").e,now-day);
 assert.equal((await visit("https://alpha.base.invalid/")).status,402);
 paidTrx="TRX12345";asked=[];
-assert.equal((await back("success")).headers.get("Location"),"https://alpha.base.invalid/");
+assert.equal((await back("success")).headers.get("Location"),"https://alpha.base.invalid/settings/software-subscription");
 assert.deepEqual(asked,[true]);
 const licence=one("SELECT * FROM saas_licenses WHERE tenant_id='alpha'");
 assert.equal(licence.term,"monthly");assert.ok(licence.expires_at_ms>now+27*day);
 assert.equal((await visit("https://alpha.base.invalid/")).JOSLINK_HOSTED_TENANT,"alpha","switched on by itself");
-assert.equal((await back("success")).headers.get("Location"),"https://alpha.base.invalid/");
+assert.equal((await back("success")).headers.get("Location"),"https://alpha.base.invalid/settings/software-subscription");
 assert.equal(one("SELECT expires_at_ms e FROM saas_licenses WHERE tenant_id='alpha'").e,licence.expires_at_ms,"paid once, extended once");
 assert.equal(one("SELECT count(*) n FROM saas_control_audit WHERE action='isp.paid'").n,1);
 
@@ -73,8 +73,15 @@ asked=[];await recoverPayments(env,now+180_000,[fake]);
 assert.deepEqual(asked,[false],"never a second execute");
 assert.equal(one("SELECT state s FROM saas_tenants WHERE tenant_id='alpha'").s,"active");
 assert.ok(one("SELECT expires_at_ms e FROM saas_licenses WHERE tenant_id='alpha'").e>licence.expires_at_ms+360*day);
+// The running ISP's own account: its bill and its invoices, nobody else's.
+const account=softwareAccount(env,"alpha",[fake]),seen=await account.summary(now);
+assert.equal(seen.due,0);assert.equal(seen.monthly,50000);assert.ok(seen.packageName);assert.equal(seen.invoices.length,2);assert.equal(seen.invoices[0].gateway,"FakePay");assert.deepEqual(seen.gateways,[{key:"fakepay",name:"FakePay"}]);
+assert.equal((await softwareAccount(env,"fresh",[fake]).summary(now)).invoices.length,0);
+assert.match(await account.pay("fakepay",1,now),/^https:\/\/pay\.invalid\//);
+assert.equal(await account.pay("nagad",1,now),null);
 sqlite.exec("UPDATE saas_licenses SET term='lifetime',expires_at_ms=NULL WHERE tenant_id='alpha';UPDATE saas_tenants SET state='suspended' WHERE tenant_id='alpha'");
 assert.equal((await visit("https://alpha.base.invalid/")).status,403);
+assert.deepEqual((await account.summary(now)).terms,[],"lifetime owes nothing");
 
 // bKash itself is offered only with every merchant setting present.
 assert.deepEqual(gateways.map(g=>g.key),["bkash"]);

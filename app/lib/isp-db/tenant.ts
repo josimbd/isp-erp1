@@ -72,7 +72,7 @@ type Locked=(tenant:string,request:Request)=>Promise<Response|null>;
 /** An ISP whose database is kept in another Cloudflare account is answered there. */
 type Remote=(node:{id:string;origin:string},tenant:string,request:Request)=>Promise<Response>;
 /** The env to serve this request with, or the refusal to send instead. */
-export async function hostedEnv<E extends HostingEnv>(env:E,request:Request,prepare?:Prepare,remote?:Remote,locked?:Locked):Promise<E|Response>{
+export async function hostedEnv<E extends HostingEnv>(env:E,request:Request,prepare?:Prepare,remote?:Remote,locked?:Locked,billing?:(tenant:string)=>object):Promise<E|Response>{
  if(env.ISP_HOSTING_MODE!=="shared-v1")return env;
  const host=new URL(request.url).hostname,base=normalizeLicenseDomain(env.JOSLINK_BASE_DOMAIN);
  // The installation's own address and the base domain keep the installation's data.
@@ -90,5 +90,6 @@ export async function hostedEnv<E extends HostingEnv>(env:E,request:Request,prep
  const scoped=tenantEnv(env,row.tenant_id,"https://"+host,spaces.get(spaces.idFromName(row.tenant_id)));
  if(prepare)await prepare((scoped as {DB:D1Database}).DB,row.tenant_id);
  // The platform's accounts and saved channels are this ISP's default for codes only.
- return Object.assign(scoped,{OTP_DEFAULT:{...platformCodes(env),...await savedChannels(env as unknown as OtpEnv)}});
+ // Its own bill only: the page that shows it decides who may see it.
+ return Object.assign(scoped,billing?{JOSLINK_BILLING:billing(row.tenant_id)}:{},{OTP_DEFAULT:{...platformCodes(env),...await savedChannels(env as unknown as OtpEnv)}});
 }
