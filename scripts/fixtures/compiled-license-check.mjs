@@ -91,6 +91,11 @@ export async function checkLicense(worker) {
    const ciphertext=secretData(),before=checks;
    for(const field of [key,digest,seen.token,seen.publicKey,signing])assert(!ciphertext.includes(field));
    assert.equal((await status()).status,200);assert.equal(checks,before,"cached token");
+   // A licensed ISP's own Super Admin: no System Hub, but its other owner settings stay open.
+   const gated=async path=>{const res=await call(path,{headers:{Cookie:"jupiter_session="+user}});return res.status===403&&(await res.text()).includes("Platform settings access required");};
+   for(const path of ["/system-hub","/system-hub.data","/api/system-hub","/api/system/module-health","/api/system-hub/commercial-lifecycle","/settings/ai-constitution","/settings/security-audit-monitor","/api/security-audit-monitor"])
+     assert.equal(await gated(path),true,path);
+   for(const path of ["/api/backup-preflight","/api/collector/automation","/api/collector/evidence"])assert.equal(await gated(path),false,path);
    assert.equal((await call("/api/license/manage")).status,404);
    assert.equal((await call("/__manifest")).status,204);
    assert.equal((await activate(newKey())).status,403);assert.equal(secretData(),ciphertext);

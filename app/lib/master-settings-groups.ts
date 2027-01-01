@@ -29,6 +29,9 @@ export const platformSettingsRoutes:Readonly<Record<string,PlatformSettingsArea>
  "/settings/customizer":"ui_studio",
  "/settings/nocode-studio":"ui_studio",
 };
+// Hub pages exist only on the product owner's own installation.
+const hubAreas:ReadonlySet<PlatformSettingsArea>=new Set(["system_hub","constitution","security_audit"]);
+export const isSystemHubArea=(area:PlatformSettingsArea|undefined)=>area!==undefined&&hubAreas.has(area);
 // These native routes retain their own authorization, but their shortcuts are
 // presented only after opening the platform owner's System Hub.
 const hubOnlyPaths=new Set(["/system-hub","/settings/ai-constitution","/settings/security-audit-monitor","/storage-governance","/settings/disaster-recovery","/network/collector/ubuntu","/settings/cache-licenses","/settings/cache-enrollment"]);
