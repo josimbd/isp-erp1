@@ -38,7 +38,7 @@ const portal=load("app/routes/api.portal.login.tsx",{
  "../lib/login-landing":load("app/lib/login-landing.ts"),"../lib/cascade.server":cascade
 });
 const imports={"../lib/auth.server":auth,"../lib/staff-revocation.server":cut,
- "../lib/customer-onboarding-otp.server":{normalizeBangladeshMobile:v=>/^01\d{9}$/.test(v)?"88"+v:""},
+ "../lib/customer-onboarding-otp.server":{normalizeBangladeshMobile:v=>v==="1234567"?"8800000000000":""},
  "../lib/module-access.server":{moduleAccess:async()=>access},
  "../lib/master-settings-access.server":{tenantSettingsAdmin:async(_,s)=>s.role==="admin"},
  "../lib/cascade.server":cascade,"../lib/access-levels":levels,
@@ -150,9 +150,9 @@ for(const mode of ["authoritative","kv"]){
  assert.equal((await adminLogin(3,superAdmin,"set_email",{value:"not-an-email"})).status,400);
  assert.equal((await adminLogin(3,superAdmin,"set_email",{value:"staff@example.invalid"})).status,409);
  assert.equal((await adminLogin(3,superAdmin,"set_email",{value:"moved@example.invalid"})).status,200);
- assert.equal((await adminLogin(3,superAdmin,"set_mobile",{value:"01712345678"})).status,200);
+ assert.equal((await adminLogin(3,superAdmin,"set_mobile",{value:"1234567"})).status,200);
  assert.equal(db.prepare("SELECT email FROM staff WHERE id=3").get().email,"moved@example.invalid");
- assert.ok(db.prepare("SELECT phone FROM staff WHERE id=3").get().phone.endsWith("1712345678"));
+ assert.ok(db.prepare("SELECT phone FROM staff WHERE id=3").get().phone==="8800000000000");
  assert.equal((await adminLogin(3,superAdmin,"set_login_id",{login_id:"second.admin"})).status,200);
  assert.equal((await adminLogin(3,superAdmin,"reset_password")).status,200);
  db.prepare("UPDATE staff SET email=?,phone=NULL WHERE id=3").run(peerEmail);
