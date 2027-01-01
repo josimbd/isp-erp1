@@ -97,10 +97,12 @@ context.DEFAULT_APPEARANCE_CONFIG=appearance.namespace.DEFAULT_APPEARANCE_CONFIG
 const settingsDependencies=buildSync({
   stdin:{resolveDir:process.cwd(),contents:`
     export {platformSettingsOwner,settingsAreaAccess,tenantSettingsAdmin} from './app/lib/master-settings-access.server';
-    export {isMobileSettingsLink,platformSettingsRoutes} from './app/lib/master-settings-groups';
+    export {systemHubOwner} from './app/lib/system-hub-owner.server';
+    export {isMobileSettingsLink,isSystemHubArea,platformSettingsRoutes} from './app/lib/master-settings-groups';
     export {settingsTabAccess} from './app/lib/payment-settings-access.server';
     export {readPaymentPolicy,permitsGateway} from './app/lib/payment-tenant-policy.server';
     export {canManageFeatures} from './app/lib/enterprise-controls.server';
+    export {isLicenseAuthority} from './app/lib/commercial-license-config.server';
     export {canManageLicenses} from './app/lib/commercial-license-registry.server';
     export {canonicalRoute} from './app/lib/sidebar-menu';
     export {inventoryPanels,inventoryPanelHref} from './app/lib/inventory-navigation';
@@ -125,7 +127,8 @@ vm.runInContext(stripTypeScriptTypes(layoutLoader,{mode:'strip'})
   +'\nglobalThis.layoutLoader=layoutLoader;globalThis.shouldRevalidate=shouldRevalidate;',context,{
   async importModuleDynamically(specifier){
     const stubs=specifier==="./lib/cascade.server"?{cascade:context.cascade}:specifier==="./lib/enterprise-controls.server"?{featureEnabled:async()=>false,enterpriseFeatures:async()=>{enterpriseFlagReads++;return [{id:"night_boost",enabled:enterpriseFlagOn}]}}:
-      specifier==="./lib/collector-profiles.server"?{canManageCollector:async()=>false,canOperateCollector:async()=>false}:null;
+      specifier==="./lib/collector-profiles.server"?{canManageCollector:async()=>false,canOperateCollector:async()=>false}:
+      specifier==="./lib/commercial-license-config.server"?{isLicenseAuthority:context.isLicenseAuthority}:null;
     if(!stubs)throw Error("Optional dashboard dependency unavailable: "+specifier);
     const mod=new vm.SyntheticModule(Object.keys(stubs),function(){for(const [name,value] of Object.entries(stubs))this.setExport(name,value);},{context});
     await mod.link(()=>{});await mod.evaluate();return mod;
@@ -345,8 +348,30 @@ sqlite.prepare('INSERT INTO settings(key,value) VALUES(?,?)').run(context.subscr
 assert.equal((await layoutCall()).subscription,null,'A local admin cannot see the platform subscription');
 principal=actor(2,['*'],'super_admin');
 const ownerLayout=await layoutCall();
+{
+  // Independent shell checks must overlap: count waves of simultaneous reads
+  // rather than time, so a return to one-by-one awaits fails deterministically.
+  let active=0,peak=0,waves=0,waiting=[];
+  beforeRead=()=>new Promise(done=>{
+    peak=Math.max(peak,++active);waiting.push(done);
+    if(waiting.length===1)setTimeout(()=>{waves++;const ready=waiting;waiting=[];active-=ready.length;for(const next of ready)next();},2);
+  });
+  const before=queries;await layoutCall('/customers');beforeRead=null;
+  const reads=queries-before;
+  assert.ok(reads>4&&peak>=4&&waves<=Math.ceil(reads*0.4),`Root loader reads must overlap: ${reads} reads, ${waves} waves, peak ${peak}`);
+  console.log(`PASS actual root loader overlap: ${reads} reads in ${waves} waves, peak ${peak}.`);
+}
 assert.equal(ownerLayout.platformOwner,true,'An active unscoped standalone owner is recognized by the real helper');
 assert.deepEqual(plain(ownerLayout.subscription),softwarePlan);
+assert.equal(ownerLayout.systemHub,false,'An ISP installation owner is not offered the System Hub');
+for(const path of ['/system-hub','/settings/ai-constitution','/settings/security-audit-monitor'])assert.ok(ownerLayout.hiddenMenuPaths.includes(path),path);
+for(const path of ['/storage-governance','/settings/disaster-recovery'])assert.ok(!ownerLayout.hiddenMenuPaths.includes(path),path+' stays with the ISP owner');
+const authorityOrigin=JSON.parse(fs.readFileSync('app/config/license-authority.json','utf8')).authority;
+Object.assign(env,{MASTER_INSTALLATION:'true',STAFF_WEBAUTHN_ORIGIN:authorityOrigin});
+const masterLayout=await context.layoutLoader({context:{cloudflare:{env}},request:new Request(authorityOrigin+'/')});
+assert.equal(masterLayout.systemHub,true,'The product owner keeps the System Hub');
+assert.ok(!masterLayout.hiddenMenuPaths.includes('/system-hub'));
+delete env.MASTER_INSTALLATION;delete env.STAFF_WEBAUTHN_ORIGIN;
 principal=actor(3,['*'],'super_admin');
 const scopedLayout=await layoutCall();
 assert.equal(scopedLayout.platformOwner,false,'A scope assignment rules out platform ownership');
