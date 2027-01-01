@@ -8,7 +8,9 @@ const auth=load("app/lib/auth.server.ts"),passkey=load("app/lib/staff-webauthn.s
 const groups=load("app/lib/master-settings-groups.ts"),policy=load("app/lib/payment-tenant-policy.server.ts");
 const owner=load("app/lib/master-settings-access.server.ts",{"./payment-tenant-policy.server":policy,"./enterprise-controls.server":{centralControls:async()=>null},"./master-settings-groups":groups});
 const tracker=load("app/lib/system-hub-tracker.server.ts");
-const access=load("app/lib/system-hub-access.server.ts",{"./auth.server":auth,"./master-settings-access.server":owner,"./payment-tenant-policy.server":policy,"./staff-webauthn.server":passkey,"./system-hub-tracker.server":tracker});
+const license=load("app/lib/commercial-license-config.server.ts",{"../config/license-authority.json":{default:JSON.parse(readFileSync("app/config/license-authority.json","utf8"))}});
+const hubOwner=load("app/lib/system-hub-owner.server.ts",{"./commercial-license-config.server":license,"./master-settings-access.server":owner});
+const access=load("app/lib/system-hub-access.server.ts",{"./auth.server":auth,"./system-hub-owner.server":hubOwner,"./payment-tenant-policy.server":policy,"./staff-webauthn.server":passkey,"./system-hub-tracker.server":tracker});
 let projectionReads=0,auditReads=0;
 const projection={hubProjection:async()=>{projectionReads++;return {source:"synthetic-safe"};},hubSection:()=> "overview",hubAuditReview:async()=>{auditReads++;return [{source:"synthetic-safe"}];}};
 const api=load("app/routes/api.system-hub.ts",{"../lib/system-hub-access.server":access,"../lib/system-hub-projections.server":projection,"../lib/system-hub-tracker.server":tracker});
@@ -36,6 +38,25 @@ const count=(t)=>db.prepare("SELECT count(*) n FROM "+t).get().n;
 assert.equal((await read(admin)).status,403);assert.equal((await read(scoped)).status,403);
 assert.equal((await read(token,"",{...env,PAYMENT_POLICY_MODE:"central_managed",PAYMENT_POLICY_TENANT_ID:"fixture",PAYMENT_POLICY_DB:{}})).status,401);
 assert.equal((await read()).status,403);assert.equal(projectionReads,0);
+// A separate ISP installation: its Super Admin keeps its own platform settings but never the Hub.
+const ispInstallations=[{...env,MASTER_INSTALLATION:undefined},{...env,MASTER_INSTALLATION:"false"},
+ {...env,STAFF_WEBAUTHN_ORIGIN:"https://isp.example.invalid"},
+ {...env,MASTER_INSTALLATION:undefined,STAFF_WEBAUTHN_ORIGIN:undefined,ERP_INSTALL_ORIGIN:"https://isp.example.invalid"},
+ {...env,ERP_INSTALL_ORIGIN:"https://isp.example.invalid"}];
+const superAdmin=await auth.getStaffSession(env,request(null),false);
+assert.equal(await hubOwner.systemHubOwner(env,superAdmin),true);
+assert.equal(await hubOwner.systemHubOwner(env,superAdmin,false),false);
+for(const isp of ispInstallations){
+ assert.equal(await owner.platformSettingsOwner(isp,superAdmin),true);
+ assert.equal(await hubOwner.systemHubOwner(isp,superAdmin),false);
+ assert.equal((await read(token,"",isp)).status,403);
+ assert.equal((await call({op:"setup-begin",password},token,"",isp)).status,403);
+}
+assert.equal(projectionReads,0);
+for(const [path,hub] of [["/system-hub",true],["/system-hub.data",true],["/api/system-hub",true],["/settings/ai-constitution",true],["/api/security-audit-monitor",true],
+ ["/storage-governance",false],["/settings/disaster-recovery",false],["/network/collector/ubuntu",false],["/settings/customizer",false],["/customers",false]])
+ assert.equal(groups.isSystemHubArea(groups.settingsAreaForPath(path)),hub,path);
+console.log("PASS System Hub exists only on the owner's installation; an ISP Super Admin gets 403 and keeps its own settings");
 assert.equal((await call({op:"unlock",pin})).status,403);
 assert.equal((await call({op:"setup-begin",password},token,"",env,"https://other.invalid")).status,403);
 assert.equal((await call({op:"setup-begin",password},token,"",{...env,SYSTEM_HUB_PIN_PEPPER:undefined})).status,503);
@@ -174,7 +195,7 @@ db.prepare("UPDATE staff_auth_login_limits SET expires_at_ms=1 WHERE bucket_key 
 const finalUnlock=await call({op:"unlock",pin:pin2});assert.equal(finalUnlock.status,200);const finalGrant=finalUnlock.headers.get("set-cookie").split(";")[0];
 await auth.destroyAdminSession(env,request(null,token,finalGrant));assert.equal((await read(token,finalGrant)).status,401);
 assert.ok(groups.protectedPlatformRequest("/api/system/module-health","GET",new URLSearchParams()));assert.ok(groups.protectedPlatformRequest("/system-hub.data","GET",new URLSearchParams()));assert.ok(groups.protectedPlatformRequest("/api/system-hub","POST",new URLSearchParams()));
-const source=readFileSync("app/root.tsx","utf8");assert.match(source,/platformOwner&&<section className="j-nav-group"><NavLink data-menu-key=\{systemHubLink.key\}/);assert.match(source,/if\(path===systemHubLink.to\)return \[\]/);assert.match(source,/Promise\.all\(\[accessJob,rightsJob,enterpriseFlagsJob\]\)\.then\([\s\S]{0,260}flags\.some\(f=>f\.id==="central_overview"&&f\.enabled\)/);assert.match(source,/analyzer:canUseMaster&&Boolean\(rootData&&"centralOverviewVisible"/);
+const source=readFileSync("app/root.tsx","utf8");assert.match(source,/rootData\.systemHub&&<section className="j-nav-group"><NavLink data-menu-key=\{systemHubLink.key\}/);assert.match(source,/if\(path===systemHubLink.to\)return \[\]/);assert.match(source,/Promise\.all\(\[accessJob,rightsJob,enterpriseFlagsJob\]\)\.then\([\s\S]{0,260}flags\.some\(f=>f\.id==="central_overview"&&f\.enabled\)/);assert.match(source,/analyzer:canUseMaster&&Boolean\(rootData&&"centralOverviewVisible"/);
 assert.ok(!JSON.stringify(db.prepare("SELECT * FROM erp_audit_logs").all()).includes(pin));
 console.log("PASS actual signed WebAuthn PIN setup/reset, owner-only and tenant/session scope, missing key/MFA fail closed, CSRF, cookie, one-use review, grant expiry/lock/logout, PIN throttle, safe fixed navigation and no raw PIN audit.");
 db.close();
