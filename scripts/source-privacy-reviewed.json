@@ -2,7 +2,10 @@
   "fixtureSql": {
     "scripts/fixtures/inventory/sku-allocation.sql": "dc6949fcdf9d7848b6d0cc5c1e90a8681d605fe51069da77bf3b6acb656cf53b",
     "scripts/fixtures/inventory/transfer-transit.sql": "63efccfcff957e0ca108f69e08a9b9d5ba99bba7b89061dafc0a480df2aac2cf",
-    "scripts/fixtures/daily-collection-review-v2.sql": "a64851df20fda4427c06f64286f72dc65d2ac300ffc6ba27cda41729615e396a"
+    "scripts/fixtures/daily-collection-review-v2.sql": "a64851df20fda4427c06f64286f72dc65d2ac300ffc6ba27cda41729615e396a",
+    "apps/control-plane/review/acceptance/issuer-outbox-extension-proposed.sql": "6639b61e154c6f75c88e8b408ddd16cbea787fca4df626bf42196b8645d10310",
+    "apps/control-plane/review/acceptance/receipt-projection-proposed.sql": "f49895b347f904e1799bd0729dc946cf21018e91ab2272cabfd08cb7fd91d4bd",
+    "apps/control-plane/review/subscription-terms-proposed.sql": "98721511b1cccafbb540b60ee5dfd0aa1fbdc14deb38a60d5b851a16ae1a0657"
   },
   "sql": [
     "348bb2a130f5428697bf5265633b500049ca5900f8533d778fa64c0e1fd94625",
