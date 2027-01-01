@@ -6,7 +6,7 @@ import {platformSettingsOwner} from "./master-settings-access.server";
 import {readStorageGovernance} from "./storage-governance.server";
 import {readStorageRoutingDraft} from "./storage-routing-draft.server";
 
-export const hubSections=["overview","vault","sessions","audit","backup","storage","collector","constitution","security-monitor","module-health","isp-packages"] as const;
+export const hubSections=["overview","vault","sessions","audit","backup","storage","collector","constitution","security-monitor","module-health","branding","billing","pop-policy","gateways","hrm","ai-training","isp-packages"] as const;
 export type HubSection=typeof hubSections[number];
 export const hubSection=(v:string|null):HubSection=>hubSections.includes(v as HubSection)?v as HubSection:"overview";
 type Metric={label:string;value:number|string|null};
@@ -23,6 +23,73 @@ const maskedIp=(v:unknown)=>typeof v==="string"&&/^(?:\d{1,3}\.){3}\d{1,3}$/.tes
 const browser=(v:unknown)=>typeof v==="string"?/Edg\//.test(v)?"Edge":/Firefox\//.test(v)?"Firefox":/Chrome\//.test(v)?"Chrome":/Safari\//.test(v)?"Safari":"Other":null;
 const roles=new Set(["super_admin","admin","manager","staff","billing","support","technician","pop_admin","reseller","hrm"]);
 const count=async(c:HubContext,sql:string,...args:(string|number)[])=>numberOrNull(await c.env.DB.prepare(sql).bind(...args).first<number>("n").catch(()=>null));
+// Optional modules may not be migrated on every installation; their metric is then omitted.
+const optionalCount=async(c:HubContext,sql:string,...args:(string|number)[])=>{try{return await count(c,sql,...args);}catch{return null;}};
+async function settingValues(c:HubContext,keys:string[]){
+ try{
+  const rows=await c.env.DB.prepare(`SELECT key,value FROM settings WHERE key IN (${keys.map(()=>"?").join(",")})`).bind(...keys).all<{key:string;value:string}>();
+  return new Map(rows.results.map(row=>[row.key,row.value]));
+ }catch{return new Map<string,string>();}
+}
+const onOff=(v:string|undefined,on:string)=>v===undefined?null:v===on?"On":"Off";
+const days=(v:string|undefined)=>v!==undefined&&/^\d{1,2}$/.test(v)?Number(v):null;
+function vatPresetLabel(raw:string|undefined){
+ if(!raw)return "Not set";
+ try{const v=JSON.parse(raw);return typeof v?.rate==="number"&&v.rate>=0&&v.rate<=100&&(v.mode==="included"||v.mode==="excluded")?v.rate+"% · "+(v.mode==="included"?"VAT Included":"VAT Excluded"):"Not set";}catch{return "Not set";}
+}
+/** Links only point at module-owned settings; this hub never duplicates their controls. */
+async function commandCenter(c:HubContext,section:HubSection):Promise<HubProjection>{
+ const metrics:Metric[]=[],links:{to:string;label:string}[]=[],can=(p:string)=>hasPermission(c.actor,p);
+ const optional=(label:string,value:number|string|null)=>{if(value!==null)metrics.push({label,value});};
+ if(section==="branding"){
+  if(can("ui.customize"))links.push({to:"/settings/customizer",label:"Open native Appearance Studio"});
+  links.push({to:"/settings/invoice-brand",label:"Open native Invoice & Receipt Branding"});
+  if(can("ui.brand.assets"))links.push({to:"/settings/mobile-presentation",label:"Open native Mobile App Branding"});
+  return {section,metrics,links};
+ }
+ if(section==="billing"){
+  const s=await settingValues(c,["billing.vat.preset.v1."+c.tenant,"auto_off_enabled","auto_off_grace_days","suspend_grace_days","billing.prorate_activation_cycle","billing.free_zero_invoice"]);
+  metrics.push({label:"ISP VAT preset",value:vatPresetLabel(s.get("billing.vat.preset.v1."+c.tenant))},
+   {label:"Automatic Internet OFF",value:onOff(s.get("auto_off_enabled"),"true")??"Off"},
+   {label:"Internet OFF grace days",value:days(s.get("auto_off_grace_days"))??7},
+   {label:"Billing suspension grace days",value:days(s.get("suspend_grace_days"))??7},
+   {label:"Pro-rata first bill",value:onOff(s.get("billing.prorate_activation_cycle"),"1")??"Off"});
+  optional("Free clients ৳0 record",onOff(s.get("billing.free_zero_invoice"),"1"));
+  optional("VIP clients (never auto OFF)",await optionalCount(c,"SELECT count(*) n FROM customers WHERE archived_at IS NULL AND coalesce(is_vip,0)=1"));
+  optional("No VAT packages",await optionalCount(c,"SELECT count(*) n FROM package_configuration_details WHERE vat_exempt=1"));
+  if(can("settings.billing_grace.manage"))links.push({to:"/settings/billing-grace",label:"Open native Billing, Grace & Pro-rata"});
+  if(can("billing.vat.manage"))links.push({to:"/settings/master",label:"Open native VAT Preset"});
+  if(can("roles.manage"))links.push({to:"/configuration/package",label:"Open native Package VAT"});
+  if(can("billing.view"))links.push({to:"/billing/run",label:"Open native Billing Schedule"});
+  return {section,metrics,links};
+ }
+ if(section==="pop-policy"){
+  optional("Branches",await optionalCount(c,"SELECT count(*) n FROM branches"));
+  optional("POPs",await optionalCount(c,"SELECT count(*) n FROM pops"));
+  if(can("branches.view")||can("branches.manage"))links.push({to:"/branches",label:"Open native Branch & POP Policy"});
+  links.push({to:"/settings/enterprise-control",label:"Open native Enterprise Control"});
+  return {section,metrics,links};
+ }
+ if(section==="gateways"){
+  optional("Encrypted payment profiles",await optionalCount(c,"SELECT count(*) n FROM payment_merchant_accounts WHERE encrypted_credentials IS NOT NULL AND encryption_iv IS NOT NULL"));
+  const s=await settingValues(c,["sms_module_enabled"]);
+  optional("SMS module",onOff(s.get("sms_module_enabled"),"1"));
+  if(can("payment.view")||can("payments.settlement.view"))links.push({to:"/settings/payments",label:"Open native Payment Gateways"});
+  if(can("roles.manage"))links.push({to:"/settings/sms-management",label:"Open native SMS & WhatsApp"});
+  return {section,metrics,links};
+ }
+ if(section==="hrm"){
+  optional("Attendance devices",await optionalCount(c,"SELECT count(*) n FROM hrm_attendance_devices"));
+  if(can("hrm.devices.manage"))links.push({to:"/settings/attendance-shifts",label:"Open native Attendance Shifts"},{to:"/modules/hrm-attendance-devices",label:"Open native Kiosk & Attendance Devices"},{to:"/modules/hrm-device-enrollment",label:"Open native Kiosk Enrollment"});
+  links.push({to:"/modules/hrm-locations",label:"Open native Attendance Locations"});
+  return {section,metrics,links};
+ }
+ // ai-training: entries are listed by the native AI Command Center API under its own permissions.
+ optional("Approved knowledge",await optionalCount(c,"SELECT count(DISTINCT solution_id) n FROM ai_learned_solutions WHERE tenant_id=? AND origin='TENANT' AND status='APPROVED'",c.tenant));
+ optional("Switched OFF",await optionalCount(c,"SELECT count(*) n FROM ai_training_knowledge WHERE tenant_id=? AND enabled=0",c.tenant));
+ links.push({to:"/settings/ai-command-center",label:"Open native AI Command Center"});
+ return {section,metrics,links};
+}
 /** Owner standalone context is verified by the access service before calling.
  * Never select encrypted envelopes, arbitrary settings values, contact values,
  * payment details, raw before/after data or raw session identifiers. */
@@ -30,6 +97,7 @@ export async function hubProjection(c:HubContext,section:HubSection):Promise<Hub
  const metrics:Metric[]=[],links:{to:string;label:string}[]=[];
  if(section==="isp-packages")return {section,metrics};
  if(section==="overview")return {section,metrics:[{label:"Owner-only session",value:"Verified"},{label:"Backup and storage",value:"Native modules"},{label:"Credential values",value:"Never shown"}]};
+ if(["branding","billing","pop-policy","gateways","hrm","ai-training"].includes(section))return commandCenter(c,section);
  if(section==="module-health"){
   const {moduleHealthReview}=await import("./module-health-review.server");
   return {section,metrics,moduleHealth:await moduleHealthReview(c)};
@@ -78,6 +146,11 @@ export async function hubProjection(c:HubContext,section:HubSection):Promise<Hub
    metrics.push({label:"Enabled enrolled collectors",value:await count(c,"SELECT count(*) n FROM collector_hosts WHERE tenant_id=? AND enabled=1 AND token_hash IS NOT NULL",c.tenant)});
    links.push({to:"/network/collector/ubuntu",label:"Open native Collector & Nodes"});
   }
+  const routers=await optionalCount(c,"SELECT count(*) n FROM erp_mikrotik_routers WHERE is_active=1");
+  if(routers!==null)metrics.push({label:"Active MikroTik routers",value:routers});
+  const snmp=await optionalCount(c,"SELECT count(*) n FROM network_device_snmp_credentials");
+  if(snmp!==null)metrics.push({label:"Encrypted SNMP device credentials",value:snmp});
+  links.push({to:"/network/collector",label:"Open native Network Collector"},{to:"/network/olt-snmp-monitoring",label:"Open native OLT SNMP Monitoring"},{to:"/settings/network-connectors",label:"Open native Network Connectors"});
   return {section,metrics,links};
  }
  if(section==="constitution"||section==="security-monitor"){
