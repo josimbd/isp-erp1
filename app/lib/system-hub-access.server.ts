@@ -148,6 +148,13 @@ export async function hubAction(env:HubEnv,request:Request,readAudit:(c:HubConte
   await env.DB.prepare("UPDATE system_hub_unlock_grants SET consumed_at_ms=? WHERE tenant_id=? AND staff_id=? AND session_digest=? AND consumed_at_ms IS NULL").bind(now,c.tenant,c.actor.staffId,c.sessionDigest).run();
   return Response.json({ok:true},{headers:{...hubHeaders,"Set-Cookie":cookie("",0)}});
  }
+ if(v.op==="release-tracker"){
+  const fence=await verifiedOverviewWriteFence(c,request,v.pin);
+  const {saveReleaseTracker}=await import("./system-hub-tracker.server");
+  const status=await saveReleaseTracker(c,v,fence);
+  if(status!==200)return fail(status);
+  return Response.json({ok:true},{headers:hubHeaders});
+ }
  if(v.op==="audit-review"){
   if(!await hubUnlocked(c,request)||v.confirm!==true||!validNonce(v.nonce))return fail(403);
   await requirePin(c,v.pin);

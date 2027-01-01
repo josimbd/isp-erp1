@@ -29,6 +29,8 @@ const {SystemHubWorkspace}=load("app/components/SystemHubWorkspace.tsx",{
  "./CommercialLifecycleWorkspace":{CommercialLifecycleWorkspace},
  "./ModuleHealth":{ModuleHealth},
  "./LicenseManager":{LicenseManager:()=>null},
+ "./SystemHubAiTraining":load("app/components/SystemHubAiTraining.tsx",{react:React,"react/jsx-runtime":jsx,"react-router":router}),
+ "../lib/system-hub-tabs":load("app/lib/system-hub-tabs.ts",{}),
  "../lib/display-format":displayFormat
 });
 const unlocked={ready:true,pinConfigured:true,unlocked:true,passkeyReady:true,expiresAt:Date.now()+600_000};
@@ -71,7 +73,10 @@ const vault=render(unlocked,"vault",vaultProjection);
 assert.match(vault,/Encrypted payment profiles/);
 assert.match(vault,/href="\/settings\/payments"/);
 assert.doesNotMatch(vault,/href="\/storage-governance"/);
-assert.equal((vault.match(/aria-current="page"/g)||[]).length,1);
+// One current command-center tab and one current section inside it.
+assert.equal((vault.match(/aria-current="page"/g)||[]).length,2);
+assert.match(vault,/data-menu-key="system-hub-tab-license"[^>]*aria-current="page"/);
+assert.equal((vault.match(/class="hub-tab[ "]/g)||[]).length,8);
 root={...root,platformOwner:false};
 assert.doesNotMatch(render(unlocked,"vault",vaultProjection),/href="\/settings\/payments"/);
 root={...root,platformOwner:true};
