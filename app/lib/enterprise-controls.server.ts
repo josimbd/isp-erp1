@@ -19,7 +19,7 @@ export async function centralControls(env:PaymentPolicyEnv):Promise<Controls>{
 }
 export async function enterpriseFeatures(env:PaymentPolicyEnv){
  const tenant=paymentPortalTenant(env);
- const settings=tenant?await env.DB.prepare("SELECT key,value FROM settings WHERE key LIKE ?").bind("enterprise."+tenant+".%").all<{key:string;value:string}>():{results:[]};
+ const settings=tenant?await env.DB.prepare("SELECT key,value FROM settings WHERE key>=? AND key<?").bind("enterprise."+tenant+".","enterprise."+tenant+"/").all<{key:string;value:string}>():{results:[]};
  const local=new Map(settings.results.map(r=>[r.key,r.value]));
  const central=await centralControls(env);
  return (Object.entries(labels) as [FeatureId,string][]).map(([id,label])=>{
