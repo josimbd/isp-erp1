@@ -103,7 +103,11 @@ export async function requestList({context,request}:LoaderFunctionArgs) {
   scope.head&&scope.tenant==="owner_standalone"?readWebsiteRequests(db,()=>db.prepare("SELECT request_number,applicant_name,phone,address,package_name,ip_address,latitude,longitude,status,created_at FROM website_connection_requests ORDER BY created_at DESC LIMIT 200").all<any>()):Promise.resolve({results:[]}),
   canEdit&&editId?db.prepare("SELECT "+selectedColumns+editColumns+sourceFrom+" WHERE r.id=? AND r.status='pending' AND r.setup_status='pending' AND r.assigned_to IS NULL AND coalesce(json_array_length(w.assigned_staff_json),0)=0 AND "+scope.sql).bind(editId,...scope.args).first<any>():Promise.resolve(null)
  ]);
- return data({requests:rows.results,packages:packages.results,zones:zones.results,people:people.results,webRequests:web.results,showWeb:scope.head&&scope.tenant==="owner_standalone",editRecord,filters,canAdd,canAssign,canEdit,canApprove,canExport,total,page,pages,size,offset:(page-1)*limit},{headers:noStore});
+ // Coverage found when the request came from the public form. Absent for office entries.
+ const found=await db.prepare("SELECT request_id,coverage,area_name,distance_m,latitude,longitude FROM customer_request_coverage WHERE request_id IN (SELECT value FROM json_each(?))").bind(JSON.stringify(rows.results.map((r:any)=>r.id)))
+  .all<{request_id:number;coverage:string;area_name:string|null;distance_m:number|null;latitude:number|null;longitude:number|null}>().catch(error=>{if(/no such table/i.test(String(error)))return {results:[]};throw error;});
+ const coverage=Object.fromEntries(found.results.map(c=>[c.request_id,c]));
+ return data({coverage,requests:rows.results,packages:packages.results,zones:zones.results,people:people.results,webRequests:web.results,showWeb:scope.head&&scope.tenant==="owner_standalone",editRecord,filters,canAdd,canAssign,canEdit,canApprove,canExport,total,page,pages,size,offset:(page-1)*limit},{headers:noStore});
 }
 async function loadCurrent(db:D1Database,scope:RequestScope,id:number){
  return db.prepare("SELECT "+selectedColumns+editColumns+sourceFrom+" WHERE r.id=? AND "+scope.sql).bind(id,...scope.args).first<Row>();

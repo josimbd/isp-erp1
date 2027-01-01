@@ -26,6 +26,7 @@
     "test:dashboard-reporting": "node scripts/test-dashboard-reporting.mjs",
     "test:dashboard-cards": "node scripts/test-dashboard-card-targets.mjs",
     "test:accounting-entries": "node scripts/test-accounting-entries.mjs",
+    "test:new-connection-form": "node scripts/test-new-connection-form.mjs",
     "test:account-recovery": "node scripts/test-account-recovery.mjs",
     "dev": "vite dev",
     "generate:access": "node scripts/build-access-catalog.mjs",
