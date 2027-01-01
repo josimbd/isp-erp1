@@ -1,5 +1,5 @@
 import {revokePolicyAccess} from "./staff-revocation.server";
-import {resources,allowedLevel,resourceOf,forbidden,actionLevel} from "./access-levels";
+import {resources,allowedLevel,resourceOf,forbidden,actionLevel,actionAreas} from "./access-levels";
 import actions from "../config/access-actions.json";
 import catalog from "../config/access-capabilities.json";
 import type {AuthEnv,StaffSession} from "./auth.server";
@@ -95,9 +95,7 @@ export async function cascade(env:AuthEnv,actor:StaffSession){
    if(key==="*")return true;
    if(!access.permissionAllowed("",key))return false;
    const area=key.split(".")[0];
-   const paths:Record<string,string>={customers:"/customers",payments:"/billing/collections",payment:"/settings/payments",billing:"/billing/list",
-    ai:"/settings/ai-command-center",network:"/network",backup:"/backup-settings",inventory:"/modules/inventory",hrm:"/modules/hr-payroll",sms:"/modules/sms",roles:"/staff-permissions",branches:"/branches"};
-   return limit("action."+key)>0&&(!Object.hasOwn(paths,area)||pathLevel(paths[area])>=actionLevel(key));
+   return limit("action."+key)>0&&(!Object.hasOwn(actionAreas,area)||pathLevel(actionAreas[area])>=actionLevel(key));
  };
  // Resolve the wildcard before serializing a managed ISP session. Otherwise
  // UI and route-level hasPermission checks could revive a revoked action.
@@ -171,6 +169,23 @@ export async function cascade(env:AuthEnv,actor:StaffSession){
    policy[id]={...policy[id],[key]:choice};
    await persistPolicy(id,{key,on,level:levelValue});
  }
+ /** Save one role's menus and transfer rights together, so a half-applied role never goes live. */
+ async function saveRole(role:number,levels:Record<string,number>,rights:Record<string,boolean>){
+   if(!owner)return denied();
+   const id=roleKey(role),data=await editor(),target=data.targets.find(t=>t.id===id);
+   if(!target)return denied();
+   const limits=new Map<string,number>([...data.pages.map(p=>[p.key,p.max] as const),...data.actions.map(a=>[a.key,3] as const)]);
+   for(const [key,value] of Object.entries(levels))
+    if(!Number.isInteger(value)||value<0||value>(limits.get(key)??-1)||key.startsWith("action.")&&value!==0&&value!==3)return denied();
+   for(const [key,on] of Object.entries(rights))
+    if(typeof on!=="boolean"||!target.options.includes(key as Capability))return denied();
+   const stamp={by:me.id,at:new Date().toISOString(),delegated:false,assignment:""};
+   policy[id]={...policy[id],
+    ...Object.fromEntries(Object.entries(levels).map(([key,level])=>[key,{...stamp,on:level>0,level}])),
+    ...Object.fromEntries(Object.entries(rights).map(([key,on])=>[key,{...stamp,on}]))};
+   const reduced=Object.values(rights).includes(false)||Object.values(levels).some(level=>level<3);
+   await persistPolicy(id,{operation:"role-access",...(reduced?{on:false}:{}),levels,rights});
+ }
  async function restoreAccess(id:string){
    if(!canManage||id===member(me.id))return denied();
    const target=(await editor()).targets.find(t=>t.id===id);
@@ -205,5 +220,5 @@ export async function cascade(env:AuthEnv,actor:StaffSession){
    if(!allowed.has(key))return denied();
    await auditAction(key,fileType);
  }
- return {interactivePermissions,allowed,canManage,editor,save,restoreAccess,audit,auditAction,owner,level,pathLevel,cards,permission};
+ return {interactivePermissions,allowed,canManage,editor,save,saveRole,restoreAccess,audit,auditAction,owner,level,pathLevel,cards,permission};
 }

@@ -300,7 +300,11 @@
     "migrations/2026-12-31-search-log-indexes.sql": "a3a4769e5f3b0f6af23d658ea58b0badb1ef2f364494af8e4858963a9fa4e6ab",
     "apps/control-plane/migrations/joslink-packages/0001_packages.sql": "39d91933be4f2f90d8a0aaae787e55c32725f894ec4e7562bf8227bd80293371",
     "apps/control-plane/migrations/joslink-packages/0002_signup.sql": "890f3ef363587af23e74845252d2bd4973057cd621ce553cf962def97c178c07",
-    "migrations/2026-12-31-commercial-license-scopes.sql": "49a6a5df3acf87ac6d4e0e4543d51ae7869a820bb2bfd067d70b971801e55446"
+    "migrations/2026-12-31-commercial-license-scopes.sql": "49a6a5df3acf87ac6d4e0e4543d51ae7869a820bb2bfd067d70b971801e55446",
+    "migrations/2027-01-02-account-recovery.sql": "d6065d05d50a96921ac20a067338a05a769c4d997801334fe47fcd96e2b0aa19",
+    "migrations/2027-01-02-accounting-units.sql": "f4949ea9b083f64596fc83e0b08e15f08ede00e54fbea7cfbd9be79492284368",
+    "migrations/2027-01-02-login-networks.sql": "4ff518a6fd9459e2b8daf3cb651b9ae27bf97dfd5bcbc0384f0808de29e1f65c",
+    "migrations/2027-01-02-request-coverage.sql": "e79aaef2256f4ea25b8bb571e3f6cb6f8a24bd7d21194e0dfa3c4298962210b7"
   },
   "edges": [
     "app/lib/auto-suspend.ts -> app/lib/sms.ts",
@@ -444,5 +448,5 @@
     "workers/app.ts runAutoSuspend 2",
     "workers/app.ts sendSms 5"
   ],
-  "tests": "f2578a19b8c0f88374e4e1474921f83f0da0179d76d63824c1cf8757bb5f6bee"
+  "tests": "4957a8488105a3e14b1c1ecacbfba3516451ed9350c976278f4b917e7ab8a65e"
 }

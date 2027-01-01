@@ -17,6 +17,7 @@
 .login-reference .entry-card h1 .page-help-button{position:absolute;inset:8px 6px auto auto;font-size:10px;min-height:21px;padding:2px 5px;background:var(--auth-panel);color:var(--auth-link);border-color:var(--auth-border)}
 .login-reference .entry-card label{color:var(--auth-ink);font-size:var(--auth-body);font-weight:var(--auth-weight)}
 .login-reference .entry-card input:not([type=checkbox]){background:var(--auth-field)!important;border:1px solid var(--auth-field-border)!important;color:var(--auth-field-ink)!important;min-height:var(--auth-field-h);border-radius:var(--auth-field-r);margin-bottom:15px;font-size:max(16px,var(--auth-body));padding-block:8px}
+.login-reference .entry-card :is(select,textarea){width:100%;background:var(--auth-field);border:1px solid var(--auth-field-border);color:var(--auth-field-ink);min-height:var(--auth-field-h);border-radius:var(--auth-field-r);margin-bottom:15px;font:inherit;font-size:max(16px,var(--auth-body));padding:8px 10px}
 .login-reference input::placeholder{color:var(--auth-field-ink);opacity:.76}.login-password{position:relative}.login-password input{padding-inline-end:48px!important}
 .login-eye{display:grid;place-items:center;position:absolute;inset:1px 2px auto auto;width:44px;height:calc(var(--auth-field-h) - 2px);color:var(--auth-field-ink);background:transparent;border:0;cursor:pointer}
 .login-eye svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.7}

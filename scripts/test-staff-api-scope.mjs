@@ -697,6 +697,7 @@ console.log('PASS verified GPS punch timeline, scoped admin and direct-POP isola
 // Login activity is sensitive; use synthetic identities/location only.
 sqlite.exec(`ALTER TABLE customers ADD COLUMN portal_username TEXT;
  CREATE TABLE staff_login_activity(id INTEGER PRIMARY KEY,staff_id,actor_id,actor_type,actor_label,actor_identifier,event_type,ip_address,user_agent,latitude,longitude,location_accuracy,created_at);
+ CREATE TABLE login_networks(ip_address TEXT PRIMARY KEY,provider TEXT,asn INTEGER,seen_at TEXT);
  INSERT INTO staff_login_activity VALUES
  (1,100,NULL,'staff','Own','own','login','fixture-ip',NULL,NULL,NULL,NULL,'2026-12-01'),
  (2,200,NULL,'staff','Other staff','other','login','fixture-ip',NULL,NULL,NULL,NULL,'2026-12-01'),

@@ -939,11 +939,6 @@
     "path": "",
     "parent": "page.dashboard"
   },
-  "widget.sms": {
-    "label": "SMS Balance",
-    "path": "",
-    "parent": "page.dashboard"
-  },
   "widget.history": {
     "label": "Bill collection vs. due",
     "path": "",
@@ -1006,6 +1001,16 @@
   },
   "widget.top-unpaid-clients": {
     "label": "Top Unpaid Clients",
+    "path": "",
+    "parent": "page.dashboard"
+  },
+  "widget.task-pending": {
+    "label": "Pending Task",
+    "path": "",
+    "parent": "page.dashboard"
+  },
+  "widget.task-processing": {
+    "label": "Processing Task",
     "path": "",
     "parent": "page.dashboard"
   },
