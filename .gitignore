@@ -79,3 +79,4 @@ AI_RULES.md
 !/apps/control-plane/migrations/joslink-packages/0001_packages.sql
 # Additive accounting ledger schema source; this exact path is not a data export.
 !/migrations/2027-01-01-accounting-entries.sql
+!/migrations/2026-12-31-search-log-indexes.sql
