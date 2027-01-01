@@ -169,6 +169,7 @@ vm.runInNewContext(output, {
     if (specifier === '../components/OracleSetupCard') return loadLocalTypescript('app/components/OracleSetupCard.tsx');
     if (specifier === '../components/NetworkLocationFields') return loadLocalTypescript('app/components/NetworkLocationFields.tsx');
     if (specifier === '../components/RouterFailoverSettings') return {RouterFailoverSettings:()=>null};
+    if (specifier === '../components/OutageNoticePanel') return {OutageNoticePanel:()=>null};
     if (specifier === '../components/MikrotikPppoeAgentSetup') return { default: () => null };
     if (specifier === '../lib/mikrotik-router-agent-installer') return { buildMikrotikRouterAgentInstaller: unexpected };
     if (specifier === '../lib/master-settings-access.server') return {tenantSettingsAdmin:unexpected};
