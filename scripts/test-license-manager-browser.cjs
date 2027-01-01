@@ -32,6 +32,7 @@ const router=createBrowserRouter([{id:"root",loader:()=>({licenseManager:window.
 window.openSubscriptionBookmark=(hash="")=>router.navigate("/settings/software-subscription"+hash);
 window.openHub=(section="overview")=>router.navigate("/system-hub?section="+section);
 window.fixtureHealthReads=0;
+window.fixtureTrackerReads=0;
 window.openStaff=()=>router.navigate("/staff-permissions?workspace=master");
 window.verifyFixturePin=()=>{window.fixture.unlocked=true;router.revalidate()};
 window.lockFixturePin=()=>{window.fixture.unlocked=false;router.revalidate()};
@@ -50,6 +51,12 @@ async function run(){
           c:{actor:{staffId:1},tenant:"owner_standalone"},
           status:{ready:true,pinConfigured:true,unlocked:window.fixture.unlocked===true,passkeyReady:true,expiresAt:Date.now()+600000}
         });`};
+      if(args.path.endsWith("system-hub-tracker.server"))return {contents:`
+        exports.readReleaseTracker=async()=>{
+          if(!window.fixture.unlocked)throw new Error("Locked tracker read");
+          window.fixtureTrackerReads++;
+          return {enabled:window.fixture.trackerEnabled===true,url:"https://tracker.example.invalid/",revision:"fixture-tracker"};
+        };`};
       if(args.path.endsWith("module-health-review.server"))return {contents:`
         exports.moduleHealthAllowed=()=>window.fixture.owner&&window.fixture.role==="super_admin"&&window.fixture.healthPermission===true;
       `};
@@ -78,6 +85,8 @@ async function run(){
    const healthReads=()=>p.evaluate(()=>window.fixtureHealthReads);
    const healthLink=p.locator('.hub-rail a[href="/system-hub?section=module-health"]');
    const health=p.locator(".module-health-review");
+   const tracker=p.locator('.hub-rail a[data-menu-key="system-hub.release-tracker"]');
+   const trackerSettings=p.locator('[data-menu-key="system-hub.release-tracker.settings"]');
    const noHealth=async(message)=>{assert.equal(await healthLink.count(),0,message);assert.equal(await health.count(),0,message);assert.equal(await healthReads(),0,message);assert.equal(legacyHealthReads,0,message);};
    p.on("pageerror",e=>errors.push(e.message));
    p.setDefaultTimeout(7000);
@@ -129,6 +138,7 @@ async function run(){
     assert.equal(await panel.count(),0,"Subscription is always a standalone native route");
     assert.equal(await p.locator("#license-manager").count(),0);
     assert.equal(loads,0);
+    assert.equal(await p.evaluate(()=>window.fixtureTrackerReads),0,"ordinary settings must not read tracker");
     await p.evaluate(()=>window.openSubscriptionBookmark("#license-manager"));
     if(!allowed){
       assert.equal(await p.locator("#license-manager").count(),0);assert.equal(loads,0);
@@ -137,7 +147,8 @@ async function run(){
       await noHealth("Even synthetic unlocked status cannot grant Health to a buyer or ordinary admin");
       await p.evaluate(()=>window.openHub("module-health"));await p.locator('[data-hub-error="403"]').waitFor();
       await noHealth("Direct unauthorized section is denied by native loader");
-      assert.deepEqual(errors,[]);continue;
+      assert.equal(await tracker.count(),0);assert.equal(await trackerSettings.count(),0);
+    assert.deepEqual(errors,[]);continue;
     }
     await p.locator(".hub-lock").waitFor();
     assert.equal(new URL(p.url()).pathname,"/system-hub");
@@ -152,6 +163,14 @@ async function run(){
     const dialog=p.locator("#license-manager dialog[open]");
     const manager=p.locator("#license-manager");
     await manager.locator("#license-lock-policy").waitFor();
+    assert.equal(await tracker.count(),0,"OFF omits shortcut");
+    assert.equal(await trackerSettings.count(),1,"owner can configure tracker");
+    await p.evaluate(()=>{window.fixture.trackerEnabled=true;window.verifyFixturePin()});
+    await tracker.waitFor();
+    assert.equal(await tracker.getAttribute("href"),"/api/system-hub?open=release-tracker");
+    assert.equal(await tracker.getAttribute("rel"),"noopener noreferrer");
+    await p.evaluate(()=>{window.fixture.trackerEnabled=false;window.verifyFixturePin()});
+    await tracker.waitFor({state:"detached"});
     if(healthPermission){
       await healthLink.waitFor();
       assert.equal(await health.count(),0);
@@ -214,6 +233,7 @@ async function run(){
     await Promise.all([dialog.getByRole("alert").waitFor(),refreshed]);assert.ok(loads>keyLoads);
     await p.evaluate(()=>window.lockFixturePin());await p.locator(".hub-lock").waitFor();
     assert.equal(await healthLink.count(),0);assert.equal(await health.count(),0);assert.equal(await healthReads(),healthPermission?2:0);assert.equal(legacyHealthReads,0);
+    assert.equal(await tracker.count(),0);assert.equal(await trackerSettings.count(),0);
     assert.deepEqual(errors,[]);
    } finally {await p.close();}
   }
