@@ -2,7 +2,7 @@ import type { ActionFunctionArgs } from "react-router";
 import { getStaffSession, hasPermission, isSameOrigin, type AuthEnv } from "../lib/auth.server";
 
 import {installationTenant} from "../lib/installation-identity.server";
-import {prorationSetting,freeZeroInvoiceSetting} from "../lib/billing-proration.server";
+import {prorationSetting} from "../lib/billing-proration.server";
 import {billingScheduleRevisionSql,readBillingSchedule} from "../lib/billing-schedule.server";
 import { headquarters } from "../lib/package-network.server";
 export async function action({ context, request }: ActionFunctionArgs) {
@@ -53,13 +53,8 @@ export async function action({ context, request }: ActionFunctionArgs) {
     if(typeof body.prorate_activation!=="boolean")return Response.json({success:false,error:"Invalid proration setting"},{status:400});
     extra.push(env.DB.prepare(`INSERT INTO settings(key,value) SELECT ?,? WHERE changes()=1 AND ${noAssignedScope} ON CONFLICT(key) DO UPDATE SET value=excluded.value`).bind(prorationSetting,body.prorate_activation?"1":"0",session.staffId));
   }
-  if(body.free_zero_invoice!==undefined){
-    if(typeof body.free_zero_invoice!=="boolean")return Response.json({success:false,error:"Invalid free-service invoice setting"},{status:400});
-    extra.push(env.DB.prepare(`INSERT INTO settings(key,value) SELECT ?,? WHERE changes()=1 AND ${noAssignedScope} ON CONFLICT(key) DO UPDATE SET value=excluded.value`).bind(freeZeroInvoiceSetting,body.free_zero_invoice?"1":"0",session.staffId));
-  }
   const after = {
-    ...(body.prorate_activation!==undefined?{prorate_activation:body.prorate_activation}:{}),
-    ...(body.free_zero_invoice!==undefined?{free_zero_invoice:body.free_zero_invoice}:{}),
+    ...(extra.length?{prorate_activation:body.prorate_activation}:{}),
     generation_mode: generationMode,
     fixed_billing_day: billingDay,
     invoice_due_day: dueDay,

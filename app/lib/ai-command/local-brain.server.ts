@@ -13,7 +13,7 @@ function normalize(value:string) { return value.normalize("NFKC").trim().toLocal
 export function hasExactRuleMatch(message:string, rule:{title_bn:string;title_en:string;category:string}) {
   const query=normalize(message); return Boolean(query) && [rule.title_bn,rule.title_en].some(title=>normalize(title)===query);
 }
-type Rule={solution_id:string;version:number;origin:string;scope_kind:string;scope_ref:string|null;category:string;hardware_profile_ref:string|null;title_bn:string;title_en:string;guidance_bn:string;guidance_en:string;content_digest:string;status:string;approved_by:string|null;approved_at:string|null;created_at:string};
+type Rule={kind?:"QA"|"POLICY";enabled?:number;knowledge_revision?:number;solution_id:string;version:number;origin:string;scope_kind:string;scope_ref:string|null;category:string;hardware_profile_ref:string|null;title_bn:string;title_en:string;guidance_bn:string;guidance_en:string;content_digest:string;status:string;approved_by:string|null;approved_at:string|null;created_at:string};
 const ruleColumns="solution_id,version,origin,scope_kind,scope_ref,category,hardware_profile_ref,title_bn,title_en,guidance_bn,guidance_en,content_digest,status,approved_by,approved_at,created_at";
 const noMatch={bn:"অনুমোদিত স্থানীয় নির্দেশনায় এই প্রশ্নের নির্ভরযোগ্য উত্তর পাওয়া যায়নি। সঠিক শিরোনাম দিয়ে চেষ্টা করুন অথবা অনুমোদিত প্রশাসকের সহায়তা নিন। কোনো পরিবর্তন করা হয়নি।",en:"No reliable answer was found in approved local guidance. Try an exact guidance title or ask an authorized administrator. No changes were made."};
 
@@ -22,22 +22,23 @@ async function placement(scope:LocalScope) {
   return {rows,owner:scope.canConfigure && rows.length===0};
 }
 // The ON/OFF switch exists once the additive training migration is installed.
-const knowledgeInstalled=new WeakSet<D1Database>();
 async function knowledgeReady(db:D1Database) {
-  if(knowledgeInstalled.has(db)) return true;
-  const ready=!!await db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='ai_training_knowledge'").bind().first();
-  if(ready) knowledgeInstalled.add(db);
-  return ready;
+  // Time Travel can restore a schema without this table. Do not cache a positive result.
+  return !!await db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='ai_training_knowledge'").bind().first();
 }
-async function visibleRules(scope:LocalScope,includeDrafts=false,includeOff=false) {
+async function visibleRules(scope:LocalScope,includeDrafts=false,includeOff=false,withKnowledge=false,requireKnowledge=false) {
   const place=await placement(scope),switched=await knowledgeReady(scope.db);
+  if(requireKnowledge&&!switched) localError(503,"AI training migration required.");
+  const joined=switched&&withKnowledge;
+  const columns=joined?ruleColumns.split(",").map(column=>"s."+column).join(",")+",COALESCE(k.kind,'QA') AS kind,COALESCE(k.enabled,1) AS enabled,COALESCE(k.revision,0) AS knowledge_revision":ruleColumns;
+  const join=joined?" LEFT JOIN ai_training_knowledge k ON k.tenant_id=s.tenant_id AND k.solution_id=s.solution_id":"";
   // The tenant-specific DB is resolved by the identity gate. Only explicit
   // local approved rules are eligible: global import/revocation is separate.
-  return (await scope.db.prepare(`SELECT ${ruleColumns} FROM ai_learned_solutions s WHERE tenant_id=? AND origin='TENANT' AND
+  return (await scope.db.prepare(`SELECT ${columns} FROM ai_learned_solutions s${join} WHERE s.tenant_id=? AND s.origin='TENANT' AND
   (?=1 OR (status='APPROVED' AND (scope_kind='TENANT'
   OR (scope_kind='BRANCH' AND EXISTS(SELECT 1 FROM enterprise_staff_scopes e WHERE e.staff_id=? AND e.pop_id IS NULL AND CAST(e.branch_id AS TEXT)=s.scope_ref))
   OR (scope_kind='POP' AND EXISTS(SELECT 1 FROM enterprise_staff_scopes e JOIN pops p ON CAST(p.id AS TEXT)=s.scope_ref WHERE e.staff_id=? AND (e.pop_id=p.id OR (e.pop_id IS NULL AND e.branch_id=p.branch_id)))))))
-  AND (?=1 OR status='APPROVED')${switched?" AND (?=1 OR NOT EXISTS(SELECT 1 FROM ai_training_knowledge k WHERE k.tenant_id=s.tenant_id AND k.solution_id=s.solution_id AND k.enabled=0))":""} ORDER BY solution_id,version DESC LIMIT 501`)
+  AND (?=1 OR status='APPROVED')${switched?" AND (?=1 OR NOT EXISTS(SELECT 1 FROM ai_training_knowledge k WHERE k.tenant_id=s.tenant_id AND k.solution_id=s.solution_id AND k.enabled=0))":""} ORDER BY s.solution_id,s.version DESC LIMIT 501`)
     .bind(scope.tenant,place.owner?1:0,scope.actor.staffId,scope.actor.staffId,includeDrafts&&place.owner?1:0,...(switched?[includeOff&&place.owner?1:0]:[])).all<Rule>()).results;
 }
 function result(requestId:string, lang:"bn"|"en",rule?:Rule,builtin?:BuiltinGuide) {
@@ -92,12 +93,11 @@ export async function readLocalHistory(scope:LocalScope) {
     .bind(scope.tenant,place.owner?1:0,String(scope.actor.staffId),historyScope).all()).results;
 }
 type Knowledge={solution_id:string;kind:"QA"|"POLICY";enabled:number;revision:number};
-export async function readLocalMemory(scope:LocalScope) {
-  const rules=await visibleRules(scope,true,true);
-  if(!await knowledgeReady(scope.db)) return rules;
-  const rows=(await scope.db.prepare("SELECT solution_id,kind,enabled,revision FROM ai_training_knowledge WHERE tenant_id=?").bind(scope.tenant).all<Knowledge>()).results;
-  const state=new Map(rows.map(row=>[row.solution_id,row]));
-  return rules.map(rule=>{const k=state.get(rule.solution_id);return {...rule,kind:k?.kind??"QA",enabled:k?k.enabled:1,knowledge_revision:k?.revision??0};});
+export async function readLocalMemory(scope:LocalScope,requireTraining=false) {
+  return visibleRules(scope,true,requireTraining,requireTraining,requireTraining);
+}
+export async function requireTrainingSchema(scope:LocalScope) {
+  if(!await knowledgeReady(scope.db)) localError(503,"AI training migration required.");
 }
 export async function toggleLocalMemory(scope:LocalScope,body:Record<string,unknown>) {
   if(!(await placement(scope)).owner) localError(403,"Owner permission required.");
@@ -118,6 +118,9 @@ export async function toggleLocalMemory(scope:LocalScope,body:Record<string,unkn
 
 export async function draftLocalMemory(scope:LocalScope,body:Record<string,unknown>) {
   if(!(await placement(scope)).owner) localError(403,"Owner permission required.");
+  const kind=body.kind;
+  if(kind!==undefined&&kind!=="QA"&&kind!=="POLICY") localError(400,"Invalid knowledge kind.");
+  if(kind!==undefined&&!await knowledgeReady(scope.db)) localError(503,"AI training migration required.");
   const id=body.solution_id===undefined?crypto.randomUUID():identifier(body.solution_id);
   const scopeKind=body.scope_kind;if(scopeKind!=="TENANT"&&scopeKind!=="BRANCH"&&scopeKind!=="POP") localError(400,"Invalid scope.");
   const scopeRef=scopeKind==="TENANT"?null:required(body.scope_ref,30);
@@ -127,12 +130,10 @@ export async function draftLocalMemory(scope:LocalScope,body:Record<string,unkno
   const contentDigest=await digest([scope.tenant,id,scopeKind,scopeRef,category,titleBn,titleEn,guidanceBn,guidanceEn]);
   const previous=await scope.db.prepare("SELECT MAX(version) AS version FROM ai_learned_solutions WHERE tenant_id=? AND solution_id=?").bind(scope.tenant,id).first<{version:number|null}>();
   const version=(previous?.version??0)+1;
-  await scope.db.prepare(`INSERT INTO ai_learned_solutions(tenant_id,solution_id,version,origin,category,scope_kind,scope_ref,title_bn,title_en,guidance_bn,guidance_en,content_digest,status) VALUES(?,?,?,'TENANT',?,?,?,?,?,?,?,?,'DRAFT')`).bind(scope.tenant,id,version,category,scopeKind,scopeRef,titleBn,titleEn,guidanceBn,guidanceEn,contentDigest).run();
-  if(body.kind!==undefined){
-    if(body.kind!=="QA"&&body.kind!=="POLICY") localError(400,"Invalid knowledge kind.");
-    if(await knowledgeReady(scope.db)) await scope.db.prepare(`INSERT INTO ai_training_knowledge(tenant_id,solution_id,kind,updated_by) VALUES(?,?,?,?)
-      ON CONFLICT(tenant_id,solution_id) DO UPDATE SET kind=excluded.kind,revision=revision+1,updated_by=excluded.updated_by,updated_at=CURRENT_TIMESTAMP WHERE kind<>excluded.kind`).bind(scope.tenant,id,body.kind,String(scope.actor.staffId)).run();
-  }
+  const draftWrite=scope.db.prepare(`INSERT INTO ai_learned_solutions(tenant_id,solution_id,version,origin,category,scope_kind,scope_ref,title_bn,title_en,guidance_bn,guidance_en,content_digest,status) VALUES(?,?,?,'TENANT',?,?,?,?,?,?,?,?,'DRAFT')`).bind(scope.tenant,id,version,category,scopeKind,scopeRef,titleBn,titleEn,guidanceBn,guidanceEn,contentDigest);
+  if(kind===undefined)await draftWrite.run();
+  else await scope.db.batch([draftWrite,scope.db.prepare(`INSERT INTO ai_training_knowledge(tenant_id,solution_id,kind,updated_by) VALUES(?,?,?,?)
+      ON CONFLICT(tenant_id,solution_id) DO UPDATE SET kind=excluded.kind,revision=revision+1,updated_by=excluded.updated_by,updated_at=CURRENT_TIMESTAMP WHERE kind<>excluded.kind`).bind(scope.tenant,id,kind,String(scope.actor.staffId))]);
   return scope.db.prepare(`SELECT ${ruleColumns} FROM ai_learned_solutions WHERE tenant_id=? AND solution_id=? AND version=? AND origin='TENANT'`).bind(scope.tenant,id,Number(version)).first<Rule>();
 }
 export async function approveLocalMemory(scope:LocalScope,body:Record<string,unknown>) {

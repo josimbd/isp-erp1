@@ -1171,6 +1171,55 @@
       "line": 56,
       "category": "email-shaped",
       "reason": "Owner-requested public JOSLink business support contact seed only; not a customer identifier or credential"
+    },
+    {
+      "fingerprint": "b04939c9d45c459e9bdda378fd2831cf6d62f0df46ae905699d3e69e1dd053d0",
+      "fileSha256": "e12884656f617eaba6d2b2683479c935a2032367a44f463d85fa4f99f53e122b",
+      "line": 572,
+      "category": "short-literal-secret",
+      "reason": "Payment form identifier mapping, not a credential"
+    },
+    {
+      "fingerprint": "69d2efa1d25d5614f37fed316a0fde66d06074e192892c0ee16c93b2cb422df5",
+      "fileSha256": "e12884656f617eaba6d2b2683479c935a2032367a44f463d85fa4f99f53e122b",
+      "line": 572,
+      "category": "short-literal-secret",
+      "reason": "Payment form identifier mapping, not a credential"
+    },
+    {
+      "fingerprint": "012bc1946bffc6fdc24eb98f322633e5c9b97c162600d92776e9042d32496f9b",
+      "fileSha256": "e12884656f617eaba6d2b2683479c935a2032367a44f463d85fa4f99f53e122b",
+      "line": 572,
+      "category": "short-literal-secret",
+      "reason": "Payment form identifier mapping, not a credential"
+    },
+    {
+      "fingerprint": "094d41e6afd73d87aa1e557ffd9d628e377bbbe080724706487176ff4639f55b",
+      "fileSha256": "e12884656f617eaba6d2b2683479c935a2032367a44f463d85fa4f99f53e122b",
+      "line": 582,
+      "category": "short-literal-secret",
+      "reason": "Payment form global field-name mapping, not a credential"
+    },
+    {
+      "fingerprint": "a4fadd70b9b626b989af459a2e9edcba392cd288b77f27393c6a82767e1e5d48",
+      "fileSha256": "e12884656f617eaba6d2b2683479c935a2032367a44f463d85fa4f99f53e122b",
+      "line": 582,
+      "category": "short-literal-secret",
+      "reason": "Payment form global field-name mapping, not a credential"
+    },
+    {
+      "fingerprint": "f12e10e2dea6e963eb6ac22dd9b17a75a7d347abc9f8d9739332ee5d55c3c2d7",
+      "fileSha256": "e12884656f617eaba6d2b2683479c935a2032367a44f463d85fa4f99f53e122b",
+      "line": 582,
+      "category": "short-literal-secret",
+      "reason": "Payment form global field-name mapping, not a credential"
+    },
+    {
+      "fingerprint": "30dd9cd8631489ad458a50e397b6277bc8f3cf961e2eee237a63b444a5695206",
+      "fileSha256": "e12884656f617eaba6d2b2683479c935a2032367a44f463d85fa4f99f53e122b",
+      "line": 784,
+      "category": "short-literal-secret",
+      "reason": "Payment label selector, not a credential"
     }
   ]
 }

@@ -63,21 +63,20 @@ export function useSettingsMenu() {
   };
 }
 
-export function SettingsWorkspaceNav({ visible, paymentView = false }: { visible: SettingsTabVisibility; paymentView?: boolean }) {
+export function SettingsWorkspaceNav({ visible }: { visible: SettingsTabVisibility; paymentView?: boolean }) {
   const { pathname, search } = useLocation();
   const currentTab = new URLSearchParams(search).get("tab");
-  const rolesLabel = useIspRolesLabel();
   const menu = useSettingsMenu();
-  const shown = tabs.filter(tab => visible[tab.key] && menu.visible(tab.to));
+  const shown = tabs.filter(tab => tab.key !== "roles" && visible[tab.key] && menu.visible(tab.to));
   if (!standalonePayment(settingsPath(pathname)) || !shown.length) return null;
   return <nav aria-label="Settings sections" className="settings-workspace-tabs">
     {shown.map(tab => {
-      const destination = paymentView && tab.key === "roles" ? "/payments?tab=permissions" : tab.to;
+      const destination = tab.to;
       const [targetPath, query] = destination.split("?");
       const selected = targetPath === pathname &&
         (pathname !== "/payments" || currentTab === new URLSearchParams(query).get("tab"));
       return <MasterPanelLink key={tab.key} to={destination} data-menu-key={menu.token(tab.to)?.key ?? `settings-${tab.key}`}
-        aria-current={selected ? "page" : undefined}><span aria-hidden="true">{menu.token(tab.to)?.icon}</span>{tab.key === "roles" ? rolesLabel : tab.label}</MasterPanelLink>;
+        aria-current={selected ? "page" : undefined}><span aria-hidden="true">{menu.token(tab.to)?.icon}</span>{tab.label}</MasterPanelLink>;
     })}
   </nav>;
 }

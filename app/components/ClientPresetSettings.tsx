@@ -321,7 +321,6 @@ export type Schedule = {
   notify_sms: number;
   notify_email: number;
   prorate: boolean;
-  free_zero_invoice?: boolean;
   revision: string;
   permanent: boolean;
 };
@@ -330,10 +329,9 @@ export function BillingPolicy({ data: d }: { data: Schedule }) {
   const f = useFetcher<{ success: boolean; error?: string }>(),
     [mode, setMode] = useState(d.generation_mode),
     [prorate, setProrate] = useState(d.prorate),
-    [freeZero, setFreeZero] = useState(!!d.free_zero_invoice),
     [day, setDay] = useState(String(d.fixed_billing_day)),
     [revision,setRevision]=useState(d.revision);
-  useEffect(()=>{setMode(d.generation_mode);setProrate(d.prorate);setFreeZero(!!d.free_zero_invoice);setDay(String(d.fixed_billing_day));setRevision(d.revision);},[d.revision]);
+  useEffect(()=>{setMode(d.generation_mode);setProrate(d.prorate);setDay(String(d.fixed_billing_day));setRevision(d.revision);},[d.revision]);
   return (
     <section className="preset-panel">
       <h2>Billing Cycle &amp; Proration Policy</h2>
@@ -363,14 +361,6 @@ export function BillingPolicy({ data: d }: { data: Schedule }) {
         ]}
         onPick={(v) => setProrate(v === "true")}
       />
-      <Chips
-        active={String(freeZero)}
-        items={[
-          { value: "true", label: t("Free clients: ৳0 monthly record") },
-          { value: "false", label: t("Free clients: no monthly record") },
-        ]}
-        onPick={(v) => setFreeZero(v === "true")}
-      />
       <button
         type="button"
         disabled={!revision||f.state !== "idle"}
@@ -381,7 +371,6 @@ export function BillingPolicy({ data: d }: { data: Schedule }) {
               generation_mode: mode,
               billing_day: Number(day),
               prorate_activation: prorate,
-              free_zero_invoice: freeZero,
               enabled: d.permanent||!!d.enabled,
               due_day: d.invoice_due_day,
               billing_hour: d.billing_hour,

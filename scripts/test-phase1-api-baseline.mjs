@@ -431,6 +431,35 @@ const paymentFormApproval={
   ],
   "acceptance_evidence": "Exact source 877a60675db1422922c424c4295d373211541850: Validate ERP Build run 51344908027 passed; push ERP Preflight 51344895790 passed. PR isolated check 51344907686 rejected the previous owner-locked hash. Revised exact PR and Main checks, safe production release and post-live verification still required."
 };
+const paymentRolesApproval={
+  "id": "owner-20270101-payment-settings-isp-roles-removal",
+  "status": "approved-pending-live-confirmation",
+  "owner_warning": "Only the exact payment-settings UI candidate may be authorized; prior frozen boundaries and credential vault protections remain unchanged.",
+  "owner_approval": "2027-01-01 Asia/Dhaka 13:37:19, owner reply Sentinel_706f098d771881918f8a0fe2f3d493d7 to exact SHA-256 question Sentinel_60db0896a5888191a07e41e119a30d7e: হ্যাঁ, শুধু এই exact UI hash ও QA অনুমোদিত. No live or merge approval.",
+  "reason": "Remove the duplicate ISP and Roles panel from normal Payment Gateways settings and keep manual collection controls under their existing authorization. Preserve Staff Permissions, Master System Hub, provider configuration, settlement and encrypted vault behavior.",
+  "source_commit": "636a1d77139f67e0f254c50c5b2438d0302196ac",
+  "previous_baseline": "Prior owner-approved settings-payments.tsx candidate df251c86610fca0bb8d9117694948f11325b02a6ac5a4f42aaa72d8664763170; historical frozen baseline retained. Source commit identifies the isolated local UI review.",
+  "affected_boundaries": [
+    "phase1-additional-payment-settings-isp-roles-removal"
+  ],
+  "affected_files": [
+    "app/routes/settings-payments.tsx",
+    "app/components/SettingsWorkspaceNav.tsx",
+    "scripts/test-payment-logo-security.mjs",
+    "scripts/source-privacy-reviewed.json",
+    "docs/mikrotik-pppoe-installer-freeze.json",
+    "scripts/test-phase1-api-baseline.mjs"
+  ],
+  "approved_changes": [
+    {
+      "path": "app/routes/settings-payments.tsx",
+      "baseline_sha256": "61a56067c9fa1b5244efb0e318d4d4ad043d74af7a4c063c7905eddb86b1090a",
+      "previous_candidate_sha256": "df251c86610fca0bb8d9117694948f11325b02a6ac5a4f42aaa72d8664763170",
+      "candidate_sha256": "8dd04f1a008ff70a50cc82bf857e40740c2b95e803a498509f8fd4a9dc6cdfbe"
+    }
+  ],
+  "acceptance_evidence": "Isolated exact UI source: payment logo/authorization, settlement and phase2 native tests passed. Full exact-tree hosted QA and separate merge/live approval still required."
+};
 const vaultApproval={
   "id": "owner-20261222-payment-merchant-vault-exact",
   "status": "approved-pending-live-confirmation",
@@ -464,7 +493,7 @@ function verifyVaultApproval(value){
 }
 function verifyV2Approval(value){
   const paths=v2Approval.approved_changes.map(c=>c.path);
-  const records=value.owner_unfreeze_records.filter(r=>r&&r.id!==previewApproval.id&&r.id!==erpTestApproval.id&&r.id!==v2RuntimeApproval.id&&r.id!==paymentUiApproval.id&&r.id!==nagadApproval.id&&r.id!==nagadEgressApproval.id&&r.id!==nagadAuditApproval.id&&r.id!==upayApproval.id&&r.id!==uniformApproval.id&&r.id!==paymentFormApproval.id&&(
+  const records=value.owner_unfreeze_records.filter(r=>r&&r.id!==previewApproval.id&&r.id!==erpTestApproval.id&&r.id!==v2RuntimeApproval.id&&r.id!==paymentUiApproval.id&&r.id!==nagadApproval.id&&r.id!==nagadEgressApproval.id&&r.id!==nagadAuditApproval.id&&r.id!==upayApproval.id&&r.id!==uniformApproval.id&&r.id!==paymentFormApproval.id&&r.id!==paymentRolesApproval.id&&(
     r.id===v2Approval.id||r.affected_boundaries?.some(b=>v2Approval.affected_boundaries.includes(b))||
     r.approved_changes?.some(c=>paths.includes(c?.path))||paths.includes(r.approved_change?.path)
   ));
@@ -492,6 +521,10 @@ function verifyV2Approval(value){
   assert.equal(paymentFormRecords.length,1,"Exactly one scoped approved payment form candidate");
   assert.deepEqual(paymentFormRecords[0],paymentFormApproval,"Payment form exception exceeds exact owner-approved scope");
   assert.equal(paymentFormApproval.approved_changes[0].previous_candidate_sha256,uniformApproval.approved_changes[0].candidate_sha256);
+  const rolesRecords=value.owner_unfreeze_records.filter(r=>r&&(r.id===paymentRolesApproval.id||r.affected_boundaries?.includes(paymentRolesApproval.affected_boundaries[0])));
+  assert.equal(rolesRecords.length,1,"Exactly one owner-approved ISP roles UI candidate");
+  assert.deepEqual(rolesRecords[0],paymentRolesApproval,"ISP roles exception exceeds authorized exact candidate");
+  assert.equal(paymentRolesApproval.approved_changes[0].previous_candidate_sha256,paymentFormApproval.approved_changes[0].candidate_sha256);
   const upayRecords=value.owner_unfreeze_records.filter(r=>r&&(r.id===upayApproval.id||r.affected_boundaries?.includes(upayApproval.affected_boundaries[0])));
   assert.equal(upayRecords.length,1,"Exactly one upay scoped approval");assert.deepEqual(upayRecords[0],upayApproval);
   assert.equal(upayApproval.approved_changes[0].previous_candidate_sha256,nagadAuditApproval.approved_changes[0].candidate_sha256);
@@ -588,7 +621,9 @@ function verify(value,read){
     if(vault)assert.equal(entry.sha256,vault.baseline_sha256,"Historical merchant vault baseline changed");
     const paymentForm=paymentFormApproval.approved_changes.find(change=>change.path===entry.path);
     if(paymentForm)assert.equal(entry.sha256,paymentForm.baseline_sha256,"Historical Payments form baseline changed");
-    const expected=paymentForm?.candidate_sha256??vault?.candidate_sha256??uniform?.candidate_sha256??upay?.candidate_sha256??audit?.candidate_sha256??egress?.candidate_sha256??nagad?.candidate_sha256??paymentUi?.candidate_sha256??(publisher?currentPredecessorApproval.approved_changes[0].candidate_sha256:timer?.candidate_sha256??v2Runtime?.candidate_sha256??erpTest?.candidate_sha256??preview?.candidate_sha256??v2?.candidate_sha256??entry.sha256);
+    const paymentRoles=paymentRolesApproval.approved_changes.find(change=>change.path===entry.path);
+    if(paymentRoles)assert.equal(entry.sha256,paymentRoles.baseline_sha256,"Historical payment settings baseline changed");
+    const expected=paymentRoles?.candidate_sha256??paymentForm?.candidate_sha256??vault?.candidate_sha256??uniform?.candidate_sha256??upay?.candidate_sha256??audit?.candidate_sha256??egress?.candidate_sha256??nagad?.candidate_sha256??paymentUi?.candidate_sha256??(publisher?currentPredecessorApproval.approved_changes[0].candidate_sha256:timer?.candidate_sha256??v2Runtime?.candidate_sha256??erpTest?.candidate_sha256??preview?.candidate_sha256??v2?.candidate_sha256??entry.sha256);
     assert.equal(hash(read(entry.path).replace(/\r\n/g,"\n")),expected,`Owner-locked Phase 1 baseline changed: ${entry.path}`);
   }
 }
@@ -707,6 +742,16 @@ reject(value=>{paymentFormRecord(value).affected_boundaries.push("unapproved-bou
 reject(value=>{paymentFormRecord(value).affected_files.push("app/lib/payment-merchant-vault.server.ts");});
 reject(value=>{paymentFormRecord(value).status="accepted-live";});
 reject(()=>{},path=>path===paymentFormPath?read(path)+"\n// unapproved drift\n":read(path));
+const paymentRolesRecord=value=>value.owner_unfreeze_records.find(r=>r.id===paymentRolesApproval.id);
+reject(value=>{value.owner_unfreeze_records=value.owner_unfreeze_records.filter(r=>r.id!==paymentRolesApproval.id);});
+reject(value=>{value.owner_unfreeze_records.push(structuredClone(paymentRolesRecord(value)));});
+reject(value=>{paymentRolesRecord(value).approved_changes[0].candidate_sha256="0".repeat(64);});
+reject(value=>{paymentRolesRecord(value).approved_changes[0].previous_candidate_sha256="0".repeat(64);});
+reject(value=>{paymentRolesRecord(value).approved_changes[0].baseline_sha256="0".repeat(64);});
+reject(value=>{paymentRolesRecord(value).affected_files.push("app/lib/payment-merchant-vault.server.ts");});
+reject(value=>{paymentRolesRecord(value).affected_boundaries.push("unapproved-boundary");});
+reject(value=>{paymentRolesRecord(value).status="accepted-live";});
+reject(value=>{value.owner_unfreeze_records.push({id:"unapproved-roles",approved_changes:[paymentRolesApproval.approved_changes[0]]});});
 verify(manifest,path=>read(path).replace(/\r\n/g,"\n").replace(/\n/g,"\r\n"));
 console.log(`PASS Phase 1 owner-confirmed 2044cc4 baseline: 67 canonical boundaries retained; 14 additional files verified against historical or explicitly approved exact candidate hashes, including merchant vault; ${rejected} rejection fixtures and CRLF checkout passed. New post-live lifetime acceptance remains pending.`);
 

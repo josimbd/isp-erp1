@@ -8,7 +8,7 @@ import ts from "typescript";
 const require=createRequire(import.meta.url);
 function load(file,imports={}){
  const code=ts.transpileModule(readFileSync(file,"utf8"),{fileName:file,compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}}).outputText,exports={};
- runInNewContext(code,{exports,Date,Intl,crypto,URL,Response,TextEncoder,Promise,JSON,Map,Set,WeakSet,Array,Object,String,Number,Boolean,require:k=>{if(k in imports)return imports[k];if(k.startsWith("."))throw Error("Unmapped "+k+" in "+file);return require(k);}});return exports;
+ runInNewContext(code,{exports,Date,Intl,crypto,URL,Response,Request,TextEncoder,Promise,JSON,Map,Set,WeakSet,Array,Object,String,Number,Boolean,require:k=>{if(k in imports)return imports[k];if(k.startsWith("."))throw Error("Unmapped "+k+" in "+file);return require(k);}});return exports;
 }
 const plain=v=>JSON.parse(JSON.stringify(v));
 const sql=new DatabaseSync(":memory:");
@@ -57,7 +57,7 @@ assert.deepEqual(links(p),["/settings/billing-grace","/settings/master","/config
 // Links follow each native module's own permission; optional metrics appear with their migrations.
 p=await projections.hubProjection(hub([]),"billing");assert.deepEqual(links(p),[]);
 sql.exec("ALTER TABLE package_configuration_details ADD COLUMN vat_exempt INTEGER NOT NULL DEFAULT 0; INSERT INTO package_configuration_details VALUES(1,0,1),(2,5,0); INSERT INTO settings VALUES('billing.free_zero_invoice','1',NULL)");
-p=await projections.hubProjection(hub([]),"billing");assert.equal(metrics(p)["No VAT packages"],1);assert.equal(metrics(p)["Free clients ৳0 record"],"On");
+p=await projections.hubProjection(hub([]),"billing");assert.equal(metrics(p)["No VAT packages"],1);assert.equal(Object.hasOwn(metrics(p),"Free clients ৳0 record"),false);
 p=await projections.hubProjection(hub(["branches.view"]),"pop-policy");assert.deepEqual(metrics(p),{Branches:2,POPs:3});assert.deepEqual(links(p),["/branches","/settings/enterprise-control"]);
 p=await projections.hubProjection(hub(["payment.view","roles.manage"]),"gateways");assert.deepEqual(metrics(p),{"Encrypted payment profiles":1,"SMS module":"On"});assert.deepEqual(links(p),["/settings/payments","/settings/sms-management"]);
 p=await projections.hubProjection(hub(["ui.customize"]),"branding");assert.deepEqual(links(p),["/settings/customizer","/settings/invoice-brand"]);
@@ -68,8 +68,6 @@ p=await projections.hubProjection(hub([]),"ai-training");assert.deepEqual(metric
 
 // Built-in AI training: one content store, an owner ON/OFF switch, and no paid provider.
 sql.exec(readFileSync("migrations/2026-12-27-ai-command-center.sql","utf8"));
-sql.exec(readFileSync("migrations/2027-01-01-system-hub-ai-training.sql","utf8"));
-sql.exec(readFileSync("migrations/2027-01-01-system-hub-ai-training.sql","utf8"));
 sql.exec("INSERT INTO ai_command_settings(tenant_id,enabled) VALUES('fixture',1)");
 const brain=load("app/lib/ai-command/local-brain.server.ts",{
  "./identity.server":{aiCommandScope:async()=>{throw Error("unused")},aiCommandJson:(body,status=200)=>Response.json(body,{status}),aiCommandInput:async()=>({})},
@@ -78,11 +76,23 @@ const brain=load("app/lib/ai-command/local-brain.server.ts",{
 const owner={db,tenant:"fixture",actor:{staffId:1},canConfigure:true,settings:{control_level:1,revision:1}};
 const staff={...owner,actor:{staffId:2},canConfigure:false};
 const status=async promise=>{try{await promise;return 200}catch(e){if(e instanceof Response)return e.status;throw e;}};
-const draft=await brain.draftLocalMemory(owner,{scope_kind:"TENANT",kind:"POLICY",category:"Billing",title_bn:"বিল কবে দিতে হয়",title_en:"When is the bill due",guidance_bn:"প্রতি মাসের ১০ তারিখের মধ্যে।",guidance_en:"By the 10th of each month."});
+const policy={scope_kind:"TENANT",kind:"POLICY",category:"Billing",title_bn:"বিল কবে দিতে হয়",title_en:"When is the bill due",guidance_bn:"প্রতি মাসের ১০ তারিখের মধ্যে।",guidance_en:"By the 10th of each month."};
+const countDrafts=()=>Number(sql.prepare("SELECT count(*) n FROM ai_learned_solutions").get().n);
+assert.equal(await status(brain.readLocalMemory(owner,true)),503,"New training must not render without its schema");
+assert.equal(await status(brain.draftLocalMemory(owner,policy)),503,"A typed draft must not silently lose its kind");
+assert.equal(countDrafts(),0);
+assert.deepEqual(plain(await brain.readLocalMemory(owner)),[],"Legacy native memory remains compatible before training migration");
+sql.exec(readFileSync("migrations/2027-01-01-system-hub-ai-training.sql","utf8"));
+sql.exec(readFileSync("migrations/2027-01-01-system-hub-ai-training.sql","utf8"));
+sql.exec("CREATE TRIGGER synthetic_metadata_failure BEFORE INSERT ON ai_training_knowledge WHEN NEW.solution_id='fixture-atomic' BEGIN SELECT RAISE(ABORT,'synthetic fixture'); END");
+await assert.rejects(brain.draftLocalMemory(owner,{...policy,solution_id:"fixture-atomic"}),/synthetic fixture/);
+assert.equal(countDrafts(),0,"Draft and metadata must roll back together");
+sql.exec("DROP TRIGGER synthetic_metadata_failure");
+const draft=await brain.draftLocalMemory(owner,policy);
 assert.equal(await status(brain.draftLocalMemory(owner,{scope_kind:"TENANT",kind:"SECRET",category:"x",title_bn:"x",title_en:"x",guidance_bn:"x",guidance_en:"x"})),400);
 await brain.approveLocalMemory(owner,{solution_id:draft.solution_id,version:draft.version,content_digest:draft.content_digest});
-let memory=plain(await brain.readLocalMemory(owner));
-assert.equal(memory.length,2);
+let memory=plain(await brain.readLocalMemory(owner,true));
+assert.equal(memory.length,1,"Invalid kind must leave no draft");
 const entry=memory.find(r=>r.solution_id===draft.solution_id);
 assert.deepEqual([entry.kind,entry.enabled,entry.knowledge_revision,entry.status],["POLICY",1,1,"APPROVED"]);
 let answer=await brain.runLocalChat(owner,{message:"When is the bill due",request_id:"req-1",language:"en"});
@@ -97,8 +107,9 @@ assert.deepEqual([off.enabled,off.revision],[0,2]);
 assert.equal(sql.prepare("SELECT count(*) n FROM erp_audit_logs WHERE action='ai.knowledge.toggle' AND entity_id=?").get(draft.solution_id).n,1);
 answer=await brain.runLocalChat(owner,{message:"When is the bill due",request_id:"req-2",language:"en"});
 assert.equal(answer.source,"LOCAL_NO_MATCH","A switched-OFF entry is never used for answers");
-memory=plain(await brain.readLocalMemory(owner));
+memory=plain(await brain.readLocalMemory(owner,true));
 assert.equal(memory.find(r=>r.solution_id===draft.solution_id).enabled,0,"The owner still sees switched-OFF entries to turn them back on");
+assert.equal(plain(await brain.readLocalMemory(owner)).some(r=>r.solution_id===draft.solution_id),false,"Native memory omits switched-OFF entries; only the unlocked Training owner sees the switch");
 assert.equal(plain(await brain.readLocalMemory(staff)).some(r=>r.solution_id===draft.solution_id),false);
 await brain.toggleLocalMemory(owner,{solution_id:draft.solution_id,enabled:true,revision:2});
 answer=await brain.runLocalChat(owner,{message:"বিল কবে দিতে হয়",request_id:"req-3",language:"bn"});
@@ -107,6 +118,33 @@ assert.equal(answer.answer,"প্রতি মাসের ১০ তারি�
 assert.throws(()=>sql.exec("DELETE FROM ai_training_knowledge"),/Switch the knowledge entry OFF/);
 assert.throws(()=>sql.exec("UPDATE ai_training_knowledge SET revision=1"),/append-only/);
 p=await projections.hubProjection(hub([]),"ai-training");assert.deepEqual(metrics(p),{"Approved knowledge":1,"Switched OFF":0});
+
+// The new training surface requires the existing current owner Hub grant in addition
+// to native AI permissions; the legacy memory surface remains available as before.
+let currentHubUnlocked=false,currentHubTenant="fixture",currentHubActor=1;
+const route=load("app/routes/api.ai-command.memory.ts",{
+ "../lib/ai-command/identity.server":{aiCommandScope:async()=>owner},
+ "../lib/system-hub-access.server":{hubStatus:async()=>({c:{tenant:currentHubTenant,actor:{staffId:currentHubActor}},status:{unlocked:currentHubUnlocked}})},
+ "../lib/ai-command/local-brain.server":{...brain,readLocalJson:async request=>request.json()},
+});
+const context={cloudflare:{env:{}}},nativeUrl="https://example.test/api/ai-command/memory",trainingUrl=nativeUrl+"?surface=system-hub";
+const get=url=>route.loader({context,request:new Request(url)});
+const post=(url,body)=>route.action({context,request:new Request(url,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)})});
+assert.equal((await get(nativeUrl)).status,200);
+assert.equal((await get(trainingUrl)).status,403);
+assert.equal((await post(trainingUrl,policy)).status,400,"An operation must be specified");
+assert.equal((await post(trainingUrl,{operation:"draft",...policy})).status,403);
+assert.equal((await post(nativeUrl,{operation:"draft",...policy})).status,403);
+assert.equal(countDrafts(),1);
+currentHubUnlocked=true;
+currentHubTenant="other";assert.equal((await get(trainingUrl)).status,403);
+currentHubTenant="fixture";currentHubActor=2;assert.equal((await get(trainingUrl)).status,403);
+currentHubActor=1;assert.equal((await get(trainingUrl)).status,200);
+const {kind:ignoredKind,...untyped}=policy;
+assert.equal((await post(trainingUrl,{operation:"draft",...untyped})).status,400);
+assert.equal((await post(trainingUrl,{operation:"draft",...policy})).status,200);
+assert.equal(countDrafts(),2);
+
 
 // The main sidebar keeps BTRC Reports and Network SNMP/OLT; the hub only links to them.
 const nav=readFileSync("app/lib/ui-navigation.ts","utf8")+readFileSync("app/root.tsx","utf8");

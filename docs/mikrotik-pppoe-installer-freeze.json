@@ -862,6 +862,35 @@
         "freeze-guard"
       ],
       "acceptance_evidence": "Local exact fence hash and full protected-boundary verification; private source cutover requires separate verified import receipt."
+    },
+    {
+      "id": "owner-20270101-payment-settings-isp-roles-removal",
+      "status": "approved-pending-live-confirmation",
+      "owner_warning": "Only the exact payment-settings UI candidate may be authorized; prior frozen boundaries and credential vault protections remain unchanged.",
+      "owner_approval": "2027-01-01 Asia/Dhaka 13:37:19, owner reply Sentinel_706f098d771881918f8a0fe2f3d493d7 to exact SHA-256 question Sentinel_60db0896a5888191a07e41e119a30d7e: হ্যাঁ, শুধু এই exact UI hash ও QA অনুমোদিত. No live or merge approval.",
+      "reason": "Remove the duplicate ISP and Roles panel from normal Payment Gateways settings and keep manual collection controls under their existing authorization. Preserve Staff Permissions, Master System Hub, provider configuration, settlement and encrypted vault behavior.",
+      "source_commit": "636a1d77139f67e0f254c50c5b2438d0302196ac",
+      "previous_baseline": "Prior owner-approved settings-payments.tsx candidate df251c86610fca0bb8d9117694948f11325b02a6ac5a4f42aaa72d8664763170; historical frozen baseline retained. Source commit identifies the isolated local UI review.",
+      "affected_boundaries": [
+        "phase1-additional-payment-settings-isp-roles-removal"
+      ],
+      "affected_files": [
+        "app/routes/settings-payments.tsx",
+        "app/components/SettingsWorkspaceNav.tsx",
+        "scripts/test-payment-logo-security.mjs",
+        "scripts/source-privacy-reviewed.json",
+        "docs/mikrotik-pppoe-installer-freeze.json",
+        "scripts/test-phase1-api-baseline.mjs"
+      ],
+      "approved_changes": [
+        {
+          "path": "app/routes/settings-payments.tsx",
+          "baseline_sha256": "61a56067c9fa1b5244efb0e318d4d4ad043d74af7a4c063c7905eddb86b1090a",
+          "previous_candidate_sha256": "df251c86610fca0bb8d9117694948f11325b02a6ac5a4f42aaa72d8664763170",
+          "candidate_sha256": "8dd04f1a008ff70a50cc82bf857e40740c2b95e803a498509f8fd4a9dc6cdfbe"
+        }
+      ],
+      "acceptance_evidence": "Isolated exact UI source: payment logo/authorization, settlement and phase2 native tests passed. Full exact-tree hosted QA and separate merge/live approval still required."
     }
   ],
   "protected": [

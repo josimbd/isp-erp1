@@ -30,9 +30,6 @@ sql.exec(`
 `);
 for(const file of ["2026-12-22-customer-staff-identity","2026-12-27-permanent-monthly-discount","2026-12-29-vat-preset-review","2027-01-01-billing-engine"])
  sql.exec(readFileSync("migrations/"+file+".sql","utf8"));
-// The option has no row until an administrator saves it; a missing row means off.
-assert.equal(sql.prepare("SELECT count(*) n FROM settings WHERE key='billing.free_zero_invoice'").get().n,0);
-
 // Packages: 1 = 5% excluded, 2 = 5% included, 3 = No VAT (exempt, 0%).
 sql.exec(`INSERT INTO package_configuration_details(package_id,vat_percent,assignment_mode,vat_mode,vat_exempt) VALUES
  (1,5,'manual','excluded',0),(2,5,'manual','included',0),(3,0,'manual','excluded',1)`);
@@ -49,7 +46,7 @@ const invoice=(id,period)=>sql.prepare("SELECT amount,base_amount,net_amount,vat
 
 // Free records stay off by default.
 let run=await billing.generateMonthlyInvoices(db,input("2027-01"));
-assert.equal(run.created,4);assert.equal(run.freeCreated,0);
+assert.equal(run.created,4);
 assert.equal(sql.prepare("SELECT count(*) n FROM invoices WHERE customer_id IN (5,6,7)").get().n,0);
 
 // VAT modes: excluded adds VAT, included splits it, No VAT issues 0 VAT, a client without Apply VAT pays no VAT.
@@ -58,24 +55,24 @@ assert.deepEqual([invoice(2,"2027-01").amount,invoice(2,"2027-01").net_amount,in
 assert.deepEqual([invoice(3,"2027-01").amount,invoice(3,"2027-01").net_amount,invoice(3,"2027-01").vat_amount],[800,800,0]);
 assert.deepEqual([invoice(4,"2027-01").amount,invoice(4,"2027-01").vat_amount],[1000,0]);
 
-// With the option on, Free clients get one paid ৳0 record per period that is not billed or announced.
+// A stale or manually persisted free-zero setting must not affect the safe release.
 sql.exec("INSERT INTO settings(key,value) VALUES('billing.free_zero_invoice','1')");
 run=await billing.generateMonthlyInvoices(db,input("2027-02"));
-assert.equal(run.created,4);assert.equal(run.freeCreated,2);
-for(const id of [5,6]){
- const row=invoice(id,"2027-02");
- assert.equal(row.amount,0);assert.equal(row.vat_amount,0);assert.equal(row.status,"paid");assert.equal(row.billing_run_id,run.runId+":free");
-}
-assert.equal(invoice(7,"2027-02"),undefined,"Left clients stay unbilled");
-assert.equal(sql.prepare("SELECT invoice_count FROM invoice_generation_runs WHERE run_id=?").get(run.runId).invoice_count,4);
-assert.equal(sql.prepare("SELECT count(*) n FROM invoice_notification_queue q JOIN invoices i ON i.id=q.invoice_id WHERE i.amount=0").get().n,0);
-assert.equal(run.totalAmount,1050+1050+800+1000);
+assert.equal(run.created,4);
+assert.equal(sql.prepare("SELECT count(*) n FROM invoices WHERE customer_id IN (5,6,7)").get().n,0);
 run=await billing.generateMonthlyInvoices(db,input("2027-02"));
-assert.equal(run.created+run.freeCreated,0,"Re-running a period never duplicates records");
-// Activation catch-up runs never add free records.
-run=await billing.generateMonthlyInvoices(db,{...input("2027-03"),activationCatchUp:true});
-assert.equal(sql.prepare("SELECT count(*) n FROM invoices WHERE billing_period='2027-03'").get().n,0);
-
+assert.equal(run.created,0);
+// Package VAT changes only newly issued snapshots, never an earlier invoice.
+const oldInvoice={...invoice(1,"2027-01")};
+sql.exec("UPDATE package_configuration_details SET vat_percent=0,vat_mode='excluded',vat_exempt=1 WHERE package_id=1");
+run=await billing.generateMonthlyInvoices(db,input("2027-03"));
+assert.equal(invoice(1,"2027-03").amount,1000);
+assert.equal(invoice(1,"2027-03").vat_amount,0);
+assert.deepEqual({...invoice(1,"2027-01")},oldInvoice);
+// First paid cycle after free service remains eligible because no paid zero record is created.
+sql.exec("UPDATE customers SET billing_status='active',client_type='Regular' WHERE id=5");
+run=await billing.generateMonthlyInvoices(db,input("2027-03"));
+assert.equal(invoice(5,"2027-03").amount,700);
 // Package VAT mode parsing and the 0% preview for exempt packages.
 assert.equal(discount.packageVatMode("none"),"none");
 assert.equal(discount.packageVatMode("included"),"included");
@@ -96,4 +93,29 @@ const exhausted=renderToStaticMarkup(createElement(grace.GracePeriodInput,{date:
 assert.equal((exhausted.match(/cbs-promise-chip"[^>]*disabled=""/g)||[]).length,3);
 assert.match(exhausted,/পেমেন্টের প্রতিশ্রুতি/);
 
-console.log("PASS billing engine: VAT included/excluded/none, Free ৳0 records, promise-to-pay limits");
+
+// Execute the actual checkout route's VAT decision/metadata/exemption fragment using SQLite.
+// This deliberately covers rollout against the legacy VAT-only schema as well as exempt edits.
+const routeSource=readFileSync("app/routes/configuration.$type.tsx","utf8");
+const start=routeSource.indexOf('const vatPolicy=await vatSchemaReady(db),vatRaw');
+const end=routeSource.indexOf('    const vasIds',start);
+assert.ok(start>=0&&end>start);
+const vatBody=routeSource.slice(start,end);
+const applyVat=runInNewContext(ts.transpileModule("async function f(db,form,actor,assignmentMode){"+vatBody+"; metadata(1).run();for(const q of exemption(1))q.run();return Response.json({ok:true})}; f",{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText,{...discount,vatSchemaReady:async()=>true,hasPermission:(actor)=>actor.allowed,Response});
+const legacy=new DatabaseSync(":memory:");
+legacy.exec("CREATE TABLE packages(id INTEGER PRIMARY KEY); INSERT INTO packages VALUES(1); CREATE TABLE package_configuration_details(package_id INTEGER PRIMARY KEY,vat_percent REAL,assignment_mode TEXT,vat_mode TEXT)");
+const legacyDB={prepare(q){return {bind(...a){return {run:()=>legacy.prepare(q).run(...a),first:()=>legacy.prepare(q).get(...a)}},first:()=>legacy.prepare(q).get()}}};
+const form=(rate,mode)=>{const f=new FormData();if(rate!==null)f.set("vat_percent",String(rate));if(mode!==null)f.set("vat_mode",mode);return f;};
+assert.equal((await applyVat(legacyDB,form(5,"excluded"),{allowed:true},"manual")).status,200);
+assert.equal(legacy.prepare("SELECT vat_percent FROM package_configuration_details").get().vat_percent,5);
+assert.equal((await applyVat(legacyDB,form(0,"none"),{allowed:true},"manual")).status,409);
+legacy.exec("ALTER TABLE package_configuration_details ADD COLUMN vat_exempt INTEGER NOT NULL DEFAULT 0 CHECK(vat_exempt IN (0,1))");
+assert.equal((await applyVat(legacyDB,form(5,"none"),{allowed:false},"manual")).status,403);
+assert.equal((await applyVat(legacyDB,form(5,"none"),{allowed:true},"manual")).status,200);
+assert.deepEqual({...legacy.prepare("SELECT vat_percent,vat_exempt FROM package_configuration_details").get()},{vat_percent:0,vat_exempt:1});
+assert.equal((await applyVat(legacyDB,form(7,null),{allowed:true},"manual")).status,200);
+assert.deepEqual({...legacy.prepare("SELECT vat_percent,vat_exempt FROM package_configuration_details").get()},{vat_percent:0,vat_exempt:1});
+assert.equal((await applyVat(legacyDB,form(7,"included"),{allowed:true},"manual")).status,200);
+assert.deepEqual({...legacy.prepare("SELECT vat_percent,vat_exempt FROM package_configuration_details").get()},{vat_percent:7,vat_exempt:0});
+
+console.log("PASS billing engine: VAT included/excluded/none, historical snapshots, free zero held OFF, promise-to-pay limits");

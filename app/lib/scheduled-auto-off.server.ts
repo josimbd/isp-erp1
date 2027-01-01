@@ -10,10 +10,8 @@ const switchedByBranch=(control:string)=>`EXISTS(SELECT 1 FROM customer_connecti
 // A synced ON with no staff actor came from payment renewal or a portal promise.
 // It must not exempt the line from the next due cycle. Staff ON keeps winning,
 // and an active portal promise is closed by its own expiry worker.
-const automaticOn=(control:string,portal:boolean)=>`(${control}.desired_state='on' AND ${control}.requested_by_staff_id IS NULL
-  AND ${control}.sync_state='synced' AND ${control}.last_synced_state='on'${portal?`
-  AND NOT EXISTS(SELECT 1 FROM expired_portal_requests promise
-    WHERE promise.customer_id=${control}.customer_id AND promise.kind='grace' AND promise.state='active')`:""})`;
+const automaticOn=(control:string)=>`(${control}.desired_state='on' AND ${control}.requested_by_staff_id IS NULL
+  AND ${control}.sync_state='synced' AND ${control}.last_synced_state='on')`;
 type Candidate = {id:number;username:string;router_id:number};
 type Enqueue = (db:D1Database,routerId:number,customerId:number)=>Promise<void>;
 export type ScheduledAutoOffResult = {
@@ -69,7 +67,8 @@ export async function runScheduledAutoOff(db:D1Database,when:Date,enqueue:Enqueu
       AND lower(trim(coalesce(c.protocol_type,'')))='pppoe'
       AND coalesce(c.is_vip,0)=0
       AND (ctrl.customer_id IS NULL OR (ctrl.requested_by_staff_id IS NULL AND ctrl.desired_state='off' AND ctrl.sync_state='failed' AND ctrl.requested_pppoe_username IS NULL AND ctrl.last_error='Auto OFF cancelled: no longer eligible')
-        OR (ctrl.desired_state='on' AND ${switchedByBranch("ctrl")}) OR ${automaticOn("ctrl",portal)})
+        OR (ctrl.desired_state='on' AND ${switchedByBranch("ctrl")}) OR ${automaticOn("ctrl")})
+      ${portal?`AND NOT EXISTS(SELECT 1 FROM expired_portal_requests promise WHERE promise.customer_id=c.id AND promise.kind='grace' AND promise.state='active')`:""}
       AND COALESCE(${customerGraceSql},'')<?
       AND coalesce(old.manual_override,0)=0
       AND coalesce(old.desired_enabled,1)=1
@@ -106,7 +105,7 @@ export async function runScheduledAutoOff(db:D1Database,when:Date,enqueue:Enqueu
           sync_state='pending',retry_count=0,next_retry_at=NULL,last_error=NULL,requested_at=datetime('now')
         WHERE (requested_by_staff_id IS NULL AND desired_state='off' AND sync_state='failed' AND requested_pppoe_username IS NULL
           AND last_error='Auto OFF cancelled: no longer eligible') OR (desired_state='on' AND ${switchedByBranch("customer_connection_control")})
-          OR ${automaticOn("customer_connection_control",portal)}
+          OR ${automaticOn("customer_connection_control")}
       `).bind(date,cutoff,date,customer.id,customer.username,customer.router_id).run();
       if(Number(saved.meta?.changes)!==1){result.skipped++;continue;}
       // Use the same versioned Router Agent command as the manual ON/OFF switch.

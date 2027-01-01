@@ -25,19 +25,23 @@ const {SettingsWorkspaceNav} = compile('app/components/SettingsWorkspaceNav.tsx'
   },
 });
 const renderRolesTab = () => renderToStaticMarkup(React.createElement(SettingsWorkspaceNav, {
-  paymentView: true, visible: {roles: true},
+  paymentView: true, visible: {roles: true, payments:true, settlements:true},
 }));
 for (const name of ['Fixture North', 'Fixture South', '  ']) {
   tenantBrand = {companyName: name};
   const html = renderRolesTab();
-  assert.ok(html.includes((name.trim() || 'My ISP') + ' &amp; Roles'));
-  assert.match(html, /aria-current="page"/);
-  assert.match(html, /href="\/payments\?tab=permissions"/);
+  assert.doesNotMatch(html, /&amp; Roles|tab=permissions|staff-permissions/);
+  assert.match(html, /Payment Gateways/);
+  assert.match(html, /View Payment Settlements/);
   assert.doesNotMatch(html, /MFS SMS/);
 }
 hiddenMenuPaths=["/staff-permissions"];
-assert.doesNotMatch(renderRolesTab(),/href=/);
+assert.doesNotMatch(renderRolesTab(),/staff-permissions|tab=permissions/);
 hiddenMenuPaths=[];
+const paymentRoute=read('app/routes/settings-payments.tsx');
+assert.doesNotMatch(paymentRoute, /ISP & Roles|ISP \/ Tenant Gateway &amp; Feature Access|Staff Role Payment Permissions|tab === "permissions"/);
+assert.match(paymentRoute, /<PersonalMfsPanel\/>/);
+assert.match(paymentRoute, /Manual collection settings/);
 const logo=compile('app/lib/payment-logo.server.ts');
 const component=compile('app/lib/payment-provider-logo.tsx');
 const policy=compile('app/lib/payment-tenant-policy.server.ts');
@@ -65,6 +69,8 @@ assert.deepEqual(await settingsAccess.settingsTabAccess(navEnv(unavailable),{...
 assert.deepEqual(await settingsAccess.settingsTabAccess(navEnv(unavailable),{...navStaff,permissions:['payment.view','payments.settlement.view']}),navigation);
 await assert.rejects(settingsAccess.paymentBranchScope(navEnv(unavailable),navStaff),/temporarily unavailable/);
 console.log('PASS optional MFS navigation failure isolation, verified recovery, role and tenant denial, direct scope still fails closed');
+let paymentTab="permissions",paymentCanEdit=true;
+const paymentFixture=()=>({success:true,canEdit:paymentCanEdit,canManageMfs:true,globalAllowed:false,globalReady:false,globalDrafts:[],globalModes:{},paymentLogos:{},extendedScopes:[],extendedScopesReady:false,resellers:[],allowedProviders:process.env.PAYMENT_UI_PREVIEW_FILE?["bkash","BKASH_PAYBILL","nagad","NAGAD_PAYBILL","UPAY_CHECKOUT","sslcommerz","rocket","merchant_webhook","cash"]:["cash"],branches:[{id:1,name:"Fixture",branch_code:"F"}],pops:[],scopes:[],merchants:[],modes:[{gateway:"cash",settlement_mode:"manual"}],credentialStorageReady:false,callbackOrigin:"https://fixture.invalid"});
 const route=compile('app/routes/settings-payments.tsx',{
  '../components/NagadSandboxRunner':{},
  '../components/UniformPaymentTestPanel':compile('app/components/UniformPaymentTestPanel.tsx',{react:React}),
@@ -79,9 +85,24 @@ const route=compile('app/routes/settings-payments.tsx',{
  '../lib/payment-merchant-validity.server':compile('app/lib/payment-merchant-validity.server.ts'),
  '../lib/payment-global-profile.server':{},
  '../lib/payment-provider-transport.server':{},
- '../lib/payment-merchant-vault.server':{},'../lib/use-ui-language':{},'react-router':{},react:React,'../lib/auth.server':auth,
+  '../lib/payment-merchant-vault.server':{},'../lib/use-ui-language':{useUiLanguage:()=>({t:s=>s})},'react-router':{
+  useLocation:()=>({pathname:"/payments"}),useNavigate:()=>()=>{},useSearchParams:()=>[new URLSearchParams(paymentTab?{tab:paymentTab}:{}),()=>{}],
+  useLoaderData:paymentFixture,useActionData:()=>undefined,useRevalidator:()=>({revalidate:()=>{}}),
+  Form:({children,...props})=>React.createElement("form",props,children),Link:({to,children,...props})=>React.createElement("a",{href:to,...props},children)
+ },react:React,'../lib/auth.server':auth,
  '../lib/payment-settlement.constants':{SETTLEMENT_GATEWAYS:['bkash','nagad','rocket','sslcommerz','cash','manual_send_money'],SETTLEMENT_GATEWAY_LABELS:{}}
 });
+for(const tab of ["permissions",""]){
+ paymentTab=tab;paymentCanEdit=true;
+ const html=renderToStaticMarkup(React.createElement(route.PaymentGatewaysWorkspace));
+ assert.doesNotMatch(html,/ISP &amp; Roles|Vendor Gateway &amp; Feature Access|Staff Role Payment Permissions/);
+ assert.match(html,/Payment Gateways/);assert.match(html,/MFS SMS/);assert.match(html,/View Payment Settlements/);assert.match(html,/Manual collection settings/);
+ if(tab===""&&process.env.PAYMENT_UI_PREVIEW_FILE)fs.writeFileSync(process.env.PAYMENT_UI_PREVIEW_FILE,`<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>Synthetic Payment settings preview</title></head><body>${html}</body></html>`);
+ paymentCanEdit=false;
+ const readOnly=renderToStaticMarkup(React.createElement(route.PaymentGatewaysWorkspace));
+ assert.doesNotMatch(readOnly,/Manual collection settings|ISP &amp; Roles/);
+}
+console.log("PASS Payment Gateways renders without ISP roles on default and legacy tab URL; existing controls and permission boundary retained");
 function db(){
  const sqlite=new DatabaseSync(':memory:');
  sqlite.exec("CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT); CREATE TABLE erp_audit_logs(actor_staff_id INTEGER,action TEXT,module TEXT,entity_type TEXT,entity_id TEXT,after_json TEXT)");

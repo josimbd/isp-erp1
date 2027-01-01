@@ -48,13 +48,12 @@ async function commandCenter(c:HubContext,section:HubSection):Promise<HubProject
   return {section,metrics,links};
  }
  if(section==="billing"){
-  const s=await settingValues(c,["billing.vat.preset.v1."+c.tenant,"auto_off_enabled","auto_off_grace_days","suspend_grace_days","billing.prorate_activation_cycle","billing.free_zero_invoice"]);
+  const s=await settingValues(c,["billing.vat.preset.v1."+c.tenant,"auto_off_enabled","auto_off_grace_days","suspend_grace_days","billing.prorate_activation_cycle"]);
   metrics.push({label:"ISP VAT preset",value:vatPresetLabel(s.get("billing.vat.preset.v1."+c.tenant))},
    {label:"Automatic Internet OFF",value:onOff(s.get("auto_off_enabled"),"true")??"Off"},
    {label:"Internet OFF grace days",value:days(s.get("auto_off_grace_days"))??7},
    {label:"Billing suspension grace days",value:days(s.get("suspend_grace_days"))??7},
    {label:"Pro-rata first bill",value:onOff(s.get("billing.prorate_activation_cycle"),"1")??"Off"});
-  optional("Free clients ৳0 record",onOff(s.get("billing.free_zero_invoice"),"1"));
   optional("VIP clients (never auto OFF)",await optionalCount(c,"SELECT count(*) n FROM customers WHERE archived_at IS NULL AND coalesce(is_vip,0)=1"));
   optional("No VAT packages",await optionalCount(c,"SELECT count(*) n FROM package_configuration_details WHERE vat_exempt=1"));
   if(can("settings.billing_grace.manage"))links.push({to:"/settings/billing-grace",label:"Open native Billing, Grace & Pro-rata"});
