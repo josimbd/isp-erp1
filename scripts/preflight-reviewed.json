@@ -29,7 +29,10 @@
     "apps/control-plane/migrations/joslink-license/0001_license_control.sql": "9eeb93940a47a7f8e4bc465d28124caa93ef8e279d40fa031ca501387108b120",
     "schema.sql": "59ec597bcd0349a06c4a570f9c6d543b3e6a21887af1cc3da029201e622b512a",
     "apps/control-plane/migrations/2026-12-27-ai-global-noc.sql": "02e56c014dad8decbae2fd581bc63659f0812c0c6eacb4d9e63926dec4a23193",
-    "apps/control-plane/schema.sql": "72ad7e72b85a26740679f908d8258001cfd65860eac25eee25c60459d86ac8dd",
+    "apps/control-plane/migrations/joslink-packages/0001_packages.sql": "39d91933be4f2f90d8a0aaae787e55c32725f894ec4e7562bf8227bd80293371",
+    "apps/control-plane/migrations/joslink-packages/0002_signup.sql": "890f3ef363587af23e74845252d2bd4973057cd621ce553cf962def97c178c07",
+    "migrations/2026-12-31-commercial-license-scopes.sql": "49a6a5df3acf87ac6d4e0e4543d51ae7869a820bb2bfd067d70b971801e55446",
+    "apps/control-plane/schema.sql": "960c6f64695f0eafff776b825d1a67fc29b72d427becc6a1d852809dba051b8d",
     "migrations/0001_staff_auth.sql": "c0d77dfb92d5bd564676c03795e981355f3ba32a6b1fe19fdeca561a956b89ee",
     "migrations/0002_config_options.sql": "8b96b28aee9db14882000e4d5303f48b48a9223aaf7626c82d6569168cb4c471",
     "migrations/0003_zone_subzone_box.sql": "151ac84b46c89b68aa51e25b57be98298ee7ef75feaff90fc4ef5629cc60c0c5",
@@ -346,6 +349,8 @@
     "app/lib/payments-suite-webhook.server.ts -> app/lib/auth.server.ts",
     "app/lib/pppoe-agent.server.ts -> app/lib/auth.server.ts",
     "app/lib/quick-setup.server.ts -> app/lib/sms.ts",
+    "app/lib/recovery-code.server.ts -> app/lib/sms-vault.server.ts",
+    "app/lib/recovery-code.server.ts -> app/lib/sms.ts",
     "app/lib/sms-vault.server.ts -> app/lib/payment-merchant-vault.server.ts",
     "app/lib/sms-vault.server.ts -> src/core/circuitBreaker.ts",
     "app/lib/support-delivery.server.ts -> app/lib/sms-vault.server.ts",
@@ -427,6 +432,7 @@
     "app/lib/auto-suspend.ts notifySuspension 4",
     "app/lib/field-dispatch.server.ts sendSms 5",
     "app/lib/inventory-campaign.server.ts sendSmsViaVault 5",
+    "app/lib/recovery-code.server.ts sendSmsViaVault 4",
     "app/lib/sms.ts sendSms 5",
     "app/lib/sms.ts sendSms 5",
     "app/lib/support-delivery.server.ts sendSmsViaVault 5",
@@ -438,5 +444,5 @@
     "workers/app.ts runAutoSuspend 2",
     "workers/app.ts sendSms 5"
   ],
-  "tests": "6056d4ab795b187502182c850ae5d4f9fe80cf447987ce252347ed08a17b3b44"
+  "tests": "e6219fbb0b1f9dd86128ab3ab10638153df883ad49127c88f0ffb00f8f56a63c"
 }

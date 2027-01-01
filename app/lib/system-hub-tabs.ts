@@ -5,9 +5,9 @@ export const hubTabs=[
  {id:"billing",label:"Billing & VAT Defaults",sections:["billing"]},
  {id:"collectors",label:"MikroTik / SNMP / OLT Collectors",sections:["collector"]},
  {id:"pop-policy",label:"POP Global Policy",sections:["pop-policy"]},
- {id:"gateways",label:"Gateways, SMS & WhatsApp",sections:["gateways"]},
+ {id:"gateways",label:"Gateways, SMS & WhatsApp",sections:["gateway-center","gateways"]},
  {id:"hrm",label:"HRM & Kiosk Defaults",sections:["hrm"]},
- {id:"license",label:"License & Audit Logs",sections:["overview","audit","sessions","vault","backup","storage","security-monitor","module-health"]},
+ {id:"license",label:"License & Audit Logs",sections:["overview","audit","sessions","vault","backup","storage","security-monitor","module-health","isp-packages"]},
  {id:"ai",label:"AI Training & Rules",sections:["ai-training","constitution"]},
 ] as const satisfies readonly {id:string;label:string;sections:readonly HubSection[]}[];
 export type HubTab=typeof hubTabs[number];

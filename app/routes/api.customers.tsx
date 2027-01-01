@@ -8,6 +8,7 @@ import {resolvePackageNetwork} from "../lib/package-network";
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 import { createCustomer, getCustomersPaginated } from "../lib/db";
 import { getStaffSession, hasPermission, isSameOrigin, type AuthEnv } from "../lib/auth.server";
+import { clientLimit, clientLimitFailure } from "../lib/commercial-license-scope.server";
 import { STAFF_CUSTOMER_SCOPE_SQL } from "../lib/customer-branch-scope.server";
 import { listActionGranted, listForStaff, readListLayout } from "../lib/list-layout.server";
 import { mergeTable, tableSettings } from "../lib/ui-table.server";
@@ -133,8 +134,9 @@ export async function action({ context, request }: ActionFunctionArgs) {
     const invalid=await invalidConfiguration(env.DB,input);
     if(invalid)return Response.json({success:false,message:"Select an active configured option.",field:invalid},{status:400});
     const commercialBlock=(env as typeof env&{JOSLINK_COMMERCIAL_PROVISIONING?:string}).JOSLINK_COMMERCIAL_PROVISIONING==="true"?await import("../lib/joslink-commercial-provisioning.server").then(m=>m.requireJoslinkProvisioning(env,request)):null;if(commercialBlock)return commercialBlock;
+    const clients=await clientLimit(env);if(clients.full)return Response.json({success:false,message:clients.full},{status:409});
     let result;
-    try{result=await createCustomer(env.DB,input,keys.PPPOE_ENCRYPTION_KEY,keys.NID_ENCRYPTION_KEY,undefined,undefined,undefined,[],binding,"",[],receipt?.stamp());}
+    try{result=await createCustomer(env.DB,input,keys.PPPOE_ENCRYPTION_KEY,keys.NID_ENCRYPTION_KEY,undefined,undefined,undefined,[],binding,"",clients.guard,receipt?.stamp());}
     catch(error){const previous=await replay();if(previous)return previous;throw error;}
     await committedSummaryChange(env,"CLIENT_UPDATED");
     if(receipt)await receipt.complete(Number(result.meta.last_row_id));
@@ -144,8 +146,9 @@ export async function action({ context, request }: ActionFunctionArgs) {
     );
   } catch (error) {
     if(error instanceof Response)return error;
-    const message = error instanceof Error ? error.message : "Could not create customer";
-    const status = message.includes("already") || message.includes("UNIQUE") ? 409 : 400;
+    const overLimit=clientLimitFailure(env,error);
+    const message = overLimit ?? (error instanceof Error ? error.message : "Could not create customer");
+    const status = overLimit || message.includes("already") || message.includes("UNIQUE") ? 409 : 400;
     return Response.json({ success: false, message }, { status });
   }
 }

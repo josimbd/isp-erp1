@@ -6,7 +6,9 @@ const load=(file,imports={})=>{const mod={exports:{}};new Function("exports","mo
 const auth=load("app/lib/auth.server.ts"),passkey=load("app/lib/staff-webauthn.server.ts",{"./auth.server":auth});
 const groups=load("app/lib/master-settings-groups.ts"),policy=load("app/lib/payment-tenant-policy.server.ts");
 const owner=load("app/lib/master-settings-access.server.ts",{"./payment-tenant-policy.server":policy,"./enterprise-controls.server":{centralControls:async()=>null},"./master-settings-groups":groups});
-const access=load("app/lib/system-hub-access.server.ts",{"./auth.server":auth,"./master-settings-access.server":owner,"./payment-tenant-policy.server":policy,"./staff-webauthn.server":passkey});
+// The installation check has its own tests in test-system-hub.mjs.
+const hubOwner=load("app/lib/system-hub-owner.server.ts",{"./commercial-license-config.server":{isLicenseAuthority:()=>true},"./master-settings-access.server":owner});
+const access=load("app/lib/system-hub-access.server.ts",{"./auth.server":auth,"./system-hub-owner.server":hubOwner,"./payment-tenant-policy.server":policy,"./staff-webauthn.server":passkey});
 let projectionReads=0,auditReads=0,backupReads=0;
 const primitives=load("workers/lib/backup-crypto.ts");
 const safety=load("app/lib/platform-backup-review.server.ts",{"../../workers/lib/backup-crypto":primitives});

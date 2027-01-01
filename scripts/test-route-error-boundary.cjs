@@ -189,7 +189,7 @@ vm.runInNewContext(output, {
     if (specifier === './lib/customer-branch-scope.server') return { STAFF_CUSTOMER_SCOPE_SQL: 'fixture-scope' };
     // Loader-only imports are resolved by the transpiled root, but the
     // ErrorBoundary must never call them when rendering a route error.
-    if (['./lib/master-settings-access.server','./lib/payment-settings-access.server','./lib/payment-tenant-policy.server','./lib/commercial-license-registry.server'].includes(specifier)) return new Proxy({}, {get:()=>unexpected});
+    if (['./lib/master-settings-access.server','./lib/system-hub-owner.server','./lib/payment-settings-access.server','./lib/payment-tenant-policy.server','./lib/commercial-license-registry.server'].includes(specifier)) return new Proxy({}, {get:()=>unexpected});
     if (specifier === './locales') return { translateText: text => text };
     if (specifier === './lib/ui-language-context') return { UiLanguageContext: React.createContext('bn') };
     if (specifier === './components/SessionLocationGuard' || specifier === './components/StaffErpPageAudit') return { default: unexpected };
@@ -554,6 +554,7 @@ void (async () => {
       if (name === './lib/db') return { getDashboardStats: async()=>null };
       if (name === './lib/pending-clients.server') return {readPendingClientCount:unexpected};
       if (name === './lib/enterprise-controls.server') return {centralControls:async()=>({}),featureEnabled:async()=>false,enterpriseFeatures:async()=>{featureReads++;return []},canManageFeatures:async()=>false};
+      if (name === './lib/system-hub-owner.server') return {systemHubOwner:async(_env,_actor,owner)=>owner};
       if (name === './lib/master-settings-access.server') return {platformSettingsOwner:async()=>ownerFixture,settingsAreaAccess:async()=>false,tenantSettingsAdmin:async()=>{adminReads++;return false}};
       if (name === './lib/payment-settings-access.server') return {settingsTabAccess:async()=>({payments:false,mfs:false,roles:false,settlements:false})};
       if (name === './lib/payment-tenant-policy.server') return {readPaymentPolicy:async()=>new Set(),permitsGateway:()=>false};

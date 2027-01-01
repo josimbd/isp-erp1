@@ -9,7 +9,8 @@ import {MasterSettingsWorkspace,isMasterSettingsLocation} from "./components/Mas
 import {settingsPath} from "./components/SettingsWorkspaceNav";
 import {masterSettingsNavigation} from "./lib/master-settings-menu";
 import {platformSettingsOwner,settingsAreaAccess,tenantSettingsAdmin} from "./lib/master-settings-access.server";
-import {isMobileSettingsLink,isPlatformHubOnlyPath,platformSettingsRoutes} from "./lib/master-settings-groups";
+import {systemHubOwner} from "./lib/system-hub-owner.server";
+import {isMobileSettingsLink,isPlatformHubOnlyPath,isSystemHubArea,platformSettingsRoutes} from "./lib/master-settings-groups";
 import {settingsTabAccess} from "./lib/payment-settings-access.server";
 import {readPaymentPolicy,permitsGateway} from "./lib/payment-tenant-policy.server";
 import {canManageFeatures} from "./lib/enterprise-controls.server";
@@ -81,7 +82,7 @@ export const meta: MetaFunction = () => [
 
 import {isInventoryVerifyPath} from "./lib/inventory-public-path";
 const dashboardRootPath = (path:string) => path === "/" || path === "/_root.data";
-const publicShellPath = (path: string) => ["/login", "/forgot-password", "/internet-expired", "/pay/expired", "/billing/lookup", "/install"].includes(path) || path === "/client" || path.startsWith("/client/") || (path.replace(/\.data$/, "").startsWith("/verify/") || path.replace(/\.data$/, "").startsWith("/inventory/verify/"));
+const publicShellPath = (path: string) => ["/login", "/forgot-password", "/internet-expired", "/pay/expired", "/billing/lookup", "/install", "/signup"].includes(path) || path === "/client" || path.startsWith("/client/") || (path.replace(/\.data$/, "").startsWith("/verify/") || path.replace(/\.data$/, "").startsWith("/inventory/verify/"));
 
 // React Router can reuse parent loaders on sibling navigation. Never reuse a
 // previous editor's location-specific tool payload on an ordinary page (or
@@ -331,7 +332,8 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
   if(!hasPermission(session,"customers.view")||!hasPermission(session,"customers.create"))hiddenEnterpriseRoutes.add("/customers/new");
   if(!installationAdminAllowed)hiddenEnterpriseRoutes.add("/staff-permissions");
   const canSeeNagad=paymentTabs.payments&&(permitsGateway(paymentPolicy,"nagad")||permitsGateway(paymentPolicy,"NAGAD_PAYBILL"));
-  const restrictedPaths=Object.entries(platformSettingsRoutes).filter(([,area])=>!platformOwner&&!(area==="ui_studio"&&delegatedStudio)).map(([to])=>to);
+  const systemHub=await systemHubOwner(env,session,platformOwner);
+  const restrictedPaths=Object.entries(platformSettingsRoutes).filter(([,area])=>isSystemHubArea(area)?!systemHub:!platformOwner&&!(area==="ui_studio"&&delegatedStudio)).map(([to])=>to);
   // Use the normal publication first for the shared Theme/Dictionary tabs.
   const studioPath="/settings/nocode-studio";
   for(const to of restrictedPaths)if(to!==studioPath)hiddenEnterpriseRoutes.add(to);
@@ -380,7 +382,7 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
         (!tool.permission||hasPermission(session,tool.permission))&&
         (editorIntent!=="preview"||tool.href===pathname)))
     : []) : undefined]);
-  return { popViewName,syncOwner,grid,studioUnavailable,centralOverviewVisible,hiddenWidgets:Object.keys(resources).filter(k=>k.startsWith("widget.")&&!rights.cards(k)).map(k=>k.slice(7)),canManageTeam:rights.canManage,capabilities:[...rights.allowed],groupedSidebar:!!projectedItems,showSmsVisibilityControl:canManageSms&&visibleKeys.has("modules-sms")&&!hiddenEnterpriseRoutes.has("/modules/sms"),studioAvailable:!!studio,studioTools,studioWords:studio?dictionary(studio.items):undefined,studioTheme:studio?.items.find(i=>i.kind==="theme"),studioCards:studio?.items.filter(i=>i.kind==="card"),watchLicense,collectorManager,collectorOperator,captureExempt,platformOwner,delegatedStudio,tenantStudioTools,vendorMib,paymentTabs,canSeeNagad,masterInlineControls,cacheVisibility,aiCommandVisible,opticalSettingsAvailable,licenseManager,enterpriseRoutes,contextualMenu,hiddenMenuPaths,menuTokens,devicesVisible,showBackupShortcut:access.has("backup_restore")&&!!projection&&!menuNodes(menuSource?.config.navigation.items??[]).some(n=>n.routeKey===routeKey("/backup-settings")),
+  return { popViewName,syncOwner,grid,studioUnavailable,centralOverviewVisible,hiddenWidgets:Object.keys(resources).filter(k=>k.startsWith("widget.")&&!rights.cards(k)).map(k=>k.slice(7)),canManageTeam:rights.canManage,capabilities:[...rights.allowed],groupedSidebar:!!projectedItems,showSmsVisibilityControl:canManageSms&&visibleKeys.has("modules-sms")&&!hiddenEnterpriseRoutes.has("/modules/sms"),studioAvailable:!!studio,studioTools,studioWords:studio?dictionary(studio.items):undefined,studioTheme:studio?.items.find(i=>i.kind==="theme"),studioCards:studio?.items.filter(i=>i.kind==="card"),watchLicense,collectorManager,collectorOperator,captureExempt,platformOwner,systemHub,delegatedStudio,tenantStudioTools,vendorMib,paymentTabs,canSeeNagad,masterInlineControls,cacheVisibility,aiCommandVisible,opticalSettingsAvailable,licenseManager,enterpriseRoutes,contextualMenu,hiddenMenuPaths,menuTokens,devicesVisible,showBackupShortcut:access.has("backup_restore")&&!!projection&&!menuNodes(menuSource?.config.navigation.items??[]).some(n=>n.routeKey===routeKey("/backup-settings")),
     showMenuManager:(platformOwner||delegatedStudio)&&!!projection&&hasPermission(session,"ui.customize")&&menuNodes(projection.navigation.items).some(n=>n.routeKey===routeKey("/settings/customizer")),hardware,showNocDesk,smsModuleEnabled,canManageSms,language,ui:uiSnapshot?projection:null,brand,portalStudio:null,appearance, stats:{openTickets:readSupport?stats?.openTickets??null:null,
     unpaidInvoices:readBilling?stats?.unpaidInvoices??null:null,
     pendingShortcutAllowed:pendingBadge?.allowed===true,pendingClientCount:pendingBadge?.allowed?pendingBadge.count:null},
@@ -1013,7 +1015,7 @@ export default function App() {
             <NavLink to="/backup-settings"><span className="j-nav-icon">▣</span>{t("Backup & Recovery")}</NavLink>
           </section>}
           {!centralized&&<AppearanceShortcut placement="pin_left_sidebar" label={appearanceLabel}/>}
-          {rootData&&"platformOwner" in rootData&&rootData.platformOwner&&<section className="j-nav-group"><NavLink data-menu-key={systemHubLink.key} to={systemHubLink.to}><span className="j-nav-icon" aria-hidden="true">▣</span>{uiLanguage==="bn"?systemHubLink.bn:systemHubLink.label}</NavLink></section>}
+          {rootData&&"systemHub" in rootData&&rootData.systemHub&&<section className="j-nav-group"><NavLink data-menu-key={systemHubLink.key} to={systemHubLink.to}><span className="j-nav-icon" aria-hidden="true">▣</span>{uiLanguage==="bn"?systemHubLink.bn:systemHubLink.label}</NavLink></section>}
         </nav>
         <form className="j-mobile-logout" action="/api/logout" method="post" onSubmit={async (event) => { event.preventDefault(); try { await fetch("/api/logout", { method: "POST", credentials: "same-origin", cache: "no-store" }); } finally { window.location.replace("/login"); } }}><button type="submit"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M10 3H4v18h6m-1-9h12m-5-5 5 5-5 5"/></svg>{t("Logout")}</button></form>
 

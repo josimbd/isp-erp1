@@ -1,5 +1,6 @@
 import { authority, normalizeLicenseDomain, readLicenseJSON, signingReady, type LicenseEnv } from "./commercial-license-config.server";
 import { hashLicenseKey, readLicense } from "./commercial-license-registry.server";
+import { licenseClaim, readLicenseClaim } from "./commercial-license-scope.server";
 import { safeSecretEqual } from "./auth.server";
 
 const encoder = new TextEncoder();
@@ -71,7 +72,7 @@ export async function issueLicense(env:LicenseEnv,request:Request) {
      record.status!=="active" || !(record.expiresAt > iat*1000)) return denial();
 
   const exp = Math.min(iat + ttl, Math.floor(record.expiresAt/1000));
-  const claims = stringJSON({version:1,iss:authority,aud:"https://"+domain,sub:digest,iat,exp,nonce});
+  const claims = stringJSON({version:1,iss:authority,aud:"https://"+domain,sub:digest,iat,exp,nonce,license:licenseClaim(record.scope)});
   const message = header+"."+claims;
   const key = await crypto.subtle.importKey("raw",bytes(env.LICENSE_SIGNING_SECRET!),{name:"HMAC",hash:"SHA-256"},false,["sign"]);
   const mac = encode(await crypto.subtle.sign("HMAC",key,bytes(message)));
@@ -91,7 +92,7 @@ export async function checkProof(proof:Proof,origin:string,licenseKey:string,pin
   if (c.version!==1 || c.iss!==authority || c.aud!==origin || c.sub!==await hashLicenseKey(licenseKey) ||
       !Number.isSafeInteger(c.iat) || !Number.isSafeInteger(c.exp) || c.exp<=c.iat || c.exp-c.iat>ttl ||
       c.iat>now+5 || now>=c.exp || (nonce!==undefined && c.nonce!==nonce)) throw Error("Unusable license");
-  return {issued:c.iat*1000 as number, expires:c.exp*1000 as number};
+  return {issued:c.iat*1000 as number, expires:c.exp*1000 as number, scope:readLicenseClaim(c.license)};
 }
 
 // The D1 customer installation stores an authenticated envelope, never a
