@@ -2,8 +2,7 @@
 import assert from "node:assert/strict";
 import {createRequire} from "node:module";
 const require=createRequire(import.meta.url),{build}=require("esbuild");
-const source=`export * from "./app/lib/client-recovery.server";
-export {sendRecoveryCode,canSendCode} from "./app/lib/recovery-code.server";
+const source=`export {sendRecoveryCode,canSendCode} from "./app/lib/recovery-code.server";
 export * from "./app/lib/otp-settings.server";
 export {action as ask} from "./app/routes/api.password-reset.request";`;
 const out=await build({stdin:{contents:source,resolveDir:process.cwd(),loader:"ts"},bundle:true,format:"esm",platform:"neutral",write:false,external:["cloudflare:*"],mainFields:["module","main"]});
@@ -26,18 +25,7 @@ try{
  assert.match(sent.at(-1).url,/api\.telegram\.org/);assert.equal(sent.at(-1).body.chat_id,"777");
  assert.equal(await lib.sendRecoveryCode(botEnv,{email:"staff@example.invalid"},"123456"),true);
  assert.match(sent.at(-1).url,/resend/);sent=[];assert.equal(lib.canSendCode(env),true);
- const unknown=await lib.requestClientCode(env,request(),"NOBODY");assert.equal(unknown.status,200);assert.equal(sent.length,0);
- const asked=await lib.requestClientCode(env,request(),"c100");
- assert.deepEqual(await asked.json(),await unknown.json(),"the answer never says whether an account exists");
- assert.match(sent[0].url,/resend/,"the free channel goes first");
- const code=codeIn(sent[0]),wrong=code==="000000"?"111111":"000000",fresh=["synthetic","fresh","1"].join("-");
- assert.equal((await lib.completeClientReset(env,request(),"C100",wrong,fresh)).status,400);
- assert.equal(writes.length,0);
- assert.equal((await lib.completeClientReset(env,request(),"C100",code,fresh)).status,200);
- assert.ok(writes.some(sql=>/customer_portal_auth/.test(sql)));
- assert.equal((await lib.completeClientReset(env,request(),"C100",code,fresh)).status,400,"a code works once");
- for(let i=0;i<2;i++)await lib.completeClientReset(env,request(),"C100",wrong,fresh);
- assert.equal((await lib.completeClientReset(env,request(),"C100",wrong,fresh)).status,429);
+ // Client and staff account recovery itself is covered by test-account-recovery.mjs.
  mailDown=true;sent=[];
  assert.equal(await lib.sendRecoveryCode(env,{email:"a@example.invalid",mobile:["0170","0000","009"].join("")},"123456"),true);
  assert.match(sent[0].url,/sms\.example/,"a failed email falls through to SMS");
@@ -58,4 +46,4 @@ try{
  sent=[];await lib.sendRecoveryCode(own,{email:"a@example.invalid"},"123456");assert.match(sent[0].url,/resend/,"default where it has none");
  assert.equal(await lib.saveChannel(own,1,"sms",null),200);assert.equal((await lib.channelStatus(own)).sms,false);
 }finally{globalThis.fetch=real;}
-console.log("PASS recovery codes: free channel first, fallbacks, client reset, single use and limits");
+console.log("PASS recovery codes: free channel first, fallbacks and saved channels");

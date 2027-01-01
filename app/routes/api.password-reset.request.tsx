@@ -1,48 +1,28 @@
-import type { ActionFunctionArgs } from "react-router";
-import { digestHex, isSameOrigin, type AuthEnv } from "../lib/auth.server";
-import { canSendCode, sendRecoveryCode, type RecoveryEnv } from "../lib/recovery-code.server";
-import { telegramChat } from "../lib/telegram-link.server";
-import { requestClientCode } from "../lib/client-recovery.server";
-type Env = RecoveryEnv & AuthEnv & { APP_BASE_URL?:string };
-const generic={success:true,message:"If the account details match, recovery instructions will be sent."};
-function hex(bytes:Uint8Array){return Array.from(bytes,b=>b.toString(16).padStart(2,"0")).join("");}
+import type {ActionFunctionArgs,LoaderFunctionArgs} from "react-router";
+import {isSameOrigin} from "../lib/auth.server";
+import {allowAttempt,deliverRecovery,recoveryChannels,type RecoveryEnv} from "../lib/account-recovery.server";
+
+const reply=(body:Record<string,unknown>,status=200,headers:Record<string,string>={})=>Response.json(body,{status,headers:{"Cache-Control":"no-store",...headers}});
+
+/** Which methods this ISP has switched on. Says nothing about any account. */
+export async function loader({context}:LoaderFunctionArgs){
+ return reply(await recoveryChannels(context.cloudflare.env as RecoveryEnv));
+}
 export async function action({request,context}:ActionFunctionArgs){
- if(request.method!=="POST") return Response.json({success:false,error:"Method not allowed"},{status:405});
- if(!isSameOrigin(request)) return Response.json({success:false,error:"Invalid request origin"},{status:403});
- const env=context.cloudflare.env as Env;
- let body:any; try{body=await request.json();}catch{return Response.json({success:false,error:"Invalid request"},{status:400});}
- if(body?.account==="client") return requestClientCode(env,request,typeof body.identity==="string"?body.identity:"");
- const channel=body?.channel==="mobile"?"mobile":"email";
- const identity=typeof body?.identity==="string"?body.identity.trim().slice(0,254):"";
- if(!identity) return Response.json({success:false,error:"Enter your email or mobile number."},{status:400});
- if(channel==="mobile"&&!canSendCode(env)) return Response.json({success:false,error:"Mobile recovery needs a connected WhatsApp or SMS gateway. Please use Email recovery for now."},{status:503,headers:{"Cache-Control":"no-store"}});
- const mail=env.RESEND_API_KEY&&env.EMAIL_FROM?env:env.OTP_DEFAULT;
- if(channel==="email"&&(!mail?.RESEND_API_KEY||!mail.EMAIL_FROM)) return Response.json({success:false,error:"Email recovery is not configured yet. Please contact the system administrator."},{status:503,headers:{"Cache-Control":"no-store"}});
- const ip=request.headers.get("CF-Connecting-IP")||"unknown";
- const identityHash=await digestHex(channel+"|"+identity.toLowerCase());
- const ipHash=await digestHex("reset-ip|"+ip);
- const key="auth:reset:"+ipHash+":"+identityHash;
- const count=Number(await env.CACHE.get(key)||0);
- if(count>=5) return Response.json({success:false,error:"Too many requests. Try again later."},{status:429,headers:{"Retry-After":"900","Cache-Control":"no-store"}});
- await env.CACHE.put(key,String(count+1),{expirationTtl:900});
- const staff=channel==="email"
-  ? await env.DB.prepare("SELECT id,name,email,phone FROM staff WHERE lower(email)=lower(?) AND is_active=1 LIMIT 1").bind(identity).first<any>()
-  : await (async()=>{const digits=identity.replace(/\D/g,"");const local=digits.startsWith("00880")?"0"+digits.slice(5):digits.startsWith("880")?"0"+digits.slice(3):digits;const intl=local.startsWith("0")?"880"+local.slice(1):local;return env.DB.prepare("SELECT id,name,email,phone FROM staff WHERE replace(replace(replace(phone,'+',''),' ',''),'-','') IN (?,?,?) AND is_active=1 LIMIT 1").bind(digits,local,intl).first<any>();})();
- if(!staff) return Response.json(generic,{headers:{"Cache-Control":"no-store"}});
- const raw=hex(crypto.getRandomValues(new Uint8Array(32)));
- const tokenHash=await digestHex(raw);
- await env.DB.prepare("UPDATE staff_password_resets SET used_at=datetime('now') WHERE staff_id=? AND used_at IS NULL").bind(staff.id).run();
- await env.DB.prepare("INSERT INTO staff_password_resets(staff_id,channel,token_hash,expires_at) VALUES(?,?,?,datetime('now','+5 minutes'))").bind(staff.id,channel,tokenHash).run();
- const base=(env.APP_BASE_URL||new URL(request.url).origin).replace(/\/$/,"");
- if(channel==="email"){
-  const url=base+"/forgot-password?token="+encodeURIComponent(raw);
-  const sent=await fetch("https://api.resend.com/emails",{method:"POST",headers:{"Authorization":"Bearer "+mail!.RESEND_API_KEY,"Content-Type":"application/json"},body:JSON.stringify({from:mail!.EMAIL_FROM,to:[staff.email],subject:"JupiterBD ERP password reset",html:"<p>Hello "+String(staff.name||"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]!))+",</p><p>Use the secure link below to reset your password. It expires in 5 minutes and can only be used once.</p><p><a href=\""+url+"\">Reset password</a></p><p>If you did not request this, ignore this email.</p>"})});
-  if(!sent.ok){await env.DB.prepare("UPDATE staff_password_resets SET used_at=datetime('now') WHERE token_hash=?").bind(tokenHash).run();return Response.json(generic,{headers:{"Cache-Control":"no-store"}});}
- }else{
-  const otp=String(crypto.getRandomValues(new Uint32Array(1))[0]%1000000).padStart(6,"0");
-  const otpHash=await digestHex("mobile-reset|"+staff.id+"|"+otp);
-  await env.DB.prepare("UPDATE staff_password_resets SET token_hash=? WHERE token_hash=?").bind(otpHash,tokenHash).run();
-  if(!await sendRecoveryCode(env,{email:staff.email,mobile:staff.phone,telegram:await telegramChat(env,staff.id)},otp)){await env.DB.prepare("UPDATE staff_password_resets SET used_at=datetime('now') WHERE token_hash=?").bind(otpHash).run();return Response.json({success:false,error:"The code could not be sent. Please try Email recovery."},{status:503});}
- }
- return Response.json(generic,{headers:{"Cache-Control":"no-store"}});
+ if(request.method!=="POST")return reply({success:false,error:"Method not allowed"},405);
+ if(!isSameOrigin(request))return reply({success:false,error:"Invalid request origin"},403);
+ const env=context.cloudflare.env as RecoveryEnv;
+ let body:{purpose?:unknown;identity?:unknown}|null;try{body=await request.json() as typeof body;}catch{return reply({success:false,error:"Invalid request"},400);}
+ const purpose=body?.purpose==="login_id"?"login_id":"password",identity=typeof body?.identity==="string"?body.identity.trim():"";
+ if(!identity||identity.length>254)return reply({success:false,error:"Enter your user ID, mobile number or email."},400);
+ const channels=await recoveryChannels(env);
+ if(!channels.sms&&!channels.email&&!channels.telegram)return reply({success:false,error:"Self-service recovery is not switched on yet. Please contact your ISP office."},503);
+ if(!await allowAttempt(env.DB,identity,request.headers.get("CF-Connecting-IP")||"unknown"))
+  return reply({success:false,error:"Too many requests. Try again after 15 minutes."},429,{"Retry-After":"900"});
+ const requestId=crypto.randomUUID();
+ const work=deliverRecovery(env,purpose,identity,requestId).catch(()=>console.error("Account recovery delivery unavailable"));
+ if(context.cloudflare.ctx)context.cloudflare.ctx.waitUntil(work);else await work;
+ // The same answer for known and unknown accounts.
+ return reply({success:true,...(purpose==="password"?{request_id:requestId}:{}),
+  message:purpose==="password"?"If the details match an account, a 6-digit code is on its way to its registered email, mobile or Telegram.":"If the details match an account, its login ID is on its way to you."});
 }
