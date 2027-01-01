@@ -142,7 +142,7 @@ assert.equal((await call("isp.node",{tenantId:"said-home",revision:2,nodeId:null
 assert.equal((await call("isp.license",{tenantId:"said-home",revision:3,on:true},vault)).status,200);
 assert.equal((await call("isp.node",{tenantId:"said-home",revision:4,nodeId:"second"},vault)).error,"database_already_placed");
 // The Hub may name the ISP's first admin.
-const person={owner:"Synthetic Owner",mobile:["0170","0000","002"].join(""),email:"hub-owner@example.invalid"};
+const person={owner:"Synthetic Owner",mobile:["0170","0000","977"].join(""),email:"hub-owner@example.invalid"};
 assert.equal((await add("with-admin",{contact:{...person,mobile:"123"}})).error,"invalid_mobile");
 assert.equal((await add("with-admin",{contact:person})).status,200);
 assert.equal(one("SELECT owner_name n FROM saas_isp_contacts WHERE tenant_id='with-admin'").n,"Synthetic Owner");
