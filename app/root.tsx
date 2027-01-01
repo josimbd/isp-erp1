@@ -14,7 +14,7 @@ import {settingsTabAccess} from "./lib/payment-settings-access.server";
 import {readPaymentPolicy,permitsGateway} from "./lib/payment-tenant-policy.server";
 import {canManageFeatures} from "./lib/enterprise-controls.server";
 import {canManageLicenses} from "./lib/commercial-license-registry.server";
-import {openStudio,studioState,dictionary,nativeTools,pageGrid} from "./services/zeroCodeEngine.server";
+import {openStudio,studioState,dictionary,nativeTools,pageGrids} from "./services/zeroCodeEngine.server";
 import {StudioGridContext} from "./components/StudioTable";
 import {StudioDictionaryContext} from "./lib/ui-language-context";
 import {moduleAccess} from "./lib/module-access.server";
@@ -83,15 +83,30 @@ import {isInventoryVerifyPath} from "./lib/inventory-public-path";
 const dashboardRootPath = (path:string) => path === "/" || path === "/_root.data";
 const publicShellPath = (path: string) => ["/login", "/forgot-password", "/internet-expired", "/pay/expired", "/billing/lookup", "/install"].includes(path) || path === "/client" || path.startsWith("/client/") || (path.replace(/\.data$/, "").startsWith("/verify/") || path.replace(/\.data$/, "").startsWith("/inventory/verify/"));
 
-// React Router can reuse parent loaders on sibling navigation. Never reuse a
-// previous editor's location-specific tool payload on an ordinary page (or
-// leave a newly opened explicit editor without its permitted tool registry).
-// Entering Dashboard also needs its fresh scoped pending badge; leaving it
-// for an ordinary sibling does not force another shell read.
-export const shouldRevalidate: ShouldRevalidateFunction = ({ currentUrl, nextUrl, defaultShouldRevalidate }) =>
-  (dashboardRootPath(nextUrl.pathname)&&!dashboardRootPath(currentUrl.pathname)) ||
-  studioNavigationKey(currentUrl.pathname,currentUrl.search) !==
-  studioNavigationKey(nextUrl.pathname,nextUrl.search) || defaultShouldRevalidate;
+// Pages whose own controls change menus, permissions, modules or branding, some
+// through plain fetch() calls the router cannot see. Leaving one re-reads the shell.
+const shellSettingsPath = (path:string) => ["/settings","/staff-permissions","/system-hub","/configuration","/branches","/backup-settings","/storage-governance","/modules/sms","/modules/hrm-staff","/modules/users"]
+  .some(base=>path===base||path.startsWith(base+"/"));
+// Upper bound on how long an open tab may keep menus changed by someone else.
+// The Worker still authorizes every request, so this only affects presentation.
+const SHELL_MAX_AGE_MS = 5*60_000;
+let shellReadAt = Date.now();
+
+// The router asks for the root loader on every ordinary navigation (its default
+// is true), which repeated the whole sidebar, permission and branding read per
+// menu click. Ordinary sibling navigation now reuses it. It is still read again:
+// - after an action, or an explicit revalidate() on the same URL;
+// - on sign-in/public shell transitions and on Dashboard entry (scoped badge);
+// - when the editor's location-specific tool payload changes;
+// - when leaving a settings page, and once the shell exceeds its maximum age.
+export const shouldRevalidate: ShouldRevalidateFunction = ({ currentUrl, nextUrl, formMethod, defaultShouldRevalidate }) => {
+  if((dashboardRootPath(nextUrl.pathname)&&!dashboardRootPath(currentUrl.pathname)) ||
+    studioNavigationKey(currentUrl.pathname,currentUrl.search) !== studioNavigationKey(nextUrl.pathname,nextUrl.search))return true;
+  if((formMethod&&formMethod.toUpperCase()!=="GET")||currentUrl.href===nextUrl.href)return defaultShouldRevalidate;
+  if(publicShellPath(currentUrl.pathname)||publicShellPath(nextUrl.pathname))return true;
+  if(shellSettingsPath(currentUrl.pathname)&&currentUrl.pathname!==nextUrl.pathname)return true;
+  return Date.now()-shellReadAt>SHELL_MAX_AGE_MS;
+};
 
 export async function loader({ context, request }: LoaderFunctionArgs) {
   const language=requestLanguage(request.headers.get("Cookie"));
@@ -135,113 +150,176 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
   const session = await getStaffSession(env as AuthEnv, request, false, {throwOnError:true})
     .catch((error) => { throw new Response("Session verification temporarily unavailable", {status:503,headers:{"X-Verify-Reason":sessionVerifyReason(error),"Retry-After":"10"}}); });
   if (!session) return { watchLicense,language,ui:null,brand,portalStudio:null,appearance:null as Appearance|null, stats: null, subscription: null, sessionRole: null, assignedRoleNames:[] as string[], staffPhotoId:null, staffName:"", staffEmail:"", sessionPermissions: [] as string[] };
-  const platformOwner=await platformSettingsOwner(env,session);
+  // Everything below is request-local and starts only after the session is
+  // verified. Independent reads overlap; each keeps its own fail-closed default.
+  const ownerJob=platformSettingsOwner(env,session);
   // Never grant an exemption via wildcard permissions or a tenant admin role.
   // Include inactive unscoped accounts so disabling a peer cannot grant the exemption.
-  const captureExempt=platformOwner && Boolean(await env.DB.prepare(`
+  const captureExemptJob=ownerJob.then(async owner=>owner && Boolean(await env.DB.prepare(`
     SELECT 1 WHERE NOT EXISTS (
       SELECT 1 FROM staff s WHERE s.role='super_admin' AND s.id<>?
       AND NOT EXISTS (SELECT 1 FROM enterprise_staff_scopes e WHERE e.staff_id=s.id)
       AND NOT EXISTS (SELECT 1 FROM staff_branch_scopes b WHERE b.staff_id=s.id)
       AND NOT EXISTS (SELECT 1 FROM staff_direct_pop_scopes p WHERE p.staff_id=s.id)
-    )`).bind(session.staffId).first().catch(()=>null));
-  if((runtime as {ISP_PRODUCT_MODE?:string}).ISP_PRODUCT_MODE==="monitoring")return {
-    watchLicense,monitoring:true,captureExempt,staffId:session.staffId,language,ui:null,brand,portalStudio:null,appearance:(await readShellAppearanceSnapshot(env))?.hydrated??null,stats:null,subscription:null,
-    sessionRole:session.role,assignedRoleNames:[] as string[],staffPhotoId:null,staffName:session.name,staffEmail:session.email,sessionPermissions:session.permissions
-  };
+    )`).bind(session.staffId).first().catch(()=>null)));
+  if((runtime as {ISP_PRODUCT_MODE?:string}).ISP_PRODUCT_MODE==="monitoring"){
+    const [captureExempt,shell]=await Promise.all([captureExemptJob,readShellAppearanceSnapshot(env)]);
+    return {
+      watchLicense,monitoring:true,captureExempt,staffId:session.staffId,language,ui:null,brand,portalStudio:null,appearance:shell?.hydrated??null,stats:null,subscription:null,
+      sessionRole:session.role,assignedRoleNames:[] as string[],staffPhotoId:null,staffName:session.name,staffEmail:session.email,sessionPermissions:session.permissions
+    };
+  }
   const isAdmin=session.role==="admin"||session.role==="super_admin";
-  // A Super Admin looking as this POP sees a banner with the way back.
-  const popViewName=isAdmin?null:await import("./lib/pop-view.server").then(m=>m.popView(env as AuthEnv,request)).then(view=>view?.name??null).catch(()=>null);
   const readBilling=isAdmin||hasPermission(session,"billing.view")||hasPermission(session,"payments.view");
   const readSupport=isAdmin||hasPermission(session,"support.view")||hasPermission(session,"tickets.view");
-
   // Request-local, authenticated scope result; never shared across staff or requests.
-  let installationAdminJob:Promise<boolean>|undefined;
-  const installationAdmin=()=>installationAdminJob??=tenantSettingsAdmin(env,session);
-  const canViewSubscription = platformOwner && (hasPermission(session, "settings.subscription.view") || hasPermission(session, "settings.subscription.manage"));
-  const [[stats, subscription, photo, assignedRoles,appearanceSnapshot],[showNocDesk,devicesVisible,enterpriseFlags]] = await Promise.all([Promise.all([
-    readBilling||readSupport?getDashboardStats(env.DB,session,{customers:false,invoices:readBilling,invoiceTotals:false,payments:false,support:readSupport,network:false,staff:false}).catch(() => null):Promise.resolve(null),
-    canViewSubscription ? readSoftwareSubscription(env.DB).catch(() => null) : Promise.resolve(null),
-    permittedStaffDocumentAction(session,session.staffId,"view")
-      ? env.DB.prepare("SELECT id FROM hrm_staff_documents WHERE staff_id=? AND document_type='photo' AND content_type IN ('image/jpeg','image/png','image/webp') ORDER BY created_at DESC,id DESC LIMIT 1")
-        .bind(session.staffId).first<{id:number}>().catch(()=>null)
-      : Promise.resolve(null),
-    !isAdmin && hasPermission(session,"dashboard.view")
-      ? env.DB.prepare(`SELECT DISTINCT trim(r.role_name) AS name FROM staff_role_assignments a
-          JOIN roles r ON r.id=a.role_id WHERE a.staff_id=? AND trim(r.role_name)<>''
-          ORDER BY name COLLATE NOCASE`).bind(session.staffId).all<{name:string}>()
-        .then(rows=>rows.results.map(row=>row.name)).catch(()=>[])
-      : Promise.resolve([]),
-    readShellAppearanceSnapshot(env)
-  ]),
-  Promise.all([
-    (isAdmin||session.role==="technician"||hasPermission(session,"tickets.manage"))?import("./lib/support-assistant.server").then(async support=>{
-      const config=await support.assistantConfig(env.DB,await support.supportTenant(env));
-      return !!(config.portal_enabled||config.app_enabled);
-    }).catch(()=>false):false,
-    import("./lib/device-workspace.server").then(m=>m.deviceWorkspaceVisible(env,session)).catch(()=>false),
-    import("./lib/enterprise-controls.server").then(m=>m.enterpriseFeatures(env)).catch(()=>[])
-  ])]);
+  let installationAdminRead:Promise<boolean>|undefined;
+  const installationAdmin=()=>installationAdminRead??=tenantSettingsAdmin(env,session);
+
+  // Results that other checks depend on.
+  const appearanceJob=readShellAppearanceSnapshot(env);
+  const enterpriseFlagsJob=import("./lib/enterprise-controls.server").then(m=>m.enterpriseFeatures(env)).catch(()=>[]);
+  const accessJob=moduleAccess(env);
+  const rightsJob=import("./lib/cascade.server").then(m=>m.cascade(env,session));
+  const centralMenuJob=centralControls(env).catch(()=>null);
+  const inventoryAccess=isAdmin||hasPermission(session,"inventory.view");
+  const inventoryJob=inventoryAccess?import("./lib/inventory-workspace-settings.server")
+    .then(async m=>{
+      const tenant=await import("./lib/installation-identity.server").then(x=>x.installationTenant(env as AuthEnv));
+      return {tenant,flags:await m.readInventoryWorkspaceFlags(env.DB,tenant)};
+    }).catch(()=>null):null;
+
+  // One batch keeps every rejection observed: a failed required check (module
+  // access, cascade, tenant scope) still rejects the whole loader.
+  const [
+    [platformOwner,captureExempt,popViewName,stats,subscription,photo,assignedRoles,appearanceSnapshot],
+    [showNocDesk,devicesVisible,enterpriseFlags,hardware,cacheVisibility],
+    [aiCommandVisible,opticalVisible,opticalSettingsAvailable,btrcTrafficVisible,oltMonitorVisible],
+    [suiteStatus,inventory,settingsAllowed,catalogAvailable,canWholeBtrc],
+    [access,rights,centralMenu,centralOverviewVisible,installationAdminAllowed,delegatedStudio],
+    [paymentTabs,paymentPolicy,masterInlineControls,licenseManager,smsModuleEnabled],
+    [collectorManager,vendorMib,collectorOperator],
+    studioRead,syncOwner
+  ]=await Promise.all([
+    Promise.all([
+      ownerJob,
+      captureExemptJob,
+      // A Super Admin looking as this POP sees a banner with the way back.
+      isAdmin?null:import("./lib/pop-view.server").then(m=>m.popView(env as AuthEnv,request)).then(view=>view?.name??null).catch(()=>null),
+      readBilling||readSupport?getDashboardStats(env.DB,session,{customers:false,invoices:readBilling,invoiceTotals:false,payments:false,support:readSupport,network:false,staff:false}).catch(() => null):null,
+      ownerJob.then(owner=>owner && (hasPermission(session, "settings.subscription.view") || hasPermission(session, "settings.subscription.manage"))
+        ? readSoftwareSubscription(env.DB).catch(() => null) : null),
+      permittedStaffDocumentAction(session,session.staffId,"view")
+        ? env.DB.prepare("SELECT id FROM hrm_staff_documents WHERE staff_id=? AND document_type='photo' AND content_type IN ('image/jpeg','image/png','image/webp') ORDER BY created_at DESC,id DESC LIMIT 1")
+          .bind(session.staffId).first<{id:number}>().catch(()=>null)
+        : null,
+      !isAdmin && hasPermission(session,"dashboard.view")
+        ? env.DB.prepare(`SELECT DISTINCT trim(r.role_name) AS name FROM staff_role_assignments a
+            JOIN roles r ON r.id=a.role_id WHERE a.staff_id=? AND trim(r.role_name)<>''
+            ORDER BY name COLLATE NOCASE`).bind(session.staffId).all<{name:string}>()
+          .then(rows=>rows.results.map(row=>row.name)).catch(()=>[] as string[])
+        : [] as string[],
+      appearanceJob
+    ]),
+    Promise.all([
+      (isAdmin||session.role==="technician"||hasPermission(session,"tickets.manage"))?import("./lib/support-assistant.server").then(async support=>{
+        const config=await support.assistantConfig(env.DB,await support.supportTenant(env));
+        return !!(config.portal_enabled||config.app_enabled);
+      }).catch(()=>false):false,
+      import("./lib/device-workspace.server").then(m=>m.deviceWorkspaceVisible(env,session)).catch(()=>false),
+      enterpriseFlagsJob,
+      Promise.all([import("./lib/hardware-permissions.server").then(m=>m.hardwareAccess(env.DB,session)),enterpriseFlagsJob]).then(([allowed,flags])=>{
+        const mikrotikVisible=flags.some(f=>f.id==="mikrotik_workspace"&&f.enabled);
+        return (Object.keys(hardwareRights) as HardwareRight[]).filter(r=>(mikrotikVisible||!r.startsWith("mikrotik."))&&hardwareAllowed(allowed,r));
+      }).catch(()=>[] as HardwareRight[]),
+      // New cache module is hidden on missing schema, scope, entitlement or OFF.
+      import("./lib/cache-server/identity.server").then(async m=>{
+        const allowed=async(mode:"read"|"manage"|"license")=>{if(!hasPermission(session,"cache.server."+(mode==="read"?"view":mode)))return false;try{await m.cacheScope(env,request,mode);return true;}catch{return false;}};
+        const [read,manage,license]=await Promise.all([allowed("read"),allowed("manage"),allowed("license")]);
+        return {read,manage,license};
+      }).catch(()=>({read:false,manage:false,license:false}))
+    ]),
+    Promise.all([
+      hasPermission(session,"ai.command.view")&&import("./lib/ai-command/identity.server").then(async m=>{
+        try{await m.aiCommandScope(env,request,"read");return true;}catch{}
+        try{await m.aiCommandScope(env,request,"configure");return true;}catch{return false;}
+      }).catch(()=>false),
+      import("./lib/optical/optical-identity.server").then(m=>m.opticalMenuVisible(env,session)).catch(()=>false),
+      // Configuration remains reachable for authorized administrators while the optical module is OFF.
+      isAdmin&&hasPermission(session,"network.nms.view")&&hasPermission(session,"network.nms.topology.manage")&&import("./lib/optical/optical-identity.server").then(m=>m.opticalScopeForActor(env,session,"configure")).then(()=>true).catch(()=>false),
+      import("./lib/btrc-traffic-module.server").then(m=>m.btrcTrafficAvailable()).catch(()=>false),
+      import("./lib/olt-optical-monitor-module.server").then(m=>m.oltOpticalMonitorVisible(env,session,key=>hasPermission(session,key))).catch(()=>false)
+    ]),
+    Promise.all([
+      isAdmin?installationAdmin().then(async allowed=>{
+        if(!allowed)return {setup:false,crm:false,vendors:false};
+        const setup=await import("./lib/enterprise-inventory.server").then(async m=>{
+          const tenant=await m.inventorySetupAccess(env);
+          return {tenant,published:await m.readInventorySetup(env.DB,tenant)};
+        });
+        return {setup:setup.published!==undefined,vendors:!!setup.published&&hasPermission(session,"inventory.manage"),crm:!!setup.published&&hasPermission(session,"inventory.pos.manage")&&
+          await import("./lib/inventory-crm.server").then(m=>m.crmAvailable(env,setup.tenant))};
+      }).catch(()=>({setup:false,crm:false,vendors:false})):{setup:false,crm:false,vendors:false},
+      inventoryJob,
+      isAdmin&&hasPermission(session,"inventory.manage")&&installationAdmin().catch(()=>false),
+      isAdmin&&!!inventoryJob&&inventoryJob.then(found=>!!found&&!!found.flags?.inventory&&!!found.flags.industryCatalog&&
+        import("./lib/inventory-industry.server").then(m=>m.hasIndustryAssignment(env as AuthEnv,found.tenant,session))).catch(()=>false),
+      // Installation-wide historical/upstream records have no per-Branch evidence.
+      // Scoped staff retain the current downstream/IP/graph views permitted by their roles.
+      isAdmin&&env.DB.prepare("SELECT 1 FROM enterprise_staff_scopes WHERE staff_id=? LIMIT 1").bind(session.staffId).first().then(row=>!row).catch(()=>false)
+    ]),
+    Promise.all([
+      accessJob,rightsJob,centralMenuJob,
+      Promise.all([accessJob,rightsJob,enterpriseFlagsJob]).then(([modules,granted,flags])=>
+        modules.has("dashboard")&&granted.pathLevel("/")>0&&granted.cards("widget.central-overview")&&hasPermission(session,"dashboard.view")&&flags.some(f=>f.id==="central_overview"&&f.enabled)&&
+        import("../src/core/cacheLayer").then(m=>m.unrestrictedDashboardScope(env.DB,session)).catch(()=>false)),
+      isAdmin&&installationAdmin(),
+      Promise.all([ownerJob,centralMenuJob]).then(([owner,controls])=>!owner&&settingsAreaAccess(env,session,"ui_studio",controls))
+    ]),
+    Promise.all([
+      settingsTabAccess(env,session).catch(()=>({payments:false,mfs:false,roles:false,settlements:false})),
+      readPaymentPolicy(env).catch(()=>new Set<string>()),
+      canManageFeatures(env,session).catch(()=>false),
+      ownerJob.then(owner=>owner&&canManageLicenses(env,request,session).catch(()=>false)),
+      accessJob.then(modules=>modules.has("notifications")&&isSmsModuleEnabled(env.DB).catch(()=>false))
+    ]),
+    ownerJob.then(owner=>Promise.all([
+      owner && import("./lib/collector-profiles.server").then(m=>m.canManageCollector(env as AuthEnv,session)).catch(()=>false),
+      owner||(isAdmin&&installationAdmin().then(allowed=>allowed&&import("./lib/collector-profiles.server").then(async m=>await m.canSelectPreset(env,session,"OLT")||await m.canSelectPreset(env,session,"SWITCH")).catch(()=>false))),
+      owner && import("./lib/collector-profiles.server").then(m=>m.canOperateCollector(env as AuthEnv,session)).catch(()=>false)
+    ])),
+    (async()=>{
+      const studioStore=await hasStudioTables(env.DB)?await openStudio(env):null;
+      const [studio,grids]=studioStore?await Promise.all([
+        appearanceJob.then(shell=>studioState(studioStore,true,"presentation",shell?.canonical??null)),
+        pageGrids(studioStore)
+      ]):[null,null];
+      return {studio,grids};
+    })().catch(()=>null),
+    import("./lib/installation-identity.server").then(({installationTenant})=>installationTenant(env as AuthEnv)).then(tenant=>JSON.stringify([tenant,session.staffId])).catch(()=>null)
+  ]);
   const appearance=appearanceSnapshot?.hydrated??null;
-  // The shared layout renders two badges, not a complete business dashboard.
-  // Serialize only their authorized scoped values, including on public routes.
-  const mikrotikVisible=enterpriseFlags.some(f=>f.id==="mikrotik_workspace"&&f.enabled);
-  const hardwareJob=import("./lib/hardware-permissions.server").then(m=>m.hardwareAccess(env.DB,session)).then(a=>(Object.keys(hardwareRights) as HardwareRight[]).filter(r=>(mikrotikVisible||!r.startsWith("mikrotik."))&&hardwareAllowed(a,r))).catch(()=>[] as HardwareRight[]);
+
+  // From here the menu is derived from the results above, without waiting.
   const enterpriseRoutes=[
     ...(enterpriseFlags.some(f=>f.id==="night_boost"&&f.enabled)&&["customers.view","customers.update","network.mikrotik.manage"].every(p=>hasPermission(session,p))?["/customers/turbo-boost"]:[]),
     ...(enterpriseFlags.some(f=>f.id==="churn_optical"&&f.enabled)&&hasPermission(session,"customers.retention.manage")?["/customer-retention"]:[])
   ];
   const hiddenEnterpriseRoutes=new Set(["/customers/turbo-boost","/customer-retention"].filter(p=>!enterpriseRoutes.includes(p)));
   if(!showNocDesk) hiddenEnterpriseRoutes.add("/support/noc");
-  // New cache module is hidden on missing schema, scope, entitlement or OFF.
-  const cacheVisibilityJob=import("./lib/cache-server/identity.server").then(async m=>{
-    const allowed=async(mode:"read"|"manage"|"license")=>{if(!hasPermission(session,"cache.server."+(mode==="read"?"view":mode)))return false;try{await m.cacheScope(env,request,mode);return true;}catch{return false;}};
-    const [read,manage,license]=await Promise.all([allowed("read"),allowed("manage"),allowed("license")]);
-    return {read,manage,license};
-  }).catch(()=>({read:false,manage:false,license:false}));
-  const [hardware,cacheVisibility]=await Promise.all([hardwareJob,cacheVisibilityJob]);
   if(!cacheVisibility.read)hiddenEnterpriseRoutes.add("/network/cache-server");
   if(!cacheVisibility.manage)hiddenEnterpriseRoutes.add("/settings/cache-server");
   if(!cacheVisibility.license){hiddenEnterpriseRoutes.add("/settings/cache-licenses");hiddenEnterpriseRoutes.add("/settings/cache-enrollment");}
-  const [aiCommandVisible,opticalVisible,opticalSettingsAvailable,btrcTrafficVisible,oltMonitorVisible]=await Promise.all([
-    hasPermission(session,"ai.command.view")&&import("./lib/ai-command/identity.server").then(async m=>{
-      try{await m.aiCommandScope(env,request,"read");return true;}catch{}
-      try{await m.aiCommandScope(env,request,"configure");return true;}catch{return false;}
-    }).catch(()=>false),
-    import("./lib/optical/optical-identity.server").then(m=>m.opticalMenuVisible(env,session)).catch(()=>false),
-    // Configuration remains reachable for authorized administrators while the optical module is OFF.
-    isAdmin&&hasPermission(session,"network.nms.view")&&hasPermission(session,"network.nms.topology.manage")&&import("./lib/optical/optical-identity.server").then(m=>m.opticalScopeForActor(env,session,"configure")).then(()=>true).catch(()=>false),
-    import("./lib/btrc-traffic-module.server").then(m=>m.btrcTrafficAvailable()).catch(()=>false),
-    import("./lib/olt-optical-monitor-module.server").then(m=>m.oltOpticalMonitorVisible(env,session,key=>hasPermission(session,key))).catch(()=>false)
-  ]);
   if(!aiCommandVisible)hiddenEnterpriseRoutes.add("/settings/ai-command-center");
   if(!btrcTrafficVisible)hiddenEnterpriseRoutes.add("/reports/btrc-traffic-graph");
   if(!oltMonitorVisible)hiddenEnterpriseRoutes.add("/network/olt-snmp-monitoring");
   if(!opticalVisible)hiddenEnterpriseRoutes.add("/network/optical-distribution");
   if(!opticalSettingsAvailable)hiddenEnterpriseRoutes.add("/settings/optical-distribution");
   if(!isAdmin) hiddenEnterpriseRoutes.add("/settings/master");
-  const suiteStatus=isAdmin?await installationAdmin().then(async allowed=>{
-    if(!allowed)return {setup:false,crm:false,vendors:false};
-    const setup=await import("./lib/enterprise-inventory.server").then(async m=>{
-      const tenant=await m.inventorySetupAccess(env);
-      return {tenant,published:await m.readInventorySetup(env.DB,tenant)};
-    });
-    return {setup:setup.published!==undefined,vendors:!!setup.published&&hasPermission(session,"inventory.manage"),crm:!!setup.published&&hasPermission(session,"inventory.pos.manage")&&
-      await import("./lib/inventory-crm.server").then(m=>m.crmAvailable(env,setup.tenant))};
-  }).catch(()=>({setup:false,crm:false,vendors:false})):{setup:false,crm:false,vendors:false};
   if(!suiteStatus.setup)hiddenEnterpriseRoutes.add("/settings/enterprise-control");
   if(!suiteStatus.crm)hiddenEnterpriseRoutes.add("/inventory/customers");
   if(!suiteStatus.vendors)hiddenEnterpriseRoutes.add("/inventory/vendors");
-  const inventoryAccess=isAdmin||hasPermission(session,"inventory.view");
-  const inventory=inventoryAccess?await import("./lib/inventory-workspace-settings.server")
-    .then(async m=>{
-      const tenant=await import("./lib/installation-identity.server").then(x=>x.installationTenant(env as AuthEnv));
-      return {tenant,flags:await m.readInventoryWorkspaceFlags(env.DB,tenant)};
-    }).catch(()=>null):null;
   const inventoryFlags=inventory?.flags;
-  const settingsAllowed=isAdmin&&hasPermission(session,"inventory.manage")&&await installationAdmin().catch(()=>false);
-  const catalogAvailable=!!inventory&&!!inventoryFlags?.inventory&&!!inventoryFlags.industryCatalog&&isAdmin&&
-    await import("./lib/inventory-industry.server").then(m=>m.hasIndustryAssignment(env as AuthEnv,inventory.tenant,session)).catch(()=>false);
   for(const panel of inventoryPanels){
     const allowed=!!inventoryFlags?.inventory&&(panel.id==="settings"?settingsAllowed:
       panel.id==="catalog"?catalogAvailable:panel.id==="pos"?inventoryFlags.pos&&hasPermission(session,"inventory.pos.manage"):
@@ -249,19 +327,9 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
     if(!allowed)hiddenEnterpriseRoutes.add(panel.policyPath);
   }
   if(!inventoryFlags?.inventory){hiddenEnterpriseRoutes.add("/inventory/items");hiddenEnterpriseRoutes.add("/inventory/customers");}
-
-  // Installation-wide historical/upstream records have no per-Branch evidence.
-  // Scoped staff retain the current downstream/IP/graph views permitted by their roles.
-  const canWholeBtrc=isAdmin&&await env.DB.prepare("SELECT 1 FROM enterprise_staff_scopes WHERE staff_id=? LIMIT 1").bind(session.staffId).first().then(row=>!row).catch(()=>false);
   if(!canWholeBtrc){hiddenEnterpriseRoutes.add("/reports/btrc-dis");hiddenEnterpriseRoutes.add("/reports/btrc-upstream");}
   const routePermission=(context as {routePermission?:(p:string,m:string)=>string|null}).routePermission;
   const menuSource=uiSnapshot||(snapshot?.revision===0?snapshot:null);
-  const [access,rights,centralMenu]=await Promise.all([
-    moduleAccess(env),
-    import("./lib/cascade.server").then(m=>m.cascade(env,session)),
-    centralControls(env).catch(()=>null)
-  ]);
-  const centralOverviewVisible=access.has("dashboard")&&rights.pathLevel("/")>0&&rights.cards("widget.central-overview")&&hasPermission(session,"dashboard.view")&&enterpriseFlags.some(f=>f.id==="central_overview"&&f.enabled)&&await import("../src/core/cacheLayer").then(m=>m.unrestrictedDashboardScope(env.DB,session)).catch(()=>false);
   if(!rights.allowed.has("clients.import"))hiddenEnterpriseRoutes.add("/customers/bulk-import");
   for(const to of [...Object.values(destinations).map(d=>d.path),"/payments","/settings/payments","/settings/payments/bkash-v2","/settings/payments/bkash-paybill-v14","/backup-settings","/storage-governance","/settings/attendance-shifts","/modules/sms","/branches","/finance/journal","/finance/reseller-wallets","/field/tasks","/settings/enterprise-control"]){
     if(!access.pathAllowed(to)||!rights.pathLevel(to))hiddenEnterpriseRoutes.add(to);
@@ -276,33 +344,18 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
     if(permission&&(!hasPermission(session,permission)||!rights.permission(permission)))hiddenEnterpriseRoutes.add(to);
   }
   if(!hasPermission(session,"customers.view")||!hasPermission(session,"customers.create"))hiddenEnterpriseRoutes.add("/customers/new");
-  if(!isAdmin||!await installationAdmin())hiddenEnterpriseRoutes.add("/staff-permissions");
-  const delegatedStudio=!platformOwner&&await settingsAreaAccess(env,session,"ui_studio",centralMenu);
-  const [paymentTabs,paymentPolicy,masterInlineControls,licenseManager]=await Promise.all([
-    settingsTabAccess(env,session).catch(()=>({payments:false,mfs:false,roles:false,settlements:false})),
-    readPaymentPolicy(env).catch(()=>new Set<string>()),
-    canManageFeatures(env,session).catch(()=>false),
-    platformOwner?canManageLicenses(env,request,session).catch(()=>false):false,
-  ]);
+  if(!installationAdminAllowed)hiddenEnterpriseRoutes.add("/staff-permissions");
   const canSeeNagad=paymentTabs.payments&&(permitsGateway(paymentPolicy,"nagad")||permitsGateway(paymentPolicy,"NAGAD_PAYBILL"));
   const restrictedPaths=Object.entries(platformSettingsRoutes).filter(([,area])=>!platformOwner&&!(area==="ui_studio"&&delegatedStudio)).map(([to])=>to);
   // Use the normal publication first for the shared Theme/Dictionary tabs.
   const studioPath="/settings/nocode-studio";
   for(const to of restrictedPaths)if(to!==studioPath)hiddenEnterpriseRoutes.add(to);
   for(const {path:to} of Object.values(destinations))if(isMobileSettingsLink(to))hiddenEnterpriseRoutes.add(to);
-  const studioRead=await (async()=>{
-    const studioStore=await hasStudioTables(env.DB)?await openStudio(env):null;
-    const [studio,grid]=studioStore?await Promise.all([
-      studioState(studioStore,true,"presentation",appearanceSnapshot?.canonical??null),
-      pageGrid(studioStore,pathname.replace(/\/$/,"")||"/")
-    ]):[null,null];
-    return {studio,grid};
-  })().catch(()=>null);
   const studioUnavailable=studioRead===null;
-  const studio=studioRead?.studio??null,grid=studioRead?.grid??null;
+  const studio=studioRead?.studio??null,grids=studioRead?.grids??null;
   const rawProjection=!studioUnavailable&&menuSource&&centralMenu?await staffProjection(env.DB,session,menuSource,routePermission,centralMenu,hiddenEnterpriseRoutes,studio?.items.filter(i=>i.kind==="menu"),platformOwner).catch(()=>null):null;
   const tenantStudioTools=!!rawProjection&&menuNodes(rawProjection.navigation.items).some(node=>destinations[node.routeKey||""]?.path===studioPath)&&
-    hasPermission(session,"ui.customize")&&hasPermission(session,"ui.publish")&&await installationAdmin();
+    hasPermission(session,"ui.customize")&&hasPermission(session,"ui.publish")&&(isAdmin?installationAdminAllowed:await installationAdmin());
   const stripPlatformStudio=(items:UiNavItem[]):UiNavItem[]=>items.flatMap(item=>{
     if(destinations[item.routeKey||""]?.path===studioPath)return [];
     return [{...item,children:stripPlatformStudio(item.children)}];
@@ -325,31 +378,24 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
   const hiddenMenuPaths = projectedItems ? [...new Set(menuNodes(configuredItems).flatMap(item =>
     item.routeKey && !visibleKeys.has(canonicalRoute(item.routeKey)) && destinations[item.routeKey]
       ? [destinations[item.routeKey].path] : []))] : [];
-  const smsModuleEnabled = access.has("notifications") && await isSmsModuleEnabled(env.DB).catch(()=>false);
-  const canManageSms = access.has("notifications") && isAdmin && hasPermission(session, "roles.manage") && await installationAdmin();
+  const canManageSms = access.has("notifications") && isAdmin && hasPermission(session, "roles.manage") && installationAdminAllowed;
   if ((!canManageSms || !smsModuleEnabled) && !hiddenMenuPaths.includes("/modules/sms")) hiddenMenuPaths.push("/modules/sms");
   for(const to of hiddenEnterpriseRoutes)if(!hiddenMenuPaths.includes(to))hiddenMenuPaths.push(to);
   // Badge reads share the actual pending scope and projected menu visibility.
-  const pendingBadge = dashboardRootPath(pathname) && hasPermission(session,"customers.view") && !hiddenMenuPaths.includes(inactivePendingClientsLink.to)
-    ? await readPendingClientCount(env.DB,session).catch(()=>null) : null;
-  const [collectorManager,vendorMib,collectorOperator]=await Promise.all([
-    platformOwner && import("./lib/collector-profiles.server").then(m=>m.canManageCollector(env as AuthEnv,session)).catch(()=>false),
-    platformOwner||(isAdmin&&installationAdmin().then(allowed=>allowed&&import("./lib/collector-profiles.server").then(async m=>await m.canSelectPreset(env,session,"OLT")||await m.canSelectPreset(env,session,"SWITCH")).catch(()=>false))),
-    platformOwner && import("./lib/collector-profiles.server").then(m=>m.canOperateCollector(env as AuthEnv,session)).catch(()=>false)
-  ]);
+  const pendingBadgeJob = dashboardRootPath(pathname) && hasPermission(session,"customers.view") && !hiddenMenuPaths.includes(inactivePendingClientsLink.to)
+    ? readPendingClientCount(env.DB,session).catch(()=>null) : null;
   const editorIntent=studioNavigationIntent(pathname,requestUrl.search);
   const masterEditor=editorIntent==="master"&&isAdmin&&Boolean(rights.pathLevel("/settings/master"))&&!hiddenMenuPaths.includes("/settings/master");
   const previewEditor=editorIntent==="preview"&&(platformOwner||delegatedStudio)&&hasPermission(session,"ui.customize")&&hasPermission(session,"ui.publish");
   // The explicit Studio route already reads its own inspector catalog in its
   // authorized loader. Only the legacy Master directory and matching native
   // preview need its separate tool registry here; never load it on normal pages.
-  const studioTools=studio ? ((masterEditor||previewEditor)
-    ? (await nativeTools(env.DB,previewEditor?pathname:undefined).catch(()=>[])).filter(tool=>!hiddenMenuPaths.includes(tool.href)&&!isMobileSettingsLink(tool.href)&&
+  const [pendingBadge,studioTools]=await Promise.all([pendingBadgeJob,studio ? ((masterEditor||previewEditor)
+    ? nativeTools(env.DB,previewEditor?pathname:undefined).catch(()=>[]).then(tools=>tools.filter(tool=>!hiddenMenuPaths.includes(tool.href)&&!isMobileSettingsLink(tool.href)&&
         (!tool.permission||hasPermission(session,tool.permission))&&
-        (editorIntent!=="preview"||tool.href===pathname))
-    : []) : undefined;
-  const syncOwner=await import("./lib/installation-identity.server").then(({installationTenant})=>installationTenant(env as AuthEnv)).then(tenant=>JSON.stringify([tenant,session.staffId])).catch(()=>null);
-  return { popViewName,syncOwner,grid,studioUnavailable,centralOverviewVisible,hiddenWidgets:Object.keys(resources).filter(k=>k.startsWith("widget.")&&!rights.cards(k)).map(k=>k.slice(7)),canManageTeam:rights.canManage,capabilities:[...rights.allowed],groupedSidebar:!!projectedItems,showSmsVisibilityControl:canManageSms&&visibleKeys.has("modules-sms")&&!hiddenEnterpriseRoutes.has("/modules/sms"),studioAvailable:!!studio,studioTools,studioWords:studio?dictionary(studio.items):undefined,studioTheme:studio?.items.find(i=>i.kind==="theme"),studioCards:studio?.items.filter(i=>i.kind==="card"),watchLicense,collectorManager,collectorOperator,captureExempt,platformOwner,delegatedStudio,tenantStudioTools,vendorMib,paymentTabs,canSeeNagad,masterInlineControls,cacheVisibility,aiCommandVisible,opticalSettingsAvailable,licenseManager,enterpriseRoutes,contextualMenu,hiddenMenuPaths,menuTokens,devicesVisible,showBackupShortcut:access.has("backup_restore")&&!!projection&&!menuNodes(menuSource?.config.navigation.items??[]).some(n=>n.routeKey===routeKey("/backup-settings")),
+        (editorIntent!=="preview"||tool.href===pathname)))
+    : []) : undefined]);
+  return { popViewName,syncOwner,grids,studioUnavailable,centralOverviewVisible,hiddenWidgets:Object.keys(resources).filter(k=>k.startsWith("widget.")&&!rights.cards(k)).map(k=>k.slice(7)),canManageTeam:rights.canManage,capabilities:[...rights.allowed],groupedSidebar:!!projectedItems,showSmsVisibilityControl:canManageSms&&visibleKeys.has("modules-sms")&&!hiddenEnterpriseRoutes.has("/modules/sms"),studioAvailable:!!studio,studioTools,studioWords:studio?dictionary(studio.items):undefined,studioTheme:studio?.items.find(i=>i.kind==="theme"),studioCards:studio?.items.filter(i=>i.kind==="card"),watchLicense,collectorManager,collectorOperator,captureExempt,platformOwner,delegatedStudio,tenantStudioTools,vendorMib,paymentTabs,canSeeNagad,masterInlineControls,cacheVisibility,aiCommandVisible,opticalSettingsAvailable,licenseManager,enterpriseRoutes,contextualMenu,hiddenMenuPaths,menuTokens,devicesVisible,showBackupShortcut:access.has("backup_restore")&&!!projection&&!menuNodes(menuSource?.config.navigation.items??[]).some(n=>n.routeKey===routeKey("/backup-settings")),
     showMenuManager:(platformOwner||delegatedStudio)&&!!projection&&hasPermission(session,"ui.customize")&&menuNodes(projection.navigation.items).some(n=>n.routeKey===routeKey("/settings/customizer")),hardware,showNocDesk,smsModuleEnabled,canManageSms,language,ui:uiSnapshot?projection:null,brand,portalStudio:null,appearance, stats:{openTickets:readSupport?stats?.openTickets??null:null,
     unpaidInvoices:readBilling?stats?.unpaidInvoices??null:null,
     pendingShortcutAllowed:pendingBadge?.allowed===true,pendingClientCount:pendingBadge?.allowed?pendingBadge.count:null},
@@ -358,6 +404,7 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
 
 export function Layout({ children }: { children: React.ReactNode }) {
   const rootData=useRouteLoaderData<typeof loader>("root");
+  const {pathname}=useLocation();
   const language=rootData?.language||"bn";
   const loadingScope=JSON.stringify([rootData?.sessionRole??null,rootData&&"staffId" in rootData?rootData.staffId:null,rootData?.sessionPermissions??[]]);
   return (
@@ -443,13 +490,15 @@ export function Layout({ children }: { children: React.ReactNode }) {
           @media(width < 1101px){.j-shell{display:block}.j-sidebar{position:fixed;z-index:1001;left:0;top:0;bottom:0;width:min(82vw,320px);height:100vh;height:100dvh;max-height:100vh;max-height:100dvh;min-height:0;display:flex!important;flex-direction:column!important;overflow:hidden;transform:translateX(-105%);transition:transform .24s ease;box-shadow:12px 0 35px #07142c35;padding-bottom:env(safe-area-inset-bottom)}.j-sidebar.j-sidebar-open{transform:translateX(0)}.j-brand{height:62px;min-height:62px;flex:0 0 62px}.j-nav{display:block;flex:1 1 auto;height:calc(100dvh - 62px - env(safe-area-inset-bottom));min-height:0;max-height:calc(100dvh - 62px - env(safe-area-inset-bottom));gap:0;padding:10px 12px 28px;overflow-y:scroll;overflow-x:hidden;overscroll-behavior-y:contain;-webkit-overflow-scrolling:touch;touch-action:pan-y;scrollbar-width:thin}.j-nav-group{display:block;margin:0 0 10px}.j-nav-label,.j-side-foot{display:none}.j-nav a{white-space:normal;padding:11px 13px;margin:3px 0}.j-nav summary{padding:11px 13px}.j-sidebar-backdrop{display:block;position:fixed;inset:0;z-index:1000;background:#08132680;opacity:0;visibility:hidden;transition:opacity .2s ease,visibility .2s ease}.j-sidebar-backdrop.j-backdrop-open{opacity:1;visibility:visible}.j-menu-toggle{display:inline-flex}.j-topbar{height:62px;padding:0 14px;justify-content:flex-start}.j-topbar>div:first-child{min-width:0;flex:1}.j-top-actions{gap:6px}.j-top-search-wrap{width:165px;flex-basis:165px;min-width:0}.j-top-link{display:none}.j-invoice-message,.j-next-bill{display:none}.j-top-alert{font-size:9px;padding:7px}.j-live{display:none}.j-logout{display:flex;flex:0 0 auto}.j-top-actions > .j-logout button{width:32px;height:32px;padding:0!important;min-width:32px;border:1px solid #7bd5dc!important;border-radius:10px!important;background:linear-gradient(135deg,#ffffff,#d9fbf7)!important;color:#123c56!important;font-size:19px!important;display:grid;place-items:center;box-shadow:0 2px 8px #061b2a30}.j-mobile-logout{display:block;flex:0 0 auto;padding:12px 12px calc(12px + env(safe-area-inset-bottom));border-top:1px solid #d6dce0;background:#f1f1f1}.j-content{padding:14px 12px}}@media(max-width:620px){.j-language-toggle{font-size:10px;padding:6px 7px}.j-top-search-wrap{width:125px;flex-basis:125px}.j-top-actions{gap:5px}.j-top-alert{display:none}.j-top-icon{width:25px;height:25px}}@media(min-width:1101px){.j-menu-toggle{display:none!important}.j-sidebar{transform:none!important}.j-sidebar-backdrop{display:none!important}}@media(width < 1101px){.j-menu-toggle{display:inline-flex!important}.j-sidebar:not(.j-sidebar-open){visibility:hidden;pointer-events:none}.j-sidebar.j-sidebar-open{visibility:visible;pointer-events:auto}}\n          /* Android browsers can expose a desktop-sized CSS viewport on narrow phones. */\n          @media(max-device-width:760px){.j-shell{display:block!important;width:100%;min-width:0;overflow-x:hidden}.j-sidebar{position:fixed!important;left:0;top:0;bottom:0;width:min(82vw,320px)!important;height:100dvh!important;min-height:0!important;transform:translateX(-105%)!important;z-index:1001}.j-sidebar.j-sidebar-open{transform:translateX(0)!important}.j-menu-toggle{display:inline-flex!important}.j-sidebar-backdrop{display:block!important}.j-sidebar-backdrop.j-backdrop-open{opacity:1;visibility:visible}.j-main{width:100%;min-width:0;margin:0}.j-topbar{width:100%;min-width:0;padding-left:10px;padding-right:10px}.j-top-search-wrap{width:min(34vw,165px);flex:0 1 min(34vw,165px)}.j-content{width:100%;max-width:100%;min-width:0;padding:12px 10px;overflow-x:hidden}}
         .j-language-tabs{display:inline-flex;align-items:center;flex-shrink:0;border:1px solid #d6dded;border-radius:999px;overflow:hidden;background:#fff;margin-left:4px}.j-language-tabs button{border:0;background:transparent;color:#475569;padding:8px 10px;min-height:34px;font-size:11px;font-weight:800;cursor:pointer;white-space:nowrap}.j-language-tabs button.active{background:#6536bd;color:#fff}.j-language-tabs button:focus-visible{outline:2px solid #21b6e8;outline-offset:-2px}@media(max-width:620px){.j-language-tabs button{padding:7px 8px;font-size:10px}}`}</style>
       </head>
-      <body><StudioGridContext.Provider value={rootData&&"grid" in rootData?rootData.grid??null:null}><StudioDictionaryContext.Provider value={rootData&&"studioWords" in rootData?rootData.studioWords:undefined}><UiLanguageContext.Provider value={language}><FeatureFlagProvider ui={rootData?.ui}><GlobalLoadingProvider scope={loadingScope}>{children}<GlobalDatePicker /></GlobalLoadingProvider></FeatureFlagProvider></UiLanguageContext.Provider></StudioDictionaryContext.Provider></StudioGridContext.Provider><ScrollRestoration /><Scripts /></body>
+      <body><StudioGridContext.Provider value={rootData&&"grids" in rootData?rootData.grids?.[pathname.replace(/\/$/,"")||"/"]??null:null}><StudioDictionaryContext.Provider value={rootData&&"studioWords" in rootData?rootData.studioWords:undefined}><UiLanguageContext.Provider value={language}><FeatureFlagProvider ui={rootData?.ui}><GlobalLoadingProvider scope={loadingScope}>{children}<GlobalDatePicker /></GlobalLoadingProvider></FeatureFlagProvider></UiLanguageContext.Provider></StudioDictionaryContext.Provider></StudioGridContext.Provider><ScrollRestoration /><Scripts /></body>
     </html>
   );
 }
 
 export default function App() {
   const rootData=useLoaderData<typeof loader>();
+  // New data identity means the root loader ran; ordinary navigation keeps it.
+  useEffect(()=>{shellReadAt=Date.now();},[rootData]);
   const smsEnabled=Boolean(rootData && "canManageSms" in rootData && rootData.canManageSms===true && rootData.smsModuleEnabled===true);
   const menuTokens = rootData && "menuTokens" in rootData ? rootData.menuTokens : undefined;
   const menuToken = (path:string) => menuTokens?.[path] ?? menuTokens?.[path.split(/[?#]/)[0]];

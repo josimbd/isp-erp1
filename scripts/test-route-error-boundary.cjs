@@ -487,7 +487,7 @@ void (async () => {
       if(name==="./services/zeroCodeEngine.server")return {
         openStudio:async()=>({fixture:true}),
         studioState:async(_store,includeArchived,view,appearance)=>{assert.equal(includeArchived,true);assert.equal(view,"presentation");assert.equal(appearance,null,"Reuse the actual validated request appearance state");studioReads++;return {items:[{kind:"theme",id:"fixture-theme",spec:{primary:"#0088cc"}},{kind:"card",id:"fixture-card"},{kind:"text",id:"fixture-word"}]}},
-        pageGrid:async(_store,page)=>{gridReads++;return {page,columns:["fixture-column"],hidden:[]}},
+        pageGrids:async()=>{gridReads++;return {"/billing/list":{columns:["fixture-column"],hidden:[]}}},
         dictionary:()=>({"fixture-word":"Fixture dictionary"}),
         nativeTools:async(_db,href)=>{catalogReads++;assert.ok(href===undefined||href==="/billing/list");return [{id:"fixture-billing",href:"/billing/list",preview:true,permission:null}]}
       };
@@ -655,7 +655,7 @@ void (async () => {
     assert.equal(result.studioTheme.id,"fixture-theme");
     assert.equal(result.studioWords["fixture-word"],"Fixture dictionary");
     assert.equal(result.studioCards[0].id,"fixture-card");
-    assert.equal(result.grid.page,new URL("https://fixture.invalid"+path).pathname);
+    assert.deepEqual(Object.keys(result.grids),["/billing/list"],"The shell carries every registered grid, independent of the entry page");
   }
   assert.equal(catalogReads,0); assert.equal(gridReads,10); assert.equal(studioReads,10);
   ownerFixture=true;
@@ -692,7 +692,10 @@ void (async () => {
   for(const [currentUrl,nextUrl] of [[normal,master],[master,billing],[billing,studio],[studio,preview],[preview,billing]])
     assert.equal(rootExports.shouldRevalidate({currentUrl,nextUrl,defaultShouldRevalidate:false}),true);
   assert.equal(rootExports.shouldRevalidate({currentUrl:normal,nextUrl:billing,defaultShouldRevalidate:false}),false);
-  assert.equal(rootExports.shouldRevalidate({currentUrl:normal,nextUrl:billing,defaultShouldRevalidate:true}),true);
+  // The installed router passes true for every ordinary navigation, so honouring
+  // that default re-read the whole shell on each menu click.
+  assert.equal(rootExports.shouldRevalidate({currentUrl:normal,nextUrl:billing,defaultShouldRevalidate:true}),false);
+  assert.equal(rootExports.shouldRevalidate({currentUrl:normal,nextUrl:billing,formMethod:"POST",defaultShouldRevalidate:true}),true,"Action redirect");
   console.log("PASS actual root loader scoped staff fixture: 10 routes, zero editor catalog queries; preserved theme, grid, cards, dictionary; explicit soft-entry and exit revalidation.");
 
 
