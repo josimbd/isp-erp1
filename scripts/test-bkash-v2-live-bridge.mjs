@@ -149,7 +149,13 @@ async function pay(invoice,amount,gateway,merchant,tx){
  assert.equal(sql.prepare("SELECT status FROM bkash_v2_transactions WHERE merchant_invoice_number='order-v2-cb'").get().status,"settled");
  seed("order-v2-direct",6,"PID-V2-DIRECT","direct-nonce");
  const directResponse=await callback(runtime,request("direct-nonce","PID-V2-DIRECT","success"),"owner_standalone","direct-nonce");
- assert.match(await directResponse.text(),/^Payment verified/);
+ const directPage=await directResponse.text();
+ assert.match(directPage,/<p role="status">Payment verified\.<\/p>/);
+ // Live customer orders go back to the Customer Portal, same origin only.
+ assert.match(directPage,/http-equiv="refresh" content="3;url=\/client"/);assert.match(directPage,/href="\/client"/);
+ assert.equal(directResponse.headers.get("content-type"),"text/html; charset=utf-8");
+ assert.match(directResponse.headers.get("content-security-policy"),/default-src 'none'/);
+ assert.doesNotMatch(directPage,/paymentID|signature|TR00|trx/i);
  await callback(runtime,request("direct-nonce","PID-V2-DIRECT","success"),"owner_standalone","direct-nonce");
  assert.equal(sql.prepare("SELECT status FROM invoices WHERE id=6").get().status,"paid");assert.equal(v2Expiry(),expected(90));
  assert.equal(executeCalls,1);assert.equal(grantCalls,1);
@@ -180,7 +186,7 @@ async function pay(invoice,amount,gateway,merchant,tx){
  assert.equal(sql.prepare("SELECT status FROM invoices WHERE id=10").get().status,"unpaid");
  // A late success callback for a released order never executes or settles.
  const late=await callback(runtime,request("ab-nonce","PID-V2-AB","success"),"owner_standalone","ab-nonce");
- assert.doesNotMatch(await late.text(),/^Payment verified/);
+ assert.doesNotMatch(await late.text(),/role="status">Payment verified/);
  assert.equal(executeCalls,executeBefore);assert.equal(held("order-v2-abandon").status,"retryable");
  // The invoice can now take a new checkout.
  seed("order-v2-retry",10,"PID-V2-RETRY","retry-nonce");
