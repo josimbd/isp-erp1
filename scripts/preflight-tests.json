@@ -5,7 +5,7 @@
     "test-route-error-boundary.cjs", "test-accounting-entries.mjs", "test-mobile-unified-login.py", "test-staff-api-scope.mjs","test-support-noc-scope.cjs", "test-sms-master-switch.mjs"
   ],
   "sms": ["test-sms-preview.mjs","test-sms-dispatch-policy.mjs","test-customer-onboarding-otp.mjs","test-field-dispatch.mjs","test-field-tickets-review.mjs","test-phase2-business.mjs","test-collector-schedule-hook.mjs"],
-  "auth": ["test-security-audit-monitor.mjs","test-runtime-isolation-review.mjs","test-module-events.mjs","test-system-hub.mjs","test-system-hub-command-center.mjs","test-system-hub-ui.mjs","test-session-location-guard.mjs","test-native-staff-passkey.mjs","test-pop-authorization.mjs","test-branch-pop-suite.mjs","test-tenant-business-boundaries.mjs","test-master-settings-isolation.mjs","test-quick-setup.mjs","test-ai-constitution.mjs","test-source-privacy.mjs"],
+  "auth": ["test-security-audit-monitor.mjs","test-runtime-isolation-review.mjs","test-module-events.mjs","test-system-hub.mjs","test-system-hub-command-center.mjs","test-system-hub-ui.mjs","test-session-location-guard.mjs","test-native-staff-passkey.mjs","test-pop-authorization.mjs","test-branch-pop-suite.mjs","test-search-log-indexes.cjs","test-tenant-business-boundaries.mjs","test-master-settings-isolation.mjs","test-quick-setup.mjs","test-ai-constitution.mjs","test-source-privacy.mjs"],
   "network": [
     "test-btrc-report-suite.mjs","test-collector-host-control.cjs","test-collector-node.py","test-collector-dual-mode.mjs","test-mikrotik-discovery-cascade.cjs","test-mikrotik-api-observations.cjs","test-nms-ingest-body.mjs","test-nms-agent-config.mjs",
     "test-pppoe-control-bridge.py","test-jos-r5-pppoe-control.py","test-mikrotik-pppoe-agent-migration.py",
