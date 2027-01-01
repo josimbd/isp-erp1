@@ -5,9 +5,9 @@ import { Chips } from "./ClientWorkflow";
 
 type PackageOption = { id: number; name: string; speed_mbps?: number | null; price?: number | null };
 
-export function PackagePicker({ packages, popular, value, required, onPick, selectRef, style }: {
+export function PackagePicker({ packages, popular = [], value, required, onPick, selectRef, style }: {
   packages: PackageOption[];
-  popular: number[];
+  popular?: number[];
   value: string;
   required: boolean;
   onPick: (id: string) => void;
