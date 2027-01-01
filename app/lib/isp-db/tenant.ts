@@ -10,6 +10,8 @@ type Bindings=Record<string,unknown>;
 const stores=["CUSTOMER_DOCUMENTS","BRAND_ASSETS","BACKUPS"] as const;
 // Never handed to an ISP: central data, platform authority and installer settings.
 const platformOnly=["ISP_DATABASE","SAAS_COMMERCE_DB","SAAS_CATALOG_TENANT_ID","ISP_HOSTING_MODE","MASTER_INSTALLATION","LICENSE_SIGNING_SECRET","PAYMENT_POLICY_DB","PAYMENT_POLICY_TENANT_ID","ADMIN_SETUP_TOKEN","ERP_INSTALL_MODE"];
+// The platform's sending accounts. An ISP gets them only as the default for one-time codes.
+const codeAccounts=["RESEND_API_KEY","EMAIL_FROM","OTP_WHATSAPP_TOKEN","OTP_WHATSAPP_PHONE_ID","OTP_WHATSAPP_TEMPLATE","SMS_GATEWAY_URL","SMS_GATEWAY_TOKEN","TELEGRAM_BOT_TOKEN","TELEGRAM_BOT_NAME"];
 
 export function tenantStore(bucket:R2Bucket,tenant:string):R2Bucket{
  const prefix="isp/"+tenant+"/",add=(key:string)=>prefix+key;
@@ -46,6 +48,9 @@ export function tenantCache(kv:KVNamespace,tenant:string):KVNamespace{
 export function tenantEnv<E extends object>(env:E,tenant:string,origin:string,database:IspDatabaseStub):E{
  const own:Bindings={...env as Bindings};
  for(const name of platformOnly)delete own[name];
+ for(const name of codeAccounts)delete own[name];
+ // Set only here: the central register, not a licence key, decides whether a hosted ISP runs.
+ own.JOSLINK_HOSTED_TENANT=tenant;
  own.DB=ispDatabase(database);
  for(const name of stores)if(own[name])own[name]=tenantStore(own[name] as R2Bucket,tenant);
  if(own.CACHE)own.CACHE=tenantCache(own.CACHE as KVNamespace,tenant);
@@ -58,8 +63,9 @@ export type HostingEnv={ISP_HOSTING_MODE?:string;JOSLINK_BASE_DOMAIN?:string;ERP
  ISP_DATABASE?:{idFromName(name:string):unknown;get(id:unknown):IspDatabaseStub}};
 const refused=(status:number)=>new Response(status===404?"Not found":"This ISP software is not switched on.",{status,headers:{"Cache-Control":"private, no-store","Content-Type":"text/plain; charset=utf-8","X-Content-Type-Options":"nosniff"}});
 
+type Prepare=(own:D1Database,tenant:string)=>Promise<void>;
 /** The env to serve this request with, or the refusal to send instead. */
-export async function hostedEnv<E extends HostingEnv>(env:E,request:Request):Promise<E|Response>{
+export async function hostedEnv<E extends HostingEnv>(env:E,request:Request,prepare?:Prepare):Promise<E|Response>{
  if(env.ISP_HOSTING_MODE!=="shared-v1")return env;
  const host=new URL(request.url).hostname,base=normalizeLicenseDomain(env.JOSLINK_BASE_DOMAIN);
  // The installation's own address and the base domain keep the installation's data.
@@ -72,7 +78,9 @@ export async function hostedEnv<E extends HostingEnv>(env:E,request:Request):Pro
  if(!row)return refused(404);
  const status=ispStatus(row.state,row.term,row.expires_at_ms,Date.now());
  if(status!=="free"&&status!=="active")return refused(403);
- // The main installation's saved code channels become this ISP's default.
- const defaults=await savedChannels(env as unknown as OtpEnv);
- return Object.assign(tenantEnv(env,row.tenant_id,"https://"+host,spaces.get(spaces.idFromName(row.tenant_id))),defaults);
+ const own=tenantEnv(env,row.tenant_id,"https://"+host,spaces.get(spaces.idFromName(row.tenant_id)));
+ if(prepare)await prepare((own as {DB:D1Database}).DB,row.tenant_id);
+ // The platform's accounts and saved channels are this ISP's default for codes only.
+ const platform=Object.fromEntries(codeAccounts.flatMap(name=>name in env?[[name,(env as Bindings)[name]]]:[]));
+ return Object.assign(own,{OTP_DEFAULT:{...platform,...await savedChannels(env as unknown as OtpEnv)}});
 }

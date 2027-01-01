@@ -16,7 +16,8 @@ export async function action({request,context}:ActionFunctionArgs){
  const identity=typeof body?.identity==="string"?body.identity.trim().slice(0,254):"";
  if(!identity) return Response.json({success:false,error:"Enter your email or mobile number."},{status:400});
  if(channel==="mobile"&&!canSendCode(env)) return Response.json({success:false,error:"Mobile recovery needs a connected WhatsApp or SMS gateway. Please use Email recovery for now."},{status:503,headers:{"Cache-Control":"no-store"}});
- if(channel==="email"&&(!env.RESEND_API_KEY||!env.EMAIL_FROM)) return Response.json({success:false,error:"Email recovery is not configured yet. Please contact the system administrator."},{status:503,headers:{"Cache-Control":"no-store"}});
+ const mail=env.RESEND_API_KEY&&env.EMAIL_FROM?env:env.OTP_DEFAULT;
+ if(channel==="email"&&(!mail?.RESEND_API_KEY||!mail.EMAIL_FROM)) return Response.json({success:false,error:"Email recovery is not configured yet. Please contact the system administrator."},{status:503,headers:{"Cache-Control":"no-store"}});
  const ip=request.headers.get("CF-Connecting-IP")||"unknown";
  const identityHash=await digestHex(channel+"|"+identity.toLowerCase());
  const ipHash=await digestHex("reset-ip|"+ip);
@@ -34,9 +35,8 @@ export async function action({request,context}:ActionFunctionArgs){
  await env.DB.prepare("INSERT INTO staff_password_resets(staff_id,channel,token_hash,expires_at) VALUES(?,?,?,datetime('now','+5 minutes'))").bind(staff.id,channel,tokenHash).run();
  const base=(env.APP_BASE_URL||new URL(request.url).origin).replace(/\/$/,"");
  if(channel==="email"){
-  if(!env.RESEND_API_KEY||!env.EMAIL_FROM) return Response.json(generic,{headers:{"Cache-Control":"no-store"}});
   const url=base+"/forgot-password?token="+encodeURIComponent(raw);
-  const sent=await fetch("https://api.resend.com/emails",{method:"POST",headers:{"Authorization":"Bearer "+env.RESEND_API_KEY,"Content-Type":"application/json"},body:JSON.stringify({from:env.EMAIL_FROM,to:[staff.email],subject:"JupiterBD ERP password reset",html:"<p>Hello "+String(staff.name||"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]!))+",</p><p>Use the secure link below to reset your password. It expires in 5 minutes and can only be used once.</p><p><a href=\""+url+"\">Reset password</a></p><p>If you did not request this, ignore this email.</p>"})});
+  const sent=await fetch("https://api.resend.com/emails",{method:"POST",headers:{"Authorization":"Bearer "+mail!.RESEND_API_KEY,"Content-Type":"application/json"},body:JSON.stringify({from:mail!.EMAIL_FROM,to:[staff.email],subject:"JupiterBD ERP password reset",html:"<p>Hello "+String(staff.name||"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]!))+",</p><p>Use the secure link below to reset your password. It expires in 5 minutes and can only be used once.</p><p><a href=\""+url+"\">Reset password</a></p><p>If you did not request this, ignore this email.</p>"})});
   if(!sent.ok){await env.DB.prepare("UPDATE staff_password_resets SET used_at=datetime('now') WHERE token_hash=?").bind(tokenHash).run();return Response.json(generic,{headers:{"Cache-Control":"no-store"}});}
  }else{
   const otp=String(crypto.getRandomValues(new Uint32Array(1))[0]%1000000).padStart(6,"0");

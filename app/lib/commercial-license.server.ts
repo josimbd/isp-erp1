@@ -9,6 +9,9 @@ import { rememberLicenseScope } from "./commercial-license-scope.server";
 // Retain only public keys actually confirmed over TLS in this isolate.
 const enrolled = new Map<string,string>();
 const storageKey = "security.commercial_license.v1";
+// A hosted ISP's standing is checked in the central register before its request
+// arrives (isp-db/tenant.ts), which is the only place that sets this.
+const hosted = (env:LicenseEnv) => !!(env as {JOSLINK_HOSTED_TENANT?:string}).JOSLINK_HOSTED_TENANT;
 const offline = () => reply({success:false,error:"License verification unavailable."},503);
 const locked = () => {
   const response = denial();
@@ -122,7 +125,7 @@ async function licensed(env:LicenseEnv,url:URL,refresh:boolean,ctx?:ExecutionCon
 // Independent server-side enforcement at protected transaction entry points.
 // A UI change or a fabricated client token cannot authorize a transaction.
 export async function requireLicensedAction(env:LicenseEnv,request?:Request):Promise<Response|null> {
-  if(isLicenseAuthority(env,request)) return null;
+  if(isLicenseAuthority(env,request)||hosted(env)) return null;
   try {
     const url=installation(env,request);
     return url && await licensed(env,url,true) ? null : locked();
@@ -144,6 +147,7 @@ function blocked(request?:Request) {
 // agents, payment callbacks and scheduled jobs, before any business work.
 export async function commercialGate(env:LicenseEnv,request?:Request,ctx?:ExecutionContext):Promise<Response|null> {
   const path=request ? new URL(request.url).pathname : "";
+  if(hosted(env)) return path==="/api/license/status" ? reply({active:true}) : null;
   if(isLicenseAuthority(env,request)) {
     if(!request) return null;
     try {

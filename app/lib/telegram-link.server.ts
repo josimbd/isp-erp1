@@ -4,7 +4,7 @@
 import {savedChannels,type OtpEnv} from "./otp-settings.server";
 import type {CodeEnv} from "./send-code.server";
 
-export type TelegramEnv=OtpEnv&CodeEnv;
+export type TelegramEnv=OtpEnv&CodeEnv&{OTP_DEFAULT?:CodeEnv};
 const chat=(id:number)=>"telegram_staff_"+id,wait=(id:number)=>"telegram_link_"+id;
 const row=(env:TelegramEnv,key:string)=>env.DB.prepare("SELECT value FROM settings WHERE key=?").bind(key).first<{value:string}>();
 const write=(env:TelegramEnv,key:string,value:string)=>env.DB.prepare("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=CURRENT_TIMESTAMP").bind(key,value);
@@ -12,7 +12,7 @@ const drop=(env:TelegramEnv,key:string)=>env.DB.prepare("DELETE FROM settings WH
 const audit=(env:TelegramEnv,staff:number,action:string)=>env.DB.prepare("INSERT INTO erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id) VALUES(?,?,'account_security','staff',?)").bind(staff,action,String(staff));
 
 export async function telegramBot(env:TelegramEnv){
- const merged={...env,...await savedChannels(env)};
+ const merged={...env.OTP_DEFAULT,...env,...await savedChannels(env)};
  return merged.TELEGRAM_BOT_TOKEN&&merged.TELEGRAM_BOT_NAME?{token:merged.TELEGRAM_BOT_TOKEN,name:merged.TELEGRAM_BOT_NAME}:null;
 }
 export async function telegramChat(env:TelegramEnv,staff:number){return (await row(env,chat(staff)).catch(()=>null))?.value??null;}

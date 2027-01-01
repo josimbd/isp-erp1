@@ -3,12 +3,30 @@
  * Worker keeps app.ts. */
 import app from "./app";
 import {hostedEnv,type HostingEnv} from "../app/lib/isp-db/tenant";
+import {prepareIsp} from "../app/lib/isp-db/prepare";
 export {IspDatabase} from "./isp-database";
+
+type Platform=Env & HostingEnv;
+const open=(env:Platform,request:Request)=>hostedEnv(env,request,(own,tenant)=>prepareIsp(env.DB,env.SAAS_COMMERCE_DB!,own,tenant));
 
 export default {
  ...app,
  async fetch(request:Request,env:Env,ctx:ExecutionContext){
-  const chosen=await hostedEnv(env as Env & HostingEnv,request);
+  const chosen=await open(env as Platform,request);
   return chosen instanceof Response?chosen:app.fetch!(request as Parameters<NonNullable<typeof app.fetch>>[0],chosen,ctx);
+ },
+ /** The installation's own jobs first, then each running ISP's, on its own data. */
+ async scheduled(event:ScheduledController,env:Env,ctx:ExecutionContext){
+  await app.scheduled!(event,env,ctx);
+  const platform=env as Platform;
+  if(platform.ISP_HOSTING_MODE!=="shared-v1"||!platform.SAAS_COMMERCE_DB)return;
+  const {results}=await platform.SAAS_COMMERCE_DB.prepare("SELECT d.hostname FROM saas_domains d JOIN saas_tenants t ON t.tenant_id=d.tenant_id WHERE t.state='active' ORDER BY d.hostname").all<{hostname:string}>();
+  for(const {hostname} of results){
+   try{
+    const chosen=await open(platform,new Request("https://"+hostname+"/"));
+    // The installation's own address answers with its own env, already run above.
+    if(!(chosen instanceof Response)&&chosen.DB!==env.DB)await app.scheduled!(event,chosen,ctx);
+   }catch{console.warn("ISP scheduled work failed",{hostname});}
+  }
  }
 };
