@@ -13,9 +13,9 @@ const localDate=()=>new Date(Date.now()+6*3600000).toISOString().slice(0,10);
 const monthNow=()=>localDate().slice(0,7);
 const currentMonthStart=()=>monthNow()+"-01";
 const weekdays=["Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"];
-const input:React.CSSProperties={padding:"10px 9px",border:"1px solid #cbd5e1",borderRadius:9,background:"#fff",color:"#173047",fontSize:14,minWidth:0};
-const button:React.CSSProperties={padding:"10px 12px",background:"#164763",color:"#fff",fontSize:13,fontWeight:700,border:0,borderRadius:9,cursor:"pointer"};
-const section:React.CSSProperties={padding:16,background:"white",border:"1px solid #e1e7ee",borderRadius:13};
+const input:React.CSSProperties={padding:"10px 9px",border:"1px solid var(--workspace-soft-border,var(--surface-border,var(--jos-line)))",borderRadius:9,background:"var(--bg-surface,var(--jos-paper))",color:"var(--color-text-main,var(--jos-ink))",fontSize:14,minWidth:0};
+const button:React.CSSProperties={padding:"10px 12px",background:"var(--workspace-action-bg,var(--color-primary,var(--jos-action)))",color:"var(--workspace-action-text,var(--color-on-primary,#fff))",fontSize:13,fontWeight:700,border:0,borderRadius:9,cursor:"pointer"};
+const section:React.CSSProperties={padding:16,background:"var(--bg-surface,var(--jos-paper))",border:"1px solid #e1e7ee",borderRadius:13};
 const stat:React.CSSProperties={border:"1px solid #dce8f0",borderRadius:9,padding:10,background:"#f6faff"};
 
 export default function HrmWeeklyOffs(){
@@ -57,10 +57,10 @@ export default function HrmWeeklyOffs(){
    <option value="">{t("Choose weekday")}</option>{weekdays.map((w,i)=><option key={w} value={String(i)}>{w}</option>)}
   </select>;
  const approve=(r:WeeklyRow)=><>{data?.canManage?r.pending_dates.map(date=><button key={date} type="button" disabled={busy}
-  style={{...button,padding:"7px 10px",background:"#087443"}} onClick={()=>void change({operation:"approve_comp_off",staff_id:r.staff_id,work_date:date})}>Approve Comp Off · {date}</button>):null}</>;
+  style={{...button,padding:"7px 10px",background:"#087443",color:"#fff"}} onClick={()=>void change({operation:"approve_comp_off",staff_id:r.staff_id,work_date:date})}>Approve Comp Off · {date}</button>):null}</>;
  const configured=(data?.rows||[]).filter(r=>r.full_month_roster).length;
  const pending=Number(data?.needsReview||0);
- return <main style={{maxWidth:1240,margin:"0 auto",display:"grid",gap:13,color:"#173047",minWidth:0}}>
+ return <main className="erp-fluid-workspace" style={{display:"grid",gap:13,color:"var(--color-text-main,var(--jos-ink))",minWidth:0}}>
   <style>{`@media(max-width:760px){
     .hrm-weekly-off-desktop{display:none!important}
     .hrm-weekly-off-mobile{display:grid!important;grid-template-columns:minmax(0,1fr);gap:12px}
@@ -69,9 +69,9 @@ export default function HrmWeeklyOffs(){
     .hrm-weekly-off-month-row input{width:100%!important;box-sizing:border-box}
   }`}</style>
   <header>
-   <div style={{fontSize:12,color:"#718096"}}>JupiterBD ERP / HR &amp; Payroll</div>
+   <div style={{fontSize:12,color:"var(--jos-muted)"}}>JupiterBD ERP / HR &amp; Payroll</div>
    <h1 style={{fontSize:23,margin:"5px 0"}}>Weekly Off &amp; Compensatory Leave</h1>
-   <p style={{fontSize:13,color:"#64748b"}}>ISP policy: four scheduled weekly offs each month. Every employee's actual weekly-off day must be assigned by HR. Unassigned dates are not automatically treated as absence or deducted from salary.</p>
+   <p style={{fontSize:13,color:"var(--jos-muted)"}}>ISP policy: four scheduled weekly offs each month. Every employee's actual weekly-off day must be assigned by HR. Unassigned dates are not automatically treated as absence or deducted from salary.</p>
   </header>
   {error?<div role="alert" style={{...section,color:"#a32626",borderColor:"#edb7b7"}}>{error}</div>:null}
   {notice?<div role="status" style={{...section,color:"#087443",borderColor:"#aedfca"}}>{notice}</div>:null}
@@ -91,13 +91,13 @@ export default function HrmWeeklyOffs(){
    <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(140px,1fr))",gap:9}}>
     <div style={stat}><div style={{fontSize:12}}>{t("Staff")}</div><strong style={{fontSize:22}}>{data?.rows.length??"—"}</strong></div>
     <div style={stat}><div style={{fontSize:12}}>{t("Full-month rosters")}</div><strong style={{fontSize:22}}>{configured}</strong></div>
-    <div style={{...stat,background:pending?"#fffbeb":"#ecfdf5"}}><div style={{fontSize:12}}>{t("Needs Roster days")}</div><strong style={{fontSize:22}}>{pending}</strong><div style={{fontSize:11,color:"#64748b"}}>{t("Not confirmed Absent")}</div></div>
+    <div style={{...stat,background:pending?"var(--brand-warning-bg)":"var(--brand-positive-bg)",color:pending?"var(--brand-warning-ink)":"var(--brand-positive-ink)"}}><div style={{fontSize:12}}>{t("Needs Roster days")}</div><strong style={{fontSize:22}}>{pending}</strong><div style={{fontSize:11,color:"inherit"}}>{t("Not confirmed Absent")}</div></div>
    </div>
    {pending>0?<p style={{fontSize:13,color:"#92400e",margin:0}}>
      {pending} past date(s) need roster review. Assign each staff member's real weekly-off day and effective date below to resolve them.
    </p>:null}
    <div className="hrm-weekly-off-mobile" style={{display:"none"}}>
-    {(data?.rows||[]).map(r=><article key={r.staff_id} style={{...stat,background:"#fff",display:"grid",gap:11}}>
+    {(data?.rows||[]).map(r=><article key={r.staff_id} style={{...stat,background:"var(--bg-surface,var(--jos-paper))",display:"grid",gap:11}}>
      <div style={{display:"flex",justifyContent:"space-between",gap:8,flexWrap:"wrap"}}>
       <strong style={{fontSize:16}}>{r.staff_name}</strong>
       <span style={{fontSize:12,color:r.needs_roster_days?"#92400e":"#087443"}}>{r.needs_roster_days?String(r.needs_roster_days)+" days need roster":"Roster review clear"}</span>
@@ -111,7 +111,7 @@ export default function HrmWeeklyOffs(){
      {data?.canManage?<div style={{display:"grid",gridTemplateColumns:"minmax(0,1fr) auto",gap:8,alignItems:"center"}}>
       {daySelect(r)}<button type="button" disabled={busy||!selected(r)} onClick={()=>saveRoster(r)} style={button}>{t("Save Roster")}</button>
      </div>:<p>{r.weekday===null?"Not configured":weekdays[r.weekday]}</p>}
-     <div style={{fontSize:12,color:"#64748b"}}>
+     <div style={{fontSize:12,color:"var(--jos-muted)"}}>
       Effective: {r.effective_from||"Not set"} · Scheduled off: {r.off_dates.join(", ")||"—"}
      </div>
      <div style={{fontSize:12,color:r.can_self_punch?"#087443":"#a32626"}}>
@@ -126,13 +126,13 @@ export default function HrmWeeklyOffs(){
    </div>
    <div className="hrm-weekly-off-desktop" style={{overflowX:"auto"}}>
     <StudioTable tableId="t1" style={{width:"100%",minWidth:980,borderCollapse:"collapse",fontSize:12}}>
-     <thead><tr style={{textAlign:"left",background:"#eff4f8"}}>
+     <thead><tr style={{textAlign:"left",background:"var(--workspace-soft-surface,color-mix(in srgb,var(--bg-surface,var(--jos-paper)) 94%,var(--color-text-main,var(--jos-ink))))"}}>
       {["Staff","Weekly off day","Effective / Scheduled off","Present","Absent","Needs Roster","Dashboard Punch","Off Worked","Comp Off balance","Action"].map(t=><th key={t} style={{padding:10}}>{t}</th>)}
      </tr></thead>
-     <tbody>{(data?.rows||[]).map(r=><tr key={r.staff_id} style={{borderBottom:"1px solid #e6edf4"}}>
+     <tbody>{(data?.rows||[]).map(r=><tr key={r.staff_id} style={{borderBottom:"1px solid var(--workspace-soft-border,var(--surface-border,var(--jos-line)))"}}>
       <td style={{padding:10,fontWeight:700}}>{r.staff_name}</td>
       <td style={{padding:10,minWidth:125}}>{data?.canManage?daySelect(r):(r.weekday===null?"Not configured":weekdays[r.weekday])}</td>
-      <td style={{padding:10}}>{r.effective_from||"Not set"}<div style={{fontSize:11,color:"#64748b"}}>{r.off_dates.join(", ")||"—"}</div></td>
+      <td style={{padding:10}}>{r.effective_from||"Not set"}<div style={{fontSize:11,color:"var(--jos-muted)"}}>{r.off_dates.join(", ")||"—"}</div></td>
       <td style={{padding:10}}>{r.present_dates}</td><td style={{padding:10}}>{r.absent_days}</td>
       <td style={{padding:10,color:r.needs_roster_days?"#92400e":"#087443",fontWeight:800}}>{r.needs_roster_days}</td>
       <td style={{padding:10,color:r.can_self_punch?"#087443":"#a32626",fontWeight:700}}>{r.can_self_punch?"Enabled":<a href="/staff-permissions">{t("Grant access")}</a>}</td>
@@ -144,8 +144,8 @@ export default function HrmWeeklyOffs(){
      </tr>)}</tbody>
     </StudioTable>
    </div>
-   {data&&!data.rows.length?<p style={{fontSize:13,color:"#64748b"}}>{t("No employees in your authorized Branch / POP scope.")}</p>:null}
-   <p style={{fontSize:12,color:"#64748b",margin:0}}>{data?.note}</p>
+   {data&&!data.rows.length?<p style={{fontSize:13,color:"var(--jos-muted)"}}>{t("No employees in your authorized Branch / POP scope.")}</p>:null}
+   <p style={{fontSize:12,color:"var(--jos-muted)",margin:0}}>{data?.note}</p>
   </section>
   <section style={section}>
    <strong>{t("Attendance and compensatory leave")}</strong>

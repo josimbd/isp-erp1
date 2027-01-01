@@ -4,3 +4,103 @@
 .package-admin fieldset {display:flex;gap:.8rem;flex-wrap:wrap;align-items:center;padding:1rem;border:1px solid var(--erp-border,#94a3b8);border-radius:.55rem}
 .package-admin legend {font-weight:700}
 .package-admin select,.package-admin input[type=number] {display:block;max-width:100%;padding:.4rem}
+
+/* Explicit opt-in for full staff workspaces, not dialogs or print sheets. */
+@media screen {
+  .j-shell .j-main>.j-content:has(.erp-fluid-workspace) {
+    max-width:none;
+  }
+  .j-shell .erp-fluid-workspace {
+    box-sizing:border-box;
+    width:100%;
+    min-width:0;
+    max-width:none;
+    margin-inline:0;
+    color:var(--color-text-main,var(--jos-ink));
+  }
+  .j-shell .erp-fluid-workspace > :where(section,article,header,div,form) {
+    min-width:0;
+  }
+}
+@media screen {
+  .j-shell[data-theme=dark] .j-content:has(.erp-fluid-workspace) {
+    background:var(--bg-app)!important;
+  }
+  .j-shell[data-theme=dark] .j-content .erp-fluid-workspace {
+    background:transparent!important;
+  }
+  .erp-fluid-workspace :where(table) {
+    background:var(--bg-surface,var(--jos-paper));
+    color:var(--color-text-main,var(--jos-ink));
+  }
+  .erp-fluid-workspace :where(input:not([type=checkbox],[type=radio],[type=color],[type=submit]),select,textarea) {
+    background:var(--bg-surface,var(--jos-paper));
+    color:var(--color-text-main,var(--jos-ink));
+    border-color:var(--surface-border,var(--jos-line));
+  }
+}
+
+@media screen {
+  .j-shell .erp-fluid-workspace {
+    --workspace-accent:var(--color-primary);
+    --workspace-brand-gradient:var(--brand-gradient);
+    --workspace-action-bg:var(--color-primary);
+    --workspace-action-text:var(--color-on-primary,#fff);
+    --workspace-soft-surface:color-mix(in srgb,var(--bg-surface,var(--jos-paper)) 94%,var(--color-text-main,var(--jos-ink)));
+    --workspace-soft-border:var(--surface-border,var(--jos-line));
+  }
+  .j-shell[data-workspace-surface=default] .erp-fluid-workspace {
+    --workspace-accent:var(--jos-logo-cyan);
+    --workspace-brand-gradient:linear-gradient(115deg,var(--jos-logo-cyan),var(--jos-logo-plum));
+    --workspace-action-bg:linear-gradient(115deg,var(--jos-brand-action),var(--jos-logo-plum));
+    --workspace-action-text:#fff;
+    --workspace-brand-tone:color-mix(in srgb,var(--jos-logo-cyan) 62%,var(--jos-logo-plum));
+    --workspace-soft-surface:color-mix(in srgb,var(--bg-surface,var(--jos-paper)) 93%,var(--workspace-brand-tone));
+    --workspace-soft-border:color-mix(in srgb,var(--surface-border,var(--jos-line)) 85%,var(--workspace-brand-tone));
+    --workspace-card-shadow:0 3px 12px color-mix(in srgb,var(--workspace-brand-tone) 9%,transparent);
+  }
+  .j-shell[data-workspace-surface=default][data-theme=dark] .erp-fluid-workspace {
+    --workspace-soft-surface:color-mix(in srgb,var(--bg-surface,var(--jos-paper)) 88%,var(--workspace-brand-tone));
+    --workspace-soft-border:color-mix(in srgb,var(--surface-border,var(--jos-line)) 82%,var(--workspace-brand-tone));
+    --workspace-card-shadow:0 3px 12px color-mix(in srgb,var(--workspace-brand-tone) 7%,transparent);
+  }
+  .j-shell[data-workspace-surface=default] .erp-fluid-workspace > :where(section,article)[style*="--bg-surface"] {
+    box-shadow:var(--workspace-card-shadow);
+  }
+  .erp-fluid-workspace :where(h1) {
+    position:relative;
+    padding-inline-start:12px;
+  }
+  .erp-fluid-workspace :where(h1)::before {
+    content:"";
+    position:absolute;
+    inset-inline-start:0;
+    inset-block:3px;
+    width:4px;
+    border-radius:3px;
+    background:var(--workspace-brand-gradient);
+  }
+  .erp-fluid-workspace :is(button,a)[style*="--workspace-action-bg"]:not(:disabled) {
+    box-shadow:0 2px 0 color-mix(in srgb,var(--workspace-accent) 46%,var(--color-text-main));
+  }
+  .erp-fluid-workspace button[data-workspace-tab]:not(:disabled):hover {
+    border-color:var(--workspace-accent)!important;
+    box-shadow:0 1px 8px color-mix(in srgb,var(--workspace-accent) 16%,transparent);
+  }
+  .erp-fluid-workspace :is(button,a)[style*="--workspace-action-bg"]:not(:disabled):hover {
+    box-shadow:0 3px 8px color-mix(in srgb,var(--workspace-accent) 25%,transparent);
+  }
+  .erp-fluid-workspace button[data-workspace-tab][aria-pressed=true]:not(:disabled) {
+    position:relative;
+    border-color:var(--workspace-accent)!important;
+  }
+  .erp-fluid-workspace button[data-workspace-tab][aria-pressed=true]:not(:disabled)::before {
+    content:"";
+    position:absolute;
+    inset-inline:4px;
+    inset-block-start:0;
+    height:3px;
+    border-radius:3px;
+    background:var(--workspace-brand-gradient);
+  }
+}
