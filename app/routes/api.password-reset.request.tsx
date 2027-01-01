@@ -1,6 +1,7 @@
 import type { ActionFunctionArgs } from "react-router";
 import { digestHex, isSameOrigin, type AuthEnv } from "../lib/auth.server";
 import { canSendCode, sendRecoveryCode, type RecoveryEnv } from "../lib/recovery-code.server";
+import { telegramChat } from "../lib/telegram-link.server";
 import { requestClientCode } from "../lib/client-recovery.server";
 type Env = RecoveryEnv & AuthEnv & { APP_BASE_URL?:string };
 const generic={success:true,message:"If the account details match, recovery instructions will be sent."};
@@ -41,7 +42,7 @@ export async function action({request,context}:ActionFunctionArgs){
   const otp=String(crypto.getRandomValues(new Uint32Array(1))[0]%1000000).padStart(6,"0");
   const otpHash=await digestHex("mobile-reset|"+staff.id+"|"+otp);
   await env.DB.prepare("UPDATE staff_password_resets SET token_hash=? WHERE token_hash=?").bind(otpHash,tokenHash).run();
-  if(!await sendRecoveryCode(env,{email:staff.email,mobile:staff.phone},otp)){await env.DB.prepare("UPDATE staff_password_resets SET used_at=datetime('now') WHERE token_hash=?").bind(otpHash).run();return Response.json({success:false,error:"The code could not be sent. Please try Email recovery."},{status:503});}
+  if(!await sendRecoveryCode(env,{email:staff.email,mobile:staff.phone,telegram:await telegramChat(env,staff.id)},otp)){await env.DB.prepare("UPDATE staff_password_resets SET used_at=datetime('now') WHERE token_hash=?").bind(otpHash).run();return Response.json({success:false,error:"The code could not be sent. Please try Email recovery."},{status:503});}
  }
  return Response.json(generic,{headers:{"Cache-Control":"no-store"}});
 }

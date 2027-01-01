@@ -11,6 +11,7 @@ import {
 import {readSessionToken,reserveStaffLoginQuota} from "../lib/auth.server";
 import {configuredPasskeyScope,readPasskeyRequirement,passkeyUserHandle,issueNativeChallenge,enrollNativePasskey,type RegistrationWire} from "../lib/staff-webauthn.server";
 import {beginTotp,confirmTotp,removeTotp,totpEnabled,verifyTotp} from "../lib/totp.server";
+import {finishTelegramLink,startTelegramLink,telegramBot,telegramChat,unlinkTelegram} from "../lib/telegram-link.server";
 import { permittedStaffDocumentAction } from "../lib/hrm-staff-document-access.server";
 import { normalizeBangladeshMobile } from "../lib/customer-onboarding-otp.server";
 import { STAFF_DOCUMENT_MAX_BYTES } from "../lib/hrm-staff-document-utils";
@@ -192,13 +193,19 @@ export async function action(args: ActionFunctionArgs) {
   }
   if (intent.startsWith("totp_")) {
     const own=await totpEnabled(env,id);
-    if(intent==="totp_status")return reply({success:true,enabled:own,superAdmin:session.role==="super_admin"});
+    if(intent==="totp_status")return reply({success:true,enabled:own,superAdmin:session.role==="super_admin",telegramReady:!!await telegramBot(env),telegramLinked:!!await telegramChat(env,id)});
+    if(intent==="totp_telegram_confirm")return await finishTelegramLink(env,id).catch(()=>false)?reply({success:true}):fail("Telegram has not seen your Start yet. Press Start in the bot, then try again.",400);
     const password=get("current_password");
     if(!password||password.length>256)return fail("Current password required.",400);
     const ip=request.headers.get("CF-Connecting-IP")||"unknown";
     if(await reserveStaffLoginQuota(env,await digestHex("totp|"+id+"|"+ip),await digestHex(ip))===false)return fail("Too many attempts. Try again in 15 minutes.",429);
     const auth=await db.prepare("SELECT password_hash,password_salt,iterations FROM staff_auth WHERE staff_id=?").bind(id).first<{password_hash:string;password_salt:string;iterations:number}>();
     if(!auth||!await verifyPassword(password,auth.password_hash,auth.password_salt,auth.iterations))return fail("Current password is incorrect.",403);
+    if(intent==="totp_telegram_link"){
+      const link=await startTelegramLink(env,id);
+      return link?reply({success:true,link}):fail("The administrator has not added a Telegram bot yet.",503);
+    }
+    if(intent==="totp_telegram_unlink"){await unlinkTelegram(env,id);return reply({success:true});}
     if(intent==="totp_begin"){
       const setup=await beginTotp(env,id,session.email||String(id));
       return setup?reply({success:true,...setup}):fail(own?"2FA is already on.":"2FA needs the server's encryption key. Ask the administrator.",own?409:503);

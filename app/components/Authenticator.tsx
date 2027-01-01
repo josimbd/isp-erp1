@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import qrcode from "qrcode-generator";
 import { useUiLanguage } from "../lib/use-ui-language";
 
-type Reply={success?:boolean;error?:string;enabled?:boolean;superAdmin?:boolean;secret?:string;uri?:string;backupCodes?:string[]};
+type Reply={success?:boolean;error?:string;enabled?:boolean;superAdmin?:boolean;secret?:string;uri?:string;backupCodes?:string[];telegramReady?:boolean;telegramLinked?:boolean;link?:string};
 async function send(fields:Record<string,string>){
   const body=new FormData();
   for(const [key,value] of Object.entries(fields))body.set(key,value);
@@ -21,6 +21,7 @@ function Qr({text}:{text:string}){
 export function Authenticator(){
   const {language,t}=useUiLanguage(),bn=language==="bn";
   const [state,setState]=useState<Reply|null>(null),[setup,setSetup]=useState<Reply|null>(null),[codes,setCodes]=useState<string[]>([]);
+  const [link,setLink]=useState("");
   const [busy,setBusy]=useState(false),[error,setError]=useState(""),[done,setDone]=useState("");
   const load=()=>send({intent:"totp_status"}).then(setState).catch(e=>setError(e.message));
   useEffect(()=>{load();},[]);
@@ -31,6 +32,8 @@ export function Authenticator(){
     try{
       const result=await send(fields);
       if(fields.intent==="totp_begin")setSetup(result);
+      else if(fields.intent==="totp_telegram_link")setLink(result.link!);
+      else if(fields.intent.startsWith("totp_telegram_")){setLink("");setDone(bn?"সংরক্ষণ হয়েছে।":"Saved.");await load();}
       else if(result.backupCodes){setCodes(result.backupCodes);setSetup(null);await load();}
       else{setDone(bn?"2FA বন্ধ করা হয়েছে।":"2FA is now off.");await load();}
       form.reset();
@@ -63,6 +66,18 @@ export function Authenticator(){
       {password}{code}
       <button type="submit" disabled={busy}>{bn?"2FA বন্ধ করুন":"Turn off 2FA"}</button>
     </form>}
+    {state?.telegramReady&&<div className="telegram-link">
+      <h3>{bn?"Telegram-এ পাসওয়ার্ড রিসেট কোড":"Reset codes on Telegram"} <span>{state.telegramLinked?(bn?"যুক্ত আছে":"Linked"):(bn?"যুক্ত নেই":"Not linked")}</span></h3>
+      {link?<form className="profile-form" onSubmit={submit}>
+        <p><a href={link} target="_blank" rel="noreferrer">{bn?"১. Telegram খুলে Start চাপুন":"1. Open Telegram and press Start"}</a></p>
+        <input type="hidden" name="intent" value="totp_telegram_confirm"/>
+        <button type="submit" disabled={busy}>{bn?"২. Start চেপেছি":"2. I pressed Start"}</button>
+      </form>:<form className="profile-form" onSubmit={submit}>
+        <input type="hidden" name="intent" value={state.telegramLinked?"totp_telegram_unlink":"totp_telegram_link"}/>
+        {password}
+        <button type="submit" disabled={busy}>{state.telegramLinked?(bn?"Telegram বাদ দিন":"Remove Telegram"):(bn?"Telegram যুক্ত করুন":"Link Telegram")}</button>
+      </form>}
+    </div>}
     {state?.superAdmin&&<details>
       <summary>{bn?"কোনো স্টাফ ফোন হারালে তার 2FA বন্ধ করুন":"Turn off 2FA for a colleague who lost the phone"}</summary>
       <form className="profile-form" onSubmit={submit}>

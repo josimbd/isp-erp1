@@ -7,7 +7,8 @@ export type OtpEnv={DB:D1Database;SMS_VAULT_ROOT_KEY?:string};
 export const otpKinds={
  email:{RESEND_API_KEY:"apiKey",EMAIL_FROM:"from"},
  whatsapp:{OTP_WHATSAPP_TOKEN:"token",OTP_WHATSAPP_PHONE_ID:"phoneId",OTP_WHATSAPP_TEMPLATE:"template"},
- sms:{SMS_GATEWAY_URL:"url",SMS_GATEWAY_TOKEN:"token"}
+ sms:{SMS_GATEWAY_URL:"url",SMS_GATEWAY_TOKEN:"token"},
+ telegram:{TELEGRAM_BOT_TOKEN:"botToken",TELEGRAM_BOT_NAME:"botName"}
 } as const;
 export type OtpKind=keyof typeof otpKinds;
 type Saved=Partial<Record<OtpKind,Record<string,string>>>;
@@ -15,6 +16,7 @@ const row="otp_channels_v1";
 const valid:Record<string,(value:string)=>boolean>={
  apiKey:v=>/^[\x21-\x7e]{8,200}$/.test(v),token:v=>/^[\x21-\x7e]{8,600}$/.test(v),
  from:v=>v.length<=200&&/^[^\r\n]*[^\s@<>]+@[^\s@<>]+\.[a-z]{2,}>?$/i.test(v),
+ botToken:v=>/^\d{5,20}:[A-Za-z0-9_-]{30,100}$/.test(v),botName:v=>/^[A-Za-z0-9_]{5,32}$/.test(v),
  phoneId:v=>/^\d{5,20}$/.test(v),template:v=>/^[a-z0-9_]{1,128}$/.test(v),
  url:v=>{try{const u=new URL(v);return u.protocol==="https:"&&!u.username&&!u.password&&v.length<=500;}catch{return false;}}
 };
@@ -47,7 +49,7 @@ export async function savedChannels(env:OtpEnv):Promise<CodeEnv>{
 /** Which channels are saved. Values never leave the server. */
 export async function channelStatus(env:OtpEnv){
  const saved=await read(env);
- return {email:!!saved.email,whatsapp:!!saved.whatsapp,sms:!!saved.sms};
+ return {email:!!saved.email,whatsapp:!!saved.whatsapp,sms:!!saved.sms,telegram:!!saved.telegram};
 }
 /** Saves or, with null, removes one channel. Returns an HTTP status. */
 export async function saveChannel(env:OtpEnv,actor:number,kind:unknown,values:unknown):Promise<number>{

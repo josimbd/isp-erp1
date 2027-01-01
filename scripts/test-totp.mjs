@@ -39,4 +39,18 @@ assert.equal(await totp.verifyTotp(env,2,codes[1]),false);
 await totp.removeTotp(env,9,1);
 assert.equal(await totp.totpEnabled(env,1),false);
 assert.deepEqual(db.prepare("SELECT action FROM erp_audit_logs ORDER BY id").all().map(row=>row.action),["totp.enabled","totp.removed"]);
+// Telegram: only the private chat that sent this person's one-time word is saved.
+const link=(()=>{const load=(file,imports)=>{const m={exports:{}};new Function("exports","module","require",ts.transpileModule(readFileSync(file,"utf8"),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText)(m.exports,m,name=>imports[name]);return m.exports;};
+ return load("app/lib/telegram-link.server.ts",{"./otp-settings.server":{savedChannels:async()=>({})}});})();
+const bot={...env,TELEGRAM_BOT_TOKEN:["1234567","x".repeat(35)].join(":"),TELEGRAM_BOT_NAME:"example_bot"};
+assert.equal(await link.startTelegramLink(env,3),null);
+const word=new URL(await link.startTelegramLink(bot,3)).searchParams.get("start");
+const updates=list=>async()=>Response.json({result:list});
+const say=(text,type="private")=>({message:{text,chat:{id:777,type}}});
+assert.equal(await link.finishTelegramLink(bot,3,updates([say("/start other"),say("/start "+word,"group")])),false);
+assert.equal(await link.finishTelegramLink(bot,3,updates([say("/start "+word)])),true);
+assert.equal(await link.telegramChat(bot,3),"777");
+assert.equal(await link.finishTelegramLink(bot,3,updates([say("/start "+word)])),false,"the word works once");
+await link.unlinkTelegram(bot,3);
+assert.equal(await link.telegramChat(bot,3),null);
 console.log("PASS authenticator codes match RFC 6238, work once, and stay encrypted");

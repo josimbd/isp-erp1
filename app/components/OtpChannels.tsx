@@ -3,7 +3,8 @@ import {useEffect,useState} from "react";
 const kinds=[
  {kind:"email",title:["Email (Resend)","ইমেইল (Resend)"],fields:[["apiKey","API key","password"],["from","Sender address","text"]]},
  {kind:"whatsapp",title:["WhatsApp (Cloud API)","WhatsApp (Cloud API)"],fields:[["token","Access token","password"],["phoneId","Phone number ID","text"],["template","Code template name","text"]]},
- {kind:"sms",title:["SMS gateway","SMS gateway"],fields:[["url","HTTPS address","url"],["token","Token","password"]]}
+ {kind:"sms",title:["SMS gateway","SMS gateway"],fields:[["url","HTTPS address","url"],["token","Token","password"]]},
+ {kind:"telegram",title:["Telegram bot (free)","Telegram bot (ফ্রি)"],fields:[["botToken","Bot token","password"],["botName","Bot username","text"]]}
 ] as const;
 type Saved=Record<string,boolean>;
 
