@@ -37,7 +37,7 @@ export async function action({context,request}:ActionFunctionArgs) {
   const input=body as Record<string,unknown>;
   const operation=String(input.operation||"assign");
   const roleKey=typeof input.role_key==="string"?input.role_key.trim():"";
-  if(operation==="create_role"||operation==="update_role"||operation==="set_role_status"){
+  if(operation==="create_role"||operation==="update_role"||operation==="set_role_status"||operation==="delete_role"){
     const roleName=typeof input.role_name==="string"?input.role_name.trim():"";
     const description=typeof input.description==="string"?input.description.trim().slice(0,500):"";
     const id=Number(input.id);
@@ -52,6 +52,16 @@ export async function action({context,request}:ActionFunctionArgs) {
     if(!Number.isSafeInteger(id)||id<=0)return Response.json({success:false,error:"Valid role ID required"},{status:400});
     const target=await env.DB.prepare("SELECT id,role_key,is_system FROM roles WHERE id=?").bind(id).first<{id:number;role_key:string;is_system:number}>();
     if(!target||target.is_system===1||["admin","super_admin"].includes(target.role_key))return Response.json({success:false,error:"Built-in role is protected"},{status:403});
+    if(operation==="delete_role"){
+      // The assignment check runs again inside the batch, so a role given to someone meanwhile survives.
+      const unused="is_system=0 AND NOT EXISTS(SELECT 1 FROM staff_role_assignments a WHERE a.role_id=roles.id)";
+      const done=await env.DB.batch([
+        env.DB.prepare("INSERT INTO erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,before_json) SELECT ?,'role.delete','security','role',role_key,json_object('role_name',role_name) FROM roles WHERE id=? AND "+unused).bind(session.staffId,id),
+        env.DB.prepare("DELETE FROM role_permissions WHERE role_id IN (SELECT id FROM roles WHERE id=? AND "+unused+")").bind(id),
+        env.DB.prepare("DELETE FROM roles WHERE id=? AND "+unused).bind(id)
+      ]);
+      return done[2].meta.changes?Response.json({success:true,message:"Role deleted"}):Response.json({success:false,error:"Staff still use this role. Give them another role first."},{status:409});
+    }
     if(operation==="update_role"){
       if(!roleName||roleName.length>80)return Response.json({success:false,error:"Role name is required"},{status:400});
       await env.DB.batch([

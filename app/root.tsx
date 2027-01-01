@@ -76,14 +76,15 @@ import {defaultTopMenu,topMenuItems} from "./lib/dashboard-layout";
 import { SupportLauncher } from "./components/SupportLauncher";
 import { GlobalAutoSync } from "./components/GlobalAutoSync";
 
-export const meta: MetaFunction = () => [
-  { title: "JupiterBD | ISP Management" },
-  { name: "description", content: "JupiterBD ISP Management System" },
-];
+// Each installation shows its own ISP name, including before scripts run.
+export const meta: MetaFunction = ({data}) => {
+  const name=(data as {brand?:{companyName?:string}|null}|undefined)?.brand?.companyName?.trim()||"ISP ERP";
+  return [{ title: name+" | ISP Management" },{ name: "description", content: name+" ISP Management System" }];
+};
 
 import {isInventoryVerifyPath} from "./lib/inventory-public-path";
 const dashboardRootPath = (path:string) => path === "/" || path === "/_root.data";
-const publicShellPath = (path: string) => ["/login", "/forgot-password", "/internet-expired", "/pay/expired", "/billing/lookup", "/attendance/kiosk", "/install", "/signup"].includes(path) || path === "/client" || path.startsWith("/client/") || (path.replace(/\.data$/, "").startsWith("/verify/") || path.replace(/\.data$/, "").startsWith("/inventory/verify/"));
+const publicShellPath = (path: string) => ["/login", "/new-connection", "/forgot-password", "/internet-expired", "/pay/expired", "/billing/lookup", "/attendance/kiosk", "/install", "/signup"].includes(path) || path === "/client" || path.startsWith("/client/") || (path.replace(/\.data$/, "").startsWith("/verify/") || path.replace(/\.data$/, "").startsWith("/inventory/verify/"));
 
 // React Router can reuse parent loaders on sibling navigation. Never reuse a
 // previous editor's location-specific tool payload on an ordinary page (or

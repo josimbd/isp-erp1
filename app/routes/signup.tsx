@@ -65,7 +65,7 @@ export default function Signup(){
   <header><h1>{t("Run your ISP the easy way","আপনার ISP চালান সহজে")}</h1><button type="button" onClick={toggle}>{bn?"EN":"বাংলা"}</button></header>
   {done?<section className="signup-card" role="status"><h2>{t("Thank you","ধন্যবাদ")}{owner&&", "+owner}!</h2>
     <p>{done.active?t("Your ISP is switched on and the free period has started. Your software address is","আপনার ISP চালু হয়ে গেছে, ফ্রি মেয়াদ শুরু হয়েছে। আপনার সফটওয়্যারের ঠিকানা"):t("We have your registration. Your software address will be","আপনার রেজিস্ট্রেশন পেয়ে গেছি। আপনার সফটওয়্যারের ঠিকানা হবে")} <strong>{done.domain}</strong></p>
-    {done.active&&<p><a href={"https://"+done.domain+"/forgot-password"}>{t("Set your password","আপনার পাসওয়ার্ড দিন")}</a>. {t("Choose Mobile OTP and enter your mobile number. The code comes to your email or phone.","মোবাইল ওটিপি বেছে মোবাইল নম্বর দিন। কোড আপনার ইমেইল বা ফোনে যাবে।")}</p>}</section>:null}
+    {done.active&&<p><a href={"https://"+done.domain+"/forgot-password"}>{t("Set your password","আপনার পাসওয়ার্ড দিন")}</a>. {t("Enter your mobile number. The code comes to your email or phone.","আপনার মোবাইল নম্বর দিন। কোড আপনার ইমেইল বা ফোনে যাবে।")}</p>}</section>:null}
   {!done&&waiting&&<section className="signup-form">
    <fetcher.Form method="post" className="signup-code"><input type="hidden" name="step" value="code"/><input type="hidden" name="id" value={waiting.id}/>
     <label>{t("We sent a 6-digit code","৬ সংখ্যার একটা কোড পাঠিয়েছি")} {t(...sentBy[waiting.channel])}<input name="code" inputMode="numeric" autoComplete="one-time-code" maxLength={6} required autoFocus/></label>
