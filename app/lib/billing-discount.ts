@@ -74,6 +74,14 @@ export function vatMode(value:unknown):VatMode{
  if(value!=="included"&&value!=="excluded")throw Error("Invalid VAT mode.");
  return value;
 }
+/** Package VAT "none" stores a 0% exempt rate. An explicit client rate override is still honored. */
+export type PackageVatMode=VatMode|"none";
+export function packageVatMode(value:unknown):PackageVatMode{
+ return value==="none"?"none":vatMode(value);
+}
+export async function packageVatExemptReady(db:D1Database){
+ return Boolean(await db.prepare("SELECT 1 FROM pragma_table_info('package_configuration_details') WHERE name='vat_exempt'").first());
+}
 export function resolveVat(override:VatOverride,packagePolicy:VatPolicy|null,preset:VatPolicy|null):VatPolicy|null{
  const rate=override.rate??packagePolicy?.rate??preset?.rate;
  return rate===undefined?null:{rate,mode:override.mode??packagePolicy?.mode??preset?.mode??"excluded"};
