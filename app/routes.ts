@@ -202,6 +202,8 @@ export default [
   route("security-geofence", "routes/security-geofence.tsx"),
   route("api/reports", "routes/api.reports.tsx"),
   route("modules/reports", "routes/reports.tsx"),
+  route("modules/reports/monthly-audit", "routes/monthly-compliance-audit.tsx"),
+  route("modules/reports/monthly-audit/export", "routes/monthly-compliance-audit-export.ts"),
   route("reports/btrc-dis", "routes/btrc-dis-report.tsx"),
   route("reports/btrc-export", "routes/btrc-export.ts"),
   route("reports/btrc-ip-log", "routes/cloud-ip-log-report.tsx"),
