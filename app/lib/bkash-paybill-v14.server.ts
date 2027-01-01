@@ -27,9 +27,13 @@ const provider="BKASH_PAYBILL";
 const credentialPattern=/^[^\u0000-\u001f\u007f]+$/u;
 const routes:ReadonlyMap<string,Op>=new Map([["/api/queryBill","queryBill"],["/api/payBill","payBill"],["/api/searchTransaction","searchTransaction"]]);
 const authFields=["UserName","Password","keyValue"];
+// Guide v1.4 §1.1/§1.2: the bill reference may arrive as AccNo, MeterNo,
+// CustomerNo, BillNo or RefID (bKash fixes one name per biller). Exactly one
+// is accepted and it is read as CustomerNo.
+const referenceFields=["CustomerNo","AccNo","MeterNo","BillNo","RefID"];
 const fields:Record<Op,ReadonlySet<string>>={
- queryBill:new Set([...authFields,"CustomerNo","BillMonth","Amount"]),
- payBill:new Set([...authFields,"CustomerNo","BillMonth","Amount","TrxId","PayTime","UserMobileNumber"]),
+ queryBill:new Set([...authFields,...referenceFields,"BillMonth","Amount"]),
+ payBill:new Set([...authFields,...referenceFields,"BillMonth","Amount","TrxId","PayTime","UserMobileNumber"]),
  searchTransaction:new Set([...authFields,"TrxId"]),
 };
 const transactionPattern=/^[A-Za-z0-9_-]{4,100}$/;
@@ -118,6 +122,9 @@ export async function parseV14Body(request:Request,op:Op){
   const form=await new Response(data,{headers:{"content-type":request.headers.get("content-type")!}}).formData();
   for(const [k,v] of form)add(k,v);
  }
+ const refs=referenceFields.filter(k=>Object.hasOwn(out,k));
+ if(refs.length>1)throw Error("More than one bill reference");
+ if(refs.length===1){const v=out[refs[0]].trim();delete out[refs[0]];out.CustomerNo=v;}
  return out;
 }
 async function same(a:string,b:string){

@@ -76,6 +76,17 @@ test('both configured hosts return identical supported response, wrong origin/me
  const denied=await expected(await api.handleBkashPaybillV14(env,request('queryBill',fields)),'404');
  assert.equal(denied.ConsumerName,undefined);
 });
+test('bill reference may be AccNo, MeterNo, CustomerNo, BillNo or RefID; exactly one',async()=>{
+ const {CustomerNo,...rest}=fields;
+ for(const name of ['AccNo','MeterNo','BillNo','RefID']){
+  const f=new FormData();for(const [k,v] of Object.entries({...rest,[name]:' '+CustomerNo}))f.append(k,v);
+  assert.equal((await api.parseV14Body(request('queryBill',f),'queryBill')).CustomerNo,CustomerNo);
+ }
+ await assert.rejects(api.parseV14Body(request('queryBill',{...fields,AccNo:'TEST-42'}),'queryBill'));
+ const env=await setup();
+ const x=await expected(await api.handleBkashPaybillV14(env,request('queryBill',{...rest,AccNo:CustomerNo})),'200');
+ assert.equal(x.BillAmount,'500.00');
+});
 test('already paid bill answers 436; no bill at all stays 404',async()=>{
  const env=await setup();fixture.noneOpen=true;fixture.lastInvoice='paid';
  await expected(await api.handleBkashPaybillV14(env,request('queryBill',fields)),'436');
