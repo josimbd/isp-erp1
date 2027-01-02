@@ -377,7 +377,11 @@ export async function createCustomer(db: D1Database, input: Record<string, unkno
   const extraFields=extensionColumns.length>2?[db.prepare(`INSERT INTO customer_release_fields(${extensionColumns.join(",")}) SELECT ${extensionSlots.join(",")} WHERE changes()=1`).bind(...extensionArgs)]:[];
   const activate=activateAfterExtension?[db.prepare("UPDATE customers SET billing_status='active' WHERE id=last_insert_rowid() AND changes()=1")]:[];
   const extraWrites=[...extraFields,...activate,...(receipt?[receipt]:[]),...metadata,...(banglaEntry?[banglaEntry,...extensions]:extensions),...(lifecycleHistory?[lifecycleHistory]:[])];
-  const result=extraWrites.length?(await db.batch([statement,...extraWrites]))[0]:await statement.run();
+  const result=await (extraWrites.length?db.batch([statement,...extraWrites]).then(r=>r[0]):statement.run()).catch(error=>{
+    if(String(error).includes("wallet credit limit")||String(error).includes("wallet credit expired"))throw new CustomerFieldError("package_id","Wallet balance or available credit is insufficient. Recharge before activation.");
+    if(String(error).includes("wallet service tariff or expiry"))throw new CustomerFieldError("package_id","Review the package buy tariff, service expiry and wallet assignment before saving.");
+    throw error;
+  });
   if (!result.meta.changes) {
     if(await findDuplicate())throw new CustomerFieldError("client_code","Customer Code or PPPoE Username already exists.");
     throw new CustomerFieldError("", "The form settings changed. Review the updated fields and save again.");

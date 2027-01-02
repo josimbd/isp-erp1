@@ -55,7 +55,7 @@
 .collection .entry-review ul {max-height:25vh;overflow:auto;padding-inline-start:20px;font-size:13px;line-height:1.65}
 .collection .entry-review footer {display:flex;justify-content:flex-end;flex-wrap:wrap;gap:8px;margin-top:18px}
 .collection .entry-review [data-decision=reject] {background:#b91c1c}
-.collection .entry-review [data-decision=approve] {background:var(--brand-gradient,linear-gradient(110deg,#006b96,#7a2382));color:#fff}
+.collection .entry-review [data-decision=approve] {background:var(--brand-gradient,linear-gradient(110deg,#006b96,#5b1b6b));color:#fff}
 .collection .entry-review [role=alert] {color:var(--jos-due,#b91c1c)}
 
 .collection .entry-review .modal-head {
