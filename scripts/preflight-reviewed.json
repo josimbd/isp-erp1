@@ -27,7 +27,7 @@
   },
   "sql": {
     "apps/control-plane/migrations/joslink-license/0001_license_control.sql": "9eeb93940a47a7f8e4bc465d28124caa93ef8e279d40fa031ca501387108b120",
-    "schema.sql": "59ec597bcd0349a06c4a570f9c6d543b3e6a21887af1cc3da029201e622b512a",
+    "schema.sql": "150b02026728325e5dc865237b51a8ac208aef7bc4600a32478a2581e75b627d",
     "apps/control-plane/migrations/2026-12-27-ai-global-noc.sql": "02e56c014dad8decbae2fd581bc63659f0812c0c6eacb4d9e63926dec4a23193",
     "apps/control-plane/migrations/joslink-packages/0001_packages.sql": "39d91933be4f2f90d8a0aaae787e55c32725f894ec4e7562bf8227bd80293371",
     "apps/control-plane/migrations/joslink-packages/0002_signup.sql": "890f3ef363587af23e74845252d2bd4973057cd621ce553cf962def97c178c07",
@@ -318,7 +318,8 @@
     "migrations/2027-01-01-system-hub-ai-training.sql": "52ba201593005a828b6c7ed06c2550b1083be17c36f2ceb75ef99f478b71a5bd",
     "migrations/2026-12-31-search-log-indexes.sql": "a3a4769e5f3b0f6af23d658ea58b0badb1ef2f364494af8e4858963a9fa4e6ab",
     "migrations/2027-01-01-pppoe-secret-reveal-permission.sql": "8dc7667ac0914a4cc186340a0258830f2db81894dd7b0559aa2e759d4e2595ee",
-    "migrations/2027-01-01-joslink-sms-wallet.sql": "65cff6f4e309b3536c59d4652e9a0d50f985a126912eeaba209b3f324e3bfc5a"
+    "migrations/2027-01-01-joslink-sms-wallet.sql": "65cff6f4e309b3536c59d4652e9a0d50f985a126912eeaba209b3f324e3bfc5a",
+    "migrations/2026-12-29-wallet-service-debits-review.sql": "5642a285c7421bd25321f0669b5f1793dd210f43f3cd603323cf896cdd261140"
   },
   "edges": [
     "app/lib/auto-suspend.ts -> app/lib/sms.ts",

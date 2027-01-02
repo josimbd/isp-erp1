@@ -38,8 +38,11 @@ sql.exec(fs.readFileSync("schema.sql","utf8"));
 // Columns that older installations added outside the migration files.
 for(const column of ["expire_date TEXT","client_code TEXT","username TEXT","billing_status TEXT","mikrotik_router_id INTEGER","client_type TEXT","billing_start_month TEXT","protocol_type TEXT"])try{sql.exec("ALTER TABLE customers ADD COLUMN "+column);}catch{/* already in schema */}
 const files=fs.readdirSync("migrations").filter(f=>f.endsWith(".sql")).sort();
-for(const file of files)try{sql.exec(fs.readFileSync("migrations/"+file,"utf8"));}catch(error){if(/branch-pop-suite|reseller-wallets|package-network-tariffs/.test(file))throw error;}
+// Live installations have pops.archived_at, added outside the migration files.
+const addPopArchive=()=>{try{sql.exec("ALTER TABLE pops ADD COLUMN archived_at TEXT");}catch{/* already there */}};
+for(const file of files)try{addPopArchive();sql.exec(fs.readFileSync("migrations/"+file,"utf8"));}catch(error){if(/branch-pop-suite|reseller-wallets|package-network-tariffs/.test(file))throw error;}
 sql.exec(fs.readFileSync("migrations/2026-12-31-branch-pop-suite.sql","utf8")); // safe to run again
+assert.ok(sql.prepare("SELECT 1 FROM sqlite_master WHERE name='wallet_service_debit_targets'").get(),"Wallet service view installed");
 const count=table=>sql.prepare("SELECT COUNT(*) AS n FROM "+table).get().n;
 for(const table of ["pops","pop_parents","customer_pop_transfers","pop_day_renewals","pop_sms_entries"])assert.equal(count(table),0,"No demo rows: "+table);
 
