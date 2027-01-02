@@ -71,6 +71,7 @@ export default [
   route("api/joslink-sms/:op", "routes/api.joslink-sms.ts"),
   route("api/system-hub/joslink-shared", "routes/api.system-hub.joslink-shared.ts"),
   route("api/joslink-shared/:op", "routes/api.joslink-shared.ts"),
+  route("api/joslink-paybill/:biller/:op", "routes/api.joslink-paybill.ts"),
   route("api/system-hub/isp-packages", "routes/api.system-hub.isp-packages.ts"),
   route("api/otp-channels", "routes/api.otp-channels.ts"),
   route("settings/security-audit-monitor", "routes/settings.security-audit-monitor.tsx"),

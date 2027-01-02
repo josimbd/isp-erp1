@@ -7,8 +7,9 @@ import {merchantWithinValidity, permitsFeature, permitsGateway, permitsMerchantP
 import {getPaymentSettlementScope, resolvePaybillCustomerCode, resolvePaybillOutstandingInvoices} from "./payment-settlement.server";
 import {settleMatchedProviderPayment,settleMatchedProviderPaymentParts} from "./payment-unmatched-provider.server";
 import {verifyProviderPayment,type InquiryResult} from "./payment-provider-verification.server";
+import {verifiedForward,type ForwardVerifyEnv} from "./joslink-paybill-forward.server";
 
-export type V14Env = PaymentPolicyEnv & {
+export type V14Env = PaymentPolicyEnv & ForwardVerifyEnv & {
  BKASH_V14_VAULT_KEY?:string;
  BKASH_V14_INGRESS?:string;
  BKASH_V14_ORIGINS?:string;
@@ -288,7 +289,10 @@ export async function handleBkashPaybillV14(env:V14Env,request:Request){
   const tenant=await installationTenant(env),policy=await readPaymentPolicy(env);
   if(!permitsGateway(policy,provider)||(live&&!permitsFeature(policy,"live_mode")))return error("403","Authentication failed",403);
   // When the owner has listed bKash's source addresses, nothing else may call.
-  const sources=await paybillSources(env,tenant),fromBkash=sources.length>0&&paybillSourceAllowed(sources,request.headers.get("CF-Connecting-IP"));
+  // A PayBill that the JOSLink owner received from bKash on its own biller,
+  // checked and passed on with its signature counts as coming from bKash.
+  const fromOwner=request.headers.has("X-JOSLink-Forward-Signature")&&await verifiedForward(env,request.headers,url.pathname,new TextDecoder().decode(await boundedPaybillBody(request.clone() as Request))).catch(()=>false);
+  const sources=await paybillSources(env,tenant),fromBkash=fromOwner||sources.length>0&&paybillSourceAllowed(sources,request.headers.get("CF-Connecting-IP"));
   if(sources.length&&!fromBkash)return error("403","Authentication failed",403);
   // Fixed per-installation cap; unlike a caller-controlled key it cannot grow
   // without bound. Deploy ingress IP/WAF controls before exposing this route.
