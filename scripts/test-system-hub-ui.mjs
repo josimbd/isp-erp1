@@ -38,7 +38,7 @@ const {SystemHubWorkspace}=load("app/components/SystemHubWorkspace.tsx",{
 const unlocked={ready:true,pinConfigured:true,unlocked:true,passkeyReady:true,expiresAt:Date.now()+600_000};
 const locked={...unlocked,unlocked:false,expiresAt:null};
 const poison={section:"vault",metrics:[{label:"SECRET_FIXTURE",value:"DO_NOT_RENDER"}],rows:[{secret:"FORBIDDEN_FIXTURE"}],links:[{to:"/storage-governance",label:"FORBIDDEN_LINK"}]};
-const render=(status,section="overview",projection=null,moduleHealthAvailable=false)=>renderToStaticMarkup(React.createElement(router.MemoryRouter,null,React.createElement(SystemHubWorkspace,{data:{status,section,projection,moduleHealthAvailable}})));
+const render=(status,section="overview",projection=null,moduleHealthAvailable=false,releaseTracker=null)=>renderToStaticMarkup(React.createElement(router.MemoryRouter,null,React.createElement(SystemHubWorkspace,{data:{status,section,projection,moduleHealthAvailable,releaseTracker}})));
 const lockHTML=render(locked,"vault",poison);
 assert.match(lockHTML,/Unlock required/);
 assert.match(lockHTML,/type="password"/);
@@ -70,6 +70,15 @@ assert.doesNotMatch(render(locked,"backup",safetyBackup),/Mandatory same-account
 root={...root,platformOwner:false};assert.doesNotMatch(render(unlocked,"backup",safetyBackup),/Mandatory same-account|Preview isolated restore/);root={...root,platformOwner:true};
 assert.doesNotMatch(render(unlocked,"backup",{...safetyBackup,safetyBackup:{...safetyBackup.safetyBackup,status:"HOLD",reason:"stale_or_incomplete"}}),/Preview isolated restore/);
 language="bn";assert.match(render(unlocked,"backup",safetyBackup),/বাধ্যতামূলক একই অ্যাকাউন্টের D1 নিরাপত্তা ব্যাকআপ/);language="en";
+const nativeRelease={section:"release-tracker",metrics:[],releaseReview:{releaseSha:"c".repeat(40),workerVersion:{id:"12345678-1234-1234-1234-123456789abc",createdAt:null},checkedAt:"2027-01-01T00:00:00Z",repository:"fixture/erp",github:"ok",prs:{state:"ok",rows:[{number:7,title:"Synthetic PR",head:"a".repeat(40),branch:"qa/example",state:"draft"}]},runs:{state:"ok",rows:[]},notes:{state:"ok",rows:[]}}};
+const trackerOn={enabled:true,revision:"fixture"},trackerOff={enabled:false,revision:"fixture"};
+const releaseHtml=render(unlocked,"release-tracker",nativeRelease,false,trackerOn);
+assert.match(releaseHtml,/data-hub-release-tracker/);assert.match(releaseHtml,/12345678-1234-1234-1234-123456789abc/);assert.match(releaseHtml,/Synthetic PR/);
+assert.match(releaseHtml,/href="\/system-hub\?section=release-tracker"/);assert.doesNotMatch(releaseHtml,/api\/system-hub\?open=release-tracker|target="_blank"/);
+assert.doesNotMatch(render(unlocked,"release-tracker",nativeRelease,false,trackerOff),/data-hub-release-tracker|Synthetic PR/);
+assert.doesNotMatch(render(locked,"release-tracker",nativeRelease,false,trackerOn),/data-hub-release-tracker|Synthetic PR/);
+root={...root,platformOwner:false};assert.doesNotMatch(render(unlocked,"release-tracker",nativeRelease,false,trackerOn),/data-hub-release-tracker|Synthetic PR/);root={...root,platformOwner:true};
+language="bn";assert.match(render(unlocked,"release-tracker",nativeRelease,false,trackerOn),/রিলিজ ট্র্যাকার/);language="en";
 const vaultProjection={section:"vault",metrics:[{label:"Encrypted payment profiles",value:2}],links:[{to:"/storage-governance",label:"Open native Storage Governance"},{to:"/settings/payments",label:"Open native Payment Gateways"}]};
 const vault=render(unlocked,"vault",vaultProjection);
 assert.match(vault,/Encrypted payment profiles/);

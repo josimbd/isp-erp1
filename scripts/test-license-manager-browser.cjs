@@ -33,6 +33,7 @@ window.openSubscriptionBookmark=(hash="")=>router.navigate("/settings/software-s
 window.openHub=(section="overview")=>router.navigate("/system-hub?section="+section);
 window.fixtureHealthReads=0;
 window.fixtureTrackerReads=0;
+window.fixtureReleaseReads=0;
 window.openStaff=()=>router.navigate("/staff-permissions?workspace=master");
 window.verifyFixturePin=()=>{window.fixture.unlocked=true;router.revalidate()};
 window.lockFixturePin=()=>{window.fixture.unlocked=false;router.revalidate()};
@@ -55,14 +56,15 @@ async function run(){
         exports.readReleaseTracker=async()=>{
           if(!window.fixture.unlocked)throw new Error("Locked tracker read");
           window.fixtureTrackerReads++;
-          return {enabled:window.fixture.trackerEnabled===true,url:"https://tracker.example.invalid/",revision:"fixture-tracker"};
+          return {enabled:window.fixture.trackerEnabled===true,revision:"fixture-tracker"};
         };`};
       if(args.path.endsWith("module-health-review.server"))return {contents:`
         exports.moduleHealthAllowed=()=>window.fixture.owner&&window.fixture.role==="super_admin"&&window.fixture.healthPermission===true;
       `};
       if(args.path.endsWith("system-hub-projections.server"))return {contents:`
-        exports.hubSection=value=>value==="module-health"?"module-health":"overview";
+        exports.hubSection=value=>["module-health","release-tracker"].includes(value)?value:"overview";
         exports.hubProjection=async(c,section)=>{
+          if(section==="release-tracker"){if(!window.fixture.unlocked||!window.fixture.trackerEnabled)throw Error("Unauthorized release read");window.fixtureReleaseReads++;return {section,metrics:[],releaseReview:{releaseSha:"a".repeat(40),workerVersion:null,checkedAt:new Date().toISOString(),repository:null,github:"not_configured",prs:{state:"not_configured",rows:[]},runs:{state:"not_configured",rows:[]},notes:{state:"not_configured",rows:[]}}};}
           if(section!=="module-health")return {section,metrics:[]};
           if(!window.fixture.unlocked||!window.fixture.owner||window.fixture.role!=="super_admin"||!window.fixture.healthPermission)throw new Error("Unauthorized fixture health read");
           window.fixtureHealthReads++;
@@ -167,8 +169,12 @@ async function run(){
     assert.equal(await trackerSettings.count(),1,"owner can configure tracker");
     await p.evaluate(()=>{window.fixture.trackerEnabled=true;window.verifyFixturePin()});
     await tracker.waitFor();
-    assert.equal(await tracker.getAttribute("href"),"/api/system-hub?open=release-tracker");
-    assert.equal(await tracker.getAttribute("rel"),"noopener noreferrer");
+    assert.equal(await tracker.getAttribute("href"),"/system-hub?section=release-tracker");
+    assert.equal(await tracker.getAttribute("target"),null);
+    assert.equal(await p.evaluate(()=>window.fixtureReleaseReads),0);
+    await tracker.click();await p.locator("[data-hub-release-tracker]").waitFor();
+    assert.equal(await p.evaluate(()=>window.fixtureReleaseReads),1);
+    await p.evaluate(()=>window.openHub());await tracker.waitFor();
     await p.evaluate(()=>{window.fixture.trackerEnabled=false;window.verifyFixturePin()});
     await tracker.waitFor({state:"detached"});
     if(healthPermission){

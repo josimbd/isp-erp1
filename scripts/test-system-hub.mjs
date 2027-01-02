@@ -7,12 +7,12 @@ const load=(file,imports={})=>{const mod={exports:{}};new Function("exports","mo
 const auth=load("app/lib/auth.server.ts"),passkey=load("app/lib/staff-webauthn.server.ts",{"./auth.server":auth});
 const groups=load("app/lib/master-settings-groups.ts"),policy=load("app/lib/payment-tenant-policy.server.ts");
 const owner=load("app/lib/master-settings-access.server.ts",{"./payment-tenant-policy.server":policy,"./enterprise-controls.server":{centralControls:async()=>null},"./master-settings-groups":groups});
-const tracker=load("app/lib/system-hub-tracker.server.ts");
+const tracker=load("app/lib/system-hub-tracker.server.ts",{"./module-health-review.server":{runningModuleBuildSha:()=>"c".repeat(40)}});
 const license=load("app/lib/commercial-license-config.server.ts",{"../config/license-authority.json":{default:JSON.parse(readFileSync("app/config/license-authority.json","utf8"))}});
 const hubOwner=load("app/lib/system-hub-owner.server.ts",{"./commercial-license-config.server":license,"./master-settings-access.server":owner});
 const access=load("app/lib/system-hub-access.server.ts",{"./auth.server":auth,"./system-hub-owner.server":hubOwner,"./payment-tenant-policy.server":policy,"./staff-webauthn.server":passkey,"./system-hub-tracker.server":tracker});
 let projectionReads=0,auditReads=0;
-const projection={hubProjection:async()=>{projectionReads++;return {source:"synthetic-safe"};},hubSection:()=> "overview",hubAuditReview:async()=>{auditReads++;return [{source:"synthetic-safe"}];}};
+const projection={hubProjection:async()=>{projectionReads++;return {source:"synthetic-safe"};},hubSection:value=>value==="release-tracker"?"release-tracker":"overview",hubAuditReview:async()=>{auditReads++;return [{source:"synthetic-safe"}];}};
 const api=load("app/routes/api.system-hub.ts",{"../lib/system-hub-access.server":access,"../lib/system-hub-projections.server":projection,"../lib/system-hub-tracker.server":tracker});
 const db=new DatabaseSync(":memory:");
 db.exec("PRAGMA foreign_keys=ON; CREATE TABLE staff(id INTEGER PRIMARY KEY,name TEXT,email TEXT,role TEXT,is_active INTEGER);CREATE TABLE staff_auth(staff_id INTEGER PRIMARY KEY,password_hash TEXT,password_salt TEXT,iterations INTEGER);CREATE TABLE hrm_staff_account_controls(staff_id INTEGER PRIMARY KEY,login_enabled INTEGER DEFAULT 1,revoked_after_ms INTEGER DEFAULT 0);CREATE TABLE staff_geo_active_sessions(session_digest TEXT PRIMARY KEY,staff_id INTEGER,last_verified_ms INTEGER);CREATE TABLE enterprise_staff_scopes(staff_id INTEGER,branch_id INTEGER,pop_id INTEGER);CREATE TABLE staff_branch_scopes(staff_id INTEGER);CREATE TABLE staff_direct_pop_scopes(staff_id INTEGER);CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT,updated_at TEXT DEFAULT CURRENT_TIMESTAMP);CREATE TABLE erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,after_json);INSERT INTO staff VALUES(1,'Synthetic Owner','fixture@example.invalid','super_admin',1),(2,'Synthetic Admin','fixture2@example.invalid','admin',1),(3,'Synthetic Scoped','fixture3@example.invalid','super_admin',1);INSERT INTO staff_branch_scopes VALUES(3);");
@@ -88,29 +88,58 @@ await assert.rejects(()=>access.verifyHubActionPin(retryContext,retryRequest,"31
 await assert.rejects(()=>access.verifyHubActionPin(retryContext,request({pin},token,grant,"https://other.invalid"),pin),e=>e.status===403);
 await assert.rejects(()=>access.verifyHubActionPin(retryContext,request({pin},token),pin),e=>e.status===403);
 await access.verifyHubActionPin(retryContext,retryRequest,pin);
-// Actual tracker redirect and PIN/CAS authorisation against the same synthetic D1.
+// Native tracker, legacy internal redirect and PIN/CAS authorization.
 const trackerUrl="https://tracker.example.invalid/";
-const trackerBody={op:"release-tracker",url:trackerUrl,enabled:true,revision:null,pin};
+const trackerBody={op:"release-tracker",enabled:true,revision:null,pin};
 const openTracker=(session=token,grantCookie=grant,e=env)=>api.loader({context:{cloudflare:{env:e}},request:new Request(scope.origin+"/api/system-hub?open=release-tracker",{headers:{Cookie:"jupiter_session="+session+(grantCookie?"; "+grantCookie:"")}})});
+const nativeTracker=(session=token,grantCookie=grant)=>api.loader({context:{cloudflare:{env}},request:new Request(scope.origin+"/api/system-hub?section=release-tracker",{headers:{Cookie:"jupiter_session="+session+(grantCookie?"; "+grantCookie:"")}})});
 assert.equal((await openTracker()).status,404);
+assert.equal((await nativeTracker()).status,404);
 assert.equal((await openTracker(token,"")).status,403);
 assert.equal((await openTracker(admin,grant)).status,403);
 assert.equal((await call(trackerBody,token,"")).status,403);
 assert.equal((await call(trackerBody,token,grant,env,"https://other.invalid")).status,403);
-assert.equal((await call({...trackerBody,url:"http://tracker.example.invalid"},token,grant)).status,400);
+assert.equal((await call({...trackerBody,url:trackerUrl},token,grant)).status,400);
 assert.equal((await call(trackerBody,token,grant)).status,200);
 const trackerSetting=await tracker.readReleaseTracker(retryContext);
 assert.equal(trackerSetting.enabled,true);
+const oldKey="system_hub.release_tracker.v1."+retryContext.tenant;
+db.prepare("UPDATE settings SET value=json_set(value,'$.url',?) WHERE key=?").run(trackerUrl,oldKey);
+assert.equal(Object.hasOwn(await tracker.readReleaseTracker(retryContext),"url"),false);
 const redirect=await openTracker();
-assert.equal(redirect.status,302);assert.equal(redirect.headers.get("Location"),trackerUrl);
+assert.equal(redirect.status,302);assert.equal(redirect.headers.get("Location"),"/system-hub?section=release-tracker");
 assert.equal(redirect.headers.get("Referrer-Policy"),"no-referrer");
 assert.equal((await call(trackerBody,token,grant)).status,409);
 assert.equal((await openTracker(token2,grant)).status,403);
+assert.equal((await nativeTracker(admin,grant)).status,403);
+assert.equal((await nativeTracker(token,"")).status,403);
+assert.equal((await nativeTracker()).status,200);
 assert.equal((await call({...trackerBody,enabled:false,revision:trackerSetting.revision},token,grant)).status,200);
 assert.equal((await openTracker()).status,404);
+assert.equal((await nativeTracker()).status,404);
+assert.equal(JSON.parse(db.prepare("SELECT value FROM settings WHERE key=?").get(oldKey).value).url,trackerUrl);
 assert.equal((await tracker.readReleaseTracker({...retryContext,tenant:"other_fixture"})).enabled,false);
 assert.equal(db.prepare("SELECT count(*) n FROM erp_audit_logs WHERE action LIKE 'system_hub.tracker.%'").get().n,2);
 assert.ok(!JSON.stringify(db.prepare("SELECT * FROM erp_audit_logs WHERE action LIKE 'system_hub.tracker.%'").all()).includes(trackerUrl));
+// Serving Worker metadata comes from the platform binding, not a claim of global traffic promotion.
+const noProvider=await tracker.readReleaseReview({...retryContext,env:{...env,SECURITY_AUDIT_ROOT_KEY:undefined,CF_VERSION_METADATA:{id:"12345678-1234-1234-1234-123456789abc",timestamp:"2027-01-01T00:00:00Z"}}});
+assert.equal(noProvider.releaseSha,"c".repeat(40));assert.equal(noProvider.workerVersion.id,"12345678-1234-1234-1234-123456789abc");assert.equal(noProvider.github,"not_configured");
+// Bounded provider metadata; no external transport or credentials in the response.
+const sampleSha="a".repeat(40),otherHead="b".repeat(40),calls=[];
+const fakeGet=async(url,key)=>{
+ assert.equal(url.origin,"https://api.github.com");assert.equal(key,"test-token");calls.push(url.pathname);
+ if(url.pathname==="/repos/fixture/erp")return {state:"ok",data:{id:1,full_name:"fixture/erp"}};
+ if(url.pathname.endsWith("/pulls"))return {state:"ok",data:[{number:7,title:"Synthetic PR",state:"open",draft:true,head:{sha:sampleSha,ref:"qa/test"},secret:"DO_NOT_RETURN"}]};
+ if(url.pathname.endsWith("/actions/runs"))return {state:"ok",next:"ignored-pagination",data:{workflow_runs:[{name:"QA",head_sha:otherHead,status:"completed",conclusion:"success",updated_at:"2027-01-01T00:00:00Z"}]}};
+ if(url.pathname.endsWith("/releases"))return {state:"ok",data:[{name:"Release",tag_name:"v1",draft:false,body:"Test note",published_at:"2027-01-01T00:00:00Z"}]};
+ throw Error("Unexpected request");
+};
+const release=await tracker.collectReleaseReview("fixture/erp","test-token",sampleSha,fakeGet);
+assert.equal(calls.length,4);assert.equal(release.repository,"fixture/erp");assert.equal(release.prs.rows[0].head,sampleSha);assert.equal(release.runs.rows[0].head,otherHead);assert.equal(release.runs.state,"limited");assert.equal(release.notes.rows[0].summary,"Test note");
+assert.doesNotMatch(JSON.stringify(release),/DO_NOT_RETURN|test-token/);
+let mismatchedCalls=0;const mismatched=await tracker.collectReleaseReview("fixture/erp","test-token",sampleSha,async()=>{mismatchedCalls++;return {state:"ok",data:{id:2,full_name:"other/erp"}}});
+assert.equal(mismatchedCalls,1);assert.equal(mismatched.github,"unavailable");assert.deepEqual(mismatched.prs.rows,[]);
+const denied=await tracker.collectReleaseReview("fixture/erp","test-token",sampleSha,async()=>({state:"denied"}));assert.equal(denied.github,"denied");assert.deepEqual(denied.notes.rows,[]);
 // Actual native module-health API and existing feature writer against the same isolated, signed Hub session.
 const controlBundle=async sha=>{
  const source=await build({stdin:{resolveDir:process.cwd(),contents:'export * as route from "./app/routes/api.system.module-health.ts";export * as dashboard from "./app/routes/api.dashboard.tsx";export {readOverviewControl} from "./app/lib/module-health-control.server.ts";export {saveFeature} from "./app/lib/enterprise-controls.server.ts";export {readCentralOverview} from "./app/lib/central-overview.server.ts";export {noteOverviewFailure} from "./app/lib/overview-failures.server.ts";'},bundle:true,write:false,platform:"node",format:"esm",define:{"import.meta.env":JSON.stringify({VITE_JUPITERBD_RELEASE_SHA:sha})}});
@@ -176,7 +205,7 @@ beforeDiagnosticWrite=()=>db.prepare("UPDATE settings SET value='off' WHERE key=
 assert.equal((await readControl()).mode,"on");
 assert.doesNotMatch(JSON.stringify(db.prepare("SELECT after_json FROM erp_audit_logs WHERE action='enterprise.feature.change'").all()),new RegExp(pin));
 console.log("PASS actual optional overview action: primary/PIN/roles, no snapshot, same-build signed config rollback, stale ABA/native writes, failed invalidation rollback, in-transaction scope race, tampered audit/snapshot denial, OFF data/diagnostic gate");
-assert.equal((await read(token2,grant)).status,403);assert.equal(projectionReads,1);
+assert.equal((await read(token2,grant)).status,403);assert.equal(projectionReads,2);
 const nonce=crypto.randomUUID(),review={op:"audit-review",pin,confirm:true,nonce};
 assert.equal((await call({...review,confirm:false},token,grant)).status,403);
 assert.equal((await call(review,token,grant)).status,200);assert.equal(auditReads,1);

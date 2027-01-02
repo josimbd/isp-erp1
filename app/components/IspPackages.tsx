@@ -3,9 +3,13 @@ import {moduleNames} from "../config/module-names";
 import {displayCalendarDate} from "../lib/display-format";
 import {termTotal,type IspStatus} from "../lib/isp-packages/price";
 import type {Catalog,Isp} from "../lib/isp-packages/registry.server";
+import {isCatalog} from "../lib/isp-packages/state-shape";
 
 type Audit={id:number;actor:string;tenantId:string;action:string;at:string;before:string|null;after:string|null};
 type Answer={ok?:boolean;connected?:boolean;publicKey?:string|null;error?:string;data?:unknown};
+type ReadResult<T>={key:string;data:T;error?:never}|{key:string;data?:never;error:string;publicKey?:string|null};
+type IspPage={isps:Isp[];next:string|null};
+type AuditPage={audit:Audit[];next:number|null};
 type Save=(op:string,data:unknown,pin:string)=>Promise<boolean>;
 type T=(en:string,bn:string)=>string;
 const api="/api/system-hub/isp-packages";
@@ -198,39 +202,66 @@ function IspCard({isp,catalog,t,bn,busy,save}:{isp:Isp;catalog:Catalog;t:T;bn:bo
  </details>;
 }
 
-async function read(query:Record<string,string>):Promise<Answer>{
- const response=await fetch(api+"?"+new URLSearchParams(query),{credentials:"same-origin",cache:"no-store"});
- const answer=await response.json().catch(()=>({})) as Answer;
- return response.ok?answer:{...answer,ok:false,error:response.status===403?"locked":answer.error};
+async function read(query:Record<string,string>,controller:AbortController):Promise<Answer>{
+ const timeout=setTimeout(()=>controller.abort(),12_000);
+ try{
+  const response=await fetch(api+"?"+new URLSearchParams(query),{credentials:"same-origin",cache:"no-store",signal:controller.signal});
+  const parsed:unknown=await response.json().catch(()=>null);
+  const answer=parsed&&typeof parsed==="object"&&!Array.isArray(parsed)?parsed as Answer:{};
+  if(!response.ok)return response.status===403?{ok:false,error:"locked"}:{ok:false,error:answer.error??"unreachable",publicKey:answer.publicKey};
+  return answer.ok===true||answer.ok===false?answer:{ok:false,error:"unreachable"};
+ }finally{clearTimeout(timeout);}
+}
+const validPublicKey=(value:unknown)=>typeof value==="string"&&/^[\w-]{43}$/.test(value)?value:null;
+function ReadFailure({error,t,retry,busy,publicKey}:{error:string;t:T;retry:()=>void;busy:boolean;publicKey?:string|null}){
+ const detail=error==="locked"?errors.locked:["Could not load JOSLink data. Retry only reloads data.","JOSLink থেকে তথ্য লোড করা যায়নি। আবার লোড করলে শুধু তথ্য দেখা হবে।"] as [string,string];
+ return <section className="isp-card" role="alert"><p>{t(...detail)}</p>{error!=="locked"&&publicKey&&<p>{t("Public pairing key for JOSLink (check the configured key)","JOSLink-এর জন্য পাবলিক পেয়ারিং কী (কনফিগার করা কী যাচাই করুন)")}<code>{publicKey}</code></p>}{error!=="locked"&&<button type="button" className="isp-button" disabled={busy} onClick={retry}>{t("Retry loading","আবার লোড করুন")}</button>}</section>;
+}
+function isIspPage(data:unknown):data is IspPage{
+ const value=data as IspPage|null;return !!value&&Array.isArray(value.isps)&&(value.next===null||typeof value.next==="string");
+}
+function isAuditPage(data:unknown):data is AuditPage{
+ const value=data as AuditPage|null;return !!value&&Array.isArray(value.audit)&&(value.next===null||typeof value.next==="number");
 }
 export function IspPackages({bn}:{bn:boolean}){
  const t:T=(en,value)=>bn?value:en;
  const [tab,setTab]=useState<"isps"|"packages"|"terms"|"accounts"|"history">("isps"),[shown,setShown]=useState<{nodeId:string;key:string}|null>(null);
- const [catalog,setCatalog]=useState<Catalog|null>(null),[link,setLink]=useState<{connected:boolean;publicKey:string|null}|null>(null);
- const [isps,setIsps]=useState<{isps:Isp[];next:string|null}|null>(null),[log,setLog]=useState<{audit:Audit[];next:number|null}|null>(null);
+ const [state,setState]=useState<ReadResult<{connected:boolean;publicKey:string|null;catalog:Catalog|null}>|null>(null);
+ const [page,setPage]=useState<ReadResult<IspPage|AuditPage>|null>(null);
  const [filter,setFilter]=useState<{search:string;status:string;serviceId:string;after:string}>({search:"",status:"",serviceId:"",after:""});
  const [message,setMessage]=useState<[string,string]|null>(null),[busy,setBusy]=useState(false),[version,setVersion]=useState(0),[before,setBefore]=useState(0);
  const failed=(error?:string)=>setMessage(errors[error??""]??["The request was not completed.","কাজটি সম্পন্ন হয়নি।"]);
- useEffect(()=>{let live=true;
-  void read({view:"state"}).then(answer=>{
+ const stateKey=String(version),current=state?.key===stateKey?state:null;
+ const link=current?.data,catalog=link?.catalog;
+ const pageKey=JSON.stringify([version,tab,filter,before]);
+ const result=page?.key===pageKey?page:null;
+ const isps=isIspPage(result?.data)?result.data:null,log=isAuditPage(result?.data)?result.data:null;
+ const retry=()=>{setShown(null);setVersion(v=>v+1);};
+ useEffect(()=>{let live=true;const controller=new AbortController();
+  void read({view:"state"},controller).then(answer=>{
    if(!live)return;
-   if(!answer.ok){failed(answer.error);return;}
-   setLink({connected:answer.connected===true,publicKey:answer.publicKey??null});
-   if(answer.connected)setCatalog(answer.data as Catalog);
-  }).catch(()=>live&&failed("unreachable"));
-  return()=>{live=false;};
- },[version]);
- useEffect(()=>{let live=true;
+   if(!answer.ok){setState({key:stateKey,error:answer.error??"unreachable",publicKey:answer.error==="locked"?null:validPublicKey(answer.publicKey)});return;}
+   if(answer.connected===false){setState({key:stateKey,data:{connected:false,publicKey:validPublicKey(answer.publicKey),catalog:null}});return;}
+   if(answer.connected!==true||!isCatalog(answer.data)){setState({key:stateKey,error:"unreachable"});return;}
+   setState({key:stateKey,data:{connected:true,publicKey:null,catalog:answer.data}});
+  }).catch(()=>{if(live)setState({key:stateKey,error:"unreachable"});});
+  return()=>{live=false;controller.abort();};
+ },[stateKey]);
+ useEffect(()=>{let live=true;const controller=new AbortController();
   if(!link?.connected||(tab!=="isps"&&tab!=="history"))return;
   const query=tab==="history"?{view:"audit",...before?{before:String(before)}:{}}:{view:"isps",...Object.fromEntries(Object.entries(filter).filter(([,v])=>v))};
-  void read(query as Record<string,string>).then(answer=>{
+  void read(query as Record<string,string>,controller).then(answer=>{
    if(!live)return;
-   if(!answer.ok)failed(answer.error);
-   else if(tab==="history")setLog(answer.data as {audit:Audit[];next:number|null});
-   else setIsps(answer.data as {isps:Isp[];next:string|null});
-  }).catch(()=>live&&failed("unreachable"));
-  return()=>{live=false;};
- },[link?.connected,tab,filter,before,version]);
+   if(!answer.ok){
+    if(answer.error==="locked")setState({key:stateKey,error:"locked"});
+    else setPage({key:pageKey,error:answer.error??"unreachable"});
+    return;
+   }
+   if((tab==="history"&&isAuditPage(answer.data))||(tab==="isps"&&isIspPage(answer.data)))setPage({key:pageKey,data:answer.data as IspPage|AuditPage});
+   else setPage({key:pageKey,error:"unreachable"});
+  }).catch(()=>{if(live)setPage({key:pageKey,error:"unreachable"});});
+  return()=>{live=false;controller.abort();};
+ },[link?.connected,tab,filter,before,pageKey,stateKey]);
  const save=async(op:string,data:unknown,pin:string,made?:(data:unknown)=>void)=>{
   setBusy(true);setMessage(null);
   try{
@@ -244,24 +275,25 @@ export function IspPackages({bn}:{bn:boolean}){
  const tabs=[["isps",t("ISPs","ISP তালিকা")],["packages",t("Packages & prices","প্যাকেজ ও দাম")],["terms",t("Free period & discounts","ফ্রি ও ছাড়")],["accounts",t("Cloudflare accounts","Cloudflare অ্যাকাউন্ট")],["history",t("History","ইতিহাস")]] as const;
  return <div className="isp">
   {message&&<p className="isp-notice" role="status">{t(...message)}</p>}
-  {!link?<p role="status">{t("Loading…","লোড হচ্ছে…")}</p>:!link.connected?<section className="isp-card isp-off">
+  {current?.error?<ReadFailure error={current.error} publicKey={current.publicKey} t={t} busy={busy} retry={retry}/>:!link?<p role="status">{t("Loading…","লোড হচ্ছে…")}</p>:!link.connected?<section className="isp-card isp-off">
     <span className="isp-badge is-suspended">OFF</span>
     <h3>{t("JOSLink is not connected","JOSLink সংযুক্ত নয়")}</h3>
     <p>{t("Nothing here can change anything until the connection is set up with your approval.","আপনার অনুমতি নিয়ে সংযোগ চালু না করা পর্যন্ত এখান থেকে কিছু বদলাবে না।")}</p>
     {link.publicKey&&<p>{t("Public key for JOSLink","JOSLink-এর জন্য পাবলিক কী")}<code>{link.publicKey}</code></p>}
+    <button type="button" className="isp-button" disabled={busy} onClick={retry}>{t("Retry loading","আবার লোড করুন")}</button>
    </section>:!catalog?<p role="status">{t("Loading…","লোড হচ্ছে…")}</p>:<>
-   <nav className="isp-tabs" aria-label={t("ISPs & packages","ISP ও প্যাকেজ")}>{tabs.map(([key,label])=><button type="button" key={key} aria-pressed={tab===key} onClick={()=>{setTab(key);setMessage(null);setShown(null);}}>{label}</button>)}</nav>
+   <nav className="isp-tabs" aria-label={t("ISPs & packages","ISP ও প্যাকেজ")}>{tabs.map(([key,label])=><button type="button" key={key} aria-pressed={tab===key} onClick={()=>{if(tab!==key)setPage(null);setTab(key);setMessage(null);setShown(null);}}>{label}</button>)}</nav>
    {tab==="packages"&&catalog.packages.map(pack=><PackageCard key={pack.serviceId+":"+pack.revision} pack={pack} catalog={catalog} t={t} bn={bn} busy={busy} save={save}/>)}
    {tab==="terms"&&<Terms key={catalog.free.revision} catalog={catalog} t={t} busy={busy} save={save}/>}
    {tab==="accounts"&&<Accounts nodes={catalog.nodes} t={t} busy={busy} save={save} shown={shown} showKey={(nodeId,pin)=>save("node.key",{nodeId},pin,data=>setShown(data as {nodeId:string;key:string}))}/>}
-   {tab==="isps"&&<>
-    <form className="isp-grid isp-filter" onSubmit={e=>{e.preventDefault();const v=new FormData(e.currentTarget);setFilter({search:String(v.get("search")),status:String(v.get("status")),serviceId:String(v.get("serviceId")),after:""});}}>
+   {tab==="isps"&&(result?.error?<ReadFailure error={result.error} t={t} busy={busy} retry={retry}/>:<>
+    <form className="isp-grid isp-filter" onSubmit={e=>{e.preventDefault();const v=new FormData(e.currentTarget);setPage(null);setFilter({search:String(v.get("search")),status:String(v.get("status")),serviceId:String(v.get("serviceId")),after:""});}}>
      <label>{t("Search","খুঁজুন")}<input name="search" maxLength={80} placeholder={t("Name, ID or domain","নাম, আইডি বা ডোমেইন")}/></label>
      <label>{t("Status","অবস্থা")}<select name="status"><option value="">{t("All","সব")}</option>{Object.entries(statuses).map(([key,label])=><option key={key} value={key}>{t(...label)}</option>)}</select></label>
      <label>{t("Package","প্যাকেজ")}<select name="serviceId"><option value="">{t("All","সব")}</option>{catalog.packages.map(p=><option key={p.serviceId} value={p.serviceId}>{bn?p.nameBn:p.nameEn}</option>)}</select></label>
      <button type="submit" className="isp-button">{t("Show","দেখান")}</button>
     </form>
-    <details className="isp-card"><summary><strong>{t("Billing portal wording","বিল পোর্টালের লেখা")}</strong></summary>
+    {isps&&<><details className="isp-card"><summary><strong>{t("Billing portal wording","বিল পোর্টালের লেখা")}</strong></summary>
      {(["login","expired","pay"] as const).map(key=><SaveForm key={key} t={t} busy={busy} label={t("Save","সংরক্ষণ")} onSave={(v,pin)=>save("portal.texts",{key,bn:String(v.get("bn")??""),en:String(v.get("en")??"")},pin)}>
       <h4>{({login:t("Login page","লগইন পেজ"),expired:t("Expired banner","মেয়াদ শেষের বার্তা"),pay:t("Payment section","পেমেন্ট অংশ")})[key]}</h4>
       <label>{t("Bangla","বাংলা")}<textarea name="bn" maxLength={400} defaultValue={catalog.texts?.[key]?.bn??""}/></label>
@@ -286,13 +318,14 @@ export function IspPackages({bn}:{bn:boolean}){
       </div>
      </SaveForm>
     </details>
+    </>}
     {!isps?<p role="status">{t("Loading…","লোড হচ্ছে…")}</p>:isps.isps.length?isps.isps.map(isp=><IspCard key={isp.tenantId+":"+isp.revision} isp={isp} catalog={catalog} t={t} bn={bn} busy={busy} save={save}/>):<p>{t("No ISP found.","কোনো ISP পাওয়া যায়নি।")}</p>}
-    {isps?.next&&<button type="button" className="isp-link" onClick={()=>setFilter(f=>({...f,after:isps.next!}))}>{t("Next page","পরের পাতা")}</button>}
-   </>}
-   {tab==="history"&&(!log?<p role="status">{t("Loading…","লোড হচ্ছে…")}</p>:<>
+    {isps?.next&&<button type="button" className="isp-link" onClick={()=>{setPage(null);setFilter(f=>({...f,after:isps.next!}));}}>{t("Next page","পরের পাতা")}</button>}
+   </>)}
+   {tab==="history"&&(result?.error?<ReadFailure error={result.error} t={t} busy={busy} retry={retry}/>:!log?<p role="status">{t("Loading…","লোড হচ্ছে…")}</p>:<>
     {log.audit.length?log.audit.map(row=><details className="isp-card" key={row.id}><summary><strong>{actions[row.action]?t(...actions[row.action]):row.action}<small>{row.tenantId}</small></strong><span>{row.actor}<small>{row.at} UTC</small></span></summary>
      <p>{t("Before","আগে")}</p><code>{row.before??"—"}</code><p>{t("After","পরে")}</p><code>{row.after??"—"}</code></details>):<p>{t("No history yet.","এখনো কোনো ইতিহাস নেই।")}</p>}
-    {log.next&&<button type="button" className="isp-link" onClick={()=>setBefore(log.next!)}>{t("Older","আরও পুরোনো")}</button>}
+    {log.next&&<button type="button" className="isp-link" onClick={()=>{setPage(null);setBefore(log.next!);}}>{t("Older","আরও পুরোনো")}</button>}
    </>)}
   </>}
  </div>;
