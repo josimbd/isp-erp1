@@ -7,7 +7,7 @@ import type {EgressRow} from "../lib/payment-egress-log.server";
 type Health={reachable:boolean;checkedAt:number;ip?:string;http?:number;latencyMs?:number;error?:string};
 type Approval={origin:string;challenge:string;verified:boolean};
 type Overview={profiles:RelayProfile[];approvals:Approval[];health:(Health|null)[];adapters:RelayAdapter[];proxies:RelayProxy[];deployment:{proxyOrigins:string[];tunnelOrigins:string[]};nagadEgress:string[];audit:RelayAudit[];egress:EgressRow[]};
-type Answer=Partial<Overview>&{ok?:boolean;error?:string;note?:string;health?:Health|(Health|null)[];approval?:Approval};
+type Answer=Omit<Partial<Overview>,"health">&{ok?:boolean;error?:string;note?:string;health?:Health|(Health|null)[];approval?:Approval};
 type Draft=RelayProfile&{label:string};
 type Row={key:string;label:string;environment:RelayProfile["environment"];support:RelaySupport;expectedOrigin:string|null;profile:RelayProfile|null;health:Health|null};
 
@@ -33,7 +33,7 @@ export function SystemHubPaymentProxy({bn}:{bn:boolean}){
  const error=(code:string)=>code==="PERMISSION"?tr("Payment configuration permission is needed for this section.","এই অংশের জন্য পেমেন্ট কনফিগারেশনের অনুমতি লাগবে।"):tr("Could not finish: ","সম্পন্ন করা যায়নি: ")+code;
 
  async function load(){
-  try{const v=await call("overview");setData(v as Overview);setDenied(false);}
+  try{const v=await call("overview");setData(v as unknown as Overview);setDenied(false);}
   catch(e){const code=e instanceof Error?e.message:"RELAY_REQUEST_FAILED";if(code==="PERMISSION")setDenied(true);else setNotice({text:error(code),bad:true});}
  }
  useEffect(()=>{void load();},[]);
