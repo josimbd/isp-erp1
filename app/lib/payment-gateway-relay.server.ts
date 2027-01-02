@@ -6,7 +6,9 @@ import {paymentPortalTenant,permitsFeature,permitsGateway,readPaymentPolicy} fro
 import {access,audit,openSecret,randomToken,jsonHeaders} from "./payments-suite-control.server";
 import {parseNagadPool} from "./nagad-proxy.server";
 
-export type RelayProfile={provider:string;environment:"sandbox"|"live";origin:string;prefix:string;healthPath:string;ips:string[];nodes:string[];enabled:boolean;methods:("GET"|"POST")[]};
+export type RelayProfile={provider:string;environment:"sandbox"|"live";origin:string;prefix:string;healthPath:string;ips:string[];nodes:string[];enabled:boolean;methods:("GET"|"POST")[];verifySeconds?:number};
+// Outbound IPv4 check timeout the proxy agent may use; unset keeps the agent default.
+export const RELAY_VERIFY_SECONDS={min:2,max:15};
 type RelayHealth={reachable:boolean;checkedAt:number;node?:string;ip?:string;bind?:"bound"|"default";http?:number;latencyMs?:number;error?:string};
 type Proxy={node_id:string;origin:string;secret_cipher:string;secret_iv:string;enabled:number;heartbeat_ms:number|null};
 type Approval={origin:string;challenge:string;verified:boolean};
@@ -70,13 +72,20 @@ async function validateProfile(e:SuiteEnv,t:string,data:Record<string,unknown>):
  }
  const methods=data.methods;
  if(!Array.isArray(methods)||!methods.length||methods.length>2||!methods.every(x=>x==="GET"||x==="POST"))return fail("RELAY_INVALID_METHOD");
- return {...id,origin,prefix,healthPath,ips,nodes:nodes as string[],enabled:data.enabled===true,methods:[...new Set(methods)]};
+ const rawVerify=data.verifySeconds;
+ let verifySeconds:number|undefined;
+ if(rawVerify!==undefined&&rawVerify!==null&&rawVerify!==""){
+  const v=typeof rawVerify==="string"?Number(rawVerify):rawVerify;
+  if(typeof v!=="number"||!Number.isInteger(v)||v<RELAY_VERIFY_SECONDS.min||v>RELAY_VERIFY_SECONDS.max)return fail("RELAY_INVALID_VERIFY_TIMEOUT");
+  verifySeconds=v;
+ }
+ return {...id,origin,prefix,healthPath,ips,nodes:nodes as string[],enabled:data.enabled===true,methods:[...new Set(methods)],...(verifySeconds===undefined?{}:{verifySeconds})};
 }
 const sameProfile=(p:RelayProfile,id:{provider:string;environment:string})=>p.provider===id.provider&&p.environment===id.environment;
 async function signedRequest(p:Proxy,token:string,profile:RelayProfile,details:Record<string,unknown>,signal?:AbortSignal){
  if(!/^[a-f0-9]{64}$/.test(token))return fail("RELAY_INVALID_NODE_KEY");
  const key=await crypto.subtle.importKey("raw",Uint8Array.from(token.match(/../g)!,x=>parseInt(x,16)),{name:"HMAC",hash:"SHA-256"},false,["sign"]);
- const message=JSON.stringify({v:1,node:p.node_id,issued:Date.now(),nonce:crypto.randomUUID(),origin:profile.origin,prefix:profile.prefix,ips:profile.ips,...details});
+ const message=JSON.stringify({v:1,node:p.node_id,issued:Date.now(),nonce:crypto.randomUUID(),origin:profile.origin,prefix:profile.prefix,ips:profile.ips,...(profile.verifySeconds===undefined?{}:{verifySeconds:profile.verifySeconds}),...details});
  const signature=Array.from(new Uint8Array(await crypto.subtle.sign("HMAC",key,encoder.encode(message))),x=>x.toString(16).padStart(2,"0")).join("");
  const envelope=JSON.stringify({mode:"relay",message,signature});
  if(encoder.encode(envelope).byteLength>16000)return fail("RELAY_REQUEST_TOO_LARGE");
@@ -85,7 +94,9 @@ async function signedRequest(p:Proxy,token:string,profile:RelayProfile,details:R
  if(response.status===404)return fail("RELAY_AGENT_UPGRADE_REQUIRED");
  const raw=await response.text();
  if(raw.length>100000)return fail("RELAY_RESPONSE_TOO_LARGE");
- let result:Record<string,unknown>;try{result=JSON.parse(raw);}catch{return fail("RELAY_INVALID_RESPONSE");}
+ // A non-JSON answer comes from something in front of the agent (web server
+ // or CDN error page); name its HTTP status so the cause is visible.
+ let result:Record<string,unknown>;try{result=JSON.parse(raw);}catch{return fail(response.ok?"RELAY_INVALID_RESPONSE":"RELAY_PROXY_HTTP_"+response.status);}
  if(!response.ok||result.relay!==1)return fail(typeof result.error==="string"&&/^RELAY_[A-Z0-9_]+$/.test(result.error)?result.error:"RELAY_AGENT_UPGRADE_OR_TRANSPORT_REQUIRED");
  return result;
 }

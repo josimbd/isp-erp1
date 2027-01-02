@@ -36,12 +36,47 @@ class Relay(unittest.TestCase):
     def test_payment_once_and_fail_closed(self):
         kw=dict(action="request",path="/api/payment",method="POST",ip="8.8.8.8",bind="bound",headers={"authorization":"test-token"},body='{"amount":10}')
         with patch.object(m,"relay_resolve",return_value=["1.1.1.1"]),patch.object(m,"relay_verified_egress",return_value=True),patch.object(m,"relay_curl",side_effect=m.TransportError("TIMEOUT")) as upstream:
-            self.assertEqual(self.call(self.request(**kw))[0],502)
+            status,raw=self.call(self.request(**kw))
+            self.assertEqual((status,json.loads(raw)),(200,{"relay":0,"error":"RELAY_TIMEOUT"}))
             self.assertEqual(upstream.call_count,1)
             self.assertEqual(self.call(self.request(**(kw|dict(headers={"host":"bad"}))))[0],400)
             self.assertEqual(upstream.call_count,1)
         with patch.object(m,"relay_resolve",return_value=["1.1.1.1"]),patch.object(m,"relay_verified_egress",return_value=False),patch.object(m,"relay_curl") as upstream:
-            self.assertEqual(self.call(self.request(**kw))[0],502);upstream.assert_not_called()
+            status,raw=self.call(self.request(**kw))
+            self.assertEqual((status,json.loads(raw)),(200,{"relay":0,"error":"RELAY_EGRESS_MISMATCH"}));upstream.assert_not_called()
+    def test_request_falls_back_to_next_verified_route_once(self):
+        pool=["8.8.8.8","9.9.9.9"]
+        kw=dict(action="request",path="/api/payment",method="POST",ip="8.8.8.8",bind="bound",ips=pool,headers={"authorization":"test-token"},body='{"amount":10}',verifySeconds=9)
+        seen=[]
+        def verify(ip,bind,timeout=8,cache=True):
+            seen.append((ip,bind,timeout));return (ip,bind)==("9.9.9.9","bound")
+        with patch.object(m,"relay_resolve",return_value=["1.1.1.1"]),patch.object(m,"relay_verified_egress",side_effect=verify),patch.object(m,"relay_curl",return_value=(200,b"{}")) as upstream:
+            status,raw=self.call(self.request(**kw));result=json.loads(raw)
+            self.assertEqual((status,result["relay"],result["ip"],result["bind"]),(200,1,"9.9.9.9","bound"))
+            self.assertEqual([x[:2] for x in seen],[("8.8.8.8","bound"),("8.8.8.8","default"),("9.9.9.9","bound")])
+            self.assertEqual(seen[0][2],9,"timeout comes from the saved profile")
+            self.assertEqual(upstream.call_count,1);self.assertEqual(upstream.call_args.args[2],"9.9.9.9")
+        for bad in [1,16,"8",8.5,True]:
+            self.assertEqual(self.call(self.request(**(kw|dict(verifySeconds=bad))))[0],400)
+    def test_verified_route_is_cached_briefly(self):
+        m._egress_ok.clear()
+        with patch.object(m,"curl_bound",return_value=(200,b"8.8.8.8")) as curl:
+            self.assertTrue(m.relay_verified_egress("8.8.8.8","bound",5))
+            self.assertTrue(m.relay_verified_egress("8.8.8.8","bound",5))
+            self.assertEqual(curl.call_count,1)
+            self.assertEqual(curl.call_args.kwargs["timeout"],5)
+            self.assertTrue(m.relay_verified_egress("8.8.8.8","bound",5,cache=False))
+            self.assertEqual(curl.call_count,2,"a probe always checks afresh")
+        with patch.object(m,"curl_bound",return_value=(200,b"9.9.9.9")):
+            self.assertFalse(m.relay_verified_egress("8.8.8.8","bound",5,cache=False))
+        with patch.object(m,"curl_bound",return_value=(200,b"8.8.8.8")) as curl:
+            self.assertTrue(m.relay_verified_egress("8.8.8.8","bound",5))
+            self.assertEqual(curl.call_count,1,"a failed check removes the cached route")
+        m._egress_ok.clear()
+    def test_probe_without_route_is_clean_json(self):
+        with patch.object(m,"relay_resolve",return_value=["1.1.1.1"]),patch.object(m,"relay_verified_egress",return_value=False):
+            status,raw=self.call(self.request())
+            self.assertEqual((status,json.loads(raw)),(200,{"relay":0,"error":"RELAY_NO_REACHABLE_APPROVED_EGRESS"}))
     def test_pinned_tls_and_no_redirect(self):
         with patch.object(m.subprocess,"run",return_value=type("P",(),dict(returncode=0,stdout=b"{}\n302"))()) as curl:
             with self.assertRaises(m.TransportError):m.relay_curl("https://gateway.example.com","/api/health","8.8.8.8","1.1.1.1","bound",headers={"authorization":"test-token"})
