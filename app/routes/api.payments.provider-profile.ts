@@ -13,6 +13,7 @@ export async function action(args:ActionFunctionArgs){
  if(name.startsWith("upay-"))return (await import("../lib/upay-sandbox.server")).upayAction(args.context.cloudflare.env as import("../lib/upay-sandbox-model.server").UpayEnv,req,name);
  if(["sandbox-history","sandbox-start","sandbox-verify","sandbox-collection-history"].includes(name))return nagadSandboxAction(args.context.cloudflare.env as GlobalEnv,req,name);
  if(["relay-list","relay-overview","relay-save","relay-toggle","relay-test","relay-node-challenge","relay-node-verify"].includes(name))return (await import("../lib/payment-gateway-relay.server")).relayAction(args.context.cloudflare.env as GlobalEnv,req,name);
+ if(name==="uat-profiles")return (await import("../lib/payment-uat-profiles.server")).uatProfiles(args.context.cloudflare.env as GlobalEnv,req);
  if(name==="nagad-audit")return (await import("../lib/nagad-api-audit.server")).nagadAuditAction(args.context.cloudflare.env as GlobalEnv,req);
  const op=Object.hasOwn(ops,name)?ops[name]:undefined;
  if(!op||req.method!=="POST")return fail("POST required",405);

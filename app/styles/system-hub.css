@@ -65,3 +65,11 @@
 .hub-gw-mode.hub-px-offline{color:var(--erp-danger,#dc2626)}
 .hub-px-form .hub-check{display:flex;flex-direction:row;align-items:center;gap:8px;font-weight:600}.hub-px-form .hub-check input{width:auto;min-height:0}
 @media(max-width:700px){.hub-px-head .hub-gw-actions{width:100%}.hub-px-head .hub-gw-actions button{flex:1 1 auto}}
+.hub-uat-bar{display:flex;flex-wrap:wrap;gap:10px;align-items:end}.hub-uat-bar label,.hub-uat-lookup{display:grid;gap:5px;flex:1 1 180px;min-width:0;font-weight:600}
+.hub-uat-bar :is(input,select),.hub-uat-lookup input{min-height:42px;padding:8px 10px;border:1px solid var(--surface-border);border-radius:8px;background:var(--bg-surface);color:inherit;font:inherit}
+.hub-uat-live{border-color:var(--erp-pending,#c2410c)}
+.hub-uat-link{display:inline-flex;align-items:center;min-height:42px;padding:8px 14px;border:1px solid var(--surface-border);border-radius:10px;color:inherit;text-decoration:none;font-weight:700}
+.hub-uat-run{display:grid;gap:10px;padding:12px;border:1px solid var(--surface-border);border-radius:var(--radius-card,.75rem)}
+.hub-uat-ids{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr));gap:8px;margin:0}.hub-uat-ids div{display:grid;gap:2px}.hub-uat-ids dt{font-size:.8rem;opacity:.8}.hub-uat-ids dd{margin:0;overflow-wrap:anywhere}
+.hub-uat-cover{display:flex;flex-wrap:wrap;gap:8px 14px;list-style:none;margin:0;padding:0;font-weight:700}
+.hub-uat-pre{margin:8px 0 0;max-height:320px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font-size:.8rem}
