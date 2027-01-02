@@ -332,6 +332,8 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
   }
   if(!hasPermission(session,"customers.view")||!hasPermission(session,"customers.create"))hiddenEnterpriseRoutes.add("/customers/new");
   if(!installationAdminAllowed)hiddenEnterpriseRoutes.add("/staff-permissions");
+  if(!installationAdminAllowed||!hasPermission(session,"payments.settlement.settings")||
+    (session.role!=="super_admin"&&!hasPermission(session,"payment.configure")))hiddenEnterpriseRoutes.add("/settings/expired-access");
   const canSeeNagad=paymentTabs.payments&&(permitsGateway(paymentPolicy,"nagad")||permitsGateway(paymentPolicy,"NAGAD_PAYBILL"));
   const systemHub=await systemHubOwner(env,session,platformOwner);
   const restrictedPaths=Object.entries(platformSettingsRoutes).filter(([,area])=>isSystemHubArea(area)?!systemHub:!platformOwner&&!(area==="ui_studio"&&delegatedStudio)).map(([to])=>to);

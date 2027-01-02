@@ -6,6 +6,7 @@ import { mergeTable, tableSettings } from "../lib/ui-table.server";
 import { isSmsGatewayProvider, isCustomSmsProvider, getSmsConfig, isSmsModuleEnabled, SMS_VAULT_LIVE_SETTING, smsManualLiveAllowed, smsVaultLiveAllowed, smsVaultLiveLocked, sendSms, renderSmsTemplate, countSmsMessage, smsCatalogRelay, SMS_GATEWAY_PRESETS, SMS_PENDING_NATIVE_CONTRACT, SMS_SERVICE_LABELS, type SmsService, readSmsTemplateLibrary, smsTemplateKey, type SmsGatewayProvider, type SmsLibraryTemplate } from "../lib/sms";
 import { sealSmsRetry, openSmsRetry, retireCustomSmsGateway, revealSmsGatewayCredentials, sendSmsViaVault, smsGatewayConfigured, smsGatewayEnabled, setSmsGatewayEnabled, updateSmsGatewayCredentials, refreshSmsGatewayBalance, checkKhudebartaDelivery, probeBulk24Gateway, saveSmsGatewayPortal, setSmsGatewayService, smsGatewayServiceEnabled, type SmsVaultContext } from "../lib/sms-vault.server";
 import {projectSmsLog} from "../lib/sms-log.server";
+import type {NoticeGuard} from "../lib/outage-notice.server";
 import {retentionAccess,retentionPreview} from "../lib/customer-retention.server";
 
 async function retryEnvelope(selected:SelectedVault|undefined,outcome:import("../lib/sms").SmsResult,requestId:string,phone:string,message:string){
@@ -60,6 +61,16 @@ async function authorized(input:LoaderFunctionArgs|ActionFunctionArgs,id:number)
 }
 export async function loader(input:LoaderFunctionArgs){
   const params=new URL(input.request.url).searchParams;
+  if(params.get("outage_targets")==="1"||params.get("outage_history")==="1"){
+    try{
+      const env=input.context.cloudflare.env as SmsSuiteEnv,actor=await getStaffSession(env,input.request);
+      if(!actor)return json({success:false,error:"Authentication required."},401);
+      const {noticeOptions,noticeScope,noticeHistory}=await import("../lib/outage-notice.server");
+      const scope=await noticeScope(env,actor);
+      await smsListAccess(env.DB,actor,[]);
+      return params.get("outage_history")==="1"?json(await noticeHistory(scope,params.get("incident"))):json({success:true,targets:await noticeOptions(scope)});
+    }catch(error){if(error instanceof Response)return error;return json({success:false,error:"Notice targets unavailable."},503);}
+  }
   if(params.get("lookup")==="1"){
     const env=input.context.cloudflare.env as SmsSuiteEnv,actor=await getStaffSession(env,input.request);
     if(!actor||!(actor.role==="admin"||actor.role==="super_admin")||!hasPermission(actor,"roles.manage")||!hasPermission(actor,"customers.view")||!hasPermission(actor,"billing.create_invoice")||env.PAYMENT_POLICY_MODE!=="owner_standalone"||env.PAYMENT_POLICY_TENANT_ID||env.PAYMENT_POLICY_DB)return json({success:false,error:"Permission required"},403);
@@ -102,6 +113,9 @@ export async function action(input:ActionFunctionArgs){
   if(!body||typeof body!=="object"||Array.isArray(body))return json({success:false,error:"Invalid request."},400);
 
   const mode=String(body.action??new URL(input.request.url).searchParams.get("action")??"individual");
+  if(mode==="outage-toggle"||mode==="outage-review"||mode==="outage-send"){
+    try{return await outageAction(input,body,mode);}catch(error){if(error instanceof Response)return error;return json({success:false,error:"Notice operation unavailable; check logs before retrying."},503);}
+  }
   if(mode==="review-bulk"){try{return await reviewBulk(input,body);}catch(error){if(error instanceof Response)return error;return json({success:false,error:"Recipient review unavailable."},503);}}
   if(mode==="template-save"||mode==="template-toggle"||(mode==="balance-save"||mode==="balance-refresh")||mode==="delivery-refresh"||mode==="gateway-probe"||mode==="gateway-controls"||mode==="live-toggle"||mode==="custom"||mode==="reveal"||mode==="profile-save"||mode==="profile-toggle"||mode==="profile-delete"||mode==="retry"||mode==="test"||mode==="bulk"||mode==="scheduled"||mode==="individual"&&("provider" in body||"template" in body)){
     try{return await suiteAction(input,body,mode);}
@@ -415,7 +429,42 @@ async function suiteAction(input:ActionFunctionArgs,body:Record<string,unknown>,
   return sendIndividual(input,body,selected);
 }
 
-async function sendIndividual(input:ActionFunctionArgs,body:Record<string,unknown>,selected?:SelectedVault):Promise<Response>{
+async function outageAction(input:ActionFunctionArgs,body:Record<string,unknown>,mode:string){
+  const env=input.context.cloudflare.env as SmsSuiteEnv,actor=await getStaffSession(env,input.request);
+  if(!actor)return json({success:false,error:"Authentication required."},401);
+  const {noticeScope,noticeSpec,noticeReview,noticeGuard,toggleNotice,freshNoticeScope}=await import("../lib/outage-notice.server");
+  const scope=await noticeScope(env,actor,mode!=="outage-toggle");
+  if(mode==="outage-toggle")return json(await toggleNotice(scope,body.enabled));
+  await smsListAccess(env.DB,actor,[]);
+  const spec=noticeSpec(body),review=await noticeReview(env,scope,spec);
+  if(mode==="outage-review"){
+    const {delivery,...safe}=review;
+    return json({...safe,customer_ids:delivery.map(row=>row.id)});
+  }
+  if(body.consent_confirmed!==true||spec.phase==="restored"&&body.restoration_confirmed!==true||!review.token||body.review_token!==review.token)
+    return json({success:false,error:"Confirm consent and refresh the reviewed recipient list."},409);
+  const ids=body.customer_ids;
+  if(!Array.isArray(ids)||ids.length<1||ids.length>5||new Set(ids).size!==ids.length||ids.some(id=>!review.delivery.some(row=>id===row.id)))return json({success:false,error:"Choose at most 5 reviewed eligible customers."},400);
+  const selected=providerSelection(env,spec.provider);
+  if(!await smsVaultLiveAllowed(env.DB,env.SMS_VAULT_LIVE_ENABLED)||!await smsGatewayConfigured(selected.ctx,selected.provider)||!await smsGatewayEnabled(selected.ctx,selected.provider))return json({success:false,error:"Encrypted gateway is not enabled for sending."},503);
+  for(const id of ids){
+    const access=await authorized(input,id);
+    if(!access.canSend||!access.phone)return json({success:false,error:"Recipient unavailable."},409);
+  }
+  const results:Array<{customer_id:number;status:string;success:boolean}>=[];
+  for(const id of ids){
+    const current=await freshNoticeScope(env,input.request,actor.staffId),guard=noticeGuard(current,spec);
+    const row=review.delivery.find(item=>item.id===id)!;
+    const digest=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(JSON.stringify([current.tenant,spec.incident,spec.phase,id])))),v=>v.toString(16).padStart(2,"0")).join("");
+    const requestId=digest.slice(0,8)+"-"+digest.slice(8,12)+"-"+digest.slice(12,16)+"-"+digest.slice(16,20)+"-"+digest.slice(20,32);
+    const result=await sendIndividual(input,{customer_id:id,request_id:requestId,message:row.message},selected,{guard,expectedPhone:row.phone});
+    const summary=await result.json() as {success?:boolean;status?:string};
+    results.push({customer_id:id,status:summary.status??"unconfirmed",success:result.ok&&summary.success===true});
+    if(!result.ok||summary.success!==true)break;
+  }
+  return json({success:results.length===ids.length&&results.every(row=>row.success),results,unattempted:ids.length-results.length});
+}
+async function sendIndividual(input:ActionFunctionArgs,body:Record<string,unknown>,selected?:SelectedVault,outage?:{guard:NoticeGuard;expectedPhone:string}):Promise<Response>{
   const id=Number(body.customer_id),requestId=String(body.request_id||"");
   let message=typeof body.message==="string"?body.message.trim():"";
   if(typeof body.template==="string"){
@@ -433,6 +482,7 @@ async function sendIndividual(input:ActionFunctionArgs,body:Record<string,unknow
       const review=await retentionPreview(input.context.cloudflare.env,retention,id);
       if(!review.smsAllowed||body.retention_snapshot!==review.snapshot)return json({success:false,error:"Retention review changed or customer SMS consent is unavailable."},409);
     }
+    if(outage&&a.phone!==outage.expectedPhone)return json({success:false,error:"Recipient contact changed."},409);
     if(!a.canSend)return json({success:false,error:"Invoice notification permission required."},403);
     if(!a.phone){
       // Log only the authorized validation outcome, never the original number.
@@ -445,30 +495,31 @@ async function sendIndividual(input:ActionFunctionArgs,body:Record<string,unknow
     const requestPath="json_extract(CASE WHEN json_valid(message) THEN message ELSE '{}' END,'$.request_id')";
     const existing=await a.db.prepare(`SELECT entity_id,staff_id,message FROM system_logs WHERE category='sms' AND ${requestPath}=? LIMIT 1`).bind(requestId).first<{entity_id:number;staff_id:number;message:string}>();
     if(existing){const state=JSON.parse(existing.message);if(existing.entity_id!==id||existing.staff_id!==a.actor.staffId||state.message_hash!==hash)return json({success:false,error:"Message request has already been used."},409);return json({success:state.status==="accepted",customer_id:id,status:state.status,error:state.status==="accepted"?undefined:"This message was already submitted. Check its status before sending again."},state.status==="accepted"?200:409);}
-    if(a.customer.sms_opted_out)return json({success:false,error:"Recipient has opted out of SMS."},403);
+    if(!outage&&a.customer.sms_opted_out)return json({success:false,error:"Recipient has opted out of SMS."},403);
     if(!selected&&!await smsManualLiveAllowed(a.db,a.manualPolicy.deploymentLiveSetting,a.manualPolicy.vaultPresent))
       return json({success:false,skipped:true,error:"Manual SMS delivery is disabled."},403);
-    const audit={action:"customer_sms",request_id:requestId,message_hash:hash,phone:"***"+a.phone.slice(-4),status:"sending",transport:selected?"vault":"legacy",...(selected?{provider:selected.provider,consent_confirmed:true}:{}),...(retention?{purpose:"retention",tenant:retention.tenant}:{})};
+    const audit={action:"customer_sms",request_id:requestId,message_hash:hash,phone:"***"+a.phone.slice(-4),status:"sending",transport:selected?"vault":"legacy",...(selected?{provider:selected.provider,consent_confirmed:true}:{}),...(retention?{purpose:"retention",tenant:retention.tenant}:{}),...(outage?{outage_incident:outage.guard.incident,outage_phase:outage.guard.phase,outage_tenant:outage.guard.tenant,outage_channel:outage.guard.channel}:{})};
     // The claim and scope/contact recheck are one SQLite statement. A repeated
     // browser request cannot submit the same message to the gateway twice.
     const claim=await a.db.prepare(`INSERT INTO system_logs(level,category,message,entity_type,entity_id,staff_id)
       SELECT 'info','sms',?,'customer',c.id,? FROM customers c WHERE c.id=? AND c.archived_at IS NULL${a.scope}
       AND EXISTS(SELECT 1 FROM settings WHERE key='sms_module_enabled' AND value='1')
-      AND COALESCE(NULLIF(c.phone,''),c.mobile_number,'')=? AND NOT ${optedOutSql}
+      AND COALESCE(NULLIF(c.phone,''),c.mobile_number,'')=? ${outage?outage.guard.sql:`AND NOT ${optedOutSql}`}
       ${retention?`AND ${retention.scope} AND EXISTS(SELECT 1 FROM customer_notification_consent consent WHERE consent.customer_id=c.id AND consent.sms_opt_in=1)
       AND NOT EXISTS(SELECT 1 FROM system_logs recent WHERE recent.category='sms' AND recent.entity_id=c.id AND datetime(recent.created_at)>=datetime('now','-1 day') AND json_extract(CASE WHEN json_valid(recent.message) THEN recent.message ELSE '{}' END,'$.purpose')='retention')`:''}
       AND NOT EXISTS(SELECT 1 FROM system_logs WHERE category='sms' AND ${requestPath}=?)
       AND (SELECT COUNT(*) FROM system_logs WHERE category='sms' AND staff_id=? AND created_at>=datetime('now','-1 minute'))<30`)
-      .bind(JSON.stringify(audit),a.actor.staffId,id,...a.args,a.storedPhone,...(retention?.args??[]),requestId,a.actor.staffId).run();
+      .bind(JSON.stringify(audit),a.actor.staffId,id,...a.args,a.storedPhone,...(outage?.guard.args??[]),...(retention?.args??[]),requestId,a.actor.staffId).run();
     if(!claim.meta.changes)return json({success:false,error:"Message already submitted, customer changed, or sending limit reached. Refresh before continuing."},409);
     let consentCurrent=false;
-    try{consentCurrent=Boolean(await a.db.prepare(`SELECT 1 FROM customers c WHERE c.id=? AND c.archived_at IS NULL${a.scope} AND COALESCE(NULLIF(c.phone,''),c.mobile_number,'')=? AND NOT ${optedOutSql}`).bind(id,...a.args,a.storedPhone).first());}catch{/* Fail closed before provider I/O. */}
+    try{consentCurrent=Boolean(await a.db.prepare(`SELECT 1 FROM customers c WHERE c.id=? AND c.archived_at IS NULL${a.scope} AND COALESCE(NULLIF(c.phone,''),c.mobile_number,'')=? ${outage?outage.guard.sql:`AND NOT ${optedOutSql}`}`).bind(id,...a.args,a.storedPhone,...(outage?.guard.args??[])).first());}catch{/* Fail closed before provider I/O. */}
+    if(outage&&consentCurrent){try{await import("../lib/outage-notice.server").then(m=>m.freshNoticeScope(input.context.cloudflare.env as SmsSuiteEnv,input.request,a.actor.staffId));}catch{consentCurrent=false;}}
     if(retention&&consentCurrent){
       try{const fresh=await retentionAccess(input.context.cloudflare.env,input.request);consentCurrent=(await retentionPreview(input.context.cloudflare.env,fresh,id)).smsAllowed;}catch{consentCurrent=false;}
     }
     const outcome:import("../lib/sms").SmsResult=!consentCurrent?{success:false,skipped:true,error:"Recipient consent or access changed"}:selected?await sendSmsViaVault(selected.ctx,selected.provider,a.phone,message,requestId):await sendSms(a.db,a.phone,message,requestId,a.manualPolicy),status=outcome.success?"accepted":outcome.skipped?"skipped_off":/^(?:(?:Gateway )?HTTP 4\d\d|Gateway rejected message)$/.test(outcome.error||"")?"rejected":"unknown";
     await a.db.prepare("UPDATE system_logs SET level=?,message=? WHERE id=? AND staff_id=? AND entity_id=?")
-      .bind(outcome.success?"info":"warning",JSON.stringify({...audit,status,...diagnosticFields(outcome),...(!retention?await retryEnvelope(selected,outcome,requestId,a.phone,message):{}),...(outcome.providerMessageId&&outcome.providerProfileId?{provider_message_id:outcome.providerMessageId,provider_profile_id:outcome.providerProfileId}:{}),...(outcome.providerHttpStatus!==undefined?{provider_http_status:outcome.providerHttpStatus,provider_response_shape:outcome.providerResponseShape}:{})}),claim.meta.last_row_id,a.actor.staffId,id).run();
+      .bind(outcome.success?"info":"warning",JSON.stringify({...audit,status,...diagnosticFields(outcome),...(!retention&&!outage?await retryEnvelope(selected,outcome,requestId,a.phone,message):{}),...(outcome.providerMessageId&&outcome.providerProfileId?{provider_message_id:outcome.providerMessageId,provider_profile_id:outcome.providerProfileId}:{}),...(outcome.providerHttpStatus!==undefined?{provider_http_status:outcome.providerHttpStatus,provider_response_shape:outcome.providerResponseShape}:{})}),claim.meta.last_row_id,a.actor.staffId,id).run();
     const auditEnv=input.context.cloudflare.env as SmsSuiteEnv;
     if(auditEnv.PAYMENT_POLICY_MODE==="owner_standalone"&&!auditEnv.PAYMENT_POLICY_TENANT_ID&&!auditEnv.PAYMENT_POLICY_DB)await projectSmsLog(a.db,auditEnv.PAYMENT_POLICY_MODE,claim.meta.last_row_id,"manual");
     return json({success:outcome.success,customer_id:id,status,message:outcome.success?"Message submitted to the SMS gateway.":undefined,error:outcome.success?undefined:outcome.skipped?(consentCurrent?"SMS module is disabled.":"Recipient consent or access changed."):"Delivery could not be confirmed. Check the gateway before sending again."},outcome.success?200:outcome.skipped?403:502);

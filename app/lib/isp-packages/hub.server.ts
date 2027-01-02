@@ -27,6 +27,8 @@ async function send(env:IspHubEnv,origin:string,actor:number,op:string,data:unkn
  try{
   const response=await transport(origin+controlPath,{method:"POST",redirect:"manual",signal:AbortSignal.timeout(8_000),
    headers:{"Content-Type":"application/json",[signatureHeader]:await signControl(env.LICENSE_SIGNING_SECRET!,body)},body});
+  // JOSLink answers 404 until it holds this Hub's public key, so the key stays on screen until then.
+  if(response.status===404&&op==="state")return reply({ok:true,connected:false,publicKey:(await controlKey(env.LICENSE_SIGNING_SECRET!)).publicKey});
   const answer=await readLicenseJSON(response,512_000);
   if(answer.nonce!==nonce)throw Error("Unrelated answer");
   return reply({ok:answer.ok===true,connected:true,error:answer.error,data:answer.data},answer.ok===true?200:response.status>=400?response.status:502);

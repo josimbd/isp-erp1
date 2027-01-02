@@ -22,7 +22,8 @@ export type Stored={template:Template;revision:number;grantor:number};
 export async function readTemplate(db:D1Database,tenant:string,scope:string):Promise<Stored|null>{
   const row=await db.prepare("SELECT enabled,branding_enabled,overrides_enabled,identity_json,expired_portal_blocks,portal_custom_links,revision,published_by FROM expired_portal_templates WHERE tenant_id=? AND scope=?").bind(tenant,scope).first<{enabled:number;branding_enabled:number;overrides_enabled:number;identity_json:string;expired_portal_blocks:string;portal_custom_links:string;revision:number;published_by:number}>();
   if(!row)return null;
-  return {template:parseTemplate({enabled:!!row.enabled,branding:!!row.branding_enabled,overrides:!!row.overrides_enabled,identity:JSON.parse(row.identity_json),blocks:JSON.parse(row.expired_portal_blocks),links:JSON.parse(row.portal_custom_links)}),revision:row.revision,grantor:row.published_by};
+  const identity=JSON.parse(row.identity_json);
+  return {template:parseTemplate({enabled:!!row.enabled,branding:!!row.branding_enabled,overrides:!!row.overrides_enabled,identity,design:identity.design,blocks:JSON.parse(row.expired_portal_blocks),links:JSON.parse(row.portal_custom_links)}),revision:row.revision,grantor:row.published_by};
 }
 export async function seedTemplate(db:D1Database){
   const result=defaultTemplate();

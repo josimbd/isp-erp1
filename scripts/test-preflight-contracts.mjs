@@ -10,7 +10,10 @@ configCheck(cfg,expected);
 const commercial=ts.parseConfigFileTextToJson("wrangler.joslink.jsonc",fs.readFileSync("wrangler.joslink.jsonc","utf8")).config;
 const stores=c=>[...c.d1_databases.map(x=>x.database_id),...c.kv_namespaces.map(x=>x.id),...c.r2_buckets.map(x=>x.bucket_name)];
 const bindings=c=>[...c.d1_databases,...c.kv_namespaces,...c.r2_buckets].map(x=>x.binding);
-assert.notEqual(commercial.name,cfg.name);assert.deepEqual(bindings(commercial),bindings(cfg));
+assert.notEqual(commercial.name,cfg.name);
+// JOSLink alone also has the register of ISPs, in its own database.
+assert.deepEqual(bindings(commercial).filter(x=>x!=="SAAS_COMMERCE_DB"),bindings(cfg));
+assert.equal(new Set(commercial.d1_databases.map(x=>x.database_id)).size,commercial.d1_databases.length,"the register is never the ERP database");
 assert.deepEqual(stores(commercial).filter(x=>[...stores(cfg),...stores(cfg.previews)].includes(x)),[]);
 assert.ok(!JSON.stringify(commercial).includes("jupiterbd"));
 // The JOSLink entry is app.ts plus the per-ISP database class and address routing.
