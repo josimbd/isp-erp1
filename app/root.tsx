@@ -166,6 +166,8 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
   // Results that other checks depend on.
   const appearanceJob=readShellAppearanceSnapshot(env);
   const enterpriseFlagsJob=import("./lib/enterprise-controls.server").then(m=>m.enterpriseFeatures(env)).catch(()=>[]);
+  // Mobile field support menu: checked only while the feature is ON, alongside the other reads.
+  const fieldTicketJob=enterpriseFlagsJob.then(flags=>flags.some(f=>f.id==="field_mobile_support"&&f.enabled)?import("./lib/field-tickets.server").then(m=>m.fieldTicketMenuVisible(env,session)):false).catch(()=>false);
   const accessJob=moduleAccess(env);
   const rightsJob=import("./lib/cascade.server").then(m=>m.cascade(env,session));
   const centralMenuJob=centralControls(env).catch(()=>null);
@@ -294,6 +296,7 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
   ];
   const hiddenEnterpriseRoutes=new Set(["/customers/turbo-boost","/customer-retention"].filter(p=>!enterpriseRoutes.includes(p)));
   if(!showNocDesk) hiddenEnterpriseRoutes.add("/support/noc");
+  if(!await fieldTicketJob)hiddenEnterpriseRoutes.add("/field/tasks?view=tickets");
   if(!cacheVisibility.read)hiddenEnterpriseRoutes.add("/network/cache-server");
   if(!cacheVisibility.manage)hiddenEnterpriseRoutes.add("/settings/cache-server");
   if(!cacheVisibility.license){hiddenEnterpriseRoutes.add("/settings/cache-licenses");hiddenEnterpriseRoutes.add("/settings/cache-enrollment");}
@@ -1013,6 +1016,9 @@ export default function App() {
               ))}
             </section>
           ))}
+          {sessionRole&&menuVisible("/field/tasks?view=tickets")&&<section className="j-nav-group">
+            <a href="/field/tasks?view=tickets" aria-current={location.pathname==="/field/tasks"&&new URLSearchParams(location.search).get("view")==="tickets"?"page":undefined}><StaffMenuIcon path="/support"/>{uiLanguage==="bn"?"আমার নির্ধারিত টিকিট":"My assigned tickets"}</a>
+          </section>}
           {showBackup && !workspace.master && <section className="j-nav-group">
             <div className="j-nav-label">SYSTEM</div>
             <NavLink to="/backup-settings"><span className="j-nav-icon">▣</span>{t("Backup & Recovery")}</NavLink>
