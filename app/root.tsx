@@ -40,7 +40,7 @@ import { NetworkManagementNav, NetworkWorkspaceNav, networkMenuForStaff, isNetwo
 import { AppearanceShortcut, UnifiedAppShell } from "./components/ThemeAppearanceProvider";
 import "./styles/theme-tokens.css";
 import {AppearanceModeToggle, ErpAppearance} from "./components/ErpAppearance";
-import {DEFAULT_APPEARANCE_CONFIG, type Appearance} from "./lib/erp-appearance";
+import {DEFAULT_APPEARANCE_CONFIG, currentStudioDefaults, type Appearance} from "./lib/erp-appearance";
 import {readShellAppearanceSnapshot} from "./lib/presentation-cache.server";
 import { StaffAccountMenu } from "./components/StaffAccountMenu";
 import { CustomerSearch } from "./components/CustomerSearch";
@@ -70,6 +70,7 @@ import "./styles/monitoring-product.css";
 import "./styles/workspace-theme.css";
 import "./styles/client-workflow.css";
 import "./styles/client-form-reference.css";
+import "./styles/buttons-3d.css";
 import { SidebarSearch } from "./components/SidebarSearch";
 import {defaultTopMenu,topMenuItems} from "./lib/dashboard-layout";
 import { SupportLauncher } from "./components/SupportLauncher";
@@ -83,7 +84,7 @@ export const meta: MetaFunction = ({data}) => {
 
 import {isInventoryVerifyPath} from "./lib/inventory-public-path";
 const dashboardRootPath = (path:string) => path === "/" || path === "/_root.data";
-const publicShellPath = (path: string) => ["/login", "/new-connection", "/forgot-password", "/internet-expired", "/pay/expired", "/billing/lookup", "/install", "/signup"].includes(path) || path === "/client" || path.startsWith("/client/") || (path.replace(/\.data$/, "").startsWith("/verify/") || path.replace(/\.data$/, "").startsWith("/inventory/verify/"));
+const publicShellPath = (path: string) => ["/login", "/new-connection", "/forgot-password", "/internet-expired", "/pay/expired", "/billing/lookup", "/attendance/kiosk", "/install", "/signup"].includes(path) || path === "/client" || path.startsWith("/client/") || (path.replace(/\.data$/, "").startsWith("/verify/") || path.replace(/\.data$/, "").startsWith("/inventory/verify/"));
 
 // React Router can reuse parent loaders on sibling navigation. Never reuse a
 // previous editor's location-specific tool payload on an ordinary page (or
@@ -575,15 +576,6 @@ export default function App() {
   const [dashboardHeaderReceipt,setDashboardHeaderPills]=useState<DashboardHeaderReceipt|null>(null);
   const currentStaffId=rootData&&"staffId" in rootData?rootData.staffId:null;
   const exempt=!!(rootData && "captureExempt" in rootData && rootData.captureExempt===true);
-  const staffMark=sessionRole && currentStaffId!=null && !exempt ? (
-    <svg aria-hidden="true" focusable="false" width="100%" height="100%"
-      style={{position:"fixed",inset:0,pointerEvents:"none",userSelect:"none",zIndex:2147483646,opacity:0.12}}>
-      <defs><pattern id="erp-staff-mark" width="290" height="165" patternUnits="userSpaceOnUse">
-        <text x="40" y="105" transform="rotate(-24 40 105)" fill="currentColor" fontSize="13">Staff #{currentStaffId}</text>
-      </pattern></defs>
-      <rect width="100%" height="100%" fill="url(#erp-staff-mark)" />
-    </svg>
-  ) : null;
   const [appliedAppearance, setAppliedAppearance] = useState<Appearance | null>(null);
   useEffect(() => { setAppliedAppearance(null); }, [appearance]);
   const canEditAppearance = Boolean(sessionRole && (sessionPermissions.includes("*") || sessionPermissions.includes("settings.appearance.manage")));
@@ -795,7 +787,7 @@ export default function App() {
     return()=>document.removeEventListener("keydown",focusSearch);
   },[location.pathname]);
   if(monitoring)return <UnifiedAppShell className="monitor-shell" appearance={appearance?.studio} mode={erpTheme} data-theme={erpTheme} style={brand?.publicTheme?themeVariables(brand.publicTheme,erpTheme):undefined}>
-    {staffMark}<header><strong>{brand?.companyName} · Network monitoring</strong><nav aria-label="Monitoring"><a href="#monitor-inventory">Inventory</a><a href="#network-map">Fiber map</a><a href="#nms-devices">Devices &amp; agents</a></nav>
+    <header><strong>{brand?.companyName} · Network monitoring</strong><nav aria-label="Monitoring"><a href="#monitor-inventory">Inventory</a><a href="#network-map">Fiber map</a><a href="#nms-devices">Devices &amp; agents</a></nav>
     <button type="button" onClick={async()=>{const response=await fetch("/api/logout",{method:"POST",credentials:"same-origin"});if(response.ok)window.location.assign("/login");}}>Sign out</button></header><Outlet context={{stats:null}}/>
   </UnifiedAppShell>;
   if (publicShellPath(location.pathname)) return <UnifiedAppShell className="erp-public" appearance={portalStudio ?? undefined} mode={erpTheme} data-theme={erpTheme} style={brand?.publicTheme?themeVariables(brand.publicTheme,erpTheme):undefined}><Outlet context={{ stats }} />{["/client","/client/usage"].includes(location.pathname)&&<SupportLauncher company={brand?.companyName}/>}</UnifiedAppShell>;
@@ -864,7 +856,7 @@ export default function App() {
     (sessionPermissions.includes("*") || sessionPermissions.includes(permission)));
   const networkIndex = mobileItems.findIndex(item=>item.path==="/network");
   if(dockTool)mobileItems.splice(networkIndex<0?mobileItems.length:networkIndex,0,dockTool);
-  const studio = (appliedAppearance ?? appearance)?.studio;
+  const studio = currentStudioDefaults((appliedAppearance ?? appearance)?.studio);
   const typography = ui?.theme.typography;
   const usesDefaultType = (!typography || (typography.fontFamily===shippedTheme?.typography.fontFamily &&
     typography.body.weight===shippedTheme?.typography.body.weight && typography.table.weight===shippedTheme?.typography.table.weight)) &&
@@ -884,7 +876,7 @@ export default function App() {
   const dashboardSecondary=changedColor(studio?.accent??(studioStyle?s?.secondary:undefined),DEFAULT_APPEARANCE_CONFIG.accent)??
     changedColor(selectedPreset?.[erpTheme].secondary,shippedPreset?.[erpTheme].secondary);
   return (
-    <UnifiedAppShell data-workspace-surface={defaultSurfaces?"default":"custom"} data-staff-typography={usesDefaultType?"default":undefined} data-reference-chrome={referenceChrome||undefined} data-studio-theme={studioStyle?"active":undefined} data-studio-compact={s?.compact||undefined} studioStyle={studioStyle} data-jupiter-brand={usesDefaultPalette?"default":"tenant"} className="j-shell" appearance={(appliedAppearance ?? appearance)?.studio} mode={erpTheme} canEdit={canEditAppearance} data-list-page={hasDirectorySearch?"true":undefined} data-list-reference={hasReferencePalette?"true":undefined} data-theme={erpTheme} data-customized={ui?"yes":undefined} data-nav-placement={ui?.navigation.placement} data-nav-mode={ui?.navigation.behavior} data-nav-color={ui?.navigation.appearance} style={{...(ui?themeVariables(ui.theme,erpTheme):undefined),"--dashboard-custom-cyan":dashboardPrimary,"--dashboard-custom-plum":dashboardSecondary} as React.CSSProperties} data-accent={erpAccent}>
+    <UnifiedAppShell data-workspace-surface={defaultSurfaces?"default":"custom"} data-staff-typography={usesDefaultType?"default":undefined} data-reference-chrome={referenceChrome||undefined} data-studio-theme={studioStyle?"active":undefined} data-studio-compact={s?.compact||undefined} studioStyle={studioStyle} data-jupiter-brand={usesDefaultPalette?"default":"tenant"} className="j-shell" appearance={studio} mode={erpTheme} canEdit={canEditAppearance} data-list-page={hasDirectorySearch?"true":undefined} data-list-reference={hasReferencePalette?"true":undefined} data-theme={erpTheme} data-customized={ui?"yes":undefined} data-nav-placement={ui?.navigation.placement} data-nav-mode={ui?.navigation.behavior} data-nav-color={ui?.navigation.appearance} style={{...(ui?themeVariables(ui.theme,erpTheme):undefined),"--dashboard-custom-cyan":dashboardPrimary,"--dashboard-custom-plum":dashboardSecondary} as React.CSSProperties} data-accent={erpAccent}>
       <style>{`.studio-native-nav{display:flex;flex-wrap:wrap;align-items:center;gap:.75rem;padding:.75rem;margin-block-end:.75rem;border:1px solid var(--surface-border);border-radius:var(--radius-card);background:var(--bg-surface);color:var(--color-text-main)}
       .studio-native-nav nav{display:flex;flex-wrap:wrap;gap:.65rem}.studio-native-nav label,.studio-native-nav select{min-width:0;max-width:100%}
       .studio-native-nav label{display:grid;gap:.25rem}.studio-native-nav a{color:inherit}
@@ -894,7 +886,6 @@ export default function App() {
       {ui&&<PublishedRules ui={ui} path={location.pathname}/>}
       {sessionRole && sessionRole!=="admin" && sessionRole!=="super_admin" && <SessionLocationGuard />}
       {sessionRole && <StaffErpPageAudit />}
-      {staffMark}
       <NavigationIntentWarmup enabled={Boolean(sessionRole)&&!monitoring}/>
       <button type="button" aria-label={t("Close navigation menu")} className={"j-sidebar-backdrop" + (drawerLayout && drawerOpen ? " j-backdrop-open" : "")} onClick={() => {setDrawerOpen(false); sidebarTrigger.current?.focus();}} />
       <aside id="staff-sidebar" className={"j-sidebar" + (sidebarOpen ? " j-sidebar-open" : "")}>

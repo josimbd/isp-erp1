@@ -7,7 +7,8 @@ export type KioskContext={tenantId:string;deviceId:number;tokenDigest:string};
 export const kioskMembershipGuard="EXISTS(SELECT 1 FROM hrm_shared_browser_kiosks k JOIN hrm_attendance_devices d ON d.id=k.device_id JOIN hrm_device_employee_mappings m ON m.device_id=d.id JOIN staff s ON s.id=m.staff_id LEFT JOIN hrm_staff_account_controls c ON c.staff_id=s.id WHERE k.tenant_id=? AND k.device_id=? AND k.token_digest=? AND k.enabled=1 AND k.expires_at_ms>? AND d.vendor='Other' AND d.vendor_label=? AND d.status<>'disabled' AND d.ingest_enabled=0 AND m.staff_id=? AND s.is_active=1 AND COALESCE(c.login_enabled,1)=1)";
 export function kioskGuardBindings(kiosk:KioskContext,staffId:number,now=Date.now()){return [kiosk.tenantId,kiosk.deviceId,kiosk.tokenDigest,now,sharedKioskVendorLabel,staffId] as const;}
 export function kioskTenant(env:AuthEnv){return paymentPortalTenant(env);}
-export async function resolveSharedKiosk(env:AuthEnv,request:Request,staffId:number):Promise<KioskContext|null>{
+/** The registered browser itself, before any employee is identified. */
+export async function resolveKioskDevice(env:AuthEnv,request:Request):Promise<KioskContext|null>{
  const cookies=(request.headers.get("Cookie")||"").split(";").map(s=>s.trim()).filter(s=>s.startsWith(COOKIE+"="));
  if(!cookies.length)return null;
  const token=cookies[0].slice(COOKIE.length+1),tenantId=kioskTenant(env);
@@ -15,7 +16,11 @@ export async function resolveSharedKiosk(env:AuthEnv,request:Request,staffId:num
  const tokenDigest=await digestHex(token);
  const row=await env.DB.prepare("SELECT device_id FROM hrm_shared_browser_kiosks WHERE tenant_id=? AND token_digest=? AND enabled=1 AND expires_at_ms>?").bind(tenantId,tokenDigest,Date.now()).first<{device_id:number}>();
  if(!row||!Number.isSafeInteger(row.device_id)||row.device_id<=0)throw Error("Kiosk not authorized");
- const kiosk={tenantId,deviceId:row.device_id,tokenDigest};
+ return {tenantId,deviceId:row.device_id,tokenDigest};
+}
+export async function resolveSharedKiosk(env:AuthEnv,request:Request,staffId:number):Promise<KioskContext|null>{
+ const kiosk=await resolveKioskDevice(env,request);
+ if(!kiosk)return null;
  if(!await env.DB.prepare("SELECT 1 AS allowed WHERE "+kioskMembershipGuard).bind(...kioskGuardBindings(kiosk,staffId)).first())throw Error("Kiosk not authorized");
  return kiosk;
 }

@@ -25,7 +25,7 @@ const moduleTests={
   OLT_SNMP:["test-olt-switch-management.cjs","test-olt-switch-collector.py","test-network-discovery-switch-fifo.py","test-network-inventory-ssr.cjs","test-nms-runtime-schema.py","test-nms-onu-pppoe-mapping.py","test-nms-ingest-body.mjs","test-olt-four-vendor-profiles.py","test-fiber-gis.mjs","test-network-location.cjs"],
   SMS_Gateway:["test-customer-onboarding-otp.mjs","test-field-dispatch.mjs","test-phase2-business.mjs","test-collector-schedule-hook.mjs"],
   Attendance:["test-hrm-weekly-off.mjs","test-hrm-login-geofence.mjs","test-hrm-private-staff.mjs","test-hrm-absence.mjs","test-hrm-erp-route-audit.mjs","test-hrm-device-status.mjs","test-hrm-device-migration.py","test-hrm-employee-migrations.py","test-hrm-login-geofence-migration.py","test-hrm-security-archive-migration.py","test-hrm-staff-security-migrations.py","test-hrm-weekly-off-migration.py","test-staff-list-layout.mjs","test-field-dispatch.mjs"],
-  Inventory:["test-inventory-workspace.mjs","test-inventory-manual-product.mjs","test-inventory-sku-allocation.mjs","test-inventory-transit.mjs","test-inventory-vendor-finance.mjs","test-inventory-pos.py","test-jos-inventory-migrations.py"],
+  Inventory:["test-inventory-workspace.mjs","test-inventory-stock-issue.mjs","test-inventory-stock-operations.mjs","test-inventory-manual-product.mjs","test-inventory-sku-allocation.mjs","test-inventory-transit.mjs","test-inventory-vendor-finance.mjs","test-inventory-pos.py","test-jos-inventory-migrations.py"],
   Bandwidth:["test-bandwidth-money.mjs","test-bandwidth-buy.mjs","test-bandwidth-sale.mjs","test-bandwidth-access.mjs"],
 }
 const browserTests={

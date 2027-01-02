@@ -25,7 +25,7 @@ const a = load("app/lib/erp-appearance.ts");
 const { DEFAULT_APPEARANCE_CONFIG: defaults, SHORTCUT_PLACEMENTS: pins } = a;
 assert.equal(defaults.fontScale, 100);
 assert.equal(defaults.primary, "#0088CC");
-assert.equal(defaults.accent, "#7A2382");
+assert.equal(defaults.accent, "#5B1B6B");
 const { connectionButton: defaultSwitch, ...legacyStudio } = defaults;
 assert.equal(a.validAppearanceStudio(legacyStudio), true, "Old Studio records stay valid");
 assert.equal(defaultSwitch.size, "standard");
@@ -80,8 +80,15 @@ for(const width of [44,51,56,70,96]) for(const height of [20,22,26,32,40]) {
   assert.ok(maxCircle+6<=height && maxCircle+8+2.4*maxFont<=width);
 }
 const brand=a.appearanceTokens(defaults,"light");
-assert.deepEqual([brand["--bg-sidebar"],brand["--nav-end"],brand["--bg-app"],brand["--bg-surface"],brand["--surface-border"],brand["--radius-card"]],["#10233F","#13294B","#F8FAFC","#FFFFFF","#E2E8F0","0.75rem"]);
-assert.equal(brand["--color-sidebar-text"],"#E2E8F0","Light workspace dark sidebar preference retains approved ink");
+assert.deepEqual([brand["--bg-sidebar"],brand["--nav-end"],brand["--bg-app"],brand["--bg-surface"],brand["--surface-border"],brand["--radius-card"]],["#FFFFFF","#FFFFFF","#F4F7FB","#FFFFFF","#E2E8F0","0.75rem"]);
+assert.equal(brand["--color-sidebar-text"],defaults.text,"White sidebar uses the readable default ink");
+const darkMenu=a.appearanceTokens({...defaults,sidebarTheme:"dark"},"light");
+assert.equal(darkMenu["--color-sidebar-text"],"#E2E8F0","Light workspace dark sidebar preference retains approved ink");
+assert.notEqual(darkMenu["--bg-sidebar"],"#FFFFFF","A saved dark sidebar stays dark");
+const earlier={...defaults,accent:"#7A2382",sidebarTheme:"dark",buttonStyle:"flat"};
+assert.deepEqual([a.currentStudioDefaults(earlier).accent,a.currentStudioDefaults(earlier).sidebarTheme,a.currentStudioDefaults(earlier).buttonStyle],["#5B1B6B","light","tactile"],"Untouched earlier defaults follow the approved theme");
+for(const edit of [{accent:"#992200"},{primary:"#116622"},{sidebarTheme:"light"},{buttonStyle:"tactile"}])
+  assert.deepEqual(a.currentStudioDefaults({...earlier,...edit}),{...earlier,...edit},"A deliberately edited theme stays as saved");
 assert.equal(a.appearanceTokens(defaults,"dark")["--color-sidebar-text"],"#E2E8F0");
 assert.equal(a.appearanceTokens(defaults,"dark")["--nav-end"],"#17243A");
 assert.equal(a.appearanceTokens(defaults,"dark")["--bg-app"],"#0F172A","Dark workspace stays unchanged");

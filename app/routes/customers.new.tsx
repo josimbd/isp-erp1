@@ -20,6 +20,7 @@ import {configuredProtocols,choicesSql,configurationChoices,invalidConfiguration
 import {networkPolicy,networkInventory} from "../lib/package-network.server";
 import {networkFormInput,resolvePackageNetwork,replacedNetworkFields,type AppliedNetwork} from "../lib/package-network";
 import {ClientNetworkFields} from "../components/ClientNetworkFields";
+import {ClientParentPlace} from "../components/ClientParentPlace";
 import {entryValueTable} from "../lib/customer-entry-storage";
 import {normalizeCustomerBanglaName} from "../lib/customer-bangla-name.server";
 import {CustomerEntrySettings} from "../components/CustomerEntrySettings";
@@ -27,7 +28,7 @@ import {entryRequired,customValueError,conditionSources,displayOnly,type EntryFi
 import {readEntryLayout,saveEntryLayout} from "../lib/customer-entry.server";
 import {PublishedFields} from "../components/PublishedFields";
 import {captureFields,fieldInput,fieldWrites,formSections} from "../lib/ui-fields.server";
-import {staffPickerOptions,resolveStaffAssignment,staffAssignmentFields,type StaffAssignment,type StaffAssignmentField,customerPackages} from "../lib/customer-onboarding-options.server";
+import {staffPickerOptions,resolveStaffAssignment,staffAssignmentFields,type StaffAssignment,type StaffAssignmentField,customerPackages,routerPlaces,type RouterPlaces} from "../lib/customer-onboarding-options.server";
 import { CustomerFieldError } from "../lib/customer-field-error";
 import { clientLimit, clientLimitFailure } from "../lib/commercial-license-scope.server";
 import { CustomerFieldIssues, CustomerFieldMessage } from "../components/CustomerFieldIssues";
@@ -78,7 +79,7 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
   const selfStaff=presets&&(presets.enabled.connectedBy||presets.enabled.assignedTo)?await env.DB.prepare("SELECT id,trim(name) AS name FROM staff WHERE id=? AND is_active=1").bind(session.staffId).first<{id:number;name:string}>()
     .then(row=>row&&(staffPicker.identities?staffPicker.identities.some(item=>item.id===row.id):staffPicker.names.includes(row.name))?row:null).catch(()=>null):null;
   const discountVatRates=await discountRates(env as AuthEnv,session,pkg.results.map(p=>Number(p.id)));
-  return { discountVatRates,vatControls:discountVatRates!==null?await clientVatContext(env as AuthEnv,session,pkg.results.map(p=>Number(p.id))):undefined,tools:await entryTools(env,session,layout),presets,popular,selfStaff,canEditPresets:hasPermission(session,"settings.billing_grace.manage")&&hasPermission(session,"customers.form.manage"),requestId:crypto.randomUUID(),popPrefixes:await packagePrefixes(env.DB) as Record<string,string>,studio:await studioFieldsFor(env,"customer"),policy,inventory:policy?await networkInventory(env.DB,session):null,publishedSections:await formSections(env.DB,"customer"),layout,used,canManageFields,billingMonth,joiningDate,suggestedCode,suggestedUsername,canEditMonthlyBill:hasPermission(session,"customers.update"),staff:staffPicker.names,staffIdentities:staffPicker.identities, packages:pkg.results, zones:zoneRows.results, subZones:subZoneRows.results, boxes:boxRows.results, configOptions:configRows.results, canManageLocations, canQuickConfigure:canManageLocations&&hasPermission(session,"roles.manage") };
+  return { discountVatRates,vatControls:discountVatRates!==null?await clientVatContext(env as AuthEnv,session,pkg.results.map(p=>Number(p.id))):undefined,tools:await entryTools(env,session,layout),presets,popular,selfStaff,canEditPresets:hasPermission(session,"settings.billing_grace.manage")&&hasPermission(session,"customers.form.manage"),requestId:crypto.randomUUID(),popPrefixes:await packagePrefixes(env.DB) as Record<string,string>,studio:await studioFieldsFor(env,"customer"),places:await routerPlaces(env.DB,session).catch(()=>({} as RouterPlaces)),policy,inventory:policy?await networkInventory(env.DB,session):null,publishedSections:await formSections(env.DB,"customer"),layout,used,canManageFields,billingMonth,joiningDate,suggestedCode,suggestedUsername,canEditMonthlyBill:hasPermission(session,"customers.update"),staff:staffPicker.names,staffIdentities:staffPicker.identities, packages:pkg.results, zones:zoneRows.results, subZones:subZoneRows.results, boxes:boxRows.results, configOptions:configRows.results, canManageLocations, canQuickConfigure:canManageLocations&&hasPermission(session,"roles.manage") };
 }
 
 export async function action({ context, request }: ActionFunctionArgs) {
@@ -663,7 +664,7 @@ export default function NewCustomerPage() {
   const { t, language:uiLanguage } = useUiLanguage();
   const navigation=useNavigation(), location=useLocation(), guardSubmit=useSubmissionGuard();
   const submitting=matchesSubmission(navigation,location.pathname);
-  const { discountVatRates,vatControls,tools,presets,popular,selfStaff,canEditPresets,requestId,popPrefixes,studio,policy,inventory,publishedSections,layout,used,canManageFields,billingMonth,joiningDate,suggestedCode,suggestedUsername,canEditMonthlyBill,staff,staffIdentities,packages,zones,subZones,boxes,configOptions,canManageLocations,canQuickConfigure } = useLoaderData<typeof loader>();
+  const { discountVatRates,vatControls,tools,presets,popular,selfStaff,canEditPresets,requestId,popPrefixes,studio,places,policy,inventory,publishedSections,layout,used,canManageFields,billingMonth,joiningDate,suggestedCode,suggestedUsername,canEditMonthlyBill,staff,staffIdentities,packages,zones,subZones,boxes,configOptions,canManageLocations,canQuickConfigure } = useLoaderData<typeof loader>();
   const auto=useEntryDefaults(presets,suggestedCode,suggestedUsername);
   const createRequestId=useRef(requestId);
   const choices=(category:string)=>configurationChoices(configOptions||[],category);
@@ -769,9 +770,9 @@ export default function NewCustomerPage() {
     linkedin_url:<Field required={required("linkedin_url")} label={fieldLabel("linkedin_url")} name="linkedin_url"/>,
     twitter_url:<Field required={required("twitter_url")} label={fieldLabel("twitter_url")} name="twitter_url"/>,
     location:<CustomerMapPicker label={fieldLabel("location")}/>,
-    package_server:<Field required={required("package_server")} label={fieldLabel("package_server")} name="package_server">
+    package_server:<div className="client-form-stack"><Field required={required("package_server")} label={fieldLabel("package_server")} name="package_server">
           <input readOnly aria-label={t("Server")} style={inputStyle} value={selectedPackage?.server_name || ""} placeholder={selectedPackage?t("No linked server"):t("Select Package")}/>
-        </Field>,
+        </Field><ClientParentPlace places={places} routerId={selectedPackage?.router_id}/></div>,
     protocol_type:<Field required={required("protocol_type")} label={fieldLabel("protocol_type")} name="protocol_type"><select required={required("protocol_type")} name="protocol_type" value={protocol} onChange={e=>setProtocol(e.currentTarget.value)} style={inputStyle}><option value="">{t("Select Protocol")}</option>{choices("protocol-type").map(x=><option key={x.value} value={x.value}>{x.label}</option>)}</select></Field>,
     zone:<div className="client-form-stack">{presets?.clean&&defaultZone&&<div className="workflow-chips"><button type="button" onClick={()=>{setZoneId(String(defaultZone.id));setSubZoneId("")}}>{String(defaultZone.name)}</button></div>}
           <Field required={required("zone")} label={fieldLabel("zone")} name="zone"><select required={required("zone")} name="zone" value={zoneId} onChange={e=>{const next=e.target.value,children=subZones.filter(item=>String(item.parent_id)===next);setZoneId(next);setSubZoneId(children.length===1?String(children[0].id):"");}} style={inputStyle}><option value="">{t("Select Zone")}</option>{zones.map((x:any)=><option key={x.id} value={x.id}>{x.name}</option>)}</select></Field>
@@ -844,14 +845,14 @@ export default function NewCustomerPage() {
     }} onSubmit={e=>{if(kycBusy)e.preventDefault();else guardSubmit(e,submitting);}} style={{background:"transparent",borderRadius:10,padding:0}}>
 
       {result?.error && !("field" in result)&&<div role="alert" style={{background:"#fee2e2",color:"#991b1b",padding:12,borderRadius:9,marginBottom:12,fontSize:13}}>{result.error}{"priceLock" in result&&result.priceLock&&<PriceLockOverride/>}</div>}
-      {!layout.sections.some(part=>part.id==="service")&&policy&&inventory&&<ClientNetworkFields key={selectedPackageId} policy={policy} inventory={inventory} packageId={selectedPackageId} onProtocol={setProtocol}/>}
+      {!layout.sections.some(part=>part.id==="service")&&policy&&inventory&&<ClientNetworkFields places={places} key={selectedPackageId} policy={policy} inventory={inventory} packageId={selectedPackageId} onProtocol={setProtocol}/>}
       <input type="hidden" name="request_id" value={createRequestId.current}/>
       <input type="hidden" name="entry_revision" value={layout.revision}/>
       <input type="hidden" name="client_profile" value="Home"/>
       <ClientGroupedSections sections={layout.sections} extra={<>{discountVatRates!=null&&<PermanentDiscountFields t={t} amount={Number((discountBase.packageId===selectedPackageId?discountBase.value:null)??selectedPackage?.price??0)} vatRate={discountVatRates[Number(selectedPackageId)]??0} vatControls={vatControls} packageId={Number(selectedPackageId)}/>}<PublishedFields sections={publishedSections}/>{studio&&<DynamicCustomFields view={studio}/>}</>}>
         {layout.sections.map(({id:section})=><div key={section} data-form-part={section}
           className={"registration-grid"+(section==="contact"&&isReferenceContactLayout(layout.fields)?" client-reference-contact":"")}>
-          {section==="service"&&policy&&inventory&&<ClientNetworkFields key={selectedPackageId} policy={policy} inventory={inventory} packageId={selectedPackageId} onProtocol={setProtocol}/>}{renderFields(section)}
+          {section==="service"&&policy&&inventory&&<ClientNetworkFields places={places} key={selectedPackageId} policy={policy} inventory={inventory} packageId={selectedPackageId} onProtocol={setProtocol}/>}{renderFields(section)}
         </div>)}
       </ClientGroupedSections>
       <div className="new-customer-action-bar" style={{display:"flex",justifyContent:"flex-end",alignItems:"center",gap:12,flexWrap:"wrap",padding:"14px 16px",background:"#fff",border:"1px solid #dce4f0",borderRadius:10,boxShadow:"0 1px 3px rgba(15,35,55,.06)",position:"sticky",bottom:8,zIndex:20}}><div style={{display:"flex",gap:10,alignItems:"center"}}>

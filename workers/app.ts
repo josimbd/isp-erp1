@@ -1935,6 +1935,8 @@ export default {
     if(path==="/api/pop-view"&&request.method==="POST") publicPaths.add(path); // Checks the Super Admin, or the open POP view, and the origin itself.
     if(page==="/cache"&&["GET","HEAD"].includes(request.method)) publicPaths.add(page); // Informational standalone page only, no anonymous credentials or payments.
     if(page==="/pay/expired"&&["GET","HEAD"].includes(request.method)) publicPaths.add(page);
+    // The registered browser cookie, employee allow-list and PIN are checked inside both kiosk routes.
+    if((page==="/attendance/kiosk"&&["GET","HEAD"].includes(request.method))||(path==="/api/hrm/kiosk"&&request.method==="POST")) publicPaths.add(page);
     if((path==="/api/cache/enroll"||path==="/api/cache/auto-register") && request.method==="POST") publicPaths.add(path); // Independently authenticates short-lived one-time grant.
     if(path==="/api/cache/sync" && request.method==="POST") publicPaths.add(path); // Exact route authenticates installation-bound stage key and rejects replay.
     if(path==="/api/collector/olt-telemetry" && request.method==="POST") publicPaths.add(path); // Per-device bearer authentication in the collector route.

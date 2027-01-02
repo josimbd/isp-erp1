@@ -19,8 +19,9 @@ import {customerPackageQuote} from "../lib/customer-package-price.server";
 import {networkPolicy,networkInventory} from "../lib/package-network.server";
 import {networkFormInput,resolveExistingPackageNetwork,replacedNetworkFields,type AppliedNetwork} from "../lib/package-network";
 import {ClientNetworkFields} from "../components/ClientNetworkFields";
+import {ClientParentPlace} from "../components/ClientParentPlace";
 import {headquarters} from "../lib/package-network.server";
-import {staffPickerOptions,resolveStaffAssignment,staffAssignmentFields,assignmentSnapshot,assignmentIds,staffAssignmentGuard,existingStaffAssignment,parseCustomerStaffIds,customerConnectorOptions,type StaffAssignment,type StaffAssignmentField,customerPackages} from "../lib/customer-onboarding-options.server";
+import {staffPickerOptions,resolveStaffAssignment,staffAssignmentFields,assignmentSnapshot,assignmentIds,staffAssignmentGuard,existingStaffAssignment,parseCustomerStaffIds,customerConnectorOptions,type StaffAssignment,type StaffAssignmentField,customerPackages,routerPlaces,type RouterPlaces} from "../lib/customer-onboarding-options.server";
 import { UnifiedSearchBar } from "../components/UnifiedSearchBar";
 import {attachEntryValues,entryValueTable} from "../lib/customer-entry-storage";
 import {normalizeCustomerBanglaName,readCustomerBanglaName,writeCustomerBanglaName} from "../lib/customer-bangla-name.server";
@@ -163,7 +164,7 @@ export async function loader({ context, params, request }: LoaderFunctionArgs) {
   const staffAssignmentState=staffPicker.identities?Object.fromEntries(await Promise.all(staffAssignmentFields.map(async field=>[field,await existingStaffAssignment(customer[field],customer[field+"_staff_ids"],staffPicker.identities!)]))):null;
   for(const field of staffAssignmentFields)delete customer[field+"_staff_ids"];
 
-  return { discountVatRates,discountInitial,vatControls,tools:await entryTools(context.cloudflare.env,session,entryLayout,id),studio:await studioFieldsFor(context.cloudflare.env,"customer",id),hasSavedNid,proposedBilling:new URL(request.url).searchParams.get("billing_status"),policy,inventory:policy?await networkInventory(db,session):null,publishedSections:editFieldSections(published.sections,published.values),publishedValues:published.values,publishedRevision:published.revision,entryLayout,canManageLocations,canQuickConfigure:canManageLocations&&hasPermission(session,"roles.manage"),canManageFields,used, extraFields:entryLayout.fields.filter(f=>f.kind!=="standard" && !f.hidden),customer, packages: packages.results, boxes: boxes.results, zones: zones.results, subZones: subZones.results, staff:staffPicker.names.map(name=>({name})),staffIdentities:staffPicker.identities,staffAssignmentState, configOptions:configRows.results.map(r=>({...r,value:optionValue(r)})), routerOptions:routerOptions.results||[], selectedZoneId, selectedSubZoneId, hasPppoeSecret, kycDocuments, onboardingConsents, canViewKyc, nidBackAvailable, nidBackUnavailable, canViewSensitiveDocuments: Boolean(session && hasPermission(session,"customers.nid.view")), canToggle: Boolean(session && (session.role === "admin" || session.role === "super_admin" || hasPermission(session,"customers.update"))), canInternet };
+  return { discountVatRates,discountInitial,vatControls,tools:await entryTools(context.cloudflare.env,session,entryLayout,id),studio:await studioFieldsFor(context.cloudflare.env,"customer",id),hasSavedNid,proposedBilling:new URL(request.url).searchParams.get("billing_status"),places:await routerPlaces(db,session).catch(()=>({} as RouterPlaces)),policy,inventory:policy?await networkInventory(db,session):null,publishedSections:editFieldSections(published.sections,published.values),publishedValues:published.values,publishedRevision:published.revision,entryLayout,canManageLocations,canQuickConfigure:canManageLocations&&hasPermission(session,"roles.manage"),canManageFields,used, extraFields:entryLayout.fields.filter(f=>f.kind!=="standard" && !f.hidden),customer, packages: packages.results, boxes: boxes.results, zones: zones.results, subZones: subZones.results, staff:staffPicker.names.map(name=>({name})),staffIdentities:staffPicker.identities,staffAssignmentState, configOptions:configRows.results.map(r=>({...r,value:optionValue(r)})), routerOptions:routerOptions.results||[], selectedZoneId, selectedSubZoneId, hasPppoeSecret, kycDocuments, onboardingConsents, canViewKyc, nidBackAvailable, nidBackUnavailable, canViewSensitiveDocuments: Boolean(session && hasPermission(session,"customers.nid.view")), canToggle: Boolean(session && (session.role === "admin" || session.role === "super_admin" || hasPermission(session,"customers.update"))), canInternet };
 }
 
 export async function action({ context, params, request }: ActionFunctionArgs) {
@@ -894,7 +895,7 @@ function Input({label,name,value,type="text",required=false,placeholder="",multi
 
 export default function EditCustomerPage() {
   const {t}=useUiLanguage();
-  const {discountVatRates,discountInitial,vatControls,tools,studio,hasSavedNid,proposedBilling,policy,inventory,publishedSections,publishedValues,publishedRevision,entryLayout:layout,canManageLocations,canQuickConfigure,canManageFields,used,customer:c,packages,boxes,zones,subZones,staff,staffIdentities,staffAssignmentState,configOptions,routerOptions,selectedZoneId,selectedSubZoneId,hasPppoeSecret,canViewSensitiveDocuments,canViewKyc,kycDocuments,onboardingConsents,nidBackAvailable,nidBackUnavailable,canToggle,canInternet}=useLoaderData<typeof loader>();
+  const {discountVatRates,discountInitial,vatControls,tools,studio,hasSavedNid,proposedBilling,places,policy,inventory,publishedSections,publishedValues,publishedRevision,entryLayout:layout,canManageLocations,canQuickConfigure,canManageFields,used,customer:c,packages,boxes,zones,subZones,staff,staffIdentities,staffAssignmentState,configOptions,routerOptions,selectedZoneId,selectedSubZoneId,hasPppoeSecret,canViewSensitiveDocuments,canViewKyc,kycDocuments,onboardingConsents,nidBackAvailable,nidBackUnavailable,canToggle,canInternet}=useLoaderData<typeof loader>();
   const result=useActionData<typeof action>();
   const locationFetcher=useFetcher<{saved?:boolean;error?:string}>();
   const [quickTarget,setQuickTarget]=useState("");
@@ -980,7 +981,7 @@ export default function EditCustomerPage() {
     linkedin_url:fieldNode("linkedin_url"),
     twitter_url:fieldNode("twitter_url"),
     location:<CustomerMapPicker label={label("location")} initialLatitude={c.latitude} initialLongitude={c.longitude}/>,
-    package_server:<label className="client-form-field"><span className="jos-field-caption"><ClientFieldIcon field="package_server"/>{label("package_server")}{required("package_server")&&<em className="client-required" aria-hidden="true">*</em>}</span><input readOnly style={control} value={selectedPackage?.server_name||c.server_name||""}/></label>,
+    package_server:<div className="client-form-stack"><label className="client-form-field"><span className="jos-field-caption"><ClientFieldIcon field="package_server"/>{label("package_server")}{required("package_server")&&<em className="client-required" aria-hidden="true">*</em>}</span><input readOnly style={control} value={selectedPackage?.server_name||c.server_name||""}/></label><ClientParentPlace places={places} routerId={selectedPackage?.router_id??c.mikrotik_router_id}/></div>,
     protocol_type:<label className="client-form-field"><span className="jos-field-caption"><ClientFieldIcon field="protocol_type"/>{label("protocol_type")}{required("protocol_type")&&<em className="client-required" aria-hidden="true">*</em>}</span><select name="protocol_type" value={protocol} onChange={e=>setProtocol(e.currentTarget.value)} style={control}><option value="">{t("Select Protocol")}</option>{configuredOptions("protocol-type",c.protocol_type)}</select></label>,
 // BEGIN owner-freeze: customer-zone-fields
     zone:<div className="client-form-stack">
@@ -1059,7 +1060,7 @@ export default function EditCustomerPage() {
       <input type="hidden" name="intent" value="entry-parity"/>
       <input type="hidden" name="entry_revision" value={layout.revision}/>
       <input type="hidden" name="published_revision" value={publishedRevision}/>
-      {!layout.sections.some(part=>part.id==="service")&&policy&&inventory&&<ClientNetworkFields key={selectedPackageId} policy={policy} inventory={inventory} current={String(c.package_id)===selectedPackageId?c:undefined} packageId={selectedPackageId} onProtocol={setProtocol}/>}
+      {!layout.sections.some(part=>part.id==="service")&&policy&&inventory&&<ClientNetworkFields places={places} key={selectedPackageId} policy={policy} inventory={inventory} current={String(c.package_id)===selectedPackageId?c:undefined} packageId={selectedPackageId} onProtocol={setProtocol}/>}
       <input type="hidden" name="client_profile" value={c.client_profile??""}/>
       <input type="hidden" name="server_name" value={c.server_name??""}/>
       <ClientGroupedSections sections={layout.sections} extra={<>
@@ -1078,7 +1079,7 @@ export default function EditCustomerPage() {
       </div></div></>}>
         {layout.sections.map(({id:section})=><div key={section} data-form-part={section}
           className={"registration-grid"+(section==="contact"&&isReferenceContactLayout(layout.fields)?" client-reference-contact":"")}>
-          {section==="service"&&policy&&inventory&&<ClientNetworkFields key={selectedPackageId} policy={policy} inventory={inventory} current={String(c.package_id)===selectedPackageId?c:undefined} packageId={selectedPackageId} onProtocol={setProtocol}/>}{renderFields(section)}
+          {section==="service"&&policy&&inventory&&<ClientNetworkFields places={places} key={selectedPackageId} policy={policy} inventory={inventory} current={String(c.package_id)===selectedPackageId?c:undefined} packageId={selectedPackageId} onProtocol={setProtocol}/>}{renderFields(section)}
         </div>)}
       </ClientGroupedSections>
       <div className="new-customer-action-bar" style={{display:"flex",justifyContent:"flex-end",alignItems:"center",gap:12,flexWrap:"wrap",padding:"14px 16px",background:"#fff",border:"1px solid #dce4f0",borderRadius:10,boxShadow:"0 1px 3px rgba(15,35,55,.06)",position:"sticky",bottom:8,zIndex:20}}><div style={{display:"flex",gap:10,alignItems:"center"}}>

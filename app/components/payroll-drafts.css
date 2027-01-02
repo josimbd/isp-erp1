@@ -1,0 +1,21 @@
+.payroll-drafts {display:grid;gap:12px;padding:18px;border:1px solid var(--jos-line,#e2e8f0);border-radius:14px;background:var(--jos-paper,#fff);color:var(--jos-ink,#1e293b);min-width:0}
+.payroll-drafts>header,.payroll-drafts>header>div:last-child {display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.payroll-drafts h2 {margin:0;font-size:18px}.payroll-drafts p {margin:0;font-size:12px;opacity:.82}
+.payroll-drafts input {min-height:36px;box-sizing:border-box;padding:7px 10px;border:1px solid var(--jos-line,#cbd5e1);border-radius:8px;background:var(--jos-paper,#fff);color:inherit}
+.payroll-scroll {overflow-x:auto}
+.payroll-drafts table {width:100%;min-width:900px;border-collapse:collapse;font-size:12.5px}
+.payroll-drafts :is(th,td) {padding:10px;text-align:start;vertical-align:top;border-top:1px solid var(--jos-line,#e2e8f0)}
+.payroll-drafts :is(thead th,tfoot) {background:color-mix(in srgb,var(--jos-vibrant-cyan,#0088cc) 8%,var(--jos-paper,#fff));font-weight:700}
+.payroll-drafts td small {display:block;margin-top:3px;opacity:.75}
+.payroll-drafts td form {display:grid;gap:6px;min-width:120px}
+.payroll-actions {display:flex;gap:8px;flex-wrap:wrap}
+.payroll-link {display:block;padding:3px 0;border:0;background:none;color:var(--jos-action,#006d97);font:inherit;font-weight:700;text-decoration:underline;cursor:pointer}
+.payroll-status {display:inline-block;padding:3px 10px;border-radius:20px;font-weight:700;background:#e2e8f0;color:#334155}
+.payroll-status[data-status=pending] {background:#ffedd5;color:#9a3412}.payroll-status:is([data-status=approved],[data-status=paid]) {background:#d1fae5;color:#065f46}
+@media(max-width:767px){
+ .payroll-drafts table {min-width:0;display:block}.payroll-drafts :is(thead,tfoot) {display:none}
+ .payroll-drafts tbody {display:grid;gap:12px}
+ .payroll-drafts tr {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 12px;padding:12px;border:1px solid var(--jos-line,#e2e8f0);border-radius:12px}
+ .payroll-drafts td {padding:0;border:0;min-width:0;overflow-wrap:anywhere}.payroll-drafts td::before {content:attr(data-label);display:block;font-size:11px;font-weight:700;opacity:.7}
+ .payroll-drafts td:is(:nth-child(1),:nth-child(7),:nth-child(9)) {grid-column:1/-1}
+}
