@@ -7,7 +7,7 @@ const auth=load("app/lib/auth.server.ts"),policy=load("app/lib/payment-tenant-po
 const db=new DatabaseSync(":memory:");
 db.exec("PRAGMA foreign_keys=ON;CREATE TABLE staff(id INTEGER PRIMARY KEY,is_active INTEGER);CREATE TABLE hrm_staff_account_controls(staff_id INTEGER PRIMARY KEY,login_enabled INTEGER);CREATE TABLE hrm_attendance_devices(id INTEGER PRIMARY KEY,vendor TEXT,vendor_label TEXT,status TEXT,ingest_enabled INTEGER);CREATE TABLE hrm_device_employee_mappings(device_id INTEGER,staff_id INTEGER,PRIMARY KEY(device_id,staff_id));CREATE TABLE erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id);INSERT INTO staff VALUES(1,1),(2,1),(3,0);INSERT INTO hrm_attendance_devices VALUES(1,'Other','Shared Kiosk','pending',0),(2,'ZKTeco','ZKTeco','active',1);");
 db.exec(readFileSync("migrations/2026-11-29-hrm-shared-browser-kiosk.sql","utf8"));
-function stmt(sql,args=[]){return{bind(...a){return stmt(sql,a)},first:async()=>db.prepare(sql).get(...args)??null,run:async()=>({meta:{changes:Number(db.prepare(sql).run(...args).changes)}})}}
+function stmt(sql,args=[]){return{bind(...a){return stmt(sql,a)},first:async()=>db.prepare(sql).get(...args)??null,all:async()=>({results:db.prepare(sql).all(...args)}),run:async()=>({meta:{changes:Number(db.prepare(sql).run(...args).changes)}})}}
 const D1={prepare:stmt,async batch(stmts){db.exec("BEGIN");try{const rows=[];for(const s of stmts)rows.push(await s.run());db.exec("COMMIT");return rows}catch(e){db.exec("ROLLBACK");throw e}}};
 const env={DB:D1,PAYMENT_POLICY_MODE:"owner_standalone"},origin="https://erp.example.invalid",req=cookie=>new Request(origin+"/api/hrm/attendance",{headers:cookie?{Cookie:cookie.split(";")[0]}:{}});
 assert.equal(await kiosk.resolveSharedKiosk(env,req(),1),null);
@@ -43,6 +43,33 @@ assert.equal(punches.allowedPunches(null,[a,b,c,d],true).check_out,false);
 assert.equal(punches.allowedPunches(null,[a,b,c,d,e,f],true).check_in,true);
 assert.equal(punches.allowedPunches(null,[a,b,event("14:00","check_in","pending")],true).check_in,false);
 assert.equal(punches.allowedPunches({check_in:a.occurred_at,check_out:b.occurred_at},[a,b]).check_in,false,"legacy single-shift semantics unchanged");
+// Name or PIN on the registered browser, without an ERP sign-in.
+db.exec("ALTER TABLE staff ADD COLUMN name TEXT DEFAULT 'Fixture';ALTER TABLE staff ADD COLUMN role TEXT DEFAULT 'staff';ALTER TABLE erp_audit_logs ADD COLUMN after_json;INSERT INTO staff(id,is_active) VALUES(4,1),(5,1);INSERT INTO hrm_device_employee_mappings VALUES(1,4)");
+const pinMigration=readFileSync("migrations/2026-12-31-hrm-kiosk-pin.sql","utf8");db.exec(pinMigration);db.exec(pinMigration);
+const pins=load("app/lib/hrm-kiosk-pin.server.ts",{"./auth.server":auth,"./hrm-shared-kiosk.server":kiosk});
+const live=(await kiosk.bindSharedKiosk(env,req(),1,1)),tenant=kiosk.kioskTenant(env);
+const identify=(staff,pin,cookie=live)=>pins.identifyKioskStaff(env,req(cookie),staff,pin);
+const status=async result=>(await result).status;
+assert.equal(await status(identify(1,"","")),403,"an unregistered browser gets no roster or punch");
+assert.equal((await identify(1,"")).staffId,1);
+assert.equal(await status(identify(2,"")),403,"staff outside the access list are refused");
+assert.equal(await status(identify(3,"")),403,"inactive staff are refused");
+assert.ok((await pins.setKioskPin(env,tenant,1,"1111",1)).error);assert.ok((await pins.setKioskPin(env,tenant,1,"12a4",1)).error);
+assert.deepEqual(await pins.setKioskPin(env,tenant,1,"4821",1),{});
+assert.ok((await pins.setKioskPin(env,tenant,4,"4821",1)).error,"a PIN identifies one employee only");
+assert.deepEqual(await pins.setKioskPin(env,tenant,4,"9034",1),{});
+assert.deepEqual(await pins.setKioskPin(env,tenant,5,"7755",1),{});
+assert.equal((await identify(0,"4821")).staffId,1,"PIN alone identifies its owner");
+assert.equal((await identify(1,"4821")).staffId,1);
+assert.equal(await status(identify(1,"")),401,"a staff member with a PIN cannot skip it");
+assert.equal(await status(identify(4,"4821")),401,"another employee's PIN is refused");
+assert.equal(await status(identify(0,"7755")),401,"a valid PIN outside this kiosk's list is refused");
+await pins.clearKioskPin(env,tenant,4,1);assert.equal((await identify(4,"")).staffId,4);
+await pins.requireKioskPin(env,tenant,true,1);assert.equal(await status(identify(4,"")),401);
+for(let i=0;i<8;i++)await identify(0,"0000");
+assert.equal(await status(identify(0,"4821")),429,"repeated wrong PINs lock the kiosk for a while");
+db.exec("UPDATE hrm_kiosk_pin_attempts SET window_ends_ms=1");assert.equal((await identify(0,"4821")).staffId,1);
+assert.ok(!JSON.stringify([db.prepare("SELECT * FROM hrm_kiosk_pins").all(),db.prepare("SELECT * FROM erp_audit_logs").all()]).match(/"(4821|9034|7755)"/),"PINs are never stored or logged in clear text");
 db.close();
 console.log("PASS shared browser kiosk: hashed cookie, separate staff login, tenant/member/revocation denial, rebind, multi-shift controls and preserved normal attendance");
 
@@ -52,8 +79,9 @@ const shiftExports={};
 Function('exports','require',shiftJs)(shiftExports,()=>({paymentPortalTenant:env=>env.tenant}));
 const flags=new Map();
 const shiftEnv={tenant:'one',DB:{prepare(){return {bind(k){return {first:async()=>flags.has(k)?{value:flags.get(k)}:null}}}}}};
-assert.equal(await shiftExports.multiShiftEnabled(shiftEnv),false);
+assert.equal(await shiftExports.multiShiftEnabled(shiftEnv),true,'repeated daily shifts are on by default');
+flags.set('hrm.multiple-shifts.one','0');assert.equal(await shiftExports.multiShiftEnabled(shiftEnv),false,'an administrator can switch them off');
+assert.equal(await shiftExports.multiShiftEnabled({...shiftEnv,tenant:'two'}),true,'one installation never changes another');
 flags.set('hrm.multiple-shifts.one','1');assert.equal(await shiftExports.multiShiftEnabled(shiftEnv),true);
-assert.equal(await shiftExports.multiShiftEnabled({...shiftEnv,tenant:'two'}),false);
 assert.equal(await shiftExports.multiShiftEnabled({...shiftEnv,tenant:null}),false);
-console.log('Personal-device multi-shift opt-in and installation isolation passed');
+console.log('Personal-device multi-shift default, opt-out and installation isolation passed');

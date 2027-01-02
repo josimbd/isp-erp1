@@ -25,13 +25,13 @@
    --staff-column-edge:#42536a;
   }
   .j-shell[data-workspace-surface=default] {
-   --billing-reference-header-paper:color-mix(in srgb,var(--jos-cyan) 5%,var(--ws-card));
+   --billing-reference-header-paper:color-mix(in srgb,var(--jos-logo-cyan) 5%,var(--ws-card));
    --billing-reference-header-ink:var(--ws-ink);
    --staff-column-rule:var(--ws-stroke);
    --staff-column-edge:var(--ws-stroke);
   }
   .j-shell[data-workspace-surface=default][data-theme="dark"] {
-   --billing-reference-header-paper:color-mix(in srgb,var(--jos-cyan) 11%,var(--ws-card));
+   --billing-reference-header-paper:color-mix(in srgb,var(--jos-logo-cyan) 11%,var(--ws-card));
    --billing-reference-header-ink:var(--ws-ink);
    --staff-column-rule:var(--ws-stroke);
    --staff-column-edge:var(--ws-stroke);
@@ -1090,7 +1090,7 @@
    --list-cta:linear-gradient(115deg,var(--jos-plum),var(--jos-brand-action));
    --list-shadow:0 3px 10px rgb(39 69 132 / .055);
    --billing-reference-header-ink:var(--ws-ink);
-   --billing-reference-header-paper:color-mix(in srgb,var(--jos-cyan) 5%,var(--list-sheet));
+   --billing-reference-header-paper:color-mix(in srgb,var(--jos-logo-cyan) 5%,var(--list-sheet));
    --staff-column-rule:var(--ws-stroke);
    --staff-column-edge:var(--list-rule);
 
@@ -1205,7 +1205,7 @@
    --list-purple:var(--ws-violet);
    --list-cta:linear-gradient(115deg,var(--jos-plum),var(--jos-brand-action));
    --list-shadow:0 3px 10px rgb(0 0 0 / .12);
-   --billing-reference-header-paper:color-mix(in srgb,var(--jos-cyan) 11%,var(--list-sheet));
+   --billing-reference-header-paper:color-mix(in srgb,var(--jos-logo-cyan) 11%,var(--list-sheet));
    --billing-reference-header-ink:var(--ws-ink);
    --staff-column-rule:var(--ws-stroke);
   }

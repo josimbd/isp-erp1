@@ -11,7 +11,7 @@ import {settingsTabAccess} from "./payment-settings-access.server";
 import {paymentPortalTenant,readPaymentPolicy,permitsFeature,permitsGateway,permitsMerchantPortal} from "./payment-tenant-policy.server";
 import {getPaymentSettlementScope,merchantReceivesCustomer,permitsV2OrdinaryInvoice,processIncomingPayment} from "./payment-settlement.server";
 import {paymentReturnPage} from "./payment-return-page.server.ts";
-import {cfg,one,run,all,clock,digest,minor,money,ident,providerOK,providerError,sanitized,gateway,getV2Token,checkoutUrl,V2Error,V2_PROVIDER,v2TokenState,resetV2Token,type V2Env,type Mode} from "./bkash-v2-token.server";
+import {cfg,one,run,all,clock,digest,minor,money,ident,providerOK,providerError,providerNote,sanitized,gateway,getV2Token,checkoutUrl,V2Error,V2_PROVIDER,v2TokenState,resetV2Token,type V2Env,type Mode} from "./bkash-v2-token.server";
 
 export type Tx={merchant_invoice_number:string;tenant_id:string;environment:Mode;merchant_account_id:number|null;customer_id:number|null;invoice_id:number|null;sandbox_invoice:string|null;payer_reference:string;amount_minor:number;payment_id:string|null;trx_id:string|null;checkout_url:string|null;signature_hash:string|null;callback_key:string;status:string;max_refund_minor:number|null;created_at_ms:number;updated_at_ms:number};
 type Settings={enabled:number;auto_settle:number;merchant_account_id:number|null};
@@ -484,7 +484,7 @@ export async function handleBkashV2Request(e:V2Env,r:Request){
     const detail=result.source==="provider"?"Provider token response verified":"Valid cached token — no new provider request";
     await audit("connected",result.source,detail,result.expiresAtMs);
     return json({...result,checkedAt,detail});
-   }catch(err){const code=err instanceof V2Error?err.code:"CONNECTION_UNAVAILABLE";await audit("not_connected","none",code).catch(()=>{});throw err;}
+   }catch(err){const code=err instanceof V2Error?err.code:"CONNECTION_UNAVAILABLE",said=err instanceof V2Error&&err.detail?providerNote(err.detail.errorMessageEn):null,provider=err instanceof V2Error&&err.detail&&err.detail.externalCode!==code?err.detail.externalCode:null;await audit("not_connected","none",code+(provider||said?" · bKash"+(provider?" "+provider:"")+(said?": "+said:""):"")).catch(()=>{});throw err;}
   }
   if(op==="verify-live-merchant"){
    const policy=await readPaymentPolicy(base);

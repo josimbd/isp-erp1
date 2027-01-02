@@ -1,6 +1,7 @@
 import type {LoaderFunctionArgs,ActionFunctionArgs} from "react-router";
 import {digestHex,getStaffSession,hasPermission,isSameOrigin,type AuthEnv} from "../lib/auth.server";
 import {sharedKioskVendorLabel,kioskTenant,bindSharedKiosk,disableSharedKiosk} from "../lib/hrm-shared-kiosk.server";
+import {clearKioskPin,kioskPinSettings,requireKioskPin,setKioskPin} from "../lib/hrm-kiosk-pin.server";
 const json=(d:unknown,status=200)=>Response.json(d,{status,headers:{"Cache-Control":"no-store"}});
 const id=(v:unknown)=>Number.isSafeInteger(Number(v))&&Number(v)>0?Number(v):null;
 const admin=(s:{role:string})=>s.role==="admin"||s.role==="super_admin";
@@ -18,14 +19,15 @@ export async function loader({request,context}:LoaderFunctionArgs){
  }
  const {results}=await env.DB.prepare("SELECT m.external_employee_id,m.staff_id,s.name AS staff_name FROM hrm_device_employee_mappings m JOIN staff s ON s.id=m.staff_id WHERE m.device_id=? ORDER BY s.name").bind(deviceId).all();
  const staff=await env.DB.prepare("SELECT s.id,s.name,s.department FROM staff s WHERE s.is_active=1 AND (?=1 OR EXISTS(SELECT 1 FROM staff_branch_scopes viewer JOIN staff_branch_scopes member ON viewer.branch_id=member.branch_id AND (viewer.pop_id IS NULL OR viewer.pop_id=member.pop_id) WHERE viewer.staff_id=? AND member.staff_id=s.id)) ORDER BY s.name LIMIT 500").bind(admin(s)?1:0,s.staffId).all();
- let kiosk:{enabled:number;expires_at_ms:number}|null=null;
+ let kiosk:{enabled:number;expires_at_ms:number}|null=null,pins:{required:boolean;staff:number[]}|null=null;
  if(device.vendor==="Other"&&device.vendor_label===sharedKioskVendorLabel){
   if(!admin(s))return json({success:false,error:"Shared kiosk administration requires Admin"},403);
   const tenant=kioskTenant(env);if(!tenant)return json({success:false,error:"Verified tenant configuration required"},503);
   try{kiosk=await env.DB.prepare("SELECT enabled,expires_at_ms FROM hrm_shared_browser_kiosks WHERE tenant_id=? AND device_id=?").bind(tenant,deviceId).first<{enabled:number;expires_at_ms:number}>();}
   catch{return json({success:false,error:"Shared kiosk migration is not ready"},503);}
+  pins=await kioskPinSettings(env,tenant).catch(()=>null);
  }
- return json({success:true,device,mappings:results||[],staff:staff.results||[],kiosk,note:"Connector tokens are returned once on rotation; the stored value is SHA-256 only."});
+ return json({success:true,device,mappings:results||[],staff:staff.results||[],kiosk,pins,note:"Connector tokens are returned once on rotation; the stored value is SHA-256 only."});
 }
 export async function action({request,context}:ActionFunctionArgs){
  if(request.method!=="POST")return json({success:false,error:"Method not allowed"},405);
@@ -45,7 +47,7 @@ export async function action({request,context}:ActionFunctionArgs){
   try{
    if(op==="kiosk_bind"){
     const cookie=await bindSharedKiosk(env,request,deviceId,s.staffId);
-    return Response.json({success:true,message:"Browser registered. Sign out before an employee signs in individually."},{headers:{"Cache-Control":"no-store","Set-Cookie":cookie}});
+    return Response.json({success:true,message:"Browser registered. Sign out of ERP, then open the kiosk screen for employees."},{headers:{"Cache-Control":"no-store","Set-Cookie":cookie}});
    }
    if(op==="kiosk_disable"){await disableSharedKiosk(env,deviceId,s.staffId);return json({success:true,message:"Browser kiosk disabled."});}
    if(op==="kiosk_allow"||op==="kiosk_remove"){
@@ -57,6 +59,18 @@ export async function action({request,context}:ActionFunctionArgs){
     // historical attendance. The same canonical device mapping is reused.
     await env.DB.batch([statement,env.DB.prepare("INSERT INTO erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,after_json) VALUES(?,?,'hrm','attendance_device',?,?)").bind(s.staffId,"hrm."+op,String(deviceId),JSON.stringify({staff_id:staffId}))]);
     return json({success:true,message:"Shared kiosk allow-list updated."});
+   }
+   const tenant=kioskTenant(env)!;
+   if(op==="kiosk_pin_require"){
+    if(typeof b.required!=="boolean")return json({success:false,error:"Choose ON or OFF"},400);
+    await requireKioskPin(env,tenant,b.required,s.staffId);return json({success:true,message:b.required?"Every kiosk punch now needs a PIN.":"PIN is optional for staff without one."});
+   }
+   if(op==="kiosk_pin_set"||op==="kiosk_pin_clear"){
+    const staffId=id(b.staff_id);if(!staffId)return json({success:false,error:"Valid staff required"},400);
+    if(op==="kiosk_pin_clear"){await clearKioskPin(env,tenant,staffId,s.staffId);return json({success:true,message:"Kiosk PIN cleared."});}
+    if(!await env.DB.prepare("SELECT 1 AS member FROM hrm_device_employee_mappings WHERE device_id=? AND staff_id=?").bind(deviceId,staffId).first())return json({success:false,error:"Add this employee to the kiosk access list first."},409);
+    const saved=await setKioskPin(env,tenant,staffId,typeof b.pin==="string"?b.pin:"",s.staffId);
+    return saved.error?json({success:false,error:saved.error},409):json({success:true,message:"Kiosk PIN saved."});
    }
    return json({success:false,error:"Unknown shared kiosk operation"},400);
   }catch{return json({success:false,error:"Shared kiosk setup unavailable. Verify the additive migration and employee mappings."},409);}

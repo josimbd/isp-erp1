@@ -161,6 +161,7 @@ jobs:
           node scripts/test-commercial-lifecycle-browser.mjs
           node scripts/test-runtime-isolation-browser.mjs
           node scripts/test-quick-setup-browser.cjs
+          node scripts/test-wallet-service-browser.mjs
           node scripts/test-navigation-speed-browser.cjs
           node scripts/test-btrc-vat-browser.cjs
           node scripts/test-roster-photo-browser.cjs

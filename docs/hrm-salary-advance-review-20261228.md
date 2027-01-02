@@ -14,3 +14,9 @@ The existing Salary Payment Ledger remains unchanged in purpose: it records an a
 ## Mixed GPS and device attendance
 
 The recovered older #908 workflow is not adopted with an unconditional three-minute policy. The existing strict reconciliation remains the default (0 seconds); only an unscoped administrator with payroll-rule permission can explicitly choose an evidence tolerance from 0 to 300 seconds under the existing HR attendance report. It applies only to directly corroborated single-shift mixed source observations after regular reconciliation fails, never kiosk/multi-shift or distant evidence. Current configuration is rechecked in the final summary write. Approved/paid payroll and leave/absence locks remain unchanged; no historical recalculation or production settings write occurred. A definitively unreconciled GPS event is queued for HR; an uncertain write is reported as unconfirmed, never as a confirmed summary or confirmed review queue.
+
+## Update 2026-12-31: recovery through payroll drafts
+
+- `migrations/2026-12-31-hrm-payroll-advance-deductions.sql` (additive) records how much of an advance each payroll draft recovers. The amount is limited to the staff member's outstanding balance and stays editable while the draft is pending; approved and paid payroll is not changed.
+- The feature follows the same salary-advance switch, which remains OFF by default. With it OFF, payroll is calculated as before.
+- General-ledger posting and fund transfer are still outside this feature.

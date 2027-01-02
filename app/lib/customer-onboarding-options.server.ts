@@ -90,3 +90,13 @@ export async function customerPackages(db:D1Database,actor:StaffSession) {
     return read("NULL AS client_form_mode");
   }
 }
+
+export type RouterPlaces=Record<string,string>;
+/** Branch / POP follows the client's router, the same source staff scope uses. */
+export async function routerPlaces(db:D1Database,actor:StaffSession):Promise<RouterPlaces>{
+  const admin=["admin","super_admin"].includes(actor.role)&&!await db.prepare("SELECT 1 FROM enterprise_staff_scopes WHERE staff_id=? LIMIT 1").bind(actor.staffId).first();
+  const scope=admin?"1=1":"EXISTS(SELECT 1 FROM enterprise_staff_scopes sc WHERE sc.staff_id=? AND sc.branch_id IS r.branch_id AND (sc.pop_id IS NULL OR sc.pop_id=r.pop_id))";
+  const rows=await db.prepare(`SELECT r.id,b.name AS branch,p.name AS pop FROM erp_mikrotik_routers r LEFT JOIN branches b ON b.id=r.branch_id LEFT JOIN pops p ON p.id=r.pop_id
+    WHERE r.is_active=1 AND (b.id IS NOT NULL OR p.id IS NOT NULL) AND ${scope}`).bind(...(admin?[]:[actor.staffId])).all<{id:number;branch:string|null;pop:string|null}>();
+  return Object.fromEntries(rows.results.map(r=>[String(r.id),[r.branch,r.pop].filter(Boolean).join(" / ")]));
+}
