@@ -2,7 +2,8 @@ import {RestoreSectionDefaults} from "../components/RestoreSectionDefaults";
 import {PaymentGatewayRules} from "../components/PaymentGatewayRules";
 import {PaymentTokenPanel,type TokenPanelState} from "../components/PaymentTokenPanel";
 import {dateValue,emptyValidity} from "../lib/payment-validity";
-import {checkoutMerchant} from "../lib/bkash-v2-live-uat.server";
+import {checkoutMerchant,readPilot,PILOT_MAX_CODES} from "../lib/bkash-v2-live-uat.server";
+import {BkashLivePilotPanel} from "../components/BkashLivePilotPanel";
 import {testState,testRuntime,type TestEnv} from "../lib/bkash-v2-erp-test-policy.server";
 import {activeMode,configuredProfiles,v2ConnectionObservations,readV2Preference,liveEndpoint,readV2Validity,type VaultEnv} from "../lib/bkash-v2-vault.server";
 import {useEffect,useRef,useState,type FormEvent} from "react";
@@ -43,7 +44,8 @@ export async function loader({request,context}:LoaderFunctionArgs){
  const productionBase=tenant?await liveEndpoint(e,tenant).then(v=>v.baseUrl).catch(()=>""):"";
  const preference=tenant&&migrated?await readV2Preference(e,tenant).catch(()=>null):null;
  if(tenant&&environment==="live"&&enabled)enabled=!!await checkoutMerchant(e,tenant).catch(()=>null);
- return data({validity,preference,connections,environment,enabled,migrated,profiles,history,archive,erpTestAllowed,erpTest,liveMerchants,selectedLiveMerchant:selectedLiveMerchant?.merchant_account_id??Number(e.BKASH_V2_MERCHANT_ACCOUNT_ID||0),productionBase,liveEndpointReady:!!productionBase,canReveal:hasPermission(s,"payment.reveal_secret"),canResetToken:["admin","super_admin"].includes(s.role),runtimeEnabled:e.BKASH_V2_ENABLED==="true",vaultReady:!!e.BKASH_V2_CREDENTIAL_VAULT_KEY},{headers:{"Cache-Control":"private, no-store"}});
+ const livePilot=tenant&&migrated?await readPilot(e,tenant).catch(()=>null):null;
+ return data({livePilot,pilotMaxCodes:PILOT_MAX_CODES,canManagePilot:["admin","super_admin"].includes(s.role),validity,preference,connections,environment,enabled,migrated,profiles,history,archive,erpTestAllowed,erpTest,liveMerchants,selectedLiveMerchant:selectedLiveMerchant?.merchant_account_id??Number(e.BKASH_V2_MERCHANT_ACCOUNT_ID||0),productionBase,liveEndpointReady:!!productionBase,canReveal:hasPermission(s,"payment.reveal_secret"),canResetToken:["admin","super_admin"].includes(s.role),runtimeEnabled:e.BKASH_V2_ENABLED==="true",vaultReady:!!e.BKASH_V2_CREDENTIAL_VAULT_KEY},{headers:{"Cache-Control":"private, no-store"}});
 }
 type Demo={invoiceId:string;customerCode:string;amount:string};
 type InvoiceRow={id:number;invoice_number:string;due:number};
@@ -236,6 +238,7 @@ export default function BkashV2Settings(){
      </fieldset>
      <p>Actual gateway: {enabled?"Enabled":"Disabled"} ({cfg.environment}). Switching profiles starts the selected mode OFF. Existing Live orders continue verification.</p>
     </section>
+    {editingMode==="live"&&cfg.migrated&&<BkashLivePilotPanel pilot={cfg.livePilot} canEdit={cfg.canManagePilot} maxCodes={cfg.pilotMaxCodes} onSaved={()=>void revalidator.revalidate()}/>}
     <section className="pg-panel rounded border p-4 space-y-2"><h2 className="font-semibold">Activation and Expiry Date</h2><div className="grid grid-cols-2 gap-2"><label className="block text-sm">Activation date (UTC)<input type="date" className="block w-full rounded border p-2" value={activationDate} onChange={ev=>setActivationDate(ev.target.value)}/></label><label className="block text-sm">Expiry date (exclusive UTC)<input type="date" className="block w-full rounded border p-2" value={expiryDate} onChange={ev=>setExpiryDate(ev.target.value)}/></label></div><button type="button" className={button} disabled={busy} onClick={()=>void call(editingMode==="live"&&chosenMerchant?"merchant-validity":"profile-validity",{environment:editingMode,merchantAccountId:chosenMerchant?.id,activationDate,expiryDate})}>Save validity dates</button><p className="pg-muted">{editingMode==="live"&&chosenMerchant?"Changes validity only, not verification or payment activation.":"Global profile dates are configuration metadata; individual branch merchant validity remains required for settlement."}</p><a className="pg-sv-link underline" href="/payments?provider=bkash">Manage branch merchant validity</a></section>
    </div>
   </div>

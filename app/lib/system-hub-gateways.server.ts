@@ -1,6 +1,6 @@
 import type {HubContext} from "./system-hub-access.server";
 import {hasPermission} from "./auth.server";
-import {checkoutKey} from "./bkash-v2-live-uat.server";
+import {checkoutKey,pilotKey} from "./bkash-v2-live-uat.server";
 import {upayPrefix} from "./upay-sandbox-model.server";
 
 /** Read-only Gateway Center projection for the System Hub.
@@ -65,6 +65,9 @@ async function bkashCheckout(c:HubContext):Promise<GatewayRow>{
  // Live customer checkout is open only while the module's switch names a merchant.
  const customerSwitch=await setting(c,checkoutKey(t));
  const customersOn=!!customerSwitch&&customerSwitch!=="{}";
+ // Test-only mode: anything but a saved {"enabled":false} limits live checkout to test clients.
+ const pilotRaw=await setting(c,pilotKey(t));
+ const pilotOn=pilotRaw!==null&&pilotRaw!==undefined&&(()=>{try{return JSON.parse(pilotRaw).enabled!==false;}catch{return true;}})();
  const vault=await rows<{environment:string}>(c,"SELECT environment FROM bkash_v2_credential_vault WHERE tenant_id=? ORDER BY environment='live'",t);
  const liveMerchant=await n(c,"SELECT count(*) n FROM bkash_v2_settings s JOIN payment_merchant_accounts m ON m.id=s.merchant_account_id WHERE s.tenant_id=? AND s.environment='live' AND s.enabled=1 AND m.status='verified'",t);
  const last=await first<{at:number;status:string}>(c,"SELECT updated_at_ms at,status FROM bkash_v2_transactions WHERE tenant_id=? ORDER BY updated_at_ms DESC LIMIT 1",t);
@@ -74,7 +77,7 @@ async function bkashCheckout(c:HubContext):Promise<GatewayRow>{
  const held=await n(c,"SELECT count(*) n FROM bkash_v2_transactions WHERE tenant_id=? AND status IN ('creating','create_unknown','initiated','executing','query_pending','cancel_review','verified')",t);
  const newest=[last&&{at:last.at,text:"Order "+safeCode(last.status)},apiLast&&{at:apiLast.at,text:"API "+safeCode(apiLast.operation)+(apiLast.http?" · HTTP "+safeHttp(apiLast.http):"")}].filter(Boolean).sort((a,b)=>b!.at-a!.at)[0]||null;
  const setup=(liveMerchant??0)>0?"Live merchant verified":vault.length?"Saved: "+[...new Set(vault.map(v=>v.environment==="live"?"Live":"Sandbox"))].join(" + "):present(c,"BKASH_V2_APP_KEY")?"Saved in server settings":"Not set up";
- return {id:"bkash-checkout",group:"payment",label:"bKash Checkout",mode:environment==="live"&&enabled&&!customersOn?"Live (customers off)":modeLabel(environment,enabled),setup,lastActivity:newest?iso(newest.at):null,lastResult:newest?.text??null,
+ return {id:"bkash-checkout",group:"payment",label:"bKash Checkout",mode:environment==="live"&&enabled&&!customersOn?"Live (customers off)":environment==="live"&&enabled&&pilotOn?"Live (test clients only)":modeLabel(environment,enabled),setup,lastActivity:newest?iso(newest.at):null,lastResult:newest?.text??null,
   errors7d:apiErrors===null&&txErrors===null?null:(apiErrors??0)+(txErrors??0),held,manage:canPayments(c)?"/settings/payments/bkash-v2":null};
 }
 

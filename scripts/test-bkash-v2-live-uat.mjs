@@ -1,7 +1,7 @@
 // Regression entrypoint retained for CI. Only synthetic, in-memory invoices.
 import assert from "node:assert/strict";
 import {DatabaseSync} from "node:sqlite";
-import {checkoutKey,checkoutInvoices,mayReserve,reservation} from "../app/lib/bkash-v2-live-uat.server.ts";
+import {checkoutKey,checkoutInvoices,mayReserve,reservation,pilotKey,pilotInput,readPilot} from "../app/lib/bkash-v2-live-uat.server.ts";
 globalThis.fetch=()=>{throw Error("No provider calls")};
 const db=new DatabaseSync(":memory:");
 db.exec(`CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT);
@@ -31,7 +31,28 @@ assert.ok(!await check(1825,6));
 db.exec("UPDATE payments SET amount=11 WHERE invoice_id=1");
 assert.ok(!await check());
 assert.ok(await check(1725));
+// Live test-only mode: only listed client codes see or reserve a checkout.
+const setPilot=v=>db.prepare("INSERT INTO settings VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(pilotKey("tenant-a"),v);
+const checkB=()=>mayReserve(env,reservation("tenant-a",5,2,"B",5,1000));
+assert.ok(await checkB(),"no pilot setting keeps checkout open");
+setPilot(JSON.stringify({enabled:true,clientCodes:["A"]}));
+assert.ok(await check(1725));assert.ok(!await checkB());
+assert.deepEqual(await checkoutInvoices(env,"tenant-a",2,"B"),[]);
+assert.equal((await list()).length,4);
+setPilot(JSON.stringify({enabled:true,clientCodes:["a"]}));
+assert.deepEqual(await list(),[],"client codes match exactly");
+setPilot("not json");
+assert.deepEqual(await list(),[],"an unreadable pilot value fails closed");assert.ok(!await checkB());
+assert.deepEqual(await readPilot(env,"tenant-a"),{enabled:true,clientCodes:[]});
+setPilot(JSON.stringify({enabled:false,clientCodes:["A"]}));
+assert.ok(await checkB(),"an explicit OFF reopens checkout");
+assert.deepEqual(await readPilot(env,"tenant-a"),{enabled:false,clientCodes:["A"]});
+assert.equal(await readPilot(env,"tenant-b"),null);
+assert.deepEqual(pilotInput({enabled:true,clientCodes:[" A ","A","B-2"]}),{enabled:true,clientCodes:["A","B-2"]});
+for(const bad of [{enabled:"yes"},{enabled:true,clientCodes:[]},{enabled:true,clientCodes:["x y"]},{enabled:true,clientCodes:Array.from({length:21},(_,i)=>"C"+i)},{enabled:true,clientCodes:[5]}])assert.throws(()=>pilotInput(bad),/^Error: PILOT_/);
+assert.deepEqual(pilotInput({enabled:false}),{enabled:false,clientCodes:[]});
 db.exec("UPDATE bkash_v2_mode_control SET enabled=0");
 assert.ok(!await check(1725));
 db.close();
 console.log("PASS explicit Master, exact balance, ownership, arbitrary invoice count, pending and revocation");
+console.log("PASS live test-only mode: listed clients only, exact match, fail closed, explicit OFF reopens, input validation");
