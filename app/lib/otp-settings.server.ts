@@ -62,7 +62,8 @@ export async function saveChannel(env:OtpEnv,actor:number,kind:unknown,values:un
   const next:Record<string,string>={};
   for(const field of fields){
    const value=typeof input[field]==="string"?(input[field] as string).trim():"";
-   if(kind==="email"&&field==="from"&&input[field]===""&&saved.email?.from){next.from=saved.email.from;continue;}
+   const prior=saved[kind as OtpKind]?.[field];
+   if(input[field]===""&&prior&&valid[field](prior)&&!["apiKey","token","botToken"].includes(field)){next[field]=prior;continue;}
    if(!valid[field](value))return 400;
    next[field]=value;
   }
