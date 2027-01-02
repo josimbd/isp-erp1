@@ -185,3 +185,6 @@ console.log("PASS package binding, disabled protocols/fields, selected router in
   await check("Unidentified installation cannot borrow an Agent poll","outbound_agent","agent",false,{age:2000,noTenant:true});
   console.log("PASS scoped package inventory: "+count+" synthetic SQLite connectivity and binding cases; no production writes");
 }
+
+// Actual named POP tariff route and additive synthetic SQLite migration.
+await import("./test-pop-named-tariffs.mjs");
