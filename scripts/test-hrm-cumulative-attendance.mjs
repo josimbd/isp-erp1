@@ -49,11 +49,15 @@ const deps={
  "../lib/hrm-shared-kiosk.server":{resolveSharedKiosk:async()=>null},
  "../lib/auth.server":{getStaffSession:async()=>({staffId:3,role:"staff"}),hasPermission:()=>true,isSameOrigin:()=>true},
 };
+const punchSource=ts.transpileModule(readFileSync(new URL("../app/lib/hrm-mobile-punch.server.ts",import.meta.url),"utf8"),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText;
 const moment=Date.parse("2026-11-29T18:00:00+06:00");
 class FixedDate extends Date {
  constructor(...args){super(...(args.length?args:[moment]));}
  static now(){return moment;}
 }
+const punchModule={exports:{}};
+new Function("exports","require","Date",punchSource)(punchModule.exports,key=>{const dep=key.replace("./","../lib/");if(!Object.hasOwn(deps,dep))throw Error("Unexpected test import "+key);return deps[dep]},FixedDate);
+deps["../lib/hrm-mobile-punch.server"]=punchModule.exports;
 new Function("exports","require","Date",route)(routeModule.exports,key=>{if(!Object.hasOwn(deps,key))throw Error("Unexpected test import "+key);return deps[key]},FixedDate);
 const insert=db.prepare("INSERT INTO hrm_attendance_events(staff_id,occurred_at,punch_type,source,processing_status,device_id,raw_payload_json) VALUES(?,?,?,?,'processed',?,?)");
 const dailySummary=db.prepare("INSERT INTO employee_attendance(staff_id,date,status,check_in) VALUES(?,?,'present',?)");

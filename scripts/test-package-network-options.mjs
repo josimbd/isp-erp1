@@ -185,3 +185,27 @@ console.log("PASS package binding, disabled protocols/fields, selected router in
   await check("Unidentified installation cannot borrow an Agent poll","outbound_agent","agent",false,{age:2000,noTenant:true});
   console.log("PASS scoped package inventory: "+count+" synthetic SQLite connectivity and binding cases; no production writes");
 }
+
+// Parent Branch / POP on the client form follows the router and the staff scope.
+{
+  const {stripTypeScriptTypes}=await import("node:module"),{readFileSync}=await import("node:fs"),{DatabaseSync}=await import("node:sqlite");
+  const source=stripTypeScriptTypes(readFileSync("app/lib/customer-onboarding-options.server.ts","utf8"),{mode:"strip"});
+  const start=source.indexOf("export async function routerPlaces(");
+  assert.ok(start>0);
+  const routerPlaces=new Function(source.slice(start).replace("export ","")+"\nreturn routerPlaces")();
+  const db=new DatabaseSync(":memory:");
+  db.exec(`CREATE TABLE enterprise_staff_scopes(staff_id INTEGER,branch_id INTEGER,pop_id INTEGER);
+    CREATE TABLE branches(id INTEGER,name TEXT);CREATE TABLE pops(id INTEGER,name TEXT);
+    CREATE TABLE erp_mikrotik_routers(id INTEGER,name TEXT,is_active INTEGER,branch_id INTEGER,pop_id INTEGER);
+    INSERT INTO branches VALUES(1,'North'),(2,'South');INSERT INTO pops VALUES(7,'POP A'),(8,'POP B');
+    INSERT INTO erp_mikrotik_routers VALUES(1,'a',1,1,7),(2,'b',1,2,8),(3,'c',1,1,NULL),(4,'d',0,1,7),(5,'e',1,NULL,NULL);
+    INSERT INTO enterprise_staff_scopes VALUES(5,1,NULL),(6,1,7),(9,2,NULL);`);
+  const d1={prepare:sql=>{const q=db.prepare(sql);let args=[];const s={bind:(...v)=>(args=v,s),first:async()=>q.get(...args)??null,all:async()=>({results:q.all(...args)})};return s;}};
+  const read=(staffId,role)=>routerPlaces(d1,{staffId,role});
+  assert.deepEqual(await read(1,"super_admin"),{1:"North / POP A",2:"South / POP B",3:"North"},"Active mapped routers only");
+  assert.deepEqual(await read(5,"manager"),{1:"North / POP A",3:"North"},"Branch staff see their branch");
+  assert.deepEqual(await read(6,"manager"),{1:"North / POP A"},"POP staff see their POP");
+  assert.deepEqual(await read(9,"admin"),{2:"South / POP B"},"A scoped admin stays scoped");
+  assert.deepEqual(await read(4,"manager"),{},"Unassigned staff see none");
+  console.log("PASS client form Parent Branch / POP scope");
+}

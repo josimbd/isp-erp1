@@ -64,7 +64,6 @@ function setup(t) {
     ALTER TABLE customers ADD COLUMN client_type TEXT;
     ALTER TABLE customers ADD COLUMN protocol_type TEXT DEFAULT 'pppoe';
     ALTER TABLE customers ADD COLUMN username TEXT DEFAULT 'fixture';
-    ALTER TABLE customers ADD COLUMN is_vip INTEGER DEFAULT 0;
     ALTER TABLE customers ADD COLUMN expire_date TEXT;
     ALTER TABLE invoices ADD COLUMN archived_at TEXT;
     ALTER TABLE payments ADD COLUMN discount_amount REAL;

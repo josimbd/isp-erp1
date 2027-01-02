@@ -93,3 +93,40 @@ export async function settleMatchedProviderPayment(
  currency:"BDT",internalOrderId:input.internalOrderId
  });
 }
+/** Owner-approved 2027-01-02: one verified bKash PayBill payment that pays
+ * every open bill of one customer, oldest first. The provider proof is checked
+ * once for the whole amount; each bill then needs its own verified order row,
+ * and the first part keeps the provider TrxId so it stays globally unique. */
+export async function settleMatchedProviderPaymentParts(
+ env:PaymentPolicyEnv,
+ input:{claim:PaymentClaim;merchant:MerchantIdentity;authorization:string;inquiry:InquiryAdapter;internalOrderId:string},
+ parts:{internalOrderId:string;transactionId:string;invoiceId:number;amountMinor:number}[]
+){
+ const db=env.DB;
+ const {claim,merchant}=input;
+ if(claim.provider!=="bkash"||parts.length<2||parts.length>12)throw new SettlementError("Multi-bill settlement is bKash PayBill only",403);
+ const policy=await readPaymentPolicy(env);
+ if(!permitsGateway(policy,"BKASH_PAYBILL")||!permitsFeature(policy,"live_mode")||!permitsFeature(policy,"auto_settlement_renewal"))throw new SettlementError("Central policy denied",403);
+ if(merchant.environment!=="live")throw new SettlementError("Live evidence required",403);
+ if(parts[0].internalOrderId!==input.internalOrderId||parts[0].transactionId!==claim.transaction_id)throw new SettlementError("First part must carry the provider transaction",409);
+ if(parts.reduce((t,x)=>t+x.amountMinor,0)!==Math.round(Number(claim.amount)*100))throw new SettlementError("Parts must add up to the verified amount",409);
+ const verification=await verifyProviderPayment({...input,mode:"inquiry"});
+ if(verification.kind!=="live_verified"||verification.transactionId!==claim.transaction_id)
+  throw new SettlementError("Independent live verification required",503);
+ const account=await db.prepare("SELECT id FROM payment_merchant_accounts WHERE id=? AND provider='BKASH_PAYBILL' AND environment='live' AND status='verified' AND activation_at_ms<=? AND (expiry_at_ms IS NULL OR expiry_at_ms>?)").bind(merchant.merchantId,Date.now(),Date.now()).first();
+ if(!account)throw new SettlementError("Merchant unavailable",403);
+ const match=await resolvePaybillCustomerCode(db,claim.client_code);
+ if(!match.matched)throw new SettlementError("Customer requires unmatched review",409);
+ for(const part of parts){
+  const order=await db.prepare("SELECT invoice_id,customer_id,amount_minor,currency,provider_transaction_id FROM payment_checkout_attempts WHERE internal_order_id=? AND merchant_account_id=? AND gateway='bkash' AND environment='live' AND status='verified'")
+   .bind(part.internalOrderId,merchant.merchantId).first<{invoice_id:number;customer_id:number;amount_minor:number;currency:string;provider_transaction_id:string}>();
+  if(!order||order.customer_id!==match.customerId||order.invoice_id!==part.invoiceId||order.amount_minor!==part.amountMinor||order.currency!=="BDT"||order.provider_transaction_id!==part.transactionId)
+   throw new SettlementError("Verified order binding required",409);
+ }
+ return PaymentSettlementEngine.processIncomingPaymentParts(env,parts.map(part=>({
+  gateway:"bkash" as const,invoiceId:part.invoiceId,customerId:match.customerId,
+  amount:part.amountMinor/100,transactionId:part.transactionId,
+  verificationSource:verification.verificationSource,verifiedByServer:true as const,
+  currency:"BDT" as const,internalOrderId:part.internalOrderId
+ })));
+}

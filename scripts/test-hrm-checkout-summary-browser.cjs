@@ -12,7 +12,7 @@ async function main(){
  import {createRoot} from "react-dom/client";
  import Attendance from "./app/components/StaffAttendancePunch.tsx";
  createRoot(document.getElementById("root")).render(<Attendance/>);
- `,loader:'jsx',resolveDir:repo},bundle:true,platform:'browser',format:'iife',write:false,plugins:[{name:'synthetic-attendance-boundaries',setup(build){
+ `,loader:'jsx',resolveDir:repo},bundle:true,platform:'browser',format:'iife',write:false,loader:{'.css':'empty'},plugins:[{name:'synthetic-attendance-boundaries',setup(build){
   build.onResolve({filter:/use-ui-language$/},()=>({path:'language',namespace:'attendance-fixture'}));
   build.onResolve({filter:/StaffDocumentsPanel$/},()=>({path:'documents',namespace:'attendance-fixture'}));
   build.onLoad({filter:/.*/,namespace:'attendance-fixture'},args=>({contents:args.path==='language'?'export const useUiLanguage=()=>({language:"en",t:v=>v});':'export default function Documents(){return null;}'}));
