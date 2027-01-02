@@ -56,6 +56,7 @@ import { findVerifiedSessionCustomers, loadClientConnectionHistory, loadClientNe
 import { getSmsConfig } from "../lib/sms";
 
 import { inactivePendingClientsLink,clientLifecycleLinks } from "../lib/ui-navigation";
+import { invoiceEmailReady } from "../lib/email";
 
 const QuickIcon=({path}:{path:string})=><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" aria-hidden="true"><path d={path}/></svg>;
 const filterLabel = {display:"grid",gap:5,fontSize:11,fontWeight:700,color:"var(--jos-muted,#526777)"} as const;
@@ -306,7 +307,7 @@ async function loadCustomerDirectory({ context, request }: LoaderFunctionArgs, i
     canEditPayment: hasPermission(session,"payments.remarks.edit") || hasPermission(session,"payments.assign_receiver"),
     canNetworkDetails,
     smsConfigured: Boolean(smsConfig?.apiUrl),
-    emailConfigured: Boolean(integrationEnv.RESEND_API_KEY?.trim() && integrationEnv.INVOICE_FROM_EMAIL?.trim()),
+    emailConfigured: await invoiceEmailReady(integrationEnv as Env),
     staff: staffRows.results || [], boxes: boxRows.results || [],
   };
 }

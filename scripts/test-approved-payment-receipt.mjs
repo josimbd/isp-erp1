@@ -20,3 +20,5 @@ assert.ok(route.indexOf("if (!await paymentReviewAllowed(")<route.indexOf("SELEC
 assert.match(route,/Referenced months \(receipt note only\)/);
 assert.match(route,/Not separate invoice payments/);
 console.log("PASS: approved payment receipt authorization, status, scope, cache, and UI guards");
+
+await import("./test-billing-email.mjs");
