@@ -32,6 +32,9 @@
     "apps/control-plane/migrations/joslink-packages/0001_packages.sql": "39d91933be4f2f90d8a0aaae787e55c32725f894ec4e7562bf8227bd80293371",
     "apps/control-plane/migrations/joslink-packages/0002_signup.sql": "890f3ef363587af23e74845252d2bd4973057cd621ce553cf962def97c178c07",
     "migrations/2026-12-31-commercial-license-scopes.sql": "49a6a5df3acf87ac6d4e0e4543d51ae7869a820bb2bfd067d70b971801e55446",
+    "apps/control-plane/migrations/joslink-packages/0003_nodes.sql": "1ca9b3d43867c7f476753ad9e095e6509439bd29c1f9051af6a2236288f3547c",
+    "apps/control-plane/migrations/joslink-packages/0004_software_payments.sql": "93e345f7e1d18ca1244f36719d66aa4de29ec3658d7457679b67484758b0418d",
+    "apps/control-plane/migrations/joslink-packages/0005_portal_texts.sql": "830f4d570ebe95a3cee8147dc4f2c597f58981e440d769512a7eb292de885eeb",
     "apps/control-plane/schema.sql": "960c6f64695f0eafff776b825d1a67fc29b72d427becc6a1d852809dba051b8d",
     "migrations/0001_staff_auth.sql": "c0d77dfb92d5bd564676c03795e981355f3ba32a6b1fe19fdeca561a956b89ee",
     "migrations/0002_config_options.sql": "8b96b28aee9db14882000e4d5303f48b48a9223aaf7626c82d6569168cb4c471",
@@ -303,10 +306,10 @@
     "migrations/2027-01-02-request-coverage.sql": "e79aaef2256f4ea25b8bb571e3f6cb6f8a24bd7d21194e0dfa3c4298962210b7",
     "migrations/2027-01-01-billing-engine.sql": "8e15fd88ac99fd9d2274f55f5f82425034ea736f5114f448c9e5a3942ca362c0",
     "migrations/2027-01-01-system-hub-ai-training.sql": "52ba201593005a828b6c7ed06c2550b1083be17c36f2ceb75ef99f478b71a5bd",
-    "migrations/2027-01-01-joslink-sms-wallet.sql": "65cff6f4e309b3536c59d4652e9a0d50f985a126912eeaba209b3f324e3bfc5a",
     "migrations/2026-12-31-search-log-indexes.sql": "a3a4769e5f3b0f6af23d658ea58b0badb1ef2f364494af8e4858963a9fa4e6ab",
-    "migrations/2027-01-02-joslink-shared-channels.sql": "88b1b3c52449831dcf1a1168f3e3ed57d44b388aa7d082d617e9c9e0fe0fe933",
-    "migrations/2027-01-02-joslink-message-relay.sql": "dee3df36d92b5d59e63b6887ed85fb27bb1da29ca9d718e7d0d5b8624820e180"
+    "migrations/2027-01-01-joslink-sms-wallet.sql": "65cff6f4e309b3536c59d4652e9a0d50f985a126912eeaba209b3f324e3bfc5a",
+    "migrations/2027-01-02-joslink-message-relay.sql": "dee3df36d92b5d59e63b6887ed85fb27bb1da29ca9d718e7d0d5b8624820e180",
+    "migrations/2027-01-02-joslink-shared-channels.sql": "88b1b3c52449831dcf1a1168f3e3ed57d44b388aa7d082d617e9c9e0fe0fe933"
   },
   "edges": [
     "app/lib/auto-suspend.ts -> app/lib/sms.ts",
@@ -350,6 +353,7 @@
     "app/lib/olt-switch-collector.server.ts -> app/lib/auth.server.ts",
     "app/lib/olt-switch-commands.server.ts -> app/lib/auth.server.ts",
     "app/lib/olt-switch-inventory.server.ts -> app/lib/auth.server.ts",
+    "app/lib/outage-notice.server.ts -> app/lib/sms.ts",
     "app/lib/payment-global-profile.server.ts -> app/lib/auth.server.ts",
     "app/lib/payment-integration-keys.server.ts -> app/lib/auth.server.ts",
     "app/lib/payment-review-scope.server.ts -> app/lib/auth.server.ts",
@@ -400,6 +404,7 @@
     "app/routes/api.sms-send.tsx -> app/lib/customer-branch-scope.server.ts",
     "app/routes/api.sms-send.tsx -> app/lib/customer-retention.server.ts",
     "app/routes/api.sms-send.tsx -> app/lib/list-layout.server.ts",
+    "app/routes/api.sms-send.tsx -> app/lib/outage-notice.server.ts",
     "app/routes/api.sms-send.tsx -> app/lib/ui-table.server.ts",
     "app/routes/api.sms-send.tsx -> react-router",
     "app/routes/billing-daily-operations.tsx -> app/lib/auth.server.ts",
@@ -457,5 +462,5 @@
     "workers/app.ts runAutoSuspend 2",
     "workers/app.ts sendSms 5"
   ],
-  "tests": "b12c9fb3557bb0244e4366d8fc669b57ff3929ad0ec85490c78d38ca297da5f0"
+  "tests": "d92b3bb744b1fd0d0a5742ba693824ad249293c04c81800c53d23f8c508d459a"
 }
