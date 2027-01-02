@@ -7,7 +7,7 @@ const esbuild=require("esbuild");
 const React=require("react");
 const {renderToStaticMarkup}=require("react-dom/server");
 function loadPortal(){
-  const exports=["app/lib/expired-portal","app/lib/expired-portal-view.server","app/lib/expired-portal-admin.server","app/lib/billing-portal.server","app/lib/expired-portal-actions.server","app/components/ExpiredPortal"];
+  const exports=["app/lib/expiry-design","app/lib/expiry-test.server","app/lib/expired-portal","app/lib/expired-portal-view.server","app/lib/expired-portal-admin.server","app/lib/billing-portal.server","app/lib/expired-portal-actions.server","app/components/ExpiredPortal"];
   const {outputFiles}=esbuild.buildSync({stdin:{contents:exports.map(p=>'export * from "./'+p+'"').join("\n"),resolveDir:process.cwd()},bundle:true,write:false,platform:"node",packages:"external",format:"cjs",jsx:"automatic"});
   const m=new Module(__filename,module);m.filename=__filename;m.paths=module.paths;m._compile(outputFiles[0].text,__filename);return m.exports;
 }
@@ -83,5 +83,36 @@ function database(){
   assert.equal((await p.projectPortal(database().env,2,false)).identity.name,"Fixture ISP");
   await assert.rejects(p.projectPortal({...env,PAYMENT_POLICY_MODE:"central_managed",PAYMENT_POLICY_TENANT_ID:"other",PAYMENT_POLICY_DB:env.DB},2,false));
   assert.equal(sql.prepare("SELECT hits FROM billing_lookup_limits WHERE tenant_id='another-tenant'").get().hits,1);
+  // Verify new JSON through the real save/read path without changing the legacy template fixtures.
+  sql.exec("ALTER TABLE customers ADD COLUMN monthly_bill REAL; UPDATE customers SET monthly_bill=500; ALTER TABLE invoices ADD COLUMN invoice_number TEXT; UPDATE invoices SET invoice_number='INV-TEST'; ALTER TABLE payments ADD COLUMN payment_date TEXT;");
+  sql.exec("INSERT INTO payments VALUES(10,1,1,'completed',25,0,'2026-12-01')");
+  const skin=p.newDesign();
+  Object.assign(skin,{theme:"Dark",title:"{name} / {customer_code}",message:"{package} {username} {monthly_bill} {due} {expiry_date}",showNotice:true,notice:"Call {phone}",footer:"{company}",phone:"01234567890",showPackage:false});
+  const tenantDesign={...t,design:skin,blocks:[{...p.newBlock("info","client"),fields:["due","client","package","expiry"]}]};
+  await save("tenant",tenantDesign,2);
+  const full=await p.projectPortal(env,1,true);
+  assert.equal(full.design.title,"Main / C1");
+  assert.equal(full.design.message,"— — 500 75 2020-01-01");
+  assert.equal(full.design.lastPaid,"2026-12-01");
+  assert.equal(full.design.invoices[0].amount,"75.00");
+  assert.equal(full.design.footer,"Main custom");
+  assert.doesNotMatch(JSON.stringify(full),/private-main|Fiber|\{username\}/);
+  assert.doesNotMatch(JSON.stringify(await project(null)),/Main \/ C1|01234567890|INV-TEST|private-main/);
+  assert.doesNotMatch(JSON.stringify(await project(1)),/Main \/ C1|2026-12-01|INV-TEST/);
+  assert.doesNotMatch(JSON.stringify(await project(2)),/01234567890/);
+  for(const invalid of [{color:"url(x)"},{theme:"constructor"},{title:"<script>"},{message:"{password}"},{invoices:"yes"}]){
+    assert.throws(()=>p.parseTemplate({...tenantDesign,design:{...skin,...invalid}}));
+  }
+  const search=new FormData();search.set("query","C1");
+  const matches=await (await p.testCustomer(env,{role:"super_admin"},search)).json();
+  assert.equal(matches.customers.length,1);
+  assert.equal(matches.customers[0].mobile,"018****0001");
+  const preview=renderToStaticMarkup(React.createElement(p.ExpiredPortal,{portal:full,preview:true}));
+  assert.match(preview,/Main \/ C1/);assert.doesNotMatch(preview,/href=|<form/);
+  skin.auto=false;skin.invoices=false;skin.lastPaid=false;
+  await save("tenant",tenantDesign,3);
+  assert.doesNotMatch(JSON.stringify(await p.projectPortal(env,1,true,true)),/C1|INV-TEST|01234567890/);
+  assert.doesNotMatch(JSON.stringify(await p.projectPortal(env,1,true)),/INV-TEST|2026-12-01/);
+  console.log("PASS expiry designs, tags, hidden fields, authenticated invoices, preview, masked search, auto recognition OFF.");
   console.log("PASS expired portal resolution, separate tenant databases, explicit merchant and manual scope, public proof and throttling, SSR field hiding, revisions, TrxID and voucher replay.");
 })().catch(e=>{console.error(e);process.exitCode=1});

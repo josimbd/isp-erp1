@@ -1,0 +1,9 @@
+{
+  // Account of joslinkbd.com. EDGE_SECRET is a secret; the addresses this Worker
+  // answers on are attached at switch-over, not by a deploy.
+  "name": "joslink-edge",
+  "main": "./worker.mjs",
+  "compatibility_date": "2026-10-23",
+  "workers_dev": false,
+  "preview_urls": false
+}

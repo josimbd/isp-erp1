@@ -78,6 +78,9 @@ AI_RULES.md
 # JOSLink central package tables and starting prices; reviewed source, not a data export.
 !/apps/control-plane/migrations/joslink-packages/0001_packages.sql
 !/apps/control-plane/migrations/joslink-packages/0002_signup.sql
+!/apps/control-plane/migrations/joslink-packages/0003_nodes.sql
+!/apps/control-plane/migrations/joslink-packages/0004_software_payments.sql
+!/apps/control-plane/migrations/joslink-packages/0005_portal_texts.sql
 # Additive accounting ledger schema source; this exact path is not a data export.
 !/migrations/2027-01-01-accounting-entries.sql
 !/migrations/2026-12-31-search-log-indexes.sql

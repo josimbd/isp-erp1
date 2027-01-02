@@ -83,7 +83,7 @@ function parseGatewayResponse(raw:string,allowSandboxTokenUnfold:boolean):{data:
  return {data,normalized,escapedControls};
 }
 const usableToken=(value:unknown):value is string=>typeof value==="string"&&/^[\x21-\x7e]+$/.test(value);
-export async function postV2(e:V2Env,tenant:string,op:Operation,payload:Record<string,unknown>,headers:Record<string,string>){
+export async function postV2(e:V2Env,tenant:string,op:Operation,payload:Record<string,unknown>,headers:Record<string,string>,info?:{status:number|null}){
  const c=cfg(e),start=clock(),controller=new AbortController(),timer=setTimeout(()=>controller.abort(),30000);
  let status:number|null=null,evidence:Record<string,unknown>={outcome:"NO_VALID_RESPONSE"};
  const path=op==="query"&&c.mode==="sandbox"&&e.BKASH_V2_QUERY_PATH==="payment/status"?"payment/status":paths[op];
@@ -94,7 +94,7 @@ export async function postV2(e:V2Env,tenant:string,op:Operation,payload:Record<s
   const relayRow=tenant==="v2-preview-test001"?null:await one<{value:string}>(e,"SELECT value FROM settings WHERE key=?","payment-relay:profiles:"+tenant).catch(error=>{if(error instanceof Error&&/no such table.*settings/i.test(error.message))return null;throw error;});
   const relayEnabled=relayRow&&JSON.parse(relayRow.value).some((p:{provider:string;environment:string;enabled:boolean})=>p.provider==="bkash"&&p.environment===c.mode&&p.enabled===true);
   const r=relayEnabled?await (await import("./payment-gateway-relay.server")).gatewayRelayFetch(e,tenant,"bkash",c.mode,c.base+"/"+path,request):await fetch(c.base+"/"+path,request);
-  status=r.status;if(status>=300&&status<400)throw new V2Error("GATEWAY_REDIRECT_REJECTED",502);
+  status=r.status;if(info)info.status=status;if(status>=300&&status<400)throw new V2Error("GATEWAY_REDIRECT_REJECTED",502);
   const raw=await r.text();
   let parsed:ReturnType<typeof parseGatewayResponse>;
   try{parsed=parseGatewayResponse(raw,c.mode==="sandbox"&&(op==="grant"||op==="refresh"));}
@@ -121,7 +121,7 @@ export async function postV2(e:V2Env,tenant:string,op:Operation,payload:Record<s
   }
  }
 }
-type TokenRow={ciphertext:string|null;iv:string|null;expires_at_ms:number;lease_id:string|null;lease_until_ms:number;call_newer_ms:number};
+type TokenRow={ciphertext:string|null;iv:string|null;expires_at_ms:number;lease_id:string|null;lease_until_ms:number;call_newer_ms:number;call_older_ms:number};
 type Tokens={access:string;refresh:string|null;refreshUntil:number};
 async function tokenKey(e:V2Env){const v=e.BKASH_V2_TOKEN_ENCRYPTION_KEY!;return crypto.subtle.importKey("raw",Uint8Array.from(v.match(/../g)!,x=>parseInt(x,16)),"AES-GCM",false,["encrypt","decrypt"]);}
 async function openToken(e:V2Env,row:TokenRow,scope:string):Promise<Tokens|null>{
@@ -145,7 +145,13 @@ const AUTH_LEASE_MS=90000,AUTH_MIN_SPACING_MS=120000,AUTH_WAIT_MS=35000;
 export async function getV2Token(e:V2Env,tenant:string,observe?:(source:"cached"|"provider",expiresAtMs:number)=>void,purpose:"payment"|"connection"="payment"){
  const c=cfg(e),scope=await tokenScope(c),minValidity=purpose==="connection"?0:300000,revision=e.BKASH_V2_CREDENTIAL_UPDATED_AT_MS??0;
  const read=()=>one<TokenRow>(e,"SELECT * FROM bkash_v2_token WHERE scope=?",scope);
- const busy=()=>new V2Error("TOKEN_BUSY_OR_RATE_LIMIT",503);
+ // Say when the shared budget (2 per rolling hour, 2 minutes apart) allows
+ // the next token call, so a connection test does not look like an outage.
+ const busy=(row?:TokenRow|null)=>{
+  const at=row?Math.max(row.call_older_ms+3600000,row.call_newer_ms+AUTH_MIN_SPACING_MS,row.lease_until_ms):0;
+  const wait=Math.ceil((at-clock())/60000);
+  return new V2Error("TOKEN_BUSY_OR_RATE_LIMIT",503,wait>0?{externalCode:"TOKEN_BUDGET_WAIT",errorMessageEn:"bKash allows two token requests per hour. Try again in about "+wait+" minute"+(wait===1?"":"s")+"."}:undefined);
+ };
  const reuse=async(row:TokenRow|null,min:number)=>{
   if(!row||row.call_newer_ms<revision||row.expires_at_ms<=clock()+min)return null;
   const token=await openToken(e,row,scope);
@@ -158,14 +164,14 @@ export async function getV2Token(e:V2Env,tenant:string,observe?:(source:"cached"
   const deadline=clock()+AUTH_WAIT_MS;
   let delay=250;
   while(row&&row.lease_id&&row.lease_until_ms>clock()){
-   if(clock()>=deadline)throw busy();
+   if(clock()>=deadline)throw busy(row);
    await new Promise<void>(resolve=>setTimeout(resolve,Math.min(deadline-clock(),delay+Math.floor(Math.random()*100))));
    row=await read();
    delay=Math.min(1000,delay*2);
   }
   const token=await reuse(row,purpose==="connection"?0:35000);
   if(token!==null)return token;
-  throw busy();
+  throw busy(row);
  };
  await run(e,"INSERT OR IGNORE INTO bkash_v2_token(scope) VALUES(?)",scope);
  // Invalidate older tokens without resetting either grant budget timestamp.
@@ -189,13 +195,28 @@ export async function getV2Token(e:V2Env,tenant:string,observe?:(source:"cached"
   // without enough time remaining for the 30-second transport timeout.
   const owner=await read();
   if(owner?.lease_id!==lease||owner.lease_until_ms<=clock()+35000)throw new V2Error("TOKEN_LEASE_LOST",503);
-  const op=usableToken(cached?.refresh)&&cached!.refreshUntil>start?"refresh":"grant";
+  let op:"refresh"|"grant"=usableToken(cached?.refresh)&&cached!.refreshUntil>start?"refresh":"grant";
   const b:Record<string,unknown>={app_key:c.appKey,app_secret:c.appSecret};if(op==="refresh")b.refresh_token=cached!.refresh;
-  const d=await postV2(e,tenant,op,b,{username:c.username,password:c.password});
+  const answer={status:null as number|null};
+  let d=await postV2(e,tenant,op,b,{username:c.username,password:c.password},answer);
+  if(op==="refresh"&&answer.status===200&&!providerOK(d)){
+   // bKash answered the refresh with a definite rejection (e.g. 9999 after
+   // the refresh token was revoked). Forget that refresh token so no later
+   // request repeats it, then use this same reservation for one Grant Token.
+   // A reservation still allows one Grant at most: two per rolling hour.
+   const keep={access:cached!.access,refresh:null,refreshUntil:0},kiv=crypto.getRandomValues(new Uint8Array(12));
+   const kept=await crypto.subtle.encrypt({name:"AES-GCM",iv:kiv,additionalData:encoder.encode(scope)},await tokenKey(e),encoder.encode(JSON.stringify(keep)));
+   await run(e,"UPDATE bkash_v2_token SET ciphertext=?,iv=? WHERE scope=? AND lease_id=?",b64(kept),b64(kiv),scope,lease);
+   const still=await read();
+   if(still?.lease_id!==lease||still.lease_until_ms<=clock()+35000)throw new V2Error("TOKEN_REJECTED",502,providerError(e,d));
+   op="grant";delete b.refresh_token;
+   d=await postV2(e,tenant,op,b,{username:c.username,password:c.password});
+  }
   const ttl=Number(d.expires_in);
   if(!providerOK(d)||!usableToken(d.id_token)||!Number.isFinite(ttl)||ttl<=60)throw new V2Error("TOKEN_REJECTED",502,providerError(e,d));
   if(d.refresh_token!==undefined&&d.refresh_token!==null&&d.refresh_token!==""&&!usableToken(d.refresh_token))throw new V2Error("V2_INVALID_TOKEN_FORMAT",502);
-  const next={access:d.id_token,refresh:usableToken(d.refresh_token)?d.refresh_token:cached?.refresh??null,refreshUntil:usableToken(d.refresh_token)?start+27*86400000:cached?.refreshUntil??0};
+  const carried=op==="refresh"?cached:null;
+  const next={access:d.id_token,refresh:usableToken(d.refresh_token)?d.refresh_token:carried?.refresh??null,refreshUntil:usableToken(d.refresh_token)?start+27*86400000:carried?.refreshUntil??0};
   const iv=crypto.getRandomValues(new Uint8Array(12));
   const cipher=await crypto.subtle.encrypt({name:"AES-GCM",iv,additionalData:encoder.encode(scope)},await tokenKey(e),encoder.encode(JSON.stringify(next)));
   const saved=await run(e,"UPDATE bkash_v2_token SET ciphertext=?,iv=?,expires_at_ms=?,lease_id=NULL,lease_until_ms=0 WHERE scope=? AND lease_id=? AND lease_until_ms>?",b64(cipher),b64(iv),start+ttl*1000,scope,lease,clock());
@@ -210,4 +231,24 @@ export function checkoutUrl(e:V2Env,value:unknown){
  const u=new URL(value),c=cfg(e);
  if(u.protocol!=="https:"||u.username||u.password||u.port||!c.checkoutHosts.some(h=>h===u.hostname||(c.mode==="live"&&(h==="*.bka.sh"||h==="*.bkash.com")&&u.hostname.endsWith(h.slice(1))&&u.hostname!==h.slice(2)))||(c.mode==="sandbox")!==u.hostname.includes("sandbox"))throw new V2Error("UNTRUSTED_CHECKOUT_URL",502);
  return u.href;
+}
+/** Token state for the admin panel. Never returns token values: only whether
+ * an access or refresh token is saved, expiry, and the shared hourly budget. */
+export async function v2TokenState(e:V2Env){
+ const c=cfg(e),scope=await tokenScope(c),now=clock(),row=await one<TokenRow>(e,"SELECT * FROM bkash_v2_token WHERE scope=?",scope);
+ const revision=e.BKASH_V2_CREDENTIAL_UPDATED_AT_MS??0;
+ let refreshSaved=false,accessSaved=false;
+ if(row?.ciphertext&&row.call_newer_ms>=revision){try{const t=await openToken(e,row,scope);accessSaved=!!t&&usableToken(t.access);refreshSaved=!!t&&usableToken(t.refresh)&&t.refreshUntil>now;}catch{/* shown as not saved */}}
+ const calls=[row?.call_newer_ms??0,row?.call_older_ms??0].filter(x=>x>now-3600000).length;
+ const nextAt=row?Math.max(row.call_older_ms+3600000,row.call_newer_ms+AUTH_MIN_SPACING_MS,row.lease_until_ms):0;
+ return {environment:c.mode,accessTokenSaved:accessSaved,accessTokenValid:accessSaved&&!!row&&row.expires_at_ms>now,expiresAtMs:row?.expires_at_ms||null,refreshTokenSaved:refreshSaved,
+  lastTokenCallAtMs:row?.call_newer_ms||null,tokenCallsThisHour:calls,tokenCallsPerHour:2,nextTokenCallAtMs:nextAt>now?nextAt:null,busy:!!row?.lease_id&&row.lease_until_ms>now};
+}
+/** Forget the saved tokens without any provider call. The hourly budget is
+ * kept, so the next Test Connection takes one Grant Token when allowed. */
+export async function resetV2Token(e:V2Env){
+ const c=cfg(e),scope=await tokenScope(c),now=clock();
+ const r=await run(e,"UPDATE bkash_v2_token SET ciphertext=NULL,iv=NULL,expires_at_ms=0 WHERE scope=? AND lease_until_ms<=?",scope,now);
+ if(r.meta.changes!==1&&await one(e,"SELECT 1 FROM bkash_v2_token WHERE scope=? AND lease_until_ms>?",scope,now))throw new V2Error("TOKEN_BUSY_OR_RATE_LIMIT",409);
+ return v2TokenState(e);
 }
