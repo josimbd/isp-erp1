@@ -456,6 +456,37 @@ const paymentFormApproval={
   ],
   "acceptance_evidence": "Exact source 877a60675db1422922c424c4295d373211541850: Validate ERP Build run 51344908027 passed; push ERP Preflight 51344895790 passed. PR isolated check 51344907686 rejected the previous owner-locked hash. Revised exact PR and Main checks, safe production release and post-live verification still required."
 };
+const paymentPortalUiApproval={
+  "id": "owner-20270102-payment-portal-logo-ui-exact",
+  "status": "approved-pending-live-confirmation",
+  "owner_warning": "PR #108 source privacy and Phase 1 exact source locks prevented release. A successor is permitted only for the two reviewed Payment UI file hashes.",
+  "owner_approval": "2027-01-02 Asia/Dhaka: Owner approved only settings-payments.tsx SHA-256 f644e4e1d64e37bdb6d34a1ccb9d58ec7ca396797e1a8df7bc6ee49d1994be99 and settings.payments.bkash-v2.tsx SHA-256 a0dedca6792173379f3d90617528c11a8999a1eb67a6a05624995e20b7a82bfa, QA and live only if every gate passes.",
+  "reason": "Payment UI portal controls, active Branch/POP chooser refresh, status text and logo presentation only. No credential handling, provider verification, authorization, tenant policy, payment or settlement changes.",
+  "previous_baseline": "b3d3bc3572f6f6508b90793417a141244aeb0a3b; retain the historical owner-confirmed Phase 1 baseline and previous payment form approval.",
+  "affected_boundaries": [
+    "phase1-additional-payment-portal-logo-ui-exact"
+  ],
+  "affected_files": [
+    "app/routes/settings-payments.tsx",
+    "app/routes/settings.payments.bkash-v2.tsx",
+    "docs/mikrotik-pppoe-installer-freeze.json",
+    "scripts/test-phase1-api-baseline.mjs"
+  ],
+  "approved_changes": [
+    {
+      "path": "app/routes/settings-payments.tsx",
+      "baseline_sha256": "61a56067c9fa1b5244efb0e318d4d4ad043d74af7a4c063c7905eddb86b1090a",
+      "previous_candidate_sha256": "df251c86610fca0bb8d9117694948f11325b02a6ac5a4f42aaa72d8664763170",
+      "candidate_sha256": "f644e4e1d64e37bdb6d34a1ccb9d58ec7ca396797e1a8df7bc6ee49d1994be99"
+    },
+    {
+      "path": "app/routes/settings.payments.bkash-v2.tsx",
+      "previous_candidate_sha256": "384be5a141c35ac275d9aabbe6a1e50c3e4d9899d9f64a4e0a9b5d4ec9225cf6",
+      "candidate_sha256": "a0dedca6792173379f3d90617528c11a8999a1eb67a6a05624995e20b7a82bfa"
+    }
+  ],
+  "acceptance_evidence": "Source privacy and focused synthetic payment and layout checks passed before scoped approval; canonical exact-tree Node 22 QA including browser evidence, release gates and post-live verification required. No production change or payment was performed."
+};
 const vaultApproval={
   "id": "owner-20261222-payment-merchant-vault-exact",
   "status": "approved-pending-live-confirmation",
@@ -489,7 +520,7 @@ function verifyVaultApproval(value){
 }
 function verifyV2Approval(value){
   const paths=v2Approval.approved_changes.map(c=>c.path);
-  const records=value.owner_unfreeze_records.filter(r=>r&&r.id!==previewApproval.id&&r.id!==erpTestApproval.id&&r.id!==v2RuntimeApproval.id&&r.id!==paymentUiApproval.id&&r.id!==nagadApproval.id&&r.id!==nagadEgressApproval.id&&r.id!==nagadAuditApproval.id&&r.id!==upayApproval.id&&r.id!==totalDueApproval.id&&r.id!==uniformApproval.id&&r.id!==paymentFormApproval.id&&(
+  const records=value.owner_unfreeze_records.filter(r=>r&&r.id!==previewApproval.id&&r.id!==erpTestApproval.id&&r.id!==v2RuntimeApproval.id&&r.id!==paymentUiApproval.id&&r.id!==nagadApproval.id&&r.id!==nagadEgressApproval.id&&r.id!==nagadAuditApproval.id&&r.id!==upayApproval.id&&r.id!==totalDueApproval.id&&r.id!==uniformApproval.id&&r.id!==paymentFormApproval.id&&r.id!==paymentPortalUiApproval.id&&(
     r.id===v2Approval.id||r.affected_boundaries?.some(b=>v2Approval.affected_boundaries.includes(b))||
     r.approved_changes?.some(c=>paths.includes(c?.path))||paths.includes(r.approved_change?.path)
   ));
@@ -517,6 +548,11 @@ function verifyV2Approval(value){
   assert.equal(paymentFormRecords.length,1,"Exactly one scoped approved payment form candidate");
   assert.deepEqual(paymentFormRecords[0],paymentFormApproval,"Payment form exception exceeds exact owner-approved scope");
   assert.equal(paymentFormApproval.approved_changes[0].previous_candidate_sha256,uniformApproval.approved_changes[0].candidate_sha256);
+  const paymentPortalUiRecords=value.owner_unfreeze_records.filter(r=>r&&(r.id===paymentPortalUiApproval.id||r.affected_boundaries?.includes(paymentPortalUiApproval.affected_boundaries[0])||r.approved_changes?.some(c=>c?.path===paymentPortalUiApproval.approved_changes[1].path)||r.approved_change?.path===paymentPortalUiApproval.approved_changes[1].path||r.affected_files?.includes(paymentPortalUiApproval.approved_changes[1].path)));
+  assert.equal(paymentPortalUiRecords.length,1,"Exactly one owner-approved portal and logo UI candidate");
+  assert.deepEqual(paymentPortalUiRecords[0],paymentPortalUiApproval,"Payment portal UI exception exceeds exact owner-approved scope");
+  assert.equal(paymentPortalUiApproval.approved_changes[0].previous_candidate_sha256,paymentFormApproval.approved_changes[0].candidate_sha256);
+  assert.equal(paymentPortalUiApproval.approved_changes[0].baseline_sha256,paymentFormApproval.approved_changes[0].baseline_sha256);
   const totalDueRecords=value.owner_unfreeze_records.filter(r=>r&&(r.id===totalDueApproval.id||r.affected_boundaries?.includes(totalDueApproval.affected_boundaries[0])));
   assert.equal(totalDueRecords.length,1,"Exactly one PayBill total due approval");assert.deepEqual(totalDueRecords[0],totalDueApproval,"PayBill total due exception exceeds exact owner-approved scope");
   assert.equal(totalDueApproval.approved_changes[0].previous_candidate_sha256,upayApproval.approved_changes[1].candidate_sha256);
@@ -587,6 +623,8 @@ function verify(value,read){
   verifyTimerApproval(value);
   verifyV2Approval(value);
   verifyVaultApproval(value);
+  const bkashUi=paymentPortalUiApproval.approved_changes[1];
+  assert.equal(hash(read(bkashUi.path).replace(/\r\n/g,"\n")),bkashUi.candidate_sha256,"Exact approved bKash UI changed");
   for(const entry of accepted.additional_frozen_files){
     const publisher=entry.path===approvedChange.path;
     if(publisher)assert.equal(entry.sha256,approvedChange.baseline_sha256,"Historical publisher baseline changed");
@@ -618,7 +656,9 @@ function verify(value,read){
     if(paymentForm)assert.equal(entry.sha256,paymentForm.baseline_sha256,"Historical Payments form baseline changed");
     const totalDue=totalDueApproval.approved_changes.find(change=>change.path===entry.path);
     if(totalDue)assert.equal(entry.sha256,totalDue.baseline_sha256);
-    const expected=totalDue?.candidate_sha256??paymentForm?.candidate_sha256??vault?.candidate_sha256??uniform?.candidate_sha256??upay?.candidate_sha256??audit?.candidate_sha256??egress?.candidate_sha256??nagad?.candidate_sha256??paymentUi?.candidate_sha256??(publisher?currentPredecessorApproval.approved_changes[0].candidate_sha256:timer?.candidate_sha256??v2Runtime?.candidate_sha256??erpTest?.candidate_sha256??preview?.candidate_sha256??v2?.candidate_sha256??entry.sha256);
+    const paymentPortalUi=paymentPortalUiApproval.approved_changes.find(change=>change.path===entry.path);
+    if(paymentPortalUi)assert.equal(entry.sha256,paymentPortalUi.baseline_sha256,"Historical portal UI baseline changed");
+    const expected=paymentPortalUi?.candidate_sha256??totalDue?.candidate_sha256??paymentForm?.candidate_sha256??vault?.candidate_sha256??uniform?.candidate_sha256??upay?.candidate_sha256??audit?.candidate_sha256??egress?.candidate_sha256??nagad?.candidate_sha256??paymentUi?.candidate_sha256??(publisher?currentPredecessorApproval.approved_changes[0].candidate_sha256:timer?.candidate_sha256??v2Runtime?.candidate_sha256??erpTest?.candidate_sha256??preview?.candidate_sha256??v2?.candidate_sha256??entry.sha256);
     assert.equal(hash(read(entry.path).replace(/\r\n/g,"\n")),expected,`Owner-locked Phase 1 baseline changed: ${entry.path}`);
   }
 }
@@ -737,6 +777,20 @@ reject(value=>{paymentFormRecord(value).affected_boundaries.push("unapproved-bou
 reject(value=>{paymentFormRecord(value).affected_files.push("app/lib/payment-merchant-vault.server.ts");});
 reject(value=>{paymentFormRecord(value).status="accepted-live";});
 reject(()=>{},path=>path===paymentFormPath?read(path)+"\n// unapproved drift\n":read(path));
+const paymentPortalUiRecord=value=>value.owner_unfreeze_records.find(r=>r.id===paymentPortalUiApproval.id);
+reject(value=>{value.owner_unfreeze_records=value.owner_unfreeze_records.filter(r=>r.id!==paymentPortalUiApproval.id);});
+reject(value=>{value.owner_unfreeze_records.push(structuredClone(paymentPortalUiRecord(value)));});
+reject(value=>{value.owner_unfreeze_records.push({id:"unapproved-bkash-ui",approved_changes:[paymentPortalUiApproval.approved_changes[1]]});});
+reject(value=>{paymentPortalUiRecord(value).affected_files.push("app/lib/payment-settlement.server.ts");});
+reject(value=>{paymentPortalUiRecord(value).affected_boundaries.push("unapproved-boundary");});
+reject(value=>{paymentPortalUiRecord(value).status="accepted-live";});
+for(const [index,change] of paymentPortalUiApproval.approved_changes.entries()){
+  reject(value=>{paymentPortalUiRecord(value).approved_changes[index].path="app/lib/payment-merchant-vault.server.ts";});
+  reject(value=>{paymentPortalUiRecord(value).approved_changes[index].previous_candidate_sha256="0".repeat(64);});
+  reject(value=>{paymentPortalUiRecord(value).approved_changes[index].candidate_sha256="0".repeat(64);});
+  reject(()=>{},path=>path===change.path?read(path)+"\n// unapproved UI drift\n":read(path));
+}
+reject(value=>{paymentPortalUiRecord(value).approved_changes[0].baseline_sha256="0".repeat(64);});
 verify(manifest,path=>read(path).replace(/\r\n/g,"\n").replace(/\n/g,"\r\n"));
 const totalDueRecord=value=>value.owner_unfreeze_records.find(record=>record.id===totalDueApproval.id);
 reject(value=>{value.owner_unfreeze_records=value.owner_unfreeze_records.filter(record=>record.id!==totalDueApproval.id);});

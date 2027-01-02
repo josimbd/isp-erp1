@@ -226,13 +226,13 @@ export default function BkashV2Settings(){
      <h2 className="font-semibold">Payment Enabling/Disabling Status</h2>
      {editingMode==="live"&&<div className="space-y-2"><label className="block text-sm">Production settlement account<select className="block w-full rounded border p-2" value={liveMerchant} onChange={e=>setLiveMerchant(e.target.value)}><option value="">Select saved merchant account</option>{profiles.live.configured&&<option value="global">Global / All Branches · encrypted credentials profile</option>}{cfg.liveMerchants.map(m=><option key={m.id} value={m.id}>{m.account_name} · {m.branch_name??("Branch "+m.branch_id)} · {m.status}</option>)}</select></label>{liveMerchant==="global"&&<p className="pg-muted">Global profile is saved configuration. Actual settlement requires an individually verified branch merchant.</p>}{chosenMerchant&&chosenMerchant.provider==="BKASH_TOKENIZED_CHECKOUT"&&chosenMerchant.status==="draft"&&<button type="button" className={button} disabled={busy} onClick={()=>void call("verify-live-merchant",{merchantAccountId:chosenMerchant.id})}>Verify settlement account</button>}</div>}
      {cfg.migrated&&<RestoreSectionDefaults busy={busy} description={["Stop new bKash V2 checkouts. Keep the environment, credentials and transactions.","নতুন বিকাশ পেমেন্ট বন্ধ হবে। পরিবেশ, সংরক্ষিত তথ্য ও লেনদেন থাকবে।"]} restore={()=>call("settings",{enabled:false})}/>}
-     <fieldset className="pg-radio flex flex-wrap gap-2"><legend>Master switch · {sandbox?"Sandbox":"Live / Production"}</legend>
+     <fieldset className="pg-radio flex flex-wrap gap-2"><legend>Master switch · {enabled?"ON":"OFF"} · {sandbox?"Sandbox":"Live / Production"}</legend>
       <button type="button" role="switch" aria-checked={enabled} className={button+" pg-primary"} disabled={busy} onClick={()=>{
        if(enabled){void call("settings",{enabled:false});return;}
        if(editingMode!==cfg.environment){setError("Use selected environment before enabling checkout.");return;}
-       if(!sandbox&&chosenMerchant?.provider!=="BKASH_TOKENIZED_CHECKOUT"){setError("Select a verified branch settlement account.");return;}
+       if(!sandbox&&chosenMerchant?.provider!=="BKASH_TOKENIZED_CHECKOUT"){setError("উপরে Production settlement account থেকে যাচাইকৃত মার্চেন্ট বাছুন।");return;}
        void call("settings",{enabled:true,environment:cfg.environment,merchantAccountId:sandbox?undefined:chosenMerchant?.id});
-      }}>{enabled?"Turn OFF":sandbox?"Enable Sandbox":"Enable Live checkout for eligible customers"}</button>
+      }}>{enabled?"Turn OFF · বন্ধ করুন":sandbox?"Enable Sandbox":"Enable Live checkout for eligible customers · ON"}</button>
      </fieldset>
      <p>Actual gateway: {enabled?"Enabled":"Disabled"} ({cfg.environment}). Switching profiles starts the selected mode OFF. Existing Live orders continue verification.</p>
     </section>
