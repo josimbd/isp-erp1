@@ -319,7 +319,8 @@
     "migrations/2026-12-31-search-log-indexes.sql": "a3a4769e5f3b0f6af23d658ea58b0badb1ef2f364494af8e4858963a9fa4e6ab",
     "migrations/2027-01-01-pppoe-secret-reveal-permission.sql": "8dc7667ac0914a4cc186340a0258830f2db81894dd7b0559aa2e759d4e2595ee",
     "migrations/2027-01-01-joslink-sms-wallet.sql": "65cff6f4e309b3536c59d4652e9a0d50f985a126912eeaba209b3f324e3bfc5a",
-    "migrations/2026-12-29-wallet-service-debits-review.sql": "5642a285c7421bd25321f0669b5f1793dd210f43f3cd603323cf896cdd261140"
+    "migrations/2026-12-29-wallet-service-debits-review.sql": "5642a285c7421bd25321f0669b5f1793dd210f43f3cd603323cf896cdd261140",
+    "migrations/2026-12-30-cache-permission-registry.sql": "6bfc8371162d7f246d50b22e046538d3ab25d8f62f446bb0e39f88fdeced7a0c"
   },
   "edges": [
     "app/lib/auto-suspend.ts -> app/lib/sms.ts",
