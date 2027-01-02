@@ -57,3 +57,11 @@
 .hub-gw-settings .is-ok{color:var(--erp-success,#15803d)}
 .hub-gw .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap}
 @media print{.hub-tabs,.hub-rail,.hub-gw-actions,.hub-gw-filter{display:none}}
+.hub-px{display:grid;gap:14px;padding-top:14px;border-top:1px solid var(--surface-border)}
+.hub-px h3,.hub-px h4{margin:0}.hub-px-head{display:flex;flex-wrap:wrap;gap:12px;justify-content:space-between;align-items:flex-start}.hub-px-head>div:first-child{flex:1 1 320px}
+.hub-px-stack{display:grid;gap:10px;padding-top:10px}.hub-px-stack label{display:grid;gap:6px;max-width:520px}.hub-px-stack input{min-height:42px;padding:8px 10px;border:1px solid var(--surface-border);border-radius:8px;background:var(--bg-surface);color:inherit;font:inherit}
+.hub-px-wrap{white-space:normal!important;overflow-wrap:anywhere;max-width:280px}.hub-px-muted{opacity:.8}
+.hub-px-good{color:var(--erp-success,#15803d)}.hub-px-bad{color:var(--erp-danger,#dc2626)}
+.hub-gw-mode.hub-px-offline{color:var(--erp-danger,#dc2626)}
+.hub-px-form .hub-check{display:flex;flex-direction:row;align-items:center;gap:8px;font-weight:600}.hub-px-form .hub-check input{width:auto;min-height:0}
+@media(max-width:700px){.hub-px-head .hub-gw-actions{width:100%}.hub-px-head .hub-gw-actions button{flex:1 1 auto}}

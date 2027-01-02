@@ -132,13 +132,14 @@ export async function prepareGatewayRelay(e:SuiteEnv,t:string,profile:RelayProfi
   const bytes=Uint8Array.from(atob(r.body),x=>x.charCodeAt(0));
   return new Response([204,205,304].includes(r.http)?null:bytes,{status:r.http,headers:{"Content-Type":"application/json"}});
  };
- return {ip:route.ip,transport};
+ return {ip:route.ip,node:route.p.node_id,transport};
 }
 export async function gatewayRelayFetch(e:SuiteEnv,t:string,provider:string,environment:"sandbox"|"live",url:string,init:RequestInit):Promise<Response>{
+ const {loggedTransport}=await import("./payment-egress-log.server");
  const profile=await enabledRelayProfile(e,t,provider,environment);
- if(!profile)return fetch(url,init);
+ if(!profile)return loggedTransport(e,t,provider,environment,{route:"direct"},fetch)(url,init);
  const prepared=await prepareGatewayRelay(e,t,profile,init.signal??undefined);
- return prepared.transport(url,init);
+ return loggedTransport(e,t,provider,environment,{route:"relay",node:prepared.node,ip:prepared.ip},prepared.transport)(url,init);
 }
 
 export async function relayAction(e:SuiteEnv,r:Request,op:string){
@@ -153,6 +154,22 @@ export async function relayAction(e:SuiteEnv,r:Request,op:string){
   if(!data||typeof data!=="object"||Array.isArray(data))return reply({error:"Invalid request"},400);
   const profiles=await read<RelayProfile[]>(e,relayKey(t),[]),approvals=await read<Approval[]>(e,approvalsKey(t),[]);
   if(op==="relay-list")return reply({ok:true,profiles,approvals,health:await Promise.all(profiles.map(p=>read<RelayHealth|null>(e,healthKey(t,p),null)))});
+  if(op==="relay-overview"){
+   const {relayOverview}=await import("./payment-relay-center.server");
+   return reply({ok:true,profiles,approvals,health:await Promise.all(profiles.map(p=>read<RelayHealth|null>(e,healthKey(t,p),null))),...await relayOverview(e as SuiteEnv&Record<string,unknown>,t,approvals)});
+  }
+  if(op==="relay-toggle"){
+   // Switching ON re-runs the full save checks, so a stale route or an
+   // unapproved proxy can never be enabled by the quick switch.
+   const id=identity(data.provider,data.environment),current=profiles.find(p=>sameProfile(p,id));if(!current)return fail("RELAY_SAVE_PROFILE_FIRST");
+   if(typeof data.enabled!=="boolean")return fail("RELAY_INVALID_PROFILE");
+   const next=data.enabled?await validateProfile(e,t,{...current,ips:current.ips.join("\n"),enabled:true}):{...current,enabled:false};
+   if(next.enabled&&next.provider==="nagad"&&next.environment==="sandbox")return fail("RELAY_NAGAD_SANDBOX_USES_DEDICATED_HTTP");
+   if(next.enabled&&next.provider==="bkash"&&!permitsGateway(ctx.policy,"BKASH_TOKENIZED_CHECKOUT"))return fail("RELAY_PROVIDER_POLICY_DENIED");
+   await write(e,relayKey(t),profiles.map(p=>sameProfile(p,id)?next:p));
+   await audit(e,ctx.a,"payment_relay",next.provider+":"+next.environment,{origin:next.origin,enabled:next.enabled,was:current.enabled});
+   return reply({ok:true,note:next.enabled?"Relay switched ON":"Relay switched OFF"});
+  }
   if(op==="relay-node-challenge"||op==="relay-node-verify"){
    const origin=hostOrigin(data.origin),existing=approvals.find(a=>a.origin===origin);
    if(proxyAllowed(e,origin))return reply({ok:true,note:"Already approved by deployment"});

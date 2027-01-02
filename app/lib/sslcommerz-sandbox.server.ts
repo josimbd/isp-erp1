@@ -2,13 +2,13 @@
 import {gatewayRelayFetch} from "./payment-gateway-relay.server";
 import {parseProviderObject,malformedResponsePreview,safeProviderMessage} from "./payment-provider-transport.server";
 import type {SuiteEnv} from "./payments-suite-policy.server";
-const origins={sandbox:"https://sandbox.sslcommerz.com",live:"https://securepay.sslcommerz.com"} as const;
-type Mode=keyof typeof origins;
+export const sslOrigins={sandbox:"https://sandbox.sslcommerz.com",live:"https://securepay.sslcommerz.com"} as const;
+type Mode=keyof typeof sslOrigins;
 type Step={step:string;httpStatus:number|null;request:Record<string,unknown>;response:Record<string,unknown>};
 export type SslReport={provider:"sslcommerz";environment:Mode;reference:string;status:string;steps:Step[];checkedAt:string;settlement:"none"};
 const txPattern=/^JSSL[a-f0-9]{24}$/;
 export const sslReference=()=>"JSSL"+crypto.randomUUID().replace(/-/g,"").slice(0,24);
-const origin=(mode:Mode)=>origins[mode];
+const origin=(mode:Mode)=>sslOrigins[mode];
 const credentials=(v:Record<string,string>)=>({store_id:v.merchantId?.trim()??"",store_passwd:v.storePassword?.trim()??""});
 const failure=(s:string)=>new Error(s);
 export async function sslProbe(e:SuiteEnv,t:string,mode:Mode,v:Record<string,string>,reference:string,operation:"query"|"create",callbackOrigin?:string){
@@ -32,7 +32,7 @@ export async function sslProbe(e:SuiteEnv,t:string,mode:Mode,v:Record<string,str
   if(operation==="create"){
    if(d.status!=="SUCCESS"||typeof d.sessionkey!=="string"||!d.sessionkey||typeof d.GatewayPageURL!=="string")throw failure("SSL_SESSION_FAILED");
    const u=new URL(d.GatewayPageURL);
-   if(u.origin!==origins.sandbox||u.username||u.password||u.hash)throw failure("SSL_UNTRUSTED_CHECKOUT_URL");
+   if(u.origin!==sslOrigins.sandbox||u.username||u.password||u.hash)throw failure("SSL_UNTRUSTED_CHECKOUT_URL");
    report.status="checkout_pending";step.response.sessionkey="[REDACTED]";return {report,checkoutUrl:u.href};
   }
   // Provider's authenticated query acknowledgement is distinct from payment success.

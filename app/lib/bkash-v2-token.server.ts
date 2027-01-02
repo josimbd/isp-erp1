@@ -101,7 +101,10 @@ export async function postV2(e:V2Env,tenant:string,op:Operation,payload:Record<s
   // this environment. Preview-only tests never consult production relay data.
   const relayRow=tenant==="v2-preview-test001"?null:await one<{value:string}>(e,"SELECT value FROM settings WHERE key=?","payment-relay:profiles:"+tenant).catch(error=>{if(error instanceof Error&&/no such table.*settings/i.test(error.message))return null;throw error;});
   const relayEnabled=relayRow&&JSON.parse(relayRow.value).some((p:{provider:string;environment:string;enabled:boolean})=>p.provider==="bkash"&&p.environment===c.mode&&p.enabled===true);
-  const r=relayEnabled?await (await import("./payment-gateway-relay.server")).gatewayRelayFetch(e,tenant,"bkash",c.mode,c.base+"/"+path,request):await fetch(c.base+"/"+path,request);
+  // The request-route log is best effort: preview tests never write it, and a
+  // missing logger keeps the plain direct connection.
+  const direct=tenant==="v2-preview-test001"?fetch:await import("./payment-egress-log.server").then(m=>m.loggedTransport(e,tenant,"bkash",c.mode,{route:"direct"},fetch),()=>fetch);
+  const r=relayEnabled?await (await import("./payment-gateway-relay.server")).gatewayRelayFetch(e,tenant,"bkash",c.mode,c.base+"/"+path,request):await direct(c.base+"/"+path,request);
   status=r.status;if(info)info.status=status;if(status>=300&&status<400)throw new V2Error("GATEWAY_REDIRECT_REJECTED",502);
   const raw=await r.text();
   let parsed:ReturnType<typeof parseGatewayResponse>;

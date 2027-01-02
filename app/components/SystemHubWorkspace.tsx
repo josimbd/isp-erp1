@@ -7,6 +7,7 @@ import {ModuleHealth} from "./ModuleHealth";
 import {CommercialLifecycleWorkspace} from "./CommercialLifecycleWorkspace";
 const IspPackages=lazy(()=>import("./IspPackages").then(m=>({default:m.IspPackages})));
 const OtpChannels=lazy(()=>import("./OtpChannels").then(m=>({default:m.OtpChannels})));
+const SystemHubPaymentProxy=lazy(()=>import("./SystemHubPaymentProxy").then(m=>({default:m.SystemHubPaymentProxy})));
 import {SystemHubAiTraining} from "./SystemHubAiTraining";
 import {SystemHubGatewayCenter} from "./SystemHubGatewayCenter";
 import {hubTabs,hubTabOf} from "../lib/system-hub-tabs";
@@ -232,6 +233,7 @@ export function SystemHubWorkspace({data}:{data:HubData}){
       {!!data.projection.links?.length&&<div className="hub-native"><p>{t("Native modules use their own access controls.")}</p>{data.projection.links.filter(link=>root?.platformOwner===true&&!root.hiddenMenuPaths?.includes(link.to)).map(link=><Link key={link.to} to={link.to}>{t(link.label)}</Link>)}</div>}
       {data.section==="ai-training"&&root?.platformOwner===true&&<SystemHubAiTraining bn={language==="bn"}/>}
       {data.section==="gateway-center"&&root?.platformOwner===true&&data.projection.gatewayCenter&&<SystemHubGatewayCenter data={data.projection.gatewayCenter} bn={language==="bn"} busy={revalidator.state!=="idle"} onRefresh={()=>void revalidator.revalidate()}/>}
+      {data.section==="gateway-center"&&root?.platformOwner===true&&<Suspense fallback={<p role="status">{t("Working…")}</p>}><SystemHubPaymentProxy bn={language==="bn"}/></Suspense>}
       {data.section==="module-health"&&root?.platformOwner===true&&data.moduleHealthAvailable===true&&data.projection.moduleHealth&&<ModuleHealth data={data.projection.moduleHealth} bn={language==="bn"} busy={revalidator.state!=="idle"} onRefresh={()=>void revalidator.revalidate()}/>}
       {data.section==="backup"&&root?.platformOwner===true&&data.projection.safetyBackup&&<SafetyBackupPanel data={data.projection.safetyBackup} t={t}/>}
       {data.section==="gateways"&&root?.platformOwner===true&&<Suspense fallback={<p role="status">{t("Working…")}</p>}><OtpChannels bn={language==="bn"}/></Suspense>}

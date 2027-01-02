@@ -3,6 +3,7 @@ import {NagadError} from "./nagad-checkout-provider.server";
 import {suiteSettings,proxyAllowed,type SuiteEnv} from "./payments-suite-policy.server";
 import {auditedNagadTransport} from "./nagad-api-audit.server";
 import {paymentPortalTenant} from "./payment-tenant-policy.server";
+import {loggedTransport} from "./payment-egress-log.server";
 
 export const nagadPoolKey=(tenant:string)=>"payments:nagad:egress:"+tenant;
 export function validIPv4(value:string){
@@ -33,13 +34,13 @@ export async function nagadProxyRoute(e:SuiteEnv,t:string,client:string,mode:Nag
     const relay=await import("./payment-gateway-relay.server"),profile=await relay.enabledRelayProfile(e,t,"nagad","live");
     if(!profile||profile.origin!==new URL(NAGAD_BASE.live).origin)return fail("NAGAD_RELAY_ENDPOINT_MISMATCH");
     const route=await relay.prepareGatewayRelay(e,t,profile,AbortSignal.timeout(26000));
-    return {ip:publicIPv4(client)?client:route.ip,transport:auditedNagadTransport(e,t,mode,route.transport)};
+    return {ip:publicIPv4(client)?client:route.ip,transport:auditedNagadTransport(e,t,mode,loggedTransport(e,t,"nagad",mode,{route:"relay",node:route.node,ip:route.ip},route.transport))};
    }catch(error){if(error instanceof NagadError)throw error;return fail("NAGAD_RELAY_UNAVAILABLE");}
   }
  }
  const ips=await nagadPool(e,t);
  // Unconfigured installations keep the old direct path and real IPv4 header.
- if(!ips.length){if(!validIPv4(client))return fail("NAGAD_CLIENT_IPV4_REQUIRED");return {ip:client,transport:mode==="live"?auditedNagadTransport(e,t,mode,fetch):undefined};}
+ if(!ips.length){if(!validIPv4(client))return fail("NAGAD_CLIENT_IPV4_REQUIRED");return {ip:client,transport:mode==="live"?auditedNagadTransport(e,t,mode,loggedTransport(e,t,"nagad",mode,{route:"direct"},fetch)):undefined};}
  const settings=await suiteSettings(e);if(!settings?.primary_proxy)return fail("NAGAD_PROXY_PRIMARY_REQUIRED");
  const nodes=[settings.primary_proxy,...(settings.failover_enabled&&settings.secondary_proxy?[settings.secondary_proxy]:[])];
  let needsUpgrade=false, upstreamUnreachable=false, upstreamDns=false;
@@ -69,7 +70,7 @@ export async function nagadProxyRoute(e:SuiteEnv,t:string,client:string,mode:Nag
     const result=await fetch(p.origin+"/api/nagad/request",{method:"POST",headers,body:JSON.stringify({mode,path:suffix,method,ip,egress,bind:data.bind,body:init?.body??null}),redirect:"manual",signal:init?.signal??AbortSignal.timeout(30000)});
     return result;
    };
-   return {ip,transport:auditedNagadTransport(e,t,mode,transport)};
+   return {ip,transport:auditedNagadTransport(e,t,mode,loggedTransport(e,t,"nagad",mode,{route:"proxy",node:p.node_id,ip:egress},transport))};
   }catch(error){if(error instanceof NagadError)throw error;}
  }
  return fail(needsUpgrade?"NAGAD_PROXY_UPGRADE_REQUIRED":upstreamDns?"NAGAD_PROXY_DNS_UNRESOLVED":upstreamUnreachable?"NAGAD_PROXY_UPSTREAM_UNREACHABLE":"NAGAD_PROXY_EGRESS_UNVERIFIED");
