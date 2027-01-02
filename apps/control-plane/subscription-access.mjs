@@ -1,14 +1,13 @@
+import {subscriptionTermEnd} from './subscription-terms.mjs';
 // No-charge access uses its own immutable grant evidence, never a payment receipt.
 export function accessPeriod(plan,kind,now){
  if(!Number.isSafeInteger(now)||now<=0||!['free','trial'].includes(kind))throw Error('Invalid access period');
  if(kind==='trial'){
   if(!Number.isInteger(plan.trial_days)||plan.trial_days<1||plan.trial_days>366)throw Error('Trial unavailable');
-  return now+plan.trial_days*86400000;
+  return subscriptionTermEnd(now,'day',plan.trial_days);
  }
  if(plan.price_minor!==0||!['monthly','yearly'].includes(plan.billing_cycle))throw Error('Free plan unavailable');
- const d=new Date(now),day=d.getUTCDate();d.setUTCDate(1);d.setUTCMonth(d.getUTCMonth()+(plan.billing_cycle==='yearly'?12:1));
- const last=new Date(d);last.setUTCMonth(last.getUTCMonth()+1,0);d.setUTCDate(Math.min(day,last.getUTCDate()));
- return d.getTime();
+ return subscriptionTermEnd(now,plan.billing_cycle==='yearly'?'year':'month',1);
 }
 export function effectiveClientLimit(planLimit,tenantLimit){
  for(const value of [planLimit,tenantLimit])if(value!==null&&(!Number.isSafeInteger(value)||value<0))throw Error('Invalid client limit');

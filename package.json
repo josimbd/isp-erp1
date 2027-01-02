@@ -64,6 +64,7 @@
     "test:system-hub-command-center": "node scripts/test-system-hub-command-center.mjs",
     "qa:fixtures": "node --experimental-vm-modules scripts/qa-fixture-preflight.mjs",
     "test:qa-fixtures": "node --experimental-vm-modules scripts/test-qa-fixture-preflight.mjs",
+    "test:saas-registration-proof": "node --test apps/control-plane/review/registration/test-registration-proof.mjs",
     "preflight": "node scripts/preflight.js",
     "prebuild": "node scripts/preflight.js && node scripts/copy-ocr-assets.mjs && npm run test:payment-logo",
     "test:payment-logo": "node scripts/test-payment-logo-security.mjs",

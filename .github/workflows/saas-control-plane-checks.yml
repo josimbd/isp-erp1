@@ -28,3 +28,6 @@ jobs:
       - run: python3 apps/control-plane/test_registry.py
       - run: node apps/control-plane/test-worker.mjs
       - run: node apps/control-plane/test-joslink-license-control.mjs
+      - run: node apps/control-plane/test-subscription-terms.mjs
+      - run: node --test apps/control-plane/review/test-subscription-authority.mjs
+      - run: node --test apps/control-plane/review/acceptance/test-acceptance.mjs

@@ -226,3 +226,13 @@ console.log('PASS list settings isolation, view permissions, custom values, allo
  assert.equal((await ctx.readListLayout(bind,"clients")).connectionButton,undefined);
  console.log("PASS per-list saved ON/OFF settings, validation, concurrent edit protection, legacy save and reset");
 }
+
+for(const list of ['clients','billing']){
+  const staff={permissions:['customers.view','billing.single.view','payments.create']};
+  const record={id:1,client_type:'private',monthly_bill:900,period_due:100,received:800,discount:20,billing_payment_mode:'prepaid'};
+  const restricted=await ctx.listForStaff(bind,staff,list,[record]);
+  for(const field of ['client_type','monthly_bill','period_due','received','discount','billing_payment_mode'])
+    assert.equal(Object.hasOwn(record,field),false,list+' leaked '+field);
+  assert.ok(!restricted.items.some(i=>i.place==='column'&&['Client Type','Monthly Bill','Received','VAT','Due','Advance','Payment Date'].includes(i.label)));
+}
+console.log('PASS single-client staff have no roster amounts or client type');

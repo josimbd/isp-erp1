@@ -209,3 +209,6 @@ console.log("PASS package binding, disabled protocols/fields, selected router in
   assert.deepEqual(await read(4,"manager"),{},"Unassigned staff see none");
   console.log("PASS client form Parent Branch / POP scope");
 }
+
+// Actual named POP tariff route and additive synthetic SQLite migration.
+await import("./test-pop-named-tariffs.mjs");

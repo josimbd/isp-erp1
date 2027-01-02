@@ -1,6 +1,8 @@
 import {useLocalSettingsControls} from "../components/StudioWorkspace";
 import { StudioTable } from "../components/StudioTable";
 import {PackageAdministration} from "../components/PackageAdministration";
+import {PopNamedTariffs} from "../components/PopNamedTariffs";
+import {namedTariffWorkspace,namedTariffAction} from "../lib/pop-named-tariff.server";
 import {customerPackages} from "../lib/customer-onboarding-options.server";
 import {packageAdministration,savePackageAdministration} from "../lib/package-tariff.server";
 import {useState} from "react";
@@ -75,11 +77,18 @@ export async function loader({context,params,request}:LoaderFunctionArgs){
    }
    return {tariffs:null,plans:[],extensionSections:[],section,meta:sections[section],pops:[],packages,zones:[],subzones:[],boxes:[],rows:[]};
  }
- const legacy=new URL(request.url).searchParams.get("view")==="register";
+ const search=new URL(request.url).searchParams;
+ const legacy=search.get("view")==="register";
  if(!legacy){
   if(section==="add"||section==="list")throw Response.redirect(new URL(section==="add"?"/branches?tab=pops&create=pop":"/branches?tab=pops",request.url),302);
   if(section==="funding"&&(["admin","super_admin"].includes(actor.role)||actor.permissions.includes("payments.branch_ledger.view")))throw Response.redirect(new URL("/pop/wallets",request.url),302);
   if(section==="tariff-config"){
+   // Preserve existing scope links and both native legacy workspaces. The
+   // named workflow is the head-office default, never a scoped-data fallback.
+   if(search.get("view")==="tariffs"||(!search.has("view")&&!search.has("scope"))){
+    const namedTariffs=await namedTariffWorkspace(context.cloudflare.env as AuthEnv,actor,search);
+    if(namedTariffs&&(namedTariffs.ready||search.get("view")==="tariffs"))return {namedTariffs};
+   }
    const tariffs=await packageAdministration(db,actor);
    if(tariffs){
     const baseSql="SELECT id AS operational_id,name,price FROM packages ORDER BY name";
@@ -128,6 +137,8 @@ export async function action({context,params,request}:ActionFunctionArgs){
  const audit=async(action:string,entityType:string,entityId:string,details:unknown)=>db.prepare("INSERT INTO erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,after_json) VALUES(?,?,?,?,?,?)").bind(actor.staffId,action,"pop",entityType,entityId,JSON.stringify(details)).run();
  const f=await request.formData();const intent=String(f.get("intent")||"create");
  const num=(k:string)=>Number(f.get(k)||0);const str=(k:string,max=500)=>String(f.get(k)||"").trim().slice(0,max);
+ if(section==="tariff-config"&&["pop-tariff-preview","pop-tariff-save","pop-tariff-quote"].includes(intent))
+  return namedTariffAction(context.cloudflare.env as AuthEnv,actor,f);
  if(section==="tariff-config"&&["tariff-save","tariff-default-all","tariff-reset","tariff-merchant","tariff-delete"].includes(intent)){
   try{await savePackageAdministration(db,actor,f);return {message:intent==="tariff-delete"?"Tariff rate deleted.":"Tariff settings saved."};}
   catch(error){if(error instanceof Response)throw error;return {error:error instanceof Error?error.message:"Unable to save tariff."};}
@@ -227,8 +238,9 @@ function Table({headers,rows,t}:{headers:string[];rows:any[];t?:(value:string)=>
 export default function PopPage(){
  const data=useLoaderData<typeof loader>();
  const result=useActionData() as {error?:string;message?:string}|undefined;
- if(data.tariffs)return <PackageAdministration data={data.tariffs} packages={data.plans} result={result} tariffOnly/>;
- return <PopRegister data={data}/>;
+ if("namedTariffs" in data&&data.namedTariffs)return <PopNamedTariffs data={data.namedTariffs} result={result}/>;
+ if("tariffs" in data&&data.tariffs)return <main className="support-workspace"><p><Link to="?view=tariffs">Named POP tariffs</Link></p><PackageAdministration data={data.tariffs} packages={data.plans} result={result} tariffOnly/><Link to="?view=register">Previous tariff register</Link></main>;
+ return <PopRegister data={data as Extract<Awaited<ReturnType<typeof loader>>,{tariffs:null}>}/>;
 }
 function PopRegister({data}:{data:Extract<Awaited<ReturnType<typeof loader>>,{tariffs:null}>}){
  const {t}=useUiLanguage();
