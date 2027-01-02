@@ -1,7 +1,7 @@
 import {checkPublication,transactionChecks,removedBindings,customerValues} from "./studio-dependencies.server";
 import {entryValueTable} from "./customer-entry-storage";
 import type {Item as StudioItem} from "../services/zeroCodeEngine.server";
-import {branchSuiteMenu,inventorySuiteMenu,isRetiredInventoryRoute,networkMenu,paymentsSuiteMenu,smsSuiteMenu,menuAliases,menuNodes,type MenuAliases} from "./sidebar-menu";
+import {adoptMenuDestinations,addedMenuDestinations,branchSuiteMenu,inventorySuiteMenu,isRetiredInventoryRoute,networkMenu,paymentsSuiteMenu,smsSuiteMenu,menuAliases,menuNodes,type MenuAliases} from "./sidebar-menu";
 import {sidebarTenant,storageKey,savedMenu,menuState,readMenu,draftMenuWrite,revisionMenuWrite,revisionNavigation} from "./sidebar-store.server";
 import {inventoryPanels} from "./inventory-navigation";
 import {ownerSettingsLinks} from "./owner-settings-menu";
@@ -74,6 +74,10 @@ export async function staffProjection(db:D1Database,staff:StaffSession,{revision
    if(path==="/inventory/customers")return ["admin","super_admin"].includes(staff.role)&&hasPermission(staff,"inventory.pos.manage");
    if(path==="/settings/enterprise-control")return ["admin","super_admin"].includes(staff.role);
    if(path==="/finance/journal")return hasPermission(staff,"finance.journal.manage");
+   if(path==="/settings/cache-licenses"||path==="/settings/cache-enrollment")return platformOwner&&hasPermission(staff,"cache.server.license");
+   if(path==="/finance-controls")return hasPermission(staff,"dashboard.view")&&
+     ["payments.ledger.view","records.delete.request","records.delete.approve"].some(p=>hasPermission(staff,p));
+   if(path==="/payments/transfers")return hasPermission(staff,"payments.view");
    if(path===inactivePendingClientsLink.to&&!canUseInactivePending)return false;
    if(path===clientMonitoringLink.to&&!canVisitClientMonitoring(staff.role,staff.permissions))return false;
    if(path==="/settings/nocode-studio")return true;
@@ -91,6 +95,7 @@ export async function staffProjection(db:D1Database,staff:StaffSession,{revision
  // Keep previously published group locks effective for destinations restored to the default sidebar.
  const rootGroups=["dashboard","clients","billing","hr","network","branch","support","network","inventory","billing","reports","reports","billing","network","fiber","sms"];
  const oldSections:Record<string,string>={
+  "network-cache-server":"network","settings-cache-server":"network","settings-cache-licenses":"network","settings-cache-enrollment":"network","payments-transfers":"billing","finance-controls":"billing",
   "network-collector":"network","network-collector-ubuntu":"network","network-vpn-nodes":"network",
   "modules-olts":"fiber","modules-switches":"fiber","modules-sms":"sms","settings-billing-grace":"clients",
   "settings-expired-access":"billing","settings-payments":"billing","settings-invoice-brand":"billing","security-geofence":"hr","finance-reseller-wallets":"branch",
@@ -108,8 +113,9 @@ export async function staffProjection(db:D1Database,staff:StaffSession,{revision
  const routeAliases=menuAliases(config.navigation.items,defaultMenuAliases);
  const permitsItem=(n:MenuIdentity)=>{
    const keys=n.routeKey?new Set([n.key,...(routeAliases[n.routeKey]||[]),...(publishedAliases[n.routeKey]||[])]):[n.key];
+   const newlyAdded=addedMenuDestinations.some(route=>route===n.routeKey);
    return [...keys].every(key=>allowed("menu",key)&&controls["menu."+key]!=="locked"&&
-      (config.navigation.items.length>0||controls["menu."+key]!=="default_off"));
+      (!newlyAdded&&config.navigation.items.length>0||controls["menu."+key]!=="default_off"));
  };
  const groupedNetwork=!config.navigation.items.length||menuNodes(config.navigation.items).some(n=>
    networkSections.some(section=>section.key===n.key));
@@ -151,7 +157,7 @@ export async function staffProjection(db:D1Database,staff:StaffSession,{revision
  const withExpiry=expiry&&!existing.some(n=>n.routeKey===expiry.routeKey||n.key===expiry.key)
    ?configuredMenu.map(n=>n.routeKey==="modules-settings"?{...n,children:[...n.children,expiry]}:n)
    :configuredMenu;
- const native=ownerSettingsLinks(smsSuiteMenu(paymentsSuiteMenu(inventorySuiteMenu(networkMenu(branchSuiteMenu(withExpiry,defaults),defaults),defaults),defaults),defaults),defaults,platformOwner);
+ const native=ownerSettingsLinks(smsSuiteMenu(paymentsSuiteMenu(inventorySuiteMenu(networkMenu(branchSuiteMenu(adoptMenuDestinations(withExpiry,defaults,aliases),defaults),defaults),defaults),defaults),defaults),defaults,platformOwner);
  const project=studioItems?(await import("../services/zeroCodeEngine.server")).studioMenu:null;
  const base=studioItems&&project?project(studioItems,native,false):native;
  const approved=menu(base);

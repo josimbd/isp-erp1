@@ -1,0 +1,27 @@
+/* Shared raised buttons for every staff page. */
+@layer workspace {
+@media screen {
+ .btn-3d {
+   --btn-face:var(--color-primary,var(--jos-cyan-deep));
+   display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:34px;padding:6px 14px;box-sizing:border-box;
+   border:0;border-radius:10px;cursor:pointer;text-decoration:none;font:inherit;font-size:13px;font-weight:700;line-height:1.2;color:#fff!important;
+   background:linear-gradient(180deg,color-mix(in srgb,var(--jos-cyan-deep) 92%,#fff),var(--jos-cyan-deep));
+   box-shadow:0 3px 0 color-mix(in srgb,var(--jos-cyan-deep) 62%,#000),0 5px 10px #0f172a26;
+   transition:transform .08s ease,box-shadow .08s ease,filter .12s ease;
+ }
+ .btn-3d[data-variant=plum] {background:linear-gradient(180deg,color-mix(in srgb,var(--jos-royal-plum) 88%,#fff),var(--jos-royal-plum));box-shadow:0 3px 0 color-mix(in srgb,var(--jos-royal-plum) 60%,#000),0 5px 10px #0f172a26}
+ .btn-3d[data-variant=danger] {background:linear-gradient(180deg,#d0364b,#b4233a);box-shadow:0 3px 0 #7c1526,0 5px 10px #0f172a26}
+ .btn-3d[data-variant=success] {background:linear-gradient(180deg,#0f8a63,#07704f);box-shadow:0 3px 0 #044633,0 5px 10px #0f172a26}
+ .btn-3d[data-variant=plain] {color:var(--jos-ink)!important;background:linear-gradient(180deg,var(--jos-paper),color-mix(in srgb,var(--jos-ink) 7%,var(--jos-paper)));box-shadow:inset 0 0 0 1px var(--jos-line),0 3px 0 color-mix(in srgb,var(--jos-ink) 24%,var(--jos-paper))}
+ .btn-3d:hover:not(:disabled) {filter:brightness(1.07)}
+ .btn-3d:active:not(:disabled) {transform:translateY(3px);box-shadow:0 0 0 transparent}
+ .btn-3d:focus-visible {outline:3px solid color-mix(in srgb,var(--jos-vibrant-cyan) 55%,transparent);outline-offset:2px}
+ .btn-3d:disabled {opacity:.6;cursor:not-allowed}
+ .appearance-shell[data-button-style=tactile]:not([data-appearance-active]) :is(.btn,.btn-primary,.jbd-action-blue) {box-shadow:var(--button-shadow,none)}
+ /* Older staff pages colour their buttons inline; raise those the same way. */
+ .j-shell[data-button-style=tactile] .j-content :is(button,a[style*="padding"])[style*="background"]:not([class],[role=switch],:disabled) {box-shadow:0 3px 0 #0f172a38,0 5px 10px -3px #0f172a26;transition:transform .08s ease,box-shadow .08s ease}
+ .j-shell[data-button-style=tactile] .j-content :is(button,a[style*="padding"])[style*="background"]:not([class],[role=switch],:disabled):active {transform:translateY(3px);box-shadow:none}
+ .appearance-shell[data-button-style=tactile] :is(.btn,.btn-primary,.jbd-action-blue):active:not(:disabled) {transform:translateY(2px);box-shadow:none}
+}
+@media (prefers-reduced-motion:reduce) {.btn-3d {transition:none}}
+}

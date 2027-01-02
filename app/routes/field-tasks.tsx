@@ -1,16 +1,30 @@
 import {Form,data,useActionData,useLoaderData,useRevalidator,useNavigation} from "react-router";
 import type {LoaderFunctionArgs,ActionFunctionArgs} from "react-router";
 import {useEffect,useRef,useState} from "react";
+import {fieldTicketBoard,resolveFieldTicket,fieldTicketMenuVisible} from "../lib/field-tickets.server";
+import {getStaffSession,type AuthEnv} from "../lib/auth.server";
+import {fieldTicketHref} from "../lib/field-ticket-links";
+import FieldTicketView from "../components/FieldTicketView";
 import {fieldBoard,fieldChange} from "../lib/field-dispatch.server";
 import CustomerMacScanner from "../components/CustomerMacScanner";
 import "../components/expired-portal.css";
-export async function loader({context,request}:LoaderFunctionArgs){return fieldBoard(context.cloudflare.env,request)}
+export async function loader({context,request}:LoaderFunctionArgs){
+ const env=context.cloudflare.env,view=new URL(request.url).searchParams.get("view");
+ const headers={"Cache-Control":"private, no-store"};
+ if(view==="tickets"||view==="ticket-history")return data({mode:"tickets" as const,board:await fieldTicketBoard(env,request,view==="ticket-history")},{headers});
+ const board=await fieldBoard(env,request),actor=await getStaffSession(env as AuthEnv,request);
+ return data({mode:"dispatch" as const,board,showTickets:!!actor&&await fieldTicketMenuVisible(env,actor)},{headers});
+}
 export async function action({context,request}:ActionFunctionArgs){
- try{return await fieldChange(context.cloudflare.env,request,Object.fromEntries(await request.formData()))}
- catch(error){if(error instanceof Response)return data({message:await error.text()},{status:error.status});throw error}
+ try{if(new URL(request.url).searchParams.get("view")==="tickets")return data(await resolveFieldTicket(context.cloudflare.env,request),{headers:{"Cache-Control":"private, no-store"}});return await fieldChange(context.cloudflare.env,request,Object.fromEntries(await request.formData()))}
+ catch(error){if(error instanceof Response)return data({message:await error.text()},{status:error.status,headers:{"Cache-Control":"private, no-store"}});throw error}
 }
 export default function FieldTasks(){
- const d=useLoaderData<typeof loader>(),out=useActionData<typeof action>(),r=useRevalidator(),[kind,setKind]=useState("support"),[sharing,setSharing]=useState(false),[notice,setNotice]=useState("");
+ const loaded=useLoaderData<typeof loader>();
+ return loaded.mode==="tickets"?<FieldTicketView board={loaded.board}/>:<FieldDispatch d={loaded.board} showTickets={loaded.showTickets}/>;
+}
+function FieldDispatch({d,showTickets}:{d:Awaited<ReturnType<typeof fieldBoard>>;showTickets:boolean}){
+ const out=useActionData<typeof action>(),r=useRevalidator(),[kind,setKind]=useState("support"),[sharing,setSharing]=useState(false),[notice,setNotice]=useState("");
  const busy=useNavigation().state!=="idle";
  const watch=useRef<number|null>(null);
  useEffect(()=>{const timer=setInterval(()=>{if(document.visibilityState==="visible"&&r.state==="idle")void r.revalidate()},30000);return()=>clearInterval(timer)},[r]);
@@ -23,7 +37,7 @@ export default function FieldTasks(){
   document.addEventListener("visibilitychange",stop);
   return ()=>{active=false;document.removeEventListener("visibilitychange",stop);if(watch.current!==null)navigator.geolocation.clearWatch(watch.current);void send({op:"stop"}).catch(()=>{})};
  },[sharing]);
- return <main className="support-workspace"><h1>Field dispatch</h1><p>Assign visits within your Branch/POP. The registered customer confirms completed work with a one-time code.</p>{(out?.message||notice)&&<p role="status">{notice||out?.message}</p>}
+ return <main className="support-workspace"><h1>Field dispatch</h1>{showTickets&&<p><a href={fieldTicketHref}>My assigned tickets</a></p>}<p>Assign visits within your Branch/POP. The registered customer confirms completed work with a one-time code.</p>{(out?.message||notice)&&<p role="status">{notice||out?.message}</p>}
  {d.manage&&<section className="expired-editor"><h2>Assign field work</h2><Form method="post" className="expired-grid"><input type="hidden" name="op" value="assign"/><input type="hidden" name="ref" value={d.ref}/><label>Visit<select name="kind" value={kind} onChange={e=>setKind(e.target.value)}><option value="support">Support ticket</option><option value="connection">New connection</option></select></label><label>Customer code<input name="customer" required/></label>{kind==="support"&&<label>Ticket number<input name="ticket" required/></label>}<label>Technician<select name="staff" required>{d.staff.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select></label><button>Assign</button></Form></section>}
  {d.work&&d.tasks.some(t=>!t.completed_at&&t.assigned_to===d.staffId)&&<button onClick={()=>setSharing(!sharing)}>{sharing?"Stop sharing location":"Share my location during this visit"}</button>}
  {d.manage&&d.positions.length>0&&<section><h2>Technicians sharing location</h2>{d.positions.map(p=><p key={p.name+p.observed_ms}>{p.name} · {p.latitude.toFixed(5)}, {p.longitude.toFixed(5)} · ±{Math.round(p.accuracy)} m · {new Date(p.observed_ms).toLocaleTimeString()}</p>)}</section>}

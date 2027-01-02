@@ -25,7 +25,11 @@ assert.ok(!source.includes('<Field label="Server Name (optional)"'), "Server Nam
 assert.ok(!source.includes('<Field label={t("Client Profile")}'), "Client Profile is no longer a visible selector");
 assert.ok(source.includes('name="client_profile" value="Home"'), "Legacy client profile remains submitted with a safe default");
 assert.ok(!source.includes('name="server_name"'), "New customer no longer submits an unused server display label");
-assert.match(source, /name="package_id" value=\{selectedPackageId\} onChange=\{event=>setSelectedPackageId/, "Package selection remains submitted");
+const picker=readFileSync("app/components/PackagePicker.tsx","utf8");
+assert.match(source, /<PackagePicker [^\n]*value=\{selectedPackageId\}[^\n]*onPick=\{setSelectedPackageId\}[^\n]*selectRef=\{packageControl\}/, "Package selection stays in the form state and keeps server validity messages");
+assert.match(picker, /<select required=\{required\} name="package_id" value=\{value\}/, "Package selection remains submitted");
+assert.ok(picker.includes('String(item.id) === value || packageMatches(item, query)'), "Search never hides the selected package");
+assert.ok(!/packages as \{id:number;name:string\}\[\]\)\.map\(p=>\(\{value:String\(p\.id\)/.test(source), "The full package chip wall is replaced by search and most-used chips");
 assert.ok(source.includes('price={selectedPackage?.price??null}'),"Use the selected package rate");
 assert.ok(source.includes('name={amount===null?undefined:"monthly_bill_override"}'),"Only explicit manual edits submit an override");
 assert.ok(/monthly_bill_override:<MonthlyBillField[^\n]+key=\{selectedPackageId\}/.test(source),"A package change resets a manual bill");

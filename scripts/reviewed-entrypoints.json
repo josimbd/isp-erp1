@@ -41,7 +41,6 @@
   "scripts/test-customer-calendar-age.mjs",
   "scripts/test-enterprise-policy.mjs",
   "scripts/test-gateway-relay.py",
-  "scripts/test-inventory-stock-operations.mjs",
   "scripts/test-inventory-workspace-settings.mjs",
   "scripts/test-mikrotik-api-credentials.mjs",
   "scripts/test-mikrotik-interface-api.cjs",

@@ -696,3 +696,20 @@ export async function sealSmsRetry(ctx:SmsVaultContext,provider:SmsGatewayProvid
 export async function openSmsRetry(ctx:SmsVaultContext,provider:SmsGatewayProvider,requestId:string,envelope:SmsVaultEnvelope){
  return decryptMerchant({...smsRetryScope(ctx,provider,requestId),...envelope},ctx.rootSecret);
 }
+/** Server-only: the saved custom HTTP gateway that points at a JOSLink SMS
+ * host, for the ISP's balance and report page. Returns the account and its
+ * token for an outgoing call only; callers must never send them to a browser. */
+export async function joslinkSmsLink(ctx:SmsVaultContext):Promise<{provider:SmsGatewayProvider;origin:string;account:string;token:string}|null>{
+ const {results}=await ctx.db.prepare("SELECT key FROM settings WHERE key GLOB ?").bind(smsVaultPrefix(ctx)+"custom_*").all<{key:string}>();
+ for(const {key} of results??[]){
+  const provider=key.slice(smsVaultPrefix(ctx).length);
+  if(!isCustomSmsProvider(provider)||provider.includes(":"))continue;
+  try{
+   const c=await openSmsGatewayCredentials(ctx,provider);
+   const endpoint=new URL(validateSmsEndpoint(c.approvedEndpoint).href);
+   if(endpoint.protocol==="https:"&&endpoint.pathname==="/api/joslink-sms/send"&&/^[a-z0-9-]{2,63}$/.test(c.user||"")&&/^[A-Za-z0-9_-]{43}$/.test(c.apiKey||""))
+    return {provider,origin:endpoint.origin,account:c.user,token:c.apiKey};
+  }catch{/* unreadable or unrelated profile */}
+ }
+ return null;
+}
