@@ -1,3 +1,5 @@
+import { billingEmailManaged, sendManagedInvoiceEmail, type BillingEmailEnv } from "./billing-email.server";
+
 export interface InvoiceEmailInput {
   to: string;
   customerName: string;
@@ -7,7 +9,7 @@ export interface InvoiceEmailInput {
   invoiceUrl: string;
 }
 
-type EmailEnv = Env & {
+type EmailEnv = Env & BillingEmailEnv & {
   RESEND_API_KEY?: string;
   INVOICE_FROM_EMAIL?: string;
   INVOICE_FROM_NAME?: string;
@@ -41,6 +43,7 @@ export async function sendInvoiceEmail(
   env: EmailEnv,
   input: InvoiceEmailInput
 ): Promise<{ success: boolean; error?: string }> {
+  if (billingEmailManaged(env)) return sendManagedInvoiceEmail(env, input.invoiceNumber, input.to);
   const apiKey = env.RESEND_API_KEY?.trim();
   const fromEmail = env.INVOICE_FROM_EMAIL?.trim();
   if (!apiKey || !fromEmail) {
@@ -83,6 +86,7 @@ export async function sendMonthlyBillingEmail(
   env: EmailEnv,
   input: Omit<InvoiceEmailInput, "invoiceUrl">
 ): Promise<{ success: boolean; error?: string }> {
+  if (billingEmailManaged(env)) return { success: false, error: "Managed billing email requires its guarded queue" };
   const apiKey = env.RESEND_API_KEY?.trim();
   const fromEmail = env.INVOICE_FROM_EMAIL?.trim();
   if (!apiKey || !fromEmail) return { success: false, error: "Email provider not configured (RESEND_API_KEY / INVOICE_FROM_EMAIL)" };

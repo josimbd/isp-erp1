@@ -1780,6 +1780,8 @@ type InvoiceNoticeRow = {
 async function dispatchInvoiceNotificationQueue(env:Env, limit=25):Promise<void> {
   const deploymentLiveSetting=(env as Env & {SMS_VAULT_LIVE_ENABLED?:string}).SMS_VAULT_LIVE_ENABLED;
   const db=env.DB;
+  const emailEnv=env as Env & {BILLING_EMAIL_ENABLED?:string;BILLING_EMAIL_RESEND_KEY?:string;BILLING_EMAIL_FROM?:string;BILLING_EMAIL_START_AT?:string;BILLING_EMAIL_DAILY_CAP?:string;BILLING_EMAIL_CONSENT_KEY?:string};
+  const legacyEmail=[emailEnv.BILLING_EMAIL_ENABLED,emailEnv.BILLING_EMAIL_RESEND_KEY,emailEnv.BILLING_EMAIL_FROM,emailEnv.BILLING_EMAIL_START_AT,emailEnv.BILLING_EMAIL_DAILY_CAP,emailEnv.BILLING_EMAIL_CONSENT_KEY].every(value=>value===undefined);
   const {results}=await db.prepare(`
     SELECT q.id,q.invoice_id,q.channel,q.attempts,q.status,q.updated_at,c.name customer_name,COALESCE(NULLIF(trim(c.phone),''),NULLIF(trim(c.mobile_number),'')) phone,NULLIF(trim(c.email),'') email,
       i.invoice_number,i.amount,i.due_date
@@ -1789,8 +1791,9 @@ async function dispatchInvoiceNotificationQueue(env:Env, limit=25):Promise<void>
     WHERE ((q.status IN ('queued','failed') AND (q.next_attempt_at IS NULL OR q.next_attempt_at<=datetime('now')) AND q.attempts<4)
        OR (q.status='sending' AND q.updated_at<datetime('now','-30 minutes')))
       AND (q.channel<>'sms' OR (?=1 AND EXISTS(SELECT 1 FROM settings WHERE key='sms_module_enabled' AND value='1')))
+      AND (q.channel<>'email' OR ?=1)
     ORDER BY q.id LIMIT ?
-  `).bind(smsVaultLiveLocked(deploymentLiveSetting)?0:1,limit).all<InvoiceNoticeRow>();
+  `).bind(smsVaultLiveLocked(deploymentLiveSetting)?0:1,legacyEmail?1:0,limit).all<InvoiceNoticeRow>();
 
   const tenant=results.some(row=>row.channel==="sms")?await installationTenant(env).catch(()=>null):null;
   for(const row of results||[]) {
@@ -2325,6 +2328,12 @@ export default {
         if((env as {PAYMENT_POLICY_MODE?:string}).PAYMENT_POLICY_MODE) {
           ctx.waitUntil(import("../src/core/dispatch.server").then(m=>m.pollPayments(env))
             .catch(()=>console.error("[BILLING]",new Date().toISOString())));
+        }
+        if((env as {BILLING_EMAIL_ENABLED?:string}).BILLING_EMAIL_ENABLED==="true"){
+          ctx.waitUntil(import("../app/lib/billing-email.server").then(async m=>{
+            await m.dispatchBillingEmailQueue(env);
+            await m.pollUnpaidBillingEmails(env);
+          }).catch(()=>console.warn("Billing email queue unavailable")));
         }
         await dispatchInvoiceNotificationQueue(env, 25);
       } catch (error) {
