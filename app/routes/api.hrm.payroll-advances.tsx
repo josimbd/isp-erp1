@@ -3,6 +3,7 @@ import {getStaffSession,hasPermission,isSameOrigin,type AuthEnv,type StaffSessio
 import {installationTenant} from "../lib/installation-identity.server";
 import {centralControls} from "../lib/enterprise-controls.server";
 import {hrmFinanceScope} from "../lib/hrm-finance-scope.server";
+import {advanceRecoveryReady,recoveredMinor} from "../lib/hrm-payroll-advance.server";
 import {SALARY_ADVANCE_PERMISSIONS} from "../lib/hrm-salary-advance-permissions";
 
 const json=(data:unknown,status=200)=>Response.json(data,{status,headers:{"Cache-Control":"private, no-store"}});
@@ -30,7 +31,7 @@ async function contextFor(env:AuthEnv,request:Request){
  if(tables?.n!==2)return deny("Salary advance storage is not installed.",503);
  // The local feature state is checked again at every final-write predicate.
  const gate="(EXISTS(SELECT 1 FROM settings WHERE key=? AND value='on') OR (?=1 AND NOT EXISTS(SELECT 1 FROM settings WHERE key=?)))";
- return {actor,tenant,gate,gateArgs:[key,inherited?1:0,key]};
+ return {actor,tenant,gate,gateArgs:[key,inherited?1:0,key],recovered:await advanceRecoveryReady(env.DB)?recoveredMinor("a"):receiptTotals};
 }
 
 const receiptTotals="COALESCE((SELECT sum(r.amount_minor) FROM hrm_salary_advance_receipts r WHERE r.tenant_id=a.tenant_id AND r.advance_id=a.id AND r.kind='repayment'),0)";
@@ -44,11 +45,11 @@ export async function loader({context,request}:LoaderFunctionArgs){
  const env=context.cloudflare.env as AuthEnv;
  try{
   const c=await contextFor(env,request);if(c instanceof Response)return c;
-  const {actor,tenant}=c,scope=hrmFinanceScope(actor,"a.staff_id"),employeeScope=hrmFinanceScope(actor,"s.id");
+  const {actor,tenant,recovered}=c,scope=hrmFinanceScope(actor,"a.staff_id"),employeeScope=hrmFinanceScope(actor,"s.id");
   const [staff,advances,receipts]=await Promise.all([
    hasPermission(actor,create)?env.DB.prepare("SELECT s.id,s.name FROM staff s WHERE s.is_active=1 AND "+employeeScope.sql+" ORDER BY s.name,s.id LIMIT 400").bind(...employeeScope.args).all():Promise.resolve({results:[]}),
    env.DB.prepare(`SELECT a.id,a.staff_id,s.name AS staff_name,a.amount_minor,a.reason,a.state,a.created_by,a.created_at,a.reviewed_by,a.reviewed_at,a.review_note,
-    ${disbursed} AS disbursed,${receiptTotals} AS repaid_minor FROM hrm_salary_advances a JOIN staff s ON s.id=a.staff_id WHERE a.tenant_id=? AND ${scope.sql}
+    ${disbursed} AS disbursed,${recovered} AS repaid_minor FROM hrm_salary_advances a JOIN staff s ON s.id=a.staff_id WHERE a.tenant_id=? AND ${scope.sql}
     ORDER BY a.created_at DESC,a.id DESC LIMIT 401`).bind(tenant,...scope.args).all(),
    env.DB.prepare(`SELECT r.id,r.advance_id,r.kind,r.amount_minor,r.payment_method,r.payment_reference,r.payment_date,r.recorded_at,r.recorded_by
     FROM hrm_salary_advance_receipts r JOIN hrm_salary_advances a ON a.tenant_id=r.tenant_id AND a.id=r.advance_id WHERE r.tenant_id=? AND ${scope.sql} ORDER BY r.recorded_at DESC,r.id DESC LIMIT 801`).bind(tenant,...scope.args).all()
@@ -65,7 +66,7 @@ export async function action({context,request}:ActionFunctionArgs){
  let b:Record<string,unknown>;try{const p=await request.json();if(!p||typeof p!=="object"||Array.isArray(p))throw Error();b=p as Record<string,unknown>;}catch{return deny("Invalid request",400);}
  try{
   const c=await contextFor(env,request);if(c instanceof Response)return c;
-  const {tenant,actor,gate,gateArgs}=c,id=b.id;
+  const {tenant,actor,gate,gateArgs,recovered}=c,id=b.id;
   if(!idOkay(id))return deny("Invalid request ID",400);
   if(b.operation==="create"){
    if(!hasPermission(actor,create))return deny("Request permission required.",403);
@@ -101,7 +102,7 @@ export async function action({context,request}:ActionFunctionArgs){
   // Payment evidence is immutable. No funds are transferred and no existing salary, settlement or accounting row is modified.
   // Existing salary/settlement references are excluded at admission to avoid importing those records as advances.
   const kindGuard=kind==="disbursement"?`NOT (${disbursed}) AND a.amount_minor=? AND date(a.reviewed_at,'+6 hours')<=?`:
-   `${disbursed} AND a.amount_minor-${receiptTotals}>=? AND EXISTS(SELECT 1 FROM hrm_salary_advance_receipts r WHERE r.tenant_id=a.tenant_id AND r.advance_id=a.id AND r.kind='disbursement' AND r.payment_date<=?)`;
+   `${disbursed} AND a.amount_minor-${recovered}>=? AND EXISTS(SELECT 1 FROM hrm_salary_advance_receipts r WHERE r.tenant_id=a.tenant_id AND r.advance_id=a.id AND r.kind='disbursement' AND r.payment_date<=?)`;
   const [result]=await db.batch([
    db.prepare(`INSERT INTO hrm_salary_advance_receipts(tenant_id,id,advance_id,kind,amount_minor,payment_method,payment_reference,payment_date,recorded_by)
     SELECT a.tenant_id,?,a.id,?,?,?,?,?,? FROM hrm_salary_advances a

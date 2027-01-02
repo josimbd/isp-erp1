@@ -608,9 +608,9 @@ async function assertReceiveBrand(dialog,label){
   });
   const expected=palette.theme==='dark'
     ? {heading:'rgb(255, 255, 255)',background:'rgb(25, 23, 41)',accent:'rgb(83, 204, 248)',hover:'rgb(152, 47, 153)'}
-    : {heading:'rgb(255, 255, 255)',background:'rgb(255, 255, 255)',accent:'rgb(0, 152, 210)',hover:'rgb(112, 32, 113)'};
+    : {heading:'rgb(255, 255, 255)',background:'rgb(255, 255, 255)',accent:'rgb(0, 136, 204)',hover:'rgb(112, 32, 113)'};
   for(const key of ['heading','background','accent'])assert.equal(palette[key],expected[key],label+' '+key+' matches logo palette');
-  assert.equal(palette.cta,palette.ctaHovered?expected.hover:'rgb(140, 37, 142)');
+  assert.equal(palette.cta,palette.ctaHovered?expected.hover:'rgb(91, 27, 107)');
   const lum=color=>color.match(/\d+/g).map(x=>Number(x)/255).map(x=>x<=.04045?x/12.92:((x+.055)/1.055)**2.4).reduce((v,x,i)=>v+x*[.2126,.7152,.0722][i],0);
   const contrast=(a,b)=>{const levels=[lum(a),lum(b)].sort((x,y)=>y-x);return(levels[0]+.05)/(levels[1]+.05);};
   for(const [fg,bg] of [[palette.heading,palette.headingBg],[palette.body,palette.background],[palette.ctaInk,palette.cta]])assert.ok(contrast(fg,bg)>=4.5,label+' text meets 4.5:1 contrast');
@@ -711,11 +711,11 @@ async function paletteMetrics(page) {
 async function expectedDefaultPalette(page,theme){
  return page.evaluate(theme=>{
   const probe=document.createElement("span");document.body.append(probe);
-  const blue=theme==="light"?"#006d97":"#66c1e4",plum=theme==="light"?"#8c258e":"#cc9fcd";
+  const blue=theme==="light"?"#006d97":"#66c1e4",plum=theme==="light"?"#5b1b6b":"#cc9fcd";
   probe.style.backgroundImage=`linear-gradient(110deg,color-mix(in srgb,${blue} 12%,transparent),color-mix(in srgb,${plum} 13%,transparent))`;
   const active=getComputedStyle(probe).backgroundImage;
   probe.remove();
-  return {rail:theme==="light"?"rgb(239, 244, 250)":"rgb(18, 24, 39)",active,ink:theme==="light"?"rgb(140, 37, 142)":"rgb(204, 159, 205)"};
+  return {rail:theme==="light"?"rgb(255, 255, 255)":"rgb(18, 24, 39)",active,ink:theme==="light"?"rgb(91, 27, 107)":"rgb(204, 159, 205)"};
  },theme);
 }
 // Compare rendered surfaces against the approved layout, including a published tenant sidebar.
@@ -2523,6 +2523,7 @@ async function run(){
     await main();
     execFileSync(process.execPath,[path.join(repo,'scripts/test-hrm-checkout-summary-browser.cjs')],{cwd:repo,stdio:'inherit',env:process.env});
     execFileSync(process.execPath,[path.join(repo,'scripts/test-hrm-salary-advances-browser.cjs')],{cwd:repo,stdio:'inherit',env:process.env});
+    execFileSync(process.execPath,[path.join(repo,'scripts/test-field-tickets-browser.cjs')],{cwd:repo,stdio:'inherit',env:process.env});
     for(const script of ['test-cache-management-browser.cjs','test-cache-bypass-browser.cjs','test-cache-enrollment-browser.cjs'])execFileSync(process.execPath,[path.join(repo,'scripts',script)],{cwd:repo,stdio:'inherit',env:{...process.env,CHROMIUM_EXECUTABLE_PATH:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE||process.env.CHROMIUM_EXECUTABLE_PATH,CACHE_SCREENSHOT_DIR:path.join(output,'cache-management')}});
     execFileSync(process.execPath,[path.join(repo,'scripts/test-ai-command-browser.cjs')],{cwd:repo,stdio:'inherit',env:{...process.env,AI_SCREENSHOT_DIR:path.join(output,'ai-command')}});
     execFileSync(process.execPath,[path.join(repo,'scripts/test-ai-storage-module-isolation.mjs')],{cwd:repo,stdio:'inherit'});

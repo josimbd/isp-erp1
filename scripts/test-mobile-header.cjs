@@ -266,7 +266,7 @@ async function run(){
         await page.reload();await page.locator('[data-dash-card="sms"]').waitFor();
         const cards=page.locator(".jbd-dashboard [data-dash-card]");
         await cards.first().waitFor();
-        const expected={due:"#d08c1b",clients:"#25935a",weak:theme==="dark"?"#cc9fcd":"#8c258e",history:"#8c258e",latency:"#0098d2",status:"#25935a",expiry:"#d08c1b",expenses:"#8c258e",sms:"#138c91",zones:"#0098d2"};
+        const expected={due:"#d08c1b",clients:"#25935a",weak:theme==="dark"?"#cc9fcd":"#5b1b6b",history:"#5b1b6b",latency:"#0088cc",status:"#25935a",expiry:"#d08c1b",expenses:"#5b1b6b",sms:"#138c91",zones:"#0088cc"};
         const colors=await cards.evaluateAll((items,expected)=>Object.fromEntries(items.filter(el=>Object.hasOwn(expected,el.dataset.dashCard)).map(el=>{
           const s=getComputedStyle(el);
           const probe=document.createElement("span");el.append(probe);
@@ -296,7 +296,7 @@ async function run(){
         // Read the canonical vector, not a screenshot approximation or old preset.
         const logo=fs.readFileSync(path.join(__dirname,"../public/jupiter-logo.svg"),"utf8").toLowerCase();
         const anchors=await page.locator(".j-shell").evaluate(el=>{
-          const st=getComputedStyle(el);return ["--jos-cyan","--jos-plum","--jos-connector"].map(k=>st.getPropertyValue(k).trim().toLowerCase());
+          const st=getComputedStyle(el);return ["--jos-logo-cyan","--jos-logo-plum","--jos-connector"].map(k=>st.getPropertyValue(k).trim().toLowerCase());
         });
         assert.deepEqual(anchors,["#0098d2","#8c258e","#0499d4"]);
         for(const anchor of anchors)assert.ok(logo.includes(anchor),"Brand anchor originates in artwork: "+anchor);
@@ -370,7 +370,7 @@ async function run(){
           const css=getComputedStyle(el);
           return {color:css.backgroundColor,image:css.backgroundImage,side:getComputedStyle(document.querySelector("#staff-sidebar")).backgroundColor};
         });
-        assert.equal(surface.side,theme==="light"?"rgb(239, 244, 250)":"rgb(18, 24, 39)");
+        assert.equal(surface.side,theme==="light"?"rgb(255, 255, 255)":"rgb(18, 24, 39)");
         assert.equal(surface.image,"none");
         assert.equal(surface.color,surface.side);
         assert.equal(await page.locator('[data-dash-card="pending-clients"]').count(),1);

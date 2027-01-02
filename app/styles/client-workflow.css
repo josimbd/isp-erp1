@@ -110,3 +110,9 @@
 .appearance-shell[data-theme=dark] .client-lifecycle-options [data-lifecycle=blocked] {--lifecycle-tone:color-mix(in srgb,var(--connection-switch-off,#b53d4c) 50%,white)}
 .appearance-shell .client-lifecycle-options button:disabled {opacity:.5;cursor:not-allowed}
 @media(min-width:761px){.appearance-shell .client-lifecycle-options {grid-template-columns:repeat(6,minmax(0,1fr))}}
+.appearance-shell .client-package-picker {display:grid;gap:6px;min-width:0}
+.appearance-shell .client-package-quick {display:grid;gap:4px}
+.appearance-shell .client-package-quick > small,.appearance-shell .client-package-picker > small {color:var(--ws-muted,#64748b);font-size:11px;font-weight:700}
+.appearance-shell .client-preset-link {display:inline-flex;align-items:center;min-height:34px;padding:0 12px;border-radius:9px;font-size:12px;font-weight:800;color:#fff;text-decoration:none;
+  background:linear-gradient(135deg,var(--jos-logo-cyan),var(--jos-logo-plum));box-shadow:0 3px 0 color-mix(in srgb,var(--jos-logo-plum) 70%,#000)}
+.appearance-shell .client-preset-link:active {transform:translateY(2px);box-shadow:0 1px 0 color-mix(in srgb,var(--jos-logo-plum) 70%,#000)}

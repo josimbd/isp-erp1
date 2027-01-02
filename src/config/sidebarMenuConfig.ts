@@ -43,6 +43,8 @@ export function moduleFor(href:string):Group {
   const path=href.split(/[?#]/,1)[0]
   if(path==="/")return "overview"
   if(path==="/network/online-clients")return "clients"
+  if(path==="/finance-controls")return "billing"
+  if(["/settings/cache-server","/settings/cache-licenses","/settings/cache-enrollment"].includes(path))return "network"
   if(/^\/(?:customers?|clients?|branches|pop|customer-retention|configuration|modules\/(?:configuration|client-portal-manage|vas)|settings\/list-layout\/clients)(?:\/|$)/.test(path))return "clients"
   if(/^\/(?:billing|payments?|finance|inventory|modules\/(?:inventory|accounting|expense|income|daily-account|reports)|settings\/(?:automatic-activity|payments|invoice-brand|billing-grace|list-layout\/billing))(?:\/|$)/.test(path))return "billing"
   if(/^\/(?:network|btrc|reports\/btrc[^/]*|storage-governance|backup-settings|modules\/(?:mikrotik|olts|switches|bandwidth-buy|bandwidth-sale)|settings\/(?:disaster-recovery|network-connectors|upstream-failover))(?:\/|$)/.test(path))return "network"
