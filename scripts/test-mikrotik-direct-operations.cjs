@@ -159,7 +159,7 @@ async function main(){
  assert.equal((await invoke(request(proof),actor,"foreign")).status,403);
  assert.equal((await invoke(request(proof),actor,tenant,2)).status,403);
  assert.equal((await invoke(request(proof,undefined,{expected_version:3}))).status,403);
- assert.equal((await invoke(request(proof.slice(0,-2)+"aa"))).status,409);
+ await assertInvalidProofEncodings(proof,invoke,request);
  assert.equal(calls.length,before,"Scope/signature rejection performs no device request");
  const originalNow=Date.now;Date.now=()=>originalNow()+121000;
  try{assert.equal((await invoke(request(proof))).status,409);}finally{Date.now=originalNow;}
@@ -359,5 +359,18 @@ async function main(){
  assert(audits.some(a=>a.action==="router.api.kick.verified"));assert(audits.some(a=>a.action==="router.api.kick.unconfirmed"));
  assert(!JSON.stringify(audits).includes("fixture-credential"));assert(!JSON.stringify(audits).includes("saved-pppoe-password"));
  console.log("PASS direct API operations: scoped exact-session proof, verified Kick, replay/reconnect guards, selected secret creation/state sync, preserved existing credentials/profile, encrypted provisioning, scope race denial, automatic OFF safeguard, idempotency, no ambiguous-write fallback and audited outcomes");
+}
+async function assertInvalidProofEncodings(proof,invoke,request){
+ const before=sql.prepare("SELECT count(*) n FROM settings").get().n;
+ const [version,body,encodedSignature]=proof.split(".");
+ const alteredSignature=Buffer.from(encodedSignature,"base64url");
+ alteredSignature[0]^=1;
+ const invalidSignature=[version,body,alteredSignature.toString("base64url")].join(".");
+ assert.equal((await invoke(request(invalidSignature))).status,409);
+ const alphabet="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+ const nonCanonicalSignature=encodedSignature.slice(0,-1)+alphabet[alphabet.indexOf(encodedSignature.at(-1))+1];
+ assert.notEqual(nonCanonicalSignature,encodedSignature);
+ assert.equal((await invoke(request([version,body,nonCanonicalSignature].join(".")))).status,409,"Reject noncanonical proof encoding");
+ assert.equal(sql.prepare("SELECT count(*) n FROM settings").get().n,before,"Malformed proofs create no receipt or one-use claim");
 }
 main().catch(async e=>{console.error(e instanceof Response?await e.text():e);process.exitCode=1;});
