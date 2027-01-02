@@ -1,6 +1,10 @@
 import {InventorySerialDemo} from "../components/InventorySerialDemo";
 import {InventoryMenuIcon} from "../components/InventoryMenuIcon";
 import {syncInventoryLocations,transferInventoryStock,assignInventoryDevice} from "../lib/inventory-stock-operations.server";
+import {stockIssueReady,issueStaff,issueStock,returnStock,openIssues,findIssueClients} from "../lib/inventory-stock-issue.server";
+import {InventoryStockIssue} from "../components/InventoryStockIssue";
+import {InventoryLedger} from "../components/InventoryLedger";
+import {downloadCsv} from "../lib/csv-download";
 import {InventoryLabelScanner} from "../components/InventoryLabelScanner";
 import {InventoryWorkspaceSettingsPanel} from "../components/InventoryWorkspaceSettingsPanel";
 import {inventoryPanelHref,inventoryPanels,inventoryWorkspace,type InventoryPanel} from "../lib/inventory-navigation";
@@ -117,7 +121,9 @@ export async function loader(args:LoaderFunctionArgs){
      }
    }
  }
- return data({panel,canSell,canSetup,pos,catalog,manualRef,featureUnavailable,canVendors,canVendorFinance,canSettings,exclusionOptions,
+ const issue=panel==="stock"&&canVendors&&hasPermission(session,"inventory.manage")&&pos&&!pos.selected&&await stockIssueReady(env.DB)
+  ?{ref:crypto.randomUUID(),staff:await issueStaff(env.DB),open:await openIssues(env,{tenant,policy:settings})}:null;
+ return data({issue,panel,canSell,canSetup,pos,catalog,manualRef,featureUnavailable,canVendors,canVendorFinance,canSettings,exclusionOptions,
    policy:panel==="settings"?settings:{flags:settings.flags,rules:settings.rules,categories:settings.categories,units:settings.units},
    vendorDirectory,selectedVendor,stockVendors,stockVendorLinksUnavailable,vendorSearch,vendorStatus,stockVendorSearch,vendorLedger,vendorLedgerReady,stockOperationRefs:panel==="stock"&&canVendors?{transfer:crypto.randomUUID(),assign:crypto.randomUUID()}:null},{headers:privateHeaders});
 }
@@ -186,6 +192,20 @@ export async function action(args:ActionFunctionArgs){
      return data({stockOperationMessage:created?(intent==="transfer-stock"?"Stock transferred.":"Device assigned to client."):"Already recorded; no duplicate stock movement."},{headers:privateHeaders});
    }catch(error){if(error instanceof Response&&[400,404,409].includes(error.status))return data({stockOperationMessage:await error.text()||"Operation unavailable"},{status:error.status,headers:privateHeaders});throw error;}
  }
+ if(panel==="stock"&&(intent==="issue-stock"||intent==="return-stock"||intent==="issue-client-lookup")){
+   if(!canVendors||!hasPermission(session,"inventory.manage")||!await stockIssueReady(env.DB))throw inventoryUnavailable();
+   if(intent==="issue-client-lookup"){
+     if(!hasPermission(session,"customers.view"))throw inventoryUnavailable();
+     const query=String(form.get("query")??"").trim();
+     return data({clientQuery:query,clients:await findIssueClients(env.DB,query)},{headers:privateHeaders});
+   }
+   if(form.get("target_kind")==="client"&&!hasPermission(session,"customers.view"))throw inventoryUnavailable();
+   const scope={env,tenant,actor:session.staffId,policy:settings};
+   try{
+     const saved=intent==="issue-stock"?await issueStock(env.DB,scope,form):await returnStock(env.DB,scope,form);
+     return data({stockIssueMessage:!saved?"Already recorded; no duplicate stock movement.":intent==="issue-stock"?"Stock issued.":"Stock returned."},{headers:privateHeaders});
+   }catch(error){if(error instanceof Response&&[400,404,409].includes(error.status))return data({stockIssueMessage:await error.text()||"Operation unavailable"},{status:error.status,headers:privateHeaders});throw error;}
+ }
  if(panel==="stock"&&intent==="create-manual-product"){
    if(!hasPermission(session,"inventory.manage"))throw new Response("Inventory management permission required",{status:403,headers:privateHeaders});
    const tenant=await installationTenant(env);
@@ -204,15 +224,9 @@ export async function action(args:ActionFunctionArgs){
  return workspaceResult(await postPos(args),panel,request);
 }
 
-function csvCell(value: string | number): string {
-  const raw = String(value);
-  const safe = /^[\s\u0000-\u001f]*[=+@-]/.test(raw) ? "'" + raw : raw;
-  return '"' + safe.replace(/"/g, '""') + '"';
-}
-
 export default function JosInventory() {
   const {t}=useUiLanguage();
-  const {panel,canSell,canSetup,pos,catalog,manualRef,featureUnavailable,canVendors,canVendorFinance,policy,canSettings,exclusionOptions,
+  const {issue,panel,canSell,canSetup,pos,catalog,manualRef,featureUnavailable,canVendors,canVendorFinance,policy,canSettings,exclusionOptions,
     vendorDirectory,selectedVendor,stockVendors,stockVendorLinksUnavailable,vendorSearch,vendorStatus,stockVendorSearch,vendorLedger,vendorLedgerReady,stockOperationRefs}=useLoaderData<typeof loader>();
   const feedback=useActionData<typeof action>();
   const posFeedback=feedback&&"error" in feedback?feedback:undefined;
@@ -264,21 +278,14 @@ export default function JosInventory() {
       .finally(()=>{if(!controller.signal.aborted)setSerialLoading(false);});
     return () => controller.abort();
   }, [branch,panel,receiptId,policy.flags.serialTracking,stockOperationRefs?.transfer]);
-  const visibleItems = items.filter(i => (!categoryFilter||i.category===categoryFilter)&&(!lowOnly || i.quantity - i.reserved_quantity <= (policy.rules.lowStockThreshold||i.min_quantity)) && (!search.trim() || [i.name, i.sku || "", i.category].some(v => v.toLowerCase().includes(search.trim().toLowerCase()))));
+  const isLow=(i:StockItem)=>i.quantity - i.reserved_quantity <= (policy.rules.lowStockThreshold||i.min_quantity),lowItems=items.filter(isLow);
+  const visibleItems = items.filter(i => (!categoryFilter||i.category===categoryFilter)&&(!lowOnly || isLow(i)) && (!search.trim() || [i.name, i.sku || "", i.category].some(v => v.toLowerCase().includes(search.trim().toLowerCase()))));
   function exportCsv() {
     const rows = [
       ["Product", "SKU", "Category", "On hand", "Reserved", "Available", "Unit"],
       ...visibleItems.map(i => [i.name, i.sku || "", i.category, i.quantity, i.reserved_quantity, i.quantity - i.reserved_quantity, i.unit])
     ];
-    const csv = "\uFEFF" + rows.map(row => row.map(csvCell).join(",")).join("\r\n");
-    const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = "jos-inventory-stock.csv";
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    downloadCsv("jos-inventory-stock.csv",rows);
   }
   return <main className="mx-auto max-w-7xl space-y-6 p-4 sm:p-6">
     <header><p className="mb-2 text-sm opacity-75">{t("Inventory & POS")} / {t(inventoryPanels.find(entry=>entry.id===panel)?.label??"Inventory & POS")}</p>
@@ -305,7 +312,9 @@ export default function JosInventory() {
       ledger={vendorLedger} ledgerReady={vendorLedgerReady} canFinance={canVendorFinance} showLedger={policy.flags.vendorLinks}
       message={feedback&&"vendorMessage" in feedback?feedback.vendorMessage:undefined}/>}
     {panel==="stock"&&<>
-      {stockOperationRefs&&pos&&!pos.selected&&!!pos.branches?.length&&!!pos.items?.length&&(policy.flags.stockTransfer||policy.flags.serialTracking&&policy.flags.subscriberDeviceLink)&&
+      {issue&&pos&&<InventoryStockIssue key={issue.ref} action={panelUrl("stock")} requestRef={issue.ref} branches={pos.branches} items={pos.items} staff={issue.staff} open={issue.open} policy={policy}
+        message={feedback&&"stockIssueMessage" in feedback?feedback.stockIssueMessage:undefined}/>}
+      {!issue&&stockOperationRefs&&pos&&!pos.selected&&!!pos.branches?.length&&!!pos.items?.length&&(policy.flags.stockTransfer||policy.flags.serialTracking&&policy.flags.subscriberDeviceLink)&&
        <section className="support-workspace" data-section-key="inventory-stock-operations">
         <h2>{t("Stock transfer & client device assignment")}</h2>
         {feedback&&"stockOperationMessage" in feedback&&<p role="status">{t(feedback.stockOperationMessage)}</p>}
@@ -362,7 +371,7 @@ export default function JosInventory() {
       {panel==="stock"&&<InventoryLabelScanner camera={policy.flags.cameraScan} photo={false} onApply={label=>setSearch(label.code??label.model??"")}/>}
       {panel==="overview"&&<label>{t("Category")}<select value={categoryFilter} onChange={e=>setCategoryFilter(e.target.value)}><option value="">{t("All categories")}</option>{categories.map(row=><option key={row.name}>{row.name}</option>)}</select></label>}
       {panel==="overview"&&<label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={lowOnly} onChange={e => setLowOnly(e.target.checked)} />{t("Low stock only")}</label>}
-      {panel==="overview"&&<button type="button" disabled={loading || !!error || visibleItems.length===0} onClick={exportCsv} className="rounded-lg bg-blue-800 px-4 py-2 font-semibold text-white disabled:opacity-50">{t("Export filtered CSV")}</button>}
+      {panel==="overview"&&<button type="button" disabled={loading || !!error || visibleItems.length===0} onClick={exportCsv} className="btn-3d">{t("Export filtered CSV")}</button>}
     </section>
     </>}
     {panel==="overview"&&<>
@@ -372,6 +381,9 @@ export default function JosInventory() {
       <article><strong>{t("Low stock alerts")}</strong><p>{stockStats?.low??"—"}</p></article>
       {policy.flags.serialTracking&&<article><strong>{t("Registered serials / MACs")}</strong><p>{serialTotal??"—"}</p></article>}
      </section>
+     {!loading&&!error&&lowItems.length>0&&<section className="inv-low" role="status" data-section-key="inventory-low-stock"><div><strong>{t("Low stock alert")} · {lowItems.length}</strong>
+      <p>{lowItems.slice(0,6).map(i=>i.name+" ("+(i.quantity-i.reserved_quantity)+" "+i.unit+")").join(", ")}{lowItems.length>6?" …":""}</p></div>
+      <div className="receipt-actions"><button type="button" className="btn-3d" data-variant="plain" aria-pressed={lowOnly} onClick={()=>setLowOnly(!lowOnly)}>{t(lowOnly?"Show all stock":"Show low stock")}</button>{canSell&&<Link className="btn-3d" data-variant="plum" to={panelUrl("stock")}>{t("Purchase stock")}</Link>}</div></section>}
     {loading ? <p role="status">{t("Loading inventory…")}</p> : error ? <p role="alert" className="rounded-lg border p-4 text-red-700">{t(error)}</p> :
       <section className="overflow-x-auto rounded-xl border bg-white">
         <StudioTable tableId="t1" className="w-full min-w-[640px] text-left text-sm">
@@ -400,5 +412,6 @@ export default function JosInventory() {
       </StudioTable>}
       {!serialLoading && !serialError && !serials.length && <p className="p-4 text-slate-600">{t("No serial devices recorded.")}</p>}
     </section>}
+    {(panel==="overview"||panel==="stock")&&<InventoryLedger key={branch} branch={branch} refresh={issue?.ref??String(receiptId??"")}/>}
   </main>;
 }

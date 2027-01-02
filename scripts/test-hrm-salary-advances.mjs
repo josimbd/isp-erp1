@@ -10,13 +10,13 @@ let actor=null,controls={};
 const mocks={
  "../lib/auth.server":{getStaffSession:async()=>actor,hasPermission:(s,p)=>s.permissions.includes(p),isSameOrigin:r=>r.headers.get("Origin")===new URL(r.url).origin},
  "../lib/installation-identity.server":{installationTenant:async env=>{if(env.unverified)throw new Response(null,{status:403});return env.tenant}},
- "../lib/enterprise-controls.server":{centralControls:async()=>controls},
+ "../lib/enterprise-controls.server":{centralControls:async()=>controls,featureEnabled:async()=>true},
 };
 function load(name){
  const source=readFileSync(path.resolve(name),"utf8");
  const js=ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText;
  const exports={};
- new Function("exports","require",js)(exports,id=>{if(Object.hasOwn(mocks,id))return mocks[id];return load(path.resolve(path.dirname(name),id)+".ts");});
+ new Function("exports","require",js)(exports,id=>{const shared=id.replace(/^\.\//,"../lib/");if(Object.hasOwn(mocks,shared))return mocks[shared];return load(path.resolve(path.dirname(name),id)+".ts");});
  return exports;
 }
 const route=load("app/routes/api.hrm.payroll-advances.tsx");
@@ -122,5 +122,31 @@ assert.equal(n("hrm_salary_advances"),2);assert.equal(n("hrm_salary_advance_rece
 settings("owner_standalone",true);as(3);const rejectId=randomUUID();as(2);assert.equal((await call(route.action,{payload:{...request,id:rejectId}})).status,201);as(3);
 assert.equal((await call(route.action,{payload:{operation:"reject",id:rejectId,note:"Fixture rejection"}})).status,200);as(4);assert.equal((await call(route.action,{payload:{...disburse,id:rejectId,receipt_id:randomUUID()}})).status,409);
 assert.equal(snap(),old);
+// Payroll drafts recover approved, disbursed advances once; approved payroll stays locked.
+db.exec("ALTER TABLE payroll ADD COLUMN month TEXT;ALTER TABLE payroll ADD COLUMN deductions REAL DEFAULT 0;ALTER TABLE erp_audit_logs ADD COLUMN before_json;");
+const deduction=readFileSync("migrations/2026-12-31-hrm-payroll-advance-deductions.sql","utf8");db.exec(deduction);db.exec(deduction);
+const recovery=load("app/lib/hrm-payroll-advance.server.ts"),month=date.slice(0,7);
+const lend=async(minor,reference)=>{const advance=randomUUID();as(2);assert.equal((await call(route.action,{payload:{...request,id:advance,amount_minor:minor}})).status,201);as(3);assert.equal((await call(route.action,{payload:{operation:"approve",id:advance,note:"Fixture"}})).status,200);as(4);assert.equal((await call(route.action,{payload:{...disburse,id:advance,receipt_id:randomUUID(),amount_minor:minor,payment_reference:reference}})).status,201);return advance;};
+const small=await lend(30000,"fixture-small-advance"),large=await lend(500000,"fixture-large-advance");
+db.prepare("UPDATE hrm_salary_advances SET created_at='2020-01-01' WHERE id=?").run(small);
+db.prepare("INSERT INTO payroll(id,staff_id,net_salary,status,month,deductions) VALUES(50,5,1000,'pending',?,100)").run(month);
+const draft=id=>({...db.prepare("SELECT net_salary,deductions FROM payroll WHERE id=?").get(id)}),held=id=>db.prepare("SELECT advance_id,amount_minor FROM hrm_payroll_advance_deductions WHERE payroll_id=? ORDER BY amount_minor").all(id).map(r=>[r.advance_id,r.amount_minor]);
+assert.equal(await recovery.applyAdvanceRecovery(DB,"owner_standalone",50,60000,1),true);
+assert.deepEqual(draft(50),{net_salary:400,deductions:700});assert.deepEqual(held(50),[[small,30000],[large,30000]].sort((a,b)=>a[1]-b[1]));
+assert.equal(await recovery.applyAdvanceRecovery(DB,"owner_standalone",50,100000000000,1),true);
+assert.deepEqual(draft(50),{net_salary:0,deductions:1100},"Net salary never becomes negative");
+assert.equal(await recovery.applyAdvanceRecovery(DB,"owner_standalone",50,20000,1),true);
+assert.deepEqual(draft(50),{net_salary:800,deductions:300},"Changing the amount restores the earlier deduction first");
+as(4);assert.equal((await call(route.action,{payload:{...repayment,id:small,receipt_id:randomUUID(),amount_minor:10001,payment_reference:"fixture-over-recovery"}})).status,409,"Cash repayment cannot collect what payroll already holds");
+assert.equal((await call(route.action,{payload:{...repayment,id:small,receipt_id:randomUUID(),amount_minor:10000,payment_reference:"fixture-rest-in-cash"}})).status,201);
+assert.equal((await (await call(route.loader)).json()).advances.find(a=>a.id===small).repaid_minor,30000);
+db.exec("UPDATE payroll SET status='approved' WHERE id=50");
+assert.equal(await recovery.applyAdvanceRecovery(DB,"owner_standalone",50,0,1),false);
+assert.deepEqual(draft(50),{net_salary:800,deductions:300});assert.deepEqual(held(50),[[small,20000]]);
+db.prepare("INSERT INTO payroll(id,staff_id,net_salary,status,month,deductions) VALUES(51,5,9000,'pending',?,0)").run(month);
+await recovery.applyAdvanceRecovery(DB,"owner_standalone",51,100000000000,1);
+assert.deepEqual(held(51),[[large,500000]],"A recovered advance is never deducted twice");
+db.prepare("INSERT INTO payroll(id,staff_id,net_salary,status,month,deductions) VALUES(52,6,1000,'pending',?,0)").run(month);
+await recovery.applyAdvanceRecovery(DB,"owner_standalone",52,100000000000,1);assert.deepEqual(held(52),[],"Another employee's payroll is untouched");
 db.close();
-console.log("PASS salary advance review-only ledger: default OFF, central lock, exact tenant/Branch/POP, CSRF and role gates, stale scope/flag races, independent approval, external evidence only, exact disbursement, partial/repaid balance, idempotent replay, duplicate and overpayment denial, no payroll or settlement changes.");
+console.log("PASS salary advance review-only ledger: default OFF, central lock, exact tenant/Branch/POP, CSRF and role gates, stale scope/flag races, independent approval, external evidence only, exact disbursement, partial/repaid balance, idempotent replay, duplicate and overpayment denial, no payroll or settlement changes; payroll drafts recover each advance once and approved payroll stays locked.");

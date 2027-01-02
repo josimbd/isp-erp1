@@ -32,6 +32,8 @@ export const presetChoiceCategories = {
 } as const;
 export type PresetChoice = keyof typeof presetChoiceCategories;
 export const extendedPresets = ["district","upazila","clientType","connectionType","activationDate","billingMonth"] as const;
+/** ON fills the field with the staff member who opens the form; it stays editable. */
+export const staffPresets = ["connectedBy","assignedTo"] as const;
 export const presetNames = [
   "code",
   "username",
@@ -41,6 +43,7 @@ export const presetNames = [
   "package",
   "zone",
   ...extendedPresets,
+  ...staffPresets,
 ] as const;
 export type Presets = {
   revision: number;
@@ -106,6 +109,23 @@ export function presetSuggestion(
   else if(!choices.some(choice=>choice.value===value))value="";
   const label=choices.find(choice=>choice.value===value)?.label??value;
   return {initial:value?(preset?.clean?"":value):fallback,suggestion:preset?.clean&&value?{value,label}:null};
+}
+/** Only lifecycles that are safe as a starting point for a new client. */
+export function presetLifecycle(preset:Pick<Presets,"enabled"|"clean"|"status">|null) {
+  if(!preset?.enabled.status||preset.clean)return null;
+  const value=preset.status.trim().toLowerCase();
+  return (["pending","active","inactive","free"] as const).find(item=>item===value)??null;
+}
+export function packageSpeedOrder<T extends {name:string;speed_mbps?:number|null;price?:number|null}>(items:readonly T[]) {
+  const speed=(item:T)=>Number.isFinite(Number(item.speed_mbps))&&Number(item.speed_mbps)>0?Number(item.speed_mbps):Number.MAX_SAFE_INTEGER;
+  return [...items].sort((a,b)=>speed(a)-speed(b)||Number(a.price??0)-Number(b.price??0)||a.name.localeCompare(b.name));
+}
+export function packageMatches(item:{name:string;speed_mbps?:number|null;price?:number|null},query:string) {
+  const words=query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
+  const text=[item.name,item.speed_mbps!=null?item.speed_mbps+" mbps":"",item.price!=null?String(item.price):""].join(" ").toLocaleLowerCase();
+  const numbers:string[]=text.match(/\d+(?:\.\d+)?/g)??[];
+  // A typed number means that exact speed or price, so 10 does not also list 100.
+  return words.every(word=>/^\d+(?:\.\d+)?$/.test(word)?numbers.includes(word):text.includes(word));
 }
 export function renderComment(template: string, data: Record<string, unknown>) {
   return template

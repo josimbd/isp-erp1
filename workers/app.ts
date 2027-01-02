@@ -1935,6 +1935,8 @@ export default {
     if(path==="/api/pop-view"&&request.method==="POST") publicPaths.add(path); // Checks the Super Admin, or the open POP view, and the origin itself.
     if(page==="/cache"&&["GET","HEAD"].includes(request.method)) publicPaths.add(page); // Informational standalone page only, no anonymous credentials or payments.
     if(page==="/pay/expired"&&["GET","HEAD"].includes(request.method)) publicPaths.add(page);
+    // The registered browser cookie, employee allow-list and PIN are checked inside both kiosk routes.
+    if((page==="/attendance/kiosk"&&["GET","HEAD"].includes(request.method))||(path==="/api/hrm/kiosk"&&request.method==="POST")) publicPaths.add(page);
     if((path==="/api/cache/enroll"||path==="/api/cache/auto-register") && request.method==="POST") publicPaths.add(path); // Independently authenticates short-lived one-time grant.
     if(path==="/api/cache/sync" && request.method==="POST") publicPaths.add(path); // Exact route authenticates installation-bound stage key and rejects replay.
     if(path==="/api/collector/olt-telemetry" && request.method==="POST") publicPaths.add(path); // Per-device bearer authentication in the collector route.
@@ -1944,6 +1946,7 @@ export default {
     if(path==="/api/network/vpn-nodes/host-report" && request.method==="POST") publicPaths.add(path); // Fresh, tenant-bound signature from the enrolled host response key.
     if(["/downloads/vpn-node-bootstrap.py","/downloads/vpn-node-bundle.json"].includes(path) && ["GET","HEAD"].includes(request.method)) publicPaths.add(path); // Exact checksum-pinned public source only.
     if(path==="/api/network/devices/collector" && request.method==="POST") publicPaths.add(path); // Existing mapped per-agent bearer authentication and tenant checks run inside this route.
+    if(/^\/api\/joslink-sms\/(?:send|account|child-create|child-rate|child-credit)$/.test(path) && ["GET","POST"].includes(request.method)) publicPaths.add(path); // JOSLink SMS resale: per-account bearer and optional Ed25519 body signature inside the route; off unless JOSLINK_SMS_HOST=on.
     // Exact provider ingress for separately admitted commercial merchants.
     // The route still authenticates the existing encrypted merchant contract,
     // and cannot fall through into the legacy ISP settlement path.
@@ -2226,6 +2229,9 @@ export default {
     }
     if(event.cron==="*/5 * * * *"&&(env as MonitoringEnvironment).ISP_PRODUCT_MODE!=="monitoring"){
       ctx.waitUntil(import("../app/lib/nagad-checkout.server").then(m=>m.recoverNagad(env as never)).catch(()=>console.warn("Nagad reconciliation unavailable")));
+    }
+    if(event.cron==="*/5 * * * *"&&(env as {JOSLINK_SMS_HOST?:string}).JOSLINK_SMS_HOST==="on"){
+      ctx.waitUntil(import("../app/lib/joslink-sms-host.server").then(m=>m.reconcileTopups(env as never)).catch(()=>console.warn("JOSLink SMS top-up reconciliation unavailable")));
     }
     if(event.cron==="*/5 * * * *" && (env as {SECURITY_AUDIT_ROOT_KEY?:string}).SECURITY_AUDIT_ROOT_KEY){
       ctx.waitUntil(import("../app/lib/security-audit-monitor.server").then(m=>m.runSecurityAudit(env)).catch(()=>console.warn("Security audit monitor unavailable")));

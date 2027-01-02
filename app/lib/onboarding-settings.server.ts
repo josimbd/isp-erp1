@@ -4,7 +4,7 @@ import { headquarters } from "./package-network.server";
 import { customerPackages } from "./customer-onboarding-options.server";
 import { billingChoicesSql, choicesSql, configurationChoices } from "./configuration-options";
 import { encryptPppoeSecret, decryptPppoeSecret } from "./pppoe-secret.server";
-import { defaults, presetNames, extendedPresets, presetChoiceCategories, validPresetDate, validPresetMonth, tags, type Presets, type PresetChoice } from "./client-workflow";
+import { defaults, presetNames, extendedPresets, staffPresets, presetChoiceCategories, validPresetDate, validPresetMonth, tags, type Presets, type PresetChoice } from "./client-workflow";
 type EnvWithKey = AuthEnv & { PPPOE_ENCRYPTION_KEY?: string };
 export async function presetOwner(db: D1Database, actor: StaffSession) {
   return (
@@ -121,7 +121,7 @@ export async function savePresets(
     return { error: "Settings changed. Reload before saving." };
   const extended=f.get("extended_presets")==="1";
   const enabled = Object.fromEntries(
-    presetNames.map(k=>[k,!extended&&extendedPresets.some(field=>field===k)?original.enabled[k]===true:f.has("on_"+k)]),
+    presetNames.map(k=>[k,!extended&&[...extendedPresets,...staffPresets].some(field=>field===k)?original.enabled[k]===true:f.has("on_"+k)]),
   );
   const p: Presets = {
     ...original,
