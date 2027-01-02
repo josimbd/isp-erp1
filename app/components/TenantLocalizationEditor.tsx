@@ -1,6 +1,9 @@
 import {useEffect,useState} from "react";
 import {useFetcher} from "react-router";
-import {localizationKeys,validateTenantLocalization,formatTenantMoney,formatTenantDateTime,localizationPresetCountries,suggestTenantLocalization,type TenantLocalization} from "../lib/tenant-localization";
+import {localizationKeys,validateTenantLocalization,formatTenantMoney,formatTenantDateTime,type TenantLocalization} from "../lib/tenant-localization";
+import {CountryProfileSelector,CountryMetadataLists,countryMetadataListId} from "./CountryProfileSelector";
+import {suggestCountryDraft} from "../lib/country-profile-draft";
+import {useUiLanguage} from "../lib/use-ui-language";
 import type {LocalizationState} from "../lib/tenant-localization.server";
 const labels:Record<keyof TenantLocalization,string>={
  country_code:"Country (ISO alpha-2)",phone_dial_code:"International dial code",address_region_label:"Address region label",kyc_id_label:"Identity document label",
@@ -9,17 +12,14 @@ const labels:Record<keyof TenantLocalization,string>={
 };
 const options:Partial<Record<keyof TenantLocalization,readonly string[]>>={number_grouping:["south_asian","international"],date_format:["DD/MM/YYYY","MM/DD/YYYY","YYYY-MM-DD"],time_format:["12h","24h"],week_start_day:["saturday","sunday","monday"],currency_position:["before","after"],currency_decimals:["0","2"],fiscal_year_start_month:Array.from({length:12},(_,i)=>String(i+1))};
 export function TenantLocalizationEditor({state}:{state:LocalizationState|null}){
+ const {language}=useUiLanguage();
  const fetcher=useFetcher<{saved:boolean;message:string}>();
  const [values,setValues]=useState(()=>Object.fromEntries(localizationKeys.map(key=>[key,String(state?.profile?.[key]??"")])) as Record<keyof TenantLocalization,string>);
  const [previewTime,setPreviewTime]=useState(Date.UTC(2026,0,15,12));
  useEffect(()=>{setPreviewTime(Date.now());const timer=setInterval(()=>setPreviewTime(Date.now()),30000);return()=>clearInterval(timer);},[]);
  function changeValue(key:keyof TenantLocalization,value:string){
   setValues(previous=>{
-   if(key==="country_code"){
-    const code=value.toUpperCase(),suggested=code!==previous.country_code?suggestTenantLocalization(code):null;
-    if(suggested)return Object.fromEntries(localizationKeys.map(k=>[k,String(suggested[k])])) as Record<keyof TenantLocalization,string>;
-    return {...previous,[key]:code};
-   }
+   if(key==="country_code")return value===previous.country_code?previous:suggestCountryDraft(value);
    return {...previous,[key]:value};
   });
  }
@@ -31,11 +31,12 @@ export function TenantLocalizationEditor({state}:{state:LocalizationState|null})
   <p>Save a tenant localization profile for preview and later integration. This does not convert existing invoices, change tax rules, activate payment gateways or alter billing schedules.</p>
   <p>Profile revision: {state.revision}</p>
   <p>Country selection suggests editable values only. Verify the IANA time zone (especially multi-zone countries), fiscal year and legal tax settings before use.</p>
-  <datalist id="tenant-country-presets">{localizationPresetCountries.map(code=><option key={code} value={code}/>)}</datalist>
   <fetcher.Form method="post" action="/settings/customizer">
    <input type="hidden" name="intent" value="save-localization-profile"/>
    <input type="hidden" name="revision" value={state.revision}/>
-   {localizationKeys.map(key=><label className="uc-field" key={key}>{labels[key]}{options[key]?<select required name={key} value={values[key]} onChange={e=>changeValue(key,e.target.value)}><option value="">Select</option>{options[key]!.map(v=><option key={v} value={v}>{v}</option>)}</select>:<input required name={key} list={key==="country_code"?"tenant-country-presets":undefined} value={values[key]} maxLength={key==="country_code"?2:key==="currency_code"?3:key==="phone_dial_code"?5:key==="currency_symbol"?12:key==="default_locale"?35:key==="timezone"?100:80} onChange={e=>changeValue(key,e.target.value)}/>}</label>)}
+   <CountryProfileSelector value={values.country_code} onChange={value=>changeValue("country_code",value)} name="country_code" language={language}/>
+   <CountryMetadataLists country={values.country_code} idPrefix="settings-meta-"/>
+   {localizationKeys.filter(key=>key!=="country_code").map(key=><label className="uc-field" key={key}>{labels[key]}{options[key]?<select required name={key} value={values[key]} onChange={e=>changeValue(key,e.target.value)}><option value="">Select</option>{options[key]!.map(v=><option key={v} value={v}>{v}</option>)}</select>:<input required name={key} list={countryMetadataListId(key,"settings-meta-")} value={values[key]} maxLength={key==="currency_code"?3:key==="phone_dial_code"?5:key==="currency_symbol"?12:key==="default_locale"?35:key==="timezone"?100:80} onChange={e=>changeValue(key,e.target.value)}/>}</label>)}
    {profile&&<div aria-label="Localization sample"><p>{formatTenantMoney(123456.5,profile)}</p><p>{formatTenantDateTime(previewTime,profile)}</p></div>}
    <button type="submit" disabled={!profile||fetcher.state!=="idle"}>Save localization profile</button>
    {fetcher.data&&<p role={fetcher.data.saved?"status":"alert"}>{fetcher.data.message}</p>}

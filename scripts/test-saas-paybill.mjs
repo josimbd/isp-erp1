@@ -3,6 +3,7 @@ import {readFileSync} from "node:fs";
 import {DatabaseSync} from "node:sqlite";
 import ts from "typescript";
 import worker from "../apps/control-plane/worker.mjs";
+import * as subscriptionTerms from "../apps/control-plane/subscription-terms.mjs";
 
 // Entirely local fixtures. Real merchant vault, callback authentication and
 // commercial SQL; legacy settlement entrypoints deliberately must not execute.
@@ -23,7 +24,7 @@ const erpTestPolicy=load("app/lib/bkash-v2-erp-test-policy.server.ts",{"./bkash-
 const stagePolicy=load("app/lib/bkash-v2-stage-policy.server.ts",{"./bkash-v2-token.server":token});
 const engine=load("app/lib/payment-settlement.server.ts",{"./bkash-v2-erp-test-policy.server":erpTestPolicy,"./bkash-v2-stage-policy.server":stagePolicy,"./payment-tenant-policy.server":policy,"./auth.server":{hasPermission:deny},"./customer-connection.server":{linkedCustomerRouter:deny},"./payment-settlement.constants":load("app/lib/payment-settlement.constants.ts")});
 const limited={...engine,resolvePaybillOutstandingInvoices:deny,resolvePaybillCustomerCode:deny,getPaymentSettlementScope:deny};
-const adapter=load("app/lib/saas-paybill.server.ts",{"./payment-settlement.server":limited});
+const adapter=load("app/lib/saas-paybill.server.ts",{"./payment-settlement.server":limited,"../../apps/control-plane/subscription-terms.mjs":subscriptionTerms});
 const common={"../lib/payment-tenant-policy.server":policy,"../lib/payment-merchant-vault.server":vault,"../lib/payment-settlement.server":limited,"../lib/saas-paybill.server":adapter};
 const query=load("app/routes/api.paybill-query.ts",common);
 const failureSignals=[];

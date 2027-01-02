@@ -101,7 +101,7 @@ const originalBack='customers/1/22222222-2222-4222-8222-222222222222-nid-back';
 const profile = {
   name:'Fixture customer',phone:'01700000000',client_code:'FIXTURE-1',username:'fixture-1',package_id:'1',status:'active',billing_status:'active',connection_date:'2026-11-01',expire_date:'2026-12-01',billing_day:'1',client_profile:'Home',client_type:'Regular',assigned_to:'Fixture staff',monthly_bill:'1000',
 };
-const actor = (staffId=100,permissions=['customers.view','customers.update','customers.create','customers.nid.view'],role='manager') => ({staffId,permissions,role,name:'Fixture staff'});
+const walletAccess = permissions => [...permissions, ...(permissions.some(p=>['payments.settlement.settings','payments.branch_ledger.view'].includes(p)) ? ['payments.wallet.view','payments.wallet.mode.view','payments.wallet.credit.view','payments.wallet.commission.view','payments.wallet.history.view','payments.wallet.bills.view'] : []), ...(permissions.includes('payments.settlement.settings') ? ['payments.wallet.recharge','payments.wallet.terms','payments.wallet.return','payments.wallet.return.approve'] : [])]; const actor = (staffId=100,permissions=['customers.view','customers.update','customers.create','customers.nid.view'],role='manager') => ({staffId,permissions:walletAccess(permissions),role,name:'Fixture staff'});
 
 function fixture({history=true}={}) {
   const sqlite=new DatabaseSync(':memory:');

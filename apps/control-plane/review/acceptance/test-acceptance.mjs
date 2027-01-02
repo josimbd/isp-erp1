@@ -1,0 +1,71 @@
+import {DatabaseSync} from 'node:sqlite';
+import {readFileSync} from 'node:fs';
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {prepareAcceptanceReview} from './acceptance-evidence.mjs';
+import {quoteSubscriptionRenewal} from '../../subscription-terms.mjs';
+const schema=p=>readFileSync(new URL(p,import.meta.url),'utf8');
+const issuer=new DatabaseSync(':memory:'),control=new DatabaseSync(':memory:');
+issuer.exec(`PRAGMA foreign_keys=ON;
+ CREATE TABLE payment_merchant_accounts(id INTEGER PRIMARY KEY);
+ CREATE TABLE payment_reference_registry(normalized_reference TEXT);
+ CREATE TABLE payments(transaction_id TEXT,reference TEXT);
+ CREATE TABLE unmatched_payments(transaction_reference TEXT);
+ CREATE TABLE payment_checkout_attempts(provider_transaction_id TEXT);
+ INSERT INTO payment_merchant_accounts VALUES(1);
+ INSERT INTO payments VALUES('EXISTING-ISP','existing-isp');`);
+issuer.exec(schema('../../../../migrations/2026-11-29-saas-paybill-receipt-outbox.sql'));
+control.exec(schema('../../schema.sql'));control.exec(schema('../subscription-terms-proposed.sql'));
+for(const [db,path] of [[issuer,'./issuer-outbox-extension-proposed.sql'],[control,'./receipt-projection-proposed.sql']]){
+ const before=db.prepare('SELECT name,sql FROM sqlite_master WHERE sql NOT NULL').all();
+ db.exec(schema(path));db.exec(schema(path));for(const r of before)assert.equal(db.prepare('SELECT sql FROM sqlite_master WHERE name=?').get(r.name).sql,r.sql);
+}
+const now=Date.UTC(2026,0,31),future=Date.UTC(2026,2,31),env={SAAS_DYNAMIC_TERMS_MODE:'isolated-review-v1'};
+const scope={tenant_id:'a',issuer_tenant_id:'issuer',service_id:'erp',plan_id:'standard',plan_revision:1};
+const snapshot_json=JSON.stringify(quoteSubscriptionRenewal({scope,policy:{...scope,enabled:true,policy_revision:1,currency:'BDT',monthly_price_minor:50000,discount_rules:[]},unit:'month',quantity:3,quoted_at_ms:now,quote_expires_at_ms:now+60000}));
+const snapshot_sha256=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(snapshot_json))),v=>v.toString(16).padStart(2,'0')).join('');
+const quote={...scope,invoice_id:'invoice',quote_id:'quote',policy_revision:1,amount_minor:150000,currency:'BDT',quoted_at_ms:now,expires_at_ms:now+60000,snapshot_json,snapshot_sha256};
+const order={...quote,order_code:'SAAS-'+'A'.repeat(32),provider:'bkash',merchant_account_id:1,created_at_ms:now,valid_until_ms:future};
+const verified={order_code:order.order_code,tenant_id:'a',invoice_id:'invoice',issuer_tenant_id:'issuer',provider:'bkash',merchant_account_id:1,transaction_id:'REF-1234',normalized_reference:'ref-1234',amount_minor:150000,currency:'BDT',evidence_kind:'live_verified'};
+const insert=(db,table,row)=>db.prepare('INSERT INTO '+table+'('+Object.keys(row).join(',')+') VALUES('+Object.keys(row).map(()=>'?').join(',')+')').run(...Object.values(row));
+const batch=(db,fn)=>{db.exec('BEGIN');try{fn();db.exec('COMMIT')}catch(e){db.exec('ROLLBACK');throw e}};
+let pair;
+test('first acceptance and replay remain exact after later expiry and quote expiration',async()=>{
+ await assert.rejects(()=>prepareAcceptanceReview({}, {order,quote,verified,verifiedAt:now}),/OFF/);
+ pair=await prepareAcceptanceReview(env,{order,quote,verified,verifiedAt:now+1000});
+ assert.equal(pair.outbox.paid_at_ms,now+1000);assert.equal(pair.outbox.valid_until_ms,Date.UTC(2026,5,30));
+ assert.deepEqual(await prepareAcceptanceReview(env,{order:{...order,valid_until_ms:Date.UTC(2027,1,1)},quote,verified,verifiedAt:now+999999,prior:pair}),pair);
+ await assert.rejects(()=>prepareAcceptanceReview(env,{order,quote,verified:{...verified,transaction_id:'REF-9999',normalized_reference:'ref-9999'},verifiedAt:now,prior:pair}),/conflict/);
+ await assert.rejects(()=>prepareAcceptanceReview(env,{order,quote,verified,verifiedAt:now+999999}),/timing/);
+});
+test('existing immutable issuer outbox and quote extension commit together; conflicts fail closed',()=>{
+ assert.throws(()=>batch(issuer,()=>{insert(issuer,'saas_verified_paybill_outbox',pair.outbox);insert(issuer,'saas_verified_paybill_quote_evidence',{...pair.extension,verified_at_ms:now+2});}),/acceptance time/);
+ assert.equal(issuer.prepare('SELECT count(*) n FROM saas_verified_paybill_outbox').get().n,0);
+ batch(issuer,()=>{insert(issuer,'saas_verified_paybill_outbox',pair.outbox);insert(issuer,'saas_verified_paybill_quote_evidence',pair.extension);});
+ assert.throws(()=>issuer.exec('UPDATE saas_verified_paybill_quote_evidence SET term_quantity=1'),/immutable/);
+ assert.throws(()=>issuer.exec("INSERT INTO payments VALUES('REF-1234','ref-1234')"),/reserved/);
+});
+test('projection companion rollback and retained outbox retry in synthetic qualified scenario only',()=>{
+ control.exec(`INSERT INTO saas_tenants(tenant_id,display_name,state) VALUES('issuer','Issuer','active'),('a','A','active');
+ INSERT INTO saas_services(tenant_id,service_id,name_en,name_bn,enabled) VALUES('issuer','erp','ERP','ERP',1);
+ INSERT INTO saas_service_plans(tenant_id,service_id,plan_id,name_en,name_bn,billing_cycle,currency,price_minor,enabled) VALUES('issuer','erp','standard','Standard','Standard','monthly','BDT',50000,1);
+ INSERT INTO saas_client_businesses(tenant_id,business_id,display_name,slug) VALUES('a','biz','A','a');
+ INSERT INTO saas_subscriptions(tenant_id,subscription_id,business_id,catalog_tenant_id,service_id,plan_id,status,valid_until_ms) VALUES('a','sub','biz','issuer','erp','standard','active',${future});
+ INSERT INTO saas_invoices(tenant_id,invoice_id,subscription_id,amount_minor,currency,billing_cycle,period_start_ms,period_end_ms,due_at_ms) VALUES('a','invoice','sub',150000,'BDT','monthly',${future},${Date.UTC(2026,5,30)},${now});
+ INSERT INTO saas_subscription_terms_versions(issuer_tenant_id,service_id,plan_id,subject_tenant_id,revision,plan_revision,enabled,currency,monthly_price_minor,free_unit,free_quantity,discount_rules_json,actor_subject,created_at_ms) VALUES('issuer','erp','standard','issuer',1,1,1,'BDT',50000,'day',7,'[]','owner',${now});`);
+ insert(control,'saas_subscription_renewal_quotes',{tenant_id:'a',invoice_id:'invoice',quote_id:'quote',issuer_tenant_id:'issuer',service_id:'erp',plan_id:'standard',subject_tenant_id:'issuer',policy_revision:1,quoted_at_ms:now,expires_at_ms:now+60000,amount_minor:150000,currency:'BDT',snapshot_json,snapshot_sha256});
+ const orderRow={order_code:order.order_code,tenant_id:'a',invoice_id:'invoice',issuer_tenant_id:'issuer',provider:'bkash',merchant_account_id:1,biller_label:'Issuer',amount_minor:150000,currency:'BDT',created_at_ms:now};
+ assert.throws(()=>insert(control,'saas_paybill_orders',orderRow),/not qualified/);
+ // In-memory fixture ONLY simulates future explicit approval.
+ control.exec('DROP TRIGGER saas_review_quote_order_hold');
+ insert(control,'saas_paybill_orders',orderRow);
+ const receipt={...pair.outbox,business_label:'A',service_label:'ERP'};
+ assert.throws(()=>batch(control,()=>{insert(control,'saas_payment_receipts',receipt);insert(control,'saas_payment_receipt_quote_evidence',{...pair.extension,quote_sha256:'0'.repeat(64)});}),/identity mismatch/);
+ assert.equal(control.prepare('SELECT status FROM saas_invoices').get().status,'unpaid');
+ assert.equal(control.prepare('SELECT valid_until_ms FROM saas_subscriptions').get().valid_until_ms,future);
+ assert.equal(issuer.prepare('SELECT count(*) n FROM saas_verified_paybill_outbox').get().n,1);
+ batch(control,()=>{insert(control,'saas_payment_receipts',receipt);insert(control,'saas_payment_receipt_quote_evidence',pair.extension);});
+ assert.equal(control.prepare('SELECT valid_until_ms FROM saas_subscriptions').get().valid_until_ms,pair.outbox.valid_until_ms);
+ assert.throws(()=>insert(control,'saas_payment_receipts',receipt));
+ assert.equal(control.prepare('SELECT valid_until_ms FROM saas_subscriptions').get().valid_until_ms,pair.outbox.valid_until_ms);
+});

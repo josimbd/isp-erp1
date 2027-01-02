@@ -27,6 +27,7 @@
   },
   "sql": {
     "migrations/2026-12-31-pop-named-tariffs-review.sql": "b4afad6f5b962c7bf36bd10ada76e8ae8bbc786cb76cabb78e9dd4cd07804ce2",
+    "migrations/2027-01-01-staff-finance-scope.sql": "4a57605ba2799cbd597fe7d755c311370801aec4257d0c12e10a969929678f8e",
     "apps/control-plane/migrations/joslink-license/0001_license_control.sql": "9eeb93940a47a7f8e4bc465d28124caa93ef8e279d40fa031ca501387108b120",
     "schema.sql": "150b02026728325e5dc865237b51a8ac208aef7bc4600a32478a2581e75b627d",
     "apps/control-plane/migrations/2026-12-27-ai-global-noc.sql": "02e56c014dad8decbae2fd581bc63659f0812c0c6eacb4d9e63926dec4a23193",
@@ -471,5 +472,5 @@
     "workers/app.ts runAutoSuspend 2",
     "workers/app.ts sendSms 5"
   ],
-  "tests": "f9b61f97064e477129230b6df354aba095492cf7e8993f3394e92fe2fff5cf20"
+  "tests": "ed7f7246ce97d7db5268550797550f46a98c3578604ecdfd270ab4fec1d86eb6"
 }

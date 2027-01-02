@@ -28,7 +28,11 @@ export async function loader({context,request}:LoaderFunctionArgs){
  const env=context.cloudflare.env as AuthEnv;
  const db=env.DB;
  const session=await getStaffSession(env,request);
- if(!session || !hasPermission(session,"payments.view")) throw new Response("Payment view permission required",{status:403});
+ const targetIds=new URL(request.url).searchParams.getAll("customer_id");
+ const singleLookup=session && hasPermission(session,"billing.single.view") && hasPermission(session,"customers.view")
+   && targetIds.length===1 && /^[1-9]\d*$/.test(targetIds[0]) && Number.isSafeInteger(Number(targetIds[0]));
+ if(!session || (!hasPermission(session,"payments.view")&&!singleLookup)) throw new Response("Payment view permission required",{status:403});
+ const restrictedEntry=!hasPermission(session,"payments.view");
  const rights=await cascade(env,session);
  const exportAllowed=rights.allowed.has("payments.export"),printAllowed=rights.allowed.has("payments.print");
  const canApprove=hasPermission(session,"payments.approve");
@@ -39,6 +43,7 @@ export async function loader({context,request}:LoaderFunctionArgs){
  const canDiscount=hasPermission(session,"payments.discount.apply");
  const canEditRemarks=hasPermission(session,"payments.remarks.edit");
  const url=new URL(request.url);
+ if(restrictedEntry&&url.searchParams.has("view"))throw new Response("Ledger access required",{status:403});
  const receiptLookup=url.searchParams.get("view")==="approved-receipt";
  const receiptPeriod=url.searchParams.get("billing_period");
  if(receiptLookup&&(!/^[1-9]\d*$/.test(url.searchParams.get("customer_id")||"")||!Number.isSafeInteger(Number(url.searchParams.get("customer_id")))))throw new Response("Valid customer id required",{status:400});
@@ -145,7 +150,7 @@ export async function loader({context,request}:LoaderFunctionArgs){
  }
  const referencedMonthsAvailable=(initialCustomer||collectionTab==="collected")&&(await db.prepare("PRAGMA table_info(payments)").all<{name:string}>()).results.some(column=>column.name==="referenced_months_json");
  const staffStatement=db.prepare(paymentStaffDirectorySql(adminScope));
- const {results:staff}=await (adminScope?staffStatement:staffStatement.bind(...scopeArgs)).all();
+ const staff=restrictedEntry?[{id:session.staffId,name:session.name}]:(await (adminScope?staffStatement:staffStatement.bind(...scopeArgs)).all()).results;
  // Pay-linked customers must not be restricted by the general 500-invoice list.
  if(initialCustomer){
    const entryPeriod=receiptPeriod;
@@ -166,10 +171,11 @@ export async function loader({context,request}:LoaderFunctionArgs){
      try{await requirePrint(db,session,"invoice");canPrintInvoice=true;}catch{/* Unavailable print entitlement does not block collection. */}
    }
    const entryRequest=url.searchParams.get("collection_request");
-   return {initialCustomer,invoices:customerInvoices,entry_period:entryPeriod,
+   return {restrictedEntry,initialCustomer,invoices:customerInvoices,entry_period:entryPeriod,
      entry_request:entryRequest!==null&&/^[1-9]\d{0,9}$/.test(entryRequest)?entryRequest:null,staff,staffId:session.staffId,entryByName:session.name,
      canCreate,canCreateInvoice,canAssignReceiver,canBackdate,canDiscount,canEditRemarks,canPrintInvoice,referencedMonthsAvailable};
  }
+ if(restrictedEntry)throw new Response("Customer required",{status:403});
  // Provider exports and histories use only their own scoped row set.
  if(collectionTab!=="collected"){
    const canReviewUnmatched=!invoiceFilter&&session.role==="super_admin"&&hasPermission(session,"payments.unmatched.view");
