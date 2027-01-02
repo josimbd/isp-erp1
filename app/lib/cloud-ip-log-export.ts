@@ -19,7 +19,11 @@ function zip(entries:Record<string,string>){
   const out=new Uint8Array(offset+totalDirectory+22);let at=0;for(const chunk of [...chunks,...directory,end]){out.set(chunk,at);at+=chunk.length;}return out;
 }
 export function logXlsx(rows:LogRow[]){
-  const lines=[LOG_HEADERS,...rows.map(rowCells)];
+  return tableXlsx(LOG_HEADERS,rows.map(rowCells),"IP Log",[22,25,28,12,22,25,10,25,10,25,10]);
+}
+export function tableXlsx(headers:readonly string[],rows:readonly (readonly unknown[])[],sheet:string,widths:readonly number[]){
+  if(!headers.length||headers.length>26||rows.length>10000||widths.length!==headers.length)throw Error("Workbook limits exceeded");
+  const lines=[headers,...rows],last=String.fromCharCode(64+headers.length);
   const data=lines.map((line,i)=>'<row r="'+(i+1)+'">'+line.map((v,j)=>{
     const ref=String.fromCharCode(65+j)+(i+1);
     // Inline strings are never executable formulas, even for malicious names.
@@ -30,9 +34,9 @@ export function logXlsx(rows:LogRow[]){
   return zip({
     "[Content_Types].xml":decl+'<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>',
     "_rels/.rels":decl+'<Relationships xmlns="'+packageRel+'"><Relationship Id="rId1" Type="'+rel+'/officeDocument" Target="xl/workbook.xml"/></Relationships>',
-    "xl/workbook.xml":decl+'<workbook xmlns="'+ns+'" xmlns:r="'+rel+'"><sheets><sheet name="IP Log" sheetId="1" r:id="rId1"/></sheets></workbook>',
+    "xl/workbook.xml":decl+'<workbook xmlns="'+ns+'" xmlns:r="'+rel+'"><sheets><sheet name="'+xml(sheet)+'" sheetId="1" r:id="rId1"/></sheets></workbook>',
     "xl/_rels/workbook.xml.rels":decl+'<Relationships xmlns="'+packageRel+'"><Relationship Id="rId1" Type="'+rel+'/worksheet" Target="worksheets/sheet1.xml"/></Relationships>',
-    "xl/worksheets/sheet1.xml":decl+'<worksheet xmlns="'+ns+'"><dimension ref="A1:K'+lines.length+'"/><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>'+[22,25,28,12,22,25,10,25,10,25,10].map((width,i)=>'<col min="'+(i+1)+'" max="'+(i+1)+'" width="'+width+'" customWidth="1"/>').join("")+'</cols><sheetData>'+data+'</sheetData><autoFilter ref="A1:K'+lines.length+'"/></worksheet>'
+    "xl/worksheets/sheet1.xml":decl+'<worksheet xmlns="'+ns+'"><dimension ref="A1:'+last+lines.length+'"/><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>'+widths.map((width,i)=>'<col min="'+(i+1)+'" max="'+(i+1)+'" width="'+width+'" customWidth="1"/>').join("")+'</cols><sheetData>'+data+'</sheetData><autoFilter ref="A1:'+last+lines.length+'"/></worksheet>'
   });
 }
 export function logPrintHtml(rows:LogRow[],from:string,to:string,source:string){

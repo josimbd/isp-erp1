@@ -12,7 +12,7 @@ import {createHash} from "node:crypto";
 // These synthetic adapters intentionally replace only ERP authentication/policy/settlement.
 // Never contacts bKash, Cloudflare, D1 production, or existing ERP customer data.
 const stub={
- "auth.server":'export const getStaffSession=async()=>({staffId:1,role:"super_admin"}); export const isSameOrigin=r=>r.headers.get("Origin")===new URL(r.url).origin;',
+ "auth.server":'export const getStaffSession=async()=>({staffId:1,role:"super_admin"}); export const isSameOrigin=r=>r.headers.get("Origin")===new URL(r.url).origin; export const verifyPassword=async p=>p===["fixture","admin","pass"].join("-");',
  "client-auth.server":'export const getClientSession=async()=>null;',
  "payment-settings-access.server":'export const settingsTabAccess=async()=>({mfs:true});',
  "payment-tenant-policy.server":'export const paymentPortalTenant=()=>"test"; export const readPaymentPolicy=async()=>new Set(); export const permitsFeature=()=>false; export const permitsGateway=()=>false; export const permitsMerchantPortal=async()=>false;',
@@ -75,7 +75,10 @@ const created=await api("create",demo);assert.equal(created.status,200,JSON.stri
 const replay=await api("create",demo);assert.equal(replay.data.merchantInvoiceNumber,created.data.merchantInvoiceNumber);assert.equal(calls.create,1);
 const bad=new URL(payment.successCallbackURL);bad.searchParams.set("signature","bad");
 assert.equal((await handleBkashV2Request(e,new Request(bad))).status,403);assert.equal(calls.execute,0);
-await handleBkashV2Request(e,new Request(payment.successCallbackURL));
+const returned=await handleBkashV2Request(e,new Request(payment.successCallbackURL)),returnedPage=await returned.text();
+// A Sandbox order is started by staff, so the browser goes back to the bKash settings page.
+assert.match(returnedPage,/http-equiv="refresh" content="3;url=\/settings\/payments\/bkash-v2"/);assert.match(returnedPage,/href="\/settings\/payments\/bkash-v2"/);
+assert.doesNotMatch(returnedPage,/PID-|mock\+signature|paymentID/);
 await handleBkashV2Request(e,new Request(payment.successCallbackURL));
 assert.equal(calls.execute,1);assert.equal(calls.query,1);
 assert.equal(db.prepare("SELECT status FROM bkash_v2_transactions").get().status,"settled");
@@ -122,6 +125,20 @@ const report=finished.data.report;assert.equal(report.environment,"sandbox");ass
 assert.ok(report.coverage.every(x=>x.recorded));assert.ok(report.evidence.every(x=>JSON.stringify(x).includes("PID-002")||JSON.stringify(x).includes("TRX-002")||JSON.stringify(x).includes(started.data.merchantInvoiceNumber)));
 const n=calls.refund;assert.equal((await api("sandbox-evidence-finish",{merchantInvoiceNumber:started.data.merchantInvoiceNumber})).status,200);assert.equal(calls.refund,n);
 assert.equal(db.prepare("SELECT status FROM invoices").get().status,"unpaid");assert.equal(db.prepare("SELECT count(*) n FROM payments").get().n,0);
+// Token panel: status never carries token values; reset needs RESET + admin password.
+{
+ const fixturePass=["fixture","admin","pass"].join("-");const store=new Map();e.CACHE={get:async k=>store.get(k)??null,put:async(k,v)=>{store.set(k,v);},delete:async k=>{store.delete(k);}};
+ db.exec("CREATE TABLE IF NOT EXISTS staff(id INTEGER PRIMARY KEY,is_active INTEGER);CREATE TABLE IF NOT EXISTS staff_auth(staff_id INTEGER,password_hash TEXT,password_salt TEXT,iterations INTEGER);CREATE TABLE IF NOT EXISTS hrm_staff_account_controls(staff_id INTEGER,login_enabled INTEGER);INSERT OR IGNORE INTO staff VALUES(1,1);INSERT INTO staff_auth VALUES(1,'h','s',1)");
+ const st=await api("token-status");assert.equal(st.status,200);assert.ok(!JSON.stringify(st.data).includes("mock-access-token"));
+ assert.equal(typeof st.data.tokens.sandbox.accessTokenSaved,"boolean");assert.ok(st.data.otherGateways.some(g=>g.name==="Nagad"&&g.token==="none"));
+ assert.equal((await api("token-reset",{environment:"sandbox",confirmation:"no",adminPassword:fixturePass})).status,400);
+ const before=JSON.stringify(calls);
+ assert.equal((await api("token-reset",{environment:"sandbox",confirmation:"RESET",adminPassword:fixturePass+"x"})).status,401);
+ const ok=await api("token-reset",{environment:"sandbox",confirmation:"RESET",adminPassword:fixturePass});
+ assert.equal(ok.status,200);assert.equal(ok.data.token.accessTokenSaved,false);assert.equal(JSON.stringify(calls),before,"reset calls no provider API");
+ assert.ok(db.prepare("SELECT 1 FROM erp_audit_logs WHERE action='payments.bkash_v2.token_reset'").get(),"reset is audited");
+ console.log("PASS token status has no values; reset needs RESET and admin password, makes no provider call, audited");
+}
 assert.ok(!JSON.stringify(report).includes("mock-access-token"));console.log("PASS S-3 synthetic-only evidence, callback timeout recovery, idempotent refund and scoped JSON");
 
 // Raw controls are escaped, not deleted. All decoded monetary fields retain

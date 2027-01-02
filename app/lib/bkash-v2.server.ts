@@ -10,7 +10,8 @@ import {getClientSession} from "./client-auth.server";
 import {settingsTabAccess} from "./payment-settings-access.server";
 import {paymentPortalTenant,readPaymentPolicy,permitsFeature,permitsGateway,permitsMerchantPortal} from "./payment-tenant-policy.server";
 import {getPaymentSettlementScope,merchantReceivesCustomer,permitsV2OrdinaryInvoice,processIncomingPayment} from "./payment-settlement.server";
-import {cfg,one,run,all,clock,digest,minor,money,ident,providerOK,providerError,sanitized,gateway,getV2Token,checkoutUrl,V2Error,V2_PROVIDER,type V2Env,type Mode} from "./bkash-v2-token.server";
+import {paymentReturnPage} from "./payment-return-page.server.ts";
+import {cfg,one,run,all,clock,digest,minor,money,ident,providerOK,providerError,sanitized,gateway,getV2Token,checkoutUrl,V2Error,V2_PROVIDER,v2TokenState,resetV2Token,type V2Env,type Mode} from "./bkash-v2-token.server";
 
 export type Tx={merchant_invoice_number:string;tenant_id:string;environment:Mode;merchant_account_id:number|null;customer_id:number|null;invoice_id:number|null;sandbox_invoice:string|null;payer_reference:string;amount_minor:number;payment_id:string|null;trx_id:string|null;checkout_url:string|null;signature_hash:string|null;callback_key:string;status:string;max_refund_minor:number|null;created_at_ms:number;updated_at_ms:number};
 type Settings={enabled:number;auto_settle:number;merchant_account_id:number|null};
@@ -256,7 +257,9 @@ export async function callback(e:V2Env,r:Request,t:string,nonce:string){
  }
  const current=await find(e,t,c.mode,p.merchant_invoice_number);
  // No callback parameters, tokens, identifiers, or wallet details in the response page.
- return new Response(current.status==="settled"?"Payment verified. You may close this page.":c.mode==="sandbox"?"Payment is pending verification or review. Do not pay again.":"Payment is not yet verified. Automatic verification continues. Do not pay again.",{headers:{"Content-Type":"text/plain; charset=utf-8","Cache-Control":"no-store","Referrer-Policy":"no-referrer"}});
+ // Go back to the page that started the payment: every Sandbox order is
+ // started by staff on the bKash settings page; Live orders by a customer.
+ return paymentReturnPage(current.status==="settled"?"Payment verified.":c.mode==="sandbox"?"Payment is pending verification or review. Do not pay again.":"Payment is not yet verified. Automatic verification continues. Do not pay again.",current.environment==="live"&&current.customer_id!==null?"customer":"staff");
 }
 // V2 refund status looks up the original payment ID, not the transaction ID.
 const refundStatusPayload=(p:Tx)=>({paymentID:ident(p.payment_id)});
@@ -382,6 +385,39 @@ export async function handleBkashV2Request(e:V2Env,r:Request){
     await run(base,"INSERT INTO erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,after_json) VALUES(?,'payments.bkash_v2.credentials_save_failed','payments','bkash_v2_profile',?,?)",s.staffId,t+":"+b.environment,JSON.stringify({code})).catch(()=>{});
     throw x instanceof V2Error?x:new V2Error(code,503);
    }
+  }
+  if(op==="token-status"){
+   // Both environments, each from its own saved profile. Values never leave the server.
+   const states:Record<string,unknown>={};
+   for(const env of ["sandbox","live"] as const){
+    try{states[env]=await v2TokenState(await profileEnv(base,t,env));}catch(x){states[env]={environment:env,configured:false,error:x instanceof V2Error?x.code:"UNAVAILABLE"};}
+   }
+   const last=await all<{created_at:string;after_json:string}>(base,"SELECT created_at,after_json FROM erp_audit_logs WHERE action='payments.bkash_v2.api_call' AND entity_id=? AND json_extract(after_json,'$.operation') IN ('grant','refresh') ORDER BY id DESC LIMIT 1",t+":live").catch(()=>[]);
+   const sandboxLast=await all<{operation:string;http_status:number|null;created_at_ms:number;outcome:string|null;code:string|null}>(base,"SELECT operation,http_status,created_at_ms,json_extract(response_json,'$.outcome') AS outcome,json_extract(response_json,'$.externalCode') AS code FROM bkash_v2_api_logs WHERE tenant_id=? AND operation IN ('grant','refresh') ORDER BY created_at_ms DESC LIMIT 1",t).catch(()=>[]);
+   const liveLast=last[0]?(()=>{const j=JSON.parse(last[0].after_json) as Record<string,unknown>;return {operation:j.operation,outcome:j.outcome,providerCode:j.providerCode??null,at:last[0].created_at};})():null;
+   if(states.live&&typeof states.live==="object")Object.assign(states.live,{lastTokenResult:liveLast});
+   if(states.sandbox&&typeof states.sandbox==="object")Object.assign(states.sandbox,{lastTokenResult:sandboxLast[0]?{operation:sandboxLast[0].operation,outcome:sandboxLast[0].outcome,providerCode:sandboxLast[0].code,at:new Date(sandboxLast[0].created_at_ms).toISOString()}:null});
+   // Other gateways sign or authenticate each request and keep no token here.
+   return json({tokens:states,otherGateways:[{name:"Nagad",token:"none"},{name:"bKash PayBill v1.4",token:"none"},{name:"Upay",token:"none"},{name:"SSLCOMMERZ",token:"none"}]});
+  }
+  if(op==="token-reset"){
+   const {verifyPassword}=await import("./auth.server");
+   if(b.environment!=="sandbox"&&b.environment!=="live")throw new V2Error("INVALID_ENVIRONMENT");
+   if(!["admin","super_admin"].includes(s.role))throw new V2Error("OWNER_REQUIRED",403);
+   if(b.confirmation!=="RESET")throw new V2Error("CONFIRMATION_REQUIRED",400);
+   const password=typeof b.adminPassword==="string"?b.adminPassword:"";
+   if(!password||password.length>256)throw new V2Error("ADMIN_PASSWORD_REQUIRED",400);
+   const throttle="payments:token-reset:"+s.staffId,attempts=Number(await base.CACHE.get(throttle)||0);
+   if(!Number.isFinite(attempts)||attempts>=6)throw new V2Error("RESET_RATE_LIMIT",429);
+   const auth=await one<{password_hash:string;password_salt:string;iterations:number}>(base,"SELECT a.password_hash,a.password_salt,a.iterations FROM staff_auth a JOIN staff s ON s.id=a.staff_id LEFT JOIN hrm_staff_account_controls c ON c.staff_id=s.id WHERE s.id=? AND s.is_active=1 AND COALESCE(c.login_enabled,1)=1",s.staffId);
+   if(!auth||!await verifyPassword(password,auth.password_hash,auth.password_salt,auth.iterations)){
+    await base.CACHE.put(throttle,String(attempts+1),{expirationTtl:900});
+    throw new V2Error("ADMIN_PASSWORD_VERIFICATION_FAILED",401);
+   }
+   const state=await resetV2Token(await profileEnv(base,t,b.environment));
+   await run(base,"INSERT INTO erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,after_json) VALUES(?,'payments.bkash_v2.token_reset','payments','bkash_v2_profile',?,?)",s.staffId,t+":"+b.environment,JSON.stringify({environment:b.environment,providerCall:false}));
+   await base.CACHE.delete(throttle);
+   return json({reset:true,token:state});
   }
   if(op==="credentials-reveal"){
    const {hasPermission,verifyPassword}=await import("./auth.server");
