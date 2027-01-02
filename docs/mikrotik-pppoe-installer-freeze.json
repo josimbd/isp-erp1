@@ -862,6 +862,31 @@
         "freeze-guard"
       ],
       "acceptance_evidence": "Local exact fence hash and full protected-boundary verification; private source cutover requires separate verified import receipt."
+    },
+    {
+      "id": "owner-20270102-paybill-total-due",
+      "status": "approved-pending-live-confirmation",
+      "owner_warning": "Only bKash PayBill v1.4 total due: one verified provider payment may settle every open bill of one customer, oldest first, in one D1 batch. Each part is a fully checked ordinary settlement; the first part keeps the provider TrxId, later parts use TrxId-P<n>. Other gateways, checkout, sandbox and the single-bill path stay unchanged.",
+      "owner_approval": "2027-01-02 Asia/Dhaka: ২ নম্বর (এক পেমেন্টে সব বকেয়া মাস, পুরোনো থেকে; payment-settlement.server.ts শুধু এই কাজের জন্য)",
+      "reason": "Split processIncomingPayment into prepare/finish without changing its checks or statements, and add processIncomingPaymentParts (2-12 distinct ordinary bKash bills of one customer, one atomic batch, renewal queued once after the last bill).",
+      "previous_baseline": "Previous owner-approved candidate 672bdd5d7c719957211635c79840b50365b7d5163958322416976be2542055ea (upay) and historical baseline retained.",
+      "affected_boundaries": [
+        "phase1-additional-paybill-total-due"
+      ],
+      "affected_files": [
+        "app/lib/payment-settlement.server.ts",
+        "docs/mikrotik-pppoe-installer-freeze.json",
+        "scripts/test-phase1-api-baseline.mjs"
+      ],
+      "approved_changes": [
+        {
+          "path": "app/lib/payment-settlement.server.ts",
+          "baseline_sha256": "e56cce4fbd5cc6e78315650dac16be3af4955f1077f3dcbf72b9eecd8b5002cc",
+          "previous_candidate_sha256": "672bdd5d7c719957211635c79840b50365b7d5163958322416976be2542055ea",
+          "candidate_sha256": "4aa25bb301ef939aff7e1ae15914bbeec4b023f165cdcd8bc158a7766e7bb9ef"
+        }
+      ],
+      "acceptance_evidence": "Local: test-bkash-paybill-v14-settlement.cjs (real SQLite: total due, part/over payment 439, all-or-nothing rollback, concurrent replay, one TrxId, other customer untouched, single-bill path, guarded PPPoE queue), the PayBill v1.4 unit suite, bKash V2, Nagad, upay and settlement suites pass. Exact build and live verification required."
     }
   ],
   "protected": [
