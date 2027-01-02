@@ -5,7 +5,7 @@ import ts from "typescript";
 const load=(file,imports={})=>{const mod={exports:{}};new Function("exports","module","require",ts.transpileModule(readFileSync(file,"utf8"),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText)(mod.exports,mod,name=>{if(!Object.hasOwn(imports,name))throw Error("Unexpected import "+name);return imports[name]});return mod.exports;};
 const config=load("app/lib/commercial-license-config.server.ts",{"../config/license-authority.json":{__esModule:true,default:JSON.parse(readFileSync("app/config/license-authority.json","utf8"))}});
 const price=load("app/lib/isp-packages/price.ts"),link=load("app/lib/isp-packages/link.server.ts");
-const registry=load("app/lib/isp-packages/registry.server.ts",{"../commercial-license-config.server":config,"./link.server":link,"./price":price});
+const registry=load("app/lib/isp-packages/registry.server.ts",{"../commercial-license-config.server":config,"./link.server":link,"./price":price,"../isp-nodes/link.server":load("app/lib/isp-nodes/link.server.ts")});
 
 // Prices and dates
 const at=v=>Date.parse(v+"T12:00:00+06:00");
@@ -19,7 +19,7 @@ assert.equal(price.termTotal(50000,12,1000),540000);
 
 // The central database: base schema, then the JOSLink file, both safe to repeat.
 const sqlite=new DatabaseSync(":memory:");sqlite.exec("PRAGMA foreign_keys=ON");
-for(const file of ["schema.sql","migrations/joslink-packages/0001_packages.sql","migrations/joslink-packages/0002_signup.sql","schema.sql","migrations/joslink-packages/0001_packages.sql","migrations/joslink-packages/0002_signup.sql"])sqlite.exec(readFileSync("apps/control-plane/"+file,"utf8"));
+for(const file of ["schema.sql","migrations/joslink-packages/0001_packages.sql","migrations/joslink-packages/0002_signup.sql","migrations/joslink-packages/0003_nodes.sql","migrations/joslink-packages/0004_software_payments.sql","migrations/joslink-packages/0005_portal_texts.sql","schema.sql","migrations/joslink-packages/0001_packages.sql","migrations/joslink-packages/0002_signup.sql"])sqlite.exec(readFileSync("apps/control-plane/"+file,"utf8"));
 const stmt=(sql,args=[])=>({bind:(...values)=>stmt(sql,values),async first(column){const row=sqlite.prepare(sql).get(...args)??null;return column?row?.[column]??null:row;},async all(){return {results:sqlite.prepare(sql).all(...args)};},async run(){return {meta:{changes:Number(sqlite.prepare(sql).run(...args).changes)}};}});
 const D1={prepare:stmt,async batch(list){sqlite.exec("BEGIN");try{const out=[];for(const s of list)out.push(await s.run());sqlite.exec("COMMIT");return out;}catch(e){sqlite.exec("ROLLBACK");throw e;}}};
 const one=(sql,...args)=>sqlite.prepare(sql).get(...args);
@@ -81,6 +81,8 @@ assert.equal((await act("isp.renew",{months:1,note:"cash 1"})).status,200);
 [alpha]=await list();assert.equal(alpha.status,"active");assert.equal(alpha.term,"monthly");assert.equal(alpha.expiresAt,price.addMonths(now+44*86400000,1));
 assert.equal((await act("isp.free",{count:1,unit:"day",note:"x"})).error,"not_in_free_period");
 assert.equal((await act("isp.renew",{months:1})).status,400,"a note is required");
+assert.equal((await act("isp.renew",{count:3,unit:"day",note:"grace 3 days"})).status,200,"any length, days");
+assert.equal((await act("isp.renew",{count:1,unit:"hour",note:"x"})).status,400,"unknown unit refused");
 assert.equal((await call("isp.license",{tenantId:"alpha-net",revision:1,on:false})).error,"changed_elsewhere");
 
 // Count and prices
@@ -119,6 +121,38 @@ assert.throws(()=>sqlite.exec("UPDATE saas_control_audit_details SET after_json=
 let unlocked=true,pins=[];
 const hubAccess={hubHeaders:{"Cache-Control":"private, no-store"},hubStatus:async()=>({c:{actor:{staffId:7}},status:{unlocked}}),
  verifyHubActionPin:async(_c,_r,pin)=>{pins.push(pin);if(pin!=="31415926")throw new Response(null,{status:403});}};
+// Other Cloudflare accounts: added, chosen per ISP before first use, key shown only on request.
+const vault={environment:{...env,SMS_VAULT_ROOT_KEY:"synthetic-vault-"+"k".repeat(32)}};
+const account={nodeId:"second",revision:0,name:"Second account",origin:"https://node.second.invalid",enabled:true,isDefault:false};
+assert.equal((await call("node.save",{...account,origin:"http://node.second.invalid"},vault)).error,"invalid_origin");
+assert.equal((await call("node.save",{...account,origin:"https://node.second.invalid/path"},vault)).error,"invalid_origin");
+assert.equal((await call("node.save",account,vault)).status,200);
+assert.equal((await call("node.save",{...account,nodeId:"third"},vault)).error,"origin_taken");
+const keyShown=await call("node.key",{nodeId:"second"},vault);assert.match(keyShown.data.key,/^[0-9a-f]{64}$/);
+assert.equal((await call("node.key",{nodeId:"second"})).error,"no_vault_key");
+assert.ok(!sqlite.prepare("SELECT before_json,after_json FROM saas_control_audit_details").all().some(r=>JSON.stringify(r).includes(keyShown.data.key)),"the key is never stored");
+const placed=id=>one("SELECT node_id FROM saas_tenant_nodes WHERE tenant_id=?",id)?.node_id??null;
+const add=(tenantId,more)=>call("isp.create",{tenantId,name:tenantId,serviceId:"basic",...more},vault);
+assert.equal((await add("stays-home",{})).status,200);assert.equal(placed("stays-home"),null);
+assert.equal((await add("goes-there",{nodeId:"second"})).status,200);assert.equal(placed("goes-there"),"second");
+assert.equal((await add("no-such",{nodeId:"nowhere"})).error,"no_node");
+assert.equal((await call("node.save",{...account,revision:1,isDefault:true},vault)).status,200);
+assert.equal((await add("by-default",{})).status,200);assert.equal(placed("by-default"),"second");
+assert.equal((await add("said-home",{nodeId:""})).status,200);assert.equal(placed("said-home"),null);
+assert.equal((await call("isp.node",{tenantId:"said-home",revision:1,nodeId:"second"},vault)).status,200);
+assert.equal((await call("isp.node",{tenantId:"said-home",revision:2,nodeId:null},vault)).status,200);assert.equal(placed("said-home"),null);
+assert.equal((await call("isp.license",{tenantId:"said-home",revision:3,on:true},vault)).status,200);
+assert.equal((await call("isp.node",{tenantId:"said-home",revision:4,nodeId:"second"},vault)).error,"database_already_placed");
+// The Hub may name the ISP's first admin.
+const person={owner:"Synthetic Owner",mobile:["0170","0000","977"].join(""),email:"hub-owner@example.invalid"};
+assert.equal((await add("with-admin",{contact:{...person,mobile:"123"}})).error,"invalid_mobile");
+assert.equal((await add("with-admin",{contact:person})).status,200);
+assert.equal(one("SELECT owner_name n FROM saas_isp_contacts WHERE tenant_id='with-admin'").n,"Synthetic Owner");
+assert.equal((await add("same-admin",{contact:person})).error,"contact_taken");
+assert.equal(placed("with-admin"),"second");
+state=(await call("state",{},vault)).data;
+assert.deepEqual(state.nodes.map(n=>[n.nodeId,n.isps,n.isDefault]),[["second",3,true]]);
+
 const hub=load("app/lib/isp-packages/hub.server.ts",{"../commercial-license-config.server":config,"../system-hub-access.server":hubAccess,"../auth.server":{isSameOrigin:r=>r.headers.get("Origin")===new URL(r.url).origin},"./link.server":link,"./registry.server":registry});
 const hubLog=[];
 const hubEnv={MASTER_INSTALLATION:"true",STAFF_WEBAUTHN_ORIGIN:config.authority,LICENSE_SIGNING_SECRET:secret,JOSLINK_CONTROL_ORIGIN:origin,DB:{prepare:sql=>({bind:(...args)=>({run:async()=>{hubLog.push(args);}})})}};
@@ -139,6 +173,9 @@ assert.equal(grant("alpha-net","dashboard"),1);assert.equal(one("SELECT state s 
 assert.equal(one("SELECT actor_subject a FROM saas_control_audit ORDER BY audit_id DESC").a,"staff:7");
 assert.deepEqual(hubLog,[[7,"system_hub.isp_packages.isp.license","isp.license"]]);
 assert.equal(await status(hub.ispPackagesRead(hubEnv,new Request(config.authority+"/x"),async()=>Response.json({ok:true,nonce:"other"}))),502,"an unrelated answer is refused");
+const unset=await (await hub.ispPackagesRead(hubEnv,new Request(config.authority+"/x"),async()=>Response.json({ok:false},{status:404}))).json();
+assert.equal(unset.connected,false,"a JOSLink without this key shows as not connected");
+assert.match(unset.publicKey,/^[\w-]{43}$/);
 
 // Public registration: off by default; a sent code confirms it and starts the free period.
 const codes=load("app/lib/send-code.server.ts",{});

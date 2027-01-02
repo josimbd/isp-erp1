@@ -35,7 +35,7 @@ export async function editorWrite(env:BillingPortalEnv,request:Request,form:Form
     for(const k of ["logo","favicon"] as const){
       const url=t.identity[k];if(url.startsWith("/ui-assets/")&&!await db.prepare("SELECT 1 FROM erp_ui_assets WHERE asset_id=? AND purpose=?").bind(url.slice("/ui-assets/".length),k).first())reject("Invalid installation asset");
     }
-    const fields=[Number(t.enabled),Number(t.branding),Number(t.overrides&&scope==="tenant"),JSON.stringify(t.identity),JSON.stringify(t.blocks),JSON.stringify(t.links),actor];
+    const fields=[Number(t.enabled),Number(t.branding),Number(t.overrides&&scope==="tenant"),JSON.stringify({...t.identity,design:t.design}),JSON.stringify(t.blocks),JSON.stringify(t.links),actor];
     const guard="(?='tenant' OR EXISTS(SELECT 1 FROM expired_portal_templates WHERE tenant_id=? AND scope='tenant' AND overrides_enabled=1))";
     statement=revision?db.prepare("UPDATE expired_portal_templates SET enabled=?,branding_enabled=?,overrides_enabled=?,identity_json=?,expired_portal_blocks=?,portal_custom_links=?,published_by=?,revision=revision+1 WHERE tenant_id=? AND scope=? AND revision=? AND "+guard).bind(...fields,tenant,scope,revision,scope,tenant):
       db.prepare("INSERT OR IGNORE INTO expired_portal_templates(enabled,branding_enabled,overrides_enabled,identity_json,expired_portal_blocks,portal_custom_links,published_by,tenant_id,scope,revision) SELECT ?,?,?,?,?,?,?,?,?,1 WHERE "+guard).bind(...fields,tenant,scope,scope,tenant);

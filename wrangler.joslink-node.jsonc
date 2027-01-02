@@ -1,0 +1,33 @@
+{
+  // A JOSLink node in another Cloudflare account. It needs no D1 database: each ISP
+  // placed on it gets its own SQLite database in that account. See docs/joslink-nodes.md.
+  // Build:  ERP_WRANGLER_CONFIG=wrangler.joslink-node.jsonc npm run build
+  // Deploy: npx wrangler deploy --config build/server/wrangler.json --keep-vars
+  // Set per account, never here: JOSLINK_NODE_ID, JOSLINK_MAIN_ORIGIN, JOSLINK_BASE_DOMAIN (variables),
+  // JOSLINK_NODE_SECRET and SMS_VAULT_ROOT_KEY (secrets).
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "joslink-node",
+  "main": "./workers/joslink-node.ts",
+  "compatibility_date": "2026-10-23",
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": { "enabled": true },
+  "upload_source_maps": false,
+  "workers_dev": true,
+  "preview_urls": false,
+  "vars": {
+    "PAYMENT_POLICY_MODE": "owner_standalone",
+    "STAFF_SESSION_D1_MODE": "authoritative"
+  },
+  "assets": { "directory": "./build/client" },
+  "durable_objects": { "bindings": [{ "name": "ISP_DATABASE", "class_name": "IspDatabase" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["IspDatabase"] }],
+  "r2_buckets": [
+    { "binding": "CUSTOMER_DOCUMENTS", "bucket_name": "joslink-node-documents" },
+    { "binding": "BRAND_ASSETS", "bucket_name": "joslink-node-branding" },
+    { "binding": "BACKUPS", "bucket_name": "joslink-node-backups" },
+    { "binding": "MOBILE_APP_DOWNLOADS", "bucket_name": "joslink-node-mobile" }
+  ],
+  "kv_namespaces": [
+    { "binding": "CACHE" }
+  ]
+}

@@ -15,7 +15,13 @@
   "preview_urls": false,
   "vars": {
     "PAYMENT_POLICY_MODE": "owner_standalone",
-    "STAFF_SESSION_D1_MODE": "authoritative"
+    "STAFF_SESSION_D1_MODE": "authoritative",
+    // ISP hosting: every ISP at <name>.joslinkbd.com, each with its own database.
+    "ISP_HOSTING_MODE": "shared-v1",
+    "JOSLINK_BASE_DOMAIN": "joslinkbd.com",
+    // The register of ISPs, managed from the Master System Hub. Public registration stays closed.
+    "SAAS_CATALOG_TENANT_ID": "joslink",
+    "JOSLINK_CONTROL_MODE": "signed-v1"
   },
   "assets": { "directory": "./build/client" },
   // One SQLite database per hosted ISP. Nothing uses it until ISP_HOSTING_MODE is set.
@@ -24,7 +30,8 @@
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["IspDatabase"] }],
   "triggers": { "crons": ["0 2 * * *", "*/5 * * * *", "5 18 * * *", "* * * * *"] },
   "d1_databases": [
-    { "binding": "DB", "database_name": "joslink-commercial-db", "database_id": "0e9e5cb0-2866-475b-b33c-8650f55ba8e3" }
+    { "binding": "DB", "database_name": "joslink-commercial-db", "database_id": "0e9e5cb0-2866-475b-b33c-8650f55ba8e3" },
+    { "binding": "SAAS_COMMERCE_DB", "database_name": "joslink-commercial-central", "database_id": "b3cf1eb2-7e1b-4a3e-9112-7aee69b1036c" }
   ],
   "r2_buckets": [
     { "binding": "CUSTOMER_DOCUMENTS", "bucket_name": "joslink-commercial-documents" },

@@ -13,7 +13,7 @@ export async function loader({context,request}:LoaderFunctionArgs){
  if(client&&!await suiteChannelAllowed(e,client.customerId,"expired"))throw new Response("Not found",{status:404});
  const tenant=paymentPortalTenant(e);
  const checkout=!!client&&!!tenant&&await suiteChannelAllowed(e,client.customerId,"checkout")&&await checkoutLinkAvailable(e,tenant,client.customerId,client.clientCode);
- return data({portal:await projectPortal(e,client?.customerId??null,!!client),notice:s.notice,signedIn:!!client,checkout},{headers:{"Cache-Control":"private, no-store","Referrer-Policy":"no-referrer"}});
+ return data({portal:await projectPortal(e,client?.customerId??null,!!client,true),notice:s.notice,signedIn:!!client,checkout},{headers:{"Cache-Control":"private, no-store","Referrer-Policy":"no-referrer"}});
 }
 export default function PayExpired(){
  const d=useLoaderData<typeof loader>();return <main className="expired-page"><ExpiredPortal portal={d.portal}/>{d.notice&&<p>{d.notice}</p>}<nav>{d.checkout&&<Link to="/client/pay/bkash-v2">bKash Checkout</Link>}<Link to={d.signedIn?"/client?view=billing#billing-payment":"/client"}>{d.signedIn?"Customer account":"Sign in to verify your account"}</Link></nav></main>;
