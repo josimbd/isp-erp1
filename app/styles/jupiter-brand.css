@@ -493,6 +493,8 @@ dialog.page-help-dialog {padding:0; width:min(640px,calc(100% - 24px)); max-heig
 .j-login { background: var(--jos-mast) !important; }
 .j-login .j-login-submit:not(.j-login-tools button) { background: var(--jos-action); }
 
+.software-account{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px}.software-account>div{padding:12px 14px;border:1px solid #d3dfeb;border-radius:12px}.software-account dd{margin:0;font-size:22px;font-weight:700}
+.subscription-settings table{width:100%;border-collapse:collapse}.subscription-settings :is(th,td){padding:7px 9px;border-bottom:1px solid #d3dfeb;text-align:left;white-space:nowrap}
 .subscription-settings { max-width: 660px; margin: 18px auto; color: var(--jos-ink); }
 .subscription-settings p { color: var(--jos-muted); }
 .subscription-settings form {

@@ -13,6 +13,12 @@ export function useCopy(){
   money:(minor:number)=>(minor<0?"−":"")+"৳"+(Math.abs(minor)/100).toLocaleString(locale,{minimumFractionDigits:2,maximumFractionDigits:2})};
 }
 export const answersBn:Record<string,string>={
+ "Tariff settings saved.":"ট্যারিফ সেভ হয়েছে।",
+ "Tariff rate deleted.":"ট্যারিফ রেট মুছে ফেলা হয়েছে।",
+ "The global default rate cannot be deleted. Change it instead.":"গ্লোবাল ডিফল্ট রেট মোছা যায় না। দরকার হলে রেটটা বদলে দিন।",
+ "This rate was changed just now. Refresh and review it before deleting.":"এই রেটটা এইমাত্র কেউ বদলেছেন। পেজ রিফ্রেশ করে দেখে তারপর মুছুন।",
+ "This rate is already deleted.":"এই রেটটা আগেই মুছে ফেলা হয়েছে।",
+ "Refresh the page and try again.":"পেজ রিফ্রেশ করে আবার চেষ্টা করুন।",
  "Choose Prepaid or Postpaid.":"প্রিপেইড বা পোস্টপেইড বাছাই করুন।",
  "Choose Prepaid or Postpaid for this branch first.":"আগে এই শাখার জন্য প্রিপেইড বা পোস্টপেইড ঠিক করুন।",
  "Only the ISP Super Admin can set the billing mode or a credit limit.":"শুধু ISP Super Admin বিলিং মোড বা ক্রেডিট লিমিট ঠিক করতে পারেন।",

@@ -153,7 +153,7 @@ const presentation=loadTs('app/lib/mobile-presentation.server.ts',{
   './installation-identity.server':{installationTenant:async env=>env.installation},
   './ui-settings.server':{published:async()=>({revision:0})},
   '../../apps/mobile/src/lib/staff-module-labels.json':{default:labels},
-  './expired-portal':loadTs('app/lib/expired-portal.ts'),
+  './expired-portal':loadTs('app/lib/expired-portal.ts',{'./expiry-design':loadTs('app/lib/expiry-design.ts')}),
 });
 const baseline={...presentation.mobileDefaults};
 assert.throws(()=>presentation.normalizeMobile({...baseline,logo:'javascript:alert(1)'}));
