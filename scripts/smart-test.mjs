@@ -231,7 +231,7 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
     const e=process.env
     const event=JSON.parse(readFileSync(e.GITHUB_EVENT_PATH,"utf8"))
     const git=(...args)=>execFileSync("git",args,{encoding:"utf8",maxBuffer:32*1024*1024})
-    const value=plan(event,e.GITHUB_EVENT_NAME,e.GITHUB_REF,git)
+    const value=e.GITHUB_EVENT_NAME==="pull_request" && e.ERP_FULL_PR==="true" ? select([],true) : plan(event,e.GITHUB_EVENT_NAME,e.GITHUB_REF,git)
     const pr=event.pull_request
     if(value.heavy&&e.GITHUB_EVENT_NAME==="pull_request"&&pr?.base?.ref==="main"&&pr.head?.repo?.full_name==="josimbd/isp-erp1"){
       let feedback=fullFeedback("unverified-merge-identity")
