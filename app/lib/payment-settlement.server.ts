@@ -356,7 +356,10 @@ export async function processUpaySandboxPayment(env:PaymentPolicyEnv,t:string,id
  if(!scope.allowed)throw new SettlementError("Upay test customer unavailable",403);
  return (await import("./upay-erp-test.server")).settleVerifiedUpaySandbox(env,t,id,v2OrdinaryInvoiceFence,[0,scope.branch_id,scope.pop_id,scope.branch_id,scope.pop_id]);
 }
-export async function processIncomingPayment(env:PaymentPolicyEnv,e:VerifiedIncomingPayment){
+/** Validates one verified payment and builds its single atomic settlement
+ * batch without running it. processIncomingPayment runs one; PayBill total
+ * due runs several (one per bill, oldest first) inside ONE D1 batch. */
+async function prepareIncomingPayment(env:PaymentPolicyEnv,e:VerifiedIncomingPayment){
  const db=env.DB;
  const stage=e.stagingSandbox===true?await stageScope(env as StageEnv):null;
  const erpTest=e.erpSandbox===true;
@@ -414,9 +417,7 @@ export async function processIncomingPayment(env:PaymentPolicyEnv,e:VerifiedInco
  const paymentKey=crypto.randomUUID();
  const paymentLookup="(SELECT id FROM payments WHERE transaction_id=?)";
  const paid="(SELECT COALESCE(SUM(amount+COALESCE(discount_amount,0)),0) FROM payments WHERE invoice_id=invoices.id AND customer_id=invoices.customer_id AND payment_status='completed')";
- let expiryExtended=false;
- try{
-  const settlementBatch=await db.batch([
+ const statements=[
    db.prepare("INSERT INTO payment_reference_registry(normalized_reference,source_type,source_id) VALUES(?,'payment',?)").bind(reference,paymentKey),
    db.prepare("INSERT INTO payments(invoice_id,customer_id,amount,discount_amount,payment_method,transaction_id,reference,payment_status,approved_at) SELECT i.id,i.customer_id,?,0,?,?,?,'completed',datetime('now') FROM invoices i JOIN customers c ON c.id=i.customer_id WHERE i.id=? AND i.customer_id=? AND i.archived_at IS NULL AND c.archived_at IS NULL AND i.status IN ('unpaid','partial','overdue') AND ROUND((i.amount-COALESCE((SELECT SUM(p.amount+COALESCE(p.discount_amount,0)) FROM payments p WHERE p.invoice_id=i.id AND p.payment_status IN ('completed','pending')),0))*100)>=? AND NOT EXISTS(SELECT 1 FROM payments WHERE lower(trim(transaction_id))=? OR lower(trim(reference))=?) AND "+(erpTest?"1=1":"EXISTS(SELECT 1 FROM payment_checkout_attempts a JOIN payment_merchant_accounts m ON m.id=a.merchant_account_id WHERE a.id=? AND a.status='verified' AND a.provider_transaction_id=?"+(stage?" AND a.environment='sandbox'":"")+" AND m.status='verified' AND m.environment='"+orderEnvironment+"' AND m.activation_at_ms<=CAST(strftime('%s','now') AS INTEGER)*1000 AND (m.expiry_at_ms IS NULL OR m.expiry_at_ms>CAST(strftime('%s','now') AS INTEGER)*1000) AND m.id=? AND m.branch_id=? AND (m.pop_id IS NULL OR m.pop_id IS ?) AND "+directMerchantFence+" AND "+merchantPortalScopeSql+" AND (SELECT enabled FROM payment_gateway_scopes s WHERE s.provider=m.provider AND s.branch_id=m.branch_id AND s.portal='customer' AND (s.pop_id IS NULL OR s.pop_id IS ?) ORDER BY CASE WHEN s.pop_id IS NULL THEN 1 ELSE 0 END LIMIT 1)=1)")+" AND "+modeFence)
     .bind(e.amount,e.gateway,paymentKey,e.transactionId,e.invoiceId,e.customerId,Math.round(e.amount*100),reference,reference,...(erpTest?[]:[order.id,e.transactionId,order.merchant_account_id,policyBranch,scope.pop_id,scope.branch_id,scope.branch_id,scope.branch_id,scope.pop_id,...merchantPortalScopeBindings(env,"customer_portal",null,null),scope.pop_id]),...modeBindings),
@@ -440,15 +441,16 @@ export async function processIncomingPayment(env:PaymentPolicyEnv,e:VerifiedInco
    db.prepare("INSERT INTO finance_ledger_entries(account_id,direction,amount,currency,entry_type,reference_type,reference_id,description,created_by) SELECT ?,'in',?,'BDT','customer_payment','payment',CAST("+paymentLookup+" AS TEXT),(CASE WHEN ? THEN 'V2 SANDBOX — test money only' ELSE 'Verified provider payment' END),NULL WHERE NOT EXISTS(SELECT 1 FROM invoice_tariff_settlements t WHERE t.payment_id="+paymentLookup+" AND t.flow='local')").bind(accounts[0].id,e.amount,paymentKey,erpTest?1:0,paymentKey),
    erpTest?db.prepare("UPDATE bkash_v2_transactions SET status='settled',updated_at_ms=? WHERE merchant_invoice_number=? AND status='verified' AND tenant_id=?").bind(Date.now(),e.internalOrderId,testTenant):db.prepare("UPDATE payment_checkout_attempts SET status='settled',updated_at=datetime('now') WHERE id=? AND status='verified'").bind(order.id),
    db.prepare("INSERT INTO erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,after_json) VALUES(NULL,'payment.settlement.auto_settled','payments','payment',CAST("+paymentLookup+" AS TEXT),?)").bind(paymentKey,audit({gateway:e.gateway,amount:e.amount,order_id:order.id,customer_id:e.customerId}))
-  ]);
-  expiryExtended=Number(settlementBatch[4]?.meta?.changes||0)===1;
- }catch{
-  throw new SettlementError("Duplicate reference or settlement conflict; review existing record before retrying",409);
- }
+ ];
+ return {db,e,erpTest,stage,paymentKey,statements};
+}
+async function finishIncomingPayment(p:Awaited<ReturnType<typeof prepareIncomingPayment>>,expiryExtended:boolean,renew=true){
+ const {db,e,erpTest,stage,paymentKey}=p;
  const invoice=await db.prepare("SELECT status FROM invoices WHERE id=? AND customer_id=?").bind(e.invoiceId,e.customerId).first<{status:string}>();
  let renewal:{state:string;version?:number}={state:"NOT_FULLY_PAID"};
  if(erpTest){renewal={state:"ERP_SANDBOX_NO_NETWORK"};}
  else if(stage){renewal={state:"PREVIEW_NO_NETWORK"};}
+ else if(!renew){renewal={state:"COVERED_BY_FINAL_PART"};}
  else if(invoice?.status==="paid"){
   try{renewal=await queueVerifiedPaymentRenewal(db,e.customerId,e.invoiceId,paymentKey,expiryExtended);}
   catch{
@@ -460,9 +462,41 @@ export async function processIncomingPayment(env:PaymentPolicyEnv,e:VerifiedInco
  }
  return {status:"auto_settled" as const,invoice_status:invoice?.status,payment_reference:paymentKey,customer_id:e.customerId,renewal};
 }
+export async function processIncomingPayment(env:PaymentPolicyEnv,e:VerifiedIncomingPayment){
+ const p=await prepareIncomingPayment(env,e);
+ let expiryExtended=false;
+ try{
+  const settlementBatch=await p.db.batch(p.statements);
+  expiryExtended=Number(settlementBatch[4]?.meta?.changes||0)===1;
+ }catch{
+  throw new SettlementError("Duplicate reference or settlement conflict; review existing record before retrying",409);
+ }
+ return finishIncomingPayment(p,expiryExtended);
+}
+/** Owner-approved 2027-01-02 (PayBill total due): one verified provider payment
+ * split across several bills of ONE customer, oldest first. Every part is a
+ * fully checked ordinary settlement with its own reference (TrxId, TrxId-2, ...)
+ * and all parts commit or roll back together in a single D1 batch. */
+export async function processIncomingPaymentParts(env:PaymentPolicyEnv,parts:VerifiedIncomingPayment[]){
+ if(parts.length<2||parts.length>12||new Set(parts.map(x=>x.invoiceId)).size!==parts.length||parts.some(x=>x.customerId!==parts[0].customerId||x.gateway!=="bkash"||x.checkoutProvider||x.stagingSandbox||x.erpSandbox))
+  throw new SettlementError("One customer, distinct bills, ordinary PayBill parts only",400);
+ const prepared=[];for(const part of parts)prepared.push(await prepareIncomingPayment(env,part));
+ let results:D1Result[];
+ try{results=await env.DB.batch(prepared.flatMap(x=>x.statements));}
+ catch{throw new SettlementError("Duplicate reference or settlement conflict; review existing record before retrying",409);}
+ // Renewal is queued once, after the last (newest) bill, because the queue
+ // itself requires that no older bill is still open.
+ const out=[];let offset=0,extended=false;
+ for(const [i,p] of prepared.entries()){
+  extended=extended||Number(results[offset+4]?.meta?.changes||0)===1;offset+=p.statements.length;
+  out.push(await finishIncomingPayment(p,extended,i===prepared.length-1));
+ }
+ return out;
+}
 
 /** Named façade for future verified merchant adapters and the existing Billing UI. */
 export const PaymentSettlementEngine={
+ processIncomingPaymentParts,
  getSettlementMode,
  processIncomingPayment,
  executeFinalSettlement,

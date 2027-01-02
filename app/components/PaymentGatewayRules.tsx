@@ -20,7 +20,8 @@ const RULES={
   "PayBill-এ bKash নিজে ERP-কে ডাকে (queryBill, payBill, searchTransaction)। এখানে কোনো টোকেন নেই, রিসেটের কিছু নেই।",
   "UserName, Password আর keyValue bKash-এর কাছে যা দেওয়া আছে, ঠিক তাই থাকতে হবে। বদলালে সব পেমেন্ট 403 হবে।",
   "টাকার পরিমাণ বিলের সাথে না মিললে 439, বিল আগেই দেওয়া থাকলে 436, গ্রাহক না পেলে 404 যায়।",
-  "একই TrxId দুবার এলে ERP একবারই জমা করে।"]}
+  "একই TrxId দুবার এলে ERP একবারই জমা করে।",
+  "bKash-এর IP ঠিকানার তালিকা শুধু bKash-এর দেওয়া তথ্য থেকে বসান। ভুল ঠিকানা দিলে সব পেমেন্ট আটকাবে, আর অজানা ঠিকানা দিলে অন্য কেউ পেমেন্ট দেখাতে পারবে।"]}
 } as const;
 export type GatewayRulesKey=keyof typeof RULES;
 export function PaymentGatewayRules({gateway}:{gateway:GatewayRulesKey}){

@@ -1,4 +1,5 @@
 import {PaymentGatewayRules} from "../components/PaymentGatewayRules";
+import {PaybillSourcesForm} from "../components/PaybillSourcesForm";import {PaybillLoginPanel} from "../components/PaybillLoginPanel";
 import {RestoreSectionDefaults} from "../components/RestoreSectionDefaults";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { data, useLoaderData, type LoaderFunctionArgs } from "react-router";
@@ -130,6 +131,7 @@ export default function BkashPayBillV14Settings() {
     <section className="bkash-paybill-v14-settings" aria-labelledby="bkash-paybill-v14-heading">
       <h1 id="bkash-paybill-v14-heading">bKash PayBill Outbound API</h1>
       <PaymentGatewayRules gateway="paybill"/>
+      <PaybillLoginPanel/><PaybillSourcesForm/>
       <p>{label(
         "Use this separate v1.4 adapter to store the credentials bKash sends to the ERP. Saving does not activate payment processing or change another gateway.",
         "আলাদা v1.4 অ্যাডাপ্টারে ERP-তে পাঠানো bKash-এর ক্রেডেনশিয়াল সেভ করুন। সেভ করলে পেমেন্ট চালু হবে না বা অন্য গেটওয়ে বদলাবে না।",

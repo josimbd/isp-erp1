@@ -11,7 +11,7 @@ const text=(await build({stdin:{resolveDir:process.cwd(),contents:`export * as f
 const loaded={exports:{}};new Function("module","exports","require",text)(loaded,loaded.exports,createRequire(import.meta.url));
 const app=loaded.exports,sql=new DatabaseSync(":memory:");sql.exec(fs.readFileSync("schema.sql","utf8"));
 for(const c of ["client_code TEXT","username TEXT","billing_status TEXT","mikrotik_router_id INTEGER","latitude REAL","longitude REAL","district TEXT","upazila TEXT","mobile_number TEXT","box_id INTEGER","archived_at TEXT","expire_date TEXT","client_type TEXT","protocol_type TEXT","billing_start_month TEXT"])try{sql.exec("ALTER TABLE customers ADD COLUMN "+c);}catch{/* present */}
-for(const f of fs.readdirSync("migrations").filter(f=>f.endsWith(".sql")).sort())try{sql.exec(fs.readFileSync("migrations/"+f,"utf8"));}catch(e){if(/request-coverage/.test(f))throw e;}
+for(const f of fs.readdirSync("migrations").filter(f=>f.endsWith(".sql")).sort())try{try{sql.exec("ALTER TABLE pops ADD COLUMN archived_at TEXT");}catch{/* live installations already have it */}sql.exec(fs.readFileSync("migrations/"+f,"utf8"));}catch(e){if(/request-coverage/.test(f))throw e;}
 sql.exec(fs.readFileSync("migrations/2027-01-02-request-coverage.sql","utf8"));
 const DB={prepare(q){let args=[];const o={bind(...v){args=v;return o;},first:async()=>sql.prepare(q).get(...args)??null,all:async()=>({results:sql.prepare(q).all(...args)}),run:async()=>({success:true,meta:{changes:Number(sql.prepare(q).run(...args).changes)}})};return o;},
  async batch(items){sql.exec("BEGIN");try{const out=[];for(const i of items)out.push(await i.run());sql.exec("COMMIT");return out;}catch(e){sql.exec("ROLLBACK");throw e;}}};

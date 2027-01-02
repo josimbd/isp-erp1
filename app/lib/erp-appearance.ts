@@ -112,13 +112,20 @@ export type AppearanceStudioConfig = {
 export const DEFAULT_APPEARANCE_CONFIG: AppearanceStudioConfig = {
   connectionButton: DEFAULT_CONNECTION_BUTTON_DESIGN,
   fontScale: 100, fontWeight: 400, fontStyle: "modern",
-  primary: "#0088CC", accent: "#7A2382", text: "#1E293B",
-  sidebarTheme: "dark", buttonStyle: "flat", tableDensity: "comfortable",
+  primary: "#0088CC", accent: "#5B1B6B", text: "#1E293B",
+  sidebarTheme: "light", buttonStyle: "tactile", tableDensity: "comfortable",
   button_placements_json: {
     pin_top_header: false, pin_left_sidebar: false, pin_dashboard_top_bar: false,
     pin_dashboard_widget: false, pin_floating_drawer: false,
   },
 };
+/** An untouched copy of the earlier defaults follows the current defaults; any edited value stays as saved. */
+export function currentStudioDefaults<T extends AppearanceStudioConfig | undefined | null>(studio: T): T {
+  if (!studio || studio.primary.toUpperCase() !== DEFAULT_APPEARANCE_CONFIG.primary || studio.accent.toUpperCase() !== "#7A2382" ||
+    studio.sidebarTheme !== "dark" || studio.buttonStyle !== "flat") return studio;
+  const { accent, sidebarTheme, buttonStyle } = DEFAULT_APPEARANCE_CONFIG;
+  return { ...studio, accent, sidebarTheme, buttonStyle };
+}
 export function validAppearanceStudio(input: unknown): input is AppearanceStudioConfig {
   if (!input || typeof input !== "object" || Array.isArray(input)) return false;
   const value = input as AppearanceStudioConfig;
@@ -143,7 +150,7 @@ const fontStacks: Record<AppearanceStudioConfig["fontStyle"], string> = {
 };
 /** Generates CSS only from validated scalars and fixed tokens, never arbitrary CSS text. */
 export function appearanceTokens(config: AppearanceStudioConfig, mode: Mode): Record<string, string> {
-  const c = validAppearanceStudio(config) ? config : DEFAULT_APPEARANCE_CONFIG;
+  const c = validAppearanceStudio(config) ? currentStudioDefaults(config) : DEFAULT_APPEARANCE_CONFIG;
   const dark = mode === "dark";
   const primaryLuminance = luminance(c.primary);
   const darkSidebar = dark || c.sidebarTheme === "dark";
@@ -157,10 +164,10 @@ export function appearanceTokens(config: AppearanceStudioConfig, mode: Mode): Re
     "--color-on-primary": primaryLuminance > 0.179 ? "#000000" : "#FFFFFF",
     "--color-accent": c.accent,
     "--color-text-main": dark && c.text.toUpperCase() === DEFAULT_APPEARANCE_CONFIG.text ? "#E2E8F0" : c.text,
-    "--bg-app": dark ? "#0F172A" : "#F8FAFC",
+    "--bg-app": dark ? "#0F172A" : "#F4F7FB",
     "--bg-surface": dark ? "#17243A" : "#FFFFFF",
     "--bg-sidebar": dark ? "#0F172A" : darkSidebar ? "#10233F" : "#FFFFFF",
-    "--nav-end": dark ? "#17243A" : darkSidebar ? "#13294B" : "#F3F6FA",
+    "--nav-end": dark ? "#17243A" : darkSidebar ? "#13294B" : "#FFFFFF",
     "--surface-border": dark ? "#334155" : "#E2E8F0",
     "--brand-gradient": "linear-gradient(110deg, var(--color-primary), var(--color-accent))",
     "--color-sidebar-text": darkSidebar ? "#E2E8F0" : c.text,

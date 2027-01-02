@@ -6,7 +6,7 @@ Use the ERP shell's Normal and Dark modes throughout staff menus and pages. Inte
 
 ## Default staff theme
 
-Use the shared Appearance Studio tokens and staff shell for staff pages. The default gradient is JupiterBD Blue (#0088CC) to Purple (#7A2382). Default navigation uses #10233F and #13294B, with #F3F6FA behind white cards, #E2E8F0 borders and 12–14 px corners. Keep tenant overrides, dark mode, per-role visibility and existing router, payment and form controls intact. Render traffic charts only from recorded samples. Run the brand and responsive browser regression checks when changing the shell or a staff workspace.
+Use the shared Appearance Studio tokens and staff shell for staff pages. The owner-approved default (31 Dec 2026) is the Light Theme: Royal Plum (#5B1B6B) and Vibrant Cyan (#0088CC) gradient, a pure white sidebar, a #F4F7FB canvas behind white cards, #E2E8F0 borders and 12–14 px corners. Keep tenant overrides, dark mode, per-role visibility and existing router, payment and form controls intact. Render traffic charts only from recorded samples. Run the brand and responsive browser regression checks when changing the shell or a staff workspace.
 
 ## Future UI changes
 

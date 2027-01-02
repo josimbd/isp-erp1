@@ -103,6 +103,27 @@ test('requires one unambiguous invoice and exact amount; no implicit partial pay
  await expected(await api.handleBkashPaybillV14(env,request('payBill',{...pay,Amount:'400'})),'439');
  assert.equal(fixture.settle,0);
 });
+test('guide v1.4 model: authenticated payBill from a listed bKash address is the proof; other addresses are refused',async()=>{
+ assert.equal(api.paybillSourceEntry(' 103.11.0.0/24 '),'103.11.0.0/24');assert.equal(api.paybillSourceEntry('300.1.1.1'),null);assert.equal(api.paybillSourceEntry('10.0.0.0/4'),null);
+ assert.equal(api.paybillSourceAllowed(['103.11.0.0/24'],'103.11.0.77'),true);assert.equal(api.paybillSourceAllowed(['103.11.0.0/24'],'103.11.1.77'),false);
+ assert.equal(api.paybillSourceAllowed(['2001:db8::1'],'2001:DB8::1'),true);assert.equal(api.paybillSourceAllowed([],'103.11.0.77'),false);
+ const env=await setup();delete env.BKASH_V14_VERIFIER;
+ env.DB.db.exec('CREATE TABLE IF NOT EXISTS erp_audit_logs(id INTEGER PRIMARY KEY,actor_staff_id INTEGER,action TEXT,module TEXT,entity_type TEXT,entity_id TEXT,after_json TEXT)');
+ const from=(op,body,ip)=>new Request('https://test-erp.example/api/'+op,{method:'POST',body:JSON.stringify(body),headers:{'Content-Type':'application/json',...(ip?{'CF-Connecting-IP':ip}:{})}});
+ // No list yet: nothing is trusted, the payment waits for review.
+ assert.equal((await api.handleBkashPaybillV14(env,from('payBill',pay,'198.51.100.7'))).status,503);assert.equal(fixture.settle,0);
+ env.DB.db.prepare("INSERT INTO settings(key,value) VALUES(?,?)").run(api.paybillSourceKey('owner_standalone'),JSON.stringify(['198.51.100.0/28']));
+ // A caller outside the list is refused for every operation, even with the right credentials.
+ for(const op of ['queryBill','payBill','searchTransaction']){const r=await api.handleBkashPaybillV14(env,from(op,op==='queryBill'?fields:pay,'203.0.113.9'));assert.equal(r.status,403);assert.equal((await r.json()).ErrorCode,'403');}
+ await expected(await api.handleBkashPaybillV14(env,from('payBill',{...pay,Password:pay.Password+'-x'},'198.51.100.7')),'403');
+ assert.equal(fixture.settle,0);
+ // From bKash's listed address with matching credentials: settled once, replay gives the same receipt.
+ const v=await expected(await api.handleBkashPaybillV14(env,from('payBill',pay,'198.51.100.7')),'200');
+ assert.equal(v.TrxId,'FIXTURE-42');assert.equal(v.TotalAmount,'500.00');const settled=fixture.settle;assert.ok(settled>=1);
+ await expected(await api.handleBkashPaybillV14(env,from('payBill',pay,'198.51.100.7')),'200');assert.equal(fixture.settle,settled);
+ await expected(await api.handleBkashPaybillV14(env,from('payBill',{...pay,Amount:'400.00'},'198.51.100.7')),'435');
+ assert.ok(env.DB.db.prepare("SELECT 1 FROM erp_audit_logs WHERE action='payments.paybill_v14.guide_proof'").get());
+});
 test('no success from mere callback; precise service proof, canonical post, status search and identical replay',async()=>{
  const env=await setup();
  assert.equal((await api.handleBkashPaybillV14(env,request('payBill',pay))).status,503);assert.equal(fixture.settle,0);
@@ -185,4 +206,21 @@ test('tenant PayBill OFF rejects new queries and charges without settlement',asy
   assert.equal(response.status,503);
  }
  assert.equal(fixture.settle,0);
+});
+test('ERP makes each ISP its own PayBill login for bKash; a new one works and the old one stops',async()=>{
+ const a=api.generatePaybillCredential(),b=api.generatePaybillCredential();
+ assert.match(a.username,/^bkpb[a-z2-9]{8}$/);assert.match(a.password,/^[A-Za-z2-9]{24}$/);assert.match(a.keyValue,/^[A-Za-z2-9]{32}$/);
+ assert.notEqual(a.password,b.password);assert.notEqual(a.keyValue,b.keyValue);
+ const urls=api.paybillEndpoints({BKASH_V14_ORIGINS:'["https://isp-one.example"]'},'https://ignored.example');
+ assert.deepEqual(urls,{origin:'https://isp-one.example',configured:true,queryBill:'https://isp-one.example/api/queryBill',payBill:'https://isp-one.example/api/payBill',searchTransaction:'https://isp-one.example/api/searchTransaction'});
+ assert.equal(api.paybillEndpoints({},'https://here.example').configured,false);
+ const env=await setup();
+ await api.saveBkashV14Profile(env,'owner_standalone',5,a);
+ const login={UserName:a.username,Password:a.password,keyValue:a.keyValue};
+ await expected(await api.handleBkashPaybillV14(env,request('queryBill',{...fields,...login})),'200');
+ await expected(await api.handleBkashPaybillV14(env,request('queryBill',fields)),'403');
+ // Another ISP (tenant) with its own login cannot use this one.
+ env.fixtureTenant='isp_two';await api.saveBkashV14Profile(env,'isp_two',5,b);
+ await expected(await api.handleBkashPaybillV14(env,request('queryBill',{...fields,...login})),'403');
+ await expected(await api.handleBkashPaybillV14(env,request('queryBill',{...fields,UserName:b.username,Password:b.password,keyValue:b.keyValue})),'200');
 });
