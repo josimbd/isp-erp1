@@ -208,9 +208,39 @@ def relay_curl(origin,path,ip,target,bind,method="GET",headers=None,body=None,ti
         raise TransportError("REDIRECT_REJECTED")
     return status,out
 
-def relay_verified_egress(ip,bind):
-    status,out=curl_bound(ip if bind=="bound" else None,"https://api.ipify.org",timeout=4,max_size=64,bind=bind=="bound")
-    return status==200 and relay_public_ip(out.decode("ascii").strip())==ip
+# Outbound IPv4 verification. The Worker may send verifySeconds from the saved
+# relay profile; otherwise a default that fits a tunnelled path is used. A
+# verified (ip, bind) pair is remembered briefly so the request that follows a
+# probe does not spend its time budget checking the same route again.
+RELAY_VERIFY_DEFAULT=8
+RELAY_VERIFY_RANGE=(2,15)
+RELAY_VERIFY_CACHE_SECONDS=60
+_egress_ok={}
+_egress_lock=threading.Lock()
+
+def relay_verify_seconds(value):
+    if value is None: return RELAY_VERIFY_DEFAULT
+    if type(value) is not int or not RELAY_VERIFY_RANGE[0]<=value<=RELAY_VERIFY_RANGE[1]: raise ValueError("Invalid verify timeout")
+    return value
+
+def relay_verified_egress(ip,bind,timeout=RELAY_VERIFY_DEFAULT,cache=True):
+    now=time.monotonic()
+    with _egress_lock:
+        if cache and _egress_ok.get((ip,bind),0)>now: return True
+    try:
+        status,out=curl_bound(ip if bind=="bound" else None,"https://api.ipify.org",timeout=timeout,max_size=64,bind=bind=="bound")
+        ok=status==200 and relay_public_ip(out.decode("ascii").strip())==ip
+    except (ValueError,UnicodeError):
+        ok=False
+    with _egress_lock:
+        if ok: _egress_ok[(ip,bind)]=time.monotonic()+RELAY_VERIFY_CACHE_SECONDS
+        else: _egress_ok.pop((ip,bind),None)
+    return ok
+
+def relay_error(code):
+    # A clean JSON answer with HTTP 200, so no proxy or CDN in front of the
+    # agent can replace it with its own error page. relay:0 marks a failure.
+    return 200,json.dumps({"relay":0,"error":code}).encode()
 
 def relay_handle(envelope):
     try:
@@ -242,13 +272,15 @@ def relay_handle(envelope):
         ips=data["ips"]
         if not isinstance(ips,list) or not 1<=len(ips)<=5: raise ValueError("Invalid egress pool")
         ips=list(dict.fromkeys(relay_public_ip(ip) for ip in ips))
+        verify=relay_verify_seconds(data.get("verifySeconds"))
         target=relay_resolve(host)[0]
         started=time.monotonic()
         if data["action"]=="probe":
             def candidate(entry):
                 ip,bind=entry
                 try:
-                    if not relay_verified_egress(ip,bind): return None
+                    # A probe always checks afresh and refreshes the cache.
+                    if not relay_verified_egress(ip,bind,verify,cache=False): return None
                     status,_=relay_curl(origin,path,ip,target,bind,timeout=7)
                     return {"ip":ip,"bind":bind,"http":status} if status<500 else None
                 except (ValueError,OSError,subprocess.TimeoutExpired):
@@ -257,7 +289,7 @@ def relay_handle(envelope):
             with ThreadPoolExecutor(max_workers=10) as pool:
                 results=list(pool.map(candidate,entries))
             result=next((x for x in results if x),None)
-            if result is None: return 503,b'{"error":"RELAY_NO_REACHABLE_APPROVED_EGRESS"}'
+            if result is None: return relay_error("RELAY_NO_REACHABLE_APPROVED_EGRESS")
             return 200,json.dumps({"relay":1,**result,"latencyMs":int((time.monotonic()-started)*1000)}).encode()
         if data["action"]!="request": raise ValueError("Invalid action")
         method=data["method"]
@@ -272,13 +304,28 @@ def relay_handle(envelope):
         if body is not None:
             if method!="POST" or not isinstance(body,str) or len(body.encode("utf-8"))>10000: raise ValueError("Invalid body")
             body=body.encode("utf-8")
-        if not relay_verified_egress(ip,bind): raise TransportError("EGRESS_MISMATCH")
+        # Verify the probed route first, then the other approved routes in
+        # priority order, within one bounded budget. Nothing is sent to the
+        # provider until a route is verified.
+        routes=[(ip,bind)]+[(x,b) for x in ips for b in ("bound","default") if (x,b)!=(ip,bind)]
+        deadline=started+verify
+        chosen=None
+        for index,(route_ip,route_bind) in enumerate(routes):
+            left=deadline-time.monotonic()
+            if index and left<2: break
+            try:
+                # The probed route gets the full timeout; later routes share what is left.
+                if relay_verified_egress(route_ip,route_bind,verify if not index else max(2,min(verify,int(left)))):
+                    chosen=(route_ip,route_bind);break
+            except (OSError,subprocess.TimeoutExpired):
+                continue
+        if chosen is None: raise TransportError("EGRESS_MISMATCH")
         # Once the provider request starts, never repeat it on another IP/node.
-        status,out=relay_curl(origin,path,ip,target,bind,method,headers,body)
-        return 200,json.dumps({"relay":1,"http":status,"body":base64.b64encode(out).decode("ascii")}).encode()
+        status,out=relay_curl(origin,path,chosen[0],target,chosen[1],method,headers,body)
+        return 200,json.dumps({"relay":1,"http":status,"body":base64.b64encode(out).decode("ascii"),"ip":chosen[0],"bind":chosen[1]}).encode()
     except (ValueError,KeyError,TypeError,IndexError,UnicodeError):
         return 400,b'{"error":"RELAY_INVALID_REQUEST"}'
     except TransportError as error:
-        return 502,json.dumps({"error":"RELAY_"+error.code}).encode()
+        return relay_error("RELAY_"+error.code)
     except (OSError,subprocess.TimeoutExpired):
-        return 502,b'{"error":"RELAY_TRANSPORT_ERROR"}'
+        return relay_error("RELAY_TRANSPORT_ERROR")
