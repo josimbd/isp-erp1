@@ -1,0 +1,34 @@
+{
+  // REVIEW ONLY: public product website Worker for the commercial domain.
+  // It is a separate Worker. Never deploy it over the existing private
+  // registration/email broker (joslink-commercial-erp) or the ERP.
+  // No routes, custom domains, account or database IDs are written here; the
+  // owner adds them in the secondary Cloudflare account after review.
+  // Secrets (set with `wrangler secret put`, never here): TURNSTILE_SECRET, SITE_HASH_SECRET.
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "joslink-public-site",
+  "main": "./worker.mjs",
+  "compatibility_date": "2026-12-30",
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [],
+  "observability": { "enabled": true },
+  "vars": {
+    // Registration stays closed until set to "on" and every control is configured.
+    "SITE_REGISTRATION": "off",
+    "SITE_ORIGIN": "",
+    "SITE_ALIAS_HOSTS": "",
+    "PLATFORM_CATALOG_TENANT_ID": "",
+    "SITE_BRAND_NAME": "",
+    "SITE_LOGO_URL": "",
+    "SITE_LOGIN_URL": "",
+    "SITE_WORKSPACE_SUFFIX": "",
+    "SITE_SUPPORT_PHONE": "",
+    "SITE_SUPPORT_EMAIL": "",
+    "SITE_WHATSAPP": "",
+    "SITE_ADDRESS": "",
+    "TURNSTILE_SITE_KEY": ""
+  },
+  // Bind only the isolated, verified control-plane database (never an ERP business DB).
+  "d1_databases": []
+}

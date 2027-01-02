@@ -5,6 +5,7 @@ import {cacheLicensing} from "./cache-licenses.mjs";
 import {cacheTrialClaims} from "./cache-trial-claims.mjs";
 import {grantSubscriptionAccess} from "./subscription-access.mjs";
 import {publicDemo,manageDemoLinks} from "./demo-links.mjs";
+import {publicSignups,signupsReady} from "./public-signups.mjs";
 // Standalone control-plane Worker. Never bind the ERP DB/CACHE or deploy via the ERP workflow.
 const SLUG=/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 const EMAIL=/^[^\s@]+@[^\s@]+$/;
@@ -479,6 +480,7 @@ export default {
    if(url.pathname==="/tenants/demo-links"){
     try{return await manageDemoLinks(request,env,actor,origin,demoOrigin,reply,readBoundedForm)}catch{return reply("Demo settings unavailable or changed",409)}
    }
+  if(url.pathname==="/tenants/signups"){try{return await publicSignups(request,env,actor,origin,{reply,readBoundedForm,esc,hostname,slug:SLUG})}catch{return reply("Website sign-ups unavailable or invalid",409)}}
   if(url.pathname==="/tenants/feature-matrix"){try{return await enterpriseMatrix(request,db,actor,origin,reply,readBoundedForm,esc)}catch{return reply("Feature matrix unavailable",503)}}
   if(url.pathname==="/tenants/industry-presets"){try{return await industryPresets(request,db,actor,origin,reply,readBoundedForm,esc)}catch{return reply("Industry settings unavailable or invalid",409)}}
   if(url.pathname==="/saas/license-terms"){try{return await ispLicensing(request,env,actor,origin,reply)}catch{return reply("License terms unavailable",409)}}
@@ -498,7 +500,7 @@ export default {
   if(request.method==="GET"&&(url.pathname==="/"||url.pathname==="/api/tenants")){
    const after=url.searchParams.get("after")||"";
    if(url.searchParams.getAll("after").length>1||(after&&!SLUG.test(after)))return reply("Invalid page cursor",400);
-   try{const result=await listTenants(db,after);if(url.pathname==="/api/tenants")return json(result);let cacheLicenseReady=false;try{cacheLicenseReady=!!await db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='saas_cache_licenses'").first()}catch{}return reply(page(result,!!env.SAAS_LICENSE_ED25519_PKCS8,cacheLicenseReady).replace("</header>",env.JOSLINK_LICENSE_MODE==="isolated-license-v1"?' · <a href="/saas/joslink-license-payment">JOSLink license &amp; payments</a></header>':"</header>"),200,{"Content-Type":"text/html; charset=utf-8"})}catch{return reply("Registry unavailable",503)}
+   try{const result=await listTenants(db,after);if(url.pathname==="/api/tenants")return json(result);let cacheLicenseReady=false;try{cacheLicenseReady=!!await db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='saas_cache_licenses'").first()}catch{}const signupLink=await signupsReady(db)?' · <a href="/tenants/signups">Website sign-ups</a>':"";return reply(page(result,!!env.SAAS_LICENSE_ED25519_PKCS8,cacheLicenseReady).replace("</header>",(env.JOSLINK_LICENSE_MODE==="isolated-license-v1"?' · <a href="/saas/joslink-license-payment">JOSLink license &amp; payments</a>':"")+signupLink+"</header>"),200,{"Content-Type":"text/html; charset=utf-8"})}catch{return reply("Registry unavailable",503)}
   }
   if(url.pathname==="/tenants"&&request.method==="POST"){
    if(request.headers.get("Origin")!==origin)return reply("Forbidden",403);
