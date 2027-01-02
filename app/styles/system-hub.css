@@ -57,3 +57,4 @@
 .hub-gw-settings .is-ok{color:var(--erp-success,#15803d)}
 .hub-gw .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap}
 @media print{.hub-tabs,.hub-rail,.hub-gw-actions,.hub-gw-filter{display:none}}
+.hub-release-review{display:grid;gap:12px;min-width:0}.hub-release-review h3{margin:4px 0}.hub-release-review code{overflow-wrap:anywhere;white-space:normal}.hub-release-review .hub-module-card p{margin:0;overflow-wrap:anywhere}

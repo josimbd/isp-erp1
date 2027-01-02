@@ -10,9 +10,19 @@ export async function loader({context,request}:LoaderFunctionArgs){
    const {readReleaseTracker}=await import("../lib/system-hub-tracker.server");
    const tracker=await readReleaseTracker(c);
    if(!tracker?.enabled)return new Response(null,{status:404,headers:hubHeaders});
-   return new Response(null,{status:302,headers:{...hubHeaders,Location:tracker.url,"Referrer-Policy":"no-referrer"}});
+   return new Response(null,{status:302,headers:{...hubHeaders,Location:"/system-hub?section=release-tracker","Referrer-Policy":"no-referrer"}});
   }
-  return Response.json({ok:true,projection:await hubProjection(c,hubSection(new URL(request.url).searchParams.get("section")))},{headers:hubHeaders});
+  const section=hubSection(new URL(request.url).searchParams.get("section"));
+  if(section==="release-tracker"){
+   const {readReleaseTracker}=await import("../lib/system-hub-tracker.server");
+   const tracker=await readReleaseTracker(c);if(!tracker?.enabled)return new Response(null,{status:404,headers:hubHeaders});
+   const projection=await hubProjection(c,section);
+   const fresh=await hubStatus(context.cloudflare.env as HubEnv,request);
+   if(!fresh.status.unlocked||fresh.c.actor.staffId!==c.actor.staffId||fresh.c.tenant!==c.tenant)return new Response(null,{status:403,headers:hubHeaders});
+   const current=await readReleaseTracker(fresh.c);if(!current?.enabled||current.revision!==tracker.revision)return new Response(null,{status:403,headers:hubHeaders});
+   return Response.json({ok:true,projection},{headers:hubHeaders});
+  }
+  return Response.json({ok:true,projection:await hubProjection(c,section)},{headers:hubHeaders});
  }catch(e){return unavailable(e);}
 }
 export async function action({context,request}:ActionFunctionArgs){

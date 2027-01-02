@@ -5,6 +5,7 @@ import {hubStatus,hubHeaders,verifyHubActionPin,type HubEnv} from "../system-hub
 import {isSameOrigin} from "../auth.server";
 import {controlKey,controlPath,signatureHeader,signControl} from "./link.server";
 import {writeOps,readOps} from "./registry.server";
+import {isCatalog} from "./state-shape";
 
 export type IspHubEnv=HubEnv&LicenseEnv&{JOSLINK_CONTROL_ORIGIN?:string};
 const headers={...hubHeaders,"Referrer-Policy":"no-referrer","Cross-Origin-Resource-Policy":"same-origin"};
@@ -20,6 +21,13 @@ async function guard(env:IspHubEnv,request:Request){
  if(!status.unlocked||!isLicenseAuthority(env,request))throw reply({ok:false,error:"locked"},403);
  return c;
 }
+// Only the authorised state read can expose the locally derived public pairing key.
+async function stateUnavailable(env:IspHubEnv,error="unreachable",status=502){
+ if(status===403)return reply({ok:false,connected:false,error},status);
+ let publicKey:string|null=null;
+ try{publicKey=(await controlKey(env.LICENSE_SIGNING_SECRET!)).publicKey;}catch{}
+ return reply({ok:false,connected:false,error,publicKey},status);
+}
 async function send(env:IspHubEnv,origin:string,actor:number,op:string,data:unknown,transport:typeof fetch){
  const nonce=crypto.randomUUID();
  const body=JSON.stringify({v:1,aud:origin,at:Date.now(),nonce,actor:"staff:"+actor,op,data});
@@ -31,8 +39,12 @@ async function send(env:IspHubEnv,origin:string,actor:number,op:string,data:unkn
   if(response.status===404&&op==="state")return reply({ok:true,connected:false,publicKey:(await controlKey(env.LICENSE_SIGNING_SECRET!)).publicKey});
   const answer=await readLicenseJSON(response,512_000);
   if(answer.nonce!==nonce)throw Error("Unrelated answer");
+  if(op==="state"){
+   if(answer.ok!==true)return stateUnavailable(env,"unavailable",response.status>=400?response.status:502);
+   if(!response.ok||!isCatalog(answer.data))return stateUnavailable(env);
+  }
   return reply({ok:answer.ok===true,connected:true,error:answer.error,data:answer.data},answer.ok===true?200:response.status>=400?response.status:502);
- }catch{return reply({ok:false,error:"unreachable"},502);}
+ }catch{return op==="state"?stateUnavailable(env):reply({ok:false,error:"unreachable"},502);}
 }
 export async function ispPackagesRead(env:IspHubEnv,request:Request,transport:typeof fetch=fetch){
  const c=await guard(env,request),url=new URL(request.url),op=url.searchParams.get("view")??"state";

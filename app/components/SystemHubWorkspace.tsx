@@ -12,18 +12,18 @@ import {SystemHubGatewayCenter} from "./SystemHubGatewayCenter";
 import {hubTabs,hubTabOf} from "../lib/system-hub-tabs";
 const LicenseManager=lazy(()=>import("./LicenseManager").then(m=>({default:m.LicenseManager})));
 import type {SafetyBackupReview} from "../lib/platform-backup-review.server";
-import type {TrackerSetting} from "../lib/system-hub-tracker.server";
+import type {TrackerSetting,ReleaseTrackerReview} from "../lib/system-hub-tracker.server";
 import type {HubProjection,HubSection} from "../lib/system-hub-projections.server";
 type Status={ready:boolean;pinConfigured:boolean;unlocked:boolean;passkeyReady:boolean;expiresAt?:number|null};
 type HubData={status:Status;section:HubSection;projection:HubProjection|null;moduleHealthAvailable?:boolean;ispPackagesAvailable?:boolean;releaseTracker?:(Partial<TrackerSetting>&{enabled:boolean})|null};
 type AuditRow=Record<string,string|number|null>;
 type Answer={ok?:boolean;challenge?:string;rpId?:string;credentialId?:string;audit?:AuditRow[];status?:Status};
-const labels:Record<string,string>={overview:"Overview",vault:"Vault metadata",sessions:"Login & sessions",audit:"Operational audit",backup:"Backup & recovery",storage:"Storage governance",collector:"Collector & nodes",constitution:"AI & System Rules","security-monitor":"Platform Security Audit Monitor","module-health":"Module Health & Safe Update Monitor",branding:"White-label Branding",billing:"Billing & VAT Defaults","pop-policy":"POP Global Policy",gateways:"Gateways, SMS & WhatsApp","gateway-center":"Gateway Center",hrm:"HRM & Kiosk Defaults","ai-training":"AI Training (Built-in AI)","isp-packages":"ISPs & packages"};
+const labels:Record<string,string>={overview:"Overview",vault:"Vault metadata",sessions:"Login & sessions",audit:"Operational audit",backup:"Backup & recovery",storage:"Storage governance",collector:"Collector & nodes",constitution:"AI & System Rules","security-monitor":"Platform Security Audit Monitor","module-health":"Module Health & Safe Update Monitor",branding:"White-label Branding",billing:"Billing & VAT Defaults","pop-policy":"POP Global Policy",gateways:"Gateways, SMS & WhatsApp","gateway-center":"Gateway Center",hrm:"HRM & Kiosk Defaults","ai-training":"AI Training (Built-in AI)","isp-packages":"ISPs & packages","release-tracker":"Release Tracker"};
 const bn:Record<string,string>={
  "Release Tracker":"রিলিজ ট্র্যাকার","Release Tracker settings":"রিলিজ ট্র্যাকার সেটিংস",
- "Show in System Hub":"সিস্টেম হাবে দেখান","Tracker URL (HTTPS)":"ট্র্যাকারের লিংক (HTTPS)",
+ "Show in System Hub":"সিস্টেম হাবে দেখান",
  "Save settings":"সেটিংস সংরক্ষণ করুন","Tracker settings saved.":"ট্র্যাকার সেটিংস সংরক্ষিত হয়েছে।",
- "Use an HTTPS link without credentials, query or fragment.":"লগইন তথ্য, কোয়েরি বা ফ্র্যাগমেন্ট ছাড়া HTTPS লিংক দিন।",
+ "Current ERP build":"বর্তমান ERP বিল্ড","Provider data":"প্রোভাইডারের তথ্য","Running commit":"চলমান কমিট","Worker version":"চলমান Worker ভার্সন","Unavailable":"পাওয়া যায়নি","Not configured":"সেটআপ হয়নি","Denied":"অনুমতি নেই","Limited":"সীমিত ফলাফল","Observed":"পর্যবেক্ষিত","Not supported":"সমর্থিত নয়","Recent pull requests":"সাম্প্রতিক পুল রিকোয়েস্ট","Recent workflow runs":"সাম্প্রতিক ওয়ার্কফ্লো রান","Published release notes":"প্রকাশিত রিলিজ নোট","No entries in the observed page.":"পর্যবেক্ষিত পাতায় কোনো তথ্য নেই।","Read-only evidence; workflow results do not authorize merge or deployment.":"শুধু যাচাইয়ের তথ্য; ওয়ার্কফ্লোর ফলাফল মার্জ বা ডিপ্লয়ের অনুমোদন নয়।","Configure the existing GitHub provider in Platform Security Audit Monitor.":"Platform Security Audit Monitor-এ বিদ্যমান GitHub প্রোভাইডার সেটআপ করুন।","Refresh release status":"রিলিজের অবস্থা দেখুন","Draft":"খসড়া","Open":"খোলা","Merged":"মার্জ হয়েছে","Closed":"বন্ধ","Running build match":"চলমান বিল্ডের মিল","Workflow status":"ওয়ার্কফ্লোর অবস্থা","Repository":"রিপোজিটরি","Checked at":"যাচাইয়ের সময়","Not verified":"যাচাই হয়নি","Deployment verification":"ডিপ্লয় যাচাই",
  "Settings changed. Reload before saving.":"সেটিংস বদলেছে। আবার লোড করে সংরক্ষণ করুন।",
  "Mandatory same-account D1 safety backup":"বাধ্যতামূলক একই অ্যাকাউন্টের D1 নিরাপত্তা ব্যাকআপ",
  "Review only — no backup, deletion or restore is executed here.":"শুধু যাচাই — এখান থেকে ব্যাকআপ, ডিলিট বা রিস্টোর চালানো হয় না।",
@@ -110,6 +110,25 @@ function SafetyBackupPanel({data,t}:{data:SafetyBackupReview;t:(value:string)=>s
    <p>{t("The restore must use an isolated target in the same installation account. It requires fresh verified recovery evidence and explicit owner approval; this preview does not queue an action.")}</p></div>}
  </section>;
 }
+function NativeReleaseReview({data,t,busy,onRefresh}:{data:ReleaseTrackerReview;t:(s:string)=>string;busy:boolean;onRefresh:()=>void}){
+ const status=(s:string)=>t(({ok:"Observed",not_configured:"Not configured",denied:"Denied",limited:"Limited",unavailable:"Unavailable",unsupported:"Not supported"} as Record<string,string>)[s]??"Unavailable");
+ return <div className="hub-release-review" data-hub-release-tracker>
+  <div className="hub-module-toolbar"><p>{t("Read-only evidence; workflow results do not authorize merge or deployment.")}</p><button type="button" disabled={busy} onClick={onRefresh}>{t("Refresh release status")}</button></div>
+  <div className="hub-metrics">
+   <div className="hub-metric"><span>{t("Running commit")}</span><code>{data.releaseSha??t("Unavailable")}</code></div>
+   <div className="hub-metric"><span>{t("Worker version")}</span><code>{data.workerVersion?.id??t("Not verified")}</code>{data.workerVersion?.createdAt&&<small>{data.workerVersion.createdAt}</small>}</div>
+   <div className="hub-metric"><span>{t("Repository")}</span><strong>{data.repository??t("Unavailable")}</strong><small>{status(data.github)}</small></div>
+  </div>
+  <p>{t("Checked at")}: {data.checkedAt}</p>
+  {data.github==="not_configured"&&<p>{t("Configure the existing GitHub provider in Platform Security Audit Monitor.")}</p>}
+  <h3>{t("Recent pull requests")} · {status(data.prs.state)}</h3>
+  {data.prs.rows.length?<div className="hub-module-grid">{data.prs.rows.map(pr=><article className="hub-module-card" key={pr.number}><h4>#{pr.number} · {pr.title}</h4><span className="hub-module-badge">{t(({draft:"Draft",open:"Open",merged:"Merged",closed:"Closed"} as const)[pr.state])}</span><small>{pr.branch}</small><code>{pr.head}</code></article>)}</div>:<p>{t(data.prs.state==="ok"?"No entries in the observed page.":"Unavailable")}</p>}
+  <h3>{t("Recent workflow runs")} · {status(data.runs.state)}</h3>
+  {data.runs.rows.length?<div className="hub-module-grid">{data.runs.rows.map((run,i)=><article className="hub-module-card" key={run.head+run.name+i}><h4>{run.name}</h4><span className="hub-module-badge" data-state={run.conclusion==="success"?"active":run.conclusion==="failure"?"recent_error":undefined}>{run.status}{run.conclusion?" · "+run.conclusion:""}</span><code>{run.head}</code>{data.releaseSha!==null&&run.head===data.releaseSha&&<small>{t("Running build match")}</small>}{run.updatedAt&&<small>{run.updatedAt}</small>}</article>)}</div>:<p>{t(data.runs.state==="ok"?"No entries in the observed page.":"Unavailable")}</p>}
+  <h3>{t("Published release notes")} · {status(data.notes.state)}</h3>
+  {data.notes.rows.length?<div className="hub-module-grid">{data.notes.rows.map(note=><article className="hub-module-card" key={note.tag}><h4>{note.name}</h4><small>{note.tag} {note.publishedAt??""}</small><p>{note.summary}</p></article>)}</div>:<p>{t(data.notes.state==="ok"?"No entries in the observed page.":"Unavailable")}</p>}
+ </div>;
+}
 export function SystemHubWorkspace({data}:{data:HubData}){
  const {language}=useUiLanguage(),t=(s:string)=>language==="bn"?(bn[s]??s):s;
  const revalidator=useRevalidator(),navigation=useNavigation();
@@ -134,7 +153,8 @@ export function SystemHubWorkspace({data}:{data:HubData}){
   return()=>{if(timer!==undefined)window.clearTimeout(timer);document.removeEventListener("visibilitychange",vis);};
  },[data.status.unlocked,expiry]);
  const unlocked=data.status.unlocked&&!expired&&!visibilityPending&&navigation.state==="idle";
- const visibleSections=(list:readonly HubSection[])=>list.filter(section=>section!=="isp-packages"||(root?.platformOwner===true&&data.ispPackagesAvailable===true)).filter(section=>section!=="module-health"||(root?.platformOwner===true&&data.moduleHealthAvailable===true));
+ const tracker=root?.platformOwner===true&&unlocked?data.releaseTracker:null;
+ const visibleSections=(list:readonly HubSection[])=>list.filter(section=>section!=="isp-packages"||(root?.platformOwner===true&&data.ispPackagesAvailable===true)).filter(section=>section!=="module-health"||(root?.platformOwner===true&&data.moduleHealthAvailable===true)).filter(section=>section!=="release-tracker"||tracker?.enabled===true);
  const currentTab=hubTabOf(data.section),railSections=visibleSections(currentTab.sections);
  const beginBusy=()=>{if(inFlight.current)return false;inFlight.current=true;setBusy(true);setMessage("");return true;};
  const endBusy=()=>{inFlight.current=false;setBusy(false);};
@@ -168,15 +188,13 @@ export function SystemHubWorkspace({data}:{data:HubData}){
   try{const r=await post({op:"lock"});if(!r.ok){fail(r.status);return;}void revalidator.revalidate();}
   catch{fail(503);}finally{endBusy();}
  }
- const tracker=root?.platformOwner===true&&unlocked?data.releaseTracker:null;
  async function saveTracker(event:FormEvent<HTMLFormElement>){
   event.preventDefault();
   if(!tracker||tracker.revision===undefined||!beginBusy())return;
   const form=event.currentTarget,values=new FormData(form),current=generation.current;
   try{
-   const response=await post({op:"release-tracker",url:String(values.get("url")??"").trim(),enabled:values.has("enabled"),revision:tracker.revision,pin:values.get("pin")});
+   const response=await post({op:"release-tracker",enabled:values.has("enabled"),revision:tracker.revision,pin:values.get("pin")});
    if(current!==generation.current)return;
-   if(response.status===400){setMessage("Use an HTTPS link without credentials, query or fragment.");return;}
    if(response.status===409){setMessage("Settings changed. Reload before saving.");void revalidator.revalidate();return;}
    if(!response.ok){fail(response.status);if(response.status===401||response.status===403)void revalidator.revalidate();return;}
    await revalidator.revalidate();
@@ -222,8 +240,7 @@ export function SystemHubWorkspace({data}:{data:HubData}){
    </section>:
    <><nav className="hub-tabs" aria-label={t("System Hub")}>{hubTabs.map(tab=>{const first=visibleSections(tab.sections)[0];return first&&<Link key={tab.id} to={"/system-hub?section="+first} data-menu-key={"system-hub-tab-"+tab.id} aria-current={currentTab.id===tab.id?"page":undefined} className={"hub-tab"+(currentTab.id===tab.id?" hub-current":"")}>{t(tab.label)}</Link>;})}</nav>
    <div className={"hub-layout"+(railSections.length<2?" is-single":"")}>
-    {railSections.length>1&&<nav className="hub-rail" aria-label={t("Command center sections")}>{railSections.map(section=><Link key={section} to={"/system-hub?section="+section} aria-current={data.section===section?"page":undefined} className={data.section===section?"hub-current":""}>{t(labels[section])}</Link>)}
-     {currentTab.id==="license"&&tracker?.enabled===true&&<a data-menu-key="system-hub.release-tracker" href="/api/system-hub?open=release-tracker" target="_blank" rel="noopener noreferrer">{t("Release Tracker")} <span aria-hidden="true">↗</span></a>}
+    {railSections.length>1&&<nav className="hub-rail" aria-label={t("Command center sections")}>{railSections.map(section=><Link key={section} data-menu-key={section==="release-tracker"?"system-hub.release-tracker":undefined} to={"/system-hub?section="+section} aria-current={data.section===section?"page":undefined} className={data.section===section?"hub-current":""}>{t(labels[section])}</Link>)}
     </nav>}
     <section className="hub-panel"><h2>{t(data.section==="module-health"&&!(root?.platformOwner===true&&data.moduleHealthAvailable===true)?"No authorized information is available.":labels[data.section])}</h2>
      {data.section==="audit"?<><p>{t("Audit review requires a new one-use PIN confirmation.")}</p><form className="hub-form" onSubmit={review}>{pinInput("pin","Security PIN")}<label className="hub-check"><input name="confirm" type="checkbox" required/>{t("I confirm this read-only, redacted audit review.")}</label><button type="submit" disabled={busy}>{t(busy?"Working…":"Review audit")}</button></form>{auditRows!==null&&table(auditRows)}</>:
@@ -236,10 +253,10 @@ export function SystemHubWorkspace({data}:{data:HubData}){
       {data.section==="backup"&&root?.platformOwner===true&&data.projection.safetyBackup&&<SafetyBackupPanel data={data.projection.safetyBackup} t={t}/>}
       {data.section==="gateways"&&root?.platformOwner===true&&<Suspense fallback={<p role="status">{t("Working…")}</p>}><OtpChannels bn={language==="bn"}/></Suspense>}
       {data.section==="isp-packages"&&root?.platformOwner===true&&data.ispPackagesAvailable===true&&<Suspense fallback={<p role="status">{t("Working…")}</p>}><IspPackages bn={language==="bn"}/></Suspense>}
-      {data.section==="overview"&&tracker&&tracker.revision!==undefined&&typeof tracker.url==="string"&&<details className="hub-metric" data-menu-key="system-hub.release-tracker.settings">
+      {data.section==="release-tracker"&&tracker?.enabled===true&&data.projection.releaseReview&&<NativeReleaseReview data={data.projection.releaseReview} t={t} busy={revalidator.state!=="idle"} onRefresh={()=>void revalidator.revalidate()}/>}
+      {data.section==="overview"&&tracker&&tracker.revision!==undefined&&<details className="hub-metric" data-menu-key="system-hub.release-tracker.settings">
        <summary>{t("Release Tracker settings")}</summary>
        <form className="hub-form" onSubmit={saveTracker} key={tracker.revision??"new"}>
-        <label>{t("Tracker URL (HTTPS)")}<input type="url" name="url" autoComplete="off" maxLength={2048} required defaultValue={tracker.url}/></label>
         <label className="hub-check"><input type="checkbox" name="enabled" defaultChecked={tracker.enabled}/>{t("Show in System Hub")}</label>
         {pinInput("pin","Security PIN")}
         <button type="submit" disabled={busy}>{t(busy?"Working…":"Save settings")}</button>

@@ -153,7 +153,8 @@ assert.equal(placed("with-admin"),"second");
 state=(await call("state",{},vault)).data;
 assert.deepEqual(state.nodes.map(n=>[n.nodeId,n.isps,n.isDefault]),[["second",3,true]]);
 
-const hub=load("app/lib/isp-packages/hub.server.ts",{"../commercial-license-config.server":config,"../system-hub-access.server":hubAccess,"../auth.server":{isSameOrigin:r=>r.headers.get("Origin")===new URL(r.url).origin},"./link.server":link,"./registry.server":registry});
+const stateShape=load("app/lib/isp-packages/state-shape.ts");
+const hub=load("app/lib/isp-packages/hub.server.ts",{"../commercial-license-config.server":config,"../system-hub-access.server":hubAccess,"../auth.server":{isSameOrigin:r=>r.headers.get("Origin")===new URL(r.url).origin},"./link.server":link,"./registry.server":registry,"./state-shape":stateShape});
 const hubLog=[];
 const hubEnv={MASTER_INSTALLATION:"true",STAFF_WEBAUTHN_ORIGIN:config.authority,LICENSE_SIGNING_SECRET:secret,JOSLINK_CONTROL_ORIGIN:origin,DB:{prepare:sql=>({bind:(...args)=>({run:async()=>{hubLog.push(args);}})})}};
 const transport=(url,init)=>registry.handleControl(new Request(url,init),env);
@@ -176,6 +177,35 @@ assert.equal(await status(hub.ispPackagesRead(hubEnv,new Request(config.authorit
 const unset=await (await hub.ispPackagesRead(hubEnv,new Request(config.authority+"/x"),async()=>Response.json({ok:false},{status:404}))).json();
 assert.equal(unset.connected,false,"a JOSLink without this key shows as not connected");
 assert.match(unset.publicKey,/^[\w-]{43}$/);
+const stateRead=(network,environment=hubEnv,query="",host=config.authority)=>hub.ispPackagesRead(environment,new Request(host+"/x"+query),network);
+for(const network of [
+ async()=>{throw new Error("timeout");},
+ async()=>Response.json({ok:false},{status:403}),
+ async()=>Response.json({ok:true,nonce:"other",publicKey:"not-the-key"}),
+ async(_url,init)=>Response.json({ok:true,nonce:JSON.parse(init.body).nonce,data:{}}),
+ async()=>new Response("<html>unavailable</html>",{status:200}),
+]){
+ const result=await stateRead(network),body=await result.json();
+ assert.equal(result.status,502);assert.deepEqual(body,{ok:false,connected:false,error:"unreachable",publicKey});
+ assert.ok(!JSON.stringify(body).includes(secret),"only the public key is returned");
+}
+const operationalError=await stateRead(async(_url,init)=>Response.json({ok:false,nonce:JSON.parse(init.body).nonce,error:"unavailable"},{status:503}));
+assert.equal(operationalError.status,503);assert.deepEqual(await operationalError.json(),{ok:false,connected:false,error:"unavailable",publicKey});
+const forbiddenState=await stateRead(async(_url,init)=>Response.json({ok:false,nonce:JSON.parse(init.body).nonce,error:"locked"},{status:403}));
+assert.equal(forbiddenState.status,403);assert.equal((await forbiddenState.json()).publicKey,undefined);
+const listFailure=await stateRead(async()=>{throw Error("timeout");},hubEnv,"?view=isps");
+assert.equal(listFailure.status,502);assert.deepEqual(await listFailure.json(),{ok:false,error:"unreachable"});
+const refusedNetwork=async()=>{assert.fail("unauthorised request must not reach remote");};
+unlocked=false;
+const deniedLocked=await stateRead(refusedNetwork).catch(e=>e);
+assert.equal(deniedLocked.status,403);assert.equal((await deniedLocked.json()).publicKey,undefined);
+unlocked=true;
+const deniedAuthority=await stateRead(refusedNetwork,{...hubEnv,MASTER_INSTALLATION:undefined}).catch(e=>e);
+assert.equal(deniedAuthority.status,403);assert.equal((await deniedAuthority.json()).publicKey,undefined);
+const deniedHost=await stateRead(refusedNetwork,hubEnv,"","https://other.invalid").catch(e=>e);
+assert.equal(deniedHost.status,403);assert.equal((await deniedHost.json()).publicKey,undefined);
+const failedWrite=await hub.ispPackagesWrite(hubEnv,new Request(config.authority+"/x",{method:"POST",headers:{"Content-Type":"application/json",Origin:config.authority},body:JSON.stringify({...off,pin:"31415926"})}),async()=>{throw Error("timeout");});
+assert.equal(failedWrite.status,502);assert.deepEqual(await failedWrite.json(),{ok:false,error:"unreachable"});
 
 // Public registration: off by default; a sent code confirms it and starts the free period.
 const codes=load("app/lib/send-code.server.ts",{});
@@ -232,3 +262,64 @@ for(let i=0;i<5;i++)await register({subdomain:"www"},{ip:"198.51.100.7"});
 human=false;for(let i=0;i<5;i++)await register(second,{ip:"198.51.100.8"});human=true;
 assert.equal((await register(second,{ip:"198.51.100.8"})).status,429);
 console.log("PASS ISP packages: prices, central tables, signed link, licences, modules, audit and Hub guards");
+
+// Synthetic hook/render test for the actual ISP Packages panel: a failed read
+// is terminal (never endless loading), retry issues only a read, and stale
+// edit rows do not survive a failed refresh.
+const slots=[],effects=[];let slot=0,effect=0,pending=[],rendered,reads=[],responses=[];
+const react={
+ useState(initial){const i=slot++;if(!(i in slots))slots[i]=typeof initial==="function"?initial():initial;return [slots[i],value=>{slots[i]=typeof value==="function"?value(slots[i]):value;}];},
+ useEffect(fn,deps){const i=effect++,old=effects[i];if(!old||deps.some((d,n)=>!Object.is(d,old.deps[n]))){pending.push(()=>{old?.cleanup?.();effects[i]={deps,cleanup:fn()};});}}
+};
+const jsx=(type,props)=>({type,props});
+const panelFile="app/components/IspPackages.tsx",mod={exports:{}};
+const panelImports={"react":react,"react/jsx-runtime":{jsx,jsxs:jsx,Fragment:"fragment"},"../config/module-names":{moduleNames:{}},"../lib/display-format":{displayCalendarDate:()=>""},"../lib/isp-packages/price":price,"../lib/isp-packages/state-shape":stateShape};
+const fakeFetch=async(url,options)=>{
+ assert.equal(options.method,undefined,"retry is GET only");assert.equal(options.credentials,"same-origin");
+ assert.ok(options.signal instanceof AbortSignal);
+ reads.push(new URL(url,"https://erp.example.invalid").searchParams.get("view"));
+ const response=responses.shift();assert.ok(response,"unexpected read");return response();
+};
+new Function("exports","module","require","fetch",ts.transpileModule(readFileSync(panelFile,"utf8"),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX}}).outputText)(mod.exports,mod,name=>{assert.ok(Object.hasOwn(panelImports,name),name);return panelImports[name];},fakeFetch);
+function renderPanel(){
+ slot=effect=0;pending=[];rendered=mod.exports.IspPackages({bn:false});for(const run of pending)run();return rendered;
+}
+function elements(node){
+ if(Array.isArray(node))return node.flatMap(elements);
+ if(!node||typeof node!=="object")return [];
+ if(typeof node.type==="function"&&node.type.name==="ReadFailure")return elements(node.type(node.props));
+ return [node,...elements(node.props?.children)];
+}
+function content(node){
+ if(Array.isArray(node))return node.map(content).join(" ");
+ if(typeof node==="string")return node;
+ if(!node||typeof node!=="object")return "";
+ if(typeof node.type==="function"&&node.type.name==="ReadFailure")return content(node.type(node.props));
+ return content(node.props?.children);
+}
+const click=label=>{const button=elements(rendered).find(n=>n.type==="button"&&content(n)===label);assert.ok(button,label);button.props.onClick();};
+const flush=async()=>{await new Promise(resolve=>setImmediate(resolve));renderPanel();};
+responses.push(()=>Response.json({ok:false,error:"unreachable",publicKey},{status:502}));
+renderPanel();assert.match(content(rendered),/Loading/);await flush();
+assert.doesNotMatch(content(rendered),/Loading|Add ISP/);assert.match(content(rendered),/Could not load JOSLink data/);assert.ok(content(rendered).includes(publicKey));assert.ok(!content(rendered).includes(secret));
+responses.push(()=>Response.json({ok:true,connected:true,data:state}),()=>Response.json({ok:false,error:"unreachable"},{status:502}));
+click("Retry loading");renderPanel();await flush();await flush();
+assert.doesNotMatch(content(rendered),/Loading|Add ISP/);assert.match(content(rendered),/Could not load JOSLink data/);
+responses.push(()=>Response.json({ok:true,connected:true,data:state}),()=>Response.json({ok:true,data:{isps:[],next:"synthetic-page"}}));
+click("Retry loading");renderPanel();await flush();await flush();
+assert.match(content(rendered),/No ISP found/);assert.doesNotMatch(content(rendered),/Could not load/);
+responses.push(()=>Response.json({ok:true,data:null}));
+click("Next page");renderPanel();assert.doesNotMatch(content(rendered),/Add ISP/);await flush();
+assert.match(content(rendered),/Could not load JOSLink data/);assert.doesNotMatch(content(rendered),/Loading|Add ISP/);
+responses.push(()=>Response.json({ok:true,connected:true,data:state}),()=>Response.json({ok:true,data:{isps:[],next:null}}));
+click("Retry loading");renderPanel();await flush();await flush();
+responses.push(()=>Promise.reject(new Error("network failure")));
+click("History");renderPanel();await flush();
+assert.doesNotMatch(content(rendered),/Loading/);assert.match(content(rendered),/Could not load JOSLink data/);
+responses.push(()=>Response.json({ok:false,error:"locked",publicKey},{status:403}));
+click("Retry loading");renderPanel();await flush();assert.match(content(rendered),/Unlock System Hub again/);
+assert.doesNotMatch(content(rendered),/Loading|Retry loading|Add ISP/);assert.ok(!content(rendered).includes(publicKey));
+assert.deepEqual(reads,["state","state","isps","state","isps","isps","state","isps","audit","state"]);
+assert.equal(responses.length,0);
+for(const item of effects)item?.cleanup?.();
+console.log("PASS ISP packages panel: initial, list and history failure; explicit read-only retry; locked and successful states");

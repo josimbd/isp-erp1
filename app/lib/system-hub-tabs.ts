@@ -7,7 +7,7 @@ export const hubTabs=[
  {id:"pop-policy",label:"POP Global Policy",sections:["pop-policy"]},
  {id:"gateways",label:"Gateways, SMS & WhatsApp",sections:["gateway-center","gateways"]},
  {id:"hrm",label:"HRM & Kiosk Defaults",sections:["hrm"]},
- {id:"license",label:"License & Audit Logs",sections:["overview","audit","sessions","vault","backup","storage","security-monitor","module-health","isp-packages"]},
+ {id:"license",label:"License & Audit Logs",sections:["overview","audit","sessions","vault","backup","storage","security-monitor","module-health","isp-packages","release-tracker"]},
  {id:"ai",label:"AI Training & Rules",sections:["ai-training","constitution"]},
 ] as const satisfies readonly {id:string;label:string;sections:readonly HubSection[]}[];
 export type HubTab=typeof hubTabs[number];
