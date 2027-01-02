@@ -20,7 +20,8 @@ const flags={inventory:true,pos:true,walkIn:true,vendorLinks:true,serialTracking
 const settings={revision:0,flags,rules:{warrantyMonths:0,lowStockThreshold:0,receiptFooter:''},categories:[],units:[],hiddenBranchIds:[],hiddenItemIds:[]};
 const policyFixture={inventoryPolicy:async env=>({tenant:env.tenant??'a',settings}),inventoryUnavailable:()=>new Response(null,{status:404}),inventoryItemAllowed:(_settings,item)=>!settings.hiddenItemIds.includes(item.id),inventorySerialRequirement:()=>false,inventoryOpeningRequiresStockIn:()=>false,inventoryProjectionPolicy:()=>({sql:' AND i.id NOT IN (SELECT value FROM json_each(?))',bindings:[JSON.stringify(settings.hiddenItemIds)]}),inventoryExclusionOptions:async()=>({branches:[],items:[]}),blockedByInventoryPolicy:()=>new Response(null,{status:409})};
 const nav=load('app/lib/inventory-navigation.ts',{});
-const policyMocks={'../lib/inventory-stock-operations.server':{},'../lib/inventory-usage-policy.server':policyFixture,'../lib/inventory-navigation':nav,'../lib/inventory-workspace-settings.server':{inventoryWorkspaceSettingsAccess:async(env,actor)=>env.global&&actor.permissions.includes('inventory.manage')},'../components/InventoryWorkspaceSettingsPanel':{},'../components/InventoryLabelScanner':{InventoryLabelScanner:()=>null},'../lib/device-barcode':{},'../lib/customer-branch-scope.server':{}};
+const serialList=load('app/lib/inventory-serial-list.ts',{});
+const policyMocks={'../lib/inventory-serial-list':serialList,'../components/SaleReceipt':{SaleReceipt:({receipt})=>React.createElement('div',{'data-receipt':receipt.number},receipt.mobile)},'../lib/csv-download':{},'../components/InventoryStockIssue':{InventoryStockIssue:()=>null},'../components/InventoryLedger':{InventoryLedger:()=>null},'../lib/inventory-stock-issue.server':{stockIssueReady:async()=>false},'../lib/inventory-stock-operations.server':{},'../lib/inventory-usage-policy.server':policyFixture,'../lib/inventory-navigation':nav,'../lib/inventory-workspace-settings.server':{inventoryWorkspaceSettingsAccess:async(env,actor)=>env.global&&actor.permissions.includes('inventory.manage')},'../components/InventoryWorkspaceSettingsPanel':{},'../components/InventoryLabelScanner':{InventoryLabelScanner:()=>null},'../lib/device-barcode':{},'../lib/customer-branch-scope.server':{}};
 
 const testActor={staffId:17,permissions:['inventory.view','inventory.manage','inventory.pos.manage']};
 const auth={getStaffSession:async env=>env.user,hasPermission:(user,permission)=>user.permissions.includes(permission),isSameOrigin:request=>request.headers.get('Origin')===new URL(request.url).origin};
@@ -228,7 +229,7 @@ stockDb.exec(`INSERT INTO jos_inventory_branches(id,name,code,active) VALUES(2,'
 let writes=0;
 function stockStatement(query,params=[]){
  return {bind:(...args)=>stockStatement(query,args),
-  first:async()=>stockDb.prepare(query).get(...params)??null,
+  first:async key=>{const row=stockDb.prepare(query).get(...params)??null;return key&&row?row[key]:row;},
   all:async()=>({results:stockDb.prepare(query).all(...params)}),
   run:()=>stockDb.prepare(query).run(...params)};
 }
@@ -245,7 +246,7 @@ const posSales=load("app/lib/pos-sales.server.ts",{
 });
 const realPos=load('app/routes/inventory-pos.tsx',{...policyMocks,'../lib/pos-sales.server':posSales,'../lib/inventory-workspace-scope.server':{inventoryGlobalAccess:async()=>true},
  'react/jsx-runtime':jsxRuntime,'react':React,'react-router':{...fixtureRouter,redirect:location=>new Response(null,{status:302,headers:{Location:location}})},
- '../components/StudioTable':{},'../components/expired-portal.css':{},
+ '../components/StudioTable':{StudioTable:({children})=>React.createElement('table',null,children)},'../components/expired-portal.css':{},
  '../lib/auth.server':auth,'../lib/installation-identity.server':{installationTenant:async()=> 'a'},
  '../lib/master-settings-access.server':{tenantSettingsAdmin:async()=>true},
  '../lib/enterprise-inventory.server':{inventorySetupAccess:async()=> 'a',readInventorySetup:async()=>null},'../lib/enterprise-public-invoice.server':{},'../lib/inventory-crm.server':{crmAvailable:async()=>false},
@@ -416,3 +417,26 @@ assert.equal((await summary("a","[2]",false)).products,null);
 assert.equal((await summary("b","[2]")).services,0);
 assert.equal((await summary("a","[1]")).products,0);
 console.log("PASS masked monthly dashboard totals by line type, tenant and stock branch");
+
+testActor.permissions=testActor.permissions.filter(p=>!p.startsWith("payments."));
+migrateStock("2026-12-31-inventory-stock-issues.sql");
+const bulkBuy=(ref,serials,extra={})=>submitSale({ref,kind:"purchase",branch:"2",name:"Bulk supplier",item:"1",qty:"1",price:"12.50",serial:"",mac:"",bulk_serials:serials,...extra});
+const bulkRef=crypto.randomUUID(),bulkLines="BULK-1, AA:BB:CC:00:00:01\nBULK-2 aabbcc000002\nBULK-3";
+assert.equal((await bulkBuy(bulkRef,bulkLines)).status,302);
+assert.equal((await bulkBuy(bulkRef,bulkLines)).status,302);
+const bought=stockDb.prepare("SELECT serial,mac,quantity_milli q,line_minor m FROM inventory_pos_lines WHERE serial LIKE 'BULK-%' ORDER BY line_no").all();
+assert.deepEqual(bought.map(r=>[r.serial,r.mac,r.q,r.m]),[["BULK-1","AA:BB:CC:00:00:01",1000,1250],["BULK-2","AA:BB:CC:00:00:02",1000,1250],["BULK-3",null,1000,1250]]);
+const beforeBad=stockDb.prepare("SELECT count(*) n FROM inventory_pos_documents").get().n;
+assert.ok((await bulkBuy(crypto.randomUUID(),"BULK-9\nBULK-1")).error);
+for(const bad of [["BULK-9\nBULK-9"],["BULK-9",{serial:"BULK-8"}]])assert.equal((await bulkBuy(crypto.randomUUID(),...bad).catch(e=>e)).status,400);
+assert.equal(stockDb.prepare("SELECT count(*) n FROM inventory_pos_documents").get().n,beforeBad);
+const walkMobile="017"+"12345678",walkIn={...walk,ref:crypto.randomUUID(),name:"Walk-in buyer",mobile:"+880 1712-345678"};
+const soldTo=await submitSale(walkIn);
+assert.equal(soldTo.status,302);
+const walkId=soldTo.headers.get("Location").split("=")[1];
+assert.equal(stockDb.prepare("SELECT mobile FROM inventory_pos_contacts WHERE document_id=?").get(Number(walkId)).mobile,walkMobile);
+assert.equal((await submitSale({...walkIn,ref:crypto.randomUUID(),mobile:"0171"}).catch(e=>e)).status,400);
+const walkDoc=await realPos.loader({...readStockArgs,request:new Request("https://erp.test/inventory/pos?invoice="+walkId)});
+assert.equal(walkDoc.mobile,walkMobile);
+assert.match(renderToStaticMarkup(React.createElement(realPos.InventoryPosView,{d:walkDoc,workspacePolicy:walkDoc.workspacePolicy})),new RegExp('data-receipt="'+walkId+'">'+walkMobile));
+console.log("PASS bulk serial and MAC purchase, duplicate rejection, walk-in mobile and receipt");
