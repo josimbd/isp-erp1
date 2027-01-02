@@ -531,7 +531,7 @@
     {
       "fingerprint": "30dd9cd8631489ad458a50e397b6277bc8f3cf961e2eee237a63b444a5695206",
       "fileSha256": "e12884656f617eaba6d2b2683479c935a2032367a44f463d85fa4f99f53e122b",
-      "line": 789,
+      "line": 786,
       "category": "short-literal-secret",
       "reason": "Payment label selector, not a credential"
     },
