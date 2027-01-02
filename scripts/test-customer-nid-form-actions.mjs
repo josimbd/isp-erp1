@@ -76,6 +76,10 @@ async function load(filename,{real=false,dependency=false}={}) {
     assert.ok(start>=0&&end>start,'Customer server section must remain discoverable');
     const imports = source.split(/\r?\n/).filter(line=>/^import .* from "\.\.\/lib\/(?!use-ui-language)/.test(line)||/^import .* from "\.\.\/\.\.\/src\/core\//.test(line)||line==='import {action as addCustomerAction} from "./customers.new";');
     source = imports.join('\n')+'\nimport {redirect} from "react-router";\n'+source.slice(start,end);
+  }else if(path.basename(absolute)==='reseller-wallets.tsx'){
+    const imports=source.split(/\r?\n/).filter(line=>/^import .* from "\.\.\/lib\//.test(line));
+    source=imports.join('\n')+'\n'+source.slice(source.indexOf('async function access'),source.indexOf('import {useState}'))+
+      source.slice(source.indexOf('function missingWalletSchema'),source.indexOf('export default function Wallets'));
   }
   const module = new vm.SourceTextModule(stripTypeScriptTypes(source,{mode:'strip'}),{context,identifier:absolute});
   modules.set(key,module);
@@ -1257,3 +1261,92 @@ console.log('PASS explicit unified lifecycle actions, legacy preservation, tenan
   } finally { sqlite.close(); }
 }
 console.log('PASS combined VAT and lifecycle Add/Edit, first-invoice snapshots, replay and receipt-bound rollback');
+
+// The real staff Edit action must roll back the expiry if the configured POP
+// cannot buy another package term. Synthetic SQLite only, no network commands.
+{
+ const state=fixture(),{sqlite}=state;
+ try{
+  principal=actor();
+  sqlite.exec(`
+    DROP TABLE reseller_wallet_entries;
+    CREATE TABLE expired_portal_reseller_customers(tenant_id,customer_id,reseller_id);
+    CREATE TABLE bw_resellers(id INTEGER PRIMARY KEY,status TEXT);
+    CREATE TABLE mikrotik_managed_routers(router_id,tenant_id);
+    CREATE TABLE wallet_service_permissions(tenant_id,scope,minus_create,minus_renew);
+    CREATE TABLE IF NOT EXISTS staff_direct_pop_scopes(staff_id INTEGER,pop_id INTEGER);
+    CREATE TABLE finance_accounts(id INTEGER PRIMARY KEY,account_name TEXT,branch_id,pop_id,status);
+    CREATE TABLE finance_ledger_entries(id INTEGER PRIMARY KEY,account_id,direction,amount,currency,entry_type,reference_type,reference_id,description,created_by,created_at,branch_id,pop_id);
+    ALTER TABLE packages ADD COLUMN duration_days INTEGER DEFAULT 30;
+    ALTER TABLE pops ADD COLUMN status TEXT DEFAULT 'active';
+    ALTER TABLE pops ADD COLUMN archived_at TEXT;
+    INSERT INTO pops(id,branch_id,pop_mode) VALUES(100,1,'sub_isp'),(200,2,'sub_isp');
+    UPDATE customers SET expire_date=date('now','+6 hours','+5 days') WHERE id=1;
+    INSERT INTO package_tariff_rates VALUES(1,'pop:100',30000,100000,100000,0);
+  `);
+  for(const m of ['2026-11-30-reseller-wallets.sql','2026-12-01-wallet-credit-returns.sql','2026-12-03-clawback-reversals.sql','2026-12-29-wallet-service-debits-review.sql'])
+    sqlite.exec(fs.readFileSync('migrations/'+m,'utf8'));
+  sqlite.exec(`
+   INSERT INTO reseller_wallet_installation VALUES(1,'fixture');
+   INSERT INTO reseller_wallets(id,tenant_id,scope,mode,rate_bps,credit_limit_minor,enabled) VALUES(1,'fixture','pop:100','prepaid',0,0,1);
+   INSERT INTO staff(id,name,role,is_active) VALUES(300,'Wallet administrator','admin',1);
+   INSERT INTO wallet_service_debit_policy(wallet_id,tenant_id,enabled,revision,updated_by) VALUES(1,'fixture',1,1,300);
+  `);
+  const original=row(state).expire_date;
+  const next=sqlite.prepare("SELECT date(?,'+30 days') AS expire").get(original).expire;
+  const submit=()=>call(edit.action,args(state,form({expire_date:next})));
+  const denied=await submit();assertFailure(denied,'Insufficient POP wallet credit must reject a staff renewal');
+  assert.equal(row(state).expire_date,original,'Denied staff renewal must retain original expiry');
+  sqlite.exec("INSERT INTO reseller_wallet_entries(wallet_id,ref,kind,delta_minor,actor_id) VALUES(1,'operator:recharge','funding',30000,100)");
+  const saved=await submit();assertSaved(saved,'Funded staff renewal: '+(state.batchError??''));
+  assert.equal(row(state).expire_date,next);
+  assert.deepEqual({...sqlite.prepare("SELECT delta_minor,actor_id FROM reseller_wallet_entries WHERE ref LIKE 'service-cycle:%'").get()},{delta_minor:-30000,actor_id:100});
+  assertSaved(await submit(),'Retry same staff extension');
+  assert.equal(sqlite.prepare("SELECT count(*) AS n FROM reseller_wallet_entries WHERE ref LIKE 'service-cycle:%'").get().n,1);
+  principal=actor(200);
+  assertFailure(await submit(),'Other POP may not renew this customer');
+  const core=await load('app/lib/db.ts',{real:true});if(core.status!=='evaluated')await core.evaluate();
+  const signup={...profile,client_code:'WALLET-ACTIVE',username:'wallet-active',protocol_type:'ipoe',expire_date:sqlite.prepare("SELECT date('now','+6 hours','+30 days') expire").get().expire};
+  let refused=false;try{await core.namespace.createCustomer(state.env.DB,signup);}catch(error){refused=String(error.message).includes('Wallet balance');}
+  assert.ok(refused,'Actual create helper must return a safe insufficient-wallet error');
+  assert.equal(sqlite.prepare("SELECT count(*) n FROM customers WHERE client_code='WALLET-ACTIVE'").get().n,0);
+  sqlite.exec("INSERT INTO reseller_wallet_entries(wallet_id,ref,kind,delta_minor,actor_id) VALUES(1,'operator:second-recharge','funding',30000,100)");
+  const created=await core.namespace.createCustomer(state.env.DB,signup);
+  assert.ok(created.success);
+  assert.equal(sqlite.prepare("SELECT count(*) n FROM reseller_wallet_entries WHERE ref LIKE 'service-cycle:%'").get().n,2);
+  const walletRoute=await route('reseller-wallets.tsx');
+  principal=actor(100,['payments.branch_ledger.view']);
+  const staffView=await walletRoute.loader(args(state,undefined,1,'GET'));
+  assert.equal(staffView.wallets.length,1);
+  assert.equal(staffView.autoDebitPolicies[0].enabled,1);
+  const toggle=()=>{const f=new FormData();for(const [k,v] of Object.entries({intent:'service-auto-debit',scope:'pop:100',enabled:'0',revision:'1'}))f.set(k,v);return f;};
+  assertFailure(await call(walletRoute.action,args(state,toggle())),'Scoped staff cannot write the wallet policy');
+  principal=actor(200,['payments.branch_ledger.view']);
+  const foreign=await walletRoute.loader(args(state,undefined,1,'GET'));
+  assert.equal(foreign.wallets.length,0);assert.equal(foreign.autoDebitPolicies.length,0);assert.equal(foreign.entries.length,0);
+  principal=actor(300,['payments.settlement.settings'],'admin');
+  assert.equal((await walletRoute.action(args(state,toggle()))).message,'Service debit setting saved');
+  principal=actor(100,['payments.branch_ledger.view']);
+  const off=await walletRoute.loader(args(state,undefined,1,'GET'));
+  assert.equal(off.autoDebitPolicies.length,0,'OFF policy is not projected to reseller staff');
+  assert.equal(off.wallets.length,1,'Original wallet remains available');
+  principal=actor(300,['payments.settlement.settings'],'admin');
+  const price=(value)=>{const f=new FormData();for(const [k,v] of Object.entries({intent:'service-auto-debit',scope:'pop:100',enabled:'1',revision:'2',buy_mode:'percent',buy_value:value}))f.set(k,v);return f;};
+  assertFailure(await call(walletRoute.action,args(state,price('100.01'))),'Invalid percent is rejected');
+  assert.equal((await walletRoute.action(args(state,price('50')))).message,'Service debit setting saved');
+  principal=actor(100,['payments.branch_ledger.view']);
+  const priceView=await walletRoute.loader(args(state,undefined,1,'GET'));
+  assert.deepEqual({...priceView.autoDebitPolicies[0]},{wallet_id:1,enabled:1,revision:3,buy_mode:'percent',buy_value:5000});
+  assert.equal(priceView.entries.find(e=>e.ref.startsWith('service-cycle:')).price_charged,30000,'Historical debit remains immutable despite changed rate');
+  principal=actor(300,['payments.settlement.settings'],'admin');
+  state.env.PAYMENT_POLICY_MODE='central_managed';
+  const held=price('75');held.set('revision','3');
+  const deniedManaged=await walletRoute.action(args(state,held));
+  assert.match(deniedManaged.message,/central module grant synchronization/);
+  assert.equal(sqlite.prepare("SELECT buy_value FROM wallet_service_debit_policy WHERE wallet_id=1").get().buy_value,5000);
+
+
+
+ }finally{sqlite.close();}
+}
+console.log('PASS actual staff Edit renewal, insufficient credit rollback, scoped debit and retry');

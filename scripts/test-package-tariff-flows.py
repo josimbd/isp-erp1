@@ -88,3 +88,27 @@ INSERT INTO reseller_wallets(id,tenant_id,scope,mode,rate_bps,credit_limit_minor
 post(7,4,1,10000,7,None)
 assert db.execute("SELECT wallet_id,wholesale_minor FROM invoice_tariff_settlements WHERE payment_id=7").fetchone()==(2,8000)
 print("PASS main merchant commission, local merchant debit, override precedence, split rounding, frozen invoice rate, duplicate suppression, scope and atomic credit-floor rejection")
+
+# Exercise the exact native wallet query's read-only reconciliation expression
+# against real legacy and tariff settlement triggers, never another posting lane.
+wallet_source=Path("app/routes/reseller-wallets.tsx").read_text(encoding="utf8")
+review_sql=wallet_source.split("const reviewState=sourcesReady?`",1)[1].split("`:",1)[0]
+def wallet_review(ref):
+    return db.execute("SELECT "+review_sql+" FROM reseller_wallet_entries e JOIN reseller_wallets w ON w.id=e.wallet_id WHERE e.ref=? AND w.id=1",(ref,)).fetchone()[0]
+assert wallet_review("tariff-payment:1")=="RECORDED"
+assert wallet_review("tariff-payment:3")=="RECORDED"
+snapshot=db.execute("SELECT id,ref,delta_minor,gross_minor,tenant_minor FROM reseller_wallet_entries ORDER BY id").fetchall()
+db.execute("UPDATE payments SET payment_status='reversed' WHERE id=1")
+assert wallet_review("tariff-payment:1")=="REVIEW_SOURCE_OR_REVERSAL"
+assert db.execute("SELECT id,ref,delta_minor,gross_minor,tenant_minor FROM reseller_wallet_entries ORDER BY id").fetchall()==snapshot
+db.executescript("""
+INSERT INTO invoices VALUES(5,1,1,10.01);
+INSERT INTO payments VALUES(80,5,1,'completed');
+INSERT INTO payment_settlements VALUES(80,80,5,1,1,2,'auto_settled','auto','BDT','cash','utc','provider-server-verify:fixture','fixture-legacy',10.01);
+""")
+assert wallet_review("settlement:80")=="RECORDED"
+db.execute("UPDATE payments SET payment_status='reversed' WHERE id=80")
+assert wallet_review("settlement:80")=="REVIEW_SOURCE_OR_REVERSAL"
+db.execute("INSERT INTO reseller_wallet_entries(wallet_id,ref,kind,delta_minor) VALUES(2,'settlement:80','commission',100)")
+assert wallet_review("settlement:80")=="REVIEW_DUPLICATE"
+print("PASS native reconciliation flags reversed or duplicate legacy/tariff evidence without changing original ledger")
