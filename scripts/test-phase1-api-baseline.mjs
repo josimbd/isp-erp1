@@ -511,6 +511,13 @@ function verifyV2Approval(value){
 
 }
 
+// Owner approval for PR 103 is restricted to this UI revision. Keep the prior manifest intact.
+const gatewayListApproval = {
+  path: "app/routes/settings-payments.tsx",
+  sourceCommit: "3753e7b1454e815ca03055e1d26697ba883eb1e7",
+  previous: "df251c86610fca0bb8d9117694948f11325b02a6ac5a4f42aaa72d8664763170",
+  candidate: "694f789d35b2b59e6241f9345d1f5955d429eae5a13ba97506ac7bc185c202b6",
+};
 function verify(value,read){
   const accepted=value.owner_confirmed_baseline;
   assert.equal(accepted?.confirmed_live_commit,"2044cc42f499555cc7bee646e24a92b6d878ce38");
@@ -588,7 +595,11 @@ function verify(value,read){
     if(vault)assert.equal(entry.sha256,vault.baseline_sha256,"Historical merchant vault baseline changed");
     const paymentForm=paymentFormApproval.approved_changes.find(change=>change.path===entry.path);
     if(paymentForm)assert.equal(entry.sha256,paymentForm.baseline_sha256,"Historical Payments form baseline changed");
-    const expected=paymentForm?.candidate_sha256??vault?.candidate_sha256??uniform?.candidate_sha256??upay?.candidate_sha256??audit?.candidate_sha256??egress?.candidate_sha256??nagad?.candidate_sha256??paymentUi?.candidate_sha256??(publisher?currentPredecessorApproval.approved_changes[0].candidate_sha256:timer?.candidate_sha256??v2Runtime?.candidate_sha256??erpTest?.candidate_sha256??preview?.candidate_sha256??v2?.candidate_sha256??entry.sha256);
+    if(paymentForm){
+      assert.equal(entry.path,gatewayListApproval.path);
+      assert.equal(paymentForm.candidate_sha256,gatewayListApproval.previous);
+    }
+    const expected=paymentForm ? gatewayListApproval.candidate : vault?.candidate_sha256??uniform?.candidate_sha256??upay?.candidate_sha256??audit?.candidate_sha256??egress?.candidate_sha256??nagad?.candidate_sha256??paymentUi?.candidate_sha256??(publisher?currentPredecessorApproval.approved_changes[0].candidate_sha256:timer?.candidate_sha256??v2Runtime?.candidate_sha256??erpTest?.candidate_sha256??preview?.candidate_sha256??v2?.candidate_sha256??entry.sha256);
     assert.equal(hash(read(entry.path).replace(/\r\n/g,"\n")),expected,`Owner-locked Phase 1 baseline changed: ${entry.path}`);
   }
 }
