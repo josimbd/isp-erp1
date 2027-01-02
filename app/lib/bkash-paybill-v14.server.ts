@@ -89,6 +89,20 @@ function merchantId(env:V14Env){
  return /^\d{1,12}$/.test(id)&&Number(id)>0?Number(id):null;
 }
 export const paybillSwitchKey=(tenant:string)=>"payments:paybill-v14:accept:"+tenant;
+// Reply fields each operation returns on success (see success() calls below),
+// published so the owner can share the exact contract with the gateway.
+const replyFields:Record<Op,readonly string[]>={
+ queryBill:["ErrorCode","ErrorMsg","ConsumerName","BillAmount","BillMonth","QueryTime","BillDueDate"],
+ payBill:["ErrorCode","ErrorMsg","TrxId","TotalAmount","MiddlewarePayTime","RefNumber","ConsumerName"],
+ searchTransaction:["ErrorCode","ErrorMsg","TrxId","TotalAmount","MiddlewarePayTime","RefNumber"],
+};
+/** Public receiver contract of this installation: addresses, formats and
+ * field names only. Never includes the saved UserName, Password or keyValue. */
+export function bkashV14Contract(env:V14Env){
+ return {environment:env.BKASH_V14_ENVIRONMENT==="live"?"live":env.BKASH_V14_ENVIRONMENT==="sandbox"?"sandbox":null,intake:env.BKASH_V14_INGRESS==="explicit-v1",
+  origins:configuredOrigins(env),formats:["application/json","multipart/form-data"],referenceFields,
+  operations:[...routes].map(([path,op])=>({op,path,requestFields:[...fields[op]],replyFields:[...replyFields[op]]}))};
+}
 /** Per-tenant list of bKash PayBill source addresses (IPv4, IPv4/CIDR or
  * exact IPv6). Guide v1.4 has no biller-side inquiry API, so when no separate
  * verifier is bound, a payBill is accepted as proof only if its credentials
