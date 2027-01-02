@@ -5,7 +5,7 @@ import {decryptMerchant, encryptMerchant} from "./payment-merchant-vault.server"
 import {installationTenant} from "./installation-identity.server";
 import {merchantWithinValidity, permitsFeature, permitsGateway, permitsMerchantPortal, readPaymentPolicy, type PaymentPolicyEnv} from "./payment-tenant-policy.server";
 import {getPaymentSettlementScope, resolvePaybillCustomerCode, resolvePaybillOutstandingInvoices} from "./payment-settlement.server";
-import {settleMatchedProviderPayment} from "./payment-unmatched-provider.server";
+import {settleMatchedProviderPayment,settleMatchedProviderPaymentParts} from "./payment-unmatched-provider.server";
 import {verifyProviderPayment,type InquiryResult} from "./payment-provider-verification.server";
 
 export type V14Env = PaymentPolicyEnv & {
@@ -71,6 +71,19 @@ function configuredOrigins(env:V14Env){
   return a.every(s=>{if(typeof s!=="string")return false;const u=new URL(s);return u.protocol==="https:"&&u.origin===s&&!u.username&&!u.password;})?a as string[]:[];
  }catch{return [];}
 }
+/** Guide v1.4: UserName/Password(/keyValue) are OUR login that we hand to
+ * bKash, so bKash can call this ERP. The ERP makes them; nothing comes from bKash. */
+export function generatePaybillCredential():Credential{
+ // Rejection sampling keeps every character equally likely.
+ const pick=(n:number,alphabet:string)=>{let out="";while(out.length<n){for(const x of crypto.getRandomValues(new Uint8Array(n*2))){if(x<256-256%alphabet.length&&out.length<n)out+=alphabet[x%alphabet.length];}}return out;};
+ const safe="ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
+ return {username:"bkpb"+pick(8,"abcdefghijkmnopqrstuvwxyz23456789"),password:pick(24,safe),keyValue:pick(32,safe)};
+}
+/** The three addresses to register with bKash for this installation. */
+export function paybillEndpoints(env:V14Env,requestOrigin:string){
+ const origins=configuredOrigins(env),base=origins[0]??requestOrigin;
+ return {origin:base,configured:origins.length>0,queryBill:base+"/api/queryBill",payBill:base+"/api/payBill",searchTransaction:base+"/api/searchTransaction"};
+}
 function merchantId(env:V14Env){
  const id=env.BKASH_V14_MERCHANT_ACCOUNT_ID||"";
  return /^\d{1,12}$/.test(id)&&Number(id)>0?Number(id):null;
@@ -89,6 +102,31 @@ export function bkashV14Contract(env:V14Env){
  return {environment:env.BKASH_V14_ENVIRONMENT==="live"?"live":env.BKASH_V14_ENVIRONMENT==="sandbox"?"sandbox":null,intake:env.BKASH_V14_INGRESS==="explicit-v1",
   origins:configuredOrigins(env),formats:["application/json","multipart/form-data"],referenceFields,
   operations:[...routes].map(([path,op])=>({op,path,requestFields:[...fields[op]],replyFields:[...replyFields[op]]}))};
+}
+/** Per-tenant list of bKash PayBill source addresses (IPv4, IPv4/CIDR or
+ * exact IPv6). Guide v1.4 has no biller-side inquiry API, so when no separate
+ * verifier is bound, a payBill is accepted as proof only if its credentials
+ * match AND it comes from one of these addresses. Empty list: no such trust. */
+export const paybillSourceKey=(tenant:string)=>"payments:paybill-v14:source-ips:"+tenant;
+const v4=(ip:string)=>{const p=ip.split(".");if(p.length!==4||p.some(x=>!/^\d{1,3}$/.test(x)||Number(x)>255))return null;return p.reduce((n,x)=>n*256+Number(x),0);};
+const v6=(ip:string)=>/^[0-9a-f:]{2,39}$/i.test(ip)&&ip.includes(":")?ip.toLowerCase():null;
+export function paybillSourceEntry(raw:unknown):string|null{
+ if(typeof raw!=="string")return null;const x=raw.trim();
+ const [ip,bits]=x.split("/");
+ if(bits!==undefined){const b=Number(bits);if(!/^\d{1,2}$/.test(bits)||b<8||b>32||v4(ip)===null)return null;return ip+"/"+b;}
+ return v4(x)!==null?x:v6(x);
+}
+export function paybillSourceAllowed(list:readonly string[],ip:string|null){
+ if(!ip)return false;const a=v4(ip.trim()),six=v6(ip.trim());
+ return list.some(entry=>{
+  const [base,bits]=entry.split("/");
+  if(bits!==undefined){if(a===null)return false;const size=Math.pow(2,32-Number(bits));return Math.floor(a/size)===Math.floor(v4(base)!/size);}
+  return a!==null?v4(entry)===a:six!==null&&entry===six;
+ });
+}
+export async function paybillSources(env:V14Env,tenant:string):Promise<string[]>{
+ const row=await env.DB.prepare("SELECT value FROM settings WHERE key=?").bind(paybillSourceKey(tenant)).first<{value:string}>();
+ try{const a:unknown=JSON.parse(row?.value||"[]");return Array.isArray(a)?a.map(paybillSourceEntry).filter((x):x is string=>!!x).slice(0,32):[];}catch{return [];}
 }
 export async function acceptingPaybill(env:V14Env,tenant:string){
  const row=await env.DB.prepare("SELECT value FROM settings WHERE key=?").bind(paybillSwitchKey(tenant)).first<{value:string}>();
@@ -170,11 +208,20 @@ async function scopedCustomer(env:V14Env,merchant:Merchant,code:string):Promise<
 async function invoiceQuote(env:V14Env,c:ScopedCustomer,month:string){
  const result=await resolvePaybillOutstandingInvoices(env.DB,c.code);
  if(!result.matched||result.customerId!==c.id)return null;
- const candidates=(await env.DB.prepare("SELECT id,billing_period,due_date FROM invoices WHERE customer_id=? AND archived_at IS NULL AND status IN ('unpaid','overdue','partial') AND billing_period IS NOT NULL AND (?='' OR billing_period=?) ORDER BY billing_period,id LIMIT 2").bind(c.id,month,month).all<Invoice>()).results;
- // Do not guess which invoice a payment applies to or combine independently billed months.
- if(candidates.length!==1)return null;
- const invoice=candidates[0],due=result.invoices.find(x=>x.invoiceId===invoice.id),minor=Math.round((due?.outstandingAmount??0)*100);
- return minor>0&&toProviderMonth(invoice.billing_period)?{invoice,minor}:null;
+ // Owner choice 2027-01-02: the customer pays the total due, and one payment
+ // settles every open bill, oldest first. Never guess: every open bill needs a
+ // billing month and a positive balance, and at most 12 bills are combined.
+ const rows=(await env.DB.prepare("SELECT id,billing_period,due_date FROM invoices WHERE customer_id=? AND archived_at IS NULL AND status IN ('unpaid','overdue','partial') ORDER BY billing_period,id LIMIT 13").bind(c.id).all<Invoice>()).results||[];
+ if(!rows.length||rows.length>12||new Set(rows.map(x=>x.id)).size!==rows.length)return null;
+ const parts:{invoice:Invoice;minor:number}[]=[];
+ for(const invoice of rows){
+  const due=result.invoices.find(x=>x.invoiceId===invoice.id),minor=Math.round((due?.outstandingAmount??0)*100);
+  if(minor<=0||!invoice.billing_period||!toProviderMonth(invoice.billing_period))return null;
+  parts.push({invoice,minor});
+ }
+ // A BillMonth, when sent, must be the oldest open month that queryBill shows.
+ if(month&&parts[0].invoice.billing_period!==month)return null;
+ return {invoice:parts[0].invoice,minor:parts.reduce((t,x)=>t+x.minor,0),parts};
 }
 async function billAlreadyPaid(env:V14Env,customerId:number,month:string){
  const open=await env.DB.prepare("SELECT 1 FROM invoices WHERE customer_id=? AND archived_at IS NULL AND status IN ('unpaid','overdue','partial') AND (?='' OR billing_period=?) LIMIT 1").bind(customerId,month,month).first();
@@ -188,7 +235,22 @@ async function inboundOrderKey(tenant:string,merchantId:number,trx:string){
  const bytes=new Uint8Array(await crypto.subtle.digest("SHA-256",encoder.encode(JSON.stringify([tenant,merchantId,trx.toLowerCase()]))));
  return "PAYBILL-V14-"+Array.from(bytes,x=>x.toString(16).padStart(2,"0")).join("");
 }
+/** Part n (n>=2) of a multi-bill payment; part 1 keeps the provider TrxId. */
+const partId=(base:string,n:number)=>n<2?base:base+"-P"+n;
+/** Receipt for the whole provider payment: every part of one TrxId summed. */
 async function verifiedReceipt(env:V14Env,m:Merchant,trx:string,key:string){
+ const first=await verifiedPartReceipt(env,m,trx,key);
+ if(!first)return null;
+ let total=first.receipt.amount_minor;
+ for(let n=2;n<=12;n++){
+  const next=await verifiedPartReceipt(env,m,partId(trx,n),partId(key,n));
+  if(!next)break;
+  if(next.c.id!==first.c.id)return null;
+  total+=next.receipt.amount_minor;
+ }
+ return {...first,receipt:{...first.receipt,amount_minor:total}};
+}
+async function verifiedPartReceipt(env:V14Env,m:Merchant,trx:string,key:string){
  const rs=await env.DB.prepare(`SELECT a.customer_id,c.client_code,s.transaction_id AS trx,a.amount_minor,
    i.billing_period, s.approved_at,s.id AS reference_number
    FROM payment_checkout_attempts a JOIN payment_settlements s ON s.invoice_id=a.invoice_id AND s.customer_id=a.customer_id AND s.transaction_id=a.provider_transaction_id
@@ -239,6 +301,9 @@ export async function handleBkashPaybillV14(env:V14Env,request:Request){
  try{
   const tenant=await installationTenant(env),policy=await readPaymentPolicy(env);
   if(!permitsGateway(policy,provider)||(live&&!permitsFeature(policy,"live_mode")))return error("403","Authentication failed",403);
+  // When the owner has listed bKash's source addresses, nothing else may call.
+  const sources=await paybillSources(env,tenant),fromBkash=sources.length>0&&paybillSourceAllowed(sources,request.headers.get("CF-Connecting-IP"));
+  if(sources.length&&!fromBkash)return error("403","Authentication failed",403);
   // Fixed per-installation cap; unlike a caller-controlled key it cannot grow
   // without bound. Deploy ingress IP/WAF controls before exposing this route.
   const bucket=Math.floor(Date.now()/60000);
@@ -314,17 +379,22 @@ export async function handleBkashPaybillV14(env:V14Env,request:Request){
    // open for that month (or at all) and the month's bill, or the latest bill,
    // is paid; otherwise the lookup stays 404.
    if(await billAlreadyPaid(env,c.id,month))return error("436","Already paid");
-   return error("404","No single outstanding bill matches");
+   return error("404","No outstanding bill matches");
   }
   if(minor!==null&&minor!==quote.minor)return error("439","Amount does not match bill");
   if(op==="queryBill")return success({ConsumerName:c.name,BillAmount:textMoney(quote.minor),BillMonth:toProviderMonth(quote.invoice.billing_period),QueryTime:stamp(),...(quote.invoice.due_date&&/^\d{4}-\d{2}-\d{2}$/.test(quote.invoice.due_date)?{BillDueDate:quote.invoice.due_date.replaceAll("-","")}:{})});
   const review={key,tenant,merchantId:m.id,trx:b.TrxId,customerId:c.id,invoiceId:quote.invoice.id,minor:quote.minor,month:quote.invoice.billing_period!};
-  if(!env.BKASH_V14_VERIFIER)return await queueReview(env,review,"verification_unavailable");
-  // The binding must independently verify a completed bKash PayBill payment,
-  // not merely echo the callback or supply a checkout order.
   const proofRequest={tenantId:tenant,merchantId:m.id,transactionId:b.TrxId,customerId:c.id,customerCode:c.code,invoiceId:quote.invoice.id,amountMinor:quote.minor,currency:"BDT",billingPeriod:quote.invoice.billing_period};
   let proof:typeof proofRequest & {verified?:boolean;creditShortCode?:string;transactionStatus?:string};
-  try{
+  if(!env.BKASH_V14_VERIFIER){
+   // Guide v1.4 model (owner's choice): bKash's authenticated payBill from a
+   // listed bKash address is the proof. Credentials were already checked above.
+   if(!fromBkash)return await queueReview(env,review,"verification_unavailable");
+   proof={...proofRequest,verified:true,transactionStatus:"Completed",creditShortCode:"PAYBILL-V14-GUIDE:"+m.id};
+   await env.DB.prepare("INSERT INTO erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,after_json) VALUES(NULL,'payments.paybill_v14.guide_proof','payments','merchant_account',?,?)").bind(String(m.id),JSON.stringify({trx:b.TrxId,invoiceId:quote.invoice.id,amountMinor:quote.minor})).run().catch(()=>{});
+  }else try{
+   // The binding must independently verify a completed bKash PayBill payment,
+   // not merely echo the callback or supply a checkout order.
    const verification=await env.BKASH_V14_VERIFIER.fetch(new Request("https://bkash-paybill-verifier.invalid/verify",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(proofRequest),redirect:"error",signal:AbortSignal.timeout(5000)}));
    if(!verification.ok)return await queueReview(env,review,"verification_unavailable");
    proof=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(await boundedPaybillBody(verification)));
@@ -338,13 +408,17 @@ export async function handleBkashPaybillV14(env:V14Env,request:Request){
   try{
    // The existing engine still checks the live order, merchant and scope.
    // No pre-created order or provider-supplied ERP order ID is accepted.
-   await env.DB.prepare(`INSERT INTO payment_checkout_attempts(internal_order_id,merchant_account_id,gateway,customer_id,invoice_id,amount_minor,currency,environment,status,provider_transaction_id,verified_at)
-    VALUES (?,?,'bkash',?,?,?,'BDT','live','verified',?,datetime('now')) ON CONFLICT DO NOTHING`).bind(key,m.id,c.id,quote.invoice.id,quote.minor,b.TrxId).run();
-   const exact=await env.DB.prepare(`SELECT id FROM payment_checkout_attempts
-    WHERE internal_order_id=? AND merchant_account_id=? AND customer_id=? AND invoice_id=? AND amount_minor=?
-    AND gateway='bkash' AND environment='live' AND currency='BDT' AND status='verified' AND provider_transaction_id=?`)
-    .bind(key,m.id,c.id,quote.invoice.id,quote.minor,b.TrxId).first<{id:number}>();
-   if(exact)await settleMatchedProviderPayment(env,input);
+   const parts=quote.parts.map((x,i)=>({internalOrderId:partId(key,i+1),transactionId:partId(b.TrxId,i+1),invoiceId:x.invoice.id,amountMinor:x.minor}));
+   let exact=true;
+   for(const part of parts){
+    await env.DB.prepare(`INSERT INTO payment_checkout_attempts(internal_order_id,merchant_account_id,gateway,customer_id,invoice_id,amount_minor,currency,environment,status,provider_transaction_id,verified_at)
+     VALUES (?,?,'bkash',?,?,?,'BDT','live','verified',?,datetime('now')) ON CONFLICT DO NOTHING`).bind(part.internalOrderId,m.id,c.id,part.invoiceId,part.amountMinor,part.transactionId).run();
+    exact=exact&&!!await env.DB.prepare(`SELECT id FROM payment_checkout_attempts
+     WHERE internal_order_id=? AND merchant_account_id=? AND customer_id=? AND invoice_id=? AND amount_minor=?
+     AND gateway='bkash' AND environment='live' AND currency='BDT' AND status='verified' AND provider_transaction_id=?`)
+     .bind(part.internalOrderId,m.id,c.id,part.invoiceId,part.amountMinor,part.transactionId).first<{id:number}>();
+   }
+   if(exact)await(parts.length===1?settleMatchedProviderPayment(env,input):settleMatchedProviderPaymentParts(env,input,parts));
   }catch{/* Race, manual-mode gate or existing payment: confirm durable readback. */}
   const posted=await verifiedReceipt(env,m,b.TrxId,key);
   if(copy&&posted)await env.DB.prepare("UPDATE paybill_routing_log SET state=\'completed\',updated_ms=? WHERE tenant_id=? AND trx_ref=? AND destination=\'local\'").bind(Date.now(),tenant,b.TrxId.toLowerCase()).run();
