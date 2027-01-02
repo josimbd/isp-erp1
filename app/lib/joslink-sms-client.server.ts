@@ -38,3 +38,26 @@ export async function clientChange(e:ClientEnv,input:Record<string,unknown>,fetc
  if(op==="child-credit")return call(e,"POST","child-credit",{account_id:input.account_id,amount_paisa:input.amount_paisa,reference:input.reference},undefined,fetcher);
  return {ok:false,error:"UNKNOWN_OPERATION"};
 }
+
+export type RelayMail={to:string;subject:string;text:string;requestId:string};
+type SendReply={ok:boolean;error?:string;status?:string};
+/** An ISP on the owner's Email setup sends through the JOSLink relay. null
+ * means it is not (no JOSLink link, or Email is on its own setup): send as
+ * usual. An unreachable host is a failure, not a fallback, because the relay
+ * may already have sent; a retry with the same request ID sends only once. */
+export async function relayEmail(e:ClientEnv,mail:RelayMail,fetcher:typeof fetch=fetch):Promise<{success:boolean;error?:string}|null>{
+ const link=await clientLink(e);if(!link)return null;
+ let v:SendReply;
+ try{
+  const r=await fetcher(new URL("/api/joslink-shared/send",link.origin),{method:"POST",redirect:"error",signal:AbortSignal.timeout(TIMEOUT_MS),
+   headers:{"Accept":"application/json","Content-Type":"application/json","X-JOSLink-Account":link.account,"Authorization":"Bearer "+link.token},
+   body:JSON.stringify({channel:"email",request_id:mail.requestId,to:mail.to,subject:mail.subject,message:mail.text})});
+  // No relay on this host (or shared channels off there): nothing was sent.
+  if(r.status===404){await r.body?.cancel();return null;}
+  v=await r.json() as SendReply;
+ }catch{return {success:false,error:"JOSLink email relay unreachable"};}
+ if(!v||typeof v!=="object")return {success:false,error:"JOSLink email relay gave no answer"};
+ if(!v.ok&&v.error==="CHANNEL_NOT_SHARED")return null;
+ if(!v.ok)return {success:false,error:"JOSLink email relay: "+String(v.error??"ERROR")};
+ return v.status==="accepted"?{success:true}:{success:false,error:v.status==="rejected"?"JOSLink email relay: rejected":"JOSLink email relay: not confirmed"};
+}
