@@ -29,10 +29,10 @@ export function OtpChannels({bn}:{bn:boolean}){
   {!state.ready&&<p role="alert">{t("Secure storage is not set up on this installation yet.","এই ইনস্টলেশনে নিরাপদ স্টোরেজ এখনো সেট করা হয়নি।")}</p>}
   {kinds.map(item=><details key={item.kind} id={item.kind==="email"?"resend":undefined} open={item.kind==="email"&&window.location.hash==="#resend"?true:undefined}><summary>{t(item.title[0],item.title[1])} — {state.saved[item.kind]?t("Added","যোগ করা আছে"):t("Default","ডিফল্ট")}</summary>
    <form onSubmit={event=>{event.preventDefault();const form=event.currentTarget;void send(item.kind,Object.fromEntries(new FormData(form)) as Record<string,string>,form);}}>
-    {item.kind==="email"&&state.saved.email&&<p>{t("Enter a new key. Leave the sender blank to keep the saved address.","নতুন কী দিন। আগের প্রেরকের ঠিকানা রাখতে Sender address খালি রাখুন।")}</p>}
-    {item.fields.map(([name,label,type])=><label key={name}>{label}<input name={name} type={type} required={!(item.kind==="email"&&name==="from"&&state.saved.email)} autoComplete="off" disabled={!state.ready}/></label>)}
-    <button type="submit" disabled={busy||!state.ready}>{item.kind==="email"&&state.saved.email?t("Replace API key","API কী বদলান"):t("Save","সংরক্ষণ")}</button>
-    {state.saved[item.kind]&&<button type="button" disabled={busy} onClick={()=>void send(item.kind,null)}>{t("Remove","মুছুন")}</button>}
+    {state.saved[item.kind]&&<p>{t("Enter the new key or token. Blank non-secret fields retain their saved values.","নতুন কী বা টোকেন দিন। অন্য ঘর খালি রাখলে আগের মান থাকবে।")}</p>}
+    {item.fields.map(([name,label,type])=><label key={name}>{label}<input name={name} type={type} required={type==="password"||!state.saved[item.kind]} autoComplete="off" disabled={!state.ready}/></label>)}
+    <button type="submit" disabled={busy||!state.ready}>{state.saved[item.kind]?t("Update credentials","কী বা টোকেন বদলান"):t("Save","সংরক্ষণ")}</button>
+    {state.saved[item.kind]&&<button type="button" disabled={busy} onClick={()=>{if(window.confirm(t("Remove saved settings for ","সেভ করা সেটিংস মুছবেন? ")+item.title[bn?1:0]))void send(item.kind,null);}}>{t("Remove","মুছুন")}</button>}
    </form>
   </details>)}
   {note&&<p role="status">{note}</p>}
