@@ -86,11 +86,21 @@ export async function saveLiveEndpoint(e:VaultEnv,t:string,value:unknown,staffId
  const oldSetting=await one<{enabled:number}>(e,"SELECT enabled FROM bkash_v2_settings WHERE tenant_id=? AND environment='live'",t);
  if(await pendingOrders(e,t,"live")||!formPause&&(control?.enabled??oldSetting?.enabled??0)===1)throw new V2Error("TURN_MASTER_OFF_AND_RESOLVE_PENDING_PAYMENTS",409);
  const previous=await readCredentials(e,t,"live")??(e.BKASH_V2_ENVIRONMENT==="live"&&e.BKASH_V2_USERNAME&&e.BKASH_V2_APP_KEY?{username:e.BKASH_V2_USERNAME,appKey:e.BKASH_V2_APP_KEY}:null);
- if(previous){const scope=await digest(JSON.stringify(["live",new URL(old.baseUrl).href.replace(/\/$/,"").replace(/\/v2$/,"/v2/tokenized-checkout"),previous.username,previous.appKey]));const recent=await one(e,"SELECT 1 FROM bkash_v2_token WHERE scope=? AND (lease_until_ms>? OR call_newer_ms>?)",scope,clock(),clock()-3600000);if(recent)throw new V2Error("PROVIDER_TOKEN_RATE_WINDOW_ACTIVE",409);}
+ // The token budget (two requests per rolling hour) is kept per scope, and the
+ // scope includes the endpoint. So a new endpoint inherits the old scope's
+ // recent request times instead of blocking the save for an hour; only a token
+ // request that is running right now makes the owner wait a minute.
+ let carry:{older:number;newer:number;scope:string}|null=null;
+ if(previous){
+  const scopeOf=(url:string)=>digest(JSON.stringify(["live",new URL(url).href.replace(/\/$/,"").replace(/\/v2$/,"/v2/tokenized-checkout"),previous.username,previous.appKey]));
+  const row=await one<{lease_until_ms:number;call_newer_ms:number;call_older_ms:number}>(e,"SELECT lease_until_ms,call_newer_ms,call_older_ms FROM bkash_v2_token WHERE scope=?",await scopeOf(old.baseUrl));
+  if(row&&row.lease_until_ms>clock())throw new V2Error("TOKEN_BUSY_OR_RATE_LIMIT",409,{externalCode:"TOKEN_REQUEST_RUNNING",errorMessageEn:"A bKash token request is running now. Try saving again in about a minute."});
+  if(row&&row.call_newer_ms>clock()-3600000)carry={older:row.call_older_ms,newer:row.call_newer_ms,scope:await scopeOf(baseUrl)};
+ }
  const paused=formPause?await pauseForConfigForm(e,t,"live"):false;
  const again=await one<{enabled:number}>(e,"SELECT enabled FROM bkash_v2_mode_control WHERE tenant_id=?",t);
  if(again?.enabled===1&&await activeMode(e,t)==="live"||await pendingOrders(e,t,"live"))throw new V2Error("TURN_MASTER_OFF_AND_RESOLVE_PENDING_PAYMENTS",409);
- await e.DB.batch([e.DB.prepare("INSERT INTO settings(key,value,updated_at) VALUES(?,?,datetime('now')) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at").bind(liveEndpointKey(t),baseUrl),e.DB.prepare("INSERT INTO erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,after_json) VALUES(?,'payments.bkash_v2.endpoint_saved','payments','bkash_v2_profile',?,?)").bind(staffId,t+":live",JSON.stringify({baseUrl}))]);
+ await e.DB.batch([...(carry?[e.DB.prepare("INSERT INTO bkash_v2_token(scope,call_older_ms,call_newer_ms) VALUES(?,?,?) ON CONFLICT(scope) DO UPDATE SET call_older_ms=MAX(call_older_ms,excluded.call_older_ms),call_newer_ms=MAX(call_newer_ms,excluded.call_newer_ms)").bind(carry.scope,carry.older,carry.newer)]:[]),e.DB.prepare("INSERT INTO settings(key,value,updated_at) VALUES(?,?,datetime('now')) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at").bind(liveEndpointKey(t),baseUrl),e.DB.prepare("INSERT INTO erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,after_json) VALUES(?,'payments.bkash_v2.endpoint_saved','payments','bkash_v2_profile',?,?)").bind(staffId,t+":live",JSON.stringify({baseUrl}))]);
  if((await liveEndpoint(e,t)).baseUrl!==baseUrl)throw new V2Error("PRODUCTION_ENDPOINT_SAVE_UNCONFIRMED",503);
  return {baseUrl,unchanged:false,paused};
 }

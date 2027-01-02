@@ -90,8 +90,27 @@ assert.equal(db.prepare("SELECT enabled FROM bkash_v2_mode_control WHERE tenant_
 assert.equal((await api("production-endpoint",{baseUrl:"https://other.pay.bka.sh/v2/",formPause:true})).status,409);
 assert.equal(db.prepare("SELECT enabled FROM bkash_v2_mode_control WHERE tenant_id='fixture'").get().enabled,1);
 db.exec("DELETE FROM bkash_v2_transactions WHERE merchant_invoice_number='PENDING-FIXTURE'");
-assert.equal((await api("production-endpoint",{baseUrl:"https://other.pay.bka.sh/v2/",formPause:true})).data.error,"PROVIDER_TOKEN_RATE_WINDOW_ACTIVE");
+// A token request running right now: wait a minute, nothing changes.
+const tokenRows=()=>db.prepare("SELECT scope,call_newer_ms,call_older_ms,lease_until_ms FROM bkash_v2_token ORDER BY scope").all().map(r=>({...r}));
+const beforeRows=tokenRows();assert.ok(beforeRows.some(r=>r.call_newer_ms>Date.now()-3600000),"fixture made a recent token request");
+db.exec("UPDATE bkash_v2_token SET lease_until_ms="+(Date.now()+60000));
+assert.equal((await api("production-endpoint",{baseUrl:"https://other.pay.bka.sh/v2/",formPause:true})).data.error,"TOKEN_BUSY_OR_RATE_LIMIT");
 assert.equal(db.prepare("SELECT enabled FROM bkash_v2_mode_control WHERE tenant_id='fixture'").get().enabled,1);
+db.exec("UPDATE bkash_v2_token SET lease_until_ms=0");
+// Within the hour the save now works, and the new endpoint inherits the recent
+// request times, so bKash's two-per-hour limit still holds.
+const saved=await api("production-endpoint",{baseUrl:"https://other.pay.bka.sh/v2/",formPause:true});
+assert.equal(saved.status,200);assert.equal(saved.data.baseUrl,"https://other.pay.bka.sh/v2/tokenized-checkout");assert.equal(saved.data.unchanged,false);
+const afterRows=tokenRows();assert.equal(afterRows.length,beforeRows.length+1);
+const recent=beforeRows.filter(r=>r.call_newer_ms>Date.now()-3600000).sort((a,b)=>b.call_newer_ms-a.call_newer_ms)[0];
+const added=afterRows.find(r=>!beforeRows.some(b=>b.scope===r.scope));
+assert.deepEqual([added.call_newer_ms,added.call_older_ms],[recent.call_newer_ms,recent.call_older_ms]);
+// The short and the full form of the same address are the same endpoint.
+const same=await api("production-endpoint",{baseUrl:" https://other.pay.bka.sh/v2 ",formPause:true});assert.equal(same.data.unchanged,true);
+for(const [baseUrl,code] of [["https://sandbox.tokenized.pay.bka.sh/v2","UNAPPROVED_PRODUCTION_ENDPOINT"],["https://pay.example.com/v2","UNAPPROVED_PRODUCTION_ENDPOINT"],["http://tokenized.pay.bka.sh/v2","UNAPPROVED_PRODUCTION_ENDPOINT"],["https://tokenized.pay.bka.sh/v1","V2_API_PATH_REQUIRED"],["not a url","INVALID_PRODUCTION_ENDPOINT"]])
+ assert.equal((await api("production-endpoint",{baseUrl,formPause:true})).data.error,code);
+assert.equal((await api("production-endpoint",{baseUrl:"https://tokenized.pay.bka.sh/v2",formPause:true})).status,200);
+db.exec("UPDATE bkash_v2_mode_control SET enabled=1 WHERE tenant_id='fixture'");
 const dateBody={environment:"live",activationDate:"2024-01-01",expiryDate:"2099-01-01"};
 assert.equal((await api("profile-validity",dateBody)).status,200);
 assert.equal((await api("profile-validity",{...dateBody,expiryDate:"2023-01-01"})).status,400);
@@ -107,11 +126,15 @@ db.exec("DELETE FROM payment_gateway_extended_scopes; INSERT INTO payment_checko
 assert.equal((await api("merchant-validity",{merchantAccountId:2,...dateBody})).status,409);
 db.exec("DELETE FROM payment_checkout_attempts");
 assert.equal(calls,1);
-console.log("PASS form saves preserve active mode on unchanged/invalid/pending/rate-window requests, global and draft/verified branch validity editing, cross-tenant and pending merchant denial; no provider calls.");
+console.log("PASS form saves preserve active mode on unchanged/invalid/pending/running-token requests, endpoint saves inside the hour carry the token budget, global and draft/verified branch validity editing, cross-tenant and pending merchant denial; no provider calls.");
 
 assert.equal((await api("production-endpoint",{baseUrl:"https://other.pay.bka.sh/v2/"})).status,409);
 assert.equal((await api("settings",{enabled:false})).data.enabled,false);
-assert.equal((await api("production-endpoint",{baseUrl:"https://other.pay.bka.sh/v2/"})).status,409); // don't reset token-rate window
+assert.equal((await api("production-endpoint",{baseUrl:"https://other.pay.bka.sh/v2/"})).status,200); // saved, and the token-rate window moves with it
+assert.ok(db.prepare("SELECT count(*) n FROM bkash_v2_token WHERE call_newer_ms>?").get(Date.now()-3600000).n>=2,"both endpoints keep the recent request times");
+// Back to the official endpoint; drop only the fixture rows this check added.
+assert.equal((await api("production-endpoint",{baseUrl:"https://tokenized.pay.bka.sh/v2"})).status,200);
+db.prepare("DELETE FROM bkash_v2_token WHERE scope NOT IN ("+beforeRows.map(()=>"?").join(",")+")").run(...beforeRows.map(r=>r.scope));
 assert.equal((await api("mode",{environment:"sandbox"})).data.enabled,false);
 console.log("PASS owner-selected Live mode, matching encrypted merchant verification, actual mock token check, no implicit activation, safe endpoint change and token budget.");
 
@@ -134,3 +157,17 @@ db.exec("UPDATE bkash_v2_token SET call_newer_ms=0,lease_until_ms=0; UPDATE bkas
 const endpoint=await api("production-endpoint",{baseUrl:"https://other.pay.bka.sh/v2/",formPause:true});
 assert.equal(endpoint.status,200,JSON.stringify(endpoint.data));assert.equal(endpoint.data.paused,true);assert.equal(db.prepare("SELECT enabled FROM bkash_v2_mode_control WHERE tenant_id='fixture'").get().enabled,0);assert.equal(calls,1);
 console.log("PASS direct one-click credential and endpoint edits automatically pause only after safety checks; no manual toggle or automatic re-enable.");
+
+// A live rejection keeps bKash's own words (never credentials, tokens or phone
+// numbers) in the audit trail and on the page, so the reason is visible.
+db.exec("UPDATE bkash_v2_token SET ciphertext=NULL,iv=NULL,expires_at_ms=0,call_newer_ms=0,call_older_ms=0,lease_until_ms=0");
+globalThis.fetch=async()=>Response.json({statusCode:"9999",statusMessage:"Invalid credential for "+values.username+" token "+"a".repeat(40)+" call "+["017","12345678"].join("")});
+const rejected=await api("connection",{environment:"live"});assert.notEqual(rejected.status,200);
+const call=JSON.parse(db.prepare("SELECT after_json FROM erp_audit_logs WHERE action='payments.bkash_v2.api_call' ORDER BY rowid DESC LIMIT 1").get().after_json);
+assert.equal(call.providerCode,"9999");
+assert.equal(call.providerMessage,"Invalid credential for [REDACTED] token [REDACTED] call [REDACTED]");
+const shown=(await v2ConnectionObservations(e,"fixture")).live;
+assert.equal(shown.status,"not_connected");
+assert.equal(shown.detail,"TOKEN_REJECTED · bKash 9999: Invalid credential for [REDACTED] token [REDACTED] call [REDACTED]");
+for(const secret of Object.values(values))assert.ok(!JSON.stringify(call).includes(secret)&&!shown.detail.includes(secret));
+console.log("PASS live rejection keeps bKash's code and redacted message in the audit and on the page.");
