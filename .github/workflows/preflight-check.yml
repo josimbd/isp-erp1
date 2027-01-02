@@ -6,14 +6,15 @@ on:
   push:
     branches: [main]
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
   merge_group:
   workflow_dispatch:
 
 # Only obsolete revisions of the same PR may be cancelled. Main, merge groups
 # and explicit manual qualification each keep a unique group.
 concurrency:
-  group: ${{ github.event_name == 'pull_request' && format('erp-preflight-pr-{0}', github.event.pull_request.number) || format('erp-preflight-run-{0}', github.run_id) }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.event_name == 'pull_request' && (github.event.action != 'labeled' || github.event.label.name == 'run-full-preflight') && format('erp-preflight-pr-{0}', github.event.pull_request.number) || format('erp-preflight-run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && (github.event.action != 'labeled' || github.event.label.name == 'run-full-preflight') }}
 
 permissions:
   contents: read
@@ -21,8 +22,56 @@ permissions:
   pull-requests: read
 
 jobs:
+  scope:
+    if: github.event_name == 'pull_request' && (github.event.action != 'labeled' || github.event.label.name == 'run-full-preflight') && github.event.pull_request.head.repo.full_name == github.repository && github.repository == 'josimbd/isp-erp1' && github.event.repository.private == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    outputs:
+      full: ${{ steps.classify.outputs.full }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - id: classify
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          FORCE: ${{ contains(github.event.pull_request.labels.*.name, 'run-full-preflight') }}
+        run: |
+          python3 - <<'PY'
+          import os, re, subprocess
+          base = os.environ["BASE"]
+          assert re.fullmatch("[0-9a-f]{40}", base)
+          def git(*args):
+              return subprocess.check_output(["git", *args])
+          assert git("rev-parse", "HEAD^1").decode().strip() == base
+          files = git("diff", "--name-only", "--no-renames", "-z", base, "HEAD", "--").decode().split("\0")[:-1]
+          def light(path):
+              if re.search(r'api|payment|gateway|bkash|nagad|router|mikrotik|auth|permission|security|rbac|core|migration|session|login|constitution|AGENTS\.md|AI_RULES\.md', path, re.I):
+                  return False
+              if re.fullmatch(r'(?:docs/.+\.(?:md|txt|rst)|README\.md|CHANGELOG\.md|(?:app|src|public)/.+\.(?:css|scss))', path):
+                  return True
+              if not re.fullmatch(r'(?:app|src)/(?:components|ui|routes)/.+\.tsx', path):
+                  return False
+              diff = git("diff", "--no-ext-diff", "--no-textconv", "-U0", base, "HEAD", "--", path).decode()
+              lines = [s[1:] for s in diff.split("\n") if s.startswith(("+","-")) and not s.startswith(("+++ b/","--- a/"))]
+              # Only literal JSX captions or static classes may differ. Never trust a TSX extension alone.
+              def shape(line):
+                  line = re.sub(r'className="[\w :./%-]+"', 'className=""', line)
+                  return re.sub(r'(?<=>)[\w .,!?()-]+(?=</)', '', line)
+              return bool(lines) and len(lines) <= 80 and [shape(s[1:]) for s in diff.split("\n") if s.startswith("-") and not s.startswith("--- a/")] == [shape(s[1:]) for s in diff.split("\n") if s.startswith("+") and not s.startswith("+++ b/")]
+          full = os.environ["FORCE"] == "true" or not files or not all(map(light, files))
+          with open(os.environ["GITHUB_OUTPUT"],"a") as out:
+              print("full=" + str(full).lower(),file=out)
+          PY
   preflight:
-    if: github.repository == 'josimbd/isp-erp1' && github.event.repository.private == false
+    needs: scope
+    if: >-
+      always() && !cancelled() && (github.event_name != 'pull_request' ||
+      ((github.event.action != 'labeled' || github.event.label.name == 'run-full-preflight') &&
+      needs.scope.outputs.full != 'false')) &&
+      github.repository == 'josimbd/isp-erp1' && github.event.repository.private == false
     name: ERP preflight
     outputs:
       heavy: ${{ steps.paths.outputs.heavy }}
@@ -82,6 +131,8 @@ jobs:
       - name: Select changed paths
         id: paths
         run: node scripts/smart-test.mjs --plan
+        env:
+          ERP_FULL_PR: ${{ github.event_name == 'pull_request' }}
       - name: Verify exact successful PR QA tree for Main reuse
         id: qa_reuse
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.paths.outputs.heavy == 'true'
