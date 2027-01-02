@@ -1,6 +1,6 @@
 import {parseValidity} from "./payment-validity.ts";
 import {updateMerchantValidity,type ValidityMerchant} from "./payment-merchant-validity.server.ts";
-import {checkoutKey,reservation,mayReserve} from "./bkash-v2-live-uat.server.ts";
+import {checkoutKey,reservation,mayReserve,pilotKey,pilotInput,readPilot} from "./bkash-v2-live-uat.server.ts";
 import {suiteChannelAllowed} from "./payments-suite-policy.server";
 import {controlTest,testInvoices,requireTest,TEST_SOURCE,type TestEnv} from "./bkash-v2-erp-test-policy.server";
 import {activeMode,profileEnv,saveCredentials,saveCredentialsFromForm,saveV2Validity,readCredentials,setMode,configuredProfiles,saveV2Preference,pendingOrders,liveEndpoint,saveLiveEndpoint,type VaultEnv} from "./bkash-v2-vault.server";
@@ -372,6 +372,27 @@ export async function handleBkashV2Request(e:V2Env,r:Request){
   if(op==="erp-test-invoices"){
    if(s.role!=="admin"&&s.role!=="super_admin")throw new V2Error("OWNER_REQUIRED",403);
    return json(await testInvoices({...base,BKASH_V2_ENVIRONMENT:mode} as TestEnv,t,b.customerCode));
+  }
+  if(op==="live-pilot"){
+   // Live test-only mode: restrict customer checkout to chosen test clients
+   // until the provider approves go-live. Changes visibility only; orders
+   // already started keep settling and recovery is unchanged.
+   if(s.role!=="admin"&&s.role!=="super_admin")throw new V2Error("OWNER_REQUIRED",403);
+   if(b.read===true)return json({pilot:await readPilot(base,t)});
+   let pilot;try{pilot=pilotInput(b);}catch(x){throw new V2Error(x instanceof Error&&/^PILOT_[A-Z_]+$/.test(x.message)?x.message:"PILOT_INVALID",400);}
+   if(pilot.clientCodes.length){
+    const marks=pilot.clientCodes.map(()=>"?").join(",");
+    const found=await all<{client_code:string}>(base,`SELECT client_code FROM customers WHERE archived_at IS NULL AND client_code IN (${marks})`,...pilot.clientCodes);
+    const known=new Set(found.map(x=>x.client_code));
+    const missing=pilot.clientCodes.filter(x=>!known.has(x));
+    if(missing.length)throw new V2Error("PILOT_CLIENT_NOT_FOUND",400,{externalCode:"PILOT_CLIENT_NOT_FOUND",errorMessageEn:"Unknown or archived client code: "+missing.join(", ")});
+   }
+   const value=JSON.stringify(pilot);
+   await base.DB.batch([
+    base.DB.prepare("INSERT INTO settings(key,value,updated_at) VALUES(?,?,datetime('now')) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at").bind(pilotKey(t),value),
+    base.DB.prepare("INSERT INTO erp_audit_logs(actor_staff_id,action,module,entity_type,entity_id,after_json) VALUES(?,'payments.bkash_v2.live_pilot','payments','gateway',?,?)").bind(s.staffId,t,JSON.stringify({enabled:pilot.enabled,clients:pilot.clientCodes.length}))
+   ]);
+   return json({pilot});
   }
   if(op==="credentials"){
    if(b.environment!=="sandbox"&&b.environment!=="live")throw new V2Error("INVALID_ENVIRONMENT");

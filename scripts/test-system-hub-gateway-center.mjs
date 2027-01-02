@@ -89,9 +89,13 @@ sql.exec("UPDATE bkash_v2_mode_control SET environment='live'");
 assert.equal((await run(hub([]))).rows[0].mode,"Live (customers off)");
 sql.prepare("INSERT INTO settings(key,value) VALUES(?,?)").run(uat.checkoutKey("owner_standalone"),"3");
 assert.equal((await run(hub([]))).rows[0].mode,"Live");
+sql.prepare("INSERT INTO settings(key,value) VALUES(?,?)").run(uat.pilotKey("owner_standalone"),JSON.stringify({enabled:true,clientCodes:["A"]}));
+assert.equal((await run(hub([]))).rows[0].mode,"Live (test clients only)");
+sql.prepare("UPDATE settings SET value=? WHERE key=?").run(JSON.stringify({enabled:false,clientCodes:[]}),uat.pilotKey("owner_standalone"));
+assert.equal((await run(hub([]))).rows[0].mode,"Live");
 sql.exec("UPDATE bkash_v2_mode_control SET enabled=0");
 assert.equal((await run(hub([]))).rows[0].mode,"Off");
-console.log("PASS bKash Checkout mode shows Live, Live with customers off, and Off");
+console.log("PASS bKash Checkout mode shows Live, Live with customers off, test clients only, and Off");
 
 // Server-rendered owner view in English and Bangla.
 const React=(await import("react")).default,{renderToStaticMarkup}=await import("react-dom/server"),router=await import("react-router"),jsx=await import("react/jsx-runtime");
