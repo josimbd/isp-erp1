@@ -2,6 +2,7 @@ import type { ActionFunctionArgs } from "react-router";
 import { getStaffSession, hasPermission, isSameOrigin, type AuthEnv } from "../lib/auth.server";
 import { getSmsConfig, isSmsModuleEnabled } from "../lib/sms";
 import { STAFF_CUSTOMER_SCOPE_SQL } from "../lib/customer-branch-scope.server";
+import { invoiceEmailReady } from "../lib/email";
 
 type OutstandingInvoiceRow = {
   customer_id: number;
@@ -48,7 +49,7 @@ export async function action({ context, request }: ActionFunctionArgs) {
     if (!await isSmsModuleEnabled(env.DB)) return Response.json({ success: false, skipped: true, error: "SMS module is disabled." }, { status: 403 });
     const config = await getSmsConfig(env.DB);
     if (!config?.apiUrl) return Response.json({ success: false, error: "SMS gateway is not configured." }, { status: 503 });
-  } else if (!env.RESEND_API_KEY?.trim() || !env.INVOICE_FROM_EMAIL?.trim()) {
+  } else if (!await invoiceEmailReady(env)) {
     return Response.json({ success: false, error: "Email provider is not configured." }, { status: 503 });
   }
 
