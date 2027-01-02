@@ -66,10 +66,17 @@ export async function listForStaff(db:D1Database, actor:StaffSession, list:ListN
     }catch{graceVisible=false;}
   }
   const permitted=(key:string)=>!key||hasPermission(actor,key);
+  const financeHidden=!permitted("billing.view")&&!permitted("payments.view");
+  const restrictedColumn=(item:ListLayout["items"][number])=>{
+    if(item.place!=="column")return false;
+    const label=columnNames[list][Number(item.id.slice(1))];
+    return (label==="Client Type"&&!permitted("customers.type.view"))||
+      (financeHidden&&["Monthly Bill","Received","VAT","Due","Advance","Payment Date"].includes(label));
+  };
   const networkFieldsReadable=layout.items.filter(item=>item.place==="column"&&["Server","M.Status / Last Seen"].includes(columnNames[list][Number(item.id.slice(1))]))
     .every(item=>permitted(item.permission)&&permitted(item.resourcePermission||""));
   const hidden=env?new Set(await pageColumnsFor(env,list==="clients"?"/customers":"/billing/list")):new Set<string>();
-  const items=layout.items.filter(i=>(i.place!=="column"||!hidden.has(i.id))&&i.enabled&&permitted(i.resourcePermission||"")&&permitted(i.permission)&&permitted(i.id.startsWith("bulk-")?"customers.update":actionRights[i.id]||"")&&
+  const items=layout.items.filter(i=>!restrictedColumn(i)&&(i.place!=="column"||!hidden.has(i.id))&&i.enabled&&permitted(i.resourcePermission||"")&&permitted(i.permission)&&permitted(i.id.startsWith("bulk-")?"customers.update":actionRights[i.id]||"")&&
     (i.id!=="grace-date" || graceVisible) &&
     (i.id!=="bulk-extend-expiry" || permitted("customers.expiry.extend")) &&
     (i.id!=="receive" || permitted("payments.view")) &&
@@ -78,7 +85,7 @@ export async function listForStaff(db:D1Database, actor:StaffSession, list:ListN
     (i.id!=="laser" || permitted("customers.view")&&networkFieldsReadable) &&
     (i.id!=="download" || permitted(list==="clients"?"billing.view":"customers.update")));
   for(const i of layout.items){
-    if(i.place!=="column"||permitted(i.permission)&&permitted(i.resourcePermission||""))continue;
+    if(i.place!=="column"||(!restrictedColumn(i)&&permitted(i.permission)&&permitted(i.resourcePermission||"")))continue;
     const label=columnNames[list][Number(i.id.slice(1))];
     for(const row of rows){
       for(const key of protectedKeys[label]||[])delete row[key];
@@ -86,7 +93,10 @@ export async function listForStaff(db:D1Database, actor:StaffSession, list:ListN
       if(label==="Due"||label==="Received")delete row.list_payment_status;
     }
   }
-  if(!permitted("billing.view")&&!permitted("payments.view"))for(const row of rows)delete row.list_payment_status;
+  for(const row of rows){
+    if(!permitted("customers.type.view"))delete row.client_type;
+    if(financeHidden)for(const key of Object.keys(row))if(/bill|discount|price|amount|vat_|balance|due|received|advance|payment|tariff|credit|commission/i.test(key)&&key!=="billing_status")delete row[key];
+  }
   const requested = items.filter(i=>i.place==="column"&&i.id.startsWith("custom_")).map(i=>i.id);
   if(requested.length && rows.length){
     const valid = new Set((await customListFields(db)).map(f=>f.id));

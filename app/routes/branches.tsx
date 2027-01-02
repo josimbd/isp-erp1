@@ -57,7 +57,9 @@ export async function loader({context,request}:LoaderFunctionArgs){
  const locations=!headOffice&&!writableBranches.length?[]:(await db.prepare("SELECT id,name,category,parent_id,status FROM config_options WHERE category IN ('zone','sub-zone','box','district','upazila') ORDER BY name").all<{id:number;name:string;category:string;parent_id:number|null;status:string}>()).results;
  const canSeePopClients=headOffice||hasPermission(actor,"customers.view");
  const canSeeNetwork=headOffice||(canSeePopClients&&hasPermission(actor,"network.nms.view"));
- const canSeeFunding=(headOffice&&hasPermission(actor,"payments.settlement.settings"))||(!headOffice&&hasPermission(actor,"payments.branch_ledger.view"));
+ const canSeeType=hasPermission(actor,"branches.type.view");
+ const canSeeTotals=hasPermission(actor,"billing.summary.view");
+ const canSeeFunding=hasPermission(actor,"payments.wallet.view")&&((headOffice&&hasPermission(actor,"payments.settlement.settings"))||(!headOffice&&hasPermission(actor,"payments.branch_ledger.view")));
  type PopCounts={id:number;clients:number;online:number|null;enabled:number|null;disabled:number|null};
  let popCounts:PopCounts[]|null=null;
  if(canSeePopClients){
@@ -88,7 +90,11 @@ export async function loader({context,request}:LoaderFunctionArgs){
   ...row,...details.get(Number(row.id)),parent_pop_id:above.get(Number(row.id))??null,parent_name:names.get(above.get(Number(row.id)))??null,
   ...(headOffice?{edit_revision:await popEditRevision(row)}:{})
  })));
- return {policies,branches:branches.results,pops:popRows,staff:staff.results,scopes:scopes.results,headOffice,writableBranches,locations,popCounts,canSeePopClients,canSeeNetwork,canSeeFunding,parentsReady:links!==null,profilesReady:profiles!==null,setup,list,switches,canView:headOffice&&manages&&actor.role==="super_admin"&&profiles!==null};
+ for(const row of popRows){
+  if(!canSeeType)Reflect.deleteProperty(row,"pop_mode");
+  if(!canSeeFunding)Reflect.deleteProperty(row,"minimum_recharge_minor");
+ }
+ return {canSeeType,canSeeTotals,policies,branches:branches.results,pops:popRows,staff:staff.results,scopes:scopes.results,headOffice,writableBranches,locations,popCounts,canSeePopClients,canSeeNetwork,canSeeFunding,parentsReady:links!==null,profilesReady:profiles!==null,setup,list,switches,canView:headOffice&&manages&&actor.role==="super_admin"&&profiles!==null};
 
 }
 // Every new POP starts prepaid with no credit. Billing-only installations have no wallet tables.
@@ -103,6 +109,7 @@ export async function action({context,request}:ActionFunctionArgs){
  try{actor=await requireManager(env,request);}catch{return Response.json({error:"Branch management permission required"},{status:403});}
  if(!isSameOrigin(request))return Response.json({error:"Invalid request origin"},{status:403});
  const f=await request.formData(),intent=String(f.get("intent")||"");
+ if((intent==="pop-create"||intent==="pop-assign")&&!hasPermission(actor,"branches.type.view"))throw denied();
  const n=(k:string)=>Number(f.get(k)||0),s=(k:string,max=250)=>String(f.get(k)||"").trim().slice(0,max);
  const headOffice=(["super_admin","admin"].includes(actor.role) && !await env.DB.prepare("SELECT 1 FROM enterprise_staff_scopes WHERE staff_id=? LIMIT 1").bind(actor.staffId).first());
  const canManageBranch=async(id:number)=>headOffice || Boolean(id&&await env.DB.prepare("SELECT 1 FROM staff_branch_scopes WHERE staff_id=? AND branch_id=? AND pop_id IS NULL LIMIT 1").bind(actor.staffId,id).first());

@@ -62,7 +62,9 @@ const DB={
   return {bind(...values){args=values;return this;},first:async key=>{const row=run().get(...args)??null;return row&&key?row[key]:row;},all:async()=>({results:run().all(...args)}),run:async()=>({meta:run().run(...args)})};},
  async batch(items){sql.exec("BEGIN");try{const out=[];for(const item of items)out.push(await item.run());sql.exec("COMMIT");return out;}catch(error){sql.exec("ROLLBACK");throw error;}}
 };
-const all=["customers.view","customers.update","customers.create","customers.expiry.extend","payments.branch_ledger.view","payments.transfer.request","branches.view"];
+// The view keys after branches.view are what 2027-01-01-staff-finance-scope.sql grants alongside these.
+const all=["customers.view","customers.update","customers.create","customers.expiry.extend","payments.branch_ledger.view","payments.transfer.request","branches.view",
+ "customers.type.view","branches.type.view",...["view","mode.view","credit.view","commission.view","history.view","bills.view"].map(k=>"payments.wallet."+k)];
 const owner={staffId:1,role:"super_admin",permissions:["*"]},admin={staffId:2,role:"admin",permissions:["*"]},
  north={staffId:3,role:"staff",permissions:all},alpha={staffId:4,role:"staff",permissions:all},nobody={staffId:5,role:"staff",permissions:all};
 const origin="https://fixture.invalid",context=actor=>({cloudflare:{env:{DB,actor}}});
