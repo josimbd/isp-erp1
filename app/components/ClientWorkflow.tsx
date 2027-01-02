@@ -204,13 +204,13 @@ export function ClientStatus({
     </div>
   );
 }
-export function ClientLifecycleStatus({ initial, creating=false, required, invoice, items, onPick, suggestActivation=false }: {
-  initial: LifecyclePair; creating?:boolean; required:boolean; invoice:string|null;
+export function ClientLifecycleStatus({ initial, creating=false, start, required, invoice, items, onPick, suggestActivation=false }: {
+  initial: LifecyclePair; creating?:boolean; start?:ClientLifecycle; required:boolean; invoice:string|null;
   items:Choice[]; onPick:(pair:LifecyclePair)=>void; suggestActivation?:boolean;
 }) {
   const {t,language}=useUiLanguage();
   const actual=displayedLifecycle(initial);
-  const [chosen,setChosen]=useState<ClientLifecycle|null>(creating?"pending":null);
+  const [chosen,setChosen]=useState<ClientLifecycle|null>(creating?start??"pending":null);
   const selected=chosen??actual;
   const next=chosen?lifecycleTransition(chosen,creating?undefined:initial):initial;
   const available=(value:ClientLifecycle)=>{

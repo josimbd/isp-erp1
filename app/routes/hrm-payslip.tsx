@@ -1,8 +1,10 @@
 import {displayBdt} from "../lib/display-format";
 import type {LoaderFunctionArgs} from "react-router";
 import {useLoaderData} from "react-router";
+import "../styles/print-sheet.css";
 import {useUiLanguage} from "../lib/use-ui-language";
 import {getStaffSession,hasPermission,type AuthEnv,type StaffSession} from "../lib/auth.server";
+import {advanceRecoveryReady,payrollAdvanceTotal} from "../lib/hrm-payroll-advance.server";
 import {hrmFinanceScope} from "../lib/hrm-finance-scope.server";
 const admin=(s:StaffSession)=>s.role==="admin"||s.role==="super_admin";
 const money=(v:unknown)=>displayBdt(v||0, {minimumFractionDigits:2,maximumFractionDigits:2});
@@ -11,7 +13,8 @@ export async function loader({request,context,params}:LoaderFunctionArgs){
  if(!s)throw new Response("Authentication required",{status:401});
  const id=Number(params.payrollId);
  if(!Number.isSafeInteger(id)||id<1)throw new Response("Invalid payslip ID",{status:404});
- const row=await env.DB.prepare(`SELECT p.id,p.staff_id,st.name AS staff_name,st.department,st.email,p.month,p.basic_salary,p.overtime_pay,p.deductions,p.bonus,p.net_salary,p.present_days,p.absent_days,p.overtime_hours,p.status,p.generated_at,p.approved_at,p.paid_date,
+ const advances=await advanceRecoveryReady(env.DB)?payrollAdvanceTotal("p"):"0";
+ const row=await env.DB.prepare(`SELECT ${advances} AS advance_minor,p.id,p.staff_id,st.name AS staff_name,st.department,st.email,p.month,p.basic_salary,p.overtime_pay,p.deductions,p.bonus,p.net_salary,p.present_days,p.absent_days,p.overtime_hours,p.status,p.generated_at,p.approved_at,p.paid_date,
  d.payment_method,d.payment_reference,d.payment_date,d.recorded_at
  FROM payroll p JOIN staff st ON st.id=p.staff_id LEFT JOIN hrm_payroll_disbursements d ON d.payroll_id=p.id WHERE p.id=?`).bind(id).first<any>();
  if(!row)throw new Response("Payslip not found",{status:404});
@@ -29,12 +32,13 @@ export async function loader({request,context,params}:LoaderFunctionArgs){
 }
 export default function PayrollPayslip(){
  const {t:translate}=useUiLanguage();
- const {payroll:p}=useLoaderData<typeof loader>() as {payroll:{id:number;staff_id:number;staff_name:string;department:string|null;month:string;basic_salary:number;overtime_pay:number;deductions:number;bonus:number;net_salary:number;present_days:number;absent_days:number;overtime_hours:number;status:string;approved_at:string|null;paid_date:string|null;payment_date:string|null;payment_method:string|null;payment_reference:string|null}};
+ const {payroll:p}=useLoaderData<typeof loader>() as {payroll:{id:number;staff_id:number;staff_name:string;department:string|null;month:string;basic_salary:number;overtime_pay:number;deductions:number;advance_minor:number;bonus:number;net_salary:number;present_days:number;absent_days:number;overtime_hours:number;status:string;approved_at:string|null;paid_date:string|null;payment_date:string|null;payment_method:string|null;payment_reference:string|null}};
+ const advance=Number(p.advance_minor||0)/100;
  const t:React.CSSProperties={padding:"10px 11px",borderBottom:"1px solid #e1e7ee",fontSize:13};
- return <main style={{maxWidth:780,margin:"0 auto",color:"#18364d",background:"#fff",padding:25,borderRadius:13,border:"1px solid #dee6ee"}}>
+ return <main className="print-sheet payslip" style={{maxWidth:780,margin:"0 auto",color:"#18364d",background:"#fff",padding:25,borderRadius:13,border:"1px solid #dee6ee"}}>
   <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:12,flexWrap:"wrap"}}>
    <div><h1 style={{fontSize:25,margin:"0 0 4px"}}>{translate("JupiterBD · Salary Payslip")}</h1><p style={{margin:0,fontSize:12,color:"#64748b"}}>{translate("Confidential HR & Payroll statement")}</p></div>
-   <button type="button" onClick={()=>window.print()} style={{border:0,borderRadius:8,padding:"11px 15px",background:"#123b59",color:"#fff",fontWeight:700,cursor:"pointer"}}>{translate("Print / Save as PDF")}</button>
+   <button type="button" className="btn-3d print-hide" data-variant="plum" onClick={()=>window.print()}>{translate("Print / Save as PDF")}</button>
   </div>
   <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(220px,1fr))",gap:12,margin:"23px 0",fontSize:13}}>
    <div><strong>{translate("Employee")}</strong><div>{p.staff_name}</div><div style={{color:"#64748b"}}>{p.department||"—"} · Staff #{p.staff_id}</div></div>
@@ -44,7 +48,8 @@ export default function PayrollPayslip(){
    <tr><td style={t}>{translate("Basic Monthly Salary")}</td><td style={{...t,textAlign:"right"}}>{money(p.basic_salary)}</td></tr>
    <tr><td style={t}>{translate("Overtime Pay")} ({Number(p.overtime_hours||0).toFixed(2)} {translate("hours")})</td><td style={{...t,textAlign:"right"}}>{money(p.overtime_pay)}</td></tr>
    <tr><td style={t}>{translate("Bonus")}</td><td style={{...t,textAlign:"right"}}>{money(p.bonus)}</td></tr>
-   <tr><td style={t}>{translate("Deductions")}</td><td style={{...t,textAlign:"right"}}>-{money(p.deductions)}</td></tr>
+   <tr><td style={t}>{translate("Absence & other deductions")}</td><td style={{...t,textAlign:"right"}}>-{money(Math.max(0,p.deductions-advance))}</td></tr>
+   {advance>0?<tr><td style={t}>{translate("Salary advance deduction")}</td><td style={{...t,textAlign:"right"}}>-{money(advance)}</td></tr>:null}
    <tr style={{fontWeight:800,background:"#f3f8fb"}}><td style={t}>{translate("Net Salary")}</td><td style={{...t,textAlign:"right",fontSize:17}}>{money(p.net_salary)}</td></tr>
   </tbody></table>
   <p style={{fontSize:12,color:"#64748b"}}>{translate("Recorded attendance")}: {p.present_days} {translate("present days")} · {p.absent_days} {translate("absent days")}. {translate("Mobile and biometric punches from the same date count as one salary day.")}</p>

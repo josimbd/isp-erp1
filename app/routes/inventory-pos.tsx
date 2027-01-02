@@ -1,3 +1,5 @@
+import {parseSerialList,serialListLimit} from "../lib/inventory-serial-list";
+import {SaleReceipt} from "../components/SaleReceipt";
 import {cashAllowed,cashStatements,saleSchema} from "../lib/pos-sales.server";
 import {inventoryGlobalAccess} from "../lib/inventory-workspace-scope.server";
 import {InventoryLabelScanner} from "../components/InventoryLabelScanner";
@@ -40,6 +42,7 @@ async function posSubscribers(env:AuthEnv,actor:Awaited<ReturnType<typeof contex
  return (await env.DB.prepare("SELECT c.id,c.name FROM customers c WHERE c.archived_at IS NULL AND "+match+scope+" ORDER BY c.name,c.id LIMIT 12")
    .bind(value,...(global?[]:[actor.staffId])).all<PosSubscriber>()).results;
 }
+const contactReady=async(db:D1Database)=>!!await db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='inventory_pos_contacts'").first();
 type Document={id:number;kind:string;ref:string;counterparty:string;issued_at:string;branch_id:number};
 type Line={item_name:string;serial:string|null;mac:string|null;quantity_milli:number;unit_price_minor:number;line_minor:number};
 export async function loader({request,context}:LoaderFunctionArgs, requestedKind?:unknown){
@@ -76,6 +79,8 @@ export async function loader({request,context}:LoaderFunctionArgs, requestedKind
  const receipts=selected&&account&&hasPermission(actor,"payments.view")
    ?(await env.DB.prepare("SELECT posted_on,amount,reference FROM pos_recorded_cash WHERE tenant_id=? AND document_id=? ORDER BY id")
       .bind(tenant,selected.id).all<{posted_on:string;amount:number;reference:string}>()).results:null;
+ const canContact=kind!=="purchase"&&await contactReady(env.DB);
+ const mobile=canContact&&selected?.kind==="sale"?await env.DB.prepare("SELECT mobile FROM inventory_pos_contacts WHERE document_id=?").bind(selected.id).first<string>("mobile"):null;
  const services=selected&&account?(await env.DB.prepare(
    "SELECT item_name,quantity_milli,unit_price_minor,line_minor,NULL serial,NULL mac FROM pos_service_lines WHERE document_id=? ORDER BY line_no")
    .bind(selected.id).all<Line>()).results:[];
@@ -97,7 +102,7 @@ export async function loader({request,context}:LoaderFunctionArgs, requestedKind
   const paid=receipts?receipts.reduce((sum,row)=>sum+row.amount,0):selected?.kind==="sale"&&crm
     ?await env.DB.prepare("SELECT paid_minor FROM inv_customer_sales WHERE tenant_id=? AND document_id=?").bind(tenant,selected.id).first<number>("paid_minor")
     :null;
-  return {sales,saleMonth,purchases,initialClient,linkedClient,ready,canCollect,receipts,saleOnly:params.get("new")==="sale",docs,selected,lines,branches,recordBranches,items,visualItems,businessName,publicLink,crm,branding,warranties,paid,subscriberLookup:hasPermission(actor,"customers.view"),workspacePolicy:{flags:settings.flags,rules:settings.rules,categories:settings.categories},submitRef:crypto.randomUUID()};
+  return {canContact,mobile,sales,saleMonth,purchases,initialClient,linkedClient,ready,canCollect,receipts,saleOnly:params.get("new")==="sale",docs,selected,lines,branches,recordBranches,items,visualItems,businessName,publicLink,crm,branding,warranties,paid,subscriberLookup:hasPermission(actor,"customers.view"),workspacePolicy:{flags:settings.flags,rules:settings.rules,categories:settings.categories},submitRef:crypto.randomUUID()};
 }
 function fixed(input:unknown,places:number){
  const raw=String(input??"");if(!new RegExp("^\\d{1,9}(?:\\.\\d{1,"+places+"})?$").test(raw))throw new Response("Invalid quantity or price",{status:400});
@@ -165,20 +170,28 @@ export async function action({request,context}:ActionFunctionArgs){
  const name=vendor?.name??subscriber?.name??customer?.name??String(f.get("name")||"").trim();
  if(!branches.some(b=>b.id===branch)||!["sale","purchase"].includes(kind)||!name||name.length>140||!/^[-a-f0-9]{36}$/i.test(ref))throw new Response("Invalid document",{status:400});
  const ids=f.getAll("item");if(ids.length<1||ids.length>30||["qty","price","serial","mac"].some(k=>f.getAll(k).length!==ids.length))throw new Response("Invalid line count",{status:400});
+ const rawMobile=String(f.get("mobile")??"").trim(),mobile=rawMobile.replace(/[\s-]/g,"").replace(/^\+?88(?=01)/,"");
+ if(mobile&&(kind!=="sale"||subscriber||customerId||!/^01[3-9]\d{8}$/.test(mobile)||!await contactReady(env.DB)))throw new Response("Enter a valid 11-digit mobile number",{status:400});
  const track=kind==="sale"&&!customerId&&await saleSchema(env.DB);
  const serviceNames=f.getAll("service");
  const collection=f.get("cash");
  const cash=collection?fixed(collection,2):0;
  if((cash||f.has("record_sale"))&&!track)throw inventoryUnavailable();
  if(cash&&!await cashAllowed(env,actor))throw new Response("Cash collection not allowed",{status:403});
- const cart=ids.map((id,i)=>{
+ const bulk=f.getAll("bulk_serials");
+ if(bulk.length&&(kind!=="purchase"||bulk.length!==ids.length))throw new Response("Invalid serial list",{status:400});
+ const cart=ids.flatMap((id,i)=>{
   const item=Number(id),qty=fixed(f.getAll("qty")[i],3),price=fixed(f.getAll("price")[i],2),serial=String(f.getAll("serial")[i]||"").trim()||null,mac=String(f.getAll("mac")[i]||"").trim().replaceAll("-",":").toUpperCase()||null;
   const service=id==="service"?String(serviceNames[i]??"").trim():"";
   if(id==="service"&&(!track||!service||service.length>140||serviceNames.length!==ids.length||serial||mac))
     throw new Response("Invalid service line",{status:400});
   if((!service&&(!Number.isSafeInteger(item)||item<1))||qty<=0||qty>1e9||price>1e9||serial&&(serial.length>100||qty!==1000)||mac&&(!serial||!/^([0-9A-F]{2}:){5}[0-9A-F]{2}$/.test(mac)))throw new Response("Invalid stock line",{status:400});
-  return {item:service?0:item,qty,price,serial,mac,...(service?{service}:{}),total:Number((BigInt(qty)*BigInt(price)+500n)/1000n)};
+  const list=parseSerialList(String(bulk[i]??""));
+  if(list.error||list.units.length&&(serial||mac))throw new Response(list.error??"Use either one serial or the serial list",{status:400});
+  if(list.units.length)return list.units.map(unit=>({item,qty:1000,price,...unit,service:undefined,total:price}));
+  return [{item:service?0:item,qty,price,serial,mac,...(service?{service}:{}),total:Number((BigInt(qty)*BigInt(price)+500n)/1000n)}];
  });
+ if(cart.length>serialListLimit+30)throw new Response("Add up to 200 devices at a time.",{status:400});
  const lines=cart.filter(line=>!line.service),services=cart.filter(line=>line.service);
  if(!settings.flags.serialTracking&&lines.some(l=>l.serial||l.mac))throw blockedByInventoryPolicy();
  const total=cart.reduce((n,l)=>n+l.total,0);
@@ -199,7 +212,7 @@ export async function action({request,context}:ActionFunctionArgs){
  if(paid!==null&&paid>total)throw new Response("Amount collected cannot exceed the sale total",{status:400});
  const gifts=f.getAll("crm_gift").map(Number),policies=f.getAll("crm_warranty").map(String);
  if((gifts.length||policies.some(Boolean))&&!customerId||gifts.some(index=>!Number.isInteger(index)||index<0||index>=lines.length||lines[index].price!==0)||policies.length&&policies.length!==lines.length||policies.some(id=>id&&!/^[a-f0-9-]{36}$/.test(id)))throw new Response("Gift lines require a selected customer and zero price. Review warranty selections.",{status:400});
- const digest=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(JSON.stringify([branch,kind,name,actor.staffId,cart,...(cash?["cash",cash]:[]),...(customerId?[customerId,gifts,policies,paid]:[]),...(vendor?[vendor.id]:[]),...(subscriber?["isp-subscriber",subscriber.id]:[])])))),b=>b.toString(16).padStart(2,"0")).join("");
+ const digest=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(JSON.stringify([branch,kind,name,actor.staffId,cart,...(cash?["cash",cash]:[]),...(customerId?[customerId,gifts,policies,paid]:[]),...(vendor?[vendor.id]:[]),...(subscriber?["isp-subscriber",subscriber.id]:[]),...(mobile?["mobile",mobile]:[])])))),b=>b.toString(16).padStart(2,"0")).join("");
  if(kind==="sale"&&(env as typeof env&{JOSLINK_COMMERCIAL_PROVISIONING?:string}).JOSLINK_COMMERCIAL_PROVISIONING==="true"){
   const previous=await env.DB.prepare("SELECT id,digest FROM inventory_pos_documents WHERE tenant_id=? AND ref=? AND branch_id=? AND actor_id=?").bind(tenant,ref,branch,actor.staffId).first<{id:number;digest:string}>();
   if(previous?.digest===digest)return redirect("/inventory/pos?invoice="+previous.id);
@@ -215,6 +228,7 @@ export async function action({request,context}:ActionFunctionArgs){
      VALUES((SELECT id FROM inventory_pos_documents WHERE tenant_id=? AND ref=?),?,?,?)`).bind(tenant,ref,tenant,subscriber?.id??null,total),
    ...(cash?cashStatements(env.DB,tenant,branch,actor.staffId,ref,ref,cash):[])
  ]:[];
+ const contact=mobile?[env.DB.prepare("INSERT INTO inventory_pos_contacts(document_id,mobile) VALUES((SELECT id FROM inventory_pos_documents WHERE tenant_id=? AND ref=?),?)").bind(tenant,ref,mobile)]:[];
  const association=customerId?[env.DB.prepare(`INSERT INTO inv_customer_sales(tenant_id,customer_id,document_id,amount_minor,paid_minor)
    VALUES(?,?,(SELECT id FROM inventory_pos_documents WHERE tenant_id=? AND ref=?),?,?)`).bind(tenant,customerId,tenant,ref,total,paid)]:[];
  const details=customerId?lines.flatMap((_,i)=>{
@@ -244,7 +258,7 @@ export async function action({request,context}:ActionFunctionArgs){
       .bind(actor.staffId,branch,l.item,branch,l.serial,subscriber.id,JSON.stringify({customerId:subscriber.id,reference:ref}))
   ]:[]):[];
  const vendorLink=vendor?[vendorPurchaseLinkStatement(env.DB,{tenant,vendorId:vendor.id,purchaseRef:ref,branch})]:[];
- try{await env.DB.batch([header,...entries,...saleEntries,...defaultWarranty,...association,...details,...subscriberAudit,...subscriberDevices,...vendorLink])}catch(e){
+ try{await env.DB.batch([header,...entries,...saleEntries,...contact,...defaultWarranty,...association,...details,...subscriberAudit,...subscriberDevices,...vendorLink])}catch(e){
   const previous=await env.DB.prepare("SELECT id,digest FROM inventory_pos_documents WHERE tenant_id=? AND ref=? AND branch_id=? AND actor_id=?").bind(tenant,ref,branch,actor.staffId).first<{id:number;digest:string}>();
   if(previous?.digest===digest)return redirect("/inventory/pos?invoice="+previous.id);
   if(vendor&&/no such table:\s*(?:main\.)?inv_vendor_purchase_links\b/i.test(String(e)))
@@ -256,6 +270,7 @@ export async function action({request,context}:ActionFunctionArgs){
 }
 import "../components/expired-portal.css";
 const money=(n:number)=>(n/100).toFixed(2);
+const dhakaTime=(value:string)=>new Date(value.replace(" ","T")+"Z").toLocaleString("en-GB",{timeZone:"Asia/Dhaka",dateStyle:"medium",timeStyle:"short"});
 export default function Pos(){
  const d=useLoaderData<typeof loader>();
  return <InventoryPosView key={d.selected?.id??d.initialClient?.id??"new"} d={d} result={useActionData<typeof action>()} workspacePolicy={d.workspacePolicy}/>;
@@ -264,6 +279,7 @@ export function InventoryPosView({d,result,mode,workspace,vendors,workspacePolic
  const [keys,setKeys]=useState([1]),[next,setNext]=useState(2);
  const [picked,setPicked]=useState<Record<number,{id:string;price:string}>>({}),[productQuery,setProductQuery]=useState(""),[category,setCategory]=useState("");
  const [deviceLabels,setDeviceLabels]=useState<Record<number,{serial?:string;mac?:string;model?:string}>>({});
+ const [serialLists,setSerialLists]=useState<Record<number,string>>({});
  const [subscriber,setSubscriber]=useState<PosSubscriber|null>(d.initialClient??null);
  const [customerMode,setCustomerMode]=useState<"walk-in"|"registered"|"subscriber">(d.initialClient||d.saleOnly&&d.subscriberLookup||workspacePolicy?.flags.walkIn===false?"subscriber":"walk-in");
  function chooseItem(row:number,id:string,offer=true){
@@ -279,6 +295,7 @@ export function InventoryPosView({d,result,mode,workspace,vendors,workspacePolic
  const catalog=d.items.filter(item=>(!category||item.category===category)&&(!productQuery.trim()||[item.name,item.sku,item.category].some(value=>value?.toLocaleLowerCase().includes(productQuery.trim().toLocaleLowerCase()))));
  const categories=[...new Set(d.items.map(item=>item.category).filter((value):value is string=>Boolean(value)))].sort();
  const requiresTracking=(id:string|undefined)=>{const category=d.items.find(i=>String(i.id)===id)?.category?.trim().toLowerCase();return workspacePolicy?.categories?.some(c=>c.active&&c.serialized&&c.name.trim().toLowerCase()===category)??false;};
+ const listed=(row:number)=>kind==="purchase"&&serialLists[row]?.trim()?parseSerialList(serialLists[row]):null;
  const Root=workspace?"section":"main";
  const [vendorId,setVendorId]=useState("");
  const selectedVendor=vendors?.find(v=>v.id===vendorId);
@@ -304,7 +321,7 @@ export function InventoryPosView({d,result,mode,workspace,vendors,workspacePolic
  </section>}
  {d.selected?<section className="expired-editor" style={d.branding?.primary_color?{borderTop:`4px solid ${d.branding.primary_color}`}:undefined}>
  {d.branding?.logo_asset&&<img alt="Receipt logo" src={`/ui-assets/${d.branding.logo_asset}`} width={120}/>} {d.branding?.header_text&&<p style={{whiteSpace:"pre-wrap"}}>{d.branding.header_text}</p>}
- <h2>{d.selected.kind==="sale"?"Sales invoice":"Purchase receipt"} #{d.selected.id}</h2><p>{d.selected.counterparty} · {d.selected.issued_at} · {(d.recordBranches??d.branches).find(b=>b.id===d.selected!.branch_id)?.name}</p><StudioTable tableId="t1"><thead><tr>{["Item","Serial / MAC","Quantity","Unit price","Amount (BDT)"].map(x=><th key={x}>{x}</th>)}</tr></thead><tbody>{d.lines.map((l,i)=><tr key={i}><td>{l.item_name}</td><td>{[l.serial,l.mac].filter(Boolean).join(" / ")}</td><td>{l.quantity_milli/1000}</td><td>{money(l.unit_price_minor)}</td><td>{money(l.line_minor)}</td></tr>)}</tbody></StudioTable><p>Total · BDT {money(total)}</p>{d.selected.kind==="sale"&&(d.paid==null?<p>Paid / due not recorded for this invoice.</p>:<p>Paid · BDT {money(d.paid)} · Due · BDT {money(total-d.paid)}</p>)}{(workspacePolicy?.rules.receiptFooter||d.branding?.footer_text)&&<p style={{whiteSpace:"pre-wrap"}}>{workspacePolicy?.rules.receiptFooter||d.branding?.footer_text}</p>}{d.linkedClient&&<p><Link to={"/customers/"+d.linkedClient.id+"?tab=sales"}>Client sales · {d.linkedClient.name}</Link></p>}
+ <h2>{d.selected.kind==="sale"?"Sales invoice":"Purchase receipt"} #{d.selected.id}</h2><p>{d.selected.counterparty}{d.mobile?" · "+d.mobile:""} · {d.selected.issued_at} · {(d.recordBranches??d.branches).find(b=>b.id===d.selected!.branch_id)?.name}</p><StudioTable tableId="t1"><thead><tr>{["Item","Serial / MAC","Quantity","Unit price","Amount (BDT)"].map(x=><th key={x}>{x}</th>)}</tr></thead><tbody>{d.lines.map((l,i)=><tr key={i}><td>{l.item_name}</td><td>{[l.serial,l.mac].filter(Boolean).join(" / ")}</td><td>{l.quantity_milli/1000}</td><td>{money(l.unit_price_minor)}</td><td>{money(l.line_minor)}</td></tr>)}</tbody></StudioTable><p>Total · BDT {money(total)}</p>{d.selected.kind==="sale"&&(d.paid==null?<p>Paid / due not recorded for this invoice.</p>:<p>Paid · BDT {money(d.paid)} · Due · BDT {money(total-d.paid)}</p>)}{(workspacePolicy?.rules.receiptFooter||d.branding?.footer_text)&&<p style={{whiteSpace:"pre-wrap"}}>{workspacePolicy?.rules.receiptFooter||d.branding?.footer_text}</p>}{d.linkedClient&&<p><Link to={"/customers/"+d.linkedClient.id+"?tab=sales"}>Client sales · {d.linkedClient.name}</Link></p>}
  {d.receipts?.map(r=><p key={r.reference}>{r.posted_on} · Cash · BDT {money(r.amount)}</p>)}
  {d.canCollect&&d.receipts&&d.paid!=null&&total>d.paid&&<Form method="post" action={formAction} data-section-key="pos-receive-cash">
    <input type="hidden" name="intent" value="sale-cash"/><input type="hidden" name="document" value={d.selected.id}/>
@@ -312,12 +329,14 @@ export function InventoryPosView({d,result,mode,workspace,vendors,workspacePolic
    <label>Cash received (BDT)<input name="cash" type="number" required min=".01" step=".01" max={money(total-d.paid)}/></label>
    <button>Record cash receipt</button>
  </Form>}
- <button onClick={()=>window.print()}>Print / PDF</button> <Link to={workspace??"/inventory/pos"}>New transaction</Link></section>:
+ <SaleReceipt receipt={{title:d.selected.kind==="sale"?"Sales invoice":"Purchase receipt",number:String(d.selected.id),business:d.businessName,logo:d.branding?.logo_asset?`/ui-assets/${d.branding.logo_asset}`:null,header:d.branding?.header_text,
+   footer:workspacePolicy?.rules.receiptFooter||d.branding?.footer_text,branch:(d.recordBranches??d.branches).find(b=>b.id===d.selected!.branch_id)?.name,issuedAt:dhakaTime(d.selected.issued_at),party:d.selected.counterparty,mobile:d.mobile,
+   lines:d.lines,totalMinor:total,paidMinor:d.selected.kind==="sale"?d.paid??null:null}}/> <Link to={workspace??"/inventory/pos"}>New transaction</Link></section>:
  <Form method="post" action={formAction} className="expired-editor"><input type="hidden" name="ref" value={d.submitRef}/><div className="expired-grid">{mode||d.saleOnly?<input type="hidden" name="kind" value={mode??"sale"}/>:<label>Document<select name="kind" value={kind} onChange={e=>{setKind(e.target.value==="purchase"?"purchase":"sale");setCustomer(null);setCustomerMode(workspacePolicy?.flags.walkIn===false?"subscriber":"walk-in");setSubscriber(null);setPicked({});setDeviceLabels({});setCash("");setQuery("");}}><option value="sale">Sales invoice</option><option value="purchase">Stock purchase</option></select></label>}<label>Branch<select name="branch" required disabled={!d.branches.length} defaultValue=""><option value="" disabled>{d.branches.length?"Select an authorized branch":"No active branches available"}</option>{d.branches.map(b=><option key={b.id} value={b.id}>{b.name}</option>)}</select></label>{kind==="purchase"&&vendors!==undefined&&workspacePolicy?.flags.vendorLinks!==false&&<label>Vendor / Supplier<select name="vendor_id" value={selectedVendor?.id??""} onChange={e=>setVendorId(e.target.value)}>
       <option value="">Enter supplier manually (not linked to vendor ledger)</option>
       {!vendors.length&&<option value="" disabled>No active vendors</option>}
       {vendors.map(v=><option key={v.id} value={v.id}>{v.name}</option>)}
-    </select></label>}{(d.crm||d.subscriberLookup)&&kind==="sale"&&<label>Customer type<select value={customerMode} onChange={e=>{setCustomerMode(e.target.value==="registered"?"registered":e.target.value==="subscriber"?"subscriber":"walk-in");setCustomer(null);setSubscriber(null);setQuery("");setCash("");setPicked({});setDeviceLabels({});}}>{workspacePolicy?.flags.walkIn!==false&&<option value="walk-in">Walk-in customer</option>}{d.subscriberLookup&&<option value="subscriber">Existing ISP client</option>}{d.crm&&workspacePolicy?.flags.walkIn!==false&&<option value="registered">Saved inventory customer</option>}</select></label>}{customer?<p>{customer.name} <button type="button" onClick={()=>setCustomer(null)}>Clear customer</button></p>:selectedVendor?<p>Supplier: {selectedVendor.name}</p>:kind==="sale"&&customerMode!=="walk-in"?null:<label>{kind==="purchase"?"Supplier name":"Walk-in customer name"}<input name="name" maxLength={140} required/></label>}</div>
+    </select></label>}{(d.crm||d.subscriberLookup)&&kind==="sale"&&<label>Customer type<select value={customerMode} onChange={e=>{setCustomerMode(e.target.value==="registered"?"registered":e.target.value==="subscriber"?"subscriber":"walk-in");setCustomer(null);setSubscriber(null);setQuery("");setCash("");setPicked({});setDeviceLabels({});}}>{workspacePolicy?.flags.walkIn!==false&&<option value="walk-in">Walk-in customer</option>}{d.subscriberLookup&&<option value="subscriber">Existing ISP client</option>}{d.crm&&workspacePolicy?.flags.walkIn!==false&&<option value="registered">Saved inventory customer</option>}</select></label>}{customer?<p>{customer.name} <button type="button" onClick={()=>setCustomer(null)}>Clear customer</button></p>:selectedVendor?<p>Supplier: {selectedVendor.name}</p>:kind==="sale"&&customerMode!=="walk-in"?null:<label>{kind==="purchase"?"Supplier name":"Walk-in customer name"}<input name="name" maxLength={140} required/></label>}{kind==="sale"&&customerMode==="walk-in"&&d.canContact&&<label>Mobile number (optional)<input name="mobile" type="tel" inputMode="tel" maxLength={17} placeholder="01XXXXXXXXX"/></label>}</div>
  {d.crm&&kind==="sale"&&workspacePolicy?.flags.walkIn!==false&&customerMode==="registered"&&<section data-section-key="inventory-crm-lookup"><Link to="/inventory/customers">Customer CRM</Link>{customer?<input type="hidden" name="crm_customer" value={customer.id}/>:<><label>Find saved customer<input value={query} maxLength={140} onChange={e=>{const value=e.target.value;setQuery(value);if(value.trim().length>=2)void finder.submit({intent:"crm-lookup",query:value},{method:"post",action:formAction});}}/></label>{finder.data&&"crmMatches" in finder.data&&finder.data.crmQuery===query&&<ul>{finder.data.crmMatches.map(row=><li key={row.id}><button type="button" onClick={()=>{setCustomer(row);setQuery("");}}>{row.name} · {row.phone}</button></li>)}</ul>}</>}</section>}
  {kind==="sale"&&customerMode==="subscriber"&&d.subscriberLookup&&<section data-section-key="inventory-isp-subscriber">
   {subscriber?<><input type="hidden" name="subscriber_id" value={subscriber.id}/><p>{subscriber.name} <button type="button" onClick={()=>{setSubscriber(null);setQuery("");}}>Clear client</button></p></>:
@@ -327,12 +346,13 @@ export function InventoryPosView({d,result,mode,workspace,vendors,workspacePolic
  <h3>{kind==="sale"?"Cart":"Purchase lines"}</h3>{kind==="sale"&&workspacePolicy?.flags.pos===false&&<p>Fast POS is disabled in Inventory Settings.</p>}{kind==="sale"&&workspacePolicy?.flags.walkIn===false&&!d.subscriberLookup&&<p>Walk-in sales are disabled and ISP client lookup is not available for this role.</p>}
  {keys.map((k,index)=><fieldset key={k} className="expired-grid"><label>Item<select required name="item" disabled={!d.items.length&&!canService} value={picked[k]?.id??""} onChange={e=>chooseItem(k,e.target.value,kind==="sale")}><option value="" disabled>{d.items.length?"Select an inventory item":"No products available; create or import a product first"}</option>{canService&&<option value="service">Service · no stock</option>}{d.items.map(i=><option key={i.id} value={i.id}>{i.name} · {i.sku||i.unit}</option>)}</select></label>
  {canService&&picked[k]?.id==="service"?<label>Service description<input name="service" maxLength={140} required/></label>:<input type="hidden" name="service" value=""/>}
- <label>Quantity<input name="qty" onChange={e=>{const value=e.currentTarget.value;setQuantities(prev=>({...prev,[k]:value}));}} type="number" min=".001" max="1000000" step=".001" defaultValue="1" required/></label><label>Unit price (BDT)<input name="price" type="number" min="0" max="10000000" step=".01" value={picked[k]?.price??""} onChange={e=>{const value=e.target.value;setPicked(prev=>({...prev,[k]:{id:prev[k]?.id??"",price:value}}));}} required/></label>{canService&&picked[k]?.id==="service"||workspacePolicy?.flags.serialTracking===false?<><input type="hidden" name="serial" value=""/><input type="hidden" name="mac" value=""/></>:<><label>Serial<input name="serial" required={!!workspacePolicy?.flags.requireSerial&&requiresTracking(picked[k]?.id)} maxLength={100} value={deviceLabels[k]?.serial??""} onChange={e=>setDeviceLabels(prev=>({...prev,[k]:{...prev[k],serial:e.target.value}}))}/></label><label>MAC<input name="mac" required={!!workspacePolicy?.flags.requireMac&&requiresTracking(picked[k]?.id)} maxLength={17} value={deviceLabels[k]?.mac??""} onChange={e=>setDeviceLabels(prev=>({...prev,[k]:{...prev[k],mac:e.target.value}}))}/></label>
+ {listed(k)?<input type="hidden" name="qty" value="1"/>:<label>Quantity<input name="qty" onChange={e=>{const value=e.currentTarget.value;setQuantities(prev=>({...prev,[k]:value}));}} type="number" min=".001" max="1000000" step=".001" defaultValue="1" required/></label>}<label>Unit price (BDT)<input name="price" type="number" min="0" max="10000000" step=".01" value={picked[k]?.price??""} onChange={e=>{const value=e.target.value;setPicked(prev=>({...prev,[k]:{id:prev[k]?.id??"",price:value}}));}} required/></label>{canService&&picked[k]?.id==="service"||workspacePolicy?.flags.serialTracking===false||listed(k)?<><input type="hidden" name="serial" value=""/><input type="hidden" name="mac" value=""/></>:<><label>Serial<input name="serial" required={!!workspacePolicy?.flags.requireSerial&&requiresTracking(picked[k]?.id)} maxLength={100} value={deviceLabels[k]?.serial??""} onChange={e=>setDeviceLabels(prev=>({...prev,[k]:{...prev[k],serial:e.target.value}}))}/></label><label>MAC<input name="mac" required={!!workspacePolicy?.flags.requireMac&&requiresTracking(picked[k]?.id)} maxLength={17} value={deviceLabels[k]?.mac??""} onChange={e=>setDeviceLabels(prev=>({...prev,[k]:{...prev[k],mac:e.target.value}}))}/></label>
  <InventoryLabelScanner camera={!!workspacePolicy?.flags.cameraScan} photo={!!workspacePolicy?.flags.photoAutofill} onApply={label=>{
    const code=label.code?.trim()??"",mac=label.mac??(/^(?:[0-9a-f]{12}|(?:[0-9a-f]{2}:){5}[0-9a-f]{2}|(?:[0-9a-f]{2}-){5}[0-9a-f]{2})$/i.test(code)?deviceMac(code):"");
    const serial=label.serial??(!mac&&/^[a-z0-9][a-z0-9._-]{5,63}$/i.test(code)&&/[a-z]/i.test(code)?code:"");
    setDeviceLabels(prev=>({...prev,[k]:{...prev[k],...(serial?{serial}:{}),...(mac?{mac}:{}),...(label.model?{model:label.model}:{})}}));
- }}/>{deviceLabels[k]?.model&&<p>Scanned model: {deviceLabels[k].model}</p>}</>}{customer&&<><label><input type="checkbox" name="crm_gift" value={index}/> Gift (set price to zero)</label><label>Warranty<select name="crm_warranty"><option value="">None</option>{d.warranties.map(w=><option key={w.id} value={w.id}>{w.name}</option>)}</select></label></>}{keys.length>1&&<button type="button" onClick={()=>setKeys(keys.filter(v=>v!==k))}>Remove line</button>}</fieldset>)}
+ }}/>{deviceLabels[k]?.model&&<p>Scanned model: {deviceLabels[k].model}</p>}</>}{kind==="purchase"&&workspacePolicy?.flags.serialTracking!==false&&<label className="inventory-serial-list">Bulk serial / MAC list (one device per line)<textarea name="bulk_serials" rows={3} value={serialLists[k]??""} placeholder={"SN-0001, AA:BB:CC:DD:EE:01\nSN-0002, AA:BB:CC:DD:EE:02"} onChange={e=>{const value=e.target.value;setSerialLists(prev=>({...prev,[k]:value}));}}/>
+   {listed(k)&&<small role="status">{listed(k)!.error??listed(k)!.units.length+" devices ready"}</small>}</label>}{customer&&<><label><input type="checkbox" name="crm_gift" value={index}/> Gift (set price to zero)</label><label>Warranty<select name="crm_warranty"><option value="">None</option>{d.warranties.map(w=><option key={w.id} value={w.id}>{w.name}</option>)}</select></label></>}{keys.length>1&&<button type="button" onClick={()=>setKeys(keys.filter(v=>v!==k))}>Remove line</button>}</fieldset>)}
  {canService&&<div data-section-key="pos-sale-totals"><input type="hidden" name="record_sale" value="1"/>
    <strong>Total · BDT {money(subtotal)}</strong>
    {d.canCollect&&<label>Cash received (BDT)<input name="cash" type="number" min="0" max={money(subtotal)} step=".01" placeholder="0.00" value={cash} onChange={e=>setCash(e.currentTarget.value)}/></label>}

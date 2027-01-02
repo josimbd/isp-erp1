@@ -1,28 +1,48 @@
 export type HrmDayAttendance={check_in:string|null;check_out:string|null};
 export type HrmPunchEvent={punch_type:string;processing_status:string;occurred_at?:string|null};
 export type HrmPunchName="check_in"|"check_out"|"break_start"|"break_end";
-/** Shared kiosk only: processed events determine the current shift. Pending
- * evidence blocks a new punch. Old daily endpoints are used only for a
- * genuinely legacy day without corresponding event types. */
+export type WorkSession={start:number;end:number|null;breakMs:number;lunchFrom:number|null};
+/** Pairs verified punches into sessions. Old daily endpoints are used only for a
+ * legacy day without the matching event type. Null means the order needs HR review. */
+export function walkSessions(day:HrmDayAttendance|null|undefined,events:HrmPunchEvent[]):WorkSession[]|null{
+ const verified=events.filter(e=>e.processing_status==="processed").map(e=>({kind:e.punch_type,time:Date.parse(e.occurred_at||"")}));
+ for(const [kind,value] of [["check_in",day?.check_in],["check_out",day?.check_out]] as const)if(value&&!verified.some(e=>e.kind===kind))verified.push({kind,time:Date.parse(value)});
+ if(verified.some(e=>!Number.isFinite(e.time)))return null;
+ verified.sort((a,b)=>a.time-b.time);
+ const sessions:WorkSession[]=[];
+ let previous:{kind:string;time:number}|null=null;
+ for(const e of verified){
+  if(previous?.kind===e.kind&&e.time-previous.time<=60000)continue;
+  if(previous&&e.time<=previous.time)return null;
+  previous=e;
+  const last=sessions[sessions.length-1],current=last&&last.end===null?last:null;
+  if(e.kind==="check_in"&&!current)sessions.push({start:e.time,end:null,breakMs:0,lunchFrom:null});
+  else if(e.kind==="check_out"&&current&&current.lunchFrom===null)current.end=e.time;
+  else if(e.kind==="break_start"&&current&&current.lunchFrom===null)current.lunchFrom=e.time;
+  else if(e.kind==="break_end"&&current&&current.lunchFrom!==null){current.breakMs+=e.time-current.lunchFrom;current.lunchFrom=null;}
+  else return null;
+ }
+ return sessions;
+}
+/** Work so far today: closed sessions plus the running one, without lunch or off-duty gaps. */
+export function workedSoFar(sessions:WorkSession[],now:number){
+ let workedMs=0,breakMs=0;
+ for(const s of sessions){
+  const until=s.end??Math.max(s.start,s.lunchFrom??now);
+  workedMs+=Math.max(0,until-s.start-s.breakMs);
+  breakMs+=s.breakMs+(s.lunchFrom===null?0:Math.max(0,now-s.lunchFrom));
+ }
+ const last=sessions[sessions.length-1];
+ return {workedMs,breakMs,working:last?.end===null&&last.lunchFrom===null,onLunch:last?.end===null&&last.lunchFrom!==null};
+}
+/** Repeated daily shifts: pending evidence blocks a new punch until HR reviews it. */
 function kioskAvailability(day:HrmDayAttendance|null|undefined,events:HrmPunchEvent[]){
  const closed={check_in:false,check_out:false,break_start:false,break_end:false};
  if(events.some(e=>e.processing_status==="pending"))return closed;
- const verified=events.filter(e=>e.processing_status==="processed").map(e=>({kind:e.punch_type,time:Date.parse(e.occurred_at||"")}));
- for(const [kind,value] of [["check_in",day?.check_in],["check_out",day?.check_out]] as const)if(value&&!verified.some(e=>e.kind===kind))verified.push({kind,time:Date.parse(value)});
- if(verified.some(e=>!Number.isFinite(e.time)))return closed;
- verified.sort((a,b)=>a.time-b.time);
- let open=false,lunch=false,previous:{kind:string;time:number}|null=null;
- for(const e of verified){
-  if(previous?.kind===e.kind&&e.time-previous.time<=60000)continue;
-  if(previous&&e.time<=previous.time)return closed;
-  previous=e;
-  if(e.kind==="check_in"&&!open){open=true;lunch=false;}
-  else if(e.kind==="check_out"&&open&&!lunch)open=false;
-  else if(e.kind==="break_start"&&open&&!lunch)lunch=true;
-  else if(e.kind==="break_end"&&open&&lunch)lunch=false;
-  else return closed;
- }
- return {check_in:!open,check_out:open&&!lunch,break_start:open&&!lunch,break_end:open&&lunch};
+ const sessions=walkSessions(day,events);
+ if(!sessions)return closed;
+ const last=sessions[sessions.length-1],open=last?.end===null,lunch=open&&last.lunchFrom!==null;
+ return {check_in:!open,check_out:open&&!lunch,break_start:open&&!lunch,break_end:lunch};
 }
 /** Four controls are always rendered. The backend is authoritative; this determines disabled state only. */
 export function allowedPunches(day:HrmDayAttendance|null|undefined,events:HrmPunchEvent[],sharedKiosk=false){
@@ -62,17 +82,18 @@ export function punchButtonStatus(punch:HrmPunchName,day:HrmDayAttendance|null|u
  return {label:"Not Yet",kind:"locked"} as const;
 }
 
+export function dhakaTime(time:number){return new Intl.DateTimeFormat("en-US",{timeZone:"Asia/Dhaka",hour:"2-digit",minute:"2-digit",hour12:true}).format(new Date(time));}
 /** Time-of-day in Bangladesh, derived from a verified event or reconciled daily record only. */
-export function verifiedPunchTime(punch:HrmPunchName,day:HrmDayAttendance|null|undefined,events:HrmPunchEvent[]):string|null{
+export function verifiedPunchTime(punch:HrmPunchName,day:HrmDayAttendance|null|undefined,events:HrmPunchEvent[],latest=false):string|null{
  const matching=events.filter(e=>e.punch_type===punch&&e.processing_status==="processed"&&e.occurred_at)
   .map(e=>e.occurred_at as string).sort();
- let stamp=matching.length?(punch==="check_out"||punch==="break_end"?matching[matching.length-1]:matching[0]):null;
+ let stamp=matching.length?(latest||punch==="check_out"||punch==="break_end"?matching[matching.length-1]:matching[0]):null;
  if(!stamp&&punch==="check_in")stamp=day?.check_in||null;
  if(!stamp&&punch==="check_out")stamp=day?.check_out||null;
  if(!stamp)return null;
  const parsed=Date.parse(stamp);
  if(!Number.isFinite(parsed))return null;
- return new Intl.DateTimeFormat("en-US",{timeZone:"Asia/Dhaka",hour:"2-digit",minute:"2-digit",hour12:true}).format(new Date(parsed));
+ return dhakaTime(parsed);
 }
 
 /** Bangladesh business day boundary, independent of the browser device timezone. */
