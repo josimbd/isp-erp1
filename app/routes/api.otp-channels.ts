@@ -24,7 +24,7 @@ export async function action({request,context}:ActionFunctionArgs){
  if(text.length>4000)return reply({error:"Too long."},413);
  let body:{kind?:unknown;values?:unknown};
  try{body=JSON.parse(text);}catch{return reply({error:"Invalid request."},400);}
- if(body.kind==="email"&&isLicenseAuthority(env as LicenseEnv,request)){
+ if(isLicenseAuthority(env as LicenseEnv,request)){
   const hub=await hubStatus(env,request).catch(()=>null);
   if(!hub?.status.unlocked)return reply({error:"Unlock System Hub first."},403);
  }
