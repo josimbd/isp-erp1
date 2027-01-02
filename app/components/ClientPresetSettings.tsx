@@ -148,6 +148,7 @@ export function PresetSettings({ data }: { data: Options }) {
                   defaultValue={p.loginPrefix}
                 />
               </label>
+              {pattern === "prefix" && <small>{t("Leave the prefix empty to use the Client Code exactly as typed.")}</small>}
             </>,
           )}
           {row(
@@ -236,6 +237,9 @@ export function PresetSettings({ data }: { data: Options }) {
               <option value="">{t("Select")}</option>{data.choices[key].map(option=><option key={option.value} value={option.value}>{option.label}</option>)}
             </select>)}</div>;
           })}
+          {([["connectedBy","Default Connected By"],["assignedTo","Default Assign To"]] as const).map(([key,label])=><div key={key}>
+            {row(key,t(label),<small>{t("The staff member who opens the form is filled in. It can be changed before saving.")}</small>)}
+          </div>)}
           {row("activationDate",t("Default Activation Date"),<>
             <select aria-label={t("Default Activation Date")} value={activation} onChange={e=>setActivation(e.target.value)}>
               <option value="today">{t("Current date")}</option><option value="fixed">{t("Specific date")}</option>

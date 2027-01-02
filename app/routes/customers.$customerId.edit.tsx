@@ -176,7 +176,13 @@ export async function action({ context, params, request }: ActionFunctionArgs) {
   if (String(form.get("intent") || "") === "reveal-secret") {
     if (!isSameOrigin(request)) return { error: "Invalid request origin." };
     const session = await getStaffSession(env, request);
-    if (!session || !(session.role === "admin" || session.role === "super_admin")) return { error: "Administrator permission required to reveal this PPPoE secret." };
+    if (!session) return { error: "Administrator permission required to reveal this PPPoE secret." };
+    // Administrators keep their access. Any other role needs the reveal grant plus
+    // edit access, and only inside its own branch/POP scope.
+    if (!(session.role === "admin" || session.role === "super_admin")) {
+      if (!hasPermission(session, "customers.pppoe_secret.reveal") || !hasPermission(session, "customers.update")) return { error: "You do not have permission to show this PPPoE password." };
+      if (!await headquarters(db, session) && !await db.prepare(`SELECT c.id FROM customers c WHERE c.id=? AND ${STAFF_CUSTOMER_SCOPE_SQL}`).bind(id, session.staffId).first()) throw new Response("Customer not found", { status: 404 });
+    }
     const row = await db.prepare("SELECT pppoe_secret_ciphertext FROM customers WHERE id=?").bind(id).first<{pppoe_secret_ciphertext:string|null}>();
     if (!row) throw new Response("Customer not found", { status: 404 });
     if (!row.pppoe_secret_ciphertext) return { error: "No PPPoE Secret is saved for this customer." };

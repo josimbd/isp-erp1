@@ -100,7 +100,7 @@ async function loadCustomerDirectory({ context, request }: LoaderFunctionArgs, i
   const canNetworkDetails = (adminScope || hasPermission(session,"network.nms.view")) && mayReadColumn("Server") && mayReadColumn("M.Status / Last Seen");
   const canFilterServer = mayReadColumn("Server");
   const canSearchMac = canNetworkDetails && mayReadColumn("Device MAC / Serial");
-  const canRevealSecret = adminScope && hasPermission(session,"customers.update") && mayReadColumn("ID / PPPoE Username")
+  const canRevealSecret = (adminScope || hasPermission(session,"customers.pppoe_secret.reveal")) && hasPermission(session,"customers.update") && mayReadColumn("ID / PPPoE Username")
     && layout.items.some(item=>item.id==="c1"&&item.enabled);
   const canFilterConnection = mayReadColumn("C.Status") && mayReadColumn("M.Status / Last Seen");
   const canFilterBilling = mayReadColumn("B.Status") && layout.items.some(item=>item.id==="c22" && item.enabled);

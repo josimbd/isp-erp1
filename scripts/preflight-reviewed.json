@@ -306,7 +306,8 @@
     "migrations/2027-01-02-request-coverage.sql": "e79aaef2256f4ea25b8bb571e3f6cb6f8a24bd7d21194e0dfa3c4298962210b7",
     "migrations/2027-01-01-billing-engine.sql": "8e15fd88ac99fd9d2274f55f5f82425034ea736f5114f448c9e5a3942ca362c0",
     "migrations/2027-01-01-system-hub-ai-training.sql": "52ba201593005a828b6c7ed06c2550b1083be17c36f2ceb75ef99f478b71a5bd",
-    "migrations/2026-12-31-search-log-indexes.sql": "a3a4769e5f3b0f6af23d658ea58b0badb1ef2f364494af8e4858963a9fa4e6ab"
+    "migrations/2026-12-31-search-log-indexes.sql": "a3a4769e5f3b0f6af23d658ea58b0badb1ef2f364494af8e4858963a9fa4e6ab",
+    "migrations/2027-01-01-pppoe-secret-reveal-permission.sql": "8dc7667ac0914a4cc186340a0258830f2db81894dd7b0559aa2e759d4e2595ee"
   },
   "edges": [
     "app/lib/auto-suspend.ts -> app/lib/sms.ts",

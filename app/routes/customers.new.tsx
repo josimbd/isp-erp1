@@ -5,7 +5,8 @@ import {PermanentDiscountFields} from "../components/PermanentDiscountFields";
 import { ClientQuickAddProvider, ClientQuickAddButton } from "../components/ClientQuickAdd";
 import { ClientFieldIcon, ClientGroupedSections, isReferenceContactLayout, referenceServiceNote, referenceServiceConnectionFields, renderClientRows } from "../components/ClientFormPresentation";
 import {entryPresets,fixedPassword} from "../lib/onboarding-settings.server";
-import {presetSuggestion} from "../lib/client-workflow";
+import {presetSuggestion,presetLifecycle} from "../lib/client-workflow";
+import {PackagePicker} from "../components/PackagePicker";
 import {entryTools,traceWrite} from "../lib/onboarding-data.server";
 import {clientLifecycle,lifecycleTransition} from "../lib/client-lifecycle";
 import {FiberTrace,CoreColor,Cycle,ClientLifecycleStatus,Chips,useEntryDefaults} from "../components/ClientWorkflow";
@@ -69,8 +70,15 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
   const layout=await readEntryLayout(env.DB);
   const used=canManageFields ? (await env.DB.prepare("SELECT DISTINCT v.key FROM "+await entryValueTable(env.DB)+" c,json_each(c.custom_form_data) v WHERE c.custom_form_data <> '{}'").all<{key:string}>()).results.map(r=>r.key) : [];
   const policy=configuredProtocols(await networkPolicy(env.DB),configRows.results);
+  const presets=await entryPresets(env);
+  const packageIds=pkg.results.map(p=>Number(p.id));
+  // Only the order of already-visible packages is exposed, never client counts.
+  const popular=packageIds.length?await env.DB.prepare(`SELECT package_id FROM customers WHERE archived_at IS NULL AND package_id IN (${packageIds.map(()=>"?").join(",")}) GROUP BY package_id ORDER BY count(*) DESC,package_id LIMIT 6`)
+    .bind(...packageIds).all<{package_id:number}>().then(r=>r.results.map(row=>Number(row.package_id))).catch(()=>[] as number[]):[];
+  const selfStaff=presets&&(presets.enabled.connectedBy||presets.enabled.assignedTo)?await env.DB.prepare("SELECT id,trim(name) AS name FROM staff WHERE id=? AND is_active=1").bind(session.staffId).first<{id:number;name:string}>()
+    .then(row=>row&&(staffPicker.identities?staffPicker.identities.some(item=>item.id===row.id):staffPicker.names.includes(row.name))?row:null).catch(()=>null):null;
   const discountVatRates=await discountRates(env as AuthEnv,session,pkg.results.map(p=>Number(p.id)));
-  return { discountVatRates,vatControls:discountVatRates!==null?await clientVatContext(env as AuthEnv,session,pkg.results.map(p=>Number(p.id))):undefined,tools:await entryTools(env,session,layout),presets:await entryPresets(env),requestId:crypto.randomUUID(),popPrefixes:await packagePrefixes(env.DB) as Record<string,string>,studio:await studioFieldsFor(env,"customer"),policy,inventory:policy?await networkInventory(env.DB,session):null,publishedSections:await formSections(env.DB,"customer"),layout,used,canManageFields,billingMonth,joiningDate,suggestedCode,suggestedUsername,canEditMonthlyBill:hasPermission(session,"customers.update"),staff:staffPicker.names,staffIdentities:staffPicker.identities, packages:pkg.results, zones:zoneRows.results, subZones:subZoneRows.results, boxes:boxRows.results, configOptions:configRows.results, canManageLocations, canQuickConfigure:canManageLocations&&hasPermission(session,"roles.manage") };
+  return { discountVatRates,vatControls:discountVatRates!==null?await clientVatContext(env as AuthEnv,session,pkg.results.map(p=>Number(p.id))):undefined,tools:await entryTools(env,session,layout),presets,popular,selfStaff,canEditPresets:hasPermission(session,"settings.billing_grace.manage")&&hasPermission(session,"customers.form.manage"),requestId:crypto.randomUUID(),popPrefixes:await packagePrefixes(env.DB) as Record<string,string>,studio:await studioFieldsFor(env,"customer"),policy,inventory:policy?await networkInventory(env.DB,session):null,publishedSections:await formSections(env.DB,"customer"),layout,used,canManageFields,billingMonth,joiningDate,suggestedCode,suggestedUsername,canEditMonthlyBill:hasPermission(session,"customers.update"),staff:staffPicker.names,staffIdentities:staffPicker.identities, packages:pkg.results, zones:zoneRows.results, subZones:subZoneRows.results, boxes:boxRows.results, configOptions:configRows.results, canManageLocations, canQuickConfigure:canManageLocations&&hasPermission(session,"roles.manage") };
 }
 
 export async function action({ context, request }: ActionFunctionArgs) {
@@ -655,7 +663,7 @@ export default function NewCustomerPage() {
   const { t, language:uiLanguage } = useUiLanguage();
   const navigation=useNavigation(), location=useLocation(), guardSubmit=useSubmissionGuard();
   const submitting=matchesSubmission(navigation,location.pathname);
-  const { discountVatRates,vatControls,tools,presets,requestId,popPrefixes,studio,policy,inventory,publishedSections,layout,used,canManageFields,billingMonth,joiningDate,suggestedCode,suggestedUsername,canEditMonthlyBill,staff,staffIdentities,packages,zones,subZones,boxes,configOptions,canManageLocations,canQuickConfigure } = useLoaderData<typeof loader>();
+  const { discountVatRates,vatControls,tools,presets,popular,selfStaff,canEditPresets,requestId,popPrefixes,studio,policy,inventory,publishedSections,layout,used,canManageFields,billingMonth,joiningDate,suggestedCode,suggestedUsername,canEditMonthlyBill,staff,staffIdentities,packages,zones,subZones,boxes,configOptions,canManageLocations,canQuickConfigure } = useLoaderData<typeof loader>();
   const auto=useEntryDefaults(presets,suggestedCode,suggestedUsername);
   const createRequestId=useRef(requestId);
   const choices=(category:string)=>configurationChoices(configOptions||[],category);
@@ -685,7 +693,10 @@ export default function NewCustomerPage() {
   const packageControl=useRef<HTMLSelectElement>(null);
   const [discountBase,setDiscountBase]=useState<{packageId:string;value:string|null}>({packageId:"",value:null});
   const selectedPackage = packages.find((item:any)=>String(item.id)===selectedPackageId);
-  const billingDefault="pending";
+  const presetStart=presetLifecycle(presets);
+  const startLifecycle=presetStart&&choices("billing-status").some(item=>item.value===lifecycleTransition(presetStart).billing_status)?presetStart:null;
+  const startPair=startLifecycle?lifecycleTransition(startLifecycle):{status:"inactive",billing_status:"pending"};
+  const billingDefault=startPair.billing_status;
   const extended={
     district:presetSuggestion(presets,"district","",choices("district")),
     upazila:presetSuggestion(presets,"upazila","",choices("upazila")),
@@ -696,7 +707,7 @@ export default function NewCustomerPage() {
   };
   type ExtendedKey=keyof typeof extended;
   const [extendedValues,setExtendedValues]=useState<Record<ExtendedKey,string>>(()=>Object.fromEntries(Object.entries(extended).map(([key,preset])=>[key,preset.initial])) as Record<ExtendedKey,string>);
-  const [conditionValues,setConditionValues]=useState<Record<string,string>>({status:"inactive",billing_status:billingDefault,client_type:extended.client_type.initial,connection_type:extended.connection_type.initial});
+  const [conditionValues,setConditionValues]=useState<Record<string,string>>({status:startPair.status,billing_status:billingDefault,client_type:extended.client_type.initial,connection_type:extended.connection_type.initial});
   const changeExtended=(key:ExtendedKey,value:string)=>{
     setExtendedValues(old=>({...old,[key]:value}));
     if(conditionSources.includes(key))setConditionValues(old=>({...old,[key]:value}));
@@ -714,6 +725,15 @@ export default function NewCustomerPage() {
     control.setCustomValidity(message);
     if(previouslyInvalid && !message) control.dispatchEvent(new Event("input",{bubbles:true}));
   },[serverRequired,selectedPackage,missingServerMessage]);
+  const [selfPicked,setSelfPicked]=useState<Record<"connectedBy"|"assignedTo",boolean>>(()=>({connectedBy:!!selfStaff&&!!presets?.enabled.connectedBy&&!presets.clean,assignedTo:!!selfStaff&&!!presets?.enabled.assignedTo&&!presets.clean}));
+  function staffField(name:"connected_by"|"assigned_to",preset:"connectedBy"|"assignedTo") {
+    const mine=selfPicked[preset]?selfStaff:null;
+    return <div className="client-form-stack">
+      <EmployeeChoice key={name+(mine?"-self":"")} required={required(name)} label={fieldLabel(name)} name={name} staff={staffIdentities??staff}
+        identity={staffIdentities?(mine?{initialIds:[mine.id]}:{}):undefined} initial={!staffIdentities&&mine?[mine.name]:[]} selectLabel={t("Select")}/>
+      {presets?.clean&&presets.enabled[preset]&&selfStaff&&!selfPicked[preset]&&<Chips items={[{value:"self",label:selfStaff.name}]} active="" onPick={()=>setSelfPicked(old=>({...old,[preset]:true}))}/>}
+    </div>;
+  }
   function fieldLabel(id:string) {
     const label=layout.fields.find(f=>f.id===id)?.label || id;
     if(id==="monthly_bill_override" && label==="Monthly Bill") return t("Monthly Bill (৳)");
@@ -754,7 +774,7 @@ export default function NewCustomerPage() {
         </Field>,
     protocol_type:<Field required={required("protocol_type")} label={fieldLabel("protocol_type")} name="protocol_type"><select required={required("protocol_type")} name="protocol_type" value={protocol} onChange={e=>setProtocol(e.currentTarget.value)} style={inputStyle}><option value="">{t("Select Protocol")}</option>{choices("protocol-type").map(x=><option key={x.value} value={x.value}>{x.label}</option>)}</select></Field>,
     zone:<div className="client-form-stack">{presets?.clean&&defaultZone&&<div className="workflow-chips"><button type="button" onClick={()=>{setZoneId(String(defaultZone.id));setSubZoneId("")}}>{String(defaultZone.name)}</button></div>}
-          <Field required={required("zone")} label={fieldLabel("zone")} name="zone"><select required={required("zone")} name="zone" value={zoneId} onChange={e=>{setZoneId(e.target.value);setSubZoneId("");}} style={inputStyle}><option value="">{t("Select Zone")}</option>{zones.map((x:any)=><option key={x.id} value={x.id}>{x.name}</option>)}</select></Field>
+          <Field required={required("zone")} label={fieldLabel("zone")} name="zone"><select required={required("zone")} name="zone" value={zoneId} onChange={e=>{const next=e.target.value,children=subZones.filter(item=>String(item.parent_id)===next);setZoneId(next);setSubZoneId(children.length===1?String(children[0].id):"");}} style={inputStyle}><option value="">{t("Select Zone")}</option>{zones.map((x:any)=><option key={x.id} value={x.id}>{x.name}</option>)}</select></Field>
           {canManageLocations && <div className="client-location-add"><strong style={{fontSize:11,color:"#21465e",fontWeight:700,cursor:"default"}}>＋ Add Zone</strong><div style={{display:"flex",gap:5,marginTop:6}}><input value={quickZoneName} onChange={e=>{setQuickZoneName(e.target.value);setQuickTarget("");}} maxLength={120} placeholder="New Zone name" style={{...inputStyle,minHeight:34,padding:7}}/><button type="button" disabled={locationFetcher.state!=="idle"} onClick={()=>{setQuickTarget("zone");if(quickZoneName.trim())locationFetcher.submit({intent:"quick-add-location",category:"zone",location_name:quickZoneName.trim()},{method:"post"});}} style={{background:"#21465e",color:"#fff",border:0,borderRadius:8,padding:"0 10px"}}>Add</button></div>{quickTarget==="zone" && locationFetcher.state==="idle" && locationFetcher.data?.error && <small className="client-field-error" role="alert">{locationFetcher.data.error}</small>}</div>}
         </div>,
     sub_zone:<div className="client-form-stack">
@@ -762,7 +782,7 @@ export default function NewCustomerPage() {
           {canManageLocations && <div className="client-location-add"><strong style={{fontSize:11,color:zoneId?"#21465e":"#94a3b8",fontWeight:700,cursor:zoneId?"pointer":"not-allowed"}}>＋ Add Sub Zone</strong><div style={{display:"flex",gap:5,marginTop:6}}><input value={quickSubZoneName} onChange={e=>{setQuickSubZoneName(e.target.value);setQuickTarget("");}} disabled={!zoneId} maxLength={120} placeholder="New Sub Zone" style={{...inputStyle,minHeight:34,padding:7}}/><button type="button" disabled={!zoneId||locationFetcher.state!=="idle"} onClick={()=>{setQuickTarget("sub-zone");if(quickSubZoneName.trim())locationFetcher.submit({intent:"quick-add-location",category:"sub-zone",parent_id:zoneId,location_name:quickSubZoneName.trim()},{method:"post"});}} style={{background:"#21465e",color:"#fff",border:0,borderRadius:8,padding:"0 10px",opacity:zoneId?1:.5}}>Add</button></div>{quickTarget==="sub-zone" && locationFetcher.state==="idle" && locationFetcher.data?.error && <small className="client-field-error" role="alert">{locationFetcher.data.error}</small>}</div>}
         </div>,
     box_id:<div className="client-form-stack">
-          <Field required={required("box_id")} label={fieldLabel("box_id")} name="box_id"><select required={required("box_id")} name="box_id" disabled={!subZoneId} style={inputStyle}><option value="">{t("Select Box")}</option>{filteredBoxes.map((x:any)=><option key={x.id} value={x.id}>{x.name}</option>)}</select></Field>
+          <Field required={required("box_id")} label={fieldLabel("box_id")} name="box_id"><select key={subZoneId} required={required("box_id")} name="box_id" disabled={!subZoneId} defaultValue={filteredBoxes.length===1?String(filteredBoxes[0].id):""} style={inputStyle}><option value="">{t("Select Box")}</option>{filteredBoxes.map((x:any)=><option key={x.id} value={x.id}>{x.name}</option>)}</select></Field>
           {canManageLocations && <div className="client-location-add"><strong style={{fontSize:11,color:subZoneId?"#21465e":"#94a3b8",fontWeight:700,cursor:subZoneId?"pointer":"not-allowed"}}>＋ Add Box</strong><div style={{display:"flex",gap:5,marginTop:6}}><input value={quickBoxName} onChange={e=>{setQuickBoxName(e.target.value);setQuickTarget("");}} disabled={!subZoneId} maxLength={120} placeholder="New Box name" style={{...inputStyle,minHeight:34,padding:7}}/><button type="button" disabled={!subZoneId||locationFetcher.state!=="idle"} onClick={()=>{setQuickTarget("box");if(quickBoxName.trim())locationFetcher.submit({intent:"quick-add-location",category:"box",parent_id:subZoneId,location_name:quickBoxName.trim()},{method:"post"});}} style={{background:"#21465e",color:"#fff",border:0,borderRadius:8,padding:"0 10px",opacity:subZoneId?1:.5}}>Add</button></div>{quickTarget==="box" && locationFetcher.state==="idle" && locationFetcher.data?.error && <small className="client-field-error" role="alert">{locationFetcher.data.error}</small>}</div>}
         </div>,
     connection_type:<div className="client-form-stack"><Field required={required("connection_type")} label={fieldLabel("connection_type")} name="connection_type"><select value={extendedValues.connection_type} onChange={e=>changeExtended("connection_type",e.currentTarget.value)} required={required("connection_type")} name="connection_type"  style={inputStyle}><option value="">Select</option>{choices("connection-type").map(x=><option key={x.value} value={x.value}>{x.label}</option>)}</select></Field>{extendedHint("connection_type")}</div>,
@@ -775,11 +795,11 @@ export default function NewCustomerPage() {
     vendor:<Field required={required("vendor")} label={fieldLabel("vendor")} name="vendor"/>,
     purchase_date:<Field required={required("purchase_date")} label={fieldLabel("purchase_date")} name="purchase_date" type="date"/>,
     client_code:<div><Field name="client_code" label={fieldLabel("client_code")} required={required("client_code")}><input type="text" {...auto.code} required={required("client_code")} style={inputStyle}/></Field>{auto.codeHint}</div>,
-    package_id:<div className="workflow-wide"><Field required={required("package_id")} label={fieldLabel("package_id")} name="package_id"><select required={required("package_id")} name="package_id" value={selectedPackageId} onChange={event=>setSelectedPackageId(event.currentTarget.value)} ref={packageControl} style={inputStyle}><option value="">{t("Select Package")}</option>{packages.map((p:any)=><option key={p.id} value={p.id}>{p.name} · {p.speed_mbps} Mbps · ৳{p.price}</option>)}</select></Field><Chips items={(packages as {id:number;name:string}[]).map(p=>({value:String(p.id),label:p.name}))} active={selectedPackageId} onPick={v=>{setSelectedPackageId(v);}}/></div>,
+    package_id:<div className="workflow-wide"><Field required={required("package_id")} label={fieldLabel("package_id")} name="package_id"><PackagePicker packages={packages as {id:number;name:string;speed_mbps:number;price:number}[]} popular={popular??[]} value={selectedPackageId} required={required("package_id")} onPick={setSelectedPackageId} selectRef={packageControl} style={inputStyle}/></Field></div>,
     monthly_bill_override:<MonthlyBillField label={fieldLabel("monthly_bill_override")} key={selectedPackageId} price={selectedPackage?.price??null} editable={canEditMonthlyBill} onAmount={value=>setDiscountBase({packageId:selectedPackageId,value})}/>,
     mikrotik_profile:<Field required={required("mikrotik_profile")} label={fieldLabel("mikrotik_profile")} name="mikrotik_profile"><input required={required("mikrotik_profile")} key={selectedPackageId} name="mikrotik_profile" style={inputStyle} readOnly={!!selectedPackage?.profile_name} defaultValue={selectedPackage?.profile_name || ""} placeholder={t("Router profile name")}/></Field>,
     client_type:<div className="client-form-stack"><Field required={required("client_type")} label={fieldLabel("client_type")} name="client_type"><select value={extendedValues.client_type} onChange={e=>changeExtended("client_type",e.currentTarget.value)} required={required("client_type")} name="client_type"  style={inputStyle}><option value="">{t("Select Type")}</option>{choices("client-type").map(x=><option key={x.value} value={x.value}>{x.label}</option>)}</select></Field>{extendedHint("client_type")}</div>,
-    billing_status:<ClientLifecycleStatus creating items={choices("billing-status")} initial={{status:"inactive",billing_status:"pending"}} required={required("billing_status")} invoice={tools?.invoice??null} onPick={pair=>setConditionValues(old=>({...old,...pair}))}/>,
+    billing_status:<ClientLifecycleStatus creating start={startLifecycle??undefined} items={choices("billing-status")} initial={{status:"inactive",billing_status:"pending"}} required={required("billing_status")} invoice={tools?.invoice??null} onPick={pair=>setConditionValues(old=>({...old,...pair}))}/>,
     username:<div><Field name="username" label={fieldLabel("username")} required={required("username")}><input type="text" {...auto.login} required={required("username")} style={inputStyle}/></Field>{(popPrefixes as Record<string,string>|undefined)?.[selectedPackageId]&&<small className="client-pop-prefix">{uiLanguage==="bn"?"এই POP-এর প্রিফিক্স "+popPrefixes[selectedPackageId]+" সেভ করার সময় শুরুতে যোগ হবে।":"The POP prefix "+popPrefixes[selectedPackageId]+" is added to the start when you save."}</small>}{auto.userHint}</div>,
     pppoe_secret:<div className="client-form-field"><label className="jos-field-caption" htmlFor="new-client-password"><ClientFieldIcon field="pppoe_secret"/>{fieldLabel("pppoe_secret")}{required("pppoe_secret") && <em className="client-required" aria-hidden="true"> *</em>}</label>
           <div className="client-password"><input id="new-client-password" {...auto.password} name="pppoe_secret" required={required("pppoe_secret")&&!auto.fixed} type={showPppoeSecret?"text":"password"} autoComplete="new-password" maxLength={256} placeholder={auto.fixed?"Default ••••••":t("Enter PPPoE password")} style={inputStyle}/>
@@ -791,8 +811,8 @@ export default function NewCustomerPage() {
     expire_date:<Field required={required("expire_date")} label={fieldLabel("expire_date")} name="expire_date" type="date"/>,
     billing_day:<Cycle tools={tools} required={required("billing_day")} rate={String(selectedPackage?.price??"")} joining={extendedValues.connection_date} status={conditionValues.status} billingStatus={conditionValues.billing_status} clientType={conditionValues.client_type} billingMonth={extendedValues.billing_start_month}/>,
     reference_by:<Field required={required("reference_by")} label={fieldLabel("reference_by")} name="reference_by"/>,
-    connected_by:<EmployeeChoice required={required("connected_by")} label={fieldLabel("connected_by")} name="connected_by" staff={staffIdentities??staff} identity={staffIdentities?{}:undefined} selectLabel={t("Select")}/>,
-    assigned_to:<EmployeeChoice required={required("assigned_to")} label={fieldLabel("assigned_to")} name="assigned_to" staff={staffIdentities??staff} identity={staffIdentities?{}:undefined} selectLabel={t("Select")}/>,
+    connected_by:staffField("connected_by","connectedBy"),
+    assigned_to:staffField("assigned_to","assignedTo"),
     affiliate_id:<Field required={required("affiliate_id")} label={fieldLabel("affiliate_id")} name="affiliate_id"/>,
     is_vip:<label className="client-flag"><span><input required={required("is_vip")} type="checkbox" name="is_vip" value="1"/> {fieldLabel("is_vip")}{required("is_vip") && <em className="client-required"> *</em>}</span></label>,
     greeting:null,
@@ -814,7 +834,7 @@ export default function NewCustomerPage() {
   return <main className="new-customer-page">
     <header className="client-form-intro">
       <div><Link to="/customers">{t("Customers")}</Link><h1>{t("Add New Client")}</h1></div>
-      <div className="client-entry-header-actions">{canManageFields && <CustomerEntrySettings layout={layout} used={used}/>}<span className="client-form-key"><em className="client-required" aria-hidden="true">*</em> {t("Required fields")}</span></div>
+      <div className="client-entry-header-actions">{canEditPresets&&<Link className="client-preset-link" to="/settings/billing-grace">{t("Form presets")}</Link>}{canManageFields && <CustomerEntrySettings layout={layout} used={used}/>}<span className="client-form-key"><em className="client-required" aria-hidden="true">*</em> {t("Required fields")}</span></div>
     </header>
     <ClientQuickAddProvider allowed={!!canQuickConfigure} zoneId={zoneId} subZoneId={subZoneId}><CustomerFieldIssues issue={result && "field" in result && typeof result.field==="string"?result as {field:string;error:string}:null}>
     <Form method="post" encType="multipart/form-data" onChange={e=>{
