@@ -99,6 +99,21 @@ try {
  assert.equal(await client(1,"payment",dead),"fixture-access-10");
  assert.deepEqual(calls.slice(before),["refresh-token","grant-token","refresh-token"]);
  console.log("PASS revoked refresh token falls back to one Grant, is never resent, and the hourly budget gives a clear wait time");
+ // Admin token panel: state shows no token values; reset forgets tokens only.
+ const shown=await workerA.v2TokenState({...env,...dead});
+ assert.equal(shown.accessTokenValid,true);assert.equal(shown.refreshTokenSaved,true);assert.equal(shown.tokenCallsPerHour,2);
+ assert.ok(!JSON.stringify(shown).includes("fixture-access")&&!JSON.stringify(shown).includes("fixture-refresh"));
+ const budget=a.prepare("SELECT call_newer_ms,call_older_ms FROM bkash_v2_token WHERE scope=?").get(deadScope),beforeReset=calls.length;
+ const cleared=await workerB.resetV2Token({...envB,...dead});
+ assert.equal(cleared.accessTokenSaved,false);assert.equal(cleared.refreshTokenSaved,false);assert.equal(calls.length,beforeReset,"reset never calls bKash");
+ assert.deepEqual(a.prepare("SELECT call_newer_ms,call_older_ms FROM bkash_v2_token WHERE scope=?").get(deadScope),budget,"reset keeps the hourly budget");
+ // Next request takes one fresh Grant (not a refresh) when the budget allows.
+ advance(121000);assert.equal(await client(0,"connection",dead),"fixture-access-"+(beforeReset+1));assert.equal(calls.at(-1),"grant-token");
+ // A reset during an active token request is refused.
+ a.prepare("UPDATE bkash_v2_token SET lease_id='x',lease_until_ms=? WHERE scope=?").run(Date.now()+60000,deadScope);
+ await assert.rejects(()=>workerA.resetV2Token({...env,...dead}),/TOKEN_BUSY_OR_RATE_LIMIT/);
+ a.prepare("UPDATE bkash_v2_token SET lease_id=NULL,lease_until_ms=0 WHERE scope=?").run(deadScope);
+ console.log("PASS token panel shows state without values; reset makes no provider call, keeps the hourly budget, next test takes one Grant; busy reset refused");
 }finally{
  globalThis.fetch=origFetch;Date.now=realNow;a.close();b.close();rmSync(dir,{recursive:true,force:true});
 }
