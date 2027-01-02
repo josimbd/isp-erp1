@@ -4,7 +4,7 @@ import {DatabaseSync} from "node:sqlite";
 import path from "node:path";
 import ts from "typescript";
 
-let actor=null;
+let actor=null,advancesOn=false;
 const auth={getStaffSession:async()=>actor,hasPermission:(a,p)=>a.permissions.includes(p),isSameOrigin:r=>new URL(r.url).origin===r.headers.get("Origin")};
 const calendars={loadAbsenceCalendars:async(_db,_month,_day,staff)=>new Map(staff.map(s=>[s.id,{unconfiguredDates:[],absentDates:[]}]))};
 const modules=new Map();
@@ -15,6 +15,9 @@ function load(file){
  new Function("require","exports",output)(name=>{
   if(name.endsWith("/auth.server"))return auth;
   if(name.endsWith("/hrm-absence-calendar.server"))return calendars;
+  if(name.endsWith("/enterprise-controls.server"))return {featureEnabled:async()=>advancesOn};
+  if(name.endsWith("/installation-identity.server"))return {installationTenant:async()=>"owner_standalone"};
+  if(name.endsWith(".css"))return {};
   if(name==="react-router"||name==="react/jsx-runtime"||name.endsWith("/use-ui-language")||name.endsWith("/display-format"))return {};
   assert.ok(name.startsWith("."),name);
   return load(path.resolve(path.dirname(file),name)+".ts");

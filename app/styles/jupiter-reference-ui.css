@@ -624,8 +624,8 @@
 
 /* New client registration */
 .new-customer-page {
-  --logo-purple:#8c258e;
-  --logo-blue:#0098d2;
+  --logo-purple:var(--jos-plum,#5b1b6b);
+  --logo-blue:var(--jos-cyan,#0088cc);
   --client-edge:#ced1e2;
   --client-ink:#17344b;
   container:client-form / inline-size;

@@ -36,11 +36,11 @@
   --font-weight-body: 400;
   --font-weight-heading: 600;
   --color-primary: #0088cc;
-  --color-accent: #7a2382;
+  --color-accent: #5b1b6b;
   --color-text-main: #1e293b;
-  --bg-app: #f3f6fa;
+  --bg-app: #f4f7fb;
   --bg-surface: #fff;
-  --bg-sidebar: #10233f;
+  --bg-sidebar: #fff;
   --radius-card: .75rem;
   --table-row-density: .625rem;
 }

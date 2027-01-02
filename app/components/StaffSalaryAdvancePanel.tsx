@@ -65,7 +65,7 @@ export function StaffSalaryAdvancePanel(){
  }
  if(!visible)return null;
  return <section className="hrm-advance-ledger" style={section} aria-label={t("Salary advance ledger")}>
-  <div><h2 style={{fontSize:17,margin:0}}>{t("Salary advance ledger")}</h2><p style={{fontSize:12,margin:"5px 0 0"}}>{t("Request, independently approve, and record external advance and repayment evidence. Payroll deductions and accounting postings are unchanged.")}</p></div>
+  <div><h2 style={{fontSize:17,margin:0}}>{t("Salary advance ledger")}</h2><p style={{fontSize:12,margin:"5px 0 0"}}>{t("Request, independently approve, and record external advance and repayment evidence. Payroll drafts recover the outstanding balance; accounting postings are unchanged.")}</p></div>
   {data&&(data.more_advances||data.more_receipts)&&<p role="status">{t("Showing recent advance records only. Outstanding balances include all receipts.")}</p>}
   {error&&<p role="alert">{t(error)}</p>}{notice&&<p role="status">{t(notice)}</p>}
   {data?.canCreate&&<form style={grid} onSubmit={request}>
