@@ -1,4 +1,6 @@
 import {RestoreSectionDefaults} from "../components/RestoreSectionDefaults";
+import {PaymentGatewayRules} from "../components/PaymentGatewayRules";
+import {PaymentTokenPanel,type TokenPanelState} from "../components/PaymentTokenPanel";
 import {dateValue,emptyValidity} from "../lib/payment-validity";
 import {checkoutMerchant} from "../lib/bkash-v2-live-uat.server";
 import {testState,testRuntime,type TestEnv} from "../lib/bkash-v2-erp-test-policy.server";
@@ -41,7 +43,7 @@ export async function loader({request,context}:LoaderFunctionArgs){
  const productionBase=tenant?await liveEndpoint(e,tenant).then(v=>v.baseUrl).catch(()=>""):"";
  const preference=tenant&&migrated?await readV2Preference(e,tenant).catch(()=>null):null;
  if(tenant&&environment==="live"&&enabled)enabled=!!await checkoutMerchant(e,tenant).catch(()=>null);
- return data({validity,preference,connections,environment,enabled,migrated,profiles,history,archive,erpTestAllowed,erpTest,liveMerchants,selectedLiveMerchant:selectedLiveMerchant?.merchant_account_id??Number(e.BKASH_V2_MERCHANT_ACCOUNT_ID||0),productionBase,liveEndpointReady:!!productionBase,canReveal:hasPermission(s,"payment.reveal_secret"),runtimeEnabled:e.BKASH_V2_ENABLED==="true",vaultReady:!!e.BKASH_V2_CREDENTIAL_VAULT_KEY},{headers:{"Cache-Control":"private, no-store"}});
+ return data({validity,preference,connections,environment,enabled,migrated,profiles,history,archive,erpTestAllowed,erpTest,liveMerchants,selectedLiveMerchant:selectedLiveMerchant?.merchant_account_id??Number(e.BKASH_V2_MERCHANT_ACCOUNT_ID||0),productionBase,liveEndpointReady:!!productionBase,canReveal:hasPermission(s,"payment.reveal_secret"),canResetToken:["admin","super_admin"].includes(s.role),runtimeEnabled:e.BKASH_V2_ENABLED==="true",vaultReady:!!e.BKASH_V2_CREDENTIAL_VAULT_KEY},{headers:{"Cache-Control":"private, no-store"}});
 }
 type Demo={invoiceId:string;customerCode:string;amount:string};
 type InvoiceRow={id:number;invoice_number:string;due:number};
@@ -118,6 +120,11 @@ export default function BkashV2Settings(){
    setRevealed(mode);setShowSecrets(true);setRevealMode(null);
   }catch{setError("Credential reveal not confirmed.");}finally{setAdminPassword("");setBusy(false);}
  }
+ const [tokens,setTokens]=useState<Record<"sandbox"|"live",TokenPanelState>|null>(null),[tokenRefresh,setTokenRefresh]=useState(0),[clockMs,setClockMs]=useState(0);
+ useEffect(()=>{setClockMs(Date.now());const id=setInterval(()=>setClockMs(Date.now()),30000);return ()=>clearInterval(id);},[]);
+ const editingToken=tokens?.[editingMode];
+ // Block Test only when no valid saved token is left AND bKash's hourly token limit is spent.
+ const testWait=editingToken&&!editingToken.accessTokenValid&&editingToken.nextTokenCallAtMs&&clockMs?Math.max(1,Math.ceil((editingToken.nextTokenCallAtMs-clockMs)/60000)):0;
  const [s3Order,setS3Order]=useState(""),[s3Status,setS3Status]=useState(""),[s3Report,setS3Report]=useState("");
  useEffect(()=>{try{const saved=sessionStorage.getItem("jupiter-bkash-s3-order");if(saved)setS3Order(saved);}catch{}},[]);
  const s3Popup=useRef<Window|null>(null);
@@ -199,13 +206,18 @@ export default function BkashV2Settings(){
       <div className="pg-full-field flex flex-wrap gap-2"><button type="button" className={button} onClick={()=>{if(showSecrets)clearRevealed();else setShowSecrets(true);}}>{showSecrets?"Hide":"Show"} typed values</button>
       {cfg.canReveal&&profiles[editingMode].configured&&<button type="button" className={button} disabled={busy} onClick={()=>{clearRevealed();setRevealMode(editingMode);}}>Reveal saved credentials</button>}
       <button type="submit" className={button+" pg-primary"} disabled={busy}>{enabled?"Save credentials (pause checkout if changed)":"Save encrypted credentials"}</button>
-      <button type="button" className={button} disabled={busy} onClick={()=>{if(!profiles[editingMode].configured){setError("আগে Credentials দিন — save this profile before Test Connection");return;}void call("connection",{environment:editingMode});}}>Test Connection</button></div>
+      <button type="button" className={button} disabled={busy||!!testWait} title={testWait?"bKash ঘণ্টায় ২ বার টোকেন দেয়। "+testWait+" মিনিট পরে চাপুন।":undefined} onClick={()=>{if(!profiles[editingMode].configured){setError("আগে Credentials দিন — save this profile before Test Connection");return;}
+       // A test with no valid saved token spends one of bKash's two token calls this hour.
+       const t=tokens?.[editingMode];if(t&&!t.accessTokenValid&&!window.confirm("জমা টোকেন নেই, তাই এই টেস্ট bKash থেকে একটা নতুন টোকেন নেবে (ঘণ্টায় ২ বারের একটা)। চালাবেন?"))return;
+       void call("connection",{environment:editingMode}).finally(()=>setTokenRefresh(n=>n+1));}}>{testWait?"Test Connection ("+testWait+" মিনিট পরে)":"Test Connection"}</button></div>
       {(!cfg.vaultReady||!cfg.migrated)&&<p className="pg-full-field pg-muted" role="status">Credential storage is not ready. Saving requires the existing vault and database.</p>}
      </div>
     </form>
     {sandbox&&<div className="flex flex-wrap gap-2"><button className={button+" pg-primary"} disabled={busy||!enabled} onClick={()=>{{void runS3();document.getElementById("bkash-s3-evidence")?.scrollIntoView({block:"start"});}}}> {s3Order?"Continue S-3":"Run Sandbox S-3 Tests (6 APIs)"} </button><button className={button} disabled={!s3Report} onClick={()=>navigator.clipboard.writeText(s3Report).catch(()=>setError("Copy failed; select the report manually."))}>Copy S-3 Report</button></div>}
     {saveNotice&&<p role="status" className="pg-muted">{saveNotice}</p>}
     {error&&<p role="alert" className="text-red-700">{error}</p>}
+    <PaymentGatewayRules gateway="bkash"/>
+    <PaymentTokenPanel canReset={cfg.canResetToken===true} onState={setTokens} refreshKey={tokenRefresh}/>
     {revealMode&&<section className="rounded border p-3 space-y-2" aria-label="Confirm credential reveal"><p>Re-enter your ERP admin password to reveal the saved {revealMode} profile. Values clear after 60 seconds.</p><label>ERP admin password<input type="password" autoComplete="current-password" className="block w-full rounded border p-2" value={adminPassword} onChange={ev=>setAdminPassword(ev.target.value)}/></label><button type="button" className={button} disabled={busy||!adminPassword} onClick={()=>void revealProfile()}>Verify &amp; Reveal</button><button type="button" className={button} onClick={clearRevealed}>Cancel</button></section>}
     <p className="pg-muted">Saving changed credentials or endpoint may pause checkout automatically; pending payments and token limits remain protected. No automatic re-enable. Only re-authenticated admins can reveal saved values.</p>
    </section>

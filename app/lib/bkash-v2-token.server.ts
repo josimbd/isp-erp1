@@ -240,3 +240,23 @@ export function checkoutUrl(e:V2Env,value:unknown){
  if(u.protocol!=="https:"||u.username||u.password||u.port||!c.checkoutHosts.some(h=>h===u.hostname||(c.mode==="live"&&(h==="*.bka.sh"||h==="*.bkash.com")&&u.hostname.endsWith(h.slice(1))&&u.hostname!==h.slice(2)))||(c.mode==="sandbox")!==u.hostname.includes("sandbox"))throw new V2Error("UNTRUSTED_CHECKOUT_URL",502);
  return u.href;
 }
+/** Token state for the admin panel. Never returns token values: only whether
+ * an access or refresh token is saved, expiry, and the shared hourly budget. */
+export async function v2TokenState(e:V2Env){
+ const c=cfg(e),scope=await tokenScope(c),now=clock(),row=await one<TokenRow>(e,"SELECT * FROM bkash_v2_token WHERE scope=?",scope);
+ const revision=e.BKASH_V2_CREDENTIAL_UPDATED_AT_MS??0;
+ let refreshSaved=false,accessSaved=false;
+ if(row?.ciphertext&&row.call_newer_ms>=revision){try{const t=await openToken(e,row,scope);accessSaved=!!t&&usableToken(t.access);refreshSaved=!!t&&usableToken(t.refresh)&&t.refreshUntil>now;}catch{/* shown as not saved */}}
+ const calls=[row?.call_newer_ms??0,row?.call_older_ms??0].filter(x=>x>now-3600000).length;
+ const nextAt=row?Math.max(row.call_older_ms+3600000,row.call_newer_ms+AUTH_MIN_SPACING_MS,row.lease_until_ms):0;
+ return {environment:c.mode,accessTokenSaved:accessSaved,accessTokenValid:accessSaved&&!!row&&row.expires_at_ms>now,expiresAtMs:row?.expires_at_ms||null,refreshTokenSaved:refreshSaved,
+  lastTokenCallAtMs:row?.call_newer_ms||null,tokenCallsThisHour:calls,tokenCallsPerHour:2,nextTokenCallAtMs:nextAt>now?nextAt:null,busy:!!row?.lease_id&&row.lease_until_ms>now};
+}
+/** Forget the saved tokens without any provider call. The hourly budget is
+ * kept, so the next Test Connection takes one Grant Token when allowed. */
+export async function resetV2Token(e:V2Env){
+ const c=cfg(e),scope=await tokenScope(c),now=clock();
+ const r=await run(e,"UPDATE bkash_v2_token SET ciphertext=NULL,iv=NULL,expires_at_ms=0 WHERE scope=? AND lease_until_ms<=?",scope,now);
+ if(r.meta.changes!==1&&await one(e,"SELECT 1 FROM bkash_v2_token WHERE scope=? AND lease_until_ms>?",scope,now))throw new V2Error("TOKEN_BUSY_OR_RATE_LIMIT",409);
+ return v2TokenState(e);
+}
