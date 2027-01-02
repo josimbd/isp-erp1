@@ -32,7 +32,7 @@ const js=buildSync({stdin:{resolveDir:process.cwd(),loader:"tsx",contents:`
  style={{"--color-text-main":theme==="light"?"#1e293b":"#edf4ff","--bg-app":theme==="light"?"#f3f6fa":"#101c30","--bg-surface":theme==="light"?"white":"#192941"}}>
  <aside className="j-sidebar"><nav className="j-nav"><PublishedMenu items={workspace.sidebar} lang={language} directory={{sections:workspace.sections}}/></nav></aside>
  <div className="j-main"><div className="j-content"><Outlet/></div></div>
- </div></UiLanguageContext.Provider>,children:[{path:"branches",action,element:<BranchWorkspace headOffice={headOffice} writableBranches={headOffice?[]:[1]}
+ </div></UiLanguageContext.Provider>,children:[{path:"branches",action,element:<BranchWorkspace canSeeType={true} headOffice={headOffice} writableBranches={headOffice?[]:[1]}
  branches={headOffice?branches:branches.slice(0,1)} pops={headOffice?pops:pops.filter(p=>p.branch_id===1)} policies={headOffice?policies:[]} staff={[]} scopes={[]}/> }]}],{initialEntries:["/branches"]});
  createRoot(document.getElementById("root")).render(<RouterProvider router={router}/>);
  `},bundle:true,write:false,format:"iife",platform:"browser",jsx:"automatic",loader:{".css":"text"},define:{"process.env.NODE_ENV":'"production"'}}).outputFiles[0].text;

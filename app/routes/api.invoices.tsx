@@ -181,8 +181,11 @@ export async function action({ context, request }: ActionFunctionArgs) {
     notifications_requested: false, sms_sent: false, email_sent: false, email_status: "not_requested", meta: result.meta
   }, { status: 201, headers: { "Cache-Control": "no-store" } });
   try{const persisted=await env.DB.prepare("SELECT amount FROM invoices WHERE id=? AND customer_id=?").bind(invoiceId,customerId).first<{amount:number}>();if(!persisted)throw Error("Invoice unavailable");billedAmount=Number(persisted.amount);}catch{invoiceUrl=null;}
+  let smsBrand = "";
+  try { const { published } = await import("../lib/ui-settings.server"); smsBrand = (await published(env.DB))?.config?.branding?.companyName?.trim().slice(0, 40) || ""; }
+  catch { smsBrand = ""; }
   const smsMessage = invoiceUrl
-    ? `JupiterBD: Invoice ${invoiceNumber} for BDT ${billedAmount.toFixed(2)} is generated. Due: ${dueDate || "Please check invoice"}. View/download: ${invoiceUrl}`
+    ? `${smsBrand ? smsBrand + ": " : ""}Invoice ${invoiceNumber} for BDT ${billedAmount.toFixed(2)} is generated. Due: ${dueDate || "Please check invoice"}. View/download: ${invoiceUrl}`
     : "";
   // Invoice creation has already committed. Notification/provider failures must
   // not turn the successful creation into a 500 (and prompt duplicate retries).
