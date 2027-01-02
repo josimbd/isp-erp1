@@ -56,6 +56,7 @@ import { findVerifiedSessionCustomers, loadClientConnectionHistory, loadClientNe
 import { getSmsConfig } from "../lib/sms";
 
 import { inactivePendingClientsLink,clientLifecycleLinks } from "../lib/ui-navigation";
+import { invoiceEmailReady } from "../lib/email";
 
 const QuickIcon=({path}:{path:string})=><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" aria-hidden="true"><path d={path}/></svg>;
 const filterLabel = {display:"grid",gap:5,fontSize:11,fontWeight:700,color:"var(--jos-muted,#526777)"} as const;
@@ -92,9 +93,12 @@ async function loadCustomerDirectory({ context, request }: LoaderFunctionArgs, i
   const {billing:billingStatus,account:status}=directoryStatusFilters(url.searchParams);
   const layout = await mergeTable(db,"clients",await readListLayout(db,"clients"),uiTable);
   const mayReadColumn = (label:string) => {
+    if(label==="Client Type"&&!hasPermission(session,"customers.type.view"))return false;
+    if(["Monthly Bill","Received","VAT","Due","Advance","Payment Date"].includes(label)&&!hasPermission(session,"billing.view")&&!hasPermission(session,"payments.view"))return false;
     const field = layout.items.find(i=>i.id==="c"+columnNames.clients.indexOf(label));
     return (!field?.permission || hasPermission(session,field.permission)) && (!field?.resourcePermission||hasPermission(session,field.resourcePermission));
   };
+  if(clean("client_type")&&!mayReadColumn("Client Type"))throw new Response("Permission required",{status:403});
   const filterPayments = (hasPermission(session,"billing.view") || hasPermission(session,"payments.view"))
     && mayReadColumn("Due") && mayReadColumn("Received");
   const filterInternet = hasPermission(session,"customers.update") && hasPermission(session,"network.mikrotik.manage") && mayReadColumn("Internet ON/OFF");
@@ -292,7 +296,7 @@ async function loadCustomerDirectory({ context, request }: LoaderFunctionArgs, i
       staff: staffRows.results || [], boxes: boxRows.results || [], zones: zoneRows.results || [],
       subZones: subZoneRows.results || [], packages: packageRows.results || [],
       servers: serverRows.results || [], protocols: protocolRows.results || [], profiles: profileRows.results || [],
-      clientTypes: clientTypeRows.results || [], connectionTypes: connectionRows.results || [],
+      clientTypes: mayReadColumn("Client Type")?(clientTypeRows.results || []):[], connectionTypes: connectionRows.results || [],
       billingStatuses: (billingRows.results || []).map(option=>({...option,value:option.value.trim().toLowerCase()})).filter(option=>option.value && option.value!=="left"),
       routers:networkOptions,branches:branchOptions,pops:popOptions,
     },
@@ -306,7 +310,7 @@ async function loadCustomerDirectory({ context, request }: LoaderFunctionArgs, i
     canEditPayment: hasPermission(session,"payments.remarks.edit") || hasPermission(session,"payments.assign_receiver"),
     canNetworkDetails,
     smsConfigured: Boolean(smsConfig?.apiUrl),
-    emailConfigured: Boolean(integrationEnv.RESEND_API_KEY?.trim() && integrationEnv.INVOICE_FROM_EMAIL?.trim()),
+    emailConfigured: await invoiceEmailReady(integrationEnv as Env),
     staff: staffRows.results || [], boxes: boxRows.results || [],
   };
 }
@@ -616,8 +620,8 @@ const { allowedSort, preferenceOwner, listView, data, search, status, inactivePe
               <label style={filterLabel}>{t("Protocol Type")}<select name="protocol" defaultValue={filters.protocol} style={filterControl}><option value="">{t("All Protocols")}</option>{filterOptions.protocols.map((x:any)=><option key={x.value} value={x.value}>{x.label||x.value}</option>)}</select></label>
               <label style={filterLabel}>{t("Profile")}<select name="profile" defaultValue={filters.profile} style={filterControl}><option value="">{t("All Profiles")}</option>{filterOptions.profiles.map((x:any)=><option key={x.value} value={x.value}>{x.value}</option>)}</select></label>
               <label style={filterLabel}>{t("Box")}<select name="box" defaultValue={filters.box} style={filterControl}><option value="">{t("All Boxes")}</option>{filterOptions.boxes.map((x:any)=><option key={x.id} value={x.id}>{x.zone_name} / {x.sub_zone_name} / {x.name}</option>)}</select></label>
-              <label style={filterLabel}>{t("Client Type")}<select name="client_type" defaultValue={filters.clientType} style={filterControl}><option value="">{t("All Client Types")}</option>{filterOptions.clientTypes.map((x:any)=><option key={x.value} value={x.value}>{x.label||x.value}</option>)}</select></label>
-              <label style={filterLabel}>{t("Connection Type")}<select name="connection_type" defaultValue={filters.connectionType} style={filterControl}><option value="">{t("All Connection Types")}</option>{filterOptions.connectionTypes.map((x:any)=><option key={x.value} value={x.value}>{x.label||x.value}</option>)}</select></label>
+              {sourceFieldVisible("c5")&&<label style={filterLabel}>{t("Client Type")}<select name="client_type" defaultValue={filters.clientType} style={filterControl}><option value="">{t("All Client Types")}</option>{filterOptions.clientTypes.map((x:any)=><option key={x.value} value={x.value}>{x.label||x.value}</option>)}</select></label>
+              }<label style={filterLabel}>{t("Connection Type")}<select name="connection_type" defaultValue={filters.connectionType} style={filterControl}><option value="">{t("All Connection Types")}</option>{filterOptions.connectionTypes.map((x:any)=><option key={x.value} value={x.value}>{x.label||x.value}</option>)}</select></label>
               {canFilterConnection&&<label style={filterLabel}>{t("MikroTik Status")}<select name="connection_status" defaultValue={filters.connectionStatus} style={filterControl}><option value="">{t("All Live Statuses")}</option><option value="online">{t("Online")}</option><option value="offline">{t("Offline")}</option><option value="unknown">{t("Unknown / stale")}</option></select></label>}
               <label style={filterLabel}>{t("Assigned To")}<select name="assigned_to" defaultValue={filters.assignedTo} style={filterControl}><option value="">{t("All Staff")}</option>{filterOptions.staff.map((x:any)=><option key={x.id} value={x.name}>{x.name}</option>)}</select></label>
               <label style={filterLabel}>{t("Expire Date From")}<input type="date" name="expire_from" defaultValue={filters.expireFrom} style={filterControl}/></label>
