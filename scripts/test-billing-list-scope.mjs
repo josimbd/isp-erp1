@@ -58,6 +58,8 @@ let networkReads=0,networkSamples=new Map();
 context.loadClientNetworkObservations=async(db,ids)=>{networkReads++;return {observations:new Map(ids.map(id=>[id,networkSamples.get(id)||{live_pppoe_ip:null,ip_state:'waiting',download_bps:null,upload_bps:null,rate_sampled_at:null,rate_history:[]}]))};};
 context.saleScope=async()=>null;
 context.getSmsConfig = async () => { smsReads++; return { apiUrl: 'https://sms.example.invalid/' }; };
+// The own-channel lookup is covered by test-email-tenant-brand.mjs; here only the bindings decide.
+context.invoiceEmailReady = async env => Boolean(env.RESEND_API_KEY?.trim() && env.INVOICE_FROM_EMAIL?.trim());
 Object.assign(context,await import('../app/lib/billing-discount.ts'));
 context.staffIdentitySchema=(await import('../app/lib/customer-staff-identity-schema.server.ts')).staffIdentitySchema;
 context.releaseFieldSql=(await import('../app/lib/customer-release-fields.ts')).releaseFieldSql;

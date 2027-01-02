@@ -56,6 +56,7 @@ import { findVerifiedSessionCustomers, loadClientConnectionHistory, loadClientNe
 import { getSmsConfig } from "../lib/sms";
 
 import { inactivePendingClientsLink,clientLifecycleLinks } from "../lib/ui-navigation";
+import { invoiceEmailReady } from "../lib/email";
 
 const filterLabel = {display:"grid",gap:5,fontSize:11,fontWeight:700,color:"var(--jos-muted,#526777)"} as const;
 const filterControl = {width:"100%",minWidth:0,boxSizing:"border-box" as const,padding:9,border:"1px solid var(--jos-line,#d4e0e7)",borderRadius:8,background:"var(--jos-paper,#fff)",color:"var(--jos-ink,#142440)",fontSize:12};
@@ -305,7 +306,7 @@ async function loadCustomerDirectory({ context, request }: LoaderFunctionArgs, i
     canEditPayment: hasPermission(session,"payments.remarks.edit") || hasPermission(session,"payments.assign_receiver"),
     canNetworkDetails,
     smsConfigured: Boolean(smsConfig?.apiUrl),
-    emailConfigured: Boolean(integrationEnv.RESEND_API_KEY?.trim() && integrationEnv.INVOICE_FROM_EMAIL?.trim()),
+    emailConfigured: await invoiceEmailReady(integrationEnv as Env),
     staff: staffRows.results || [], boxes: boxRows.results || [],
   };
 }

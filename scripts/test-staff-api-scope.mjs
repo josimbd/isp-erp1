@@ -41,7 +41,7 @@ const mocks = {
   'sms.ts': {...smsContract,renderSmsTemplate: () => {throw new Error('Unexpected template rendering in legacy staff scope fixture');},sendSms: async (_db,phone,message) => {notificationCalls++; sentMessages.push({phone,message}); return smsOutcome;},getSmsConfig: async () => ({apiUrl:smsGatewayReady?'https://gateway.example.invalid/send':null})},
   'customer-retention.server.ts': {retentionAccess:async()=>{throw Error('Unexpected retention action in legacy SMS fixture')},retentionPreview:async()=>{throw Error('Unexpected retention preview in legacy SMS fixture')}},
   'sms-vault.server.ts': {openSmsRetry:async()=>{throw Error('Unexpected SMS retry payload disclosure');},sealSmsRetry:async()=>{throw Error('Unexpected SMS retry payload write');},retireCustomSmsGateway:async()=>{throw Error('Unexpected SMS gateway retirement');},revealSmsGatewayCredentials: async () => {throw new Error('Unexpected credential disclosure');},sendSmsViaVault: async () => {throw new Error('Unexpected encrypted gateway dispatch');},smsGatewayConfigured: async () => smsVaultConfigured,smsGatewayEnabled: async () => {smsVaultEnabledReads++;return smsVaultEnabled;},setSmsGatewayEnabled: async () => {throw new Error('Unexpected gateway state change');},updateSmsGatewayCredentials: async () => {throw new Error('Unexpected gateway credential update');},refreshSmsGatewayBalance:async()=>{throw Error('Unexpected live balance request');},checkKhudebartaDelivery:async()=>{throw Error('Unexpected DLR request');},probeBulk24Gateway:async()=>{throw Error('Unexpected connection probe');},saveSmsGatewayPortal:async()=>{throw Error('Unexpected portal update');},setSmsGatewayService:async()=>{throw Error('Unexpected service change');},smsGatewayServiceEnabled:async()=>{throw Error('Unexpected service selection');}},
-  'email.ts': {sendInvoiceEmail: async () => {notificationCalls++; return {success:true};}},
+  'email.ts': {sendInvoiceEmail: async () => {notificationCalls++; return {success:true};},invoiceEmailReady: async env => Boolean(env.RESEND_API_KEY?.trim() && env.INVOICE_FROM_EMAIL?.trim())},
 };
 function loaderDeclaration(original,name="loader") {
   // The React Router entry is exported; the shared server helper must stay private.
@@ -83,8 +83,8 @@ async function load(filename,dependency=false) {
   }
   if (path.basename(absolute) === 'customers._index.tsx') {
     // Evaluate the actual page loader and data imports without rendering JSX.
-    const imports=original.split('\n').filter(line=>/^import .* from "\.\.\/lib\/(permanent-discount.server|cascade.server|pending-collections.server|ledger-network|ledger-network.server|configuration-options|billing-status|db|customer-presence-summary|customer-branch-scope.server|online-client-monitoring.server|auth.server|sms|list-layout|list-layout.server|ui-table.server)";/.test(line));
-    assert.equal(imports.length,16,'Load the page data dependencies from source');
+    const imports=original.split('\n').filter(line=>/^import .* from "\.\.\/lib\/(permanent-discount.server|cascade.server|pending-collections.server|ledger-network|ledger-network.server|configuration-options|billing-status|db|customer-presence-summary|customer-branch-scope.server|online-client-monitoring.server|auth.server|sms|email|list-layout|list-layout.server|ui-table.server)";/.test(line));
+    assert.equal(imports.length,17,'Load the page data dependencies from source');
     original=imports.join('\n')+'\n'+loaderDeclaration(original)+'\n'+loaderDeclaration(original,'loadCustomerDirectory')+'\nexport default null;';
   }
   const source = stripTypeScriptTypes(original,{mode:'strip'});

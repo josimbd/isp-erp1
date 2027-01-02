@@ -33,23 +33,46 @@ async function brandName(env: EmailEnv): Promise<string> {
   return headerSafe(env.INVOICE_FROM_NAME || "");
 }
 
+type Sender = { apiKey: string; address: string; name: string };
+const addressOf = (value: string) => /^[^\s@<>]+@[^\s@<>]+\.[a-z]{2,}$/i.test(value) ? value : null;
+
+/** Installation bindings first; otherwise this ISP's own saved email channel
+ * (encrypted in its own database), so a hosted ISP never sends as another. */
+async function invoiceSender(env: EmailEnv): Promise<Sender | null> {
+  const apiKey = env.RESEND_API_KEY?.trim(), address = env.INVOICE_FROM_EMAIL?.trim();
+  if (apiKey && address) return { apiKey, address, name: await brandName(env) };
+  try {
+    const { savedChannels } = await import("./otp-settings.server");
+    const own = await savedChannels(env as EmailEnv & { SMS_VAULT_ROOT_KEY?: string });
+    const from = own.EMAIL_FROM?.trim() ?? "", key = own.RESEND_API_KEY?.trim() ?? "";
+    const named = /^(.*)<([^<>]+)>$/.exec(from);
+    const saved = addressOf(named ? named[2].trim() : from);
+    if (key && saved) return { apiKey: key, address: saved, name: headerSafe(named?.[1] ?? "") || await brandName(env) };
+  } catch { /* Secure storage unavailable: no own channel. */ }
+  return null;
+}
+
+/** Whether invoice email can be sent for this installation or ISP. */
+export async function invoiceEmailReady(env: EmailEnv): Promise<boolean> {
+  return billingEmailManaged(env) || !!await invoiceSender(env);
+}
+
 function originOf(url: string | undefined): string | null {
   try { const parsed = new URL(String(url || "").trim()); return parsed.protocol === "https:" || parsed.protocol === "http:" ? parsed.origin : null; }
   catch { return null; }
 }
 
-/** Send a transactional invoice email through Resend. Secrets are Worker bindings, never D1 settings. */
+/** Send a transactional invoice email through Resend with the installation's or ISP's own sender. */
 export async function sendInvoiceEmail(
   env: EmailEnv,
   input: InvoiceEmailInput
 ): Promise<{ success: boolean; error?: string }> {
   if (billingEmailManaged(env)) return sendManagedInvoiceEmail(env, input.invoiceNumber, input.to);
-  const apiKey = env.RESEND_API_KEY?.trim();
-  const fromEmail = env.INVOICE_FROM_EMAIL?.trim();
-  if (!apiKey || !fromEmail) {
-    return { success: false, error: "Email provider not configured (RESEND_API_KEY / INVOICE_FROM_EMAIL)" };
+  const sender = await invoiceSender(env);
+  if (!sender) {
+    return { success: false, error: "Email provider not configured (RESEND_API_KEY / INVOICE_FROM_EMAIL or the ISP's own email channel)" };
   }
-  const fromName = await brandName(env);
+  const { apiKey, address: fromEmail, name: fromName } = sender;
   const safeName = escapeHtml(input.customerName);
   const safeInvoice = escapeHtml(input.invoiceNumber);
   const safeDue = escapeHtml(input.dueDate || "Please check your invoice");
@@ -87,10 +110,9 @@ export async function sendMonthlyBillingEmail(
   input: Omit<InvoiceEmailInput, "invoiceUrl">
 ): Promise<{ success: boolean; error?: string }> {
   if (billingEmailManaged(env)) return { success: false, error: "Managed billing email requires its guarded queue" };
-  const apiKey = env.RESEND_API_KEY?.trim();
-  const fromEmail = env.INVOICE_FROM_EMAIL?.trim();
-  if (!apiKey || !fromEmail) return { success: false, error: "Email provider not configured (RESEND_API_KEY / INVOICE_FROM_EMAIL)" };
-  const fromName = await brandName(env);
+  const sender = await invoiceSender(env);
+  if (!sender) return { success: false, error: "Email provider not configured (RESEND_API_KEY / INVOICE_FROM_EMAIL or the ISP's own email channel)" };
+  const { apiKey, address: fromEmail, name: fromName } = sender;
   const safeName = escapeHtml(input.customerName);
   const safeInvoice = escapeHtml(input.invoiceNumber);
   const safeDue = escapeHtml(input.dueDate || "Please check your customer portal");
