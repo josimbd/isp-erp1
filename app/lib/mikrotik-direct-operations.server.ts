@@ -22,7 +22,10 @@ const hex=(bytes:ArrayBuffer)=>Array.from(new Uint8Array(bytes),b=>b.toString(16
 const base64=(bytes:Uint8Array)=>btoa(Array.from(bytes,b=>String.fromCharCode(b)).join("")).replaceAll("+","-").replaceAll("/","_").replace(/=+$/,"");
 function unbase64(value:string){
   if(!/^[A-Za-z0-9_-]+$/.test(value)||value.length%4===1)throw Error("Invalid session proof.");
-  return Uint8Array.from(atob(value.replaceAll("-","+").replaceAll("_","/")+"=".repeat((4-value.length%4)%4)),c=>c.charCodeAt(0));
+  const bytes=Uint8Array.from(atob(value.replaceAll("-","+").replaceAll("_","/")+"=".repeat((4-value.length%4)%4)),c=>c.charCodeAt(0));
+  // Exact proof identity is required by the existing one-use receipt.
+  if(base64(bytes)!==value)throw Error("Invalid session proof.");
+  return bytes;
 }
 
 // Router API uptime is independently parsed here: the frozen Agent parser is a
