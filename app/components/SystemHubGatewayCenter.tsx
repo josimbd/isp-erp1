@@ -54,6 +54,7 @@ export function SystemHubGatewayCenter({data,bn,busy,onRefresh}:{data:GatewayCen
  return <section className="hub-gw" aria-label={tr("Gateway Center","গেটওয়ে সেন্টার")}>
   <p>{tr("Each gateway's mode switch and test runner opens in its own module, with that module's permission and safety checks. No credential is shown here.","প্রতিটা গেটওয়ের মোড বদল ও টেস্ট তার নিজের মডিউলে খোলে, সেই মডিউলের অনুমতি ও নিরাপত্তা যাচাই মেনে। এখানে কোনো পাসওয়ার্ড বা কী দেখানো হয় না।")}</p>
   <div className="hub-gw-actions">
+   <Link className="hub-3d" to="/system-hub?section=gateways#resend">{tr("Resend & OTP channels","Resend ও OTP চ্যানেল")}</Link>
    <button type="button" className="hub-3d" disabled={busy} onClick={onRefresh}>{tr("Refresh","রিফ্রেশ")}</button>
    <button type="button" className="hub-3d" onClick={()=>void copy()}>{tr("Copy report","রিপোর্ট কপি")}</button>
    <button type="button" className="hub-3d" onClick={download}>{tr("Download report","রিপোর্ট ডাউনলোড")}</button>
