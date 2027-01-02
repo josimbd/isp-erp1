@@ -118,6 +118,10 @@ export async function dispatchReceipts(env:Context) {
       .bind(tenant,crypto.randomUUID())
     const [result]=await db.batch([claim,receiptJobs(db,tenant,row),receipt])
     if (result.meta.changes===1) {
+      // Add-on email is isolated from the verified payment/SMS/renewal jobs.
+      // No historic payment is replayed and an email failure never blocks them.
+      if ((env as {BILLING_EMAIL_ENABLED?:string}).BILLING_EMAIL_ENABLED==="true")
+        observations.push(import("../../app/lib/billing-email.server").then(m=>m.sendVerifiedBillPaidEmail(env,row)).catch(()=>{}))
       const {paymentId,customerId,invoiceId}=row
       if(row.invoiceStatus==="paid")observations.push(bus.publish(tenant,"BILL_PAID",{phase:"invoice_paid"}))
       else await bus.publish(tenant,"BILLING_PAYMENT_SUCCESS",{paymentId,customerId,invoiceId})

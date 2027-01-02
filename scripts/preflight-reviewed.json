@@ -26,6 +26,7 @@
     ]
   },
   "sql": {
+    "migrations/2027-01-01-staff-finance-scope.sql": "4a57605ba2799cbd597fe7d755c311370801aec4257d0c12e10a969929678f8e",
     "apps/control-plane/migrations/joslink-license/0001_license_control.sql": "9eeb93940a47a7f8e4bc465d28124caa93ef8e279d40fa031ca501387108b120",
     "schema.sql": "150b02026728325e5dc865237b51a8ac208aef7bc4600a32478a2581e75b627d",
     "apps/control-plane/migrations/2026-12-27-ai-global-noc.sql": "02e56c014dad8decbae2fd581bc63659f0812c0c6eacb4d9e63926dec4a23193",
@@ -470,5 +471,5 @@
     "workers/app.ts runAutoSuspend 2",
     "workers/app.ts sendSms 5"
   ],
-  "tests": "4c2084e32076322516c4f411dcddb6f70a5069310d5ed6fc60f2b83f5b453046"
+  "tests": "9fac156959012a4ce4defed3f4cc7208c7135da758a403fa6d417b6c35852216"
 }

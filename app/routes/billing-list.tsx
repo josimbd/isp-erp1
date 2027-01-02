@@ -37,6 +37,7 @@ import { useState, type ComponentPropsWithoutRef } from "react";
 import { getStaffSession, hasPermission, type AuthEnv } from "../lib/auth.server";
 import { getSmsConfig } from "../lib/sms";
 import { STAFF_CUSTOMER_SCOPE_SQL } from "../lib/customer-branch-scope.server";
+import { invoiceEmailReady } from "../lib/email";
 
 const billingGroups = [
   {id:"identity",label:"Client / PPPoE / Code",columns:[2,1,0]},
@@ -274,7 +275,7 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
   const smsConfig=canNotify?await getSmsConfig(db):null;
   const integrationEnv=env as Env & {RESEND_API_KEY?:string;INVOICE_FROM_EMAIL?:string};
   const smsConfigured=Boolean(smsConfig?.apiUrl);
-  const emailConfigured=Boolean(integrationEnv.RESEND_API_KEY?.trim()&&integrationEnv.INVOICE_FROM_EMAIL?.trim());
+  const emailConfigured=await invoiceEmailReady(integrationEnv as Env);
   // Cache online_since is first-observed time; unknown current starts stay null.
   for(const row of rows.results as any[])row.online_since=null;
   if(readable("M.Status / Last Seen")&&rows.results.length){
@@ -311,6 +312,10 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
   if(!hasPermission(session,"payments.view"))for(const row of rows.results as any[])delete row.period_receipt_payment_id;
   // Legacy response totals are still part of the loader payload. Redact them
   // along with the visible month totals, rather than only hiding their UI.
+  if(!hasPermission(session,"billing.summary.view")){
+    for(const key of ["generated","monthly","due","received","advance"])if(summary)Reflect.deleteProperty(summary,key);
+    for(const key of ["billed_amount","due","collected"])if(periodSummary)Reflect.deleteProperty(periodSummary,key);
+  }
   const summaryFields:Record<string,string[]>={"Monthly Bill":["generated","monthly"],"Due":["due"],"Received":["received"],"Advance":["advance"]};
   for(const [label,keys] of Object.entries(summaryFields))if(!readable(label)&&summary)for(const key of keys)delete (summary as any)[key];
   if(periodSummary&&!readable("Monthly Bill"))delete (periodSummary as any).billed_amount;

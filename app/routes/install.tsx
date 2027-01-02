@@ -1,12 +1,15 @@
 import {useMemo,useState,type FormEvent} from "react";
-import {Link,type LoaderFunctionArgs} from "react-router";
+import {Link,useLoaderData,type LoaderFunctionArgs} from "react-router";
 import {installationReady,type InstallationEnv} from "../lib/tenant-installation.server";
-import {formatTenantPhone,localizationKeys,localizationPresetCountries,regionHints,suggestTenantLocalization,validateTenantLocalization,type TenantLocalization} from "../lib/tenant-localization";
+import {formatTenantPhone,localizationKeys,regionHints,validateTenantLocalization,type TenantLocalization} from "../lib/tenant-localization";
 import {useUiLanguage} from "../lib/use-ui-language";
+import {connectionCountry,suggestCountryDraft} from "../lib/country-profile-draft";
+import {CountryProfileSelector} from "../components/CountryProfileSelector";
 export const headers=()=>({"Cache-Control":"private, no-store"});
 export async function loader({request,context}:LoaderFunctionArgs){
  if(!await installationReady(context.cloudflare.env as InstallationEnv,request))throw new Response("Installation unavailable",{status:404,headers:{"Cache-Control":"private, no-store"}});
- return null;
+ const original=(context as {verificationRequest?:Request}).verificationRequest;
+ return {countryHint:connectionCountry(original??request)};
 }
 const names:Record<keyof TenantLocalization,string>={
  country_code:"Country code",phone_dial_code:"Dial code",address_region_label:"Address region label",kyc_id_label:"Identity document label",
@@ -17,11 +20,16 @@ const choices:Partial<Record<keyof TenantLocalization,string[]>>={
  number_grouping:["south_asian","international"],date_format:["DD/MM/YYYY","MM/DD/YYYY","YYYY-MM-DD"],time_format:["12h","24h"],week_start_day:["saturday","sunday","monday"],currency_position:["before","after"],currency_decimals:["0","2"],fiscal_year_start_month:Array.from({length:12},(_,i)=>String(i+1))
 };
 type Step=0|1|2;
+// The offline country reference fills every region; ambiguous values stay empty for the owner.
+function draftFor(code:string):Record<string,string>{
+ const draft=suggestCountryDraft(code);
+ if(!draft.country_code)return /^[A-Z]{0,2}$/.test(code)?{country_code:code}:{};
+ return Object.fromEntries(Object.entries(draft).filter(([,value])=>value!==""));
+}
 const stepNames=["Organization and country","Administrator","Authorize and finish"];
 // Server field names map back to the step that shows them.
 const stepOf:Record<string,Step>={organization_name:0,localization:0,name:1,email:1,phone:1,password:1,confirm:1,setupToken:2,license:2};
 const emptyForm={organization_name:"",name:"",email:"",phone:"",password:"",confirm:"",setupToken:"",license:""};
-const isPreset=(code:string)=>(localizationPresetCountries as readonly string[]).includes(code);
 const css=`.jos-setup{min-height:100dvh;background:var(--jos-brand-chrome);color:var(--jos-ink);font:15px/1.5 system-ui,sans-serif;padding:24px 14px;box-sizing:border-box}
 .jos-setup-card{max-width:720px;margin:0 auto;background:var(--jos-paper);border:1px solid var(--jos-brand-stroke);border-radius:14px;overflow:hidden}
 .jos-setup-head{padding:18px 22px;background:linear-gradient(120deg,var(--jos-logo-cyan),var(--jos-logo-plum));color:var(--jos-action-text)}
@@ -46,10 +54,11 @@ const css=`.jos-setup{min-height:100dvh;background:var(--jos-brand-chrome);color
 .jos-setup-hint{margin:0;font-size:12px;color:var(--jos-muted)}
 @media(prefers-color-scheme:dark){.jos-setup{background:var(--jos-brand-chrome-dark)}.jos-setup-card,.jos-setup input,.jos-setup select,.jos-setup textarea{background:var(--jos-brand-paper-dark);color:var(--jos-action-text);border-color:var(--jos-brand-stroke-dark)}.jos-setup,.jos-setup-summary dd{color:var(--jos-action-text)}.jos-setup-summary,.jos-setup-phone b,.jos-setup-error{background:var(--jos-brand-stroke-dark)}.jos-setup-hint,.jos-setup-summary dt{color:var(--jos-brand-blue-light)}}`;
 export default function Install(){
+ const {countryHint}=useLoaderData<typeof loader>();
  const {t,language}=useUiLanguage();
  const [step,setStep]=useState<Step>(0);
  const [form,setForm]=useState<Record<string,string>>(emptyForm);
- const [values,setValues]=useState<Record<string,string>>({}),[custom,setCustom]=useState(false);
+ const [values,setValues]=useState<Record<string,string>>(()=>countryHint?draftFor(countryHint):{});
  const [busy,setBusy]=useState(false),[complete,setComplete]=useState(false),[message,setMessage]=useState(""),[field,setField]=useState("");
  const country=values.country_code??"";
  const hints=useMemo(()=>regionHints(country),[country]);
@@ -60,11 +69,7 @@ export default function Install(){
  const set=(key:string)=>(e:{target:{value:string}})=>setForm(old=>({...old,[key]:e.target.value}));
  function pick(code:string){
   const upper=code.trim().toUpperCase();
-  const suggestion=suggestTenantLocalization(upper);
-  if(suggestion){setValues(Object.fromEntries(localizationKeys.map(k=>[k,String(suggestion[k])])));return;}
-  // No preset: fill what the runtime knows and leave currency and dial code to the owner.
-  const hint=regionHints(upper);
-  setValues({country_code:upper,...(hint.locale?{default_locale:hint.locale}:{}),...(hint.timezones.length===1?{timezone:hint.timezones[0]}:{}),...(hint.week_start_day?{week_start_day:hint.week_start_day}:{})});
+  setValues(upper===country?values:draftFor(upper));
  }
  const profile=()=>validateTenantLocalization({...Object.fromEntries(localizationKeys.map(k=>[k,values[k]??""])),currency_decimals:Number(values.currency_decimals),fiscal_year_start_month:Number(values.fiscal_year_start_month)});
  function fail(key:string,text:string){setField(key);setMessage(t(text));if(key in stepOf)setStep(stepOf[key]);return false;}
@@ -113,12 +118,10 @@ export default function Install(){
   <form method="post" action="/api/bootstrap-admin" onSubmit={submit} autoComplete="off" noValidate>
    {step===0&&<>
     <label>{t("Organization name")}<input name="organization_name" value={form.organization_name} onChange={set("organization_name")} maxLength={80} aria-invalid={invalid("organization_name")}/></label>
-    <label>{t("Country")}<select value={custom?"other":isPreset(country)?country:""} aria-invalid={invalid("localization")} onChange={e=>{const v=e.target.value;setCustom(v==="other");if(v==="other")setValues({});else pick(v);}}>
-     <option value="">{t("Select")}</option>{localizationPresetCountries.map(code=><option key={code} value={code}>{regionName(code)}</option>)}<option value="other">{t("Another country")}</option></select></label>
-    {custom&&<label>{t("Two-letter country code")}<input value={country} maxLength={2} onChange={e=>pick(e.target.value)} placeholder="NP"/>{/^[A-Z]{2}$/.test(country)&&<span className="jos-setup-hint">{regionName(country)}</span>}</label>}
+    <div aria-invalid={invalid("localization")}><CountryProfileSelector value={country} onChange={pick} hint={Boolean(countryHint)} language={language}/></div>
     {hints.timezones.length>1&&<label>{t("Time zone")}<select value={values.timezone??""} onChange={e=>setValues(old=>({...old,timezone:e.target.value}))}><option value="">{t("Select")}</option>{hints.timezones.map(z=><option key={z} value={z}>{z}</option>)}</select></label>}
     {country&&<dl className="jos-setup-summary">{(["phone_dial_code","currency_code","timezone","date_format"] as const).map(k=><div key={k}><dt>{t(names[k])}</dt><dd>{values[k]||"—"}</dd></div>)}</dl>}
-    {country&&<details open={field==="localization"||!values.currency_code||!values.phone_dial_code}><summary>{t("Change details")}</summary>
+    {country&&<details open={field==="localization"||!values.currency_code||!values.phone_dial_code||!values.timezone}><summary>{t("Change details")}</summary>
      <p className="jos-setup-hint">{t("Filled in from the country. Change anything that is different for your business.")}</p>
      {localizationKeys.filter(k=>k!=="country_code").map(key=><label key={key}>{t(names[key])}{choices[key]?<select value={values[key]??""} onChange={e=>setValues(old=>({...old,[key]:e.target.value}))}><option value="">{t("Select")}</option>{choices[key]!.map(x=><option key={x} value={x}>{x}</option>)}</select>:<input value={values[key]??""} maxLength={100} onChange={e=>setValues(old=>({...old,[key]:e.target.value}))}/>}</label>)}
     </details>}
