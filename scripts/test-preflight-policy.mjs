@@ -95,7 +95,7 @@ test("ERP Preflight runs once on PR revisions, retaining main, merge queue and m
   const workflow=readFileSync(".github/workflows/preflight-check.yml","utf8").replaceAll("\r", "")
   const eventBlock=workflow.slice(workflow.indexOf("\non:\n")+5,workflow.indexOf("\nconcurrency:"))
   const eventLines=eventBlock.split("\n").filter(line=>line.trim()&&!line.trim().startsWith("#"))
-  assert.deepEqual(eventLines,["  push:","    branches: [main]","  pull_request:","  merge_group:","  workflow_dispatch:"])
+  assert.deepEqual(eventLines,["  push:","    branches: [main]","  pull_request:","    types: [opened, synchronize, reopened, labeled]","  merge_group:","  workflow_dispatch:"])
   assert.match(workflow,/name: ERP preflight\n/)
   assert.match(workflow,/name: Deny fork execution before checkout[\s\S]*?exit 1/)
   assert.match(workflow,/name: Check out exact event revision[\s\S]*?ref: \$\{\{ github.sha \}\}/)
@@ -111,8 +111,8 @@ test("ERP Preflight runs once on PR revisions, retaining main, merge queue and m
 
 test("only a superseded PR can cancel its earlier preflight; release and manual runs stay isolated",()=>{
   const workflow=readFileSync(".github/workflows/preflight-check.yml","utf8")
-  const group="  group: ${{ github.event_name == 'pull_request' && format('erp-preflight-pr-{0}', github.event.pull_request.number) || format('erp-preflight-run-{0}', github.run_id) }}"
-  const cancel="  cancel-in-progress: ${{ github.event_name == 'pull_request' }}"
+  const group="  group: ${{ github.event_name == 'pull_request' && (github.event.action != 'labeled' || github.event.label.name == 'run-full-preflight') && format('erp-preflight-pr-{0}', github.event.pull_request.number) || format('erp-preflight-run-{0}', github.run_id) }}"
+  const cancel="  cancel-in-progress: ${{ github.event_name == 'pull_request' && (github.event.action != 'labeled' || github.event.label.name == 'run-full-preflight') }}"
   const actual=workflow.split("\nconcurrency:\n")[1].split("\n\n")[0].split("\n")
   assert.deepEqual(actual,[group,cancel])
   // No shared branch key can cancel an exact Main, merge-group or manual run.
