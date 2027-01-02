@@ -58,6 +58,8 @@ let networkReads=0,networkSamples=new Map();
 context.loadClientNetworkObservations=async(db,ids)=>{networkReads++;return {observations:new Map(ids.map(id=>[id,networkSamples.get(id)||{live_pppoe_ip:null,ip_state:'waiting',download_bps:null,upload_bps:null,rate_sampled_at:null,rate_history:[]}]))};};
 context.saleScope=async()=>null;
 context.getSmsConfig = async () => { smsReads++; return { apiUrl: 'https://sms.example.invalid/' }; };
+// The own-channel lookup is covered by test-email-tenant-brand.mjs; here only the bindings decide.
+context.invoiceEmailReady = async env => Boolean(env.RESEND_API_KEY?.trim() && env.INVOICE_FROM_EMAIL?.trim());
 Object.assign(context,await import('../app/lib/billing-discount.ts'));
 context.staffIdentitySchema=(await import('../app/lib/customer-staff-identity-schema.server.ts')).staffIdentitySchema;
 context.releaseFieldSql=(await import('../app/lib/customer-release-fields.ts')).releaseFieldSql;
@@ -148,7 +150,9 @@ function execute(sql, args, first) {
 }
 const env = { DB: { prepare: statement } };
 const call = (query = '') => context.loader({ context: { cloudflare: { env } }, request: new Request(`https://erp.example.invalid/billing/list${query}`) });
-const actor = (id, permissions = ['billing.view'], role = 'manager') => ({ staffId: id, name: 'Fixture', email: 'fixture@example.invalid', role, permissions });
+// billing.summary.view is granted wherever billing.view was (2027-01-01-staff-finance-scope.sql).
+const keepAccess = permissions => permissions.includes('billing.view') ? [...permissions, 'billing.summary.view'] : permissions;
+const actor = (id, permissions = ['billing.view'], role = 'manager') => ({ staffId: id, name: 'Fixture', email: 'fixture@example.invalid', role, permissions: keepAccess(permissions) });
 const plain = value => JSON.parse(JSON.stringify(value));
 const sortedIds = rows => Array.from(rows, row => row.id).sort((a, b) => a - b);
 const expectedSummary = ids => ({

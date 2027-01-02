@@ -138,7 +138,8 @@ async function exerciseEdit(db){
    }catch(error){db.exec("ROLLBACK");throw error;}
   }
  };
- const admin=actor("admin",[]),other={...actor("super_admin",[]),staffId:2};
+ // Editors see POP type, as 2027-01-01-staff-finance-scope.sql grants with branches.view/manage.
+ const admin=actor("admin",["branches.type.view"]),other={...actor("super_admin",["branches.type.view"]),staffId:2};
  const scoped={...actor("admin",["branches.manage"]),staffId:42};
  const context=session=>({cloudflare:{env:{DB,session}}});
  // Reserved test origin for Request/Response only. No fetch or network.
