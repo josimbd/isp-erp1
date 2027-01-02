@@ -1,3 +1,4 @@
+import {parseDesign,type Design} from "./expiry-design";
 export const customerFields = ["mobile","username","client","package","expiry","due"] as const;
 export const kinds = ["heading","notice","info","gateway","manual","trx","grace","package","voucher","links"] as const;
 export type Kind = typeof kinds[number];
@@ -5,7 +6,7 @@ export const fieldLabels = {mobile:"Registered mobile",username:"PPPoE username"
 export type Identity = {name:string;logo:string;favicon:string;tagline:string;primary:string;secondary:string;helplines:string;domain:string};
 export type Block = {id:string;kind:Kind;enabled:boolean;shared:boolean;en:string;bn:string;style:"warning"|"critical"|"info";fields:(typeof customerFields[number])[];provider:string;value:string;hours:number};
 export type PortalLink = {id:string;enabled:boolean;shared:boolean;label:string;url:string};
-export type Template = {enabled:boolean;branding:boolean;overrides:boolean;identity:Identity;blocks:Block[];links:PortalLink[]};
+export type Template = {design?:Design;enabled:boolean;branding:boolean;overrides:boolean;identity:Identity;blocks:Block[];links:PortalLink[]};
 export const emptyIdentity:Identity={name:"",logo:"",favicon:"",tagline:"",primary:"",secondary:"",helplines:"",domain:""};
 export function newBlock(kind:Kind,id:string):Block {
   return {id,kind,enabled:kind!=="grace"&&kind!=="voucher",shared:false,en:"",bn:"",style:"info",fields:["due"],provider:"",value:"",hours:24};
@@ -51,5 +52,6 @@ export function parseTemplate(raw:unknown):Template {
     if(!l)invalid();const url=httpsUrl(l.url);if(!url||!plain(l.label))invalid();
     return {id:key(l.id),enabled:bool(l.enabled),shared:bool(l.shared),label:plain(l.label),url};
   });
-  return {identity,blocks,links,enabled:bool(v.enabled),branding:bool(v.branding),overrides:bool(v.overrides)};
+  const design=v.design===undefined?undefined:parseDesign(v.design);
+  return {identity,blocks,links,design,enabled:bool(v.enabled),branding:bool(v.branding),overrides:bool(v.overrides)};
 }

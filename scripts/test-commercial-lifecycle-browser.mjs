@@ -8,6 +8,8 @@ import {createServer} from "node:http";
 import {resolve,join} from "node:path";
 import {pathToFileURL} from "node:url";
 import {build} from "esbuild";
+// Node-side copy of the catalog; the page bundle imports its own.
+const featureCatalog=JSON.parse(readFileSync("app/config/enterprise-features.json","utf8"));
 const playwright=process.env.PLAYWRIGHT_MODULE_PATH?await import(pathToFileURL(process.env.PLAYWRIGHT_MODULE_PATH).href):createRequire(import.meta.url)("playwright");
 const canonical=process.env.ERP_BROWSER_EVIDENCE_DIR;
 const override=process.env.COMMERCIAL_LIFECYCLE_EVIDENCE_DIR;
@@ -72,7 +74,7 @@ try{
    await page.goto(url+"&locked=1");await page.locator(".hub-lock").waitFor();assert.equal(await area.count(),0);assert.equal(await page.locator('a[href*="section=module-health"]').count(),0);
    await page.goto(url+"&tenant=1");await page.locator(".hub-layout").waitFor();assert.equal(await area.count(),0);assert.equal(await page.locator('a[href*="section=module-health"]').count(),0);
    await page.goto(url+"&held=1");await page.locator(".hub-layout").waitFor();assert.equal(await area.count(),0);assert.equal(await page.locator('a[href*="section=module-health"]').count(),0);
-   await page.goto(url);await area.waitFor();assert.equal(await area.locator("[data-module-health]").count(),26);assert.equal(await area.locator("[data-feature-health]").count(),23);assert.equal(await area.locator("form").count(),0);assert.equal(await area.getByRole("button").count(),1);
+   await page.goto(url);await area.waitFor();assert.equal(await area.locator("[data-module-health]").count(),26);assert.equal(await area.locator("[data-feature-health]").count(),Object.keys(featureCatalog).length+1);assert.equal(await area.locator("form").count(),0);assert.equal(await area.getByRole("button").count(),1);
    assert.equal(await area.locator('[data-module-health=billing] [data-state=recent_error]').count(),1);
    assert.equal(await area.locator('[data-feature-health=mikrotik_workspace] [data-state=disabled]').count(),1);
    assert.equal(await area.locator('[data-module-health=mikrotik] [data-state=not_checked]').count(),1);

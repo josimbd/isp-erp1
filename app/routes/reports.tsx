@@ -1,5 +1,9 @@
 import { StudioTable } from "../components/StudioTable";
 import { useEffect, useState } from "react";
+import { data,Link,useLoaderData } from "react-router";
+import type {LoaderFunctionArgs} from "react-router";
+import {auditLinkVisible,type AuditEnv} from "../lib/monthly-compliance-audit.server";
+import {monthlyAuditText} from "../lib/monthly-audit-copy";
 import { useUiLanguage } from "../lib/use-ui-language";
 
 type ReportKey = "customers"|"newCustomers"|"disconnected"|"packages"|"packageChanges"|"invoices"|"payments"|"due"|"tickets"|"security";
@@ -18,8 +22,12 @@ const choices: {key:ReportKey; label:string; category:number}[] = [
   {key:"customers",label:"Customer directory",category:0},{key:"newCustomers",label:"New customer report",category:0},{key:"disconnected",label:"Disconnected customer report",category:0},{key:"packages",label:"Customer package report",category:0},{key:"packageChanges",label:"Package change history",category:0},{key:"invoices",label:"Invoice report",category:0},{key:"due",label:"Customer due report",category:0},
   {key:"payments",label:"Payment and collection report",category:1},{key:"tickets",label:"Support ticket report",category:3},{key:"security",label:"ERP audit activity",category:7},
 ];
+export async function loader({context,request}:LoaderFunctionArgs){
+ return data({monthlyAudit:await auditLinkVisible(context.cloudflare.env as AuditEnv,request)},{headers:{"Cache-Control":"private, no-store"}});
+}
 export default function ReportsPage(){
- const {t}=useUiLanguage(); const [report,setReport]=useState<ReportKey>("customers"); const [rows,setRows]=useState<Row[]>([]); const [loading,setLoading]=useState(false); const [error,setError]=useState(""); const [q,setQ]=useState(""); const [status,setStatus]=useState(""); const [method,setMethod]=useState(""); const [from,setFrom]=useState(""); const [to,setTo]=useState("");
+ const monthlyAudit=useLoaderData<typeof loader>()?.monthlyAudit;
+ const {t,language}=useUiLanguage(); const [report,setReport]=useState<ReportKey>("customers"); const [rows,setRows]=useState<Row[]>([]); const [loading,setLoading]=useState(false); const [error,setError]=useState(""); const [q,setQ]=useState(""); const [status,setStatus]=useState(""); const [method,setMethod]=useState(""); const [from,setFrom]=useState(""); const [to,setTo]=useState("");
  const [billing,setBilling]=useState(""),[billings,setBillings]=useState<{value:string;label:string}[]>([]);
  function params(){const p=new URLSearchParams({report});if(billing&&["customers","newCustomers","disconnected"].includes(report))p.set("billing_status",billing);if(q)p.set("q",q);if(status)p.set("status",status);if(method)p.set("method",method);if(from)p.set("from",from);if(to)p.set("to",to);return p;}
  async function load(){setLoading(true);setError("");try{const r=await fetch("/api/reports?"+params(),{credentials:"same-origin",headers:{Accept:"application/json"}});const d=await r.json() as {success?:boolean;rows?:Row[];billings?:{value:string;label:string}[];error?:string};if(!r.ok||!d.success)throw new Error(d.error||"Could not load this report.");setRows(d.rows||[]);setBillings(d.billings||[]);}catch(e){setError(e instanceof Error?e.message:"Could not load this report.");setRows([]);}finally{setLoading(false);}}
@@ -29,6 +37,7 @@ export default function ReportsPage(){
  const filteredChoices=choices.filter(x=>categories[x.category].name===active.name);
  return <main style={{maxWidth:1480,margin:"0 auto",padding:"22px 16px",display:"grid",gap:18,color:"#173047"}}>
   <header style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:12,flexWrap:"wrap"}}><div><div style={{fontSize:12,color:"#718096"}}>{t("JupiterBD ERP / Reports & Analytics")}</div><h1 style={{fontSize:26,margin:"7px 0"}}>{t("Reports & Analytics")}</h1><p style={{margin:0,color:"#64748b",fontSize:14}}>Report inventory from the ERP checklist. Ready reports use current ERP records; integrations and regulatory mappings are clearly identified before export.</p></div></header>
+  {monthlyAudit&&<Link to="/modules/reports/monthly-audit" style={{color:"var(--color-primary)",fontWeight:700}}>{monthlyAuditText("Monthly Compliance & Finance Audit",language,t)}</Link>}
   <section style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(230px,1fr))",gap:10}}>{categories.map(c=>{const available=c.items.filter(x=>x.ready).length;return <button key={c.name} onClick={()=>c.key&&setReport(c.key)} disabled={!c.key} style={{textAlign:"left",padding:14,border:"1px solid #dce5ed",borderRadius:11,background:c.key?"#fff":"#f5f7f9",color:"#173047",cursor:c.key?"pointer":"not-allowed",opacity:c.key?1:.76}}><strong style={{display:"block",fontSize:14}}>{t(c.name)}</strong><span style={{display:"block",marginTop:6,fontSize:12,color:"#64748b"}}>{available} ready · {c.items.length-available} need source / integration</span></button>})}</section>
   <section style={{background:"#fff",border:"1px solid #dce5ed",borderRadius:12,padding:16}}><h2 style={{fontSize:16,margin:"0 0 10px"}}>{t(active.name)}: {t("report checklist")}</h2><div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(260px,1fr))",gap:8}}>{active.items.map(item=><div key={item.title} style={{padding:"9px 11px",borderRadius:8,background:"#f7f9fb",fontSize:12,color:"#526477"}}><span style={{fontWeight:700,color:item.ready?"#087443":"#a15c08"}}>{item.ready?"Ready · ":"Needs integration · "}</span>{t(item.title)}</div>)}</div></section>
   {filteredChoices.length>0&&<section style={{background:"#fff",border:"1px solid #dce5ed",borderRadius:12,padding:16}}><div style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:12,flexWrap:"wrap"}}><div><h2 style={{fontSize:17,margin:"0 0 4px"}}>{choices.find(x=>x.key===report)?.label}</h2><p style={{fontSize:12,color:"#64748b",margin:0}}>{t("Up to 2,000 rows per report. CSV exports are logged in the audit trail.")}</p></div><button onClick={download} disabled={loading} style={{border:0,borderRadius:8,padding:"10px 14px",background:"#087f83",color:"white",fontWeight:700,cursor:"pointer"}}>Download CSV</button></div>
