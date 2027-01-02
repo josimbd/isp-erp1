@@ -162,6 +162,7 @@ vm.runInNewContext(output, {
     if (specifier.startsWith("../lib/hardware-permissions")) return loadLocalTypescript("app/lib/"+specifier.split("/").at(-1)+".ts");
     if (specifier === '../lib/mikrotik-workspace.server') return {tenantForWorkspace:async()=>"test-installation"};
     if (specifier === '../components/use-staff-list-refresh') return loadLocalTypescript('app/components/use-staff-list-refresh.ts');
+    if (specifier === '../components/PayrollDrafts') return loadLocalTypescript('app/components/PayrollDrafts.tsx');
     if (specifier === '../components/RestoreSectionDefaults') return loadLocalTypescript('app/components/RestoreSectionDefaults.tsx');
     if (specifier === '../components/StudioWorkspace') return loadLocalTypescript('app/components/StudioWorkspace.tsx');
     if (specifier === '../components/DeviceForm') return loadLocalTypescript('app/components/DeviceForm.tsx');

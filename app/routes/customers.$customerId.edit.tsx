@@ -19,8 +19,9 @@ import {customerPackageQuote} from "../lib/customer-package-price.server";
 import {networkPolicy,networkInventory} from "../lib/package-network.server";
 import {networkFormInput,resolveExistingPackageNetwork,replacedNetworkFields,type AppliedNetwork} from "../lib/package-network";
 import {ClientNetworkFields} from "../components/ClientNetworkFields";
+import {ClientParentPlace} from "../components/ClientParentPlace";
 import {headquarters} from "../lib/package-network.server";
-import {staffPickerOptions,resolveStaffAssignment,staffAssignmentFields,assignmentSnapshot,assignmentIds,staffAssignmentGuard,existingStaffAssignment,parseCustomerStaffIds,customerConnectorOptions,type StaffAssignment,type StaffAssignmentField,customerPackages} from "../lib/customer-onboarding-options.server";
+import {staffPickerOptions,resolveStaffAssignment,staffAssignmentFields,assignmentSnapshot,assignmentIds,staffAssignmentGuard,existingStaffAssignment,parseCustomerStaffIds,customerConnectorOptions,type StaffAssignment,type StaffAssignmentField,customerPackages,routerPlaces,type RouterPlaces} from "../lib/customer-onboarding-options.server";
 import { UnifiedSearchBar } from "../components/UnifiedSearchBar";
 import {attachEntryValues,entryValueTable} from "../lib/customer-entry-storage";
 import {normalizeCustomerBanglaName,readCustomerBanglaName,writeCustomerBanglaName} from "../lib/customer-bangla-name.server";
@@ -163,7 +164,7 @@ export async function loader({ context, params, request }: LoaderFunctionArgs) {
   const staffAssignmentState=staffPicker.identities?Object.fromEntries(await Promise.all(staffAssignmentFields.map(async field=>[field,await existingStaffAssignment(customer[field],customer[field+"_staff_ids"],staffPicker.identities!)]))):null;
   for(const field of staffAssignmentFields)delete customer[field+"_staff_ids"];
 
-  return { discountVatRates,discountInitial,vatControls,tools:await entryTools(context.cloudflare.env,session,entryLayout,id),studio:await studioFieldsFor(context.cloudflare.env,"customer",id),hasSavedNid,proposedBilling:new URL(request.url).searchParams.get("billing_status"),policy,inventory:policy?await networkInventory(db,session):null,publishedSections:editFieldSections(published.sections,published.values),publishedValues:published.values,publishedRevision:published.revision,entryLayout,canManageLocations,canQuickConfigure:canManageLocations&&hasPermission(session,"roles.manage"),canManageFields,used, extraFields:entryLayout.fields.filter(f=>f.kind!=="standard" && !f.hidden),customer, packages: packages.results, boxes: boxes.results, zones: zones.results, subZones: subZones.results, staff:staffPicker.names.map(name=>({name})),staffIdentities:staffPicker.identities,staffAssignmentState, configOptions:configRows.results.map(r=>({...r,value:optionValue(r)})), routerOptions:routerOptions.results||[], selectedZoneId, selectedSubZoneId, hasPppoeSecret, kycDocuments, onboardingConsents, canViewKyc, nidBackAvailable, nidBackUnavailable, canViewSensitiveDocuments: Boolean(session && hasPermission(session,"customers.nid.view")), canToggle: Boolean(session && (session.role === "admin" || session.role === "super_admin" || hasPermission(session,"customers.update"))), canInternet };
+  return { discountVatRates,discountInitial,vatControls,tools:await entryTools(context.cloudflare.env,session,entryLayout,id),studio:await studioFieldsFor(context.cloudflare.env,"customer",id),hasSavedNid,proposedBilling:new URL(request.url).searchParams.get("billing_status"),places:await routerPlaces(db,session).catch(()=>({} as RouterPlaces)),policy,inventory:policy?await networkInventory(db,session):null,publishedSections:editFieldSections(published.sections,published.values),publishedValues:published.values,publishedRevision:published.revision,entryLayout,canManageLocations,canQuickConfigure:canManageLocations&&hasPermission(session,"roles.manage"),canManageFields,used, extraFields:entryLayout.fields.filter(f=>f.kind!=="standard" && !f.hidden),customer, packages: packages.results, boxes: boxes.results, zones: zones.results, subZones: subZones.results, staff:staffPicker.names.map(name=>({name})),staffIdentities:staffPicker.identities,staffAssignmentState, configOptions:configRows.results.map(r=>({...r,value:optionValue(r)})), routerOptions:routerOptions.results||[], selectedZoneId, selectedSubZoneId, hasPppoeSecret, kycDocuments, onboardingConsents, canViewKyc, nidBackAvailable, nidBackUnavailable, canViewSensitiveDocuments: Boolean(session && hasPermission(session,"customers.nid.view")), canToggle: Boolean(session && (session.role === "admin" || session.role === "super_admin" || hasPermission(session,"customers.update"))), canInternet };
 }
 
 export async function action({ context, params, request }: ActionFunctionArgs) {
@@ -176,7 +177,13 @@ export async function action({ context, params, request }: ActionFunctionArgs) {
   if (String(form.get("intent") || "") === "reveal-secret") {
     if (!isSameOrigin(request)) return { error: "Invalid request origin." };
     const session = await getStaffSession(env, request);
-    if (!session || !(session.role === "admin" || session.role === "super_admin")) return { error: "Administrator permission required to reveal this PPPoE secret." };
+    if (!session) return { error: "Administrator permission required to reveal this PPPoE secret." };
+    // Administrators keep their access. Any other role needs the reveal grant plus
+    // edit access, and only inside its own branch/POP scope.
+    if (!(session.role === "admin" || session.role === "super_admin")) {
+      if (!hasPermission(session, "customers.pppoe_secret.reveal") || !hasPermission(session, "customers.update")) return { error: "You do not have permission to show this PPPoE password." };
+      if (!await headquarters(db, session) && !await db.prepare(`SELECT c.id FROM customers c WHERE c.id=? AND ${STAFF_CUSTOMER_SCOPE_SQL}`).bind(id, session.staffId).first()) throw new Response("Customer not found", { status: 404 });
+    }
     const row = await db.prepare("SELECT pppoe_secret_ciphertext FROM customers WHERE id=?").bind(id).first<{pppoe_secret_ciphertext:string|null}>();
     if (!row) throw new Response("Customer not found", { status: 404 });
     if (!row.pppoe_secret_ciphertext) return { error: "No PPPoE Secret is saved for this customer." };
@@ -629,10 +636,17 @@ export async function action({ context, params, request }: ActionFunctionArgs) {
 
   const profileColumns = editable.filter((key) => !["package_id","box_id"].includes(key)&&!preserved.has(key as StaffAssignmentField)&&!(unifiedLifecycle&&!lifecycleChoice&&["status","billing_status"].includes(key)));
   const guardedStatus=unifiedLifecycle&&!!lifecycleChoice;
+  const wasActive=String(current.status??"").toLowerCase()==="active"&&String(current.billing_status??"").toLowerCase()==="active";
+  const staysActive=String(input.status??"").toLowerCase()==="active"&&String(input.billing_status??"").toLowerCase()==="active";
+  const extendsExpiry=!!input.expire_date&&input.expire_date>String(current.expire_date??"");
+  const debitReady=wasActive&&staysActive&&extendsExpiry&&!!await db.prepare("SELECT 1 FROM sqlite_master WHERE type='view' AND name='wallet_service_debit_request'").first();
+  const guardedRenewal=debitReady;
   const profileValues = profileColumns.flatMap(key=>guardedStatus&&key==="status"
-    ?[current.status??null,current.billing_status??null,profileValue(key)]:[profileValue(key)]);
+    ?[current.status??null,current.billing_status??null,profileValue(key)]:guardedRenewal&&key==="expire_date"
+     ?[current.expire_date??null,profileValue(key)]:[profileValue(key)]);
   const assignments = profileColumns.map(key=>guardedStatus&&key==="status"
-    ?"status=CASE WHEN status IS ? AND billing_status IS ? THEN ? ELSE json('client lifecycle changed') END":`${key}=?`).join(",");
+    ?"status=CASE WHEN status IS ? AND billing_status IS ? THEN ? ELSE json('client lifecycle changed') END":
+    guardedRenewal&&key==="expire_date"?"expire_date=CASE WHEN NOT EXISTS(SELECT 1 FROM wallet_service_debit_policy WHERE enabled=1) OR expire_date IS ? THEN ? ELSE json('client expiry changed') END":`${key}=?`).join(",");
   const identityColumns:string[]=[],identityArgs:(string|number|null)[]=[];
   for(const field of staffAssignmentFields){
     const assignment=identityEdits[field];if(!assignment)continue;
@@ -664,6 +678,9 @@ export async function action({ context, params, request }: ActionFunctionArgs) {
     ...extensionWrites,
     db.prepare(`UPDATE customers SET ${assignments},package_id=?,mikrotik_router_id=?,monthly_bill=?,box_id=?,latitude=?,longitude=?,nid_number=CASE WHEN ? IS NOT NULL THEN NULL ELSE nid_number END,nid_number_ciphertext=COALESCE(?,nid_number_ciphertext),pppoe_secret_ciphertext=COALESCE(?,pppoe_secret_ciphertext),customer_photo_key=COALESCE(?,customer_photo_key),nid_photo_key=COALESCE(?,nid_photo_key),registration_form_photo_key=COALESCE(?,registration_form_photo_key),is_vip=?,updated_at=datetime('now') WHERE id=?`)
       .bind(...profileValues,packageId,nextRouterId,monthlyBill,boxId,latitude,longitude,encryptedNid,encryptedNid,encryptedSecret,documentChanges.customer_photo_key ?? null,documentChanges.nid_photo_key ?? null,documentChanges.registration_form_photo_key ?? null,nextVip,id),
+    // D1 commits the explicit staff renewal and wallet charge together.
+    ...(guardedRenewal?[db.prepare(`INSERT INTO wallet_service_debit_request(customer_id,previous_expiry,actor_id)
+      SELECT ?,coalesce(nullif(?,''),date('now','+6 hours')),? WHERE changes()=1`).bind(id,current.expire_date??null,editorSession.staffId)]:[]),
     ...(binding&&(changes.pppoe_server||changes.ip_pool)?[db.prepare(`INSERT INTO customer_network_profiles(customer_id,pppoe_server,ip_pool)
       VALUES(?,?,?) ON CONFLICT(customer_id) DO UPDATE SET pppoe_server=excluded.pppoe_server,
       ip_pool=excluded.ip_pool,updated_at=CURRENT_TIMESTAMP`).bind(String(id),binding.pppoe_server,binding.ip_pool)]:[]),
@@ -701,7 +718,9 @@ export async function action({ context, params, request }: ActionFunctionArgs) {
         .bind(editorSession.staffId,"customer.kyc.document.added","customers","customer",String(id),JSON.stringify({document_type:kycKind,size_bytes:kycFile.size,document_number_encrypted:Boolean(kycNumberCiphertext),object_retained:true}))
     ]:[])
     ]);
-  } catch {
+  } catch(error) {
+    if(String(error).includes("wallet credit limit")||String(error).includes("wallet credit expired"))return {error:"Wallet balance or available credit is insufficient. Recharge the wallet before renewing."};
+    if(String(error).includes("wallet service tariff or expiry"))return {error:"Review the package buy tariff, service expiry and wallet assignment before saving."};
     // A network error may arrive after D1 committed. Keep all new private
     // objects until the result is known; never delete a potentially saved NID.
     return { error: "Customer changes could not be confirmed. Reload the saved profile before retrying; existing documents have been kept." };
@@ -888,7 +907,7 @@ function Input({label,name,value,type="text",required=false,placeholder="",multi
 
 export default function EditCustomerPage() {
   const {t}=useUiLanguage();
-  const {discountVatRates,discountInitial,vatControls,tools,studio,hasSavedNid,proposedBilling,policy,inventory,publishedSections,publishedValues,publishedRevision,entryLayout:layout,canManageLocations,canQuickConfigure,canManageFields,used,customer:c,packages,boxes,zones,subZones,staff,staffIdentities,staffAssignmentState,configOptions,routerOptions,selectedZoneId,selectedSubZoneId,hasPppoeSecret,canViewSensitiveDocuments,canViewKyc,kycDocuments,onboardingConsents,nidBackAvailable,nidBackUnavailable,canToggle,canInternet}=useLoaderData<typeof loader>();
+  const {discountVatRates,discountInitial,vatControls,tools,studio,hasSavedNid,proposedBilling,places,policy,inventory,publishedSections,publishedValues,publishedRevision,entryLayout:layout,canManageLocations,canQuickConfigure,canManageFields,used,customer:c,packages,boxes,zones,subZones,staff,staffIdentities,staffAssignmentState,configOptions,routerOptions,selectedZoneId,selectedSubZoneId,hasPppoeSecret,canViewSensitiveDocuments,canViewKyc,kycDocuments,onboardingConsents,nidBackAvailable,nidBackUnavailable,canToggle,canInternet}=useLoaderData<typeof loader>();
   const result=useActionData<typeof action>();
   const locationFetcher=useFetcher<{saved?:boolean;error?:string}>();
   const [quickTarget,setQuickTarget]=useState("");
@@ -974,7 +993,7 @@ export default function EditCustomerPage() {
     linkedin_url:fieldNode("linkedin_url"),
     twitter_url:fieldNode("twitter_url"),
     location:<CustomerMapPicker label={label("location")} initialLatitude={c.latitude} initialLongitude={c.longitude}/>,
-    package_server:<label className="client-form-field"><span className="jos-field-caption"><ClientFieldIcon field="package_server"/>{label("package_server")}{required("package_server")&&<em className="client-required" aria-hidden="true">*</em>}</span><input readOnly style={control} value={selectedPackage?.server_name||c.server_name||""}/></label>,
+    package_server:<div className="client-form-stack"><label className="client-form-field"><span className="jos-field-caption"><ClientFieldIcon field="package_server"/>{label("package_server")}{required("package_server")&&<em className="client-required" aria-hidden="true">*</em>}</span><input readOnly style={control} value={selectedPackage?.server_name||c.server_name||""}/></label><ClientParentPlace places={places} routerId={selectedPackage?.router_id??c.mikrotik_router_id}/></div>,
     protocol_type:<label className="client-form-field"><span className="jos-field-caption"><ClientFieldIcon field="protocol_type"/>{label("protocol_type")}{required("protocol_type")&&<em className="client-required" aria-hidden="true">*</em>}</span><select name="protocol_type" value={protocol} onChange={e=>setProtocol(e.currentTarget.value)} style={control}><option value="">{t("Select Protocol")}</option>{configuredOptions("protocol-type",c.protocol_type)}</select></label>,
 // BEGIN owner-freeze: customer-zone-fields
     zone:<div className="client-form-stack">
@@ -1053,7 +1072,7 @@ export default function EditCustomerPage() {
       <input type="hidden" name="intent" value="entry-parity"/>
       <input type="hidden" name="entry_revision" value={layout.revision}/>
       <input type="hidden" name="published_revision" value={publishedRevision}/>
-      {!layout.sections.some(part=>part.id==="service")&&policy&&inventory&&<ClientNetworkFields key={selectedPackageId} policy={policy} inventory={inventory} current={String(c.package_id)===selectedPackageId?c:undefined} packageId={selectedPackageId} onProtocol={setProtocol}/>}
+      {!layout.sections.some(part=>part.id==="service")&&policy&&inventory&&<ClientNetworkFields places={places} key={selectedPackageId} policy={policy} inventory={inventory} current={String(c.package_id)===selectedPackageId?c:undefined} packageId={selectedPackageId} onProtocol={setProtocol}/>}
       <input type="hidden" name="client_profile" value={c.client_profile??""}/>
       <input type="hidden" name="server_name" value={c.server_name??""}/>
       <ClientGroupedSections sections={layout.sections} extra={<>
@@ -1072,7 +1091,7 @@ export default function EditCustomerPage() {
       </div></div></>}>
         {layout.sections.map(({id:section})=><div key={section} data-form-part={section}
           className={"registration-grid"+(section==="contact"&&isReferenceContactLayout(layout.fields)?" client-reference-contact":"")}>
-          {section==="service"&&policy&&inventory&&<ClientNetworkFields key={selectedPackageId} policy={policy} inventory={inventory} current={String(c.package_id)===selectedPackageId?c:undefined} packageId={selectedPackageId} onProtocol={setProtocol}/>}{renderFields(section)}
+          {section==="service"&&policy&&inventory&&<ClientNetworkFields places={places} key={selectedPackageId} policy={policy} inventory={inventory} current={String(c.package_id)===selectedPackageId?c:undefined} packageId={selectedPackageId} onProtocol={setProtocol}/>}{renderFields(section)}
         </div>)}
       </ClientGroupedSections>
       <div className="new-customer-action-bar" style={{display:"flex",justifyContent:"flex-end",alignItems:"center",gap:12,flexWrap:"wrap",padding:"14px 16px",background:"#fff",border:"1px solid #dce4f0",borderRadius:10,boxShadow:"0 1px 3px rgba(15,35,55,.06)",position:"sticky",bottom:8,zIndex:20}}><div style={{display:"flex",gap:10,alignItems:"center"}}>

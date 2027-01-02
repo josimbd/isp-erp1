@@ -98,7 +98,7 @@ export default function InventoryItems(){
 .bl-head-actions{display:flex;gap:8px;align-items:center;margin-left:auto;flex-wrap:wrap}
 .bl-card{background:var(--jos-paper,#fff);border:1px solid var(--jos-line,#d7ddeb);border-radius:12px;padding:12px;margin-bottom:12px;min-width:0}
 .bl-btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;border:1px solid var(--jos-line,#d7ddeb);border-radius:8px;background:var(--jos-paper,#fff);color:var(--jos-ink,#24334a);padding:8px 12px;font:inherit;font-size:12px;font-weight:700;cursor:pointer;min-height:36px;text-decoration:none}
-.bl-blue{background:linear-gradient(110deg,#0088CC,#7A2382);color:#fff;border-color:transparent}
+.bl-blue{background:var(--jos-brand-gradient,linear-gradient(110deg,#5b1b6b,#0074ae));color:#fff;border-color:transparent}
 .bl-btn:disabled{opacity:.55;cursor:not-allowed}
 .bl-stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-bottom:12px}
 .bl-stat{display:flex;gap:10px;align-items:center;color:var(--jos-ink,#24334a);border:1px solid var(--jos-line,#d7ddeb);border-radius:12px;padding:12px 14px;min-width:0;min-height:74px;background:var(--jos-paper,#fff)}

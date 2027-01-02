@@ -18,7 +18,7 @@ const app=loaded.exports;
 
 const sql=new DatabaseSync(":memory:");sql.exec(fs.readFileSync("schema.sql","utf8"));
 for(const c of ["expire_date TEXT","client_code TEXT","username TEXT","billing_status TEXT","mikrotik_router_id INTEGER","client_type TEXT","billing_start_month TEXT","protocol_type TEXT"])try{sql.exec("ALTER TABLE customers ADD COLUMN "+c);}catch{/* present */}
-for(const f of fs.readdirSync("migrations").filter(f=>f.endsWith(".sql")).sort())try{sql.exec(fs.readFileSync("migrations/"+f,"utf8"));}catch(e){if(/account-recovery/.test(f))throw e;}
+for(const f of fs.readdirSync("migrations").filter(f=>f.endsWith(".sql")).sort())try{try{sql.exec("ALTER TABLE pops ADD COLUMN archived_at TEXT");}catch{/* live installations already have it */}sql.exec(fs.readFileSync("migrations/"+f,"utf8"));}catch(e){if(/account-recovery/.test(f))throw e;}
 sql.exec(fs.readFileSync("migrations/2027-01-02-account-recovery.sql","utf8")); // safe twice
 const DB={prepare(q){let args=[];const o={bind(...v){args=v;return o;},first:async()=>sql.prepare(q).get(...args)??null,all:async()=>({results:sql.prepare(q).all(...args)}),run:async()=>({success:true,meta:{changes:Number(sql.prepare(q).run(...args).changes)}})};return o;},
  async batch(items){sql.exec("BEGIN");try{const out=[];for(const i of items)out.push(await i.run());sql.exec("COMMIT");return out;}catch(e){sql.exec("ROLLBACK");throw e;}}};
